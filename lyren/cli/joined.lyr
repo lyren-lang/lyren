@@ -1,0 +1,377 @@
+// The source of a unit in the full dialect: the files that its table names, see
+// next.lyr, one after another. A parse takes 131,071 bytes, 32,768 tokens and 32,760
+// nodes, and a line of source has nine nodes or so. So of a long unit only that stands
+// in it which the parser needs: no comments, and of the library only what the unit
+// names.
+//
+// What is left out is empty, so every other byte keeps its line and its column, and a
+// place in the unit leads back to one in the file.
+
+// One LF stands between two files, so a comment on the last line of a file ends there.
+// A single file is the unit as it is.
+let joined_source :=
+  | (files : bytes) : u32 -> (
+    let parts := joined_parts files;
+    match load_word parts 12 with
+      | 0 -> load_word parts 4
+      | _ -> (
+        let h := reserve (joined_size parts 0);
+        let _ := write_files parts 0 (h + 4);
+        h
+      )
+  )
+
+// The table of the files with what of each stands in the unit: all of it, unless they
+// have more than 96 KiB.
+let joined_parts :=
+  | (files : bytes) : bytes -> match joined_size files 0 < 98304 with
+    | true  -> files
+    | false -> (
+      let flags := files_end files 0;
+      let texts := flags + word_flags;
+      let b     := alloc (texts + joined_size files 0);
+      let _     := copy_sources files b 0 texts;
+      let _     := note_sources files b flags 0;
+      let _     := name_library files b flags 0 0;
+      written_parts files b (alloc flags) 0
+    )
+
+// Where the table ends, behind a row without a path.
+let files_end :=
+  | (files : bytes) (row : u32) : u32 -> match load_word files row with
+    | 0 -> row + 12
+    | _ -> files_end files (row + 12)
+
+// The text of each file without its comments goes into b, one behind the other. In
+// front of them b has a flag for each hash of a word, and in front of these a row for
+// each file: where its text starts and ends, and whether declarations may be left out
+// of it.
+let word_flags := 65536
+
+let copy_sources :=
+  | (files b : bytes) (row at : u32) : u32 -> match load_word files row with
+    | 0 -> 0
+    | _ -> (
+      let source := load_word files (row + 4);
+      let text   := buffer source;
+      let long   := has_long_string text 0 (length source);
+      let after  := match long with
+        | true  -> write_part  text b 0 (length source) at
+        | false -> write_lines text b 0 (length source) at;
+      let given := load_word files (row + 12) = 0;
+      let _     := store_word b row at;
+      let _     := store_word b (row + 4) after;
+      let _     := match true with
+        | _ when long  -> 0
+        | _ when given -> 0
+        | _ when has_library_header b at after -> store_word b (row + 8) 1
+        | _                                    -> 0;
+      copy_sources files b (row + 12) after
+    )
+
+// A line of a string that several lines hold can start like a comment or a declaration.
+// Three quotes open such a string, so a file with them stays as it is.
+let has_long_string :=
+  | (b : bytes) (i end : u32) : bool -> match i + 2 < end with
+    | false -> false
+    | true  -> match equal_chunk b i "\"\"\"" 0 3 with
+      | true  -> true
+      | false -> has_long_string b (i + 1) end
+
+// Write the lines from i on behind the n bytes in to and give where they end.
+let write_lines :=
+  | (b to : bytes) (i end n : u32) : u32 -> match i < end with
+    | false -> n
+    | true  -> (
+      let next := break_from b i end;
+      let more := match has_comment b i end with
+        | true  -> write_breaks b to i next n
+        | false -> write_part   b to i next n;
+      write_lines b to next end more
+    )
+
+let write_part :=
+  | (b to : bytes) (i end n : u32) : u32 -> match i < end with
+    | false -> n
+    | true  -> (
+      let _ := put (to, n, get (b, i));
+      write_part b to (i + 1) end (n + 1)
+    )
+
+// Write only the line feeds of a part.
+let write_breaks :=
+  | (b to : bytes) (i end n : u32) : u32 -> match i < end with
+    | false -> n
+    | true  -> match get (b, i) with
+      | 10 -> (
+        let _ := put (to, n, 10);
+        write_breaks b to (i + 1) end (n + 1)
+      )
+      | _  -> write_breaks b to (i + 1) end n
+
+// Whether the line that starts at i has nothing but a comment.
+let has_comment :=
+  | (b : bytes) (i end : u32) : bool -> (
+    let first := solid_from b i end;
+    match first + 1 < end with
+      | true  -> equal_chunk b first "//" 0 2
+      | false -> false
+  )
+
+let solid_from :=
+  | (b : bytes) (i end : u32) : u32 -> match i < end with
+    | false -> i
+    | true  -> match get (b, i) with
+      | 32 -> solid_from b (i + 1) end
+      | _  -> i
+
+// The place behind the next LF, or the end.
+let break_from :=
+  | (b : bytes) (i end : u32) : u32 -> (
+    let feed := feed_from b i end;
+    match feed < end with
+      | true  -> feed + 1
+      | false -> end
+  )
+
+let feed_from :=
+  | (b : bytes) (i end : u32) : u32 -> match i < end with
+    | false -> end
+    | true  -> match get (b, i) with
+      | 10 -> i
+      | _  -> feed_from b (i + 1) end
+
+// A declaration of the library stands in a long unit if a word there may be its name.
+// One without a type before := always does, since it may be a type, whose constructors
+// have other names. Nothing in the library does anything without being named. The last
+// file is the one that somebody checks, so it stays whole, whatever its header says.
+let has_library_header :=
+  | (b : bytes) (i end : u32) : bool -> (
+    let next := declaration_end b i end;
+    match next < end with
+      | true  -> has_library_header b next end
+      | false -> match i + 26 < end with
+        | true  -> equal_chunk b i "let env.module := env.std." 0 26
+        | false -> false
+  )
+
+// Flag each word of the unit's own files.
+let note_sources :=
+  | (files b : bytes) (flags row : u32) : u32 -> match load_word files row with
+    | 0 -> 0
+    | _ -> (
+      let _ := match load_word b (row + 8) with
+        | 0 -> note_words b flags (load_word b row) (load_word b (row + 4)) 0
+        | _ -> 0;
+      note_sources files b flags (row + 12)
+    )
+
+// Then those of each declaration that they lead to, until a round finds no more.
+let name_library :=
+  | (files b : bytes) (flags row found : u32) : u32 -> match load_word files row with
+    | 0 when found = 0 -> 0
+    | 0                -> name_library files b flags 0 0
+    | _ -> (
+      let more := match load_word b (row + 8) with
+        | 0 -> 0
+        | _ -> name_declarations b flags (load_word b row) (load_word b (row + 4)) 0;
+      name_library files b flags (row + 12) (found + more)
+    )
+
+// Mark each declaration from i on that a word names now, flag its words and count it.
+let name_declarations :=
+  | (b : bytes) (flags i end found : u32) : u32 -> match i < end with
+    | false -> found
+    | true  -> (
+      let next := declaration_end b i end;
+      match is_named b flags i end with
+        | false -> name_declarations b flags next end found
+        | true  -> (
+          let _ := put (b, i, get (b, i) + named_mark);
+          let _ := note_words b flags (i + 1) next 0;
+          name_declarations b flags next end (found + 1)
+        )
+    )
+
+// The first byte of a declaration has it added once the declaration is named.
+let named_mark := 128
+
+let is_named :=
+  | (b : bytes) (flags i end : u32) : bool -> (
+    let spot := typed_name b i end;
+    match true with
+      | _ when named_mark < get (b, i) + 1 -> false
+      | _ when spot = 0 -> true
+      | _               -> was_noted b flags spot end 0
+  )
+
+// The declaration at i ends in front of the next line that starts with let. What stands
+// in front of the first one counts as one, too. The byte at i and the first one of the
+// line may have the mark.
+let declaration_end :=
+  | (b : bytes) (i end : u32) : u32 -> (
+    let next := match get (b, i) % named_mark with
+      | 10 -> i + 1
+      | _  -> break_from b i end;
+    match next + 4 < end with
+      | false -> end
+      | true  -> match equal_chunk b (next + 1) "et " 0 3 with
+        | false -> declaration_end b next end
+        | true  -> match get (b, next) % named_mark with
+          | 108 -> next
+          | _   -> declaration_end b next end
+  )
+
+// Where the name stands in a declaration that has a type before its :=, or zero.
+let typed_name :=
+  | (b : bytes) (i end : u32) : u32 -> match i + 12 < end with
+    | false -> 0
+    | true  -> match equal_chunk b i "let " 0 4 with
+      | false -> 0
+      | true  -> match equal_chunk b i "let {pub} " 0 10 with
+        | true  -> typed_from b (i + 10) end
+        | false -> typed_from b (i + 4)  end
+
+// The start of a word if a type follows it, or zero.
+let typed_from :=
+  | (b : bytes) (i end : u32) : u32 -> (
+    let sign := solid_from b (name_stop b i end) end;
+    match true with
+      | _ when end < sign + 2              -> 0
+      | _ when equal_chunk b sign ":=" 0 2 -> 0
+      | _ when get (b, sign) = 58          -> i
+      | _                                  -> 0
+  )
+
+let name_stop :=
+  | (b : bytes) (i end : u32) : u32 -> match i < end with
+    | false -> end
+    | true  -> match in_word (get (b, i)) with
+      | true  -> name_stop b (i + 1) end
+      | false -> i
+
+let in_word :=
+  | (c : u32) : bool -> match true with
+    | _ when c < 48  -> false
+    | _ when c < 58  -> true
+    | _ when c < 65  -> false
+    | _ when c < 91  -> true
+    | _ when c = 95  -> true
+    | _ when c < 97  -> false
+    | _ when c < 123 -> true
+    | _              -> 127 < c
+
+// The hash of a word whose first bytes have the hash given, which is zero for none.
+let word_hash :=
+  | (hash c : u32) : u32 -> word_flags + (hash * 31 + c) % word_flags
+
+let note_words :=
+  | (b : bytes) (flags i end hash : u32) : u32 -> match i < end with
+    | false -> note_word b flags hash
+    | true  -> match in_word (get (b, i)) with
+      | true  -> note_words b flags (i + 1) end (word_hash hash (get (b, i)))
+      | false -> (
+        let _ := note_word b flags hash;
+        note_words b flags (i + 1) end 0
+      )
+
+let note_word :=
+  | (b : bytes) (flags hash : u32) : u32 -> match hash with
+    | 0 -> 0
+    | _ -> put (b, flags + hash - word_flags, 1)
+
+let was_noted :=
+  | (b : bytes) (flags i end hash : u32) : bool -> (
+    let inside := match i < end with
+      | true  -> in_word (get (b, i))
+      | false -> false;
+    match inside with
+      | true  -> was_noted b flags (i + 1) end (word_hash hash (get (b, i)))
+      | false -> 0 < get (b, flags + hash - word_flags)
+  )
+
+// The table as the unit has it. What nothing names is left out.
+let written_parts :=
+  | (files b parts : bytes) (row : u32) : bytes -> match load_word files row with
+    | 0 -> parts
+    | _ -> (
+      let start := load_word b row;
+      let end   := load_word b (row + 4);
+      let text  := alloc (end - start + 1);
+      let n     := match load_word b (row + 8) with
+        | 0 -> write_part  b text start end 0
+        | _ -> write_named b text start end 0;
+      let _ := store_word parts row (load_word files row);
+      let _ := store_word parts (row + 4) (slice (literal text) 0 n);
+      let _ := store_word parts (row + 8) (load_word files (row + 8));
+      written_parts files b parts (row + 12)
+    )
+
+let write_named :=
+  | (b to : bytes) (i end n : u32) : u32 -> match i < end with
+    | false -> n
+    | true  -> (
+      let next := declaration_end b i end;
+      let more := match get (b, i) < named_mark with
+        | true  -> write_breaks b to i next n
+        | false -> (
+          let _ := put (to, n, get (b, i) - named_mark);
+          write_part b to (i + 1) next (n + 1)
+        );
+      write_named b to next end more
+    )
+
+// The place in a file for one in what of it stands in the unit: as far behind the start
+// of the same line.
+let place_in_file :=
+  | (source part at : u32) : u32 -> match source = part with
+    | true  -> at
+    | false -> (
+      let b     := buffer part;
+      let start := line_origin b at;
+      skip_lines (buffer source) 0 (length source) b 0 start + (at - start)
+    )
+
+let line_origin :=
+  | (b : bytes) (at : u32) : u32 -> match at with
+    | 0 -> 0
+    | _ -> match get (b, at - 1) with
+      | 10 -> at
+      | _  -> line_origin b (at - 1)
+
+// The start of the line in b behind as many lines as start before last in part.
+let skip_lines :=
+  | (b : bytes) (i end : u32) (part : bytes) (line last : u32) : u32 ->
+    match line < last with
+      | false -> i
+      | true  -> (
+        let next := break_from part line last;
+        skip_lines b (break_from b i end) end part next last
+      )
+
+let joined_size :=
+  | (files : bytes) (row : u32) : u32 -> (
+    let n := length (load_word files (row + 4));
+    match load_word files (row + 12) with
+      | 0 -> n
+      | _ -> (
+        let close := length (load_word files (row + 8)) + 1;
+        n + close + joined_size files (row + 12)
+      )
+  )
+
+let write_files :=
+  | (files : bytes) (row to : u32) : u32 -> (
+    let fd     := data_fd 0;
+    let source := load_word files (row + 4);
+    let after  := transfer fd (source + 4) fd to (length source);
+    match load_word files (row + 12) with
+      | 0 -> after
+      | _ -> (
+        let close := load_word files (row + 8);
+        let end   := transfer fd (close + 4) fd after (length close);
+        let _     := position_fd fd end;
+        let _     := write_all fd "\n" 0 1;
+        write_files files (row + 12) (end + 1)
+      )
+  )

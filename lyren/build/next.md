@@ -120,6 +120,22 @@ place in a finding counts.
 A finding names the file that holds it. [cli/unit.lyr](../cli/unit.lyr) looks for the
 files.
 
+A [parse](../syntax/README.md#limits-and-cost) takes at most 131,071 bytes, 32,768 tokens
+and 32,760 nodes. If the files have more than 96 KiB, [cli/joined.lyr](../cli/joined.lyr)
+leaves out what the parser does not need:
+
+- each line that holds nothing but a comment
+- of an imported module of the library, each declaration with a type that nothing in the
+  unit names
+
+Only line feeds stand there then, so a finding still names the line and the column in the
+file itself. A file with a text of three quotes stays as it is, since a line of that may
+look like a comment. A library module that is the last file of the unit stays whole too.
+[tests/next/units](../../tests/next/units/transcript.txt) has such a program and mistakes
+in two of its files. A unit that is too long even so ends with the limit that it reaches,
+N21, N22 or N23. The checker writes more nodes into the same table, for the arms that match
+a text among others, so N23 can come from it as well.
+
 ### Targets
 
 A `binary` of a package in the full dialect has its root alone as `source`. Its other files

@@ -8,6 +8,7 @@
 //
 // The files that a command names are its arguments from a position on. They and what
 // they import make the unit, see unit.lyr, whose table of them is called files below.
+// joined.lyr writes the source of the unit from it.
 // Each file is a module, and the last one is the root, where main stands.
 //
 // A finding is a row, N<code>@<offset>, a space and its message, which the
@@ -179,44 +180,6 @@ let start_solver :=
     | true  -> start_tool "lsp_settle" "E" known
     | false -> no_run 0
 
-// One LF stands between two files, so a comment on the last line of a file ends there.
-// A single file is the unit as it is.
-let joined_source :=
-  | (files : bytes) : u32 -> match load_word files 12 with
-    | 0 -> load_word files 4
-    | _ -> (
-      let h := reserve (joined_size files 0);
-      let _ := write_files files 0 (h + 4);
-      h
-    )
-
-let joined_size :=
-  | (files : bytes) (row : u32) : u32 -> (
-    let n := length (load_word files (row + 4));
-    match load_word files (row + 12) with
-      | 0 -> n
-      | _ -> (
-        let close := length (load_word files (row + 8)) + 1;
-        n + close + joined_size files (row + 12)
-      )
-  )
-
-let write_files :=
-  | (files : bytes) (row to : u32) : u32 -> (
-    let fd     := data_fd 0;
-    let source := load_word files (row + 4);
-    let after  := transfer fd (source + 4) fd to (length source);
-    match load_word files (row + 12) with
-      | 0 -> after
-      | _ -> (
-        let close := load_word files (row + 8);
-        let end   := transfer fd (close + 4) fd after (length close);
-        let _     := position_fd fd end;
-        let _     := write_all fd "\n" 0 1;
-        write_files files (row + 12) (end + 1)
-      )
-  )
-
 // The file at a position, or 0 behind the last one. The files of lyr build
 // end at --out too, and those of lyr exec at the -- before the arguments of the
 // program.
@@ -294,51 +257,59 @@ let explain :=
     | 0 -> fail "The checker gave no verdict."
     | _ -> match reader_of_unit 0 with
       | a_server   -> (
-        let _ := editor_rows files rows 0 0;
+        let _ := editor_rows files (joined_parts files) rows 0 0;
         process_exit 1
       )
       | a_terminal -> (
-        let _ := explain_files files rows 0 0;
+        let _ := explain_files files (joined_parts files) rows 0 0;
         process_exit (row_status (record_byte rows 1) (record_byte rows 2))
       )
 
 // The file in the row at starts at start in the unit. What closes it and the LF after
 // that still belong to it, and a finding there is shown at its end.
 let explain_files :=
-  | (files : bytes) (rows at start : u32) : u32 -> (
+  | (files parts : bytes) (rows at start : u32) : u32 -> (
     let path := load_word files at;
     match path with
       | 0 -> 0
       | _ -> (
         let source := load_word files (at + 4);
-        let last   := start + length source;
-        let end    := last + length (load_word files (at + 8));
-        let found  := file_rows rows (buffer rows) 0 start last end;
+        let texts  := (source, load_word parts (at + 4));
+        let end    := part_end files parts at start;
+        let found  := file_rows rows (buffer rows) 0 start end texts;
         let _      := match length found with
           | 0 -> 0
           | _ -> diagnostic path source (append (literal "\x02") found);
-        explain_files files rows (at + 12) (end + 1)
+        explain_files files parts rows (at + 12) (end + 1)
       )
   )
 
-// The rows from i on whose offset lies in the file, counted from its start.
+// Where the part of a file that starts at start in the unit ends with what closes it.
+let part_end :=
+  | (files parts : bytes) (at start : u32) : u32 ->
+    start + length (load_word parts (at + 4)) + length (load_word files (at + 8))
+
+// The rows from i on whose offset lies in the file, counted from its start. texts has
+// the file and what of it stands in the unit.
 let file_rows :=
-  | (rows : u32) (b : bytes) (i start last end : u32) : u32 -> match get (b, i) with
-    | 0 -> literal ""
-    | _ -> (
-      let place  := byte_after b i 64;
-      let text   := byte_after b place 32 - 1;
-      let next   := line_end b i + 1;
-      let offset := read_count (slice rows place text) 0 0 - start;
-      let later  := file_rows rows b next start last end;
-      match offset with
-        | _ when end - start < offset -> later
-        | _ -> (
-          let shown := chunk (offset, last - start);
-          let moved := append (slice rows i place) (digits shown);
-          cat moved (slice rows text next) later
-        )
-    )
+  | (rows : u32) (b : bytes) (i start end : u32) (texts : (u32, u32)) : u32 ->
+    match get (b, i) with
+      | 0 -> literal ""
+      | _ -> (
+        let place  := byte_after b i 64;
+        let text   := byte_after b place 32 - 1;
+        let next   := line_end b i + 1;
+        let offset := read_count (slice rows place text) 0 0 - start;
+        let later  := file_rows rows b next start end texts;
+        match offset with
+          | _ when end - start < offset -> later
+          | _ -> (
+            let (source, part) := texts;
+            let shown := place_in_file source part (chunk (offset, length part));
+            let moved := append (slice rows i place) (digits shown);
+            cat moved (slice rows text next) later
+          )
+      )
 
 // Where the text after the next byte x starts. Every row has an @ and,
 // after its offset, a space.
