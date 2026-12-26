@@ -271,6 +271,164 @@ let {pub} main : () -> i32 / alloc, fail oom, diverge :=
       | _    -> 0
   )
 
+=== boxed_group
+// Mutually recursive inline sums through box, nested box patterns, and ref reads.
+let {pub} left := (
+  | stop u32
+  | over (box right)
+)
+
+let {pub} right := (
+  | back left
+)
+
+let {pub} read : left -> u32 / diverge :=
+  | stop n              -> n
+  | over (box (back l)) -> 10 + read l
+
+let {pub} peek : ref left -> u32 / diverge :=
+  | stop n              -> n
+  | over (box (back l)) -> 1 + peek l
+
+let {pub} main : () -> u32 / alloc, fail oom, diverge :=
+  | () -> (
+    let v0 := stop 7;
+    let v2 := over (box.init (back (over (box (back (stop 5))))));
+    let p  := peek v2;
+    let s0 := read v0;
+    let s2 := read v2;
+    p * 100 + s0 * 10 + s2
+  )
+
+=== boxed_sums
+// Direct and parameterized recursive sums through box, binary box trees,
+// option around box, and box patterns in parameters and match arms.
+let {pub} blist := (
+  | bnil
+  | bcons (u32, box blist)
+)
+
+let {pub} btree := (
+  | bleaf
+  | bnode (box btree, u32, box btree)
+)
+
+let {pub} box_list :=
+  | a -> (
+    | pnil
+    | pcons (a, box (box_list a))
+  )
+
+let {pub} chain :=
+  | a -> (
+    | link (a, option (box (chain a)))
+  )
+
+let {pub} sum_blist : blist -> u32 / diverge :=
+  | bnil                -> 0
+  | bcons (n, box rest) -> n + sum_blist rest
+
+let {pub} build_blist : u32 -> blist -> blist / alloc, fail oom, diverge :=
+  | 0 acc -> acc
+  | n acc -> build_blist (n - 1) (bcons (n * 10, box acc))
+
+let {pub} sum_btree : btree -> u32 / diverge :=
+  | bleaf                   -> 0
+  | bnode (box l, n, box r) -> sum_btree l * 10 + n + sum_btree r
+
+let {pub} sum_plist_u32 : box_list u32 -> u32 / diverge :=
+  | pnil              -> 0
+  | pcons (n, box tl) -> n + sum_plist_u32 tl
+
+let {pub} sum_plist_i64 : box_list i64 -> i64 / diverge :=
+  | pnil              -> 0
+  | pcons (n, box tl) -> n + sum_plist_i64 tl
+
+let {pub} chain_len : chain bool -> u32 / diverge :=
+  | link (_, none)         -> 1
+  | link (_, some (box c)) -> 1 + chain_len c
+
+let {pub} unpack_box : box u32 -> u32 :=
+  | box n -> n + 1
+
+let {pub} main : () -> u32 / alloc, fail oom, diverge :=
+  | () -> (
+    let xs := build_blist 3 bnil;
+    let s1 := sum_blist xs;
+    let tr := bnode (box (bnode (box bleaf, 2, box bleaf)), 4,
+      box (bnode (box bleaf, 3, box bleaf)));
+    let s2 := sum_btree tr;
+    let pu := pcons (5, box (pcons (6, box (pcons (7, box pnil)))));
+    let s3 := sum_plist_u32 pu;
+    let pw := pcons (5000000000, box (pcons (-4999999990, box pnil)));
+    let w4 := sum_plist_i64 pw;
+    let s4 := match decide_bool (w4 = 10) with
+      | true  -> u32 10
+      | false -> 0;
+    let ch := link (true, some (box (link (false, some (box (link (true, none)))))));
+    let s5 := chain_len ch;
+    let box v := box (u32 9);
+    let s6 := unpack_box (box v);
+    s1 + s2 + s3 + s4 + s5 + s6
+  )
+
+=== vector_trees
+// Recursive sum through vector (and box) plus growable vector holding a
+// box-recursive sum: empty_in, push, pop, len, capacity, view, and ref indexing.
+let {pub} vtree := (
+  | vleaf u32
+  | vbranch (u32, box vtree)
+  | vnode (u32, vector vtree)
+)
+
+let {pub} vlist := (
+  | vnil
+  | vcons (u32, box vlist)
+)
+
+let {pub} sum_vtree : ref vtree -> u32 / diverge :=
+  | vleaf n          -> n
+  | vbranch (n, box c) -> n + sum_vtree c
+  | vnode (n, cs)    -> n + sum_children cs 0
+
+let {pub} sum_children : ref (vector vtree) -> u32 -> u32 / diverge :=
+  | cs i when i < vector.len cs -> sum_vtree (cs[i]) + sum_children cs (i + 1)
+  | _ _                         -> 0
+
+let {pub} pop_children : mut (vector vtree) -> u32 / state, diverge :=
+  | cs -> match vector.pop cs with
+    | none   -> vector.capacity cs
+    | some c -> sum_vtree c + pop_children cs
+
+let {pub} sum_vlist : ref vlist -> u32 / diverge :=
+  | vnil                -> 0
+  | vcons (n, box rest) -> n + sum_vlist rest
+
+let {pub} sum_vlist_vec : ref (vector vlist) -> u32 -> u32 / diverge :=
+  | xs i when i < vector.len xs -> sum_vlist (xs[i]) + sum_vlist_vec xs (i + 1)
+  | _ _                         -> 0
+
+let {pub} pop_vlist_vec : mut (vector vlist) -> u32 / state, diverge :=
+  | xs -> match vector.pop xs with
+    | none   -> 0
+    | some l -> sum_vlist l + pop_vlist_vec xs
+
+let {pub} main : () -> u32 / alloc, fail oom, state, diverge :=
+  | () -> (
+    let r := arena 16;
+    let t1 := vnode (5, vector.empty_in r ());
+    let t2 := vbranch (3, box t1);
+    let s_vt := sum_vtree t2;
+    let cv : vector vtree := mut (vector.empty_in r ());
+    let p_vt := 5 + pop_children cv;
+    let xs : vector vlist := mut (vector.empty_in r ());
+    let _ := vector.push (vcons (10, box (vcons (20, box vnil)))) xs;
+    let _ := vector.push (vcons (7, box vnil)) xs;
+    let by_ref := sum_vlist_vec xs 0;
+    let by_pop := pop_vlist_vec xs;
+    s_vt * 10000 + p_vt * 1000 + by_ref * 100 + by_pop
+  )
+
 === fill
 // Flat memory never frees: 16383 cells of 64 bytes fill it, and one more traps.
 let {pub} fill : u32 -> u32 -> u32 / state, diverge :=

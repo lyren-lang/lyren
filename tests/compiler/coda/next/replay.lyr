@@ -272,6 +272,9 @@ let run_native_checks :=
     let _ := native_one dir "cells"            "10000 main";
     let _ := native_one dir "boxes"            "5000 main";
     let _ := native_one dir "rec_sums"         "50000 main";
+    let _ := native_one dir "boxed_group"      "20000 main";
+    let _ := native_one dir "boxed_sums"       "50000 main";
+    let _ := native_one dir "vector_trees"     "50000 main";
     run_native_more dir
   )
 
@@ -485,26 +488,23 @@ let check_exit_hdr :=
 // failure or unsupported host effect that leaves main, and flat memory.
 let run_entry_refusals :=
   | (dir : bytes) : u32 -> (
+    let m := "let main : () -> ";
     let _ := expect_entry_refusal dir "no_main"
       "let {pub} f : u32 -> u32 :=\n  | x -> x + 1\n" "unsupported entry@0\n";
     let _ := expect_entry_refusal dir "arg_main"
       "let main : u32 -> u32 :=\n  | x -> x\n" "unsupported entry@4\n";
-    let _ := expect_entry_refusal dir "fn_main"
-      "let main : () -> (u32 -> u32) :=\n  | () -> (| x -> x)\n"
-      "unsupported entry@4\n";
-    let _ := expect_entry_refusal dir "cell_main"
-      "let main : () -> cell u32 :=\n  | () -> cell (u32 1)\n"
-      "unsupported entry@4\n";
-    let _ := expect_entry_refusal dir "atomic_main"
-      "let main : () -> atomic u32 :=\n  | () -> atomic.new (u32 1)\n"
-      "unsupported entry@4\n";
+    let _ := bad_main dir "fn_main"     "(u32 -> u32) :=\n  | () -> (| x -> x)\n";
+    let _ := bad_main dir "cell_main"   "cell u32 :=\n  | () -> cell (u32 1)\n";
+    let _ := bad_main dir "atomic_main" "atomic u32 :=\n  | () -> atomic.new (u32 1)\n";
+    let bl := "let bl := ( | bn | bc (box bl) )\nlet main : () -> bl :=\n";
+    let _ := expect_entry_refusal dir "boxed_main"
+      (append_bytes bl "  | () -> bn\n") "unsupported entry@37\n";
     let sum := "let exit := (\n  | success\n  | failure u8\n)\n\n";
+    let e48 := "unsupported effects@48\n";
     let _ := expect_entry_refusal dir "exit_fail"
-      (append_bytes sum "let main : () -> exit / fail u32 :=\n  | () -> fail 1\n")
-      "unsupported effects@48\n";
+      (append_bytes sum "let main : () -> exit / fail u32 :=\n  | () -> fail 1\n") e48;
     let _ := expect_entry_refusal dir "exit_io"
-      (append_bytes sum "let main : () -> exit / io :=\n  | () -> success\n")
-      "unsupported effects@48\n";
+      (append_bytes sum "let main : () -> exit / io :=\n  | () -> success\n") e48;
     let _ := kept_mem dir "exit_mem"
       (append_bytes sum "let main : () -> exit :=\n  | () -> (\n    let _ := ")
       "\"hi\";\n    success\n  )\n";
@@ -512,26 +512,28 @@ let run_entry_refusals :=
     let _ := failing_main dir "invalid_shift" "n << (n + 32)";
     let _ := failing_main dir "u32" "fail 7";
     let _ := kept_mem dir "kept_cell"
-      "let main : () -> u32 / state :=\n  | () -> (\n    let c := "
+      (append_bytes m "u32 / state :=\n  | () -> (\n    let c := ")
       "cell (u32 10);\n    cell.get c\n  )\n";
     let _ := kept_mem dir "kept_atomic"
-      "let main : () -> u32 / sync :=\n  | () -> (\n    let c := "
+      (append_bytes m "u32 / sync :=\n  | () -> (\n    let c := ")
       "atomic.new (u32 10);\n    atomic.load c acquire\n  )\n";
     let _ := kept_mem dir "kept_str"
-      "let main : () -> string :=\n  | () -> " "\"hi\"\n";
-    let p0 := "let main : () -> u32 :=\n  | () -> (\n    let k := u32 5;\n";
+      (append_bytes m "string :=\n  | () -> ") "\"hi\"\n";
+    let p0 := append_bytes m "u32 :=\n  | () -> (\n    let k := u32 5;\n";
     kept_mem dir "kept_closure" (append_bytes p0 "    let f : u32 -> u32 := ")
       "| x -> x + k;\n    f 3\n  )\n"
   )
 
+let bad_main :=
+  | (dir name rest : bytes) : u32 -> expect_entry_refusal dir name
+    (append_bytes "let main : () -> " rest) "unsupported entry@4\n"
+
 // Library mode takes flat memory, but Program mode refuses it because bump memory
 // never frees and ends without a word.
 let kept_mem :=
-  | (dir name head tail : bytes) : u32 -> (
-    let at   := append_bytes (digits (size head)) "\n";
-    let want := append_bytes "unsupported memory@" at;
-    expect_entry_refusal dir name (append_bytes head tail) want
-  )
+  | (dir name head tail : bytes) : u32 -> expect_entry_refusal dir name
+    (append_bytes head tail)
+    (append_bytes "unsupported memory@" (append_bytes (digits (size head)) "\n"))
 
 // The evaluator says `main failed with zero_divisor`, and a trap would say nothing.
 let failing_main :=
