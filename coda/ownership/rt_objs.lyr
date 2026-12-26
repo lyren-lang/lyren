@@ -1,0 +1,436 @@
+// Runtime owned-object table with monotonic generation counters, LIFO slot reuse,
+// byte-level initialization bitmaps, bounds, alignment and liveness checks.
+let env.package.ownership.cells
+
+let env.package.ownership.words
+
+let env.package.ownership.rt_state
+
+let env.package.ownership.rt_num
+
+// Object kinds: 1 = alloc (heap), 2 = slot (frame-scoped), 3 = param (entry).
+let {pub} kind_alloc := 1
+
+let {pub} kind_slot  := 2
+
+let {pub} kind_param := 3
+
+// Base synthetic address 2^30 (divisible by every valid power-of-two alignment <= 2^30).
+let synth_base := 1073741824
+
+let obj_row :=
+  | (id : u32) : u32 -> rt_state.objs + (id - 1) * 32
+
+let next_gen :=
+  | (b : bytes) : u32 -> (
+    let g := cells.load4 b rt_state.req_gen_next;
+    let _ := cells.store4 b rt_state.req_gen_next (g + 1);
+    g
+  )
+
+let align_up :=
+  | (x al : u32) : u32 -> (
+    let rem := x % al;
+    match rem with
+      | 0 -> x
+      | _ -> x + (al - rem)
+  )
+
+let alloc_heap_bytes :=
+  | (b : bytes) (sz al : u32) : (bool, u32) -> (
+    let cur := cells.load4 b rt_state.req_heap_end;
+    let off := align_up cur al;
+    match rt_state.heap_size < off with
+      | true  -> (false, 0)
+      | false -> match rt_state.heap_size - off < sz with
+        | true  -> (false, 0)
+        | false -> (
+          let _ := cells.store4 b rt_state.req_heap_end (off + sz);
+          (true, off)
+        )
+  )
+
+// Allocate a heap object for `alloc`. Respects simulated OOM limit and reuses freed
+// `alloc` object slots (with a fresh monotonic generation) to stress generation checks.
+let {pub} alloc_heap :=
+  | (b : bytes) (sz_lo sz_hi al : u32) : (bool, u32, u32) -> (
+    let used := cells.load4 b rt_state.req_alloc_used;
+    let lim  := cells.load4 b rt_state.req_alloc_lim;
+    match used < lim with
+      | false -> (false, 0, 0)
+      | true  -> match sz_hi with
+        | 0 -> alloc_heap_sized b sz_lo al used
+        | _ -> (false, 0, 0)
+  )
+
+let alloc_heap_sized :=
+  | (b : bytes) (sz al used : u32) : (bool, u32, u32) -> (
+    let free_id := cells.load4 b rt_state.req_free_head;
+    match free_id with
+      | 0 -> alloc_fresh_heap b sz al used
+      | _ -> reuse_heap_slot b free_id sz al used
+  )
+
+let reuse_heap_slot :=
+  | (b : bytes) (id sz al used : u32) : (bool, u32, u32) -> (
+    let r      := obj_row id;
+    let old_sz := cells.load4 b (r + 8);
+    let old_do := cells.load4 b (r + 16);
+    let old_ba := cells.load4 b (r + 20);
+    let fits   := match sz < old_sz + 1 with
+      | true  -> old_ba % al = 0
+      | false -> false;
+    let (ok, data_off) := match fits with
+      | true  -> (true, old_do)
+      | false -> alloc_heap_bytes b sz al;
+    match ok with
+      | false -> (false, 0, 0)
+      | true  -> (
+        let nxt := cells.load4 b (r + 28);
+        let _   := cells.store4 b rt_state.req_free_head nxt;
+        let _   := cells.store4 b rt_state.req_alloc_used (used + 1);
+        let gen := init_obj_row b id kind_alloc sz al data_off 0 0;
+        (true, id, gen)
+      )
+  )
+
+let alloc_fresh_heap :=
+  | (b : bytes) (sz al used : u32) : (bool, u32, u32) -> (
+    let (ok, id, gen) := alloc_fresh_obj b kind_alloc sz al 0 0;
+    match ok with
+      | false -> (false, 0, 0)
+      | true  -> (
+        let _ := cells.store4 b rt_state.req_alloc_used (used + 1);
+        (true, id, gen)
+      )
+  )
+
+// Allocate a frame-scoped `slot` object linked onto frame_slot_head.
+let {pub} alloc_slot :=
+  | (b : bytes) (sz al frame_id slot_head : u32) : (bool, u32, u32) ->
+    alloc_fresh_obj b kind_slot sz al frame_id slot_head
+
+// Allocate an entry parameter object (synthesized from signature grants).
+let {pub} alloc_param :=
+  | (b : bytes) (sz al : u32) : (bool, u32, u32) ->
+    alloc_fresh_obj b kind_param sz al 0 0
+
+let alloc_fresh_obj :=
+  | (b : bytes) (kind sz al frame_id next_link : u32) : (bool, u32, u32) -> (
+    let n := cells.load4 b rt_state.req_obj_count;
+    match n < rt_state.obj_room with
+      | false -> (false, 0, 0)
+      | true  -> (
+        let (ok, data_off) := alloc_heap_bytes b sz al;
+        match ok with
+          | false -> (false, 0, 0)
+          | true  -> (
+            let id  := n + 1;
+            let _   := cells.store4 b rt_state.req_obj_count id;
+            let gen := init_obj_row b id kind sz al data_off frame_id next_link;
+            (true, id, gen)
+          )
+      )
+  )
+
+let init_obj_row :=
+  | (b : bytes) (id kind sz al data_off frame_id next_link : u32) : u32 -> (
+    let r   := obj_row id;
+    let gen := next_gen b;
+    let _   := put (b, r,     1);
+    let _   := put (b, r + 1, kind);
+    let _   := cells.store4 b (r + 4)  gen;
+    let _   := cells.store4 b (r + 8)  sz;
+    let _   := cells.store4 b (r + 12) al;
+    let _   := cells.store4 b (r + 16) data_off;
+    let _   := cells.store4 b (r + 20) (synth_base + data_off);
+    let _   := cells.store4 b (r + 24) frame_id;
+    let _   := cells.store4 b (r + 28) next_link;
+    let _   := rt_state.fill_bytes b (rt_state.heap_init + data_off)
+      (rt_state.heap_init + data_off + sz) 0;
+    gen
+  )
+
+// Update an entry object's kind (e.g., when an entry `own` param says `alloc`).
+let {pub} set_kind :=
+  | (b : bytes) (id kind : u32) : u32 -> put (b, obj_row id + 1, kind)
+
+// Zero and mark bytes [from_off .. to_off) initialized for entry `r`/`rw` grants.
+let {pub} mark_init :=
+  | (b : bytes) (id from_off to_off : u32) : u32 -> (
+    let r  := obj_row id;
+    let sz := cells.load4 b (r + 8);
+    let do := cells.load4 b (r + 16);
+    let hi := match sz < to_off with
+      | true  -> sz
+      | false -> to_off;
+    match from_off < hi with
+      | false -> 0
+      | true  -> (
+        let _ := rt_state.fill_bytes b (rt_state.heap_data + do + from_off)
+          (rt_state.heap_data + do + hi) 0;
+        rt_state.fill_bytes b (rt_state.heap_init + do + from_off)
+          (rt_state.heap_init + do + hi) 1
+      )
+  )
+
+// Free an object. Validates live object, matching pointer/owner identity and
+// generation, zero offset, and legal disposal (heap `alloc` or current frame `slot`).
+// Marks dead, bumps generation, clears init bitmap, and pushes `alloc` onto reuse list.
+let {pub} free_obj :=
+  | (b : bytes) (p_obj p_gen p_lo p_hi o_obj o_gen frame_id : u32) : bool ->
+    match p_lo + p_hi with
+      | 0 when p_lo = 0 -> match p_obj = o_obj with
+        | false -> false
+        | true  -> match p_gen = o_gen with
+          | false -> false
+          | true  -> free_checked b o_obj o_gen frame_id
+      | _ -> false
+
+let free_checked :=
+  | (b : bytes) (id gen frame_id : u32) : bool -> match is_live_gen b id gen with
+    | false -> false
+    | true  -> (
+      let r    := obj_row id;
+      let kind := get (b, r + 1);
+      match can_free b r kind frame_id with
+        | false -> false
+        | true  -> (
+          let _ := kill_obj b id r kind;
+          true
+        )
+    )
+
+let can_free :=
+  | (b : bytes) (r kind frame_id : u32) : bool -> match kind with
+    | 1 -> true
+    | 2 -> cells.load4 b (r + 24) = frame_id
+    | _ -> false
+
+let kill_obj :=
+  | (b : bytes) (id r kind : u32) : u32 -> (
+    let sz := cells.load4 b (r + 8);
+    let do := cells.load4 b (r + 16);
+    let _  := put (b, r, 0);
+    let _  := cells.store4 b (r + 4) (next_gen b);
+    let _  := rt_state.fill_bytes b (rt_state.heap_init + do)
+      (rt_state.heap_init + do + sz) 0;
+    match kind with
+      | 1 -> (
+        let head := cells.load4 b rt_state.req_free_head;
+        let _    := cells.store4 b (r + 28) head;
+        cells.store4 b rt_state.req_free_head id
+      )
+      | _ -> 0
+  )
+
+// Invalidate any still-live `slot` objects on frame exit with a generation bump so
+// escaping pointers trap on any subsequent access.
+let {pub} invalidate_slots :=
+  | (b : bytes) (slot_id : u32) : u32 -> match slot_id with
+    | 0 -> 0
+    | _ -> (
+      let r   := obj_row slot_id;
+      let nxt := cells.load4 b (r + 28);
+      let _   := match get (b, r) with
+        | 0 -> 0
+        | _ -> kill_obj b slot_id r kind_slot;
+      invalidate_slots b nxt
+    )
+
+// Compute synthetic 64-bit address for `address p`.
+let {pub} addr_of :=
+  | (b : bytes) (id off_lo off_hi : u32) : (u32, u32) -> (
+    let n := cells.load4 b rt_state.req_obj_count;
+    let base := match id = 0 with
+      | true  -> 0
+      | false -> match n < id with
+        | true  -> 0
+        | false -> cells.load4 b (obj_row id + 20);
+    rt_num.plus base 0 off_lo off_hi
+  )
+
+// `load_at`: checks live, gen, bounds, alignment and byte-level initialization.
+let {pub} load_at :=
+  | (b : bytes) (w req_al id gen off_lo off_hi : u32) : (bool, u32, u32) -> (
+    let len := words.width_bytes w;
+    match check_range_aligned b id gen off_lo off_hi len req_al with
+      | false -> (false, 0, 0)
+      | true  -> (
+        let do := cells.load4 b (obj_row id + 16) + off_lo;
+        match all_init b (rt_state.heap_init + do) len with
+          | false -> (false, 0, 0)
+          | true  -> read_typed b w (rt_state.heap_data + do)
+      )
+  )
+
+let read_typed :=
+  | (b : bytes) (w at : u32) : (bool, u32, u32) -> match w with
+    | 0 -> (true, get (b, at), 0)
+    | 1 -> (true, get (b, at) + 256 * get (b, at + 1), 0)
+    | 2 -> (true, cells.load4 b at, 0)
+    | 4 -> (true, cells.load4 b at, 0)
+    | _ -> (true, cells.load4 b at, cells.load4 b (at + 4))
+
+// `store_at`: checks live, gen, bounds, alignment; writes LE bytes and sets init flags.
+let {pub} store_at :=
+  | (b : bytes) (w req_al id gen off_lo off_hi lo hi : u32) : bool -> (
+    let len := words.width_bytes w;
+    match check_range_aligned b id gen off_lo off_hi len req_al with
+      | false -> false
+      | true  -> (
+        let do := cells.load4 b (obj_row id + 16) + off_lo;
+        let _  := write_typed b w (rt_state.heap_data + do) lo hi;
+        let _  := rt_state.fill_bytes b (rt_state.heap_init + do)
+          (rt_state.heap_init + do + len) 1;
+        true
+      )
+  )
+
+let write_typed :=
+  | (b : bytes) (w at lo hi : u32) : u32 -> match w with
+    | 0 -> put (b, at, lo % 256)
+    | 1 -> cells.store b at (lo % 65536)
+    | 2 -> cells.store4 b at lo
+    | 4 -> cells.store4 b at lo
+    | _ -> (
+      let _ := cells.store4 b at lo;
+      cells.store4 b (at + 4) hi
+    )
+
+// `copy_at`: overlapping-safe copy between owned objects; checks init on source bytes.
+let {pub} copy_at :=
+  | (b : bytes) (to_id to_gen to_lo to_hi fr_id fr_gen fr_lo fr_hi n_lo n_hi : u32)
+    : bool -> match n_hi with
+      | 0 -> copy_at_checked b to_id to_gen to_lo to_hi fr_id fr_gen fr_lo fr_hi n_lo
+      | _ -> false
+
+let copy_at_checked :=
+  | (b : bytes) (to_id to_gen to_lo to_hi fr_id fr_gen fr_lo fr_hi n : u32) : bool ->
+    match check_range b fr_id fr_gen fr_lo fr_hi n with
+      | false -> false
+      | true  -> match check_range b to_id to_gen to_lo to_hi n with
+        | false -> false
+        | true  -> (
+          let fdo := cells.load4 b (obj_row fr_id + 16) + fr_lo;
+          let tdo := cells.load4 b (obj_row to_id + 16) + to_lo;
+          match all_init b (rt_state.heap_init + fdo) n with
+            | false -> false
+            | true  -> (
+              let _ := rt_state.move_bytes b (rt_state.heap_data + tdo)
+                (rt_state.heap_data + fdo) n;
+              let _ := rt_state.fill_bytes b (rt_state.heap_init + tdo)
+                (rt_state.heap_init + tdo + n) 1;
+              true
+            )
+        )
+
+// `fill_at`: fill owned bytes and mark them initialized.
+let {pub} fill_at :=
+  | (b : bytes) (id gen off_lo off_hi byte_v n_lo n_hi : u32) : bool -> match n_hi with
+    | 0 -> match check_range b id gen off_lo off_hi n_lo with
+      | false -> false
+      | true  -> (
+        let do := cells.load4 b (obj_row id + 16) + off_lo;
+        let _  := rt_state.fill_bytes b (rt_state.heap_data + do)
+          (rt_state.heap_data + do + n_lo) (byte_v % 256);
+        let _  := rt_state.fill_bytes b (rt_state.heap_init + do)
+          (rt_state.heap_init + do + n_lo) 1;
+        true
+      )
+    | _ -> false
+
+// `copy_in`: owned `p` -> flat memory `flat_a`, `n` bytes (checks source init + flat).
+let {pub} copy_in :=
+  | (b : bytes) (flat_a id gen off_lo off_hi n_lo n_hi : u32) : bool -> match n_hi with
+    | 0 -> copy_in_checked b flat_a id gen off_lo off_hi n_lo
+    | _ -> false
+
+let copy_in_checked :=
+  | (b : bytes) (flat_a id gen off_lo off_hi n : u32) : bool ->
+    match rt_state.flat_holds b flat_a n with
+      | false -> false
+      | true  -> match check_range b id gen off_lo off_hi n with
+        | false -> false
+        | true  -> (
+          let do := cells.load4 b (obj_row id + 16) + off_lo;
+          match all_init b (rt_state.heap_init + do) n with
+            | false -> false
+            | true  -> (
+              let _ := cells.copy b (rt_state.heap_data + do)
+                (rt_state.heap_data + do + n) (rt_state.flat_mem + flat_a);
+              true
+            )
+        )
+
+// `copy_out`: flat memory `flat_a` -> owned `p`, `n` bytes (checks flat + marks init).
+let {pub} copy_out :=
+  | (b : bytes) (id gen off_lo off_hi flat_a n_lo n_hi : u32) : bool -> match n_hi with
+    | 0 -> copy_out_checked b id gen off_lo off_hi flat_a n_lo
+    | _ -> false
+
+let copy_out_checked :=
+  | (b : bytes) (id gen off_lo off_hi flat_a n : u32) : bool ->
+    match rt_state.flat_holds b flat_a n with
+      | false -> false
+      | true  -> match check_range b id gen off_lo off_hi n with
+        | false -> false
+        | true  -> (
+          let do := cells.load4 b (obj_row id + 16) + off_lo;
+          let _  := cells.copy b (rt_state.flat_mem + flat_a)
+            (rt_state.flat_mem + flat_a + n) (rt_state.heap_data + do);
+          let _  := rt_state.fill_bytes b (rt_state.heap_init + do)
+            (rt_state.heap_init + do + n) 1;
+          true
+        )
+
+// Sanity check for `split`: object live, matching gen, range in bounds.
+let {pub} check_split :=
+  | (b : bytes) (id gen off_lo off_hi n_lo n_hi : u32) : bool -> match n_hi with
+    | 0 -> check_range b id gen off_lo off_hi n_lo
+    | _ -> false
+
+let is_live_gen :=
+  | (b : bytes) (id gen : u32) : bool -> match id with
+    | 0 -> false
+    | _ -> (
+      let n := cells.load4 b rt_state.req_obj_count;
+      match n < id with
+        | true  -> false
+        | false -> (
+          let r := obj_row id;
+          match get (b, r) with
+            | 1 -> cells.load4 b (r + 4) = gen
+            | _ -> false
+        )
+    )
+
+let check_range :=
+  | (b : bytes) (id gen off_lo off_hi len : u32) : bool -> match off_hi with
+    | 0 -> match is_live_gen b id gen with
+      | false -> false
+      | true  -> (
+        let sz := cells.load4 b (obj_row id + 8);
+        match sz < off_lo with
+          | true  -> false
+          | false -> len < sz - off_lo + 1
+      )
+    | _ -> false
+
+let check_range_aligned :=
+  | (b : bytes) (id gen off_lo off_hi len req_al : u32) : bool ->
+    match check_range b id gen off_lo off_hi len with
+      | false -> false
+      | true  -> (
+        let obj_al := cells.load4 b (obj_row id + 12);
+        match obj_al < req_al with
+          | true  -> false
+          | false -> off_lo % req_al = 0
+      )
+
+let all_init :=
+  | (b : bytes) (at len : u32) : bool -> match len with
+    | 0 -> true
+    | _ -> match get (b, at) with
+      | 1 -> all_init b (at + 1) (len - 1)
+      | _ -> false

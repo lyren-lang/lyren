@@ -9,7 +9,7 @@ nor a compiler to be useful.
 | Part | Contents |
 | --- | --- |
 | [Wire v1](graph/README.md) | The format, its rules and the tools that read it |
-| [Owned memory (F2)](ownership/README.md) | Standalone F2 owned-memory verifier (`F2.01`–`F2.15`) |
+| [Owned memory (F2)](ownership/README.md) | Standalone F2 owned-memory verifier (`F2.01`–`F2.15`) and reference interpreter |
 | [Machine code](machine/README.md) | The choice of registers with a witness, for every processor |
 | [Processors](arch/README.md) | The instructions of each processor, and measurements |
 | [Systems](system/README.md) | How programs for macOS and Linux start, end and ask for something |
@@ -29,7 +29,7 @@ the changed file, and reads only the configuration that changed.
 | `coda/graph` | Nothing | `verify`, `evaluate`, `compile`, `compile_wasi`, `optimize`, `narrow` |
 | `coda/lift` | `graph` | `lift` |
 | `coda/machine`, `coda/machine/flagless` | `graph` | |
-| `coda/ownership` | Nothing | `verify` |
+| `coda/ownership` | Nothing | `verify`, `evaluate` |
 | `coda/system`, with one package for each system | `graph`, `machine` | |
 | `coda/arch`, with one package for each processor | `graph`, `machine`, `system` | |
 | `coda/targets` | All of them | One for each [target](targets/README.md), `exports` and `spots` |

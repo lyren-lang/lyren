@@ -1,0 +1,370 @@
+// Request line parser, entry object synthesis and result printer for `evaluate`.
+// Line format: `FUEL[/UNITS][@ALLOCS] EXPORT [ARG...]\n` before the module JSON.
+let env.package.ownership.places
+
+let env.package.ownership.cells
+
+let env.package.ownership.text
+
+let env.package.ownership.names
+
+let env.package.ownership.types
+
+let env.package.ownership.code
+
+let env.package.ownership.rt_state
+
+let env.package.ownership.rt_objs
+
+let val_at :=
+  | (frame k : u32) : u32 -> frame + 32 + 16 * k
+
+let malformed :=
+  | (_ : u32) : u32 -> text.stop "malformed request"
+
+// Parse the request header line before the JSON module is read.
+let {pub} take :=
+  | (b : bytes) : u32 -> (
+    let (fuel, s1)  := digits (read 0) 0 0;
+    let (units, s2) := match s1 with
+      | 47 -> digits (read 0) 0 0
+      | _  -> (4294967295, s1);
+    let (alim, s3)  := match s2 with
+      | 64 -> digits (read 0) 0 0
+      | _  -> (4294967295, s2);
+    let _ := cells.store4 b rt_state.req_fuel      fuel;
+    let _ := cells.store4 b rt_state.req_units     units;
+    let _ := cells.store4 b rt_state.req_alloc_lim alim;
+    let _ := cells.store4 b rt_state.req_count     0;
+    match s3 with
+      | 32 -> letters b (read 0) 0
+      | _  -> malformed 0
+  )
+
+let digits :=
+  | (x n width : u32) : (u32, u32) -> match x with
+    | _ when x - 48 < 10 -> digits (read 0) (longer n (x - 48)) (width + 1)
+    | 10 when 0 < width  -> (n, x)
+    | 32 when 0 < width  -> (n, x)
+    | 47 when 0 < width  -> (n, x)
+    | 64 when 0 < width  -> (n, x)
+    | _                  -> (malformed 0, 0)
+
+let longer :=
+  | (n digit : u32) : u32 -> match n with
+    | _ when n < 429496729     -> n * 10 + digit
+    | 429496729 when digit < 6 -> n * 10 + digit
+    | _                        -> malformed 0
+
+let letters :=
+  | (b : bytes) (x n : u32) : u32 -> match x with
+    | 32 when 0 < n -> (
+      let _ := put (b, rt_state.req_name + n, 0);
+      arguments b 0
+    )
+    | 10 when 0 < n -> put (b, rt_state.req_name + n, 0)
+    | _ when n = 96 -> malformed 0
+    | _ when x - 33 < 94 -> (
+      let _ := put (b, rt_state.req_name + n, x);
+      letters b (read 0) (n + 1)
+    )
+    | _ -> malformed 0
+
+let arguments :=
+  | (b : bytes) (count : u32) : u32 -> (
+    let _ := match count with
+      | 256 -> malformed 0
+      | _   -> 0;
+    let x := read 0;
+    let (n, stop) := match x with
+      | 45 -> (
+        let (amt, end) := digits (read 0) 0 0;
+        (0 - amt, end)
+      )
+      | _  -> digits x 0 0;
+    let _ := cells.store4 b (rt_state.req_args + 4 * count) n;
+    match stop with
+      | 10 -> cells.store4 b rt_state.req_count (count + 1)
+      | 32 -> arguments b (count + 1)
+      | _  -> malformed 0
+  )
+
+// Locate the requested export and check scalar argument count.
+// Linear/pointer tokens (ptr, own, state) take 0 scalar words on the request line.
+let {pub} find_export :=
+  | (b : bytes) : u32 -> (
+    let n      := cells.load b places.export_count |> find_in_exports b 0;
+    let list   := names.code b n |> code.fn_inputs b;
+    let wanted := scalar_words b (list + 2) (code.after_list b list) 0;
+    match wanted = cells.load4 b rt_state.req_count with
+      | true  -> n
+      | false -> text.stop "wrong number of inputs"
+  )
+
+let find_in_exports :=
+  | (b : bytes) (k count : u32) : u32 -> match k = count with
+    | true  -> text.stop "unknown export"
+    | false -> (
+      let n := names.exported b k;
+      match names.spelling b n |> cells.is_same b rt_state.req_name with
+        | true  -> n
+        | false -> find_in_exports b (k + 1) count
+    )
+
+let type_words :=
+  | (b : bytes) (t : u32) : u32 -> match types.family b t with
+    | 0 -> 1
+    | 1 -> 2
+    | 2 -> 1
+    | 3 -> 2
+    | _ -> 0
+
+let scalar_words :=
+  | (b : bytes) (at stop acc : u32) : u32 -> match at = stop with
+    | true  -> acc
+    | false -> scalar_words b (at + 2) stop (acc + type_words b (cells.load b at))
+
+// Populate the entry frame with scalar arguments and synthesized F2 objects/states.
+// Returns false if a synthesized entry object exceeds runtime heap/object limits.
+let {pub} bind_entry :=
+  | (b : bytes) (fn_id frame : u32) : bool -> (
+    let list  := names.code b fn_id |> code.fn_inputs b;
+    let count := cells.load b list;
+    let _     := bind_scalars b list 0 count rt_state.req_args frame;
+    match bind_ptrs b list 0 count frame with
+      | false -> false
+      | true  -> (
+        let _ := bind_owns b list 0 count frame;
+        let _ := bind_states b list 0 count frame;
+        true
+      )
+  )
+
+let bind_scalars :=
+  | (b : bytes) (list k count src frame : u32) : u32 -> match k = count with
+    | true  -> 0
+    | false -> (
+      let t  := cells.load b (list + 2 + 2 * k);
+      let w  := type_words b t;
+      let to := val_at frame k;
+      let _  := match w with
+        | 1 -> store_slot b to (cells.load4 b src) 0 0 0
+        | 2 -> store_slot b to (cells.load4 b src) (cells.load4 b (src + 4)) 0 0
+        | _ -> store_slot b to 0 0 0 0;
+      bind_scalars b list (k + 1) count (src + 4 * w) frame
+    )
+
+let bind_ptrs :=
+  | (b : bytes) (list k count frame : u32) : bool -> match k = count with
+    | true  -> true
+    | false -> (
+      let t := cells.load b (list + 2 + 2 * k);
+      match types.is_ptr b t with
+        | false -> bind_ptrs b list (k + 1) count frame
+        | true  -> match bind_one_ptr b list count k t frame with
+          | false -> false
+          | true  -> bind_ptrs b list (k + 1) count frame
+    )
+
+let bind_one_ptr :=
+  | (b : bytes) (list count k t frame : u32) : bool -> (
+    let (ok, sz) := needed_ptr_size b list count k frame;
+    match ok with
+      | false -> false
+      | true  -> (
+        let (ok2, id, gen) := rt_objs.alloc_param b sz (types.ptr_align b t);
+        match ok2 with
+          | false -> false
+          | true  -> (
+            let _ := store_slot b (val_at frame k) id gen 0 0;
+            true
+          )
+      )
+  )
+
+let needed_ptr_size :=
+  | (b : bytes) (list count ptr_k frame : u32) : (bool, u32) ->
+    scan_ptr_size b list 0 count ptr_k frame 0
+
+let scan_ptr_size :=
+  | (b : bytes) (list j count ptr_k frame acc : u32) : (bool, u32) ->
+    match j = count with
+      | true  -> (true, acc)
+      | false -> (
+        let t := cells.load b (list + 2 + 2 * j);
+        let (ok, acc2) := size_from_type b t ptr_k frame acc;
+        match ok with
+          | false -> (false, 0)
+          | true  -> scan_ptr_size b list (j + 1) count ptr_k frame acc2
+      )
+
+let size_from_type :=
+  | (b : bytes) (t ptr_k frame acc : u32) : (bool, u32) -> match types.tag_of b t with
+    | 2 -> (
+      let oe := types.own_entry b t;
+      match cells.load b oe = types.place_local with
+        | false -> (true, acc)
+        | true  -> match cells.load b (oe + 2) = ptr_k with
+          | false -> (true, acc)
+          | true  -> bump_bound b (oe + 4) frame acc
+    )
+    | 3 -> size_from_grants b t 0 (types.state_count b t) ptr_k frame acc
+    | _ -> (true, acc)
+
+let size_from_grants :=
+  | (b : bytes) (t g_i g_n ptr_k frame acc : u32) : (bool, u32) -> match g_i = g_n with
+    | true  -> (true, acc)
+    | false -> (
+      let g := types.state_grant b t g_i;
+      let (ok, acc2) := match cells.load b g = types.place_local with
+        | false -> (true, acc)
+        | true  -> match cells.load b (g + 2) = ptr_k with
+          | false -> (true, acc)
+          | true  -> bump_bound b (g + 12) frame acc;
+      match ok with
+        | false -> (false, 0)
+        | true  -> size_from_grants b t (g_i + 1) g_n ptr_k frame acc2
+    )
+
+let bump_bound :=
+  | (b : bytes) (bd frame acc : u32) : (bool, u32) -> (
+    let (ok, v) := eval_entry_bound b bd frame;
+    match ok with
+      | false -> (false, 0)
+      | true  -> match acc < v with
+        | true  -> (true, v)
+        | false -> (true, acc)
+  )
+
+let eval_entry_bound :=
+  | (b : bytes) (bd frame : u32) : (bool, u32) -> (
+    let k := cells.load b bd;
+    let s := cells.load4 b (bd + 4);
+    match k with
+      | 0 -> (true, s)
+      | 1 -> (
+        let idx := cells.load b (bd + 2);
+        let at  := val_at frame idx;
+        let lo  := cells.load4 b at;
+        let hi  := cells.load4 b (at + 4);
+        match hi with
+          | 0 -> mul_bound lo s
+          | _ -> (false, 0)
+      )
+      | _ -> (true, 0)
+  )
+
+let mul_bound :=
+  | (lo s : u32) : (bool, u32) -> match s with
+    | 0 -> (true, 0)
+    | _ -> match rt_state.heap_size / s < lo with
+      | true  -> (false, 0)
+      | false -> (true, lo * s)
+
+let bind_owns :=
+  | (b : bytes) (list k count frame : u32) : u32 -> match k = count with
+    | true  -> 0
+    | false -> (
+      let t := cells.load b (list + 2 + 2 * k);
+      let _ := match types.tag_of b t = types.tag_own with
+        | false -> 0
+        | true  -> bind_one_own b t k frame;
+      bind_owns b list (k + 1) count frame
+    )
+
+let bind_one_own :=
+  | (b : bytes) (t k frame : u32) : u32 -> (
+    let oe  := types.own_entry b t;
+    let pk  := cells.load b (oe + 2);
+    let pa  := val_at frame pk;
+    let id  := cells.load4 b pa;
+    let gen := cells.load4 b (pa + 4);
+    let byk := cells.load  b (oe + 12);
+    let rk  := match byk = types.by_alloc with
+      | true  -> rt_objs.kind_alloc
+      | false -> rt_objs.kind_param;
+    let _ := rt_objs.set_kind b id rk;
+    store_slot b (val_at frame k) id gen rk 0
+  )
+
+let bind_states :=
+  | (b : bytes) (list k count frame : u32) : u32 -> match k = count with
+    | true  -> 0
+    | false -> (
+      let t := cells.load b (list + 2 + 2 * k);
+      let _ := match types.is_state b t with
+        | false -> 0
+        | true  -> (
+          let _ := init_state_grants b t 0 (types.state_count b t) frame;
+          store_slot b (val_at frame k) 1 0 0 0
+        );
+      bind_states b list (k + 1) count frame
+    )
+
+let init_state_grants :=
+  | (b : bytes) (t i n frame : u32) : u32 -> match i = n with
+    | true  -> 0
+    | false -> (
+      let g := types.state_grant b t i;
+      let m := cells.load b (g + 20);
+      let _ := match m = types.mode_w with
+        | true  -> 0
+        | false -> init_one_grant b g frame;
+      init_state_grants b t (i + 1) n frame
+    )
+
+let init_one_grant :=
+  | (b : bytes) (g frame : u32) : u32 -> (
+    let pk        := cells.load b (g + 2);
+    let id        := cells.load4 b (val_at frame pk);
+    let (ok1, lo) := eval_entry_bound b (g + 4)  frame;
+    let (ok2, hi) := eval_entry_bound b (g + 12) frame;
+    match ok1 with
+      | false -> 0
+      | true  -> match ok2 with
+        | false -> 0
+        | true  -> rt_objs.mark_init b id lo hi
+  )
+
+let store_slot :=
+  | (b : bytes) (at w0 w1 w2 w3 : u32) : u32 -> (
+    let _ := cells.store4 b at        w0;
+    let _ := cells.store4 b (at + 4)  w1;
+    let _ := cells.store4 b (at + 8)  w2;
+    cells.store4 b (at + 12) w3
+  )
+
+// Print scalar return values stored in rt_state.spare (skipping ptr/own/state).
+let {pub} print_results :=
+  | (b : bytes) (fn_id out_k : u32) : u32 -> (
+    let res_at := names.code b fn_id |> code.fn_results;
+    let list   := code.outcome_list b res_at out_k;
+    print_list b (list + 2) (code.after_list b list) rt_state.spare
+  )
+
+let print_list :=
+  | (b : bytes) (at stop from : u32) : u32 -> match at = stop with
+    | true  -> 0
+    | false -> (
+      let w := type_words b (cells.load b at);
+      let _ := match w with
+        | 1 -> print_half b from
+        | 2 -> (
+          let _ := print_half b from;
+          print_half b (from + 4)
+        )
+        | _ -> 0;
+      print_list b (at + 2) stop (from + 16)
+    )
+
+let print_half :=
+  | (b : bytes) (at : u32) : u32 -> (
+    let _ := write 32;
+    let n := cells.load4 b at;
+    match n < 2147483648 with
+      | true  -> text.decimal n
+      | false -> (
+        let _ := write 45;
+        text.decimal (0 - n)
+      )
+  )

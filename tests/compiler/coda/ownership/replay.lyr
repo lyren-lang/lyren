@@ -1,7 +1,8 @@
 // Suite 82 tests the standalone F2 owned-memory verifier (coda/ownership:verify)
-// against all 15 F2.01-F2.15 accept/refuse scenarios and canonical examples,
-// confirms Wire v1 (coda/graph:verify) continues to reject every F2 module, and
-// runs three wrong-verifier mutants to prove the suite catches weakened checks.
+// and reference interpreter (coda/ownership:evaluate) against F2.01-F2.15,
+// canonical examples and execution controls, confirms Wire v1 (coda/graph:verify)
+// rejects every F2 module, proves the verifier never contradicts runtime object
+// checks, and catches weakened verifier mutants plus bypassed-verifier traps.
 let main :=
   | (_ : u32) -> (
     let _     := select_output 2;
@@ -11,16 +12,23 @@ let main :=
     let _     := in_child dir "sum"   wire_ok;
     let count := every_line dir (own_file "cases.txt") verified;
     let _     := report count " F2 ownership cases verified and rejected by Wire v1\n";
-    let _     := in_child dir "mutant_linear" bad_linear;
-    let _     := in_child dir "mutant_alias"  bad_alias;
-    let _     := in_child dir "mutant_events" bad_events;
-    show "three weakened F2 verifier mutants were caught\n"
+    let runs  := every_line dir (own_file "runs.txt") evaluated;
+    let _     := report runs " F2 ownership runs matched expected runtime outcomes\n";
+    let _     := in_child dir "eval_refuse"    eval_refuses;
+    let _     := in_child dir "eval_unchecked" runtime_traps;
+    let _     := in_child dir "mutant_linear"  bad_linear;
+    let _     := in_child dir "mutant_alias"   bad_alias;
+    let _     := in_child dir "mutant_events"  bad_events;
+    show "verifier mutants and bypassed-verifier runtime safety traps were caught\n"
   )
 
 let task := (
   | built
   | wire_ok
   | verified
+  | evaluated
+  | eval_refuses
+  | runtime_traps
   | bad_linear
   | bad_alias
   | bad_events
@@ -28,12 +36,15 @@ let task := (
 
 let answer_line :=
   | (dir line : bytes) (use : task) : u32 -> match use with
-    | built      -> build_tools dir
-    | wire_ok    -> check_wire_v1_baseline dir
-    | verified   -> check_case dir line
-    | bad_linear -> check_mutant_linear dir
-    | bad_alias  -> check_mutant_alias dir
-    | bad_events -> check_mutant_events dir
+    | built         -> build_tools dir
+    | wire_ok       -> check_wire_v1_baseline dir
+    | verified      -> check_case dir line
+    | evaluated     -> check_run dir line
+    | eval_refuses  -> check_eval_refuses dir
+    | runtime_traps -> check_runtime_traps dir
+    | bad_linear    -> check_mutant_linear dir
+    | bad_alias     -> check_mutant_alias dir
+    | bad_events    -> check_mutant_events dir
 
 let own_file :=
   | (leaf : bytes) : bytes -> append_bytes "tests/compiler/coda/ownership/" leaf
@@ -41,6 +52,7 @@ let own_file :=
 let build_tools :=
   | (dir : bytes) : u32 -> (
     let _ := build_wide dir "coda/ownership/verify_main.lyr" "own_verify";
+    let _ := build_wide dir "coda/ownership/eval_main.lyr"   "own_eval";
     build_graph dir "check"
   )
 
@@ -60,6 +72,57 @@ let check_case :=
     let graph := append_bytes dir "check";
     let _     := expect_verdict dir own path (part line 2);
     expect_verdict dir graph path (part line 3)
+  )
+
+// Each line is `NAME | MODULE | REQUEST | ANSWER`.
+let check_run :=
+  | (dir line : bytes) : u32 -> (
+    let mod_name := part line 1;
+    let path     := match same mod_name "sum" with
+      | true  -> "coda/examples/sum.json"
+      | false -> own_module mod_name;
+    let req      := part line 2;
+    let expected := output_of req (part line 3);
+    let input    := with_request dir req path;
+    observe_file dir (append_bytes dir "own_eval") input 0 expected
+  )
+
+// Confirm `own_eval` refuses invalid F2 modules before running them.
+let check_eval_refuses :=
+  | (dir : bytes) : u32 -> (
+    let t := append_bytes dir "own_eval";
+    let _ := eval_refuse dir t "f2_11_refuse"       "100 f2_11"    "F13@f2_11.3.1";
+    let _ := eval_refuse dir t "eval_uninit_refuse" "100 uninit"   "F10@uninit.0.1";
+    let _ := eval_refuse dir t "eval_escape_refuse" "100 escape"   "F16@leak.0.3";
+    let _ := eval_refuse dir t "eval_oob_refuse"    "100 oob"      "F11@oob.0.4";
+    eval_refuse dir t "eval_align_refuse" "100 misalign" "F8@misalign.0.4"
+  )
+
+let eval_refuse :=
+  | (dir tool name req code : bytes) : u32 -> (
+    let input := own_module name |> with_request dir req;
+    observe_file dir tool input 1 (append_bytes code "\n")
+  )
+
+// Bypassed-verifier mutant: removing `rules.module b 0` proves the runtime object
+// table still traps on generation reuse, uninit reads, escaping slots, OOB and align.
+let check_runtime_traps :=
+  | (dir : bytes) : u32 -> (
+    let old  := "let _ := rules.module b 0;";
+    let neu  := "let _ := 0;";
+    let unit := write_edited dir "own_eval.lyr" old neu "eval_unchecked";
+    let exe  := compile_wide dir unit "eval_unchecked";
+    let _    := expect_trap dir exe "f2_11_refuse"       "100 f2_11";
+    let _    := expect_trap dir exe "eval_uninit_refuse" "100 uninit";
+    let _    := expect_trap dir exe "eval_escape_refuse" "100 escape";
+    let _    := expect_trap dir exe "eval_oob_refuse"    "100 oob";
+    expect_trap dir exe "eval_align_refuse"  "100 misalign"
+  )
+
+let expect_trap :=
+  | (dir exe name req : bytes) : u32 -> (
+    let input := own_module name |> with_request dir req;
+    observe_file dir exe input 0 "trap\n"
   )
 
 let expect_verdict :=

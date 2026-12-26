@@ -1,0 +1,269 @@
+// Runtime arena layout, flat memory, stream I/O and charge state for the F2
+// owned-memory interpreter. Placed above places.extent so verifier tables stay
+// completely untouched.
+let env.package.ownership.places
+
+let env.package.ownership.cells
+
+// Interpreter run outcomes.
+let {pub} outcome := (
+  | returned
+  | returned_as u32
+  | trapped
+  | exhausted
+  | out_of_fuel
+  | out_of_room
+)
+
+// Request & runtime scalar header at places.extent (9,500,000 .. 9,504,096).
+let {pub} req_base       := places.extent
+
+let {pub} req_name       := req_base
+
+let {pub} req_count      := req_base + 100
+
+let {pub} req_fuel       := req_base + 104
+
+let {pub} req_units      := req_base + 108
+
+let {pub} req_alloc_lim  := req_base + 112
+
+let {pub} req_alloc_used := req_base + 116
+
+let {pub} req_written    := req_base + 120
+
+let {pub} req_spent      := req_base + 124
+
+let {pub} req_entered    := req_base + 128
+
+let {pub} req_gen_next   := req_base + 132
+
+let {pub} req_frame_next := req_base + 136
+
+let {pub} req_obj_count  := req_base + 140
+
+let {pub} req_heap_end   := req_base + 144
+
+let {pub} req_free_head  := req_base + 148
+
+let {pub} req_args       := req_base + 160
+
+// Linked function metadata: 4096 * 8 bytes (first_row, block_count, value_count, pad).
+let {pub} fn_meta        := req_base + 4096
+
+// Linked block rows: 16384 * 8 bytes (body_start 4B, first_val 2B, arg_count 2B).
+let {pub} rows           := fn_meta + 32768
+
+let {pub} row_room       := 16384
+
+// Temporary copy buffer: 256 * 16 bytes for edges, calls, tail calls and returns.
+let {pub} spare          := rows + 131072
+
+// Runtime owned-object table: 4096 * 32 bytes.
+let {pub} objs           := spare + 4096
+
+let {pub} obj_room       := 4096
+
+// Runtime call frame stack: 512 KB (32-byte header + 16 bytes per SSA value).
+let {pub} stack          := objs + 131072
+
+let {pub} stack_stop     := stack + 524288
+
+// Owned-object byte storage (512 KB) and byte-level initialization bitmap (512 KB).
+let {pub} heap_data      := stack_stop
+
+let {pub} heap_size      := 524288
+
+let {pub} heap_init      := heap_data + heap_size
+
+// Flat memory: up to 48 pages (3 MiB). Total arena ~14.5 MB, fits env.memory := 15.
+let {pub} flat_mem       := heap_init + heap_size
+
+let {pub} flat_pages     := 48
+
+let {pub} extent         := flat_mem + flat_pages * 65536
+
+let {pub} init :=
+  | (b : bytes) : u32 -> (
+    let _ := cells.store4 b req_alloc_used 0;
+    let _ := cells.store4 b req_written    0;
+    let _ := cells.store4 b req_spent      0;
+    let _ := cells.store4 b req_entered    0;
+    let _ := cells.store4 b req_gen_next   1;
+    let _ := cells.store4 b req_frame_next 1;
+    let _ := cells.store4 b req_obj_count  0;
+    let _ := cells.store4 b req_heap_end   0;
+    cells.store4 b req_free_head 0
+  )
+
+let {pub} units :=
+  | (b : bytes) : u32 -> cells.load4 b req_spent
+
+let {pub} end_output :=
+  | (b : bytes) : u32 -> match cells.load4 b req_written with
+    | 0 -> 0
+    | _ -> write 10
+
+let {pub} flat_size :=
+  | (b : bytes) : u32 -> cells.load4 b places.memory * 65536
+
+// True iff n bytes starting at offset at fit inside flat memory without wrapping.
+let {pub} flat_holds :=
+  | (b : bytes) (at n : u32) : bool -> (
+    let sz := flat_size b;
+    match sz < n with
+      | true  -> false
+      | false -> at < sz - n + 1
+  )
+
+let room_left :=
+  | (b : bytes) : u32 -> cells.load4 b places.room - cells.load4 b req_entered
+
+// Charge outcomes for spend, enter and leave.
+let {pub} payment := (
+  | paid
+  | charge_exhausted
+  | charge_crowded
+)
+
+let {pub} pay_charge :=
+  | (b : bytes) (op n : u32) : payment -> match op with
+    | 35 -> (
+      let rem := cells.load4 b req_units - units b;
+      match rem < n with
+        | true  -> charge_exhausted
+        | false -> add_counter b req_spent n
+    )
+    | 36 -> match room_left b < n with
+      | true  -> charge_crowded
+      | false -> add_counter b req_entered n
+    | _  -> add_counter b req_entered (0 - n)
+
+let add_counter :=
+  | (b : bytes) (at n : u32) : payment -> (
+    let _ := cells.store4 b at (cells.load4 b at + n);
+    paid
+  )
+
+// Flat memory and Wire v1 stream/check actions.
+// Returns (ok, lo, hi); ok = false means trap.
+let {pub} flat_act :=
+  | (b : bytes) (op x y high z : u32) : (bool, u32, u32) -> match op with
+    | 27 -> flat_load8 b x
+    | 28 -> flat_load32 b x
+    | 38 -> flat_load16 b x
+    | 39 -> flat_load64 b x
+    | 33 -> flat_store8 b x y
+    | 34 -> flat_store32 b x y
+    | 40 -> flat_store16 b x y
+    | 41 -> flat_store64 b x y high
+    | 42 -> flat_copy b x y z
+    | 43 -> flat_fill b x y z
+    | 29 -> (true, read 0, 0)
+    | 30 -> (true, room_left b, 0)
+    | 31 -> match x with
+      | 0 -> (false, 0, 0)
+      | _ -> (true, 0, 0)
+    | _  -> (
+      let _ := cells.store4 b req_written 1;
+      let _ := write (x % 256);
+      (true, 0, 0)
+    )
+
+let flat_load8 :=
+  | (b : bytes) (x : u32) : (bool, u32, u32) -> match flat_holds b x 1 with
+    | false -> (false, 0, 0)
+    | true  -> (true, get (b, flat_mem + x), 0)
+
+let flat_load16 :=
+  | (b : bytes) (x : u32) : (bool, u32, u32) -> match flat_holds b x 2 with
+    | false -> (false, 0, 0)
+    | true  -> (true, get (b, flat_mem + x) + 256 * get (b, flat_mem + x + 1), 0)
+
+let flat_load32 :=
+  | (b : bytes) (x : u32) : (bool, u32, u32) -> match flat_holds b x 4 with
+    | false -> (false, 0, 0)
+    | true  -> (true, cells.load4 b (flat_mem + x), 0)
+
+let flat_load64 :=
+  | (b : bytes) (x : u32) : (bool, u32, u32) -> match flat_holds b x 8 with
+    | false -> (false, 0, 0)
+    | true  -> (
+      let lo := cells.load4 b (flat_mem + x);
+      let hi := cells.load4 b (flat_mem + x + 4);
+      (true, lo, hi)
+    )
+
+let flat_store8 :=
+  | (b : bytes) (x y : u32) : (bool, u32, u32) -> match flat_holds b x 1 with
+    | false -> (false, 0, 0)
+    | true  -> (
+      let _ := put (b, flat_mem + x, y % 256);
+      (true, 0, 0)
+    )
+
+let flat_store16 :=
+  | (b : bytes) (x y : u32) : (bool, u32, u32) -> match flat_holds b x 2 with
+    | false -> (false, 0, 0)
+    | true  -> (
+      let _ := cells.store b (flat_mem + x) (y % 65536);
+      (true, 0, 0)
+    )
+
+let flat_store32 :=
+  | (b : bytes) (x y : u32) : (bool, u32, u32) -> match flat_holds b x 4 with
+    | false -> (false, 0, 0)
+    | true  -> (
+      let _ := cells.store4 b (flat_mem + x) y;
+      (true, 0, 0)
+    )
+
+let flat_store64 :=
+  | (b : bytes) (x y high : u32) : (bool, u32, u32) -> match flat_holds b x 8 with
+    | false -> (false, 0, 0)
+    | true  -> (
+      let _ := cells.store4 b (flat_mem + x) y;
+      let _ := cells.store4 b (flat_mem + x + 4) high;
+      (true, 0, 0)
+    )
+
+let flat_copy :=
+  | (b : bytes) (to from n : u32) : (bool, u32, u32) -> match flat_holds b to n with
+    | false -> (false, 0, 0)
+    | true  -> match flat_holds b from n with
+      | false -> (false, 0, 0)
+      | true  -> (
+        let _ := move_bytes b (flat_mem + to) (flat_mem + from) n;
+        (true, 0, 0)
+      )
+
+let flat_fill :=
+  | (b : bytes) (at v n : u32) : (bool, u32, u32) -> match flat_holds b at n with
+    | false -> (false, 0, 0)
+    | true  -> (
+      let _ := fill_bytes b (flat_mem + at) (flat_mem + at + n) (v % 256);
+      (true, 0, 0)
+    )
+
+// Overlapping-safe byte move (shared by flat copy and owned copy_at).
+let {pub} move_bytes :=
+  | (b : bytes) (to from n : u32) : u32 -> match from < to with
+    | true  -> move_down b to from n
+    | false -> cells.copy b from (from + n) to
+
+let move_down :=
+  | (b : bytes) (to from n : u32) : u32 -> match n with
+    | 0 -> 0
+    | _ -> (
+      let _ := put (b, to + n - 1, get (b, from + n - 1));
+      move_down b to from (n - 1)
+    )
+
+// Fill bytes [at .. stop) with a single byte value.
+let {pub} fill_bytes :=
+  | (b : bytes) (at stop byte : u32) : u32 -> match at = stop with
+    | true  -> 0
+    | false -> (
+      let _ := put (b, at, byte);
+      fill_bytes b (at + 1) stop byte
+    )

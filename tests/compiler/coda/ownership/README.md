@@ -1,10 +1,11 @@
-# F2 owned-memory verification suite
+# F2 owned-memory verification and evaluation suite
 
-[Suite 82](replay.lyr) verifies the standalone F2 owned-memory verifier
-([`//coda/ownership:verify`](../../../../coda/ownership/README.md)) against all
-fifteen scenarios `F2.01` through `F2.15` of
-[coda/.x/tests/ownership.md](../../../../coda/.x/tests/ownership.md), plus extra
-grant-coverage and multi-outcome controls.
+[Suite 82](replay.lyr) verifies both the standalone F2 owned-memory verifier
+([`//coda/ownership:verify`](../../../../coda/ownership/README.md)) and
+reference interpreter (`//coda/ownership:evaluate`) against all fifteen scenarios
+`F2.01` through `F2.15` of
+[coda/.x/tests/ownership.md](../../../../coda/.x/tests/ownership.md), plus
+execution, OOM, charge, bridge and trap controls.
 
 Each line of [cases.txt](cases.txt) has four columns:
 
@@ -19,8 +20,23 @@ NAME | MODULE | EXPECT_OWN | EXPECT_GRAPH
 - `EXPECT_GRAPH` is the exact refusal expected from Wire v1
   `coda/graph:verify`, ensuring Wire v1 readers continue to reject every F2 form.
 
-The suite also checks that `coda/examples/sum.json` is accepted by both
-verifiers, and builds three mutated copies of `coda/ownership:verify` (disabling
-linear double-use detection, writable call-argument aliasing detection, and
-observable event-order comparison) to prove that `f2_01_refuse`, `f2_07_refuse`
-and `f2_15_refuse` catch each weakened rule.
+Each line of [runs.txt](runs.txt) has four columns:
+
+```text
+NAME | MODULE | REQUEST | ANSWER
+```
+
+- Runs every accepted single-module F2 case (`f2_01_accept`–`f2_14_accept`,
+  `box_use_accept`), `coda/examples/sum.json`, and dedicated F2 execution
+  modules (`slot` loops, `alloc`/`free` generation reuse and OOM edges,
+  overlapping `copy_at`/`fill_at`/`address`, `copy_in`/`copy_out` flat-memory
+  bridge, `invoke`/`return_as`/`tail`, `spend`/`enter`/`leave`/`room`, stream
+  I/O, fuel exhaustion and explicit traps) through `//coda/ownership:evaluate`.
+
+The suite also confirms that `//coda/ownership:evaluate` refuses invalid F2
+modules before executing them, runs a bypassed-verifier mutant (`eval_unchecked`)
+to prove the runtime object table traps directly on generation mismatch,
+uninitialized reads, frame-exit `slot` escape, out-of-bounds offsets and
+misaligned accesses, and runs three weakened-verifier mutants (disabling linear
+double-use detection, writable call-argument aliasing detection, and observable
+event-order comparison).

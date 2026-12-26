@@ -1,6 +1,7 @@
-# Coda F2 owned-memory verifier
+# Coda F2 owned-memory verifier and interpreter
 
-Standalone verifier for the proposed F2 owned-memory profile defined in
+Standalone verifier (`verify`) and reference interpreter (`evaluate`) for the
+proposed F2 owned-memory profile defined in
 [ownership.md](../.x/spec/ownership.md), [memory.md](../.x/spec/memory.md),
 [instructions.md](../.x/spec/instructions.md#6-owned-memory) and
 [types.md](../.x/spec/types.md#31-grants-in-a-type).
@@ -12,11 +13,14 @@ untouched and continue to refuse every F2 form.
 
 ```sh
 lyr build //coda/ownership:verify --profile release
+lyr build //coda/ownership:evaluate --profile release
 .work/release/coda+ownership/verify < tests/compiler/coda/ownership/modules/f2_01_accept.json
+{ echo '100 f2_01 42'; cat tests/compiler/coda/ownership/modules/f2_01_accept.json; } | \
+  .work/release/coda+ownership/evaluate
 ```
 
-A valid module exits with status `0` and silent stdout. A refused module prints
-one diagnostic line on stdout and exits with status `1`:
+A valid module exits `verify` with status `0` and silent stdout. A refused
+module prints one diagnostic line on stdout and exits with status `1`:
 
 - `P<n>@<offset>`: JSON syntax, schema, spelling or size-limit refusal.
 - `G<n>@<fn>.<block>.<inst>`: CFG, dominance, type, arity, switch or outcome refusal.
@@ -50,6 +54,30 @@ Both `before` and `after` are verified in full as F2 modules, exports are
 matched, and per-function observable event sequences are compared in program
 order.
 
+## Reference interpreter (`//coda/ownership:evaluate`)
+
+`evaluate` reads a single request line followed by a single F2 module JSON and
+optional program stdin bytes:
+
+```text
+FUEL[/UNITS][@ALLOCS] EXPORT [ARG...]
+```
+
+- Always runs the F2 verifier first and refuses invalid modules with `P`/`G`/`F`
+  diagnostics before executing.
+- Tracks runtime object identity, monotonic generation counters (reusing freed
+  `alloc` slots with strictly higher generations), frame-scoped `slot`
+  invalidation on frame exit, byte-level initialization bitmaps, exact bounds,
+  natural alignment, and little-endian byte storage.
+- Optional `/UNITS` limits `spend` units (`exhausted`), and optional `@ALLOCS`
+  limits successful `alloc` calls to exercise OOM failure edges deterministically.
+- Linear/pointer entry parameters (`state`, `own`, `ptr`) take 0 scalar words on
+  the request line; entry `ptr` objects and initial `r`/`rw` bytes are
+  synthesized from the export's declared `state`/`own` signature.
+- Reports `return <words...>`, `return_as <k> <words...>`, `trap`, `exhausted`,
+  `inconclusive fuel`, `inconclusive room`, or `inconclusive import`, plus
+  `spent <n>` when `spend` units were consumed.
+
 ## Files
 
 | File | Role |
@@ -63,7 +91,10 @@ order.
 | [objects.lyr](objects.lyr), [grants.lyr](grants.lyr), [loans.lyr](loans.lyr) | Objects, generations, grant sets, `split`/`merge`, access checks and call loans |
 | [paths.lyr](paths.lyr), [endings.lyr](endings.lyr), [rules.lyr](rules.lyr) | Linear token availability, CFG joins/loops, branch facts, endings and instruction rules |
 | [events.lyr](events.lyr) | Observable event extraction and comparison for transformation pairs (`F2.15`) |
-| [verify_main.lyr](verify_main.lyr) | `//coda/ownership:verify` entry point |
+| [rt_state.lyr](rt_state.lyr), [rt_num.lyr](rt_num.lyr) | Runtime arena layout, flat memory/stream/charge actions and Wire v1 integer arithmetic |
+| [rt_objs.lyr](rt_objs.lyr) | Runtime object table, monotonic generations, slot reuse, init bitmap and owned ops |
+| [rt_req.lyr](rt_req.lyr), [rt_run.lyr](rt_run.lyr) | Request parser, entry object synthesis, function linker and F2 stepping interpreter |
+| [verify_main.lyr](verify_main.lyr), [eval_main.lyr](eval_main.lyr) | `//coda/ownership:verify` and `//coda/ownership:evaluate` entry points |
 
 See [Suite 82](../../tests/compiler/coda/ownership/README.md) for all 15
-`F2.01`–`F2.15` scenarios and mutant controls.
+`F2.01`–`F2.15` scenarios, runtime evaluation tables and mutant controls.
