@@ -1,9 +1,13 @@
 // The input and the output of a program go through buffers of 16 KiB below its
 // memory. The two routines for one byte take or give it in x15, and change no
-// other register than x15 to x17. So no value has to move for them.
+// other register than x15 to x17. So no value has to move for them. The one for
+// many bytes takes stream, address and count in x15, x16 and x17, and leaves
+// the answer in x15.
 //
 // Each routine has its rare parts in front, so all branches go back. A name
 // of a part here is the place behind the code of the part before it.
+let env.package.graph.places
+
 let env.package.graph.cells
 
 let env.package.arch.bank
@@ -46,7 +50,7 @@ let {pub} begin :=
 
 let {pub} routines :=
   | (b : bytes) (to : u32) : u32 ->
-    flush b to |> input b |> output b |> ranges.routines b
+    flush b to |> input b |> output b |> ranges.routines b |> send b |> stop b
 
 // Write all bytes that wait. It may change x0 to x17. If the system does not
 // take them, the program ends at once.
@@ -121,6 +125,41 @@ let output :=
       |> encoder.compare b 1 16 17
       |> branches.back b (branches.jump_if encoder.equal) full
       |> encoder.return b
+  )
+
+// Give bytes from the memory to a stream, behind all that wait: stream in byte,
+// address in bank.spare and count in bank.other. Leave the answer in byte.
+let send :=
+  | (b : bytes) (to : u32) : u32 -> (
+    let pages := cells.load4 b places.memory;
+    let _     := cells.store4 b tables.send to;
+    aside b frame.saving to
+      |> encoder.push_two b byte bank.spare 4
+      |> encoder.store b bank.other encoder.stack 2
+      |> jumps.to_known b branches.call tables.flush
+      |> encoder.load b 2 encoder.stack 2
+      |> encoder.pop_two b 0 1 4
+      |> encoder.add b 1 16 1 2
+      |> encoder.literal b 17 (65536 * pages) (pages / 65536)
+      |> encoder.compare b 1 16 17
+      |> jumps.to_known b (branches.jump_if encoder.above) tables.broken
+      |> encoder.add b 1 1 1 bank.memory
+      |> calls.choose b calls.write_some
+      |> calls.enter  b calls.write_some
+      |> encoder.lower_half b byte 0
+      |> aside b frame.restoring
+      |> encoder.return b
+  )
+
+// End with the low byte of the status in byte.
+let stop :=
+  | (b : bytes) (to : u32) : u32 -> (
+    let _ := cells.store4 b tables.stop to;
+    encoder.push_two b byte byte 2 to
+      |> jumps.to_known b branches.call tables.flush
+      |> encoder.pop_two b 0 16 2
+      |> encoder.keep_bits b 0 0 0 8
+      |> jumps.to_known b branches.jump tables.leave
   )
 
 // Put x0 to x14 and x30 on the stack, or take them back.

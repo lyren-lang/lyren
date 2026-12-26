@@ -69,10 +69,11 @@ let {pub} print :=
   | (b : bytes) (stop : u32) : u32 -> (
     let count  := cells.load b places.export_count;
     let called := calls.count b;
+    let needs  := calls.needed_count b;
     let length := stop - places.other_code;
     let _      := segment length called;
     let _      := system 0;
-    let _      := tables b (header_size + length + 8 * called) count called;
+    let _      := tables b (header_size + length + 8 * called) count needs;
     let _      := code b places.other_code stop;
     let _      := relocations b count called;
     let _      := symbols b 0 count 1 |> needed b 0 called;
@@ -129,19 +130,19 @@ let system :=
 // Where the symbols and their names are. All of them are visible from
 // outside, first those that are defined here.
 let tables :=
-  | (b : bytes) (at count called : u32) : u32 -> (
+  | (b : bytes) (at count needs : u32) : u32 -> (
     let _ := word 2;
     let _ := word 24;
     let _ := word at;
-    let _ := word (count + called);
-    let _ := word (at + 16 * (count + called));
-    let _ := spelling_size b 0 count 1 |> needed_size b 0 called |> word;
+    let _ := word (count + needs);
+    let _ := word (at + 16 * (count + needs));
+    let _ := spelling_size b 0 count 1 |> needed_size b 0 (calls.count b) |> word;
     let _ := word 11;
     let _ := word 80;
     let _ := words 0 3;
     let _ := word count;
     let _ := word count;
-    let _ := word called;
+    let _ := word needs;
     words 0 12
   )
 
@@ -199,31 +200,37 @@ let spellings :=
 let needed_size :=
   | (b : bytes) (k called total : u32) : u32 -> match k with
     | _ when k = called -> total
-    | _ -> (
-      let n := calls.letters b k + 2;
-      needed_size b (k + 1) called (total + n)
-    )
+    | _ -> match calls.is_first b k with
+      | false -> needed_size b (k + 1) called total
+      | true  -> (
+        let n := calls.letters b k + 2;
+        needed_size b (k + 1) called (total + n)
+      )
 
 // A symbol without an address, which the linker has to find.
 let needed :=
   | (b : bytes) (k called name : u32) : u32 -> match k with
     | _ when k = called -> 0
-    | _ -> (
-      let _ := word name;
-      let _ := word 1;
-      let _ := long 0;
-      needed b (k + 1) called (name + calls.letters b k + 2)
-    )
+    | _ -> match calls.is_first b k with
+      | false -> needed b (k + 1) called name
+      | true  -> (
+        let _ := word name;
+        let _ := word 1;
+        let _ := long 0;
+        needed b (k + 1) called (name + calls.letters b k + 2)
+      )
 
 let needed_spellings :=
   | (b : bytes) (k called : u32) : u32 -> match k with
     | _ when k = called -> 0
-    | _ -> (
-      let _ := write 95;
-      let _ := calls.show b k;
-      let _ := write 0;
-      needed_spellings b (k + 1) called
-    )
+    | _ -> match calls.is_first b k with
+      | false -> needed_spellings b (k + 1) called
+      | true  -> (
+        let _ := write 95;
+        let _ := calls.show b k;
+        let _ := write 0;
+        needed_spellings b (k + 1) called
+      )
 
 // The linker puts the distance into the branch at an offset. It wants the last
 // one first.
@@ -233,6 +240,6 @@ let relocations :=
     | _ -> (
       let k := called - 1;
       let _ := calls.offset b k |> word;
-      let _ := word (macos.call_row + count + k);
+      let _ := word (macos.call_row + count + calls.symbol b k);
       relocations b count k
     )

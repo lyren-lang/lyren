@@ -221,10 +221,12 @@ is a literal is compared when the code is written. A `check` right behind its co
 flags.
 
 [streams.lyr](streams.lyr) has a routine that takes one byte of the input and
-one that gives a byte to the output. Each has a buffer of 16 KiB. The routines
-change no other register than x15 to x17, so a value can stay in x0 to x14. The
-output goes out before the program waits for more input, and at the end. An
-input that has ended is not asked again.
+one that gives a byte to the output, as well as the routines for `send` and
+`stop`. Each buffer has 16 KiB. The routines change no other register than x15
+to x17, so a value can stay in x0 to x14. The output goes out before the
+program waits for more input, before `send`, and at the end. An input that has
+ended is not asked again. A program that uses `send` leaves the broken-pipe
+signal as it is.
 
 ### Wide accesses and ranges
 
