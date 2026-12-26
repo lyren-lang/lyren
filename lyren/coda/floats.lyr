@@ -10,77 +10,13 @@
 
 let flt_work_limit := 1000000
 
-// Emit a Coda F1 constant for a numeral node at strict f32 or f64 type ty.
-let lower_float_numeral :=
-  | (b e f : bytes) (node ty at : u32) : u32 -> (
-    let word := match coda_is_f32 e ty with
-      | true  -> 58
-      | false -> 59;
-    lower_float_numeral_word b e f node word at
-  )
-
-let lower_float_numeral_word :=
-  | (b e f : bytes) (node word at : u32) : u32 -> (
-    let number := unsigned_number b node;
-    let start  := node_start b number;
-    let width  := node_end b number - start;
-    let _      := store_word f flt_word_off word;
-    let _      := store_word f flt_err_off  0;
-    let _      := match long_work f (width * width / 32) start with
-      | true  -> read_literal b f node number
-      | false -> 0;
-    match load_word f flt_err_off with
-      | 0 -> (
-        let lo := load_word f flt_lo_off;
-        let hi := load_word f flt_hi_off;
-        match word with
-          | 58 -> emit_const_f32 e f lo    at
-          | _  -> emit_const_f64 e f lo hi at
-      )
-      | _ -> exhausted e limit_steps at
-  )
-
-// Callbacks required by lyren/interpret/literals.lyr.
-let float_shape :=
-  | (word : u32) : (u32, u32) -> match word with
-    | 58 -> (8,  24)
-    | _  -> (11, 53)
-
-let long_work :=
-  | (f : bytes) (count at : u32) : bool -> (
-    let used := load_word f flt_work_off + count / 25 + 1;
-    let _    := store_word f flt_work_off used;
-    match flt_work_limit < used with
-      | true  -> (
-        let _ := store_word f flt_err_off 1;
-        false
-      )
-      | false -> load_word f flt_err_off = 0
-  )
-
-let new_literal :=
-  | (b f : bytes) (numeral : u32) (words : (u32, u32, u32, u32))
-    (exponent : u32) : u32 -> (
-    let (high, second, third, last) := words;
-    let low  := jammed second (jammed third last);
-    let word := load_word f flt_word_off;
-    let kept := match true with
-      | _ when exponent < one_exponent - 20000 -> one_exponent - 20000
-      | _ when one_exponent + 20000 < exponent -> one_exponent + 20000
-      | _                                      -> exponent;
-    let (exponents, _) := float_shape word;
-    let one            := float_offset + power_of_two (exponents - 1) - 1;
-    let (upper, under) := match high with
-      | 0 -> (0, 0)
-      | _ -> rounded_words word high low (one + kept - one_exponent);
-    let sign := match node_kind b numeral = tree_prefix with
-      | true  -> 2147483648
-      | false -> 0;
-    let (lowest, highest) := match word with
-      | 58 -> (under + sign, 0)
-      | _  -> (under, upper + sign);
-    let _ := store_word f flt_lo_off lowest;
-    store_word f flt_hi_off highest
+// Lower float division `/`.
+let lower_fdiv :=
+  | (b e f : bytes) (node left right at : u32) : (u32, u32) -> (
+    let ty := coda_node_type b e node;
+    match coda_is_float e ty with
+      | false -> (unsupported e missing_expression at, 0)
+      | true  -> lower_float_arith b e f left right op_fdiv at
   )
 
 // Lower float arithmetic: +, -, *, /.
@@ -94,15 +30,6 @@ let lower_float_arith :=
     let vl := lower_scalar b e f left  at;
     let vr := lower_scalar b e f right at;
     ir_vlist_one e f (emit_binary e f fop vl vr at) at
-  )
-
-// Lower float division `/`.
-let lower_fdiv :=
-  | (b e f : bytes) (node left right at : u32) : (u32, u32) -> (
-    let ty := coda_node_type b e node;
-    match coda_is_float e ty with
-      | false -> (unsupported e missing_expression at, 0)
-      | true  -> lower_float_arith b e f left right op_fdiv at
   )
 
 // Lower float ordering comparisons: mode 0 (<), 1 (>), 2 (<=), 3 (>=).
@@ -243,3 +170,76 @@ let lower_float_to_int_emit :=
       | false -> op_to_u;
     ir_vlist_one e f (emit_typed_unary e f op dst_k v at) at
   )
+
+// Emit a Coda F1 constant for a numeral node at strict f32 or f64 type ty.
+let lower_float_numeral :=
+  | (b e f : bytes) (node ty at : u32) : u32 -> (
+    let word := match coda_is_f32 e ty with
+      | true  -> 58
+      | false -> 59;
+    lower_float_numeral_word b e f node word at
+  )
+
+let lower_float_numeral_word :=
+  | (b e f : bytes) (node word at : u32) : u32 -> (
+    let number := unsigned_number b node;
+    let start  := node_start b number;
+    let width  := node_end b number - start;
+    let _      := store_word f flt_word_off word;
+    let _      := store_word f flt_err_off  0;
+    let _      := match long_work f (width * width / 32) start with
+      | true  -> read_literal b f node number
+      | false -> 0;
+    match load_word f flt_err_off with
+      | 0 -> (
+        let lo := load_word f flt_lo_off;
+        let hi := load_word f flt_hi_off;
+        match word with
+          | 58 -> emit_const_f32 e f lo    at
+          | _  -> emit_const_f64 e f lo hi at
+      )
+      | _ -> exhausted e limit_steps at
+  )
+
+// Callbacks required by lyren/interpret/literals.lyr.
+let long_work :=
+  | (f : bytes) (count at : u32) : bool -> (
+    let used := load_word f flt_work_off + count / 25 + 1;
+    let _    := store_word f flt_work_off used;
+    match flt_work_limit < used with
+      | true  -> (
+        let _ := store_word f flt_err_off 1;
+        false
+      )
+      | false -> load_word f flt_err_off = 0
+  )
+
+let new_literal :=
+  | (b f : bytes) (numeral : u32) (words : (u32, u32, u32, u32))
+    (exponent : u32) : u32 -> (
+    let (high, second, third, last) := words;
+    let low  := jammed second (jammed third last);
+    let word := load_word f flt_word_off;
+    let kept := match true with
+      | _ when exponent < one_exponent - 20000 -> one_exponent - 20000
+      | _ when one_exponent + 20000 < exponent -> one_exponent + 20000
+      | _                                      -> exponent;
+    let (exponents, _) := float_shape word;
+    let one            := float_offset + power_of_two (exponents - 1) - 1;
+    let (upper, under) := match high with
+      | 0 -> (0, 0)
+      | _ -> rounded_words word high low (one + kept - one_exponent);
+    let sign := match node_kind b numeral = tree_prefix with
+      | true  -> 2147483648
+      | false -> 0;
+    let (lowest, highest) := match word with
+      | 58 -> (under + sign, 0)
+      | _  -> (under, upper + sign);
+    let _ := store_word f flt_lo_off lowest;
+    store_word f flt_hi_off highest
+  )
+
+let float_shape :=
+  | (word : u32) : (u32, u32) -> match word with
+    | 58 -> (8,  24)
+    | _  -> (11, 53)
