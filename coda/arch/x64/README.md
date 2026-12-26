@@ -111,7 +111,9 @@ choice of registers for floats could save.
 
 - A program starts with `ldmxcsr`. It rounds to nearest, keeps subnormal numbers and faults
   at nothing, whatever the system had set. Linux gives this register back as it was. A
-  [function of C](../../system/README.md#functions-of-c) runs with what its runtime had set.
+  [function of C](../../system/README.md#functions-of-c) runs with what its runtime had set,
+  gets its first eight floats in `xmm0` to `xmm7` and further ones on the stack, and
+  returns a float in `xmm0`.
 - The processor hands on the bits of a NaN that goes in, and one that it makes has a sign.
   So a comparison of the result with itself follows, and a NaN becomes the one of the format.
 - `ucomisd` calls two floats equal if one is a NaN. The predicates of `cmpsd` do not.

@@ -66,3 +66,41 @@ int64_t coda_tenth(void) {
   union { double number; int64_t bits; } tenth = {one / ten};
   return tenth.bits;
 }
+
+float coda_f32(float x) { return x; }
+
+double coda_f64(double x) { return x; }
+
+float coda_t32(void) {
+  volatile float one = 1, ten = 10;
+  return one / ten;
+}
+
+double coda_t64(void) {
+  volatile double one = 1, ten = 10;
+  return one / ten;
+}
+
+// Ten floats fill all eight float registers and put two on the stack.
+float coda_ten(float a, float b, float c, float d, float e, float f, float g, float h,
+               float i, float j) {
+  volatile _Alignas(16) uint8_t part[16];
+  uintptr_t at = (uintptr_t)part;
+  __asm__("" : "+r"(at));
+  if (at % 16) return 0;
+  return a + 2 * b + 3 * c + 5 * d + 7 * e + 11 * f + 13 * g + 17 * h + 19 * i + 23 * j;
+}
+
+// Mixed words, narrow types, floats and a range across registers and the stack.
+double coda_floats(float f0, double f1, float f2, double f3, int32_t i0, int64_t i1,
+                   int32_t i2, int32_t i3, float f4, double f5, float f6, double f7,
+                   int32_t i4, int32_t i5, int8_t i6, int32_t i7, float f8, int8_t i8,
+                   float f9, int16_t i9, double f10, float f11, const uint8_t *buf) {
+  volatile _Alignas(16) uint8_t part[16];
+  uintptr_t at = (uintptr_t)part;
+  __asm__("" : "+r"(at));
+  if (at % 16) return 0;
+  return f0 + 2 * f1 + 3 * f2 + 5 * f3 + 7 * i0 + 11 * i1 + 13 * i2 + 17 * i3 + 19 * f4 +
+         23 * f5 + 29 * f6 + 31 * f7 + 37 * i4 + 41 * i5 + 43 * i6 + 47 * i7 + 53 * f8 +
+         59 * i8 + 61 * f9 + 67 * i9 + 71 * f10 + 73 * f11 + 79 * buf[0];
+}

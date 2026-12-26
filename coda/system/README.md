@@ -128,9 +128,10 @@ The bridge does the [steps from above](#imports) with these differences:
 
 - The function gets its inputs and gives its result as the C compiler of the system
   expects. A function has to be declared in C with the types of the import. An `s8` is an
-  `int8_t`, a `u16` is a `uint16_t`, a range is a pointer, and an `i32` or `i64` can have a
-  sign or none. On macOS the inputs without a register are packed, so the widths matter
-  there also for those.
+  `int8_t`, a `u16` is a `uint16_t`, a range is a pointer, an `f32` is a `float`, an `f64`
+  is a `double`, and an `i32` or `i64` can have a sign or none. On macOS the inputs without
+  a register are packed by their natural width, including `f32` (4 bytes) and `f64` (8
+  bytes). Floats pass all of their bits unchanged across the boundary.
 - It runs on the stack with which the system started the program, and not on that of the
   module. So neither one is a limit for the other.
 - It rounds floats as the runtime of C does, and the module does not.
@@ -148,7 +149,6 @@ Some modules get no program:
 | --- | --- |
 | `unsupported import that can call back` | The reach is `"all"`. A program has no export that foreign code could call within its instance |
 | `unsupported import of main` | The program defines this symbol itself |
-| `unsupported type` | An input or the result is a float |
 | `unsupported import of a service beside C` | On Linux, the module also imports a [service of the process](../graph/imports.md#services-of-the-process). Those read the arguments where the system leaves them, and the runtime of C promises no such place |
 | `unsupported import without a bound for its stack` | On Linux, the module has a `room`. Such a program only starts if its stack [cannot be full](../machine/README.md#the-bound-of-the-stack), and nothing shows how much a function of C takes |
 | `unsupported size` | The program has more than 140 places for a linker. Each import takes one, and the program some more of its own |

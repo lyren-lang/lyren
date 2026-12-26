@@ -47,11 +47,11 @@ let {pub} call_kind  := 4
 // that goes on the other stack, twice if the number of words there would be odd.
 let {pub} bridge :=
   | (b : bytes) (n at to : u32) : u32 -> (
-    let seen := foreign.seen b at;
-    let over := match seen < in_registers with
-      | true  -> 0
-      | false -> seen - in_registers;
-    let kept := bridges.open b at (imports.inputs b at) to
+    let count := imports.inputs b at;
+    let seen  := foreign.seen b at;
+    let (ints, reals) := counts b at 0 count 0 0;
+    let over  := beyond ints int_registers + beyond reals float_registers;
+    let kept  := bridges.open b at count to
       |> encoder.move b 1 bank.spare encoder.stack
       |> encoder.load b 1 encoder.stack (encoder.fixed layout.outer_stack)
       |> encoder.load_control b (encoder.fixed layout.outer_control)
@@ -59,8 +59,8 @@ let {pub} bridge :=
     let even := match over % 2 with
       | 0 -> encoder.push b bank.spare kept
       | _ -> kept;
-    others b seen over even
-      |> registers b seen (seen - over)
+    others b at count seen seen ints reals even
+      |> registers b at 0 count seen 0 0 0
       |> encoder.literal b encoder.rax 0 0
       |> encoder.byte b 232
       |> encoder.word b 0
@@ -72,23 +72,78 @@ let {pub} bridge :=
       |> encoder.return b
   )
 
-let in_registers := 6
+let int_registers   := 6
 
-// The last inputs, the very last one first. Each takes eight bytes.
+let float_registers := 8
+
+let beyond :=
+  | (n limit : u32) : u32 -> match n < limit with
+    | true  -> 0
+    | false -> n - limit
+
+let counts :=
+  | (b : bytes) (at k count ints reals : u32) : (u32, u32) -> match k with
+    | _ when k = count -> (ints, reals)
+    | _ -> match foreign.form_of b at k with
+      | foreign.hidden     -> counts b at (k + 1) count ints reals
+      | foreign.floating _ -> counts b at (k + 1) count ints (reals + 1)
+      | foreign.whole      -> counts b at (k + 1) count (ints + 1) reals
+      | foreign.signed   _ -> counts b at (k + 1) count (ints + 1) reals
+      | foreign.unsigned _ -> counts b at (k + 1) count (ints + 1) reals
+      | foreign.range      -> counts b at (k + 1) count (ints + 1) reals
+
+// The inputs without a register, the very last one first. Each takes eight bytes.
 let others :=
-  | (b : bytes) (seen left to : u32) : u32 -> match left with
+  | (b : bytes) (at left seen j ints reals to : u32) : u32 -> match left with
     | 0 -> to
-    | _ ->
-      encoder.push_from b (encoder.at (bank.spare, 8 * (seen - in_registers - left))) to
-        |> others b seen (left - 1)
+    | _ -> match foreign.form_of b at (left - 1) with
+      | foreign.hidden -> others b at (left - 1) seen j ints reals to
+      | foreign.floating _ -> (
+        let next := match float_registers < reals with
+          | true  -> encoder.push_from b (encoder.at (bank.spare, 8 * (seen - j))) to
+          | false -> to;
+        others b at (left - 1) seen (j - 1) ints (reals - 1) next
+      )
+      | foreign.whole      -> other_int b at left seen j ints reals to
+      | foreign.signed   _ -> other_int b at left seen j ints reals to
+      | foreign.unsigned _ -> other_int b at left seen j ints reals to
+      | foreign.range      -> other_int b at left seen j ints reals to
+
+let other_int :=
+  | (b : bytes) (at left seen j ints reals to : u32) : u32 -> (
+    let next := match int_registers < ints with
+      | true  -> encoder.push_from b (encoder.at (bank.spare, 8 * (seen - j))) to
+      | false -> to;
+    others b at (left - 1) seen (j - 1) (ints - 1) reals next
+  )
 
 let registers :=
-  | (b : bytes) (seen left to : u32) : u32 -> match left with
-    | 0 -> to
-    | _ ->
-      encoder.load b 1 (input_of (left - 1))
-        (encoder.at (bank.spare, 8 * (seen - left))) to
-        |> registers b seen (left - 1)
+  | (b : bytes) (at k count seen j ints reals to : u32) : u32 -> match k with
+    | _ when k = count -> to
+    | _ -> match foreign.form_of b at k with
+      | foreign.hidden -> registers b at (k + 1) count seen j ints reals to
+      | foreign.floating type -> (
+        let next := match reals < float_registers with
+          | true  ->
+            encoder.load_float b type reals
+              (encoder.at (bank.spare, 8 * (seen - 1 - j))) to
+          | false -> to;
+        registers b at (k + 1) count seen (j + 1) ints (reals + 1) next
+      )
+      | foreign.whole      -> register_int b at k count seen j ints reals to
+      | foreign.signed   _ -> register_int b at k count seen j ints reals to
+      | foreign.unsigned _ -> register_int b at k count seen j ints reals to
+      | foreign.range      -> register_int b at k count seen j ints reals to
+
+let register_int :=
+  | (b : bytes) (at k count seen j ints reals to : u32) : u32 -> (
+    let next := match ints < int_registers with
+      | true  ->
+        encoder.load b 1 (input_of ints)
+          (encoder.at (bank.spare, 8 * (seen - j - 1))) to
+      | false -> to;
+    registers b at (k + 1) count seen (j + 1) (ints + 1) reals next
+  )
 
 // A call of the system has another register for the fourth input.
 let input_of :=
@@ -102,6 +157,7 @@ let given :=
     | foreign.half         -> encoder.move b 0 encoder.rax encoder.rax to
     | foreign.with_sign  n -> shifted b encoder.signed_right n to
     | foreign.with_zeros n -> shifted b encoder.right n to
+    | foreign.as_float   t -> encoder.float_bits b t encoder.rax 0 to
 
 let shifted :=
   | (b : bytes) (way n to : u32) : u32 ->

@@ -1,9 +1,10 @@
 // The code between a call of an import and a function of C on macOS. A function of the
 // module calls it like any other one.
 //
-// The first eight inputs go into x0 to x7. The others stand on the stack, and each
-// takes only as many bytes as it has there and starts at a multiple of them. So the
-// system of Apple differs here from Linux, where each takes eight.
+// The first eight words go into x0 to x7 and the first eight floats into s0 or d0 to s7
+// or d7. The others stand on the stack, and each takes only as many bytes as it has
+// there and starts at a multiple of them. So the system of Apple differs here from
+// Linux, where each takes eight.
 //
 // The function of C runs on the stack that the program was started with, below the
 // frame of the entry. Nobody knows how much it takes. That stack has the size that the
@@ -25,12 +26,12 @@ let {pub} bridge :=
   | (b : bytes) (n at to : u32) : u32 -> (
     let seen  := foreign.seen b at;
     let count := imports.inputs b at;
-    let words := (behind b at 0 count 0 0 + 15) / 16 * 2;
+    let words := (behind b at 0 count 0 0 0 + 15) / 16 * 2;
     handed.open b at count to
       |> encoder.add_number b 1 bank.spare encoder.stack 0
       |> encoder.sub_number b 1 encoder.stack 29 (bank.word * (words + 2))
       |> encoder.store b bank.spare encoder.stack words
-      |> hand b at 0 count 0 0
+      |> hand b at 0 count 0 0 0 0
       |> calls.enter_import b n
       |> encoder.load b bank.spare encoder.stack words
       |> encoder.add_number b 1 encoder.stack bank.spare 0
@@ -41,38 +42,73 @@ let {pub} bridge :=
 let in_registers := 8
 
 // How many bytes the inputs without a register take, if `filled` are full in front of
-// input k and foreign code gets j others before it.
+// input k and foreign code gets `ints` words and `reals` floats before it.
 let behind :=
-  | (b : bytes) (at k count j filled : u32) : u32 -> match k with
+  | (b : bytes) (at k count ints reals filled : u32) : u32 -> match k with
     | _ when k = count -> filled
-    | _ -> (
-      let width := foreign.width_of b at k;
-      match width with
-        | 0 -> behind b at (k + 1) count j filled
-        | _ when j < in_registers -> behind b at (k + 1) count (j + 1) filled
-        | _ -> aligned filled width + width |> behind b at (k + 1) count (j + 1)
-    )
+    | _ -> match foreign.form_of b at k with
+      | foreign.hidden -> behind b at (k + 1) count ints reals filled
+      | foreign.floating _ -> (
+        let width := foreign.width_of b at k;
+        match reals < in_registers with
+          | true  -> behind b at (k + 1) count ints (reals + 1) filled
+          | false ->
+            aligned filled width + width
+              |> behind b at (k + 1) count ints (reals + 1)
+      )
+      | foreign.whole      -> behind_int b at k count ints reals filled
+      | foreign.signed   _ -> behind_int b at k count ints reals filled
+      | foreign.unsigned _ -> behind_int b at k count ints reals filled
+      | foreign.range      -> behind_int b at k count ints reals filled
+
+let behind_int :=
+  | (b : bytes) (at k count ints reals filled : u32) : u32 ->
+    match ints < in_registers with
+      | true  -> behind b at (k + 1) count (ints + 1) reals filled
+      | false -> (
+        let width := foreign.width_of b at k;
+        aligned filled width + width |> behind b at (k + 1) count (ints + 1) reals
+      )
 
 let aligned :=
   | (n width : u32) : u32 -> (n + width - 1) / width * width
 
 // The word j of what the bridge has kept is the one for this input.
 let hand :=
-  | (b : bytes) (at k count j filled to : u32) : u32 -> match k with
+  | (b : bytes) (at k count j ints reals filled to : u32) : u32 -> match k with
     | _ when k = count -> to
-    | _ -> (
-      let width := foreign.width_of b at k;
-      match width with
-        | 0 -> hand b at (k + 1) count j filled to
-        | _ when j < in_registers ->
-          encoder.load b j bank.spare j to |> hand b at (k + 1) count (j + 1) filled
-        | _ -> (
-          let from := aligned filled width;
+    | _ -> match foreign.form_of b at k with
+      | foreign.hidden -> hand b at (k + 1) count j ints reals filled to
+      | foreign.floating type -> match reals < in_registers with
+        | true  ->
+          encoder.load b bank.other bank.spare j to
+            |> encoder.load_float b type reals bank.other
+            |> hand b at (k + 1) count (j + 1) ints (reals + 1) filled
+        | false -> (
+          let width := foreign.width_of b at k;
+          let from  := aligned filled width;
           encoder.load b bank.other bank.spare j to
             |> store b width (from / width) bank.other
-            |> hand b at (k + 1) count (j + 1) (from + width)
+            |> hand b at (k + 1) count (j + 1) ints (reals + 1) (from + width)
         )
-    )
+      | foreign.whole      -> hand_int b at k count j ints reals filled to
+      | foreign.signed   _ -> hand_int b at k count j ints reals filled to
+      | foreign.unsigned _ -> hand_int b at k count j ints reals filled to
+      | foreign.range      -> hand_int b at k count j ints reals filled to
+
+let hand_int :=
+  | (b : bytes) (at k count j ints reals filled to : u32) : u32 ->
+    match ints < in_registers with
+      | true  ->
+        encoder.load b ints bank.spare j to
+          |> hand b at (k + 1) count (j + 1) (ints + 1) reals filled
+      | false -> (
+        let width := foreign.width_of b at k;
+        let from  := aligned filled width;
+        encoder.load b bank.other bank.spare j to
+          |> store b width (from / width) bank.other
+          |> hand b at (k + 1) count (j + 1) (ints + 1) reals (from + width)
+      )
 
 // The register comes as a later parameter, since suite 72 takes a constant behind the
 // state in a call of store_half for a place of the state.
@@ -91,3 +127,4 @@ let given :=
       encoder.shl_number b 0 0 0 n to |> encoder.shr_s_number b 0 0 0 n
     | foreign.with_zeros n ->
       encoder.shl_number b 0 0 0 n to |> encoder.shr_u_number b 0 0 0 n
+    | foreign.as_float type -> encoder.float_bits b type 0 0 to

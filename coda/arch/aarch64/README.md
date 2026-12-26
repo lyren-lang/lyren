@@ -49,7 +49,10 @@ keeps is changed. That costs moves which a choice of registers for floats could 
 - `fpcr` says how the processor rounds, whether it keeps subnormal numbers and whether an
   operation may fault. A program for Linux sets it to zero where it starts. For macOS an
   entry and a program keep the one of their caller in their [frame](frame.lyr) and give it
-  back. A function of the system runs with that one too.
+  back. A function of the system or of C runs with that one too; a
+  [function of C](../../system/README.md#functions-of-c) gets its first eight floats in
+  `s0` or `d0` to `s7` or `d7`, further ones packed on the stack, and returns a float in
+  `s0` or `d0`.
 - The processor hands on the bits of a NaN that goes in. So a comparison of the result with
   itself follows, and a NaN becomes the one of the format.
 - `fcvtzu` and `fcvtzs` take the nearest word if the float has none. So the number without
