@@ -9,6 +9,7 @@ say of them. The expected events and values come from the rules of
 | --- | --- | --- |
 | vector_words | Two calls push two words each through a loan, which grows it to 1, 2 and 4, a write reads another element and a fifth push gives the capacity 8. | `r+[8]`, `r-[4]`, `log 5 of 8, 9`, `value 250263001` |
 | vector_appended | Slices of octet pairs and of records behind a buffer, which grows to what they need or to twice the slots. The third part finds no room, and the vector keeps what it has. | `r+[2]`, `r+[4]`, `r+[8]`, `q![8]`, `value ((60000, 5, 60000, 6), (0, 0, 1), pair (key 4294967299, last false), true)` |
+| vector_truncated | Boxes and records with texts behind the first go, the last one first, and their slots serve the next push. A length behind the last changes nothing. | `heap-9`, `heap-8`, `heap+4`, `q![4]`, `value ((3, 1), 4, 2, (2, 4, 2), 0)` |
 | vector_wide | Records of six words move when the buffer grows, the third push gives its record back, and a write replaces the first one. | `r![4]`, `value ((4294967299, "w", some 4), 3)` |
 | vector_owned | A write drops the old leaf, a refused push drops the new one, and the end drops the rest from the last to the first. The elements come from another arena than the buffer. | `s-1`, `r![4]`, `s-5`, `s-N`, `s-3`, `s-2`, `s-4`, `r-[2]` |
 | vector_moves | Vectors of cells as results, inputs, arms and values without a name, each dropped once. | each `r+[2]` has its `r-[2]`, `value 222` |

@@ -74,6 +74,10 @@ value (2, 2, 7, 11)
   nothing, and `_` neither.
 - **Taking.** `vector.pop xs`, in [pops.lyr](pops.lyr), gives the last element as an
   option. The vector forgets it first, and its slot serves the next push.
+  `vector.truncate n xs`, also there, runs n and then lends the vector. The block of a
+  vector says what its elements own, so `vector_cut` drops those behind the first n, the
+  last one first, and only writes the length where they own nothing. The end of a vector
+  is a cut to 0.
 - **Writing.** `xs[i] := e;` checks i before it runs e, so a failure of either leaves
   the old element. It is dropped once the new one stands in its place. `xs` may be a
   field, as in `p.xs[i] := e;`: e may write `p.n` and nothing that holds the vector, so

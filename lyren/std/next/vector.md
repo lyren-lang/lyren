@@ -4,8 +4,9 @@
 
 `env.std.vector` works on a [vector](../../elaborate/vectors.md) in place: it searches
 one, brings its items in order and throws some of them out. The operations of the
-prelude, `vector.push`, `vector.append`, `vector.pop`, `vector.len`, `vector.view` and
-`vector.empty_in`, keep their names beside these once a program imports the module.
+prelude, `vector.push`, `vector.append`, `vector.pop`, `vector.truncate`, `vector.len`,
+`vector.view` and `vector.empty_in`, keep their names beside these once a program imports
+the module.
 
 ```text
 $ cat guests.lyr
@@ -66,7 +67,7 @@ value ()
 | `swap i j xs` | The items at `i` and `j` trade places |
 | `reverse xs` | The last item is the first one |
 | `rotate n xs` | The first `n` items go behind the others |
-| `truncate n xs` | The first `n` items stay |
+| `truncate n xs` | The first `n` items stay, and the last one goes first. This is the operation of the prelude |
 | `retain test xs` | The items that pass stay |
 | `dedup same xs` | Of neighbors that are the same, the first one stays |
 | `remove n xs` | Gives the item behind the first `n`, and the others move up |

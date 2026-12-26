@@ -79,6 +79,7 @@ A box is a level of a value, and a value has at most 16, as
 [vectors](../.x/tests/evaluation/units/vectors.lyr) and of
 [their parts](../.x/tests/evaluation/units/vector_parts.lyr) and of a
 [pop](../.x/tests/evaluation/units/vector_pops.lyr), a
+[truncate](../.x/tests/evaluation/units/vector_truncates.lyr), a
 [view](../.x/tests/evaluation/units/vector_views.lyr) and an
 [append](../.x/tests/evaluation/units/vector_appends.lyr) observe it.
 
@@ -101,7 +102,8 @@ A box is a level of a value, and a value has at most 16, as
   element that it was given. Length, capacity and elements stay as they were,
   nothing raises `fail`, and the heap never serves the request.
 - **Removal.** `vector.pop xs` moves the last element out as `some x`, or gives `none`.
-  The capacity stays, so the next push asks `r` for nothing.
+  `vector.truncate n xs` runs n first and drops the elements behind the first n, the last
+  one first. The capacity stays, so the next push asks `r` for nothing.
 - **Views.** `vector.view xs` is a slice of the elements where they lie. It copies and
   drops nothing.
 - **Access.** `xs[i]` compares the index with the length and raises the failure

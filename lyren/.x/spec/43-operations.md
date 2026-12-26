@@ -2,14 +2,13 @@
 
 [Contents](README.md) · [Cases](../tests/operations.jsonl)
 
-Extend [library profile 1](19-services.md) under env.std. These are
-signature schemas, independent of parser spelling. The final data argument
-is the pipeline input. A bare input moves, ref borrows, mut borrows
-exclusively. A returned view retains its source loan. N is a checked
-natural extent. E and F denote input effects. An unparameterized index
-uses the target index type. Add the actual effects
-of mutation, cleanup, callbacks and providers at their execution sites.
-Sinks, comparators and protocols are ordinary values. No receiver search.
+Extend [library profile 1](19-services.md) under env.std. These are signature schemas,
+independent of parser spelling. The final data argument is the pipeline input. A bare
+input moves, ref borrows, mut borrows exclusively. A returned view retains its source
+loan. N is a checked natural extent. E and F denote input effects. An unparameterized
+index uses the target index type. Add the actual effects of mutation, cleanup, callbacks
+and providers at their execution sites. Sinks, comparators and protocols are ordinary
+values. No receiver search.
 
 ## Traversal
 
@@ -26,16 +25,15 @@ Sinks, comparators and protocols are ordinary values. No receiver search.
 | iter.reverse | double_ended[A,E] | double_ended[A,E] |
 | iter.chain | iter[A,F], iter[A,E] | iter[A,E union F] |
 
-Advance the pipeline input first. For zip retain one left item over right
-skips. If right ends, release the unmatched item. Stop pulling at the first
-observed end and release both residual states. Chain exhausts the pipeline
-input first. Take zero polls neither source nor callback. Find and any stop
-at the first success. Fold is left associative in emission order.
-An exact iterator certifies remaining emissions on normal exhaustion.
-It need not be total or effect-free. Skip preserves length, emit decrements
-it, done requires zero. Map preserves this evidence. Filter generally loses
-it. Never replace count with a length if doing so skips required effects,
-failure, divergence or cleanup. Fusion preserves pull order and short circuit.
+Advance the pipeline input first. For zip retain one left item over right skips. If
+right ends, release the unmatched item. Stop pulling at the first observed end and
+release both residual states. Chain exhausts the pipeline input first. Take zero polls
+neither source nor callback. Find and any stop at the first success. Fold is left
+associative in emission order. An exact iterator certifies remaining emissions on normal
+exhaustion. It need not be total or effect-free. Skip preserves length, emit decrements
+it, done requires zero. Map preserves this evidence. Filter generally loses it. Never
+replace count with a length if doing so skips required effects, failure, divergence or
+cleanup. Fusion preserves pull order and short circuit.
 
 ### One traversal protocol
 
@@ -62,10 +60,9 @@ most eight names. The predicate may inspect more than eight users. Do
 not pull a ninth user after eight matches. Keep the source, callbacks
 and allocator live only as required by their loans and cleanup duties.
 
-Use these library types in signatures. Each carries the latent pull
-effects of its implementation, written E in the schemas above. The
-unqualified examples below use pure pulls. Setup, pulling and closing
-have distinct effect and cost summaries.
+Use these library types in signatures. Each carries the latent pull effects of its
+implementation, written E in the schemas above. The unqualified examples below use pure
+pulls. Setup, pulling and closing have distinct effect and cost summaries.
 
 | Type under env.std.iter | Guaranteed observation |
 | --- | --- |
@@ -520,6 +517,7 @@ owner cannot acquire growth from an ambient allocation handler.
 | reserve | additional index, mut G | result unit alloc_error |
 | push | A, mut G | result unit (A, alloc_error) |
 | append | ref slice[A] whose A copies, mut G | result unit alloc_error |
+| truncate | new length, mut C | unit |
 | spare | mut C | exclusive tail guard |
 | write | A, mut guard | result unit A |
 | put | A, mut guard with a free slot | unit |
@@ -540,7 +538,9 @@ once, then copies its elements in order. On failure it adds none of them. The lo
 part excludes xs itself. All evaluate arguments once in ordinary call order. The
 pipeline evaluates its input first. Propagation with `?` transfers the entire error
 payload. No form clones x. Pop moves the last item out or returns absence, retaining
-capacity. Removal never triggers shrinking.
+capacity. `truncate n xs` drops the items behind the first n, the last one first, and
+changes nothing where xs has no more than n. Its cost is that of the drops, so it is
+constant for items without a destructor. Removal never triggers shrinking.
 
 ### Reserve and relocation
 

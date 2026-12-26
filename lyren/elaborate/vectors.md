@@ -45,7 +45,9 @@ let main :=
   vector without a written type the slice decides the type.
 - **Shrinking.** `vector.pop xs` lends `xs` exclusively and gives the last element as
   an `option t`, or `none`. The element belongs to the caller then, and may come from
-  any arena that the vector's elements may.
+  any arena that the vector's elements may. `vector.truncate n xs` lends `xs` the same way
+  and drops the elements behind the first `n`, a `u32`. It gives `()`, and an element of
+  any type may go.
 - **Reading.** `vector.len xs` and `vector.capacity xs` are `u32`, which stands
   for the index type of the target. `xs[i]` gives an element by value where its
   type copies and lends it anywhere else. A loan of an element, or of a part of
@@ -162,8 +164,10 @@ accesses raise `bounds` when they run.
 [MEM.ALLOC](../.x/tests/ownership/allocation/vectors.lyr) shows each case from
 101 on, and its cases of
 [regions](../.x/tests/ownership/allocation/vector_regions.lyr) show what outlives
-an arena. Those of [slices](../.x/tests/ownership/allocation/vector_appends.lyr) show which one an
-append takes, and those of [functions](../.x/tests/ownership/allocation/vector_functions.lyr)
+an arena. Those of [slices](../.x/tests/ownership/allocation/vector_appends.lyr) show
+which one an append takes, those of
+[lengths](../.x/tests/ownership/allocation/vector_truncates.lyr) what a `truncate` needs,
+and those of [functions](../.x/tests/ownership/allocation/vector_functions.lyr)
 which function may be an element. Those of [bounds](../.x/tests/ownership/allocation/vector_bounds.lyr)
 show which index is refuted, and those of
 [loans](../.x/tests/ownership/allocation/vector_lent.lyr) which element may be lent.
