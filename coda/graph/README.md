@@ -480,9 +480,10 @@ A program of C0 needs fewer of them. The line `all` stands for `some` with these
 
 ```text
 ranges halt inputs inline fold share thread line embed uncalled fold share thread line
-embed inline uncalled loads given fold share ranges thread dead line embed inline uncalled
-fold share ranges thread dead line loads embed inline uncalled fold share ranges thread
-dead given frames once line fold loads share ranges checks hoist charges dead
+embed inline uncalled loads given fold share ranges thread dead line embed inline
+uncalled fold share ranges thread dead line loads embed inline uncalled move uncalled
+move uncalled jumps inputs fold share ranges thread dead given frames once line fold
+loads share ranges checks hoist charges dead
 ```
 
 `./x boot` and [`lyr build`](../arch/x64/README.md#programs-of-lyr-build) use it.
@@ -540,7 +541,8 @@ These passes change how functions call each other.
 | `inline` | Writes a function in the place of each call to it, if it has one block, at most 32 instructions, no call, also none through a reference, and a `return` | [I1](../optimizations/program.md) |
 | `given` | Drops an input of a function if every call gives it the same number and it has no [reference](references.md#in-the-passes). The function gets a literal instead | [I3](../optimizations/program.md) |
 | `embed` | Writes a function with up to 20 blocks in the place of the calls to it, if it is light or [has few of them](embed.md). It may call others, but not itself, and no edge may lead back | [I1](../optimizations/program.md) |
-| `loop` | Makes a tail call of a function to itself a jump, if that pays. The function gets a new first block, since no edge may lead to that one | [C9](../optimizations/values.md) |
+| `move` | Writes a function in the place of the only [tail call](tails.md) to it, if nothing else needs it | [C9](../optimizations/values.md) |
+| `jumps`, `loop` | Make a tail call of a function to itself a jump: each one, or where [that pays in WebAssembly](tails.md#loops) | [C9](../optimizations/values.md) |
 | `halt` | Ends a block with a `trap` behind a check of the literal 0 and behind a call to a function that never comes back | [C2](../optimizations/values.md), [I6](../optimizations/program.md) |
 | `uncalled` | Leaves out the functions that no export reaches through calls and [references](references.md#in-the-passes) | [I7](../optimizations/program.md) |
 
@@ -580,25 +582,9 @@ the rest of its code, and `ranges` knows more behind the test in front of it. Th
 literal 0 has to stand in the block of the check. So `ranges` comes first, since it
 writes one there for a test that always fails.
 
-`loop` counts steps of the compiled WebAssembly before it changes a function. A tail
-call takes one step for each input and one for the call. A jump takes two for each
-input, since it also stores the value, and one for the branch. An input that no turn
-changes costs the jump nothing, once `inputs` has dropped it. For n inputs, of which m
-change, and t turns in each call of the function, a loop pays if
-
-```text
-(t + 1) * (2 * m + 1) < t * (n + 1)
-```
-
-The new first block makes the one jump more. A module does not say how often
-a function turns, so the pass takes t as 8. If a call makes fewer turns, it
-loses at most 2 * m + 1 steps. The engine confirms these counts in
-[steps.txt](../../tests/compiler/coda/graph/steps.txt). A native target has
-other costs and will need a rule of its own.
-
-In the report `inline`, `embed` and `loop` count calls, `thread` counts edges, `once`
-loops, and `halt` the blocks that end earlier. `given` counts the inputs that a
-function loses, its calls that give less and the load. `uncalled` has a line with the
+In the report `inline`, `embed`, `move`, `jumps` and `loop` count calls, `thread` counts
+edges, `once` loops, and `halt` the blocks that end earlier. `given` counts the inputs that
+a function loses, its calls that give less and the load. `uncalled` has a line with the
 number 1 for each function that goes. `too large` stands for a function that would
 have more than 131,072 bytes of cells or 4,096 blocks, or for which the module has no
 room: a pass can make it three times as large at most.
@@ -656,7 +642,7 @@ Each file is a [module](../../lyren/build/packages.md#modules) of the package
 | [rewrite.lyr](rewrite.lyr), [graft.lyr](graft.lyr), [detours.lyr](detours.lyr) | The function written again with that, a function in the place of a call to it, and the edges that pass blocks |
 | [fold.lyr](fold.lyr), [ranges.lyr](ranges.lyr), [dead.lyr](dead.lyr), [share.lyr](share.lyr), [pure.lyr](pure.lyr), [inputs.lyr](inputs.lyr), [line.lyr](line.lyr), [arms.lyr](arms.lyr), [thread.lyr](thread.lyr), [charges.lyr](charges.lyr), [frames.lyr](frames.lyr), [once.lyr](once.lyr), [loads.lyr](loads.lyr), [checks.lyr](checks.lyr), [hoist.lyr](hoist.lyr) | The passes on one function |
 | [summary.lyr](summary.lyr), [level.lyr](level.lyr), [depth.lyr](depth.lyr), [questions.lyr](questions.lyr) | Whole-module function summaries: actions, traps and divergence, whether each function gives back its room, and [how much of it is left](frames.md#room-that-surely-is-there) when it starts |
-| [inline.lyr](inline.lyr), [embed.lyr](embed.lyr), [given.lyr](given.lyr), [loop.lyr](loop.lyr), [halt.lyr](halt.lyr), [uncalled.lyr](uncalled.lyr) | The passes on calls |
+| [inline.lyr](inline.lyr), [embed.lyr](embed.lyr), [move.lyr](move.lyr), [given.lyr](given.lyr), [loop.lyr](loop.lyr), [halt.lyr](halt.lyr), [uncalled.lyr](uncalled.lyr) | The passes on calls |
 | [print.lyr](print.lyr) | Cells as the text of a module |
 | [passes.lyr](passes.lyr) | The words of the passes |
 | [halves.lyr](halves.lyr), [wide.lyr](wide.lyr), [helpers.lyr](helpers.lyr), [ink.lyr](ink.lyr) | A module [without words of 64 bits](halves.md): the walk, the operations, the functions for products and divisions, and the space for new code |

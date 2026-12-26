@@ -133,7 +133,7 @@ names. A new pass needs [decision A](#7-decisions-that-are-needed).
 | `loads` | M6 (flat memory, not around a loop) |
 | `checks` | K1 (the same check, and neighbours in one block) |
 | `hoist` | L2 (pure loop-invariant code motion) |
-| `inline`, `embed`, `given`, `loop`, `halt`, `uncalled` | I1 (`inline`, `embed`); I3 (`given`); C9 (`loop`); C2, I6 (`halt`); I7 (`uncalled`) |
+| `inline`, `embed`, `given`, `move`, `jumps`, `loop`, `halt`, `uncalled` | I1 (`inline`, `embed`); I3 (`given`); C9 (`move`, `jumps`, `loop`); C2, I6 (`halt`); I7 (`uncalled`) |
 | **New** | |
 | `switch-and-cfg` | S13, C5 (state of a loop), C6, C7, C8 |
 | `load-elimination` | M6 (around a loop / owned), M19, M20 |

@@ -1,0 +1,150 @@
+// Write a function in the place of the only tail call to it, if nothing else needs it.
+// It has the same frame there, and no jump from one function to the next. Its blocks
+// can also turn, since they only move.
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.names
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.stand
+
+let env.package.graph.starts
+
+let env.package.graph.graft
+
+// The most blocks of a function that another one becomes a part of, as in embed.lyr.
+let most_grown := 96
+
+// The work that may still come to another place. Every function gets the bodies from
+// before the pass, so in a chain of functions some of it stands twice until `uncalled`
+// runs.
+let work_left := places.notes
+
+// What needs each function by its name: nothing, one tail call or more than that.
+let needs := work_left + 4
+
+let {pub} choose :=
+  | (b : bytes) : u32 -> (
+    let count := starts.count b;
+    let _     := cells.store4 b work_left (starts.total b / 4 * 3);
+    let _     := forget b count;
+    let _     := measure b count;
+    mark b count
+  )
+
+let forget :=
+  | (b : bytes) (left : u32) : u32 -> match left with
+    | 0 -> 0
+    | _ -> (
+      let f := starts.at b (left - 1) |> cells.load b;
+      let _ := match names.is_exported b f with
+        | true  -> need b f 2
+        | false -> put (b, needs + f, 0);
+      forget b (left - 1)
+    )
+
+let need :=
+  | (b : bytes) (f more : u32) : u32 -> match get (b, needs + f) with
+    | 0 -> put (b, needs + f, more)
+    | _ -> put (b, needs + f, 2)
+
+let measure :=
+  | (b : bytes) (left : u32) : u32 -> match left with
+    | 0 -> 0
+    | _ -> (
+      let list := starts.at b (left - 1) |> code.blocks b;
+      let _    := measure_blocks b (list + 2) (cells.load b list);
+      measure b (left - 1)
+    )
+
+let measure_blocks :=
+  | (b : bytes) (at left : u32) : u32 -> match left with
+    | 0 -> 0
+    | _ -> (
+      let last := code.after_list b at |> measure_body b;
+      let _    := match code.operation b last with
+        | 25 -> need b (cells.load b (last + 2)) 1
+        | _  -> 0;
+      measure_blocks b (code.after_ending b last) (left - 1)
+    )
+
+// Return where the ending is.
+let measure_body :=
+  | (b : bytes) (at : u32) : u32 -> (
+    let next := code.after b at;
+    match next with
+      | _ when next = at -> at
+      | _ -> (
+        let _ := match code.operation b at with
+          | 21 -> need b (cells.load b (at + 2)) 2
+          | 62 -> need b (cells.load b (at + 2)) 2
+          | _  -> 0;
+        measure_body b next
+      )
+  )
+
+// The mark of a function that moves is more than its number of blocks, and its other
+// number is their work.
+let mark :=
+  | (b : bytes) (left : u32) : u32 -> match left with
+    | 0 -> 0
+    | _ -> (
+      let at    := starts.at b (left - 1);
+      let count := code.blocks b at |> cells.load b;
+      let f     := cells.load b at;
+      let next  := starts.after b (left - 1);
+      let _     := match get (b, needs + f) with
+        | 1 -> (
+          let _ := (next - at) / 2 + 16 * count |> names.set_values b f;
+          names.set_mark b f (graft.moves + count)
+        )
+        | _ -> 0;
+      mark b (left - 1)
+    )
+
+// Return how many tail calls go: all to such functions, or none if they make the
+// function too large.
+let {pub} function :=
+  | (b : bytes) (reached : u32) : u32 -> (
+    let (count, load, guests) := blocks b reached 0 0 0 0;
+    let rest := cells.load4 b work_left;
+    match rest with
+      | _ when rest < load -> 0
+      | _ when most_grown < reached + guests -> 0
+      | _ -> (
+        let _ := cells.store4 b work_left (rest - load);
+        count
+      )
+  )
+
+let blocks :=
+  | (b : bytes) (reached k count load guests : u32) : (u32, u32, u32) -> match k with
+    | _ when k = reached -> (count, load, guests)
+    | _ -> (
+      let n    := flow.nth b reached k;
+      let last := flow.ending b n;
+      match code.operation b last with
+        | 25 -> (
+          let f := cells.load b (last + 2);
+          let (more, work, new) := brought b f;
+          let _ := stand.set_guests b n new;
+          blocks b reached (k + 1) (count + more) (load + work) (guests + new)
+        )
+        | _  -> (
+          let _ := stand.set_guests b n 0;
+          blocks b reached (k + 1) count load guests
+        )
+    )
+
+// The first block of a function becomes a part of the block with the call.
+let brought :=
+  | (b : bytes) (f : u32) : (u32, u32, u32) -> match names.mark b f with
+    | 0 -> (0, 0, 0)
+    | _ -> (1, names.values b f, names.mark b f - graft.moves - 1)

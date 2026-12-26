@@ -17,6 +17,9 @@ let env.package.graph.pen.(cell, copy)
 // The new number of the block that is written.
 let {pub} placed := stand.rest + 10
 
+// What the mark of a function has more if it moves to the place of its only tail call.
+let {pub} moves := 256
+
 // The new number of each value.
 let {pub} number_of :=
   | (b : bytes) (v : u32) : u32 -> cells.load b (stand.spare + 2 * stand.carrier b v)
@@ -55,14 +58,31 @@ let {pub} call :=
     match left with
       | 0 -> graft_results b last v count end more
       | _ -> (
-        let (mid, next) := graft_ending b last from left end more;
+        let out := from + left + 1;
+        let (mid, next) := graft_ending b last from out end more;
         let start := code.after_ending b last;
-        let (body, some) := graft_blocks b start n from left left mid next;
+        let (body, some) := graft_blocks b start n from out left mid next;
         let _       := cells.store b placed (from + left + 1);
         let _       := number_results b v count some;
         let results := names.code b g |> code.results b;
         (copy b results (code.after_list b results) body, some + count)
       )
+  )
+
+// Write function g in place of a tail call to it. Its first block goes on with the
+// block of the call, the others follow, and each ending stays what it is.
+let {pub} tail_call :=
+  | (b : bytes) (at g to value : u32) : (u32, u32) -> (
+    let list  := names.code b g |> code.blocks b;
+    let left  := cells.load b list - 1;
+    let given := cells.load b (list + 2);
+    let _     := graft_inputs b (at + 6) 0 given;
+    let from  := cells.load b placed;
+    let first := code.after_list b (list + 2);
+    let (last, n, end, more) := graft_code b first given to value;
+    let (mid, next) := graft_ending b last from 0 end more;
+    let _ := cells.store b placed (from + left);
+    graft_blocks b (code.after_ending b last) n from 0 left mid next
   )
 
 let graft_inputs :=
@@ -86,7 +106,7 @@ let count_grafts :=
 
 // The blocks of g behind the first one. Block k of g becomes block `from` + k.
 let graft_blocks :=
-  | (b : bytes) (at n from last left to value : u32) : (u32, u32) -> match left with
+  | (b : bytes) (at n from out left to value : u32) : (u32, u32) -> match left with
     | 0 -> (to, value)
     | _ -> (
       let count := cells.load b at;
@@ -94,8 +114,8 @@ let graft_blocks :=
       let _     := count_grafts b n count value;
       let start := copy b at first to;
       let (end, m, mid, more) := graft_code b first (n + count) start (value + count);
-      let (after, next) := graft_ending b end from last mid more;
-      graft_blocks b (code.after_ending b end) m from last (left - 1) after next
+      let (after, next) := graft_ending b end from out mid more;
+      graft_blocks b (code.after_ending b end) m from out (left - 1) after next
     )
 
 // Write the instructions of a block of g, whose next value has number n. Return the
@@ -176,29 +196,42 @@ let graft_tail :=
     | 25 -> cell b 21 to |> cell b (cells.load b (at + 2)) |> graft_list b (at + 4)
     | _  -> graft_through b at to
 
-// The ending of a block of g, whose last block becomes block `from` + `last`.
+// The ending of a block of g. A return leads to block out, or stays one if that is 0.
 let graft_ending :=
-  | (b : bytes) (at from last to value : u32) : (u32, u32) -> (
-    let out := from + last + 1;
-    match code.finish b at with
-      | words.return   ->
-        (cell b 23 to |> cell b out |> graft_list b (at + 2), value)
+  | (b : bytes) (at from out to value : u32) : (u32, u32) -> match code.finish b at with
+      | words.return   -> match out with
+        | 0 -> (cell b 22 to |> graft_list b (at + 2), value)
+        | _ -> (cell b 23 to |> cell b out |> graft_list b (at + 2), value)
       | words.jump     -> (cell b 23 to |> graft_edge b (at + 2) from, value)
       | words.switch   -> (
         let start := cell b 24 to |> graft_operands b (at + 2) (at + 4);
         let count := cells.load b (at + 4);
         (cell b count start |> graft_cases b (at + 6) from count, value)
       )
-      | words.tail     -> cells.load b (at + 2)
-        |> names.code b
-        |> code.results b
-        |> graft_way_out b at out to value
-      | words.tail_ref -> code.signature b at
-        |> signatures.results b
-        |> graft_way_out b at out to value
+      | words.tail     -> match out with
+        | 0 -> (same_tail b at to, value)
+        | _ -> cells.load b (at + 2)
+          |> names.code b
+          |> code.results b
+          |> graft_way_out b at out to value
+      | words.tail_ref -> match out with
+        | 0 -> (same_tail_ref b at to, value)
+        | _ -> code.signature b at
+          |> signatures.results b
+          |> graft_way_out b at out to value
       | words.trap     -> (cell b 26 to, value)
       | words.endless  -> (to, value)
-  )
+
+let same_tail :=
+  | (b : bytes) (at to : u32) : u32 ->
+    cell b 25 to |> cell b (cells.load b (at + 2)) |> graft_list b (at + 4)
+
+let same_tail_ref :=
+  | (b : bytes) (at to : u32) : u32 ->
+    cell b (cells.load b at) to
+      |> graft_operands b (at + 2) (at + 4)
+      |> cell b (code.signature b at)
+      |> graft_list b (at + 6)
 
 // A tail call of g with these results, and the jump behind the call.
 let graft_way_out :=
