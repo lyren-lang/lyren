@@ -1,7 +1,9 @@
 // Program mode ("P") for next_coda: wraps a root `main : () -> R` into a
 // standalone Coda Wire v1 executable module exporting only `main : () -> ()`.
-// Prints `"value "`, the formatted result matching `lyr exec`, and `"\n"`
-// using Wire v1 `write` actions and small decimal-printing helpers.
+// For `main : () -> exit` (chapter 30), calls the F0 process service `rt_exit`
+// (`["start", "exit"]`) with status 0 (`success`) or the `u8` code (`failure c`).
+// For any other printable result type, prints `"value "`, the formatted result
+// matching `lyr exec`, and `"\n"` using Wire v1 `write` actions and helpers.
 
 // Verdict detail code for `unsupported entry@<offset>` (beyond report.lyr's 1..13).
 let missing_entry := 14
@@ -136,10 +138,6 @@ let coda_check_entry_clause :=
     let res_ty := coda_entry_result_type b e f ty pats at;
     match true with
       | _ when elaborate_failed e -> (0, 0, 0)
-      | _ when coda_says_status b e res_ty -> (
-        let _ := unsupported e missing_entry at;
-        (0, 0, 0)
-      )
       | _ when opposite (coda_can_print e res_ty at) -> (
         let _ := unsupported e missing_entry at;
         (0, 0, 0)
@@ -155,16 +153,6 @@ let coda_check_entry_clause :=
           | _                   -> (index, res_ty, rcount)
       )
   )
-
-// A program of Coda ends with 0, 1 or 2 by itself and has no way to say another status.
-let coda_says_status :=
-  | (b e : bytes) (ty : u32) : bool -> match type_kind e ty with
-    | 43 -> (
-      let index := type_second e ty;
-      let name  := declaration_name e index;
-      0 < exit_alternatives b name (declaration_value e index)
-    )
-    | _  -> false
 
 // The type that `main` returns. A failure that leaves `main` has to end the program
 // with `main failed with zero_divisor`, and a trap of Coda says nothing. So a `main`
@@ -194,17 +182,35 @@ let coda_emit_program_tail :=
     let _   := eff_reset f;
     let blk := ir_new_block e f 0 0 at;
     let _   := ir_enter_block f blk;
-    let v0  := emit_call e f main_idx 0 0 res_count at;
-    let _   := coda_print_write_text e f "value " 0 at;
-    let _   := coda_emit_print_val b e f res_ty v0 false at;
-    let _   := coda_write_byte e f 10 at;
-    let _   := ir_end_return f 0 0;
+    let _   := match coda_says_status b e res_ty with
+      | true  -> coda_emit_exit_body e f main_idx at
+      | false -> (
+        let v0 := emit_call e f main_idx 0 0 res_count at;
+        let _  := coda_print_write_text e f "value " 0 at;
+        let _  := coda_emit_print_val b e f res_ty v0 false at;
+        let _  := coda_write_byte e f 10 at;
+        ir_end_return f 0 0
+      );
     match elaborate_failed e with
       | true  -> 0
       | false -> (
         let _ := ir_print_main_func b e o f;
         coda_emit_all_helpers b e o f
       )
+  )
+
+// Whether `main`'s result type is `let exit := ( | success | failure u8 )`,
+// which lowers in Program mode via the F0 `["start", "exit"]` process service.
+let coda_says_status :=
+  | (b e : bytes) (ty : u32) : bool -> (
+    let t := resolve e ty;
+    match type_kind e t with
+      | 43 -> (
+        let index := type_second e t;
+        let name  := declaration_name e index;
+        0 < exit_alternatives b name (declaration_value e index)
+      )
+      | _  -> false
   )
 
 // Emit all Wire v1 runtime helpers recorded in `o`'s `out_rt_off` bitmask

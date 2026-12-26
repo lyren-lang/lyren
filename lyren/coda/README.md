@@ -18,15 +18,22 @@ printf P | cat - marked tree | next_coda > program.json
 
 When stdin starts with `'P'` (Program mode), `next_coda` requires a root `main`
 function of `()` returning a supported value type, renames the user's `main`
-internally, emits only `"main"` (`() -> ()`) as the module's export, and wraps
-it with Wire v1 `write` actions and decimal-printing helpers so the compiled
-binary prints the exact `value <result>\n` format of `lyr exec`. Any
-missing or non-unit entry refuses with `unsupported entry@<offset>`, and so does a
-`main` that gives an [exit](../.x/spec/30-execution.md#program-entry), since a program
-of Coda has no way to end with a status of its choice. A `main`
+internally, and emits only `"main"` (`() -> ()`) as the module's export. When
+`main` returns an [exit](../.x/spec/30-execution.md#program-entry)
+(`let exit := ( | success | failure u8 )`), Program mode emits the portable F0
+process service import `rt_exit` (`["start", "exit"]`), calls user's `main`,
+and exits with `0` for `success` or the `u8` status for `failure c` with no
+`value ...\n` output (and no `"memory"` field for pure/log-only units). For any
+other printable result type, it wraps `main` with Wire v1 `write` actions and
+decimal-printing helpers so the compiled binary prints the exact
+`value <result>\n` format of `lyr exec`. Any missing or non-unit entry refuses
+with `unsupported entry@<offset>`. A `main`
 that may fail refuses with `unsupported effects@<offset>`: a failure is a trap
 here, and the program would end without the `main failed with zero_divisor` of the
 evaluator. A unit that needs flat memory refuses with `unsupported memory@<offset>`.
+Host `io` operations such as `argument` continue refusing cleanly with
+`unsupported effects@<offset>`, since `argument` allocates flat-memory `string`
+values and requires a stderr error contract for non-UTF-8 arguments.
 
 The allocator of flat memory only moves a cursor through 1 MiB and never frees. The
 program traps at the end of that memory, without a word, after 262,143 cells of one
@@ -78,6 +85,7 @@ refusal line (`unsupported <reason>@<offset>`) with no partial JSON on stdout.
 | Catchable `fail e`, `with attempt (e)`, `with (attempt E) (e)`, `let _ := with attempt;`, `x?` | Explicit Wire v1 tagged return values and edges matching `result B E` `(i32 ok_tag, <B words>, <E words>)` (`1` = `ok`, `0` = `err`) — never traps for catchable user failures |
 | Explicit integer conversions (`u8 x`, `i64 y`, ...) | `wrap`, `extend_u`, `extend_s` or identity |
 | Multi-module units | Earlier closed modules lower as mangled internal helpers in one Wire v1 module; only the final module exports `{pub}` and `main` |
+| `main : () -> exit` in Program mode (`let exit := ( \| success \| failure u8 )`) | Coda [F0](../../coda/graph/imports.md#services-of-the-process) `["start", "exit"]` import (`rt_exit`) with `success` -> `0` and `failure c` -> `c`; prints no `value ...\n` line, omits `"memory"` when pure/`log`-only, and runs on all six Linux targets and WASI Preview 1 (`compile_wasi`) |
 | Effects | Pure, `log`, `state` (including `state r`), `diverge`, `alloc`, single-payload catchable `fail E` (any supported value type), and built-in trap failures `fail zero_divisor`, `fail invalid_shift`, `fail bounds`, `fail oom` (any uncaught `fail` on `main` is refused in Program mode; catching built-in trap failures with `attempt` is refused) |
 
 A sum that names itself only in a box or a vector, as `cons (u32, box list)`, is not
@@ -164,9 +172,11 @@ still refuses `"data"` as `unsupported data`). These forms are left out:
     sums.
 26. [float_rt.lyr](float_rt.lyr) emits on-demand memory-free Wire v1 `rt_f32`
     and `rt_f64` formatting helpers for Program mode.
-27. [program.lyr](program.lyr) implements Program mode (`P`), entry validation,
+27. [host.lyr](host.lyr) emits Coda F0 `["start", "exit"]` process service
+    imports and the `main : () -> exit` wrapper body for Program mode.
+28. [program.lyr](program.lyr) implements Program mode (`P`), entry validation,
     and Wire v1 runtime helper and `main` wrapper emission.
-28. [main.lyr](main.lyr) is the filter entry point.
+29. [main.lyr](main.lyr) is the filter entry point.
 
 [properties.lyr](properties.lyr) comes before the builder. It lists what this filter
 relies on beyond a form. A node, a builtin, a type or an effect that it does not know is

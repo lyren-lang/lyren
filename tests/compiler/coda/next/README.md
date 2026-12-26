@@ -19,12 +19,14 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    natively, and compared with `//coda/graph:evaluate`.
 4. Every program in [entry_programs.txt](entry_programs.txt) runs through
    `next_coda` Program mode (`P`), `//coda/graph:verify`, `//coda/graph:optimize` (`all`),
-   `//coda/graph:verify`, and `//coda/targets:x64_linux`, executes natively, and compares
-   exact stdout against the Lyren reference evaluator. Missing or non-unit
-   `main` entries are verified to refuse with `unsupported entry@<offset>`, and a
-   `main` that may fail with `unsupported effects@<offset>`. A unit with a cell
-   refuses with `unsupported memory@<offset>`: the native runs of `fill` show the end
-   of that memory.
+   `//coda/graph:verify`, `//coda/graph:compile_wasi`, and `//coda/targets:x64_linux`,
+   executes natively, and compares exact exit status and stdout against the Lyren
+   reference evaluator (request `P`), including `main : () -> exit` entries lowered
+   through the F0 `["start", "exit"]` import. Missing or non-unit `main` entries
+   refuse with `unsupported entry@<offset>`, and a `main` that may fail or request
+   an unsupported host effect refuses with `unsupported effects@<offset>`. A unit
+   with flat memory refuses with `unsupported memory@<offset>`: the native runs of
+   `fill` show the end of that memory.
 5. Every module in [refusals.txt](refusals.txt) is accepted by `lsp_settle` and
    refused cleanly by `next_coda` with exit 1 and the expected verdict and
    source offset.
