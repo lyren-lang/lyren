@@ -47,12 +47,12 @@ d1, computes there and takes its result out again. No register for floats that a
 keeps is changed. That costs moves which a choice of registers for floats could save.
 
 - `fpcr` says how the processor rounds, whether it keeps subnormal numbers and whether an
-  operation may fault. A program for Linux sets it to zero where it starts. For macOS an
-  entry and a program keep the one of their caller in their [frame](frame.lyr) and give it
-  back. A function of the system or of C runs with that one too; a
-  [function of C](../../system/README.md#functions-of-c) gets its first eight floats in
-  `s0` or `d0` to `s7` or `d7`, further ones packed on the stack, and returns a float in
-  `s0` or `d0`.
+  operation may fault. A standalone program for Linux sets it to zero where it starts. For
+  macOS and for a linked program for Linux, an entry and a program keep the one of their
+  caller in their [frame](frame.lyr) and give it back. A function of the system or of C runs
+  with that one too; a [function of C](../../system/README.md#functions-of-c) gets its first
+  eight floats in `s0` or `d0` to `s7` or `d7`, further ones packed on the stack on macOS or
+  in 8-byte slots on Linux, and returns a float in `s0` or `d0`.
 - The processor hands on the bits of a NaN that goes in. So a comparison of the result with
   itself follows, and a NaN becomes the one of the format.
 - `fcvtzu` and `fcvtzs` take the nearest word if the float has none. So the number without
@@ -196,7 +196,9 @@ to `darwin_arm64` if any step refuses the image, matching
 
 ### For Linux
 
-`//coda/targets:aarch64_linux` writes a program that needs no linker and no library:
+`//coda/targets:aarch64_linux` writes a static program that needs no linker and no library,
+or an ELF64 relocatable object file for a linker if the module imports a
+[function of C](../../system/README.md#functions-of-c):
 
 ```sh
 lyr build //coda/targets:aarch64_linux --profile dev
@@ -204,9 +206,9 @@ lyr build //coda/targets:aarch64_linux --profile dev
 chmod +x "$P/reverse"
 ```
 
-[linux.lyr](linux.lyr) has the steps that only Linux needs, and
-[layout.lyr](layout.lyr) the fixed addresses of the parts below. The functions have the
-same code as for macOS.
+[linux.lyr](linux.lyr) has the steps that only Linux needs, [linked.lyr](linked.lyr) the
+AAPCS64 bridges and C-runtime entry for linked programs, and [layout.lyr](layout.lyr) the
+fixed addresses of the parts below. The functions have the same code as for macOS.
 
 ### Memory and streams
 
@@ -368,6 +370,6 @@ The programs for this processor are in [targets](../../targets/README.md#program
 | [bridges.lyr](bridges.lyr), [services.lyr](services.lyr) | How a program for Linux calls an [import](../../system/README.md#imports), and what a service of the process does |
 | [adapters.lyr](adapters.lyr) | How a program for macOS calls a [function of C](../../system/README.md#functions-of-c) |
 | [handed.lyr](handed.lyr) | What both do before the call: the tests of the ranges, and the inputs as foreign code gets them |
-| [linked.lyr](linked.lyr) | A program for Linux on this processor goes to no linker yet |
+| [linked.lyr](linked.lyr) | How a program for Linux calls a [function of C](../../system/README.md#functions-of-c) under AAPCS64 and starts from the C runtime |
 | [entry.lyr](entry.lyr) | The entries of exported functions and the ways out |
 | [exports.lyr](exports.lyr) | All code of a module for C |

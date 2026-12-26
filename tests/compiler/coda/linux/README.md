@@ -147,9 +147,9 @@ refuse the programs of [unbound.txt](unbound.txt), and every other one that of
 ## Functions of C
 
 The file of a target also says whether a program with imports of C goes to a linker, in
-`links`. Such a target has the runs of [linked.lyr](linked.lyr). They take `/usr/bin/cc`,
-which compiles [callee.c](../linked/callee.c) and links it with the object file of the module
-[symbols](../graph/modules/symbols.json):
+`links`. Such a target has the runs of [linked.lyr](linked.lyr). On `x64_linux` they take
+`/usr/bin/cc`, which compiles [callee.c](../linked/callee.c) and links it with the object
+file of the module [symbols](../graph/modules/symbols.json):
 
 - [symbols.txt](symbols.txt) has lines `NAME | REQUEST | END`, where the end can be a
   `signal`. Each END follows from what the C code does. On a Mac
@@ -158,6 +158,13 @@ which compiles [callee.c](../linked/callee.c) and links it with the object file 
   may not be in the way of the fixed region.
 - `TARGET.symbols.txt` has [mistakes](#mistakes) in lines `NAME | OLD => NEW | REQUEST | END`.
 - [symbols_refused.txt](symbols_refused.txt) has imports that no program can call.
+
+On `aarch64_linux`, [linked.lyr](linked.lyr) links with `/usr/bin/aarch64-linux-gnu-gcc` and
+runs under QEMU when that cross-compiler is installed, and otherwise validates every emitted
+ELF64 `EM_AARCH64` relocatable object file (headers, sections, `main` symbol, `R_AARCH64_CALL26`
+relocations with zero addend, and multi-turn equivalence). [Suite 64](../machine/README.md#programs)
+also executes `aarch64_linux` ELF64 object files on the aarch64 processor model with AAPCS64
+8-byte stack slots.
 
 Every other target has to refuse the programs of [linkless.txt](linkless.txt).
 

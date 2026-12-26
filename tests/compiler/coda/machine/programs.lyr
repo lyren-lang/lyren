@@ -39,7 +39,12 @@ let main :=
     let _     := every_line dir (fixture "reach.txt") mistaken;
     let _     := show "programs with branches of a short reach did the same\n";
     let fails := every_line dir (fixture "wrong_programs.txt") mistaken;
-    report fails " mistakes in the lowerer of programs were noticed\n"
+    let _     := report fails " mistakes in the lowerer of programs were noticed\n";
+    let elfs  := every_line dir (fixture "linux_symbols.txt") linux_stated;
+    let _     := report elfs " aarch64_linux programs called functions of C\n";
+    let _     := every_line dir (linux_file "symbols_refused.txt") linux_refused;
+    let lfail := every_line dir (fixture "wrong_linux_symbols.txt") linux_mistaken;
+    report lfail " mistakes in aarch64_linux calls of C were noticed\n"
   )
 
 // What a line is for.
@@ -53,19 +58,25 @@ let task := (
   | exchanged
   | lifted
   | mistaken
+  | linux_stated
+  | linux_refused
+  | linux_mistaken
 )
 
 let answer_line :=
   | (dir line : bytes) (use : task) : u32 -> match use with
-    | built     -> build_tools dir
-    | wrapped   -> wrap_small dir line
-    | stated    -> state_line dir line
-    | refused   -> refuse_line dir line
-    | unbounded -> unbounded_line dir line
-    | handed    -> rest_line dir line
-    | exchanged -> other_data dir
-    | lifted    -> lift_line dir line
-    | mistaken  -> mistake_line dir line
+    | built          -> build_tools dir
+    | wrapped        -> wrap_small dir line
+    | stated         -> state_line dir line
+    | refused        -> refuse_line dir line
+    | unbounded      -> unbounded_line dir line
+    | handed         -> rest_line dir line
+    | exchanged      -> other_data dir
+    | lifted         -> lift_line dir line
+    | mistaken       -> mistake_line dir line
+    | linux_stated   -> linux_state_line dir line
+    | linux_refused  -> linux_refuse_line dir line
+    | linux_mistaken -> linux_mistake_line dir line
 
 // The model has no room for the largest memory that a module can have.
 let wrap_small :=
@@ -79,8 +90,10 @@ let build_tools :=
     let _ := build_wide dir "coda/graph/optimize_main.lyr" "optimize";
     let _ := build_wide dir "coda/lift/lift_main.lyr" "lift";
     let _ := build_wide dir "coda/targets/aarch64_macos.files" "program";
+    let _ := build_wide dir "coda/targets/aarch64_linux.files" "linux_program";
     let _ := build_tool dir (fixture "wrap.lyr") "wrap";
-    build_tool dir (fixture "system.lyr") "system"
+    let _ := build_tool dir (fixture "system.lyr") "system";
+    build_tool dir (fixture "elf_system.lyr") "elf_system"
   )
 
 let fixture :=
@@ -186,4 +199,62 @@ let mistake_line :=
     let request := part line 3;
     let module  := run_as_program dir (part line 2) request;
     must_say dir "wrong" module request (part line 4)
+  )
+
+let linux_state_line :=
+  | (dir line : bytes) : u32 -> (
+    let request := part line 2;
+    let module  := run_as_program dir (part line 1) request;
+    let _       := must_say_with dir "linux_program" "elf_system" module request
+      (part line 3);
+    object_path dir |> must_come_in_turns_with dir "linux_program" module
+  )
+
+let must_come_in_turns_with :=
+  | (dir tool module whole : bytes) : u32 -> (
+    let first := append_bytes dir "first.o";
+    let _     := run dir (append_bytes dir tool) module first 0;
+    let a     := load_within 262144 whole;
+    let b     := load_within 262144 first;
+    same a b |> demand "lowering differed " tool
+  )
+
+let must_say_with :=
+  | (dir tool runner module request answer : bytes) : u32 -> (
+    let _     := lowered dir tool module;
+    let way   := slice request 0 (find request 32 0);
+    let path  := append_bytes dir "started";
+    let line  := model_request dir way;
+    let fd    := checked (open_file path 577 384) path;
+    let _     := write_part fd line 0 (size line);
+    let _     := object_path dir |> source_part fd (alloc 4096);
+    let input := behind request 60;
+    let _     := write_part fd input 0 (size input);
+    let _     := checked (host_close fd) path;
+    output_of request answer
+      |> observe_file dir (append_bytes dir runner) path (code_of answer)
+  )
+
+let linux_refuse_line :=
+  | (dir line : bytes) : u32 -> (
+    let module := run_as_program dir (part line 2) (part line 3);
+    let edit   := part line 1;
+    let arrow  := place_of edit " => " 0;
+    let new    := slice edit (arrow + 4) (size edit);
+    let _      := edited (load module) (slice edit 0 arrow) new |> save module;
+    append_bytes (part line 4) "\n"
+      |> observe_file dir (append_bytes dir "linux_program") module 1
+  )
+
+let linux_mistake_line :=
+  | (dir line : bytes) : u32 -> (
+    let edit    := part line 1;
+    let arrow   := place_of edit " => " 0;
+    let new     := slice edit (arrow + 4) (size edit);
+    let unit    := write_edited dir "linux_program.lyr" (slice edit 0 arrow) new
+      "wrong";
+    let _       := compile_wide dir unit "wrong";
+    let request := part line 3;
+    let module  := run_as_program dir (part line 2) request;
+    must_say_with dir "wrong" "elf_system" module request (part line 4)
   )

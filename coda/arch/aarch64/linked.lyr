@@ -1,3 +1,232 @@
-let {pub} env.package.machine.linkless.(begin, bridge, call_kind, can_link)
+// A program for Linux that a linker makes, with functions of C beside those of the
+// module. The C runtime starts it and gets the status back, so what C has registered
+// for the end still runs, and its streams are written.
+//
+// The program asks for its own region, at the addresses of layout.lyr. A function of C
+// runs on the stack of the runtime, since nobody knows how much it takes. The first
+// eight integer inputs go into x0 to x7 and the first eight floats into s0 or d0 to s7
+// or d7. Every further input takes an 8-byte slot on the stack, as AAPCS64 states.
+let env.package.graph.imports
 
-let {pub} env.package.machine.linkless.(give_up, leave, place_kind)
+let env.package.machine.foreign
+
+let env.package.machine.widths.(memory_size)
+
+let env.package.arch.bank
+
+let env.package.arch.encoder
+
+let env.package.arch.branches
+
+let env.package.arch.frame
+
+let env.package.arch.layout
+
+let env.package.arch.handed
+
+let env.package.arch.linux
+
+let env.package.arch.streams
+
+let env.package.system.calls
+
+let env.package.system.capacity
+
+let env.package.system.relocations
+
+let {pub} can_link := true
+
+// The kinds of a relocation. On aarch64 all code references are relative to the
+// instruction itself, so only calls to functions of C need a relocation:
+// R_AARCH64_CALL26 (283).
+let {pub} place_kind := 0
+
+let {pub} call_kind  := 283
+
+// Word 0 of the entry frame at x29 holds the stack pointer of the C runtime.
+let outer_stack := 0
+
+// Call the import with number n, which stands at this place. What the bridge has kept
+// for C is on the stack of the program, in order from word 0 on. The stack pointer of
+// the program goes onto the C runtime stack above all overflow inputs.
+let {pub} bridge :=
+  | (b : bytes) (n at to : u32) : u32 -> (
+    let count := imports.inputs b at;
+    let seen  := foreign.seen b at;
+    let (ints, reals) := counts b at 0 count 0 0;
+    let over  := beyond ints in_registers + beyond reals in_registers;
+    let words := (over + 2) / 2 * 2;
+    handed.open b at count to
+      |> encoder.add_number b 1 bank.spare encoder.stack 0
+      |> encoder.load b bank.other 29 outer_stack
+      |> encoder.sub_number b 1 encoder.stack bank.other (bank.word * words)
+      |> encoder.store b bank.spare encoder.stack over
+      |> hand b at 0 count 0 0 0 0
+      |> frame.round_as_caller b
+      |> encoder.word b branches.call
+      |> relocations.symbol b n
+      |> frame.round b
+      |> encoder.load b bank.spare encoder.stack over
+      |> encoder.add_number b 1 encoder.stack bank.spare 0
+      |> given b (foreign.result_of b at)
+      |> handed.close b seen
+  )
+
+let in_registers := 8
+
+let beyond :=
+  | (n limit : u32) : u32 -> match n < limit with
+    | true  -> 0
+    | false -> n - limit
+
+let counts :=
+  | (b : bytes) (at k count ints reals : u32) : (u32, u32) -> match k with
+    | _ when k = count -> (ints, reals)
+    | _ -> match foreign.form_of b at k with
+      | foreign.hidden     -> counts b at (k + 1) count ints reals
+      | foreign.floating _ -> counts b at (k + 1) count ints (reals + 1)
+      | foreign.whole      -> counts b at (k + 1) count (ints + 1) reals
+      | foreign.signed   _ -> counts b at (k + 1) count (ints + 1) reals
+      | foreign.unsigned _ -> counts b at (k + 1) count (ints + 1) reals
+      | foreign.range      -> counts b at (k + 1) count (ints + 1) reals
+
+// Word j of what the bridge has kept is the one for this input. Under AAPCS64 on
+// Linux, each overflow input takes an 8-byte slot at [sp, #8 * slot].
+let hand :=
+  | (b : bytes) (at k count j ints reals slot to : u32) : u32 -> match k with
+    | _ when k = count -> to
+    | _ -> match foreign.form_of b at k with
+      | foreign.hidden -> hand b at (k + 1) count j ints reals slot to
+      | foreign.floating type -> match reals < in_registers with
+        | true  ->
+          encoder.load b bank.other bank.spare j to
+            |> encoder.load_float b type reals bank.other
+            |> hand b at (k + 1) count (j + 1) ints (reals + 1) slot
+        | false ->
+          encoder.load b bank.other bank.spare j to
+            |> encoder.store b bank.other encoder.stack slot
+            |> hand b at (k + 1) count (j + 1) ints (reals + 1) (slot + 1)
+      | foreign.whole      -> hand_int b at k count j ints reals slot to
+      | foreign.signed   _ -> hand_int b at k count j ints reals slot to
+      | foreign.unsigned _ -> hand_int b at k count j ints reals slot to
+      | foreign.range      -> hand_int b at k count j ints reals slot to
+
+let hand_int :=
+  | (b : bytes) (at k count j ints reals slot to : u32) : u32 ->
+    match ints < in_registers with
+      | true  ->
+        encoder.load b ints bank.spare j to
+          |> hand b at (k + 1) count (j + 1) (ints + 1) reals slot
+      | false ->
+        encoder.load b bank.other bank.spare j to
+          |> encoder.store b bank.other encoder.stack slot
+          |> hand b at (k + 1) count (j + 1) (ints + 1) reals (slot + 1)
+
+let given :=
+  | (b : bytes) (it : foreign.result) (to : u32) : u32 -> match it with
+    | foreign.complete     -> to
+    | foreign.half         -> encoder.lower_half b 0 0 to
+    | foreign.with_sign n  ->
+      encoder.shl_number b 0 0 0 n to |> encoder.shr_s_number b 0 0 0 n
+    | foreign.with_zeros n ->
+      encoder.shl_number b 0 0 0 n to |> encoder.shr_u_number b 0 0 0 n
+    | foreign.as_float type -> encoder.float_bits b type 0 0 to
+
+// The way out if the system does not give the region. The entry has kept the registers
+// of its caller on the stack.
+let {pub} give_up :=
+  | (b : bytes) (to : u32) : u32 -> encoder.literal b 0 1 0 to |> go_back b
+
+// Restore the registers of the C runtime caller and return to it.
+let go_back :=
+  | (b : bytes) (to : u32) : u32 ->
+    callers b frame.restoring to
+      |> encoder.pop_two b 29 30 saved_words
+      |> encoder.return b
+
+// The way out with the status in x0.
+let {pub} leave :=
+  | (b : bytes) (to : u32) : u32 ->
+    frame.round_as_caller b to
+      |> encoder.load b bank.spare 29 outer_stack
+      |> encoder.add_number b 1 encoder.stack bank.spare 0
+      |> go_back b
+
+// Twelve words hold x29, x30 and x19 to x28 on the C runtime stack, keeping it a
+// multiple of 16.
+let saved_words := 12
+
+let callers :=
+  | (b : bytes) (way : frame.direction) (to : u32) : u32 -> from b way 19 to
+
+let from :=
+  | (b : bytes) (way : frame.direction) (x to : u32) : u32 -> match x with
+    | 29 -> to
+    | _  -> frame.two b way x (x + 1) (x - 17) to |> from b way (x + 2)
+
+// The runtime calls this like `main` of C, with argv in x1. First nobody may use the
+// whole region, so that no library gets a part of it. Then the parts that a program
+// has can be used. An older system takes the address for a wish, so the answer is
+// compared.
+let {pub} begin :=
+  | (b : bytes) (refused to : u32) : u32 -> (
+    let lowest    := capacity.lowest b - below;
+    let or_refuse := encoder.push_two b 29 30 saved_words to
+      |> callers b frame.saving
+      |> encoder.move b 19 1
+      |> encoder.literal b 20 lowest 0
+      |> encoder.move b 0 20
+      |> encoder.literal b 1 (layout.memory - lowest) 1
+      |> encoder.literal b 2 0 0
+      |> encoder.literal b 3 only_there 0
+      |> encoder.literal b 4 4294967295 4294967295
+      |> encoder.literal b 5 0 0
+      |> encoder.literal b linux.chosen reserve 0
+      |> calls.ask b
+      |> encoder.compare b 1 0 20
+      |> branches.back b (branches.jump_if encoder.different) refused;
+    let own := (layout.low_end - capacity.lowest b, 0);
+    use b (capacity.lowest b) own refused or_refuse
+      |> use b layout.memory (memory_size b) refused
+      |> encoder.load b 0 19 0
+      |> store b 0 layout.own_name
+      |> encoder.literal b 29 layout.entry 0
+      |> encoder.add_number b 1 bank.spare encoder.stack 0
+      |> encoder.store b bank.spare 29 outer_stack
+      |> encoder.mode b bank.spare
+      |> encoder.store b bank.spare 29 frame.rounding
+      |> encoder.add_number b 1 encoder.stack 29 0
+      |> encoder.literal b bank.spare (capacity.limit b) 0
+      |> encoder.store b bank.spare 29 frame.limit
+      |> encoder.literal b bank.memory layout.memory 0
+      |> streams.begin b
+      |> frame.round b
+  )
+
+// A gap of 8 MiB below the stack, as a program without a linker has at least 7.
+let below := 8388608
+
+// The calls `mmap` (222) and `mprotect` (226) on aarch64 Linux. The region is private,
+// comes from no file, counts for nothing before it is used, and replaces no other one.
+let reserve        := 222
+
+let protect        := 226
+
+let only_there     := 1064994
+
+let read_and_write := 3
+
+let use :=
+  | (b : bytes) (at : u32) (length : (u32, u32)) (refused to : u32) : u32 -> (
+    let (low, high) := length;
+    encoder.literal b 0 at 0 to
+      |> encoder.literal b 1 low high
+      |> encoder.literal b 2 read_and_write 0
+      |> encoder.literal b linux.chosen protect 0
+      |> calls.ask b
+      |> branches.back b (branches.jump_if_zero 1 0 |> branches.unless) refused
+  )
+
+let store :=
+  | (b : bytes) (x address to : u32) : u32 ->
+    encoder.literal b bank.spare address 0 to |> encoder.store b x bank.spare 0

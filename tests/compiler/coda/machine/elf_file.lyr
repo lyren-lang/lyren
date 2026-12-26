@@ -1,0 +1,182 @@
+// Read an ELF64 aarch64 relocatable object file as its format says. This shares
+// nothing with the writer. It checks the header, section headers, symbol table,
+// `main` entry symbol, and every R_AARCH64_CALL26 relocation.
+let env.deps.coda.graph.places
+
+let env.deps.coda.graph.cells
+
+let env.deps.coda.graph.text
+
+let text_off   := 128
+
+let text_size  := 132
+
+let rela_off   := 136
+
+let rela_count := 140
+
+let sym_off    := 144
+
+let sym_count  := 148
+
+let str_off    := 152
+
+let entry_off  := 156
+
+// Where a tool puts the file.
+let {pub} start := 1024
+
+// Check the ELF64 aarch64 object file up to stop, copy .text to other_code and return
+// the end of that code.
+let {pub} open :=
+  | (b : bytes) (stop : u32) : u32 -> (
+    let length := stop - start;
+    let _ := expect (word b 0) 1179403647 "not an ELF file";
+    let _ := expect (half b 4) 258 "not ELF64 little endian";
+    let _ := expect (byte b 6) 1 "wrong ELF ident version";
+    let _ := expect (half b 16) 1 "not ET_REL";
+    let _ := expect (half b 18) 183 "not EM_AARCH64";
+    let _ := expect (word b 20) 1 "wrong ELF version";
+    let _ := expect (half b 52) 64 "wrong ELF header size";
+    let _ := expect (half b 58) 64 "wrong section header size";
+    let _ := expect (half b 60) 7 "wrong section count";
+    let _ := expect (half b 62) 6 "wrong shstrtab index";
+    let shoff := quad b 40;
+    let _ := expect (shoff + 448) length "section headers do not end file";
+    let _ := check_sections b shoff;
+    let _ := check_symbols b;
+    let from  := cells.load4 b text_off;
+    let after := from + cells.load4 b text_size;
+    cells.copy b (start + from) (start + after) places.other_code
+  )
+
+let check_sections :=
+  | (b : bytes) (shoff : u32) : u32 -> (
+    let s1 := shoff + 64;
+    let s2 := shoff + 128;
+    let s3 := shoff + 192;
+    let s4 := shoff + 256;
+    let s5 := shoff + 320;
+    let s6 := shoff + 384;
+    let _  := expect (word b (s1 + 4)) 1 "text not PROGBITS";
+    let _  := expect (quad b (s1 + 8)) 6 "text wrong flags";
+    let _  := expect (quad b (s1 + 24)) 64 "text wrong offset";
+    let ts := quad b (s1 + 32);
+    let _  := expect (ts % 4) 0 "text size not aligned";
+    let _  := cells.store4 b text_off 64;
+    let _  := cells.store4 b text_size ts;
+    let _  := expect (word b (s2 + 4)) 4 "rela not SHT_RELA";
+    let _  := expect (word b (s2 + 40)) 4 "rela wrong symtab link";
+    let _  := expect (word b (s2 + 44)) 1 "rela wrong text info";
+    let _  := expect (quad b (s2 + 56)) 24 "rela wrong entsize";
+    let rs := quad b (s2 + 32);
+    let _  := expect (rs % 24) 0 "rela size not multiple of 24";
+    let _  := quad b (s2 + 24) |> cells.store4 b rela_off;
+    let _  := cells.store4 b rela_count (rs / 24);
+    let _  := expect (word b (s3 + 4)) 1 "note not PROGBITS";
+    let _  := expect (quad b (s3 + 8)) 0 "note has flags";
+    let _  := expect (quad b (s3 + 32)) 0 "note not empty";
+    let _  := expect (word b (s4 + 4)) 2 "symtab not SHT_SYMTAB";
+    let _  := expect (word b (s4 + 40)) 5 "symtab wrong strtab link";
+    let _  := expect (word b (s4 + 44)) 2 "symtab wrong first global";
+    let _  := expect (quad b (s4 + 56)) 24 "symtab wrong entsize";
+    let ss := quad b (s4 + 32);
+    let _  := expect (ss % 24) 0 "symtab size not multiple of 24";
+    let _  := quad b (s4 + 24) |> cells.store4 b sym_off;
+    let _  := cells.store4 b sym_count (ss / 24);
+    let _  := expect (word b (s5 + 4)) 3 "strtab not SHT_STRTAB";
+    let _  := quad b (s5 + 24) |> cells.store4 b str_off;
+    expect (word b (s6 + 4)) 3 "shstrtab not SHT_STRTAB"
+  )
+
+let check_symbols :=
+  | (b : bytes) : u32 -> (
+    let count := cells.load4 b sym_count;
+    let _     := match count < 3 with
+      | true  -> text.stop "missing main symbol"
+      | false -> 0;
+    let main_row := sym_row b 2;
+    let _ := expect (byte b (main_row + 4)) 18 "main not GLOBAL FUNC";
+    let _ := expect (half b (main_row + 6)) 1 "main not in .text";
+    let at := quad b (main_row + 8);
+    let _ := expect (at % 4) 0 "main not aligned";
+    let _ := match at < cells.load4 b text_size with
+      | true  -> 0
+      | false -> text.stop "main outside .text";
+    let _ := check_main_name b (start + cells.load4 b str_off + word b main_row);
+    let _ := cells.store4 b entry_off at;
+    check_undefs b 3 count
+  )
+
+let check_main_name :=
+  | (b : bytes) (at : u32) : u32 -> (
+    let _ := expect (get (b, at))     109 "main name";
+    let _ := expect (get (b, at + 1)) 97  "main name";
+    let _ := expect (get (b, at + 2)) 105 "main name";
+    let _ := expect (get (b, at + 3)) 110 "main name";
+    expect (get (b, at + 4)) 0 "main name"
+  )
+
+let check_undefs :=
+  | (b : bytes) (k count : u32) : u32 -> match k with
+    | _ when k = count -> 0
+    | _ -> (
+      let row := sym_row b k;
+      let _   := expect (byte b (row + 4)) 16 "import symbol not GLOBAL NOTYPE";
+      let _   := expect (half b (row + 6)) 0 "import symbol not SHN_UNDEF";
+      let _   := expect (quad b (row + 8)) 0 "import symbol has value";
+      check_undefs b (k + 1) count
+    )
+
+// Offset of `main` inside `.text`.
+let {pub} entry :=
+  | (b : bytes) : u32 -> cells.load4 b entry_off
+
+let {pub} calls :=
+  | (b : bytes) : u32 -> cells.load4 b rela_count
+
+// Where relocation k stands in `.text` and the start of its symbol name in b.
+let {pub} call :=
+  | (b : bytes) (k : u32) : (u32, u32) -> (
+    let at   := cells.load4 b rela_off + 24 * k;
+    let off  := quad b at;
+    let kind := word b (at + 8);
+    let sym  := word b (at + 12);
+    let _    := expect kind 283 "relocation is not R_AARCH64_CALL26";
+    let _    := expect (word b (at + 16)) 0 "nonzero call addend low";
+    let _    := expect (word b (at + 20)) 0 "nonzero call addend high";
+    let _    := expect (off % 4) 0 "unaligned call relocation";
+    let _    := match off < cells.load4 b text_size with
+      | true  -> 0
+      | false -> text.stop "relocation outside .text";
+    let _    := match sym < 3 with
+      | true  -> text.stop "call relocation to non-import symbol"
+      | false -> match sym < cells.load4 b sym_count with
+        | true  -> 0
+        | false -> text.stop "call relocation symbol out of range";
+    let name := start + cells.load4 b str_off + word b (sym_row b sym);
+    (off, name)
+  )
+
+let sym_row :=
+  | (b : bytes) (k : u32) : u32 -> cells.load4 b sym_off + 24 * k
+
+let expect :=
+  | (found wanted : u32) (reason : bytes) : u32 -> match found with
+    | _ when found = wanted -> 0
+    | _                     -> text.stop reason
+
+let byte :=
+  | (b : bytes) (at : u32) : u32 -> get (b, start + at)
+
+let half :=
+  | (b : bytes) (at : u32) : u32 -> cells.load b (start + at)
+
+let word :=
+  | (b : bytes) (at : u32) : u32 -> cells.load4 b (start + at)
+
+let quad :=
+  | (b : bytes) (at : u32) : u32 -> (
+    let _ := expect (word b (at + 4)) 0 "unexpected high half in ELF64 field";
+    word b at
+  )

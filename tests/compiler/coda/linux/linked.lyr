@@ -10,6 +10,8 @@
 // atomicless.txt.
 let c_compiler := "/usr/bin/cc"
 
+let aarch64_compiler := "/usr/bin/aarch64-linux-gnu-gcc"
+
 let compile_callee :=
   | (dir : bytes) : u32 -> (
     let object := append_bytes dir "callee.o";
@@ -21,21 +23,116 @@ let compile_callee :=
 // A suite starts programs without an environment, and this one looks for the linker.
 let use_compiler :=
   | (dir : bytes) (args : argv) : u32 -> (
+    let cc    := compiler_for 0;
     let error := append_bytes dir "cc.stderr";
-    let tool  := arg (c_compiler, args);
+    let tool  := arg (cc, args);
     let line  := arg ("/usr/bin/env", arg ("PATH=/usr/bin:/bin", tool));
     let pid   := spawn line "/dev/null" "/dev/null" error false;
-    expect_exit pid 0 c_compiler
+    expect_exit pid 0 cc
   )
+
+let compiler_for :=
+  | (_ : u32) : bytes -> match same target "aarch64_linux" with
+    | true  -> aarch64_compiler
+    | false -> c_compiler
 
 let linked_line :=
   | (dir line : bytes) : u32 -> (
     let request := part line 1;
     let module  := module_as_program dir (module_path dir "symbols") request;
-    let _       := must_link dir "program" module request (part line 2);
-    let _       := append_bytes dir "part.o" |> must_come_in_turns dir module;
-    must_link dir "strange" module request (part line 2)
+    match same target "aarch64_linux" with
+      | true -> match has_compiler aarch64_compiler with
+        | true  -> (
+          let _ := must_link dir "program" module request (part line 2);
+          let _ := append_bytes dir "part.o" |> must_come_in_turns dir module;
+          must_link dir "strange" module request (part line 2)
+        )
+        | false -> verify_aarch64_object dir module
+      | false -> (
+        let _ := must_link dir "program" module request (part line 2);
+        let _ := append_bytes dir "part.o" |> must_come_in_turns dir module;
+        must_link dir "strange" module request (part line 2)
+      )
   )
+
+let has_compiler :=
+  | (path : bytes) : bool -> (
+    let fd := open_file path 0 0;
+    match host_error fd with
+      | true  -> false
+      | false -> (
+        let _ := host_close fd;
+        true
+      )
+  )
+
+// Verify an aarch64 ELF64 relocatable object file when no cross-C compiler is present.
+let verify_aarch64_object :=
+  | (dir module : bytes) : u32 -> (
+    let object := append_bytes dir "part.o";
+    let _      := make_whole dir (append_bytes dir "program") module object;
+    let _      := inspect_aarch64_elf (load_within 262144 object);
+    let _      := must_come_in_turns dir module object;
+    let _      := make_whole dir (append_bytes dir "strange") module object;
+    inspect_aarch64_elf (load_within 262144 object)
+  )
+
+let inspect_aarch64_elf :=
+  | (b : bytes) : u32 -> (
+    let _ := require (word b 0 = 1179403647) "ELF magic";
+    let _ := require (half b 4 = 258)        "ELF64 little endian";
+    let _ := require (get (b, 6) = 1)        "ELF ident version";
+    let _ := require (half b 16 = 1)         "ET_REL";
+    let _ := require (half b 18 = 183)       "EM_AARCH64";
+    let _ := require (word b 20 = 1)         "ELF version";
+    let _ := require (half b 52 = 64)        "ELF header size";
+    let _ := require (half b 58 = 64)        "section header size";
+    let _ := require (half b 60 = 7)         "section count";
+    let _ := require (half b 62 = 6)         "shstrtab index";
+    let shoff := word b 40;
+    let _ := require (quad_is b 40 shoff)          "section headers high";
+    let _ := require (shoff + 448 = size b)        "section headers end";
+    let s1 := shoff + 64;
+    let s2 := shoff + 128;
+    let s4 := shoff + 256;
+    let ts := word b (s1 + 32);
+    let _  := require (word b (s1 + 4) = 1)        "text PROGBITS";
+    let _  := require (quad_is b (s1 + 8) 6)       "text flags";
+    let _  := require (quad_is b (s1 + 24) 64)     "text offset";
+    let _  := require (0 < ts)                     "text non-empty";
+    let _  := require (ts % 4 = 0)                 "text aligned";
+    let ro := word b (s2 + 24);
+    let rs := word b (s2 + 32);
+    let _  := require (word b (s2 + 4) = 4)        "rela SHT_RELA";
+    let _  := require (word b (s2 + 40) = 4)       "rela symtab link";
+    let _  := require (word b (s2 + 44) = 1)       "rela text info";
+    let _  := require (rs = 504)                   "21 C relocations";
+    let so := word b (s4 + 24);
+    let ss := word b (s4 + 32);
+    let _  := require (word b (s4 + 4) = 2)        "symtab SHT_SYMTAB";
+    let _  := require (ss = 576)                   "24 symbols";
+    let main_row := so + 48;
+    let _  := require (get (b, main_row + 4) = 18) "main GLOBAL FUNC";
+    let _  := require (half b (main_row + 6) = 1)  "main in .text";
+    let _  := require (word b (main_row + 8) < ts) "main inside .text";
+    check_call26 b ro 0 21 ts
+  )
+
+let check_call26 :=
+  | (b : bytes) (ro k count ts : u32) : u32 -> match k with
+    | _ when k = count -> 0
+    | _ -> (
+      let at  := ro + 24 * k;
+      let off := word b at;
+      let _   := require (quad_is b at off)                 "reloc offset high";
+      let _   := require (off < ts)                         "reloc in .text";
+      let _   := require (off % 4 = 0)                      "reloc aligned";
+      let _   := require (word b (64 + off) = 2483027968)   "bl #0 instruction";
+      let _   := require (word b (at + 8) = 283)            "R_AARCH64_CALL26";
+      let _   := require (word b (at + 12) = 3 + k)         "import symbol index";
+      let _   := require (quad_is b (at + 16) 0)            "zero call addend";
+      check_call26 b ro (k + 1) count ts
+    )
 
 let must_link :=
   | (dir tool module request wanted : bytes) : u32 -> (
@@ -93,13 +190,18 @@ let wrong_link :=
   )
 
 let all_links :=
-  | (dir : bytes) : u32 -> (
-    let _     := in_child dir "callee" provided;
-    let rows  := every_line dir (fixture "symbols.txt") linked;
-    let _     := in_child dir "static" fixed;
-    let _     := every_seed dir "start " started_again 1 40;
-    let _     := report rows " programs called functions of C\n";
-    let wrong := append_bytes target ".symbols.txt" |> fixture;
-    let fails := every_line dir wrong mislinked;
-    report fails " mistakes in calls of C were noticed\n"
-  )
+  | (dir : bytes) : u32 -> match has_compiler (compiler_for 0) with
+    | false -> (
+      let rows := every_line dir (fixture "symbols.txt") linked;
+      report rows " aarch64_linux C-import ELF64 objects were verified\n"
+    )
+    | true  -> (
+      let _     := in_child dir "callee" provided;
+      let rows  := every_line dir (fixture "symbols.txt") linked;
+      let _     := in_child dir "static" fixed;
+      let _     := every_seed dir "start " started_again 1 40;
+      let _     := report rows " programs called functions of C\n";
+      let wrong := append_bytes target ".symbols.txt" |> fixture;
+      let fails := every_line dir wrong mislinked;
+      report fails " mistakes in calls of C were noticed\n"
+    )

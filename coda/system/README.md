@@ -71,7 +71,8 @@ A program can call the [imports](../graph/imports.md) with these origins:
 | Target | `["linux",n]` | `["start",service]` | `["c",symbol]` |
 | --- | --- | --- | --- |
 | `x64_linux` | Yes | Yes, but not beside a symbol | [Yes](#functions-of-c) |
-| `aarch64_linux`, `riscv64_linux`, `loongarch64_linux`, `ppc64le_linux`, `s390x_linux` | Yes | Yes | No |
+| `aarch64_linux` | Yes | Yes, but not beside a symbol | [Yes](#functions-of-c) |
+| `riscv64_linux`, `loongarch64_linux`, `ppc64le_linux`, `s390x_linux` | Yes | Yes | No |
 | `aarch64_macos` | No | No | [Yes](#functions-of-c) |
 
 The number of a system call is that of the target, and Coda does not look it up: `write` is 1
@@ -131,7 +132,8 @@ The bridge does the [steps from above](#imports) with these differences:
   `int8_t`, a `u16` is a `uint16_t`, a range is a pointer, an `f32` is a `float`, an `f64`
   is a `double`, and an `i32` or `i64` can have a sign or none. On macOS the inputs without
   a register are packed by their natural width, including `f32` (4 bytes) and `f64` (8
-  bytes). Floats pass all of their bits unchanged across the boundary.
+  bytes). On Linux on aarch64, AAPCS64 gives every input without a register an 8-byte slot
+  on the stack. Floats pass all of their bits unchanged across the boundary.
 - It runs on the stack with which the system started the program, and not on that of the
   module. So neither one is a limit for the other.
 - It rounds floats as the runtime of C does, and the module does not.
