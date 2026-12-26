@@ -1,7 +1,8 @@
 // Compile a module of Wire v1 to a standalone WebAssembly WASI Preview 1
 // command module. Requires an exported `main : () -> ()`, exports `_start`
-// and `memory`, and lowers `read` and `write` through
-// `wasi_snapshot_preview1.fd_read` and `fd_write`.
+// and `memory`, lowers `read`/`write` through `fd_read`/`fd_write`, and
+// lowers F0 `["start", ...]` services through `args_sizes_get`, `args_get`
+// and `proc_exit`.
 let env.memory := 7
 
 let env.package.graph.places
@@ -38,10 +39,13 @@ let env.package.graph.host_type
 
 let env.package.graph.preview1
 
+let env.package.graph.wasi_start
+
 let env.package.graph.filled
 
 // Four bytes for the length of each defined function's code (up to 4096
-// module functions plus at most two WASI I/O helpers and `_start`).
+// module functions plus at most two WASI I/O helpers, five start helpers
+// and `_start`).
 let sizes := wasm.room
 
 // To read and to write 200 bytes of start data takes less than a unit of work.
@@ -49,52 +53,77 @@ let most_work := 85000
 
 let main :=
   | (_ : u32) -> (
-    let b         := alloc (sizes + 4 * 4100);
-    let _         := checked_module b;
-    let main_name := checked_main   b;
-    let _         := wasm.scan      b;
-    let reads     := wasm.has_read  b;
-    let writes    := wasm.has_write b;
-    let streams   := reads + writes;
-    let has_io    := nonzero streams;
-    let imported  := host_type.number b streams;
-    let count     := number b (imports.stop b) imported - imported;
-    let main_fn   := names.mark b main_name;
-    let pages     := cells.load4 b places.memory;
-    let limit     := user_limit pages has_io;
-    let _         := wasm.set_io b (imported + count) (imported + count + reads) limit;
-    let scratch   := pages * 65536;
-    let defined   := count + streams + 1;
-    let types     := places.other_code;
-    let first_ref := count + imported + has_io;
-    let foreign   := binary.number b (first_ref + signatures.number b) types
+    let b           := alloc (sizes + 4 * 4112);
+    let _           := checked_module b;
+    let main_name   := checked_main   b;
+    let _           := wasm.scan      b;
+    let _           := wasi_start.scan b;
+    let reads       := wasm.has_read  b;
+    let writes      := wasm.has_write b;
+    let streams     := reads + writes;
+    let has_scratch := nonzero (streams + wasi_start.need_scratch b);
+    let imported    := host_type.number b (streams + wasi_start.wasm_imports b);
+    let count       := number b (imports.stop b) imported - imported;
+    let _           := wasi_start.bind b streams imported count;
+    let main_fn     := names.mark b main_name;
+    let pages       := cells.load4 b places.memory;
+    let limit       := user_limit pages has_scratch;
+    let _         := wasm.set_io b (imported + count) (imported + count + reads)
+      limit;
+    emit_module b count reads writes has_scratch imported main_fn pages
+  )
+
+let emit_module :=
+  | (b : bytes) (count reads writes has_scratch imported main_fn pages : u32) : u32 -> (
+    let streams     := reads + writes;
+    let has_io      := nonzero streams;
+    let helpers     := wasi_start.helper_count b;
+    let defined     := count + streams + helpers + 1;
+    let types       := places.other_code;
+    let start_types := count + streams + has_io;
+    let wasm_types  := start_types + wasi_start.type_count b;
+    let first_ref   := wasm_types + wasi_start.user_wasm b;
+    let foreign     := binary.number b (first_ref + signatures.number b) types
       |> function_types b (imports.stop b)
       |> io_types b reads writes has_io
+      |> wasi_start.types b
       |> host_type.types b
       |> table.types b first_ref;
-    let functions := import_section b reads writes (count + streams) foreign;
-    let memories  := function_section b count reads writes (main_fn - imported)
-      functions;
+    let functions := import_section b reads writes imported (count + streams)
+      start_types wasm_types foreign;
+    let memories  := function_section b count reads writes start_types
+      (main_fn - imported) functions;
     let tables    := wasm.checked memories |> table.section b;
-    let globals   := memory_section b pages has_io tables;
+    let globals   := memory_section b pages has_scratch (wasi_start.can_grow b) tables;
     let exports   := global_section b globals;
-    let filling   := export_section b (imported + count + streams) exports;
+    let filling   := export_section b (imported + count + streams + helpers) exports;
     let codes     := wasm.checked filling |> table.elements b;
+    let (data, data_end) := build_code b count reads writes has_io
+      (pages * 65536) main_fn codes;
+    let _ := write_all "\x00asm\x01\x00\x00\x00" 0;
+    let _ := section b 1 types foreign;
+    let _ := optional_section b 2 foreign functions;
+    let _ := section b 3 functions memories;
+    let _ := optional_section b 4 memories tables;
+    let _ := section b 5 tables globals;
+    let _ := optional_section b 6 globals exports;
+    let _ := section b 7 exports filling;
+    let _ := optional_section b 9 filling codes;
+    let _ := code_section b defined codes;
+    filled.emit b data data_end
+  )
+
+let build_code :=
+  | (b : bytes) (count reads writes has_io scratch main_fn codes : u32)
+    : (u32, u32) -> (
+    let streams   := reads + writes;
+    let helpers   := wasi_start.helper_count b;
     let after_mod := bodies b (imports.stop b) 0 codes;
     let after_io  := helper_bodies b count reads writes scratch after_mod;
-    let data      := start_body b (count + streams) main_fn after_io;
+    let after_svc := wasi_start.bodies b sizes (count + streams) scratch after_io;
+    let data      := start_body b (count + streams + helpers) main_fn after_svc;
     let data_end  := scratch_segment b has_io scratch data;
-    let _         := write_all "\x00asm\x01\x00\x00\x00" 0;
-    let _         := section b 1 types foreign;
-    let _         := optional_section b 2 foreign functions;
-    let _         := section b 3 functions memories;
-    let _         := optional_section b 4 memories tables;
-    let _         := section b 5 tables globals;
-    let _         := optional_section b 6 globals exports;
-    let _         := section b 7 exports filling;
-    let _         := optional_section b 9 filling codes;
-    let _         := code_section b defined codes;
-    filled.emit b data data_end
+    (data, data_end)
   )
 
 let checked_module :=
@@ -110,7 +139,7 @@ let checked_module :=
 // End with a word for what this compiler does not translate.
 let must_be_plain :=
   | (b : bytes) : u32 -> (
-    let _ := host_type.must_be_wasm b;
+    let _ := wasi_start.must_be_supported b;
     preview1.must_have_all b
   )
 
@@ -222,18 +251,17 @@ let maybe_wasi_type :=
         |> binary.byte b 1
         |> binary.byte b 127
 
-// The types of the module's own imports come last, behind that of `fd_read`.
+// Compiler-added WASI imports stand first, followed by the module's own wasm imports.
 let import_section :=
-  | (b : bytes) (reads writes wasi_type to : u32) : u32 -> (
-    let added := reads + writes + imports.count b;
+  | (b : bytes) (reads writes added wasi_type start_types wasm_types to : u32) : u32 ->
     match added with
       | 0 -> to
       | _ ->
         binary.number b added (wasm.checked to)
           |> maybe_import b reads  "fd_read"  wasi_type
           |> maybe_import b writes "fd_write" wasi_type
-          |> host_type.entries b (wasi_type + nonzero (reads + writes))
-  )
+          |> wasi_start.entries b start_types
+          |> host_type.entries b wasm_types
 
 let maybe_import :=
   | (b : bytes) (present : u32) (field : bytes) (type_index to : u32) : u32 ->
@@ -246,11 +274,13 @@ let maybe_import :=
           |> binary.number b type_index
 
 let function_section :=
-  | (b : bytes) (count reads writes start_type to : u32) : u32 ->
-    binary.number b (count + reads + writes + 1) (wasm.checked to)
+  | (b : bytes) (count reads writes start_types start_type to : u32) : u32 ->
+    binary.number b (count + reads + writes + wasi_start.helper_count b + 1)
+      (wasm.checked to)
       |> indices b 0 count
       |> maybe_index b reads  count
       |> maybe_index b writes (count + reads)
+      |> wasi_start.functions b start_types start_type
       |> binary.number b start_type
 
 let indices :=
@@ -265,14 +295,17 @@ let maybe_index :=
 
 // The page for the exchange with the host comes behind those of the module.
 let memory_section :=
-  | (b : bytes) (pages has_io to : u32) : u32 -> (
+  | (b : bytes) (pages has_scratch can_grow to : u32) : u32 -> (
     let total_pages := match pages with
       | 0 -> 1
-      | _ -> with_exchange (pages + has_io);
+      | _ -> with_exchange (pages + has_scratch);
+    let max_pages := match can_grow with
+      | 0 -> total_pages
+      | _ -> 65536;
     binary.byte b 1 (wasm.checked to)
       |> binary.byte   b 1
       |> binary.number b total_pages
-      |> binary.number b total_pages
+      |> binary.number b max_pages
   )
 
 let with_exchange :=

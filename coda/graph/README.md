@@ -401,14 +401,13 @@ A WebAssembly engine has its own limit for the depth of calls and for memory siz
 the interpreter says `inconclusive room`, an engine traps or stops at another depth.
 
 [wasi_main.lyr](wasi_main.lyr) (`//coda/graph:compile_wasi`) compiles a module
-with an exported `main : () -> ()` to a standalone WASI Preview 1 command
-module. It exports `_start` (calling `main`), `memory` and the module's
-exports, imports `wasi_snapshot_preview1.fd_read` and `fd_write` only when
-used, and places a 16-byte iovec scratch area at page `M` (`M * 65536`)
-with bounds checks against `M * 65536` when user memory is present. It
-refuses with `unsupported missing main`, `unsupported main signature` or
-`unsupported memory export` when the entry contract is not met. An
-[import](imports.md#in-webassembly) has to be a function of WASI Preview 1.
+with an exported `main : () -> ()` to a WASI Preview 1 command module. It
+exports `_start`, `memory` and the module's exports, imports `fd_read` and
+`fd_write` when used, binds the F0 `["start", ...]` [services](imports.md#services-of-the-process),
+and places a private scratch page at `M * 65536` with bounds checks when user
+memory is present. It refuses `unsupported missing main`, `unsupported main
+signature` or `unsupported memory export`, and requires WASI Preview 1 for any
+`"wasm"` [import](imports.md#in-webassembly).
 
 ## Optimize a module
 
@@ -647,7 +646,7 @@ Each file is a [module](../../lyren/build/packages.md#modules) of the package
 | [shape.lyr](shape.lyr) | The nesting of blocks for WebAssembly |
 | [binary.lyr](binary.lyr) | Numbers in the binary format |
 | [wasm.lyr](wasm.lyr), [real_ops.lyr](real_ops.lyr), [atomic_ops.lyr](atomic_ops.lyr), [table.lyr](table.lyr) | One function as WebAssembly, its operations on floats, its [atomic forms](atomics.md#in-webassembly), and its [references](references.md#in-webassembly) with their table |
-| [host_call.lyr](host_call.lyr), [host_type.lyr](host_type.lyr), [preview1.lyr](preview1.lyr) | [Imports in WebAssembly](imports.md#in-webassembly): a call, their types and entries, and the functions of WASI Preview 1 |
+| [host_call.lyr](host_call.lyr), [host_type.lyr](host_type.lyr), [preview1.lyr](preview1.lyr), [wasi_start.lyr](wasi_start.lyr) | [Imports in WebAssembly](imports.md#in-webassembly): a call, their types and entries, the functions of WASI Preview 1, and F0 start services |
 | [library.lyr](library.lyr) | What an export does around its function if the module has imports |
 | [stand.lyr](stand.lyr) | What a pass knows about the values of a function |
 | [notes.lyr](notes.lyr) | What holds for the numbers of values in one block and those below it |

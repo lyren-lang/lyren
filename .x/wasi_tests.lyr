@@ -35,6 +35,7 @@ let replay : u32 -> u32 :=
     let tools     := install_tools dir;
     let setup     := workspace dir;
     let _         := polynomial_suite dir;
+    let _         := start_services_suite dir;
     let core      := build dir (bytes "wasm1") core_module;
     let first     := example (dir, bytes "wasip1", core_module);
     let fast_wasi := example (dir, bytes "wasip1_fast", core_module);
@@ -179,6 +180,119 @@ let polynomial_run :=
         let _ := ensure (0 < result) "Wrong polynomial accepted.\n";
         ensure (contains (buffer error) 0 "unreachable") "Expected a Wasm trap.\n"
       )
+  )
+
+// Compile and run F0 start services (`argc`, `arg_size`, `arg_copy`, `exit`)
+// through `compile_wasi`, `wasm-tools validate` and `wasmtime`.
+let start_services_suite :=
+  | (dir : u32) : u32 -> (
+    let _ := command dir (lyr
+      "build\t//coda/graph:compile_wasi\t--profile\trelease");
+    let prog := join dir (literal "tests/compiler/coda/graph/modules/wasi_start.json");
+    let _    := compile_wasi_module dir prog (literal "start.wasm");
+    let _    := start_positive dir;
+    let _    := start_traps dir;
+    let _    := start_exits dir;
+    let _    := start_large_arg dir;
+    start_isolated_memory dir
+  )
+
+let compile_wasi_module :=
+  | (dir input output : u32) : u32 -> (
+    let tool   := literal ".work/release/coda+graph/compile_wasi";
+    let status := capture_in tool input dir;
+    let _      := ensure (status = 0) "compile_wasi failed.\n";
+    let _      := save (join dir output) (stream 1);
+    let check  := literal
+      "wasm-tools\tvalidate\t--features=-simd,-relaxed-simd,-threads\t";
+    command dir (append check output)
+  )
+
+let start_positive :=
+  | (dir : u32) : u32 -> (
+    let _ := start_ok dir "c\t\tabc\t\xc3\xa9 two" 0 "5";
+    let _ := start_ok dir "s\t\tabc\t\xc3\xa9 two" 0 "0,3,6";
+    start_ok dir "k\t\tabc\t\xc3\xa9 two" 0 "ab.abc\xc3\xa9 two|abc"
+  )
+
+let start_traps :=
+  | (dir : u32) : u32 -> (
+    let _ := start_trap dir "b\t\tabc\t\xc3\xa9 two" "A";
+    let _ := start_trap dir "n\t\tabc\t\xc3\xa9 two" "";
+    let _ := start_trap dir "i\t\tabc\t\xc3\xa9 two" "";
+    let _ := start_trap dir "l\t\tabc\t\xc3\xa9 two" "";
+    let _ := start_trap dir "o\t\tabc\t\xc3\xa9 two" "";
+    let _ := start_trap dir "p\t\tabc\t\xc3\xa9 two" "";
+    start_trap dir "w\t\tabc\t\xc3\xa9 two" ""
+  )
+
+let start_exits :=
+  | (dir : u32) : u32 -> (
+    let _ := start_ok dir "z" 0 "A";
+    let _ := start_ok dir "e" 7 "A";
+    let _ := start_ok dir "x" 1 "A";
+    start_ok dir "q" 0 "A"
+  )
+
+// An argument larger than one scratch page exercises the memory.grow fallback.
+let start_large_arg :=
+  | (dir : u32) : u32 -> (
+    let script := literal
+      "wasmtime run -C cache=n start.wasm g \"WXYZ$(printf '%065536d' 0)\"";
+    let status := capture_in (append (literal "bash\t-c\t") script) 0 dir;
+    let output := stream 1;
+    let error  := stream 2;
+    let _      := match status with
+      | 0 -> 0
+      | _ -> log error;
+    let _ := ensure (status = 0) "Large start argument failed.\n";
+    ensure (is output "65540:WXYZ") "Wrong large start argument output.\n"
+  )
+
+// With start argument services and no read/write, user memory is still bounded
+// before the private scratch page.
+let start_isolated_memory :=
+  | (dir : u32) : u32 -> (
+    let head   := literal "{\"version\":1,\"memory\":1,\"imports\":[{\"name\":\"c\",";
+    let imp    := literal "\"from\":[\"start\",\"argc\"],\"args\":[],";
+    let mid    := literal "\"results\":[\"i32\"],\"reach\":\"args\"}],";
+    let exp    := literal "\"exports\":[\"main\"],\"functions\":[";
+    let body   := literal "{\"name\":\"main\",\"results\":[],\"blocks\":[{\"args\":[],";
+    let ops    := literal "\"body\":[[\"call\",\"c\"],[\"const\",\"i32\",65536],";
+    let tail   := literal "[\"store8\",1,0]],\"end\":[\"return\"]}]}]}";
+    let source := cat (cat head imp mid) (cat exp body ops) tail;
+    let path   := join dir (literal "isolated.json");
+    let _      := save path source;
+    let _      := compile_wasi_module dir path (literal "isolated.wasm");
+    let cmd    := literal "wasmtime\trun\t-C\tcache=n\tisolated.wasm";
+    let status := capture_in cmd 0 dir;
+    let error  := stream 2;
+    let _      := ensure (0 < status) "Isolated start memory did not trap.\n";
+    ensure (contains (buffer error) 0 "unreachable") "Expected isolated memory trap.\n"
+  )
+
+let start_ok :=
+  | (dir : u32) (args : bytes) (want_code : u32) (want_out : bytes) : u32 -> (
+    let prefix := literal "wasmtime\trun\t-C\tcache=n\tstart.wasm\t";
+    let status := capture_in (append prefix (literal args)) 0 dir;
+    let output := stream 1;
+    let error  := stream 2;
+    let _      := match status = want_code with
+      | true  -> 0
+      | false -> log error;
+    let _ := ensure (status = want_code) "Wrong WASI start service exit status.\n";
+    ensure (is output want_out) "Wrong WASI start service output.\n"
+  )
+
+let start_trap :=
+  | (dir : u32) (args want_out : bytes) : u32 -> (
+    let prefix := literal "wasmtime\trun\t-C\tcache=n\tstart.wasm\t";
+    let status := capture_in (append prefix (literal args)) 0 dir;
+    let output := stream 1;
+    let error  := stream 2;
+    let _      := ensure (0 < status) "Expected WASI start service trap.\n";
+    let _      := ensure (is output want_out) "Wrong output before start trap.\n";
+    ensure (contains (buffer error) 0 "unreachable") "Expected Wasm unreachable trap.\n"
   )
 
 let build :=

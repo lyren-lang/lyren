@@ -1,0 +1,507 @@
+// F0 process start services in WASI Preview 1 (`compile_wasi`):
+// `["start", "argc"]`, `["start", "arg_size"]`, `["start", "arg_copy"]` and
+// `["start", "exit"]`, lowered to `wasi_snapshot_preview1.args_sizes_get`,
+// `args_get` and `proc_exit`.
+//
+// Scratch layout at `scratch = pages * 65536` (behind user memory):
+//   + 0 .. +15 : WASI I/O iovec / nread / byte buffer (owned by wasi_main)
+//   +16 .. +19 : argc (u32)
+//   +20 .. +23 : argv_buf_size (u32)
+//   +24 .. +27 : argv_ptr (u32)
+//   +28 .. +31 : args_loaded flag (0 = uninitialized, 1 = loaded)
+//   +32 ..     : inline argv[] + argv_buf (up to 65,504 bytes; larger
+//                argument vectors grow linear memory on demand)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.text
+
+let env.package.graph.names
+
+let env.package.graph.imports
+
+let env.package.graph.binary
+
+let env.package.graph.binary.(get_local, set_local, trap_if)
+
+let env.package.graph.wasm
+
+// Sixteen bytes of scanner and binding state, behind wasm.lyr's flags and
+// well before table.lyr's tables.
+let state := places.own + 172064
+
+let at_argc       := state
+
+let at_arg_size   := state + 1
+
+let at_arg_copy   := state + 2
+
+let at_exit       := state + 3
+
+let at_wasm_count := state + 4
+
+let at_args_sizes := state + 6
+
+let at_args_get   := state + 8
+
+let at_proc_exit  := state + 10
+
+let at_ensure     := state + 12
+
+// End compile_wasi if an import comes from anything other than wasm or start.
+let {pub} must_be_supported :=
+  | (b : bytes) : u32 -> check_origins b imports.first
+
+let check_origins :=
+  | (b : bytes) (at : u32) : u32 -> match at with
+    | _ when at = imports.stop b -> 0
+    | _ -> (
+      let kind := imports.origin b at |> cells.load b;
+      match kind with
+        | _ when kind = words.wasm  -> imports.after b at |> check_origins b
+        | _ when kind = words.start -> imports.after b at |> check_origins b
+        | _                         -> text.stop "unsupported imports"
+    )
+
+// Record which start services are imported and how many wasm imports exist.
+let {pub} scan :=
+  | (b : bytes) : u32 -> (
+    let _ := cells.clear b state (state + 16);
+    scan_from b imports.first 0
+  )
+
+let scan_from :=
+  | (b : bytes) (at wasm_count : u32) : u32 -> match at with
+    | _ when at = imports.stop b -> cells.store b at_wasm_count wasm_count
+    | _ -> (
+      let origin := imports.origin b at;
+      let kind   := cells.load b origin;
+      match kind with
+        | _ when kind = words.wasm ->
+          scan_from b (imports.after b at) (wasm_count + 1)
+        | _ -> (
+          let _ := note_service b (cells.load b (origin + 2));
+          scan_from b (imports.after b at) wasm_count
+        )
+    )
+
+let note_service :=
+  | (b : bytes) (service : u32) : u32 -> match service with
+    | _ when service = words.argc     -> put (b, at_argc, 1)
+    | _ when service = words.arg_size -> put (b, at_arg_size, 1)
+    | _ when service = words.arg_copy -> put (b, at_arg_copy, 1)
+    | _                               -> put (b, at_exit, 1)
+
+let has_argc :=
+  | (b : bytes) : u32 -> get (b, at_argc)
+
+let has_arg_size :=
+  | (b : bytes) : u32 -> get (b, at_arg_size)
+
+let has_arg_copy :=
+  | (b : bytes) : u32 -> get (b, at_arg_copy)
+
+let has_exit :=
+  | (b : bytes) : u32 -> get (b, at_exit)
+
+let nonzero :=
+  | (n : u32) : u32 -> match n with
+    | 0 -> 0
+    | _ -> 1
+
+let need_args_get :=
+  | (b : bytes) : u32 -> nonzero (has_arg_size b + has_arg_copy b)
+
+let need_args_sizes :=
+  | (b : bytes) : u32 -> nonzero (has_argc b + need_args_get b)
+
+let {pub} need_scratch :=
+  | (b : bytes) : u32 -> need_args_sizes b
+
+let {pub} can_grow :=
+  | (b : bytes) : u32 -> need_args_get b
+
+let {pub} wasm_imports :=
+  | (b : bytes) : u32 -> need_args_sizes b + need_args_get b + has_exit b
+
+let {pub} user_wasm :=
+  | (b : bytes) : u32 -> cells.load b at_wasm_count
+
+let {pub} type_count :=
+  | (b : bytes) : u32 ->
+    need_args_sizes b + has_argc b + has_arg_size b + has_arg_copy b + has_exit b
+
+let {pub} helper_count :=
+  | (b : bytes) : u32 ->
+    need_args_get b + has_argc b + has_arg_size b + has_arg_copy b + has_exit b
+
+// Bind WASI import indices and assign every `["start", ...]` import name to its
+// defined helper function index.
+let {pub} bind :=
+  | (b : bytes) (streams imported count : u32) : u32 -> (
+    let sizes_fn  := streams;
+    let get_fn    := sizes_fn + need_args_sizes b;
+    let exit_fn   := get_fn + need_args_get b;
+    let ensure_fn := imported + count + streams;
+    let _         := cells.store b at_args_sizes sizes_fn;
+    let _         := cells.store b at_args_get   get_fn;
+    let _         := cells.store b at_proc_exit  exit_fn;
+    let _         := cells.store b at_ensure     ensure_fn;
+    bind_from b imports.first (ensure_fn + need_args_get b)
+  )
+
+let bind_from :=
+  | (b : bytes) (at first_helper : u32) : u32 -> match at with
+    | _ when at = imports.stop b -> 0
+    | _ -> (
+      let origin := imports.origin b at;
+      let _      := match cells.load b origin = words.start with
+        | false -> 0
+        | true  ->
+          service_fn b (cells.load b (origin + 2)) first_helper
+            |> names.set_values b (cells.load b at);
+      bind_from b (imports.after b at) first_helper
+    )
+
+let service_fn :=
+  | (b : bytes) (service base : u32) : u32 -> match service with
+    | _ when service = words.argc     -> base
+    | _ when service = words.arg_size -> base + has_argc b
+    | _ when service = words.arg_copy -> base + has_argc b + has_arg_size b
+    | _ -> base + has_argc b + has_arg_size b + has_arg_copy b
+
+// Emit the type entries for the compiler's start-service imports and helpers.
+let {pub} types :=
+  | (b : bytes) (to : u32) : u32 ->
+    maybe_type b (need_args_sizes b) 2 1 to
+      |> maybe_type b (has_argc b)     0 1
+      |> maybe_type b (has_arg_size b) 1 1
+      |> maybe_type b (has_arg_copy b) 3 0
+      |> maybe_type b (has_exit b)     1 0
+
+let maybe_type :=
+  | (b : bytes) (present params results to : u32) : u32 -> match present with
+    | 0 -> to
+    | _ ->
+      binary.byte b 96 (wasm.checked to)
+        |> i32_list b params
+        |> i32_list b results
+
+let i32_list :=
+  | (b : bytes) (count to : u32) : u32 ->
+    binary.number b count to |> repeat_i32 b count
+
+let repeat_i32 :=
+  | (b : bytes) (left to : u32) : u32 -> match left with
+    | 0 -> to
+    | _ -> binary.byte b 127 to |> repeat_i32 b (left - 1)
+
+// Emit the WASI Preview 1 import entries needed by start services.
+let {pub} entries :=
+  | (b : bytes) (base_type to : u32) : u32 -> (
+    let exit_type := base_type + need_args_sizes b
+      + has_argc b + has_arg_size b + has_arg_copy b;
+    maybe_import b (need_args_sizes b) "args_sizes_get" base_type to
+      |> maybe_import b (need_args_get b) "args_get"  base_type
+      |> maybe_import b (has_exit b)      "proc_exit" exit_type
+  )
+
+let maybe_import :=
+  | (b : bytes) (present : u32) (field : bytes) (type_index to : u32) : u32 ->
+    match present with
+      | 0 -> to
+      | _ ->
+        name_bytes b "wasi_snapshot_preview1" to
+          |> name_bytes b field
+          |> binary.byte   b 0
+          |> binary.number b type_index
+
+let name_bytes :=
+  | (b word : bytes) (to : u32) : u32 ->
+    binary.number b (size word) (wasm.checked to) |> copy_text b word 0
+
+let copy_text :=
+  | (b word : bytes) (i to : u32) : u32 -> match size word - i with
+    | 0 -> to
+    | _ -> binary.byte b (get (word, i)) to |> copy_text b word (i + 1)
+
+// Emit the function-section type indices for the defined start-service helpers.
+let {pub} functions :=
+  | (b : bytes) (base_type start_type to : u32) : u32 -> (
+    let t_argc := base_type + need_args_sizes b;
+    let t_size := t_argc + has_argc b;
+    let t_copy := t_size + has_arg_size b;
+    let t_exit := t_copy + has_arg_copy b;
+    maybe_index b (need_args_get b) start_type to
+      |> maybe_index b (has_argc b)     t_argc
+      |> maybe_index b (has_arg_size b) t_size
+      |> maybe_index b (has_arg_copy b) t_copy
+      |> maybe_index b (has_exit b)     t_exit
+  )
+
+let maybe_index :=
+  | (b : bytes) (present value to : u32) : u32 -> match present with
+    | 0 -> to
+    | _ -> binary.number b value (wasm.checked to)
+
+// Emit the code bodies for all defined start-service helpers.
+let {pub} bodies :=
+  | (b : bytes) (sizes slot scratch to : u32) : u32 -> (
+    let s1 := slot + need_args_get b;
+    let s2 := s1 + has_argc b;
+    let s3 := s2 + has_arg_size b;
+    let s4 := s3 + has_arg_copy b;
+    maybe_ensure_body b sizes slot scratch to
+      |> maybe_argc_body b sizes s1 scratch
+      |> maybe_arg_size_body b sizes s2 scratch
+      |> maybe_arg_copy_body b sizes s3 scratch
+      |> maybe_exit_body b sizes s4
+  )
+
+// Load argc, argv_buf_size and argv[] once into private memory. Uses the
+// remaining 65,504 bytes of the scratch page when they fit, otherwise grows
+// linear memory behind the scratch page.
+let maybe_ensure_body :=
+  | (b : bytes) (sizes slot scratch to : u32) : u32 -> match need_args_get b with
+    | 0 -> to
+    | _ -> (
+      let end := binary.byte b 2 (wasm.checked to)
+        |> binary.byte b 3
+        |> binary.byte b 127
+        |> binary.byte b 1
+        |> binary.byte b 126
+        |> load_i32 b (scratch + 28)
+        |> binary.byte b 4
+        |> binary.byte b 64
+        |> binary.byte b 15
+        |> binary.byte b 11
+        |> call_sizes_get b scratch
+        |> compute_need b scratch
+        |> choose_buffer b scratch
+        |> populate_argv b scratch
+        |> binary.byte b 11;
+      let _ := cells.store4 b (sizes + 4 * slot) (end - to);
+      end
+    )
+
+// Call `args_sizes_get(scratch + 16, scratch + 20)` and trap on nonzero errno.
+let call_sizes_get :=
+  | (b : bytes) (scratch at : u32) : u32 ->
+    i32_const b (scratch + 16) at
+      |> i32_const b (scratch + 20)
+      |> call_fn b (cells.load b at_args_sizes)
+      |> trap_if b
+
+// local 0 = argc, local 3 = u64(argc) * 4 + u64(argv_buf_size), left on stack.
+let compute_need :=
+  | (b : bytes) (scratch at : u32) : u32 ->
+    load_i32 b (scratch + 16) at
+      |> tee_local b 0
+      |> binary.byte b 173
+      |> binary.byte b 66
+      |> binary.byte b 2
+      |> binary.byte b 134
+      |> load_i32 b (scratch + 20)
+      |> binary.byte b 173
+      |> binary.byte b 124
+      |> tee_local b 3
+
+// Set local 1 = argv_ptr: scratch + 32 when need <= 65504, else freshly grown
+// pages behind scratch. Traps if the total size exceeds 32-bit Wasm memory.
+let choose_buffer :=
+  | (b : bytes) (scratch at : u32) : u32 ->
+    binary.byte b 66 at
+      |> binary.signed b 65504 0
+      |> binary.byte b 86
+      |> binary.byte b 4
+      |> binary.byte b 64
+      |> get_local b 3
+      |> binary.byte b 66
+      |> binary.signed b 65535 0
+      |> binary.byte b 124
+      |> binary.byte b 66
+      |> binary.byte b 16
+      |> binary.byte b 136
+      |> tee_local b 3
+      |> binary.byte b 66
+      |> binary.signed b 65535 0
+      |> binary.byte b 86
+      |> trap_if b
+      |> get_local b 3
+      |> binary.byte b 167
+      |> binary.byte b 64
+      |> binary.byte b 0
+      |> tee_local b 2
+      |> binary.byte b 65
+      |> binary.byte b 127
+      |> binary.byte b 70
+      |> trap_if b
+      |> get_local b 2
+      |> binary.byte b 65
+      |> binary.byte b 16
+      |> binary.byte b 116
+      |> set_local b 1
+      |> binary.byte b 5
+      |> i32_const b (scratch + 32)
+      |> set_local b 1
+      |> binary.byte b 11
+
+// Store argv_ptr, call args_get(argv_ptr, argv_ptr + argc * 4), mark loaded.
+let populate_argv :=
+  | (b : bytes) (scratch at : u32) : u32 ->
+    i32_const b (scratch + 24) at
+      |> get_local b 1
+      |> store_i32 b
+      |> get_local b 1
+      |> get_local b 1
+      |> get_local b 0
+      |> binary.byte b 65
+      |> binary.byte b 2
+      |> binary.byte b 116
+      |> binary.byte b 106
+      |> call_fn b (cells.load b at_args_get)
+      |> trap_if b
+      |> i32_const b (scratch + 28)
+      |> binary.byte b 65
+      |> binary.byte b 1
+      |> store_i32 b
+
+// `["start", "argc"] : () -> i32`.
+let maybe_argc_body :=
+  | (b : bytes) (sizes slot scratch to : u32) : u32 -> match has_argc b with
+    | 0 -> to
+    | _ -> (
+      let end := binary.byte b 0 (wasm.checked to)
+        |> call_sizes_get b scratch
+        |> load_i32 b (scratch + 16)
+        |> binary.byte b 11;
+      let _ := cells.store4 b (sizes + 4 * slot) (end - to);
+      end
+    )
+
+// `["start", "arg_size"] : (index: i32) -> i32`.
+// Traps if unsigned index >= argc.
+let maybe_arg_size_body :=
+  | (b : bytes) (sizes slot scratch to : u32) : u32 -> match has_arg_size b with
+    | 0 -> to
+    | _ -> (
+      let end := binary.byte b 1 (wasm.checked to)
+        |> binary.byte b 2
+        |> binary.byte b 127
+        |> find_and_measure b scratch 1 2
+        |> get_local b 2
+        |> get_local b 1
+        |> binary.byte b 107
+        |> binary.byte b 11;
+      let _ := cells.store4 b (sizes + 4 * slot) (end - to);
+      end
+    )
+
+// `["start", "arg_copy"] : (index: i32, dst: i32, len: i32) -> ()`.
+// host_call.call already checked that `[dst, dst + len)` lies in user memory.
+// Traps before writing any byte if index >= argc or len > arg_size(index).
+let maybe_arg_copy_body :=
+  | (b : bytes) (sizes slot scratch to : u32) : u32 -> match has_arg_copy b with
+    | 0 -> to
+    | _ -> (
+      let end := binary.byte b 1 (wasm.checked to)
+        |> binary.byte b 2
+        |> binary.byte b 127
+        |> find_and_measure b scratch 3 4
+        |> get_local b 4
+        |> get_local b 3
+        |> binary.byte b 107
+        |> get_local b 2
+        |> binary.byte b 73
+        |> trap_if b
+        |> get_local b 1
+        |> get_local b 3
+        |> get_local b 2
+        |> binary.byte b 252
+        |> binary.byte b 10
+        |> binary.byte b 0
+        |> binary.byte b 0
+        |> binary.byte b 11;
+      let _ := cells.store4 b (sizes + 4 * slot) (end - to);
+      end
+    )
+
+// Ensure arguments are loaded, check local 0 <_u argc, load argv[local 0] into
+// start_local, and scan to its terminating NUL in cur_local.
+let find_and_measure :=
+  | (b : bytes) (scratch start_local cur_local at : u32) : u32 ->
+    call_fn b (cells.load b at_ensure) at
+      |> get_local b 0
+      |> load_i32 b (scratch + 16)
+      |> binary.byte b 79
+      |> trap_if b
+      |> load_i32 b (scratch + 24)
+      |> get_local b 0
+      |> binary.byte b 65
+      |> binary.byte b 2
+      |> binary.byte b 116
+      |> binary.byte b 106
+      |> binary.byte b 40
+      |> binary.byte b 0
+      |> binary.byte b 0
+      |> tee_local b start_local
+      |> set_local b cur_local
+      |> binary.byte b 3
+      |> binary.byte b 64
+      |> get_local b cur_local
+      |> binary.byte b 45
+      |> binary.byte b 0
+      |> binary.byte b 0
+      |> binary.byte b 4
+      |> binary.byte b 64
+      |> get_local b cur_local
+      |> binary.byte b 65
+      |> binary.byte b 1
+      |> binary.byte b 106
+      |> set_local b cur_local
+      |> binary.byte b 12
+      |> binary.byte b 1
+      |> binary.byte b 11
+      |> binary.byte b 11
+
+// `["start", "exit"] : (status: i32) -> ()`.
+// Exposes the lowest eight bits to `proc_exit` and never resumes.
+let maybe_exit_body :=
+  | (b : bytes) (sizes slot to : u32) : u32 -> match has_exit b with
+    | 0 -> to
+    | _ -> (
+      let end := binary.byte b 0 (wasm.checked to)
+        |> get_local b 0
+        |> binary.byte b 65
+        |> binary.signed b 255 0
+        |> binary.byte b 113
+        |> call_fn b (cells.load b at_proc_exit)
+        |> binary.byte b 0
+        |> binary.byte b 11;
+      let _ := cells.store4 b (sizes + 4 * slot) (end - to);
+      end
+    )
+
+let call_fn :=
+  | (b : bytes) (fn at : u32) : u32 -> binary.byte b 16 at |> binary.number b fn
+
+let tee_local :=
+  | (b : bytes) (n at : u32) : u32 -> binary.byte b 34 at |> binary.number b n
+
+let i32_const :=
+  | (b : bytes) (n at : u32) : u32 ->
+    binary.byte b 65 at |> binary.signed b n (binary.sign n)
+
+let load_i32 :=
+  | (b : bytes) (address at : u32) : u32 ->
+    i32_const b address at
+      |> binary.byte b 40
+      |> binary.byte b 0
+      |> binary.byte b 0
+
+let store_i32 :=
+  | (b : bytes) (at : u32) : u32 ->
+    binary.byte b 54 at |> binary.byte b 0 |> binary.byte b 0

@@ -129,7 +129,7 @@ A call has to give the values that the table of types states (G2, G3).
 | `x64_linux`, `aarch64_linux`, `riscv64_linux`, `loongarch64_linux`, `ppc64le_linux`, `s390x_linux` | [Bind](../system/README.md#imports) each `["linux",n]` and `["start",service]`. A module with another origin is an `unsupported imports`, also if nothing calls that import |
 | `x64_linux`, `aarch64_linux`, `aarch64_macos` | Leave each `["c",symbol]` with the reach `"args"` to [the linker](../system/README.md#functions-of-c), and refuse any other one. No module has a symbol and a service |
 | `compile` | [Calls them](#in-webassembly) if all come from `"wasm"`, and answers `unsupported imports` otherwise |
-| `compile_wasi` | The same, for the functions of WASI Preview 1 |
+| `compile_wasi` | [Calls](#in-webassembly) the functions of WASI Preview 1 from `"wasm"` and binds each `["start",service]`, and answers `unsupported imports` otherwise |
 | `narrow` and every other lowerer for a processor | `unsupported imports` |
 
 The [work](README.md#refusals) for an import is that of its cells and sixteen more. It has
@@ -182,6 +182,15 @@ This writes six bytes:
 
 The range among the inputs is the list of buffers. That a buffer lies in the memory is not
 checked here, since no input says where it is.
+
+`compile_wasi` also binds the four [services of the process](#services-of-the-process)
+(`["start","argc"]`, `["start","arg_size"]`, `["start","arg_copy"]` and `["start","exit"]`)
+to WASI Preview 1 (`args_sizes_get`, `args_get` and `proc_exit`). Argument services share the
+private scratch page behind user memory (refusing 65,536 pages with `unsupported memory`),
+grow linear memory behind that page when argument vectors exceed it while keeping user
+accesses bounded to the declared memory, and trap before writing any byte on an out-of-range
+index, overlong copy or out-of-bounds destination. `exit` passes the lowest eight bits to
+`proc_exit` and never resumes.
 
 ## What a pass may assume
 

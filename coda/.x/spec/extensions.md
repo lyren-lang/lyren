@@ -26,17 +26,17 @@ as `unsupported data`. The reader, the verifier and the passes have
 [start services](../../graph/imports.md#services-of-the-process). Programs for Linux on
 all six processors [bind](../../system/README.md#imports) those with the origins `linux`
 and `start`, and programs for Linux on x86-64 and aarch64 and for macOS leave those with
-the origin `c` to [a linker](../../system/README.md#functions-of-c), without a callback. The
-compilers for WebAssembly and WASI call those from `"wasm"`, with the [rules of an
-instance](../../graph/imports.md#in-webassembly). The interpreter answers `inconclusive
-import`, and each compiler and lowerer `unsupported imports` for an origin that it does not
-take.
+the origin `c` to [a linker](../../system/README.md#functions-of-c), without a callback. The compiler for WebAssembly calls those from `"wasm"`, with the [rules of an
+instance](../../graph/imports.md#in-webassembly), and the compiler for WASI calls those from
+`"wasm"` (WASI Preview 1) and binds those from `"start"`. The interpreter answers
+`inconclusive import`, and each compiler and lowerer `unsupported imports` for an origin that
+it does not take.
 
 Each reader takes up to 65536 pages, and so do the compiler for WebAssembly and all lowerers for
-Linux and macOS. The compiler for WASI declines 65536 as `unsupported memory` if the module reads
-or writes, since the exchange with the host has a page of its own. A lowerer for a board declines
-what the board does not have. The interpreter has room for 216 pages and reports no verdict on a
-larger memory.
+Linux and macOS. The compiler for WASI declines 65536 as `unsupported memory` if the module
+reads, writes or imports argument start services (`argc`, `arg_size`, `arg_copy`), since the
+exchange with the host has a page of its own. A lowerer for a board declines what the board
+does not have. The interpreter has room for 216 pages and reports no verdict on a larger memory.
 
 Use 1 through 65536 fixed pages of 65536 bytes for a declared memory.
 An initial backend may admit only 16384. Wasm32 subtracts all private
