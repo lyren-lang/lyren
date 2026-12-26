@@ -119,7 +119,8 @@ function invoke(name, input) {
   let at = 0
   const read = () => at < input.length ? input[at++] : -1
   const write = byte => bytes.push(byte)
-  new WebAssembly.Instance(module, { env: { read, write } }).exports.run()
+  const { exports } = new WebAssembly.Instance(module, { env: { read, write } })
+  ;(exports.main || exports.run)()
   return Buffer.from(bytes)
 }
 

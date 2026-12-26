@@ -15,7 +15,8 @@ function index(source) {
     assert.ok(rows.length < 262144, 'Index exceeds the worker output budget')
     rows.push(byte)
   }
-  new WebAssembly.Instance(symbols, { env: { read, write } }).exports.run()
+  const { exports } = new WebAssembly.Instance(symbols, { env: { read, write } })
+  ;(exports.main || exports.run)()
   const lines = Buffer.from(rows).toString().split('\n').filter(Boolean)
   return lines.map(line => {
     const fields = line.split('\t')

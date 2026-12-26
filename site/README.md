@@ -103,32 +103,10 @@ Keep the chapter links in [catalog order](ui/catalog.lyr).
 
 ## Implementation
 
-- [The shell](ui/shell.lyr), [the home page](ui/home.lyr) and the editor
-  are UTF-8 Lyren sources. The build expands [web expressions](../lyren/compiler/macros/web.md)
-  and uses the standard [source adapter](../lyren/std/doc/source.lyr) before C0.
-  The bootstrap compiler still reads ASCII. Page kind and locale select the output.
-- [The web library](../lyren/std/web/README.md) provides server components,
-  direct DOM bindings and routing. The [reactive graph](../lyren/std/reactive/README.md)
-  owns request generations. [Validation](../lyren/std/text/validate.lyr)
-  also runs independently of the DOM.
-  [The gallery](ui/showcase.lyr) renders seven copyable components and
-  [its stylesheet](ui/styles.lyr). The reader preserves static links. On
-  supported clients, changing chapters replaces the reader and disposes
-  its effects, listeners and worker.
-- Keep the chapter order in [the catalog](guide/index.json),
-  and [its Lyren representation](ui/catalog.lyr) in sync. The reader, shell
-  and static generator use that single slug table.
-  [The Worker](ui/worker.lyr) uses the same Markdown, contents and shell modules
-  for the 24 localized chapters. [Server tests](tests/server.mjs) check
-  byte equality between both renderers and exercise cache transitions.
-  The [wire contracts](../lyren/std/web/protocol.md) list private component
-  inputs, lengths, failure modes and the public browser operations.
-- The [optional browser suite](../lyren/std/probe/journeys.md) runs a
-  Lyren journey through Playwright, mocks a failed tutorial request and
-  compares screenshots with Lyren. See [native views](../lyren/std/native/README.md)
-  for the Linux desktop launcher.
 - [The build](tools/build.lyr) packages C0, wasm1, the Linux native backend,
-  formatter, linter, locator, diagnostics, listing, symbols and tokens.
+  formatter, linter, locator, diagnostics, listing, symbols and tokens,
+  compiling the Playground WebAssembly tools through Coda (`lift` -> `optimize`
+  -> `compile`).
   The native [motion generator](tools/motion.lyr) writes a 1010-byte
   table to `public/content/motion.bin`. [The track test](tests/motion_spec.lyr)
   checks endpoints, range and monotonicity for all five channels.

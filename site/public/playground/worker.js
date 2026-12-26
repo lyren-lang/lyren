@@ -17,7 +17,8 @@ async function tool(name) {
   return WebAssembly.compile(await response.arrayBuffer())
 }
 
-// The S0 wasm1 ABI has two byte streams and no access to the browser.
+// The browser Wasm ABI has two byte streams and no access to the browser.
+// Site tools compiled through Coda export main; user modules from backend export run.
 function invoke(module, bytes, limit, tail = []) {
   const result = new Uint8Array(limit)
   let cursor = 0
@@ -37,7 +38,8 @@ function invoke(module, bytes, limit, tail = []) {
   }
   let error
   try {
-    new WebAssembly.Instance(module, { env: { read, write } }).exports.run()
+    const { exports } = new WebAssembly.Instance(module, { env: { read, write } })
+    ;(exports.main || exports.run)()
   } catch (caught) {
     error = caught.message || String(caught)
   }

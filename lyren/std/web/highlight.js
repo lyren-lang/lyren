@@ -9,7 +9,8 @@ export function tokenize(module, source) {
   let cursor = -1, unit = 0
   const read = () => ++cursor === 0 ? 0xff : input[cursor - 1] ?? -1
   const write = kind => { classes[unit++] = kind }
-  new WebAssembly.Instance(module, { env: { read, write } }).exports.run()
+  const { exports } = new WebAssembly.Instance(module, { env: { read, write } })
+  ;(exports.main || exports.run)()
   if (cursor !== input.length + 1 || unit !== source.length) throw Error('Invalid token stream')
   return classes
 }
