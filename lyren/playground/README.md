@@ -91,9 +91,10 @@ order of [catalog.lyr](catalog.lyr). A frame is a decimal byte
 count, LF and exactly that many bytes. The generator checks every frame
 before it writes the first byte of HTML. The modules take about 1 MB, so it
 asks for 2 MiB of memory. Each program must be UTF-8 and at most 81,919
-bytes. Each module must have the wasm1 envelope that the
-[book packager](../book/wasm.lyr) checks: the byte I/O imports, one
-`run` export and fixed memory. The engine still validates instructions.
+bytes. Each module must pass the Core WebAssembly envelope that the
+[book packager](../book/wasm.lyr) checks: optional byte I/O imports, one
+nullary `main` or `run` export and optional fixed memory. The engine still
+validates instructions.
 Each table row is E or L with one or two digits, TAB, a title, TAB, a
 hint and LF, in printable ASCII. Each script must be ASCII and start and
 end as its unit writes it. A malformed or missing frame or a trailing

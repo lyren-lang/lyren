@@ -95,13 +95,17 @@ material and interactive labs remain in the full book.
 
 ## Browser module checks
 
-Use the trusted [wasm1 backend](../compiler/backends/wasm/) for every
+Use the trusted [Coda WebAssembly compiler](../../coda/graph/README.md#compile-a-module)
+(or legacy [wasm1 backend](../compiler/backends/wasm/)) for every
 interactive page. The [packager](wasm.lyr) checks up to 262,144 bytes
-before writing any HTML. It expects the backend's section order, type
-signatures, `env.read` and `env.write` imports, fixed 17-page memory,
-globals and sole `run` export. It checks the dispatch table against the
-function count and requires a complete code vector with no trailing data.
-A WASI command, truncated module or different layout fails the build.
+before writing any HTML. It expects standard Core WebAssembly section
+order, minimal LEB128 framing, only optional `env.read : () -> i32` and
+`env.write : (i32) -> ()` imports, optional fixed-size memory (`min = max`),
+optional constant-initialized `i32`/`i64` globals, a single nullary
+`main` or `run` entry export (with optional `memory` and
+`__coda_trap_code` exports), and a complete code vector matching the
+defined function count with no trailing data. A WASI command, truncated
+module, disallowed import/export or different layout fails the build.
 
 These checks cover the interface and framing. The engine still validates
 instructions. Use the right handler for the page. The binary interface

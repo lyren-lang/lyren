@@ -4,140 +4,326 @@
 // A section shares the module buffer but cannot read past its own end.
 let wasm_input := new (bytes, u32)
 
-// The wasm1 backend's helpers follow the two imports: its runtime and the
-// four whole calls of C0's helpers, as helper_count in
-// lyren/compiler/backends/wasm/lower.lyr counts them. One nullary
-// function per B0 instruction follows.
-let wasm_helpers := 11
+// Type section span (count, first_type_offset, limit) for signature lookups.
+let wasm_types := new (u32, u32, u32)
+
+// Function section span (imported, defined, first_entry_offset, limit).
+let wasm_funcs := new (u32, u32, u32, u32)
+
+// Export scan flags (seen_entry, seen_memory, seen_trap_code).
+let wasm_seen := new (u32, u32, u32)
+
+// Module section summary needed while validating exports and elements.
+let wasm_state := new (wasm_types, wasm_funcs, u32, u32, u32)
 
 let {pub} checked_module :=
   | (buf : bytes) (n : u32) -> (
     let input := wasm_input (buf, n);
-    let (count, table) := wasm_functions input (wasm_imports input);
-    let elements    := wasm_exports  input table    count;
-    let code_offset := wasm_elements input elements count;
-    let (bodies, start) := wasm_section input code_offset 10;
-    let first := wasm_field bodies start (count + wasm_helpers);
-    wasm_end input (wasm_bodies bodies first (count + wasm_helpers))
+    let at0   := wasm_expect input 0 "\x00asm\x01\x00\x00\x00" 0;
+    let (types, at1)      := wasm_type_section input at0;
+    let (imported, at2)   := wasm_import_section input types at1;
+    let (funcs, at3)      := wasm_func_section input types imported at2;
+    let (has_table, at4)  := wasm_table_section input at3;
+    let (has_memory, at5) := wasm_memory_section input at4;
+    let (globals, at6)    := wasm_global_section input at5;
+    let state := wasm_state (types, funcs, has_table, has_memory, globals);
+    let at7   := wasm_export_section  input state at6;
+    let at8   := wasm_element_section input state at7;
+    let wasm_funcs (_, defined, _, _) := funcs;
+    let (bodies, first) := wasm_section input at8 10;
+    let start := wasm_field bodies first defined;
+    wasm_end input (wasm_bodies bodies start defined)
   )
 
-let wasm_functions :=
-  | (input : wasm_input) (i : u32) : (u32, u32) -> (
-    let (section, start) := wasm_section input i 3;
-    let (count, first) := wasm_number section start 0 1;
-    let helpers      := "\x01\x00\x01\x00\x03\x03\x02\x01\x01\x01\x02";
-    let ops          := wasm_expect section first helpers 0;
-    let instructions := count - wasm_helpers;
-    match instructions with
-      | 0 -> (0, write 256)
-      | _ when 65536 < instructions -> (0, write 256)
-      | _ -> (instructions, wasm_operations section ops instructions)
+let wasm_type_section :=
+  | (input : wasm_input) (i : u32) : (wasm_types, u32) -> (
+    let (section, start) := wasm_section input i 1;
+    let (count, first)   := wasm_number section start 0 1;
+    let _   := wasm_require_range count 1 65547;
+    let end := wasm_end section (wasm_type_entries section first count);
+    (wasm_types (count, first, end), end)
   )
 
-let wasm_section :=
-  | (input : wasm_input) (i section_id : u32) : (wasm_input, u32) -> (
-    let wasm_input (buf, end) := input;
-    let _ := match wasm_byte input i - section_id with
-      | 0 -> 0
-      | _ -> write 256;
-    let (payload_size, start) := wasm_number input (i + 1) 0 1;
-    let limit := start + payload_size;
-    match limit with
-      | _ when end < limit -> (input, write 256)
-      | _                  -> (wasm_input (buf, limit), start)
-  )
-
-let wasm_byte :=
-  | (wasm_input (buf, end) : wasm_input) (i : u32) : u32 -> match i with
-    | _ when i < end -> get (buf, i)
-    | _              -> write 256
-
-// Sizes and indices in a 256 KiB module fit in three unsigned LEB bytes.
-// Require the shortest encoding used by the wasm1 backend.
-let wasm_number :=
-  | (input : wasm_input) (i value scale : u32) : (u32, u32) -> (
-    let octet := wasm_byte input i;
-    let next  := value + octet % 128 * scale;
-    match octet with
-      | 0 when 1 < scale     -> (write 256, 0)
-      | _ when octet < 128   -> (next, i + 1)
-      | _ when scale = 16384 -> (write 256, 0)
-      | _                    -> wasm_number input (i + 1) next (scale * 128)
-  )
-
-let wasm_expect :=
-  | (input : wasm_input) (i : u32) (pattern : bytes) (j : u32) : u32 -> match j with
-    | _ when j = size pattern -> i
-    | _ when wasm_byte input i = get (pattern, j) ->
-      wasm_expect input (i + 1) pattern (j + 1)
-    | _                                           -> write 256
-
-let wasm_operations :=
-  | (input : wasm_input) (i left : u32) : u32 -> match left with
-    | 0 -> wasm_end input i
-    | _ -> match wasm_byte input i with
-      | 2 -> wasm_operations input (i + 1) (left - 1)
-      | _ -> write 256
-
-let wasm_end :=
-  | (wasm_input (_, end) : wasm_input) (next : u32) : u32 -> match next with
-    | _ when next = end -> end
-    | _                 -> write 256
-
-let wasm_imports :=
-  | (input : wasm_input) : u32 -> (
-    let magic    := "\x00asm\x01\x00\x00\x00";
-    let types    := wasm_expect input 0 magic 0;
-    let io       := "\x01\x11\x04\x60\x00\x01\x7f\x60\x01\x7f\x00";
-    let run      := "\x60\x00\x00\x60\x01\x7f\x01\x7f";
-    let helpers  := wasm_expect input types   io  0;
-    let imports  := wasm_expect input helpers run 0;
-    let bindings := "\x02\x18\x02\x03env\x04read\x00\x00\x03env\x05write\x00\x01";
-    wasm_expect input imports bindings 0
-  )
-
-let wasm_exports :=
-  | (input : wasm_input) (i count : u32) : u32 -> (
-    let (table, start) := wasm_section input i 4;
-    let minimum := wasm_expect table start "\x01\x70\x00" 0;
-    let memory  := wasm_end table (wasm_field table minimum count);
-    let globals := wasm_expect input memory "\x05\x04\x01\x01\x11\x11" 0;
-    let (state, first) := wasm_section input globals 6;
-    let cells   := wasm_field state first 5;
-    let exports := wasm_globals state "\x7f\x01\x41\x00\x0b" cells 5;
-    wasm_expect input exports "\x07\x07\x01\x03run\x00\x08" 0
-  )
-
-let wasm_field :=
-  | (input : wasm_input) (i expected : u32) : u32 -> (
-    let (value, next) := wasm_number input i 0 1;
-    match value with
-      | _ when value = expected -> next
-      | _                       -> write 256
-  )
-
-let wasm_globals :=
-  | (input : wasm_input) (cell : bytes) (i left : u32) : u32 -> match left with
-    | 0 -> wasm_end input i
+let wasm_type_entries :=
+  | (section : wasm_input) (i left : u32) : u32 -> match left with
+    | 0 -> i
     | _ -> (
-      let next := wasm_expect input i cell 0;
-      wasm_globals input cell next (left - 1)
+      let _       := wasm_require (wasm_byte section i = 96);
+      let after_p := wasm_valtypes section (i + 1);
+      let after_r := wasm_valtypes section after_p;
+      wasm_type_entries section after_r (left - 1)
     )
 
-let wasm_elements :=
-  | (input : wasm_input) (i count : u32) : u32 -> (
-    let (section, start) := wasm_section input i 9;
-    let count_at := wasm_expect section start "\x01\x00\x41\x00\x0b" 0;
-    let first    := wasm_field section count_at count;
-    wasm_indices section first (2 + wasm_helpers) count
+let wasm_valtypes :=
+  | (section : wasm_input) (i : u32) : u32 -> (
+    let (count, first) := wasm_number section i 0 1;
+    wasm_valtype_list section first count
   )
 
-let wasm_indices :=
-  | (input : wasm_input) (i index left : u32) : u32 -> match left with
-    | 0 -> wasm_end input i
+let wasm_valtype_list :=
+  | (section : wasm_input) (i left : u32) : u32 -> match left with
+    | 0 -> i
     | _ -> (
-      let next := wasm_field input i index;
-      wasm_indices input next (index + 1) (left - 1)
+      let t := wasm_byte section i;
+      let _ := match t with
+        | 126 -> 0
+        | 127 -> 0
+        | _   -> write 256;
+      wasm_valtype_list section (i + 1) (left - 1)
+    )
+
+let wasm_import_section :=
+  | (input : wasm_input) (types : wasm_types) (i : u32) : (u32, u32) ->
+    match wasm_has_section input i 2 with
+      | false -> (0, i)
+      | true  -> (
+        let (section, start) := wasm_section input i 2;
+        let (count, first)   := wasm_number section start 0 1;
+        let _   := wasm_require_range count 1 2;
+        let end := wasm_import_entries section types first count 0 0;
+        (count, wasm_end section end)
+      )
+
+let wasm_import_entries :=
+  | (section : wasm_input) (types : wasm_types)
+    (i left seen_read seen_write : u32) : u32 -> match left with
+    | 0 -> i
+    | _ -> (
+      let after_mod := wasm_expect section i "\x03env" 0;
+      let (len, name_at)  := wasm_number section after_mod 0 1;
+      let after_name := name_at + len;
+      let _          := wasm_require_le after_name (wasm_limit section);
+      let _          := wasm_require (wasm_byte section after_name = 0);
+      let (type_idx, next) := wasm_number section (after_name + 1) 0 1;
+      let wasm_input (buf, _) := section;
+      match true with
+        | _ when wasm_name_is buf name_at len "read"  -> (
+          let _ := wasm_require (seen_read = 0);
+          let _ := wasm_type_is buf types type_idx "\x60\x00\x01\x7f";
+          wasm_import_entries section types next (left - 1) 1 seen_write
+        )
+        | _ when wasm_name_is buf name_at len "write" -> (
+          let _ := wasm_require (seen_write = 0);
+          let _ := wasm_type_is buf types type_idx "\x60\x01\x7f\x00";
+          wasm_import_entries section types next (left - 1) seen_read 1
+        )
+        | _                                           -> write 256
+    )
+
+let wasm_func_section :=
+  | (input : wasm_input) (types : wasm_types) (imported i : u32) : (wasm_funcs, u32) ->
+    (
+      let wasm_types (type_count, _, _) := types;
+      let (section, start) := wasm_section input i 3;
+      let (count, first)   := wasm_number section start 0 1;
+      let _   := wasm_require_range count 1 65547;
+      let end := wasm_end section (wasm_func_entries section first count type_count);
+      (wasm_funcs (imported, count, first, end), end)
+    )
+
+let wasm_func_entries :=
+  | (section : wasm_input) (i left type_count : u32) : u32 -> match left with
+    | 0 -> i
+    | _ -> (
+      let (idx, next) := wasm_number section i 0 1;
+      let _ := wasm_require (idx < type_count);
+      wasm_func_entries section next (left - 1) type_count
+    )
+
+let wasm_table_section :=
+  | (input : wasm_input) (i : u32) : (u32, u32) ->
+    match wasm_has_section input i 4 with
+      | false -> (0, i)
+      | true  -> (
+        let (section, start) := wasm_section input i 4;
+        let limits := wasm_expect section start "\x01\x70" 0;
+        let end    := wasm_table_limits section limits;
+        (1, wasm_end section end)
+      )
+
+let wasm_table_limits :=
+  | (section : wasm_input) (i : u32) : u32 -> (
+    let flags := wasm_byte section i;
+    let (min_v, mid) := wasm_number section (i + 1) 0 1;
+    let _ := wasm_require_le min_v 65536;
+    match flags with
+      | 0 -> mid
+      | 1 -> (
+        let (max_v, end) := wasm_number section mid 0 1;
+        let _ := wasm_require_le min_v max_v;
+        let _ := wasm_require_le max_v 65536;
+        end
+      )
+      | _ -> write 256
+  )
+
+let wasm_memory_section :=
+  | (input : wasm_input) (i : u32) : (u32, u32) ->
+    match wasm_has_section input i 5 with
+      | false -> (0, i)
+      | true  -> (
+        let (section, start) := wasm_section input i 5;
+        let limits := wasm_expect section start "\x01\x01" 0;
+        let (min_p, mid)     := wasm_number section limits 0 1;
+        let (max_p, end)     := wasm_number section mid 0 1;
+        let _ := wasm_require_range min_p 1 16384;
+        let _ := wasm_require (min_p = max_p);
+        (1, wasm_end section end)
+      )
+
+let wasm_global_section :=
+  | (input : wasm_input) (i : u32) : (u32, u32) ->
+    match wasm_has_section input i 6 with
+      | false -> (0, i)
+      | true  -> (
+        let (section, start) := wasm_section input i 6;
+        let (count, first)   := wasm_number section start 0 1;
+        let _   := wasm_require_range count 1 16;
+        let end := wasm_global_entries section first count;
+        (count, wasm_end section end)
+      )
+
+let wasm_global_entries :=
+  | (section : wasm_input) (i left : u32) : u32 -> match left with
+    | 0 -> i
+    | _ -> (
+      let valtype := wasm_byte section i;
+      let mut     := wasm_byte section (i + 1);
+      let _       := wasm_require (mut < 2);
+      let init    := wasm_global_init section (i + 2) valtype;
+      let _       := wasm_require (wasm_byte section init = 11);
+      wasm_global_entries section (init + 1) (left - 1)
+    )
+
+let wasm_global_init :=
+  | (section : wasm_input) (i valtype : u32) : u32 -> match valtype with
+    | 127 -> (
+      let _ := wasm_require (wasm_byte section i = 65);
+      wasm_sleb section (i + 1) 5
+    )
+    | 126 -> (
+      let _ := wasm_require (wasm_byte section i = 66);
+      wasm_sleb section (i + 1) 10
+    )
+    | _   -> write 256
+
+let wasm_sleb :=
+  | (section : wasm_input) (i left : u32) : u32 -> match left with
+    | 0 -> write 256
+    | _ -> (
+      let octet := wasm_byte section i;
+      match octet with
+        | _ when octet < 128 -> i + 1
+        | _                  -> wasm_sleb section (i + 1) (left - 1)
+    )
+
+let wasm_export_section :=
+  | (input : wasm_input) (state : wasm_state) (i : u32) : u32 -> (
+    let (section, start) := wasm_section input i 7;
+    let (count, first)   := wasm_number section start 0 1;
+    let _   := wasm_require_range count 1 3;
+    let end := wasm_export_entries section state first count
+      (wasm_seen (0, 0, 0));
+    wasm_end section end
+  )
+
+let wasm_export_entries :=
+  | (section : wasm_input) (state : wasm_state) (i left : u32)
+    (seen : wasm_seen) : u32 -> (
+    let wasm_seen (seen_entry, seen_mem, seen_trap) := seen;
+    match left with
+      | 0 -> (
+        let _ := wasm_require (seen_entry = 1);
+        i
+      )
+      | _ -> (
+        let (len, name_at) := wasm_number section i 0 1;
+        let after_name  := name_at + len;
+        let _           := wasm_require_le after_name (wasm_limit section);
+        let export_kind := wasm_byte section after_name;
+        let (index, next)  := wasm_number section (after_name + 1) 0 1;
+        let wasm_input (buf, _) := section;
+        let wasm_state (types, funcs, _, has_mem, globals) := state;
+        let next_seen := wasm_check_export buf types funcs has_mem globals
+          name_at len export_kind index seen;
+        wasm_export_entries section state next (left - 1) next_seen
+      )
+  )
+
+let wasm_check_export :=
+  | (buf : bytes) (types : wasm_types) (funcs : wasm_funcs)
+    (has_mem globals name_at len export_kind index : u32)
+    (seen : wasm_seen) : wasm_seen -> (
+    let wasm_seen (seen_entry, seen_mem, seen_trap) := seen;
+    let wasm_funcs (imported, defined, _, _) := funcs;
+    match true with
+      | _ when wasm_entry_name buf name_at len -> (
+        let _     := wasm_require (seen_entry  = 0);
+        let _     := wasm_require (export_kind = 0);
+        let _     := wasm_require_le imported index;
+        let local := index - imported;
+        let _     := wasm_require (local < defined);
+        let tidx  := wasm_func_type buf funcs local;
+        let _     := wasm_type_is buf types tidx "\x60\x00\x00";
+        wasm_seen (1, seen_mem, seen_trap)
+      )
+      | _ when wasm_name_is buf name_at len "memory" -> (
+        let _ := wasm_require (seen_mem    = 0);
+        let _ := wasm_require (has_mem     = 1);
+        let _ := wasm_require (export_kind = 2);
+        let _ := wasm_require (index       = 0);
+        wasm_seen (seen_entry, 1, seen_trap)
+      )
+      | _ when wasm_name_is buf name_at len "__coda_trap_code" -> (
+        let _ := wasm_require (seen_trap   = 0);
+        let _ := wasm_require (export_kind = 3);
+        let _ := wasm_require (index < globals);
+        wasm_seen (seen_entry, seen_mem, 1)
+      )
+      | _ -> (
+        let _ := write 256;
+        seen
+      )
+  )
+
+let wasm_func_type :=
+  | (buf : bytes) (funcs : wasm_funcs) (target : u32) : u32 -> (
+    let wasm_funcs (_, _, first, limit) := funcs;
+    wasm_func_type_at (wasm_input (buf, limit)) first target
+  )
+
+let wasm_func_type_at :=
+  | (section : wasm_input) (i left : u32) : u32 -> (
+    let (idx, next) := wasm_number section i 0 1;
+    match left with
+      | 0 -> idx
+      | _ -> wasm_func_type_at section next (left - 1)
+  )
+
+let wasm_element_section :=
+  | (input : wasm_input) (state : wasm_state) (i : u32) : u32 -> (
+    let wasm_state (_, funcs, has_table, _, _) := state;
+    match has_table with
+      | 0 -> i
+      | _ -> match wasm_has_section input i 9 with
+        | false -> i
+        | true  -> (
+          let wasm_funcs (imported, defined, _, _) := funcs;
+          let (section, start) := wasm_section input i 9;
+          let count_at := wasm_expect section start "\x01\x00\x41\x00\x0b" 0;
+          let (count, first)   := wasm_number section count_at 0 1;
+          let end := wasm_element_indices section first count (imported + defined);
+          wasm_end section end
+        )
+  )
+
+let wasm_element_indices :=
+  | (section : wasm_input) (i left total : u32) : u32 -> match left with
+    | 0 -> i
+    | _ -> (
+      let (idx, next) := wasm_number section i 0 1;
+      let _ := wasm_require (idx < total);
+      wasm_element_indices section next (left - 1) total
     )
 
 // Check the framing and final end opcode. The engine checks instructions.
@@ -153,6 +339,123 @@ let wasm_bodies :=
           wasm_bodies input next (left - 1)
         | _                                      -> write 256
     )
+
+let wasm_type_is :=
+  | (buf : bytes) (types : wasm_types) (target : u32) (pattern : bytes) : u32 -> (
+    let wasm_types (count, first, limit) := types;
+    let _       := wasm_require (target < count);
+    let section := wasm_input (buf, limit);
+    let at      := wasm_skip_types section first target;
+    wasm_expect section at pattern 0
+  )
+
+let wasm_skip_types :=
+  | (section : wasm_input) (i left : u32) : u32 -> match left with
+    | 0 -> i
+    | _ -> (
+      let after_p := wasm_skip_vec section (i + 1);
+      let after_r := wasm_skip_vec section after_p;
+      wasm_skip_types section after_r (left - 1)
+    )
+
+let wasm_skip_vec :=
+  | (section : wasm_input) (i : u32) : u32 -> (
+    let (count, first) := wasm_number section i 0 1;
+    first + count
+  )
+
+let wasm_entry_name :=
+  | (buf : bytes) (at len : u32) : bool -> match true with
+    | _ when wasm_name_is buf at len "main" -> true
+    | _ when wasm_name_is buf at len "run"  -> true
+    | _                                     -> false
+
+let wasm_name_is :=
+  | (buf : bytes) (at len : u32) (target : bytes) : bool ->
+    match len = size target with
+      | false -> false
+      | true  -> wasm_name_eq buf at target 0
+
+let wasm_name_eq :=
+  | (buf : bytes) (at : u32) (target : bytes) (j : u32) : bool ->
+    match j = size target with
+      | true  -> true
+      | false -> match get (buf, at + j) = get (target, j) with
+        | true  -> wasm_name_eq buf at target (j + 1)
+        | false -> false
+
+let wasm_has_section :=
+  | (wasm_input (buf, end) : wasm_input) (i section_id : u32) : bool ->
+    match i < end with
+      | false -> false
+      | true  -> get (buf, i) = section_id
+
+let wasm_section :=
+  | (input : wasm_input) (i section_id : u32) : (wasm_input, u32) -> (
+    let wasm_input (buf, end) := input;
+    let _ := wasm_require (wasm_byte input i = section_id);
+    let (payload_size, start) := wasm_number input (i + 1) 0 1;
+    let limit := start + payload_size;
+    match limit with
+      | _ when end < limit -> (input, write 256)
+      | _                  -> (wasm_input (buf, limit), start)
+  )
+
+let wasm_limit :=
+  | (wasm_input (_, end) : wasm_input) : u32 -> end
+
+let wasm_end :=
+  | (wasm_input (_, end) : wasm_input) (next : u32) : u32 -> match next with
+    | _ when next = end -> end
+    | _                 -> write 256
+
+let wasm_field :=
+  | (input : wasm_input) (i expected : u32) : u32 -> (
+    let (value, next) := wasm_number input i 0 1;
+    let _ := wasm_require (value = expected);
+    next
+  )
+
+let wasm_expect :=
+  | (input : wasm_input) (i : u32) (pattern : bytes) (j : u32) : u32 -> match j with
+    | _ when j = size pattern -> i
+    | _ when wasm_byte input i = get (pattern, j) ->
+      wasm_expect input (i + 1) pattern (j + 1)
+    | _                                           -> write 256
+
+// Sizes and indices in a module fit in three unsigned LEB bytes.
+// Require the shortest encoding.
+let wasm_number :=
+  | (input : wasm_input) (i value scale : u32) : (u32, u32) -> (
+    let octet := wasm_byte input i;
+    let next  := value + octet % 128 * scale;
+    match octet with
+      | 0 when 1 < scale     -> (write 256, 0)
+      | _ when octet < 128   -> (next, i + 1)
+      | _ when scale = 16384 -> (write 256, 0)
+      | _                    -> wasm_number input (i + 1) next (scale * 128)
+  )
+
+let wasm_byte :=
+  | (wasm_input (buf, end) : wasm_input) (i : u32) : u32 -> match i with
+    | _ when i < end -> get (buf, i)
+    | _              -> write 256
+
+let wasm_require_range :=
+  | (value low high : u32) : u32 -> (
+    let _ := wasm_require_le low value;
+    wasm_require_le value high
+  )
+
+let wasm_require_le :=
+  | (a b : u32) : u32 -> match b < a with
+    | true  -> write 256
+    | false -> 0
+
+let wasm_require :=
+  | (ok : bool) : u32 -> match ok with
+    | true  -> 0
+    | false -> write 256
 
 let {pub} base64 :=
   | (buf : bytes) (i left : u32) : u32 -> match left with
