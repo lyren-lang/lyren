@@ -65,6 +65,19 @@ that waits for it, and the code goes around that jump.
 Before a call through a reference, its address moves to r18, which no move of the inputs and
 nothing that takes a frame down changes. Then `jirl` calls or jumps there.
 
+## Atomic forms
+
+[atomics.lyr](atomics.lyr) compiles [atomic forms](../../graph/atomics.md#on-a-processor)
+with `ll`/`sc` and `dbar 0`.
+
+- `dbar 0` orders non-relaxed loads and stores, all fences, and brackets every `ll`/`sc`
+  loop.
+- Read-modify-write and compare-and-swap run `ll.w`/`sc.w` or `ll.d`/`sc.d` loops. Subword
+  forms (`i8` and `i16`) update their lane inside the enclosing aligned 32-bit word.
+- Registers borrowed for a loop wait in float registers f0 to f3, where no value lives, so
+  no memory access happens between `ll` and `sc`.
+- Bounds and natural alignment are both checked before any atomic access.
+
 ## Memory
 
 [access.lyr](access.lyr) adds the address to the place of the memory in the load or the

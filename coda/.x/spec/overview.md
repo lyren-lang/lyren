@@ -43,7 +43,7 @@ C0 compiles today.
 
 | Part | In main | Proposed |
 | --- | --- | --- |
-| Format, verifier, interpreter | Words, calls, flat memory, input and output, charges (`coda/graph`) | [Floats](../../graph/floats.md), [references](../../graph/references.md) and [atomic forms](../../graph/atomics.md) are read, interpreted and compiled for WebAssembly, x86-64 and aarch64. Owned memory, threads, vectors |
+| Format, verifier, interpreter | Words, calls, flat memory, input and output, charges (`coda/graph`) | [Floats](../../graph/floats.md), [references](../../graph/references.md) and [atomic forms](../../graph/atomics.md) are read, interpreted and compiled for WebAssembly and all Linux and macOS targets. Owned memory, threads, vectors |
 | Passes | Twenty (`fold`, `ranges`, `dead`, `share`, `pure`/`summary`, `inputs`, `line`, `thread`, `charges`, `frames`, `once`, `loads`, `checks`, `hoist`, `given`, `inline`, `embed`, `loop`, `uncalled`, `halt`) | Passes that use tokens, loops/vectors, with [checks](verification.md) |
 | Wasm | Flat memory, all Wire v1 actions and charges (`compile`), start data, `"wasm"` imports, [floats](../../graph/floats.md#in-webassembly), [references](../../graph/references.md#in-webassembly), WASI Preview 1 commands (`compile_wasi`, wired into `lyr build` `wasip1`) | [F0 start services, atomics, owned memory, vectors](wasm.md) |
 | Native | Seven targets (`x64_linux`, `aarch64_macos`, `aarch64_linux`, `riscv64_linux`, `loongarch64_linux`, `ppc64le_linux`, `s390x_linux`) across `coda/{machine,system,arch,targets}`, plus `thumbv7m` instruction encoder/branches | [F0–F5 forms, C ABI, stack charges, and further targets](machine.md) |

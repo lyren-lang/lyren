@@ -81,6 +81,20 @@ Before a call through a reference, `mtctr` puts its address in the count registe
 move of the inputs and nothing that takes a frame down changes. Then `bctrl` calls or `bctr`
 jumps there.
 
+## Atomic forms
+
+[atomics.lyr](atomics.lyr) compiles [atomic forms](../../graph/atomics.md#on-a-processor)
+with POWER8 (Power ISA 2.07) `l{b,h,w,d}arx`/`st{b,h,w,d}cx.`, `lwsync` and `sync`.
+
+- `sync` orders sequentially consistent accesses and fences; `lwsync` orders acquire,
+  release and acq_rel.
+- All four widths (`i8`, `i16`, `i32`, `i64`) use native load-reserved / store-conditional
+  instructions directly (`lbarx`/`stbcx.`, `lharx`/`sthcx.`, `lwarx`/`stwcx.`,
+  `ldarx`/`stdcx.`).
+- Registers borrowed for a loop wait in float registers f0 and f1, where no value lives, so
+  no memory access happens between load-reserved and store-conditional.
+- Bounds and natural alignment are both checked before any atomic access.
+
 ## Memory
 
 [access.lyr](access.lyr) compares an address with the end of the memory, for the lower half

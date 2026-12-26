@@ -84,6 +84,22 @@ nothing that takes a frame down changes. The processor does not branch to r0, so
 inputs are in place and any frame is gone, the address moves to r1 and `basr` calls or `br`
 jumps there.
 
+## Atomic forms
+
+[atomics.lyr](atomics.lyr) compiles [atomic forms](../../graph/atomics.md#on-a-processor)
+with `cs`, `csg`, single-access loads and stores, and `bcr 14, 0`.
+
+- Only sequentially consistent stores and fences emit `bcr 14, 0`; `cs` and `csg` serialize
+  all accesses themselves.
+- Because s390x is big-endian while Coda memory is little-endian, atomic loads and stores
+  use naturally aligned single-access instructions (`llgc`, `llgh`, `llgf`, `lg`, `stcy`,
+  `sth`, `st`, `stg`) and byte-swap in registers with `lrvr` and `lrvgr`.
+- 32-bit and 64-bit `atomic_cas` are a single `cs` or `csg` on byte-swapped operands; RMW
+  and subword (`i8`, `i16`) forms loop on `cs`/`csg` over their big-endian lane in the
+  enclosing aligned 32-bit word. Registers borrowed for a loop wait in float registers f0
+  to f5, where no value lives.
+- Bounds and natural alignment are both checked before any atomic access.
+
 ## Memory
 
 [access.lyr](access.lyr) compares an address with the end of the memory, for the lower half

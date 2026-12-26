@@ -146,9 +146,9 @@ ordered external access at the requested width to an approved mapping.
 It supplies no synchronization.
 
 The [atomic forms](../../graph/atomics.md) and the fence are read, checked, interpreted and
-kept by all passes. The compilers for WebAssembly and WASI and the lowerers for
-[x86-64 and aarch64](../../graph/atomics.md#on-a-processor) translate them, and the other
-lowerers refuse them. Spawn, join and volatile access are not read,
+kept by all passes. The compilers for WebAssembly and WASI and the lowerers for all
+processors but the [Cortex-M3](../../graph/atomics.md#on-a-processor) translate them, and
+the lowerer for the Cortex-M3 refuses them. Spawn, join and volatile access are not read,
 and neither are a minimum and a maximum, which this list does not have.
 
 ## M2

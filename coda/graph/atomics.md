@@ -5,8 +5,8 @@
 An atomic form reads or writes a word of the memory in one piece and says how it orders the
 accesses around it. This is the profile [Flat F3](../.x/spec/extensions.md#flat-f3) without
 threads and volatile access. The verifier, the interpreter, the passes, the
-[compilers for WebAssembly](#in-webassembly) and the lowerers for
-[x86-64 and aarch64](#on-a-processor) know these forms. Nothing starts a second thread yet.
+[compilers for WebAssembly](#in-webassembly) and the lowerers for all processors but the
+[Cortex-M3](#on-a-processor) know these forms. Nothing starts a second thread yet.
 
 ```json
 {"version":1,"memory":1,"exports":["main"],"functions":[
@@ -127,27 +127,30 @@ share it, and that comes with the forms that start one.
 
 ## On a processor
 
-The programs for x86-64 and aarch64 have these forms. Two processes that share the memory
-through an [import](imports.md) see each other's accesses as the orders say.
+The programs for x86-64, aarch64, riscv64, loongarch64, ppc64le and s390x have these
+forms. Where a target binds imports, two processes that share the memory through an
+[import](imports.md) see each other's accesses as the orders say.
 
-| Form | x86-64 | aarch64 |
-| --- | --- | --- |
-| `atomic_load` | `mov` | `ldr`, or `ldar` if it is not `relaxed` |
-| `atomic_store` | `mov`, or `xchg` for `seq_cst` | `str`, or `stlr` if it is not `relaxed` |
-| `atomic_rmw` | `xchg` or `lock xadd`. For `and`, `or` and `xor` a loop with `lock cmpxchg`. If nobody reads the old word, the operation itself with `lock` | A loop with `ldaxr` and `stlxr` |
-| `atomic_cas` | `lock cmpxchg` | The same loop, which ends if the word is another one |
-| `fence` | `mfence` for `seq_cst`, or else nothing | `dmb ishld` for `acquire`, or else `dmb ish` |
+| Form | x86-64 | aarch64 | riscv64 | loongarch64 | ppc64le | s390x |
+| --- | --- | --- | --- | --- | --- | --- |
+| `atomic_load` | `mov` | `ldr`, or `ldar` if it is not `relaxed` | Plain load with `fence` (`r,rw`, and `rw,rw` in front for `seq_cst`) | Plain load with `dbar 0` | Plain load with `lwsync` (and `sync` in front for `seq_cst`) | Single-access load (`llgc`, `llgh`, `llgf`, `lg`) and byte-swap |
+| `atomic_store` | `mov`, or `xchg` for `seq_cst` | `str`, or `stlr` if it is not `relaxed` | Plain store with `fence` (`rw,w`, and `rw,rw` behind for `seq_cst`) | Plain store with `dbar 0` | Plain store with `lwsync` or `sync` in front | Byte-swap, single-access store (`stcy`, `sth`, `st`, `stg`), and `bcr 14, 0` for `seq_cst` |
+| `atomic_rmw` | `xchg` or `lock xadd`. For `and`, `or` and `xor` a loop with `lock cmpxchg`. If nobody reads the old word, the operation itself with `lock` | A loop with `ldaxr` and `stlxr` | A loop with `lr.{w,d}.aqrl` and `sc.{w,d}.aqrl` (masked 32-bit word for i8/i16) | A loop with `ll.{w,d}` and `sc.{w,d}` between `dbar 0` (masked 32-bit word for i8/i16) | A loop with `l{b,h,w,d}arx` and `st{b,h,w,d}cx.` with `lwsync`/`sync` | A loop with `cs`/`csg` and byte-swapping (masked big-endian lane for i8/i16) |
+| `atomic_cas` | `lock cmpxchg` | The same loop, which ends if the word is another one | The same loop, which ends if the word is another one | The same loop, which ends if the word is another one | The same loop, which ends if the word is another one | One `cs`/`csg` for i32/i64, or the same masked `cs` loop for i8/i16 |
+| `fence` | `mfence` for `seq_cst`, or else nothing | `dmb ishld` for `acquire`, or else `dmb ish` | `fence r, rw`, `fence rw, w` or `fence rw, rw` | `dbar 0` | `sync` for `seq_cst`, or else `lwsync` | `bcr 14, 0` for `seq_cst`, or else nothing |
 
 An address that is no multiple of the width traps before the access, as one outside of the
 memory does. An entry for C has no memory, so the [library form](../arch/aarch64/README.md#object-file)
-of aarch64 refuses a module with an atomic form. The pages of [x86-64](../arch/x64/README.md#atomic-forms)
-and [aarch64](../arch/aarch64/README.md#atomic-forms) have the details.
+of aarch64 refuses a module with an atomic form. The pages of [x86-64](../arch/x64/README.md#atomic-forms),
+[aarch64](../arch/aarch64/README.md#atomic-forms), [riscv64](../arch/riscv64/README.md#atomic-forms),
+[loongarch64](../arch/loongarch64/README.md#atomic-forms), [ppc64le](../arch/ppc64le/README.md#atomic-forms)
+and [s390x](../arch/s390x/README.md#atomic-forms) have the details.
 
 ## The other tools
 
 | Tool | Answer |
 | --- | --- |
-| `narrow` and the lowerers for the other processors | `unsupported instruction`, also in a function that nothing calls |
+| `narrow` and the lowerer for the Cortex-M3 | `unsupported instruction`, also in a function that nothing calls |
 
 [kinds.lyr](kinds.lyr) gives this answer as it does for [floats](floats.md#the-other-tools).
 
@@ -170,7 +173,7 @@ of the words. The form is `words.atomic`, and a compare-and-swap defines two val
   and the list of the contract does not. They are P8. A loop with `atomic_cas` does the same.
 - **Threads.** No form starts or joins one. With them the interpreter has to stop at a race,
   and at two unordered atomic accesses that share only some of their bytes.
-- **The other lowerers.** One drops the question to `kinds.lyr` and has a module `atomics` of
-  its own in the place of [atomicless.lyr](../machine/atomicless.lyr). It has to check the address before the access and to keep each order or a stronger
-  one. No instruction may be read twice or moved over a form where the order forbids it, and
-  that holds for its own rules that join a load with its use as well.
+- **The Cortex-M3 lowerer.** It passes on [atomicless.lyr](../machine/atomicless.lyr) and
+  refuses atomic forms via `kinds.lyr`. Any future target that adds atomics has to check
+  the address before the access and keep each order or a stronger one; no instruction may
+  be read twice or moved over a form where the order forbids it.

@@ -75,6 +75,21 @@ that jump.
 Before a call through a reference, its address moves to x7, which no move of the inputs and
 nothing that takes a frame down changes. Then `jalr` calls or jumps there.
 
+## Atomic forms
+
+[atomics.lyr](atomics.lyr) compiles [atomic forms](../../graph/atomics.md#on-a-processor)
+with the extension A (`lr`/`sc`) and `fence`. A module without atomic forms emits none of
+these instructions.
+
+- `fence r, rw`, `fence rw, w` and `fence rw, rw` order loads, stores and fences.
+- Read-modify-write and compare-and-swap run constrained `lr.w.aqrl`/`sc.w.aqrl` or
+  `lr.d.aqrl`/`sc.d.aqrl` loops. Subword forms (`i8` and `i16`) update their byte lane
+  inside the enclosing aligned 32-bit word.
+- Registers borrowed for a loop are saved in the unused words of `bank.entry` before the
+  loop and restored behind it, so no memory access happens between `lr` and `sc` and no
+  float instruction is required.
+- Bounds and natural alignment are both checked before any atomic access.
+
 ## Programs
 
 `//coda/targets:riscv64_linux` reads a module and writes a program that needs no linker and no

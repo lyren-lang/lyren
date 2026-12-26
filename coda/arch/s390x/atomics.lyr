@@ -1,1 +1,344 @@
-let {pub} env.package.machine.atomicless.(instruction)
+// Atomic forms on s390x (z13 or later). The processor keeps loads and stores in a strong
+// order except that a load can pass an earlier store, so only a sequentially consistent
+// store or fence writes `bcr 14, 0`. `cs` and `csg` serialize all accesses themselves.
+//
+// s390x has the highest byte first while Coda memory has the lowest byte first. Single-
+// access loads and stores (`llgc`, `llgh`, `llgf`, `lg`, `stcy`, `sth`, `st`, `stg`) turn
+// their bytes in registers with `lrvr` and `lrvgr`. Subword read-modify-write and
+// compare-and-swap (i8 and i16) operate on their big-endian byte lane inside the
+// enclosing aligned 32-bit word with `cs`. Registers borrowed for these loops wait in
+// float registers f0 to f5, where no value lives.
+//
+// Bounds and natural alignment are both checked before any atomic access.
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.orders
+
+let env.package.arch.bank
+
+let env.package.machine.registers
+
+let env.package.machine.tables
+
+let env.package.machine.constants
+
+let env.package.machine.jumps
+
+let env.package.machine.bring
+
+let env.package.machine.actions
+
+let env.package.machine.widths.(eight, end_for, four, is_inside, one, two, width)
+
+let env.package.arch.encoder
+
+let env.package.arch.branches
+
+let env.package.arch.steps
+
+let env.package.arch.access
+
+let {pub} instruction :=
+  | (b : bytes) (at v to : u32) : u32 -> (
+    let _ := actions.ready b;
+    match code.operation b at with
+      | 65 -> load b at v to
+      | 66 -> store b at to
+      | 67 -> change b at v to
+      | 68 -> compare_and_swap b at v to
+      | _  -> fence b at to
+  )
+
+let wide_of :=
+  | (b : bytes) (at : u32) : u32 -> code.terms b at |> orders.width
+
+let many :=
+  | (b : bytes) (at : u32) : width -> match wide_of b at with
+    | 0 -> one
+    | 1 -> two
+    | 2 -> four
+    | _ -> eight
+
+// The effective byte address goes into r1 (never r0) behind bounds and alignment checks.
+let pointer := bank.spare
+
+// Registers borrowed for `cs`/`csg` loops, kept in float registers f0 to f5. None is r0,
+// so r_shift can serve as a shift count and none acts as zero in an address.
+let reg_y     := 2
+
+let reg_z     := 3
+
+let reg_old   := 4
+
+let reg_shift := 5
+
+let reg_mask  := 6
+
+let reg_raw   := 7
+
+let point :=
+  | (b : bytes) (at to : u32) : u32 -> (
+    let a      := cells.load b (at + 4);
+    let extent := code.terms b at |> orders.extent;
+    match constants.is_known b a with
+      | true  -> fixed_point b at (constants.low b a) extent to
+      | false -> dynamic_point b at a extent to
+  )
+
+let fixed_point :=
+  | (b : bytes) (at n extent to : u32) : u32 -> (
+    let checked := match is_inside b n (many b at) with
+      | true  -> to
+      | false -> jumps.to_known b branches.jump tables.trap to;
+    let aligned := match n % extent with
+      | 0 -> checked
+      | _ -> jumps.to_known b branches.jump tables.trap checked;
+    match n with
+      | 0 -> encoder.move b pointer bank.memory aligned
+      | _ ->
+        encoder.literal b pointer n 0 aligned
+          |> encoder.operation b words.add 1 pointer bank.memory pointer
+  )
+
+let dynamic_point :=
+  | (b : bytes) (at a extent to : u32) : u32 -> (
+    let (x, then) := bring.value b a bank.spare to;
+    let bounded   := inside b x (many b at) then |> encoder.lower_half b pointer x;
+    let aligned   := match wide_of b at with
+      | 0 -> bounded
+      | _ ->
+        encoder.move b bank.other pointer bounded
+          |> encoder.and_low b bank.other (extent - 1)
+          |> encoder.test b 0 bank.other
+          |> jumps.to_known b (branches.jump_if encoder.different) tables.trap;
+    encoder.operation b words.add 1 pointer bank.memory pointer aligned
+  )
+
+let inside :=
+  | (b : bytes) (x : u32) (how : width) (to : u32) : u32 -> (
+    let (low, high) := end_for b how;
+    match high with
+      | 0 ->
+        encoder.compare_number_unsigned b 0 x low to
+          |> jumps.to_known b (branches.jump_if encoder.not_less) tables.trap
+      | _ -> to
+  )
+
+// A load whose result nobody reads happens too.
+let load :=
+  | (b : bytes) (at v to : u32) : u32 -> (
+    let next := point b at to;
+    let d    := bring.target b v;
+    let done := match wide_of b at with
+      | 0 -> encoder.load_byte b d pointer 0 0 next
+      | 1 ->
+        encoder.load_quarter_raw b d pointer next
+          |> encoder.turn b 0 d d
+          |> encoder.shift b words.shr_u 0 d d 0 16
+      | 2 -> encoder.load_half_raw b d pointer next |> encoder.turn b 0 d d
+      | _ -> encoder.load b d pointer 0 next |> encoder.turn b 1 d d;
+    bring.keep b v d done
+  )
+
+let store :=
+  | (b : bytes) (at to : u32) : u32 -> (
+    let next       := point b at to;
+    let (x, ready) := access.stored b (cells.load b (at + 6)) next;
+    let stored     := match wide_of b at with
+      | 0 -> encoder.store_byte b x pointer 0 0 ready
+      | 1 ->
+        encoder.shift b words.shl 0 bank.other x 0 16 ready
+          |> encoder.turn b 0 bank.other bank.other
+          |> encoder.store_quarter_raw b bank.other pointer
+      | 2 ->
+        encoder.turn b 0 bank.other x ready
+          |> encoder.store_half_raw b bank.other pointer
+      | _ ->
+        encoder.turn b 1 bank.other x ready
+          |> encoder.store b bank.other pointer 0;
+    match code.terms b at |> orders.is_total with
+      | true  -> encoder.full_fence b stored
+      | false -> stored
+  )
+
+let fence :=
+  | (b : bytes) (at to : u32) : u32 -> match code.terms b at |> orders.is_total with
+    | true  -> encoder.full_fence b to
+    | false -> to
+
+let change :=
+  | (b : bytes) (at v to : u32) : u32 -> (
+    let saved      := point b at to |> borrow_all b;
+    let (ry, then) := bring.operand b (at + 6) bank.other saved;
+    let ready      := move_if b reg_y ry then;
+    let done       := match wide_of b at with
+      | 0 -> change_part b at ready
+      | 1 -> change_part b at ready
+      | _ -> change_word b at ready;
+    encoder.move b bank.spare reg_old done
+      |> restore_all b
+      |> store_result b v bank.spare
+  )
+
+let change_word :=
+  | (b : bytes) (at to : u32) : u32 -> (
+    let t  := wide_of b at - 2;
+    let op := code.terms b at |> orders.operation;
+    let initial := match t with
+      | 0 -> encoder.load_half_raw b reg_raw pointer to
+      | _ -> encoder.load b reg_raw pointer 0 to;
+    match op with
+      | 0 -> (
+        let start := encoder.turn b t reg_z reg_y initial;
+        encoder.compare_and_swap b t reg_raw reg_z pointer start
+          |> branches.back b (branches.jump_if encoder.different) start
+          |> encoder.turn b t reg_old reg_raw
+      )
+      | _ -> (
+        let start := initial;
+        encoder.turn b t reg_old reg_raw start
+          |> encoder.operation b (words.arithmetic_of op) t reg_z reg_old reg_y
+          |> encoder.turn b t reg_z reg_z
+          |> encoder.compare_and_swap b t reg_raw reg_z pointer
+          |> branches.back b (branches.jump_if encoder.different) start
+      )
+  )
+
+let change_part :=
+  | (b : bytes) (at to : u32) : u32 -> (
+    let wide  := wide_of b at;
+    let op    := code.terms b at |> orders.operation;
+    let start := prepare_subword b wide to |> encoder.load_half_raw b reg_raw pointer;
+    let old   := extract_subword b wide start;
+    let next  := match op with
+      | 0 -> encoder.move b reg_z reg_y old
+      | _ -> encoder.operation b (words.arithmetic_of op) 0 reg_z reg_old reg_y old;
+    encode_subword b wide next
+      |> encoder.operation b words.and 0 bank.other reg_raw reg_mask
+      |> encoder.operation b words.or  0 bank.other bank.other reg_z
+      |> encoder.compare_and_swap b 0 reg_raw bank.other pointer
+      |> branches.back b (branches.jump_if encoder.different) start
+  )
+
+let compare_and_swap :=
+  | (b : bytes) (at v to : u32) : u32 -> (
+    let saved    := point b at to |> borrow_all b;
+    let (rx, t1) := bring.operand b (at + 6) bank.other saved;
+    let t2       := move_if b bank.other rx t1;
+    let (ry, t3) := bring.operand b (at + 8) reg_z t2;
+    let ready    := move_if b reg_z ry t3 |> encoder.move b reg_y bank.other;
+    let done     := match wide_of b at with
+      | 0 -> cas_part b at ready
+      | 1 -> cas_part b at ready
+      | _ -> cas_word b at ready;
+    restore_all b done
+      |> store_result b v bank.spare
+      |> store_result b (v + 1) bank.other
+  )
+
+// 32-bit and 64-bit CAS are one `cs` or `csg` with byte-swapped operands.
+let cas_word :=
+  | (b : bytes) (at to : u32) : u32 -> (
+    let t := wide_of b at - 2;
+    encoder.turn b t reg_y reg_y to
+      |> encoder.turn b t reg_z reg_z
+      |> encoder.compare_and_swap b t reg_y reg_z pointer
+      |> encoder.literal b bank.other 0 0
+      |> encoder.one_if b bank.other encoder.equal
+      |> encoder.turn b t bank.spare reg_y
+  )
+
+let cas_part :=
+  | (b : bytes) (at to : u32) : u32 -> (
+    let wide  := wide_of b at;
+    let start := prepare_subword b wide to
+      |> encoder.lowest b reg_y reg_y (8 + 8 * wide)
+      |> encode_subword b wide
+      |> encoder.load_half_raw b reg_raw pointer;
+    let past  := extract_subword b wide start
+      |> encoder.compare b 0 reg_old reg_y
+      |> branches.wait b (branches.jump_if encoder.different) 0;
+    let stop  := encoder.operation b words.and 0 bank.other reg_raw reg_mask past
+      |> encoder.operation b words.or  0 bank.other bank.other reg_z
+      |> encoder.compare_and_swap b 0 reg_raw bank.other pointer
+      |> branches.back b (branches.jump_if encoder.different) start;
+    let _     := branches.aim b (past - 4) stop;
+    let flag  := encoder.literal b bank.other 0 0 stop;
+    encoder.one_if b bank.other encoder.equal flag
+      |> encoder.move b bank.spare reg_old
+  )
+
+// Align `pointer` down to a 32-bit word, compute the big-endian lane shift in
+// `reg_shift` (24/16/8/0 for i8, 16/0 for i16), and put the inverted 32-bit mask in
+// `reg_mask`.
+let prepare_subword :=
+  | (b : bytes) (wide to : u32) : u32 -> (
+    let flipped := 3 - wide;
+    let bits    := match wide with
+      | 0 -> 255
+      | _ -> 65535;
+    encoder.lowest b reg_shift pointer 2 to
+      |> encoder.operation b words.sub 1 pointer pointer reg_shift
+      |> encoder.xor_low b reg_shift flipped
+      |> encoder.shift b words.shl 1 reg_shift reg_shift 0 3
+      |> encoder.literal b reg_mask bits 0
+      |> encoder.shift b words.shl 0 reg_mask reg_mask reg_shift 0
+      |> encoder.xor_low b reg_mask 4294967295
+  )
+
+// Extract the little-endian i8 or i16 value from `reg_raw` into `reg_old`, zero-extended.
+let extract_subword :=
+  | (b : bytes) (wide to : u32) : u32 -> (
+    let shifted := encoder.shift b words.shr_u 0 reg_old reg_raw reg_shift 0 to;
+    match wide with
+      | 0 -> encoder.lowest b reg_old reg_old 8 shifted
+      | _ ->
+        encoder.shift b words.shl 0 reg_old reg_old 0 16 shifted
+          |> encoder.turn b 0 reg_old reg_old
+          |> encoder.lowest b reg_old reg_old 16
+  )
+
+// Turn the low i8 or i16 of `reg_z` into big-endian order at `reg_shift`.
+let encode_subword :=
+  | (b : bytes) (wide to : u32) : u32 -> match wide with
+    | 0 ->
+      encoder.lowest b reg_z reg_z 8 to
+        |> encoder.shift b words.shl 0 reg_z reg_z reg_shift 0
+    | _ ->
+      encoder.shift b words.shl 0 reg_z reg_z 0 16 to
+        |> encoder.turn b 0 reg_z reg_z
+        |> encoder.shift b words.shl 0 reg_z reg_z reg_shift 0
+
+let borrow_all :=
+  | (b : bytes) (to : u32) : u32 ->
+    encoder.load_float b 0 reg_y to
+      |> encoder.load_float b 1 reg_z
+      |> encoder.load_float b 2 reg_old
+      |> encoder.load_float b 3 reg_shift
+      |> encoder.load_float b 4 reg_mask
+      |> encoder.load_float b 5 reg_raw
+
+let restore_all :=
+  | (b : bytes) (to : u32) : u32 ->
+    encoder.float_bits b reg_y     0 to
+      |> encoder.float_bits b reg_z     1
+      |> encoder.float_bits b reg_old   2
+      |> encoder.float_bits b reg_shift 3
+      |> encoder.float_bits b reg_mask  4
+      |> encoder.float_bits b reg_raw   5
+
+let move_if :=
+  | (b : bytes) (d x to : u32) : u32 -> match x with
+    | _ when x = d -> to
+    | _            -> encoder.move b d x to
+
+let store_result :=
+  | (b : bytes) (v from to : u32) : u32 ->
+    match tables.spot b v |> registers.home_of with
+      | registers.nowhere    -> to
+      | registers.register d -> steps.move b (bank.register_of d) from to
+      | registers.slot     n -> steps.keep b from n to
