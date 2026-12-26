@@ -1,0 +1,328 @@
+=== atomic_orders
+// All valid load/store memory orders, inferred element type, and shadowed atomic.
+let publish : ref (atomic u16) -> u16 -> () / sync :=
+  | a n -> atomic.store a n release
+
+let load_orders : () -> u32 / sync :=
+  | () -> (
+    let c := atomic.new (u32 5);
+    atomic.load c relaxed + atomic.load c acquire + atomic.load c seq_cst
+  )
+
+let store_orders : () -> u32 / sync :=
+  | () -> (
+    let c := atomic.new (u32 5);
+    atomic.store c 6 relaxed;
+    let a := atomic.load c relaxed;
+    atomic.store c 7 release;
+    let b := atomic.load c relaxed;
+    atomic.store c 8 seq_cst;
+    a * 100 + b * 10 + atomic.load c relaxed
+  )
+
+let gauge := (load : u8,)
+
+let hidden_atomic : () -> u32 :=
+  | () -> (
+    let atomic := gauge (load := 3,);
+    u32 (atomic.load + 1)
+  )
+
+let {pub} main : () -> u32 / sync :=
+  | () -> (
+    let c := atomic.new 1;
+    publish c 65535;
+    u32 (atomic.load c acquire) + load_orders () + store_orders () + hidden_atomic ()
+  )
+
+=== atomic_widths_align
+// All 8 integer widths interleaved to stress 8-byte alignment, wrapping, and narrow sign extension.
+let bit : bool -> u32 -> u32 :=
+  | true  w -> w
+  | false _ -> 0
+
+let {pub} main : () -> u32 / state, sync :=
+  | () -> (
+    let au8  := atomic.new (u8 255);
+    let au64 := atomic.new (u64 18446744073709551615);
+    let ai8  := atomic.new (i8 127);
+    let ai64 := atomic.new (i64 9223372036854775807);
+    let pad  := cell (u32 99);
+    let au16 := atomic.new (u16 65535);
+    let au64_b := atomic.new (u64 1000000000000);
+    let ai16 := atomic.new (i16 32767);
+    let ai64_b := atomic.new (i64 (-500000000000));
+    let au32 := atomic.new (u32 4294967295);
+    let ai32 := atomic.new (i32 2147483647);
+    let u8_a  := atomic.fetch_add au8 1 relaxed;
+    let u8_b  := atomic.load au8 acquire;
+    let u8_c  := atomic.fetch_sub au8 1 seq_cst;
+    let u8_d  := atomic.load au8 relaxed;
+    let ok0   := decide_bool (u8_a = 255) && decide_bool (u8_b = 0) &&
+      decide_bool (u8_c = 0) && decide_bool (u8_d = 255);
+    let i8_a  := atomic.fetch_add ai8 1 relaxed;
+    let i8_b  := atomic.load ai8 acquire;
+    let i8_c  := atomic.fetch_sub ai8 1 acq_rel;
+    let i8_d  := atomic.load ai8 seq_cst;
+    let ok1   := decide_bool (i8_a = 127) && decide_bool (i8_b = -128) &&
+      decide_bool (i8_c = -128) && decide_bool (i8_d = 127);
+    let u16_a := atomic.fetch_add au16 1 acquire;
+    let u16_b := atomic.load au16 seq_cst;
+    let u16_c := atomic.fetch_sub au16 1 release;
+    let u16_d := atomic.load au16 relaxed;
+    let ok2   := decide_bool (u16_a = 65535) && decide_bool (u16_b = 0) &&
+      decide_bool (u16_c = 0) && decide_bool (u16_d = 65535);
+    let i16_a := atomic.fetch_add ai16 1 relaxed;
+    let i16_b := atomic.load ai16 acquire;
+    let i16_c := atomic.fetch_sub ai16 1 seq_cst;
+    let i16_d := atomic.load ai16 relaxed;
+    let ok3   := decide_bool (i16_a = 32767) && decide_bool (i16_b = -32768) &&
+      decide_bool (i16_c = -32768) && decide_bool (i16_d = 32767);
+    let u32_a := atomic.fetch_add au32 1 acq_rel;
+    let u32_b := atomic.load au32 acquire;
+    let ok4   := decide_bool (u32_a = 4294967295) && decide_bool (u32_b = 0);
+    let i32_a := atomic.fetch_add ai32 1 release;
+    let i32_b := atomic.load ai32 seq_cst;
+    let ok5   := decide_bool (i32_a = 2147483647) && decide_bool (i32_b = -2147483648);
+    let u64_a := atomic.fetch_add au64 1 seq_cst;
+    let u64_b := atomic.load au64 acquire;
+    let ok6   := decide_bool (u64_a = 18446744073709551615) && decide_bool (u64_b = 0);
+    let i64_a := atomic.fetch_add ai64 1 acq_rel;
+    let i64_b := atomic.load ai64 relaxed;
+    let ok7   := decide_bool (i64_a = 9223372036854775807) &&
+      decide_bool (i64_b = -9223372036854775808);
+    let _     := atomic.fetch_add au64_b 234567890123 release;
+    let v8    := atomic.load au64_b acquire;
+    let vp    := cell.get pad;
+    let ok8   := decide_bool (v8 = 1234567890123) && decide_bool (vp = 99);
+    let _     := atomic.fetch_sub ai64_b 100000000000 seq_cst;
+    let v9    := atomic.load ai64_b seq_cst;
+    let ok9   := decide_bool (v9 = -600000000000);
+    bit ok0 1 + bit ok1 2 + bit ok2 4 + bit ok3 8 + bit ok4 16 +
+      bit ok5 32 + bit ok6 64 + bit ok7 128 + bit ok8 256 + bit ok9 512
+  )
+
+=== atomic_rmw_all
+// swap and fetch_{add,sub,and,or,xor} across all 5 memory orders and widths.
+let bit : bool -> u32 -> u32 :=
+  | true  w -> w
+  | false _ -> 0
+
+let {pub} rmw_i8 : () -> bool / sync :=
+  | () -> (
+    let c  := atomic.new (i8 (-1));
+    let o0 := atomic.fetch_and c (-4) relaxed;
+    let o1 := atomic.fetch_or  c 2    acquire;
+    let o2 := atomic.fetch_xor c (-1) release;
+    let o3 := atomic.swap      c (-128) acq_rel;
+    let o4 := atomic.fetch_add c 10   seq_cst;
+    let o5 := atomic.fetch_sub c 2    relaxed;
+    let v  := atomic.load      c      acquire;
+    decide_bool (o0 = -1) && decide_bool (o1 = -4) && decide_bool (o2 = -2) &&
+      decide_bool (o3 = 1) && decide_bool (o4 = -128) &&
+      decide_bool (o5 = -118) && decide_bool (v = -120)
+  )
+
+let {pub} rmw_u16 : () -> bool / sync :=
+  | () -> (
+    let c  := atomic.new (u16 0xF00F);
+    let o0 := atomic.fetch_and c 0x0FF0 acquire;
+    let o1 := atomic.fetch_or  c 0x1234 release;
+    let o2 := atomic.fetch_xor c 0xFFFF acq_rel;
+    let o3 := atomic.swap      c 42     seq_cst;
+    let v  := atomic.load      c        seq_cst;
+    decide_bool (o0 = 61455) && decide_bool (o1 = 0) &&
+      decide_bool (o2 = 4660) && decide_bool (o3 = 60875) && decide_bool (v = 42)
+  )
+
+let {pub} rmw_u64 : () -> bool / sync :=
+  | () -> (
+    let c  := atomic.new (u64 0xF00000000000000F);
+    let o0 := atomic.fetch_xor c 0x0FFFFFFFFFFFFFF0 acq_rel;
+    let o1 := atomic.swap      c 99                 seq_cst;
+    let v  := atomic.load      c                    relaxed;
+    decide_bool (o0 = 0xF00000000000000F) &&
+      decide_bool (o1 = 18446744073709551615) && decide_bool (v = 99)
+  )
+
+let {pub} main : () -> u32 / sync :=
+  | () -> bit (rmw_i8 ()) 1 + bit (rmw_u16 ()) 2 + bit (rmw_u64 ()) 4
+
+=== atomic_minmax
+// fetch_min and fetch_max across all 8 widths and all 5 orders, including signed/unsigned extremes.
+let bit : bool -> u32 -> u32 :=
+  | true  w -> w
+  | false _ -> 0
+
+let check_u8 : () -> bool / sync :=
+  | () -> (
+    let c  := atomic.new (u8 255);
+    let a  := atomic.fetch_max c 0   relaxed;
+    let b  := atomic.fetch_min c 0   acquire;
+    let d  := atomic.fetch_min c 200 release;
+    let e  := atomic.fetch_max c 255 acq_rel;
+    let f  := atomic.fetch_max c 255 seq_cst;
+    let v  := atomic.load c seq_cst;
+    decide_bool (a = 255) && decide_bool (b = 255) && decide_bool (d = 0) &&
+      decide_bool (e = 0) && decide_bool (f = 255) && decide_bool (v = 255)
+  )
+
+let check_i8 : () -> bool / sync :=
+  | () -> (
+    let c  := atomic.new (i8 (-128));
+    let a  := atomic.fetch_min c 127    relaxed;
+    let b  := atomic.fetch_max c 127    acquire;
+    let d  := atomic.fetch_max c (-128) release;
+    let e  := atomic.fetch_min c (-128) acq_rel;
+    let f  := atomic.fetch_min c (-128) seq_cst;
+    let v  := atomic.load c acquire;
+    decide_bool (a = -128) && decide_bool (b = -128) && decide_bool (d = 127) &&
+      decide_bool (e = 127) && decide_bool (f = -128) && decide_bool (v = -128)
+  )
+
+let check_u16 : () -> bool / sync :=
+  | () -> (
+    let c := atomic.new (u16 65535);
+    let a := atomic.fetch_max c 0     relaxed;
+    let b := atomic.fetch_min c 0     acq_rel;
+    let d := atomic.fetch_max c 65535 seq_cst;
+    let v := atomic.load c relaxed;
+    decide_bool (a = 65535) && decide_bool (b = 65535) &&
+      decide_bool (d = 0) && decide_bool (v = 65535)
+  )
+
+let check_i16 : () -> bool / sync :=
+  | () -> (
+    let c := atomic.new (i16 (-32768));
+    let a := atomic.fetch_min c 32767    acquire;
+    let b := atomic.fetch_max c 32767    release;
+    let d := atomic.fetch_min c (-32768) seq_cst;
+    let v := atomic.load c acquire;
+    decide_bool (a = -32768) && decide_bool (b = -32768) &&
+      decide_bool (d = 32767) && decide_bool (v = -32768)
+  )
+
+let check_u32 : () -> bool / sync :=
+  | () -> (
+    let c := atomic.new (u32 4294967295);
+    let a := atomic.fetch_max c 0          relaxed;
+    let b := atomic.fetch_min c 0          release;
+    let d := atomic.fetch_max c 4294967295 acq_rel;
+    let v := atomic.load c seq_cst;
+    decide_bool (a = 4294967295) && decide_bool (b = 4294967295) &&
+      decide_bool (d = 0) && decide_bool (v = 4294967295)
+  )
+
+let check_i32 : () -> bool / sync :=
+  | () -> (
+    let c := atomic.new (i32 (-2147483648));
+    let a := atomic.fetch_min c 2147483647    relaxed;
+    let b := atomic.fetch_max c 2147483647    acquire;
+    let d := atomic.fetch_min c (-2147483648) seq_cst;
+    let v := atomic.load c relaxed;
+    decide_bool (a = -2147483648) && decide_bool (b = -2147483648) &&
+      decide_bool (d = 2147483647) && decide_bool (v = -2147483648)
+  )
+
+let check_u64 : () -> bool / sync :=
+  | () -> (
+    let c := atomic.new (u64 18446744073709551615);
+    let a := atomic.fetch_max c 0                    acquire;
+    let b := atomic.fetch_min c 0                    acq_rel;
+    let d := atomic.fetch_max c 18446744073709551615 seq_cst;
+    let v := atomic.load c acquire;
+    decide_bool (a = 18446744073709551615) && decide_bool (b = 18446744073709551615) &&
+      decide_bool (d = 0) && decide_bool (v = 18446744073709551615)
+  )
+
+let check_i64 : () -> bool / sync :=
+  | () -> (
+    let c := atomic.new (i64 (-9223372036854775808));
+    let a := atomic.fetch_min c 9223372036854775807    release;
+    let b := atomic.fetch_max c 9223372036854775807    acq_rel;
+    let d := atomic.fetch_min c (-9223372036854775808) seq_cst;
+    let v := atomic.load c seq_cst;
+    decide_bool (a = -9223372036854775808) && decide_bool (b = -9223372036854775808) &&
+      decide_bool (d = 9223372036854775807) && decide_bool (v = -9223372036854775808)
+  )
+
+let {pub} main : () -> u32 / sync :=
+  | () -> bit (check_u8 ()) 1 + bit (check_i8 ()) 2 + bit (check_u16 ()) 4 +
+    bit (check_i16 ()) 8 + bit (check_u32 ()) 16 + bit (check_i32 ()) 32 +
+    bit (check_u64 ()) 64 + bit (check_i64 ()) 128
+
+=== atomic_fence_pure
+// Memory-free module using all four legal fence orderings.
+let {pub} fence_all : u32 -> u32 / sync :=
+  | x -> (
+    atomic.fence acquire;
+    atomic.fence release;
+    atomic.fence acq_rel;
+    atomic.fence seq_cst;
+    x + 7
+  )
+
+let {pub} main : () -> u32 / sync :=
+  | () -> fence_all 70
+
+=== atomic_containers
+// Atomics inside records, tuples, options, results, boxes, reborrowed loans, and attempt.
+let counter := (
+  val  : atomic u64,
+  flag : atomic u8,
+)
+
+let bump_mut : mut (atomic u32) -> u32 -> u32 / sync :=
+  | a n -> atomic.fetch_add a n acq_rel
+
+let bump_ref : ref (atomic u32) -> u32 -> u32 / sync :=
+  | a n -> atomic.fetch_add a n seq_cst
+
+let maybe_val : u32 -> u32 / fail u32 :=
+  | 0 -> fail 9
+  | n -> n * 2
+
+let {pub} main : () -> u32 / alloc, fail oom, state, sync :=
+  | () -> (
+    let rec := counter (val := atomic.new (u64 100), flag := atomic.new (u8 1));
+    let _   := atomic.fetch_add rec.val 25 release;
+    let _   := atomic.swap rec.flag 2 acq_rel;
+    let r_v := match atomic.load rec.val acquire with
+      | 125 -> u32 10
+      | _   -> 0;
+    let f_v := u32 (atomic.load rec.flag relaxed);
+    let tup := (atomic.new (i16 (-5)), atomic.new (u32 20));
+    let (ti, tu) := tup;
+    let _   := atomic.fetch_add ti 8 relaxed;
+    let _   := bump_ref tu 4;
+    let mu  := mut (atomic.new (u32 20));
+    let _   := bump_mut mu 3;
+    let _   := bump_ref mu 4;
+    let opt : option (atomic i8) := some (atomic.new (i8 (-3)));
+    let o_v := match opt with
+      | some a -> (
+        let _ := atomic.fetch_add a 10 seq_cst;
+        match atomic.load a acquire with
+          | 7 -> u32 7
+          | _ -> 0
+      )
+      | none -> 0;
+    let res : result (atomic u16) u32 := ok (atomic.new 11);
+    let e_v := match res with
+      | ok a -> (
+        let _ := atomic.fetch_add a 5 relaxed;
+        u32 (atomic.load a acquire)
+      )
+      | err n -> n;
+    let fail_cell := atomic.new (u32 30);
+    let _ := with attempt (atomic.store fail_cell (maybe_val 0) release);
+    let _ := with attempt (atomic.store fail_cell (maybe_val 4) release);
+    let c_v := atomic.load fail_cell acquire;
+    let b := box (atomic.new (u32 50));
+    let _ := b;
+    let t_v := match atomic.load ti acquire with
+      | 3 -> u32 3
+      | _ -> 0;
+    r_v + f_v + t_v + atomic.load tu acquire +
+      atomic.load mu acquire + o_v + e_v + c_v
+  )

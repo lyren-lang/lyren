@@ -65,7 +65,8 @@ refusal line (`unsupported <reason>@<offset>`) with no partial JSON on stdout.
 | Anonymous sums `(a \| b)` (`inl`, `inr`) | `(i32 tag, <a words>, <b words>)` (`0` = `inl`, `1` = `inr`); pure words, supports nested unions, pattern matching, and Program-mode printing |
 | Non-recursive copy sums (enums & tagged unions, monomorphic & parameterized) | `(i32 tag, <ctor_0 words>, <ctor_1 words>, ...)` |
 | Recursive sums, also those that hold each other (`sum_handle`, monomorphic & parameterized) | Single `i32` word: odd `tag * 2 + 1` for nullary constructors (zero alloc), 4-byte-aligned flat-memory address `[i32 tag, <payload words...>]` for payload constructors |
-| `cell t`, `ref t`, `mut (cell/box/recursive sum/array/slice/vector)` | `cell t` is a single `i32` flat-memory address holding flattened `t`; `cell.get`/`cell.set`/`cell.replace` lower to `load32`/`store32`, and to `load64`/`store64` for an `i64`; `ref t` shares `t`'s representation |
+| `cell t`, `ref t`, `mut (cell/atomic/box/recursive sum/array/slice/vector)` | `cell t` is a single `i32` flat-memory address holding flattened `t`; `cell.get`/`cell.set`/`cell.replace` lower to `load32`/`store32`, and to `load64`/`store64` for an `i64`; `ref t` shares `t`'s representation |
+| `atomic t` (`t` in `u8`..`i64`), `atomic.new`, `load`, `store`, `swap`, `fetch_{add,sub,and,or,xor,min,max}`, `fence` | Coda [Flat F3](../../coda/graph/atomics.md) atomic forms (`atomic_load`, `atomic_store`, `atomic_rmw`, `atomic_cas`, `fence`); `atomic t` is a single naturally aligned `i32` flat-memory address (8-byte aligned via `heap_alloc8` for `u64`/`i64`); narrow signed (`i8`/`i16`) results are sign-extended; `fetch_min`/`fetch_max` lower to an `atomic_cas` loop with failure order `relaxed`; `atomic.fence` emits `fence` without requesting `"memory"` |
 | `box t` (`box e`, `box.init e`) | Single `i32` flat-memory address holding flattened `t`; `box.init` reserves before evaluating `e` |
 | `array t n` (`[a, b]`, `stack.array t n`, `xs[i]`, `xs[i] := e`) | Single `i32` flat-memory address holding `n` contiguous flattened elements; `stack.array` allocates zero-initialized flat memory, and one that the memory cannot hold refuses with `unsupported memory@<offset>`; bounds checked via `check`; taking a copyable `array t n` by value allocates fresh flat memory and copies its words, more than 32 bytes with `copy`, and so does each array in a taken option, result, tuple, record or sum and in an element |
 | `slice t`, `slice t n` (`xs[a..b]`, `mut xs[a..b]`, `slice.len`, `slice.get`, `slice.at`) | Two `i32` words `(ptr, len)`; zero-copy sub-slicing (`ptr + from * stride`, `to - from`), bounds-checked `slice.get` returning `option`, and `slice.at` |
@@ -86,7 +87,7 @@ refusal line (`unsupported <reason>@<offset>`) with no partial JSON on stdout.
 | Explicit integer conversions (`u8 x`, `i64 y`, ...) | `wrap`, `extend_u`, `extend_s` or identity |
 | Multi-module units | Earlier closed modules lower as mangled internal helpers in one Wire v1 module; only the final module exports `{pub}` and `main` |
 | `main : () -> exit` in Program mode (`let exit := ( \| success \| failure u8 )`) | Coda [F0](../../coda/graph/imports.md#services-of-the-process) `["start", "exit"]` import (`rt_exit`) with `success` -> `0` and `failure c` -> `c`; prints no `value ...\n` line, omits `"memory"` when pure/`log`-only, and runs on all six Linux targets and WASI Preview 1 (`compile_wasi`) |
-| Effects | Pure, `log`, `state` (including `state r`), `diverge`, `alloc`, single-payload catchable `fail E` (any supported value type), and built-in trap failures `fail zero_divisor`, `fail invalid_shift`, `fail bounds`, `fail oom` (any uncaught `fail` on `main` is refused in Program mode; catching built-in trap failures with `attempt` is refused) |
+| Effects | Pure, `log`, `state` (including `state r`), `diverge`, `alloc`, `sync`, single-payload catchable `fail E` (any supported value type), and built-in trap failures `fail zero_divisor`, `fail invalid_shift`, `fail bounds`, `fail oom` (any uncaught `fail` on `main` is refused in Program mode; catching built-in trap failures with `attempt` is refused) |
 
 A sum that names itself only in a box or a vector, as `cons (u32, box list)`, is not
 lowered yet. It refuses with `limit depth@<offset>`.
@@ -123,60 +124,63 @@ still refuses `"data"` as `unsupported data`). These forms are left out:
 4. [builder.lyr](builder.lyr) builds per-function SSA/CFG blocks.
 5. [func_print.lyr](func_print.lyr) renumbers their values and blocks in
    dominance-preserving emission order, and prints Wire v1 JSON.
-6. [heap.lyr](heap.lyr) implements the flat-memory bump allocator, multi-word
-   loads and stores of 8, 32 and 64 bits, `cell`/`box` operations, and
-   recursive-sum nodes.
-7. [data.lyr](data.lyr) interns deduplicated static string records and emits the
+6. [heap.lyr](heap.lyr) implements the flat-memory bump allocator (including
+   8-byte-aligned allocation for 64-bit atomics), multi-word loads and stores of
+   8, 32 and 64 bits, `cell`/`box` operations, and recursive-sum nodes.
+7. [atomics.lyr](atomics.lyr) lowers `atomic t`, `atomic.new`, `load`, `store`,
+   `swap`, `fetch_{add,sub,and,or,xor,min,max}` (CAS loop for min/max), and
+   `fence` to Wire v1 Flat F3 atomic forms.
+8. [data.lyr](data.lyr) interns deduplicated static string records and emits the
    F0 `"data"` segment with the pre-initialized bump cursor at address `0`.
-8. [arrays.lyr](arrays.lyr) implements flat-memory arrays (`[a, b]`,
+9. [arrays.lyr](arrays.lyr) implements flat-memory arrays (`[a, b]`,
    `stack.array`), indexing/writes (`xs[i]`, `xs[i] := e`), and slices
    (`xs[a..b]`, `slice.len`/`get`/`at`).
-9. [vectors.lyr](vectors.lyr) implements arena providers (`arena n`),
-   growable vectors (`vector.empty_in`/`push`/`pop`/`len`/`capacity`/`view`),
-   and general `len`.
-10. [strings.lyr](strings.lyr) lowers plain and interpolated string literals (via
+10. [vectors.lyr](vectors.lyr) implements arena providers (`arena n`),
+    growable vectors (`vector.empty_in`/`push`/`pop`/`len`/`capacity`/`view`),
+    and general `len`.
+11. [strings.lyr](strings.lyr) lowers plain and interpolated string literals (via
     [text.lyr](../syntax/text.lyr) and [fragments.lyr](../syntax/fragments.lyr)),
     dynamic `log`, string equality/ordering, and `string.view`/`str.len`/`str.get`.
-11. [str_rt.lyr](str_rt.lyr) emits on-demand Wire v1 `rt_str_*` helpers for
+12. [str_rt.lyr](str_rt.lyr) emits on-demand Wire v1 `rt_str_*` helpers for
     allocation, copying (more than 32 bytes with `copy`), decimal formatting, byte comparison, and spelled printing.
-12. [numerals.lyr](numerals.lyr) parses 64-bit integer literals and dispatches float literals.
-13. [floats.lyr](floats.lyr) lowers strict `f32`/`f64` literals (rounding once via [literals.lyr](../interpret/literals.lyr)), arithmetic, ordering, `ieee.equal`/`bits.equal`, `bits.*`, and conversions to Wire v1 F1 instructions.
-14. [ops.lyr](ops.lyr) lowers arithmetic, bitwise, shift (with guards), division,
+13. [numerals.lyr](numerals.lyr) parses 64-bit integer literals and dispatches float literals.
+14. [floats.lyr](floats.lyr) lowers strict `f32`/`f64` literals (rounding once via [literals.lyr](../interpret/literals.lyr)), arithmetic, ordering, `ieee.equal`/`bits.equal`, `bits.*`, and conversions to Wire v1 F1 instructions.
+15. [ops.lyr](ops.lyr) lowers arithmetic, bitwise, shift (with guards), division,
     comparison, logical and conversion operations.
-15. [bounded.lyr](bounded.lyr) lowers `checked`/`overflowing`/`saturating` arithmetic
+16. [bounded.lyr](bounded.lyr) lowers `checked`/`overflowing`/`saturating` arithmetic
     and plain-literal `log "..."`.
-16. [adts.lyr](adts.lyr) lowers zero fillers, `option`, `result`, sums,
+17. [adts.lyr](adts.lyr) lowers zero fillers, `option`, `result`, sums,
     records (with default initializers), projections and pattern classification.
-17. [effects.lyr](effects.lyr) lowers single-payload catchable `fail e`,
+18. [effects.lyr](effects.lyr) lowers single-payload catchable `fail e`,
     `with attempt` / `with (attempt E)` / `let _ := with attempt;`, `x?`, and
     tagged-return calling/propagation conventions.
-18. [matches.lyr](matches.lyr) lowers patterns and `match` expressions.
-19. [closures.lyr](closures.lyr) collects captures and lowers lambdas, first-class
+19. [matches.lyr](matches.lyr) lowers patterns and `match` expressions.
+20. [closures.lyr](closures.lyr) collects captures and lowers lambdas, first-class
     function references, partial/over-applications, and closure dispatch calls.
-20. [closure_emit.lyr](closure_emit.lyr) emits lifted `cl_<id>` closures,
+21. [closure_emit.lyr](closure_emit.lyr) emits lifted `cl_<id>` closures,
     partial-application wrappers, and `cl_apply_<d>` dispatchers.
-21. [refs.lyr](refs.lyr) interns Coda P2 `["fn", ...]` signatures and emits
+22. [refs.lyr](refs.lyr) interns Coda P2 `["fn", ...]` signatures and emits
     `ref` / `call_ref` / `tail_ref` indirect calls, declaration trampolines,
     and `cl_trap_<k>` placeholder functions.
-22. [ref_plan.lyr](ref_plan.lyr) runs the pre-pass P2 eligibility analysis over
+23. [ref_plan.lyr](ref_plan.lyr) runs the pre-pass P2 eligibility analysis over
     exports, flat-memory containers, captures, and curried arities.
-23. [expressions.lyr](expressions.lyr) lowers expressions, sequences, `let`
+24. [expressions.lyr](expressions.lyr) lowers expressions, sequences, `let`
     bindings, tuples, calls and tail calls.
-24. [unions.lyr](unions.lyr) lowers anonymous sums `(a | b)` (`inl`/`inr`),
+25. [unions.lyr](unions.lyr) lowers anonymous sums `(a | b)` (`inl`/`inr`),
     copies of values that hold flat-memory arrays, and nominal types with
     constructor clauses.
-25. [program_print.lyr](program_print.lyr) checks printable Program-mode types
+26. [program_print.lyr](program_print.lyr) checks printable Program-mode types
     and emits CFG/SSA value-printing IR for scalars (including `f32`/`f64`),
     `string`/`str`, tuples, labeled products, `new t` (including constructor
     clauses), records, record families, `option`, `result`, `(a | b)`, and copy
     sums.
-26. [float_rt.lyr](float_rt.lyr) emits on-demand memory-free Wire v1 `rt_f32`
+27. [float_rt.lyr](float_rt.lyr) emits on-demand memory-free Wire v1 `rt_f32`
     and `rt_f64` formatting helpers for Program mode.
-27. [host.lyr](host.lyr) emits Coda F0 `["start", "exit"]` process service
+28. [host.lyr](host.lyr) emits Coda F0 `["start", "exit"]` process service
     imports and the `main : () -> exit` wrapper body for Program mode.
-28. [program.lyr](program.lyr) implements Program mode (`P`), entry validation,
+29. [program.lyr](program.lyr) implements Program mode (`P`), entry validation,
     and Wire v1 runtime helper and `main` wrapper emission.
-29. [main.lyr](main.lyr) is the filter entry point.
+30. [main.lyr](main.lyr) is the filter entry point.
 
 [properties.lyr](properties.lyr) comes before the builder. It lists what this filter
 relies on beyond a form. A node, a builtin, a type or an effect that it does not know is

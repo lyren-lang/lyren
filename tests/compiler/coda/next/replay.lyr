@@ -7,15 +7,16 @@ let main :=
     let _      := require (argc 0 = 3) "usage: coda-next LOWER0 DIR";
     let dir    := append_bytes (path_arg 2) "/";
     let _      := in_child dir "tools" built;
-    let pure_n := lower_programs dir (load (next_file "programs.txt"))         0 0;
-    let mem_n  := lower_programs dir (load (next_file "memory_programs.txt"))  0 pure_n;
-    let arr_n  := lower_programs dir (load (next_file "array_programs.txt"))   0 mem_n;
-    let str_n  := lower_programs dir (load (next_file "string_programs.txt"))  0 arr_n;
-    let eff_n  := lower_programs dir (load (next_file "effect_programs.txt"))  0 str_n;
-    let uni_n  := lower_programs dir (load (next_file "union_programs.txt"))   0 eff_n;
-    let cls_n  := lower_programs dir (load (next_file "closure_programs.txt")) 0 uni_n;
-    let ref_n  := lower_programs dir (load (next_file "ref_programs.txt"))     0 cls_n;
-    let progs  := lower_programs dir (load (next_file "float_programs.txt"))   0 ref_n;
+    let pure_n := lower_file dir "programs.txt"         0;
+    let mem_n  := lower_file dir "memory_programs.txt"  pure_n;
+    let arr_n  := lower_file dir "array_programs.txt"   mem_n;
+    let str_n  := lower_file dir "string_programs.txt"  arr_n;
+    let eff_n  := lower_file dir "effect_programs.txt"  str_n;
+    let uni_n  := lower_file dir "union_programs.txt"   eff_n;
+    let cls_n  := lower_file dir "closure_programs.txt" uni_n;
+    let ref_n  := lower_file dir "ref_programs.txt"     cls_n;
+    let flt_n  := lower_file dir "float_programs.txt"   ref_n;
+    let progs  := lower_file dir "atomic_programs.txt"  flt_n;
     let _     := report progs " next-dialect programs verified and matched evaluator\n";
     let cases := every_line dir (next_file "cases.txt") checked_case;
     let _     := report cases " runs agreed in evaluate, optimize, halves and wasm\n";
@@ -23,13 +24,13 @@ let main :=
     let _      := report fcases " float runs agreed in evaluate, optimize and wasm\n";
     let rcases := every_line dir (next_file "ref_cases.txt") checked_float_case;
     let _      := report rcases " P2 ref runs agreed in evaluate, optimize and wasm\n";
-    let _     := in_child dir "native"        ran_native;
-    let _     := in_child dir "native_arrays" ran_native_arrays;
-    let _     := in_child dir "native_unions" ran_native_unions;
-    let _     := in_child dir "native_floats" ran_native_floats;
-    let _     := in_child dir "native_refs"   ran_native_refs;
+    let acases := every_line dir (next_file "atomic_cases.txt") checked_float_case;
+    let _      := report acases " atomic runs agreed in evaluate, optimize and wasm\n";
+    let _     := in_child dir "native"      ran_native;
+    let _     := in_child dir "native_refs" ran_native_refs;
     let _     := show "native x86-64 binaries matched evaluate\n";
-    let pmode := check_entry_programs dir (load (next_file "entry_programs.txt")) 0 0;
+    let pmode := walk_sections dir (load (next_file "entry_programs.txt"))
+      "entry-" checked_entry 0 0;
     let _     := report pmode " direct program-mode binaries matched evaluator\n";
     let _     := in_child dir "entry_refusals" checked_entry_refusals;
     let _     := show "program mode refused invalid entries cleanly\n";
@@ -45,10 +46,8 @@ let task := (
   | checked_case
   | checked_float_case
   | ran_native
-  | ran_native_arrays
-  | ran_native_unions
-  | ran_native_floats
   | ran_native_refs
+  | ran_native_one
   | checked_entry
   | checked_entry_refusals
   | checked_refusal
@@ -61,11 +60,9 @@ let answer_line :=
     | lowered_program   -> lower_and_compare dir line
     | checked_case       -> run_case dir line true
     | checked_float_case -> run_case dir line false
-    | ran_native         -> run_native_checks       dir
-    | ran_native_arrays  -> run_native_array_checks dir
-    | ran_native_unions  -> run_native_union_checks dir
-    | ran_native_floats  -> run_native_float_checks dir
-    | ran_native_refs    -> run_native_ref_checks   dir
+    | ran_native         -> run_native_checks     dir
+    | ran_native_refs    -> run_native_ref_checks dir
+    | ran_native_one     -> run_native_one        dir line
     | checked_entry     -> run_entry_program dir line
     | checked_entry_refusals -> run_entry_refusals dir
     | checked_refusal        -> run_refusal dir line
@@ -96,50 +93,34 @@ let build_tools :=
     build_engine dir
   )
 
-// Walk === sections in programs.txt, saving each source into DIR/prog-<name>.lyr
-// and running lower_and_compare in a child process.
-let lower_programs :=
-  | (dir text : bytes) (at count : u32) : u32 -> match size text - at with
-    | 0 -> count
-    | _ -> (
-      let end    := find text 10 at;
-      let next   := next_section text end;
-      let name   := slice text (at  + 4) end;
-      let source := slice text (end + 1) next;
-      let _      := save (prog_source dir name) source;
-      let _      := in_child dir name lowered_program;
-      lower_programs dir text next (count + 1)
-    )
+let lower_file :=
+  | (dir leaf : bytes) (count : u32) : u32 ->
+    walk_sections dir (load (next_file leaf)) "prog-" lowered_program 0 count
 
-// Walk === sections in entry_programs.txt, testing next_coda Program mode ("P")
-// -> verify -> optimize (all) -> verify -> x64_linux -> native execution vs
-// the Lyren reference evaluator.
-let check_entry_programs :=
-  | (dir text : bytes) (at count : u32) : u32 -> match size text - at with
-    | 0 -> count
-    | _ -> (
-      let end    := find text 10 at;
-      let next   := next_section text end;
-      let name   := slice text (at  + 4) end;
-      let source := slice text (end + 1) next;
-      let _      := save (entry_source dir name) source;
-      let _      := in_child dir name checked_entry;
-      check_entry_programs dir text next (count + 1)
-    )
+// Walk === sections in a program table, saving each source and running `use`.
+let walk_sections :=
+  | (dir text prefix : bytes) (use : task) (at count : u32) : u32 ->
+    match size text - at with
+      | 0 -> count
+      | _ -> (
+        let end    := find text 10 at;
+        let next   := next_section text end;
+        let name   := slice text (at  + 4) end;
+        let source := slice text (end + 1) next;
+        let _      := save (section_source dir prefix name) source;
+        let _      := in_child dir name use;
+        walk_sections dir text prefix use next (count + 1)
+      )
 
-let entry_source :=
-  | (dir name : bytes) : bytes ->
-    append_bytes dir (append_bytes "entry-" (append_bytes name ".lyr"))
+let section_source :=
+  | (dir prefix name : bytes) : bytes ->
+    append_bytes dir (append_bytes prefix (append_bytes name ".lyr"))
 
 let next_section :=
   | (text : bytes) (at : u32) : u32 -> match size text - at - 1 with
     | 0 -> at + 1
     | _ when get (text, at + 1) = 61 -> at + 1
     | _                              -> next_section text (find text 10 (at + 1))
-
-let prog_source :=
-  | (dir name : bytes) : bytes ->
-    append_bytes dir (append_bytes "prog-" (append_bytes name ".lyr"))
 
 // Parse, check (M), settle (C), lower with next-coda, verify with //coda/graph:verify,
 // evaluate `main` with //coda/graph:evaluate, and compare against next-run + next-observe.
@@ -175,6 +156,9 @@ let lower_and_compare :=
       | false -> check_logged_main dir name json coda_txt ref_txt marker ref_val;
     0
   )
+
+let prog_source :=
+  | (dir name : bytes) : bytes -> section_source dir "prog-" name
 
 // When main writes log lines, compare both the logged lines (against next_observe
 // request L's `logs ...`) and main's return value, and also verify optimize + wasm.
@@ -257,133 +241,139 @@ let without_i64 :=
 // wrap.lyr + //coda/targets:x64_linux and verify they agree with //coda/graph:evaluate.
 let run_native_checks :=
   | (dir : bytes) : u32 -> (
-    let _ := check_hdr dir "arith"    (hdr_pure 0) "pure module must omit memory";
-    let _ := check_hdr dir "logging"  (hdr_pure 0) "plain log must omit memory";
-    let _ := check_hdr dir "cells"    (hdr_mem  0) "cells must emit memory only";
-    let _ := check_hdr dir "boxes"    (hdr_mem  0) "boxes must emit memory only";
-    let _ := check_hdr dir "rec_sums" (hdr_mem  0) "rec_sums must emit memory only";
-    let _ := native_one dir "arith"     "1000 main";
-    let _ := native_one dir "wide64"    "200 calc64 100000 0 100000 0";
-    let _ := native_one dir "division"  "200 signed_i8 7 -3";
-    let _ := native_one dir "tuples"    "200 pair_calc 100 20 255";
-    let _ := native_one dir "recursion" "10000 is_even 200";
-    let _ := native_one dir "shift_dyn" "200 shift_left 1 5";
-    let _ := native_one dir "shift_dyn" "200 shift_left 1 32";
-    let _ := native_one dir "records"   "1000 main";
-    let _ := native_one dir "options"   "1000 main";
-    let _ := native_one dir "results"   "1000 main";
-    let _ := native_one dir "sums"      "1000 main";
-    let _ := native_one dir "bounded"   "1000 main";
-    let _ := native_one dir "logging"   "1000 main";
-    let _ := native_one dir "multimod"  "1000 main";
-    let _ := native_one dir "cells"     "10000 main";
-    let _ := native_one dir "boxes"     "5000 main";
-    native_one dir "rec_sums" "50000 main"
+    let _ := check_hdr dir "arith"         0 "pure module must omit memory";
+    let _ := check_hdr dir "logging"       0 "plain log must omit memory";
+    let _ := check_hdr dir "cells"         1 "cells must emit memory only";
+    let _ := check_hdr dir "boxes"         1 "boxes must emit memory only";
+    let _ := check_hdr dir "rec_sums"      1 "rec_sums must emit memory only";
+    let _ := check_hdr dir "arrays"        1 "arrays memory header";
+    let _ := check_hdr dir "slices"        1 "slices memory header";
+    let _ := check_hdr dir "vectors"       1 "vectors memory header";
+    let _ := check_hdr dir "vec_elems"     1 "vec_elems memory header";
+    let _ := check_hdr dir "fn_pure"       0 "fn_pure omits memory";
+    let _ := check_hdr dir "fn_captures"   1 "fn_captures memory header";
+    let _ := check_hdr dir "unions"        0 "unions omits memory";
+    let _ := check_hdr dir "nominal_ctors" 0 "nominal_ctors omits memory";
+    let _ := check_hdr dir "array_copies"  1 "array_copies memory header";
+    let _ := native_one dir "arith"            "1000 main";
+    let _ := native_one dir "wide64"           "200 calc64 100000 0 100000 0";
+    let _ := native_one dir "division"         "200 signed_i8 7 -3";
+    let _ := native_one dir "tuples"           "200 pair_calc 100 20 255";
+    let _ := native_one dir "recursion"        "10000 is_even 200";
+    let _ := native_one dir "shift_dyn"        "200 shift_left 1 5";
+    let _ := native_one dir "shift_dyn"        "200 shift_left 1 32";
+    let _ := native_one dir "records"          "1000 main";
+    let _ := native_one dir "options"          "1000 main";
+    let _ := native_one dir "results"          "1000 main";
+    let _ := native_one dir "sums"             "1000 main";
+    let _ := native_one dir "bounded"          "1000 main";
+    let _ := native_one dir "logging"          "1000 main";
+    let _ := native_one dir "multimod"         "1000 main";
+    let _ := native_one dir "cells"            "10000 main";
+    let _ := native_one dir "boxes"            "5000 main";
+    let _ := native_one dir "rec_sums"         "50000 main";
+    run_native_more dir
   )
 
-let run_native_array_checks :=
+let run_native_more :=
   | (dir : bytes) : u32 -> (
-    let _ := check_hdr dir "arrays"      (hdr_mem  0) "arrays memory header";
-    let _ := check_hdr dir "slices"      (hdr_mem  0) "slices memory header";
-    let _ := check_hdr dir "vectors"     (hdr_mem  0) "vectors memory header";
-    let _ := check_hdr dir "vec_elems"   (hdr_mem  0) "vec_elems memory header";
-    let _ := check_hdr dir "fn_pure"     (hdr_pure 0) "fn_pure omits memory";
-    let _ := check_hdr dir "fn_captures" (hdr_mem  0) "fn_captures memory header";
-    let _ := native_one dir "arrays"         "20000 main";
-    let _ := native_one dir "arrays"         "500 arr_at_dyn 3";
-    let _ := native_one dir "slices"         "20000 main";
-    let _ := native_one dir "vectors"        "50000 main";
-    let _ := native_one dir "vec_elems"      "50000 main";
-    let _ := native_one dir "vectors"        "1000 vec_at_oob 2";
-    let _ := native_one dir "str_basics"     "20000 main";
-    let _ := native_one dir "str_interp"     "100000 main";
-    let _ := native_one dir "str_containers" "50000 main";
-    let _ := native_one dir "str_log"        "20000 main";
-    let _ := native_one dir "copy_sizes"     "20000 main";
-    let _ := native_one dir "str_sizes"      "50000 main";
-    let _ := native_one dir "fail_basic"     "10000 main";
-    let _ := native_one dir "fail_recursion" "50000 main";
-    let _ := native_one dir "fail_types"     "50000 main";
-    let _ := native_one dir "fail_nested"    "50000 main";
-    native_one dir "fail_state" "20000 main"
-  )
-
-let run_native_union_checks :=
-  | (dir : bytes) : u32 -> (
-    let _ := check_hdr dir "unions"        (hdr_pure 0) "unions omits memory";
-    let _ := check_hdr dir "nominal_ctors" (hdr_pure 0) "nominal_ctors omits memory";
-    let _ := check_hdr dir "array_copies"  (hdr_mem  0) "array_copies memory header";
-    let _ := native_one dir "unions" "5000 main";
-    let _ := native_one dir "nominal_ctors" "5000 main";
+    let _ := native_one dir "arrays"           "20000 main";
+    let _ := native_one dir "arrays"           "500 arr_at_dyn 3";
+    let _ := native_one dir "slices"           "20000 main";
+    let _ := native_one dir "vectors"          "50000 main";
+    let _ := native_one dir "vec_elems"        "50000 main";
+    let _ := native_one dir "vectors"          "1000 vec_at_oob 2";
+    let _ := native_one dir "str_basics"       "20000 main";
+    let _ := native_one dir "str_interp"       "100000 main";
+    let _ := native_one dir "str_containers"   "50000 main";
+    let _ := native_one dir "str_log"          "20000 main";
+    let _ := native_one dir "copy_sizes"       "20000 main";
+    let _ := native_one dir "str_sizes"        "50000 main";
+    let _ := native_one dir "fail_basic"       "10000 main";
+    let _ := native_one dir "fail_recursion"   "50000 main";
+    let _ := native_one dir "fail_types"       "50000 main";
+    let _ := native_one dir "fail_nested"      "50000 main";
+    let _ := native_one dir "fail_state"       "20000 main";
+    let _ := native_one dir "unions"           "5000 main";
+    let _ := native_one dir "nominal_ctors"    "5000 main";
     let _ := native_one dir "nominal_ctor_log" "5000 main";
     let _ := native_one dir "array_copies"     "50000 main";
-    let _ := native_one dir "fn_pure"       "10000 main";
-    let _ := native_one dir "fn_captures"   "50000 main";
-    let _ := native_one dir "fn_containers" "20000 main";
-    let _ := native_one dir "fn_recursion"  "100000 main";
-    let _ := native_one dir "fn_effects"    "20000 main";
-    let _ := native_one dir "fill"          "3000000 fill 16383 0";
+    let _ := native_one dir "fn_pure"          "10000 main";
+    let _ := native_one dir "fn_captures"      "50000 main";
+    let _ := native_one dir "fn_containers"    "20000 main";
+    let _ := native_one dir "fn_recursion"     "100000 main";
+    let _ := native_one dir "fn_effects"       "20000 main";
+    let _ := native_one dir "fill"             "3000000 fill 16383 0";
     native_one dir "fill" "3000000 fill 16384 0"
-  )
-
-let run_native_float_checks :=
-  | (dir : bytes) : u32 -> (
-    let basics := load (prog_json dir "str_basics");
-    let dedup  := load (prog_json dir "str_data_dedup");
-    let _      := check_hdr dir "str_basics"     (hdr_data 0) "str_basics F0 data";
-    let _      := check_hdr dir "str_data_dedup" (hdr_data 0) "str_data_dedup F0 data";
-    let _      := check_hdr dir "str_data_heap"  (hdr_data 0) "str_data_heap F0 data";
-    let _      := require (count_of basics "rt_str_alloc" 0 0 = 0) "no rt_str_alloc";
-    let _      := require (count_of dedup  "rt_str_alloc" 0 0 = 0) "no rt_str_alloc";
-    let _      := require (count_of dedup "06000000646564757021" 0 0 = 1) "dedup";
-    let _      := check_hdr dir "float_arith"    (hdr_pure 0) "float_arith header";
-    let _      := check_hdr dir "float_cmp_bits" (hdr_pure 0) "float_cmp_bits header";
-    let _      := check_hdr dir "float_memory"   (hdr_mem  0) "float_memory header";
-    let _      := native_one dir "str_data_dedup"   "20000 main";
-    let _      := native_one dir "str_data_heap"    "50000 main";
-    let _      := native_one dir "float_arith"      "5000 main";
-    let _      := native_one dir "float_cmp_bits"   "5000 main";
-    let _      := native_one dir "float_containers" "50000 main";
-    native_one dir "float_memory" "50000 main"
   )
 
 let run_native_ref_checks :=
   | (dir : bytes) : u32 -> (
-    let pure := load (prog_json dir "ref_pure");
-    let cap  := load (prog_json dir "ref_captures");
-    let tail := load (prog_json dir "ref_tail");
-    let mix  := load (prog_json dir "ref_coexist");
-    let _    := check_hdr dir "ref_pure" (hdr_pure 0) "ref_pure must omit memory";
-    let _    := require (0 < count_of pure "[\"ref\","      0 0) "ref_pure ref";
-    let _    := require (0 < count_of pure "[\"call_ref\"," 0 0) "ref_pure call_ref";
-    let _    := require (0 < count_of pure "[\"tail_ref\"," 0 0) "ref_pure tail_ref";
-    let _    := require (count_of pure "cl_apply_" 0 0 = 0)      "ref_pure no disp";
-    let _    := require (0 < count_of cap  "[\"ref\","      0 0) "ref_captures ref";
-    let _    := require (0 < count_of cap  "[\"call_ref\"," 0 0) "ref_captures call";
-    let _    := require (0 < count_of cap  "[\"tail_ref\"," 0 0) "ref_captures tail";
-    let _    := require (count_of cap  "cl_apply_" 0 0 = 0)      "ref_cap no disp";
-    let _    := require (0 < count_of tail "[\"tail_ref\"," 0 0) "ref_tail tail_ref";
-    let _    := require (count_of tail "cl_apply_" 0 0 = 0)      "ref_tail no disp";
-    let _    := require (0 < count_of mix  "[\"call_ref\"," 0 0) "ref_coexist P2";
-    let _    := require (0 < count_of mix  "cl_apply_" 0 0)      "ref_coexist defunc";
-    let _    := native_one dir "ref_pure"     "10000 main";
-    let _    := native_one dir "ref_captures" "50000 main";
-    let _    := native_one dir "ref_tail"     "100000 main";
-    native_one dir "ref_coexist" "50000 main"
+    let basics := load (prog_json dir "str_basics");
+    let dedup  := load (prog_json dir "str_data_dedup");
+    let pure   := load (prog_json dir "ref_pure");
+    let cap    := load (prog_json dir "ref_captures");
+    let tail   := load (prog_json dir "ref_tail");
+    let mix    := load (prog_json dir "ref_coexist");
+    let fence  := load (prog_json dir "atomic_fence_pure");
+    let minmax := load (prog_json dir "atomic_minmax");
+    let _      := check_hdr dir "str_basics"        2 "str_basics F0 data";
+    let _      := check_hdr dir "str_data_dedup"    2 "str_data_dedup F0 data";
+    let _      := check_hdr dir "str_data_heap"     2 "str_data_heap F0 data";
+    let _      := require (count_of basics "rt_str_alloc" 0 0 = 0) "no rt_str_alloc";
+    let _      := require (count_of dedup  "rt_str_alloc" 0 0 = 0) "no rt_str_alloc";
+    let _      := require (count_of dedup "06000000646564757021" 0 0 = 1) "dedup";
+    let _      := check_hdr dir "float_arith"       0 "float_arith header";
+    let _      := check_hdr dir "float_cmp_bits"    0 "float_cmp_bits header";
+    let _      := check_hdr dir "float_memory"      1 "float_memory header";
+    let _      := check_hdr dir "ref_pure"          0 "ref_pure must omit memory";
+    let _      := check_hdr dir "atomic_fence_pure" 0 "fence must omit memory";
+    let _      := check_hdr dir "atomic_orders"     1 "atomic_orders memory header";
+    let _      := require (0 < count_of pure   "[\"ref\","        0 0) "ref_pure ref";
+    let _      := require (0 < count_of pure   "[\"call_ref\","   0 0) "ref_pure call";
+    let _      := require (0 < count_of pure   "[\"tail_ref\","   0 0) "ref_pure tail";
+    let _      := require (count_of pure "cl_apply_" 0 0 = 0) "ref_pure no disp";
+    let _      := require (0 < count_of cap    "[\"ref\","        0 0) "ref_cap ref";
+    let _      := require (0 < count_of cap    "[\"call_ref\","   0 0) "ref_cap call";
+    let _      := require (0 < count_of cap    "[\"tail_ref\","   0 0) "ref_cap tail";
+    let _      := require (count_of cap  "cl_apply_" 0 0 = 0) "ref_cap no disp";
+    let _      := require (0 < count_of tail   "[\"tail_ref\","   0 0) "ref_tail tail";
+    let _      := require (count_of tail "cl_apply_" 0 0 = 0) "ref_tail no disp";
+    let _      := require (0 < count_of mix    "[\"call_ref\","   0 0) "ref_coexist P2";
+    let _      := require (0 < count_of mix    "cl_apply_"        0 0) "ref_coexist";
+    let _      := require (0 < count_of fence  "[\"fence\","      0 0) "fence op";
+    let _      := require (0 < count_of minmax "[\"atomic_cas\"," 0 0) "atomic_cas op";
+    run_native_tail dir
+  )
+
+let run_native_tail :=
+  | (dir : bytes) : u32 -> (
+    let _      := native_one dir "str_data_dedup"      "20000 main";
+    let _      := native_one dir "str_data_heap"       "50000 main";
+    let _      := native_one dir "float_arith"         "5000 main";
+    let _      := native_one dir "float_cmp_bits"      "5000 main";
+    let _      := native_one dir "float_containers"    "50000 main";
+    let _      := native_one dir "float_memory"        "50000 main";
+    let _      := native_one dir "ref_pure"            "10000 main";
+    let _      := native_one dir "ref_captures"        "50000 main";
+    let _      := native_one dir "ref_tail"            "100000 main";
+    let _      := native_one dir "ref_coexist"         "50000 main";
+    let _      := native_one dir "atomic_fence_pure"   "1000 main";
+    let _      := native_one dir "atomic_orders"       "5000 main";
+    let _      := native_one dir "atomic_widths_align" "20000 main";
+    let _      := native_one dir "atomic_rmw_all"      "10000 main";
+    let _      := native_one dir "atomic_minmax"       "50000 main";
+    native_one dir "atomic_containers" "50000 main"
   )
 
 let check_hdr :=
-  | (dir prog hdr msg : bytes) : u32 ->
+  | (dir prog : bytes) (kind : u32) (msg : bytes) : u32 -> (
+    let hdr := match kind with
+      | 0 -> "{\"version\":1,\"exports\":["
+      | 1 -> "{\"version\":1,\"memory\":16,\"exports\":["
+      | _ -> "{\"version\":1,\"memory\":16,\"data\":[[0,\"";
     require (equal_prefix (load (prog_json dir prog)) hdr (size hdr)) msg
-
-let hdr_pure :=
-  | (_ : u32) : bytes -> "{\"version\":1,\"exports\":["
-
-let hdr_mem :=
-  | (_ : u32) : bytes -> "{\"version\":1,\"memory\":16,\"exports\":["
-
-let hdr_data :=
-  | (_ : u32) : bytes -> "{\"version\":1,\"memory\":16,\"data\":[[0,\""
+  )
 
 let count_of :=
   | (text wanted : bytes) (i acc : u32) : u32 -> match size text < i + size wanted with
@@ -393,20 +383,21 @@ let count_of :=
       | false -> count_of text wanted (i + 1) acc
 
 let native_one :=
-  | (dir prog request : bytes) : u32 -> (
-    let json   := prog_json dir prog;
+  | (dir prog request : bytes) : u32 ->
+    in_child dir (append_bytes prog (append_bytes "|" request)) ran_native_one
+
+let run_native_one :=
+  | (dir line : bytes) : u32 -> (
+    let bar     := find line 124 0;
+    let prog    := slice line 0 bar;
+    let request := slice line (bar + 1) (size line);
+    let json    := prog_json dir prog;
     let mod    := wrap_module dir json request;
     let exe    := append_bytes dir "native-bin";
     let _      := run dir (append_bytes dir "program") mod exe 0;
-    let _      := make_executable exe;
     let out    := append_bytes dir "native-stdout";
-    let err    := append_bytes dir "native-stderr";
-    let pid    := spawn (arg (exe, no_args)) "/dev/null" out err false;
-    let status := match wait_process pid with
-      | exited n   -> n
-      | signaled n -> unexpected exe " signal " n
-      | failed n   -> unexpected exe " errno "  n;
-    let wrote := load out;
+    let status := run_exe exe out (append_bytes dir "native-stderr");
+    let wrote  := load out;
     let how   := match status with
       | 0 -> "return"
       | 1 -> "trap"
@@ -439,7 +430,7 @@ let wrap_module :=
 let run_entry_program :=
   | (dir name : bytes) : u32 -> (
     let buf    := alloc 65536;
-    let src    := entry_source dir name;
+    let src    := section_source dir "entry-" name;
     let tree   := append_bytes dir "entry.tree";
     let marked := append_bytes dir "next-checked";
     let pair   := append_bytes dir "entry-pair";
@@ -454,14 +445,9 @@ let run_entry_program :=
     let _      := run dir (append_bytes dir "wasi") opt wasm 0;
     let exe    := append_bytes dir "entry-bin";
     let _      := run dir (append_bytes dir "program") opt exe 0;
-    let _      := make_executable exe;
     let out    := append_bytes dir "entry-stdout";
     let err    := append_bytes dir "entry-stderr";
-    let pid    := spawn (arg (exe, no_args)) "/dev/null" out err false;
-    let code   := match wait_process pid with
-      | exited n   -> n
-      | signaled n -> unexpected exe " signal " n
-      | failed n   -> unexpected exe " errno "  n;
+    let code   := run_exe exe out err;
     let _      := require (size (load err) = 0) (append_bytes "stderr: " name);
     let solved := append_bytes dir "entry-solved";
     let _      := settle_image dir buf "coda" "E" tree solved;
@@ -499,21 +485,26 @@ let check_exit_hdr :=
 // failure or unsupported host effect that leaves main, and flat memory.
 let run_entry_refusals :=
   | (dir : bytes) : u32 -> (
-    let no_main  := "let {pub} f : u32 -> u32 :=\n  | x -> x + 1\n";
-    let _        := expect_entry_refusal dir "no_main" no_main "unsupported entry@0\n";
-    let arg_main := "let main : u32 -> u32 :=\n  | x -> x\n";
-    let _       := expect_entry_refusal dir "arg_main" arg_main "unsupported entry@4\n";
-    let fn_main := "let main : () -> (u32 -> u32) :=\n  | () -> (| x -> x)\n";
-    let _       := expect_entry_refusal dir "fn_main" fn_main "unsupported entry@4\n";
-    let cell_main := "let main : () -> cell u32 :=\n  | () -> cell (u32 1)\n";
-    let _   := expect_entry_refusal dir "cell_main" cell_main "unsupported entry@4\n";
+    let _ := expect_entry_refusal dir "no_main"
+      "let {pub} f : u32 -> u32 :=\n  | x -> x + 1\n" "unsupported entry@0\n";
+    let _ := expect_entry_refusal dir "arg_main"
+      "let main : u32 -> u32 :=\n  | x -> x\n" "unsupported entry@4\n";
+    let _ := expect_entry_refusal dir "fn_main"
+      "let main : () -> (u32 -> u32) :=\n  | () -> (| x -> x)\n"
+      "unsupported entry@4\n";
+    let _ := expect_entry_refusal dir "cell_main"
+      "let main : () -> cell u32 :=\n  | () -> cell (u32 1)\n"
+      "unsupported entry@4\n";
+    let _ := expect_entry_refusal dir "atomic_main"
+      "let main : () -> atomic u32 :=\n  | () -> atomic.new (u32 1)\n"
+      "unsupported entry@4\n";
     let sum := "let exit := (\n  | success\n  | failure u8\n)\n\n";
-    let exit_fail := append_bytes sum
-      "let main : () -> exit / fail u32 :=\n  | () -> fail 1\n";
-    let _ := expect_entry_refusal dir "exit_fail" exit_fail "unsupported effects@48\n";
-    let exit_io := append_bytes sum
-      "let main : () -> exit / io :=\n  | () -> success\n";
-    let _ := expect_entry_refusal dir "exit_io" exit_io "unsupported effects@48\n";
+    let _ := expect_entry_refusal dir "exit_fail"
+      (append_bytes sum "let main : () -> exit / fail u32 :=\n  | () -> fail 1\n")
+      "unsupported effects@48\n";
+    let _ := expect_entry_refusal dir "exit_io"
+      (append_bytes sum "let main : () -> exit / io :=\n  | () -> success\n")
+      "unsupported effects@48\n";
     let _ := kept_mem dir "exit_mem"
       (append_bytes sum "let main : () -> exit :=\n  | () -> (\n    let _ := ")
       "\"hi\";\n    success\n  )\n";
@@ -523,11 +514,14 @@ let run_entry_refusals :=
     let _ := kept_mem dir "kept_cell"
       "let main : () -> u32 / state :=\n  | () -> (\n    let c := "
       "cell (u32 10);\n    cell.get c\n  )\n";
+    let _ := kept_mem dir "kept_atomic"
+      "let main : () -> u32 / sync :=\n  | () -> (\n    let c := "
+      "atomic.new (u32 10);\n    atomic.load c acquire\n  )\n";
     let _ := kept_mem dir "kept_str"
       "let main : () -> string :=\n  | () -> " "\"hi\"\n";
     let p0 := "let main : () -> u32 :=\n  | () -> (\n    let k := u32 5;\n";
-    let h0 := append_bytes p0 "    let f : u32 -> u32 := ";
-    kept_mem dir "kept_closure" h0 "| x -> x + k;\n    f 3\n  )\n"
+    kept_mem dir "kept_closure" (append_bytes p0 "    let f : u32 -> u32 := ")
+      "| x -> x + k;\n    f 3\n  )\n"
   )
 
 // Library mode takes flat memory, but Program mode refuses it because bump memory
@@ -566,10 +560,15 @@ let expect_entry_refusal :=
       (append_bytes "unexpected program-mode refusal for " name)
   )
 
-let make_executable :=
-  | (path : bytes) : u32 -> (
-    let args := arg ("/bin/chmod", arg ("700", arg (path, no_args)));
-    expect_exit (spawn args "/dev/null" "/dev/null" "/dev/null" false) 0 path
+let run_exe :=
+  | (exe out err : bytes) : u32 -> (
+    let args := arg ("/bin/chmod", arg ("700", arg (exe, no_args)));
+    let pid  := spawn args "/dev/null" "/dev/null" "/dev/null" false;
+    let _    := expect_exit pid 0 exe;
+    match wait_process (spawn (arg (exe, no_args)) "/dev/null" out err false) with
+      | exited n   -> n
+      | signaled n -> unexpected exe " signal " n
+      | failed n   -> unexpected exe " errno "  n
   )
 
 // Walk === sections in refusals.txt: `=== NAME VERDICT: SNIPPET`.

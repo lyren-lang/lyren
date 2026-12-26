@@ -3,7 +3,8 @@
 Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
 
 1. Every program in [programs.txt](programs.txt) (and its sibling program
-   tables, including [float_programs.txt](float_programs.txt)) runs through
+   tables, including [float_programs.txt](float_programs.txt) and
+   [atomic_programs.txt](atomic_programs.txt)) runs through
    `lsp_parse` (`I`), `lsp_check` (`M`), `lsp_settle` (`C`), `next_coda`, and
    `//coda/graph:verify`. Its `main` value in `//coda/graph:evaluate` is
    compared directly against the Lyren reference evaluator (`next_run` +
@@ -12,8 +13,9 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    `//coda/graph:optimize` (re-verified with `//coda/graph:verify`), after
    `//coda/graph:halves`, which writes it without an `i64` for processors of 32 bits,
    and in compiled WebAssembly (`//coda/graph:compile` + the Wasm reference engine).
-   Every row in [float_cases.txt](float_cases.txt) runs the same checks except
-   `//coda/graph:halves`, which does not support floats.
+   Every row in [float_cases.txt](float_cases.txt), [ref_cases.txt](ref_cases.txt),
+   and [atomic_cases.txt](atomic_cases.txt) runs the same checks except
+   `//coda/graph:halves`, which does not support floats, references, or atomic forms.
 3. Selected cases are wrapped with [`wrap.lyr`](../machine/wrap.lyr), lowered
    to standalone Linux x86-64 binaries with `//coda/targets:x64_linux`, executed
    natively, and compared with `//coda/graph:evaluate`.

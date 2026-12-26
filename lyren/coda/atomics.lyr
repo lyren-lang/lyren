@@ -1,0 +1,355 @@
+// Lowering of next-dialect atomic cells, operations, and fences (chapter 22)
+// to Coda Wire v1 Flat F3 atomic forms (`coda/graph/atomics.md`).
+//
+// Representation:
+//   - `atomic t` (`t` in u8/i8/u16/i16/u32/i32/u64/i64): 1 `i32` flat-memory
+//     address, naturally aligned (4-byte aligned for 1/2/4-byte widths, 8-byte
+//     aligned via `heap_alloc8` for 8-byte widths).
+//   - `atomic.new e` allocates storage and stores the initial value with
+//     `atomic_store W relaxed`.
+//   - `atomic.load`, `atomic.store`, `atomic.swap`, and `atomic.fetch_{add,sub,
+//     and,or,xor}` lower directly to `atomic_load`, `atomic_store`, and
+//     `atomic_rmw`, sign-extending narrow signed (`i8`/`i16`) results.
+//   - `atomic.fetch_min` and `atomic.fetch_max` lower to an `atomic_cas` loop
+//     with failure order `relaxed` (valid for all five success orders).
+//   - `atomic.fence` lowers to `fence` without requesting flat memory.
+
+// Lower a call whose head selects a member of the prelude `atomic` family.
+let lower_atomic_op :=
+  | (b e f : bytes) (head arg ty at : u32) : (u32, u32) -> (
+    let member := next_sibling b (first_child b head);
+    match atomic_member b member with
+      | makes_atomic            -> lower_atomic_new   b e f arg ty at
+      | loads_atomic            -> lower_atomic_load  b e f arg at
+      | stores_atomic           -> lower_atomic_store b e f arg at
+      | updates_atomic operator -> lower_atomic_rmw   b e f operator arg at
+      | fences_memory           -> lower_atomic_fence b e f arg at
+      | compares_atomic         -> (unsupported e missing_expression at, 0)
+      | no_atomic               -> (unsupported e missing_expression at, 0)
+  )
+
+// Lower `atomic.new e`: evaluate `e`, allocate naturally aligned flat memory,
+// and initialize it with a relaxed atomic store of the exact width.
+let lower_atomic_new :=
+  | (b e f : bytes) (arg ty at : u32) : (u32, u32) -> (
+    let inner := match type_kind e ty = type_atomic with
+      | true  -> resolve e (type_first e ty)
+      | false -> 0;
+    match true with
+      | _ when inner = 0                       ->
+        (unsupported e missing_type_form at, 0)
+      | _ when opposite (atomic_width e inner) ->
+        (unsupported e missing_type_form at, 0)
+      | _ when arg = 0                         ->
+        (unsupported e missing_expression at, 0)
+      | _ when 0 < next_sibling b arg          ->
+        (unsupported e missing_expression at, 0)
+      | _ -> lower_atomic_new_eval b e f arg inner at
+  )
+
+let lower_atomic_new_eval :=
+  | (b e f : bytes) (arg inner at : u32) : (u32, u32) -> (
+    let val := lower_atomic_val b e f arg inner at;
+    match true with
+      | _ when elaborate_failed e            -> (0, 0)
+      | _ when ir_blk_ended f (ir_cur_blk f) -> (0, 0)
+      | _ -> (
+        let w    := coda_atomic_w e inner;
+        let addr := match w with
+          | 3 -> heap_alloc8 e f at
+          | _ -> heap_alloc  e f 4 at;
+        let _ := emit_atomic_store e f w order_relaxed addr val at;
+        ir_vlist_one e f addr at
+      )
+  )
+
+// Lower `atomic.load cell order`.
+let lower_atomic_load :=
+  | (b e f : bytes) (arg at : u32) : (u32, u32) -> (
+    let ord_nd := match arg with
+      | 0 -> 0
+      | _ -> next_sibling b arg;
+    let ord := match ord_nd with
+      | 0 -> 0
+      | _ -> memory_order b (unwrapped b ord_nd);
+    let inner := match arg with
+      | 0 -> 0
+      | _ -> coda_atomic_inner e (coda_expr_type b e arg);
+    match true with
+      | _ when ord_nd = 0                -> (unsupported e missing_expression at, 0)
+      | _ when 0 < next_sibling b ord_nd -> (unsupported e missing_expression at, 0)
+      | _ when opposite (coda_atomic_load_order ord) ->
+        (unsupported e missing_expression at, 0)
+      | _ when inner = 0                 -> (unsupported e missing_type_form at, 0)
+      | _ when opposite (atomic_width e inner) ->
+        (unsupported e missing_type_form at, 0)
+      | _ -> (
+        let addr := lower_atomic_cell b e f arg at;
+        match true with
+          | _ when elaborate_failed e            -> (0, 0)
+          | _ when ir_blk_ended f (ir_cur_blk f) -> (0, 0)
+          | _ -> (
+            let raw := emit_atomic_load e f (coda_atomic_w e inner) ord addr at;
+            ir_vlist_one e f (emit_atomic_norm e f raw inner at) at
+          )
+      )
+  )
+
+// Lower `atomic.store cell val order`.
+let lower_atomic_store :=
+  | (b e f : bytes) (arg at : u32) : (u32, u32) -> (
+    let val_nd := match arg with
+      | 0 -> 0
+      | _ -> next_sibling b arg;
+    let ord_nd := match val_nd with
+      | 0 -> 0
+      | _ -> next_sibling b val_nd;
+    let ord := match ord_nd with
+      | 0 -> 0
+      | _ -> memory_order b (unwrapped b ord_nd);
+    let inner := match arg with
+      | 0 -> 0
+      | _ -> coda_atomic_inner e (coda_expr_type b e arg);
+    match true with
+      | _ when ord_nd = 0                -> (unsupported e missing_expression at, 0)
+      | _ when 0 < next_sibling b ord_nd -> (unsupported e missing_expression at, 0)
+      | _ when opposite (coda_atomic_store_order ord) ->
+        (unsupported e missing_expression at, 0)
+      | _ when inner = 0                 -> (unsupported e missing_type_form at, 0)
+      | _ when opposite (atomic_width e inner) ->
+        (unsupported e missing_type_form at, 0)
+      | _ -> lower_atomic_store_eval b e f arg val_nd inner ord at
+  )
+
+let lower_atomic_store_eval :=
+  | (b e f : bytes) (arg val_nd inner ord at : u32) : (u32, u32) -> (
+    let addr := lower_atomic_cell b e f arg at;
+    match true with
+      | _ when elaborate_failed e            -> (0, 0)
+      | _ when ir_blk_ended f (ir_cur_blk f) -> (0, 0)
+      | _ -> (
+        let val := lower_atomic_val b e f val_nd inner at;
+        match true with
+          | _ when elaborate_failed e            -> (0, 0)
+          | _ when ir_blk_ended f (ir_cur_blk f) -> (0, 0)
+          | _ -> (
+            let _ := emit_atomic_store e f (coda_atomic_w e inner) ord addr val at;
+            (0, 0)
+          )
+      )
+  )
+
+// Lower `atomic.swap` and `atomic.fetch_{add,sub,and,or,xor,min,max}`.
+let lower_atomic_rmw :=
+  | (b e f : bytes) (operator arg at : u32) : (u32, u32) -> (
+    let val_nd := match arg with
+      | 0 -> 0
+      | _ -> next_sibling b arg;
+    let ord_nd := match val_nd with
+      | 0 -> 0
+      | _ -> next_sibling b val_nd;
+    let ord := match ord_nd with
+      | 0 -> 0
+      | _ -> memory_order b (unwrapped b ord_nd);
+    let inner := match arg with
+      | 0 -> 0
+      | _ -> coda_atomic_inner e (coda_expr_type b e arg);
+    match true with
+      | _ when ord_nd = 0                -> (unsupported e missing_expression at, 0)
+      | _ when 0 < next_sibling b ord_nd -> (unsupported e missing_expression at, 0)
+      | _ when ord = 0                   -> (unsupported e missing_expression at, 0)
+      | _ when inner = 0                 -> (unsupported e missing_type_form at, 0)
+      | _ when opposite (atomic_width e inner) ->
+        (unsupported e missing_type_form at, 0)
+      | _ -> lower_atomic_rmw_eval b e f operator arg val_nd inner ord at
+  )
+
+let lower_atomic_rmw_eval :=
+  | (b e f : bytes) (operator arg val_nd inner ord at : u32) : (u32, u32) -> (
+    let addr := lower_atomic_cell b e f arg at;
+    match true with
+      | _ when elaborate_failed e            -> (0, 0)
+      | _ when ir_blk_ended f (ir_cur_blk f) -> (0, 0)
+      | _ -> (
+        let val := lower_atomic_val b e f val_nd inner at;
+        match true with
+          | _ when elaborate_failed e            -> (0, 0)
+          | _ when ir_blk_ended f (ir_cur_blk f) -> (0, 0)
+          | _ -> lower_atomic_rmw_emit e f operator inner ord addr val at
+      )
+  )
+
+let lower_atomic_rmw_emit :=
+  | (e f : bytes) (operator inner ord addr val at : u32) : (u32, u32) ->
+    match operator with
+      | 60 -> lower_atomic_minmax     e f inner ord addr val true  at
+      | 62 -> lower_atomic_minmax     e f inner ord addr val false at
+      | _  -> lower_atomic_rmw_direct e f operator inner ord addr val at
+
+let lower_atomic_rmw_direct :=
+  | (e f : bytes) (operator inner ord addr val at : u32) : (u32, u32) -> (
+    let rmw := match operator with
+      | 61  -> 0
+      | 43  -> 1
+      | 45  -> 2
+      | 38  -> 3
+      | 124 -> 4
+      | 94  -> 5
+      | _   -> 6;
+    match rmw with
+      | 6 -> (unsupported e missing_expression at, 0)
+      | _ -> (
+        let raw := emit_atomic_rmw e f rmw (coda_atomic_w e inner) ord addr val at;
+        ir_vlist_one e f (emit_atomic_norm e f raw inner at) at
+      )
+  )
+
+// Lower `atomic.fetch_min` (`is_min = true`) and `atomic.fetch_max` (`is_min = false`)
+// to an `atomic_cas` loop using failure order `relaxed` (valid for all five success
+// orders). Always executes the CAS so the requested RMW ordering is preserved even
+// when the stored value is unchanged.
+let lower_atomic_minmax :=
+  | (e f : bytes) (inner ord addr val : u32) (is_min : bool) (at : u32)
+    : (u32, u32) -> (
+    let w        := coda_atomic_w e inner;
+    let wk       := coda_word_of_scalar e inner;
+    let init_old := emit_atomic_load e f w order_relaxed addr at;
+    let l_at     := load_word f ir_atype_count_off;
+    let _        := ir_push_atype e f wk at;
+    let loop_blk := ir_new_block e f l_at 1 at;
+    let c_at     := load_word f ir_atype_count_off;
+    let _        := ir_push_atype e f wk at;
+    let cas_blk  := ir_new_block e f c_at 1 at;
+    let done_blk := ir_new_block e f 0 0 at;
+    let _        := ir_end_jump f loop_blk (ir_vlist_push e f init_old at) 1;
+    let _        := ir_enter_block     f loop_blk;
+    let old_raw  := ir_blk_args_vstart f loop_blk;
+    let old_norm := emit_atomic_norm e f old_raw inner at;
+    let cmp_op   := match coda_int_signed e inner with
+      | true  -> op_lt_s
+      | false -> op_lt_u;
+    let use_val := match is_min with
+      | true  -> emit_binary e f cmp_op val      old_norm at
+      | false -> emit_binary e f cmp_op old_norm val      at;
+    let keep_vl := ir_vlist_push e f old_raw at;
+    let take_vl := ir_vlist_push e f val     at;
+    let cs0     := ir_case_start f;
+    let _       := ir_push_case  e f 0 cas_blk keep_vl 1 at;
+    let _       := ir_end_switch f use_val cs0 1 cas_blk take_vl 1;
+    let _       := ir_enter_block     f cas_blk;
+    let next_v  := ir_blk_args_vstart f cas_blk;
+    let cas_old := emit_atomic_cas e f w ord order_relaxed addr old_raw next_v at;
+    let retry   := ir_vlist_push e f cas_old at;
+    let cs1     := ir_case_start f;
+    let _       := ir_push_case  e f 0 loop_blk retry 1 at;
+    let _       := ir_end_switch f (cas_old + 1) cs1 1 done_blk 0 0;
+    let _       := ir_enter_block f done_blk;
+    ir_vlist_one e f (emit_atomic_norm e f cas_old inner at) at
+  )
+
+// Lower `atomic.fence order` without requesting flat memory.
+let lower_atomic_fence :=
+  | (b e f : bytes) (arg at : u32) : (u32, u32) -> (
+    let ord := match arg with
+      | 0 -> 0
+      | _ -> memory_order b (unwrapped b arg);
+    match true with
+      | _ when arg = 0                -> (unsupported e missing_expression at, 0)
+      | _ when 0 < next_sibling b arg -> (unsupported e missing_expression at, 0)
+      | _ when ord < 2                -> (unsupported e missing_expression at, 0)
+      | _ -> (
+        let _ := emit_fence e f ord at;
+        (0, 0)
+      )
+  )
+
+// Lower the borrowed cell argument via `lower_lent` to obtain its flat-memory handle.
+let lower_atomic_cell :=
+  | (b e f : bytes) (node at : u32) : u32 -> (
+    let (vs, vc) := lower_lent b e f (unwrapped b node) false;
+    match true with
+      | _ when elaborate_failed e            -> 0
+      | _ when ir_blk_ended f (ir_cur_blk f) -> 0
+      | _ when vc = 1                        -> ir_vlist_at f vs
+      | _ -> unsupported e missing_expression at
+  )
+
+// Lower a value operand of an atomic operation at concrete element type `inner`.
+let lower_atomic_val :=
+  | (b e f : bytes) (node inner at : u32) : u32 -> (
+    let whole := unwrapped b node;
+    match numeral_node b whole with
+      | true  -> lower_numeral b e f whole inner at
+      | false -> (
+        let (vs, vc) := lower_expr b e f node false;
+        match true with
+          | _ when elaborate_failed e            -> 0
+          | _ when ir_blk_ended f (ir_cur_blk f) -> 0
+          | _ when vc = 1                        -> ir_vlist_at f vs
+          | _ -> unsupported e missing_expression at
+      )
+  )
+
+// Wire v1 atomic loads, RMWs, and CAS return zero-extended `i32` for `i8`/`i16`.
+// Sign-extend narrow signed integer results to preserve next_coda's invariant.
+let emit_atomic_norm :=
+  | (e f : bytes) (vid inner at : u32) : u32 -> match coda_int_signed e inner with
+    | false -> vid
+    | true  -> match coda_int_width e inner < 32 with
+      | true  -> emit_normalize e f vid inner at
+      | false -> vid
+
+let coda_atomic_w :=
+  | (e : bytes) (inner : u32) : u32 -> match coda_int_width e inner with
+    | 8  -> 0
+    | 16 -> 1
+    | 32 -> 2
+    | _  -> 3
+
+let coda_atomic_load_order :=
+  | (ord : u32) : bool -> match ord with
+    | 1 -> true
+    | 2 -> true
+    | 5 -> true
+    | _ -> false
+
+let coda_atomic_store_order :=
+  | (ord : u32) : bool -> match ord with
+    | 1 -> true
+    | 3 -> true
+    | 5 -> true
+    | _ -> false
+
+let emit_atomic_load :=
+  | (e f : bytes) (w ord addr at : u32) : u32 -> (
+    let _ := ir_use_memory f at;
+    ir_emit e f op_atomic_load (coda_atomic_terms w ord 0) addr 0 1 at
+  )
+
+let emit_atomic_store :=
+  | (e f : bytes) (w ord addr val at : u32) : u32 -> (
+    let _ := ir_use_memory f at;
+    ir_emit e f op_atomic_store (coda_atomic_terms w ord 0) addr val 0 at
+  )
+
+let emit_atomic_rmw :=
+  | (e f : bytes) (rmw w ord addr val at : u32) : u32 -> (
+    let _ := ir_use_memory f at;
+    ir_emit e f op_atomic_rmw (coda_atomic_terms w ord rmw) addr val 1 at
+  )
+
+let emit_atomic_cas :=
+  | (e f : bytes) (w yes no addr exp des at : u32) : u32 -> (
+    let _  := ir_use_memory f at;
+    let vl := ir_vlist_start f;
+    let _  := ir_vlist_push e f addr at;
+    let _  := ir_vlist_push e f exp  at;
+    let _  := ir_vlist_push e f des  at;
+    ir_emit e f op_atomic_cas (coda_atomic_terms w yes no) vl 3 2 at
+  )
+
+let emit_fence :=
+  | (e f : bytes) (ord at : u32) : u32 -> ir_emit e f op_fence ord 0 0 0 at
+
+let coda_atomic_terms :=
+  | (w ord extra : u32) : u32 -> w + ord * 4 + extra * 32
