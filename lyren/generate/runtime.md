@@ -7,7 +7,8 @@ and the providers of a machine and prints a value,
 [runtime_elements.lyr](runtime_elements.lyr) for [elements of less than a
 word](arrays.md#elements-of-less-than-a-word),
 [runtime_vectors.lyr](runtime_vectors.lyr) for [vectors](vectors.md), and
-[runtime_utf8.lyr](runtime_utf8.lyr), which finds where octets stop being UTF-8.
+[runtime_utf8.lyr](runtime_utf8.lyr), which finds where octets stop being UTF-8. It
+passes 16 octets at a time while all of them are below 128.
 A program that names `f32` or `f64`
 says so in its first line and joins the files of [floats.files](floats.files), too:
 [runtime_floats.lyr](runtime_floats.lyr) and [runtime_fused.lyr](runtime_fused.lyr).

@@ -48,7 +48,7 @@ run prints, then what the [checker](../../../lyren/elaborate/) and the
 | octets_spelled | A `bytes` literal with octets that are no text. | the value with `\xHH` for what is no printable ASCII character |
 | octets_kept | `bytes` in a product, an option, a result and through a function. | parentheses around `bytes` inside `some` and `ok` |
 | octets_match | A match on `bytes` with `_` alone. | `value 1` |
-| octets_stopped | `str.from_utf8` of twelve octets with a wrong one, half a scalar or a whole one at each place, from four starts and to five ends. | 36 lines that Python's decoder gives |
+| octets_stopped | `str.from_utf8` of twelve octets with a wrong one, half a scalar or a whole one at each place, from four starts and to five ends. | 36 lines that Python's decoder gives. [stops.lyr](../../next/text/utf8/stops.lyr) has longer rows |
 | octets_text | A `string` where `bytes` is expected. | rejected |
 | text_raw | `raw "a\nb"` keeps its backslash, as RUN.UNIT.023. | `value "a\\nb"` |
 | text_lines | A multiline literal without its framing and closing indentation. | `value "line one\n  line two"` |

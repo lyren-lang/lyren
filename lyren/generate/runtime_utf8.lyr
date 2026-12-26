@@ -3,59 +3,122 @@
 
 // The place of the first octet from i on that starts no scalar in its shortest form,
 // or stop. A scalar that stop cuts off is none. Four octets below 128 are four scalars,
-// so a text of letters takes a step for each word of it.
+// so a text of letters takes a step for each word of it, or for four of them.
 let utf8_end :=
   | (m : bytes) (i stop : u32) : u32 -> match stop - i with
     | 0 -> stop
-    | _ when 3 < stop - i -> match high_octets (get4 (m, i)) with
-      | 0 -> utf8_end m (i + 4) stop
-      | _ -> scalar_end m i stop
-    | _                   -> scalar_end m i stop
+    | _ when 15 < stop - i -> match high_words m i with
+      | 0 -> utf8_end m (i + 16) stop
+      | _ -> word_end m i stop
+    | _ when 3 < stop - i  -> word_end m i stop
+    | _                    -> scalar_end m i stop
 
+// Of the next 16 octets one is 128 or more, or fewer are left. So no step looks at all
+// of them again.
+let word_end :=
+  | (m : bytes) (i stop : u32) : u32 -> match high_octets (get4 (m, i)) 2155905152 with
+    | 0 -> match 7 < stop - i with
+      | true  -> word_end m (i + 4) stop
+      | false -> utf8_end m (i + 4) stop
+    | _ -> scalar_end m i stop
+
+// Zero if the 16 octets from i on are below 128.
+let high_words :=
+  | (m : bytes) (i : u32) : u32 -> match high_octets (get4 (m, i)) 2155905152 with
+    | 0 -> match high_octets (get4 (m, i + 4)) 2155905152 with
+      | 0 -> match high_octets (get4 (m, i + 8)) 2155905152 with
+        | 0 -> high_octets (get4 (m, i + 12)) 2155905152
+        | _ -> 1
+      | _ -> 1
+    | _ -> 1
+
+// The first octet of a scalar tells how many follow. Behind a letter one more scalar
+// stands, since its word has an octet of 128 or more or is the last one.
 let scalar_end :=
   | (m : bytes) (i stop : u32) : u32 -> (
-    let count := scalar_size m i (stop - i);
-    match count with
-      | 0 -> i
-      | _ -> utf8_end m (i + count) stop
+    let lead := get (m, i);
+    let left := stop - i;
+    match true with
+      | _ when lead < 128 -> match left with
+        | 1 -> stop
+        | _ -> scalar_end m (i + 1) stop
+      | _ when lead - 194 < 30 -> match left < 2 with
+        | true  -> i
+        | false -> match ends_scalar (get (m, i + 1)) with
+          | true  -> i
+          | false -> behind_scalar m (i + 2) stop
+      | _ when lead - 224 < 16 -> match left < 3 with
+        | true  -> i
+        | false -> three_end m i stop lead
+      | _ when lead - 240 < 5  -> match left < 4 with
+        | true  -> i
+        | false -> four_end m i stop lead
+      | _                      -> i
   )
 
-// How many of the four octets of a word are 128 or more.
+// Only four octets tell whether letters follow a longer scalar, since a text with one has
+// many.
+let behind_scalar :=
+  | (m : bytes) (i stop : u32) : u32 -> match stop - i with
+    | 0 -> stop
+    | _ when stop - i < 4 -> scalar_end m i stop
+    | _ -> match high_octets (get4 (m, i)) 2155905152 with
+      | 0 -> utf8_end m (i + 4) stop
+      | _ -> scalar_end m i stop
+
+// After 224 and 237 the second octet has a shorter range than 128 to 191.
+let three_end :=
+  | (m : bytes) (i stop lead : u32) : u32 -> (
+    let second := get (m, i + 1);
+    let misses := match lead with
+      | 224 -> 31 < second - 160
+      | 237 -> 31 < second - 128
+      | _   -> ends_scalar second;
+    match misses with
+      | true  -> i
+      | false -> match ends_scalar (get (m, i + 2)) with
+        | true  -> i
+        | false -> behind_scalar m (i + 3) stop
+  )
+
+// So it has after 240 and 244.
+let four_end :=
+  | (m : bytes) (i stop lead : u32) : u32 -> (
+    let second := get (m, i + 1);
+    let misses := match lead with
+      | 240 -> 47 < second - 144
+      | 244 -> 15 < second - 128
+      | _   -> ends_scalar second;
+    match true with
+      | _ when misses -> i
+      | _ when ends_scalar (get (m, i + 2)) -> i
+      | _ when ends_scalar (get (m, i + 3)) -> i
+      | _                                   -> behind_scalar m (i + 4) stop
+  )
+
+// Whether an octet continues no scalar.
+let ends_scalar :=
+  | (octet : u32) : bool -> 63 < octet - 128
+
+// The bits that two words share, two at a time. With the mask 80808080 they tell which
+// octets are 128 or more. Coda and the lowerer for Linux put one instruction in the
+// place of these digits, see word_and in bits.lyr.
 let high_octets :=
-  | (word : u32) : u32 ->
-    word / 128 % 2 + word / 32768 % 2 + word / 8388608 % 2 + word / 2147483648
-
-// How many of the left octets from i on are the first scalar, or 0.
-let scalar_size :=
-  | (m : bytes) (i left : u32) : u32 -> (
-    let lead  := get (m, i);
-    let count := match lead with
-      | _ when lead < 128      -> 1
-      | _ when lead - 194 < 30 -> 2
-      | _ when lead - 224 < 16 -> 3
-      | _ when lead - 240 < 5  -> 4
-      | _                      -> 0;
-    match count with
-      | 0 -> 0
-      | 1 -> 1
-      | _ when left < count -> 0
-      | _ -> match second_fits lead (get (m, i + 1)) with
-        | false -> 0
-        | true  -> continued m (i + 1) (count - 1) count
+  | (x y : u32) : u32 -> (
+    177 % (x / 1 % 4 * (y / 1 % 4) + 1) % 4 * 1 +
+    177 % (x / 4 % 4 * (y / 4 % 4) + 1) % 4 * 4 +
+    177 % (x / 16 % 4 * (y / 16 % 4) + 1) % 4 * 16 +
+    177 % (x / 64 % 4 * (y / 64 % 4) + 1) % 4 * 64 +
+    177 % (x / 256 % 4 * (y / 256 % 4) + 1) % 4 * 256 +
+    177 % (x / 1024 % 4 * (y / 1024 % 4) + 1) % 4 * 1024 +
+    177 % (x / 4096 % 4 * (y / 4096 % 4) + 1) % 4 * 4096 +
+    177 % (x / 16384 % 4 * (y / 16384 % 4) + 1) % 4 * 16384 +
+    177 % (x / 65536 % 4 * (y / 65536 % 4) + 1) % 4 * 65536 +
+    177 % (x / 262144 % 4 * (y / 262144 % 4) + 1) % 4 * 262144 +
+    177 % (x / 1048576 % 4 * (y / 1048576 % 4) + 1) % 4 * 1048576 +
+    177 % (x / 4194304 % 4 * (y / 4194304 % 4) + 1) % 4 * 4194304 +
+    177 % (x / 16777216 % 4 * (y / 16777216 % 4) + 1) % 4 * 16777216 +
+    177 % (x / 67108864 % 4 * (y / 67108864 % 4) + 1) % 4 * 67108864 +
+    177 % (x / 268435456 % 4 * (y / 268435456 % 4) + 1) % 4 * 268435456 +
+    177 % (x / 1073741824 % 4 * (y / 1073741824 % 4) + 1) % 4 * 1073741824
   )
-
-// count if all octets from i on, as many as rest says, continue a scalar, or 0.
-let continued :=
-  | (m : bytes) (i rest count : u32) : u32 -> match rest with
-    | 0 -> count
-    | _ when get (m, i) - 128 < 64 -> continued m (i + 1) (rest - 1) count
-    | _                            -> 0
-
-// After these four the second octet has a shorter range than 128 to 191.
-let second_fits :=
-  | (first second : u32) : bool -> match first with
-    | 224 -> second - 160 < 32
-    | 237 -> second - 128 < 32
-    | 240 -> second - 144 < 48
-    | 244 -> second - 128 < 16
-    | _   -> true
