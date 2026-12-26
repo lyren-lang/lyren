@@ -100,10 +100,15 @@ with `cs`, `csg`, single-access loads and stores, and `bcr 14, 0`.
   to f5, where no value lives.
 - Bounds and natural alignment are both checked before any atomic access.
 
-## Imports
+## Streams and imports
 
-[bridges.lyr](bridges.lyr) binds `["linux",n]` system calls (number in r1, inputs in r2 to
-r7, result in r2) and [services.lyr](services.lyr) implements the four `["start",service]`
+[streams.lyr](streams.lyr) provides `read`, `write`, `send` and `stop` (`send` takes the
+stream in r1, the address in r0 and the count in memory at `steps.divisor`, checks
+`[address, address + count]` in 64-bit arithmetic before calling Linux `write`, and leaves
+the result in r0; `stop` flushes buffered output before exiting with the low byte of its
+status). [bridges.lyr](bridges.lyr) binds `["linux",n]` system calls (number in r1, inputs
+in r2 to r7, result in r2) and [services.lyr](services.lyr) implements the four
+`["start",service]`
 [services of the process](../../graph/imports.md#services-of-the-process). C imports are
 refused.
 

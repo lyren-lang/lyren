@@ -109,9 +109,9 @@ except for the word of `load64` and `store64`. Addresses and counts are read wit
 | `["stop",a]` | A word | No result. Ends the run with the low byte of a as its status. A producer puts `trap` behind it |
 | `atomic_load`, `atomic_store`, `atomic_rmw`, `atomic_cas`, `fence` | | The [atomic forms](atomics.md) |
 
-Only a program for [Linux on x86-64](../arch/x64/README.md),
-[aarch64](../arch/aarch64/README.md) and the interpreter have `send` and `stop`.
-Each other lowerer and the compiler refuse them as `unsupported instruction`. The
+Every [Linux](../system/README.md#linux) lowerer, [aarch64 macOS](../arch/aarch64/README.md)
+and the interpreter have `send` and `stop`. The [board](../arch/thumbv7m/README.md) lowerer
+and the compiler for WebAssembly refuse them as `unsupported instruction`. The
 interpreter, the [compilers for WebAssembly](#compile-a-module) and
 all [lowerers](../machine/README.md#ranges-of-the-memory) have `load16`, `load64`,
 `store16`, `store64`, `copy` and `fill`. A program for a board has no `i64`, and

@@ -62,8 +62,8 @@ NAME | MODULE | REQUEST | LINE
 
 [sends.txt](sends.txt) has the same form as programs.txt. Its programs send bytes to a
 stream that does not exist, to stderr and between other output, and end with each kind of
-status. Only x86-64 runs them. One of them loses its pipe, and the signal has to end it.
-The other targets have to [refuse](../machine/README.md) the module.
+status. Every Linux target runs them. One of them loses its pipe, and the signal has to end
+it. A target without `send` and `stop` has to [refuse](../machine/README.md) the module.
 
 The file of a target says whether it `computes` with
 [floats](../../../../coda/graph/floats.md). A target that does not has to refuse the programs

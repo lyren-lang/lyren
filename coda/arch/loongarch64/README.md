@@ -78,12 +78,16 @@ with `ll`/`sc` and `dbar 0`.
   no memory access happens between `ll` and `sc`.
 - Bounds and natural alignment are both checked before any atomic access.
 
-## Imports
+## Streams and imports
 
-[bridges.lyr](bridges.lyr) binds `["linux",n]` system calls (number in r11, inputs in r4
-to r9, result in r4) and [services.lyr](services.lyr) implements the four
-`["start",service]` [services of the process](../../graph/imports.md#services-of-the-process).
-C imports are refused.
+[streams.lyr](../../machine/streams.lyr) provides `read`, `write`, `send` and `stop`
+(with `send` validating `[address, address + count]` in 64-bit arithmetic before calling
+Linux `write`, and `stop` flushing buffered output before exiting with the low byte of its
+status). [bridges.lyr](bridges.lyr) binds `["linux",n]` system calls (number in r11,
+inputs in r4 to r9, result in r4) and [services.lyr](services.lyr) implements the four
+`["start",service]`
+[services of the process](../../graph/imports.md#services-of-the-process). C imports are
+refused.
 
 ## Memory
 
