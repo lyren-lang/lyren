@@ -191,8 +191,10 @@ three places as `send` and keeps all registers. It adds the count to each addres
 bits and compares the ends with that of the memory. A range that is not inside is a trap
 before the first byte changes. A handler could not do this, since the fault would come in
 the middle. `copy` moves the last bytes first if the target starts inside of the source, so
-the result is that of a snapshot. All other ranges use the string instructions of the
-processor.
+the result is that of a snapshot. All other ranges of more than 128 bytes use the string
+instructions of the processor. These take long to start, and most copies are short. So up to
+128 bytes go in words of 8, and less than 8 bytes in one or two pieces that may overlap. The
+last bytes are read before the first ones are written.
 
 ## Units
 

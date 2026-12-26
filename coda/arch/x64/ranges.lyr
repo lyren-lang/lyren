@@ -68,8 +68,9 @@ let copy :=
     let start := add b rsi rcx backward
       |> add b rdi rcx
       |> branches.back b branches.jump words_down;
-    let _ := cells.store4 b tables.copy start;
-    save b start
+    let (few, forward, entry) := short b start;
+    let _ := cells.store4 b tables.copy entry;
+    save b entry
       |> operand b rdi 0
       |> operand b rsi 4
       |> operand b rcx 8
@@ -77,13 +78,68 @@ let copy :=
       |> inside b outside rsi
       |> number b words.add rdi layout.memory
       |> number b words.add rsi layout.memory
+      |> number b words.eq rcx 8
+      |> branches.back b (branches.jump_if encoder.below) few
+      |> encoder.sum b 1 rax rsi rcx
+      |> encoder.load b 1 bank.spare (last rax 8)
       |> encoder.move b 1 rax rdi
       |> encoder.operation b words.sub 1 rax rsi
       |> encoder.compare b 1 rax rcx
       |> branches.back b (branches.jump_if encoder.below) backward
+      |> number b words.eq rcx few_words
+      |> branches.back b (branches.jump_if encoder.below) forward
       |> encoder.repeat_move b
       |> finish b
   )
+
+// The processor needs longer to start `rep movsb` than to copy so many bytes in words.
+let few_words := 129
+
+// The parts for short ranges, which are most of them: one for less than 8 bytes, the
+// one that goes forward in words, and the place behind them. Each reads its last bytes
+// before it writes anything. These can overlap with those in front of them.
+let short :=
+  | (b : bytes) (to : u32) : (u32, u32, u32) -> (
+    let single := finish b to;
+    let couple := encoder.compare_zero b 1 rcx single
+      |> branches.back b (branches.jump_if encoder.equal) to
+      |> encoder.load_byte b rax (encoder.at (rsi, 0))
+      |> encoder.store_byte b rax (encoder.at (rdi, 0))
+      |> finish b;
+    let four := number b words.eq rcx 2 couple
+      |> branches.back b (branches.jump_if encoder.below) single
+      |> encoder.load_two_bytes b rax (encoder.at (rsi, 0))
+      |> add b rsi rcx
+      |> encoder.load_byte b bank.spare (last rsi 1)
+      |> encoder.store_two_bytes b rax (encoder.at (rdi, 0))
+      |> add b rdi rcx
+      |> encoder.store_byte b bank.spare (last rdi 1)
+      |> finish b;
+    let turn := number b words.eq rcx 4 four
+      |> branches.back b (branches.jump_if encoder.below) couple
+      |> encoder.load b 0 rax (encoder.at (rsi, 0))
+      |> add b rsi rcx
+      |> encoder.load b 0 bank.spare (last rsi 4)
+      |> encoder.store b 0 rax (encoder.at (rdi, 0))
+      |> add b rdi rcx
+      |> encoder.store b 0 bank.spare (last rdi 4)
+      |> finish b;
+    let forward := encoder.load b 1 rax (encoder.at (rsi, 0)) turn
+      |> encoder.store b 1 rax (encoder.at (rdi, 0))
+      |> number b words.add rsi 8
+      |> number b words.add rdi 8
+      |> number b words.sub rcx 8;
+    let behind := number b words.eq rcx 8 forward
+      |> branches.back b (branches.jump_if encoder.above) turn
+      |> add b rdi rcx
+      |> encoder.store b 1 bank.spare (last rdi 8)
+      |> finish b;
+    (four, forward, behind)
+  )
+
+// So many bytes in front of an address.
+let last :=
+  | (x n : u32) : encoder.place -> encoder.at (x, 0 - n)
 
 let fill :=
   | (b : bytes) (outside to : u32) : u32 -> (
