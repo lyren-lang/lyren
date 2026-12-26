@@ -5,9 +5,10 @@
 //   [addr + 0 .. addr + 4)         i32 byte length `len`
 //   [addr + 4 .. addr + 4 + len)   UTF-8 bytes (padded up to 4-byte alignment)
 //
-// Plain `log "..."` stays memory-free in bounded.lyr; only programs that create
-// string values, interpolate, compare strings, or dynamically log strings emit
-// `"memory": 16` and the exact `rt_str_*` helpers they call.
+// Plain `log "..."` stays memory-free in bounded.lyr; plain string literals
+// are interned into Coda F0 `"data"` (deduplicated at fixed 4-byte-aligned
+// addresses) with zero runtime allocation; interpolated strings, string
+// comparisons, and dynamic logs emit only the `rt_str_*` helpers they call.
 
 // Lower a string literal (plain or interpolated) to a flat-memory string pointer.
 let lower_text_lit :=
@@ -24,11 +25,10 @@ let lower_plain_text :=
     match elaborate_failed e with
       | true  -> (0, 0)
       | false -> (
-        let vl   := ir_vlist_push e f (emit_const32 e f len at) at;
-        let addr := emit_rt_call_n e f 10 vl 1 1 at;
-        let base := emit_binary e f op_add addr (emit_const32 e f 4 at) at;
-        let _    := coda_store_lit_bytes e f out base 0 len at;
-        ir_vlist_one e f addr at
+        let addr := data_intern_string e f out 8 len at;
+        match elaborate_failed e with
+          | true  -> (0, 0)
+          | false -> ir_vlist_one e f (emit_const32 e f addr at) at
       )
   )
 
@@ -154,7 +154,13 @@ let coda_interp_fill :=
     let c1   := match flen with
       | 0 -> cur
       | _ -> (
-        let _ := coda_store_lit_bytes e f out cur 0 flen at;
+        let _ := match few_bytes < flen with
+          | true  -> (
+            let saddr := data_intern_string e f out 8 flen at;
+            let src_p := emit_const32 e f (saddr + 4) at;
+            emit_copy e f cur src_p (emit_const32 e f flen at) at
+          )
+          | false -> coda_store_lit_bytes e f out cur 0 flen at;
         emit_binary e f op_add cur (emit_const32 e f flen at) at
       );
     match hole with

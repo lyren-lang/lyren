@@ -1,0 +1,155 @@
+// Static flat-memory data segment pool for F0 `"data"` emission in next_coda.
+//
+// Interns deduplicated read-only string literals `[i32 byte_len, u8 bytes...]`
+// padded to 4-byte alignment starting at flat-memory address `heap_base` (4).
+// The pool lives above `ir_arena_size` inside `f` so `ir_reset` never clears it
+// and all user functions and lifted closures share one deduplicated pool.
+//
+// When nonempty (`used > 0`), `data_write_field` emits a single Wire v1 F0
+// segment starting at address 0:
+//   [0..4)          little-endian u32 `used` (initial bump cursor offset from 4)
+//   [4..4 + used)   deduplicated 4-byte-aligned `[len_le32, utf8_bytes, pad...]`
+//
+// Because `heap_alloc`, `rt_str_alloc`, and `heap_alloc_dyn` all read the bump
+// cursor offset from address 0 and add `heap_base` (4), dynamic allocations
+// automatically start at `4 + used` with zero overlap.
+
+let data_base       := ir_arena_size
+
+let data_used_off   := data_base
+
+let data_buf_base   := data_base + 4
+
+let data_pool_limit := 262144
+
+let data_arena_end  := data_buf_base + data_pool_limit
+
+let data_reset :=
+  | (f : bytes) : u32 -> store_word f data_used_off 0
+
+// Intern `len` bytes from `src[src_off .. src_off + len)` as a deduplicated
+// static string record in flat memory, returning its 4-byte-aligned address
+// (`>= heap_base`). Marks the function as using flat memory at `at`.
+let data_intern_string :=
+  | (e f src : bytes) (src_off len at : u32) : u32 -> (
+    let _     := ir_use_memory f at;
+    let used  := load_word f data_used_off;
+    let found := data_find_string f src src_off len 0 used;
+    match 0 < found with
+      | true  -> found
+      | false -> data_append_string e f src src_off len used at
+  )
+
+let data_find_string :=
+  | (f src : bytes) (src_off len off used : u32) : u32 -> match off < used with
+    | false -> 0
+    | true  -> (
+      let rec_len := data_load_le32 f (data_buf_base + off);
+      let next    := off + data_record_size rec_len;
+      match rec_len = len with
+        | false -> data_find_string f src src_off len next used
+        | true  -> match data_same_bytes f (data_buf_base + off + 4) src src_off 0 len
+          with
+          | true  -> heap_base + off
+          | false -> data_find_string f src src_off len next used
+    )
+
+let data_load_le32 :=
+  | (f : bytes) (at : u32) : u32 ->
+    get (f, at) + get (f, at + 1) * 256 + get (f, at + 2) * 65536 +
+      get (f, at + 3) * 16777216
+
+let data_same_bytes :=
+  | (f : bytes) (f_at : u32) (src : bytes) (src_off i len : u32) : bool ->
+    match i < len with
+      | false -> true
+      | true  -> match get (f, f_at + i) = get (src, src_off + i) with
+        | false -> false
+        | true  -> data_same_bytes f f_at src src_off (i + 1) len
+
+let data_append_string :=
+  | (e f src : bytes) (src_off len used at : u32) : u32 ->
+    match data_pool_limit - 4 < len with
+      | true  -> exhausted e limit_steps at
+      | false -> (
+        let rec_size := data_record_size len;
+        match data_pool_limit - used < rec_size with
+          | true  -> exhausted e limit_steps at
+          | false -> (
+            let dst := data_buf_base + used;
+            let _   := data_store_le32 f dst len;
+            let _   := data_copy_bytes f (dst + 4) src src_off 0 len;
+            let _   := data_zero_bytes f (dst + 4 + len) (rec_size - 4 - len);
+            let _   := store_word f data_used_off (used + rec_size);
+            heap_base + used
+          )
+      )
+
+let data_record_size :=
+  | (len : u32) : u32 -> 4 + (len + 3) / 4 * 4
+
+let data_store_le32 :=
+  | (f : bytes) (at n : u32) : u32 -> (
+    let _ := put (f, at,     n % 256);
+    let _ := put (f, at + 1, n / 256 % 256);
+    let _ := put (f, at + 2, n / 65536 % 256);
+    put (f, at + 3, n / 16777216)
+  )
+
+let data_copy_bytes :=
+  | (f : bytes) (dst : u32) (src : bytes) (src_off i len : u32) : u32 ->
+    match i < len with
+      | false -> 0
+      | true  -> (
+        let _ := put (f, dst + i, get (src, src_off + i));
+        data_copy_bytes f dst src src_off (i + 1) len
+      )
+
+let data_zero_bytes :=
+  | (f : bytes) (at count : u32) : u32 -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := put (f, at, 0);
+      data_zero_bytes f (at + 1) (count - 1)
+    )
+
+// Emit `"data":[[0,"<hex>"]],` to stdout when static strings were interned.
+let data_write_field :=
+  | (f : bytes) : u32 -> (
+    let used := load_word f data_used_off;
+    match used with
+      | 0 -> 0
+      | _ -> (
+        let _ := out_write_lit "\"data\":[[0,\"" 0;
+        let _ := data_write_le32_hex used;
+        let _ := data_write_hex_range f data_buf_base (data_buf_base + used);
+        out_write_lit "\"]]," 0
+      )
+  )
+
+let data_write_le32_hex :=
+  | (n : u32) : u32 -> (
+    let _ := data_write_hex_byte (n % 256);
+    let _ := data_write_hex_byte (n / 256 % 256);
+    let _ := data_write_hex_byte (n / 65536 % 256);
+    data_write_hex_byte (n / 16777216)
+  )
+
+let data_write_hex_range :=
+  | (f : bytes) (i stop : u32) : u32 -> match i < stop with
+    | false -> 0
+    | true  -> (
+      let _ := data_write_hex_byte (get (f, i));
+      data_write_hex_range f (i + 1) stop
+    )
+
+let data_write_hex_byte :=
+  | (byte : u32) : u32 -> (
+    let _ := data_write_nibble (byte / 16);
+    data_write_nibble (byte % 16)
+  )
+
+let data_write_nibble :=
+  | (d : u32) : u32 -> match d < 10 with
+    | true  -> write (48 + d)
+    | false -> write (87 + d)
