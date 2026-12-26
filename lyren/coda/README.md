@@ -50,6 +50,7 @@ refusal line (`unsupported <reason>@<offset>`) with no partial JSON on stdout.
 | `i1`..`i32` | `i32`, sign-extended in high bits |
 | `u33`..`u64` | `i64`, zero-extended in high bits |
 | `i33`..`i64` | `i64`, sign-extended in high bits |
+| `f32`, `f64` (strict `float 32`, `float 64`; literals, `+`, `-`, `*`, `/`, `<`, `>`, `<=`, `>=`, `ieee.equal`, `bits.equal`, `bits.{u32,u64,f32,f64}`) | Coda [F1](../../coda/graph/floats.md) `f32` and `f64` (`const`, `fadd`/`fsub`/`fmul`/`fdiv`, `feq`/`flt`/`fle`, `bits`/`from_bits`); flat-memory loads/stores round-trip through `bits`/`from_bits`; Program mode formats finite, subnormal, `-0`, `inf`, `-inf`, and `nan` values matching `lyr exec`. `float 16`, `float 128`, `fast f32`/`fast f64`, and `fma` refuse cleanly |
 | Flat tuples and labeled products `(a, b)`, `(x := a, y := b)` | Concatenated words (multiple inputs/results) |
 | Records & `new t` (including constructor clauses `new t with \| ...`) | Flattened field words in declaration order; `new t` without clauses is zero-cost, while `new t with \| ...` lowers each input-head candidate group to an internal Wire v1 function; supports default initializers, field projection `r.x`, and record/`new` patterns |
 | `option t` | `(i32 tag, <t words>)` (`0` = `none` with zeroed payload, `1` = `some`) |
@@ -124,33 +125,37 @@ stored just before, so a shorter range takes loads and stores. These forms are l
    dynamic `log`, string equality/ordering, and `string.view`/`str.len`/`str.get`.
 10. [str_rt.lyr](str_rt.lyr) emits on-demand Wire v1 `rt_str_*` helpers for
     allocation, copying (more than 32 bytes with `copy`), decimal formatting, byte comparison, and spelled printing.
-11. [numerals.lyr](numerals.lyr) parses 64-bit integer literals.
-12. [ops.lyr](ops.lyr) lowers arithmetic, bitwise, shift (with guards), division,
+11. [numerals.lyr](numerals.lyr) parses 64-bit integer literals and dispatches float literals.
+12. [floats.lyr](floats.lyr) lowers strict `f32`/`f64` literals (rounding once via [literals.lyr](../interpret/literals.lyr)), arithmetic, ordering, `ieee.equal`/`bits.equal`, `bits.*`, and conversions to Wire v1 F1 instructions.
+13. [ops.lyr](ops.lyr) lowers arithmetic, bitwise, shift (with guards), division,
     comparison, logical and conversion operations.
-13. [bounded.lyr](bounded.lyr) lowers `checked`/`overflowing`/`saturating` arithmetic
+14. [bounded.lyr](bounded.lyr) lowers `checked`/`overflowing`/`saturating` arithmetic
     and plain-literal `log "..."`.
-14. [adts.lyr](adts.lyr) lowers zero fillers, `option`, `result`, sums,
+15. [adts.lyr](adts.lyr) lowers zero fillers, `option`, `result`, sums,
     records (with default initializers), projections and pattern classification.
-15. [effects.lyr](effects.lyr) lowers single-payload catchable `fail e`,
+16. [effects.lyr](effects.lyr) lowers single-payload catchable `fail e`,
     `with attempt` / `with (attempt E)` / `let _ := with attempt;`, `x?`, and
     tagged-return calling/propagation conventions.
-16. [matches.lyr](matches.lyr) lowers patterns and `match` expressions.
-17. [closures.lyr](closures.lyr) collects captures and lowers lambdas, first-class
+17. [matches.lyr](matches.lyr) lowers patterns and `match` expressions.
+18. [closures.lyr](closures.lyr) collects captures and lowers lambdas, first-class
     function references, partial/over-applications, and closure dispatch calls.
-18. [closure_emit.lyr](closure_emit.lyr) emits lifted `cl_<id>` closures,
+19. [closure_emit.lyr](closure_emit.lyr) emits lifted `cl_<id>` closures,
     partial-application wrappers, and `cl_apply_<d>` dispatchers.
-19. [expressions.lyr](expressions.lyr) lowers expressions, sequences, `let`
+20. [expressions.lyr](expressions.lyr) lowers expressions, sequences, `let`
     bindings, tuples, calls and tail calls.
-20. [unions.lyr](unions.lyr) lowers anonymous sums `(a | b)` (`inl`/`inr`),
+21. [unions.lyr](unions.lyr) lowers anonymous sums `(a | b)` (`inl`/`inr`),
     copies of values that hold flat-memory arrays, and nominal types with
     constructor clauses.
-21. [program_print.lyr](program_print.lyr) checks printable Program-mode types
-    and emits CFG/SSA value-printing IR for scalars, `string`/`str`, tuples,
-    labeled products, `new t` (including constructor clauses), records, record
-    families, `option`, `result`, `(a | b)`, and copy sums.
-22. [program.lyr](program.lyr) implements Program mode (`P`), entry validation,
+22. [program_print.lyr](program_print.lyr) checks printable Program-mode types
+    and emits CFG/SSA value-printing IR for scalars (including `f32`/`f64`),
+    `string`/`str`, tuples, labeled products, `new t` (including constructor
+    clauses), records, record families, `option`, `result`, `(a | b)`, and copy
+    sums.
+23. [float_rt.lyr](float_rt.lyr) emits on-demand memory-free Wire v1 `rt_f32`
+    and `rt_f64` formatting helpers for Program mode.
+24. [program.lyr](program.lyr) implements Program mode (`P`), entry validation,
     and Wire v1 runtime helper and `main` wrapper emission.
-23. [main.lyr](main.lyr) is the filter entry point.
+25. [main.lyr](main.lyr) is the filter entry point.
 
 [properties.lyr](properties.lyr) comes before the builder. It lists what this filter
 relies on beyond a form. A node, a builtin, a type or an effect that it does not know is

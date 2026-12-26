@@ -1,0 +1,328 @@
+// Wire v1 runtime helpers for Program-mode f32 and f64 formatting in next_coda.
+//
+// Emits `rt_f32` (bit 65536, rt_id 17) and `rt_f64` (bit 131072, rt_id 18) on
+// demand. Both use only `bits`, integer ops, `write`, `rt_u32`, and `rt_u64`
+// (no flat memory), matching `lyren/interpret/observe.lyr` byte-for-byte:
+//   - nan, inf, -inf, 0, -0
+//   - exact integers below 2^64 in decimal
+//   - all other finite numbers as exact hexfloat `0x1.<hex>p[+-]<exp>` or
+//     subnormal `0x0.<hex>p-126` / `0x0.<hex>p-1022`.
+
+let coda_emit_float_helpers :=
+  | (b e o f : bytes) (mask : u32) : u32 -> (
+    let _ := match coda_has_bit mask 65536 with
+      | true  -> coda_emit_rt_f32 b e o f
+      | false -> 0;
+    match coda_has_bit mask 131072 with
+      | true  -> coda_emit_rt_f64 b e o f
+      | false -> 0
+  )
+
+// rt_f32(x: f32) -> (): format binary32 matching next_observe.
+let coda_emit_rt_f32 :=
+  | (b e o f : bytes) : u32 -> (
+    let x        := ir_begin_rt e f 1 coda_f32 0 0;
+    let u        := emit_unary  e f op_bits x 0;
+    let sign     := emit_binary e f op_shr_u u (emit_const32 e f 31 0) 0;
+    let exp      := emit_binary e f op_and
+      (emit_binary e f op_shr_u u (emit_const32 e f 23 0) 0)
+      (emit_const32 e f 255 0) 0;
+    let frac     := emit_binary e f op_and u (emit_const32 e f 8388607 0) 0;
+    let spec_blk := ir_new_block e f 0 0 0;
+    let fin_blk  := ir_new_block e f 0 0 0;
+    let hex_blk  := ir_new_i32_block e f 2;
+    let exp_blk  := ir_new_i32_block e f 1;
+    let is_spec  := emit_binary e f op_eq exp (emit_const32 e f 255 0) 0;
+    let _        := ir_end_test e f is_spec spec_blk 0 0 fin_blk 0 0;
+    let _        := coda_emit_flt_special e f spec_blk sign frac;
+    let _        := coda_emit_f32_finite  e f fin_blk  sign exp frac hex_blk exp_blk;
+    let _        := coda_emit_hex32_loop  e f hex_blk  exp_blk;
+    let _        := coda_emit_flt_exp     e f exp_blk;
+    ir_print_rt_func b e o f "rt_f32"
+  )
+
+let coda_emit_f32_finite :=
+  | (e f : bytes) (fin_blk sign exp frac hex_blk exp_blk : u32) : u32 -> (
+    let neg_blk  := ir_new_block e f 0 0 0;
+    let mag_blk  := ir_new_block e f 0 0 0;
+    let zsub_blk := ir_new_block e f 0 0 0;
+    let zero_blk := ir_new_block e f 0 0 0;
+    let sub_blk  := ir_new_block e f 0 0 0;
+    let norm_blk := ir_new_block e f 0 0 0;
+    let _        := ir_enter_block f fin_blk;
+    let _        := ir_end_test e f sign neg_blk 0 0 mag_blk 0 0;
+    let _        := ir_enter_block f neg_blk;
+    let _        := coda_write_byte e f 45 0;
+    let _        := ir_end_jump f mag_blk 0 0;
+    let _        := ir_enter_block f mag_blk;
+    let cs0      := ir_case_start f;
+    let _        := ir_push_case e f 0 zsub_blk 0 0 0;
+    let _        := ir_end_switch f exp cs0 1 norm_blk 0 0;
+    let _        := ir_enter_block f zsub_blk;
+    let cs1      := ir_case_start f;
+    let _        := ir_push_case e f 0 zero_blk 0 0 0;
+    let _        := ir_end_switch f frac cs1 1 sub_blk 0 0;
+    let _        := ir_enter_block f zero_blk;
+    let _        := coda_write_byte e f 48 0;
+    let _        := ir_end_return f 0 0;
+    let _        := ir_enter_block f sub_blk;
+    let _        := coda_print_write_text e f "0x0." 0 0;
+    let sh       := emit_binary e f op_shl frac (emit_const32 e f 9 0) 0;
+    let svl      := coda_pair_vl e f sh (emit_const32 e f (0 - 126) 0);
+    let _        := ir_end_jump f hex_blk svl 2;
+    coda_emit_f32_normal e f norm_blk exp frac hex_blk exp_blk
+  )
+
+let coda_emit_f32_normal :=
+  | (e f : bytes) (norm_blk exp frac hex_blk exp_blk : u32) : u32 -> (
+    let chk_blk  := ir_new_block e f 0 0 0;
+    let big_blk  := ir_new_block e f 0 0 0;
+    let sm_blk   := ir_new_block e f 0 0 0;
+    let ex_blk   := ir_new_block e f 0 0 0;
+    let nhex_blk := ir_new_block e f 0 0 0;
+    let ndot_blk := ir_new_block e f 0 0 0;
+    let _        := ir_enter_block f norm_blk;
+    let e_val    := emit_binary e f op_sub exp (emit_const32 e f 127 0) 0;
+    let in_int   := emit_binary e f op_lt_u e_val (emit_const32 e f 64 0) 0;
+    let _        := ir_end_test e f in_int chk_blk 0 0 nhex_blk 0 0;
+    let _        := ir_enter_block f chk_blk;
+    let sig      := emit_binary e f op_or frac (emit_const32 e f 8388608 0) 0;
+    let big_e    := emit_binary e f op_lt_u (emit_const32 e f 22 0) e_val 0;
+    let _        := ir_end_test e f big_e big_blk 0 0 sm_blk 0 0;
+    let _        := ir_enter_block f big_blk;
+    let sig64    := emit_unary e f op_extend_u sig 0;
+    let sh64     := emit_unary e f op_extend_u
+      (emit_binary e f op_sub e_val (emit_const32 e f 23 0) 0) 0;
+    let val64    := emit_binary e f op_shl sig64 sh64 0;
+    let _        := emit_rt_call e f 4 val64 0;
+    let _        := ir_end_return f 0 0;
+    let _        := ir_enter_block f sm_blk;
+    let rem_sh   := emit_binary e f op_add e_val (emit_const32 e f 9 0) 0;
+    let lost     := emit_binary e f op_shl frac rem_sh 0;
+    let cs       := ir_case_start f;
+    let _        := ir_push_case e f 0 ex_blk 0 0 0;
+    let _        := ir_end_switch f lost cs 1 nhex_blk 0 0;
+    let _        := ir_enter_block f ex_blk;
+    let rsh      := emit_binary e f op_sub (emit_const32 e f 23 0) e_val 0;
+    let val32    := emit_binary e f op_shr_u sig rsh 0;
+    let _        := emit_rt_call e f 2 val32 0;
+    let _        := ir_end_return f 0 0;
+    let _        := ir_enter_block f nhex_blk;
+    let _        := coda_print_write_text e f "0x1" 0 0;
+    let evl      := ir_vlist_push e f e_val 0;
+    let cs2      := ir_case_start f;
+    let _        := ir_push_case e f 0 exp_blk evl 1 0;
+    let _        := ir_end_switch f frac cs2 1 ndot_blk 0 0;
+    let _        := ir_enter_block f ndot_blk;
+    let _        := coda_write_byte e f 46 0;
+    let nsh      := emit_binary e f op_shl frac (emit_const32 e f 9 0) 0;
+    ir_end_jump f hex_blk (coda_pair_vl e f nsh e_val) 2
+  )
+
+let coda_emit_hex32_loop :=
+  | (e f : bytes) (hex_blk exp_blk : u32) : u32 -> (
+    let step_blk := ir_new_block e f 0 0 0;
+    let next_blk := ir_new_block e f 0 0 0;
+    let _        := ir_enter_block     f hex_blk;
+    let w        := ir_blk_args_vstart f hex_blk;
+    let e_val    := w + 1;
+    let evl      := ir_vlist_push e f e_val 0;
+    let cs       := ir_case_start f;
+    let _        := ir_push_case e f 0 exp_blk evl 1 0;
+    let _        := ir_end_switch f w cs 1 step_blk 0 0;
+    let _        := ir_enter_block f step_blk;
+    let nib      := emit_binary e f op_shr_u w (emit_const32 e f 28 0) 0;
+    let _        := coda_emit_write_hex e f nib next_blk;
+    let _        := ir_enter_block f next_blk;
+    let w2       := emit_binary e f op_shl w (emit_const32 e f 4 0) 0;
+    ir_end_jump f hex_blk (coda_pair_vl e f w2 e_val) 2
+  )
+
+// rt_f64(x: f64) -> (): format binary64 matching next_observe.
+let coda_emit_rt_f64 :=
+  | (b e o f : bytes) : u32 -> (
+    let x        := ir_begin_rt e f 1 coda_f64 0 0;
+    let u        := emit_unary  e f op_bits x 0;
+    let sign     := emit_unary  e f op_wrap
+      (emit_binary e f op_shr_u u (emit_const64 e f 63 0 0) 0) 0;
+    let exp      := emit_binary e f op_and
+      (emit_unary e f op_wrap
+        (emit_binary e f op_shr_u u (emit_const64 e f 52 0 0) 0) 0)
+      (emit_const32 e f 2047 0) 0;
+    let frac     := emit_binary e f op_and u
+      (emit_const64 e f 4294967295 1048575 0) 0;
+    let frac_nz  := emit_binary e f op_ne frac (emit_const64 e f 0 0 0) 0;
+    let spec_blk := ir_new_block e f 0 0 0;
+    let fin_blk  := ir_new_block e f 0 0 0;
+    let hex_blk  := ir_new_i64_i32_block e f;
+    let exp_blk  := ir_new_i32_block e f 1;
+    let is_spec  := emit_binary e f op_eq exp (emit_const32 e f 2047 0) 0;
+    let _        := ir_end_test e f is_spec spec_blk 0 0 fin_blk 0 0;
+    let _        := coda_emit_flt_special e f spec_blk sign frac_nz;
+    let _        := coda_emit_f64_finite e f fin_blk sign exp frac frac_nz
+      hex_blk exp_blk;
+    let _        := coda_emit_hex64_loop e f hex_blk exp_blk;
+    let _        := coda_emit_flt_exp    e f exp_blk;
+    ir_print_rt_func b e o f "rt_f64"
+  )
+
+let coda_emit_f64_finite :=
+  | (e f : bytes) (fin_blk sign exp frac frac_nz hex_blk exp_blk : u32) : u32 -> (
+    let neg_blk  := ir_new_block e f 0 0 0;
+    let mag_blk  := ir_new_block e f 0 0 0;
+    let zsub_blk := ir_new_block e f 0 0 0;
+    let zero_blk := ir_new_block e f 0 0 0;
+    let sub_blk  := ir_new_block e f 0 0 0;
+    let norm_blk := ir_new_block e f 0 0 0;
+    let _        := ir_enter_block f fin_blk;
+    let _        := ir_end_test e f sign neg_blk 0 0 mag_blk 0 0;
+    let _        := ir_enter_block f neg_blk;
+    let _        := coda_write_byte e f 45 0;
+    let _        := ir_end_jump f mag_blk 0 0;
+    let _        := ir_enter_block f mag_blk;
+    let cs0      := ir_case_start f;
+    let _        := ir_push_case e f 0 zsub_blk 0 0 0;
+    let _        := ir_end_switch f exp cs0 1 norm_blk 0 0;
+    let _        := ir_enter_block f zsub_blk;
+    let _        := ir_end_test e f frac_nz sub_blk 0 0 zero_blk 0 0;
+    let _        := ir_enter_block f zero_blk;
+    let _        := coda_write_byte e f 48 0;
+    let _        := ir_end_return f 0 0;
+    let _        := ir_enter_block f sub_blk;
+    let _        := coda_print_write_text e f "0x0." 0 0;
+    let sh       := emit_binary e f op_shl frac (emit_const64 e f 12 0 0) 0;
+    let svl      := coda_pair_vl e f sh (emit_const32 e f (0 - 1022) 0);
+    let _        := ir_end_jump f hex_blk svl 2;
+    coda_emit_f64_normal e f norm_blk exp frac frac_nz hex_blk exp_blk
+  )
+
+let coda_emit_f64_normal :=
+  | (e f : bytes) (norm_blk exp frac frac_nz hex_blk exp_blk : u32) : u32 -> (
+    let chk_blk  := ir_new_block e f 0 0 0;
+    let big_blk  := ir_new_block e f 0 0 0;
+    let sm_blk   := ir_new_block e f 0 0 0;
+    let ex_blk   := ir_new_block e f 0 0 0;
+    let nhex_blk := ir_new_block e f 0 0 0;
+    let ndot_blk := ir_new_block e f 0 0 0;
+    let _        := ir_enter_block f norm_blk;
+    let e_val    := emit_binary e f op_sub exp (emit_const32 e f 1023 0) 0;
+    let in_int   := emit_binary e f op_lt_u e_val (emit_const32 e f 64 0) 0;
+    let _        := ir_end_test e f in_int chk_blk 0 0 nhex_blk 0 0;
+    let _        := ir_enter_block f chk_blk;
+    let sig      := emit_binary e f op_or frac (emit_const64 e f 0 1048576 0) 0;
+    let big_e    := emit_binary e f op_lt_u (emit_const32 e f 51 0) e_val 0;
+    let _        := ir_end_test e f big_e big_blk 0 0 sm_blk 0 0;
+    let _        := ir_enter_block f big_blk;
+    let sh64     := emit_unary e f op_extend_u
+      (emit_binary e f op_sub e_val (emit_const32 e f 52 0) 0) 0;
+    let val64    := emit_binary e f op_shl sig sh64 0;
+    let _        := emit_rt_call e f 4 val64 0;
+    let _        := ir_end_return f 0 0;
+    let _        := ir_enter_block f sm_blk;
+    let rem_sh   := emit_unary e f op_extend_u
+      (emit_binary e f op_add e_val (emit_const32 e f 12 0) 0) 0;
+    let lost     := emit_binary e f op_shl frac rem_sh 0;
+    let lost_nz  := emit_binary e f op_ne lost (emit_const64 e f 0 0 0) 0;
+    let _        := ir_end_test e f lost_nz nhex_blk 0 0 ex_blk 0 0;
+    let _        := ir_enter_block f ex_blk;
+    let rsh      := emit_unary e f op_extend_u
+      (emit_binary e f op_sub (emit_const32 e f 52 0) e_val 0) 0;
+    let q64      := emit_binary e f op_shr_u sig rsh 0;
+    let _        := emit_rt_call e f 4 q64 0;
+    let _        := ir_end_return f 0 0;
+    let _        := ir_enter_block f nhex_blk;
+    let _        := coda_print_write_text e f "0x1" 0 0;
+    let evl      := ir_vlist_push e f e_val 0;
+    let _        := ir_end_test e f frac_nz ndot_blk 0 0 exp_blk evl 1;
+    let _        := ir_enter_block f ndot_blk;
+    let _        := coda_write_byte e f 46 0;
+    let nsh      := emit_binary e f op_shl frac (emit_const64 e f 12 0 0) 0;
+    ir_end_jump f hex_blk (coda_pair_vl e f nsh e_val) 2
+  )
+
+let coda_emit_hex64_loop :=
+  | (e f : bytes) (hex_blk exp_blk : u32) : u32 -> (
+    let step_blk := ir_new_block e f 0 0 0;
+    let next_blk := ir_new_block e f 0 0 0;
+    let _        := ir_enter_block     f hex_blk;
+    let w        := ir_blk_args_vstart f hex_blk;
+    let e_val    := w + 1;
+    let w_nz     := emit_binary e f op_ne w (emit_const64 e f 0 0 0) 0;
+    let evl      := ir_vlist_push e f e_val 0;
+    let _        := ir_end_test e f w_nz step_blk 0 0 exp_blk evl 1;
+    let _        := ir_enter_block f step_blk;
+    let nib      := emit_unary e f op_wrap
+      (emit_binary e f op_shr_u w (emit_const64 e f 60 0 0) 0) 0;
+    let _        := coda_emit_write_hex e f nib next_blk;
+    let _        := ir_enter_block f next_blk;
+    let w2       := emit_binary e f op_shl w (emit_const64 e f 4 0 0) 0;
+    ir_end_jump f hex_blk (coda_pair_vl e f w2 e_val) 2
+  )
+
+// Shared helpers for nan/inf, hex digit emission, and p[+-]exp printing.
+let coda_emit_flt_special :=
+  | (e f : bytes) (spec_blk sign frac_flag : u32) : u32 -> (
+    let nan_blk  := ir_new_block e f 0 0 0;
+    let inf_blk  := ir_new_block e f 0 0 0;
+    let ineg_blk := ir_new_block e f 0 0 0;
+    let ipos_blk := ir_new_block e f 0 0 0;
+    let _        := ir_enter_block f spec_blk;
+    let cs       := ir_case_start f;
+    let _        := ir_push_case e f 0 inf_blk 0 0 0;
+    let _        := ir_end_switch f frac_flag cs 1 nan_blk 0 0;
+    let _        := ir_enter_block f nan_blk;
+    let _        := coda_print_write_text e f "nan" 0 0;
+    let _        := ir_end_return f 0 0;
+    let _        := ir_enter_block f inf_blk;
+    let _        := ir_end_test e f sign ineg_blk 0 0 ipos_blk 0 0;
+    let _        := ir_enter_block f ineg_blk;
+    let _        := coda_write_byte e f 45 0;
+    let _        := ir_end_jump f ipos_blk 0 0;
+    let _        := ir_enter_block f ipos_blk;
+    let _        := coda_print_write_text e f "inf" 0 0;
+    ir_end_return f 0 0
+  )
+
+let coda_emit_write_hex :=
+  | (e f : bytes) (nib next_blk : u32) : u32 -> (
+    let dig_blk := ir_new_block e f 0 0 0;
+    let let_blk := ir_new_block e f 0 0 0;
+    let is_dig  := emit_binary e f op_lt_u nib (emit_const32 e f 10 0) 0;
+    let _       := ir_end_test e f is_dig dig_blk 0 0 let_blk 0 0;
+    let _       := ir_enter_block f dig_blk;
+    let _       := emit_write e f
+      (emit_binary e f op_add nib (emit_const32 e f 48 0) 0) 0;
+    let _       := ir_end_jump f next_blk 0 0;
+    let _       := ir_enter_block f let_blk;
+    let _       := emit_write e f
+      (emit_binary e f op_add nib (emit_const32 e f 87 0) 0) 0;
+    ir_end_jump f next_blk 0 0
+  )
+
+let coda_emit_flt_exp :=
+  | (e f : bytes) (exp_blk : u32) : u32 -> (
+    let pos_blk := ir_new_block e f 0 0 0;
+    let neg_blk := ir_new_block e f 0 0 0;
+    let _       := ir_enter_block     f exp_blk;
+    let e_val   := ir_blk_args_vstart f exp_blk;
+    let _       := coda_write_byte e f 112 0;
+    let c0      := emit_const32 e f 0 0;
+    let is_neg  := emit_binary e f op_lt_s e_val c0 0;
+    let _       := ir_end_test e f is_neg neg_blk 0 0 pos_blk 0 0;
+    let _       := ir_enter_block f pos_blk;
+    let _       := coda_write_byte e f 43 0;
+    let _       := emit_rt_call e f 2 e_val 0;
+    let _       := ir_end_return f 0 0;
+    let _       := ir_enter_block f neg_blk;
+    let _       := coda_write_byte e f 45 0;
+    let _       := emit_rt_call e f 2 (emit_binary e f op_sub c0 e_val 0) 0;
+    ir_end_return f 0 0
+  )
+
+let coda_pair_vl :=
+  | (e f : bytes) (a bv : u32) : u32 -> (
+    let vl := ir_vlist_start f;
+    let _  := ir_vlist_push e f a  0;
+    let _  := ir_vlist_push e f bv 0;
+    vl
+  )

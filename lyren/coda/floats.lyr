@@ -1,0 +1,245 @@
+// IEEE 754 f32 and f64 lowering to Coda Wire v1 profile F1.
+//
+// Strict f32 (type_f32, first = 0) lowers to Wire v1 "f32" (binary32).
+// Strict f64 (type_f64, first = 0) lowers to Wire v1 "f64" (binary64).
+// Fast float contracts (fast f32, fast f64), float 16, float 128, and fma
+// stay outside Wire v1 F1 and are refused cleanly.
+//
+// Float numerals are rounded once from their exact rational value using
+// lyren/interpret/literals.lyr, matching the reference evaluator bit-for-bit.
+
+let flt_work_limit := 1000000
+
+// Emit a Coda F1 constant for a numeral node at strict f32 or f64 type ty.
+let lower_float_numeral :=
+  | (b e f : bytes) (node ty at : u32) : u32 -> (
+    let word := match coda_is_f32 e ty with
+      | true  -> 58
+      | false -> 59;
+    lower_float_numeral_word b e f node word at
+  )
+
+let lower_float_numeral_word :=
+  | (b e f : bytes) (node word at : u32) : u32 -> (
+    let number := unsigned_number b node;
+    let start  := node_start b number;
+    let width  := node_end b number - start;
+    let _      := store_word f flt_word_off word;
+    let _      := store_word f flt_err_off  0;
+    let _      := match long_work f (width * width / 32) start with
+      | true  -> read_literal b f node number
+      | false -> 0;
+    match load_word f flt_err_off with
+      | 0 -> (
+        let lo := load_word f flt_lo_off;
+        let hi := load_word f flt_hi_off;
+        match word with
+          | 58 -> emit_const_f32 e f lo    at
+          | _  -> emit_const_f64 e f lo hi at
+      )
+      | _ -> exhausted e limit_steps at
+  )
+
+// Callbacks required by lyren/interpret/literals.lyr.
+let float_shape :=
+  | (word : u32) : (u32, u32) -> match word with
+    | 58 -> (8,  24)
+    | _  -> (11, 53)
+
+let long_work :=
+  | (f : bytes) (count at : u32) : bool -> (
+    let used := load_word f flt_work_off + count / 25 + 1;
+    let _    := store_word f flt_work_off used;
+    match flt_work_limit < used with
+      | true  -> (
+        let _ := store_word f flt_err_off 1;
+        false
+      )
+      | false -> load_word f flt_err_off = 0
+  )
+
+let new_literal :=
+  | (b f : bytes) (numeral : u32) (words : (u32, u32, u32, u32))
+    (exponent : u32) : u32 -> (
+    let (high, second, third, last) := words;
+    let low  := jammed second (jammed third last);
+    let word := load_word f flt_word_off;
+    let kept := match true with
+      | _ when exponent < one_exponent - 20000 -> one_exponent - 20000
+      | _ when one_exponent + 20000 < exponent -> one_exponent + 20000
+      | _                                      -> exponent;
+    let (exponents, _) := float_shape word;
+    let one            := float_offset + power_of_two (exponents - 1) - 1;
+    let (upper, under) := match high with
+      | 0 -> (0, 0)
+      | _ -> rounded_words word high low (one + kept - one_exponent);
+    let sign := match node_kind b numeral = tree_prefix with
+      | true  -> 2147483648
+      | false -> 0;
+    let (lowest, highest) := match word with
+      | 58 -> (under + sign, 0)
+      | _  -> (under, upper + sign);
+    let _ := store_word f flt_lo_off lowest;
+    store_word f flt_hi_off highest
+  )
+
+// Lower float arithmetic: +, -, *, /.
+let lower_float_arith :=
+  | (b e f : bytes) (left right op at : u32) : (u32, u32) -> (
+    let fop := match op with
+      | 3 -> op_fadd
+      | 4 -> op_fsub
+      | 5 -> op_fmul
+      | _ -> op_fdiv;
+    let vl := lower_scalar b e f left  at;
+    let vr := lower_scalar b e f right at;
+    ir_vlist_one e f (emit_binary e f fop vl vr at) at
+  )
+
+// Lower float division `/`.
+let lower_fdiv :=
+  | (b e f : bytes) (node left right at : u32) : (u32, u32) -> (
+    let ty := coda_node_type b e node;
+    match coda_is_float e ty with
+      | false -> (unsupported e missing_expression at, 0)
+      | true  -> lower_float_arith b e f left right op_fdiv at
+  )
+
+// Lower float ordering comparisons: mode 0 (<), 1 (>), 2 (<=), 3 (>=).
+// Uses flt and fle directly so unordered (NaN) comparisons always return 0.
+let lower_float_order :=
+  | (b e f : bytes) (left right mode at : u32) : (u32, u32) -> (
+    let vl  := lower_scalar b e f left  at;
+    let vr  := lower_scalar b e f right at;
+    let res := match mode with
+      | 0 -> emit_binary e f op_flt vl vr at
+      | 1 -> emit_binary e f op_flt vr vl at
+      | 2 -> emit_binary e f op_fle vl vr at
+      | _ -> emit_binary e f op_fle vr vl at;
+    ir_vlist_one e f res at
+  )
+
+// Lower `ieee.equal`, `bits.equal`, and `bits.{u32,u64,f32,f64}`.
+let lower_float_select :=
+  | (b e f : bytes) (node head arg at : u32) : (u32, u32) -> (
+    let target := bits_target b head;
+    match true with
+      | _ when spells_relation b head -> lower_float_relation b e f node head arg at
+      | _ when 0 < target             -> lower_float_bits b e f target arg at
+      | _ -> (unsupported e missing_expression at, 0)
+  )
+
+let lower_float_relation :=
+  | (b e f : bytes) (node head arg at : u32) : (u32, u32) -> (
+    let right := match arg with
+      | 0 -> 0
+      | _ -> next_sibling b arg;
+    let lt := match arg with
+      | 0 -> 0
+      | _ -> coda_unloan e (coda_node_type b e arg);
+    let ty := match lt with
+      | 0 -> match right with
+        | 0 -> 0
+        | _ -> coda_unloan e (coda_node_type b e right)
+      | _ -> lt;
+    match true with
+      | _ when right = 0                   -> (unsupported e missing_expression at, 0)
+      | _ when 0 < next_sibling b right    -> (unsupported e missing_expression at, 0)
+      | _ when opposite (coda_is_float e ty) -> (unsupported e missing_expression at, 0)
+      | _ -> (
+        let (vx, vy) := match node_detail b node = call_piped with
+          | true  -> (
+            let second := lower_scalar b e f right at;
+            let first  := lower_scalar b e f arg   at;
+            (first, second)
+          )
+          | false -> (
+            let first  := lower_scalar b e f arg   at;
+            let second := lower_scalar b e f right at;
+            (first, second)
+          );
+        let res := match word_code b (first_child b head) = word_ieee with
+          | true  -> emit_binary e f op_feq vx vy at
+          | false -> (
+            let bx := emit_unary e f op_bits vx at;
+            let by := emit_unary e f op_bits vy at;
+            emit_binary e f op_eq bx by at
+          );
+        ir_vlist_one e f res at
+      )
+  )
+
+let lower_float_bits :=
+  | (b e f : bytes) (target arg at : u32) : (u32, u32) -> match true with
+    | _ when arg = 0                -> (unsupported e missing_expression at, 0)
+    | _ when 0 < next_sibling b arg -> (unsupported e missing_expression at, 0)
+    | _ -> (
+      let whole := unwrapped b arg;
+      let v     := match numeral_node b whole with
+        | false -> lower_scalar b e f arg at
+        | true  -> match target with
+          | 6  -> lower_float_numeral_word b e f whole 58 at
+          | 28 -> lower_float_numeral_word b e f whole 59 at
+          | 58 -> lower_int_numeral b e f whole (prim type_u32) at
+          | _  -> lower_int_numeral b e f whole (later_scalar type_u64) at;
+      let op := match target with
+        | 6  -> op_bits
+        | 28 -> op_bits
+        | _  -> op_from_bits;
+      ir_vlist_one e f (emit_unary e f op v at) at
+    )
+
+// Lower float scalar constructor or conversion (`f32 e`, `f64 e`, aliases).
+let lower_float_convert :=
+  | (b e f : bytes) (dst_ty argument at : u32) : (u32, u32) -> (
+    let whole := unwrapped b argument;
+    match true with
+      | _ when argument = 0                -> (unsupported e missing_expression at, 0)
+      | _ when 0 < next_sibling b argument -> (unsupported e missing_expression at, 0)
+      | _ when numeral_node b whole ->
+        ir_vlist_one e f (lower_float_numeral b e f whole dst_ty at) at
+      | _ -> (
+        let src_ty := coda_unloan e (coda_node_type b e argument);
+        let dst_k  := match coda_is_f32 e dst_ty with
+          | true  -> coda_f32
+          | false -> coda_f64;
+        match true with
+          | _ when coda_same_type e src_ty dst_ty -> lower_expr b e f argument false
+          | _ when coda_is_f32 e src_ty -> (
+            let v := lower_scalar b e f argument at;
+            ir_vlist_one e f (emit_unary e f op_widen v at) at
+          )
+          | _ when coda_is_f64 e src_ty -> (
+            let v := lower_scalar b e f argument at;
+            ir_vlist_one e f (emit_unary e f op_narrow v at) at
+          )
+          | _ when coda_is_int e src_ty -> (
+            let v  := lower_scalar b e f argument at;
+            let op := match coda_int_signed e src_ty with
+              | true  -> op_from_s
+              | false -> op_from_u;
+            ir_vlist_one e f (emit_typed_unary e f op dst_k v at) at
+          )
+          | _ -> (unsupported e missing_expression at, 0)
+      )
+  )
+
+// Lower float-to-integer conversion for full 32-bit or 64-bit integer targets.
+let lower_float_to_int :=
+  | (b e f : bytes) (dst_ty argument at : u32) : (u32, u32) -> (
+    let width := coda_int_width e dst_ty;
+    match width = 32 with
+      | true  -> lower_float_to_int_emit b e f dst_ty coda_i32 argument at
+      | false -> match width = 64 with
+        | true  -> lower_float_to_int_emit b e f dst_ty coda_i64 argument at
+        | false -> (unsupported e missing_expression at, 0)
+  )
+
+let lower_float_to_int_emit :=
+  | (b e f : bytes) (dst_ty dst_k argument at : u32) : (u32, u32) -> (
+    let v  := lower_scalar b e f argument at;
+    let op := match coda_int_signed e dst_ty with
+      | true  -> op_to_s
+      | false -> op_to_u;
+    ir_vlist_one e f (emit_typed_unary e f op dst_k v at) at
+  )
