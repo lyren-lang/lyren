@@ -1,0 +1,416 @@
+// Pre-pass P2 eligibility analysis for next_coda.
+//
+// Walks exported signatures, declaration types, expressions, lambdas, captures,
+// and partial/over-applications before lowering begins to record every arrow
+// type that must use closed defunctionalization instead of P2 `ref`/`call_ref`:
+//   - Any arrow type crossing an exported module boundary (P2 G10).
+//   - Any arrow type stored in flat memory (`cell`, `box`, `array`, `slice`,
+//     `vector`, recursive `sum_handle`, closure capture env, or partial env).
+//   - Any arrow type used with non-uniform curried arity (mixed arity lambdas,
+//     partial or over-applied indirect calls, or first-class references to
+//     curried declarations whose declared arity differs from full arrow arity).
+//
+// Never emits refusal verdicts so normal lowering reports exact source offsets.
+
+let p2_analyze_module :=
+  | (b e o f : bytes) (first : u32) (prog : bool) : u32 -> (
+    let _ := p2_reset f;
+    let _ := match prog with
+      | true  -> 0
+      | false -> p2_scan_exports b e o f first;
+    p2_scan_decls b e f first
+  )
+
+let p2_reset :=
+  | (f : bytes) : u32 -> (
+    let _ := store_word f p2_defunc_count_off  0;
+    let _ := store_word f p2_sig_count_off     0;
+    let _ := store_word f p2_sig_type_used_off 0;
+    let _ := store_word f p2_trap_count_off    0;
+    store_word f p2_visit_count_off 0
+  )
+
+let p2_scan_exports :=
+  | (b e o f : bytes) (node : u32) : u32 -> match node with
+    | 0 -> 0
+    | _ -> (
+      let name  := coda_bound_name b node;
+      let found := match selects b name with
+        | true  -> 0
+        | false -> find_declaration b e name;
+      let _ := match found with
+        | 0 -> 0
+        | _ -> match out_decl_exported o (found - 1) with
+          | false -> 0
+          | true  -> p2_scan_one_export b e f (found - 1);
+      p2_scan_exports b e o f (next_sibling b node)
+    )
+
+let p2_scan_one_export :=
+  | (b e f : bytes) (index : u32) : u32 -> (
+    let kind := declaration_kind e index;
+    let dty  := resolve e (declaration_type e index);
+    match kind with
+      | 2 -> (
+        let arity := cl_decl_arity b e index;
+        match arity with
+          | 0 -> p2_scan_type e f dty true 64
+          | _ -> p2_scan_export_fn e f dty arity
+      )
+      | 3 -> p2_scan_type e f dty true 64
+      | _ -> 0
+  )
+
+let p2_scan_export_fn :=
+  | (e f : bytes) (ty k : u32) : u32 -> (
+    let t := resolve e ty;
+    match true with
+      | _ when k = 0 -> p2_scan_type e f t true 64
+      | _ when opposite (type_kind e t = type_arrow) -> p2_scan_type e f t true 64
+      | _ -> (
+        let _ := p2_scan_type e f (type_first e t) true 64;
+        let _ := match k with
+          | 1 -> p2_scan_effect_payloads e f (names_of (type_effects e t))
+          | _ -> 0;
+        p2_scan_export_fn e f (type_second e t) (k - 1)
+      )
+  )
+
+let p2_scan_effect_payloads :=
+  | (e f : bytes) (names : u32) : u32 -> match names with
+    | 0 -> 0
+    | _ -> (
+      let name := first_name e names;
+      let _    := match is_payload name with
+        | true  -> p2_scan_type e f (resolve e (named_payload name)) true 64
+        | false -> 0;
+      p2_scan_effect_payloads e f (later_names e names)
+    )
+
+let p2_scan_decls :=
+  | (b e f : bytes) (node : u32) : u32 -> match node with
+    | 0 -> 0
+    | _ -> (
+      let name  := coda_bound_name b node;
+      let found := match selects b name with
+        | true  -> 0
+        | false -> find_declaration b e name;
+      let _ := match found with
+        | 0 -> 0
+        | _ -> p2_scan_one_decl b e f (found - 1);
+      p2_scan_decls b e f (next_sibling b node)
+    )
+
+let p2_scan_one_decl :=
+  | (b e f : bytes) (index : u32) : u32 -> (
+    let kind := declaration_kind  e index;
+    let dty  := resolve e (declaration_type e index);
+    let val  := declaration_value e index;
+    let _    := p2_scan_type e f dty false 64;
+    match kind with
+      | 1 when coda_is_sealed_nominal e index ->
+        p2_scan_expr_list b e f (first_child b val)
+      | 2 -> (
+        let clause := only_clause b val;
+        match clause with
+          | 0 -> p2_scan_expr_list b e f (first_child b val)
+          | _ -> p2_scan_expr_list b e f (first_child b clause)
+      )
+      | 3 -> p2_scan_expr b e f val
+      | _ -> 0
+  )
+
+let p2_scan_expr :=
+  | (b e f : bytes) (node : u32) : u32 -> match node with
+    | 0 -> 0
+    | _ -> (
+      let ty := coda_node_type b e node;
+      let _  := match ty with
+        | 0 -> 0
+        | _ -> p2_scan_type e f ty false 64;
+      match node_kind b node with
+        | 15 -> 0
+        | 19 -> 0
+        | 17 -> (
+          let subj := first_child b node;
+          let arms := next_sibling b subj;
+          let _    := p2_scan_expr b e f subj;
+          p2_scan_expr_list b e f (first_child b arms)
+        )
+        | 12 -> p2_scan_lambda b e f node ty
+        | 7  -> p2_scan_apply  b e f node
+        | 1  -> p2_scan_name   b e f node
+        | _  -> p2_scan_expr_list b e f (first_child b node)
+    )
+
+let p2_scan_expr_list :=
+  | (b e f : bytes) (child : u32) : u32 -> match child with
+    | 0 -> 0
+    | _ -> (
+      let _ := p2_scan_expr b e f child;
+      p2_scan_expr_list b e f (next_sibling b child)
+    )
+
+let p2_scan_lambda :=
+  | (b e f : bytes) (lam ty : u32) : u32 -> (
+    let clause := only_clause b lam;
+    match true with
+      | _ when clause = 0 -> p2_scan_expr_list b e f (first_child b lam)
+      | _ when opposite (type_kind e ty = type_arrow) ->
+        p2_scan_expr_list b e f (first_child b lam)
+      | _ -> (
+        let pats  := first_child b (first_child b clause);
+        let arity := cl_count_siblings b pats;
+        let _     := match arity = p2_arrow_arity e ty with
+          | true  -> 0
+          | false -> p2_mark_defunc e f ty;
+        let _ := p2_scan_caps b e f lam (clause_body b clause);
+        p2_scan_expr_list b e f (first_child b clause)
+      )
+  )
+
+let p2_scan_caps :=
+  | (b e f : bytes) (lam node : u32) : u32 -> match node with
+    | 0 -> 0
+    | _ -> match node_kind b node with
+      | 1  -> match marked_meaning e node with
+        | means_local binder -> match cl_in_subtree b (first_child b lam) binder with
+          | true  -> 0
+          | false -> (
+            let bty := coda_node_type b e binder;
+            let ty  := match bty with
+              | 0 -> coda_node_type b e node
+              | _ -> bty;
+            p2_scan_type e f ty true 64
+          )
+        | means_declared _ -> 0
+        | means_prelude    -> 0
+        | means_nothing    -> 0
+      | 15 -> 0
+      | 19 -> 0
+      | _  -> p2_scan_caps_list b e f lam (first_child b node)
+
+let p2_scan_caps_list :=
+  | (b e f : bytes) (lam child : u32) : u32 -> match child with
+    | 0 -> 0
+    | _ -> (
+      let _ := p2_scan_caps b e f lam child;
+      p2_scan_caps_list b e f lam (next_sibling b child)
+    )
+
+let p2_scan_apply :=
+  | (b e f : bytes) (node : u32) : u32 -> (
+    let head  := first_child b node;
+    let arg   := next_sibling b head;
+    let arg_n := cl_count_siblings b arg;
+    let found := p2_direct_decl_fn b e head;
+    match found with
+      | 0 -> (
+        let _ := match p2_is_indirect_head b e head with
+          | false -> 0
+          | true  -> (
+            let hty := coda_unloan e (coda_node_type b e head);
+            match type_kind e hty = type_arrow with
+              | false -> 0
+              | true  -> match arg_n = p2_arrow_arity e hty with
+                | true  -> 0
+                | false -> p2_mark_defunc e f hty
+          );
+        p2_scan_expr_list b e f head
+      )
+      | _ -> (
+        let index := found - 1;
+        let dty   := resolve e (declaration_type e index);
+        let arity := cl_decl_arity b e index;
+        let _     := match true with
+          | _ when arity = 0 -> 0
+          | _ when arg_n < arity -> (
+            let _      := p2_scan_arrow_domains e f dty arg_n;
+            let rem_ty := cl_arrow_after e dty arg_n;
+            match true with
+              | _ when rem_ty = 0 -> 0
+              | _ when arity - arg_n = p2_arrow_arity e rem_ty -> 0
+              | _ -> p2_mark_defunc e f rem_ty
+          )
+          | _ when arity < arg_n -> (
+            let rem_ty := cl_arrow_after e dty arity;
+            match true with
+              | _ when rem_ty = 0 -> 0
+              | _ when arg_n - arity = p2_arrow_arity e rem_ty -> 0
+              | _ -> p2_mark_defunc e f rem_ty
+          )
+          | _ -> 0;
+        p2_scan_expr_list b e f arg
+      )
+  )
+
+let p2_direct_decl_fn :=
+  | (b e : bytes) (head : u32) : u32 -> match node_kind b head = tree_name with
+    | false -> 0
+    | true  -> match marked_meaning e head with
+      | means_declared index -> match declaration_kind e index = 2 with
+        | true  -> index + 1
+        | false -> 0
+      | means_local _ -> 0
+      | means_prelude -> 0
+      | means_nothing -> 0
+
+let p2_is_indirect_head :=
+  | (b e : bytes) (head : u32) : bool -> match true with
+    | _ when cl_is_prelude_select b e head        -> false
+    | _ when opposite (node_kind b head = tree_name) -> true
+    | _ -> match marked_meaning e head with
+      | means_local _    -> true
+      | means_declared _ -> false
+      | means_prelude    -> false
+      | means_nothing    -> false
+
+let p2_scan_name :=
+  | (b e f : bytes) (node : u32) : u32 -> match marked_meaning e node with
+    | means_declared index -> match declaration_kind e index = 2 with
+      | false -> 0
+      | true  -> (
+        let dty   := resolve e (declaration_type e index);
+        let arity := cl_decl_arity b e index;
+        match true with
+          | _ when arity = 0                    -> 0
+          | _ when arity = p2_arrow_arity e dty -> 0
+          | _                                   -> p2_mark_defunc e f dty
+      )
+    | means_local _ -> 0
+    | means_prelude -> 0
+    | means_nothing -> 0
+
+let p2_scan_type :=
+  | (e f : bytes) (ty : u32) (in_heap : bool) (depth : u32) : u32 -> (
+    let t := resolve e ty;
+    match true with
+      | _ when t = 0     -> 0
+      | _ when depth = 0 -> 0
+      | _ -> match type_kind e t with
+        | 6  -> match 0 < fields_of e t with
+          | true  -> p2_scan_fields e f (fields_of e t) in_heap (depth - 1)
+          | false -> p2_scan_type e f (type_second e t) in_heap (depth - 1)
+        | 7  -> p2_scan_type e f (type_first e t) in_heap (depth - 1)
+        | 8  -> p2_scan_type e f (type_first e t) in_heap (depth - 1)
+        | 9  -> p2_scan_type e f (type_first e t) in_heap (depth - 1)
+        | 10 -> (
+          let _ := match in_heap with
+            | true  -> p2_mark_defunc e f t
+            | false -> 0;
+          let _ := p2_scan_type e f (type_first  e t) in_heap (depth - 1);
+          p2_scan_type e f (type_second e t) in_heap (depth - 1)
+        )
+        | 15 -> p2_scan_type e f (type_first e t) true (depth - 1)
+        | 28 -> p2_scan_type e f (type_first e t) true (depth - 1)
+        | 29 -> p2_scan_type e f (type_first e t) true (depth - 1)
+        | 30 -> p2_scan_type e f (type_first e t) true (depth - 1)
+        | 33 -> (
+          let _ := p2_scan_type e f (type_first  e t) in_heap (depth - 1);
+          p2_scan_type e f (type_second e t) in_heap (depth - 1)
+        )
+        | 43 -> p2_scan_sum e f t in_heap (depth - 1)
+        | 44 -> (
+          let _ := p2_scan_type e f (type_first e t) in_heap (depth - 1);
+          p2_scan_type e f (type_second e t) in_heap (depth - 1)
+        )
+        | 46 -> p2_scan_type e f (type_first e t) true (depth - 1)
+        | _  -> 0
+  )
+
+let p2_scan_fields :=
+  | (e f : bytes) (field : u32) (in_heap : bool) (depth : u32) : u32 ->
+    match field with
+      | 0 -> 0
+      | _ -> (
+        let _ := p2_scan_type e f (field_type e field) in_heap depth;
+        p2_scan_fields e f (next_field e field) in_heap depth
+      )
+
+let p2_scan_sum :=
+  | (e f : bytes) (t : u32) (in_heap : bool) (depth : u32) : u32 -> (
+    let index := type_second e t;
+    match true with
+      | _ when family_record e index ->
+        p2_scan_fields e f (fields_of e t) in_heap depth
+      | _ when sum_shape e index = sum_handle -> (
+        let _ := p2_scan_type e f (type_first e t) true depth;
+        match p2_visit_seen f index 0 (load_word f p2_visit_count_off) with
+          | true  -> 0
+          | false -> (
+            let _ := p2_visit_add f index;
+            p2_scan_ctors e f index (first_constructor e index) true depth
+          )
+      )
+      | _ when sum_shape e index = sum_inline -> (
+        let _ := p2_scan_type e f (type_first e t) in_heap depth;
+        p2_scan_ctors e f index (first_constructor e index) in_heap depth
+      )
+      | _ -> 0
+  )
+
+let p2_visit_seen :=
+  | (f : bytes) (idx i n : u32) : bool -> match i < n with
+    | false -> false
+    | true  -> match load_word f (p2_visit_base + i * 4) = idx with
+      | true  -> true
+      | false -> p2_visit_seen f idx (i + 1) n
+
+let p2_visit_add :=
+  | (f : bytes) (idx : u32) : u32 -> (
+    let n := load_word f p2_visit_count_off;
+    match n < p2_visit_limit with
+      | false -> 0
+      | true  -> (
+        let _ := store_word f (p2_visit_base + n * 4) idx;
+        store_word f p2_visit_count_off (n + 1)
+      )
+  )
+
+let p2_scan_ctors :=
+  | (e f : bytes) (index ctor : u32) (in_heap : bool) (depth : u32) : u32 ->
+    match ctor with
+      | 0 -> 0
+      | _ -> (
+        let cty := resolve e (declaration_type e ctor);
+        let _   := match type_kind e cty = type_arrow with
+          | false -> 0
+          | true  -> p2_scan_type e f (type_first e cty) in_heap depth;
+        p2_scan_ctors e f index (later_constructor e index ctor) in_heap depth
+      )
+
+let p2_mark_defunc :=
+  | (e f : bytes) (ty : u32) : u32 -> (
+    let t := resolve e ty;
+    match true with
+      | _ when opposite (type_kind e t = type_arrow) -> 0
+      | _ when p2_is_defunc e f t                    -> 0
+      | _ -> (
+        let n := load_word f p2_defunc_count_off;
+        let _ := match n < p2_defunc_limit with
+          | false -> 0
+          | true  -> (
+            let _ := store_word f (p2_defunc_base + n * 4) t;
+            store_word f p2_defunc_count_off (n + 1)
+          );
+        let k := p2_arrow_arity e t;
+        match 1 < k with
+          | false -> 0
+          | true  -> (
+            let _ := p2_scan_arrow_domains e f t (k - 1);
+            p2_mark_defunc e f (type_second e t)
+          )
+      )
+  )
+
+let p2_scan_arrow_domains :=
+  | (e f : bytes) (ty k : u32) : u32 -> (
+    let t := resolve e ty;
+    match true with
+      | _ when k = 0 -> 0
+      | _ when opposite (type_kind e t = type_arrow) -> 0
+      | _ -> (
+        let _ := p2_scan_type e f (type_first e t) true 64;
+        p2_scan_arrow_domains e f (type_second e t) (k - 1)
+      )
+  )

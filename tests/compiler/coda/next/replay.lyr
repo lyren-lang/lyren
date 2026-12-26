@@ -1,19 +1,6 @@
-// Suite 75 tests next_coda (lyren/coda/): lowering checked next-dialect terms
-// directly to Coda Wire v1 JSON.
-//
-// 1. Every program in programs.txt goes through lsp_parse -> lsp_check (M) ->
-//    lsp_settle (C) -> next_coda -> //coda/graph:verify, and its `main` result in
-//    //coda/graph:evaluate is cross-checked against the Lyren reference evaluator
-//    (next_run + next_observe).
-// 2. Every row in cases.txt is checked in //coda/graph:evaluate, after //coda/graph:optimize
-//    (re-verified with //coda/graph:verify), after //coda/graph:halves, which a processor of
-//    32 bits needs, and in compiled WebAssembly (//coda/graph:compile + engine).
-// 3. Selected programs are wrapped with wrap.lyr, lowered to Linux x86-64 with
-//    //coda/targets:x64_linux, executed natively, and compared with //coda/graph:evaluate.
-// 4. Every case in refusals.txt is accepted by lsp_settle and cleanly refused
-//    by next_coda with exit 1 and the expected verdict and offset.
-// 5. Negative control for semantics_shift: mutating next_coda to drop the
-//    dynamic shift guard turns `shift_left 1 32` from `trap` into `return 1`.
+// Suite 75 tests next_coda (lyren/coda/): lowering checked next-dialect terms to
+// Coda Wire v1 JSON (programs, cases, float/ref cases, native x86-64, program mode,
+// refusals, and the semantics_shift negative control).
 let main :=
   | (_ : u32) -> (
     let _      := select_output 2;
@@ -27,16 +14,20 @@ let main :=
     let eff_n  := lower_programs dir (load (next_file "effect_programs.txt"))  0 str_n;
     let uni_n  := lower_programs dir (load (next_file "union_programs.txt"))   0 eff_n;
     let cls_n  := lower_programs dir (load (next_file "closure_programs.txt")) 0 uni_n;
-    let progs  := lower_programs dir (load (next_file "float_programs.txt"))   0 cls_n;
+    let ref_n  := lower_programs dir (load (next_file "ref_programs.txt"))     0 cls_n;
+    let progs  := lower_programs dir (load (next_file "float_programs.txt"))   0 ref_n;
     let _     := report progs " next-dialect programs verified and matched evaluator\n";
     let cases := every_line dir (next_file "cases.txt") checked_case;
     let _     := report cases " runs agreed in evaluate, optimize, halves and wasm\n";
     let fcases := every_line dir (next_file "float_cases.txt") checked_float_case;
     let _      := report fcases " float runs agreed in evaluate, optimize and wasm\n";
+    let rcases := every_line dir (next_file "ref_cases.txt") checked_float_case;
+    let _      := report rcases " P2 ref runs agreed in evaluate, optimize and wasm\n";
     let _     := in_child dir "native"        ran_native;
     let _     := in_child dir "native_arrays" ran_native_arrays;
     let _     := in_child dir "native_unions" ran_native_unions;
     let _     := in_child dir "native_floats" ran_native_floats;
+    let _     := in_child dir "native_refs"   ran_native_refs;
     let _     := show "native x86-64 binaries matched evaluate\n";
     let pmode := check_entry_programs dir (load (next_file "entry_programs.txt")) 0 0;
     let _     := report pmode " direct program-mode binaries matched evaluator\n";
@@ -57,6 +48,7 @@ let task := (
   | ran_native_arrays
   | ran_native_unions
   | ran_native_floats
+  | ran_native_refs
   | checked_entry
   | checked_entry_refusals
   | checked_refusal
@@ -73,6 +65,7 @@ let answer_line :=
     | ran_native_arrays  -> run_native_array_checks dir
     | ran_native_unions  -> run_native_union_checks dir
     | ran_native_floats  -> run_native_float_checks dir
+    | ran_native_refs    -> run_native_ref_checks   dir
     | checked_entry     -> run_entry_program dir line
     | checked_entry_refusals -> run_entry_refusals dir
     | checked_refusal        -> run_refusal dir line
@@ -274,13 +267,11 @@ let without_i64 :=
 // wrap.lyr + //coda/targets:x64_linux and verify they agree with //coda/graph:evaluate.
 let run_native_checks :=
   | (dir : bytes) : u32 -> (
-    let pure_hdr := "{\"version\":1,\"exports\":[";
-    let mem_hdr  := "{\"version\":1,\"memory\":16,\"exports\":[";
-    let _        := check_hdr dir "arith"    pure_hdr "pure module must omit memory";
-    let _        := check_hdr dir "logging"  pure_hdr "plain log must omit memory";
-    let _        := check_hdr dir "cells"    mem_hdr  "cells must emit memory only";
-    let _        := check_hdr dir "boxes"    mem_hdr  "boxes must emit memory only";
-    let _        := check_hdr dir "rec_sums" mem_hdr  "rec_sums must emit memory only";
+    let _ := check_hdr dir "arith"    (hdr_pure 0) "pure module must omit memory";
+    let _ := check_hdr dir "logging"  (hdr_pure 0) "plain log must omit memory";
+    let _ := check_hdr dir "cells"    (hdr_mem  0) "cells must emit memory only";
+    let _ := check_hdr dir "boxes"    (hdr_mem  0) "boxes must emit memory only";
+    let _ := check_hdr dir "rec_sums" (hdr_mem  0) "rec_sums must emit memory only";
     let _ := native_one dir "arith"     "1000 main";
     let _ := native_one dir "wide64"    "200 calc64 100000 0 100000 0";
     let _ := native_one dir "division"  "200 signed_i8 7 -3";
@@ -297,21 +288,17 @@ let run_native_checks :=
     let _ := native_one dir "multimod"  "1000 main";
     let _ := native_one dir "cells"     "10000 main";
     let _ := native_one dir "boxes"     "5000 main";
-    let _ := native_one dir "rec_sums"  "50000 main";
-    let _ := native_one dir "fill"      "3000000 fill 16383 0";
-    native_one dir "fill" "3000000 fill 16384 0"
+    native_one dir "rec_sums" "50000 main"
   )
 
 let run_native_array_checks :=
   | (dir : bytes) : u32 -> (
-    let pure_hdr := "{\"version\":1,\"exports\":[";
-    let mem_hdr  := "{\"version\":1,\"memory\":16,\"exports\":[";
-    let _        := check_hdr dir "arrays"      mem_hdr  "arrays memory header";
-    let _        := check_hdr dir "slices"      mem_hdr  "slices memory header";
-    let _        := check_hdr dir "vectors"     mem_hdr  "vectors memory header";
-    let _        := check_hdr dir "vec_elems"   mem_hdr  "vec_elems memory header";
-    let _        := check_hdr dir "fn_pure"     pure_hdr "fn_pure omits memory";
-    let _        := check_hdr dir "fn_captures" mem_hdr  "fn_captures memory header";
+    let _ := check_hdr dir "arrays"      (hdr_mem  0) "arrays memory header";
+    let _ := check_hdr dir "slices"      (hdr_mem  0) "slices memory header";
+    let _ := check_hdr dir "vectors"     (hdr_mem  0) "vectors memory header";
+    let _ := check_hdr dir "vec_elems"   (hdr_mem  0) "vec_elems memory header";
+    let _ := check_hdr dir "fn_pure"     (hdr_pure 0) "fn_pure omits memory";
+    let _ := check_hdr dir "fn_captures" (hdr_mem  0) "fn_captures memory header";
     let _ := native_one dir "arrays"         "20000 main";
     let _ := native_one dir "arrays"         "500 arr_at_dyn 3";
     let _ := native_one dir "slices"         "20000 main";
@@ -333,11 +320,9 @@ let run_native_array_checks :=
 
 let run_native_union_checks :=
   | (dir : bytes) : u32 -> (
-    let pure_hdr := "{\"version\":1,\"exports\":[";
-    let mem_hdr  := "{\"version\":1,\"memory\":16,\"exports\":[";
-    let _        := check_hdr dir "unions"        pure_hdr "unions omits memory";
-    let _        := check_hdr dir "nominal_ctors" pure_hdr "nominal_ctors omits memory";
-    let _        := check_hdr dir "array_copies"  mem_hdr  "array_copies memory header";
+    let _ := check_hdr dir "unions"        (hdr_pure 0) "unions omits memory";
+    let _ := check_hdr dir "nominal_ctors" (hdr_pure 0) "nominal_ctors omits memory";
+    let _ := check_hdr dir "array_copies"  (hdr_mem  0) "array_copies memory header";
     let _ := native_one dir "unions" "5000 main";
     let _ := native_one dir "nominal_ctors" "5000 main";
     let _ := native_one dir "nominal_ctor_log" "5000 main";
@@ -346,41 +331,69 @@ let run_native_union_checks :=
     let _ := native_one dir "fn_captures"   "50000 main";
     let _ := native_one dir "fn_containers" "20000 main";
     let _ := native_one dir "fn_recursion"  "100000 main";
-    native_one dir "fn_effects" "20000 main"
+    let _ := native_one dir "fn_effects"    "20000 main";
+    let _ := native_one dir "fill"          "3000000 fill 16383 0";
+    native_one dir "fill" "3000000 fill 16384 0"
   )
 
 let run_native_float_checks :=
   | (dir : bytes) : u32 -> (
-    let pure_hdr := "{\"version\":1,\"exports\":[";
-    let mem_hdr  := "{\"version\":1,\"memory\":16,\"exports\":[";
-    let data_hdr := "{\"version\":1,\"memory\":16,\"data\":[[0,\"";
-    let basics   := load (prog_json dir "str_basics");
-    let dedup    := load (prog_json dir "str_data_dedup");
-    let _        := require (equal_prefix basics data_hdr (size data_hdr))
-      "str_basics must emit F0 data header";
-    let _        := require (equal_prefix dedup data_hdr (size data_hdr))
-      "str_data_dedup must emit F0 data header";
-    let _        := check_hdr dir "str_data_heap"  data_hdr "str_data_heap data header";
-    let _        := require (count_of basics "rt_str_alloc" 0 0 = 0)
-      "str_basics must not emit rt_str_alloc";
-    let _        := require (count_of dedup "rt_str_alloc" 0 0 = 0)
-      "str_data_dedup must not emit rt_str_alloc";
-    let _        := require (count_of dedup "06000000646564757021" 0 0 = 1)
-      "str_data_dedup must deduplicate repeated string literals";
-    let _        := check_hdr dir "float_arith"    pure_hdr "float_arith header";
-    let _        := check_hdr dir "float_cmp_bits" pure_hdr "float_cmp_bits header";
-    let _        := check_hdr dir "float_memory"   mem_hdr  "float_memory header";
-    let _ := native_one dir "str_data_dedup"   "20000 main";
-    let _ := native_one dir "str_data_heap"    "50000 main";
-    let _ := native_one dir "float_arith"      "5000 main";
-    let _ := native_one dir "float_cmp_bits"   "5000 main";
-    let _ := native_one dir "float_containers" "50000 main";
+    let basics := load (prog_json dir "str_basics");
+    let dedup  := load (prog_json dir "str_data_dedup");
+    let _      := check_hdr dir "str_basics"     (hdr_data 0) "str_basics F0 data";
+    let _      := check_hdr dir "str_data_dedup" (hdr_data 0) "str_data_dedup F0 data";
+    let _      := check_hdr dir "str_data_heap"  (hdr_data 0) "str_data_heap F0 data";
+    let _      := require (count_of basics "rt_str_alloc" 0 0 = 0) "no rt_str_alloc";
+    let _      := require (count_of dedup  "rt_str_alloc" 0 0 = 0) "no rt_str_alloc";
+    let _      := require (count_of dedup "06000000646564757021" 0 0 = 1) "dedup";
+    let _      := check_hdr dir "float_arith"    (hdr_pure 0) "float_arith header";
+    let _      := check_hdr dir "float_cmp_bits" (hdr_pure 0) "float_cmp_bits header";
+    let _      := check_hdr dir "float_memory"   (hdr_mem  0) "float_memory header";
+    let _      := native_one dir "str_data_dedup"   "20000 main";
+    let _      := native_one dir "str_data_heap"    "50000 main";
+    let _      := native_one dir "float_arith"      "5000 main";
+    let _      := native_one dir "float_cmp_bits"   "5000 main";
+    let _      := native_one dir "float_containers" "50000 main";
     native_one dir "float_memory" "50000 main"
+  )
+
+let run_native_ref_checks :=
+  | (dir : bytes) : u32 -> (
+    let pure := load (prog_json dir "ref_pure");
+    let cap  := load (prog_json dir "ref_captures");
+    let tail := load (prog_json dir "ref_tail");
+    let mix  := load (prog_json dir "ref_coexist");
+    let _    := check_hdr dir "ref_pure" (hdr_pure 0) "ref_pure must omit memory";
+    let _    := require (0 < count_of pure "[\"ref\","      0 0) "ref_pure ref";
+    let _    := require (0 < count_of pure "[\"call_ref\"," 0 0) "ref_pure call_ref";
+    let _    := require (0 < count_of pure "[\"tail_ref\"," 0 0) "ref_pure tail_ref";
+    let _    := require (count_of pure "cl_apply_" 0 0 = 0)      "ref_pure no disp";
+    let _    := require (0 < count_of cap  "[\"ref\","      0 0) "ref_captures ref";
+    let _    := require (0 < count_of cap  "[\"call_ref\"," 0 0) "ref_captures call";
+    let _    := require (0 < count_of cap  "[\"tail_ref\"," 0 0) "ref_captures tail";
+    let _    := require (count_of cap  "cl_apply_" 0 0 = 0)      "ref_cap no disp";
+    let _    := require (0 < count_of tail "[\"tail_ref\"," 0 0) "ref_tail tail_ref";
+    let _    := require (count_of tail "cl_apply_" 0 0 = 0)      "ref_tail no disp";
+    let _    := require (0 < count_of mix  "[\"call_ref\"," 0 0) "ref_coexist P2";
+    let _    := require (0 < count_of mix  "cl_apply_" 0 0)      "ref_coexist defunc";
+    let _    := native_one dir "ref_pure"     "10000 main";
+    let _    := native_one dir "ref_captures" "50000 main";
+    let _    := native_one dir "ref_tail"     "100000 main";
+    native_one dir "ref_coexist" "50000 main"
   )
 
 let check_hdr :=
   | (dir prog hdr msg : bytes) : u32 ->
     require (equal_prefix (load (prog_json dir prog)) hdr (size hdr)) msg
+
+let hdr_pure :=
+  | (_ : u32) : bytes -> "{\"version\":1,\"exports\":["
+
+let hdr_mem :=
+  | (_ : u32) : bytes -> "{\"version\":1,\"memory\":16,\"exports\":["
+
+let hdr_data :=
+  | (_ : u32) : bytes -> "{\"version\":1,\"memory\":16,\"data\":[[0,\""
 
 let count_of :=
   | (text wanted : bytes) (i acc : u32) : u32 -> match size text < i + size wanted with
@@ -504,39 +517,23 @@ let run_entry_refusals :=
     let _           := failing_main dir "zero_divisor"  "div 7 n";
     let _           := failing_main dir "invalid_shift" "n << (n + 32)";
     let _           := failing_main dir "u32" "fail 7";
-    let _           := kept_cell dir;
-    let _           := kept_str  dir;
-    kept_closure dir
+    let _           := kept_mem dir "kept_cell"
+      "let main : () -> u32 / state :=\n  | () -> (\n    let c := "
+      "cell (u32 10);\n    cell.get c\n  )\n";
+    let _           := kept_mem dir "kept_str"
+      "let main : () -> string :=\n  | () -> " "\"hi\"\n";
+    let p0 := "let main : () -> u32 :=\n  | () -> (\n    let k := u32 5;\n";
+    let h0 := append_bytes p0 "    let f : u32 -> u32 := ";
+    kept_mem dir "kept_closure" h0 "| x -> x + k;\n    f 3\n  )\n"
   )
 
-// Library mode takes a cell, see cells in memory_programs.txt. Its memory never frees
-// and ends without a word, so a program must not depend on it.
-let kept_cell :=
-  | (dir : bytes) : u32 -> (
-    let head   := "let main : () -> u32 / state :=\n  | () -> (\n    let c := ";
-    let source := append_bytes head "cell (u32 10);\n    cell.get c\n  )\n";
-    let at     := append_bytes (digits (size head)) "\n";
-    let want   := append_bytes "unsupported memory@" at;
-    expect_entry_refusal dir "kept_cell" source want
-  )
-
-let kept_str :=
-  | (dir : bytes) : u32 -> (
-    let head   := "let main : () -> string :=\n  | () -> ";
-    let source := append_bytes head "\"hi\"\n";
-    let at     := append_bytes (digits (size head)) "\n";
-    let want   := append_bytes "unsupported memory@" at;
-    expect_entry_refusal dir "kept_str" source want
-  )
-
-let kept_closure :=
-  | (dir : bytes) : u32 -> (
-    let p0     := "let main : () -> u32 :=\n  | () -> (\n    let k := u32 5;\n";
-    let head   := append_bytes p0   "    let f : u32 -> u32 := ";
-    let source := append_bytes head "| x -> x + k;\n    f 3\n  )\n";
-    let at     := append_bytes (digits (size head)) "\n";
-    let want   := append_bytes "unsupported memory@" at;
-    expect_entry_refusal dir "kept_closure" source want
+// Library mode takes flat memory, but Program mode refuses it because bump memory
+// never frees and ends without a word.
+let kept_mem :=
+  | (dir name head tail : bytes) : u32 -> (
+    let at   := append_bytes (digits (size head)) "\n";
+    let want := append_bytes "unsupported memory@" at;
+    expect_entry_refusal dir name (append_bytes head tail) want
   )
 
 // The evaluator says `main failed with zero_divisor`, and a trap would say nothing.

@@ -56,27 +56,43 @@ let cl_is_prelude_select :=
     | false -> false
     | true  -> 0 < coda_prelude_code b e (first_child b head)
 
-// Lower a lambda expression `| p1 ... pN -> body` into a 1-word i32 closure value.
+// Lower a lambda expression `| p1 ... pN -> body` into a P2 `(fn_ref, env)`
+// pair or a 1-word i32 defunctionalized closure handle.
 let lower_lambda :=
   | (b e f : bytes) (lam at : u32) : (u32, u32) -> (
     let tag := cl_register_lambda b e f lam at;
     match elaborate_failed e with
       | true  -> (0, 0)
       | false -> (
-        let row := cl_entry_row tag;
-        match load_word f (row + 24) with
-          | 0 -> ir_vlist_one e f (emit_const32 e f (tag * 2 + 1) at) at
-          | _ -> (
-            let cs     := load_word f (row + 16);
-            let cc     := load_word f (row + 20);
-            let pbytes := cl_caps_bytes e f cs 0 cc 0 at;
-            let addr   := heap_alloc e f (4 + pbytes) at;
-            let _      := emit_store32 e f addr (emit_const32 e f tag at) at;
-            let _      := cl_store_caps e f cs 0 cc addr 4 at;
-            ir_vlist_one e f addr at
-          )
+        let row   := cl_entry_row tag;
+        let fn_ty := load_word f (row + 8);
+        match p2_is_p2_arrow e f fn_ty with
+          | true  -> lower_p2_lambda e f tag row at
+          | false -> match load_word f (row + 24) with
+            | 0 -> ir_vlist_one e f (emit_const32 e f (tag * 2 + 1) at) at
+            | _ -> (
+              let cs     := load_word f (row + 16);
+              let cc     := load_word f (row + 20);
+              let pbytes := cl_caps_bytes e f cs 0 cc 0 at;
+              let addr   := heap_alloc e f (4 + pbytes) at;
+              let _      := emit_store32 e f addr (emit_const32 e f tag at) at;
+              let _      := cl_store_caps e f cs 0 cc addr 4 at;
+              ir_vlist_one e f addr at
+            )
       )
   )
+
+let lower_p2_lambda :=
+  | (e f : bytes) (tag row at : u32) : (u32, u32) -> match load_word f (row + 24) with
+    | 0 -> p2_make_pair e f (cl_fn_base + tag) (emit_const32 e f 0 at) at
+    | _ -> (
+      let cs     := load_word f (row + 16);
+      let cc     := load_word f (row + 20);
+      let pbytes := cl_caps_bytes e f cs 0 cc 0 at;
+      let addr   := heap_alloc e f (heap_min_bytes pbytes) at;
+      let _      := cl_store_caps e f cs 0 cc addr 0 at;
+      p2_make_pair e f (cl_fn_base + tag) addr at
+    )
 
 let cl_register_lambda :=
   | (b e f : bytes) (lam at : u32) : u32 -> (
@@ -97,7 +113,7 @@ let cl_add_lambda :=
       | _ -> (
         let pats  := first_child b (first_child b clause);
         let arity := cl_count_siblings b pats;
-        let _     := coda_flat_count e fn_ty at;
+        let _     := coda_flat_count e f fn_ty at;
         match true with
           | _ when elaborate_failed e -> 0
           | _ when arity = 0          -> unsupported e missing_clause_set at
@@ -152,7 +168,7 @@ let cl_add_cap :=
     let ty  := match bty with
       | 0 -> coda_node_type b e node
       | _ -> bty;
-    let _ := coda_flat_count e ty at;
+    let _ := coda_flat_count e f ty at;
     match true with
       | _ when elaborate_failed e                -> cc
       | _ when opposite (cs + cc < cl_cap_limit) -> exhausted e limit_steps at
@@ -200,13 +216,18 @@ let cl_store_caps :=
       cl_store_caps e f cs (i + 1) cc addr (off + heap_type_bytes e f ty at) at
     )
 
-// Lower a first-class reference to a top-level function declaration as odd tag.
+// Lower a first-class reference to a top-level function declaration.
 let lower_decl_value :=
   | (b e f : bytes) (index at : u32) : (u32, u32) -> (
     let tag := cl_register_decl b e f index at;
     match elaborate_failed e with
       | true  -> (0, 0)
-      | false -> ir_vlist_one e f (emit_const32 e f (tag * 2 + 1) at) at
+      | false -> (
+        let fn_ty := load_word f (cl_entry_row tag + 8);
+        match p2_is_p2_arrow e f fn_ty with
+          | true  -> p2_make_pair e f (cl_fn_base + tag) (emit_const32 e f 0 at) at
+          | false -> ir_vlist_one e f (emit_const32 e f (tag * 2 + 1) at) at
+      )
   )
 
 let cl_register_decl :=
@@ -217,7 +238,7 @@ let cl_register_decl :=
       | false -> (
         let fn_ty := resolve e (declaration_type e index);
         let arity := cl_decl_arity b e index;
-        let _     := coda_flat_count e fn_ty at;
+        let _     := coda_flat_count e f fn_ty at;
         match true with
           | _ when elaborate_failed e -> 0
           | _ when arity = 0          -> unsupported e missing_clause_set at
@@ -238,15 +259,22 @@ let lower_declared_fn_call :=
 let lower_partial_decl :=
   | (b e f : bytes) (node index dty arity arg arg_n at : u32) : (u32, u32) -> (
     let rem_ty := cl_arrow_after e dty arg_n;
-    let _      := coda_flat_count e dty at;
+    let _      := coda_flat_count e f dty at;
     let (as_, _) := lower_call_args b e f node arg dty at;
     match true with
       | _ when elaborate_failed e            -> (0, 0)
       | _ when ir_blk_ended f (ir_cur_blk f) -> (0, 0)
       | _ -> (
         let pa := cl_register_partial e f index true rem_ty (arity - arg_n) arg_n at;
-        let v  := cl_emit_partial_val e f pa dty arg_n 0 as_ false at;
-        ir_vlist_one e f v at
+        match p2_is_p2_arrow e f rem_ty with
+          | true  -> (
+            let ev := p2_emit_partial_env e f pa dty arg_n as_ at;
+            p2_make_pair e f (cl_fn_base + pa) ev at
+          )
+          | false -> (
+            let v := cl_emit_partial_val e f pa dty arg_n 0 as_ false at;
+            ir_vlist_one e f v at
+          )
       )
   )
 
@@ -254,7 +282,7 @@ let lower_over_decl :=
   | (b e f : bytes) (node index dty arity arg arg_n ty : u32) (tail : bool)
     (at : u32) : (u32, u32) -> (
     let rem_ty := cl_arrow_after e dty arity;
-    let _      := coda_flat_count e dty at;
+    let _      := coda_flat_count e f dty at;
     let after  := cl_nth_sibling b arg arity;
     let piped  := node_detail b node = call_piped;
     let last   := match piped with
@@ -266,16 +294,23 @@ let lower_over_decl :=
     let (as1, ac1) := lower_args_lr b e f arg after dty 0 0 at;
     let (fvs, fvc) := lower_direct_call e f index as1 ac1 rem_ty 0 false at;
     let (as2, ac2) := lower_args_lr b e f after last rem_ty 0 0 at;
+    let is_p2      := p2_is_p2_arrow e f rem_ty;
+    let want_c     := match is_p2 with
+      | true  -> 2
+      | false -> 1;
     match true with
       | _ when elaborate_failed e            -> (0, 0)
       | _ when ir_blk_ended f (ir_cur_blk f) -> (0, 0)
-      | _ when opposite (fvc = 1)            -> (unsupported e missing_type_form at, 0)
+      | _ when opposite (fvc = want_c)       -> (unsupported e missing_type_form at, 0)
       | _ -> (
         let all_s := ir_vlist_start f;
         let _     := ir_vlist_push_range e f as2 ac2 at;
         let _     := ir_vlist_push_range e f ls  lc  at;
-        cl_emit_dispatch_call e f (ir_vlist_at f fvs) rem_ty (arg_n - arity)
-          all_s (ac2 + lc) ty tail at
+        match is_p2 with
+          | true  -> p2_emit_call_ref e f (ir_vlist_at f fvs)
+            (ir_vlist_at f (fvs + 1)) all_s (ac2 + lc) ty tail at
+          | false -> cl_emit_dispatch_call e f (ir_vlist_at f fvs) rem_ty
+            (arg_n - arity) all_s (ac2 + lc) ty tail at
       )
   )
 
@@ -286,7 +321,7 @@ let lower_closure_call :=
     let head_ty := coda_unloan e (coda_node_type b e head);
     let arg_n   := cl_count_siblings b arg;
     let _       := match type_kind e head_ty = type_arrow with
-      | true  -> coda_flat_count e head_ty at
+      | true  -> coda_flat_count e f head_ty at
       | false -> unsupported e missing_expression at;
     match true with
       | _ when elaborate_failed e -> (0, 0)
@@ -306,7 +341,7 @@ let lower_closure_call_eval :=
     let (ls, lc) := match piped with
       | true  -> lower_arg b e f last (coda_input_of b e arg last head_ty)
       | false -> (0, 0);
-    let fn_val := lower_scalar b e f head at;
+    let (fvs, _) := lower_expr b e f head false;
     let (es, ec) := lower_args_lr b e f arg last head_ty 0 0 at;
     match true with
       | _ when elaborate_failed e            -> (0, 0)
@@ -315,7 +350,11 @@ let lower_closure_call_eval :=
         let all_s := ir_vlist_start f;
         let _     := ir_vlist_push_range e f es ec at;
         let _     := ir_vlist_push_range e f ls lc at;
-        cl_emit_dispatch_call e f fn_val head_ty arg_n all_s (ec + lc) ty tail at
+        match p2_is_p2_arrow e f head_ty with
+          | true  -> p2_emit_call_ref e f (ir_vlist_at f fvs)
+            (ir_vlist_at f (fvs + 1)) all_s (ec + lc) ty tail at
+          | false -> cl_emit_dispatch_call e f (ir_vlist_at f fvs) head_ty arg_n
+            all_s (ec + lc) ty tail at
       )
   )
 
@@ -383,7 +422,7 @@ let cl_store_arrows :=
     | _ -> (
       let arrow  := resolve e ty;
       let dom    := type_first e arrow;
-      let cnt    := coda_flat_count e dom at;
+      let cnt    := coda_flat_count e f dom at;
       let nbytes := heap_type_bytes e f dom at;
       let _      := heap_store_value e f dom addr off vs at;
       cl_store_arrows e f (type_second e arrow) (k - 1) addr (off + nbytes)

@@ -19,9 +19,15 @@ let coda_emit_closures :=
     let _ := match elaborate_failed e with
       | true  -> 0
       | false -> cl_emit_partials b e o f 0;
+    let _ := match elaborate_failed e with
+      | true  -> 0
+      | false -> p2_emit_decl_trampolines b e o f 0;
+    let _ := match elaborate_failed e with
+      | true  -> 0
+      | false -> cl_emit_dispatches b e o f 0;
     match elaborate_failed e with
       | true  -> 0
-      | false -> cl_emit_dispatches b e o f 0
+      | false -> p2_emit_traps o f 0
   )
 
 // Phase 1: emit every lifted lambda, iterating until newly discovered nested
@@ -50,10 +56,13 @@ let cl_emit_one_lambda :=
     let at      := load_word f (row + 28);
     let clause  := only_clause b lam;
     let pats    := first_child b (first_child b clause);
+    let is_p2   := p2_is_p2_arrow e f fn_ty;
     let astart  := load_word f ir_atype_count_off;
-    let env_n   := match has_env with
-      | 0 -> 0
-      | _ -> ir_push_atype e f coda_i32 at;
+    let env_n   := match is_p2 with
+      | true  -> ir_push_atype e f coda_i32 at
+      | false -> match has_env with
+        | 0 -> 0
+        | _ -> ir_push_atype e f coda_i32 at;
     let (pcount, res_ty, err_ty) := coda_flatten_params b e f fn_ty pats 0 at;
     let _ := match 0 < err_ty with
       | true  -> unsupported e missing_effect_set at
@@ -73,9 +82,12 @@ let cl_emit_one_lambda :=
         let blk  := ir_new_block e f astart acount at;
         let _    := ir_enter_block     f blk;
         let a_v0 := ir_blk_args_vstart f blk;
+        let off0 := match is_p2 with
+          | true  -> 0
+          | false -> 4;
         let _    := match has_env with
           | 0 -> 0
-          | _ -> cl_load_caps e f cs 0 cc a_v0 4 at;
+          | _ -> cl_load_caps e f cs 0 cc a_v0 off0 at;
         let vstart := ir_vlist_start f;
         let _      := ir_vlist_push_seq e f (a_v0 + env_n) pcount at;
         let _      := coda_bind_params b e f fn_ty pats vstart at;
@@ -138,18 +150,20 @@ let cl_close_one_disp :=
       let crow    := cl_entry_row c;
       let c_ty    := load_word f (crow + 8);
       let m       := load_word f (crow + 12);
-      let _       := match cl_same_type e c_ty call_ty with
-        | false -> 0
-        | true  -> match true with
-          | _ when m = k -> 0
-          | _ when m < k -> (
-            let rem_ty := cl_arrow_after e c_ty m;
-            cl_register_dispatch e f rem_ty (k - m) at
-          )
-          | _ -> (
-            let rem_ty := cl_arrow_after e c_ty k;
-            cl_register_partial e f c false rem_ty (m - k) k at
-          );
+      let _       := match p2_is_p2_arrow e f c_ty with
+        | true  -> 0
+        | false -> match cl_same_type e c_ty call_ty with
+          | false -> 0
+          | true  -> match true with
+            | _ when m = k -> 0
+            | _ when m < k -> (
+              let rem_ty := cl_arrow_after e c_ty m;
+              cl_register_dispatch e f rem_ty (k - m) at
+            )
+            | _ -> (
+              let rem_ty := cl_arrow_after e c_ty k;
+              cl_register_partial e f c false rem_ty (m - k) k at
+            );
       cl_close_one_disp e f d (c + 1) c_end
     )
 
@@ -186,10 +200,13 @@ let cl_emit_one_partial :=
     let t_fn_id := match is_decl with
       | true  -> target
       | false -> cl_target_fn_id f target;
+    let is_p2  := p2_is_p2_arrow e f fn_ty;
     let astart := load_word f ir_atype_count_off;
-    let env_n  := match has_env with
-      | 0 -> 0
-      | _ -> ir_push_atype e f coda_i32 at;
+    let env_n  := match is_p2 with
+      | true  -> ir_push_atype e f coda_i32 at
+      | false -> match has_env with
+        | 0 -> 0
+        | _ -> ir_push_atype e f coda_i32 at;
     let pcount := cl_flatten_n_arrows e f fn_ty arity at;
     let acount := env_n + pcount;
     let res_ty := cl_arrow_after e fn_ty arity;
@@ -205,12 +222,15 @@ let cl_emit_one_partial :=
         let blk  := ir_new_block e f astart acount at;
         let _    := ir_enter_block     f blk;
         let a_v0 := ir_blk_args_vstart f blk;
+        let base_off := match is_p2 with
+          | true  -> 0
+          | false -> 4;
         let (tvs, tvc, off0) := match t_has_e with
           | true  -> (
             let tev := emit_load32 e f (heap_addr_at e f a_v0 4 at) at;
             (ir_vlist_push e f tev at, 1, 8)
           )
-          | false -> (0, 0, 4);
+          | false -> (0, 0, base_off);
         let (svs, svc) := cl_load_arrows e f orig_ty sup_k a_v0 off0 0 0 at;
         let all_s := ir_vlist_start f;
         let _     := ir_vlist_push_range e f tvs tvc at;
@@ -319,9 +339,11 @@ let cl_collect_matches :=
       | true  -> (
         let crow := cl_entry_row i;
         let c_ty := load_word f (crow + 8);
-        match cl_same_type e c_ty call_ty with
-          | false -> cl_collect_matches e f call_ty base (i + 1) n cnt env_c imm_c at
-          | true  -> cl_record_match e f call_ty base i n cnt env_c imm_c at
+        match p2_is_p2_arrow e f c_ty with
+          | true  -> cl_collect_matches e f call_ty base (i + 1) n cnt env_c imm_c at
+          | false -> match cl_same_type e c_ty call_ty with
+            | false -> cl_collect_matches e f call_ty base (i + 1) n cnt env_c imm_c at
+            | true  -> cl_record_match e f call_ty base i n cnt env_c imm_c at
       )
 
 let cl_record_match :=
@@ -408,7 +430,7 @@ let cl_emit_disp_arm :=
         ir_end_tail f fn_id vl (en + pcount)
       )
       | _ when m < k -> (
-        let m_words := cl_count_n_arrow_words e call_ty m at;
+        let m_words := cl_count_n_arrow_words e f call_ty m at;
         let rem_ty  := cl_arrow_after e c_ty m;
         let sub_d   := cl_find_dispatch e f rem_ty (k - m) - 1;
         let vl1     := ir_vlist_start f;
@@ -444,10 +466,10 @@ let cl_flatten_n_arrows :=
     )
 
 let cl_count_n_arrow_words :=
-  | (e : bytes) (ty k at : u32) : u32 -> match k with
+  | (e f : bytes) (ty k at : u32) : u32 -> match k with
     | 0 -> 0
     | _ -> (
       let arrow := resolve e ty;
-      let own   := coda_flat_count e (type_first e arrow) at;
-      own + cl_count_n_arrow_words e (type_second e arrow) (k - 1) at
+      let own   := coda_flat_count e f (type_first e arrow) at;
+      own + cl_count_n_arrow_words e f (type_second e arrow) (k - 1) at
     )

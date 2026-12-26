@@ -64,7 +64,7 @@ refusal line (`unsupported <reason>@<offset>`) with no partial JSON on stdout.
 | `slice t`, `slice t n` (`xs[a..b]`, `mut xs[a..b]`, `slice.len`, `slice.get`, `slice.at`) | Two `i32` words `(ptr, len)`; zero-copy sub-slicing (`ptr + from * stride`, `to - from`), bounds-checked `slice.get` returning `option`, and `slice.at` |
 | `vector t`, `provider` (`arena n`, `vector.empty_in`, `push`, `pop`, `len`, `capacity`, `view`) | `vector t` is a single `i32` header address `[buf_ptr, len, cap, prov_ptr]`; `provider` is a 4-byte `[remaining_slots]` cell; `alloc_error` is 0 words; doubling growth with provider budget checks and `err (elem, oom)` on exhaustion. A constant that holds a `provider` and a push of an element type with one value but words of its own (`fin 1`, `array t 0`, a sum with one constructor) refuse with `unsupported type@<offset>` |
 | `string`, `str` (literals, raw, multiline, `"a ${x} b"` interpolation, `string.view`, `str.len`, `str.get`) | Single `i32` flat-memory pointer to `[i32 byte_len, u8 bytes...]` (4-byte aligned); plain string literals (and interpolated fragments over 32 bytes) are deduplicated into Coda F0 `"data"` at fixed addresses with zero runtime allocation; works inside tuples, records, `option`, `result`, `cell`, `box`, arrays, vectors, and recursive sums |
-| Function values & closures (`a -> b`, `\| x -> ...`, captures, partial application, over-application, higher-order calls) | Closed defunctionalization into a single `i32` word: odd immediate `fn_tag * 2 + 1` for non-capturing lambdas and top-level function references (zero alloc, no `"memory"` field for pure modules); 4-byte-aligned flat-memory `[i32 fn_tag, <captured words...>]` for capturing lambdas and non-empty partial applications; lifted `cl_<id>` functions and tail-call `cl_apply_<d>` dispatchers |
+| Function values & closures (`a -> b`, `\| x -> ...`, captures, partial application, over-application, higher-order calls) | Coda [P2](../../coda/graph/references.md) typed function references (`["fn", [inputs], [results]]`, `["ref", name]`, `["call_ref", ...]`, `["tail_ref", ...]`) for internal SSA function values as `(fn_ref, env_ptr)` pairs (`env = 0` for non-capturing functions so pure modules omit `"memory"`, flat-memory env for capturing lambdas and partial applications, `cl_trap_<k>` placeholders for `none`/inactive variants, and direct `call_ref`/`tail_ref` dispatch with no `cl_apply_<d>` switch table); falls back seamlessly per arrow type to closed defunctionalization (1-word `i32` odd tag `fn_tag * 2 + 1` or `[fn_tag, <caps...>]` heap env with `cl_apply_<d>` dispatchers) when an arrow type crosses an exported module boundary (forbidden by P2 `G10`), enters flat memory (`cell`/`box`/`array`/`slice`/`vector`/recursive sum/closure env), or uses mixed/partial indirect arity |
 | Flat memory (`"memory": 16`, F0 `"data"`) | Emitted only when the module executes loads/stores, static strings, or string helpers (zero overhead for pure modules); bump cursor offset from `4` at address `0` with `lt_u` + `check` bounds guard; when static strings are interned, `"data"` emits one segment starting at `0` holding the initial cursor offset followed by the deduplicated 4-byte-aligned string records |
 | `+`, `-`, `*`, `&`, `\|`, `^`, `~` | Wrapping Coda ops + width normalization |
 | `checked.{add,sub,mul}`, `overflowing.{add,sub,mul}`, `saturating.{add,sub,mul}` | Exact overflow detection across `u1..u64` and `i1..i64` returning `option t`, `bool`, or clamped `t` |
@@ -147,21 +147,26 @@ still refuses `"data"` as `unsupported data`). These forms are left out:
     function references, partial/over-applications, and closure dispatch calls.
 20. [closure_emit.lyr](closure_emit.lyr) emits lifted `cl_<id>` closures,
     partial-application wrappers, and `cl_apply_<d>` dispatchers.
-21. [expressions.lyr](expressions.lyr) lowers expressions, sequences, `let`
+21. [refs.lyr](refs.lyr) interns Coda P2 `["fn", ...]` signatures and emits
+    `ref` / `call_ref` / `tail_ref` indirect calls, declaration trampolines,
+    and `cl_trap_<k>` placeholder functions.
+22. [ref_plan.lyr](ref_plan.lyr) runs the pre-pass P2 eligibility analysis over
+    exports, flat-memory containers, captures, and curried arities.
+23. [expressions.lyr](expressions.lyr) lowers expressions, sequences, `let`
     bindings, tuples, calls and tail calls.
-22. [unions.lyr](unions.lyr) lowers anonymous sums `(a | b)` (`inl`/`inr`),
+24. [unions.lyr](unions.lyr) lowers anonymous sums `(a | b)` (`inl`/`inr`),
     copies of values that hold flat-memory arrays, and nominal types with
     constructor clauses.
-23. [program_print.lyr](program_print.lyr) checks printable Program-mode types
+25. [program_print.lyr](program_print.lyr) checks printable Program-mode types
     and emits CFG/SSA value-printing IR for scalars (including `f32`/`f64`),
     `string`/`str`, tuples, labeled products, `new t` (including constructor
     clauses), records, record families, `option`, `result`, `(a | b)`, and copy
     sums.
-24. [float_rt.lyr](float_rt.lyr) emits on-demand memory-free Wire v1 `rt_f32`
+26. [float_rt.lyr](float_rt.lyr) emits on-demand memory-free Wire v1 `rt_f32`
     and `rt_f64` formatting helpers for Program mode.
-25. [program.lyr](program.lyr) implements Program mode (`P`), entry validation,
+27. [program.lyr](program.lyr) implements Program mode (`P`), entry validation,
     and Wire v1 runtime helper and `main` wrapper emission.
-26. [main.lyr](main.lyr) is the filter entry point.
+28. [main.lyr](main.lyr) is the filter entry point.
 
 [properties.lyr](properties.lyr) comes before the builder. It lists what this filter
 relies on beyond a form. A node, a builtin, a type or an effect that it does not know is
