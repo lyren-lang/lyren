@@ -4,6 +4,7 @@
 // characters go in and only whole ones are cut off, so the bytes are UTF-8 at any time.
 // Where the provider refuses storage a function fails with oom, and the builder keeps
 // what it had.
+let env.std.num.shortest
 let env.std.vector
 
 let {pub} builder := (octets : vector u8,)
@@ -19,13 +20,32 @@ let {pub} len : ref builder -> u32 :=
 let {pub} is_empty : ref builder -> bool :=
   | b -> decide_bool (vector.len b.octets = 0)
 
+// The last byte of the text. A line feed says that nothing stands on the last line.
+let {pub} last : ref builder -> option u8 :=
+  | b -> match vector.len b.octets - 1 with
+    | at when at < vector.len b.octets -> some b.octets[at]
+    | _                                -> none
+
+// Whether the text ends with this one. Only as many bytes are read as that has. If they
+// start within a character they are no text, and so not this one.
+let {pub} ends : str -> ref builder -> bool :=
+  | tail b -> ends_at (vector.len b.octets - str.len tail) tail (vector.view b.octets)
+
+let ends_at : u32 -> str -> bytes -> bool :=
+  | at tail octets when at ≤ slice.len octets -> (
+    match str.from_utf8 octets[at..slice.len octets] with
+      | ok found -> decide_bool (found = tail)
+      | err _    -> false
+  )
+  | _ _ _ -> false
+
 // Put a text behind what is there.
-let {pub} add : str -> mut builder -> () / alloc, fail oom, state :=
+let {pub} add : str -> mut {r} builder -> () / alloc, fail oom, state r :=
   | text b -> put (str.bytes text) b
 
 // Put the character with this number behind it. A number without a character, which is
 // one from 55296 to 57343 or above 1114111, puts the mark for a lost one there, 65533.
-let {pub} add_char : u32 -> mut builder -> () / alloc, fail oom, state :=
+let {pub} add_char : u32 -> mut {r} builder -> () / alloc, fail oom, state r :=
   | c b when c < 128  -> (
     let one := [u8 c];
     put one[0..1] b
@@ -43,12 +63,19 @@ let {pub} add_char : u32 -> mut builder -> () / alloc, fail oom, state :=
   | _ b -> put_three 65533 b
 
 // Put the digits of a number behind it, as a hole of a text writes them.
-let {pub} add_u64 : u64 -> mut builder -> () / alloc, fail oom, state :=
+let {pub} add_u64 : u64 -> mut {r} builder -> () / alloc, fail oom, state r :=
   | n b -> put_number 0 n b
 
-let {pub} add_i64 : i64 -> mut builder -> () / alloc, fail oom, state :=
+let {pub} add_i64 : i64 -> mut {r} builder -> () / alloc, fail oom, state r :=
   | n b when n < 0 -> put_number 1 (u64 (0 - (n + 1)) + 1) b
   | n b            -> put_number 0 (u64 n) b
+
+// Put the shortest text of a number behind it, as num.f64.shown gives it.
+let {pub} add_f64 : f64 -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | x b -> (
+    let text := shortest.shown x;
+    add (string.view text) b
+  )
 
 // The text so far, as a loan of the builder.
 let {pub} view : ref builder -> str :=
@@ -61,7 +88,7 @@ let {pub} text : ref builder -> string :=
   | b -> "${view b}"
 
 // Keep the longest start that takes at most n bytes and ends behind a whole character.
-let {pub} truncate : u32 -> mut builder -> () / state, diverge :=
+let {pub} truncate : u32 -> mut {r} builder -> () / state r :=
   | n b -> (
     let whole := match slice.get n (vector.view b.octets) with
       | none   -> n
@@ -70,7 +97,7 @@ let {pub} truncate : u32 -> mut builder -> () / state, diverge :=
   )
 
 // Forget the text and keep the storage.
-let {pub} clear : mut builder -> () / state, diverge :=
+let {pub} clear : mut {r} builder -> () / state r :=
   | b -> vector.truncate 0 b.octets
 
 // The place at which the character of the byte at a place starts. It is at most three
@@ -81,12 +108,12 @@ let start : u32 -> u32 -> slice u8 -> u32 :=
     | some c when c & 192 = 128 -> start (n - 1) (at - 1) octets
     | _                         -> at
 
-let put : slice u8 -> mut builder -> () / alloc, fail oom, state :=
+let put : slice u8 -> mut {r} builder -> () / alloc, fail oom, state r :=
   | part b -> match vector.append part b.octets with
     | ok _  -> ()
     | err _ -> fail (oom ())
 
-let put_three : u32 -> mut builder -> () / alloc, fail oom, state :=
+let put_three : u32 -> mut {r} builder -> () / alloc, fail oom, state r :=
   | c b -> (
     let three := [u8 (224 + (c >> 12 & 15)), low (c >> 6), low c];
     put three[0..3] b
@@ -97,7 +124,7 @@ let low : u32 -> u8 :=
   | c -> u8 (128 + (c & 63))
 
 // So many signs and then the digits. What no digit takes is a sign already.
-let put_number : u32 -> u64 -> mut builder -> () / alloc, fail oom, state :=
+let put_number : u32 -> u64 -> mut {r} builder -> () / alloc, fail oom, state r :=
   | signs n b -> (
     let digits := mut [
       u8 45,
@@ -139,7 +166,7 @@ let put_number : u32 -> u64 -> mut builder -> () / alloc, fail oom, state :=
   )
 
 // Write the digits of a number in front of a place, and give the place of the first.
-let written : u32 -> u64 -> mut (array u8 32) -> u32 / state :=
+let written : u32 -> u64 -> mut {r} (array u8 32) -> u32 / state r :=
   | 0 _ _ -> 0
   | at n digits -> (
     let more := div n 10;

@@ -329,10 +329,13 @@ view (empty_in r) = ""
 view (add s b) = view b + s
 view (add_char c b) = view b + the character c
 view (add_u64 n b) = view b + the digits of n
+view (add_f64 x b) = view b + shown x
 view (truncate n b) = the first part of within n (view b)
 view (clear b) = ""
 text b = view b
 len b = the number of bytes of view b
+last b = the last byte of view b, or none
+ends s b = whether view b is t + s for some t
 ```
 
 A builder whose provider refuses an `add` stays as it was. The numbers that have no

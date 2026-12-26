@@ -102,8 +102,9 @@ value ok 0x1.47ae147ae147bp-9
   reads as many digits as the text has and rounds once. A number past the greatest one is
   infinite, and one too close to zero is a zero, both with their sign, as the literal
   `1e999` is. So `f64.parse` never says `outside`.
-- A number with up to 18 digits and a power of ten from -27 to 27 behind them takes one
-  division. Any other one takes several passes over its digits.
+- A number whose digits make less than 2^52, with a power of ten from -22 to 22 behind
+  them, takes one product or quotient. With up to 18 digits and a power from -27 to 27 it
+  takes one division of integers. Any other one takes several passes over its digits.
 
 The programs try both ends of the types
 [without](../../../tests/next/parse/parse_unsigned.lyr) and

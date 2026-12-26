@@ -49,6 +49,8 @@ value ()
 | --- | --- |
 | `len b` | How many bytes the text has |
 | `is_empty b` | Whether it has none |
+| `last b` | Its last byte as an option |
+| `ends s b` | Whether it ends with `s`. This reads as many bytes as `s` has, where `text.ends s (view b)` reads all |
 | `view b` | The text so far as a `str`, a loan of the builder |
 | `text b` | The text so far as a `string` of its own |
 
@@ -58,6 +60,7 @@ value ()
 | `add s b` | Puts a text behind what is there |
 | `add_char c b` | Puts the character with the number `c` behind it |
 | `add_u64 n b`, `add_i64 n b` | Puts the digits of a number behind it, as a hole writes them |
+| `add_f64 x b` | Puts the [shortest text](README.md#floating-numbers) of an `f64` behind it |
 | `truncate n b` | Keeps the longest start of at most n bytes that ends behind a whole character |
 | `clear b` | Leaves nothing, for the next text |
 
@@ -76,10 +79,9 @@ value ()
 `add` copies the bytes in one go, through
 [`vector.append`](../../elaborate/vectors.md), and the room at least doubles when it is
 full. So the moves to a larger room copy less than twice the final text, all together.
-`view` and `text` read
-the text once to see that it is UTF-8, about 0.8 ms for a million bytes. A loop looks at
-the end and not after each part. `truncate` and `clear` take the bytes off one by one,
-about 0.9 ms for a million.
+`truncate` and `clear` write a new length alone. `view` and `text` read the text once to
+see that it is UTF-8, about 0.1 ms for a million bytes of ASCII and 1 ms for one of
+letters with two bytes. A loop looks at the end and not after each part.
 
 The [programs](../../../tests/next/text/builder/) try each length of a character, numbers
 of each length and the [laws](../../.x/spec/46-library-laws.md#texts-in-place).
