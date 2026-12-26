@@ -41,6 +41,9 @@ Errors are those of [`env.std.host`](host.md).
 - **A program ends with its task.** If a task is given up, as the loser of a `race` or
   since another task failed, its program is killed. What that program itself has started
   runs on, as `sleep` in `sh -c "sleep 9; echo"`.
+- **A function starts few programs.** The generator keeps what lives across each wait, so
+  one with more than about four commands meets a limit, `N39`. Put some of them into a
+  function of their own.
 - **The status of a pipe** is that of the last program in it that did not end with 0, as
   with `pipefail`. One that writes on after its reader has ended gets a signal, so
   `yes | head` gives 141, or an error of its own where this program was started with that

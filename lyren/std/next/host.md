@@ -12,8 +12,6 @@ caller.
 | `gather_input data` | `result () io_error / io, state, alloc, fail oom, diverge` | Puts the rest of the standard input into a `mut (vector u8)`, behind what it holds |
 | `write_output data`, `write_error data` | `result () io_error / io` | Writes bytes to the output or to the error stream |
 | `print text`, `print_error text` | `result () io_error / io` | The same for a text, without a line break of its own |
-| `run command` | `result u8 io_error / process` | Runs a program to its end and gives its status |
-| `output command` | `result finished io_error / process` | The same, but takes what the program writes to its output, as `text` beside its `status` |
 | `variable name` | `result (option string) io_error / process` | A variable of the environment, or `none` if it is not set. It runs `printenv` |
 | `now ()` | `u64 / clock` | Nanoseconds of a clock that never goes back, for the difference of two times |
 | `random_bytes_into n data` | `result () io_error / alloc, fail oom, random, state` | Puts `n` bytes that nobody can guess behind those of `data`, a `mut (vector u8)` |
@@ -43,13 +41,14 @@ What a program reads goes behind the bytes of a vector that it owns, so the memo
 with the vector, or serves the next piece if the program clears it.
 [gathered.lyr](../../../tests/next/host/gathered.lyr) shows each way.
 
-A `command` starts with the path of a program and takes its arguments one by one.
+[`env.std.process`](process.md) runs a `command`, and `process.output` gives what it wrote as
+`finished`. A `command` starts with the path of a program and takes its arguments one by one.
 The program has the streams of this one. Its environment is empty unless
 `with_environment` passes that of this program on:
 
 ```lyren
-let listed : ref string -> result u8 io_error / process :=
-  | dir -> program "/bin/ls" |> with_argument "-l" |> with_argument dir |> run
+let listed : ref string -> result u8 io_error / async, process :=
+  | dir -> program "/bin/ls" |> with_argument "-l" |> with_argument dir |> process.run
 ```
 
 `tool` is for a name as a shell takes it, which `/usr/bin/env` finds in `PATH`. It
@@ -57,8 +56,8 @@ passes the environment on, and a name that is nowhere ends with the status 127. 
 gives the names that git knows, one on each line:
 
 ```lyren
-let tracked : () -> result string io_error / process :=
-  | () -> match tool "git" |> with_argument "ls-files" |> output with
+let tracked : () -> result string io_error / async, process :=
+  | () -> match tool "git" |> with_argument "ls-files" |> process.output with
     | ok ended  -> ok ended.text
     | err cause -> err cause
 ```
@@ -75,8 +74,12 @@ More of these functions change a command before it runs:
 | `with_output_to path` | A file for its output, which is new or loses what it held, as with `>` |
 
 ```lyren
-let sorted : ref string -> result finished io_error / process :=
-  | text -> tool "sort" |> with_variable "LC_ALL" "C" |> with_input text |> output
+let sorted : ref string -> result finished io_error / async, process :=
+  | text ->
+    tool "sort"
+      |> with_variable "LC_ALL" "C"
+      |> with_input text
+      |> process.output
 ```
 
 A variable, a directory and `tool` go through `/usr/bin/env`. So a program that is not
@@ -87,20 +90,16 @@ variable or a program that has one is an error and starts nothing.
 [named.lyr](../../../tests/next/host/named.lyr) show them all.
 
 The two with a path open the file before the program starts. If the input, or the
-directory of the output, is not there, that is `missing` and nothing runs. What goes to a file need not be a text, and `output` then
+directory of the output, is not there, that is `missing` and nothing runs. What goes to a file need not be a text, and `process.output` then
 has an empty `text`. If two of them name an input or an output, the last one counts.
 [filed.lyr](../../../tests/next/host/filed.lyr) shows it.
 
-`run` and `output` hold up the whole program until the other one ends.
-[`env.std.process`](process.md) has both for tasks, so that several programs run at the
-same time, and also pipes and a limit on the time.
-
-`output` waits until every process that holds the output has closed it. A text that is
+`process.output` waits until every process that holds the output has closed it. A text that is
 no UTF-8 is `no_text`, and what is taken counts for the memory of the program.
 [captured.lyr](../../../tests/next/host/captured.lyr) shows the answers.
 
 [timed.lyr](../../../tests/next/host/timed.lyr) runs a program and writes to a file how
-long it took, so its `main` says `clock, diverge, fs.write, io, process`.
+long it took, so its `main` says `async, clock, diverge, fs.write, io, process`.
 [tidy.lyr](../../../tests/next/host/tidy.lyr) lays out a text and writes it to a file
 without saying so, which is an effect error.
 
