@@ -100,13 +100,36 @@ let is_zero :=
 // frames.lyr can also have given a comparison another number.
 //
 // The place is the one where the code names the word.
+//
+// A language without an operator for it writes the or of two words as their sum less
+// the bits that both have, and the exclusive or as the sum less twice these. One
+// operation does that. The place is the one of the `and`, which has the same two words.
+//
+// The place of an element adds numbers before and behind the product with its size.
+// Their sum needs only one addition, and often none, since a load adds a number by
+// itself.
 let {pub} order := (
   | wide
-  | under (u32, u32)
+  | under  (u32, u32)
+  | joined (u32, u32, u32)
+  | spread (u32, u32, u32)
 )
 
 let {pub} order_of :=
   | (b : bytes) (at : u32) : order -> match cells.load b at with
+    | 1   -> match small b (at + 4) with
+      | some d -> part_at b (at + 2) |> spread_of b d
+      | none   -> match small b (at + 2) with
+        | some d -> part_at b (at + 4) |> spread_of b d
+        | none   -> wide
+    | 2   -> joined_of b 0 at
+    | 3   -> match by_power b (at + 4) (at + 2) 11 with
+      | wide       -> by_power b (at + 2) (at + 4) 11
+      | under way  -> under way
+      | joined way -> joined way
+      | spread way -> spread way
+    | 4   -> by_power b (at + 4) (at + 2) 12
+    | 258 -> joined_of b 256 at
     | 16 when stand.is_compared b at -> stand.compared_with b at |> replaced (at + 2)
     | 16  -> match small b (at + 4) with
       | none   -> wide
@@ -141,6 +164,105 @@ let rest_of :=
         | _ when k < n -> wide
         | _            -> under (widened b (at + 2), k - n)
     | _                            -> wide
+
+// A product or a quotient of the word at a place and 1 << n, as a shift by n.
+let by_power :=
+  | (b : bytes) (power place op : u32) : order -> (
+    let at := part_at b power;
+    match operation_at b at with
+      | 11 -> match small b (at + 2) with
+        | none   -> wide
+        | some n -> match n with
+          | 1 -> joined (op, place, at + 4)
+          | _ -> wide
+      | _  -> wide
+  )
+
+// The type stands in the upper byte of an operation. A sum of both words is less by
+// their common bits, or by the product of these with 2.
+let joined_of :=
+  | (b : bytes) (type at : u32) : order -> (
+    let whole := part_at b (at + 2);
+    let less  := part_at b (at + 4);
+    match operation_at b whole with
+      | _ when operation_at b whole = type + 1 -> match operation_at b less with
+        | _ when operation_at b less = type + 8 -> of_common b whole less (type + 9)
+        | _ when operation_at b less = type + 3 -> (
+          let both := part_at b (doubled b less);
+          match operation_at b both with
+            | _ when operation_at b both = type + 8 ->
+              of_common b whole both (type + 10)
+            | _                                     -> wide
+        )
+        | _                                     -> wide
+      | _                                      -> wide
+  )
+
+// The place of the pair that a place names, or 0. Nothing starts at 0, so there is no
+// operation.
+let part_at :=
+  | (b : bytes) (place : u32) : u32 -> match place with
+    | 0 -> 0
+    | _ -> cells.load b place |> stand.resolve b |> pair_at b
+
+let operation_at :=
+  | (b : bytes) (at : u32) : u32 -> match at with
+    | 0 -> 0
+    | _ -> cells.load b at
+
+// The place that names the factor beside a 2, or 0.
+let doubled :=
+  | (b : bytes) (at : u32) : u32 -> match true with
+    | _ when is_two b (at + 4) -> at + 2
+    | _ when is_two b (at + 2) -> at + 4
+    | _                        -> 0
+
+let is_two :=
+  | (b : bytes) (place : u32) : bool -> match small b place with
+    | none   -> false
+    | some n -> n = 2
+
+let of_common :=
+  | (b : bytes) (whole both op : u32) : order -> match true with
+    | _ when are_same b (whole + 2) (both + 2) -> match true with
+      | _ when are_same b (whole + 4) (both + 4) -> joined (op, both + 2, both + 4)
+      | _                                        -> wide
+    | _ when are_same b (whole + 2) (both + 4) -> match true with
+      | _ when are_same b (whole + 4) (both + 2) -> joined (op, both + 2, both + 4)
+      | _                                        -> wide
+    | _                                        -> wide
+
+// The place of a product with a number k, whose other factor adds a number c: x * k and
+// c * k + d instead.
+let spread_of :=
+  | (b : bytes) (d at : u32) : order -> match operation_at b at with
+    | 3 -> match small b (at + 4) with
+      | none   -> wide
+      | some k -> part_at b (at + 2) |> moved b k d
+    | _ -> wide
+
+let moved :=
+  | (b : bytes) (k d at : u32) : order -> match operation_at b at with
+    | 1 -> match small b (at + 4) with
+      | some c -> spread (at + 2, k, c * k + d)
+      | none   -> match small b (at + 2) with
+        | some c -> spread (at + 4, k, c * k + d)
+        | none   -> wide
+    | _ -> wide
+
+// Whether two places name one value or two literals with the same number.
+let are_same :=
+  | (b : bytes) (one other : u32) : bool -> (
+    let x := cells.load b one   |> stand.resolve b;
+    let y := cells.load b other |> stand.resolve b;
+    match stand.meaning_of x with
+      | stand.other_value -> x = y
+      | stand.known -> match stand.meaning_of y with
+        | stand.other_value -> false
+        | stand.known -> match stand.low b x with
+          | _ when stand.low b x = stand.low b y -> stand.high b x = stand.high b y
+          | _                                    -> false
+  )
 
 // A number of 64 bits that a word can hold.
 let small_number := (

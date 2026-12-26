@@ -21,9 +21,10 @@ numbers_zero | numbers | 1000000 < 5 0 > 5,5,0,0,0,1, | trap
 
 No line states how many units a program spends, because that changes with C0.
 
-[joined.lyr](programs/joined.lyr) has two sums that become an `and`, and
-[multiplied.lyr](programs/multiplied.lyr) one product that becomes a `mul` of 64 bits. Both
-have others beside it in which one number or one name differs. The suite counts the
+[joined.lyr](programs/joined.lyr) has two sums that become an `and`,
+[multiplied.lyr](programs/multiplied.lyr) one product that becomes a `mul` of 64 bits, and
+[powers.lyr](programs/powers.lyr) one power of two that becomes a `shl`. All have others
+beside it in which one number, one name or the order differs. The suite counts the
 instructions, since a program does the same without. [copied.lyr](programs/copied.lyr) has
 two loops that become a `copy` in a module without a budget, and others that do not. Its
 lines copy apart, over each other in both directions, up to the end and past it.

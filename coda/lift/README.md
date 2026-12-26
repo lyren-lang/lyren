@@ -45,6 +45,7 @@ function `main` for the entry, `alloc` for the routine that takes memory, and
 | The index p of `get4` or `put4` | p + 3 as an `i64`, `lt_u` with the size, `check`, `add`, and then `load32` or `store32` |
 | The sum of sixteen digits that programs of S0 write for [the bits that two words share](../../lyren/std/num/bits.lyr), 351 records | `and` |
 | The function of programs of S0 that [multiplies two words](../../lyren/generate/lowering.md) in parts of 16 bits and gives both halves, 92 records | `extend_u` of both, `mul`, `wrap` for the low half, `shr_u` by 32 and `wrap` for the high one |
+| The function of programs of S0 that gives [2 to a power](../../lyren/generate/bits.lyr) below 32 as a factor for each bit of it | `shl` of the literal 1. The function takes the power modulo 32, as `shl` does |
 | A function that only [copies](copies.lyr) bytes or words of a value, a turn for each, behind an `F` | A way in front of the loop with one `copy`, where both parts end inside of the value and no turn reads what one before it wrote. Else the loop runs as it is, a trap included |
 | A byte that is stored or written | A `check` that it is less than 256 before it |
 | A word of a sum or a list in the arena | `load32` or `store32` |
