@@ -1,0 +1,328 @@
+// env.std.encoding.csv: tables of texts in one text, as RFC 4180 defines them. A row
+// stands on a line and a separator parts its cells. See csv.md.
+//
+// A cell with quotes around it can hold a separator, a line end, or two quotes for one.
+// Reading is strict: a quote in the wrong place is a problem and never a guess.
+let env.std.list
+let env.std.list.(cons, list, nil)
+let env.std.text
+let env.std.text.builder
+let env.std.text.builder.(builder)
+
+let {pub} separator := (
+  | comma
+  | semicolon
+  | tab
+  | bar
+)
+
+let {pub} problem := (
+  at   : u32,
+  what : mistake,
+)
+
+let {pub} mistake := (
+  | lone_quote
+  | open_quote
+  | text_after_quote
+  | uneven_row
+)
+
+// What step makes of the cells of a table, one after another. It takes the row and the
+// column of each, from 0 on. Every row has as many cells as the first one.
+let {pub} fold :
+  separator -> (b -> u32 -> u32 -> str -> b / e) -> b -> str ->
+    b / alloc, fail oom, fail problem, e :=
+  | between step made source -> walk true between step made source
+
+// The same for a table whose rows may differ in their width.
+let {pub} fold_uneven :
+  separator -> (b -> u32 -> u32 -> str -> b / e) -> b -> str ->
+    b / alloc, fail oom, fail problem, e :=
+  | between step made source -> walk false between step made source
+
+// All rows of a table, each with the texts of its cells.
+let {pub} rows :
+  separator -> str -> list (list string) / alloc, fail oom, fail problem :=
+  | between source -> match fold between kept (nil, nil) source with
+    | (nil, nil)    -> nil
+    | (done, cells) -> list.reverse (cons (list.reverse cells, done))
+
+// The text of a table. Each row ends with a return and a line feed, as the RFC wants
+// it.
+let {pub} encode : separator -> ref (list (list string)) -> string / alloc, fail oom :=
+  | between table -> (
+    let room := arena 4294967295;
+    let page := mut (builder.empty_in room);
+    add_rows between table page;
+    builder.text page
+  )
+
+// Put one more cell in the last row of a table. Quotes stand around it only where a
+// reader needs them.
+let {pub} add : separator -> str -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | between cell page -> match builder.last page with
+    | none    -> add_first (str.len cell) between cell page
+    | some 10 -> add_first (str.len cell) between cell page
+    | some 34 -> (
+      bare_first (builder.len page) page;
+      add_next between cell page
+    )
+    | some _  -> add_next between cell page
+
+// An empty cell alone in its row would leave an empty line, which is no row.
+let add_first :
+  u32 -> separator -> str -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | 0 _ _ page          -> builder.add "\"\"" page
+  | _ between cell page -> add_as (needs_quotes between cell) cell page
+
+let add_next : separator -> str -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | between cell page -> (
+    builder.add (sign_of between) page;
+    add_as (needs_quotes between cell) cell page
+  )
+
+// The first cell of a row that goes on needs no quotes when it is empty.
+let bare_first : u32 -> mut {r} builder -> () / state r :=
+  | 2 page -> builder.truncate 0 page
+  | n page -> match builder.ends "\n\"\"" page with
+    | true  -> builder.truncate (n - 2) page
+    | false -> ()
+
+// End the last row. A row without a cell leaves nothing.
+let {pub} end_row : mut {r} builder -> () / alloc, fail oom, state r :=
+  | page -> match is_fresh page with
+    | true  -> ()
+    | false -> builder.add "\r\n" page
+
+// What a problem is in words, to stand behind the name of the text.
+let {pub} message : problem -> string :=
+  | (at := at, what := what) -> "${told what} at offset ${at}"
+
+// The rows before this one and the cells of this one, the last one first.
+let kept :
+  (list (list string), list string) -> u32 -> u32 -> str ->
+    (list (list string), list string) / alloc, fail oom :=
+  | (done, cells) row 0 cell when 0 < row -> (
+    cons (list.reverse cells, done),
+    cons ("${cell}", nil)
+  )
+  | (done, cells) _ _ cell -> (done, cons ("${cell}", cells))
+
+let add_rows :
+  separator -> ref (list (list string)) -> mut {r} builder ->
+    () / alloc, fail oom, state r :=
+  | between table page ->
+    list.each (| (cells : ref (list string)) -> add_row between cells page) table
+
+let add_row :
+  separator -> ref (list string) -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | between cells page -> (
+    list.each (| (cell : ref string) -> add between (string.view cell) page) cells;
+    end_row page
+  )
+
+let told : mistake -> str :=
+  | lone_quote       -> "has a quote in a cell without quotes around it"
+  | open_quote       -> "has a quote that no other one closes"
+  | text_after_quote -> "has a closing quote before the end of a cell"
+  | uneven_row       -> "has a row with another number of cells than the first one"
+
+let is_fresh : ref builder -> bool :=
+  | page -> match builder.last page with
+    | none    -> true
+    | some 10 -> true
+    | some _  -> false
+
+let sign_of : separator -> str :=
+  | comma     -> ","
+  | semicolon -> ";"
+  | tab       -> "\t"
+  | bar       -> "|"
+
+let needs_quotes : separator -> str -> bool :=
+  | between cell ->
+    text.starts mark cell ∨ has_sign (str.len cell) (byte_of between) cell
+
+let byte_of : separator -> u8 :=
+  | comma     -> 44
+  | semicolon -> 59
+  | tab       -> 9
+  | bar       -> 124
+
+// The mark that some programs put at the start of UTF-8.
+let mark : str := "\u{feff}"
+
+let has_sign : u32 -> u8 -> str -> bool :=
+  | 0 _ _ -> false
+  | n between cell -> match str.get (n - 1) cell with
+    | some 34                 -> true
+    | some 10                 -> true
+    | some 13                 -> true
+    | some c when c = between -> true
+    | _                       -> has_sign (n - 1) between cell
+
+let add_as : bool -> str -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | false cell page -> builder.add cell page
+  | true cell page  -> (
+    builder.add "\"" page;
+    add_replaced "\"" "\"\"" cell page;
+    builder.add "\"" page
+  )
+
+// Put a text behind what a builder has, with another one in each gap.
+let add_replaced :
+  str -> str -> str -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | gap other source page -> (
+    let _ := source |> text.split gap (
+      | (later : bool) (part : str) -> joined other later part page
+    ) false;
+    ()
+  )
+
+let joined : str -> bool -> str -> mut {r} builder -> bool / alloc, fail oom, state r :=
+  | gap true part page -> (
+    builder.add gap  page;
+    builder.add part page;
+    true
+  )
+  | _ false part page  -> (
+    builder.add part page;
+    true
+  )
+
+let walk :
+  bool -> separator -> (b -> u32 -> u32 -> str -> b / e) -> b -> str ->
+    b / alloc, fail oom, fail problem, e :=
+  | even between step made source -> (
+    let start := match text.starts mark source with
+      | true  -> str.len mark
+      | false -> 0;
+    walk_rows (str.len source + 1) start 0 0 made even (byte_of between) step source
+  )
+
+// left is more than the rows and the cells that can still come. width counts the cells
+// of the first row, or is 0 before its end.
+let walk_rows :
+  u32 -> u32 -> u32 -> u32 -> b -> bool -> u8 -> (b -> u32 -> u32 -> str -> b / e) ->
+    str -> b / alloc, fail oom, fail problem, e :=
+  | 0 _ _ _ made _ _ _ _ -> made
+  | left at row width made even between step source ->
+    match past_break at (str.bytes source) with
+      | after when at < after ->
+        walk_rows (left - 1) after row width made even between step source
+      | _ when at < str.len source -> (
+        let (more, count, after) := cells left at row 0 made between step source;
+        same_width even width count at;
+        walk_rows (left - 1) after (row + 1) count more even between step source
+      )
+      | _                          -> made
+
+let same_width : bool -> u32 -> u32 -> u32 -> () / fail problem :=
+  | false _ _ _ -> ()
+  | _ 0 _ _     -> ()
+  | _ width count _ when count = width -> ()
+  | _ _ _ at -> wrong uneven_row at
+
+let wrong : mistake -> u32 -> a / fail problem :=
+  | what at -> fail (problem (at := at, what := what))
+
+// The cells of one row from a place on, how many the row has, and where the next one
+// starts.
+let cells :
+  u32 -> u32 -> u32 -> u32 -> b -> u8 -> (b -> u32 -> u32 -> str -> b / e) -> str ->
+    (b, u32, u32) / alloc, fail oom, fail problem, e :=
+  | 0 at _ column made _ _ _ -> (made, column, at)
+  | left at row column made between step source -> (
+    let data := str.bytes source;
+    let (from, to, stop, doubled) := bounds at between data;
+    let more := match doubled with
+      | false -> step made row column (between_of from to source)
+      | true  -> (
+        let meant := unquoted (between_of from to source);
+        step made row column (string.view meant)
+      );
+    match is_byte between stop data with
+      | true  -> cells (left - 1) (stop + 1) row (column + 1) more between step source
+      | false -> (more, column + 1, past_break stop data)
+  )
+
+// Where the text of a cell starts and stops, the place behind its last byte, and
+// whether it has doubled quotes.
+let bounds : u32 -> u8 -> bytes -> (u32, u32, u32, bool) / fail problem :=
+  | at between data -> match is_byte 34 at data with
+    | false -> bare at (bare_end at between data) data
+    | true  -> match closing (slice.len data - at) (at + 1) false data with
+      | (end, doubled) when end < slice.len data -> (
+        ended (end + 1) between data;
+        (at + 1, end, end + 1, doubled)
+      )
+      | _                                        -> wrong open_quote at
+
+// A return in front of a line feed belongs to the end of the line.
+let bare : u32 -> u32 -> bytes -> (u32, u32, u32, bool) / fail problem :=
+  | at stop data when (at < stop) ∧ (past_break (stop - 1) data = stop + 1) -> (
+    at,
+    stop - 1,
+    stop - 1,
+    false
+  )
+  | at stop data -> match is_byte 34 stop data with
+    | true  -> wrong lone_quote stop
+    | false -> (at, stop, stop, false)
+
+let bare_end : u32 -> u8 -> bytes -> u32 :=
+  | at between data when at < slice.len data -> (
+    match data[at] with
+      | 10                 -> at
+      | 34                 -> at
+      | c when c = between -> at
+      | _                  -> bare_end (at + 1) between data
+  )
+  | at _ _ -> at
+
+// The quote that closes a cell, or the end of the text, and whether two quotes in a row
+// stand before it.
+let closing : u32 -> u32 -> bool -> bytes -> (u32, bool) :=
+  | 0 at doubled _ -> (at, doubled)
+  | left at doubled data -> match is_byte 34 at data with
+    | false -> closing (left - 1) (at + 1) doubled data
+    | true  -> match is_byte 34 (at + 1) data with
+      | true  -> closing (left - 1) (at + 2) true data
+      | false -> (at, doubled)
+
+let ended : u32 -> u8 -> bytes -> () / fail problem :=
+  | at between data when at < slice.len data -> (
+    match is_byte between at data ∨ at < past_break at data with
+      | true  -> ()
+      | false -> wrong text_after_quote at
+  )
+  | _ _ _ -> ()
+
+// The place behind the line end that stands at a place, or the place itself.
+let past_break : u32 -> bytes -> u32 :=
+  | at data -> match is_byte 10 at data with
+    | true  -> at + 1
+    | false -> match is_byte 13 at data ∧ is_byte 10 (at + 1) data with
+      | true  -> at + 2
+      | false -> at
+
+let is_byte : u8 -> u32 -> bytes -> bool :=
+  | c at data when at < slice.len data -> decide_bool (data[at] = c)
+  | _ _ _ -> false
+
+let between_of : u32 -> u32 -> str -> str :=
+  | from to source -> match str.slice from to source with
+    | ok part -> part
+    | err _   -> ""
+
+// The text with one quote for each two.
+let unquoted : str -> string / alloc, fail oom :=
+  | part -> (
+    let room := arena 4294967295;
+    let page := mut (builder.empty_in room);
+    add_replaced "\"\"" "\"" part page;
+    builder.text page
+  )
+
+let env.module := env.std.encoding.csv
