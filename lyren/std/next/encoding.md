@@ -76,3 +76,77 @@ and the damaged ones, and [long.lyr](../../../tests/next/encoding/hex/long.lyr) 
 1.3 MB in one run, since each digit takes one of its texts. The
 [transcript](../../../tests/next/encoding/hex/transcript.txt) ends with the error for a
 text in the place of the bytes.
+
+## Base64
+
+`env.std.encoding.base64` spells three bytes with four signs, as
+[RFC 4648](https://www.rfc-editor.org/rfc/rfc4648#section-4) does, so a text grows by a
+third and not to twice its size.
+
+```text
+$ cat read.lyr
+let env.std.encoding.base64
+
+let main :=
+  | () -> (
+    log (base64.encode base64.standard (str.bytes "Hé?!~~"));
+    log (base64.encode base64.url (str.bytes "Hé?!~~"));
+    log (read "SMOpPyF+fg==");
+    log (read "SMOpPyF+fg");
+    log (read "SMOp PyF+fg==")
+  )
+
+let read : str -> string / alloc :=
+  | signs ->
+    match with (attempt base64.problem) (base64.text base64.standard signs) with
+      | ok found -> found
+      | err why  -> "[${signs}] ${base64.message why}"
+$ lyr exec read.lyr
+SMOpPyF+fg==
+SMOpPyF-fg
+Hé?!~~
+[SMOpPyF+fg] ends too early at offset 10
+[SMOp PyF+fg==] has no sign of its form at offset 4
+value ()
+```
+
+| Form | Signs beside letters and digits | Last group |
+| --- | --- | --- |
+| `standard` | `+` and `/` | Always four signs, with `=` for those that no byte needs |
+| `url` | `-` and `_`, which a link and the name of a file may have | As short as it comes |
+
+| Function | Answer |
+| --- | --- |
+| `encode form data` | The text of some bytes |
+| `add form data page` | Puts it into a [builder](builder.md) |
+| `text form source` | The text whose bytes `source` spells |
+| `into form xs source` | Puts the bytes behind those of the vector `xs` |
+| `message` | What a problem is in words |
+
+`text` and `into` fail with a `problem`, which has the offset `at` and what is wrong
+there:
+
+| `what` | Text |
+| --- | --- |
+| `stray` | Something else stands in the place of a sign, or something follows the last group |
+| `unfinished` | It ends within a group |
+| `loose_bits` | The last sign of the text has bits that no byte takes. An encoder leaves them 0 |
+| `no_text` | `text` alone: the bytes are no UTF-8, from the one that starts in the sign at `at` on |
+| `no_room` | `into` alone: the provider of the vector gives no more room |
+
+- Each row of bytes has one text in each form, so two texts that differ mean different
+  bytes. That is why `loose_bits` and missing fillers are problems.
+- A line end is a `stray`. A mail breaks its lines after 76 signs, so join them first.
+- `into` puts up to 768 bytes into the vector at once and leaves there what came before
+  the problem.
+
+```text
+into form xs (encode form data) puts data behind xs
+text form (encode form (str.bytes t)) = t
+```
+
+The [cases](../../../tests/next/encoding/base64/cases.lyr) have the texts of the RFC and
+the damaged ones. [long.lyr](../../../tests/next/encoding/base64/long.lyr) spells each
+part of a row of 45 bytes in both forms and gets it back, and compares the texts with
+those of Python. The [transcript](../../../tests/next/encoding/base64/transcript.txt)
+runs them.

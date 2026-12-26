@@ -1,0 +1,388 @@
+// env.std.encoding.base64: bytes as texts of 64 signs, which RFC 4648 defines. Three
+// bytes take four signs. See encoding.md.
+//
+// Each text stands for bytes in one way only. So a reader refuses any other spelling: a
+// line end, a blank, a filler too many or too few, and bits that belong to no byte.
+let env.std.text.builder
+let env.std.text.builder.(builder)
+
+// The standard form ends its signs with + and /, and = fills up the last four. The url
+// form has - and _ and no filler, so it can stand in a link and in the name of a file.
+let {pub} form := (
+  | standard
+  | url
+)
+
+let {pub} problem := (
+  at   : u32,
+  what : mistake,
+)
+
+let {pub} mistake := (
+  | stray
+  | unfinished
+  | loose_bits
+  | no_text
+  | no_room
+)
+
+// The text of some bytes.
+let {pub} encode : form -> bytes -> string / alloc, fail oom :=
+  | form data -> (
+    let room := arena 4294967295;
+    let page := mut (builder.empty_in room);
+    add form data page;
+    builder.text page
+  )
+
+// Put the text of some bytes behind what a builder has.
+let {pub} add : form -> bytes -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | standard data page -> write standard_signs 4 data page
+  | url data page      -> write url_signs 0 data page
+
+// Put the bytes that a text stands for behind those that a vector has.
+let {pub} into :
+  form -> mut {r} (vector u8) -> str -> () / alloc, state r, fail problem :=
+  | standard xs text -> read standard_worths 4 xs text
+  | url xs text      -> read url_worths 0 xs text
+
+// The text whose bytes a text stands for.
+let {pub} text : form -> str -> string / alloc, fail problem :=
+  | form source -> (
+    let room := arena 4294967295;
+    let xs   := mut (vector.empty_in room ());
+    into form xs source;
+    match str.from_utf8 (vector.view xs) with
+      | ok made -> "${made}"
+      | err at  -> wrong no_text (div at 3 * 4 + mod at 3)
+  )
+
+// What a problem is in words, to stand behind the name of the text.
+let {pub} message : problem -> string :=
+  | (at := at, what := what) -> "${told what} at offset ${at}"
+
+let told : mistake -> str :=
+  | stray      -> "has no sign of its form"
+  | unfinished -> "ends too early"
+  | loose_bits -> "has bits that belong to no byte"
+  | no_text    -> "stands for bytes that are no text"
+  | no_room    -> "finds no room for its bytes"
+
+let wrong : mistake -> u32 -> a / fail problem :=
+  | what at -> fail (problem (at := at, what := what))
+
+// The signs of the last group are full if it has four of them, also with fillers.
+let write :
+  ref (array u8 64) -> u32 -> bytes -> mut {r} builder ->
+    () / alloc, fail oom, state r :=
+  | signs full data page -> (
+    let part := mut (stack.array u8 1024);
+    let runs := div (slice.len data) 768 + 1;
+    write_runs runs 0 signs data part page;
+    let from := div (slice.len data) 3 * 3;
+    match (slice.get from data, slice.get (from + 1) data) with
+      | (none, _) -> ()
+      | (some a, none)   -> (
+        let last := [sign (a >> 2) signs, sign ((a & 3) << 4) signs, 61, 61];
+        put_last 2 full last page
+      )
+      | (some a, some b) -> (
+        let middle := sign ((a & 3) << 4 | (b >> 4)) signs;
+        let last   := [sign (a >> 2) signs, middle, sign ((b & 15) << 2) signs, 61];
+        put_last 3 full last page
+      )
+  )
+
+let put_last :
+  u32 -> u32 -> ref (array u8 4) -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | _ 4 last page -> put last[0..4] page
+  | 2 _ last page -> put last[0..2] page
+  | _ _ last page -> put last[0..3] page
+
+// A run takes up to 768 bytes to 1,024 signs.
+let write_runs :
+  u32 -> u32 -> ref (array u8 64) -> bytes -> mut {s} (array u8 1024) ->
+    mut {r} builder -> () / alloc, fail oom, state r, state s :=
+  | 0 _ _ _ _ _ -> ()
+  | n from signs data part page -> (
+    match write_groups 256 from 0 signs data part with
+      | count when count < 1025 -> put part[0..count] page
+      | _                       -> ();
+    write_runs (n - 1) (from + 768) signs data part page
+  )
+
+let put : slice u8 -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | part page -> match str.from_utf8 part with
+    | ok text -> builder.add text page
+    | err _   -> ()
+
+// How many signs stand in part once the groups of a run are written. i is the place
+// of the next byte and at that of its sign.
+let write_groups :
+  u32 -> u32 -> u32 -> ref (array u8 64) -> bytes -> mut {s} (array u8 1024) ->
+    u32 / state s :=
+  | 0 _ at _ _ _ -> at
+  | n i at signs data part
+    when i < slice.len data ∧ i + 1 < slice.len data ∧ i + 2 < slice.len data -> (
+      let a := data[i];
+      let b := data[i + 1];
+      let c := data[i + 2];
+      part[at & 1023] := sign (a >> 2) signs;
+      part[at + 1 & 1023] := sign ((a & 3) << 4 | (b >> 4)) signs;
+      part[at + 2 & 1023] := sign ((b & 15) << 2 | (c >> 6)) signs;
+      part[at + 3 & 1023] := sign (c & 63) signs;
+      write_groups (n - 1) (i + 3) (at + 4) signs data part
+    )
+  | _ _ at _ _ _ -> at
+
+let sign : u8 -> ref (array u8 64) -> u8 :=
+  | n signs -> signs[n & 63]
+
+let read :
+  str -> u32 -> mut {r} (vector u8) -> str -> () / alloc, state r, fail problem :=
+  | worths full xs text -> (
+    let part := mut (stack.array u8 768);
+    let runs := div (str.len text) 1024 + 1;
+    let at   := read_runs runs 0 (str.bytes worths) (str.bytes text) part xs;
+    read_end at worths full text xs
+  )
+
+// Read whole groups, and give the place where the text ends or anything else stands.
+let read_runs :
+  u32 -> u32 -> bytes -> bytes -> mut {s} (array u8 768) -> mut {r} (vector u8) ->
+    u32 / alloc, state r, state s, fail problem :=
+  | 0 at _ _ _ _ -> at
+  | n at worths text part xs -> match read_groups 256 at 0 worths text part with
+    | (next, count) when count < 769 -> (
+      keep at part[0..count] xs;
+      match count with
+        | 768 -> read_runs (n - 1) next worths text part xs
+        | _   -> next
+    )
+    | _                              -> at
+
+let keep :
+  u32 -> slice u8 -> mut {r} (vector u8) -> () / alloc, state r, fail problem :=
+  | at part xs -> match vector.append part xs with
+    | ok _  -> ()
+    | err _ -> wrong no_room at
+
+let read_groups :
+  u32 -> u32 -> u32 -> bytes -> bytes -> mut {s} (array u8 768) ->
+    (u32, u32) / state s :=
+  | 0 at to _ _ _ -> (at, to)
+  | n at to worths text part -> (
+    let a := worth at worths text;
+    let b := worth (at + 1) worths text;
+    let c := worth (at + 2) worths text;
+    let d := worth (at + 3) worths text;
+    match (a | b | c | d) < 64 with
+      | false -> (at, to)
+      | true  -> (
+        let word := a << 18 | (b << 12) | (c << 6) | d;
+        part[mod to 768] := octet (word >> 16);
+        part[mod (to + 1) 768] := octet (word >> 8);
+        part[mod (to + 2) 768] := octet word;
+        read_groups (n - 1) (at + 4) (to + 3) worths text part
+      )
+  )
+
+let octet : u32 -> u8 :=
+  | n -> u8 (n & 255)
+
+// The number of the sign at a place, or a larger one than 63.
+let worth : u32 -> bytes -> bytes -> u32 :=
+  | at worths text -> match slice.get at text with
+    | none -> 255
+    | some sign -> match slice.get (u32 sign - 43) worths with
+      | none   -> 255
+      | some n -> u32 n - 48
+
+// The last group has up to three signs and, if it has to be full, the fillers.
+let read_end :
+  u32 -> str -> u32 -> str -> mut {r} (vector u8) ->
+    () / alloc, state r, fail problem :=
+  | at worths full text xs -> (
+    let a    := worth at (str.bytes worths) (str.bytes text);
+    let b    := worth (at + 1) (str.bytes worths) (str.bytes text);
+    let c    := worth (at + 2) (str.bytes worths) (str.bytes text);
+    let last := [octet (a << 2 | (b >> 4)), octet (b << 4 | (c >> 2))];
+    match (a < 64, b < 64, c < 64) with
+      | (false, _, _) when at = str.len text -> ()
+      | (false, _, _) -> missing at text
+      | (_, false, _) -> missing (at + 1) text
+      | (_, _, false) -> (
+        close (at + 2) (at + full) text;
+        ended (at + 1) (b & 15);
+        keep at last[0..1] xs
+      )
+      | (_, _, true)  -> (
+        close (at + 3) (at + full) text;
+        ended (at + 2) (c & 3);
+        keep at last[0..2] xs
+      )
+  )
+
+let missing : u32 -> str -> a / fail problem :=
+  | at text when at < str.len text -> wrong stray at
+  | at _ -> wrong unfinished at
+
+// The text ends behind the fillers of the group, which stop at a place if it needs any.
+let close : u32 -> u32 -> str -> () / fail problem :=
+  | at stop text when at < stop -> (
+    match str.get at text with
+      | some 61 -> close (at + 1) stop text
+      | _       -> missing at text
+  )
+  | at _ text when at = str.len text -> ()
+  | at _ _ -> wrong stray at
+
+let ended : u32 -> u32 -> () / fail problem :=
+  | _ 0  -> ()
+  | at _ -> wrong loose_bits at
+
+// What each sign from + to z is worth, as the character with the number 48 more. A ~
+// belongs to a character that is no sign.
+let standard_worths :
+  str :=
+  "n~~~odefghijklm~~~~~~~0123456789:;<=>?@ABCDEFGHI~~~~~~JKLMNOPQRSTUVWXYZ[\\]^_`abc"
+
+let url_worths :
+  str :=
+  "~~n~~defghijklm~~~~~~~0123456789:;<=>?@ABCDEFGHI~~~~o~JKLMNOPQRSTUVWXYZ[\\]^_`abc"
+
+let standard_signs : array u8 64 := [
+  65,
+  66,
+  67,
+  68,
+  69,
+  70,
+  71,
+  72,
+  73,
+  74,
+  75,
+  76,
+  77,
+  78,
+  79,
+  80,
+  81,
+  82,
+  83,
+  84,
+  85,
+  86,
+  87,
+  88,
+  89,
+  90,
+  97,
+  98,
+  99,
+  100,
+  101,
+  102,
+  103,
+  104,
+  105,
+  106,
+  107,
+  108,
+  109,
+  110,
+  111,
+  112,
+  113,
+  114,
+  115,
+  116,
+  117,
+  118,
+  119,
+  120,
+  121,
+  122,
+  48,
+  49,
+  50,
+  51,
+  52,
+  53,
+  54,
+  55,
+  56,
+  57,
+  43,
+  47
+]
+
+let url_signs : array u8 64 := [
+  65,
+  66,
+  67,
+  68,
+  69,
+  70,
+  71,
+  72,
+  73,
+  74,
+  75,
+  76,
+  77,
+  78,
+  79,
+  80,
+  81,
+  82,
+  83,
+  84,
+  85,
+  86,
+  87,
+  88,
+  89,
+  90,
+  97,
+  98,
+  99,
+  100,
+  101,
+  102,
+  103,
+  104,
+  105,
+  106,
+  107,
+  108,
+  109,
+  110,
+  111,
+  112,
+  113,
+  114,
+  115,
+  116,
+  117,
+  118,
+  119,
+  120,
+  121,
+  122,
+  48,
+  49,
+  50,
+  51,
+  52,
+  53,
+  54,
+  55,
+  56,
+  57,
+  45,
+  95
+]
+
+let env.module := env.std.encoding.base64
