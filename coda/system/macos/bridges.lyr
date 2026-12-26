@@ -1,8 +1,10 @@
-// The imports of a program for macOS, where only symbols of C are promised to stay.
+// The imports of a program for macOS: symbols of C and services of the process.
 // Each one gets a bridge that a function calls like another function of the module.
 let env.package.graph.places
 
 let env.package.graph.cells
+
+let env.package.graph.words
 
 let env.package.graph.text
 
@@ -12,13 +14,17 @@ let env.package.machine.prices
 
 let env.package.machine.allowance
 
+let env.package.machine.foreign
+
 let env.package.machine.jumps
+
+let env.package.machine.sizes
 
 let env.package.system.symbols
 
 let env.package.arch.adapters
 
-// Refuse a module with an import that is no such symbol, also if nothing calls it.
+// Refuse a module with an import from another origin, also if nothing calls it.
 let {pub} must_bind :=
   | (b : bytes) : u32 -> match imports.count b with
     | 0 -> 0
@@ -27,12 +33,17 @@ let {pub} must_bind :=
 let must_fit :=
   | (b : bytes) (at stop : u32) : u32 -> match at with
     | _ when at = stop -> 0
-    | _ when symbols.is_one b at -> (
-      let _ := symbols.must_fit b at;
-      let _ := must_have_no_room b;
+    | _ -> (
+      let kind := imports.origin b at |> cells.load b;
+      let _    := match kind with
+        | _ when kind = words.start -> 0
+        | _ when kind = words.c     -> (
+          let _ := symbols.must_fit b at;
+          must_have_no_room b
+        )
+        | _                         -> text.stop "unsupported imports";
       must_fit b (imports.after b at) stop
     )
-    | _                          -> text.stop "unsupported imports"
 
 // The stack of a module with a room has a bound that is shown before the program
 // starts, see machine/bound.lyr. Nothing shows one for a function of C.
@@ -40,6 +51,12 @@ let must_have_no_room :=
   | (b : bytes) : u32 -> match cells.load4 b places.room with
     | 0 -> 0
     | _ -> text.stop "unsupported import without a bound for its stack"
+
+// Keep argc and argv from the entry of _main if the module asks for a process service.
+let {pub} keep_start :=
+  | (b : bytes) (to : u32) : u32 -> match imports.wants_start b with
+    | true  -> adapters.keep_arguments b to
+    | false -> to
 
 // Write all bridges. The way out for a trap has its place already.
 let {pub} all :=
@@ -51,7 +68,15 @@ let {pub} all :=
 let from :=
   | (b : bytes) (n at stop to : u32) : u32 -> match at with
     | _ when at = stop -> to
-    | _ ->
-      jumps.start_function b (cells.load b at) 0 to
-        |> adapters.bridge b n at
+    | _ -> (
+      let f := cells.load b at;
+      let _ := foreign.seen b at |> adapters.words_of |> sizes.note b f;
+      jumps.start_function b f 0 to
+        |> one b n at
         |> from b (n + 1) (imports.after b at) stop
+    )
+
+let one :=
+  | (b : bytes) (n at to : u32) : u32 -> match foreign.origin_of b at with
+    | foreign.process it -> adapters.serve b it at (imports.inputs b at) to
+    | foreign.system     -> adapters.bridge b n at to

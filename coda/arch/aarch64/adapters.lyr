@@ -1,21 +1,33 @@
-// The code between a call of an import and a function of C on macOS. A function of the
-// module calls it like any other one.
+// The code between a call of an import and a function of C or a service of the process
+// on macOS. A function of the module calls it like any other one.
 //
-// The first eight words go into x0 to x7 and the first eight floats into s0 or d0 to s7
-// or d7. The others stand on the stack, and each takes only as many bytes as it has
-// there and starts at a multiple of them. So the system of Apple differs here from
-// Linux, where each takes eight.
+// For a function of C, the first eight words go into x0 to x7 and the first eight floats
+// into s0 or d0 to s7 or d7. The others stand on the stack, and each takes only as many
+// bytes as it has there and starts at a multiple of them. So the system of Apple differs
+// here from Linux, where each takes eight.
 //
 // The function of C runs on the stack that the program was started with, below the
 // frame of the entry. Nobody knows how much it takes. That stack has the size that the
 // system chose and a gap at its end, and the one of the program has neither.
-let env.package.machine.foreign
+let env.package.graph.words.(sub)
 
 let env.package.graph.imports
+
+let env.package.machine.tables
+
+let env.package.machine.foreign
+
+let env.package.machine.jumps
 
 let env.package.arch.bank
 
 let env.package.arch.encoder
+
+let env.package.arch.branches
+
+let env.package.arch.frame
+
+let {pub} env.package.arch.handed.(words_of)
 
 let env.package.arch.handed
 
@@ -128,3 +140,82 @@ let given :=
     | foreign.with_zeros n ->
       encoder.shl_number b 0 0 0 n to |> encoder.shr_u_number b 0 0 0 n
     | foreign.as_float type -> encoder.float_bits b type 0 0 to
+
+// macOS calls _main(int argc, char **argv) with argc in w0 and argv in x1. Keep both
+// in the entry frame before mmap overwrites them.
+let {pub} keep_arguments :=
+  | (b : bytes) (to : u32) : u32 ->
+    encoder.lower_half b bank.spare 0 to
+      |> encoder.store b bank.spare 29 frame.argc
+      |> encoder.store b 1 29 frame.argv
+
+// Do what a service of the process says, testing any range first.
+let {pub} serve :=
+  | (b : bytes) (it : foreign.service) (at count to : u32) : u32 -> (
+    let checked := handed.must_fit b at 0 count to;
+    serve_one b it checked
+  )
+
+// The place of an argument, how many bytes it has, and one of them.
+let arg_from   := bank.spare
+
+let arg_length := bank.other
+
+let arg_byte   := 15
+
+let serve_one :=
+  | (b : bytes) (it : foreign.service) (to : u32) : u32 -> match it with
+    | foreign.argc     -> encoder.load b 0 29 frame.argc to |> encoder.return b
+    | foreign.arg_size ->
+      find_arg b to |> measure_arg b |> encoder.move b 0 arg_length |> encoder.return b
+    | foreign.arg_copy -> copy_arg b to
+    | foreign.exit     -> leave_now b to
+
+// Find the argument whose number is in x0, or trap.
+let find_arg :=
+  | (b : bytes) (to : u32) : u32 ->
+    encoder.load b arg_length 29 frame.argc to
+      |> encoder.compare b 0 arg_length 0
+      |> jumps.to_known b (branches.jump_if encoder.not_above) tables.trap
+      |> encoder.load b arg_from 29 frame.argv
+      |> encoder.shl_number b 1 arg_length 0 3
+      |> encoder.add b 1 arg_from arg_from arg_length
+      |> encoder.load b arg_from arg_from 0
+
+// Count the bytes in front of the zero that ends an argument.
+let measure_arg :=
+  | (b : bytes) (to : u32) : u32 -> (
+    let again := encoder.move b arg_length arg_from to;
+    encoder.load_next b arg_byte arg_length again
+      |> branches.back b (branches.jump_if_zero 0 arg_byte |> branches.unless) again
+      |> encoder.operation b sub 1 arg_length arg_length arg_from
+      |> encoder.sub_number b 1 arg_length arg_length 1
+  )
+
+// The target in x1 is in the memory. An argument with fewer bytes than x2 says is a
+// trap before the first one is written. The last byte goes first.
+let copy_arg :=
+  | (b : bytes) (to : u32) : u32 -> (
+    let start := find_arg b to
+      |> measure_arg b
+      |> encoder.compare b 0 arg_length 2
+      |> jumps.to_known b (branches.jump_if encoder.below) tables.trap
+      |> encoder.add b 1 1 1 bank.memory;
+    let empty := branches.jump_if_zero 1 2;
+    let again := branches.wait b empty 0 start;
+    let done  := encoder.sub_number b 1 2 2 1 again
+      |> encoder.load_byte_at  b arg_byte arg_from 2
+      |> encoder.store_byte_at b arg_byte 1        2
+      |> branches.back b (branches.unless empty) again;
+    let _ := branches.aim b (again - 4) done;
+    encoder.return b done
+  )
+
+// Write the output that waits and end the process with the lowest eight bits.
+let leave_now :=
+  | (b : bytes) (to : u32) : u32 ->
+    encoder.push_two b 0 1 2 to
+      |> jumps.to_known b branches.call tables.flush
+      |> encoder.pop_two b 0 1 2
+      |> encoder.keep_bits b 1 0 0 8
+      |> jumps.to_known b branches.jump tables.leave

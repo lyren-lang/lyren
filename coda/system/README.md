@@ -74,7 +74,7 @@ A program can call the [imports](../graph/imports.md) with these origins:
 | `aarch64_linux` | Yes | Yes, but not beside a symbol | [Yes](#functions-of-c) |
 | `riscv64_linux`, `loongarch64_linux` | Yes | Yes, but not beside a symbol | [Yes](#functions-of-c) |
 | `ppc64le_linux`, `s390x_linux` | Yes | Yes, but not beside a symbol | [Yes](#functions-of-c) |
-| `aarch64_macos` | No | No | [Yes](#functions-of-c) |
+| `aarch64_macos` | No | Yes | [Yes](#functions-of-c) |
 
 The number of a system call is that of the target, and Coda does not look it up: `write` is 1
 on x86-64 and 64 on aarch64. A module with another origin, or with any import on another
@@ -98,9 +98,11 @@ counts nothing from the room. [foreign.lyr](../machine/foreign.lyr) has what doe
 on the processor.
 
 The bridge to a [service of the process](../graph/imports.md#services-of-the-process) tests its
-range in the same way and does the work itself, in `services.lyr` of the processor. The system
-puts the arguments on the first stack. So a program with such an import first keeps the
-place of that stack, in the word `arguments` of its layout, and any other one stays as it was.
+range in the same way and does the work itself, in `services.lyr` of the processor on Linux
+and in `adapters.lyr` on macOS. On Linux the system puts the arguments on the first stack, so
+a program with such an import first keeps the place of that stack in the word `arguments` of
+its layout; on macOS `_main` keeps `argc` and `argv` in its [entry frame](../arch/aarch64/frame.lyr),
+which also works alongside [functions of C](#functions-of-c). Any other program stays as it was.
 `arg_size` and `arg_copy` look for the zero behind the argument in each call. `exit` writes the
 output that waits and takes the [way out](#how-a-program-ends) of all ends.
 

@@ -242,7 +242,9 @@ The first line for the model names its way and the size of the file.
 
 | Way | What happens |
 | --- | --- |
-| `usual` | Every call succeeds |
+| `usual` | Every call succeeds, with four simulated process arguments |
+| `one_arg`, `no_args` | Every call succeeds, with one or zero simulated process arguments |
+| `preserved` | Every call succeeds, and the model prints the checked bytes of memory after exit |
 | `asking` | The model writes `<` when the program waits for input |
 | `telling` | The model writes what the line for a spent budget says |
 | `full`, `unguarded`, `deaf`, `torn`, `closed` | The call for memory, the guard page, the signal, the input or the output fails |
