@@ -1,3 +1,262 @@
-let {pub} env.package.machine.linkless.(begin, bridge, call_kind, can_link)
+// A program for Linux on ppc64le that a linker makes, with functions of C beside those
+// of the module. The C runtime starts it and gets the status back, so what C has
+// registered for the end still runs, and its streams are written.
+//
+// The program asks for its own region, at the addresses of layout.lyr. A function of C
+// runs on the stack of the runtime, since nobody knows how much it takes. Under PowerPC64
+// ELFv2 every visible parameter advances the 8-byte parameter slot starting at 32(r1):
+// integer and pointer parameters in slots 0..7 go into r3..r10 and later ones into
+// [r1 + 32 + 8 * slot]; the first thirteen floats go into f1..f13 and later ones into
+// [r1 + 32 + 8 * slot].
+let env.package.graph.imports
 
-let {pub} env.package.machine.linkless.(give_up, leave, place_kind)
+let env.package.machine.foreign
+
+let env.package.machine.frame
+
+let env.package.machine.widths.(memory_size)
+
+let env.package.arch.bank
+
+let env.package.arch.encoder
+
+let env.package.arch.branches
+
+let env.package.arch.layout
+
+let env.package.arch.bridges
+
+let env.package.arch.linux
+
+let env.package.arch.scalars
+
+let env.package.arch.streams
+
+let env.package.system.calls
+
+let env.package.system.capacity
+
+let env.package.system.relocations
+
+let {pub} can_link := true
+
+// On ppc64le all code references are PC-relative (`bcl` + `mflr` + `addis` + `addi`), so
+// only calls to functions of C need a relocation here: R_PPC64_REL24 (10). The two `.TOC.`
+// relocations on `main`'s global entry point are emitted by linkable.lyr.
+let {pub} place_kind := 0
+
+let {pub} call_kind  := 10
+
+// Call the import with number n, which stands at this place. What the bridge has kept
+// for C is on the stack of the program, in order from word 0 on. The C runtime frame holds
+// the 32-byte ELFv2 header (backchain at 0(r1), TOC save at 24(r1)), the parameter save
+// area at [32 .. 32 + 8 * seen), and the program's stack pointer above it.
+let {pub} bridge :=
+  | (b : bytes) (n at to : u32) : u32 -> (
+    let count := imports.inputs b at;
+    let seen  := foreign.seen b at;
+    let words := (seen + 6) / 2 * 2;
+    let saved := 32 + bank.word * seen;
+    bridges.open_c b at count to
+      |> encoder.move b bank.spare bank.stack
+      |> linux.load b bank.other layout.outer_stack
+      |> encoder.add_number b 1 bank.stack bank.other (0 - bank.word * words)
+      |> encoder.store b bank.other bank.stack 0
+      |> encoder.store b 2 bank.stack 24
+      |> encoder.store b bank.spare bank.stack saved
+      |> hand b at 0 count 0 0
+      |> round_as_caller b
+      |> encoder.word b branches.call
+      |> relocations.symbol b n
+      |> encoder.or_number b 0 0 0
+      |> round b
+      |> encoder.load b bank.stack bank.stack saved
+      |> given b (foreign.result_of b at)
+      |> bridges.close b seen
+  )
+
+let int_registers   := 8
+
+let float_registers := 13
+
+// Word j of what the bridge has kept is parameter slot j. Every visible parameter
+// advances slot j; floats take f1..f13 first (promoted to f64 for f32 via `xscvspdpn`),
+// integers take r3 + j while j < 8, and any overflow goes to [r1 + 32 + 8 * j].
+let hand :=
+  | (b : bytes) (at k count j reals to : u32) : u32 -> match k with
+    | _ when k = count -> to
+    | _ -> match foreign.form_of b at k with
+      | foreign.hidden        -> hand b at (k + 1) count j reals to
+      | foreign.floating type -> hand_float b at k count j reals type to
+      | foreign.whole         -> hand_int b at k count j reals to
+      | foreign.signed   _    -> hand_int b at k count j reals to
+      | foreign.unsigned _    -> hand_int b at k count j reals to
+      | foreign.range         -> hand_int b at k count j reals to
+
+let hand_float :=
+  | (b : bytes) (at k count j reals type to : u32) : u32 ->
+    match reals < float_registers with
+      | true  ->
+        load_float_arg b type (1 + reals) j to
+          |> hand b at (k + 1) count (j + 1) (reals + 1)
+      | false ->
+        hand_stack b j to |> hand b at (k + 1) count (j + 1) (reals + 1)
+
+let load_float_arg :=
+  | (b : bytes) (type f j to : u32) : u32 -> (
+    let loaded := encoder.load b bank.other bank.spare (bank.word * j) to;
+    match type with
+      | 0 ->
+        encoder.shift_left b 1 bank.other bank.other 32 loaded
+          |> encoder.load_float b f bank.other
+          |> encoder.from_short b f f
+      | _ -> encoder.load_float b f bank.other loaded
+  )
+
+let hand_int :=
+  | (b : bytes) (at k count j reals to : u32) : u32 -> match j < int_registers with
+    | true  ->
+      encoder.load b (3 + j) bank.spare (bank.word * j) to
+        |> hand b at (k + 1) count (j + 1) reals
+    | false -> hand_stack b j to |> hand b at (k + 1) count (j + 1) reals
+
+let hand_stack :=
+  | (b : bytes) (j to : u32) : u32 ->
+    encoder.load b bank.other bank.spare (bank.word * j) to
+      |> encoder.store b bank.other bank.stack (32 + bank.word * j)
+
+// Clean the C return value in r3 or move a float result from f1 to r3.
+let given :=
+  | (b : bytes) (it : foreign.result) (to : u32) : u32 -> match it with
+    | foreign.complete     -> to
+    | foreign.half         -> encoder.lowest b 3 3 32 to
+    | foreign.with_sign n  ->
+      encoder.shift_left b 0 3 3 n to |> encoder.shift_signed b 0 3 3 n
+    | foreign.with_zeros n ->
+      encoder.shift_left b 0 3 3 n to |> encoder.shift_right b 0 3 3 n
+    | foreign.as_float type -> match type with
+      | 0 ->
+        encoder.to_short b 1 1 to
+          |> encoder.float_bits b 3 1
+          |> encoder.shift_right b 1 3 3 32
+      | _ -> encoder.float_bits b 3 1 to
+
+let round :=
+  | (b : bytes) (to : u32) : u32 -> scalars.begin b to
+
+let round_as_caller :=
+  | (b : bytes) (to : u32) : u32 ->
+    linux.load b bank.other layout.outer_control to
+      |> encoder.load_float b 0 bank.other
+      |> encoder.set_mode b 0
+
+// The way out if the system does not give the region. The entry has kept the registers
+// of its caller on the stack.
+let {pub} give_up :=
+  | (b : bytes) (to : u32) : u32 -> encoder.literal b 3 1 0 to |> go_back b
+
+// Restore the registers of the C runtime caller and return to it.
+let go_back :=
+  | (b : bytes) (to : u32) : u32 ->
+    each b frame.restoring saved_registers 4 to
+      |> encoder.add_number b 1 bank.stack bank.stack (bank.word * saved_words)
+      |> encoder.load b 0 bank.stack 16
+      |> encoder.give_return b
+      |> encoder.return b
+
+// The way out with the status in r3.
+let {pub} leave :=
+  | (b : bytes) (to : u32) : u32 ->
+    round_as_caller b to
+      |> linux.load b bank.stack layout.outer_stack
+      |> go_back b
+
+// Four words hold the ELFv2 frame header (backchain, CR, LR, TOC), and eighteen hold
+// r14..r31 (176 bytes total, aligned to 16).
+let saved_words := 22
+
+let saved_registers : [u32] := [
+  14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
+]
+
+let each :=
+  | (b : bytes) (way : frame.direction) (registers : [u32]) (k to : u32) : u32 ->
+    match registers with
+      | []          -> to
+      | [x, ..rest] -> frame.one b way x k to |> each b way rest (k + 1)
+
+// The runtime calls this like `main` of C, with argv in r4. The first two instructions
+// are the ELFv2 global entry point (`addis 2, 12, .TOC.-main@ha; addi 2, 2, ...@l`),
+// followed by the local entry point at +8. First nobody may use the whole region, so
+// that no library gets a part of it. Then the parts that a program has can be used.
+let {pub} begin :=
+  | (b : bytes) (refused to : u32) : u32 -> (
+    let lowest    := capacity.lowest b - below;
+    let or_refuse :=
+      encoder.add_far b 2 12 0 to
+        |> encoder.take_return b
+        |> encoder.store b 0 bank.stack 16
+        |> encoder.move b bank.spare bank.stack
+        |> encoder.add_number b 1 bank.stack bank.stack (0 - bank.word * saved_words)
+        |> encoder.store b bank.spare bank.stack 0
+        |> each b frame.saving saved_registers 4
+        |> encoder.move b 14 4
+        |> encoder.literal b 15 lowest 0
+        |> encoder.move b 3 15
+        |> encoder.literal b 4 (layout.memory - lowest) 1
+        |> encoder.literal b 5 0 0
+        |> encoder.literal b 6 only_there 0
+        |> encoder.literal b 7 4294967295 4294967295
+        |> encoder.literal b 8 0 0
+        |> encoder.literal b linux.chosen reserve 0
+        |> calls.ask b
+        |> encoder.compare b 1 3 15
+        |> branches.back b (branches.jump_if encoder.different) refused;
+    let own := (layout.low_end - capacity.lowest b, 0);
+    use b (capacity.lowest b) own refused or_refuse
+      |> use b layout.memory (memory_size b) refused
+      |> encoder.load b 3 14 0
+      |> store b 3 layout.own_name
+      |> store b bank.stack layout.outer_stack
+      |> encoder.mode b 0
+      |> encoder.float_bits b bank.spare 0
+      |> store b bank.spare layout.outer_control
+      |> round b
+      |> encoder.literal b bank.entry layout.entry 0
+      |> encoder.move b bank.stack bank.entry
+      |> encoder.literal b bank.spare (capacity.limit b) 0
+      |> encoder.store b bank.spare bank.entry frame.limit
+      |> encoder.literal b bank.memory layout.memory 0
+      |> streams.begin b
+  )
+
+// A gap of 8 MiB below the stack, as a program without a linker has at least 7.
+let below := 8388608
+
+// The calls `mmap` (90) and `mprotect` (125) on ppc64le Linux. On PowerPC, MAP_NORESERVE
+// is 0x40, so MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE is
+// 0x100062 (1048674).
+let reserve        := 90
+
+let protect        := 125
+
+let only_there     := 1048674
+
+let read_and_write := 3
+
+let use :=
+  | (b : bytes) (at : u32) (length : (u32, u32)) (refused to : u32) : u32 -> (
+    let (low, high) := length;
+    encoder.literal b 3 at 0 to
+      |> encoder.literal b 4 low high
+      |> encoder.literal b 5 read_and_write 0
+      |> encoder.literal b linux.chosen protect 0
+      |> calls.ask b
+      |> encoder.compare_number b 1 3 0
+      |> branches.back b (branches.jump_if encoder.different) refused
+  )
+
+let store :=
+  | (b : bytes) (x address to : u32) : u32 ->
+    encoder.upper b bank.other (encoder.upper_of address) to
+      |> encoder.store b x bank.other address

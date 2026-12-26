@@ -159,14 +159,16 @@ file of the module [symbols](../graph/modules/symbols.json):
 - `TARGET.symbols.txt` has [mistakes](#mistakes) in lines `NAME | OLD => NEW | REQUEST | END`.
 - [symbols_refused.txt](symbols_refused.txt) has imports that no program can call.
 
-On `aarch64_linux`, `riscv64_linux` and `loongarch64_linux`, [linked.lyr](linked.lyr)
-links with the target's cross-GCC (`/usr/bin/aarch64-linux-gnu-gcc`,
-`/usr/bin/riscv64-linux-gnu-gcc`, or `/usr/bin/loongarch64-linux-gnu-gcc`) and runs under
-QEMU when that cross-compiler is installed, and otherwise validates every emitted ELF64
-relocatable object file (headers, `e_machine`, `e_flags`, sections, `main` symbol, call
-relocations with zero addend, and multi-turn equivalence). [Suite 64](../machine/README.md#programs)
-also executes `aarch64_linux` ELF64 object files on the aarch64 processor model with AAPCS64
-8-byte stack slots.
+On `aarch64_linux`, `riscv64_linux`, `loongarch64_linux`, `ppc64le_linux` and
+`s390x_linux`, [linked.lyr](linked.lyr) links with the target's cross-GCC
+(`/usr/bin/aarch64-linux-gnu-gcc`, `/usr/bin/riscv64-linux-gnu-gcc`,
+`/usr/bin/loongarch64-linux-gnu-gcc`, `/usr/bin/powerpc64le-linux-gnu-gcc`, or
+`/usr/bin/s390x-linux-gnu-gcc`) and runs under QEMU when that cross-compiler is
+installed, and otherwise validates every emitted ELF64 relocatable object file (headers,
+endianness, `e_machine`, `e_flags`, sections, `main` symbol and `st_other`, call
+relocations and addends, ELFv2 `.TOC.` relocations on ppc64le, and multi-turn
+equivalence). [Suite 64](../machine/README.md#programs) also executes `aarch64_linux`
+ELF64 object files on the aarch64 processor model with AAPCS64 8-byte stack slots.
 
 Every other target has to refuse the programs of [linkless.txt](linkless.txt).
 

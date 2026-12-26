@@ -73,7 +73,7 @@ A program can call the [imports](../graph/imports.md) with these origins:
 | `x64_linux` | Yes | Yes, but not beside a symbol | [Yes](#functions-of-c) |
 | `aarch64_linux` | Yes | Yes, but not beside a symbol | [Yes](#functions-of-c) |
 | `riscv64_linux`, `loongarch64_linux` | Yes | Yes, but not beside a symbol | [Yes](#functions-of-c) |
-| `ppc64le_linux`, `s390x_linux` | Yes | Yes | No |
+| `ppc64le_linux`, `s390x_linux` | Yes | Yes, but not beside a symbol | [Yes](#functions-of-c) |
 | `aarch64_macos` | No | No | [Yes](#functions-of-c) |
 
 The number of a system call is that of the target, and Coda does not look it up: `write` is 1
@@ -136,8 +136,14 @@ The bridge does the [steps from above](#imports) with these differences:
   bytes). On Linux on aarch64, AAPCS64 gives every input without a register an 8-byte slot
   on the stack. On Linux on riscv64 and loongarch64, LP64D passes the first eight floats in
   `fa0` to `fa7`, spills further floats into remaining integer registers `a0` to `a7`, and
-  places every overflow input in an 8-byte slot on the stack. Floats pass all of their bits
-  unchanged across the boundary.
+  places every overflow input in an 8-byte slot on the stack. On Linux on ppc64le, PowerPC64
+  ELFv2 advances the 8-byte parameter slot starting at `32(r1)` for every visible input,
+  passing integer inputs from slots 0 to 7 in `r3` to `r10`, the first thirteen floats in
+  `f1` to `f13`, and every overflow input in its 8-byte slot. On Linux on s390x, the
+  z/Architecture ELF64 ABI passes the first five integers in `r2` to `r6`, the first four
+  floats in `f0`, `f2`, `f4` and `f6`, and every overflow input in an 8-byte slot starting
+  at `160(%r15)`, with big-endian `f32` right-justified at `+4`. Floats pass all of their
+  bits unchanged across the boundary.
 - It runs on the stack with which the system started the program, and not on that of the
   module. So neither one is a limit for the other.
 - It rounds floats as the runtime of C does, and the module does not.

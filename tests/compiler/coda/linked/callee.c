@@ -64,6 +64,11 @@ __attribute__((constructor)) static void round_down(void) {
 #elif defined(__loongarch__)
   uint32_t mode = 0x100;
   __asm__ volatile("movgr2fcsr $fcsr0, %0" : : "r"(mode));
+#elif defined(__powerpc64__)
+  __asm__ volatile("mtfsfi 7, 1");
+#elif defined(__s390x__)
+  uint32_t mode = 1;
+  __asm__ volatile("sfpc %0" : : "r"(mode));
 #else
 #error unsupported architecture
 #endif

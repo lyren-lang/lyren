@@ -107,10 +107,14 @@ stream in r1, the address in r0 and the count in memory at `steps.divisor`, chec
 `[address, address + count]` in 64-bit arithmetic before calling Linux `write`, and leaves
 the result in r0; `stop` flushes buffered output before exiting with the low byte of its
 status). [bridges.lyr](bridges.lyr) binds `["linux",n]` system calls (number in r1, inputs
-in r2 to r7, result in r2) and [services.lyr](services.lyr) implements the four
+in r2 to r7, result in r2), [services.lyr](services.lyr) implements the four
 `["start",service]`
-[services of the process](../../graph/imports.md#services-of-the-process). C imports are
-refused.
+[services of the process](../../graph/imports.md#services-of-the-process), and
+[linked.lyr](linked.lyr) lowers `["c",symbol]` imports to big-endian z/Architecture
+ELF64 relocatable object files (`R_390_PLT32DBL` with addend `+2` on `brasl %r14, 0`,
+PC-relative `larl` code references, C runtime stack switching with `old_mmap`/`mprotect`,
+FPC save/restore with `efpc`/`sfpc`, and ELF64 parameter passing in `r2`–`r6`,
+`f0`/`f2`/`f4`/`f6`, and 8-byte stack slots starting at `160(%r15)`).
 
 ## Memory
 

@@ -11,7 +11,9 @@ let env.package.graph.imports
 
 let env.package.system.addresses
 
-let env.package.system.numbers.(half, long, word)
+let env.package.system.order
+
+let env.package.system.numbers.(half, halves, long, word)
 
 let env.package.system.relocations
 
@@ -33,19 +35,22 @@ let {pub} print :=
   | (b : bytes) (entry stop : u32) : u32 -> (
     let length  := stop - places.other_code;
     let table   := header_size + whole length;
-    let known   := table + 24 * relocations.count b;
-    let own     := 3 + symbols_from b imports.first 0;
+    let known   := table + 24 * (relocations.count b + toc_relocs 0);
+    let own     := 3 + symbols_from b imports.first 0 + toc_symbols 0;
     let names   := known + 24 * own;
-    let last    := names + spelling_size b;
+    let last    := names + spelling_size b + toc_spelling 0;
     let headers := last + size section_names |> whole;
     let _       := header headers;
     let _       := code b places.other_code stop;
     let _       := zeros (whole length - length);
     let _       := rows b 0 (relocations.count b);
+    let _       := toc_rows (entry - places.other_code) (own - 1);
     let _       := own_symbols (entry - places.other_code);
     let _       := needed b imports.first 6;
+    let _       := toc_symbol (spelling_size b);
     let _       := text.show "\x00main\x00";
     let _       := spellings b imports.first;
+    let _       := toc_name 0;
     let _       := text.show section_names;
     let _       := zeros (headers - last - size section_names);
     let _       := section (0, 0, 0) (0, 0) (0, 0) (0, 0);
@@ -83,7 +88,11 @@ let behind_name :=
 
 let header :=
   | (headers : u32) : u32 -> (
-    let _ := text.show "\x7fELF\x02\x01\x01\x00";
+    let _ := text.show "\x7fELF\x02";
+    let _ := match linux.first_byte with
+      | order.lowest  -> write 1
+      | order.highest -> write 2;
+    let _ := text.show "\x01\x00";
     let _ := long 0;
     let _ := half 1;
     let _ := half linux.machine;
@@ -127,20 +136,62 @@ let rows :=
       let _    := long (at - places.other_code);
       let _    := match what with
         | 0 -> (
-          let _ := word linked.place_kind;
-          let _ := word 1;
+          let _ := halves (linked.place_kind, 1);
           long (cells.load4 b at - addresses.address_of places.other_code)
         )
         | _ -> (
-          let _ := word linked.call_kind;
-          let _ := number_of b (what - 1) imports.first 3 |> word;
+          let _ := halves (linked.call_kind, number_of b (what - 1) imports.first 3);
           call_addend 0
         );
       rows b (k + 1) count
     )
 
+// PowerPC64 ELFv2 `main` starts with `addis 2, 12, .TOC.-main@ha; addi 2, 2, ...@l`
+// (global entry point) followed by its local entry point at +8 (st_other = 0x60).
+let toc_relocs :=
+  | (_ : u32) : u32 -> match linux.machine with
+    | 21 -> 2
+    | _  -> 0
+
+let toc_symbols :=
+  | (_ : u32) : u32 -> match linux.machine with
+    | 21 -> 1
+    | _  -> 0
+
+let toc_spelling :=
+  | (_ : u32) : u32 -> match linux.machine with
+    | 21 -> 6
+    | _  -> 0
+
+let entry_other :=
+  | (_ : u32) : u32 -> match linux.machine with
+    | 21 -> 96
+    | _  -> 0
+
+let toc_rows :=
+  | (entry sym : u32) : u32 -> match linux.machine with
+    | 21 -> (
+      let _ := long entry;
+      let _ := halves (252, sym);
+      let _ := long 0;
+      let _ := long (entry + 4);
+      let _ := halves (250, sym);
+      long 4
+    )
+    | _ -> 0
+
+let toc_symbol :=
+  | (name : u32) : u32 -> match linux.machine with
+    | 21 -> symbol name 16 0 0 0
+    | _  -> 0
+
+let toc_name :=
+  | (_ : u32) : u32 -> match linux.machine with
+    | 21 -> text.show ".TOC.\x00"
+    | _  -> 0
+
 // Relocatable objects link with LP64D C code on riscv64 (EF_RISCV_FLOAT_ABI_DOUBLE)
-// and loongarch64 (OBJABI_V1 | DOUBLE_FLOAT).
+// and loongarch64 (OBJABI_V1 | DOUBLE_FLOAT). ppc64le uses linux.flags (EF_PPC64_ABI = 2).
 let object_flags :=
   | (_ : u32) : u32 -> match linux.machine with
     | 243 -> 4
@@ -148,15 +199,13 @@ let object_flags :=
     | _   -> linux.flags
 
 // On x86-64 R_X86_64_PLT32 (4) counts from behind its four bytes, so the addend is -4.
-// On aarch64, riscv64 and loongarch64 the call relocation counts from the instruction
-// itself, so the addend is 0.
+// On s390x R_390_PLT32DBL (20) sits two bytes into `brasl`, so the addend is +2.
+// On aarch64, riscv64, loongarch64 and ppc64le the addend is 0.
 let call_addend :=
   | (_ : u32) : u32 -> match linked.call_kind with
-    | 4 -> (
-      let _ := word (0 - 4);
-      word (0 - 1)
-    )
-    | _ -> long 0
+    | 4  -> halves (0 - 4, 0 - 1)
+    | 20 -> long 2
+    | _  -> long 0
 
 // The symbol of the import with n others in front of it, from this place on.
 let number_of :=
@@ -169,16 +218,16 @@ let number_of :=
 // No symbol, the code, and `main`. The first two are for this file alone.
 let own_symbols :=
   | (entry : u32) : u32 -> (
-    let _ := symbol 0 0 0 0;
-    let _ := symbol 0 3 1 0;
-    symbol 1 18 1 entry
+    let _ := symbol 0 0 0 0 0;
+    let _ := symbol 0 3 0 1 0;
+    symbol 1 18 (entry_other 0) 1 entry
   )
 
 let symbol :=
-  | (name how inside value : u32) : u32 -> (
+  | (name how other inside value : u32) : u32 -> (
     let _ := word name;
     let _ := write how;
-    let _ := write 0;
+    let _ := write other;
     let _ := half inside;
     let _ := long value;
     long 0
@@ -189,7 +238,7 @@ let needed :=
     | _ when at = imports.stop b -> 0
     | _ -> (
       let _ := match symbols.is_one b at with
-        | true  -> symbol name 16 0 0
+        | true  -> symbol name 16 0 0 0
         | false -> 0;
       needed b (imports.after b at) (behind_name b at name)
     )
