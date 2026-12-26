@@ -10,7 +10,7 @@ What stops the [checker](README.md) with a limit, and what a check costs.
 | `steps` | 400,000 in each filter. A step through a [layout](layouts.md#layout-queries) takes eight of them |
 | `depth` | room for 24 more calls in a filter, and 48 levels of a type or a parameter summary |
 | `snapshots` | 4,096 bytes of moved states for match arms |
-| `nesting` | 8 declarations checked within one another |
+| `nesting` | 16 declarations checked within one another |
 | `solutions` | 128 rows in the calls being checked: what was found for an effect variable, or what an argument allows it |
 | `resolutions` | 256 `default` calls in a unit |
 | `references` | 8,192 references between declarations, in the group filter |
@@ -28,7 +28,9 @@ time to read and check on darwin-01, against 0.20 s when one clause
 takes them all.
 
 A declaration is checked on its first use, so a use of a later
-declaration nests its check inside the user's. Each level nests 11 calls beside those of the
+declaration nests its check inside the user's. A module that puts each function below the
+one that calls it has such a chain as deep as its calls, and the reader of
+[JSON](../std/next/encoding/json.lyr) has ten. Each level nests 11 calls beside those of the
 expression around the use, and a long chain of such uses trapped before the
 `nesting` limit existed. So every walk asks
 [`slack ()`](../.x/spec/s0/nested-calls.md#what-slack-answers) how many more calls can

@@ -64,8 +64,8 @@ Each case changes one thing next to a scenario row.
 | [second](cases/second.lyr) | dead | The guard of every arm is checked. |
 | [declared](cases/declared.lyr) | log | A declared log effect still rejects the guard. |
 | [untyped](cases/untyped.lyr) | poly | An untyped input is unsupported, not rejected. |
-| [forward](cases/forward.lyr) | skip | Eight nested checks of later declarations are accepted. |
-| [nesting](cases/nesting.lyr) | skip | A ninth ends with `limit nesting` instead of a native trap. |
+| [forward](cases/forward.lyr) | skip | Sixteen nested checks of later declarations are accepted. |
+| [nesting](cases/nesting.lyr) | skip | A seventeenth ends with `limit nesting` instead of a native trap. |
 | [nesting_within](cases/nesting_within.lyr) | nesting | Four nested checks whose calls stand three operators deep are accepted. |
 | [nesting_deep](cases/nesting_deep.lyr) | nesting_within | Six whose calls stand four deep end with `limit depth` instead of a native trap. |
 | [bindings_within](cases/bindings_within.lyr) | bindings_past | 250 bindings by pattern in a row are accepted, since a run of them nests nothing. |
