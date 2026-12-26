@@ -1,0 +1,228 @@
+// Observable event-order extraction and comparison for F2.15 transformation pairs.
+// Externally visible events (host read/write, calls, alloc, free, check/trap) must
+// preserve exact program order across rewrites of independent state edges.
+let env.package.ownership.places
+
+let env.package.ownership.cells
+
+let env.package.ownership.words
+
+let env.package.ownership.names
+
+let env.package.ownership.code
+
+let env.package.ownership.flow
+
+let env.package.ownership.check
+
+let env.package.ownership.bounds
+
+// Event record format in places.before_ev / places.after_ev:
+//   For each function:
+//     [fn_marker = 0xff (1B), fn_name_bytes..., 0 (1B)]
+//     followed by observable events:
+//       ev_write (1): [1, val_known (1B), lo (4B)]
+//       ev_read  (2): [2]
+//       ev_call  (3): [3, callee_name_bytes..., 0]
+//       ev_alloc (4): [4, size_known (1B), lo (4B)]
+//       ev_free  (5): [5]
+//       ev_trap  (6): [6]
+//       ev_check (7): [7]
+//   End of stream: [0]
+
+let {pub} reset_before :=
+  | (b : bytes) : u32 -> (
+    let _ := cells.store4 b places.before_ev_end places.before_ev;
+    cells.store4 b places.before_ex_end places.before_ex
+  )
+
+let {pub} reset_after :=
+  | (b : bytes) : u32 -> cells.store4 b places.after_ev_end places.after_ev
+
+// Record exports of the "before" module for export-interface preservation check.
+let {pub} record_before_exports :=
+  | (b : bytes) : u32 -> (
+    let count := cells.load b places.export_count;
+    let _     := cells.store b places.before_ex count;
+    let end   := copy_exports b 0 count (places.before_ex + 2);
+    cells.store4 b places.before_ex_end end
+  )
+
+let copy_exports :=
+  | (b : bytes) (k count dst : u32) : u32 -> match k = count with
+    | true  -> dst
+    | false -> (
+      let sp  := names.exported b k |> names.spelling b;
+      let nxt := copy_cstr b sp dst places.before_ex_s;
+      copy_exports b (k + 1) count nxt
+    )
+
+// Compare "after" module exports against recorded "before" exports.
+let {pub} verify_exports_match :=
+  | (b : bytes) : u32 -> (
+    let c1 := cells.load b places.before_ex;
+    let c2 := cells.load b places.export_count;
+    match c1 = c2 with
+      | false -> check.refuse_f b 17
+      | true  -> compare_exports b 0 c1 (places.before_ex + 2)
+  )
+
+let compare_exports :=
+  | (b : bytes) (k count at : u32) : u32 -> match k = count with
+    | true  -> 0
+    | false -> (
+      let sp := names.exported b k |> names.spelling b;
+      match cells.is_same b at sp with
+        | false -> check.refuse_f b 17
+        | true  -> compare_exports b (k + 1) count (cstr_after b at)
+    )
+
+let cstr_after :=
+  | (b : bytes) (at : u32) : u32 -> match get (b, at) with
+    | 0 -> at + 1
+    | _ -> cstr_after b (at + 1)
+
+// Record all observable events of the current function into the active trace buffer.
+let {pub} record_function :=
+  | (b : bytes) (fn_at is_after : u32) : u32 -> (
+    let ptr_slot := match is_after with
+      | 0 -> places.before_ev_end
+      | _ -> places.after_ev_end;
+    let stop := match is_after with
+      | 0 -> places.before_stop
+      | _ -> places.after_stop;
+    let p0 := cells.load4 b ptr_slot;
+    let p1 := emit_byte b p0 stop 255;
+    let sp := code.fn_name b fn_at |> names.spelling b;
+    let p2 := copy_cstr b sp p1 stop;
+    let bc := cells.load b places.block_count;
+    let p3 := record_blocks b 0 bc p2 stop;
+    cells.store4 b ptr_slot p3
+  )
+
+let record_blocks :=
+  | (b : bytes) (blk bc dst stop : u32) : u32 -> match blk = bc with
+    | true  -> dst
+    | false -> (
+      let start := flow.start b blk |> code.after_list b;
+      let end_a := flow.ending b blk;
+      let d1    := record_body b start end_a dst stop;
+      let d2    := record_ending b end_a d1 stop;
+      record_blocks b (blk + 1) bc d2 stop
+    )
+
+let record_body :=
+  | (b : bytes) (at end_a dst stop : u32) : u32 -> match at = end_a with
+    | true  -> dst
+    | false -> (
+      let d1 := record_inst b at dst stop;
+      record_body b (code.after_inst b at) end_a d1 stop
+    )
+
+let record_inst :=
+  | (b : bytes) (at dst stop : u32) : u32 -> match code.op_of b at with
+    | 32 -> (
+      let v  := cells.load b (at + 2);
+      let d1 := emit_byte b dst stop 1;
+      emit_val_sig b v d1 stop
+    )
+    | 29 -> emit_byte b dst stop 2
+    | 21 -> (
+      let sp := cells.load b (at + 2) |> names.spelling b;
+      let d1 := emit_byte b dst stop 3;
+      copy_cstr b sp d1 stop
+    )
+    | 45 -> emit_byte b dst stop 5
+    | 31 -> emit_byte b dst stop 7
+    | _  -> dst
+
+let record_ending :=
+  | (b : bytes) (end_a dst stop : u32) : u32 -> match code.op_of b end_a with
+    | 25 -> (
+      let sp := cells.load b (end_a + 2) |> names.spelling b;
+      let d1 := emit_byte b dst stop 3;
+      copy_cstr b sp d1 stop
+    )
+    | 58 -> (
+      let sp := cells.load b (end_a + 2) |> names.spelling b;
+      let d1 := emit_byte b dst stop 3;
+      copy_cstr b sp d1 stop
+    )
+    | 56 -> (
+      let v  := cells.load b (end_a + 2);
+      let d1 := emit_byte b dst stop 4;
+      emit_val_sig b v d1 stop
+    )
+    | 26 -> emit_byte b dst stop 6
+    | _  -> dst
+
+let emit_val_sig :=
+  | (b : bytes) (v dst stop : u32) : u32 -> (
+    let e := cells.load4 b (places.val_expr + v * 4);
+    match bounds.is_const b e with
+      | true  -> (
+        let d1 := emit_byte b dst stop 1;
+        emit_u32 b d1 stop (bounds.const_lo b e)
+      )
+      | false -> (
+        let d1 := emit_byte b dst stop 0;
+        emit_u32 b d1 stop 0
+      )
+  )
+
+let emit_byte :=
+  | (b : bytes) (dst stop byte : u32) : u32 -> match dst < stop with
+    | false -> (
+      let _ := check.refuse_f b 1;
+      dst
+    )
+    | true  -> (
+      let _ := put (b, dst, byte);
+      dst + 1
+    )
+
+let emit_u32 :=
+  | (b : bytes) (dst stop w : u32) : u32 -> match dst + 4 < stop + 1 with
+    | false -> (
+      let _ := check.refuse_f b 1;
+      dst
+    )
+    | true  -> (
+      let _ := cells.store4 b dst w;
+      dst + 4
+    )
+
+let copy_cstr :=
+  | (b : bytes) (src dst stop : u32) : u32 -> (
+    let x  := get (b, src);
+    let d1 := emit_byte b dst stop x;
+    match x with
+      | 0 -> d1
+      | _ -> copy_cstr b (src + 1) d1 stop
+  )
+
+// Compare full before and after observable event streams byte-for-byte.
+// Sets location to the first exported function on mismatch and refuses with F17.
+let {pub} verify_order_preserved :=
+  | (b : bytes) : u32 -> (
+    let _  := verify_exports_match b;
+    let l1 := cells.load4 b places.before_ev_end - places.before_ev;
+    let l2 := cells.load4 b places.after_ev_end  - places.after_ev;
+    let eq := match l1 = l2 with
+      | false -> false
+      | true  -> bytes_equal b places.before_ev places.after_ev l1;
+    match eq with
+      | true  -> 0
+      | false -> (
+        let _ := cells.store b places.at_function (names.exported b 0);
+        let _ := check.stand b 0 0;
+        check.refuse_f b 17
+      )
+  )
+
+let bytes_equal :=
+  | (b : bytes) (p1 p2 left : u32) : bool -> match left with
+    | 0 -> true
+    | _ -> match get (b, p1) = get (b, p2) with
+      | false -> false
+      | true  -> bytes_equal b (p1 + 1) (p2 + 1) (left - 1)

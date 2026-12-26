@@ -1,0 +1,103 @@
+// Suite 82 tests the standalone F2 owned-memory verifier (coda/ownership:verify)
+// against all 15 F2.01-F2.15 accept/refuse scenarios and canonical examples,
+// confirms Wire v1 (coda/graph:verify) continues to reject every F2 module, and
+// runs three wrong-verifier mutants to prove the suite catches weakened checks.
+let main :=
+  | (_ : u32) -> (
+    let _     := select_output 2;
+    let _     := require (argc 0 = 3) "usage: coda-ownership LOWER0 DIR";
+    let dir   := append_bytes (path_arg 2) "/";
+    let _     := in_child dir "tools" built;
+    let _     := in_child dir "sum"   wire_ok;
+    let count := every_line dir (own_file "cases.txt") verified;
+    let _     := report count " F2 ownership cases verified and rejected by Wire v1\n";
+    let _     := in_child dir "mutant_linear" bad_linear;
+    let _     := in_child dir "mutant_alias"  bad_alias;
+    let _     := in_child dir "mutant_events" bad_events;
+    show "three weakened F2 verifier mutants were caught\n"
+  )
+
+let task := (
+  | built
+  | wire_ok
+  | verified
+  | bad_linear
+  | bad_alias
+  | bad_events
+)
+
+let answer_line :=
+  | (dir line : bytes) (use : task) : u32 -> match use with
+    | built      -> build_tools dir
+    | wire_ok    -> check_wire_v1_baseline dir
+    | verified   -> check_case dir line
+    | bad_linear -> check_mutant_linear dir
+    | bad_alias  -> check_mutant_alias dir
+    | bad_events -> check_mutant_events dir
+
+let own_file :=
+  | (leaf : bytes) : bytes -> append_bytes "tests/compiler/coda/ownership/" leaf
+
+let build_tools :=
+  | (dir : bytes) : u32 -> (
+    let _ := build_wide dir "coda/ownership/verify_main.lyr" "own_verify";
+    build_graph dir "check"
+  )
+
+// Baseline: a valid Wire v1 module is accepted by both verifiers.
+let check_wire_v1_baseline :=
+  | (dir : bytes) : u32 -> (
+    let sum := "coda/examples/sum.json";
+    let _   := observe_file dir (append_bytes dir "own_verify") sum 0 (alloc 0);
+    observe_file dir (append_bytes dir "check") sum 0 (alloc 0)
+  )
+
+// Each line is `NAME | MODULE | EXPECT_OWN | EXPECT_GRAPH`.
+let check_case :=
+  | (dir line : bytes) : u32 -> (
+    let path  := own_module (part line 1);
+    let own   := append_bytes dir "own_verify";
+    let graph := append_bytes dir "check";
+    let _     := expect_verdict dir own path (part line 2);
+    expect_verdict dir graph path (part line 3)
+  )
+
+let expect_verdict :=
+  | (dir tool path expected : bytes) : u32 -> match same expected "valid" with
+    | true  -> observe_file dir tool path 0 (alloc 0)
+    | false -> observe_file dir tool path 1 (append_bytes expected "\n")
+
+let own_module :=
+  | (name : bytes) : bytes ->
+    append_bytes "modules/" (append_bytes name ".json") |> own_file
+
+// Mutant 1: disabling linear double-use refusal lets f2_01_refuse slip past F3
+// into load_at's uninitialized check (F10@f2_01.0.2 instead of F3@f2_01.0.2).
+let check_mutant_linear :=
+  | (dir : bytes) : u32 -> (
+    let old  := "| true  -> check.refuse_f b 3";
+    let neu  := "| true  -> 0";
+    let unit := write_edited dir "own_verify.lyr" old neu "bad_linear";
+    let exe  := compile_wide dir unit "bad_linear";
+    observe_file dir exe (own_module "f2_01_refuse") 1 "F10@f2_01.0.2\n"
+  )
+
+// Mutant 2: disabling writable call-arg alias check causes f2_07_refuse to pass.
+let check_mutant_alias :=
+  | (dir : bytes) : u32 -> (
+    let old  := "| false -> check.refuse_f b 6\n      )\n  )";
+    let neu  := "| false -> 0\n      )\n  )";
+    let unit := write_edited dir "own_verify.lyr" old neu "bad_alias";
+    let exe  := compile_wide dir unit "bad_alias";
+    observe_file dir exe (own_module "f2_07_refuse") 0 (alloc 0)
+  )
+
+// Mutant 3: disabling observable event-order check causes f2_15_refuse to pass.
+let check_mutant_events :=
+  | (dir : bytes) : u32 -> (
+    let old  := "let _ := check.stand b 0 0;\n        check.refuse_f b 17";
+    let neu  := "let _ := check.stand b 0 0;\n        0";
+    let unit := write_edited dir "own_verify.lyr" old neu "bad_events";
+    let exe  := compile_wide dir unit "bad_events";
+    observe_file dir exe (own_module "f2_15_refuse") 0 (alloc 0)
+  )

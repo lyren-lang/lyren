@@ -1,0 +1,281 @@
+// Symbolic linear expressions c + sum(k_i * v_i) in exact checked 64-bit arithmetic.
+// Expression record (48 bytes in places.expr_pool):
+//   +0  c_lo (4B), +4 c_hi (4B)
+//   +8  count (2B, 0..3), +10 valid (2B, 1=exact sum, 0=opaque)
+//   +12 term[0..2], each 12B: var_id (4B, >=1), k_lo (4B), k_hi (4B)
+// Expression ID 0 is reserved for constant 0.
+let env.package.ownership.places
+
+let env.package.ownership.cells
+
+let env.package.ownership.num64
+
+let env.package.ownership.check
+
+let {pub} stride := 48
+
+let {pub} at :=
+  | (id : u32) : u32 -> places.expr_pool + id * stride
+
+let {pub} reset :=
+  | (b : bytes) : u32 -> (
+    let _ := cells.store4 b places.expr_count 1;
+    let _ := cells.clear b places.expr_pool (places.expr_pool + stride);
+    cells.store b (places.expr_pool + 10) 1
+  )
+
+let alloc_expr :=
+  | (b : bytes) : u32 -> (
+    let id := cells.load4 b places.expr_count;
+    match id < places.expr_room with
+      | false -> (
+        let _ := check.refuse_f b 1;
+        0
+      )
+      | true  -> (
+        let _ := cells.store4 b places.expr_count (id + 1);
+        let a := at id;
+        let _ := cells.clear b a (a + stride);
+        id
+      )
+  )
+
+let {pub} make_const :=
+  | (b : bytes) (lo hi : u32) : u32 -> match num64.is_zero lo hi with
+    | true  -> 0
+    | false -> (
+      let id := alloc_expr b;
+      let a  := at id;
+      let _  := cells.store4 b a        lo;
+      let _  := cells.store4 b (a + 4)  hi;
+      let _  := cells.store  b (a + 8)  0;
+      let _  := cells.store  b (a + 10) 1;
+      id
+    )
+
+// Symbolic variable v (v >= 0; stored as var_id = v + 1 so 0 is constant 0).
+let {pub} make_var :=
+  | (b : bytes) (v : u32) : u32 -> make_var_scaled b v 1 0
+
+let {pub} make_var_scaled :=
+  | (b : bytes) (v kl kh : u32) : u32 -> (
+    let id := alloc_expr b;
+    let a  := at id;
+    let _  := cells.store  b (a + 8)  1;
+    let _  := cells.store  b (a + 10) 1;
+    let _  := cells.store4 b (a + 12) (v + 1);
+    let _  := cells.store4 b (a + 16) kl;
+    let _  := cells.store4 b (a + 20) kh;
+    id
+  )
+
+let {pub} is_const :=
+  | (b : bytes) (id : u32) : bool -> cells.load b (at id + 8) = 0
+
+let {pub} const_lo :=
+  | (b : bytes) (id : u32) : u32 -> cells.load4 b (at id)
+
+let {pub} const_hi :=
+  | (b : bytes) (id : u32) : u32 -> cells.load4 b (at id + 4)
+
+let {pub} term_count :=
+  | (b : bytes) (id : u32) : u32 -> cells.load b (at id + 8)
+
+let {pub} term_at :=
+  | (id k : u32) : u32 -> at id + 12 + k * 12
+
+let {pub} expr_eq :=
+  | (b : bytes) (e1 e2 : u32) : bool -> match e1 = e2 with
+    | true  -> true
+    | false -> (
+      let a1 := at e1;
+      let a2 := at e2;
+      let n1 := cells.load b (a1 + 8);
+      let n2 := cells.load b (a2 + 8);
+      match n1 = n2 with
+        | false -> false
+        | true  -> match num64.eq (cells.load4 b a1) (cells.load4 b (a1 + 4))
+            (cells.load4 b a2) (cells.load4 b (a2 + 4)) with
+          | false -> false
+          | true  -> terms_eq b e1 e2 0 n1
+    )
+
+let terms_eq :=
+  | (b : bytes) (e1 e2 k n : u32) : bool -> match k = n with
+    | true  -> true
+    | false -> (
+      let t1 := term_at e1 k;
+      let t2 := term_at e2 k;
+      match cells.load4 b t1 = cells.load4 b t2 with
+        | false -> false
+        | true  -> match num64.eq (cells.load4 b (t1 + 4)) (cells.load4 b (t1 + 8))
+            (cells.load4 b (t2 + 4)) (cells.load4 b (t2 + 8)) with
+          | false -> false
+          | true  -> terms_eq b e1 e2 (k + 1) n
+    )
+
+let {pub} expr_add :=
+  | (b : bytes) (e1 e2 : u32) : (bool, u32) -> expr_comb b e1 e2 1
+
+let {pub} expr_sub :=
+  | (b : bytes) (e1 e2 : u32) : (bool, u32) -> expr_comb b e1 e2 0
+
+let expr_comb :=
+  | (b : bytes) (e1 e2 add_flag : u32) : (bool, u32) -> (
+    let a1 := at e1;
+    let a2 := at e2;
+    let (okc, cl, ch) := match add_flag with
+      | 1 -> num64.add_s (cells.load4 b a1) (cells.load4 b (a1 + 4))
+        (cells.load4 b a2) (cells.load4 b (a2 + 4))
+      | _ -> num64.sub_s (cells.load4 b a1) (cells.load4 b (a1 + 4))
+        (cells.load4 b a2) (cells.load4 b (a2 + 4));
+    match okc with
+      | false -> (false, 0)
+      | true  -> (
+        let dst := alloc_expr b;
+        let da  := at dst;
+        let _   := cells.store4 b da       cl;
+        let _   := cells.store4 b (da + 4) ch;
+        let _   := cells.store  b (da + 10) 1;
+        merge_terms b e1 e2 add_flag dst 0 0 0
+      )
+  )
+
+let merge_terms :=
+  | (b : bytes) (e1 e2 add_flag dst i j out : u32) : (bool, u32) -> (
+    let n1 := term_count b e1;
+    let n2 := term_count b e2;
+    match i = n1 with
+      | true  -> match j = n2 with
+        | true  -> (
+          let _ := cells.store b (at dst + 8) out;
+          (true, dst)
+        )
+        | false -> take_second b e1 e2 add_flag dst i j out
+      | false -> match j = n2 with
+        | true  -> take_first b e1 e2 add_flag dst i j out
+        | false -> merge_both b e1 e2 add_flag dst i j out
+  )
+
+let take_first :=
+  | (b : bytes) (e1 e2 add_flag dst i j out : u32) : (bool, u32) -> match out = 3 with
+    | true  -> (false, 0)
+    | false -> (
+      let s := term_at e1 i;
+      let d := term_at dst out;
+      let _ := cells.store4 b d       (cells.load4 b s);
+      let _ := cells.store4 b (d + 4) (cells.load4 b (s + 4));
+      let _ := cells.store4 b (d + 8) (cells.load4 b (s + 8));
+      merge_terms b e1 e2 add_flag dst (i + 1) j (out + 1)
+    )
+
+let take_second :=
+  | (b : bytes) (e1 e2 add_flag dst i j out : u32) : (bool, u32) -> match out = 3 with
+    | true  -> (false, 0)
+    | false -> (
+      let s  := term_at e2 j;
+      let kl := cells.load4 b (s + 4);
+      let kh := cells.load4 b (s + 8);
+      let (ok, rl, rh) := match add_flag with
+        | 1 -> (true, kl, kh)
+        | _ -> num64.neg_s kl kh;
+      match ok with
+        | false -> (false, 0)
+        | true  -> (
+          let d := term_at dst out;
+          let _ := cells.store4 b d       (cells.load4 b s);
+          let _ := cells.store4 b (d + 4) rl;
+          let _ := cells.store4 b (d + 8) rh;
+          merge_terms b e1 e2 add_flag dst i (j + 1) (out + 1)
+        )
+    )
+
+let merge_both :=
+  | (b : bytes) (e1 e2 add_flag dst i j out : u32) : (bool, u32) -> (
+    let s1 := term_at e1 i;
+    let s2 := term_at e2 j;
+    let v1 := cells.load4 b s1;
+    let v2 := cells.load4 b s2;
+    match v1 < v2 with
+      | true  -> take_first b e1 e2 add_flag dst i j out
+      | false -> match v2 < v1 with
+        | true  -> take_second b e1 e2 add_flag dst i j out
+        | false -> combine_same b e1 e2 add_flag dst i j out v1 s1 s2
+  )
+
+let combine_same :=
+  | (b : bytes) (e1 e2 add_flag dst i j out v s1 s2 : u32) : (bool, u32) -> (
+    let (ok, rl, rh) := match add_flag with
+      | 1 -> num64.add_s (cells.load4 b (s1 + 4)) (cells.load4 b (s1 + 8))
+        (cells.load4 b (s2 + 4)) (cells.load4 b (s2 + 8))
+      | _ -> num64.sub_s (cells.load4 b (s1 + 4)) (cells.load4 b (s1 + 8))
+        (cells.load4 b (s2 + 4)) (cells.load4 b (s2 + 8));
+    match ok with
+      | false -> (false, 0)
+      | true  -> match num64.is_zero rl rh with
+        | true  -> merge_terms b e1 e2 add_flag dst (i + 1) (j + 1) out
+        | false -> match out = 3 with
+          | true  -> (false, 0)
+          | false -> (
+            let d := term_at dst out;
+            let _ := cells.store4 b d       v;
+            let _ := cells.store4 b (d + 4) rl;
+            let _ := cells.store4 b (d + 8) rh;
+            merge_terms b e1 e2 add_flag dst (i + 1) (j + 1) (out + 1)
+          )
+  )
+
+let {pub} expr_scale :=
+  | (b : bytes) (e k : u32) : (bool, u32) -> match k with
+    | 0 -> (true, 0)
+    | 1 -> (true, e)
+    | _ -> (
+      let a := at e;
+      let (okc, cl, ch) := num64.mul_u32 (cells.load4 b a) (cells.load4 b (a + 4)) k;
+      match okc with
+        | false -> (false, 0)
+        | true  -> (
+          let dst := alloc_expr b;
+          let da  := at dst;
+          let n   := term_count b e;
+          let _   := cells.store4 b da       cl;
+          let _   := cells.store4 b (da + 4) ch;
+          let _   := cells.store  b (da + 8) n;
+          let _   := cells.store  b (da + 10) 1;
+          scale_terms b e dst k 0 n
+        )
+    )
+
+let scale_terms :=
+  | (b : bytes) (e dst k i n : u32) : (bool, u32) -> match i = n with
+    | true  -> (true, dst)
+    | false -> (
+      let s := term_at e i;
+      let (ok, rl, rh) := num64.mul_u32 (cells.load4 b (s + 4))
+        (cells.load4 b (s + 8)) k;
+      match ok with
+        | false -> (false, 0)
+        | true  -> (
+          let d := term_at dst i;
+          let _ := cells.store4 b d       (cells.load4 b s);
+          let _ := cells.store4 b (d + 4) rl;
+          let _ := cells.store4 b (d + 8) rh;
+          scale_terms b e dst k (i + 1) n
+        )
+    )
+
+let {pub} expr_align :=
+  | (b : bytes) (e : u32) : u32 -> (
+    let a   := at e;
+    let cur := num64.align_of (cells.load4 b a) (cells.load4 b (a + 4));
+    align_terms b e 0 (term_count b e) cur
+  )
+
+let align_terms :=
+  | (b : bytes) (e i n cur : u32) : u32 -> match i = n with
+    | true  -> cur
+    | false -> (
+      let s  := term_at e i;
+      let ta := num64.align_of (cells.load4 b (s + 4)) (cells.load4 b (s + 8));
+      align_terms b e (i + 1) n (num64.min_align cur ta)
+    )

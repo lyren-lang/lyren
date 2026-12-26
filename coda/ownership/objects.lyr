@@ -1,0 +1,357 @@
+// Object, pointer, owner and grant-set buffer storage for F2 owned memory.
+let env.package.ownership.places
+
+let env.package.ownership.cells
+
+let env.package.ownership.check
+
+let env.package.ownership.bounds
+
+let {pub} mode_r    := 1
+
+let {pub} mode_w    := 2
+
+let {pub} mode_rw   := 3
+
+let {pub} mode_zero := 4
+
+let {pub} obj_param   := 0
+
+let {pub} obj_alloc   := 1
+
+let {pub} obj_slot    := 2
+
+let {pub} obj_foreign := 3
+
+let max_grants := 64
+
+let {pub} reset :=
+  | (b : bytes) : u32 -> (
+    let _ := cells.store4 b places.obj_count 0;
+    let _ := cells.store4 b places.gen_next  1;
+    let _ := cells.store4 b places.gset_end  (places.gset_pool + 4);
+    let _ := cells.store4 b places.gset_pool 0;
+    let _ := cells.store  b places.cur_dead  0;
+    cells.store b places.cur_owned 0
+  )
+
+let {pub} empty_gset :=
+  | (_ : u32) : u32 -> places.gset_pool
+
+let obj_row :=
+  | (id : u32) : u32 -> places.objects + (id - 1) * 16
+
+let {pub} new_object :=
+  | (b : bytes) (kind size_expr align origin : u32) : u32 -> (
+    let n := cells.load4 b places.obj_count;
+    match n < places.obj_room with
+      | false -> (
+        let _ := check.refuse_f b 1;
+        1
+      )
+      | true  -> (
+        let id  := n + 1;
+        let gen := cells.load4 b places.gen_next;
+        let _   := cells.store4 b places.obj_count id;
+        let _   := cells.store4 b places.gen_next  (gen + 1);
+        let r   := obj_row id;
+        let _   := cells.store  b r        kind;
+        let _   := cells.store  b (r + 2)  gen;
+        let _   := cells.store4 b (r + 4)  size_expr;
+        let _   := cells.store4 b (r + 8)  align;
+        let _   := cells.store4 b (r + 12) origin;
+        id
+      )
+  )
+
+let {pub} obj_kind :=
+  | (b : bytes) (id : u32) : u32 -> cells.load b (obj_row id)
+
+let {pub} obj_size :=
+  | (b : bytes) (id : u32) : u32 -> cells.load4 b (obj_row id + 4)
+
+let {pub} obj_has_known_size :=
+  | (b : bytes) (id : u32) : bool -> match obj_kind b id with
+    | 0 -> false
+    | _ -> true
+
+let ptr_row :=
+  | (v : u32) : u32 -> places.val_ptr + v * 12
+
+let {pub} set_ptr :=
+  | (b : bytes) (v obj_id align off_expr : u32) : u32 -> (
+    let r := ptr_row v;
+    let _ := cells.store  b r       obj_id;
+    let _ := cells.store  b (r + 2) 1;
+    let _ := cells.store4 b (r + 4) align;
+    cells.store4 b (r + 8) off_expr
+  )
+
+let {pub} ptr_obj :=
+  | (b : bytes) (v : u32) : u32 -> cells.load b (ptr_row v)
+
+let {pub} ptr_align :=
+  | (b : bytes) (v : u32) : u32 -> cells.load4 b (ptr_row v + 4)
+
+let {pub} ptr_off :=
+  | (b : bytes) (v : u32) : u32 -> cells.load4 b (ptr_row v + 8)
+
+let own_row :=
+  | (v : u32) : u32 -> places.val_own + v * 16
+
+let {pub} set_own :=
+  | (b : bytes) (v obj_id kind by_name oblk oidx size_expr : u32) : u32 -> (
+    let r := own_row v;
+    let _ := cells.store  b r        obj_id;
+    let _ := cells.store  b (r + 2)  kind;
+    let _ := cells.store  b (r + 4)  by_name;
+    let _ := cells.store  b (r + 6)  oblk;
+    let _ := cells.store  b (r + 8)  oidx;
+    let _ := cells.store  b (r + 10) 0;
+    cells.store4 b (r + 12) size_expr
+  )
+
+let {pub} own_obj :=
+  | (b : bytes) (v : u32) : u32 -> cells.load b (own_row v)
+
+let {pub} own_kind :=
+  | (b : bytes) (v : u32) : u32 -> cells.load b (own_row v + 2)
+
+let {pub} own_by_name :=
+  | (b : bytes) (v : u32) : u32 -> cells.load b (own_row v + 4)
+
+let {pub} own_size :=
+  | (b : bytes) (v : u32) : u32 -> cells.load4 b (own_row v + 12)
+
+let {pub} set_state :=
+  | (b : bytes) (v gs : u32) : u32 -> cells.store4 b (places.val_state + v * 4) gs
+
+let {pub} state_of :=
+  | (b : bytes) (v : u32) : u32 -> cells.load4 b (places.val_state + v * 4)
+
+let {pub} is_dead :=
+  | (b : bytes) (obj_id : u32) : bool ->
+    find_u16 b places.cur_dead obj_id 0 (cells.load b places.cur_dead)
+
+let {pub} mark_dead :=
+  | (b : bytes) (obj_id : u32) : u32 -> match is_dead b obj_id with
+    | true  -> 0
+    | false -> (
+      let n := cells.load b places.cur_dead;
+      match n < 64 with
+        | false -> 0
+        | true  -> (
+          let _ := cells.store b (places.cur_dead + 2 + n * 2) obj_id;
+          cells.store b places.cur_dead (n + 1)
+        )
+    )
+
+let find_u16 :=
+  | (b : bytes) (base target i n : u32) : bool -> match i = n with
+    | true  -> false
+    | false -> match cells.load b (base + 2 + i * 2) = target with
+      | true  -> true
+      | false -> find_u16 b base target (i + 1) n
+
+let {pub} gs_count :=
+  | (b : bytes) (gs : u32) : u32 -> cells.load4 b gs
+
+let {pub} gs_entry :=
+  | (gs k : u32) : u32 -> gs + 4 + k * 16
+
+let {pub} gs_obj :=
+  | (b : bytes) (e : u32) : u32 -> cells.load b e
+
+let {pub} gs_mode :=
+  | (b : bytes) (e : u32) : u32 -> cells.load b (e + 2)
+
+let {pub} gs_from :=
+  | (b : bytes) (e : u32) : u32 -> cells.load4 b (e + 4)
+
+let {pub} gs_to :=
+  | (b : bytes) (e : u32) : u32 -> cells.load4 b (e + 8)
+
+let {pub} buf_clear :=
+  | (b : bytes) (buf : u32) : u32 -> cells.store4 b buf 0
+
+let {pub} buf_push :=
+  | (b : bytes) (buf obj mode from_e to_e : u32) : u32 -> (
+    let n := cells.load4 b buf;
+    match n < max_grants with
+      | false -> check.refuse_f b 1
+      | true  -> (
+        let e := gs_entry buf n;
+        let _ := cells.store  b e        obj;
+        let _ := cells.store  b (e + 2)  mode;
+        let _ := cells.store4 b (e + 4)  from_e;
+        let _ := cells.store4 b (e + 8)  to_e;
+        let _ := cells.store4 b (e + 12) 0;
+        cells.store4 b buf (n + 1)
+      )
+  )
+
+let {pub} buf_load :=
+  | (b : bytes) (buf gs : u32) : u32 -> (
+    let n := gs_count b gs;
+    cells.copy b gs (gs + 4 + n * 16) buf
+  )
+
+let {pub} buf_commit :=
+  | (b : bytes) (buf : u32) : u32 -> (
+    let _ := coalesce_buf b buf;
+    let n := cells.load4 b buf;
+    match n with
+      | 0 -> places.gset_pool
+      | _ -> (
+        let bytes_n := 4 + n * 16;
+        let dst     := cells.load4 b places.gset_end;
+        match places.gset_stop < dst + bytes_n with
+          | true  -> (
+            let _ := check.refuse_f b 1;
+            places.gset_pool
+          )
+          | false -> (
+            let _ := cells.copy b buf (buf + bytes_n) dst;
+            let _ := cells.store4 b places.gset_end (dst + bytes_n);
+            dst
+          )
+      )
+  )
+
+let coalesce_buf :=
+  | (b : bytes) (buf : u32) : u32 -> coalesce_round b buf 0
+
+let coalesce_round :=
+  | (b : bytes) (buf round : u32) : u32 -> match round = 16 with
+    | true  -> 0
+    | false -> match coalesce_pass b buf 0 false with
+      | false -> 0
+      | true  -> coalesce_round b buf (round + 1)
+
+let coalesce_pass :=
+  | (b : bytes) (buf i : u32) (changed : bool) : bool -> (
+    let n := cells.load4 b buf;
+    match i < n with
+      | false -> changed
+      | true  -> (
+        let c2 := coalesce_with b buf i (i + 1) n changed;
+        coalesce_pass b buf (i + 1) c2
+      )
+  )
+
+let coalesce_with :=
+  | (b : bytes) (buf i j n : u32) (changed : bool) : bool -> match j < n with
+    | false -> changed
+    | true  -> match try_join_pair b buf i j with
+      | true  -> (
+        let _ := buf_remove b buf j;
+        true
+      )
+      | false -> coalesce_with b buf i (j + 1) n changed
+
+let try_join_pair :=
+  | (b : bytes) (buf i j : u32) : bool -> (
+    let ei := gs_entry buf i;
+    let ej := gs_entry buf j;
+    match gs_obj b ei = gs_obj b ej with
+      | false -> false
+      | true  -> match gs_mode b ei = gs_mode b ej with
+        | false -> false
+        | true  -> join_touching b ei ej
+  )
+
+let join_touching :=
+  | (b : bytes) (ei ej : u32) : bool -> (
+    let mi := gs_mode b ei;
+    match mi = mode_zero with
+      | true  -> true
+      | false -> match bounds.prove_eq b (gs_to b ei) (gs_from b ej) with
+        | true  -> (
+          let _ := cells.store4 b (ei + 8) (gs_to b ej);
+          true
+        )
+        | false -> match bounds.prove_eq b (gs_to b ej) (gs_from b ei) with
+          | true  -> (
+            let _ := cells.store4 b (ei + 4) (gs_from b ej);
+            true
+          )
+          | false -> false
+  )
+
+let buf_remove :=
+  | (b : bytes) (buf idx : u32) : u32 -> (
+    let n    := cells.load4 b buf;
+    let last := n - 1;
+    let _    := match idx = last with
+      | true  -> 0
+      | false -> cells.copy b (gs_entry buf last) (gs_entry buf last + 16)
+        (gs_entry buf idx);
+    cells.store4 b buf last
+  )
+
+let {pub} add_grant :=
+  | (b : bytes) (gs obj mode from_e to_e : u32) : u32 -> (
+    let _ := buf_load b places.tmp_grants gs;
+    let _ := buf_push b places.tmp_grants obj mode from_e to_e;
+    buf_commit b places.tmp_grants
+  )
+
+let {pub} ranges_disjoint :=
+  | (b : bytes) (f1 t1 f2 t2 : u32) : bool -> match bounds.prove_le b t1 f1 with
+    | true  -> true
+    | false -> match bounds.prove_le b t2 f2 with
+      | true  -> true
+      | false -> match bounds.prove_le b t1 f2 with
+        | true  -> true
+        | false -> bounds.prove_le b t2 f1
+
+let {pub} merge :=
+  | (b : bytes) (gs1 gs2 : u32) : u32 -> (
+    let n1 := gs_count b gs1;
+    let n2 := gs_count b gs2;
+    let _  := check_disjoint_sets b gs1 gs2 0 n1 n2;
+    let _  := buf_load b places.tmp_grants gs1;
+    let _  := append_gs b places.tmp_grants gs2 0 n2;
+    buf_commit b places.tmp_grants
+  )
+
+let check_disjoint_sets :=
+  | (b : bytes) (gs1 gs2 i n1 n2 : u32) : u32 -> match i = n1 with
+    | true  -> 0
+    | false -> (
+      let _ := check_disjoint_one b (gs_entry gs1 i) gs2 0 n2;
+      check_disjoint_sets b gs1 gs2 (i + 1) n1 n2
+    )
+
+let check_disjoint_one :=
+  | (b : bytes) (e1 gs2 j n2 : u32) : u32 -> match j = n2 with
+    | true  -> 0
+    | false -> (
+      let e2 := gs_entry gs2 j;
+      let _  := check_disjoint_pair b e1 e2;
+      check_disjoint_one b e1 gs2 (j + 1) n2
+    )
+
+let check_disjoint_pair :=
+  | (b : bytes) (e1 e2 : u32) : u32 -> match gs_obj b e1 = gs_obj b e2 with
+    | false -> 0
+    | true  -> check_disjoint_same_obj b e1 e2
+
+let check_disjoint_same_obj :=
+  | (b : bytes) (e1 e2 : u32) : u32 -> match gs_mode b e1 = mode_zero with
+    | true  -> 0
+    | false -> match gs_mode b e2 = mode_zero with
+      | true  -> 0
+      | false -> match ranges_disjoint b (gs_from b e1) (gs_to b e1)
+          (gs_from b e2) (gs_to b e2) with
+        | true  -> 0
+        | false -> check.refuse_f b 6
+
+let append_gs :=
+  | (b : bytes) (buf gs i n : u32) : u32 -> match i = n with
+    | true  -> 0
+    | false -> (
+      let e := gs_entry gs i;
+      let _ := buf_push b buf (gs_obj b e) (gs_mode b e) (gs_from b e) (gs_to b e);
+      append_gs b buf gs (i + 1) n
+    )

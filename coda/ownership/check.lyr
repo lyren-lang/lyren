@@ -1,0 +1,446 @@
+// Steps 1-3: structural, dominance, typing, outcome, and alignment-literal checks.
+let env.package.ownership.places
+
+let env.package.ownership.cells
+
+let env.package.ownership.words
+
+let env.package.ownership.types
+
+let env.package.ownership.code
+
+let env.package.ownership.flow
+
+let env.package.ownership.status
+
+let env.package.ownership.check_end
+
+// Forward status helpers so downstream modules keep a single import.
+let {pub} val_block :=
+  | (b : bytes) (v : u32) : u32 -> status.val_block b v
+
+let {pub} val_type :=
+  | (b : bytes) (v : u32) : u32 -> status.val_type b v
+
+let {pub} stand :=
+  | (b : bytes) (blk idx : u32) : u32 -> status.stand b blk idx
+
+let {pub} refused :=
+  | (b : bytes) : bool -> status.refused b
+
+let {pub} refuse_f :=
+  | (b : bytes) (rule : u32) : u32 -> status.refuse_f b rule
+
+let {pub} fail_if_refused :=
+  | (b : bytes) : u32 -> status.fail_if_refused b
+
+let {pub} reset_work :=
+  | (b : bytes) : u32 -> status.reset_work b
+
+let {pub} spend_work :=
+  | (b : bytes) (cost : u32) : u32 -> status.spend_work b cost
+
+let {pub} function :=
+  | (b : bytes) (fn_at : u32) : u32 -> (
+    let _     := status.clear_refusal b;
+    let _     := cells.store b places.at_function (code.fn_name b fn_at);
+    let _     := status.stand b 0 0;
+    let next  := flow.survey b fn_at;
+    let count := cells.load b places.block_count;
+    let _     := check_targets b 0 count;
+    let _     := match status.refused b with
+      | true  -> 0
+      | false -> (
+        let _ := flow.analyse b count;
+        let _ := check_fn_sig b fn_at;
+        let v := check_blocks b fn_at 0 count 0;
+        let _ := cells.store b places.value_count v;
+        0
+      );
+    let _ := status.fail_if_refused b;
+    next
+  )
+
+let check_fn_sig :=
+  | (b : bytes) (fn_at : u32) : u32 -> (
+    let in_list := code.fn_inputs b fn_at;
+    let _       := check_type_list_align b in_list;
+    let res_at  := code.fn_results fn_at;
+    let n_out   := code.outcome_count b res_at;
+    let c       := match n_out with
+      | 0 -> 1
+      | _ -> n_out;
+    check_outcomes_align b res_at 0 c
+  )
+
+let check_outcomes_align :=
+  | (b : bytes) (res_at k c : u32) : u32 -> match k = c with
+    | true  -> 0
+    | false -> (
+      let _ := code.outcome_list b res_at k |> check_type_list_align b;
+      check_outcomes_align b res_at (k + 1) c
+    )
+
+let check_type_list_align :=
+  | (b : bytes) (list : u32) : u32 ->
+    check_types_align b (list + 2) (code.after_list b list)
+
+let check_types_align :=
+  | (b : bytes) (at stop : u32) : u32 -> match at = stop with
+    | true  -> 0
+    | false -> (
+      let t := cells.load b at;
+      let _ := match types.is_ptr b t with
+        | true  -> check_end.check_align_lit b (types.ptr_align b t)
+        | false -> 0;
+      check_types_align b (at + 2) stop
+    )
+
+let check_targets :=
+  | (b : bytes) (n count : u32) : u32 -> match n = count with
+    | true  -> 0
+    | false -> (
+      let end_at := flow.ending b n;
+      let (edge, left) := code.first_edge b end_at;
+      let _ := check_edge_targets b n end_at edge left count;
+      check_targets b (n + 1) count
+    )
+
+let check_edge_targets :=
+  | (b : bytes) (n end_at edge left count : u32) : u32 -> match left with
+    | 0 -> 0
+    | _ -> (
+      let target := code.edge_target b edge;
+      match target - 1 < count - 1 with
+        | true  -> (
+          let (nxt, rem) := code.next_edge b end_at edge left;
+          check_edge_targets b n end_at nxt rem count
+        )
+        | false -> (
+          let start := flow.start b n |> code.after_list b;
+          let _     := count_insts b start end_at 0 |> status.stand b n;
+          status.refuse_g b 4
+        )
+    )
+
+let count_insts :=
+  | (b : bytes) (at stop idx : u32) : u32 -> match at = stop with
+    | true  -> idx
+    | false -> match idx = places.length_room with
+      | true  -> idx
+      | false -> count_insts b (code.after_inst b at) stop (idx + 1)
+
+let check_blocks :=
+  | (b : bytes) (fn_at n count values : u32) : u32 -> match n = count with
+    | true  -> values
+    | false -> (
+      let at    := flow.start b n;
+      let _     := status.stand b n 0;
+      let _     := flow.set_first_val b n values;
+      let _     := check_type_list_align b at;
+      let _     := check_block_arg_places b fn_at n at values;
+      let first := define_list b n at values;
+      let start := code.after_list b at;
+      let next  := check_body b fn_at n start (flow.ending b n) 0 first;
+      check_blocks b fn_at (n + 1) count next
+    )
+
+let check_block_arg_places :=
+  | (b : bytes) (fn_at blk list values : u32) : u32 ->
+    check_list_places b fn_at blk list (list + 2) (code.after_list b list) values
+
+let check_list_places :=
+  | (b : bytes) (fn_at blk list at stop values : u32) : u32 -> match at = stop with
+    | true  -> 0
+    | false -> (
+      let t := cells.load b at;
+      let _ := check_type_places b fn_at blk list t values;
+      check_list_places b fn_at blk list (at + 2) stop values
+    )
+
+let check_type_places :=
+  | (b : bytes) (fn_at blk list t values : u32) : u32 -> match types.tag_of b t with
+    | 2 -> (
+      let oe := types.own_entry b t;
+      let _  := check_one_place b fn_at blk list oe values types.t_ptr;
+      check_bound_place b fn_at blk list (oe + 4) values
+    )
+    | 3 -> (
+      let n := types.state_count b t;
+      check_grant_places b fn_at blk list t 0 n values
+    )
+    | _ -> 0
+
+let check_grant_places :=
+  | (b : bytes) (fn_at blk list t k n values : u32) : u32 -> match k = n with
+    | true  -> 0
+    | false -> (
+      let g := types.state_grant b t k;
+      let _ := check_one_place b fn_at blk list g values types.t_ptr;
+      let _ := check_bound_place b fn_at blk list (g + 4)  values;
+      let _ := check_bound_place b fn_at blk list (g + 12) values;
+      check_grant_places b fn_at blk list t (k + 1) n values
+    )
+
+let check_bound_place :=
+  | (b : bytes) (fn_at blk list bd values : u32) : u32 -> (
+    let k := cells.load b bd;
+    match k with
+      | 0 -> 0
+      | _ -> (
+        let pk  := k - 1;
+        let idx := cells.load b (bd + 2);
+        check_place_ref b fn_at blk list pk idx values types.t_i64
+      )
+  )
+
+let check_one_place :=
+  | (b : bytes) (fn_at blk list pl values want : u32) : u32 ->
+    check_place_ref b fn_at blk list (cells.load b pl) (cells.load b (pl + 2))
+      values want
+
+let check_place_ref :=
+  | (b : bytes) (fn_at blk list pk idx values want : u32) : u32 -> match pk with
+    | 0 -> (
+      let count := cells.load b list;
+      match idx < count with
+        | false -> status.refuse_g b 1
+        | true  -> check_place_family b (cells.load b (list + 2 + 2 * idx)) want
+    )
+    | 1 -> (
+      let in_list := code.fn_inputs b fn_at;
+      let count   := cells.load b in_list;
+      match idx < count with
+        | false -> status.refuse_g b 1
+        | true  -> check_place_family b (cells.load b (in_list + 2 + 2 * idx)) want
+    )
+    | _ -> match idx < values with
+      | false -> status.refuse_g b 1
+      | true  -> (
+        let home := status.val_block b idx;
+        let _    := match flow.dominates b home blk with
+          | true  -> 0
+          | false -> status.refuse_g b 1;
+        check_place_family b (status.val_type b idx) want
+      )
+
+let check_place_family :=
+  | (b : bytes) (got want : u32) : u32 -> (
+    let fam := types.family b got;
+    match want = types.t_ptr with
+      | true  -> match fam = types.t_ptr with
+        | true  -> 0
+        | false -> status.refuse_g b 2
+      | false -> match fam < 2 with
+        | true  -> 0
+        | false -> status.refuse_g b 2
+  )
+
+let define :=
+  | (b : bytes) (blk t v : u32) : u32 -> match v = places.value_room with
+    | true  -> (
+      let _ := status.refuse_g b 9;
+      v
+    )
+    | false -> (
+      let _ := status.set_home b v blk t;
+      v + 1
+    )
+
+let define_list :=
+  | (b : bytes) (blk list values : u32) : u32 ->
+    define_types b blk (list + 2) (code.after_list b list) values
+
+let define_types :=
+  | (b : bytes) (blk at stop values : u32) : u32 -> match at = stop with
+    | true  -> values
+    | false -> define b blk (cells.load b at) values
+      |> define_types b blk (at + 2) stop
+
+let check_body :=
+  | (b : bytes) (fn_at blk at stop idx values : u32) : u32 -> (
+    let _ := status.stand b blk idx;
+    let _ := status.spend_work b 1;
+    match at = stop with
+      | true  -> (
+        let _ := check_end.check_ending b fn_at blk at values;
+        values
+      )
+      | false -> match idx = places.length_room with
+        | true  -> (
+          let _ := status.refuse_g b 9;
+          values
+        )
+        | false -> check_inst b blk at values
+          |> check_body b fn_at blk (code.after_inst b at) stop (idx + 1)
+  )
+
+let check_inst :=
+  | (b : bytes) (blk at values : u32) : u32 -> (
+    let op := code.op_of b at;
+    match op with
+      | 0  -> define b blk (code.extra_of b at) values
+      | 21 -> check_call_inst b blk at values
+      | _ when words.is_pair op        -> check_pair_inst b blk op at values
+      | _ when words.is_single op      -> check_single_inst b blk op at values
+      | _ when words.is_flat_action op -> check_flat_inst b blk op at values
+      | _ when words.is_charge op      -> check_charge_inst b op values
+      | _                              -> check_owned_inst b blk op at values
+  )
+
+let check_pair_inst :=
+  | (b : bytes) (blk op at values : u32) : u32 -> (
+    let t := types.family b (check_end.seen b blk values (at + 2));
+    let _ := match t < 2 with
+      | true  -> 0
+      | false -> status.refuse_g b 2;
+    let _ := check_end.expect_family b blk values t (at + 4);
+    let _ := put (b, at + 1, t);
+    match words.is_cmp op with
+      | true  -> define b blk types.t_i32 values
+      | false -> define b blk t values
+  )
+
+let check_single_inst :=
+  | (b : bytes) (blk op at values : u32) : u32 -> (
+    let t := match op = words.op_wrap with
+      | true  -> types.t_i64
+      | false -> types.t_i32;
+    let _ := check_end.expect_family b blk values t (at + 2);
+    let _ := put (b, at + 1, t);
+    define b blk (1 - t) values
+  )
+
+let check_call_inst :=
+  | (b : bytes) (blk at values : u32) : u32 -> (
+    let name_id := cells.load b (at + 2);
+    let res_at  := code.callee_results b name_id;
+    let _       := match code.outcome_count b res_at with
+      | 0 -> 0
+      | _ -> status.refuse_g b 3;
+    let _ := check_end.expect_list b blk values (code.callee_inputs b name_id) (at + 4);
+    define_list b blk (code.outcome_list b res_at 0) values
+  )
+
+let check_flat_inst :=
+  | (b : bytes) (blk op at values : u32) : u32 -> (
+    let _ := check_flat_decl b op;
+    let _ := check_flat_args b blk values op 0 (at + 2);
+    match code.flat_given op with
+      | 0 -> values
+      | _ -> define b blk (code.flat_given_type op) values
+  )
+
+let check_flat_decl :=
+  | (b : bytes) (op : u32) : u32 -> match op with
+    | 29 -> 0
+    | 30 -> require_nonzero b (cells.load4 b places.room)
+    | 31 -> 0
+    | 32 -> 0
+    | _  -> require_nonzero b (cells.load4 b places.memory)
+
+let require_nonzero :=
+  | (b : bytes) (n : u32) : u32 -> match n with
+    | 0 -> status.refuse_g b 7
+    | _ -> 0
+
+let check_flat_args :=
+  | (b : bytes) (blk values op k at : u32) : u32 -> match k = code.flat_taken op with
+    | true  -> 0
+    | false -> (
+      let _ := check_end.expect_family b blk values (code.flat_taken_type op k) at;
+      check_flat_args b blk values op (k + 1) (at + 2)
+    )
+
+let check_charge_inst :=
+  | (b : bytes) (op values : u32) : u32 -> (
+    let _ := match op = words.op_spend with
+      | true  -> 0
+      | false -> require_nonzero b (cells.load4 b places.room);
+    values
+  )
+
+let check_owned_inst :=
+  | (b : bytes) (blk op at values : u32) : u32 -> match op with
+    | 44 -> (
+      let _ := check_end.check_align_lit b (cells.load4 b (at + 6));
+      let _ := check_end.expect_family b blk values types.t_state (at + 10);
+      define b blk types.t_ptr values
+        |> define b blk types.t_own
+        |> define b blk types.t_state
+    )
+    | 45 -> (
+      let _ := check_end.expect_family b blk values types.t_ptr   (at + 2);
+      let _ := check_end.expect_family b blk values types.t_own   (at + 4);
+      let _ := check_end.expect_family b blk values types.t_state (at + 6);
+      define b blk types.t_state values
+    )
+    | 46 -> (
+      let _ := check_end.expect_family b blk values types.t_ptr (at + 2);
+      let _ := check_end.expect_family b blk values types.t_i64 (at + 4);
+      define b blk types.t_ptr values
+    )
+    | 47 -> (
+      let _ := check_end.expect_family b blk values types.t_ptr (at + 2);
+      define b blk types.t_i64 values
+    )
+    | 48 -> (
+      let w := code.extra_of b at;
+      let _ := check_end.check_align_lit b (cells.load4 b (at + 2));
+      let _ := check_end.expect_family b blk values types.t_ptr   (at + 6);
+      let _ := check_end.expect_family b blk values types.t_state (at + 8);
+      define b blk (words.width_type w) values |> define b blk types.t_state
+    )
+    | 49 -> (
+      let w := code.extra_of b at;
+      let _ := check_end.check_align_lit b (cells.load4 b (at + 2));
+      let _ := check_end.expect_family b blk values types.t_ptr (at + 6);
+      let _ := check_end.expect_family b blk values (words.width_type w) (at + 8);
+      let _ := check_end.expect_family b blk values types.t_state (at + 10);
+      define b blk types.t_state values
+    )
+    | _ -> check_owned_inst_more b blk op at values
+
+let check_owned_inst_more :=
+  | (b : bytes) (blk op at values : u32) : u32 -> match op with
+    | 50 -> (
+      let _ := check_end.expect_family b blk values types.t_ptr   (at + 2);
+      let _ := check_end.expect_family b blk values types.t_ptr   (at + 4);
+      let _ := check_end.expect_family b blk values types.t_i64   (at + 6);
+      let _ := check_end.expect_family b blk values types.t_state (at + 8);
+      define b blk types.t_state values
+    )
+    | 51 -> (
+      let _ := check_end.expect_family b blk values types.t_ptr   (at + 2);
+      let _ := check_end.expect_family b blk values types.t_i32   (at + 4);
+      let _ := check_end.expect_family b blk values types.t_i64   (at + 6);
+      let _ := check_end.expect_family b blk values types.t_state (at + 8);
+      define b blk types.t_state values
+    )
+    | 52 -> (
+      let _ := require_nonzero b (cells.load4 b places.memory);
+      let _ := check_end.expect_family b blk values types.t_i32   (at + 2);
+      let _ := check_end.expect_family b blk values types.t_ptr   (at + 4);
+      let _ := check_end.expect_family b blk values types.t_i64   (at + 6);
+      let _ := check_end.expect_family b blk values types.t_state (at + 8);
+      define b blk types.t_state values
+    )
+    | 53 -> (
+      let _ := require_nonzero b (cells.load4 b places.memory);
+      let _ := check_end.expect_family b blk values types.t_ptr   (at + 2);
+      let _ := check_end.expect_family b blk values types.t_i32   (at + 4);
+      let _ := check_end.expect_family b blk values types.t_i64   (at + 6);
+      let _ := check_end.expect_family b blk values types.t_state (at + 8);
+      define b blk types.t_state values
+    )
+    | 54 -> (
+      let _ := check_end.expect_family b blk values types.t_state (at + 2);
+      let _ := check_end.expect_family b blk values types.t_ptr   (at + 4);
+      let _ := check_end.expect_family b blk values types.t_i64   (at + 6);
+      define b blk types.t_state values |> define b blk types.t_state
+    )
+    | _ -> (
+      let _ := check_end.expect_family b blk values types.t_state (at + 2);
+      let _ := check_end.expect_family b blk values types.t_state (at + 4);
+      define b blk types.t_state values
+    )

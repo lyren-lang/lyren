@@ -1,0 +1,270 @@
+// Structural and type checking for block endings (return, return_as, jump, switch,
+// tail, trap, alloc, invoke).
+let env.package.ownership.cells
+
+let env.package.ownership.num64
+
+let env.package.ownership.names
+
+let env.package.ownership.types
+
+let env.package.ownership.code
+
+let env.package.ownership.flow
+
+let env.package.ownership.status
+
+let {pub} seen :=
+  | (b : bytes) (blk values at : u32) : u32 -> (
+    let v := cells.load b at;
+    let _ := match v < values with
+      | false -> status.refuse_g b 1
+      | true  -> (
+        let home := status.val_block b v;
+        match home = blk with
+          | true  -> 0
+          | false -> match flow.dominates b home blk with
+            | true  -> 0
+            | false -> status.refuse_g b 1
+      );
+    status.val_type b v
+  )
+
+let {pub} expect_family :=
+  | (b : bytes) (blk values want_fam at : u32) : u32 -> (
+    let got := seen b blk values at;
+    match types.family b got = want_fam with
+      | true  -> 0
+      | false -> status.refuse_g b 2
+  )
+
+let {pub} expect_list :=
+  | (b : bytes) (blk values type_list arg_list : u32) : u32 ->
+    match cells.load b arg_list = cells.load b type_list with
+      | false -> status.refuse_g b 3
+      | true  -> expect_types b blk values (type_list + 2)
+        (arg_list + 2) (code.after_list b arg_list)
+
+let {pub} expect_types :=
+  | (b : bytes) (blk values types_at args_at stop : u32) : u32 ->
+    match args_at = stop with
+      | true  -> 0
+      | false -> (
+        let want := types.family b (cells.load b types_at);
+        let _    := expect_family b blk values want args_at;
+        expect_types b blk values (types_at + 2) (args_at + 2) stop
+      )
+
+let {pub} check_align_lit :=
+  | (b : bytes) (align : u32) : u32 -> match num64.is_pow2 align with
+    | true  -> 0
+    | false -> status.refuse_f b 8
+
+let {pub} check_ending :=
+  | (b : bytes) (fn_at blk at values : u32) : u32 -> (
+    let res_at := code.fn_results fn_at;
+    match code.op_of b at with
+      | 22 -> (
+        let _ := match code.outcome_count b res_at with
+          | 0 -> expect_list b blk values (code.outcome_list b res_at 0) (at + 2)
+          | _ -> status.refuse_g b 3;
+        0
+      )
+      | 57 -> check_return_as b res_at blk at values
+      | 23 -> check_edge b blk values (at + 2)
+      | 24 -> (
+        let _ := expect_family b blk values types.t_i32 (at + 2);
+        check_cases b blk values 0 (at + 6) (cells.load b (at + 4))
+      )
+      | 25 -> check_tail b res_at blk at values
+      | 26 -> 0
+      | 56 -> check_alloc_end b blk at values
+      | _  -> check_invoke_end b blk at values
+  )
+
+let check_return_as :=
+  | (b : bytes) (res_at blk at values : u32) : u32 -> (
+    let k := cells.load b (at + 2);
+    let n := code.outcome_count b res_at;
+    match n with
+      | 0 -> status.refuse_g b 3
+      | _ -> match k < n with
+        | false -> status.refuse_g b 3
+        | true  -> expect_list b blk values (code.outcome_list b res_at k) (at + 4)
+  )
+
+let check_tail :=
+  | (b : bytes) (res_at blk at values : u32) : u32 -> (
+    let name_id := cells.load b (at + 2);
+    let _       := expect_list b blk values (code.callee_inputs b name_id) (at + 4);
+    let given   := code.callee_results b name_id;
+    match names.is_import b name_id with
+      | true  -> status.refuse_g b 6
+      | false -> match same_results b given res_at with
+        | true  -> 0
+        | false -> status.refuse_g b 6
+  )
+
+let same_results :=
+  | (b : bytes) (left right : u32) : bool -> (
+    let nl := code.outcome_count b left;
+    let nr := code.outcome_count b right;
+    match nl = nr with
+      | false -> false
+      | true  -> (
+        let c := match nl with
+          | 0 -> 1
+          | _ -> nl;
+        same_outcomes b left right 0 c
+      )
+  )
+
+let same_outcomes :=
+  | (b : bytes) (left right k c : u32) : bool -> match k = c with
+    | true  -> true
+    | false -> (
+      let ll := code.outcome_list b left  k;
+      let rl := code.outcome_list b right k;
+      match same_type_list b ll rl with
+        | false -> false
+        | true  -> same_outcomes b left right (k + 1) c
+    )
+
+let same_type_list :=
+  | (b : bytes) (ll rl : u32) : bool -> (
+    let n := cells.load b ll;
+    match n = cells.load b rl with
+      | false -> false
+      | true  -> same_type_elems b (ll + 2) (rl + 2) n
+  )
+
+let same_type_elems :=
+  | (b : bytes) (la ra left : u32) : bool -> match left with
+    | 0 -> true
+    | _ -> match types.same_family b (cells.load b la) (cells.load b ra) with
+      | false -> false
+      | true  -> same_type_elems b (la + 2) (ra + 2) (left - 1)
+
+let check_alloc_end :=
+  | (b : bytes) (blk at values : u32) : u32 -> (
+    let _    := expect_family b blk values types.t_i64 (at + 2);
+    let _    := check_align_lit b (cells.load4 b (at + 4));
+    let _    := expect_family b blk values types.t_state (at + 8);
+    let ok_e := at + 10;
+    let fl_e := code.after_edge b ok_e;
+    let _    := check_alloc_ok_edge b blk values ok_e;
+    check_alloc_fail_edge b blk values fl_e
+  )
+
+let check_alloc_ok_edge :=
+  | (b : bytes) (blk values edge : u32) : u32 -> (
+    let target := code.edge_target b edge;
+    let tlist  := flow.start b target;
+    let tcount := cells.load b tlist;
+    let acount := cells.load b (code.edge_args edge);
+    match acount + 3 = tcount with
+      | false -> status.refuse_g b 3
+      | true  -> (
+        let _ := expect_types b blk values (tlist + 2)
+          (code.edge_args edge + 2) (code.after_list b (code.edge_args edge));
+        let p_t := cells.load b (tlist + 2 + 2 * acount);
+        let o_t := cells.load b (tlist + 2 + 2 * (acount + 1));
+        let s_t := cells.load b (tlist + 2 + 2 * (acount + 2));
+        let _   := must_family b p_t types.t_ptr;
+        let _   := must_family b o_t types.t_own;
+        must_family b s_t types.t_state
+      )
+  )
+
+let check_alloc_fail_edge :=
+  | (b : bytes) (blk values edge : u32) : u32 -> (
+    let target := code.edge_target b edge;
+    let tlist  := flow.start b target;
+    let tcount := cells.load b tlist;
+    let acount := cells.load b (code.edge_args edge);
+    match acount + 1 = tcount with
+      | false -> status.refuse_g b 3
+      | true  -> (
+        let _   := expect_types b blk values (tlist + 2)
+          (code.edge_args edge + 2) (code.after_list b (code.edge_args edge));
+        let s_t := cells.load b (tlist + 2 + 2 * acount);
+        must_family b s_t types.t_state
+      )
+  )
+
+let must_family :=
+  | (b : bytes) (t want : u32) : u32 -> match types.family b t = want with
+    | true  -> 0
+    | false -> status.refuse_g b 2
+
+let check_invoke_end :=
+  | (b : bytes) (blk at values : u32) : u32 -> (
+    let name_id := cells.load b (at + 2);
+    let _       := expect_list b blk values (code.callee_inputs b name_id) (at + 4);
+    let res_at  := code.callee_results b name_id;
+    let n_out   := code.outcome_count b res_at;
+    let e_slot  := code.after_list b (at + 4);
+    let n_edges := cells.load b e_slot;
+    match n_out with
+      | 0 -> status.refuse_g b 3
+      | _ -> match n_out = n_edges with
+        | false -> status.refuse_g b 3
+        | true  -> check_invoke_edges b blk values res_at (e_slot + 2) 0 n_out
+  )
+
+let check_invoke_edges :=
+  | (b : bytes) (blk values res_at edge k n : u32) : u32 -> match k = n with
+    | true  -> 0
+    | false -> (
+      let out_l := code.outcome_list b res_at k;
+      let _     := check_invoke_one b blk values out_l edge;
+      check_invoke_edges b blk values res_at (code.after_edge b edge) (k + 1) n
+    )
+
+let check_invoke_one :=
+  | (b : bytes) (blk values out_l edge : u32) : u32 -> (
+    let target := code.edge_target b edge;
+    let tlist  := flow.start b target;
+    let tcount := cells.load b tlist;
+    let acount := cells.load b (code.edge_args edge);
+    let ocount := cells.load b out_l;
+    match acount + ocount = tcount with
+      | false -> status.refuse_g b 3
+      | true  -> (
+        let _ := expect_types b blk values (tlist + 2)
+          (code.edge_args edge + 2) (code.after_list b (code.edge_args edge));
+        check_suffix_families b (tlist + 2 + 2 * acount) (out_l + 2) ocount
+      )
+  )
+
+let check_suffix_families :=
+  | (b : bytes) (ta oa left : u32) : u32 -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := match types.same_family b (cells.load b ta) (cells.load b oa) with
+        | true  -> 0
+        | false -> status.refuse_g b 2;
+      check_suffix_families b (ta + 2) (oa + 2) (left - 1)
+    )
+
+let check_edge :=
+  | (b : bytes) (blk values edge : u32) : u32 ->
+    expect_list b blk values (code.edge_target b edge |> flow.start b)
+      (code.edge_args edge)
+
+let check_cases :=
+  | (b : bytes) (blk values least at left : u32) : u32 -> match left with
+    | 0 -> check_edge b blk values at
+    | _ -> (
+      let key := cells.load4 b at + 2147483648;
+      let _   := match key < least with
+        | true  -> status.refuse_g b 5
+        | false -> 0;
+      let _ := check_edge b blk values (at + 4);
+      let _ := match key = 4294967295 with
+        | true  -> match 1 < left with
+          | true  -> status.refuse_g b 5
+          | false -> 0
+        | false -> 0;
+      check_cases b blk values (key + 1) (code.after_edge b (at + 4)) (left - 1)
+    )

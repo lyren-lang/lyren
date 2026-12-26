@@ -1,0 +1,280 @@
+// Steps 4-5 ending verification: return, return_as, tail, jump, switch, alloc, invoke.
+let env.package.ownership.places
+
+let env.package.ownership.cells
+
+let env.package.ownership.types
+
+let env.package.ownership.code
+
+let env.package.ownership.flow
+
+let env.package.ownership.check
+
+let env.package.ownership.bounds
+
+let env.package.ownership.grants
+
+let env.package.ownership.loans
+
+let env.package.ownership.paths
+
+let def_inst :=
+  | (b : bytes) (v : u32) : u32 -> cells.load4 b (places.dom_nodes + v * 4)
+
+let {pub} verify_ending :=
+  | (b : bytes) (fn_at blk at : u32) : u32 -> match code.op_of b at with
+    | 22 -> verify_return b fn_at 0 (at + 2)
+    | 57 -> verify_return b fn_at (cells.load b (at + 2)) (at + 4)
+    | 23 -> verify_jump b blk (at + 2)
+    | 24 -> verify_switch b blk at
+    | 25 -> verify_tail b at
+    | 26 -> 0
+    | 56 -> verify_alloc b blk at
+    | _  -> verify_invoke b blk at
+
+let verify_return :=
+  | (b : bytes) (fn_at out_k val_list : u32) : u32 -> (
+    let _      := paths.use_list b val_list;
+    let _      := paths.check_all_consumed b;
+    let res_at := code.fn_results fn_at;
+    let res_l  := code.outcome_list b res_at out_k;
+    check_return_items b res_l (val_list + 2) 0 (cells.load b res_l)
+  )
+
+let check_return_items :=
+  | (b : bytes) (res_l vals k n : u32) : u32 -> match k = n with
+    | true  -> 0
+    | false -> (
+      let t := cells.load b (res_l + 2 + 2 * k);
+      let v := cells.load b (vals + 2 * k);
+      let _ := check_one_return b t v vals;
+      check_return_items b res_l vals (k + 1) n
+    )
+
+let check_one_return :=
+  | (b : bytes) (t v vals : u32) : u32 -> match types.is_ptr b t with
+    | true  -> match grants.ptr_align b v < types.ptr_align b t with
+      | true  -> check.refuse_f b 8
+      | false -> 0
+    | false -> match types.is_own b t with
+      | true  -> check_return_own b t v vals
+      | false -> match types.is_state b t with
+        | true  -> check_return_state b t v vals
+        | false -> 0
+
+let check_return_own :=
+  | (b : bytes) (t v vals : u32) : u32 ->
+    match grants.own_kind b v = types.by_slot with
+      | true  -> check.refuse_f b 16
+      | false -> match types.tag_of b t = types.tag_own with
+        | false -> 0
+        | true  -> (
+          let oe  := types.own_entry b t;
+          let pv  := loans.resolve_place b oe vals 0 0;
+          let _   := match grants.own_obj b v = grants.ptr_obj b pv with
+            | true  -> 0
+            | false -> check.refuse_f b 15;
+          let _   := match bounds.prove_eq b (grants.ptr_off b pv) 0 with
+            | true  -> 0
+            | false -> check.refuse_f b 15;
+          let byk := cells.load b (oe + 12);
+          match grants.own_kind b v = byk with
+            | true  -> 0
+            | false -> check.refuse_f b 15
+        )
+
+let check_return_state :=
+  | (b : bytes) (t v vals : u32) : u32 -> (
+    let actual := grants.state_of b v;
+    match grants.has_slot_grant b actual with
+      | true  -> check.refuse_f b 16
+      | false -> (
+        let expected := loans.eval_state_type b t vals 0 0 false;
+        match grants.matches_return b actual expected with
+          | true  -> 0
+          | false -> check.refuse_f b 6
+      )
+  )
+
+let verify_tail :=
+  | (b : bytes) (at : u32) : u32 -> (
+    let name_id  := cells.load b (at + 2);
+    let arg_list := at + 4;
+    let _        := paths.use_list b arg_list;
+    let _        := paths.check_all_consumed b;
+    let in_t     := code.callee_inputs b name_id;
+    let n_in     := cells.load b in_t;
+    check_tail_args b in_t (arg_list + 2) 0 n_in
+  )
+
+let check_tail_args :=
+  | (b : bytes) (in_t vals k n : u32) : u32 -> match k = n with
+    | true  -> 0
+    | false -> (
+      let t := cells.load b (in_t + 2 + 2 * k);
+      let v := cells.load b (vals + 2 * k);
+      let _ := check_one_tail_arg b t v vals;
+      check_tail_args b in_t vals (k + 1) n
+    )
+
+let check_one_tail_arg :=
+  | (b : bytes) (t v vals : u32) : u32 -> match types.is_ptr b t with
+    | true  -> match grants.ptr_align b v < types.ptr_align b t with
+      | true  -> check.refuse_f b 8
+      | false -> 0
+    | false -> match types.is_own b t with
+      | true  -> match grants.own_kind b v = types.by_slot with
+        | true  -> check.refuse_f b 16
+        | false -> 0
+      | false -> match types.is_state b t with
+        | true  -> check_tail_state b t v vals
+        | false -> 0
+
+let check_tail_state :=
+  | (b : bytes) (t v vals : u32) : u32 -> (
+    let gs := grants.state_of b v;
+    match grants.has_slot_grant b gs with
+      | true  -> check.refuse_f b 16
+      | false -> (
+        let req := loans.eval_state_type b t vals 0 0 false;
+        match grants.matches_return b gs req with
+          | true  -> 0
+          | false -> check.refuse_f b 6
+      )
+  )
+
+let verify_jump :=
+  | (b : bytes) (blk edge : u32) : u32 -> (
+    let dst := code.edge_target b edge;
+    let al  := code.edge_args edge;
+    let _   := paths.use_list b al;
+    paths.check_edge_transfer b blk dst (al + 2) (cells.load b al) 0
+  )
+
+let verify_switch :=
+  | (b : bytes) (blk at : u32) : u32 -> (
+    let cond    := cells.load b (at + 2);
+    let c_inst  := def_inst b cond;
+    let n_cases := cells.load b (at + 4);
+    let _       := paths.snapshot_avail b;
+    let sf      := bounds.facts_save b;
+    let (def_e, has_zero) := verify_cases b blk c_inst (at + 6) n_cases sf false;
+    let _       := paths.restore_avail b;
+    let _       := bounds.facts_load b sf;
+    let _       := match has_zero with
+      | true  -> paths.assume_branch_fact b c_inst false
+      | false -> 0;
+    verify_jump b blk def_e
+  )
+
+let verify_cases :=
+  | (b : bytes) (blk cond_inst at left saved_f : u32) (has_zero : bool)
+    : (u32, bool) ->
+    match left with
+      | 0 -> (at, has_zero)
+      | _ -> (
+        let key  := cells.load4 b at;
+        let edge := at + 4;
+        let _    := paths.restore_avail b;
+        let _    := bounds.facts_load b saved_f;
+        let _    := match key with
+          | 0 -> paths.assume_branch_fact b cond_inst true
+          | 1 -> paths.assume_branch_fact b cond_inst false
+          | _ -> 0;
+        let _  := verify_jump b blk edge;
+        let hz := match key with
+          | 0 -> true
+          | _ -> has_zero;
+        verify_cases b blk cond_inst (code.after_edge b edge) (left - 1) saved_f hz
+      )
+
+let verify_alloc :=
+  | (b : bytes) (blk at : u32) : u32 -> (
+    let n_v   := cells.load  b (at + 2);
+    let al    := cells.load4 b (at + 4);
+    let s_v   := cells.load  b (at + 8);
+    let _     := paths.avail_consume b s_v;
+    let gs_in := grants.state_of b s_v;
+    let ok_e  := at + 10;
+    let fl_e  := code.after_edge b ok_e;
+    let _     := paths.snapshot_avail b;
+    let sf    := bounds.facts_save b;
+    let _     := verify_alloc_ok b blk n_v al gs_in ok_e;
+    let _     := paths.restore_avail b;
+    let _     := bounds.facts_load b sf;
+    verify_alloc_fail b blk gs_in fl_e
+  )
+
+let verify_alloc_ok :=
+  | (b : bytes) (blk n_v al gs_in edge : u32) : u32 -> (
+    let dst  := code.edge_target b edge;
+    let argl := code.edge_args edge;
+    let n_ex := cells.load b argl;
+    let _    := paths.use_list b argl;
+    let n_e  := cells.load4 b (places.val_expr + n_v * 4);
+    let _    := bounds.assume_le b 0 n_e;
+    let _    := bounds.assume_le b n_e (bounds.make_const b 4294967295 2147483647);
+    let obj  := grants.new_object b grants.obj_alloc n_e al 0;
+    let mode := match bounds.prove_eq b n_e 0 with
+      | true  -> grants.mode_zero
+      | false -> grants.mode_w;
+    let gs   := grants.add_grant b gs_in obj mode 0 n_e;
+    let fv   := flow.first_val b dst;
+    let pv   := fv + n_ex;
+    let ov   := pv + 1;
+    let sv   := pv + 2;
+    let tl   := flow.start b dst;
+    let p_t  := cells.load b (tl + 2 + 2 * n_ex);
+    let _    := match al < types.ptr_align b p_t with
+      | true  -> check.refuse_f b 8
+      | false -> 0;
+    let _    := grants.set_ptr   b pv obj al 0;
+    let _    := grants.set_own   b ov obj types.by_alloc 0 0 0 n_e;
+    let _    := grants.set_state b sv gs;
+    paths.check_edge_transfer b blk dst (argl + 2) n_ex 1
+  )
+
+let verify_alloc_fail :=
+  | (b : bytes) (blk gs_in edge : u32) : u32 -> (
+    let dst  := code.edge_target b edge;
+    let argl := code.edge_args edge;
+    let n_ex := cells.load b argl;
+    let _    := paths.use_list b argl;
+    let fv   := flow.first_val b dst;
+    let sv   := fv + n_ex;
+    let _    := grants.set_state b sv gs_in;
+    paths.check_edge_transfer b blk dst (argl + 2) n_ex 2
+  )
+
+let verify_invoke :=
+  | (b : bytes) (blk at : u32) : u32 -> (
+    let name_id  := cells.load b (at + 2);
+    let arg_list := at + 4;
+    let _        := paths.use_list b arg_list;
+    let in_t     := code.callee_inputs b name_id;
+    let res_at   := code.callee_results b name_id;
+    let e_slot   := code.after_list b arg_list;
+    let n_edges  := cells.load b e_slot;
+    let _        := paths.snapshot_avail b;
+    let sf       := bounds.facts_save b;
+    verify_invoke_edges b blk in_t (arg_list + 2) res_at (e_slot + 2) 0 n_edges sf
+  )
+
+let verify_invoke_edges :=
+  | (b : bytes) (blk in_t arg_vals res_at edge k n sf : u32) : u32 -> match k = n with
+    | true  -> 0
+    | false -> (
+      let _     := paths.restore_avail b;
+      let _     := bounds.facts_load b sf;
+      let dst   := code.edge_target b edge;
+      let argl  := code.edge_args edge;
+      let n_ex  := cells.load b argl;
+      let _     := paths.use_list b argl;
+      let out_t := code.outcome_list b res_at k;
+      let fv    := flow.first_val b dst;
+      let _     := loans.verify_call b in_t arg_vals out_t (fv + n_ex);
+      let _     := paths.check_edge_transfer b blk dst (argl + 2) n_ex 3;
+      let nxt   := code.after_edge b edge;
+      verify_invoke_edges b blk in_t arg_vals res_at nxt (k + 1) n sf
+    )

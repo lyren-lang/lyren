@@ -1,0 +1,320 @@
+// Instruction and ending JSON readers for F2 owned-memory modules.
+let env.package.ownership.places
+
+let env.package.ownership.cells
+
+let env.package.ownership.words
+
+let env.package.ownership.text
+
+let env.package.ownership.names
+
+let env.package.ownership.types
+
+let {pub} append :=
+  | (b : bytes) (cell : u32) : u32 -> (
+    let at := cells.load4 b places.code_end;
+    let _  := match places.code_stop < at + 2 with
+      | true  -> text.refuse b 9
+      | false -> 0;
+    let _ := cells.store b at cell;
+    cells.store4 b places.code_end (at + 2)
+  )
+
+let {pub} append_word :=
+  | (b : bytes) (word : u32) : u32 -> (
+    let _ := append b (word % 65536);
+    append b (word / 65536)
+  )
+
+let {pub} bounded :=
+  | (b : bytes) (count : u32) : u32 -> match count with
+    | 128 -> text.refuse b 6
+    | _   -> 0
+
+let {pub} open_list :=
+  | (b : bytes) : u32 -> (
+    let at := cells.load4 b places.code_end;
+    let _  := append b 0;
+    let _  := text.take b 91;
+    at
+  )
+
+let read_op :=
+  | (b : bytes) : u32 -> (
+    let _ := text.take b 91;
+    let _ := text.string b;
+    words.find b
+  )
+
+let {pub} read_instruction :=
+  | (b : bytes) : u32 -> (
+    let op := read_op b;
+    match op with
+      | 0  -> read_const b
+      | 21 -> read_call b op
+      | _ when words.is_pair op        -> read_fixed b op 2
+      | _ when words.is_single op      -> read_fixed b op 1
+      | _ when words.is_flat_action op -> read_fixed b op (flat_arity op)
+      | _ when words.is_charge op      -> read_charge b op
+      | _ when words.is_owned_inst op  -> read_owned_inst b op
+      | _                              -> text.refuse b 8
+  )
+
+let flat_arity :=
+  | (op : u32) : u32 -> match op with
+    | 29 -> 0
+    | 30 -> 0
+    | 33 -> 2
+    | 34 -> 2
+    | 40 -> 2
+    | 41 -> 2
+    | 42 -> 3
+    | 43 -> 3
+    | _  -> 1
+
+let read_fixed :=
+  | (b : bytes) (op n : u32) : u32 -> (
+    let _ := append b op;
+    let _ := operands b n;
+    text.take b 93
+  )
+
+let read_const :=
+  | (b : bytes) : u32 -> (
+    let _ := text.take b 44;
+    let _ := text.string b;
+    let w := words.find b;
+    let t := match w with
+      | _ when w = words.w_i32 -> types.t_i32
+      | _ when w = words.w_i64 -> types.t_i64
+      | _ when w = words.w_f32 -> types.t_f32
+      | _ when w = words.w_f64 -> types.t_f64
+      | _                      -> text.refuse b 8;
+    let _ := append b (t * 256);
+    let _ := literal_word b;
+    let _ := match t = types.t_i64 with
+      | true  -> literal_word b
+      | false -> match t = types.t_f64 with
+        | true  -> literal_word b
+        | false -> 0;
+    text.take b 93
+  )
+
+let literal_word :=
+  | (b : bytes) : u32 -> (
+    let _ := text.take b 44;
+    text.signed b |> append_word b
+  )
+
+let read_charge :=
+  | (b : bytes) (op : u32) : u32 -> (
+    let _ := append b op;
+    let _ := text.take b 44;
+    let _ := text.amount b |> append_word b;
+    text.take b 93
+  )
+
+let read_call :=
+  | (b : bytes) (op : u32) : u32 -> (
+    let _ := append b op;
+    let _ := text.take b 44;
+    let _ := text.string b;
+    let _ := names.intern b |> append b;
+    read_inputs b
+  )
+
+let read_owned_inst :=
+  | (b : bytes) (op : u32) : u32 -> match op with
+    | 44 -> (
+      let _ := append b op;
+      let _ := text.take b 44;
+      let _ := text.amount b |> append_word b;
+      let _ := text.take b 44;
+      let _ := text.amount b |> append_word b;
+      let _ := operand b;
+      text.take b 93
+    )
+    | 45 -> read_fixed b op 3
+    | 46 -> read_fixed b op 2
+    | 47 -> read_fixed b op 1
+    | 48 -> read_mem_at b op 2
+    | 49 -> read_mem_at b op 3
+    | 50 -> read_fixed b op 4
+    | 51 -> read_fixed b op 4
+    | 52 -> read_fixed b op 4
+    | 53 -> read_fixed b op 4
+    | 54 -> read_fixed b op 3
+    | _  -> read_fixed b op 2
+
+let read_mem_at :=
+  | (b : bytes) (op n : u32) : u32 -> (
+    let _ := text.take b 44;
+    let _ := text.string b;
+    let w := width_code b (words.find b);
+    let _ := append b (op + 256 * w);
+    let _ := text.take b 44;
+    let _ := text.amount b |> append_word b;
+    let _ := operands b n;
+    text.take b 93
+  )
+
+let width_code :=
+  | (b : bytes) (w : u32) : u32 -> match w with
+    | _ when w = words.w_i8  -> 0
+    | _ when w = words.w_i16 -> 1
+    | _ when w = words.w_i32 -> 2
+    | _ when w = words.w_i64 -> 3
+    | _ when w = words.w_f32 -> 4
+    | _ when w = words.w_f64 -> 5
+    | _                      -> text.refuse b 8
+
+let {pub} read_ending :=
+  | (b : bytes) : u32 -> (
+    let op := read_op b;
+    let _  := append b op;
+    match op with
+      | 22 -> read_inputs b
+      | 57 -> (
+        let _ := text.take b 44;
+        let _ := text.index b |> append b;
+        read_inputs b
+      )
+      | 23 -> (
+        let _ := text.take b 44;
+        let _ := read_edge b;
+        text.take b 93
+      )
+      | 24 -> read_switch b
+      | 25 -> (
+        let _ := text.take b 44;
+        let _ := text.string b;
+        let _ := names.intern b |> append b;
+        read_inputs b
+      )
+      | 26 -> text.take b 93
+      | 56 -> read_alloc b
+      | 58 -> read_invoke b
+      | _  -> text.refuse b 8
+  )
+
+let read_alloc :=
+  | (b : bytes) : u32 -> (
+    let _ := operand b;
+    let _ := text.take b 44;
+    let _ := text.amount b |> append_word b;
+    let _ := operand b;
+    let _ := text.take b 44;
+    let _ := read_edge b;
+    let _ := text.take b 44;
+    let _ := read_edge b;
+    text.take b 93
+  )
+
+let read_invoke :=
+  | (b : bytes) : u32 -> (
+    let _ := text.take b 44;
+    let _ := text.string b;
+    let _ := names.intern b |> append b;
+    let _ := text.take b 44;
+    let _ := read_bracketed_inputs b;
+    let slot := cells.load4 b places.code_end;
+    let _    := append b 0;
+    read_invoke_edges b slot 0
+  )
+
+let read_bracketed_inputs :=
+  | (b : bytes) : u32 -> (
+    let at := open_list b;
+    match text.peek b with
+      | 93 -> text.take b 93
+      | _  -> more_bracketed_inputs b 0 at
+  )
+
+let more_bracketed_inputs :=
+  | (b : bytes) (count at : u32) : u32 -> (
+    let _ := bounded b count;
+    let _ := text.index b |> append b;
+    let _ := cells.store b at (count + 1);
+    match text.after_item b with
+      | text.another  -> more_bracketed_inputs b (count + 1) at
+      | text.finished -> 0
+  )
+
+let read_invoke_edges :=
+  | (b : bytes) (slot n : u32) : u32 -> (
+    let _ := text.take b 44;
+    let _ := bounded b n;
+    let _ := read_edge b;
+    let k := n + 1;
+    let _ := cells.store b slot k;
+    match text.peek b with
+      | 93 -> text.take b 93
+      | _  -> read_invoke_edges b slot k
+  )
+
+let read_switch :=
+  | (b : bytes) : u32 -> (
+    let _ := operand b;
+    let _ := text.take b 44;
+    let _ := open_list b |> read_cases b 0;
+    let _ := text.take b 44;
+    let _ := read_edge b;
+    text.take b 93
+  )
+
+let read_cases :=
+  | (b : bytes) (count at : u32) : u32 -> (
+    let _ := match count with
+      | 1024 -> text.refuse b 9
+      | _    -> 0;
+    let _ := text.take b 91;
+    let _ := text.signed b |> append_word b;
+    let _ := text.take b 44;
+    let _ := text.index b |> append b;
+    let _ := read_inputs b;
+    let _ := cells.store b at (count + 1);
+    match text.after_item b with
+      | text.another  -> read_cases b (count + 1) at
+      | text.finished -> 0
+  )
+
+let read_edge :=
+  | (b : bytes) : u32 -> (
+    let _ := text.take b 91;
+    let _ := text.index b |> append b;
+    read_inputs b
+  )
+
+let read_inputs :=
+  | (b : bytes) : u32 -> (
+    let at := cells.load4 b places.code_end;
+    let _  := append b 0;
+    more_inputs b 0 at
+  )
+
+let more_inputs :=
+  | (b : bytes) (count at : u32) : u32 -> match text.peek b with
+    | 93 -> (
+      let _ := cells.store b at count;
+      text.take b 93
+    )
+    | _  -> (
+      let _ := bounded b count;
+      let _ := operand b;
+      more_inputs b (count + 1) at
+    )
+
+let operands :=
+  | (b : bytes) (n : u32) : u32 -> match n with
+    | 0 -> 0
+    | _ -> (
+      let _ := operand b;
+      operands b (n - 1)
+    )
+
+let operand :=
+  | (b : bytes) : u32 -> (
+    let _ := text.take b 44;
+    text.index b |> append b
+  )

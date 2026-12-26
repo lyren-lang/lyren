@@ -1,0 +1,559 @@
+// Steps 4-5: per-function linear token, ownership, grant, bounds and event verification.
+let env.package.ownership.places
+
+let env.package.ownership.cells
+
+let env.package.ownership.num64
+
+let env.package.ownership.words
+
+let env.package.ownership.types
+
+let env.package.ownership.code
+
+let env.package.ownership.flow
+
+let env.package.ownership.check
+
+let env.package.ownership.bounds
+
+let env.package.ownership.grants
+
+let env.package.ownership.loans
+
+let env.package.ownership.paths
+
+let env.package.ownership.endings
+
+let env.package.ownership.events
+
+let set_def_inst :=
+  | (b : bytes) (v at : u32) : u32 -> cells.store4 b (places.dom_nodes + v * 4) at
+
+let {pub} module :=
+  | (b : bytes) (pair_side : u32) : u32 ->
+    verify_functions b (cells.load4 b places.functions) pair_side
+
+let verify_functions :=
+  | (b : bytes) (fn_at pair_side : u32) : u32 ->
+    match fn_at = cells.load4 b places.code_end with
+      | true  -> 0
+      | false -> (
+        let next := check.function b fn_at;
+        let _    := verify_function b fn_at pair_side;
+        verify_functions b next pair_side
+      )
+
+let verify_function :=
+  | (b : bytes) (fn_at pair_side : u32) : u32 -> (
+    let bc := cells.load b places.block_count;
+    let vc := cells.load b places.value_count;
+    let _  := bounds.reset b;
+    let _  := grants.reset b;
+    let _  := paths.reset_blocks b bc;
+    let _  := cells.clear b places.val_expr  (places.val_expr  + vc * 4);
+    let _  := cells.clear b places.dom_nodes (places.dom_nodes + vc * 4);
+    let _  := init_entry b fn_at;
+    let _  := verify_reachable b fn_at bc;
+    let _  := verify_unreachable b fn_at 0 bc;
+    let _  := check.fail_if_refused b;
+    match pair_side with
+      | 1 -> events.record_function b fn_at 0
+      | 2 -> events.record_function b fn_at 1
+      | _ -> 0
+  )
+
+let init_entry :=
+  | (b : bytes) (fn_at : u32) : u32 -> (
+    let _     := paths.avail_clear b;
+    let list  := flow.start b 0;
+    let count := cells.load b list;
+    let _     := init_entry_pass1 b list 0 count;
+    let _     := init_entry_pass2 b list 0 count;
+    init_entry_pass3 b list 0 count
+  )
+
+let init_entry_pass1 :=
+  | (b : bytes) (list k count : u32) : u32 -> match k = count with
+    | true  -> 0
+    | false -> (
+      let t := cells.load b (list + 2 + 2 * k);
+      let _ := init_p1_one b t k;
+      init_entry_pass1 b list (k + 1) count
+    )
+
+let init_p1_one :=
+  | (b : bytes) (t k : u32) : u32 -> match types.is_ptr b t with
+    | true  -> (
+      let al  := types.ptr_align b t;
+      let obj := grants.new_object b grants.obj_param 0 al 0;
+      grants.set_ptr b k obj al 0
+    )
+    | false -> match types.is_linear b t with
+      | true  -> 0
+      | false -> (
+        let e := bounds.make_var b k;
+        let _ := cells.store4 b (places.val_expr + k * 4) e;
+        match t = types.t_i32 with
+          | true  -> (
+            let _ := bounds.assume_le b 0 e;
+            bounds.assume_le b e (bounds.make_const b 4294967295 0)
+          )
+          | false -> 0
+      )
+
+let init_entry_pass2 :=
+  | (b : bytes) (list k count : u32) : u32 -> match k = count with
+    | true  -> 0
+    | false -> (
+      let t := cells.load b (list + 2 + 2 * k);
+      let _ := match types.is_own b t with
+        | true  -> init_p2_own b t k
+        | false -> 0;
+      init_entry_pass2 b list (k + 1) count
+    )
+
+let init_p2_own :=
+  | (b : bytes) (t k : u32) : u32 -> (
+    let _ := paths.avail_add b k;
+    match types.tag_of b t = types.tag_own with
+      | false -> grants.set_own b k 0 types.by_alloc 0 0 0 0
+      | true  -> (
+        let oe        := types.own_entry b t;
+        let pv        := loans.resolve_place b oe 0 0 0;
+        let (_, sz_e) := loans.resolve_bound b (oe + 4) 0 0 0 true;
+        let by_k      := cells.load b (oe + 12);
+        let by_n      := cells.load b (oe + 14);
+        let obj       := grants.ptr_obj b pv;
+        let okind     := match by_k = types.by_import with
+          | true  -> grants.obj_foreign
+          | false -> grants.obj_alloc;
+        let r := places.objects + (obj - 1) * 16;
+        let _ := cells.store  b r       okind;
+        let _ := cells.store4 b (r + 4) sz_e;
+        grants.set_own b k obj by_k by_n 0 0 sz_e
+      )
+  )
+
+let init_entry_pass3 :=
+  | (b : bytes) (list k count : u32) : u32 -> match k = count with
+    | true  -> 0
+    | false -> (
+      let t := cells.load b (list + 2 + 2 * k);
+      let _ := match types.is_state b t with
+        | true  -> (
+          let _  := paths.avail_add b k;
+          let gs := loans.eval_state_type b t 0 0 0 true;
+          grants.set_state b k gs
+        )
+        | false -> 0;
+      init_entry_pass3 b list (k + 1) count
+    )
+
+let verify_reachable :=
+  | (b : bytes) (fn_at bc : u32) : u32 -> (
+    let reached := count_reached b 0 bc 0;
+    verify_rpo b fn_at reached 0
+  )
+
+let count_reached :=
+  | (b : bytes) (blk bc acc : u32) : u32 -> match blk = bc with
+    | true  -> acc
+    | false -> match flow.rpo b blk with
+      | 0 -> count_reached b (blk + 1) bc acc
+      | _ -> count_reached b (blk + 1) bc (acc + 1)
+
+let verify_rpo :=
+  | (b : bytes) (fn_at reached k : u32) : u32 -> match k = reached with
+    | true  -> 0
+    | false -> (
+      let blk := flow.rpo_block b reached k;
+      let _   := match blk with
+        | 0 -> 0
+        | _ -> paths.enter_block b blk;
+      let _   := verify_block b fn_at blk;
+      verify_rpo b fn_at reached (k + 1)
+    )
+
+let verify_unreachable :=
+  | (b : bytes) (fn_at blk bc : u32) : u32 -> match blk = bc with
+    | true  -> 0
+    | false -> (
+      let _ := match flow.rpo b blk with
+        | 0 -> (
+          let _ := paths.init_unreachable b blk;
+          verify_block b fn_at blk
+        )
+        | _ -> 0;
+      verify_unreachable b fn_at (blk + 1) bc
+    )
+
+let verify_block :=
+  | (b : bytes) (fn_at blk : u32) : u32 -> (
+    let list  := flow.start b blk;
+    let first := flow.first_val b blk + cells.load b list;
+    let start := code.after_list b list;
+    let end_a := flow.ending b blk;
+    verify_body b fn_at blk start end_a 0 first
+  )
+
+let verify_body :=
+  | (b : bytes) (fn_at blk at end_a idx val : u32) : u32 -> (
+    let _ := check.stand b blk idx;
+    let _ := check.spend_work b 2;
+    match check.refused b with
+      | true  -> 0
+      | false -> match at = end_a with
+        | true  -> (
+          let _ := paths.save_exit_facts b blk;
+          endings.verify_ending b fn_at blk at
+        )
+        | false -> verify_inst b blk idx at val
+          |> verify_body b fn_at blk (code.after_inst b at) end_a (idx + 1)
+  )
+
+let verify_inst :=
+  | (b : bytes) (blk idx at val : u32) : u32 -> (
+    let op := code.op_of b at;
+    match op with
+      | 0  -> eval_const b at val
+      | 21 -> eval_call b at val
+      | _ when words.is_pair op        -> eval_pair b op at val
+      | _ when words.is_single op      -> eval_single b op at val
+      | _ when words.is_flat_action op -> eval_flat b op val
+      | _ when words.is_charge op      -> val
+      | _                              -> eval_owned b blk idx op at val
+  )
+
+let eval_const :=
+  | (b : bytes) (at val : u32) : u32 -> (
+    let t  := code.extra_of b at;
+    let lo := cells.load4 b (at + 2);
+    let hi := match t = types.t_i64 with
+      | true  -> cells.load4 b (at + 6)
+      | false -> 0;
+    let e := match t < 2 with
+      | true  -> bounds.make_const b lo hi
+      | false -> bounds.make_var b val;
+    let _ := cells.store4 b (places.val_expr + val * 4) e;
+    val + 1
+  )
+
+let eval_single :=
+  | (b : bytes) (op at val : u32) : u32 -> (
+    let a  := cells.load b (at + 2);
+    let ea := cells.load4 b (places.val_expr + a * 4);
+    let e  := match op = words.op_extend_u with
+      | true  -> (
+        let _ := bounds.assume_le b 0 ea;
+        let _ := bounds.assume_le b ea (bounds.make_const b 4294967295 0);
+        ea
+      )
+      | false -> bounds.make_var b val;
+    let _ := cells.store4 b (places.val_expr + val * 4) e;
+    val + 1
+  )
+
+let eval_pair :=
+  | (b : bytes) (op at val : u32) : u32 -> (
+    let t  := code.extra_of b at;
+    let a  := cells.load b (at + 2);
+    let c  := cells.load b (at + 4);
+    let ea := cells.load4 b (places.val_expr + a * 4);
+    let ec := cells.load4 b (places.val_expr + c * 4);
+    let _  := match words.is_cmp op with
+      | true  -> set_def_inst b val at
+      | false -> 0;
+    let e  := eval_pair_expr b op t ea ec val;
+    let _  := cells.store4 b (places.val_expr + val * 4) e;
+    val + 1
+  )
+
+let eval_pair_expr :=
+  | (b : bytes) (op t ea ec val : u32) : u32 -> match op with
+    | 1  -> checked_add_expr b t ea ec val
+    | 2  -> checked_sub_expr b t ea ec val
+    | 3  -> checked_mul_expr b t ea ec val
+    | 11 -> checked_shl_expr b t ea ec val
+    | _  -> bounds.make_var b val
+
+let fits_width :=
+  | (b : bytes) (t e : u32) : bool -> match t with
+    | 0 -> match bounds.prove_le b 0 e with
+      | false -> false
+      | true  -> bounds.prove_le b e (bounds.make_const b 4294967295 0)
+    | _ -> bounds.prove_i63 b e
+
+let checked_add_expr :=
+  | (b : bytes) (t ea ec val : u32) : u32 -> (
+    let (ok, sum) := bounds.expr_add b ea ec;
+    keep_if_fits b t ok sum val
+  )
+
+let checked_sub_expr :=
+  | (b : bytes) (t ea ec val : u32) : u32 -> (
+    let (ok, diff) := bounds.expr_sub b ea ec;
+    keep_if_fits b t ok diff val
+  )
+
+let checked_mul_expr :=
+  | (b : bytes) (t ea ec val : u32) : u32 -> match bounds.is_const b ec with
+    | true  -> scale_if_fits b t ea ec val
+    | false -> match bounds.is_const b ea with
+      | true  -> scale_if_fits b t ec ea val
+      | false -> bounds.make_var b val
+
+let scale_if_fits :=
+  | (b : bytes) (t base k_expr val : u32) : u32 -> match bounds.const_hi b k_expr with
+    | 0 -> (
+      let (ok, prod) := bounds.expr_scale b base (bounds.const_lo b k_expr);
+      keep_if_fits b t ok prod val
+    )
+    | _ -> bounds.make_var b val
+
+let checked_shl_expr :=
+  | (b : bytes) (t ea ec val : u32) : u32 -> match bounds.is_const b ec with
+    | false -> bounds.make_var b val
+    | true  -> match bounds.const_hi b ec with
+      | 0 when bounds.const_lo b ec < 31 -> (
+        let k          := num64.pow2 (bounds.const_lo b ec);
+        let (ok, prod) := bounds.expr_scale b ea k;
+        keep_if_fits b t ok prod val
+      )
+      | _ -> bounds.make_var b val
+
+let keep_if_fits :=
+  | (b : bytes) (t : u32) (ok : bool) (expr val : u32) : u32 -> match ok with
+    | false -> bounds.make_var b val
+    | true  -> match fits_width b t expr with
+      | true  -> expr
+      | false -> bounds.make_var b val
+
+let eval_flat :=
+  | (b : bytes) (op val : u32) : u32 -> match code.flat_given op with
+    | 0 -> val
+    | _ -> (
+      let _ := cells.store4 b (places.val_expr + val * 4) (bounds.make_var b val);
+      val + 1
+    )
+
+let eval_call :=
+  | (b : bytes) (at val : u32) : u32 -> (
+    let name_id  := cells.load b (at + 2);
+    let arg_list := at + 4;
+    let _        := paths.use_list b arg_list;
+    let in_t     := code.callee_inputs b name_id;
+    let res_at   := code.callee_results b name_id;
+    let out_t    := code.outcome_list b res_at 0;
+    let _        := loans.verify_call b in_t (arg_list + 2) out_t val;
+    let n_res    := cells.load b out_t;
+    let _        := add_linear_results b out_t val 0 n_res;
+    val + n_res
+  )
+
+let add_linear_results :=
+  | (b : bytes) (out_t first_v k n : u32) : u32 -> match k = n with
+    | true  -> 0
+    | false -> (
+      let t := cells.load b (out_t + 2 + 2 * k);
+      let _ := match types.is_linear b t with
+        | true  -> paths.avail_add b (first_v + k)
+        | false -> 0;
+      add_linear_results b out_t first_v (k + 1) n
+    )
+
+let eval_owned :=
+  | (b : bytes) (blk idx op at val : u32) : u32 -> match op with
+    | 44 -> eval_slot b blk idx at val
+    | 45 -> eval_free b at val
+    | 46 -> eval_offset b at val
+    | 47 -> (
+      let _ := cells.store4 b (places.val_expr + val * 4) (bounds.make_var b val);
+      val + 1
+    )
+    | 48 -> eval_load_at b at val
+    | 49 -> eval_store_at b at val
+    | 50 -> eval_copy_at b at val
+    | 51 -> eval_fill_at b at val
+    | 52 -> eval_copy_in b at val
+    | 53 -> eval_copy_out b at val
+    | 54 -> eval_split b at val
+    | _  -> eval_merge b at val
+
+let eval_slot :=
+  | (b : bytes) (blk idx at val : u32) : u32 -> (
+    let sz    := cells.load4 b (at + 2);
+    let al    := cells.load4 b (at + 6);
+    let s_in  := cells.load  b (at + 10);
+    let _     := paths.avail_consume b s_in;
+    let _     := paths.check_slot_reentry b blk idx;
+    let sz_e  := bounds.make_const b sz 0;
+    let obj   := grants.new_object b grants.obj_slot sz_e al (blk + 65536 * idx);
+    let mode  := match sz with
+      | 0 -> grants.mode_zero
+      | _ -> grants.mode_w;
+    let gs    := grants.add_grant b (grants.state_of b s_in) obj mode 0 sz_e;
+    let _     := grants.set_ptr   b val       obj al 0;
+    let _     := grants.set_own   b (val + 1) obj types.by_slot 0 blk idx sz_e;
+    let _     := grants.set_state b (val + 2) gs;
+    let _     := paths.avail_add b (val + 1);
+    let _     := paths.avail_add b (val + 2);
+    val + 3
+  )
+
+let eval_free :=
+  | (b : bytes) (at val : u32) : u32 -> (
+    let p_v  := cells.load b (at + 2);
+    let o_v  := cells.load b (at + 4);
+    let s_v  := cells.load b (at + 6);
+    let _    := paths.avail_consume b o_v;
+    let _    := paths.avail_consume b s_v;
+    let gs   := grants.free_object b (grants.state_of b s_v) p_v o_v;
+    let _    := grants.set_state b val gs;
+    let _    := paths.avail_add b val;
+    val + 1
+  )
+
+let eval_offset :=
+  | (b : bytes) (at val : u32) : u32 -> (
+    let p_v  := cells.load b (at + 2);
+    let n_v  := cells.load b (at + 4);
+    let n_e  := cells.load4 b (places.val_expr + n_v * 4);
+    let (ok, new_off) := bounds.expr_add b (grants.ptr_off b p_v) n_e;
+    let off  := match ok with
+      | true  -> new_off
+      | false -> bounds.make_var b val;
+    let al   := num64.min_align (grants.ptr_align b p_v) (bounds.expr_align b n_e);
+    let _    := grants.set_ptr b val (grants.ptr_obj b p_v) al off;
+    val + 1
+  )
+
+let eval_load_at :=
+  | (b : bytes) (at val : u32) : u32 -> (
+    let w     := code.extra_of b at;
+    let al    := cells.load4 b (at + 2);
+    let p_v   := cells.load  b (at + 6);
+    let s_v   := cells.load  b (at + 8);
+    let _     := paths.avail_consume b s_v;
+    let gs    := grants.state_of b s_v;
+    let len_e := bounds.make_const b (words.width_bytes w) 0;
+    let _     := grants.verify_access b gs p_v len_e al grants.mode_r;
+    let _     := cells.store4 b (places.val_expr + val * 4) (bounds.make_var b val);
+    let _     := grants.set_state b (val + 1) gs;
+    let _     := paths.avail_add b (val + 1);
+    val + 2
+  )
+
+let eval_store_at :=
+  | (b : bytes) (at val : u32) : u32 -> (
+    let w     := code.extra_of b at;
+    let al    := cells.load4 b (at + 2);
+    let p_v   := cells.load  b (at + 6);
+    let s_v   := cells.load  b (at + 10);
+    let _     := paths.avail_consume b s_v;
+    let gs    := grants.state_of b s_v;
+    let len_e := bounds.make_const b (words.width_bytes w) 0;
+    let _     := grants.verify_access b gs p_v len_e al grants.mode_w;
+    let gs2   := mark_written b gs p_v len_e;
+    let _     := grants.set_state b val gs2;
+    let _     := paths.avail_add b val;
+    val + 1
+  )
+
+let mark_written :=
+  | (b : bytes) (gs p_v len_e : u32) : u32 -> (
+    let obj       := grants.ptr_obj b p_v;
+    let off       := grants.ptr_off b p_v;
+    let (ok, end) := bounds.expr_add b off len_e;
+    match ok with
+      | false -> gs
+      | true  -> grants.set_range_mode b gs obj off end grants.mode_rw
+  )
+
+let eval_copy_at :=
+  | (b : bytes) (at val : u32) : u32 -> (
+    let to_v := cells.load b (at + 2);
+    let fr_v := cells.load b (at + 4);
+    let n_v  := cells.load b (at + 6);
+    let s_v  := cells.load b (at + 8);
+    let _    := paths.avail_consume b s_v;
+    let gs   := grants.state_of b s_v;
+    let n_e  := cells.load4 b (places.val_expr + n_v * 4);
+    let _    := grants.verify_access b gs fr_v n_e 1 grants.mode_r;
+    let _    := grants.verify_access b gs to_v n_e 1 grants.mode_w;
+    let gs2  := mark_written b gs to_v n_e;
+    let _    := grants.set_state b val gs2;
+    let _    := paths.avail_add b val;
+    val + 1
+  )
+
+let eval_fill_at :=
+  | (b : bytes) (at val : u32) : u32 -> (
+    let p_v := cells.load b (at + 2);
+    let n_v := cells.load b (at + 6);
+    let s_v := cells.load b (at + 8);
+    let _   := paths.avail_consume b s_v;
+    let gs  := grants.state_of b s_v;
+    let n_e := cells.load4 b (places.val_expr + n_v * 4);
+    let _   := grants.verify_access b gs p_v n_e 1 grants.mode_w;
+    let gs2 := mark_written b gs p_v n_e;
+    let _   := grants.set_state b val gs2;
+    let _   := paths.avail_add b val;
+    val + 1
+  )
+
+let eval_copy_in :=
+  | (b : bytes) (at val : u32) : u32 -> (
+    let p_v := cells.load b (at + 4);
+    let n_v := cells.load b (at + 6);
+    let s_v := cells.load b (at + 8);
+    let _   := paths.avail_consume b s_v;
+    let gs  := grants.state_of b s_v;
+    let n_e := cells.load4 b (places.val_expr + n_v * 4);
+    let _   := grants.verify_access b gs p_v n_e 1 grants.mode_r;
+    let _   := grants.set_state b val gs;
+    let _   := paths.avail_add b val;
+    val + 1
+  )
+
+let eval_copy_out :=
+  | (b : bytes) (at val : u32) : u32 -> (
+    let p_v := cells.load b (at + 2);
+    let n_v := cells.load b (at + 6);
+    let s_v := cells.load b (at + 8);
+    let _   := paths.avail_consume b s_v;
+    let gs  := grants.state_of b s_v;
+    let n_e := cells.load4 b (places.val_expr + n_v * 4);
+    let _   := grants.verify_access b gs p_v n_e 1 grants.mode_w;
+    let gs2 := mark_written b gs p_v n_e;
+    let _   := grants.set_state b val gs2;
+    let _   := paths.avail_add b val;
+    val + 1
+  )
+
+let eval_split :=
+  | (b : bytes) (at val : u32) : u32 -> (
+    let s_v := cells.load b (at + 2);
+    let p_v := cells.load b (at + 4);
+    let n_v := cells.load b (at + 6);
+    let _   := paths.avail_consume b s_v;
+    let n_e := cells.load4 b (places.val_expr + n_v * 4);
+    let (p_gs, r_gs) := grants.split b (grants.state_of b s_v) p_v n_e;
+    let _   := grants.set_state b val       p_gs;
+    let _   := grants.set_state b (val + 1) r_gs;
+    let _   := paths.avail_add b val;
+    let _   := paths.avail_add b (val + 1);
+    val + 2
+  )
+
+let eval_merge :=
+  | (b : bytes) (at val : u32) : u32 -> (
+    let s_v := cells.load b (at + 2);
+    let t_v := cells.load b (at + 4);
+    let _   := paths.avail_consume b s_v;
+    let _   := paths.avail_consume b t_v;
+    let gs  := grants.merge b (grants.state_of b s_v) (grants.state_of b t_v);
+    let _   := grants.set_state b val gs;
+    let _   := paths.avail_add b val;
+    val + 1
+  )

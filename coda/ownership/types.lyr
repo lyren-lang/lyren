@@ -1,0 +1,354 @@
+// F2 type descriptors: scalars, aligned pointers, annotated owners and states.
+// Type IDs 0..6 are base types; IDs >= 8 index into places.type_table.
+let env.package.ownership.places
+
+let env.package.ownership.cells
+
+let env.package.ownership.words
+
+let env.package.ownership.text
+
+let env.package.ownership.names
+
+// Base type IDs.
+let {pub} t_i32   := 0
+
+let {pub} t_i64   := 1
+
+let {pub} t_f32   := 2
+
+let {pub} t_f64   := 3
+
+let {pub} t_ptr   := 4
+
+let {pub} t_own   := 5
+
+let {pub} t_state := 6
+
+// Rich type tags stored at offset +0 of a type_pool entry.
+let {pub} tag_ptr   := 1
+
+let {pub} tag_own   := 2
+
+let {pub} tag_state := 3
+
+// Place kinds: 0 = local index k, 1 = ["in", k], 2 = ["val", v].
+let {pub} place_local := 0
+
+let {pub} place_in    := 1
+
+let {pub} place_val   := 2
+
+// Bound expression kinds: 0 = literal, 1 = at local, 2 = at in, 3 = at val.
+let {pub} bound_lit   := 0
+
+let {pub} bound_local := 1
+
+let {pub} bound_in    := 2
+
+let {pub} bound_val   := 3
+
+// Grant modes.
+let {pub} mode_r  := 1
+
+let {pub} mode_w  := 2
+
+let {pub} mode_rw := 3
+
+// Owner disposal kinds.
+let {pub} by_alloc   := 1
+
+let {pub} by_slot    := 2
+
+let {pub} by_import  := 3
+
+// Context flags for what places and annotations are allowed.
+let {pub} ctx_fn_in  := 0
+
+let {pub} ctx_fn_out := 1
+
+let {pub} ctx_block  := 2
+
+let {pub} reset :=
+  | (b : bytes) : u32 -> (
+    let _ := cells.store4 b places.type_end   places.type_pool;
+    cells.store b places.type_count 0
+  )
+
+let {pub} is_rich :=
+  | (t : u32) : bool -> 7 < t
+
+let {pub} entry :=
+  | (b : bytes) (t : u32) : u32 -> cells.load4 b (places.type_table + (t - 8) * 4)
+
+let {pub} tag_of :=
+  | (b : bytes) (t : u32) : u32 -> match is_rich t with
+    | true  -> cells.load b (entry b t)
+    | false -> 0
+
+// Kind classification regardless of whether the type carries annotations.
+let {pub} is_ptr :=
+  | (b : bytes) (t : u32) : bool -> match t = t_ptr with
+    | true  -> true
+    | false -> tag_of b t = tag_ptr
+
+let {pub} is_own :=
+  | (b : bytes) (t : u32) : bool -> match t = t_own with
+    | true  -> true
+    | false -> tag_of b t = tag_own
+
+let {pub} is_state :=
+  | (b : bytes) (t : u32) : bool -> match t = t_state with
+    | true  -> true
+    | false -> tag_of b t = tag_state
+
+let {pub} is_linear :=
+  | (b : bytes) (t : u32) : bool -> match is_own b t with
+    | true  -> true
+    | false -> is_state b t
+
+let {pub} ptr_align :=
+  | (b : bytes) (t : u32) : u32 -> match t = t_ptr with
+    | true  -> 1
+    | false -> cells.load4 b (entry b t + 2)
+
+let {pub} state_count :=
+  | (b : bytes) (t : u32) : u32 -> match t = t_state with
+    | true  -> 0
+    | false -> cells.load b (entry b t + 2)
+
+let {pub} state_grant :=
+  | (b : bytes) (t k : u32) : u32 -> entry b t + 4 + k * 24
+
+let {pub} own_entry :=
+  | (b : bytes) (t : u32) : u32 -> entry b t + 2
+
+// Structural type family equality (i32, i64, f32, f64, ptr, own, state).
+let {pub} family :=
+  | (b : bytes) (t : u32) : u32 -> match is_rich t with
+    | false -> t
+    | true  -> match tag_of b t with
+      | 1 -> t_ptr
+      | 2 -> t_own
+      | _ -> t_state
+
+let {pub} same_family :=
+  | (b : bytes) (left right : u32) : bool -> family b left = family b right
+
+// Read a single F2 type in the given context (ctx_fn_in, ctx_fn_out, ctx_block).
+let {pub} read_type :=
+  | (b : bytes) (ctx : u32) : u32 -> match text.peek b with
+    | 91 -> read_compound b ctx
+    | _  -> read_plain b
+
+let read_plain :=
+  | (b : bytes) : u32 -> (
+    let _ := text.string b;
+    let w := words.find b;
+    match w with
+      | _ when w = words.w_i32   -> t_i32
+      | _ when w = words.w_i64   -> t_i64
+      | _ when w = words.w_f32   -> t_f32
+      | _ when w = words.w_f64   -> t_f64
+      | _ when w = words.w_ptr   -> t_ptr
+      | _ when w = words.w_own   -> t_own
+      | _ when w = words.w_state -> t_state
+      | _                        -> text.refuse b 8
+  )
+
+let read_compound :=
+  | (b : bytes) (ctx : u32) : u32 -> (
+    let _ := text.take b 91;
+    let _ := text.string b;
+    let w := words.find b;
+    match w with
+      | _ when w = words.w_ptr   -> read_ptr_type b
+      | _ when w = words.w_own   -> read_own_type b ctx
+      | _ when w = words.w_state -> read_state_type b ctx
+      | _                        -> text.refuse b 8
+  )
+
+let alloc_rich :=
+  | (b : bytes) (bytes_needed : u32) : (u32, u32) -> (
+    let count := cells.load b places.type_count;
+    let at    := cells.load4 b places.type_end;
+    let _     := match count = places.type_room with
+      | true  -> text.refuse b 9
+      | false -> 0;
+    let _ := match places.type_stop < at + bytes_needed with
+      | true  -> text.refuse b 9
+      | false -> 0;
+    let _ := cells.store4 b (places.type_table + count * 4) at;
+    let _ := cells.store  b places.type_count (count + 1);
+    let _ := cells.store4 b places.type_end   (at + bytes_needed);
+    (count + 8, at)
+  )
+
+let read_ptr_type :=
+  | (b : bytes) : u32 -> (
+    let _     := text.take b 44;
+    let align := text.amount b;
+    let _     := text.take b 93;
+    let (id, at) := alloc_rich b 8;
+    let _ := cells.store  b at       tag_ptr;
+    let _ := cells.store4 b (at + 2) align;
+    id
+  )
+
+let read_own_type :=
+  | (b : bytes) (ctx : u32) : u32 -> (
+    let (id, at) := alloc_rich b 20;
+    let _ := cells.store b at tag_own;
+    let _ := text.take b 44;
+    let _ := read_place b ctx (at + 2);
+    let _ := text.take b 44;
+    let _ := read_bound b ctx (at + 6);
+    let _ := text.take b 44;
+    let _ := text.string b;
+    let w := words.find b;
+    let _ := store_own_by b at w;
+    let _ := text.take b 93;
+    id
+  )
+
+let store_own_by :=
+  | (b : bytes) (at w : u32) : u32 -> match w with
+    | _ when w = words.op_alloc -> (
+      let _ := cells.store b (at + 14) by_alloc;
+      cells.store b (at + 16) 0
+    )
+    | _ when w = words.op_slot  -> (
+      let _ := cells.store b (at + 14) by_slot;
+      cells.store b (at + 16) 0
+    )
+    | _ -> (
+      let n := names.intern b;
+      let _ := cells.store b (at + 14) by_import;
+      cells.store b (at + 16) n
+    )
+
+let read_state_type :=
+  | (b : bytes) (ctx : u32) : u32 -> (
+    let count := cells.load b places.type_count;
+    let at    := cells.load4 b places.type_end;
+    let _     := match count = places.type_room with
+      | true  -> text.refuse b 9
+      | false -> 0;
+    let _ := match places.type_stop < at + 4 with
+      | true  -> text.refuse b 9
+      | false -> 0;
+    let _ := cells.store4 b (places.type_table + count * 4) at;
+    let _ := cells.store  b places.type_count (count + 1);
+    let _ := cells.store  b at tag_state;
+    let _ := cells.store  b (at + 2) 0;
+    let _ := cells.store4 b places.type_end (at + 4);
+    let _ := match text.peek b with
+      | 93 -> text.take b 93
+      | _  -> read_grants b ctx at 0;
+    count + 8
+  )
+
+let read_grants :=
+  | (b : bytes) (ctx head n : u32) : u32 -> (
+    let _ := text.take b 44;
+    let _ := match 127 < n with
+      | true  -> text.refuse b 6
+      | false -> 0;
+    let dst := cells.load4 b places.type_end;
+    let _   := match places.type_stop < dst + 24 with
+      | true  -> text.refuse b 9
+      | false -> 0;
+    let _ := cells.store4 b places.type_end (dst + 24);
+    let _ := read_one_grant b ctx dst;
+    let _ := cells.store b (head + 2) (n + 1);
+    match text.peek b with
+      | 93 -> text.take b 93
+      | _  -> read_grants b ctx head (n + 1)
+  )
+
+let read_one_grant :=
+  | (b : bytes) (ctx dst : u32) : u32 -> (
+    let _ := text.take b 91;
+    let _ := read_place b ctx dst;
+    let _ := text.take b 44;
+    let _ := read_bound b ctx (dst + 4);
+    let _ := text.take b 44;
+    let _ := read_bound b ctx (dst + 12);
+    let _ := text.take b 44;
+    let _ := text.string b;
+    let m := read_mode b (words.find b);
+    let _ := cells.store b (dst + 20) m;
+    let _ := cells.store b (dst + 22) 0;
+    text.take b 93
+  )
+
+let read_mode :=
+  | (b : bytes) (w : u32) : u32 -> match w with
+    | _ when w = words.w_r  -> mode_r
+    | _ when w = words.w_w  -> mode_w
+    | _ when w = words.w_rw -> mode_rw
+    | _                     -> text.refuse b 8
+
+// Place: k, ["in", k], or ["val", v].
+let read_place :=
+  | (b : bytes) (ctx dst : u32) : u32 -> match text.peek b with
+    | 91 -> (
+      let _ := text.take b 91;
+      let _ := text.string b;
+      let w := words.find b;
+      let _ := text.take b 44;
+      let k := text.index b;
+      let _ := text.take b 93;
+      store_tagged_place b ctx dst w k
+    )
+    | _  -> (
+      let k := text.index b;
+      let _ := cells.store b dst place_local;
+      cells.store b (dst + 2) k
+    )
+
+let store_tagged_place :=
+  | (b : bytes) (ctx dst w k : u32) : u32 -> match w with
+    | _ when w = words.w_in  -> (
+      let _ := match ctx = ctx_fn_out with
+        | true  -> 0
+        | false -> text.refuse b 8;
+      let _ := cells.store b dst place_in;
+      cells.store b (dst + 2) k
+    )
+    | _ when w = words.w_val -> (
+      let _ := match ctx = ctx_block with
+        | true  -> 0
+        | false -> text.refuse b 8;
+      let _ := cells.store b dst place_val;
+      cells.store b (dst + 2) k
+    )
+    | _ -> text.refuse b 8
+
+// Bound: literal 0..2147483647 or ["at", place, scale] with scale >= 1.
+let read_bound :=
+  | (b : bytes) (ctx dst : u32) : u32 -> match text.peek b with
+    | 91 -> (
+      let _ := text.take b 91;
+      let _ := text.string b;
+      let _ := match words.find b = words.w_at with
+        | true  -> 0
+        | false -> text.refuse b 8;
+      let _ := text.take b 44;
+      let _ := read_place b ctx dst;
+      let _ := text.take b 44;
+      let s := text.amount b;
+      let _ := match s with
+        | 0 -> text.refuse b 3
+        | _ -> 0;
+      let _ := text.take b 93;
+      let pk := cells.load b dst;
+      let _  := cells.store b dst (pk + 1);
+      cells.store4 b (dst + 4) s
+    )
+    | _  -> (
+      let n := text.amount b;
+      let _ := cells.store  b dst       bound_lit;
+      let _ := cells.store  b (dst + 2) 0;
+      cells.store4 b (dst + 4) n
+    )

@@ -1,0 +1,184 @@
+// Block survey, reverse postorder traversal and immediate dominators.
+// Uses iterative Cooper-Harvey-Kennedy dominator computation over RPO,
+// which is clean, fast and exact for arbitrary (even irreducible) CFGs.
+let env.package.ownership.places
+
+let env.package.ownership.cells
+
+let env.package.ownership.code
+
+let no_block := 65535
+
+let row :=
+  | (n : u32) : u32 -> places.blocks + n * 16
+
+let {pub} start :=
+  | (b : bytes) (n : u32) : u32 -> cells.load4 b (row n)
+
+let {pub} ending :=
+  | (b : bytes) (n : u32) : u32 -> cells.load4 b (row n + 4)
+
+let {pub} rpo :=
+  | (b : bytes) (n : u32) : u32 -> cells.load b (row n + 8)
+
+let {pub} idom :=
+  | (b : bytes) (n : u32) : u32 -> cells.load b (row n + 10)
+
+let {pub} first_val :=
+  | (b : bytes) (n : u32) : u32 -> cells.load b (row n + 12)
+
+let {pub} set_first_val :=
+  | (b : bytes) (n v : u32) : u32 -> cells.store b (row n + 12) v
+
+let set_rpo :=
+  | (b : bytes) (n v : u32) : u32 -> cells.store b (row n + 8) v
+
+let set_idom :=
+  | (b : bytes) (n v : u32) : u32 -> cells.store b (row n + 10) v
+
+// Survey all blocks of a function and return the byte offset behind it.
+let {pub} survey :=
+  | (b : bytes) (fn_at : u32) : u32 -> (
+    let list  := code.fn_blocks b fn_at;
+    let count := cells.load b list;
+    let _     := cells.store b places.block_count count;
+    survey_from b (list + 2) 0 count
+  )
+
+let survey_from :=
+  | (b : bytes) (at n count : u32) : u32 -> match n = count with
+    | true  -> at
+    | false -> (
+      let last := code.after_list b at |> code.find_ending b;
+      let _    := cells.store4 b (row n)     at;
+      let _    := cells.store4 b (row n + 4) last;
+      let _    := set_rpo  b n 0;
+      let _    := set_idom b n no_block;
+      let _    := set_first_val b n 0;
+      survey_from b (code.after_ending b last) (n + 1) count
+    )
+
+// Compute RPO (1..reached; 0 = unreachable) and immediate dominators.
+// Returns the number of reachable blocks.
+let {pub} analyse :=
+  | (b : bytes) (count : u32) : u32 -> (
+    let _       := open_dfs b 0 0;
+    let reached := run_dfs b 1 0;
+    let _       := assign_rpo b reached 0;
+    let _       := set_idom b 0 0;
+    let _       := iterate_doms b reached 0;
+    reached
+  )
+
+let open_dfs :=
+  | (b : bytes) (depth n : u32) : u32 -> (
+    let at := places.visits + 8 * depth;
+    let (edge, left) := ending b n |> code.first_edge b;
+    let _ := set_rpo b n no_block;
+    let _ := cells.store4 b at       (n + 65536 * left);
+    cells.store4 b (at + 4) edge
+  )
+
+let run_dfs :=
+  | (b : bytes) (depth post : u32) : u32 -> match depth with
+    | 0 -> post
+    | _ -> (
+      let at   := places.visits + 8 * (depth - 1);
+      let both := cells.load4 b at;
+      let n    := both % 65536;
+      let left := both / 65536;
+      match left with
+        | 0 -> (
+          let _ := cells.store b (places.sequence + 2 * post) n;
+          run_dfs b (depth - 1) (post + 1)
+        )
+        | _ -> (
+          let edge   := cells.load4 b (at + 4);
+          let target := code.edge_target b edge;
+          let (nxt, rem) := code.next_edge b (ending b n) edge left;
+          let _ := cells.store4 b at       (n + 65536 * rem);
+          let _ := cells.store4 b (at + 4) nxt;
+          match rpo b target with
+            | 0 -> (
+              let _ := open_dfs b depth target;
+              run_dfs b (depth + 1) post
+            )
+            | _ -> run_dfs b depth post
+        )
+    )
+
+// Reverse postorder: block at sequence[reached - 1 - k] gets RPO number k + 1.
+let assign_rpo :=
+  | (b : bytes) (reached k : u32) : u32 -> match k = reached with
+    | true  -> 0
+    | false -> (
+      let n := cells.load b (places.sequence + 2 * (reached - 1 - k));
+      let _ := set_rpo b n (k + 1);
+      assign_rpo b reached (k + 1)
+    )
+
+// Block at RPO index k (0-based, so k=0 is entry block 0).
+let {pub} rpo_block :=
+  | (b : bytes) (reached k : u32) : u32 ->
+    cells.load b (places.sequence + 2 * (reached - 1 - k))
+
+// Fixed-point Cooper-Harvey-Kennedy dominator loop, bounded to avoid divergence.
+let iterate_doms :=
+  | (b : bytes) (reached round : u32) : u32 -> match round = 64 with
+    | true  -> 0
+    | false -> match dom_pass b reached 0 false with
+      | false -> 0
+      | true  -> iterate_doms b reached (round + 1)
+
+let dom_pass :=
+  | (b : bytes) (reached k : u32) (changed : bool) : bool -> match k = reached with
+    | true  -> changed
+    | false -> (
+      let n := rpo_block b reached k;
+      let (edge, left) := ending b n |> code.first_edge b;
+      let c2 := update_succs b n (ending b n) edge left changed;
+      dom_pass b reached (k + 1) c2
+    )
+
+let update_succs :=
+  | (b : bytes) (src end_at edge left : u32) (changed : bool) : bool -> match left with
+    | 0 -> changed
+    | _ -> (
+      let dst := code.edge_target b edge;
+      let (nxt, rem) := code.next_edge b end_at edge left;
+      let cur := idom b dst;
+      let neu := match cur = no_block with
+        | true  -> src
+        | false -> intersect b cur src;
+      let c2 := match neu = cur with
+        | true  -> changed
+        | false -> (
+          let _ := set_idom b dst neu;
+          true
+        );
+      update_succs b src end_at nxt rem c2
+    )
+
+// Lowest common dominator of reachable blocks a and b (lower RPO = higher in tree).
+let intersect :=
+  | (b : bytes) (a c : u32) : u32 -> match a = c with
+    | true  -> a
+    | false -> match rpo b a < rpo b c with
+      | true  -> intersect b a (idom b c)
+      | false -> intersect b (idom b a) c
+
+// True iff block over dominates block n (unreachable blocks dominate only themselves).
+let {pub} dominates :=
+  | (b : bytes) (over n : u32) : bool -> match over = n with
+    | true  -> true
+    | false -> match rpo b n with
+      | 0 -> false
+      | _ -> walk_dom b over (idom b n)
+
+let walk_dom :=
+  | (b : bytes) (over cur : u32) : bool -> match cur = over with
+    | true  -> true
+    | false -> match cur with
+      | 0 -> false
+      | _ when cur = no_block -> false
+      | _                     -> walk_dom b over (idom b cur)

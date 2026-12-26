@@ -1,0 +1,398 @@
+// Closed-schema JSON reader for F2 owned-memory modules and transformation pairs.
+let env.package.ownership.places
+
+let env.package.ownership.cells
+
+let env.package.ownership.words
+
+let env.package.ownership.text
+
+let env.package.ownership.names
+
+let env.package.ownership.types
+
+let env.package.ownership.read_inst
+
+// Detects either a single F2 module or a {"version":1,"before":...,"after":...} pair.
+// Returns 0 for single module, 1 after reading "before".
+let {pub} open_input :=
+  | (b : bytes) : u32 -> (
+    let _ := words.install b;
+    let _ := text.open b;
+    let _ := text.take b 123;
+    let _ := field b words.w_version;
+    let _ := match text.index b with
+      | 1 -> 0
+      | _ -> text.refuse b 4;
+    let _ := text.take b 44;
+    let _ := text.string b;
+    match words.find b = words.w_before with
+      | true -> (
+        let _ := cells.store4 b places.pair_mode 1;
+        let _ := text.take b 58;
+        let _ := read_module_obj b;
+        1
+      )
+      | false -> (
+        let _ := cells.store4 b places.pair_mode 0;
+        let _ := reset_module b;
+        let _ := read_module_rest b;
+        let _ := text.finish b;
+        0
+      )
+  )
+
+let {pub} read_after :=
+  | (b : bytes) : u32 -> (
+    let _ := text.take b 44;
+    let _ := field b words.w_after;
+    let _ := cells.store4 b places.pair_mode 2;
+    let _ := read_module_obj b;
+    let _ := text.close b;
+    text.finish b
+  )
+
+let read_module_obj :=
+  | (b : bytes) : u32 -> (
+    let _ := reset_module b;
+    let _ := text.take b 123;
+    let _ := field b words.w_version;
+    let _ := match text.index b with
+      | 1 -> 0
+      | _ -> text.refuse b 4;
+    let _ := text.take b 44;
+    let _ := text.string b;
+    let _ := read_module_rest b;
+    let _ := text.close b;
+    text.pass b
+  )
+
+let reset_module :=
+  | (b : bytes) : u32 -> (
+    let _ := names.reset b;
+    let _ := types.reset b;
+    let _ := cells.store4 b places.code_end  places.code;
+    let _ := cells.store4 b places.functions places.code;
+    let _ := cells.store4 b places.memory    0;
+    cells.store4 b places.room 0
+  )
+
+let read_module_rest :=
+  | (b : bytes) : u32 -> (
+    let _ := match words.find b = words.w_memory with
+      | true  -> read_memory b
+      | false -> 0;
+    let _ := match words.find b = words.op_room with
+      | true  -> read_room b
+      | false -> 0;
+    let _ := match words.find b = words.w_imports with
+      | true  -> read_imports b
+      | false -> 0;
+    let _ := cells.store4 b places.functions (cells.load4 b places.code_end);
+    let _ := named b words.w_exports;
+    let _ := text.take b 91;
+    let _ := read_exports b;
+    let _ := next_field b words.w_functions;
+    let _ := text.take b 91;
+    let _ := read_functions b;
+    let _ := match names.count b - cells.load b places.declared with
+      | 0 -> 0
+      | _ -> text.refuse b 5;
+    text.close b
+  )
+
+let read_memory :=
+  | (b : bytes) : u32 -> (
+    let _     := text.take b 58;
+    let pages := text.amount b;
+    let _     := match pages - 1 < 65536 with
+      | true  -> cells.store4 b places.memory pages
+      | false -> text.refuse b 9;
+    let _ := text.take b 44;
+    text.string b
+  )
+
+let read_room :=
+  | (b : bytes) : u32 -> (
+    let _ := text.take b 58;
+    let n := text.amount b;
+    let _ := match n with
+      | 0 -> text.refuse b 9
+      | _ -> cells.store4 b places.room n;
+    let _ := text.take b 44;
+    text.string b
+  )
+
+let read_imports :=
+  | (b : bytes) : u32 -> (
+    let _ := text.take b 58;
+    let _ := text.take b 91;
+    let _ := match text.peek b with
+      | 93 -> text.refuse b 8
+      | _  -> more_imports b;
+    let _ := text.take b 44;
+    text.string b
+  )
+
+let more_imports :=
+  | (b : bytes) : u32 -> (
+    let _ := read_import b;
+    match text.after_item b with
+      | text.another  -> more_imports b
+      | text.finished -> 0
+  )
+
+let read_import :=
+  | (b : bytes) : u32 -> (
+    let _     := text.take b 123;
+    let _     := field b words.w_name;
+    let _     := text.string b;
+    let n     := names.intern b;
+    let start := cells.load4 b places.code_end;
+    let _     := names.declare_import b n start;
+    let _     := read_inst.append b n;
+    let rslot := cells.load4 b places.code_end;
+    let _     := read_inst.append b 0;
+    let _     := next_field b words.w_from;
+    let _     := read_import_from b;
+    let _     := next_field b words.w_args;
+    let _     := list_types b types.ctx_fn_in;
+    let _     := text.take b 44;
+    let _     := text.string b;
+    let _     := match words.find b = words.w_choose with
+      | true  -> read_choose b
+      | false -> 0;
+    let _     := named b words.w_results;
+    let _     := read_results b;
+    let _     := next_field b words.w_reach;
+    let _     := text.string b;
+    let reach := read_reach b (words.find b);
+    let _     := cells.store b rslot reach;
+    text.take b 125
+  )
+
+let read_import_from :=
+  | (b : bytes) : u32 -> (
+    let _ := text.take b 91;
+    let _ := text.string b;
+    let w := words.find b;
+    let _ := match w with
+      | _ when w = words.w_c     -> read_from_name b
+      | _ when w = words.w_start -> read_from_name b
+      | _ when w = words.w_linux -> (
+        let _ := text.take b 44;
+        let _ := text.amount b;
+        0
+      )
+      | _ when w = words.w_wasm  -> (
+        let _ := read_from_name b;
+        read_from_name b
+      )
+      | _                        -> text.refuse b 8;
+    text.take b 93
+  )
+
+let read_from_name :=
+  | (b : bytes) : u32 -> (
+    let _ := text.take b 44;
+    text.string b
+  )
+
+let read_choose :=
+  | (b : bytes) : u32 -> (
+    let _ := text.take b 58;
+    let _ := text.string b;
+    let _ := match words.find b = words.w_not_zero with
+      | true  -> 0
+      | false -> text.refuse b 8;
+    let _ := text.take b 44;
+    text.string b
+  )
+
+let read_reach :=
+  | (b : bytes) (w : u32) : u32 -> match w with
+    | _ when w = words.w_args -> 0
+    | _ when w = words.w_all  -> 1
+    | _                       -> text.refuse b 8
+
+let read_exports :=
+  | (b : bytes) : u32 -> (
+    let _ := text.string b;
+    let n := names.intern b;
+    let _ := match names.is_declared b n with
+      | true  -> text.refuse b 5
+      | false -> names.export b n;
+    match text.after_item b with
+      | text.another  -> read_exports b
+      | text.finished -> 0
+  )
+
+let read_functions :=
+  | (b : bytes) : u32 -> (
+    let _ := read_function b;
+    match text.after_item b with
+      | text.another  -> read_functions b
+      | text.finished -> 0
+  )
+
+let read_function :=
+  | (b : bytes) : u32 -> (
+    let _     := text.take b 123;
+    let _     := field b words.w_name;
+    let _     := text.string b;
+    let n     := names.intern b;
+    let start := cells.load4 b places.code_end;
+    let _     := names.declare_fn b n start;
+    let _     := read_inst.append b n;
+    let _     := next_field b words.w_results;
+    let _     := read_results b;
+    let _     := next_field b words.w_blocks;
+    let _     := read_inst.open_list b |> read_blocks b 0;
+    let taken := cells.load4 b places.code_end - start;
+    let _     := match places.function_room < taken with
+      | true  -> text.refuse b 9
+      | false -> 0;
+    text.take b 125
+  )
+
+let read_results :=
+  | (b : bytes) : u32 -> (
+    let slot := cells.load4 b places.code_end;
+    let _    := read_inst.append b 0;
+    let _    := text.take b 91;
+    match text.peek b with
+      | 93 -> (
+        let _ := read_inst.append b 0;
+        text.take b 93
+      )
+      | 34 -> read_results_after_str b slot
+      | _  -> read_plain_results b
+  )
+
+let read_results_after_str :=
+  | (b : bytes) (slot : u32) : u32 -> (
+    let _ := text.string b;
+    let w := words.find b;
+    match w = words.op_or with
+      | true  -> read_outcomes b slot 0
+      | false -> (
+        let t  := plain_word_type b w;
+        let at := cells.load4 b places.code_end;
+        let _  := read_inst.append b 1;
+        let _  := read_inst.append b t;
+        match text.after_item b with
+          | text.another  -> more_types b types.ctx_fn_out 1 at
+          | text.finished -> 0
+      )
+  )
+
+let plain_word_type :=
+  | (b : bytes) (w : u32) : u32 -> match w with
+    | _ when w = words.w_i32   -> types.t_i32
+    | _ when w = words.w_i64   -> types.t_i64
+    | _ when w = words.w_f32   -> types.t_f32
+    | _ when w = words.w_f64   -> types.t_f64
+    | _ when w = words.w_ptr   -> types.t_ptr
+    | _ when w = words.w_own   -> types.t_own
+    | _ when w = words.w_state -> types.t_state
+    | _                        -> text.refuse b 8
+
+let read_outcomes :=
+  | (b : bytes) (slot n : u32) : u32 -> (
+    let _ := text.take b 44;
+    let _ := read_inst.bounded b n;
+    let _ := list_types b types.ctx_fn_out;
+    let k := n + 1;
+    let _ := cells.store b slot k;
+    match text.peek b with
+      | 93 -> (
+        let _ := match k < 2 with
+          | true  -> text.refuse b 1
+          | false -> 0;
+        text.take b 93
+      )
+      | _  -> read_outcomes b slot k
+  )
+
+let read_plain_results :=
+  | (b : bytes) : u32 -> (
+    let at := cells.load4 b places.code_end;
+    let _  := read_inst.append b 0;
+    more_types b types.ctx_fn_out 0 at
+  )
+
+let list_types :=
+  | (b : bytes) (ctx : u32) : u32 -> (
+    let at := read_inst.open_list b;
+    match text.peek b with
+      | 93 -> text.take b 93
+      | _  -> more_types b ctx 0 at
+  )
+
+let more_types :=
+  | (b : bytes) (ctx count at : u32) : u32 -> (
+    let _ := read_inst.bounded b count;
+    let _ := types.read_type b ctx |> read_inst.append b;
+    let _ := cells.store b at (count + 1);
+    match text.after_item b with
+      | text.another  -> more_types b ctx (count + 1) at
+      | text.finished -> 0
+  )
+
+let read_blocks :=
+  | (b : bytes) (count at : u32) : u32 -> (
+    let _ := match count = places.block_room with
+      | true  -> text.refuse b 9
+      | false -> 0;
+    let ctx := match count with
+      | 0 -> types.ctx_fn_in
+      | _ -> types.ctx_block;
+    let _ := read_block b ctx;
+    let _ := cells.store b at (count + 1);
+    match text.after_item b with
+      | text.another  -> read_blocks b (count + 1) at
+      | text.finished -> 0
+  )
+
+let read_block :=
+  | (b : bytes) (ctx : u32) : u32 -> (
+    let _ := text.take b 123;
+    let _ := field b words.w_args;
+    let _ := list_types b ctx;
+    let _ := next_field b words.w_body;
+    let _ := text.take b 91;
+    let _ := match text.peek b with
+      | 93 -> text.take b 93
+      | _  -> read_body b;
+    let _ := next_field b words.w_end;
+    let _ := read_inst.read_ending b;
+    text.take b 125
+  )
+
+let read_body :=
+  | (b : bytes) : u32 -> (
+    let _ := read_inst.read_instruction b;
+    match text.after_item b with
+      | text.another  -> read_body b
+      | text.finished -> 0
+  )
+
+let field :=
+  | (b : bytes) (word : u32) : u32 -> (
+    let _ := text.string b;
+    named b word
+  )
+
+let next_field :=
+  | (b : bytes) (word : u32) : u32 -> (
+    let _ := text.take b 44;
+    field b word
+  )
+
+let named :=
+  | (b : bytes) (word : u32) : u32 -> (
+    let _ := match words.find b = word with
+      | true  -> 0
+      | false -> text.refuse b 4;
+    text.take b 58
+  )

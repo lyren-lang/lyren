@@ -1,0 +1,214 @@
+// IR cell traversal for F2 functions, imports, outcomes, blocks, instructions and edges.
+let env.package.ownership.places
+
+let env.package.ownership.cells
+
+let env.package.ownership.words
+
+let env.package.ownership.names
+
+// Skip a length-prefixed 16-bit list [count, elem_0, ..., elem_{count-1}].
+let {pub} after_list :=
+  | (b : bytes) (at : u32) : u32 -> at + 2 + 2 * cells.load b at
+
+// Number of outcomes of a result section (0 means plain single result list).
+let {pub} outcome_count :=
+  | (b : bytes) (res_at : u32) : u32 -> cells.load b res_at
+
+// Place of outcome k's type list inside a result section.
+let {pub} outcome_list :=
+  | (b : bytes) (res_at k : u32) : u32 -> skip_lists b (res_at + 2) k
+
+let skip_lists :=
+  | (b : bytes) (at left : u32) : u32 -> match left with
+    | 0 -> at
+    | _ -> skip_lists b (after_list b at) (left - 1)
+
+// Place behind a whole result section (1 list if outcome_count == 0, else outcome_count).
+let {pub} after_results :=
+  | (b : bytes) (res_at : u32) : u32 -> (
+    let n := outcome_count b res_at;
+    let c := match n with
+      | 0 -> 1
+      | _ -> n;
+    skip_lists b (res_at + 2) c
+  )
+
+// Import accessors.
+let {pub} imp_args :=
+  | (at : u32) : u32 -> at + 4
+
+let {pub} imp_results :=
+  | (b : bytes) (at : u32) : u32 -> after_list b (imp_args at)
+
+let {pub} after_import :=
+  | (b : bytes) (at : u32) : u32 -> after_results b (imp_results b at)
+
+// Function accessors.
+let {pub} fn_name :=
+  | (b : bytes) (at : u32) : u32 -> cells.load b at
+
+let {pub} fn_results :=
+  | (at : u32) : u32 -> at + 2
+
+let {pub} fn_blocks :=
+  | (b : bytes) (at : u32) : u32 -> after_results b (fn_results at)
+
+let {pub} fn_inputs :=
+  | (b : bytes) (at : u32) : u32 -> fn_blocks b at + 2
+
+// Unified signature lookup for a function or import by name ID.
+let {pub} callee_inputs :=
+  | (b : bytes) (name_id : u32) : u32 -> (
+    let at := names.code b name_id;
+    match names.is_import b name_id with
+      | true  -> imp_args at
+      | false -> fn_inputs b at
+  )
+
+let {pub} callee_results :=
+  | (b : bytes) (name_id : u32) : u32 -> (
+    let at := names.code b name_id;
+    match names.is_import b name_id with
+      | true  -> imp_results b at
+      | false -> fn_results at
+  )
+
+// Instruction accessors.
+let {pub} op_of :=
+  | (b : bytes) (at : u32) : u32 -> cells.load b at % 256
+
+let {pub} extra_of :=
+  | (b : bytes) (at : u32) : u32 -> cells.load b at / 256
+
+let {pub} flat_taken :=
+  | (op : u32) : u32 -> match op with
+    | 29 -> 0
+    | 30 -> 0
+    | 33 -> 2
+    | 34 -> 2
+    | 40 -> 2
+    | 41 -> 2
+    | 42 -> 3
+    | 43 -> 3
+    | _  -> 1
+
+let {pub} flat_given :=
+  | (op : u32) : u32 -> match op with
+    | 38             -> 1
+    | 39             -> 1
+    | _ when op < 31 -> 1
+    | _              -> 0
+
+let {pub} flat_taken_type :=
+  | (op k : u32) : u32 -> match op with
+    | 41 when k = 1 -> 1
+    | _             -> 0
+
+let {pub} flat_given_type :=
+  | (op : u32) : u32 -> match op with
+    | 39 -> 1
+    | _  -> 0
+
+// Byte length of a non-ending instruction, and place behind it.
+let {pub} after_inst :=
+  | (b : bytes) (at : u32) : u32 -> (
+    let op := op_of b at;
+    match op with
+      | 0  -> after_const b at
+      | 21 -> after_list b (at + 4)
+      | _ when words.is_pair op        -> at + 6
+      | _ when words.is_single op      -> at + 4
+      | _ when words.is_flat_action op -> at + 2 + 2 * flat_taken op
+      | _ when words.is_charge op      -> at + 6
+      | _                              -> after_owned_inst op at
+  )
+
+let after_const :=
+  | (b : bytes) (at : u32) : u32 -> (
+    let t := extra_of b at;
+    match t = 1 with
+      | true  -> at + 10
+      | false -> match t = 3 with
+        | true  -> at + 10
+        | false -> at + 6
+  )
+
+let after_owned_inst :=
+  | (op at : u32) : u32 -> match op with
+    | 44 -> at + 12
+    | 45 -> at + 8
+    | 46 -> at + 6
+    | 47 -> at + 4
+    | 48 -> at + 10
+    | 49 -> at + 12
+    | 50 -> at + 10
+    | 51 -> at + 10
+    | 52 -> at + 10
+    | 53 -> at + 10
+    | 54 -> at + 8
+    | _  -> at + 6
+
+// Find the ending of a block starting at its first instruction.
+let {pub} find_ending :=
+  | (b : bytes) (at : u32) : u32 -> match words.is_ending (op_of b at) with
+    | true  -> at
+    | false -> find_ending b (after_inst b at)
+
+// Edge layout: [target_block (2B), arg_count (2B), arg_0 (2B), ...].
+let {pub} edge_target :=
+  | (b : bytes) (edge : u32) : u32 -> cells.load b edge
+
+let {pub} edge_args :=
+  | (edge : u32) : u32 -> edge + 2
+
+let {pub} after_edge :=
+  | (b : bytes) (edge : u32) : u32 -> after_list b (edge + 2)
+
+// First edge and remaining count for an ending.
+// For switch, left = cases + 1 (last is default edge).
+// For alloc, left = 2 (ok edge, fail edge).
+// For invoke, left = edge_count.
+let {pub} first_edge :=
+  | (b : bytes) (end_at : u32) : (u32, u32) -> match op_of b end_at with
+    | 23 -> (end_at + 2, 1)
+    | 24 -> (end_at + 10, cells.load b (end_at + 4) + 1)
+    | 56 -> (end_at + 10, 2)
+    | 58 -> (
+      let after_args := after_list b (end_at + 4);
+      (after_args + 2, cells.load b after_args)
+    )
+    | _  -> (end_at, 0)
+
+let {pub} next_edge :=
+  | (b : bytes) (end_at edge left : u32) : (u32, u32) -> match left with
+    | 1 -> (after_edge b edge, 0)
+    | _ -> match op_of b end_at with
+      | 24 -> match left with
+        | 2 -> (after_edge b edge, 1)
+        | _ -> (after_edge b edge + 4, left - 1)
+      | _  -> (after_edge b edge, left - 1)
+
+// Place behind an ending.
+let {pub} after_ending :=
+  | (b : bytes) (end_at : u32) : u32 -> match op_of b end_at with
+    | 22 -> after_list b (end_at + 2)
+    | 57 -> after_list b (end_at + 4)
+    | 23 -> after_edge b (end_at + 2)
+    | 24 -> skip_edges b end_at (end_at + 10) (cells.load b (end_at + 4) + 1)
+    | 25 -> after_list b (end_at + 4)
+    | 26 -> end_at + 2
+    | 56 -> skip_edges b end_at (end_at + 10) 2
+    | _  -> (
+      let after_args := after_list b (end_at + 4);
+      let n          := cells.load b after_args;
+      skip_edges b end_at (after_args + 2) n
+    )
+
+let skip_edges :=
+  | (b : bytes) (end_at edge left : u32) : u32 -> match left with
+    | 0 -> edge
+    | _ -> (
+      let (nxt, rem) := next_edge b end_at edge left;
+      skip_edges b end_at nxt rem
+    )

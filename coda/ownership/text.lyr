@@ -1,0 +1,195 @@
+// Streaming JSON tokenizer with one-byte lookahead and P-code refusals.
+let env.package.ownership.places
+
+let env.package.ownership.cells
+
+let {pub} open :=
+  | (b : bytes) : u32 -> next b 0
+
+let {pub} peek :=
+  | (b : bytes) : u32 -> get4 (b, places.here)
+
+let {pub} next :=
+  | (b : bytes) (count : u32) : u32 -> settle b count (read 0)
+
+let settle :=
+  | (b : bytes) (count x : u32) : u32 -> match x with
+    | _ when x - 33 < 223 -> arrive b count x
+    | 32                  -> settle b (count + 1) (read 0)
+    | 10                  -> settle b (count + 1) (read 0)
+    | 13                  -> settle b (count + 1) (read 0)
+    | 9                   -> settle b (count + 1) (read 0)
+    | 4294967295          -> arrive b count 256
+    | _                   -> arrive b count x
+
+let arrive :=
+  | (b : bytes) (count x : u32) : u32 -> (
+    let _ := put4 (b, places.position, get4 (b, places.position) + count);
+    put4 (b, places.here, x)
+  )
+
+let {pub} refuse :=
+  | (b : bytes) (code : u32) : u32 -> refuse_at code (cells.load4 b places.position)
+
+let refuse_after :=
+  | (b : bytes) (count code : u32) : u32 -> (
+    let _ := arrive b count 0;
+    refuse b code
+  )
+
+let refuse_at :=
+  | (code at : u32) : u32 -> (
+    let _ := write 80;
+    let _ := decimal code;
+    let _ := write 64;
+    let _ := decimal at;
+    let _ := write 10;
+    write 256
+  )
+
+let {pub} decimal :=
+  | (n : u32) : u32 -> (
+    let _ := match n with
+      | _ when n < 10 -> 0
+      | _             -> decimal (n / 10);
+    write (48 + n % 10)
+  )
+
+let {pub} take :=
+  | (b : bytes) (byte : u32) : u32 -> match byte with
+    | _ when peek b = byte -> next b 1
+    | _                    -> refuse b 1
+
+let {pub} close :=
+  | (b : bytes) : u32 -> match peek b with
+    | 125 -> 0
+    | _   -> refuse b 1
+
+let {pub} pass :=
+  | (b : bytes) : u32 -> next b 1
+
+let {pub} finish :=
+  | (b : bytes) : u32 -> (
+    let _ := pass b;
+    match peek b with
+      | 256 -> 0
+      | _   -> refuse b 1
+  )
+
+let {pub} rest := (
+  | another
+  | finished
+)
+
+let {pub} after_item :=
+  | (b : bytes) : rest -> match peek b with
+    | 44 -> (
+      let _ := next b 1;
+      another
+    )
+    | _  -> (
+      let _ := take b 93;
+      finished
+    )
+
+let {pub} string :=
+  | (b : bytes) : u32 -> match peek b with
+    | 34 -> letters b 0 0
+    | _  -> refuse b 1
+
+let letters :=
+  | (b : bytes) (n hash : u32) : u32 -> (
+    let x := read 0;
+    match x with
+      | _ when is_letter x n -> (
+        let _ := match n with
+          | 96 -> refuse_after b 97 2
+          | _  -> put (b, places.string + n, x);
+        letters b (n + 1) (hash * 37 + x)
+      )
+      | 34 when 0 < n -> (
+        let _ := put (b, places.string + n, 0);
+        let _ := cells.store b places.string_size n;
+        let _ := cells.store b places.string_hash (hash % 65536);
+        next b (n + 2)
+      )
+      | _             -> refuse_after b (n + 1) 2
+  )
+
+let is_letter :=
+  | (x n : u32) : bool -> match x with
+    | _ when x - 97 < 26 -> true
+    | _ when x - 48 < 10 -> 0 < n
+    | 95                 -> 0 < n
+    | _                  -> false
+
+let {pub} signed :=
+  | (b : bytes) : u32 -> match peek b with
+    | 45 -> 0 - digits b 214748364 8 1 (read 0)
+    | _  -> amount b
+
+let {pub} amount :=
+  | (b : bytes) : u32 -> (
+    let n := peek b |> digits b 214748364 8 0;
+    match n with
+      | 2147483648 -> refuse b 3
+      | _          -> n
+  )
+
+let {pub} index :=
+  | (b : bytes) : u32 -> (
+    let n := peek b |> digits b 214748364 8 0;
+    match n with
+      | _ when n < 65536 -> n
+      | _                -> refuse b 7
+  )
+
+let digits :=
+  | (b : bytes) (tenth last count x : u32) : u32 -> match x with
+    | 48 -> (
+      let _ := next b (count + 1);
+      0
+    )
+    | _ when x - 49 < 9 -> more_digits b tenth last (count + 1) (x - 48)
+    | _                 -> refuse_after b count 1
+
+let more_digits :=
+  | (b : bytes) (tenth last count n : u32) : u32 -> (
+    let x     := read 0;
+    let digit := x - 48;
+    match digit with
+      | _ when digit < 10 -> (
+        let _ := match n with
+          | _ when fits tenth last n digit -> 0
+          | _                              -> refuse_after b count 3;
+        more_digits b tenth last (count + 1) (n * 10 + digit)
+      )
+      | _ -> (
+        let _ := settle b count x;
+        n
+      )
+  )
+
+let fits :=
+  | (tenth last n digit : u32) : bool -> match n with
+    | _ when n < tenth -> true
+    | _ when n = tenth -> digit < last + 1
+    | _                -> false
+
+let {pub} show :=
+  | (part : bytes) : u32 -> show_from part 0
+
+let show_from :=
+  | (part : bytes) (i : u32) : u32 -> match size part - i with
+    | 0 -> 0
+    | _ -> (
+      let _ := write (get (part, i));
+      show_from part (i + 1)
+    )
+
+let {pub} stop :=
+  | (reason : bytes) : u32 -> (
+    let _ := show reason;
+    let _ := write 10;
+    write 256
+  )

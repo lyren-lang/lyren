@@ -1,0 +1,515 @@
+// Difference-constraint solver for F2 bounds (memory.md section 4).
+let env.package.ownership.places
+
+let env.package.ownership.cells
+
+let env.package.ownership.num64
+
+let env.package.ownership.check
+
+let env.package.ownership.exprs
+
+let max_facts := 128
+
+// Forwarding helpers for symbolic expressions so callers depend only on bounds.
+let {pub} make_const :=
+  | (b : bytes) (lo hi : u32) : u32 -> exprs.make_const b lo hi
+
+let {pub} make_var :=
+  | (b : bytes) (v : u32) : u32 -> exprs.make_var b v
+
+let {pub} is_const :=
+  | (b : bytes) (id : u32) : bool -> exprs.is_const b id
+
+let {pub} const_lo :=
+  | (b : bytes) (id : u32) : u32 -> exprs.const_lo b id
+
+let {pub} const_hi :=
+  | (b : bytes) (id : u32) : u32 -> exprs.const_hi b id
+
+let {pub} expr_eq :=
+  | (b : bytes) (e1 e2 : u32) : bool -> exprs.expr_eq b e1 e2
+
+let {pub} expr_add :=
+  | (b : bytes) (e1 e2 : u32) : (bool, u32) -> exprs.expr_add b e1 e2
+
+let {pub} expr_sub :=
+  | (b : bytes) (e1 e2 : u32) : (bool, u32) -> exprs.expr_sub b e1 e2
+
+let {pub} expr_scale :=
+  | (b : bytes) (e k : u32) : (bool, u32) -> exprs.expr_scale b e k
+
+let {pub} expr_align :=
+  | (b : bytes) (e : u32) : u32 -> exprs.expr_align b e
+
+let {pub} reset :=
+  | (b : bytes) : u32 -> (
+    let _ := exprs.reset b;
+    let _ := cells.store4 b places.facts_end places.facts_pool;
+    cells.store4 b places.cur_facts 0
+  )
+
+let fact_at :=
+  | (base k : u32) : u32 -> base + 4 + k * 12
+
+let {pub} facts_clear :=
+  | (b : bytes) : u32 -> cells.store4 b places.cur_facts 0
+
+let {pub} facts_save :=
+  | (b : bytes) : u32 -> (
+    let n       := cells.load4 b places.cur_facts;
+    let bytes_n := 4 + n * 12;
+    let dst     := cells.load4 b places.facts_end;
+    match places.facts_stop < dst + bytes_n with
+      | true  -> (
+        let _ := check.refuse_f b 1;
+        places.facts_pool
+      )
+      | false -> (
+        let _ := cells.copy b places.cur_facts (places.cur_facts + bytes_n) dst;
+        let _ := cells.store4 b places.facts_end (dst + bytes_n);
+        dst
+      )
+  )
+
+let {pub} facts_load :=
+  | (b : bytes) (src : u32) : u32 -> match src with
+    | 0 -> facts_clear b
+    | _ -> (
+      let n       := cells.load4 b src;
+      let bytes_n := 4 + n * 12;
+      cells.copy b src (src + bytes_n) places.cur_facts
+    )
+
+// Add x - y <= (cl, ch), updating if tighter.
+let {pub} add_diff :=
+  | (b : bytes) (x y cl ch : u32) : u32 -> match x = y with
+    | true  -> 0
+    | false -> (
+      let n := cells.load4 b places.cur_facts;
+      update_or_append_fact b x y cl ch 0 n
+    )
+
+let update_or_append_fact :=
+  | (b : bytes) (x y cl ch i n : u32) : u32 -> match i = n with
+    | true  -> match n < max_facts with
+      | false -> 0
+      | true  -> (
+        let d := fact_at places.cur_facts n;
+        let _ := cells.store  b d       x;
+        let _ := cells.store  b (d + 2) y;
+        let _ := cells.store4 b (d + 4) cl;
+        let _ := cells.store4 b (d + 8) ch;
+        cells.store4 b places.cur_facts (n + 1)
+      )
+    | false -> (
+      let d := fact_at places.cur_facts i;
+      match cells.load b d = x with
+        | true  -> match cells.load b (d + 2) = y with
+          | true  -> tighten_fact b d cl ch
+          | false -> update_or_append_fact b x y cl ch (i + 1) n
+        | false -> update_or_append_fact b x y cl ch (i + 1) n
+    )
+
+let tighten_fact :=
+  | (b : bytes) (d cl ch : u32) : u32 ->
+    match num64.lt_s cl ch (cells.load4 b (d + 4)) (cells.load4 b (d + 8)) with
+      | true  -> (
+        let _ := cells.store4 b (d + 4) cl;
+        cells.store4 b (d + 8) ch
+      )
+      | false -> 0
+
+// Record e1 <= e2 as a difference constraint when expressible.
+let {pub} assume_le :=
+  | (b : bytes) (e1 e2 : u32) : u32 -> (
+    let (ok, diff) := exprs.expr_sub b e1 e2;
+    match ok with
+      | false -> 0
+      | true  -> assume_diff_le_zero b diff
+  )
+
+let assume_diff_le_zero :=
+  | (b : bytes) (diff : u32) : u32 -> (
+    let n  := exprs.term_count b diff;
+    let a  := exprs.at diff;
+    let cl := cells.load4 b a;
+    let ch := cells.load4 b (a + 4);
+    let (okn, nl, nh) := num64.neg_s cl ch;
+    match okn with
+      | false -> 0
+      | true  -> match n with
+        | 1 -> assume_one_term b diff nl nh
+        | 2 -> assume_two_terms b diff nl nh
+        | _ -> 0
+  )
+
+let assume_one_term :=
+  | (b : bytes) (diff rl rh : u32) : u32 -> (
+    let t  := exprs.term_at diff 0;
+    let v  := cells.load4 b t;
+    let kl := cells.load4 b (t + 4);
+    let kh := cells.load4 b (t + 8);
+    match num64.is_neg kh with
+      | false -> match kh with
+        | 0 when 0 < kl -> (
+          let (ql, qh) := num64.div_floor_u32 rl rh kl;
+          add_diff b v 0 ql qh
+        )
+        | _ -> 0
+      | true  -> (
+        let (ok, pl, ph) := num64.neg_s kl kh;
+        assume_neg_single b v ok pl ph rl rh
+      )
+  )
+
+let assume_neg_single :=
+  | (b : bytes) (v : u32) (ok : bool) (pl ph rl rh : u32) : u32 -> match ok with
+    | false -> 0
+    | true  -> match ph with
+      | 0 -> (
+        let (ql, qh) := num64.div_floor_u32 rl rh pl;
+        add_diff b 0 v ql qh
+      )
+      | _ -> 0
+
+let assume_two_terms :=
+  | (b : bytes) (diff rl rh : u32) : u32 -> (
+    let t0  := exprs.term_at diff 0;
+    let t1  := exprs.term_at diff 1;
+    let v0  := cells.load4 b t0;
+    let v1  := cells.load4 b t1;
+    let k0l := cells.load4 b (t0 + 4);
+    let k0h := cells.load4 b (t0 + 8);
+    let k1l := cells.load4 b (t1 + 4);
+    let k1h := cells.load4 b (t1 + 8);
+    let (ok, sl, sh) := num64.add_s k0l k0h k1l k1h;
+    match ok with
+      | false -> 0
+      | true  -> match num64.is_zero sl sh with
+        | true  -> assume_pair_dir b v0 v1 k0l k0h rl rh
+        | false -> 0
+  )
+
+let assume_pair_dir :=
+  | (b : bytes) (v0 v1 k0l k0h rl rh : u32) : u32 -> match num64.is_neg k0h with
+    | false -> match k0h with
+      | 0 when 0 < k0l -> (
+        let (ql, qh) := num64.div_floor_u32 rl rh k0l;
+        add_diff b v0 v1 ql qh
+      )
+      | _ -> 0
+    | true  -> (
+      let (ok, pl, ph) := num64.neg_s k0l k0h;
+      assume_neg_pair b v0 v1 ok pl ph rl rh
+    )
+
+let assume_neg_pair :=
+  | (b : bytes) (v0 v1 : u32) (ok : bool) (pl ph rl rh : u32) : u32 -> match ok with
+    | false -> 0
+    | true  -> match ph with
+      | 0 -> (
+        let (ql, qh) := num64.div_floor_u32 rl rh pl;
+        add_diff b v1 v0 ql qh
+      )
+      | _ -> 0
+
+// Shortest-path upper bound on (src - dst) using bounded Bellman-Ford.
+let query_diff :=
+  | (b : bytes) (src dst : u32) : (bool, u32, u32) -> match src = dst with
+    | true  -> (true, 0, 0)
+    | false -> (
+      let n := cells.load4 b places.cur_facts;
+      match n with
+        | 0 -> (false, 0, 0)
+        | _ -> bf_query b src dst n
+    )
+
+let bf_query :=
+  | (b : bytes) (src dst n : u32) : (bool, u32, u32) -> (
+    let _  := cells.store b places.tmp_vars src;
+    let _  := cells.store4 b places.tmp_closure       1;
+    let _  := cells.store4 b (places.tmp_closure + 4) 0;
+    let _  := cells.store4 b (places.tmp_closure + 8) 0;
+    let nv := collect_nodes b 0 n 1;
+    let di := find_node b dst 0 nv;
+    match di = nv with
+      | true  -> (false, 0, 0)
+      | false -> (
+        let _ := bf_relax_rounds b n nv 0;
+        let a := places.tmp_closure + di * 12;
+        match cells.load4 b a with
+          | 0 -> (false, 0, 0)
+          | _ -> (true, cells.load4 b (a + 4), cells.load4 b (a + 8))
+      )
+  )
+
+let collect_nodes :=
+  | (b : bytes) (i n nv : u32) : u32 -> match i = n with
+    | true  -> nv
+    | false -> (
+      let d   := fact_at places.cur_facts i;
+      let nv1 := ensure_node b (cells.load b d) nv;
+      let nv2 := ensure_node b (cells.load b (d + 2)) nv1;
+      collect_nodes b (i + 1) n nv2
+    )
+
+let ensure_node :=
+  | (b : bytes) (id nv : u32) : u32 -> (
+    let idx := find_node b id 0 nv;
+    match idx < nv with
+      | true  -> nv
+      | false -> match nv < 64 with
+        | false -> nv
+        | true  -> (
+          let _ := cells.store  b (places.tmp_vars + nv * 2) id;
+          let _ := cells.store4 b (places.tmp_closure + nv * 12) 0;
+          nv + 1
+        )
+  )
+
+let find_node :=
+  | (b : bytes) (id i nv : u32) : u32 -> match i = nv with
+    | true  -> nv
+    | false -> match cells.load b (places.tmp_vars + i * 2) = id with
+      | true  -> i
+      | false -> find_node b id (i + 1) nv
+
+let bf_relax_rounds :=
+  | (b : bytes) (n nv round : u32) : u32 -> match round = nv with
+    | true  -> 0
+    | false -> match bf_relax_edges b 0 n nv false with
+      | false -> 0
+      | true  -> bf_relax_rounds b n nv (round + 1)
+
+let bf_relax_edges :=
+  | (b : bytes) (i n nv : u32) (changed : bool) : bool -> match i = n with
+    | true  -> changed
+    | false -> (
+      let d  := fact_at places.cur_facts i;
+      let xi := find_node b (cells.load b d)       0 nv;
+      let yi := find_node b (cells.load b (d + 2)) 0 nv;
+      let cl := cells.load4 b (d + 4);
+      let ch := cells.load4 b (d + 8);
+      let c2 := relax_one b xi yi nv cl ch changed;
+      bf_relax_edges b (i + 1) n nv c2
+    )
+
+let relax_one :=
+  | (b : bytes) (xi yi nv cl ch : u32) (changed : bool) : bool -> match xi < nv with
+    | false -> changed
+    | true  -> match yi < nv with
+      | false -> changed
+      | true  -> relax_valid b xi yi cl ch changed
+
+let relax_valid :=
+  | (b : bytes) (xi yi cl ch : u32) (changed : bool) : bool -> (
+    let ax := places.tmp_closure + xi * 12;
+    match cells.load4 b ax with
+      | 0 -> changed
+      | _ -> (
+        let (ok, nl, nh) := num64.add_s (cells.load4 b (ax + 4))
+          (cells.load4 b (ax + 8)) cl ch;
+        match ok with
+          | false -> changed
+          | true  -> update_dist b (places.tmp_closure + yi * 12) nl nh changed
+      )
+  )
+
+let update_dist :=
+  | (b : bytes) (ay nl nh : u32) (changed : bool) : bool -> match cells.load4 b ay with
+    | 0 -> (
+      let _ := cells.store4 b ay       1;
+      let _ := cells.store4 b (ay + 4) nl;
+      let _ := cells.store4 b (ay + 8) nh;
+      true
+    )
+    | _ -> match num64.lt_s nl nh (cells.load4 b (ay + 4)) (cells.load4 b (ay + 8)) with
+      | false -> changed
+      | true  -> (
+        let _ := cells.store4 b (ay + 4) nl;
+        let _ := cells.store4 b (ay + 8) nh;
+        true
+      )
+
+let {pub} prove_le :=
+  | (b : bytes) (a_expr b_expr : u32) : bool -> match exprs.expr_eq b a_expr b_expr with
+    | true  -> true
+    | false -> (
+      let (ok, diff) := exprs.expr_sub b a_expr b_expr;
+      match ok with
+        | false -> false
+        | true  -> prove_le_zero b diff
+    )
+
+let {pub} prove_lt :=
+  | (b : bytes) (a_expr b_expr : u32) : bool -> (
+    let one        := exprs.make_const b 1 0;
+    let (ok, next) := exprs.expr_add b a_expr one;
+    match ok with
+      | false -> false
+      | true  -> prove_le b next b_expr
+  )
+
+let {pub} prove_eq :=
+  | (b : bytes) (a_expr b_expr : u32) : bool -> match prove_le b a_expr b_expr with
+    | false -> false
+    | true  -> prove_le b b_expr a_expr
+
+let {pub} prove_i63 :=
+  | (b : bytes) (e : u32) : bool -> match prove_le b 0 e with
+    | false -> false
+    | true  -> prove_le b e (exprs.make_const b 4294967295 2147483647)
+
+let prove_le_zero :=
+  | (b : bytes) (diff : u32) : bool -> (
+    let a  := exprs.at diff;
+    let cl := cells.load4 b a;
+    let ch := cells.load4 b (a + 4);
+    let n  := exprs.term_count b diff;
+    match n with
+      | 0 -> num64.le_s cl ch 0 0
+      | 1 -> prove_1_term b diff cl ch
+      | 2 -> prove_2_terms b diff cl ch
+      | _ -> prove_3_terms b diff cl ch
+  )
+
+let prove_1_term :=
+  | (b : bytes) (diff cl ch : u32) : bool -> (
+    let (ok, bl, bh) := bound_single b (exprs.term_at diff 0);
+    match ok with
+      | false -> false
+      | true  -> sum_le_zero cl ch bl bh
+  )
+
+let prove_2_terms :=
+  | (b : bytes) (diff cl ch : u32) : bool -> (
+    let t0 := exprs.term_at diff 0;
+    let t1 := exprs.term_at diff 1;
+    match try_pair b t0 t1 cl ch with
+      | true  -> true
+      | false -> prove_2_independent b t0 t1 cl ch
+  )
+
+let prove_2_independent :=
+  | (b : bytes) (t0 t1 cl ch : u32) : bool -> (
+    let (ok0, l0, h0) := bound_single b t0;
+    let (ok1, l1, h1) := bound_single b t1;
+    match ok0 with
+      | false -> false
+      | true  -> match ok1 with
+        | false -> false
+        | true  -> (
+          let (ok, sl, sh) := num64.add_s l0 h0 l1 h1;
+          match ok with
+            | false -> false
+            | true  -> sum_le_zero cl ch sl sh
+        )
+  )
+
+let prove_3_terms :=
+  | (b : bytes) (diff cl ch : u32) : bool -> (
+    let t0 := exprs.term_at diff 0;
+    let t1 := exprs.term_at diff 1;
+    let t2 := exprs.term_at diff 2;
+    match try_pair_plus_one b t0 t1 t2 cl ch with
+      | true  -> true
+      | false -> match try_pair_plus_one b t0 t2 t1 cl ch with
+        | true  -> true
+        | false -> try_pair_plus_one b t1 t2 t0 cl ch
+  )
+
+let try_pair_plus_one :=
+  | (b : bytes) (ta tb tc cl ch : u32) : bool -> (
+    let (okp, pl, ph) := bound_pair b ta tb;
+    match okp with
+      | false -> false
+      | true  -> (
+        let (okc, rl, rh) := bound_single b tc;
+        match okc with
+          | false -> false
+          | true  -> (
+            let (ok, sl, sh) := num64.add_s pl ph rl rh;
+            match ok with
+              | false -> false
+              | true  -> sum_le_zero cl ch sl sh
+          )
+      )
+  )
+
+let try_pair :=
+  | (b : bytes) (ta tb cl ch : u32) : bool -> (
+    let (ok, pl, ph) := bound_pair b ta tb;
+    match ok with
+      | false -> false
+      | true  -> sum_le_zero cl ch pl ph
+  )
+
+let bound_pair :=
+  | (b : bytes) (ta tb : u32) : (bool, u32, u32) -> (
+    let va  := cells.load4 b ta;
+    let vb  := cells.load4 b tb;
+    let kal := cells.load4 b (ta + 4);
+    let kah := cells.load4 b (ta + 8);
+    let kbl := cells.load4 b (tb + 4);
+    let kbh := cells.load4 b (tb + 8);
+    let (ok, sl, sh) := num64.add_s kal kah kbl kbh;
+    match ok with
+      | false -> (false, 0, 0)
+      | true  -> match num64.is_zero sl sh with
+        | true  -> bound_opposite b va vb kal kah
+        | false -> (false, 0, 0)
+  )
+
+let bound_opposite :=
+  | (b : bytes) (va vb kal kah : u32) : (bool, u32, u32) -> match num64.is_neg kah with
+    | false -> (
+      let (found, dl, dh) := query_diff b va vb;
+      match found with
+        | false -> (false, 0, 0)
+        | true  -> num64.mul_s dl dh kal kah
+    )
+    | true  -> (
+      let (ok, pl, ph) := num64.neg_s kal kah;
+      match ok with
+        | false -> (false, 0, 0)
+        | true  -> (
+          let (found, dl, dh) := query_diff b vb va;
+          match found with
+            | false -> (false, 0, 0)
+            | true  -> num64.mul_s dl dh pl ph
+        )
+    )
+
+let bound_single :=
+  | (b : bytes) (t : u32) : (bool, u32, u32) -> (
+    let v  := cells.load4 b t;
+    let kl := cells.load4 b (t + 4);
+    let kh := cells.load4 b (t + 8);
+    match num64.is_neg kh with
+      | false -> (
+        let (found, dl, dh) := query_diff b v 0;
+        match found with
+          | false -> (false, 0, 0)
+          | true  -> num64.mul_s dl dh kl kh
+      )
+      | true  -> (
+        let (ok, pl, ph) := num64.neg_s kl kh;
+        match ok with
+          | false -> (false, 0, 0)
+          | true  -> (
+            let (found, dl, dh) := query_diff b 0 v;
+            match found with
+              | false -> (false, 0, 0)
+              | true  -> num64.mul_s dl dh pl ph
+          )
+      )
+  )
+
+let sum_le_zero :=
+  | (cl ch bl bh : u32) : bool -> (
+    let (ok, sl, sh) := num64.add_s cl ch bl bh;
+    match ok with
+      | false -> false
+      | true  -> num64.le_s sl sh 0 0
+  )
