@@ -150,7 +150,7 @@ Some modules get no program:
 | `unsupported import that can call back` | The reach is `"all"`. A program has no export that foreign code could call within its instance |
 | `unsupported import of main` | The program defines this symbol itself |
 | `unsupported import of a service beside C` | On Linux, the module also imports a [service of the process](../graph/imports.md#services-of-the-process). Those read the arguments where the system leaves them, and the runtime of C promises no such place |
-| `unsupported import without a bound for its stack` | On Linux, the module has a `room`. Such a program only starts if its stack [cannot be full](../machine/README.md#the-bound-of-the-stack), and nothing shows how much a function of C takes |
+| `unsupported import without a bound for its stack` | On Linux and macOS, the module has a `room`. Such a program only starts if its stack [cannot be full](../machine/README.md#the-bound-of-the-stack), and nothing shows how much a function of C takes |
 | `unsupported size` | The program has more than 140 places for a linker. Each import takes one, and the program some more of its own |
 
 An import has as many inputs as it says, so no import can be a function with a variable
@@ -194,11 +194,17 @@ them.
 
 ## macOS
 
-A program calls [six functions of the library](macos/calls.lyr), as macOS promises
+A program calls [seven functions of the library](macos/calls.lyr), as macOS promises
 nothing about the numbers of its calls. The [object file](macos/object.lyr) has a symbol
 and a relocation for each, as for each [function of C](#functions-of-c) that the module
-imports, and a linker makes the program. The library gives the memory
-with `calloc`, so no address is known before the start.
+imports, and a linker makes the program.
+
+The program maps its memory with `mmap` and leaves a 16 KiB page below the stack without
+access via `mprotect`, so no address is known before the start.
+[capacity.lyr](macos/capacity.lyr) chooses the size of the stack in multiples of 16 KiB:
+a module with a `room` gets [as much as its calls can take](../machine/README.md#the-bound-of-the-stack)
+and 32 KiB for the library and the ways out, up to 248 MiB, and gets no program if nothing
+shows a bound. Any other module gets 8 MiB and finds out when they are full.
 
 aarch64 is the only processor of this system here, so [start.lyr](macos/start.lyr) uses
 its instructions as they are.

@@ -231,11 +231,12 @@ stopped. It shows that a run notices the mistake.
 ## Programs
 
 [system.lyr](system.lyr) starts a [program](../../../../coda/arch/aarch64/README.md#programs)
-from its object file. It does what macOS does for the six functions that a
-program calls: memory, input, output, the signal and the line for the user. Each
-call changes all registers that the system may change, and has to find room on
-the stack. The input arrives in pieces of 7 bytes and the output leaves in
-pieces of 5, so a program that takes a part for the whole is noticed.
+from its object file. It does what macOS does for the seven functions that a
+program calls: memory, guard page, input, output, the signal and the line for the
+user. Each call changes all registers that the system may change, and has to find
+room on the stack above the guard page. An access to the guard page stops the run.
+The input arrives in pieces of 7 bytes and the output leaves in pieces of 5, so a
+program that takes a part for the whole is noticed.
 
 The first line for the model names its way and the size of the file.
 
@@ -244,7 +245,7 @@ The first line for the model names its way and the size of the file.
 | `usual` | Every call succeeds |
 | `asking` | The model writes `<` when the program waits for input |
 | `telling` | The model writes what the line for a spent budget says |
-| `full`, `deaf`, `torn`, `closed` | The call for memory, the signal, the input or the output fails |
+| `full`, `unguarded`, `deaf`, `torn`, `closed` | The call for memory, the guard page, the signal, the input or the output fails |
 
 The answer has the output and the end, in the words of the interpreter:
 `return`, `trap`, `exhausted` or `inconclusive room`. A status without the right
@@ -259,7 +260,9 @@ line for the user is no answer.
 - [programs.txt](programs.txt) has runs that need another way, all units or much
   of the stack. The interpreter's answer stands in place of a `-`.
 - [refused_programs.txt](refused_programs.txt) changes a module so that the
-  lowerer has to refuse it.
+  lowerer has to refuse it, and [unbounded.txt](../linux/unbounded.txt) and
+  [unbounded_references.txt](../linux/unbounded_references.txt) have modules with a
+  `room` whose stack has no bound.
 - The [programs of the lifter](../lift/README.md) go from C0 over the lifter and
   the passes to the model.
 

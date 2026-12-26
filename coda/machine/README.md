@@ -226,11 +226,11 @@ one thing it took 52 % of that at most.
 
 An [import](../system/README.md#imports) with the reach `"args"` calls no function of the
 module. It takes a few words for its inputs, and the system has a stack of its own. Nothing
-says how much a [function of C](../system/README.md#functions-of-c) takes, so Linux refuses a
-module that has a `room` and imports one.
+says how much a [function of C](../system/README.md#functions-of-c) takes, so Linux and macOS
+refuse a module that has a `room` and imports one.
 
-Only [Linux](../system/README.md#linux) asks for the bound so far. A module without a `room`
-has none, and its functions look for the end of the stack themselves.
+[Linux](../system/README.md#linux) and [macOS](../system/README.md#macos) ask for the bound.
+A module without a `room` has none, and its functions look for the end of the stack themselves.
 
 ## Registers only
 

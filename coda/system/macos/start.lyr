@@ -1,8 +1,9 @@
 // How a program for macOS starts and how it ends. The only processor of this system
-// here is aarch64, so its instructions stand here as they are. One region has all that it needs, and
-// x28 stands where the memory of the module begins:
+// here is aarch64, so its instructions stand here as they are. One mapping has all that
+// it needs, and x28 stands where the memory of the module begins:
 //
-//   8 MiB     the stack, which grows down
+//   16 KiB    a guard page without access
+//   the stack, which grows down, see capacity.lyr
 //   64 KiB    the buffers of streams.lyr
 //   x28       the pages of the module
 //
@@ -33,6 +34,8 @@ let env.package.arch.frame
 
 let env.package.system.calls
 
+let env.package.system.capacity
+
 let env.package.system.bridges
 
 let env.package.system.data
@@ -43,14 +46,14 @@ let env.package.arch.start_data
 
 let env.package.arch.streams
 
-// The region in units of 65,536 bytes, up to the memory.
-let below_memory := 129
+let stack_pages := 16
 
-let stack_pages  := 16
+// PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON on macOS, and PROT_NONE.
+let read_and_write := 3
 
-// The library runs on the same stack, which has 32 KiB left for it when the
-// functions of the program find no more room.
-let spare_pages := 8
+let private_anon   := 4098
+
+let no_access      := 0
 
 // The ways out that all functions share, the routines for the streams, and the code
 // that calls the imports of the module.
@@ -114,10 +117,11 @@ let letter :=
     | _ when i < size line -> get (line, i)
     | _                    -> 0
 
-// The size of the stack is the same for every module. The code compares each frame of a
-// function that calls another one with the end of it.
+// What has to be known about the whole program before its last part, which can be work
+// for a run of its own.
 let {pub} prepare :=
-  | (_ : bytes) (_ : allowance.progress) (_ : u32) : allowance.answer -> allowance.now
+  | (b : bytes) (so_far : allowance.progress) (f : u32) : allowance.answer ->
+    capacity.choose b so_far f
 
 // The function that the system calls, behind all others. It runs function f. Return
 // this place and the one after the code. names.values gets the place too, for the
@@ -125,16 +129,28 @@ let {pub} prepare :=
 let {pub} main :=
   | (b : bytes) (f to : u32) : (u32, u32) -> (
     let (from, entry) := data.table b order.lowest to;
-    let _     := jumps.steps entry |> names.set_values b f;
-    let pages := below_memory + cells.load4 b places.memory;
+    let _      := jumps.steps entry |> names.set_values b f;
+    let below  := capacity.below_memory b;
+    let chunks := below / capacity.page + 4 * cells.load4 b places.memory;
     let (low, high) := budget.pages_of b |> budget.units_of;
     let stop := frame.open b entry
-      |> encoder.literal b 0 1 0
-      |> encoder.literal b 1 (65536 * pages) (pages / 65536)
-      |> calls.enter b calls.calloc
-      |> jumps.to_known b (branches.jump_if_zero 1 0) tables.broken
-      |> encoder.add_pages b bank.memory 0 (16 * below_memory)
-      |> encoder.add_pages b 16 0 spare_pages
+      |> encoder.literal b 0 0 0
+      |> encoder.literal b 1 (capacity.page * chunks) (chunks / 262144)
+      |> encoder.literal b 2 read_and_write 0
+      |> encoder.literal b 3 private_anon 0
+      |> encoder.literal b 4 4294967295 4294967295
+      |> encoder.literal b 5 0 0
+      |> calls.enter b calls.mmap
+      |> encoder.add_number b 1 16 0 1
+      |> jumps.to_known b (branches.jump_if_zero 1 16) tables.broken
+      |> encoder.move b 19 0
+      |> encoder.literal b 1 capacity.guard 0
+      |> encoder.literal b 2 no_access 0
+      |> calls.enter b calls.mprotect
+      |> jumps.to_known b (branches.jump_if_zero 0 0 |> branches.unless) tables.broken
+      |> encoder.literal b 16 below 0
+      |> encoder.add b 1 bank.memory 19 16
+      |> encoder.add_pages b 16 19 capacity.limit_pages
       |> encoder.store b 16 29 frame.limit
       |> bring b from entry
       |> streams.begin b

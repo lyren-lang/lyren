@@ -7,8 +7,9 @@
 // and has the status for it. The way is `usual`, or `asking` to write a `<`
 // each time that the program waits for input, or `telling` to say what the line
 // for a spent budget says. Any other one lets one of the calls fail: `full` that
-// for memory, `deaf` that for the signal, `torn` those for input and `closed`
-// those for output. The functions of C that symbols.json imports are in callee.lyr.
+// for memory, `unguarded` that for the guard page, `deaf` that for the signal,
+// `torn` those for input and `closed` those for output. The functions of C that
+// symbols.json imports are in callee.lyr.
 //
 // The input arrives in pieces of 7 bytes, and the output leaves in pieces of
 // 5. A call changes every register that the system may change.
@@ -113,10 +114,10 @@ let connect :=
       connect b (k + 1) count
     )
 
-let service_names : bytes := "calloc signal read write getprogname dprintf "
+let service_names : bytes := "mmap mprotect signal read write getprogname dprintf "
 
 // The functions of C have the numbers behind those of the system.
-let first_of_c := 6
+let first_of_c := 7
 
 let lookup :=
   | (b : bytes) (needed i k : u32) : u32 -> match i with
@@ -222,7 +223,8 @@ let rest_of :=
 
 // What a program can ask for.
 let service := (
-  | calloc
+  | mmap
+  | mprotect
   | signal
   | read_some
   | write_some
@@ -232,11 +234,12 @@ let service := (
 
 let service_of :=
   | (k : u32) : service -> match k with
-    | 0 -> calloc
-    | 1 -> signal
-    | 2 -> read_some
-    | 3 -> write_some
-    | 4 -> getprogname
+    | 0 -> mmap
+    | 1 -> mprotect
+    | 2 -> signal
+    | 3 -> read_some
+    | 4 -> write_some
+    | 5 -> getprogname
     | _ -> dprintf
 
 // The name of the program, which the line for the user has in the place of
@@ -247,7 +250,8 @@ let perform :=
   | (b m : bytes) (it : service) : u32 -> (
     let _ := cells.load4 m (state.register state.stack) |> room_for_library m;
     match it with
-      | calloc      -> give_heap b m
+      | mmap        -> give_heap b m
+      | mprotect    -> protect_guard b m
       | signal      -> ignore_signal b m
       | read_some   -> bring b m
       | write_some  -> send b m
@@ -257,26 +261,72 @@ let perform :=
 
 // A function of the system finds 16 KiB on the stack, wherever that is.
 let room_for_library :=
-  | (m : bytes) (pointer : u32) : u32 -> match pointer with
-    | _ when 0 < pointer % 16 -> text.stop "a call with a crooked stack"
-    | _ when pointer - state.floor - 16384 < state.top      -> 0
-    | _ when pointer - state.heap - 16384 < state.heap_room -> 0
-    | _ -> text.stop "no room on the stack for the system"
+  | (m : bytes) (pointer : u32) : u32 -> (
+    let guard  := cells.load4 m state.guard_end;
+    let length := cells.load4 m state.heap_size;
+    match pointer with
+      | _ when 0 < pointer % 16 -> text.stop "a call with a crooked stack"
+      | _ when pointer - state.floor - 16384 < state.top -> 0
+      | _ when 0 < guard ->
+        match pointer - guard - 16384 < state.heap_base + length - guard with
+          | true  -> 0
+          | false -> text.stop "no room on the stack for the system"
+      | _ -> text.stop "no room on the stack for the system"
+  )
 
 let give_heap :=
   | (b m : bytes) : u32 -> (
-    let _      := must_be m 0 1 "more than one piece";
-    let length := argument m 1;
-    let _      := match length with
-      | _ when length < state.heap_room + 1 -> 0
-      | _ -> text.stop "too much memory for the model";
+    let _       := must_be m 0 0    "an address for mmap";
+    let length  := argument m 1;
+    let _       := must_be m 2 3    "wrong protection for mmap";
+    let _       := must_be m 3 4098 "wrong flags for mmap";
+    let (fd, _) := state.value m 0 4;
+    let _       := match fd with
+      | 4294967295 -> 0
+      | _          -> text.stop "wrong file for mmap";
+    let _       := must_be m 5 0    "an offset for mmap";
+    let _       := match length with
+      | 0                         -> text.stop "an empty mapping"
+      | _ when 0 < length % 16384 -> text.stop "an unaligned mapping"
+      | _ when length < 268435457 -> 0
+      | _                         -> text.stop "too much memory for the model";
     match goes b "full" with
-      | true  -> 0
+      | true  -> 4294967295
       | false -> (
-        let _ := cells.store4 m state.heap_size length;
+        let shift := match state.heap_room < length with
+          | true  -> length - state.heap_room
+          | false -> 0;
+        let _ := cells.store4 m state.heap_size  length;
+        let _ := cells.store4 m state.heap_shift shift;
+        let _ := cells.store4 m state.guard_end  0;
         let _ := cells.load4 m (state.register state.stack)
           |> cells.store4 m state.caller_end;
-        state.heap
+        state.heap_base
+      )
+  )
+
+let protect_guard :=
+  | (b m : bytes) : u32 -> (
+    let addr   := argument m 0;
+    let length := argument m 1;
+    let prot   := argument m 2;
+    let total  := cells.load4 m state.heap_size;
+    let _      := match addr with
+      | _ when addr = state.heap_base -> 0
+      | _                             -> text.stop "a guard page elsewhere";
+    let _      := match length with
+      | 0                         -> text.stop "a guard page without size"
+      | _ when 0 < length % 16384 -> text.stop "an unaligned guard page"
+      | _ when length < total     -> 0
+      | _                         -> text.stop "a guard page over the whole mapping";
+    let _      := match prot with
+      | 0 -> 0
+      | _ -> text.stop "the guard page is writable";
+    match goes b "unguarded" with
+      | true  -> 4294967295
+      | false -> (
+        let _ := cells.store4 m state.guard_end (addr + length);
+        0
       )
   )
 
@@ -316,24 +366,35 @@ let bring :=
     let _     := must_be m 0 0 "not the input";
     let at    := argument m 1;
     let count := argument m 2;
-    let _     := inside m at count;
+    let place := inside m at count;
     let _     := match goes b "asking" with
       | true  -> mark_place m
       | false -> 0;
     match goes b "torn" with
       | true  -> 4294967295
       | false -> match cells.load4 m asked_for_end with
-        | 0 -> smaller count 7 |> take m at 0
+        | 0 -> smaller count 7 |> take m place 0
         | _ -> text.stop "the end was asked for again"
   )
 
-// The part of the heap that a call names.
+// The part of the heap that a call names, as its place in m.
 let inside :=
   | (m : bytes) (at count : u32) : u32 -> (
     let length := cells.load4 m state.heap_size;
-    match at - state.heap with
-      | _ when at - state.heap + count < length + 1 -> 0
-      | _                                           -> text.stop "a wrong buffer"
+    let guard  := cells.load4 m state.guard_end;
+    let shift  := cells.load4 m state.heap_shift;
+    let offset := at - state.heap_base;
+    let _      := match guard with
+      | 0                 -> text.stop "the guard page was not set"
+      | _ when at < guard -> text.stop "a guard page was touched"
+      | _                 -> 0;
+    match length < offset with
+      | true  -> text.stop "a wrong buffer"
+      | false -> match length - offset < count with
+        | true  -> text.stop "a wrong buffer"
+        | false -> match offset < shift with
+          | true  -> text.stop "too much memory for the model"
+          | false -> state.heap + offset - shift
   )
 
 let mark_place :=
@@ -370,7 +431,7 @@ let send :=
     let fd    := argument m 0;
     let at    := argument m 1;
     let count := argument m 2;
-    let _     := inside m at count;
+    let place := inside m at count;
     match fd with
       | 1 -> match goes b "closed" with
         | true  -> 4294967295
@@ -378,7 +439,7 @@ let send :=
           | 0 -> 0
           | _ -> (
             let _ := cells.store4 m has_written 1;
-            smaller count 5 |> pass_on m at 0
+            smaller count 5 |> pass_on m place 0
           )
       | _ -> 4294967295
   )
