@@ -53,9 +53,9 @@ value "[width: 88][title: 1 + 1 = 2]"
 - A blank is a space or one of the ASCII bytes 9 to 13. Other blanks of Unicode, such
   as U+2003, stay.
 - A native program has [room](../../generate/runtime.md) for 262,144 texts in one run and
-  stops with `fault: text space full` beyond them. Each part, line or word that a fold
-  gives takes one, `repeat` one for each time and `replace` two for each gap. A search
-  takes none.
+  stops with `fault: text space full` beyond them. A search takes none, and neither does a
+  part, a line or a word that a fold gives. `repeat` takes one for each time and
+  `replace` one for each gap.
 - There is no list of parts yet, so `split`, `lines` and `words` are folds. `step` takes
   what the parts before made, and then a part.
 

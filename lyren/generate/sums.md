@@ -94,7 +94,7 @@ let order := | a -> (compare : a -> a -> bool, name : string)
   value may hold one. An arm may have a guard, may look into two of them at once, as
   `match (a, b) with | (dot, dot) -> 1 | _ -> 0` does, and may name the whole value.
 - `ref shape` lends a copy, as `ref point` does for a record of words.
-- A box holds a number of up to two words, a text or an owner and a cell one word or an
+- A box holds a number of up to two words, a string or an owner and a cell one word or an
   owner, so they take an enumeration, but neither a tuple nor a sum with a payload that
   copies: `cell (circle 3)` is unsupported.
 

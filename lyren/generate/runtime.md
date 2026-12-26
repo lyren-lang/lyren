@@ -47,7 +47,9 @@ of each literal before `main` runs, so a literal in a loop takes
 no more room. Limit 12 keeps every generated program within the table,
 so a full table, which would be a fault, stays out of reach. A text that
 the program builds lives in a second table, of 256 texts and 16,384
-bytes, and a part that `str.slice` gives takes one of the 256 and none of the bytes. Built texts copy, as every text does, so nothing frees them yet,
+bytes. Its value is one word, the key of its record. A `str` is two words, where its
+bytes start and how many there are, so `string.view` reads the record once and a part that
+`str.slice` gives takes neither a record nor bytes. Nothing frees a built text yet,
 and the 257th built text or the 16,385th byte is a fault: `log "${n}"`
 builds one text a turn, so 256 turns fit and a 257th stops with
 `fault: text space full`. A text that goes on where the newest one ends shares its

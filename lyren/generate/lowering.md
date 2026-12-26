@@ -310,12 +310,14 @@ value. Status 1 means it failed and already dropped what it held.
   marks the literal, since `\xff` in a text is not allowed. `say_bytes` prints
   every octet but a printable ASCII character as `\xHH`, as the evaluator does.
 - **Reading a text.** `str.len`, `str.get`, `str.slice`, `str.bytes` and `str.from_utf8`
-  call `text_length`, `text_byte`, `text_part`, `text_span` and `text_checked` of
-  [runtime.lyr](runtime.lyr), which find the record of the text. A part is one more record
-  over the same bytes, so a text stays one word and no byte moves. `string.view` is the
-  word that it takes. The offsets run before the text, and after it if a pipeline gives it.
+  take a `str`, which is two words like `bytes`: where its bytes start and how many there
+  are. So a length and the octets are words that are there already, and `text_byte`,
+  `text_part` and `text_checked` of [runtime.lyr](runtime.lyr) read the bytes alone. A
+  part takes no room. `string.view` calls `text_span`, which finds the record of the
+  string. The offsets run before the text, and after it if a pipeline gives it.
 - **Comparing texts.** An order calls `text_order`, which gives 0, 1 or 2, and an
-  equality calls `text_same`, which first compares the words and the lengths. A
+  equality calls `text_same`, which first compares the words and the lengths. Two `str`
+  take `part_order` and `part_same`. A
   literal beside a `str` lends its text on either side.
 - **Holes.** A literal with holes makes a new `string` each time it runs,
   each hole's value rendered between its fragments, as chapter 14 asks.
