@@ -6,9 +6,11 @@ Each program here makes its input itself, does its work with
 [env.std.vector](../../../lyren/std/next/vector.md),
 [env.std.hash_map](../../../lyren/std/next/hash_map.md),
 [env.std.text.builder](../../../lyren/std/next/builder.md),
-[env.std.heap](../../../lyren/std/next/heap.md) or
-[env.std.deque](../../../lyren/std/next/deque.md) and prints a line that depends on every
-item. The report times them, alone or beside the same programs in three other languages. It
+[env.std.heap](../../../lyren/std/next/heap.md),
+[env.std.deque](../../../lyren/std/next/deque.md),
+[env.std.checksum](../../../lyren/std/next/checksum.md) or
+[env.std.encoding](../../../lyren/std/next/encoding.md) and prints a line that depends on
+every item. The report times them, alone or beside the same programs in three other languages. It
 stops if two programs of one name print different lines.
 
 | Program | Work | Lyren | Go | Rust | MoonBit |
@@ -22,6 +24,10 @@ stops if two programs of one name print different lines.
 | `lines` | 1,500,000 lines of words and a number in one text, then a search from its end | `add`, `add_u64`, `text.cut_last` | `strings.Builder`, `strconv` | `String`, `write!` | `StringBuilder` |
 | `timers` | 100,000 numbers in a heap, 2,000,000 times the first one out and a later one in, then all out | `push`, `pop` | `container/heap` | `BinaryHeap` of `Reverse` | `PriorityQueue` |
 | `window` | The greatest of each 1,000 neighbors among 4,000,000 numbers, then 4,000,000 times the first of 100,000 waiting numbers to the end | `push_back`, `pop_front`, `pop_back`, `first`, `last` | a ring in a slice, written out | `VecDeque` | `Deque` |
+| `sums` | The CRC-32 and the Adler-32 of 64,000,000 bytes, 4,000,000 at a time | `crc32.add`, `adler32.add` | `hash/crc32`, `hash/adler32` | loops of its own | loops of its own |
+| `letters` | 3,000,000 bytes as Base64 and back, 16 times | `base64.add`, `base64.into` | `encoding/base64` | | `encoding/base64` |
+| `rows` | A table of 500,000 rows with five cells as CSV, then the bytes and the numbers of all cells | `csv.add`, `csv.fold` | `encoding/csv` | | `encoding/csv` |
+| `documents` | A JSON text of 100,000 objects as a value, the sum of a number in each, and the value as a text | `json.parse`, `json.member`, `json.encode` | `encoding/json` | | `json` |
 
 All take the order or the test as a function, as programs with records do, and the
 maps of the other three hash as they do by default. Run the report
@@ -48,7 +54,8 @@ number, and the names of some programs behind that, as in `7 "$others" sort stab
 folder has `go/sort.go`, `rust/sort.rs` and `moonbit/sort/main.mbt`, and the same for the
 other names. Each has the numbers of the Lyren program, the seeds and the steps of the
 generator included, and uses what the table above names. A column stays empty without a
-folder or without the compiler. The latest table comes from `go build` of go1.27.5,
+folder, without the compiler or where the folder has no file for a name, since the library
+of that language has nothing to compare. The latest table comes from `go build` of go1.27.5,
 `rustc -O` 1.100.1 and `moon build --target native --release` of moon 0.1.20261218.
 
 [core.md](../../../lyren/std/core.md#speed) has that table.
@@ -57,8 +64,9 @@ The reports tell what changed it for
 [maps](../performance.md#a-map-in-place--2026-12-26) and
 [their keys](../performance.md#a-row-of-texts-in-place--2026-12-26), for
 [texts](../performance.md#a-text-that-grows--2026-12-26), for
-[heaps](../optimizer.md#the-first-of-many--2026-12-26) and for
-[deques](../optimizer.md#a-row-with-two-ends--2026-12-26).
+[heaps](../optimizer.md#the-first-of-many--2026-12-26), for
+[deques](../optimizer.md#a-row-with-two-ends--2026-12-26) and for
+[checksums and encodings](../optimizer.md#data-for-others--2026-12-26).
 
 To add a program write it here and put its name into `program_name` in
 [report.lyr](report.lyr).

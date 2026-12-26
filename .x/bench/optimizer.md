@@ -432,3 +432,57 @@ A function that more than one caller needs still counts for the deepest of them.
 those that surely have the room would take away more questions. An estimate gave 1.025 times
 fewer instructions for copies of small functions, which the numbers above turn into less than
 one percent of the time. So there is none.
+
+## Data for others · 2026-12-26
+
+The machine is the one above, and the compiler before is the one of `947ad9af`.
+[Checksums](../../lyren/std/next/checksum.md) and [encodings](../../lyren/std/next/json.md)
+read each byte of a long text, and four new [programs](std/README.md) showed what that costs.
+Each change was timed with the program that led to it, right after it was made. The shortest
+of 7 runs or more, in milliseconds:
+
+| Change | Program | Before | After |
+| --- | --- | ---: | ---: |
+| `crc32` divides four bytes in a step | `sums` | 214 | 140 |
+| [`vector.truncate`](../../lyren/elaborate/vectors.md) is one step and no loop of `pop` | `letters` | 360 | 243 |
+| The [check of UTF-8](../../lyren/generate/runtime_utf8.lyr) takes 16 octets of ASCII at once | `letters` | 211 | 182 |
+| A shift by a number that is no literal is [one instruction](../../coda/lift/README.md) | `documents` | 361 | 343 |
+| [`f64.parse`](../../lyren/std/next/parse.md#the-numbers-of-a-type) reads a short number with one product or quotient | `documents` | 339 | 306 |
+
+The programs that were there before take the same number of instructions or fewer. The times
+are the shortest of 9 runs in turn, the instructions those that `valgrind` counted:
+
+| Program | Before (ms) | After (ms) | Instructions | Bytes before | After |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `lines` | 138.3 | 123.6 | 0.88 | 19,006 | 19,481 |
+| `names` | 902.1 | 845.0 | 0.94 | 21,369 | 22,547 |
+| `stable` | 230.9 | 224.1 | 0.98 | 15,359 | 16,214 |
+| `timers` | 227.7 | 201.1 | 0.98 | 15,248 | 15,254 |
+| `sweep` | 64.8 | 61.8 | 0.99 | 14,168 | 14,414 |
+| `sort` | 188.1 | 183.8 | 1.00 | 16,359 | 16,878 |
+| `tally` | 372.8 | 354.2 | 1.00 | 20,819 | 20,893 |
+| `search` | 224.9 | 230.5 | 1.00 | 12,667 | 13,350 |
+| `window` | 131.5 | 129.0 | 1.00 | 22,488 | 22,671 |
+
+The last four take the same instructions as before, so their times say how much the machine
+varied that day.
+
+- **Short copies.** A copy of up to 128 bytes goes [in words](../../coda/arch/x64/README.md)
+  and no longer starts the string instructions of the processor. `lines` and `names` gain
+  by that, and the code for it adds 200 to 300 bytes to a program.
+- **Letters beyond ASCII.** The check of UTF-8 has a path for each width of a character now.
+  200 checks of 400,000 bytes of `é` took 223 ms and take 58, of 600,000 bytes of `日` 255
+  and 99, and of ASCII 23 and 8. 22 million rows of random octets stop at the same places
+  as before.
+- **Calls at an end.** [`move`](../../coda/graph/tails.md) writes a function in the place of
+  its only tail call, and `jumps` turns a call of a function to itself into a jump. The
+  registers of a reader, such as the place in the text, stay where they are then.
+- **A mistake that `rows` found.** At a cell in quotes `csv.add` looked at the end of the
+  text through `builder.view`, which reads all of it. Twice the rows took four times as
+  long. `builder.ends` reads the end alone.
+
+`next_generate` looks for the uses of a name from the end of a unit and no longer from its
+start. For a program that has 921 lines with its library it takes 40 million instructions in
+place of 111, or 4 ms in place of 10. `optimize` goes through that module six times more and
+takes 5 percent more, and the other tools as many as before or fewer. All tools together
+have 10.49 MB in place of 10.58.
