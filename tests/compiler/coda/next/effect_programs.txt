@@ -271,3 +271,245 @@ let {pub} main : () -> u32 / state, log :=
     log "done";
     mid + v1 + v2 + cell.get c
   )
+
+=== fail_multi_basic
+// Multi-failure functions (2 and 3 error types) caught via `with attempt`
+// into canonical right-nested anonymous sums, scoped `let _ := with attempt;`,
+// and discarded multi-error attempts.
+let {pub} two_err : u32 -> u32 / fail u32, fail bool :=
+  | 0 -> fail 7
+  | 1 -> fail true
+  | 2 -> fail false
+  | n -> n + 10
+
+let {pub} three_err : u32 -> u32 / fail u32, fail bool, fail i64 :=
+  | 0 -> fail (u32 11)
+  | 1 -> fail true
+  | 2 -> fail (i64 (-50))
+  | n -> n * 3
+
+let {pub} scoped_multi : u32 -> result u32 (bool | u32) :=
+  | mode -> (
+    let _ := with attempt;
+    let x := two_err mode;
+    x + 1
+  )
+
+let {pub} main : () -> u32 :=
+  | () -> (
+    let a := match with attempt (two_err 5) with
+      | ok n          -> n
+      | err (inl _)   -> 0
+      | err (inr _)   -> 0;
+    let b := match with attempt (two_err 0) with
+      | ok _          -> u32 0
+      | err (inl _)   -> 0
+      | err (inr e)   -> e;
+    let c := match with attempt (two_err 1) with
+      | ok _            -> u32 0
+      | err (inl true)  -> 20
+      | err (inl false) -> 2
+      | err (inr _)     -> 0;
+    let d := match with attempt (three_err 4) with
+      | ok n                -> n
+      | err (inl _)         -> 0
+      | err (inr (inl _))   -> 0
+      | err (inr (inr _))   -> 0;
+    let e := match with attempt (three_err 0) with
+      | ok _                -> u32 0
+      | err (inl _)         -> 0
+      | err (inr (inl _))   -> 0
+      | err (inr (inr k))   -> k;
+    let f := match with attempt (three_err 1) with
+      | ok _                -> u32 0
+      | err (inl true)      -> 30
+      | err (inl false)     -> 0
+      | err (inr (inl _))   -> 0
+      | err (inr (inr _))   -> 0;
+    let g := match with attempt (three_err 2) with
+      | ok _                -> u32 0
+      | err (inl _)         -> 0
+      | err (inr (inl w))   -> (match decide_bool (w = -50) with
+        | true  -> u32 50
+        | false -> 0)
+      | err (inr (inr _))   -> 0;
+    let h := match scoped_multi 0 with
+      | ok _        -> u32 0
+      | err (inl _) -> 0
+      | err (inr k) -> k * 2;
+    let j := match scoped_multi 2 with
+      | ok _            -> u32 0
+      | err (inl false) -> 40
+      | err (inl true)  -> 0
+      | err (inr _)     -> 0;
+    with attempt (two_err 1);
+    let _ := with attempt (three_err 2);
+    a + b + c + d + e + f + g + h + j
+  )
+
+=== fail_multi_selective
+// Selective `with (attempt E)` inside nested handlers and multi-failure
+// functions: matching failures are caught locally while other failure types
+// bypass inner selective handlers and propagate outward.
+let {pub} dual : u32 -> u32 / fail u32, fail bool :=
+  | 0 -> fail 9
+  | 1 -> fail true
+  | n -> n + 100
+
+let {pub} outer_selective : u32 -> u32 / fail bool :=
+  | mode -> match with (attempt u32) (dual mode) with
+    | ok n  -> n
+    | err e -> e * 10
+
+let {pub} nested_selective : u32 -> result (result u32 u32) bool :=
+  | mode -> with (attempt bool) (
+    with (attempt u32) (
+      match mode with
+        | 0 -> 5
+        | 1 -> fail (u32 13)
+        | 2 -> fail true
+        | _ -> dual (mode - 3)
+    )
+  )
+
+let {pub} nested_scoped_selective : u32 -> result (result u32 u32) bool :=
+  | mode -> (
+    let _ := with (attempt bool);
+    let _ := with (attempt u32);
+    let x := dual mode;
+    x + 1
+  )
+
+let {pub} main : () -> u32 :=
+  | () -> (
+    let a := match with attempt (outer_selective 0) with
+      | ok n  -> n
+      | err _ -> 0;
+    let b := match with attempt (outer_selective 1) with
+      | ok _     -> u32 0
+      | err true -> 200
+      | err _    -> 0;
+    let c := match with attempt (outer_selective 4) with
+      | ok n  -> n
+      | err _ -> 0;
+    let d := match nested_selective 1 with
+      | ok (err e) -> e
+      | _          -> 0;
+    let e := match nested_selective 2 with
+      | err true -> u32 300
+      | _        -> 0;
+    let f := match nested_selective 3 with
+      | ok (err k) -> k
+      | _          -> 0;
+    let g := match nested_selective 4 with
+      | err true -> u32 400
+      | _        -> 0;
+    let h := match nested_scoped_selective 0 with
+      | ok (err k) -> k
+      | _          -> 0;
+    let j := match nested_scoped_selective 1 with
+      | err true -> u32 500
+      | _        -> 0;
+    a + b + c + d + e + f + g + h + j
+  )
+
+=== fail_multi_compose
+// Multi-failure composition: calling single-error and reordered-row helpers
+// (both non-tail and tail), `x?` propagation, tail-recursive multi-failure
+// calls, and flat-memory `string` payload alongside `u32`.
+let only_u32 : u32 -> u32 / fail u32 :=
+  | 0 -> fail 12
+  | n -> n + 1
+
+let only_bool : bool -> u32 / fail bool :=
+  | true  -> fail true
+  | false -> 44
+
+let rev_helper : u32 -> u32 / fail bool, fail u32 :=
+  | 0 -> fail false
+  | 1 -> fail 33
+  | n -> n + 20
+
+let res_u32 : u32 -> result u32 u32 :=
+  | 0 -> err 55
+  | n -> ok (n * 2)
+
+let res_bool : bool -> result u32 bool :=
+  | true  -> err true
+  | false -> ok 66
+
+let {pub} compose_all : u32 -> u32 / fail u32, fail bool :=
+  | 0 -> only_u32 0
+  | 1 -> only_bool true
+  | 2 -> rev_helper 0
+  | 3 -> rev_helper 1
+  | 4 -> (
+    let a := only_u32 5;
+    let b := rev_helper 7;
+    a + b
+  )
+  | 5 -> (res_u32 0)? + (res_bool false)?
+  | 6 -> (res_u32 4)? + (res_bool true)?
+  | _ -> (res_u32 4)? + (res_bool false)?
+
+let {pub} countdown_multi : u32 -> u32 -> u32 / diverge, fail u32, fail bool :=
+  | 0 acc -> acc
+  | 1 acc -> fail (acc + 100)
+  | 2 acc -> fail true
+  | n acc -> countdown_multi (n - 3) (acc + 1)
+
+let {pub} mix_str_err : u32 -> string / fail u32, fail string :=
+  | 0 -> fail 77
+  | 1 -> fail "bad:${u32 42}"
+  | n -> "ok:${n}"
+
+let {pub} main : () -> u32 / diverge :=
+  | () -> (
+    let s0 := match with attempt (compose_all 0) with
+      | err (inr k) -> k
+      | _           -> 0;
+    let s1 := match with attempt (compose_all 1) with
+      | err (inl true) -> u32 100
+      | _              -> 0;
+    let s2 := match with attempt (compose_all 2) with
+      | err (inl false) -> u32 200
+      | _               -> 0;
+    let s3 := match with attempt (compose_all 3) with
+      | err (inr k) -> k
+      | _           -> 0;
+    let s4 := match with attempt (compose_all 4) with
+      | ok n -> n
+      | _    -> 0;
+    let s5 := match with attempt (compose_all 5) with
+      | err (inr k) -> k
+      | _           -> 0;
+    let s6 := match with attempt (compose_all 6) with
+      | err (inl true) -> u32 300
+      | _              -> 0;
+    let s7 := match with attempt (compose_all 7) with
+      | ok n -> n
+      | _    -> 0;
+    let t0 := match with attempt (countdown_multi 300 0) with
+      | ok n -> n
+      | _    -> 0;
+    let t1 := match with attempt (countdown_multi 301 0) with
+      | err (inr k) -> k
+      | _           -> 0;
+    let t2 := match with attempt (countdown_multi 302 0) with
+      | err (inl true) -> u32 400
+      | _              -> 0;
+    let m0 := match with attempt (mix_str_err 0) with
+      | err (inr k) -> k
+      | _           -> 0;
+    let m1 := match with attempt (mix_str_err 1) with
+      | err (inl s) -> (match decide_bool (s = "bad:42") with
+        | true  -> u32 500
+        | false -> 0)
+      | _ -> 0;
+    let m2 := match with attempt (mix_str_err 9) with
+      | ok s -> (match decide_bool (s = "ok:9") with
+        | true  -> u32 600
+        | false -> 0)
+      | _ -> 0;
+    s0 + s1 + s2 + s3 + s4 + s5 + s6 + s7 + t0 + t1 + t2 + m0 + m1 + m2
+  )

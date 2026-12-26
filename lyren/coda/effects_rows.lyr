@@ -1,0 +1,377 @@
+// Effect-row extraction, multi-failure validation, union membership checks,
+// and structural type equality for next_coda.
+//
+// Per-function catchable failure rows live in `f` at `eff_fn_count_off` and
+// `eff_fn_types_base` (up to `eff_row_limit` distinct payload types in source
+// order). Per-call callee rows use `eff_call_count_off`, `eff_call_types_base`,
+// and `eff_call_blks_base`. All lie inside `ir_arena_size`.
+
+let tree_scope          := 28
+
+let eff_depth_off       := 52
+
+let eff_stack_base      := 802816
+
+let eff_stack_limit     := 32
+
+let eff_row_limit       := 16
+
+let eff_fn_count_off    := 804376
+
+let eff_fn_types_base   := 804380
+
+let eff_call_count_off  := 804444
+
+let eff_call_types_base := 804448
+
+let eff_call_blks_base  := 804512
+
+let eff_reset :=
+  | (f : bytes) : u32 -> (
+    let _ := store_word f eff_depth_off    0;
+    let _ := store_word f eff_fn_count_off 0;
+    store_word f eff_call_count_off 0
+  )
+
+let eff_fn_count :=
+  | (f : bytes) : u32 -> load_word f eff_fn_count_off
+
+// Wire v1 return tag for the `ok` path:
+//   - k = 1: `1` (matches `result B E` layout: 1 = ok, 0 = err)
+//   - k >= 2: `0` (`0` = ok, `1..k` = err_0..err_{k-1})
+let eff_ok_tag :=
+  | (count : u32) : u32 -> match count with
+    | 1 -> 1
+    | _ -> 0
+
+// Wire v1 return tag for the `pos`-th catchable failure payload (0-based).
+let eff_err_tag :=
+  | (count pos : u32) : u32 -> match count with
+    | 1 -> 0
+    | _ -> pos + 1
+
+// Walk the saturated arrows of a declared function call and return the final
+// arrow's effect word, or 0.
+let coda_call_fail_word :=
+  | (b e : bytes) (arg ty : u32) : u32 -> (
+    let arrow := resolve e ty;
+    match true with
+      | _ when elaborate_failed e -> 0
+      | _ when arg = 0            -> 0
+      | _ when opposite (type_kind e arrow = type_arrow) -> 0
+      | _ -> (
+        let next := next_sibling b arg;
+        match next with
+          | 0 -> type_effects e arrow
+          | _ -> coda_call_fail_word b e next (type_second e arrow)
+      )
+  )
+
+// Validate an arrow's effect word without touching any row buffers, and report
+// whether it contains at least one catchable user `fail E` payload.
+let coda_effect_has_fail :=
+  | (e f : bytes) (word at : u32) : bool -> (
+    let bits    := effect_bits word;
+    let names   := names_of word;
+    let allowed := effect_log + effect_state + effect_fail + effect_diverge +
+      effect_alloc + effect_sync;
+    let has_st := mask_has bits effect_state;
+    let has_fl := mask_has bits effect_fail;
+    match true with
+      | _ when word = 0 -> false
+      | _ when opposite (mask_within bits allowed 1) ->
+        0 < unsupported e missing_effect_set at
+      | _ when has_fl -> match tells e names effect_fail with
+        | false -> 0 < unsupported e missing_effect_set at
+        | true  -> coda_has_fail_names e f names has_st false at
+      | _             -> coda_has_fail_names e f names has_st false at
+  )
+
+let coda_has_fail_names :=
+  | (e f : bytes) (names : u32) (has_state found : bool) (at : u32) : bool ->
+    match names with
+      | 0 -> found
+      | _ -> (
+        let name := first_name e names;
+        let rest := later_names e names;
+        match true with
+          | _ when is_region name  -> match has_state with
+            | true  -> coda_has_fail_names e f rest has_state found at
+            | false -> 0 < unsupported e missing_effect_set at
+          | _ when is_payload name ->
+            coda_has_fail_payload e f rest has_state found
+              (resolve e (named_payload name)) at
+          | _                      -> 0 < unsupported e missing_effect_set at
+      )
+
+let coda_has_fail_payload :=
+  | (e f : bytes) (rest : u32) (has_state found : bool) (payload at : u32) : bool ->
+    match true with
+      | _ when coda_is_trap_failure payload ->
+        coda_has_fail_names e f rest has_state found at
+      | _ when type_kind e payload = type_failure ->
+        0 < unsupported e missing_effect_set at
+      | _ when type_kind e payload = type_never   ->
+        coda_has_fail_names e f rest has_state found at
+      | _ -> (
+        let _ := coda_flat_count e f payload at;
+        match elaborate_failed e with
+          | true  -> false
+          | false -> coda_has_fail_names e f rest has_state true at
+      )
+
+// Validate an effect word and collect its deduplicated catchable user failure
+// payload types into `base_off[0..count)` in source order. Returns `count`.
+let eff_collect_row :=
+  | (e f : bytes) (word base_off at : u32) : u32 -> (
+    let bits    := effect_bits word;
+    let names   := names_of word;
+    let allowed := effect_log + effect_state + effect_fail + effect_diverge +
+      effect_alloc + effect_sync;
+    let has_st := mask_has bits effect_state;
+    let has_fl := mask_has bits effect_fail;
+    match true with
+      | _ when word = 0 -> 0
+      | _ when opposite (mask_within bits allowed 1) ->
+        unsupported e missing_effect_set at
+      | _ when has_fl -> match tells e names effect_fail with
+        | false -> unsupported e missing_effect_set at
+        | true  -> eff_collect_names e f names has_st base_off at
+      | _             -> eff_collect_names e f names has_st base_off at
+  )
+
+// Walk `names` tail-first so `merge_words`'s prepended cons-list is collected
+// in original source order.
+let eff_collect_names :=
+  | (e f : bytes) (names : u32) (has_state : bool) (base_off at : u32) : u32 ->
+    match names with
+      | 0 -> 0
+      | _ -> (
+        let name := first_name e names;
+        let rest := later_names e names;
+        let cnt  := eff_collect_names e f rest has_state base_off at;
+        match true with
+          | _ when elaborate_failed e -> 0
+          | _ when is_region name     -> match has_state with
+            | true  -> cnt
+            | false -> unsupported e missing_effect_set at
+          | _ when is_payload name    ->
+            eff_collect_payload e f base_off cnt
+              (resolve e (named_payload name)) at
+          | _                         -> unsupported e missing_effect_set at
+      )
+
+let eff_collect_payload :=
+  | (e f : bytes) (base_off cnt payload at : u32) : u32 -> match true with
+    | _ when coda_is_trap_failure payload       -> cnt
+    | _ when type_kind e payload = type_failure ->
+      unsupported e missing_effect_set at
+    | _ when type_kind e payload = type_never   -> cnt
+    | _ -> (
+      let _ := coda_flat_count e f payload at;
+      match true with
+        | _ when elaborate_failed e -> 0
+        | _ when eff_row_find e f base_off cnt payload 0 < cnt -> cnt
+        | _ when cnt = eff_row_limit -> unsupported e missing_effect_set at
+        | _ -> (
+          let _ := eff_row_set f base_off cnt payload;
+          cnt + 1
+        )
+    )
+
+// Find `wanted` in `base_off[i..count)`, returning its 0-based index or `count`.
+let eff_row_find :=
+  | (e f : bytes) (base_off count wanted i : u32) : u32 -> match i < count with
+    | false -> count
+    | true  -> match coda_same_type e (eff_row_get f base_off i) wanted with
+      | true  -> i
+      | false -> eff_row_find e f base_off count wanted (i + 1)
+
+let eff_row_get :=
+  | (f : bytes) (base i : u32) : u32 -> load_word f (base + i * 4)
+
+let eff_row_set :=
+  | (f : bytes) (base i ty : u32) : u32 -> store_word f (base + i * 4) ty
+
+// Whether `eff_fn_types_base[0..count)` and `eff_call_types_base[0..count)`
+// match element-for-element in the same order.
+let eff_rows_match :=
+  | (e f : bytes) (count i : u32) : bool -> match i < count with
+    | false -> true
+    | true  -> match coda_same_type e (eff_row_get f eff_fn_types_base i)
+      (eff_row_get f eff_call_types_base i) with
+      | true  -> eff_rows_match e f count (i + 1)
+      | false -> false
+
+let eff_flatten_row :=
+  | (e f : bytes) (base_off count i at : u32) : u32 -> match i < count with
+    | false -> 0
+    | true  -> (
+      let n := coda_flatten_type e f (eff_row_get f base_off i) at;
+      n + eff_flatten_row e f base_off count (i + 1) at
+    )
+
+let eff_push_row_zeros :=
+  | (e f : bytes) (base_off count i at : u32) : u32 -> match i < count with
+    | false -> 0
+    | true  -> (
+      let n := coda_push_zero_words e f (eff_row_get f base_off i) at;
+      n + eff_push_row_zeros e f base_off count (i + 1) at
+    )
+
+let eff_count_row_words :=
+  | (e f : bytes) (base_off count i at : u32) : u32 -> match i < count with
+    | false -> 0
+    | true  -> (
+      let n := coda_flat_count e f (eff_row_get f base_off i) at;
+      n + eff_count_row_words e f base_off count (i + 1) at
+    )
+
+let coda_is_trap_failure :=
+  | (payload : u32) : bool -> match true with
+    | _ when payload = fixed_failure failure_zero_divisor  -> true
+    | _ when payload = fixed_failure failure_invalid_shift -> true
+    | _ when payload = fixed_failure failure_bounds        -> true
+    | _ -> payload = fixed_failure failure_oom
+
+// Validate the caught error type `U` of an `attempt` scope (`result B U`).
+// Allows `never`, single supported types, and right-nested `(E1 | (E2 | ...))`
+// unions whose every leaf is a supported non-trap type.
+let eff_valid_caught :=
+  | (e f : bytes) (err_ty at : u32) : bool -> (
+    let t := resolve e err_ty;
+    match true with
+      | _ when elaborate_failed e          -> false
+      | _ when type_kind e t = type_never  -> true
+      | _ when type_kind e t = type_failure ->
+        0 < unsupported e missing_effect_set at
+      | _ when type_kind e t = type_meta   ->
+        0 < unsupported e missing_effect_set at
+      | _ when is_either e t -> match eff_valid_caught e f (type_first e t) at with
+        | false -> false
+        | true  -> eff_valid_caught e f (type_second e t) at
+      | _ -> (
+        let _ := coda_flat_count e f t at;
+        opposite (elaborate_failed e)
+      )
+  )
+
+// Whether an `attempt` handler with caught type `slot_err` handles `raised_ty`.
+// Selective `with (attempt E)` (`is_all = false`) requires an exact match;
+// catch-all `with attempt` (`is_all = true`) also matches leaves of `(E1 | E2)`.
+let eff_attempt_handles :=
+  | (e : bytes) (slot_err raised_ty : u32) (is_all : bool) : bool -> match true with
+    | _ when coda_same_type e slot_err raised_ty -> true
+    | _ when opposite is_all                     -> false
+    | _ when is_either e slot_err -> eff_union_contains e slot_err raised_ty
+    | _                           -> false
+
+let eff_union_contains :=
+  | (e : bytes) (target wanted : u32) : bool -> (
+    let t := resolve e target;
+    match true with
+      | _ when coda_same_type e t wanted -> true
+      | _ when is_either e t ->
+        match eff_union_contains e (type_first e t) wanted with
+          | true  -> true
+          | false -> eff_union_contains e (type_second e t) wanted
+      | _ -> false
+  )
+
+// Structural type equality for all types supported by next_coda.
+// Normalizes default/open numerals (`default_word ()`, kind 50) to `u32`.
+let coda_same_type :=
+  | (e : bytes) (first second : u32) : bool -> (
+    let left  := resolve e first;
+    let right := resolve e second;
+    match true with
+      | _ when left = right -> true
+      | _ when left = 0     -> false
+      | _ when right = 0    -> false
+      | _ when opposite (descend_by e 4 0) -> false
+      | _ -> (
+        let ok := coda_same_type_in e left right;
+        let _  := ascend_by e 4 0;
+        ok
+      )
+  )
+
+let coda_same_type_in :=
+  | (e : bytes) (left right : u32) : bool -> match true with
+    | _ when coda_is_int e left  -> coda_same_int e left right
+    | _ when coda_is_int e right -> false
+    | _ -> (
+      let lk := type_kind e left;
+      match lk = type_kind e right with
+        | false -> false
+        | true  -> coda_same_kind e lk left right
+    )
+
+let coda_same_int :=
+  | (e : bytes) (left right : u32) : bool -> match coda_is_int e right with
+    | false -> false
+    | true  -> (
+      let lfin := type_kind e left  = type_fin;
+      let rfin := type_kind e right = type_fin;
+      match true with
+        | _ when lfin -> match rfin with
+          | true  -> index_of e left = index_of e right
+          | false -> false
+        | _ when rfin -> false
+        | _ when opposite (coda_int_width e left = coda_int_width e right) -> false
+        | _ -> match coda_int_signed e left with
+          | true  -> coda_int_signed e right
+          | false -> opposite (coda_int_signed e right)
+    )
+
+let coda_same_kind :=
+  | (e : bytes) (kind left right : u32) : bool -> match kind with
+    | 1  -> true
+    | 3  -> true
+    | 4  -> true
+    | 6  -> type_first e left = type_first e right
+    | 7  -> coda_same_type e (type_first e left) (type_first e right)
+    | 8  -> coda_same_type e (type_first e left) (type_first e right)
+    | 9  -> coda_same_type e (type_first e left) (type_first e right)
+    | 15 -> coda_same_type e (type_first e left) (type_first e right)
+    | 18 -> true
+    | 28 -> match type_second e left = type_second e right with
+      | true  -> coda_same_type e (type_first e left) (type_first e right)
+      | false -> false
+    | 29 -> coda_same_type e (type_first e left) (type_first e right)
+    | 30 -> coda_same_type e (type_first e left) (type_first e right)
+    | 31 -> true
+    | 33 -> coda_same_result e left right
+    | 38 -> type_first e left = type_first e right
+    | 39 -> type_first e left = type_first e right
+    | 43 -> coda_same_sum    e left right
+    | 44 -> coda_same_prod   e left right
+    | 45 -> true
+    | 46 -> match index_of e left = index_of e right with
+      | true  -> coda_same_type e (type_first e left) (type_first e right)
+      | false -> false
+    | 52 -> coda_same_type e (type_first e left) (type_first e right)
+    | 56 -> true
+    | 65 -> type_first e left = type_first e right
+    | _  -> false
+
+let coda_same_result :=
+  | (e : bytes) (left right : u32) : bool -> match true with
+    | _ when opposite (type_effects e left = type_effects e right) -> false
+    | _ when opposite (coda_same_type e (type_first e left) (type_first e right)) ->
+      false
+    | _ -> coda_same_type e (type_second e left) (type_second e right)
+
+let coda_same_sum :=
+  | (e : bytes) (left right : u32) : bool -> match true with
+    | _ when opposite (type_second e left = type_second e right) -> false
+    | _ when type_first e left = 0 -> type_first e right = 0
+    | _ -> coda_same_type e (type_first e left) (type_first e right)
+
+let coda_same_prod :=
+  | (e : bytes) (left right : u32) : bool -> match true with
+    | _ when opposite (component_label e left = component_label e right) -> false
+    | _ when opposite (coda_same_type e (type_first e left) (type_first e right)) ->
+      false
+    | _ when type_second e left = 0 -> type_second e right = 0
+    | _ -> coda_same_type e (type_second e left) (type_second e right)

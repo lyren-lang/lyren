@@ -82,12 +82,12 @@ refusal line (`unsupported <reason>@<offset>`) with no partial JSON on stdout.
 | `&&`, `\|\|` | Short-circuiting `switch` and join block |
 | `match` | Sorted Wire v1 `switch` for unguarded `bool`/`i32` literals and `option`/`result`/sum tags with plain payloads; sequential tests for guards, `i64`/`u64` literals, tuples/records, and nested patterns |
 | `log e` | Plain string literals (single-line, multiline, raw) emit direct Wire v1 `write` actions without flat memory; interpolated and dynamic `string` values call `rt_str_log`, matching `next_observe` (`print_spelled`) + `\n` |
-| Direct calls, pipelines (`\|>`), tail calls | `call` and `tail` (preserving constant stack for self and mutual recursion, including fallible functions sharing the same error type) |
-| Catchable `fail e`, `with attempt (e)`, `with (attempt E) (e)`, `let _ := with attempt;`, `x?` | Explicit Wire v1 tagged return values and edges matching `result B E` `(i32 ok_tag, <B words>, <E words>)` (`1` = `ok`, `0` = `err`) — never traps for catchable user failures |
+| Direct calls, pipelines (`\|>`), tail calls | `call` and `tail` (preserving constant stack for self and mutual recursion, including fallible functions sharing the same failure row in the same order) |
+| Catchable `fail e`, `with attempt (e)`, `with (attempt E) (e)`, `let _ := with attempt;`, `x?` | Explicit Wire v1 tagged return values and edges: `(i32 tag, <B>, <E>)` with `1` = ok / `0` = err for single-failure functions, and `(i32 tag, <B>, <E_0>, ..., <E_{k-1}>)` with `0` = ok / `1..k` = err for multi-failure functions (up to 16 distinct payload types); `with attempt` over multiple failures injects into the canonical right-nested `(E1 \| (E2 \| ...))` sum, while `with (attempt E)` catches only `E` and propagates other failures outward — never traps for catchable user failures |
 | Explicit integer conversions (`u8 x`, `i64 y`, ...) | `wrap`, `extend_u`, `extend_s` or identity |
 | Multi-module units | Earlier closed modules lower as mangled internal helpers in one Wire v1 module; only the final module exports `{pub}` and `main` |
 | `main : () -> exit` in Program mode (`let exit := ( \| success \| failure u8 )`) | Coda [F0](../../coda/graph/imports.md#services-of-the-process) `["start", "exit"]` import (`rt_exit`) with `success` -> `0` and `failure c` -> `c`; prints no `value ...\n` line, omits `"memory"` when pure/`log`-only, and runs on all six Linux targets and WASI Preview 1 (`compile_wasi`) |
-| Effects | Pure, `log`, `state` (including `state r`), `diverge`, `alloc`, `sync`, single-payload catchable `fail E` (any supported value type), and built-in trap failures `fail zero_divisor`, `fail invalid_shift`, `fail bounds`, `fail oom` (any uncaught `fail` on `main` is refused in Program mode; catching built-in trap failures with `attempt` is refused) |
+| Effects | Pure, `log`, `state` (including `state r`), `diverge`, `alloc`, `sync`, single- and multi-payload catchable `fail E_1, ..., fail E_k` (up to 16 distinct supported payload types), and built-in trap failures `fail zero_divisor`, `fail invalid_shift`, `fail bounds`, `fail oom` (any uncaught `fail` on `main` is refused in Program mode; catching built-in trap failures with `attempt` is refused) |
 
 All `{pub}` declarations (and `main` if declared) of the final module are exported.
 Exported names must satisfy the Wire v1 name rule `^[a-z][a-z_0-9]{0,95}$`. Private
@@ -148,36 +148,39 @@ still refuses `"data"` as `unsupported data`). These forms are left out:
     and plain-literal `log "..."`.
 17. [adts.lyr](adts.lyr) lowers zero fillers, `option`, `result`, sums,
     records (with default initializers), projections and pattern classification.
-18. [effects.lyr](effects.lyr) lowers single-payload catchable `fail e`,
-    `with attempt` / `with (attempt E)` / `let _ := with attempt;`, `x?`, and
-    tagged-return calling/propagation conventions.
-19. [matches.lyr](matches.lyr) lowers patterns and `match` expressions.
-20. [closures.lyr](closures.lyr) collects captures and lowers lambdas, first-class
+18. [effects_rows.lyr](effects_rows.lyr) validates and collects catchable
+    multi-failure rows, checks `(E1 | E2)` union membership, and implements
+    structural type equality.
+19. [effects.lyr](effects.lyr) lowers single- and multi-payload catchable
+    `fail e`, `with attempt` / `with (attempt E)` / `let _ := with attempt;`,
+    `x?`, and tagged-return calling/propagation conventions.
+20. [matches.lyr](matches.lyr) lowers patterns and `match` expressions.
+21. [closures.lyr](closures.lyr) collects captures and lowers lambdas, first-class
     function references, partial/over-applications, and closure dispatch calls.
-21. [closure_emit.lyr](closure_emit.lyr) emits lifted `cl_<id>` closures,
+22. [closure_emit.lyr](closure_emit.lyr) emits lifted `cl_<id>` closures,
     partial-application wrappers, and `cl_apply_<d>` dispatchers.
-22. [refs.lyr](refs.lyr) interns Coda P2 `["fn", ...]` signatures and emits
+23. [refs.lyr](refs.lyr) interns Coda P2 `["fn", ...]` signatures and emits
     `ref` / `call_ref` / `tail_ref` indirect calls, declaration trampolines,
     and `cl_trap_<k>` placeholder functions.
-23. [ref_plan.lyr](ref_plan.lyr) runs the pre-pass P2 eligibility analysis over
+24. [ref_plan.lyr](ref_plan.lyr) runs the pre-pass P2 eligibility analysis over
     exports, flat-memory containers, captures, and curried arities.
-24. [expressions.lyr](expressions.lyr) lowers expressions, sequences, `let`
+25. [expressions.lyr](expressions.lyr) lowers expressions, sequences, `let`
     bindings, tuples, calls and tail calls.
-25. [unions.lyr](unions.lyr) lowers anonymous sums `(a | b)` (`inl`/`inr`),
+26. [unions.lyr](unions.lyr) lowers anonymous sums `(a | b)` (`inl`/`inr`),
     copies of values that hold flat-memory arrays, and nominal types with
     constructor clauses.
-26. [program_print.lyr](program_print.lyr) checks printable Program-mode types
+27. [program_print.lyr](program_print.lyr) checks printable Program-mode types
     and emits CFG/SSA value-printing IR for scalars (including `f32`/`f64`),
     `string`/`str`, tuples, labeled products, `new t` (including constructor
     clauses), records, record families, `option`, `result`, `(a | b)`, and copy
     sums.
-27. [float_rt.lyr](float_rt.lyr) emits on-demand memory-free Wire v1 `rt_f32`
+28. [float_rt.lyr](float_rt.lyr) emits on-demand memory-free Wire v1 `rt_f32`
     and `rt_f64` formatting helpers for Program mode.
-28. [host.lyr](host.lyr) emits Coda F0 `["start", "exit"]` process service
+29. [host.lyr](host.lyr) emits Coda F0 `["start", "exit"]` process service
     imports and the `main : () -> exit` wrapper body for Program mode.
-29. [program.lyr](program.lyr) implements Program mode (`P`), entry validation,
+30. [program.lyr](program.lyr) implements Program mode (`P`), entry validation,
     and Wire v1 runtime helper and `main` wrapper emission.
-30. [main.lyr](main.lyr) is the filter entry point.
+31. [main.lyr](main.lyr) is the filter entry point.
 
 [properties.lyr](properties.lyr) comes before the builder. It lists what this filter
 relies on beyond a form. A node, a builtin, a type or an effect that it does not know is
