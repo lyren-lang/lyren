@@ -584,7 +584,7 @@ next source. The filter prints `L<reason>@<offset>` and traps.
 | --- | --- |
 | 1 | 131,071 source bytes. The filter stops reading one byte past it. |
 | 2 | 32,768 tokens, including the end token and the signs that a block adds |
-| 3 | 32,760 nodes |
+| 3 | 32,760 nodes, with those that the [checker](../elaborate/README.md) adds |
 | 4 | 32 nested expression, operand and hole levels |
 | 5 | 1,024 missing and error nodes |
 | 6 | 4 loop steps per token, the tokens of every hole included, plus 64 |
