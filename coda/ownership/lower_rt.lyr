@@ -1,0 +1,297 @@
+// Wire v1 JSON writing helpers and flat-memory owned runtime helper functions
+// (f2_rt_frame_enter, f2_rt_alloc, f2_rt_free).
+let env.package.ownership.cells
+
+let env.package.ownership.text
+
+let env.package.ownership.names
+
+let env.package.ownership.lower_plan
+
+let {pub} signed :=
+  | (n : u32) : u32 -> match n < 2147483648 with
+    | true  -> text.decimal n
+    | false -> (
+      let _ := write 45;
+      text.decimal (0 - n)
+    )
+
+let {pub} quoted :=
+  | (s : bytes) : u32 -> (
+    let _ := write 34;
+    let _ := text.show s;
+    write 34
+  )
+
+let {pub} fn_name :=
+  | (b : bytes) (id : u32) : u32 -> (
+    let _ := write 34;
+    let _ := names.print b id;
+    write 34
+  )
+
+let {pub} rt_name :=
+  | (b stem : bytes) : u32 -> (
+    let suf := cells.load4 b lower_plan.p_rt_suffix;
+    let _   := write 34;
+    let _   := text.show stem;
+    let _   := match suf with
+      | 0 -> 0
+      | _ -> (
+        let _ := write 95;
+        text.decimal suf
+      );
+    write 34
+  )
+
+let {pub} type_json :=
+  | (ty : u32) : u32 -> match ty with
+    | 0 -> quoted "i32"
+    | 1 -> quoted "i64"
+    | 2 -> quoted "f32"
+    | _ -> quoted "f64"
+
+// Separate instructions in a block body and allocate the next Wire v1 value ID.
+let {pub} open_body_inst :=
+  | (b : bytes) : u32 -> (
+    let cnt := cells.load4 b lower_plan.f_body_count;
+    let _   := match cnt with
+      | 0 -> 0
+      | _ -> write 44;
+    cells.store4 b lower_plan.f_body_count (cnt + 1)
+  )
+
+let {pub} fresh_val :=
+  | (b : bytes) : u32 -> (
+    let v := cells.load4 b lower_plan.f_next_val;
+    let _ := cells.store4 b lower_plan.f_next_val (v + 1);
+    v
+  )
+
+let {pub} emit_const_i32 :=
+  | (b : bytes) (n : u32) : u32 -> (
+    let _ := open_body_inst b;
+    let _ := text.show "[\"const\",\"i32\",";
+    let _ := signed n;
+    let _ := write 93;
+    fresh_val b
+  )
+
+let {pub} emit_const_i64 :=
+  | (b : bytes) (lo hi : u32) : u32 -> (
+    let _ := open_body_inst b;
+    let _ := text.show "[\"const\",\"i64\",";
+    let _ := signed lo;
+    let _ := write 44;
+    let _ := signed hi;
+    let _ := write 93;
+    fresh_val b
+  )
+
+let {pub} emit_const_zero :=
+  | (b : bytes) (ty : u32) : u32 -> match ty with
+    | 0 -> emit_const_i32 b 0
+    | 1 -> emit_const_i64 b 0 0
+    | 2 -> (
+      let _ := open_body_inst b;
+      let _ := text.show "[\"const\",\"f32\",0]";
+      fresh_val b
+    )
+    | _ -> (
+      let _ := open_body_inst b;
+      let _ := text.show "[\"const\",\"f64\",0,0]";
+      fresh_val b
+    )
+
+let {pub} emit_unary :=
+  | (b op : bytes) (a : u32) : u32 -> (
+    let _ := open_body_inst b;
+    let _ := write 91;
+    let _ := quoted op;
+    let _ := write 44;
+    let _ := text.decimal a;
+    let _ := write 93;
+    fresh_val b
+  )
+
+let {pub} emit_binary :=
+  | (b op : bytes) (a c : u32) : u32 -> (
+    let _ := open_body_inst b;
+    let _ := write 91;
+    let _ := quoted op;
+    let _ := write 44;
+    let _ := text.decimal a;
+    let _ := write 44;
+    let _ := text.decimal c;
+    let _ := write 93;
+    fresh_val b
+  )
+
+let {pub} emit_act1 :=
+  | (b op : bytes) (a : u32) : u32 -> (
+    let _ := open_body_inst b;
+    let _ := write 91;
+    let _ := quoted op;
+    let _ := write 44;
+    let _ := text.decimal a;
+    write 93
+  )
+
+let {pub} emit_act2 :=
+  | (b op : bytes) (a c : u32) : u32 -> (
+    let _ := open_body_inst b;
+    let _ := write 91;
+    let _ := quoted op;
+    let _ := write 44;
+    let _ := text.decimal a;
+    let _ := write 44;
+    let _ := text.decimal c;
+    write 93
+  )
+
+let {pub} emit_act3 :=
+  | (b op : bytes) (a c d : u32) : u32 -> (
+    let _ := open_body_inst b;
+    let _ := write 91;
+    let _ := quoted op;
+    let _ := write 44;
+    let _ := text.decimal a;
+    let _ := write 44;
+    let _ := text.decimal c;
+    let _ := write 44;
+    let _ := text.decimal d;
+    write 93
+  )
+
+// Emit all needed owned-memory runtime helpers behind the user functions.
+let {pub} emit_helpers :=
+  | (b : bytes) : u32 -> (
+    let _ := match cells.load4 b lower_plan.p_need_frame with
+      | 0 -> 0
+      | _ -> emit_frame_enter b;
+    match cells.load4 b lower_plan.p_need_alloc with
+      | 0 -> 0
+      | _ -> (
+        let _ := emit_alloc b;
+        emit_free b
+      )
+  )
+
+// f2_rt_frame_enter(sz: i32, al: i32) -> (saved_sp: i32, frame_base: i32)
+let emit_frame_enter :=
+  | (b : bytes) : u32 -> (
+    let base := cells.load4 b lower_plan.p_rt_base;
+    let sp_a := base;
+    let s_in := base + 16;
+    let s_en := base + 65520;
+    let _    := text.show ",\n  {\"name\":";
+    let _    := rt_name b "f2_rt_frame_enter";
+    let _    := text.show ",\"results\":[\"i32\",\"i32\"],\"blocks\":[\n";
+    let _    := text.show "    {\"args\":[\"i32\",\"i32\"],\"body\":[";
+    let _    := text.show "[\"const\",\"i32\",";
+    let _    := signed sp_a;
+    let _    := text.show "],[\"load32\",2]],\"end\":[\"switch\",3,[[0,1]],[2,3]]},\n";
+    let _    := text.show "    {\"args\":[],\"body\":[[\"const\",\"i32\",";
+    let _    := signed s_in;
+    let _    := text.show "]],\"end\":[\"jump\",[2,4]]},\n";
+    let _    := text.show "    {\"args\":[\"i32\"],\"body\":[";
+    let _    := text.show "[\"const\",\"i32\",1],[\"sub\",1,6],[\"add\",5,7],";
+    let _    := text.show "[\"const\",\"i32\",-1],[\"xor\",7,9],[\"and\",8,10],";
+    let _    := text.show "[\"const\",\"i32\",0],[\"lt_u\",11,5],[\"eq\",13,12],";
+    let _    := text.show "[\"check\",14],[\"const\",\"i32\",";
+    let _    := signed (s_en + 1);
+    let _    := text.show "],[\"lt_u\",11,15],[\"check\",16],[\"const\",\"i32\",";
+    let _    := signed s_en;
+    let _    := text.show "],[\"sub\",17,11],[\"add\",18,6],[\"lt_u\",0,19],";
+    let _    := text.show "[\"check\",20],[\"add\",11,0],[\"store32\",2,21]],";
+    text.show "\"end\":[\"return\",5,11]}\n  ]}"
+  )
+
+// f2_rt_alloc(sz: i64, al: i32) -> (ok: i32, ptr: i32)
+let emit_alloc :=
+  | (b : bytes) : u32 -> (
+    let base := cells.load4 b lower_plan.p_rt_base;
+    let hp_a := base + 4;
+    let fl_a := base + 8;
+    let h_in := base + 65536;
+    let h_en := base + 131072;
+    let _    := text.show ",\n  {\"name\":";
+    let _    := rt_name b "f2_rt_alloc";
+    let _    := text.show ",\"results\":[\"i32\",\"i32\"],\"blocks\":[\n";
+    let _    := emit_alloc_head fl_a;
+    emit_alloc_tail hp_a h_in h_en
+  )
+
+let emit_alloc_head :=
+  | (fl_a : u32) : u32 -> (
+    let _ := text.show "    {\"args\":[\"i64\",\"i32\"],\"body\":[";
+    let _ := text.show "[\"const\",\"i64\",65537,0],[\"lt_u\",0,2],";
+    let _ := text.show "[\"const\",\"i32\",65537],[\"lt_u\",1,4],[\"and\",3,5]],";
+    let _ := text.show "\"end\":[\"switch\",6,[[0,9]],[1]]},\n";
+    let _ := text.show "    {\"args\":[],\"body\":[[\"wrap\",0],[\"const\",\"i32\",4],";
+    let _ := text.show "[\"lt_u\",7,8]],\"end\":[\"switch\",9,[[0,2,7]],[2,8]]},\n";
+    let _ := text.show "    {\"args\":[\"i32\"],\"body\":[[\"lt_u\",1,8]],";
+    let _ := text.show "\"end\":[\"switch\",11,[[0,3,1]],[3,8]]},\n";
+    let _ := text.show "    {\"args\":[\"i32\"],\"body\":[[\"const\",\"i32\",1],";
+    let _ := text.show "[\"sub\",1,13],[\"sub\",12,13],[\"const\",\"i32\",";
+    let _ := signed fl_a;
+    let _ := text.show "],[\"load32\",16],[\"const\",\"i32\",0]],";
+    let _ := text.show "\"end\":[\"jump\",[4,18,17]]},\n";
+    let _ := text.show "    {\"args\":[\"i32\",\"i32\"],\"body\":[],";
+    let _ := text.show "\"end\":[\"switch\",20,[[0,7]],[5]]},\n";
+    let _ := text.show "    {\"args\":[],\"body\":[[\"const\",\"i32\",8],";
+    let _ := text.show "[\"sub\",20,21],[\"load32\",22],[\"add\",23,13],";
+    let _ := text.show "[\"lt_u\",10,24],[\"and\",20,14],[\"eq\",26,18],";
+    let _ := text.show "[\"and\",25,27],[\"load32\",20]],";
+    let _ := text.show "\"end\":[\"switch\",28,[[0,4,20,29]],[6]]},\n";
+    text.show "    {\"args\":[],\"body\":[],\"end\":[\"switch\",19,[[0,10]],[11]]},\n"
+  )
+
+let emit_alloc_tail :=
+  | (hp_a h_in h_en : u32) : u32 -> (
+    let _ := text.show "    {\"args\":[],\"body\":[[\"const\",\"i32\",";
+    let _ := signed hp_a;
+    let _ := text.show "],[\"load32\",30],[\"const\",\"i32\",";
+    let _ := signed h_in;
+    let _ := text.show "]],\"end\":[\"switch\",31,[[0,8,32]],[8,31]]},\n";
+    let _ := text.show "    {\"args\":[\"i32\"],\"body\":[[\"const\",\"i32\",8],";
+    let _ := text.show "[\"add\",33,34],[\"add\",35,15],[\"const\",\"i32\",-1],";
+    let _ := text.show "[\"xor\",15,37],[\"and\",36,38],[\"lt_u\",39,35],";
+    let _ := text.show "[\"eq\",40,18],[\"const\",\"i32\",";
+    let _ := signed (h_en + 1);
+    let _ := text.show "],[\"lt_u\",39,42],[\"and\",41,43]],";
+    let _ := text.show "\"end\":[\"switch\",44,[[0,9]],[12]]},\n";
+    let _ := text.show "    {\"args\":[],\"body\":[[\"const\",\"i32\",0]],";
+    let _ := text.show "\"end\":[\"return\",45,45]},\n";
+    let _ := text.show "    {\"args\":[],\"body\":[[\"store32\",16,29]],";
+    let _ := text.show "\"end\":[\"return\",13,20]},\n";
+    let _ := text.show "    {\"args\":[],\"body\":[[\"store32\",19,29]],";
+    let _ := text.show "\"end\":[\"return\",13,20]},\n";
+    let _ := text.show "    {\"args\":[],\"body\":[[\"const\",\"i32\",";
+    let _ := signed h_en;
+    let _ := text.show "],[\"sub\",46,39],[\"add\",47,13],[\"lt_u\",10,48]],";
+    let _ := text.show "\"end\":[\"switch\",49,[[0,9]],[13]]},\n";
+    let _ := text.show "    {\"args\":[],\"body\":[[\"sub\",39,34],";
+    let _ := text.show "[\"store32\",50,10],";
+    let _ := text.show "[\"add\",39,10],[\"store32\",30,51]],";
+    text.show "\"end\":[\"return\",13,39]}\n  ]}"
+  )
+
+// f2_rt_free(ptr: i32) -> ()
+let emit_free :=
+  | (b : bytes) : u32 -> (
+    let base := cells.load4 b lower_plan.p_rt_base;
+    let fl_a := base + 8;
+    let h_in := base + 65536;
+    let _    := text.show ",\n  {\"name\":";
+    let _    := rt_name b "f2_rt_free";
+    let _    := text.show ",\"results\":[],\"blocks\":[\n";
+    let _    := text.show "    {\"args\":[\"i32\"],\"body\":[[\"const\",\"i32\",";
+    let _    := signed h_in;
+    let _    := text.show "],[\"lt_u\",0,1]],\"end\":[\"switch\",2,[[0,1]],[2]]},\n";
+    let _    := text.show "    {\"args\":[],\"body\":[[\"const\",\"i32\",";
+    let _    := signed fl_a;
+    let _    := text.show "],[\"load32\",3],[\"store32\",0,4],[\"store32\",3,0]],";
+    let _    := text.show "\"end\":[\"return\"]},\n";
+    text.show "    {\"args\":[],\"body\":[],\"end\":[\"return\"]}\n  ]}"
+  )

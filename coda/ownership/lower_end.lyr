@@ -1,0 +1,325 @@
+// Lowering of F2 block endings (return, return_as, jump, switch, tail, trap,
+// alloc and invoke) to Wire v1 JSON with frame restoration and slot threading.
+let env.package.ownership.cells
+
+let env.package.ownership.text
+
+let env.package.ownership.types
+
+let env.package.ownership.code
+
+let env.package.ownership.flow
+
+let env.package.ownership.lower_plan
+
+let env.package.ownership.lower_rt
+
+let env.package.ownership.lower_inst
+
+// Emit pre-ending body setup instructions, close `body`, and emit `"end":...`.
+let {pub} lower_ending :=
+  | (b : bytes) (fn_at blk end_a : u32) : u32 -> match code.op_of b end_a with
+    | 22 -> lower_return b blk end_a
+    | 57 -> lower_return_as b fn_at blk end_a
+    | 23 -> lower_jump b end_a
+    | 24 -> lower_switch b end_a
+    | 25 -> lower_tail b blk end_a
+    | 26 -> text.show "],\"end\":[\"trap\"]"
+    | 56 -> lower_alloc b end_a
+    | _  -> lower_invoke b end_a
+
+let emit_restore_sp :=
+  | (b : bytes) (blk : u32) : u32 -> match cells.load4 b lower_plan.f_has_frame with
+    | 0 -> 0
+    | _ -> match flow.rpo b blk with
+      | 0 -> 0
+      | _ -> (
+        let base := cells.load4 b lower_plan.p_rt_base;
+        let addr := lower_rt.emit_const_i32 b base;
+        let sp   := cells.load4 b lower_plan.f_saved_sp;
+        lower_rt.emit_act2 b "store32" addr sp
+      )
+
+let lower_return :=
+  | (b : bytes) (blk end_a : u32) : u32 -> (
+    let _ := emit_restore_sp b blk;
+    let _ := text.show "],\"end\":[\"return\"";
+    let _ := lower_inst.emit_mapped_list b (end_a + 2);
+    write 93
+  )
+
+let lower_return_as :=
+  | (b : bytes) (fn_at blk end_a : u32) : u32 -> (
+    let _               := emit_restore_sp b blk;
+    let res_at          := code.fn_results fn_at;
+    let k               := cells.load b (end_a + 2);
+    let (c0, c1, c2, c3) := lower_plan.outcome_pool b res_at;
+    let total           := 1 + c0 + c1 + c2 + c3;
+    let _               := clear_ret_pool b 0 total;
+    let tag_v           := lower_rt.emit_const_i32 b k;
+    let _               := set_pool b 0 tag_v;
+    let out_l           := code.outcome_list b res_at k;
+    let _               := fill_outcome_vals b (out_l + 2) (end_a + 6)
+      (cells.load b out_l) 1 (1 + c0) (1 + c0 + c1) (1 + c0 + c1 + c2);
+    let _               := fill_pool_zeros b 1 c0 0;
+    let _               := fill_pool_zeros b (1 + c0) c1 1;
+    let _               := fill_pool_zeros b (1 + c0 + c1) c2 2;
+    let _               := fill_pool_zeros b (1 + c0 + c1 + c2) c3 3;
+    let _               := text.show "],\"end\":[\"return\"";
+    let _               := emit_pool_ops b 0 total;
+    write 93
+  )
+
+let set_pool :=
+  | (b : bytes) (i v : u32) : u32 ->
+    cells.store b (lower_plan.ret_pool_tab + i * 2) v
+
+let get_pool :=
+  | (b : bytes) (i : u32) : u32 ->
+    cells.load b (lower_plan.ret_pool_tab + i * 2)
+
+let clear_ret_pool :=
+  | (b : bytes) (i n : u32) : u32 -> match i = n with
+    | true  -> 0
+    | false -> (
+      let _ := set_pool b i lower_plan.no_val;
+      clear_ret_pool b (i + 1) n
+    )
+
+let fill_outcome_vals :=
+  | (b : bytes) (t_at v_at left o0 o1 o2 o3 : u32) : u32 -> match left with
+    | 0 -> 0
+    | _ -> (
+      let t := cells.load b t_at;
+      match types.is_linear b t with
+        | true  -> fill_outcome_vals b (t_at + 2) (v_at + 2) (left - 1) o0 o1 o2 o3
+        | false -> (
+          let mv := cells.load b v_at |> lower_plan.val_map b;
+          match lower_plan.wire_type b t with
+            | 0 -> (
+              let _ := set_pool b o0 mv;
+              fill_outcome_vals b (t_at + 2) (v_at + 2) (left - 1) (o0 + 1) o1 o2 o3
+            )
+            | 1 -> (
+              let _ := set_pool b o1 mv;
+              fill_outcome_vals b (t_at + 2) (v_at + 2) (left - 1) o0 (o1 + 1) o2 o3
+            )
+            | 2 -> (
+              let _ := set_pool b o2 mv;
+              fill_outcome_vals b (t_at + 2) (v_at + 2) (left - 1) o0 o1 (o2 + 1) o3
+            )
+            | _ -> (
+              let _ := set_pool b o3 mv;
+              fill_outcome_vals b (t_at + 2) (v_at + 2) (left - 1) o0 o1 o2 (o3 + 1)
+            )
+        )
+    )
+
+let fill_pool_zeros :=
+  | (b : bytes) (base count ty : u32) : u32 -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := match get_pool b base = lower_plan.no_val with
+        | false -> 0
+        | true  -> lower_rt.emit_const_zero b ty |> set_pool b base;
+      fill_pool_zeros b (base + 1) (count - 1) ty
+    )
+
+let emit_pool_ops :=
+  | (b : bytes) (i n : u32) : u32 -> match i = n with
+    | true  -> 0
+    | false -> (
+      let _ := write 44;
+      let _ := get_pool b i |> text.decimal;
+      emit_pool_ops b (i + 1) n
+    )
+
+let lower_jump :=
+  | (b : bytes) (end_a : u32) : u32 -> (
+    let _ := text.show "],\"end\":[\"jump\",";
+    let _ := emit_edge b (end_a + 2);
+    write 93
+  )
+
+let lower_switch :=
+  | (b : bytes) (end_a : u32) : u32 -> (
+    let key := cells.load b (end_a + 2) |> lower_plan.val_map b;
+    let cnt := cells.load b (end_a + 4);
+    let _   := text.show "],\"end\":[\"switch\",";
+    let _   := text.decimal key;
+    let _   := text.show ",[";
+    let def := emit_switch_cases b (end_a + 6) cnt 0;
+    let _   := text.show "],";
+    let _   := emit_edge b def;
+    write 93
+  )
+
+let emit_switch_cases :=
+  | (b : bytes) (at left k : u32) : u32 -> match left with
+    | 0 -> at
+    | _ -> (
+      let _ := match k with
+        | 0 -> 0
+        | _ -> write 44;
+      let _ := write 91;
+      let _ := cells.load4 b at |> lower_rt.signed;
+      let _ := write 44;
+      let _ := emit_edge_inner b (at + 4);
+      let _ := write 93;
+      emit_switch_cases b (code.after_edge b (at + 4)) (left - 1) 1
+    )
+
+let emit_edge :=
+  | (b : bytes) (edge : u32) : u32 -> (
+    let _ := write 91;
+    let _ := emit_edge_inner b edge;
+    write 93
+  )
+
+let emit_edge_inner :=
+  | (b : bytes) (edge : u32) : u32 -> (
+    let target := code.edge_target b edge;
+    let _      := text.decimal target;
+    let _      := code.edge_args edge |> lower_inst.emit_mapped_list b;
+    emit_slot_edge_args b target 0 (cells.load4 b lower_plan.f_slot_count)
+  )
+
+let emit_slot_edge_args :=
+  | (b : bytes) (target k sc : u32) : u32 -> match k = sc with
+    | true  -> 0
+    | false -> (
+      let _ := match lower_plan.slot_status b k = lower_plan.st_multi with
+        | false -> 0
+        | true  -> match lower_plan.strictly_dom b (lower_plan.slot_blk b k) target with
+          | false -> 0
+          | true  -> (
+            let _ := write 44;
+            lower_plan.slot_cur_val b k |> text.decimal
+          );
+      emit_slot_edge_args b target (k + 1) sc
+    )
+
+let lower_tail :=
+  | (b : bytes) (blk end_a : u32) : u32 -> (
+    let _       := emit_restore_sp b blk;
+    let name_id := cells.load b (end_a + 2);
+    let _       := text.show "],\"end\":[\"tail\",";
+    let _       := lower_rt.fn_name b name_id;
+    let _       := lower_inst.emit_mapped_list b (end_a + 4);
+    write 93
+  )
+
+let lower_alloc :=
+  | (b : bytes) (end_a : u32) : u32 -> (
+    let sz   := cells.load  b (end_a + 2) |> lower_plan.val_map b;
+    let al   := cells.load4 b (end_a + 4);
+    let ok_e := end_a + 10;
+    let fl_e := code.after_edge b ok_e;
+    let alc  := lower_rt.emit_const_i32 b al;
+    let _    := lower_rt.open_body_inst b;
+    let _    := text.show "[\"call\",";
+    let _    := lower_rt.rt_name b "f2_rt_alloc";
+    let _    := write 44;
+    let _    := text.decimal sz;
+    let _    := write 44;
+    let _    := text.decimal alc;
+    let _    := write 93;
+    let ok_v := lower_rt.fresh_val b;
+    let pv   := lower_rt.fresh_val b;
+    let _    := text.show "],\"end\":[\"switch\",";
+    let _    := text.decimal ok_v;
+    let _    := text.show ",[[0,";
+    let _    := emit_edge_inner b fl_e;
+    let _    := text.show "]],[";
+    let ok_t := code.edge_target b ok_e;
+    let _    := text.decimal ok_t;
+    let _    := code.edge_args ok_e |> lower_inst.emit_mapped_list b;
+    let _    := write 44;
+    let _    := text.decimal pv;
+    let _    := emit_slot_edge_args b ok_t 0 (cells.load4 b lower_plan.f_slot_count);
+    text.show "]]"
+  )
+
+let lower_invoke :=
+  | (b : bytes) (end_a : u32) : u32 -> (
+    let name_id          := cells.load b (end_a + 2);
+    let args_l           := end_a + 4;
+    let e_slot           := code.after_list b args_l;
+    let n_out            := cells.load b e_slot;
+    let res_at           := code.callee_results b name_id;
+    let (c0, c1, c2, c3) := lower_plan.outcome_pool b res_at;
+    let total            := 1 + c0 + c1 + c2 + c3;
+    let _                := lower_rt.open_body_inst b;
+    let _                := text.show "[\"call\",";
+    let _                := lower_rt.fn_name b name_id;
+    let _                := lower_inst.emit_mapped_list b args_l;
+    let _                := write 93;
+    let base_v           := cells.load4 b lower_plan.f_next_val;
+    let _                := cells.store4 b lower_plan.f_next_val (base_v + total);
+    let _                := text.show "],\"end\":[\"switch\",";
+    let _                := text.decimal base_v;
+    let _                := text.show ",[";
+    let last_e           := emit_invoke_cases b res_at (e_slot + 2) 0 (n_out - 1)
+      base_v (1 + c0) (1 + c0 + c1) (1 + c0 + c1 + c2);
+    let _                := text.show "],[";
+    let _                := emit_invoke_edge b res_at last_e (n_out - 1)
+      base_v (1 + c0) (1 + c0 + c1) (1 + c0 + c1 + c2);
+    text.show "]]"
+  )
+
+let emit_invoke_cases :=
+  | (b : bytes) (res_at edge k stop base_v o1 o2 o3 : u32) : u32 ->
+    match k = stop with
+      | true  -> edge
+      | false -> (
+        let _ := match k with
+          | 0 -> 0
+          | _ -> write 44;
+        let _ := write 91;
+        let _ := text.decimal k;
+        let _ := write 44;
+        let _ := emit_invoke_edge b res_at edge k base_v o1 o2 o3;
+        let _ := write 93;
+        emit_invoke_cases b res_at (code.after_edge b edge) (k + 1) stop
+          base_v o1 o2 o3
+      )
+
+let emit_invoke_edge :=
+  | (b : bytes) (res_at edge k base_v o1 o2 o3 : u32) : u32 -> (
+    let target := code.edge_target b edge;
+    let _      := text.decimal target;
+    let _      := code.edge_args edge |> lower_inst.emit_mapped_list b;
+    let out_l  := code.outcome_list b res_at k;
+    let _      := emit_outcome_extract b (out_l + 2) (code.after_list b out_l)
+      (base_v + 1) (base_v + o1) (base_v + o2) (base_v + o3);
+    emit_slot_edge_args b target 0 (cells.load4 b lower_plan.f_slot_count)
+  )
+
+let emit_outcome_extract :=
+  | (b : bytes) (at stop v0 v1 v2 v3 : u32) : u32 -> match at = stop with
+    | true  -> 0
+    | false -> (
+      let t := cells.load b at;
+      match types.is_linear b t with
+        | true  -> emit_outcome_extract b (at + 2) stop v0 v1 v2 v3
+        | false -> (
+          let _ := write 44;
+          match lower_plan.wire_type b t with
+            | 0 -> (
+              let _ := text.decimal v0;
+              emit_outcome_extract b (at + 2) stop (v0 + 1) v1 v2 v3
+            )
+            | 1 -> (
+              let _ := text.decimal v1;
+              emit_outcome_extract b (at + 2) stop v0 (v1 + 1) v2 v3
+            )
+            | 2 -> (
+              let _ := text.decimal v2;
+              emit_outcome_extract b (at + 2) stop v0 v1 (v2 + 1) v3
+            )
+            | _ -> (
+              let _ := text.decimal v3;
+              emit_outcome_extract b (at + 2) stop v0 v1 v2 (v3 + 1)
+            )
+        )
+    )

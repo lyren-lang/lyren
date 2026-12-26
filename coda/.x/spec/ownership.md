@@ -7,8 +7,8 @@ The F2 design uses the [grant modes](memory.md#3-grants-states-and-owners),
 [split and join rules](memory.md#5-splitting-merging-and-joins) and
 [call loans](memory.md#6-lending-to-a-call) of the memory proposal.
 This defines verification obligations for that profile, implemented by the
-standalone [`coda/ownership`](../../ownership/README.md) verifier and
-object-tracking reference interpreter and exercised by
+standalone [`coda/ownership`](../../ownership/README.md) verifier,
+object-tracking reference interpreter and Wire v1 lowerer, and exercised by
 [Suite 82](../../../tests/compiler/coda/ownership/README.md).
 Wire v1 readers (`coda/graph`) must continue to reject unsupported forms.
 

@@ -1,7 +1,7 @@
-# Coda F2 owned-memory verifier and interpreter
+# Coda F2 owned-memory verifier, interpreter and lowerer
 
-Standalone verifier (`verify`) and reference interpreter (`evaluate`) for the
-proposed F2 owned-memory profile defined in
+Standalone verifier (`verify`), reference interpreter (`evaluate`) and Wire v1
+lowerer (`lower`) for the proposed F2 owned-memory profile defined in
 [ownership.md](../.x/spec/ownership.md), [memory.md](../.x/spec/memory.md),
 [instructions.md](../.x/spec/instructions.md#6-owned-memory) and
 [types.md](../.x/spec/types.md#31-grants-in-a-type).
@@ -14,9 +14,12 @@ untouched and continue to refuse every F2 form.
 ```sh
 lyr build //coda/ownership:verify --profile release
 lyr build //coda/ownership:evaluate --profile release
+lyr build //coda/ownership:lower --profile release
 .work/release/coda+ownership/verify < tests/compiler/coda/ownership/modules/f2_01_accept.json
 { echo '100 f2_01 42'; cat tests/compiler/coda/ownership/modules/f2_01_accept.json; } | \
   .work/release/coda+ownership/evaluate
+.work/release/coda+ownership/lower < tests/compiler/coda/ownership/modules/f2_01_accept.json | \
+  .work/release/coda+graph/verify
 ```
 
 A valid module exits `verify` with status `0` and silent stdout. A refused
@@ -78,6 +81,32 @@ FUEL[/UNITS][@ALLOCS] EXPORT [ARG...]
   `inconclusive fuel`, `inconclusive room`, or `inconclusive import`, plus
   `spent <n>` when `spend` units were consumed.
 
+## Wire v1 lowerer (`//coda/ownership:lower`)
+
+`lower` reads a single F2 module JSON from stdin, verifies it in full via
+`rules.module b 0` (refusing invalid modules with their exact `P`/`G`/`F`
+diagnostic and exit status `1`, or transformation pairs with `unsupported pair`
+and imports with `unsupported imports`), and emits valid Coda Wire v1 JSON on
+stdout:
+
+- **Zero-cost linear erasure**: erases every `state` and `own` parameter,
+  result and block/edge operand and drops `split`/`merge` completely, densely
+  renumbering SSA values in dominance order.
+- **Non-escaping scalar `slot` promotion (mem2reg)**: promotes dead,
+  single-block and loop/diamond multi-block non-escaping `slot`s accessed at a
+  uniform scalar width (`i8`/`i16`/`i32`/`i64`/`f32`/`f64`, with width masking
+  for `i8`/`i16`) directly into SSA values and block arguments. Modules whose
+  slots all promote away omit `"memory"` completely.
+- **Owned-memory flat-memory lowering**: non-promoted `slot`s lower to fixed
+  frame offsets allocated once in block 0 via `f2_rt_frame_enter` and reclaimed
+  on `return`/`return_as`/`tail`. `alloc`/`free` lower to a free-list + bump
+  heap allocator (`f2_rt_alloc`/`f2_rt_free`) above any existing flat memory,
+  branching cleanly to the `alloc` OOM edge on shortage and guarding original
+  flat-memory operations against reaching runtime pages.
+- **Multi-outcome lowering**: `["or", ...]` functions, `return_as`, `invoke`
+  and `tail` lower to `(i32 outcome_tag, <per-type pooled result slots...>)`
+  plus `switch` on `outcome_tag`.
+
 ## Files
 
 | File | Role |
@@ -94,7 +123,9 @@ FUEL[/UNITS][@ALLOCS] EXPORT [ARG...]
 | [rt_state.lyr](rt_state.lyr), [rt_num.lyr](rt_num.lyr) | Runtime arena layout, flat memory/stream/charge actions and Wire v1 integer arithmetic |
 | [rt_objs.lyr](rt_objs.lyr) | Runtime object table, monotonic generations, slot reuse, init bitmap and owned ops |
 | [rt_req.lyr](rt_req.lyr), [rt_run.lyr](rt_run.lyr) | Request parser, entry object synthesis, function linker and F2 stepping interpreter |
-| [verify_main.lyr](verify_main.lyr), [eval_main.lyr](eval_main.lyr) | `//coda/ownership:verify` and `//coda/ownership:evaluate` entry points |
+| [lower_plan.lyr](lower_plan.lyr), [lower_rt.lyr](lower_rt.lyr) | Slot promotion analysis, frame layout, outcome pooling and Wire v1 runtime helpers |
+| [lower_inst.lyr](lower_inst.lyr), [lower_end.lyr](lower_end.lyr), [lower_emit.lyr](lower_emit.lyr) | F2 instruction, ending and top-level Wire v1 JSON lowering |
+| [verify_main.lyr](verify_main.lyr), [eval_main.lyr](eval_main.lyr), [lower_main.lyr](lower_main.lyr) | `//coda/ownership:verify`, `evaluate` and `lower` entry points |
 
 See [Suite 82](../../tests/compiler/coda/ownership/README.md) for all 15
-`F2.01`–`F2.15` scenarios, runtime evaluation tables and mutant controls.
+`F2.01`–`F2.15` scenarios, runtime evaluation, lowering and mutant controls.

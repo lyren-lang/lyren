@@ -1,0 +1,465 @@
+// Lowering of F2 body instructions (core Wire v1, flat actions, charges and
+// owned-memory operations with scalar slot promotion and flat bounds guards).
+let env.package.ownership.cells
+
+let env.package.ownership.words
+
+let env.package.ownership.text
+
+let env.package.ownership.types
+
+let env.package.ownership.code
+
+let env.package.ownership.flow
+
+let env.package.ownership.check
+
+let env.package.ownership.lower_plan
+
+let env.package.ownership.lower_rt
+
+// Lower one F2 body instruction at `at` starting at F2 value `val`.
+// Returns the next F2 value index.
+let {pub} lower_inst :=
+  | (b : bytes) (blk at val : u32) : u32 -> (
+    let op := code.op_of b at;
+    match op with
+      | 0  -> lower_const b at val
+      | 21 -> lower_call b at val
+      | _ when words.is_pair op        -> lower_pair b op at val
+      | _ when words.is_single op      -> lower_single b op at val
+      | _ when words.is_flat_action op -> lower_flat b op at val
+      | _ when words.is_charge op      -> lower_charge b op at val
+      | _                              -> lower_owned b blk op at val
+  )
+
+let lower_const :=
+  | (b : bytes) (at val : u32) : u32 -> (
+    let ty := code.extra_of b at;
+    let lo := cells.load4 b (at + 2);
+    let _  := lower_rt.open_body_inst b;
+    let _  := text.show "[\"const\",";
+    let _  := lower_rt.type_json ty;
+    let _  := write 44;
+    let _  := lower_rt.signed lo;
+    let _  := match is_wide_type ty with
+      | false -> 0
+      | true  -> (
+        let _ := write 44;
+        cells.load4 b (at + 6) |> lower_rt.signed
+      );
+    let _  := write 93;
+    let nv := lower_rt.fresh_val b;
+    let _  := lower_plan.set_val_map b val nv;
+    val + 1
+  )
+
+let is_wide_type :=
+  | (ty : u32) : bool -> match ty = 1 with
+    | true  -> true
+    | false -> ty = 3
+
+let lower_pair :=
+  | (b : bytes) (op at val : u32) : u32 -> (
+    let a  := cells.load b (at + 2) |> lower_plan.val_map b;
+    let c  := cells.load b (at + 4) |> lower_plan.val_map b;
+    let nv := lower_rt.emit_binary b (pair_op_name op) a c;
+    let _  := lower_plan.set_val_map b val nv;
+    val + 1
+  )
+
+let pair_op_name :=
+  | (op : u32) : bytes -> match op with
+    | 1  -> "add"
+    | 2  -> "sub"
+    | 3  -> "mul"
+    | 4  -> "div_u"
+    | 5  -> "rem_u"
+    | 6  -> "div_s"
+    | 7  -> "rem_s"
+    | 8  -> "and"
+    | 9  -> "or"
+    | 10 -> "xor"
+    | 11 -> "shl"
+    | 12 -> "shr_u"
+    | 13 -> "shr_s"
+    | 14 -> "eq"
+    | 15 -> "ne"
+    | 16 -> "lt_u"
+    | _  -> "lt_s"
+
+let lower_single :=
+  | (b : bytes) (op at val : u32) : u32 -> (
+    let a  := cells.load b (at + 2) |> lower_plan.val_map b;
+    let nm := match op with
+      | 18 -> "wrap"
+      | 19 -> "extend_u"
+      | _  -> "extend_s";
+    let nv := lower_rt.emit_unary b nm a;
+    let _  := lower_plan.set_val_map b val nv;
+    val + 1
+  )
+
+let lower_call :=
+  | (b : bytes) (at val : u32) : u32 -> (
+    let name_id := cells.load b (at + 2);
+    let _       := lower_rt.open_body_inst b;
+    let _       := text.show "[\"call\",";
+    let _       := lower_rt.fn_name b name_id;
+    let _       := emit_mapped_list b (at + 4);
+    let _       := write 93;
+    let res_at  := code.callee_results b name_id;
+    let out_l   := code.outcome_list b res_at 0;
+    let n_res   := cells.load b out_l;
+    let _       := map_call_results b (out_l + 2) (code.after_list b out_l) val;
+    val + n_res
+  )
+
+// Emit comma-prefixed non-linear operands from a length-prefixed F2 value list.
+let {pub} emit_mapped_list :=
+  | (b : bytes) (list : u32) : u32 ->
+    emit_mapped_slice b (list + 2) (code.after_list b list)
+
+let emit_mapped_slice :=
+  | (b : bytes) (at stop : u32) : u32 -> match at = stop with
+    | true  -> 0
+    | false -> (
+      let v  := cells.load b at;
+      let t  := check.val_type b v;
+      let _  := match types.is_linear b t with
+        | true  -> 0
+        | false -> (
+          let _ := write 44;
+          lower_plan.val_map b v |> text.decimal
+        );
+      emit_mapped_slice b (at + 2) stop
+    )
+
+let map_call_results :=
+  | (b : bytes) (at stop val : u32) : u32 -> match at = stop with
+    | true  -> 0
+    | false -> (
+      let t := cells.load b at;
+      let _ := match types.is_linear b t with
+        | true  -> lower_plan.set_val_map b val lower_plan.no_val
+        | false -> lower_rt.fresh_val b |> lower_plan.set_val_map b val;
+      map_call_results b (at + 2) stop (val + 1)
+    )
+
+let lower_flat :=
+  | (b : bytes) (op at val : u32) : u32 -> (
+    let _   := match lower_plan.need_flat_guard b with
+      | true  -> guard_flat_op b op at
+      | false -> 0;
+    let cnt := code.flat_taken op;
+    let _   := lower_rt.open_body_inst b;
+    let _   := write 91;
+    let _   := flat_op_name op |> lower_rt.quoted;
+    let _   := emit_fixed_args b (at + 2) cnt;
+    let _   := write 93;
+    match code.flat_given op with
+      | 0 -> val
+      | _ -> (
+        let nv := lower_rt.fresh_val b;
+        let _  := lower_plan.set_val_map b val nv;
+        val + 1
+      )
+  )
+
+let emit_fixed_args :=
+  | (b : bytes) (at left : u32) : u32 -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := write 44;
+      let _ := cells.load b at |> lower_plan.val_map b |> text.decimal;
+      emit_fixed_args b (at + 2) (left - 1)
+    )
+
+let flat_op_name :=
+  | (op : u32) : bytes -> match op with
+    | 27 -> "load8"
+    | 28 -> "load32"
+    | 29 -> "read"
+    | 30 -> "room"
+    | 31 -> "check"
+    | 32 -> "write"
+    | 33 -> "store8"
+    | 34 -> "store32"
+    | 38 -> "load16"
+    | 39 -> "load64"
+    | 40 -> "store16"
+    | 41 -> "store64"
+    | 42 -> "copy"
+    | _  -> "fill"
+
+// Guard original flat-memory instructions against leaking into runtime pages.
+let guard_flat_op :=
+  | (b : bytes) (op at : u32) : u32 -> match op with
+    | 27 -> guard_flat_fixed b (arg_at b at 0) 1
+    | 33 -> guard_flat_fixed b (arg_at b at 0) 1
+    | 38 -> guard_flat_fixed b (arg_at b at 0) 2
+    | 40 -> guard_flat_fixed b (arg_at b at 0) 2
+    | 28 -> guard_flat_fixed b (arg_at b at 0) 4
+    | 34 -> guard_flat_fixed b (arg_at b at 0) 4
+    | 39 -> guard_flat_fixed b (arg_at b at 0) 8
+    | 41 -> guard_flat_fixed b (arg_at b at 0) 8
+    | 42 -> (
+      let n := arg_at b at 2;
+      let _ := guard_flat_dyn b (arg_at b at 0) n;
+      guard_flat_dyn b (arg_at b at 1) n
+    )
+    | 43 -> guard_flat_dyn b (arg_at b at 0) (arg_at b at 2)
+    | _  -> 0
+
+let arg_at :=
+  | (b : bytes) (at k : u32) : u32 ->
+    cells.load b (at + 2 + 2 * k) |> lower_plan.val_map b
+
+let guard_flat_fixed :=
+  | (b : bytes) (addr width : u32) : u32 -> (
+    let lim := cells.load4 b lower_plan.p_rt_base;
+    let c   := lower_rt.emit_const_i32 b (lim - width + 1);
+    let ok  := lower_rt.emit_binary b "lt_u" addr c;
+    lower_rt.emit_act1 b "check" ok
+  )
+
+let guard_flat_dyn :=
+  | (b : bytes) (addr len32 : u32) : u32 -> (
+    let lim  := cells.load4 b lower_plan.p_rt_base;
+    let clim := lower_rt.emit_const_i32 b lim;
+    let cl1  := lower_rt.emit_const_i32 b (lim + 1);
+    let ok1  := lower_rt.emit_binary b "lt_u" addr cl1;
+    let _    := lower_rt.emit_act1 b "check" ok1;
+    let rem  := lower_rt.emit_binary b "sub" clim addr;
+    let one  := lower_rt.emit_const_i32 b 1;
+    let rem1 := lower_rt.emit_binary b "add" rem one;
+    let ok2  := lower_rt.emit_binary b "lt_u" len32 rem1;
+    lower_rt.emit_act1 b "check" ok2
+  )
+
+let guard_flat_i64 :=
+  | (b : bytes) (addr len64 : u32) : u32 -> (
+    let lim := cells.load4 b lower_plan.p_rt_base;
+    let c64 := lower_rt.emit_const_i64 b (lim + 1) 0;
+    let ok0 := lower_rt.emit_binary b "lt_u" len64 c64;
+    let _   := lower_rt.emit_act1 b "check" ok0;
+    let n32 := lower_rt.emit_unary b "wrap" len64;
+    let _   := guard_flat_dyn b addr n32;
+    n32
+  )
+
+let lower_charge :=
+  | (b : bytes) (op at val : u32) : u32 -> (
+    let nm := match op with
+      | 35 -> "spend"
+      | 36 -> "enter"
+      | _  -> "leave";
+    let _ := lower_rt.open_body_inst b;
+    let _ := write 91;
+    let _ := lower_rt.quoted nm;
+    let _ := write 44;
+    let _ := cells.load4 b (at + 2) |> text.decimal;
+    let _ := write 93;
+    val
+  )
+
+let lower_owned :=
+  | (b : bytes) (blk op at val : u32) : u32 -> match op with
+    | 44 -> lower_slot b blk val
+    | 45 -> lower_free b at val
+    | 46 -> lower_offset b at val
+    | 47 -> lower_address b at val
+    | 48 -> lower_load_at b at val
+    | 49 -> lower_store_at b at val
+    | 50 -> lower_copy_at b at val
+    | 51 -> lower_fill_at b at val
+    | 52 -> lower_copy_in b at val
+    | 53 -> lower_copy_out b at val
+    | 54 -> (
+      let _ := lower_plan.set_val_map b val       lower_plan.no_val;
+      let _ := lower_plan.set_val_map b (val + 1) lower_plan.no_val;
+      val + 2
+    )
+    | _ -> (
+      let _ := lower_plan.set_val_map b val lower_plan.no_val;
+      val + 1
+    )
+
+let lower_slot :=
+  | (b : bytes) (blk val : u32) : u32 -> (
+    let k  := lower_plan.val_slot b val - 1;
+    let st := lower_plan.slot_status b k;
+    let _  := match st with
+      | 2 -> (
+        let ty := lower_plan.slot_width b k |> words.width_type;
+        let zv := lower_rt.emit_const_zero b ty;
+        let _  := lower_plan.set_slot_cur b k zv;
+        lower_plan.set_val_map b val lower_plan.no_val
+      )
+      | 3 -> lower_mem_slot b blk k val
+      | _ -> lower_plan.set_val_map b val lower_plan.no_val;
+    let _ := lower_plan.set_val_map b (val + 1) lower_plan.no_val;
+    let _ := lower_plan.set_val_map b (val + 2) lower_plan.no_val;
+    val + 3
+  )
+
+let lower_mem_slot :=
+  | (b : bytes) (blk k val : u32) : u32 -> match flow.rpo b blk with
+    | 0 -> lower_rt.emit_const_i32 b 0 |> lower_plan.set_val_map b val
+    | _ -> (
+      let off  := lower_plan.slot_frame_off b k;
+      let base := cells.load4 b lower_plan.f_frame_base;
+      match off with
+        | 0 -> lower_plan.set_val_map b val base
+        | _ -> (
+          let cv := lower_rt.emit_const_i32 b off;
+          let pv := lower_rt.emit_binary b "add" base cv;
+          lower_plan.set_val_map b val pv
+        )
+    )
+
+let lower_free :=
+  | (b : bytes) (at val : u32) : u32 -> (
+    let p_old := cells.load b (at + 2);
+    let _     := match cells.load4 b lower_plan.p_need_alloc with
+      | 0 -> 0
+      | _ -> match lower_plan.val_slot b p_old with
+        | 0 -> emit_call_free b (lower_plan.val_map b p_old)
+        | _ -> 0;
+    let _ := lower_plan.set_val_map b val lower_plan.no_val;
+    val + 1
+  )
+
+let emit_call_free :=
+  | (b : bytes) (pv : u32) : u32 -> (
+    let _ := lower_rt.open_body_inst b;
+    let _ := text.show "[\"call\",";
+    let _ := lower_rt.rt_name b "f2_rt_free";
+    let _ := write 44;
+    let _ := text.decimal pv;
+    write 93
+  )
+
+let lower_offset :=
+  | (b : bytes) (at val : u32) : u32 -> (
+    let p   := cells.load b (at + 2) |> lower_plan.val_map b;
+    let n   := cells.load b (at + 4) |> lower_plan.val_map b;
+    let n32 := lower_rt.emit_unary b "wrap" n;
+    let res := lower_rt.emit_binary b "add" p n32;
+    let _   := lower_plan.set_val_map b val res;
+    val + 1
+  )
+
+let lower_address :=
+  | (b : bytes) (at val : u32) : u32 -> (
+    let p   := cells.load b (at + 2) |> lower_plan.val_map b;
+    let res := lower_rt.emit_unary b "extend_u" p;
+    let _   := lower_plan.set_val_map b val res;
+    val + 1
+  )
+
+let lower_load_at :=
+  | (b : bytes) (at val : u32) : u32 -> (
+    let w     := code.extra_of b at;
+    let p_old := cells.load b (at + 6);
+    let sk    := lower_plan.val_slot b p_old;
+    let _     := match is_promoted_slot b sk with
+      | true  -> lower_plan.slot_cur_val b (sk - 1) |> lower_plan.set_val_map b val
+      | false -> emit_mem_load b w (lower_plan.val_map b p_old)
+        |> lower_plan.set_val_map b val;
+    let _ := lower_plan.set_val_map b (val + 1) lower_plan.no_val;
+    val + 2
+  )
+
+let is_promoted_slot :=
+  | (b : bytes) (sk : u32) : bool -> match sk with
+    | 0 -> false
+    | _ -> lower_plan.slot_status b (sk - 1) < lower_plan.st_memory
+
+let emit_mem_load :=
+  | (b : bytes) (w p : u32) : u32 -> match w with
+    | 0 -> lower_rt.emit_unary b "load8" p
+    | 1 -> lower_rt.emit_unary b "load16" p
+    | 2 -> lower_rt.emit_unary b "load32" p
+    | 3 -> lower_rt.emit_unary b "load64" p
+    | 4 -> lower_rt.emit_unary b "load32" p |> lower_rt.emit_unary b "from_bits"
+    | _ -> lower_rt.emit_unary b "load64" p |> lower_rt.emit_unary b "from_bits"
+
+let lower_store_at :=
+  | (b : bytes) (at val : u32) : u32 -> (
+    let w     := code.extra_of b at;
+    let p_old := cells.load b (at + 6);
+    let v     := cells.load b (at + 8) |> lower_plan.val_map b;
+    let sk    := lower_plan.val_slot b p_old;
+    let _     := match is_promoted_slot b sk with
+      | true  -> store_promoted b (sk - 1) w v
+      | false -> emit_mem_store b w (lower_plan.val_map b p_old) v;
+    let _ := lower_plan.set_val_map b val lower_plan.no_val;
+    val + 1
+  )
+
+let store_promoted :=
+  | (b : bytes) (k w v : u32) : u32 -> (
+    let nv := match w with
+      | 0 -> lower_rt.emit_const_i32 b 255 |> lower_rt.emit_binary b "and" v
+      | 1 -> lower_rt.emit_const_i32 b 65535 |> lower_rt.emit_binary b "and" v
+      | _ -> v;
+    lower_plan.set_slot_cur b k nv
+  )
+
+let emit_mem_store :=
+  | (b : bytes) (w p v : u32) : u32 -> match w with
+    | 0 -> lower_rt.emit_act2 b "store8" p v
+    | 1 -> lower_rt.emit_act2 b "store16" p v
+    | 2 -> lower_rt.emit_act2 b "store32" p v
+    | 3 -> lower_rt.emit_act2 b "store64" p v
+    | 4 -> lower_rt.emit_unary b "bits" v |> lower_rt.emit_act2 b "store32" p
+    | _ -> lower_rt.emit_unary b "bits" v |> lower_rt.emit_act2 b "store64" p
+
+let lower_copy_at :=
+  | (b : bytes) (at val : u32) : u32 -> (
+    let to  := cells.load b (at + 2) |> lower_plan.val_map b;
+    let fr  := cells.load b (at + 4) |> lower_plan.val_map b;
+    let n   := cells.load b (at + 6) |> lower_plan.val_map b;
+    let n32 := lower_rt.emit_unary b "wrap" n;
+    let _   := lower_rt.emit_act3 b "copy" to fr n32;
+    let _   := lower_plan.set_val_map b val lower_plan.no_val;
+    val + 1
+  )
+
+let lower_fill_at :=
+  | (b : bytes) (at val : u32) : u32 -> (
+    let p   := cells.load b (at + 2) |> lower_plan.val_map b;
+    let bv  := cells.load b (at + 4) |> lower_plan.val_map b;
+    let n   := cells.load b (at + 6) |> lower_plan.val_map b;
+    let n32 := lower_rt.emit_unary b "wrap" n;
+    let _   := lower_rt.emit_act3 b "fill" p bv n32;
+    let _   := lower_plan.set_val_map b val lower_plan.no_val;
+    val + 1
+  )
+
+let lower_copy_in :=
+  | (b : bytes) (at val : u32) : u32 -> (
+    let flat := cells.load b (at + 2) |> lower_plan.val_map b;
+    let p    := cells.load b (at + 4) |> lower_plan.val_map b;
+    let n    := cells.load b (at + 6) |> lower_plan.val_map b;
+    let n32  := match lower_plan.need_flat_guard b with
+      | true  -> guard_flat_i64 b flat n
+      | false -> lower_rt.emit_unary b "wrap" n;
+    let _ := lower_rt.emit_act3 b "copy" flat p n32;
+    let _ := lower_plan.set_val_map b val lower_plan.no_val;
+    val + 1
+  )
+
+let lower_copy_out :=
+  | (b : bytes) (at val : u32) : u32 -> (
+    let p    := cells.load b (at + 2) |> lower_plan.val_map b;
+    let flat := cells.load b (at + 4) |> lower_plan.val_map b;
+    let n    := cells.load b (at + 6) |> lower_plan.val_map b;
+    let n32  := match lower_plan.need_flat_guard b with
+      | true  -> guard_flat_i64 b flat n
+      | false -> lower_rt.emit_unary b "wrap" n;
+    let _ := lower_rt.emit_act3 b "copy" p flat n32;
+    let _ := lower_plan.set_val_map b val lower_plan.no_val;
+    val + 1
+  )

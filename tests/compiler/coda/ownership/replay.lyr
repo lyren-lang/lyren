@@ -1,8 +1,8 @@
-// Suite 82 tests the standalone F2 owned-memory verifier (coda/ownership:verify)
-// and reference interpreter (coda/ownership:evaluate) against F2.01-F2.15,
-// canonical examples and execution controls, confirms Wire v1 (coda/graph:verify)
-// rejects every F2 module, proves the verifier never contradicts runtime object
-// checks, and catches weakened verifier mutants plus bypassed-verifier traps.
+// Suite 82 tests the standalone F2 owned-memory verifier (coda/ownership:verify),
+// reference interpreter (coda/ownership:evaluate) and Wire v1 lowerer
+// (coda/ownership:lower) against F2.01-F2.15, canonical examples, execution and
+// slot-promotion controls, differential Wire v1 evaluation/optimization, Wasm
+// compilation, native x86-64 execution, verifier mutants and runtime traps.
 let main :=
   | (_ : u32) -> (
     let _     := select_output 2;
@@ -11,9 +11,13 @@ let main :=
     let _     := in_child dir "tools" built;
     let _     := in_child dir "sum"   wire_ok;
     let count := every_line dir (own_file "cases.txt") verified;
-    let _     := report count " F2 ownership cases verified and rejected by Wire v1\n";
+    let _     := report count " F2 cases verified, lowered to Wire v1 and checked\n";
     let runs  := every_line dir (own_file "runs.txt") evaluated;
-    let _     := report runs " F2 ownership runs matched expected runtime outcomes\n";
+    let _     := report runs " F2 runs matched evaluate and lowered Wire v1\n";
+    let _     := in_child dir "lower_promote"  promote_checks;
+    let _     := in_child dir "lower_wasm"     wasm_checks;
+    let _     := in_child dir "lower_native"   native_checks;
+    let _     := show "lowered F2 modules passed promotion, Wasm and x64_linux\n";
     let _     := in_child dir "eval_refuse"    eval_refuses;
     let _     := in_child dir "eval_unchecked" runtime_traps;
     let _     := in_child dir "mutant_linear"  bad_linear;
@@ -27,6 +31,9 @@ let task := (
   | wire_ok
   | verified
   | evaluated
+  | promote_checks
+  | wasm_checks
+  | native_checks
   | eval_refuses
   | runtime_traps
   | bad_linear
@@ -36,15 +43,18 @@ let task := (
 
 let answer_line :=
   | (dir line : bytes) (use : task) : u32 -> match use with
-    | built         -> build_tools dir
-    | wire_ok       -> check_wire_v1_baseline dir
-    | verified      -> check_case dir line
-    | evaluated     -> check_run dir line
-    | eval_refuses  -> check_eval_refuses dir
-    | runtime_traps -> check_runtime_traps dir
-    | bad_linear    -> check_mutant_linear dir
-    | bad_alias     -> check_mutant_alias dir
-    | bad_events    -> check_mutant_events dir
+    | built          -> build_tools dir
+    | wire_ok        -> check_wire_v1_baseline dir
+    | verified       -> check_case dir line
+    | evaluated      -> check_run dir line
+    | promote_checks -> check_promotion dir
+    | wasm_checks    -> check_wasm_lowered dir
+    | native_checks  -> check_native_lowered dir
+    | eval_refuses   -> check_eval_refuses dir
+    | runtime_traps  -> check_runtime_traps dir
+    | bad_linear     -> check_mutant_linear dir
+    | bad_alias      -> check_mutant_alias dir
+    | bad_events     -> check_mutant_events dir
 
 let own_file :=
   | (leaf : bytes) : bytes -> append_bytes "tests/compiler/coda/ownership/" leaf
@@ -53,28 +63,77 @@ let build_tools :=
   | (dir : bytes) : u32 -> (
     let _ := build_wide dir "coda/ownership/verify_main.lyr" "own_verify";
     let _ := build_wide dir "coda/ownership/eval_main.lyr"   "own_eval";
-    build_graph dir "check"
+    let _ := build_wide dir "coda/ownership/lower_main.lyr"  "own_lower";
+    let _ := build_graph dir "check";
+    let _ := build_graph dir "run";
+    let _ := build_graph dir "compile";
+    let _ := build_wide dir "coda/graph/optimize_main.lyr" "optimize";
+    let _ := build_wide dir "coda/targets/x64_linux.files" "program";
+    let _ := build_tool dir "tests/compiler/coda/machine/wrap.lyr" "wrap";
+    build_engine dir
   )
 
-// Baseline: a valid Wire v1 module is accepted by both verifiers.
+// Baseline: a valid Wire v1 module is accepted by both verifiers and round-trips
+// through `own_lower` into valid Wire v1.
 let check_wire_v1_baseline :=
   | (dir : bytes) : u32 -> (
-    let sum := "coda/examples/sum.json";
-    let _   := observe_file dir (append_bytes dir "own_verify") sum 0 (alloc 0);
-    observe_file dir (append_bytes dir "check") sum 0 (alloc 0)
+    let sum  := "coda/examples/sum.json";
+    let _    := observe_file dir (append_bytes dir "own_verify") sum 0 (alloc 0);
+    let _    := observe_file dir (append_bytes dir "check") sum 0 (alloc 0);
+    let wire := append_bytes dir "sum.wire.json";
+    let _    := run dir (append_bytes dir "own_lower") sum wire 0;
+    observe_file dir (append_bytes dir "check") wire 0 (alloc 0)
   )
 
 // Each line is `NAME | MODULE | EXPECT_OWN | EXPECT_GRAPH`.
+// Verifies with own_verify, checks Wire v1 rejection, and lowers every valid
+// single module through own_lower -> coda/graph:verify -> optimize -> verify
+// while confirming own_lower refuses invalid modules with exact diagnostics.
 let check_case :=
   | (dir line : bytes) : u32 -> (
-    let path  := own_module (part line 1);
-    let own   := append_bytes dir "own_verify";
-    let graph := append_bytes dir "check";
-    let _     := expect_verdict dir own path (part line 2);
-    expect_verdict dir graph path (part line 3)
+    let name     := part line 1;
+    let path     := own_module name;
+    let expected := part line 2;
+    let own      := append_bytes dir "own_verify";
+    let graph    := append_bytes dir "check";
+    let low      := append_bytes dir "own_lower";
+    let _        := expect_verdict dir own   path expected;
+    let _        := expect_verdict dir graph path (part line 3);
+    check_case_lower dir name path expected low graph
   )
 
+let own_module :=
+  | (name : bytes) : bytes ->
+    append_bytes "modules/" (append_bytes name ".json") |> own_file
+
+let check_case_lower :=
+  | (dir name path expected low graph : bytes) : u32 ->
+    match is_pair_case name with
+      | true  -> observe_file dir low path 1 "unsupported pair\n"
+      | false -> match same expected "valid" with
+        | false -> expect_verdict dir low path expected
+        | true  -> (
+          let wire := append_bytes dir "lowered.json";
+          let _    := run dir low path wire 0;
+          let _    := observe_file dir graph wire 0 (alloc 0);
+          let opt  := through_passes dir wire;
+          observe_file dir graph opt 0 (alloc 0)
+        )
+
+let is_pair_case :=
+  | (name : bytes) : bool -> match same name "f2_15_accept" with
+    | true  -> true
+    | false -> same name "f2_15_refuse"
+
+let expect_verdict :=
+  | (dir tool path expected : bytes) : u32 -> match same expected "valid" with
+    | true  -> observe_file dir tool path 0 (alloc 0)
+    | false -> observe_file dir tool path 1 (append_bytes expected "\n")
+
 // Each line is `NAME | MODULE | REQUEST | ANSWER`.
+// Runs own_eval, and for every deterministic scalar-export run without `@ALLOCS`
+// also checks lowered Wire v1 (both unoptimized and after `through_passes`) via
+// coda/graph:evaluate for exact differential agreement.
 let check_run :=
   | (dir line : bytes) : u32 -> (
     let mod_name := part line 1;
@@ -82,9 +141,202 @@ let check_run :=
       | true  -> "coda/examples/sum.json"
       | false -> own_module mod_name;
     let req      := part line 2;
-    let expected := output_of req (part line 3);
+    let ans      := part line 3;
+    let expected := output_of req ans;
     let input    := with_request dir req path;
-    observe_file dir (append_bytes dir "own_eval") input 0 expected
+    let _        := observe_file dir (append_bytes dir "own_eval") input 0 expected;
+    check_run_lowered dir mod_name path req ans expected
+  )
+
+let check_run_lowered :=
+  | (dir mod_name path req ans expected : bytes) : u32 ->
+    match should_diff_lower mod_name req ans with
+      | false -> 0
+      | true  -> (
+        let wire := append_bytes dir "lowered.json";
+        let _    := run dir (append_bytes dir "own_lower") path wire 0;
+        let greq := boost_fuel req;
+        let _    := observe_file dir (append_bytes dir "run")
+          (with_request dir greq wire) 0 expected;
+        let opt  := through_passes dir wire;
+        observe_file dir (append_bytes dir "run")
+          (with_request dir greq opt) 0 expected
+      )
+
+let should_diff_lower :=
+  | (mod_name req ans : bytes) : bool -> match true with
+    | _ when same mod_name "f2_04_accept" -> false
+    | _ when same mod_name "f2_07_accept" -> false
+    | _ when find req 64 0 < size req     -> false
+    | _ when 0 < size ans                 -> match get (ans, 0) with
+      | 105 -> false
+      | _   -> true
+    | _                                   -> true
+
+// Raise fuel for lowered Wire v1 evaluation while keeping any `/UNITS`, `<`, `>`.
+let boost_fuel :=
+  | (req : bytes) : bytes -> (
+    let sp    := find req 32 0;
+    let first := slice req 0 sp;
+    let rest  := slice req sp (size req);
+    let slash := find first 47 0;
+    match slash = size first with
+      | true  -> append_bytes "300000" rest
+      | false -> append_bytes "300000"
+        (append_bytes (slice first slash (size first)) rest)
+  )
+
+// Dedicated slot-promotion & ptr-export lowering checks.
+let check_promotion :=
+  | (dir : bytes) : u32 -> (
+    let _ := must_promote dir "f2_01_accept";
+    let _ := must_promote dir "f2_03_accept";
+    let _ := must_promote dir "eval_slot_loop";
+    let _ := must_promote dir "lower_promote_slot";
+    let _ := must_keep_memory dir "lower_escape_slot";
+    let _ := must_keep_memory dir "f2_08_accept";
+    let _ := must_keep_memory dir "f2_09_accept";
+    let _ := must_keep_memory dir "f2_12_accept";
+    let _ := must_keep_memory dir "eval_copy_fill";
+    let _ := must_keep_memory dir "eval_flat_bridge";
+    let _ := diff_ptr_export dir "f2_04_accept" "10000 f2_04 0 4 0" "return\n";
+    diff_ptr_export dir "f2_07_accept" "10000 f2_07 0" "return 0 0\n"
+  )
+
+let must_promote :=
+  | (dir name : bytes) : u32 -> (
+    let wire := append_bytes dir "prom.json";
+    let _    := run dir (append_bytes dir "own_lower") (own_module name) wire 0;
+    let txt  := load wire;
+    let _    := require (count_of txt "\"memory\"" 0 0 = 0)
+      (append_bytes "promoted module must omit memory: " name);
+    let _    := require (count_of txt "\"load" 0 0 = 0)
+      (append_bytes "promoted module must omit load: " name);
+    require (count_of txt "\"store" 0 0 = 0)
+      (append_bytes "promoted module must omit store: " name)
+  )
+
+let must_keep_memory :=
+  | (dir name : bytes) : u32 -> (
+    let wire := append_bytes dir "mem.json";
+    let _    := run dir (append_bytes dir "own_lower") (own_module name) wire 0;
+    let txt  := load wire;
+    require (0 < count_of txt "\"memory\"" 0 0)
+      (append_bytes "escaping/memory module must keep memory: " name)
+  )
+
+let diff_ptr_export :=
+  | (dir name req want : bytes) : u32 -> (
+    let wire := append_bytes dir "ptr.json";
+    let _    := run dir (append_bytes dir "own_lower") (own_module name) wire 0;
+    observe_file dir (append_bytes dir "run") (with_request dir req wire) 0 want
+  )
+
+let count_of :=
+  | (text wanted : bytes) (i acc : u32) : u32 ->
+    match size text < i + size wanted with
+      | true  -> acc
+      | false -> match stands_at text wanted i 0 with
+        | true  -> count_of text wanted (i + 1) (acc + 1)
+        | false -> count_of text wanted (i + 1) acc
+
+// Compile lowered F2 modules to WebAssembly and verify engine agrees with F2 eval.
+let check_wasm_lowered :=
+  | (dir : bytes) : u32 -> (
+    let _ := wasm_one dir "f2_01_accept"       "100 f2_01 42"        "return 42\n";
+    let _ := wasm_one dir "f2_03_accept"       "100 f2_03 0"         "return 7\n";
+    let _ := wasm_one dir "f2_03_accept"       "100 f2_03 5"         "return 9\n";
+    let _ := wasm_one dir "f2_08_accept"       "100 f2_08"           "return 42 0\n";
+    let _ := wasm_one dir "f2_09_accept"       "100 f2_09"           "return 9 0\n";
+    let _ := wasm_one dir "f2_11_accept"       "100 f2_11"           "return 2 0\n";
+    let _ := wasm_one dir "f2_12_accept"       "100 f2_12"           "return 5 0\n";
+    let _ := wasm_one dir "box_use_accept"     "100 use"             "return 7 0\n";
+    let _ := wasm_one dir "eval_slot_loop"     "1000 sum_slots 5"    "return 15\n";
+    let _ := wasm_one dir "eval_alloc_reuse"   "100 reuse 10 0 32 0" "return 42 0\n";
+    let _ := wasm_one dir "eval_copy_fill"     "100 copy_fill"       "return 543\n";
+    let _ := wasm_one dir "eval_flat_bridge"   "100 bridge 0 23"     "return 123\n";
+    let _ := wasm_one dir "eval_flat_bridge"   "100 bridge 65532 23" "trap\n";
+    let _ := wasm_one dir "eval_invoke_tail"   "100 run_tail 21 0"   "return 42 0\n";
+    let _ := wasm_one dir "lower_promote_slot" "1000 promote_loop 10" "return 55\n";
+    let _ := wasm_one dir "lower_escape_slot"  "10000 escape_loop 20" "return 20\n";
+    let _ := wasm_one dir "lower_alloc_loop"   "10000 alloc_loop 20"  "return 20\n";
+    wasm_one dir "lower_alloc_loop" "100 alloc_oom" "return -1\n"
+  )
+
+let wasm_one :=
+  | (dir name req want : bytes) : u32 -> (
+    let wire := append_bytes dir "wasm-in.json";
+    let _    := run dir (append_bytes dir "own_lower") (own_module name) wire 0;
+    let _    := compiled dir wire;
+    must_answer dir req want
+  )
+
+// Lower selected F2 modules to Wire v1, wrap with wrap.lyr, compile to native
+// Linux x86-64 binaries via //coda/targets:x64_linux, execute and compare with run.
+let check_native_lowered :=
+  | (dir : bytes) : u32 -> (
+    let _ := native_one dir "f2_01_accept"       "100 f2_01 42"            0;
+    let _ := native_one dir "f2_03_accept"       "100 f2_03 0"             0;
+    let _ := native_one dir "f2_03_accept"       "100 f2_03 5"             0;
+    let _ := native_one dir "f2_08_accept"       "100 f2_08"               0;
+    let _ := native_one dir "box_use_accept"     "100 use"                 0;
+    let _ := native_one dir "eval_alloc_reuse"   "100 reuse 10 0 32 0"     0;
+    let _ := native_one dir "eval_copy_fill"     "100 copy_fill"           0;
+    let _ := native_one dir "eval_flat_bridge"   "100 bridge 0 23"         0;
+    let _ := native_one dir "eval_flat_bridge"   "100 bridge 65532 23"     1;
+    let _ := native_one dir "eval_invoke_tail"   "100 run_tail 21 0"       0;
+    let _ := native_one dir "lower_promote_slot" "1000 promote_loop 10"    0;
+    let _ := native_one dir "lower_escape_slot"  "100000 escape_loop 1500" 0;
+    let _ := native_one dir "lower_alloc_loop"   "100000 alloc_loop 1500"  0;
+    native_one dir "lower_alloc_loop" "100 alloc_oom" 0
+  )
+
+let native_one :=
+  | (dir name req : bytes) (want_status : u32) : u32 -> (
+    let wire := append_bytes dir "nat-in.json";
+    let _    := run dir (append_bytes dir "own_lower") (own_module name) wire 0;
+    let mod  := wrap_module dir wire req;
+    let exe  := append_bytes dir "native-bin";
+    let _    := run dir (append_bytes dir "program") mod exe 0;
+    let _    := make_executable exe;
+    let out  := append_bytes dir "native-stdout";
+    let err  := append_bytes dir "native-stderr";
+    let pid  := spawn (arg (exe, no_args)) "/dev/null" out err false;
+    let code := match wait_process pid with
+      | exited n   -> n
+      | signaled n -> unexpected exe " signal " n
+      | failed n   -> unexpected exe " errno "  n;
+    let _    := require (code = want_status)
+      (append_bytes "native exit status differs for " name);
+    let wrote := load out;
+    let want  := match want_status with
+      | 0 -> match size wrote with
+        | 0 -> "return\n"
+        | _ -> append_bytes wrote "\nreturn\n"
+      | _ -> "trap\n";
+    observe_file dir (append_bytes dir "run")
+      (with_request dir "2000000 main" mod) 0 want
+  )
+
+let wrap_module :=
+  | (dir json request : bytes) : bytes -> (
+    let rest := slice request (find request 32 0) (size request);
+    let line := append_bytes (append_bytes "1" rest) "\n";
+    let path := append_bytes dir "wrap-req";
+    let fd   := checked (open_file path 577 384) path;
+    let _    := write_part fd line 0 (size line);
+    let _    := source_part fd (alloc 4096) json;
+    let _    := source_part fd (alloc 4096) json;
+    let _    := checked (host_close fd) path;
+    let out  := append_bytes dir "wrapped.json";
+    let _    := run dir (append_bytes dir "wrap") path out 0;
+    out
+  )
+
+let make_executable :=
+  | (path : bytes) : u32 -> (
+    let args := arg ("/bin/chmod", arg ("700", arg (path, no_args)));
+    expect_exit (spawn args "/dev/null" "/dev/null" "/dev/null" false) 0 path
   )
 
 // Confirm `own_eval` refuses invalid F2 modules before running them.
@@ -124,15 +376,6 @@ let expect_trap :=
     let input := own_module name |> with_request dir req;
     observe_file dir exe input 0 "trap\n"
   )
-
-let expect_verdict :=
-  | (dir tool path expected : bytes) : u32 -> match same expected "valid" with
-    | true  -> observe_file dir tool path 0 (alloc 0)
-    | false -> observe_file dir tool path 1 (append_bytes expected "\n")
-
-let own_module :=
-  | (name : bytes) : bytes ->
-    append_bytes "modules/" (append_bytes name ".json") |> own_file
 
 // Mutant 1: disabling linear double-use refusal lets f2_01_refuse slip past F3
 // into load_at's uninitialized check (F10@f2_01.0.2 instead of F3@f2_01.0.2).

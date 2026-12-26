@@ -1,0 +1,233 @@
+// Top-level Wire v1 JSON emitter for verified F2 owned-memory modules.
+let env.package.ownership.places
+
+let env.package.ownership.cells
+
+let env.package.ownership.words
+
+let env.package.ownership.text
+
+let env.package.ownership.names
+
+let env.package.ownership.types
+
+let env.package.ownership.code
+
+let env.package.ownership.flow
+
+let env.package.ownership.check
+
+let env.package.ownership.lower_plan
+
+let env.package.ownership.lower_rt
+
+let env.package.ownership.lower_inst
+
+let env.package.ownership.lower_end
+
+// Emit the whole lowered Wire v1 module JSON to stdout.
+let {pub} emit_module :=
+  | (b : bytes) : u32 -> (
+    let _ := text.show "{\"version\":1";
+    let pages := cells.load4 b lower_plan.p_out_pages;
+    let _ := match pages with
+      | 0 -> 0
+      | _ -> (
+        let _ := text.show ",\"memory\":";
+        text.decimal pages
+      );
+    let room := cells.load4 b places.room;
+    let _ := match room with
+      | 0 -> 0
+      | _ -> (
+        let _ := text.show ",\"room\":";
+        text.decimal room
+      );
+    let _ := text.show ",\"exports\":[";
+    let _ := emit_exports b 0 (cells.load b places.export_count);
+    let _ := text.show "],\"functions\":[";
+    let _ := emit_functions b (cells.load4 b places.functions) 0;
+    let _ := lower_rt.emit_helpers b;
+    text.show "\n]}\n"
+  )
+
+let emit_exports :=
+  | (b : bytes) (k count : u32) : u32 -> match k = count with
+    | true  -> 0
+    | false -> (
+      let _ := match k with
+        | 0 -> 0
+        | _ -> write 44;
+      let _ := names.exported b k |> lower_rt.fn_name b;
+      emit_exports b (k + 1) count
+    )
+
+let emit_functions :=
+  | (b : bytes) (fn_at k : u32) : u32 ->
+    match fn_at = cells.load4 b places.code_end with
+      | true  -> 0
+      | false -> (
+        let _    := match k with
+          | 0 -> 0
+          | _ -> write 44;
+        let next := check.function b fn_at;
+        let _    := lower_plan.analyze_fn b fn_at;
+        let _    := emit_function b fn_at;
+        emit_functions b next (k + 1)
+      )
+
+let emit_function :=
+  | (b : bytes) (fn_at : u32) : u32 -> (
+    let _  := cells.store4 b lower_plan.f_next_val 0;
+    let _  := text.show "\n  {\"name\":";
+    let _  := code.fn_name b fn_at |> lower_rt.fn_name b;
+    let _  := text.show ",\"results\":[";
+    let _  := emit_fn_results b (code.fn_results fn_at);
+    let _  := text.show "],\"blocks\":[";
+    let bc := cells.load b places.block_count;
+    let _  := emit_blocks b fn_at 0 bc;
+    text.show "\n  ]}"
+  )
+
+let emit_fn_results :=
+  | (b : bytes) (res_at : u32) : u32 -> match code.outcome_count b res_at with
+    | 0 -> (
+      let list := code.outcome_list b res_at 0;
+      emit_type_list b (list + 2) (code.after_list b list) 0
+    )
+    | _ -> (
+      let (c0, c1, c2, c3) := lower_plan.outcome_pool b res_at;
+      let _ := lower_rt.type_json 0;
+      let _ := emit_rep_type 0 c0;
+      let _ := emit_rep_type 1 c1;
+      let _ := emit_rep_type 2 c2;
+      emit_rep_type 3 c3
+    )
+
+let emit_rep_type :=
+  | (ty left : u32) : u32 -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := write 44;
+      let _ := lower_rt.type_json ty;
+      emit_rep_type ty (left - 1)
+    )
+
+let emit_type_list :=
+  | (b : bytes) (at stop k : u32) : u32 -> match at = stop with
+    | true  -> k
+    | false -> (
+      let t := cells.load b at;
+      match types.is_linear b t with
+        | true  -> emit_type_list b (at + 2) stop k
+        | false -> (
+          let _ := match k with
+            | 0 -> 0
+            | _ -> write 44;
+          let _ := lower_plan.wire_type b t |> lower_rt.type_json;
+          emit_type_list b (at + 2) stop (k + 1)
+        )
+    )
+
+let emit_blocks :=
+  | (b : bytes) (fn_at blk bc : u32) : u32 -> match blk = bc with
+    | true  -> 0
+    | false -> (
+      let _ := match blk with
+        | 0 -> 0
+        | _ -> write 44;
+      let _ := emit_block b fn_at blk;
+      emit_blocks b fn_at (blk + 1) bc
+    )
+
+let emit_block :=
+  | (b : bytes) (fn_at blk : u32) : u32 -> (
+    let list  := flow.start b blk;
+    let first := flow.first_val b blk;
+    let _     := text.show "\n    {\"args\":[";
+    let k1    := emit_block_args b (list + 2) (code.after_list b list) first 0;
+    let sc := cells.load4 b lower_plan.f_slot_count;
+    let _  := emit_slot_block_args b blk 0 sc k1;
+    let _     := text.show "],\"body\":[";
+    let _     := cells.store4 b lower_plan.f_body_count 0;
+    let _     := match blk with
+      | 0 -> emit_frame_prologue b
+      | _ -> 0;
+    let start := code.after_list b list;
+    let end_a := flow.ending b blk;
+    let v0    := first + cells.load b list;
+    let _     := emit_body b blk start end_a v0;
+    let _     := lower_end.lower_ending b fn_at blk end_a;
+    write 125
+  )
+
+let emit_block_args :=
+  | (b : bytes) (at stop val k : u32) : u32 -> match at = stop with
+    | true  -> k
+    | false -> (
+      let t := cells.load b at;
+      match types.is_linear b t with
+        | true  -> (
+          let _ := lower_plan.set_val_map b val lower_plan.no_val;
+          emit_block_args b (at + 2) stop (val + 1) k
+        )
+        | false -> (
+          let _  := match k with
+            | 0 -> 0
+            | _ -> write 44;
+          let _  := lower_plan.wire_type b t |> lower_rt.type_json;
+          let nv := lower_rt.fresh_val b;
+          let _  := lower_plan.set_val_map b val nv;
+          emit_block_args b (at + 2) stop (val + 1) (k + 1)
+        )
+    )
+
+let emit_slot_block_args :=
+  | (b : bytes) (blk k sc emitted : u32) : u32 -> match k = sc with
+    | true  -> emitted
+    | false -> match need_slot_arg b blk k with
+      | false -> emit_slot_block_args b blk (k + 1) sc emitted
+      | true  -> (
+        let _  := match emitted with
+          | 0 -> 0
+          | _ -> write 44;
+        let ty := lower_plan.slot_width b k |> words.width_type;
+        let _  := lower_rt.type_json ty;
+        let nv := lower_rt.fresh_val b;
+        let _  := lower_plan.set_slot_cur b k nv;
+        emit_slot_block_args b blk (k + 1) sc (emitted + 1)
+      )
+
+let need_slot_arg :=
+  | (b : bytes) (blk k : u32) : bool ->
+    match lower_plan.slot_status b k = lower_plan.st_multi with
+      | false -> false
+      | true  -> lower_plan.strictly_dom b (lower_plan.slot_blk b k) blk
+
+let emit_frame_prologue :=
+  | (b : bytes) : u32 -> match cells.load4 b lower_plan.f_has_frame with
+    | 0 -> 0
+    | _ -> (
+      let sz   := cells.load4 b lower_plan.f_frame_size;
+      let al   := cells.load4 b lower_plan.f_frame_align;
+      let sz_v := lower_rt.emit_const_i32 b sz;
+      let al_v := lower_rt.emit_const_i32 b al;
+      let _    := lower_rt.open_body_inst b;
+      let _    := text.show "[\"call\",";
+      let _    := lower_rt.rt_name b "f2_rt_frame_enter";
+      let _    := write 44;
+      let _    := text.decimal sz_v;
+      let _    := write 44;
+      let _    := text.decimal al_v;
+      let _    := write 93;
+      let sp_v := lower_rt.fresh_val b;
+      let fb_v := lower_rt.fresh_val b;
+      let _    := cells.store4 b lower_plan.f_saved_sp   sp_v;
+      cells.store4 b lower_plan.f_frame_base fb_v
+    )
+
+let emit_body :=
+  | (b : bytes) (blk at end_a val : u32) : u32 -> match at = end_a with
+    | true  -> val
+    | false -> lower_inst.lower_inst b blk at val
+      |> emit_body b blk (code.after_inst b at) end_a
