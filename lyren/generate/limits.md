@@ -4,14 +4,14 @@
 
 | Limit | Bound |
 | --- | --- |
-| 1 | 384 declarations that `main` names, itself or through others, constructors and the instances of sums with theirs included, in 256 name buckets, and 256 constructors in one sum |
+| 1 | 512 declarations that `main` names, itself or through others, constructors and the instances of functions and sums included, in 256 name buckets, and 256 constructors in one sum |
 | 2 | 512 locals in scope |
 | 3 | 512 unwind entries |
 | 4 | 800,000 steps |
 | 5 | depth 64: nested expressions, scopes and parts, also of functions typed within one another |
 | 6 | 57 words of names per generated function, its inputs and wildcards included, so what lives at one time has to fit one |
 | 7 | 43 levels per generated function: its bindings and open groups, with the places that a decision tests |
-| 8 | 262,144 bytes of output |
+| 8 | 524,288 bytes of output |
 | 9 | 15 providers |
 | 10 | 24 functions typed within one another, which only a cycle, what stands above it and a chain of generic functions need |
 | 11 | 16 local providers per function |
@@ -93,12 +93,18 @@ question that each call or each input asks must not walk that far.
 instead of 25 billion. `writes_input` still goes round again as long as a round finds
 another declaration.
 
-[memory.lyr](memory.lyr) asks for 4 MiB, which bring 20 billion instructions. The
-generator keeps the program and copies each text that goes into it, so one as large as
-limit 8 allows takes at most 512 KiB of them. A unit of 240 small functions gives 98 KB.
-The arena takes 150 KiB beside the syntax arena in the collect filter and 162 in the
-generator, where the program follows it. The generator's joined unit has about 56 % of
-the 1,310,719 input bytes and 46 % of the 327,678 tokens that the [wide
+[memory.lyr](memory.lyr) asks for 10 MiB, which bring 50 billion instructions. Three
+programs took 55 to 77 million of them for each kilobyte of code that they became, so
+the 20 billion of 4 MiB ended at 270 KB, and a program of limit 8 needs up to 40. With
+15 MiB the [interpreter of Coda](../../coda/graph/README.md), which has as much itself,
+could not hold the generator. The arena takes 1.2 MB beside the 1 MB of the syntax
+arena, with room for the program, and a second run keeps the tables and the nodes as
+well, up to 0.9 MB. The generator copies each text that goes into the program, so one as
+large as limit 8 allows takes at most 1 MiB for them. A unit of 240 small functions
+gives 98 KB of code. One that reads and writes JSON gives 203 and takes 297 of the rows
+of limit 1, and [one with CSV, base64, sums and a map](../../tests/next/units/many.lyr)
+as well gives 315 and takes 500. The generator's joined unit has about 56 % of the
+1,310,719 input bytes and 46 % of the 327,678 tokens that the [wide
 compiler](../bootstrap/c0/core/README.md#units-with-more-tokens) reads, and the collect
 filter's 13 % and 11 %, with the text and fragment decoders. In one unit, before the
 collect filter took the declarations, generation had 81,152 bytes and 21,964 tokens, so
