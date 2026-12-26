@@ -78,6 +78,13 @@ with `ll`/`sc` and `dbar 0`.
   no memory access happens between `ll` and `sc`.
 - Bounds and natural alignment are both checked before any atomic access.
 
+## Imports
+
+[bridges.lyr](bridges.lyr) binds `["linux",n]` system calls (number in r11, inputs in r4
+to r9, result in r4) and [services.lyr](services.lyr) implements the four
+`["start",service]` [services of the process](../../graph/imports.md#services-of-the-process).
+C imports are refused.
+
 ## Memory
 
 [access.lyr](access.lyr) adds the address to the place of the memory in the load or the

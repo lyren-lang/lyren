@@ -136,7 +136,8 @@ system call has to do. They call the module [system](../graph/modules/system.jso
 the numbers of x86-64. `call_numbers` lists those of another target. The module
 [process](../graph/modules/process.json) calls the
 [services of the process](../../../../coda/graph/imports.md#services-of-the-process), with its
-own list `process_numbers`, which `contended` takes as well. Every program gets three arguments behind its name: an empty one,
+own list `process_numbers`, which `contended` takes as well, plus `edit_module` for
+target-specific ABI adjustments such as big-endian words and `old_mmap` on s390x. Every program gets three arguments behind its name: an empty one,
 `abc` and `é two`. No program sees its memory behind a trap, so `shares` puts memory there that a
 second process shares. That one makes the call, and the first one prints twelve bytes from 0 on,
 the last byte of the memory and the status of the second one. A target that binds has to

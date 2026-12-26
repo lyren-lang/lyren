@@ -1,0 +1,115 @@
+// The services of a process on Linux, as the code between a call and its return. The inputs
+// come in r2, r3 and r4, and the result goes into r2. A call may change r2 to r7, so r5,
+// r6 and r7 hold the place of an argument, its length and one byte. imports.md says what
+// each service does.
+let env.package.graph.words
+
+let env.package.machine.tables
+
+let env.package.machine.foreign
+
+let env.package.machine.jumps
+
+let env.package.arch.bank
+
+let env.package.arch.encoder
+
+let env.package.arch.branches
+
+let env.package.arch.decide
+
+let env.package.arch.layout
+
+let env.package.arch.linux
+
+// The system leaves the count of the arguments at the stack pointer. Keep that place before
+// the program takes its own stack or sets r13.
+let {pub} keep_arguments :=
+  | (b : bytes) (to : u32) : u32 ->
+    encoder.literal b bank.spare layout.arguments 0 to
+      |> encoder.store b bank.stack bank.spare 0
+
+let first  := 2
+
+let second := 3
+
+let third  := 4
+
+let from   := 5
+
+let length := 6
+
+let one    := 7
+
+let {pub} serve :=
+  | (b : bytes) (it : foreign.service) (to : u32) : u32 -> match it with
+    | foreign.argc     ->
+      load_place b to |> encoder.load b first from 0 |> encoder.return b
+    | foreign.arg_size ->
+      find b to |> measure b |> encoder.move b first length |> encoder.return b
+    | foreign.arg_copy -> copy b to
+    | foreign.exit     -> leave b to
+
+let load_place :=
+  | (b : bytes) (to : u32) : u32 ->
+    encoder.load b from bank.memory (layout.arguments - layout.memory) to
+
+// Find the argument whose number is in r2, or trap. The places of all arguments stand
+// behind their count.
+let find :=
+  | (b : bytes) (to : u32) : u32 ->
+    encoder.lower_half b first first to
+      |> load_place b
+      |> encoder.load b length from 0
+      |> encoder.compare_unsigned b 1 first length
+      |> jumps.to_known b (branches.jump_if encoder.not_less) tables.trap
+      |> encoder.shift b words.shl 1 length first 0 3
+      |> encoder.operation b words.add 1 from from length
+      |> encoder.load b from from 8
+
+// Count the bytes in front of the zero that ends an argument.
+let measure :=
+  | (b : bytes) (to : u32) : u32 -> (
+    let again := encoder.move b length from to;
+    encoder.load_byte b one length 0 0 again
+      |> encoder.add_number b 1 length length 1
+      |> encoder.test b 0 one
+      |> branches.back b (branches.jump_if encoder.different) again
+      |> encoder.operation b words.sub 1 length length from
+      |> encoder.add_number b 1 length length (0 - 1)
+  )
+
+// The target in r3 is in the memory. An argument with fewer bytes than r4 says is a trap
+// before the first one is written.
+let copy :=
+  | (b : bytes) (to : u32) : u32 -> (
+    let start := find b to
+      |> measure b
+      |> encoder.lower_half b third third
+      |> encoder.compare_unsigned b 1 length third
+      |> jumps.to_known b (branches.jump_if encoder.less) tables.trap
+      |> encoder.lower_half b second second
+      |> encoder.operation b words.add 1 second second bank.memory;
+    let (empty, tested) := decide.zero b 1 third start;
+    let again := branches.wait b empty 0 tested;
+    let done  := encoder.load_byte b one from 0 0 again
+      |> encoder.store_byte b one second 0 0
+      |> encoder.add_number b 1 from from 1
+      |> encoder.add_number b 1 second second 1
+      |> encoder.add_number b 1 third third (0 - 1)
+      |> encoder.test b 1 third
+      |> branches.back b (branches.jump_if encoder.different) again;
+    let _ := branches.aim b (again - 4) done;
+    encoder.return b done
+  )
+
+// Write the output that waits and end the process. The routine for the output changes r2,
+// so the status waits on the stack. The system passes on its lowest eight bits.
+let leave :=
+  | (b : bytes) (to : u32) : u32 ->
+    encoder.add_number b 1 bank.stack bank.stack (0 - 16) to
+      |> encoder.store b first bank.stack 0
+      |> jumps.to_known b branches.call tables.flush
+      |> encoder.load b (linux.input_of 0) bank.stack 0
+      |> encoder.add_number b 1 bank.stack bank.stack 16
+      |> jumps.to_known b branches.jump tables.leave

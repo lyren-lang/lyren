@@ -95,6 +95,14 @@ with POWER8 (Power ISA 2.07) `l{b,h,w,d}arx`/`st{b,h,w,d}cx.`, `lwsync` and `syn
   no memory access happens between load-reserved and store-conditional.
 - Bounds and natural alignment are both checked before any atomic access.
 
+## Imports
+
+[bridges.lyr](bridges.lyr) binds `["linux",n]` system calls (number in r0, inputs in r3 to
+r8, result in r3 with `CR0.SO` error negation from `encoder.system_call`) and
+[services.lyr](services.lyr) implements the four `["start",service]`
+[services of the process](../../graph/imports.md#services-of-the-process). C imports are
+refused.
+
 ## Memory
 
 [access.lyr](access.lyr) compares an address with the end of the memory, for the lower half

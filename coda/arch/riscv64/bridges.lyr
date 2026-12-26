@@ -1,1 +1,169 @@
-let {pub} env.package.machine.bridgeless.(bridge, can_call, keep_arguments, words_of)
+// The code between a call of an import and Linux, or a service of the process. A function
+// calls it like any other one. The inputs come in x8 and so on, and behind them in the
+// frame of the entry. The answer of the system comes in x10 and moves to x8.
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.arch.bank
+
+let env.package.machine.tables
+
+let env.package.machine.foreign
+
+let env.package.machine.widths.(memory_size)
+
+let env.package.arch.encoder
+
+let env.package.arch.branches
+
+let env.package.arch.decide
+
+let env.package.machine.jumps
+
+let env.package.arch.steps
+
+let env.package.arch.linux
+
+let env.package.arch.services
+
+let {pub} env.package.arch.services.(keep_arguments)
+
+let env.package.system.calls
+
+// Whether this processor can call an import.
+let {pub} can_call := true
+
+// How many words of the stack it takes: one for each input that the system gets and one
+// for the place to return to. The stack pointer stays a multiple of two words.
+let {pub} words_of :=
+  | (seen : u32) : u32 -> (seen + 2) / 2 * 2
+
+// Do what the import says. Each way tests all ranges first.
+let {pub} bridge :=
+  | (b : bytes) (at count to : u32) : u32 -> match foreign.origin_of b at with
+    | foreign.system     -> ask b at count to
+    | foreign.process it -> must_fit b at 0 count to |> services.serve b it
+
+// The inputs wait on the stack while the output goes out.
+let ask :=
+  | (b : bytes) (at count to : u32) : u32 -> (
+    let seen   := foreign.seen b at;
+    let height := bank.word * words_of seen;
+    must_fit b at 0 count to
+      |> encoder.add_number b 1 bank.stack bank.stack (0 - height)
+      |> encoder.store b bank.return bank.stack (bank.word * seen)
+      |> save b at 0 count 0
+      |> jumps.to_known b branches.call tables.flush
+      |> restore b seen
+      |> encoder.literal b linux.chosen (foreign.number b at) 0
+      |> calls.ask b
+      |> encoder.move b (bank.register_of 1) (linux.input_of 0)
+      |> encoder.load b bank.return bank.stack (bank.word * seen)
+      |> encoder.add_number b 1 bank.stack bank.stack height
+      |> encoder.return b
+  )
+
+// No input comes in this register, nor in the other two of the lowerer.
+let limit := bank.byte
+
+// Trap if a range is not in the memory.
+let must_fit :=
+  | (b : bytes) (at k count to : u32) : u32 -> match k with
+    | _ when k = count -> to
+    | _ -> (
+      let next := match foreign.form_of b at k with
+        | foreign.range      -> inside b at (foreign.limit_of b at k) k to
+        | foreign.whole      -> to
+        | foreign.signed   _ -> to
+        | foreign.unsigned _ -> to
+        | foreign.floating _ -> to
+        | foreign.hidden     -> to;
+      must_fit b at (k + 1) count next
+    )
+
+// An i32 has copies of its sign above it, so it gets zeros there before a 64-bit test.
+let inside :=
+  | (b : bytes) (at : u32) (it : foreign.limit) (k to : u32) : u32 -> match it with
+    | foreign.never -> jumps.to_known b branches.jump tables.trap to
+    | foreign.start last -> (
+      let (x, next) := input b k bank.spare to;
+      steps.lowest b bank.spare x 32 next |> at_most b bank.spare last 0
+    )
+    | foreign.scaled (length, most, scale) -> (
+      let (n, then) := length_in b at length to;
+      let total := at_most b n most 0 then
+        |> encoder.literal b limit scale 0
+        |> encoder.operation b words.mul 1 bank.other n limit;
+      let (x, next)   := input b k bank.spare total;
+      let (low, high) := memory_size b;
+      steps.lowest b bank.spare x 32 next
+        |> encoder.add b 1 bank.other bank.other bank.spare
+        |> at_most b bank.other low high
+    )
+
+let length_in :=
+  | (b : bytes) (at k to : u32) : (u32, u32) -> (
+    let (x, next) := input b k bank.other to;
+    match is_narrow b at k with
+      | true  -> (bank.other, steps.lowest b bank.other x 32 next)
+      | false -> (x, next)
+  )
+
+let at_most :=
+  | (b : bytes) (x low high to : u32) : u32 -> (
+    let ready := encoder.literal b limit low high to;
+    let (above, next) := decide.below b limit x ready;
+    jumps.to_known b above tables.trap next
+  )
+
+// Put what the system gets for the inputs from k on into the words from j on.
+let save :=
+  | (b : bytes) (at k count j to : u32) : u32 -> match k with
+    | _ when k = count -> to
+    | _ when foreign.is_seen b at k -> (
+      let (x, there) := input b k bank.spare to;
+      let (y, next)  := foreign.form_of b at k |> prepared b at k x there;
+      encoder.store b y bank.stack (bank.word * j) next
+        |> save b at (k + 1) count (j + 1)
+    )
+    | _                             -> save b at (k + 1) count j to
+
+let prepared :=
+  | (b : bytes) (at k x to : u32) (it : foreign.form) : (u32, u32) -> match it with
+    | foreign.hidden     -> (x, to)
+    | foreign.floating _ -> (x, to)
+    | foreign.whole -> match is_narrow b at k with
+      | true  -> (bank.spare, steps.lowest b bank.spare x 32 to)
+      | false -> (x, to)
+    | foreign.range -> (
+      bank.spare,
+      steps.lowest b bank.spare x 32 to
+        |> encoder.add b 1 bank.spare bank.spare bank.memory
+    )
+    | foreign.signed n -> (
+      bank.spare,
+      encoder.shift_left b 1 bank.spare x n to
+        |> encoder.with_number b words.shr_s 1 bank.spare bank.spare n
+    )
+    | foreign.unsigned n ->
+      (bank.spare, steps.lowest b bank.spare x (64 - n) to)
+
+// Find input k in a register, which is its own or the given one.
+let input :=
+  | (b : bytes) (k given to : u32) : (u32, u32) -> match k < bank.passing with
+    | true  -> (bank.register_of (k + 1), to)
+    | false -> (given, steps.take_over b k given to)
+
+// Whether input k has the type i32 in Coda.
+let is_narrow :=
+  | (b : bytes) (at k : u32) : bool -> cells.load b (code.inputs b at + 2 + 2 * k) = 0
+
+let restore :=
+  | (b : bytes) (left to : u32) : u32 -> match left with
+    | 0 -> to
+    | _ ->
+      encoder.load b (linux.input_of (left - 1)) bank.stack (bank.word * (left - 1)) to
+        |> restore b (left - 1)

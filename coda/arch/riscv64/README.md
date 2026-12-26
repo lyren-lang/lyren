@@ -90,6 +90,13 @@ these instructions.
   float instruction is required.
 - Bounds and natural alignment are both checked before any atomic access.
 
+## Imports
+
+[bridges.lyr](bridges.lyr) binds `["linux",n]` system calls (number in x17, inputs in x10
+to x15, result moved from x10 to x8) and [services.lyr](services.lyr) implements the four
+`["start",service]` [services of the process](../../graph/imports.md#services-of-the-process).
+C imports are refused.
+
 ## Programs
 
 `//coda/targets:riscv64_linux` reads a module and writes a program that needs no linker and no

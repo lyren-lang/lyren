@@ -100,6 +100,13 @@ with `cs`, `csg`, single-access loads and stores, and `bcr 14, 0`.
   to f5, where no value lives.
 - Bounds and natural alignment are both checked before any atomic access.
 
+## Imports
+
+[bridges.lyr](bridges.lyr) binds `["linux",n]` system calls (number in r1, inputs in r2 to
+r7, result in r2) and [services.lyr](services.lyr) implements the four `["start",service]`
+[services of the process](../../graph/imports.md#services-of-the-process). C imports are
+refused.
+
 ## Memory
 
 [access.lyr](access.lyr) compares an address with the end of the memory, for the lower half

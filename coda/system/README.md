@@ -71,7 +71,7 @@ A program can call the [imports](../graph/imports.md) with these origins:
 | Target | `["linux",n]` | `["start",service]` | `["c",symbol]` |
 | --- | --- | --- | --- |
 | `x64_linux` | Yes | Yes, but not beside a symbol | [Yes](#functions-of-c) |
-| `aarch64_linux` | Yes | Yes | No |
+| `aarch64_linux`, `riscv64_linux`, `loongarch64_linux`, `ppc64le_linux`, `s390x_linux` | Yes | Yes | No |
 | `aarch64_macos` | No | No | [Yes](#functions-of-c) |
 
 The number of a system call is that of the target, and Coda does not look it up: `write` is 1
