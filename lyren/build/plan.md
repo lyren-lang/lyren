@@ -65,6 +65,10 @@ member whose name holds its parents, so the planner reads the label
 A request line `!LABEL PROFILE`, with a tab between the two, asks for the
 plan that the driver builds and that a key covers. Its first line holds the
 mode and the options of the profile, and a zero byte comes before the rows.
+For suites, rich plans emit `T` for `b0`, `NT` for `native`, `PT` for
+`native_optimized`, `XT` for `x64_linux_optimized` and `AT` for
+`aarch64_macos_optimized`. Bare requests keep `T` for `b0`, `native` and
+`native_optimized`, and reject explicit optimized targets.
 Each row adds tab-separated fields to the path of a unit:
 
 | Field | Meaning |
