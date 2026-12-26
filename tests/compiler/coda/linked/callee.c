@@ -55,9 +55,17 @@ __attribute__((constructor)) static void round_down(void) {
 #ifdef __x86_64__
   uint32_t mode = 0x7f80;
   __asm__ volatile("ldmxcsr %0" : : "m"(mode));
-#else
+#elif defined(__aarch64__)
   uint64_t mode = 0xc00000;
   __asm__ volatile("msr fpcr, %0" : : "r"(mode));
+#elif defined(__riscv)
+  uint32_t mode = 1;
+  __asm__ volatile("fsrm %0" : : "r"(mode));
+#elif defined(__loongarch__)
+  uint32_t mode = 0x100;
+  __asm__ volatile("movgr2fcsr $fcsr0, %0" : : "r"(mode));
+#else
+#error unsupported architecture
 #endif
 }
 

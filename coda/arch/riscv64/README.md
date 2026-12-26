@@ -98,8 +98,13 @@ Linux `write`, and `stop` flushing buffered output before exiting with the low b
 status). [bridges.lyr](bridges.lyr) binds `["linux",n]` system calls (number in x17,
 inputs in x10 to x15, result moved from x10 to x8) and [services.lyr](services.lyr)
 implements the four `["start",service]`
-[services of the process](../../graph/imports.md#services-of-the-process). C imports are
-refused.
+[services of the process](../../graph/imports.md#services-of-the-process).
+[linked.lyr](linked.lyr) lowers `["c",symbol]` imports into ELF64 `EM_RISCV` relocatable
+object files (`EF_RISCV_FLOAT_ABI_DOUBLE`, `0x4`) with `main`, `R_RISCV_CALL_PLT` call
+relocations on `auipc ra, 0; jalr ra, 0(ra)`, PC-relative code references, C runtime stack
+switching, `gp`/`tp` and `fcsr` preservation, and LP64D argument passing (first eight
+integers in `a0` to `a7`, first eight floats in `fa0` to `fa7`, overflow floats spilling
+into remaining `a0` to `a7`, then 8-byte stack slots).
 
 ## Programs
 

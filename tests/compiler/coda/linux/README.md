@@ -159,9 +159,11 @@ file of the module [symbols](../graph/modules/symbols.json):
 - `TARGET.symbols.txt` has [mistakes](#mistakes) in lines `NAME | OLD => NEW | REQUEST | END`.
 - [symbols_refused.txt](symbols_refused.txt) has imports that no program can call.
 
-On `aarch64_linux`, [linked.lyr](linked.lyr) links with `/usr/bin/aarch64-linux-gnu-gcc` and
-runs under QEMU when that cross-compiler is installed, and otherwise validates every emitted
-ELF64 `EM_AARCH64` relocatable object file (headers, sections, `main` symbol, `R_AARCH64_CALL26`
+On `aarch64_linux`, `riscv64_linux` and `loongarch64_linux`, [linked.lyr](linked.lyr)
+links with the target's cross-GCC (`/usr/bin/aarch64-linux-gnu-gcc`,
+`/usr/bin/riscv64-linux-gnu-gcc`, or `/usr/bin/loongarch64-linux-gnu-gcc`) and runs under
+QEMU when that cross-compiler is installed, and otherwise validates every emitted ELF64
+relocatable object file (headers, `e_machine`, `e_flags`, sections, `main` symbol, call
 relocations with zero addend, and multi-turn equivalence). [Suite 64](../machine/README.md#programs)
 also executes `aarch64_linux` ELF64 object files on the aarch64 processor model with AAPCS64
 8-byte stack slots.

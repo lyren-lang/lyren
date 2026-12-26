@@ -47,23 +47,40 @@ let {pub} bridge :=
     | foreign.system     -> ask b at count to
     | foreign.process it -> must_fit b at 0 count to |> services.serve b it
 
+// Test all ranges, put what C gets on the stack, and write the output that waits.
+let {pub} open_c :=
+  | (b : bytes) (at count to : u32) : u32 -> open b at count true to
+
+// Give the stack back, and return to the function that called.
+let {pub} close :=
+  | (b : bytes) (seen to : u32) : u32 -> (
+    let height := bank.word * words_of seen;
+    encoder.load b bank.return bank.stack (bank.word * seen) to
+      |> encoder.add_number b 1 bank.stack bank.stack height
+      |> encoder.return b
+  )
+
 // The inputs wait on the stack while the output goes out.
 let ask :=
   | (b : bytes) (at count to : u32) : u32 -> (
+    let seen := foreign.seen b at;
+    open b at count false to
+      |> restore b seen
+      |> encoder.literal b linux.chosen (foreign.number b at) 0
+      |> calls.ask b
+      |> encoder.move b (bank.register_of 1) (linux.input_of 0)
+      |> close b seen
+  )
+
+let open :=
+  | (b : bytes) (at count : u32) (for_c : bool) (to : u32) : u32 -> (
     let seen   := foreign.seen b at;
     let height := bank.word * words_of seen;
     must_fit b at 0 count to
       |> encoder.add_number b 1 bank.stack bank.stack (0 - height)
       |> encoder.store b bank.return bank.stack (bank.word * seen)
-      |> save b at 0 count 0
+      |> save b at 0 count 0 for_c
       |> jumps.to_known b branches.call tables.flush
-      |> restore b seen
-      |> encoder.literal b linux.chosen (foreign.number b at) 0
-      |> calls.ask b
-      |> encoder.move b (bank.register_of 1) (linux.input_of 0)
-      |> encoder.load b bank.return bank.stack (bank.word * seen)
-      |> encoder.add_number b 1 bank.stack bank.stack height
-      |> encoder.return b
   )
 
 // No input comes in this register, nor in the other two of the lowerer.
@@ -119,37 +136,46 @@ let at_most :=
     jumps.to_known b above tables.trap next
   )
 
-// Put what the system gets for the inputs from k on into the words from j on.
+// Put what foreign code gets for the inputs from k on into the words from j on.
 let save :=
-  | (b : bytes) (at k count j to : u32) : u32 -> match k with
+  | (b : bytes) (at k count j : u32) (for_c : bool) (to : u32) : u32 -> match k with
     | _ when k = count -> to
     | _ when foreign.is_seen b at k -> (
       let (x, there) := input b k bank.spare to;
-      let (y, next)  := foreign.form_of b at k |> prepared b at k x there;
+      let (y, next)  := foreign.form_of b at k |> prepared b at k x for_c there;
       encoder.store b y bank.stack (bank.word * j) next
-        |> save b at (k + 1) count (j + 1)
+        |> save b at (k + 1) count (j + 1) for_c
     )
-    | _                             -> save b at (k + 1) count j to
+    | _                             -> save b at (k + 1) count j for_c to
 
 let prepared :=
-  | (b : bytes) (at k x to : u32) (it : foreign.form) : (u32, u32) -> match it with
-    | foreign.hidden     -> (x, to)
-    | foreign.floating _ -> (x, to)
-    | foreign.whole -> match is_narrow b at k with
-      | true  -> (bank.spare, steps.lowest b bank.spare x 32 to)
-      | false -> (x, to)
-    | foreign.range -> (
-      bank.spare,
-      steps.lowest b bank.spare x 32 to
-        |> encoder.add b 1 bank.spare bank.spare bank.memory
-    )
-    | foreign.signed n -> (
-      bank.spare,
-      encoder.shift_left b 1 bank.spare x n to
-        |> encoder.with_number b words.shr_s 1 bank.spare bank.spare n
-    )
-    | foreign.unsigned n ->
-      (bank.spare, steps.lowest b bank.spare x (64 - n) to)
+  | (b : bytes) (at k x : u32) (for_c : bool) (to : u32) (it : foreign.form)
+    : (u32, u32) -> match it with
+      | foreign.hidden     -> (x, to)
+      | foreign.floating _ -> (x, to)
+      | foreign.whole      -> whole_word b at k x for_c to
+      | foreign.range -> (
+        bank.spare,
+        steps.lowest b bank.spare x 32 to
+          |> encoder.add b 1 bank.spare bank.spare bank.memory
+      )
+      | foreign.signed n -> (
+        bank.spare,
+        encoder.shift_left b 1 bank.spare x n to
+          |> encoder.with_number b words.shr_s 1 bank.spare bank.spare n
+      )
+      | foreign.unsigned n ->
+        (bank.spare, steps.lowest b bank.spare x (64 - n) to)
+
+// A Linux system call gets zeros above an i32; LP64D C expects a sign-extended 32-bit
+// value, which is already how riscv64 keeps an i32.
+let whole_word :=
+  | (b : bytes) (at k x : u32) (for_c : bool) (to : u32) : (u32, u32) ->
+    match for_c with
+      | true  -> (x, to)
+      | false -> match is_narrow b at k with
+        | true  -> (bank.spare, steps.lowest b bank.spare x 32 to)
+        | false -> (x, to)
 
 // Find input k in a register, which is its own or the given one.
 let input :=

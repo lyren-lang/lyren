@@ -1,3 +1,259 @@
-let {pub} env.package.machine.linkless.(begin, bridge, call_kind, can_link)
+// A program for Linux on riscv64 that a linker makes, with functions of C beside those
+// of the module. The C runtime starts it and gets the status back, so what C has
+// registered for the end still runs, and its streams are written.
+//
+// The program asks for its own region, at the addresses of layout.lyr. A function of C
+// runs on the stack of the runtime, since nobody knows how much it takes. Under LP64D
+// the first eight integer inputs go into a0 to a7 and the first eight floats into fa0
+// to fa7; further floats spill into remaining integer registers before taking 8-byte
+// stack slots alongside overflow integers.
+let env.package.graph.words
 
-let {pub} env.package.machine.linkless.(give_up, leave, place_kind)
+let env.package.graph.imports
+
+let env.package.machine.foreign
+
+let env.package.machine.frame
+
+let env.package.machine.widths.(memory_size)
+
+let env.package.arch.bank
+
+let env.package.arch.encoder
+
+let env.package.arch.branches
+
+let env.package.arch.layout
+
+let env.package.arch.bridges
+
+let env.package.arch.linux
+
+let env.package.arch.streams
+
+let env.package.system.calls
+
+let env.package.system.capacity
+
+let env.package.system.relocations
+
+let {pub} can_link := true
+
+// On riscv64 all code references are PC-relative (`auipc` + `addi`), so only calls to
+// functions of C need a relocation: R_RISCV_CALL_PLT (19).
+let {pub} place_kind := 0
+
+let {pub} call_kind  := 19
+
+// Call the import with number n, which stands at this place. What the bridge has kept
+// for C is on the stack of the program, in order from word 0 on. Above all overflow
+// inputs on the C runtime stack sit the program's stack pointer and the four Coda
+// registers that LP64D treats as caller-saved (x5, x6, x28, x29).
+let {pub} bridge :=
+  | (b : bytes) (n at to : u32) : u32 -> (
+    let count := imports.inputs b at;
+    let seen  := foreign.seen b at;
+    let (ints, reals) := counts b at 0 count 0 0;
+    let over  := beyond (ints + beyond reals in_registers) in_registers;
+    let slots := (over + 6) / 2 * 2;
+    bridges.open_c b at count to
+      |> encoder.move b bank.spare bank.stack
+      |> linux.load b bank.other layout.outer_stack
+      |> encoder.add_number b 1 bank.stack bank.other (0 - bank.word * slots)
+      |> encoder.store b bank.spare  bank.stack (bank.word * over)
+      |> encoder.store b bank.budget bank.stack (bank.word * (over + 1))
+      |> encoder.store b bank.room   bank.stack (bank.word * (over + 2))
+      |> encoder.store b 28          bank.stack (bank.word * (over + 3))
+      |> encoder.store b 29          bank.stack (bank.word * (over + 4))
+      |> encoder.load  b 3 bank.other 8
+      |> encoder.load  b 4 bank.other 16
+      |> hand b at 0 count 0 0 0 0
+      |> round_as_caller b
+      |> encoder.place_above b bank.return 0
+      |> relocations.symbol b n
+      |> encoder.go_to b bank.return bank.return 0
+      |> round b
+      |> encoder.literal b bank.entry  layout.entry  0
+      |> encoder.literal b bank.memory layout.memory 0
+      |> encoder.load b bank.budget bank.stack (bank.word * (over + 1))
+      |> encoder.load b bank.room   bank.stack (bank.word * (over + 2))
+      |> encoder.load b 28          bank.stack (bank.word * (over + 3))
+      |> encoder.load b 29          bank.stack (bank.word * (over + 4))
+      |> encoder.load b bank.stack  bank.stack (bank.word * over)
+      |> given b (foreign.result_of b at)
+      |> bridges.close b seen
+  )
+
+let in_registers := 8
+
+let beyond :=
+  | (n limit : u32) : u32 -> match n < limit with
+    | true  -> 0
+    | false -> n - limit
+
+let counts :=
+  | (b : bytes) (at k count ints reals : u32) : (u32, u32) -> match k with
+    | _ when k = count -> (ints, reals)
+    | _ -> match foreign.form_of b at k with
+      | foreign.hidden     -> counts b at (k + 1) count ints reals
+      | foreign.floating _ -> counts b at (k + 1) count ints (reals + 1)
+      | foreign.whole      -> counts b at (k + 1) count (ints + 1) reals
+      | foreign.signed   _ -> counts b at (k + 1) count (ints + 1) reals
+      | foreign.unsigned _ -> counts b at (k + 1) count (ints + 1) reals
+      | foreign.range      -> counts b at (k + 1) count (ints + 1) reals
+
+// Word j of what the bridge has kept is the one for this input. Under LP64D, floats
+// take fa0..fa7 (f10..f17) first, then spill into remaining a0..a7 (x10..x17), and
+// finally into 8-byte stack slots at [sp + 8 * slot].
+let hand :=
+  | (b : bytes) (at k count j ints reals slot to : u32) : u32 -> match k with
+    | _ when k = count -> to
+    | _ -> match foreign.form_of b at k with
+      | foreign.hidden        -> hand b at (k + 1) count j ints reals slot to
+      | foreign.floating type -> hand_float b at k count j ints reals slot type to
+      | foreign.whole         -> hand_int b at k count j ints reals slot to
+      | foreign.signed   _    -> hand_int b at k count j ints reals slot to
+      | foreign.unsigned _    -> hand_int b at k count j ints reals slot to
+      | foreign.range         -> hand_int b at k count j ints reals slot to
+
+let hand_float :=
+  | (b : bytes) (at k count j ints reals slot type to : u32) : u32 ->
+    match reals < in_registers with
+      | true  ->
+        encoder.load b bank.other bank.spare (bank.word * j) to
+          |> encoder.load_float b type (10 + reals) bank.other
+          |> hand b at (k + 1) count (j + 1) ints (reals + 1) slot
+      | false -> hand_int b at k count j ints reals slot to
+
+let hand_int :=
+  | (b : bytes) (at k count j ints reals slot to : u32) : u32 ->
+    match ints < in_registers with
+      | true  ->
+        encoder.load b (10 + ints) bank.spare (bank.word * j) to
+          |> hand b at (k + 1) count (j + 1) (ints + 1) reals slot
+      | false ->
+        encoder.load b bank.other bank.spare (bank.word * j) to
+          |> encoder.store b bank.other bank.stack (bank.word * slot)
+          |> hand b at (k + 1) count (j + 1) ints reals (slot + 1)
+
+// Move the C return value from a0 (x10) or fa0 (f10) to Coda's first result register
+// x8, sign-extending i32 and narrow signed values and zero-extending narrow unsigned
+// values to match riscv64's register invariant.
+let given :=
+  | (b : bytes) (it : foreign.result) (to : u32) : u32 -> match it with
+    | foreign.complete      -> encoder.move b 8 10 to
+    | foreign.half          -> encoder.with_sign b 8 10 to
+    | foreign.with_sign n   -> shifted b words.shr_s n to
+    | foreign.with_zeros n  -> shifted b words.shr_u n to
+    | foreign.as_float type -> encoder.float_bits b type 8 10 to
+
+let shifted :=
+  | (b : bytes) (way : words.arithmetic) (n to : u32) : u32 ->
+    encoder.shift_left b 0 8 10 n to |> encoder.with_number b way 0 8 8 n
+
+let round :=
+  | (b : bytes) (to : u32) : u32 -> encoder.set_mode b bank.zero to
+
+let round_as_caller :=
+  | (b : bytes) (to : u32) : u32 ->
+    linux.load b bank.spare layout.outer_control to |> encoder.set_mode b bank.spare
+
+// The way out if the system does not give the region. The entry has kept the registers
+// of its caller on the stack.
+let {pub} give_up :=
+  | (b : bytes) (to : u32) : u32 -> encoder.literal b 10 1 0 to |> go_back b
+
+// Restore the registers of the C runtime caller and return to it.
+let go_back :=
+  | (b : bytes) (to : u32) : u32 ->
+    each b frame.restoring saved_registers 0 to
+      |> encoder.add_number b 1 bank.stack bank.stack (bank.word * saved_words)
+      |> encoder.return b
+
+// The way out with the status in a0 (x10).
+let {pub} leave :=
+  | (b : bytes) (to : u32) : u32 ->
+    round_as_caller b to
+      |> linux.load b bank.stack layout.outer_stack
+      |> go_back b
+
+// Sixteen words hold ra, gp, tp and s0..s11 on the C runtime stack (128 bytes, aligned
+// to 16). gp sits at [outer_stack + 8] and tp at [outer_stack + 16].
+let saved_words := 16
+
+let saved_registers : [u32] := [
+  1, 3, 4, 8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27,
+]
+
+let each :=
+  | (b : bytes) (way : frame.direction) (registers : [u32]) (k to : u32) : u32 ->
+    match registers with
+      | []          -> to
+      | [x, ..rest] -> frame.one b way x k to |> each b way rest (k + 1)
+
+// The runtime calls this like `main` of C, with argv in a1 (x11). First nobody may use
+// the whole region, so that no library gets a part of it. Then the parts that a program
+// has can be used. An older system takes the address for a wish, so the answer is
+// compared.
+let {pub} begin :=
+  | (b : bytes) (refused to : u32) : u32 -> (
+    let lowest    := capacity.lowest b - below;
+    let or_refuse :=
+      encoder.add_number b 1 bank.stack bank.stack (0 - bank.word * saved_words) to
+        |> each b frame.saving saved_registers 0
+        |> encoder.move b 8 11
+        |> encoder.literal b 9 lowest 0
+        |> encoder.move b 10 9
+        |> encoder.literal b 11 (layout.memory - lowest) 1
+        |> encoder.literal b 12 0 0
+        |> encoder.literal b 13 only_there 0
+        |> encoder.literal b 14 4294967295 4294967295
+        |> encoder.literal b 15 0 0
+        |> encoder.literal b linux.chosen reserve 0
+        |> calls.ask b
+        |> branches.back b (branches.jump_if branches.different 10 9) refused;
+    let own := (layout.low_end - capacity.lowest b, 0);
+    use b (capacity.lowest b) own refused or_refuse
+      |> use b layout.memory (memory_size b) refused
+      |> encoder.load b 10 8 0
+      |> store b 10 layout.own_name
+      |> store b bank.stack layout.outer_stack
+      |> encoder.mode b bank.spare
+      |> store b bank.spare layout.outer_control
+      |> round b
+      |> encoder.literal b bank.entry layout.entry 0
+      |> encoder.move b bank.stack bank.entry
+      |> encoder.literal b bank.spare (capacity.limit b) 0
+      |> encoder.store b bank.spare bank.entry frame.limit
+      |> encoder.literal b bank.memory layout.memory 0
+      |> streams.begin b
+  )
+
+// A gap of 8 MiB below the stack, as a program without a linker has at least 7.
+let below := 8388608
+
+// The calls `mmap` (222) and `mprotect` (226) on riscv64 Linux. The region is private,
+// comes from no file, counts for nothing before it is used, and replaces no other one.
+let reserve        := 222
+
+let protect        := 226
+
+let only_there     := 1064994
+
+let read_and_write := 3
+
+let use :=
+  | (b : bytes) (at : u32) (length : (u32, u32)) (refused to : u32) : u32 -> (
+    let (low, high) := length;
+    encoder.literal b 10 at 0 to
+      |> encoder.literal b 11 low high
+      |> encoder.literal b 12 read_and_write 0
+      |> encoder.literal b linux.chosen protect 0
+      |> calls.ask b
+      |> branches.back b (branches.jump_if branches.different 10 bank.zero) refused
+  )
+
+let store :=
+  | (b : bytes) (x address to : u32) : u32 ->
+    encoder.upper b bank.other (encoder.upper_of address) to
+      |> encoder.store b x bank.other address

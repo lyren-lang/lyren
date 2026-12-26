@@ -86,8 +86,13 @@ Linux `write`, and `stop` flushing buffered output before exiting with the low b
 status). [bridges.lyr](bridges.lyr) binds `["linux",n]` system calls (number in r11,
 inputs in r4 to r9, result in r4) and [services.lyr](services.lyr) implements the four
 `["start",service]`
-[services of the process](../../graph/imports.md#services-of-the-process). C imports are
-refused.
+[services of the process](../../graph/imports.md#services-of-the-process).
+[linked.lyr](linked.lyr) lowers `["c",symbol]` imports into ELF64 `EM_LOONGARCH`
+relocatable object files (`OBJABI_V1 | DOUBLE_FLOAT`, `0x43`) with `main`, `R_LARCH_B26`
+call relocations on `bl 0`, PC-relative code references, C runtime stack switching, `tp`
+and `fcsr0` preservation, and LP64D argument passing (first eight integers in `a0` to `a7`,
+first eight floats in `fa0` to `fa7`, overflow floats spilling into remaining `a0` to `a7`,
+then 8-byte stack slots).
 
 ## Memory
 
