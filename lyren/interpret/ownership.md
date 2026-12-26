@@ -73,8 +73,10 @@ frame ends, in reverse order of acquisition, and a view never does.
   result `ref handle`. One that [moves](../elaborate/rules.md) out of a local leaves the
   record, which drops the other fields when it ends. A write fills the field again and
   drops nothing then. In a unit that names `ptr.from_mut` such a write is unsupported 1.
-  No other value keeps a loan: a field, an option, a cell's contents, a
-  representation or `main`'s value that would is unsupported 3.
+  `some x` keeps a loan too, and `some xs[i]` one of an element that owns something, since
+  that never leaves its place this way. The option drops nothing then. No other value
+  keeps a loan: a field, the payload of a result, a cell's contents, a representation or
+  `main`'s value that would is unsupported 3.
 - A clause value runs in a frame of its own, like a declared function,
   and its drops count for the declaration that calls it.
 - `future e` keeps `e` unevaluated. `.await` runs it in a frame of its

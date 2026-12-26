@@ -636,13 +636,9 @@ as native programs, and the first two in the reference evaluator.
   although it is fine where a function takes a `u32 -> u32`. Write the type of
   the input, or give the function a name, as in
   `let minus : u32 -> u32 -> u32 := (_ - _)`.
-- **A loan in an option.** With an `age` that takes a `ref user`, the checker
-  lends `ada` in `some ada |> option.map age`. The evaluator still moves it into
-  the option. A run that uses `ada` again ends with `N37`, which says that
-  checker and evaluator disagree.
-- **Functions that run once.** `constant file` gives the file away in its first
-  call. The checker does not count the calls yet, so a second one ends the run
-  with `N37`.
+- **A loan in an option.** With an `age` that takes a `ref user`, the checker lends `ada`
+  in `some ada |> option.map age`. A native program that uses `ada` again is still
+  unsupported, unless `ada` is a `ref user` itself.
 - **Texts and truth values behind a loan.** The test of `filter` and the look of `tap`
   get a loan. An operator and a hole of a text read a number through it, as in
   `option.filter (| (n : ref u32) -> n < 10)`. They do not read a `ref string` or a

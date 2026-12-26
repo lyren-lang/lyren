@@ -6,15 +6,13 @@ Its [runtime](runtime.md) holds the machine named here.
 Every generated function takes the machine and returns a status and a
 value. Status 1 means it failed and already dropped what it held.
 
-- **Order.** Evaluate a constructor's fields once, left to right, then
-  request one slot from the selected provider and move the fields into
-  it. A slot has two payload words, which the fields take one after the
-  other. Where they need more, a field of several words goes into a block
-  of its own first, as the elements of an [array](arrays.md) do, and its
-  payload word names the block. A constructor without a payload requests
-  no slot: its value is an immediate tag, as chapter 25 permits, so
-  `cons (1, nil)` costs one slot and `nil` alone none, even under
-  `no_alloc`.
+- **Order.** Evaluate a constructor's fields once, left to right, then request one slot
+  from the selected provider and move the fields into it. A slot has two payload words,
+  which the fields take one after the other. Where they need more, a field of several
+  words goes into a block of its own first, as the elements of an [array](arrays.md) do,
+  and its payload word names the block. A constructor without a payload requests no
+  slot: its value is an immediate tag, as chapter 25 permits, so `cons (1, nil)` costs
+  one slot and `nil` alone none, even under `no_alloc`.
 - **Sums that copy.** This is so for a sum that names itself or holds an owner. The
   value of any other one is a row of words that copies, see [sums](sums.md), and
   its constructors request nothing.
@@ -82,6 +80,7 @@ value. Status 1 means it failed and already dropped what it held.
   three words. `some e` tells `e` the type that is expected of it, and a `none`
   keeps its own type as an array literal does. One without any is an
   `option u32`, and where that turns out wrong the program is unsupported.
+  `option (ref t)` of an owner t is `ref (option t)`: the same words, which nobody drops.
 - **Bools.** A bool is the word 0 or 1, since S0's own `bool` cannot be a
   generated function's value. `true` and `false` stand for `1` and `0` and
   take no variable. S0 compares unsigned words with `<` alone, so

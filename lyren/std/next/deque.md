@@ -90,8 +90,7 @@ place, so `at 0 d` is the first one.
   [cannot change at all](../../../tests/next/deques/shared.lyr). To change an item take it
   out and put it back, or give another one to `replace`.
 - **Boxes.** An item may be a text, a box or a record with either, and each leaves the
-  deque [once](../../../tests/next/deques/owned.lyr). An `option` cannot hold a loan of a box
-  yet, so `at`, `first` and `last` do not serve a deque of boxes, and `look` does.
+  deque [once](../../../tests/next/deques/owned.lyr).
 - **Storage.** The slots stand in one vector, which grows to twice its size when all are
   taken. No other change asks for storage, and nothing gives it back before the deque ends,
   not even `clear`.

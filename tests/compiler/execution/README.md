@@ -180,7 +180,8 @@ Each case changes one thing next to a row or another case.
 | [loan_return](cases/loan_return.lyr) | view_subject | A function returns its `ref` input, and the loan is an argument again. Only the owner drops the handle. |
 | [loan_subject](cases/loan_subject.lyr) | loan_return | A returned loan as a match subject keeps its binder a view. |
 | [loan_temporary](cases/loan_temporary.lyr) | loan_return | A loan of a temporary outlives the callee's frame, which dropped it: `invalid 5` at the next argument. The checker reports the use unsupported. |
-| [loan_stored](cases/loan_stored.lyr) | loan_return | An option that would keep a loan stays `unsupported 3`. |
+| [loan_stored](cases/loan_stored.lyr) | loan_return | An option keeps a loan and drops nothing. |
+| [loan_told](cases/loan_told.lyr) | loan_stored | A result that would keep a loan stays `unsupported 3`. |
 | [loan_cell](cases/loan_cell.lyr) | cell_view | `cell.set` writes through a returned loan of a cell. |
 | [capture_temporary](cases/capture_temporary.lyr) | capture_view | A clause value keeps a view of a lent temporary, which the callee's frame drops. |
 | [partial_temporary](cases/partial_temporary.lyr) | partial_view | A partial application owns a lent temporary until the call, whose frame drops it. |
