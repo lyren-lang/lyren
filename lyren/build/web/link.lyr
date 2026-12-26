@@ -94,15 +94,40 @@ let check_surface :=
       io_ensure (same actual expected) "Web IDL selection changed.\n"
     )
 
-// Both tools consume the preceding immutable record. Neither executes
-// the client. Reject oversized images before reading them into memory.
+// Each tool consumes the preceding immutable record. None executes the
+// client. Reject oversized intermediates before reading them into memory.
 let emit_web_module :=
   | (dir unit : u32) : u32 -> (
     let compiler := "macro-check\x00--emit-b0";
     let (_, image) := capture_bounded dir compiler unit 327685 0
       "Web compilation failed.\n";
-    let (_, module) := capture_bounded dir "wasm/wasm1" image 262145 0
+    let (_, lifted) := capture_bounded dir "coda-lift" image 2097153 0
+      "Web Coda lifting failed.\n";
+    let optimized := optimize_coda dir (append (literal "all\n") lifted) 4;
+    let (_, module) := capture_bounded dir "coda-compile" optimized 262145 0
       "WebAssembly emission failed or exceeded 262144 bytes.\n";
     let _ := checked_module (buffer module) (length module);
     out module
   )
+
+// `all` expands to `some ...` and may leave remaining passes for another run.
+// A finished module starts with `{` (123).
+let optimize_coda :=
+  | (dir request left : u32) : u32 -> match left with
+    | 0 -> io_fail "Web Coda optimization did not finish.\n"
+    | _ -> (
+      let (_, reply) := capture_bounded dir "coda-optimize" request 2097153 0
+        "Web Coda optimization failed.\n";
+      match first_byte reply with
+        | 123 -> reply
+        | _   -> optimize_coda dir reply (left - 1)
+    )
+
+let first_byte :=
+  | (h : u32) : u32 -> match length h with
+    | 0 -> 0
+    | _ -> (
+      let b := scratch 0;
+      let _ := read_all (data_fd 0) b 16 1;
+      get (b, 16)
+    )

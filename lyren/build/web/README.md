@@ -68,9 +68,9 @@ offsets in its own input. Discard stdout on failure.
 ## Emit WebAssembly
 
 In the same directory install [macro-check](../templates/#emit-a-folded-program)
-with its `--emit-b0` tools. Build the
-[WebAssembly backend](../../compiler/backends/wasm/) from `wasm1.lyr` and
-install it as `wasm/wasm1`.
+with its `--emit-b0` tools, and install the Coda tools as `coda-lift`
+(`//coda/lift:lift`), `coda-optimize` (`//coda/graph:optimize`) and
+`coda-compile` (`//coda/graph:compile`).
 
 For the [rule search handler](../../std/web/search_target.md), pass
 the assembled prefix and client with the reviewed direct bindings.
@@ -81,8 +81,10 @@ the assembled prefix and client with the reviewed direct bindings.
 ~~~
 
 After both reachability checks, the driver sends the same S0 unit to
-`macro-check --emit-b0` and lowers its folded image with `wasm1`.
-It checks the book module layout, including byte I/O imports and the
-`run` export, before writing up to 262,144 bytes. The engine still
+`macro-check --emit-b0`, lifts the folded image with `coda-lift`, runs
+`coda-optimize` (`all`) and lowers the Coda module to Core WebAssembly
+with `coda-compile`.
+It checks the book module envelope, including byte I/O imports and the
+`main` entry export, before writing up to 262,144 bytes. The engine still
 validates instructions. Handle lifetime, DOM availability and browser
 exceptions remain responsibilities of the host adapter.
