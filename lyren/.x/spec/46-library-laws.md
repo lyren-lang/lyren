@@ -345,3 +345,58 @@ A [program](../../../tests/next/text/builder/laws.lyr) runs these laws on twelve
 all pairs of them and on every cut. The
 [numbers](../../../tests/next/text/builder/numbers.lyr) have one of their own. None of the
 laws has a proof yet.
+
+## Numbers as short texts
+
+`shown x` of `env.std.num.f64` is a text of an `f64`, and `parse` reads one.
+
+```text
+parse (shown x) = ok x, for every finite x
+no text with fewer digits reads as x
+of those with as many digits none is nearer to x
+```
+
+Two programs compare it with what Node writes, for
+[chosen numbers](../../../tests/next/floats/shown.lyr) and for
+[150,000 others](../../../tests/next/floats/shown_many.lyr).
+
+## Sums and texts of data
+
+`env.std.checksum.crc32` and `env.std.checksum.adler32` have the same names. x and y are
+rows of bytes, and ++ puts one behind another.
+
+```text
+of x = add x start
+add y (of x) = of (x ++ y)
+```
+
+In `env.std.encoding.base64` f is a form and x a row of bytes. `into` puts bytes behind
+those of a vector, and `items` is what the vector has.
+
+```text
+items (into f xs (encode f x)) = items xs ++ x
+encode f x = encode f y only if x = y
+if into f xs s has no problem and puts x behind xs, then encode f x = s
+```
+
+In `env.std.encoding.csv` s is a separator and t a table, a list of rows of texts.
+
+```text
+rows s (encode s t) = t, if all rows of t have as many cells and at least one
+fold_uneven s step b (encode s t) = what step makes of the cells of t, if no row is empty
+```
+
+In `env.std.encoding.json` v is a value whose numbers are finite, whose objects have no name
+twice and which nests at most 128 levels deep. n is a number of blanks.
+
+```text
+parse (encode v) = v
+parse (indented n v) = v
+encode (parse (encode v)) = encode v
+find "" v = some v
+```
+
+The programs of each module, listed at [checksums](../../std/next/checksum.md),
+[Base64](../../std/next/encoding.md#base64), [tables](../../std/next/csv.md) and
+[JSON](../../std/next/json.md), run these laws on their cases and compare the texts with
+those that Python, Node or Go write. None of the laws has a proof yet.

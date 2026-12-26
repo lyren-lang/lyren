@@ -43,7 +43,10 @@ the module header that gives its import path.
 | [num/wide.lyr](num/wide.lyr) | `env.std.num.wide`, see [pairs](math.md#pairs) |
 | [stats.lyr](stats.lyr) | `env.std.stats`, see [statistics](stats.md) |
 | [hash.lyr](hash.lyr) | `env.std.hash`, see [hashes](hash.md) |
-| [encoding/hex.lyr](encoding/hex.lyr) | `env.std.encoding.hex`, see [hexadecimal digits](encoding.md#hexadecimal-digits) |
+| [checksum/crc32.lyr](checksum/crc32.lyr) and [checksum/adler32.lyr](checksum/adler32.lyr) | `env.std.checksum.crc32` and `env.std.checksum.adler32`, see [checksums](checksum.md) |
+| [encoding/hex.lyr](encoding/hex.lyr) and [encoding/base64.lyr](encoding/base64.lyr) | `env.std.encoding.hex`, see [hexadecimal digits](encoding.md#hexadecimal-digits), and `env.std.encoding.base64`, see [Base64](encoding.md#base64) |
+| [encoding/csv.lyr](encoding/csv.lyr) | `env.std.encoding.csv`, see [tables as texts](csv.md) |
+| [encoding/json.lyr](encoding/json.lyr) and [json/names.lyr](encoding/json/names.lyr) | `env.std.encoding.json`, see [JSON](json.md), and `env.std.encoding.json.names` below it |
 | [time/calendar.lyr](time/calendar.lyr) | `env.std.time.calendar`, see [dates and times](time.md) |
 | [random.lyr](random.lyr) | `env.std.random`, see [random numbers](random.md) |
 | [time.lyr](time.lyr) | `env.std.time`, see [dates and times](time.md#instants) |
@@ -657,9 +660,5 @@ against Python's `math` module, and the [laws](../../../tests/next/floats/float_
   the causes of two steps needs a
   [semigroup](../functional.md#structures) of them, and the checker does not
   read such a record.
-- **Native code.** `lyr build` runs `env.std.function`, all but `curry`,
-  `uncurry` and `tap`, and `env.std.option`, all but `filter` and `flatten`. An
-  option holds a `u32` alone there, a loan is one of a cell, and a function
-  takes no pair and no result. A call of any other function is unsupported, and
-  so is all of `env.std.container`, since the generator makes no instance for a
-  parameter that takes a type. The reference evaluator runs every module.
+- **Native code.** All of `env.std.container` is unsupported there, since the generator
+  makes no instance for a parameter that takes a type. The evaluator runs every module.

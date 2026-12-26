@@ -1,0 +1,621 @@
+// JSON values as RFC 8259 has them, from a text and to one.
+let env.std.encoding.hex
+let env.std.encoding.json.names
+let env.std.list
+let env.std.list.(cons, list, nil)
+let env.std.num.f64
+let env.std.num.f64.(infinite, nan)
+let env.std.num.i64
+let env.std.num.u32
+let env.std.text.(replace)
+let env.std.text.builder
+let env.std.text.builder.(builder)
+let env.std.vector
+
+// A number without a fraction and an exponent that an i64 holds is whole, and any other
+// one is the f64 next to it. The members of an object keep their order.
+let {pub} json := (
+  | null
+  | flag    bool
+  | whole   i64
+  | number  f64
+  | text    string
+  | items   (list json)
+  | members (list (string, json))
+)
+
+// The byte at which a text stops to be JSON, and why.
+let {pub} problem := (
+  at   : u32,
+  what : mistake
+)
+
+let {pub} mistake := (
+  | unfinished
+  | stray
+  | half_pair
+  | same_name
+  | too_large
+  | too_deep
+)
+
+let {pub} message : problem -> string :=
+  | (at := at, what := what) -> "${told what} at offset ${at}"
+
+let told : mistake -> str :=
+  | unfinished -> "ends too early"
+  | stray      -> "has a byte that does not belong there"
+  | half_pair  -> "has half of a pair of UTF-16"
+  | same_name  -> "has a second value for a name"
+  | too_large  -> "has a number that no f64 holds"
+  | too_deep   -> "nests too deep"
+
+// How many arrays and objects may lie in one another.
+let deepest := 128
+
+let {pub} parse : str -> json / alloc, fail oom, fail problem :=
+  | source -> (
+    let data := str.bytes source;
+    let (made, end) := value deepest (first_solid 0 data) source;
+    let end := first_solid end data;
+    match end < slice.len data with
+      | true  -> wrong stray end
+      | false -> made
+  )
+
+let wrong : mistake -> u32 -> a / fail problem :=
+  | what at -> fail (problem (at := at, what := what))
+
+let value : u32 -> u32 -> str -> (json, u32) / alloc, fail oom, fail problem :=
+  | left at source -> (
+    let data := str.bytes source;
+    match byte_at at data with
+      | 34  -> (
+        let (made, end) := quoted at source;
+        (text made, end)
+      )
+      | 91  -> array_from left at source
+      | 123 -> object_from left at source
+      | 116 -> (flag true,  word "true"  at data)
+      | 102 -> (flag false, word "false" at data)
+      | 110 -> (null, word "null" at data)
+      | _   -> number_from at source
+  )
+
+let number_from : u32 -> str -> (json, u32) / alloc, fail oom, fail problem :=
+  | at source -> (
+    let data := str.bytes source;
+    let from := match byte_at at data with
+      | 45 -> at + 1
+      | _  -> at;
+    let point := whole_end from data;
+    let stop  := match byte_at point data with
+      | 46 -> digits_end (point + 1) data
+      | _  -> point;
+    let end := match byte_at stop data | 32 with
+      | 101 -> digits_end (behind_sign (stop + 1) data) data
+      | _   -> stop;
+    (number_of (decide_bool (end = point)) (between at end source) at, end)
+  )
+
+// No i64 is a zero with a sign.
+let number_of : bool -> str -> u32 -> json / alloc, fail oom, fail problem :=
+  | true "-0"   at -> nearest "-0" at
+  | true source at -> (
+    match i64.parse source with
+      | ok n  -> whole n
+      | err _ -> nearest source at
+  )
+  | _ source at    -> nearest source at
+
+let nearest : str -> u32 -> json / alloc, fail oom, fail problem :=
+  | source at -> match f64.parse source with
+    | ok x when is_finite x -> number x
+    | _                     -> wrong too_large at
+
+let is_finite : f64 -> bool :=
+  | x -> match f64.class_of x with
+    | nan      -> false
+    | infinite -> false
+    | _        -> true
+
+let behind_sign : u32 -> bytes -> u32 :=
+  | at data -> match byte_at at data with
+    | 43 -> at + 1
+    | 45 -> at + 1
+    | _  -> at
+
+// The place behind one digit or more.
+let digits_end : u32 -> bytes -> u32 / fail problem :=
+  | at data -> match digits_from at data with
+    | end when at < end -> end
+    | _                 -> missing at data
+
+let digits_from : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> (
+    match data[at] - 48 < 10 with
+      | true  -> digits_from (at + 1) data
+      | false -> at
+  )
+  | at _ -> at
+
+// A number starts with 0 only if that is all of it in front of the point.
+let whole_end : u32 -> bytes -> u32 / fail problem :=
+  | at data -> match byte_at at data with
+    | 48 -> at + 1
+    | _  -> digits_end at data
+
+let between : u32 -> u32 -> str -> str :=
+  | from to source -> match str.slice from to source with
+    | ok part -> part
+    | err _   -> ""
+
+// A string and the place behind its last quote.
+let quoted : u32 -> str -> (string, u32) / alloc, fail oom, fail problem :=
+  | at source -> (
+    let data := str.bytes source;
+    let stop := plain_end (at + 1) data;
+    match byte_at stop data with
+      | 34 -> ("${between (at + 1) stop source}", stop + 1)
+      | 92 -> unescaped (at + 1) source
+      | _  -> missing stop data
+  )
+
+// The first byte from a place on that is a quote, a backslash or a control character.
+let plain_end : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> (
+    match data[at] with
+      | 34            -> at
+      | 92            -> at
+      | c when c < 32 -> at
+      | _             -> plain_end (at + 1) data
+  )
+  | at _ -> at
+
+let unescaped : u32 -> str -> (string, u32) / alloc, fail oom, fail problem :=
+  | from source -> (
+    let room := arena 4294967295;
+    let page := mut (builder.empty_in room);
+    let end  := add_unescaped (str.len source) from source page;
+    (builder.text page, end)
+  )
+
+let add_unescaped :
+  u32 -> u32 -> str -> mut {r} builder ->
+    u32 / alloc, fail oom, fail problem, state r :=
+  | 0 at source _ -> missing at (str.bytes source)
+  | rest from source page -> (
+    let data := str.bytes source;
+    let stop := plain_end from data;
+    builder.add (between from stop source) page;
+    match byte_at stop data with
+      | 34 -> stop + 1
+      | 92 -> (
+        let (c, end) := escape_at stop data;
+        builder.add_char c page;
+        add_unescaped (rest - 1) end source page
+      )
+      | _  -> missing stop data
+  )
+
+// What the escape at a place means and where it ends.
+let escape_at : u32 -> bytes -> (u32, u32) / fail problem :=
+  | at data -> match byte_at (at + 1) data with
+    | 34  -> (34, at + 2)
+    | 47  -> (47, at + 2)
+    | 92  -> (92, at + 2)
+    | 98  -> (8,  at + 2)
+    | 102 -> (12, at + 2)
+    | 110 -> (10, at + 2)
+    | 114 -> (13, at + 2)
+    | 116 -> (9,  at + 2)
+    | 117 -> unit_pair at (four_digits (at + 2) data) data
+    | _   -> missing (at + 1) data
+
+let four_digits : u32 -> bytes -> u32 / fail problem :=
+  | at data -> (
+    let a := digit at data;
+    let b := digit (at + 1) data;
+    let c := digit (at + 2) data;
+    let d := digit (at + 3) data;
+    a * 4096 + b * 256 + c * 16 + d
+  )
+
+let digit : u32 -> bytes -> u32 / fail problem :=
+  | at data -> match value_of (byte_at at data) with
+    | n when n < 16 -> n
+    | _             -> missing at data
+
+let value_of : u8 -> u32 :=
+  | c when c - 48 < 10 -> u32 c - 48
+  | c when c - 65 < 6  -> u32 c - 55
+  | c when c - 97 < 6  -> u32 c - 87
+  | _                  -> 16
+
+// A character past U+FFFF is a pair of UTF-16, the upper half first.
+let unit_pair : u32 -> u32 -> bytes -> (u32, u32) / fail problem :=
+  | at high data when high - 0xd800 < 0x400 -> (
+    match (byte_at (at + 6) data, byte_at (at + 7) data) with
+      | (92, 117) -> (
+        let low := four_digits (at + 8) data;
+        match low - 0xdc00 < 0x400 with
+          | true  -> (0x10000 + (high - 0xd800) * 0x400 + (low - 0xdc00), at + 12)
+          | false -> wrong half_pair at
+      )
+      | _         -> wrong half_pair at
+  )
+  | at unit _ when unit - 0xdc00 < 0x400    -> wrong half_pair at
+  | at unit _ -> (unit, at + 6)
+
+// The place behind a word, all of which has to stand there.
+let word : str -> u32 -> bytes -> u32 / fail problem :=
+  | expected at data -> matched expected 0 at data
+
+let matched : str -> u32 -> u32 -> bytes -> u32 / fail problem :=
+  | expected i at data when i < str.len expected -> (
+    match str.get i expected with
+      | some c when byte_at at data = c -> matched expected (i + 1) (at + 1) data
+      | _                               -> missing at data
+  )
+  | _ _ at _ -> at
+
+let missing : u32 -> bytes -> a / fail problem :=
+  | at data when at < slice.len data -> wrong stray at
+  | at _ -> wrong unfinished at
+
+// A byte, or 0 behind the last one, which no JSON has outside of a string.
+let byte_at : u32 -> bytes -> u8 :=
+  | at data when at < slice.len data -> data[at]
+  | _ _ -> 0
+
+let first_solid : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> (
+    match data[at] with
+      | 32 -> first_solid (at + 1) data
+      | 9  -> first_solid (at + 1) data
+      | 10 -> first_solid (at + 1) data
+      | 13 -> first_solid (at + 1) data
+      | _  -> at
+  )
+  | at _ -> at
+
+// Where a byte stands: outside of the strings, in one or behind a backslash in one.
+let part := (
+  | outside
+  | inside
+  | escaped
+)
+
+let array_from : u32 -> u32 -> str -> (json, u32) / alloc, fail oom, fail problem :=
+  | 0 at _ -> wrong too_deep at
+  | left at source -> (
+    let data := str.bytes source;
+    let from := first_solid (at + 1) data;
+    match byte_at from data with
+      | 93 -> (items nil, from + 1)
+      | _  -> (
+        let (made, end) := items_from (str.len source) (left - 1) from nil source;
+        (items (list.reverse made), end)
+      )
+  )
+
+// Each item has a byte at least, so no text runs out of rest before its end.
+let items_from :
+  u32 -> u32 -> u32 -> list json -> str ->
+    (list json, u32) / alloc, fail oom, fail problem :=
+  | 0 _ at _ source -> missing at (str.bytes source)
+  | rest left at made source -> (
+    let data := str.bytes source;
+    let (x, end) := value left at source;
+    let next := first_solid end data;
+    match byte_at next data with
+      | 44 ->
+        items_from (rest - 1) left (first_solid (next + 1) data) (cons (x, made)) source
+      | 93 -> (cons (x, made), next + 1)
+      | _  -> missing next data
+  )
+
+let object_from : u32 -> u32 -> str -> (json, u32) / alloc, fail oom, fail problem :=
+  | 0 at _ -> wrong too_deep at
+  | left at source -> (
+    let data := str.bytes source;
+    let from := first_solid (at + 1) data;
+    match byte_at from data with
+      | 125 -> (members nil, from + 1)
+      | _   -> (
+        let (made, end, seen) := members_from (
+          str.len source
+        ) (left - 1) from 0 nil source;
+        let made := list.reverse made;
+        match seen < twice with
+          | true  -> ()
+          | false -> all_new from made data;
+        (members made, end)
+      )
+  )
+
+// Fail at the first name of an object that one before it has, for the byte behind {.
+let all_new :
+  u32 -> ref (list (string, json)) -> bytes -> () / alloc, fail oom, fail problem :=
+  | from made data -> (
+    let count := list.size made;
+    let room  := arena 4294967295;
+    let known := mut (vector.empty_in room ());
+    match names.repeated count made known with
+      | n when n < count ->
+        wrong same_name (first_solid (behind_commas from data n 0 outside) data)
+      | _                -> ()
+  )
+
+// The byte behind the next n commas, so many levels up, of a text that is JSON.
+let behind_commas : u32 -> bytes -> u32 -> u32 -> part -> u32 :=
+  | at _ 0 _ _ -> at
+  | at data n deep here when at < slice.len data -> (
+    let c := data[at];
+    match here with
+      | outside when (c = 44) ∧ (deep = 0) ->
+        behind_commas (at + 1) data (n - 1) deep here
+      | outside -> behind_commas (at + 1) data n (level c deep) (next_part here c)
+      | _       -> behind_commas (at + 1) data n deep (next_part here c)
+  )
+  | at _ _ _ _ -> at
+
+let level : u8 -> u32 -> u32 :=
+  | 91 deep  -> deep + 1
+  | 123 deep -> deep + 1
+  | 93 deep  -> deep - 1
+  | 125 deep -> deep - 1
+  | _ deep   -> deep
+
+let next_part : part -> u8 -> part :=
+  | outside 34 -> inside
+  | inside 34  -> outside
+  | inside 92  -> escaped
+  | escaped _  -> inside
+  | here _     -> here
+
+// Each member has a byte at least. seen has a bit for each of the names, see mark_of,
+// and the highest one once two names have the same bit.
+let members_from :
+  u32 -> u32 -> u32 -> u64 -> list (string, json) -> str ->
+    (list (string, json), u32, u64) / alloc, fail oom, fail problem :=
+  | 0 _ at _ _ source -> missing at (str.bytes source)
+  | rest left at seen made source -> (
+    let data := str.bytes source;
+    let (name, end) := name_from at source;
+    let mark := mark_of (string.view name);
+    let seen := match seen & mark with
+      | 0 -> (seen | mark)
+      | _ -> (seen | twice);
+    let colon := first_solid end data;
+    let (x, end) := value left (behind 58 colon data) source;
+    let next := first_solid end data;
+    let made := cons ((name, x), made);
+    match byte_at next data with
+      | 44  ->
+        members_from (rest - 1) left (first_solid (next + 1) data) seen made source
+      | 125 -> (made, next + 1, seen)
+      | _   -> missing next data
+  )
+
+let name_from : u32 -> str -> (string, u32) / alloc, fail oom, fail problem :=
+  | at source -> match byte_at at (str.bytes source) with
+    | 34 -> quoted at source
+    | _  -> missing at (str.bytes source)
+
+// The first solid byte behind a byte that has to stand at a place.
+let behind : u8 -> u32 -> bytes -> u32 / fail problem :=
+  | c at data -> match decide_bool (byte_at at data = c) with
+    | true  -> first_solid (at + 1) data
+    | false -> missing at data
+
+// One of the lower 63 bits for a name. Two names with the same one may still differ.
+let mark_of : str -> u64 :=
+  | name -> (
+    let data := str.bytes name;
+    let size := slice.len data;
+    let sum  := size * 7 + u32 (byte_at 0 data) + u32 (byte_at (size - 1) data) * 3;
+    let one : u64 := 1;
+    one << (mod sum 63 & 63)
+  )
+
+let twice : u64 := 0x8000000000000000
+
+// The text of a value without a blank. A number that is not finite is written as null,
+// since JSON has no word for it.
+let {pub} encode : ref json -> string / alloc, fail oom :=
+  | x -> indented 0 x
+
+// The same with a line for each item and each member, and so many blanks for a level.
+let {pub} indented : u32 -> ref json -> string / alloc, fail oom :=
+  | step x -> (
+    let room := arena 4294967295;
+    let page := mut (builder.empty_in room);
+    add step 0 x page;
+    builder.text page
+  )
+
+// Put the text of a value that stands behind so many blanks on a page.
+let {pub} add :
+  u32 -> u32 -> ref json -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | _ _ null page       -> builder.add "null" page
+  | _ _ (flag yes) page -> builder.add (choice "true" "false" yes) page
+  | _ _ (whole n) page  -> builder.add_i64 n page
+  | _ _ (number x) page when is_finite x -> add_number x page
+  | _ _ (number _) page  -> builder.add "null" page
+  | _ _ (text part) page -> quote (string.view part) page
+  | _ _ (items nil) page -> builder.add "[]" page
+  | step before (items xs) page -> (
+    builder.add "[" page;
+    add_items step (before + step) xs page;
+    add_line step before page;
+    builder.add "]" page
+  )
+  | _ _ (members nil) page -> builder.add "{}" page
+  | step before (members xs) page -> (
+    builder.add "{" page;
+    add_members step (before + step) xs page;
+    add_line step before page;
+    builder.add "}" page
+  )
+
+// A number without a fraction gets one, since it would come back as a whole one.
+let add_number : f64 -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | x page -> (
+    let shown := f64.shown x;
+    let data  := string.view shown;
+    builder.add data page;
+    match digits_from 1 (str.bytes data) < str.len data with
+      | true  -> ()
+      | false -> builder.add ".0" page
+  )
+
+let choice : str -> str -> bool -> str :=
+  | yes _ true -> yes
+  | _ no false -> no
+
+let add_items :
+  u32 -> u32 -> ref (list json) -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | _ _ nil _ -> ()
+  | step before (cons (x, later)) page -> (
+    add_line step before page;
+    add step before x page;
+    add_comma later page;
+    add_items step before later page
+  )
+
+let add_members :
+  u32 -> u32 -> ref (list (string, json)) -> mut {r} builder ->
+    () / alloc, fail oom, state r :=
+  | _ _ nil _ -> ()
+  | step before (cons ((name, x), later)) page -> (
+    add_line step before page;
+    quote (string.view name) page;
+    builder.add (choice ": " ":" (0 < step)) page;
+    add step before x page;
+    add_comma later page;
+    add_members step before later page
+  )
+
+let add_comma : ref (list a) -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | nil _         -> ()
+  | (cons _) page -> builder.add "," page
+
+let add_line : u32 -> u32 -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | 0 _ _ -> ()
+  | _ before page -> (
+    builder.add "\n" page;
+    add_blanks before page
+  )
+
+let add_blanks : u32 -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | 0 _    -> ()
+  | n page -> (
+    builder.add " " page;
+    add_blanks (n - 1) page
+  )
+
+// Put a text in quotes on a page.
+let {pub} quote : str -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | part page -> (
+    builder.add "\"" page;
+    add_escaped (str.len part) 0 part page;
+    builder.add "\"" page
+  )
+
+let add_escaped :
+  u32 -> u32 -> str -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | rest from part page -> (
+    let data := str.bytes part;
+    let stop := plain_end from data;
+    builder.add (between from stop part) page;
+    match rest with
+      | 0 -> ()
+      | _ when stop < slice.len data -> (
+        add_escape data[stop] page;
+        add_escaped (rest - 1) (stop + 1) part page
+      )
+      | _                            -> ()
+  )
+
+let add_escape : u8 -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | c page -> match c with
+    | 34 -> builder.add "\\\"" page
+    | 92 -> builder.add "\\\\" page
+    | 8  -> builder.add "\\b"  page
+    | 9  -> builder.add "\\t"  page
+    | 10 -> builder.add "\\n"  page
+    | 12 -> builder.add "\\f"  page
+    | 13 -> builder.add "\\r"  page
+    | _  -> (
+      builder.add (choice "\\u001" "\\u000" (15 < c)) page;
+      builder.add (hex.digit hex.lower c) page
+    )
+
+// The value for a name of an object, or the one at an index of an array.
+let {pub} member : str -> ref {r} json -> option (ref {r} json) :=
+  | name (members xs) -> member_of name xs
+  | _ _               -> none
+
+let member_of : str -> ref {r} (list (string, json)) -> option (ref {r} json) :=
+  | _ nil -> none
+  | wanted (cons ((name, x), later)) ->
+    match decide_bool (string.view name = wanted) with
+      | true  -> some x
+      | false -> member_of wanted later
+
+let {pub} item : u32 -> ref {r} json -> option (ref {r} json) :=
+  | n (items xs) -> list.at n xs
+  | _ _          -> none
+
+// The value that a pointer of RFC 6901 names: nothing for the whole one, and else a /
+// and a name or a number for each level down. In a name ~1 stands for / and ~0 for ~.
+// The place "-" behind the last item has no value, and neither has a number that starts
+// with a 0 and goes on.
+let {pub} find : str -> ref {r} json -> option (ref {r} json) / alloc, fail oom :=
+  | "" x -> some x
+  | pointer x -> match str.get 0 pointer with
+    | some 47 -> find_from (str.len pointer) 1 pointer x
+    | _       -> none
+
+let find_from :
+  u32 -> u32 -> str -> ref {r} json -> option (ref {r} json) / alloc, fail oom :=
+  | 0 _ _ _ -> none
+  | left at pointer x -> (
+    let data := str.bytes pointer;
+    let end  := byte_from 47 at data;
+    let name := part_named (between at end pointer);
+    let next := match x with
+      | items xs   -> item_named (string.view name) xs
+      | members xs -> member_of (string.view name) xs
+      | _          -> none;
+    match next with
+      | none   -> none
+      | some y -> match end < slice.len data with
+        | true  -> find_from (left - 1) (end + 1) pointer y
+        | false -> some y
+  )
+
+let item_named : str -> ref {r} (list json) -> option (ref {r} json) :=
+  | name xs -> match u32.parse name with
+    | err _ -> none
+    | ok n  -> match str.get 0 name with
+      | some 48 when 1 < str.len name -> none
+      | _                             -> list.at n xs
+
+// The first place from one on where a byte stands, or the end.
+let byte_from : u8 -> u32 -> bytes -> u32 :=
+  | c at data when at < slice.len data -> (
+    match decide_bool (data[at] = c) with
+      | true  -> at
+      | false -> byte_from c (at + 1) data
+  )
+  | _ at _ -> at
+
+let part_named : str -> string / alloc, fail oom :=
+  | part -> (
+    let half := replace "~1" "/" part;
+    replace "~0" "~" (string.view half)
+  )
+
+let env.module := env.std.encoding.json

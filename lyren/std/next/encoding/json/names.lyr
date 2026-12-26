@@ -1,0 +1,100 @@
+// env.std.encoding.json.names: whether a name stands twice in an object of JSON.
+//
+// The names of a large object go into a set of hashes, which forgets nothing and may
+// take a new one for an old one. It is a vector of 2^n words, at most half of which are
+// taken. A hash stands at the word that its upper bits choose or at the next free one.
+// 0 is free.
+let env.std.cmp
+let env.std.cmp.(ordering)
+let env.std.hash
+let env.std.list.(cons, list, nil)
+let env.std.tree
+let env.std.tree.(tree)
+let env.std.vector
+
+// The first member whose name one before it has, or how many there are. known is an
+// empty vector for the hashes.
+let {pub} repeated :
+  u32 -> ref (list (string, a)) -> mut {r} (vector u64) ->
+    u32 / alloc, fail oom, state r :=
+  | count made _ when count < 17 -> compared 0 made made
+  | count made known -> (
+    open count known;
+    hashed 0 made made known
+  )
+
+// With few names each one is looked for among those before it.
+let compared : u32 -> ref (list (string, a)) -> ref (list (string, a)) -> u32 :=
+  | n nil _ -> n
+  | n (cons ((name, _), later)) made -> match among n (string.view name) made with
+    | true  -> n
+    | false -> compared (n + 1) later made
+
+// With more the set tells for which name that is needed. If it is wrong once, somebody
+// chose the names so that their hashes meet. Then each further one could cost as much
+// again, and the order of the names decides.
+let hashed :
+  u32 -> ref (list (string, a)) -> ref (list (string, a)) -> mut {r} (vector u64) ->
+    u32 / alloc, fail oom, state r :=
+  | n nil _ _ -> n
+  | n (cons ((name, _), later)) made known -> match put (string.view name) known with
+    | false -> hashed (n + 1) later made known
+    | true  -> match among n (string.view name) made with
+      | true  -> n
+      | false -> ordered 0 made tree.tip
+
+let ordered : u32 -> ref (list (string, a)) -> tree string -> u32 / alloc, fail oom :=
+  | n nil _ -> n
+  | n (cons ((name, _), later)) seen -> match tree.has (by_text name) seen with
+    | true  -> n
+    | false -> ordered (n + 1) later (tree.insert by_text "${name}" seen)
+
+let by_text : ref string -> ref string -> ordering :=
+  | left right -> cmp.texts (string.view left) (string.view right)
+
+// Whether one of the first n members has a name.
+let among : u32 -> str -> ref (list (string, a)) -> bool :=
+  | 0 _ _ -> false
+  | n name made -> match made with
+    | nil -> false
+    | cons ((other, _), later) -> match decide_bool (string.view other = name) with
+      | true  -> true
+      | false -> among (n - 1) name later
+
+// Make an empty vector large enough for so many names.
+let open : u32 -> mut {r} (vector u64) -> () / alloc, fail oom, state r :=
+  | count known -> widen (words_for 32 count) known
+
+let words_for : u32 -> u32 -> u32 :=
+  | 0 _ -> 1
+  | left count -> match count >> 1 with
+    | 0    -> 4
+    | half -> words_for (left - 1) half * 2
+
+let widen : u32 -> mut {r} (vector u64) -> () / alloc, fail oom, state r :=
+  | 0 _     -> ()
+  | n known -> match vector.push 0 known with
+    | ok _  -> widen (n - 1) known
+    | err _ -> fail (oom ())
+
+// Put a name into the set and tell whether it may have been there. That is also the
+// answer for a name that finds no word near its own.
+let put : str -> mut {r} (vector u64) -> bool / state r :=
+  | name known -> (
+    let hash := (hash.mix (hash.text name hash.start) | 1);
+    put_from 256 (u32 (hash >> 32) & (vector.len known - 1)) hash known
+  )
+
+let put_from : u32 -> u32 -> u64 -> mut {r} (vector u64) -> bool / state r :=
+  | rest at mark known when 0 < rest ∧ at < vector.len known -> (
+    match known[at] with
+      | 0 -> (
+        known[at] := mark;
+        false
+      )
+      | other when other = mark -> true
+      | _ -> put_from (rest - 1) (at + 1 & (vector.len known - 1)) mark known
+  )
+  | _ _ _ _ -> true
+
+let env.module := env.std.encoding.json.names
