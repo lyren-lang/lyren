@@ -532,7 +532,7 @@ session, use the driver of the boot and a fresh private directory.
 
 ~~~bash
 bash .x/join.sh lyren/build/native/records.lyr .x/{native_host,test_shell}.lyr \
-  lyren/build/tests/linker.lyr .x/wasi_tests.lyr |
+  lyren/build/tests/linker.lyr .x/{lane,wasi}_tests.lyr |
   "$work/bind" | "$work/link" > "$work/wasi"
 chmod 700 "$work/wasi"
 "$work/wasi" "$work/lyr" "$(mktemp -d)" --linker-only
