@@ -1,5 +1,6 @@
 // lyr build [--memory MIB] FILE... [--out PROGRAM] makes a native program of a unit of
 // the full dialect, and lyr exec --native [--memory MIB] FILE... [-- ARGUMENT...] runs it.
+// Both take --stack KIB too, see cost.lyr.
 // next.lyr joins and checks the files. Accepted units in the direct Coda fragment
 // compile through next_coda, optimize and the host target (x64_linux on Linux,
 // aarch64_macos on Apple silicon) straight to native machine code without S0 or B0. Any
@@ -14,12 +15,12 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put)
 
-let build_full : memory_choice -> u32 -> u32 :=
-  | memory at -> (
+let build_full : native_room -> u32 -> u32 :=
+  | room at -> (
     let files := unit_files at;
     let place := output_path at at;
     let _     := check_place place files;
-    let (_, program, state) := native_program 0 memory files;
+    let (_, program, state) := native_program 0 room files;
     // A new file replaces an old one, which must not happen to a device.
     let _ := match place with
       | _ when is place "/dev/null"          -> 0
@@ -34,7 +35,7 @@ let full_target : u32 -> u32 -> u32 -> u32 -> u32 :=
   | dir path target profile -> (
     let named := alloc 4;
     let _     := store_word named 0 path;
-    let (_, program, state) := unit_from named 0 |> native_program dir usual_memory;
+    let (_, program, state) := unit_from named 0 |> native_program dir free_room;
     let place := artifact (dir, target, profile, 0);
     let _     := match same (optional place) program with
       | true  -> 0
@@ -62,7 +63,7 @@ let full_suite : u32 -> u32 -> u32 :=
     let _     := every_case 0;
     let named := alloc 4;
     let _     := store_word named 0 path;
-    let (program, _, _) := unit_from named 0 |> native_program dir usual_memory;
+    let (program, _, _) := unit_from named 0 |> native_program dir free_room;
     run_file_suite dir program
   )
 
@@ -107,49 +108,11 @@ let spare_sources : u32 -> bytes -> u32 -> u32 :=
 // environment, which it may pass on to the programs that it starts.
 let exec_native : u32 -> u32 :=
   | first -> (
-    let (memory, at) := memory_option first;
-    let (path, _, _) := unit_files at |> native_program 0 memory;
+    let (room, at)   := room_options first;
+    let (path, _, _) := unit_files at |> native_program 0 room;
     let row := append path (program_arguments (behind_files at + 1));
     let _   := host_command (buffer row);
     fail "Could not start the program."
-  )
-
-// The memory of a program: 256 MiB, or what --memory says, as a power of two in bytes.
-// A small Linux machine starts a program of 256 MiB and refuses one that asks for more
-// than it has. Memory that nobody touches costs nothing. A program with other workers has
-// 15 MiB unless --memory asks for a size, which 32 more tells the generator.
-let memory_choice := (
-  | usual_memory
-  | asked_memory u32
-)
-
-let memory_option : u32 -> (memory_choice, u32) :=
-  | at -> match matches (option at) "--memory" with
-    | false -> (usual_memory, at)
-    | true  -> (
-      let power := option (at + 1) |> memory_power;
-      (asked_memory power, at + 2)
-    )
-
-let memory_power : u32 -> u32 :=
-  | mib -> match mib with
-    | _ when matches mib "16"   -> 24
-    | _ when matches mib "32"   -> 25
-    | _ when matches mib "64"   -> 26
-    | _ when matches mib "128"  -> 27
-    | _ when matches mib "256"  -> 28
-    | _ when matches mib "512"  -> 29
-    | _ when matches mib "1024" -> 30
-    | _ -> fail "Expected --memory 16, 32, 64, 128, 256, 512 or 1024 for the MiB."
-
-let memory_text : memory_choice -> u32 :=
-  | choice -> (
-    let power := match choice with
-      | usual_memory   -> 28
-      | asked_memory n -> n + 32;
-    let byte := alloc 1;
-    let _    := put (byte, 0, power);
-    literal byte
   )
 
 // What follows -- behind the files, each argument behind a NUL, as a program gets
@@ -189,10 +152,10 @@ let names_source : u32 -> bool :=
 
 // Where the program is, its bytes and whether an earlier build made it. The programs of
 // a workspace stand below its directory, and any other below the current one, 0.
-let native_program : u32 -> memory_choice -> bytes -> (u32, u32, product_state) :=
-  | dir memory files -> (
+let native_program : u32 -> native_room -> bytes -> (u32, u32, product_state) :=
+  | dir room files -> (
     let source := joined_source files;
-    let input  := program_input source memory;
+    let input  := program_input source room;
     let place  := append (literal ".work/next/.cache/") (digest_of input 0);
     let first  := match dir with
       | 0 -> place
@@ -200,7 +163,7 @@ let native_program : u32 -> memory_choice -> bytes -> (u32, u32, product_state) 
     let (path, old) := kept_program first input;
     match length old with
       | 0 -> (
-        let (object, state)    := native_unit files source memory;
+        let (object, state)    := native_unit files source room;
         let (made_at, program) := make_program path object input;
         (made_at, program, state)
       )
@@ -211,8 +174,8 @@ let native_program : u32 -> memory_choice -> bytes -> (u32, u32, product_state) 
 // the tools, each by the SHA-256 of its file. The first one is lyr itself, which decides
 // what checks a source. A Mac also has an SDK and a linker, which operation 47 of the
 // tool helper names.
-let program_input : u32 -> memory_choice -> [u32] :=
-  | source memory -> (
+let program_input : u32 -> native_room -> [u32] :=
+  | source (native_room (memory, stack)) -> (
     let host   := record_byte (native_selector 0) 0;
     let linker := match host with
       | 77 -> call_tools 47 0 0 0
@@ -223,9 +186,10 @@ let program_input : u32 -> memory_choice -> [u32] :=
       | 69 -> ["next_coda", "lift", "optimize", "x64_linux"]
       | 77 -> ["next_coda", "lift", "optimize", "aarch64_macos"]
       | _  -> [];
-    let asked := match memory with
-      | usual_memory   -> 0
+    let sized := match memory with
+      | usual_memory   -> literal ""
       | asked_memory _ -> memory_text memory;
+    let asked   := append sized (run_request 0 stack);
     let runtime := [program_runtime 0, floats_runtime 0, workers_runtime 0];
     let texts   := own_tools [source, asked, linker, ..runtime];
     named_tools direct (named_tools makers (named_tools checks texts))
@@ -267,23 +231,26 @@ let asks_workers : u32 -> bool :=
     | _ -> starts text "// Generated from a full-dialect unit with floats and workers"
 
 // next_coda gives each program the same memory, so one that asks for a size goes past it.
-let native_unit : bytes -> u32 -> memory_choice -> (u32, product_state) :=
-  | files source memory -> (
+let native_unit : bytes -> u32 -> native_room -> (u32, product_state) :=
+  | files source (native_room (memory, stack)) -> (
     let unit   := accepted_unit files source (native_aim 0);
     let plain  := valued_image files unit;
     let object := match memory with
       | asked_memory _ -> 0
-      | usual_memory   -> coda_program unit plain;
+      | usual_memory   -> match stack with
+        | 0 -> coda_program unit plain
+        | _ -> 0;
     match object with
       | 0 -> (
         let table   := generated files "next_collect" "" [plain];
         let input   := [memory_text memory, plain, table, solution unit];
         let text    := generated files "next_generate" "P" input;
         let bound   := assembled "bind" (append (joined_runtime text) text);
-        let program := lifted_program bound;
+        let program := lifted_program bound stack;
         match program with
-          | 0 -> (assembled "link" bound, made)
-          | _ -> (program, made)
+          | 0 when stack = 0 -> (assembled "link" bound, made)
+          | 0                -> (over_stack files source stack, made)
+          | _                -> (program, made)
       )
       | _ -> (object, made_through_coda)
   )
@@ -302,16 +269,16 @@ let coda_program : accepted -> u32 -> u32 :=
 // The program of a bound image through the passes of Coda, which make it several times
 // as fast as link does. It is 0 for one that asks more of the system than lift can
 // write for the host, and on hosts without a Coda lowerer here.
-let lifted_program : u32 -> u32 :=
-  | bound -> match record_byte (native_selector 0) 0 with
-    | 69 -> lifted_target "x64_linux"     "F"  bound
-    | 77 -> lifted_target "aarch64_macos" "FM" bound
+let lifted_program : u32 -> u32 -> u32 :=
+  | bound stack -> match record_byte (native_selector 0) 0 with
+    | 69 -> lifted_target "x64_linux"     "F"  bound stack
+    | 77 -> lifted_target "aarch64_macos" "FM" bound stack
     | _  -> 0
 
 // A request says what the module may ask of the system, see ../../coda/lift/README.md.
-let lifted_target : bytes -> bytes -> u32 -> u32 :=
-  | target request bound -> match ask "lift" request [bound] with
-    | finished module -> lowered_coda target module
+let lifted_target : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | target request bound stack -> match ask "lift" request [bound] with
+    | finished module -> lowered_coda target module stack
     | stopped verdict -> passed_over "lift" verdict
 
 // Only the direct pipeline reads the marks.
@@ -337,25 +304,27 @@ let checked_target : bytes -> bytes -> [u32] -> u32 :=
     let module := coda_ask "next_coda" request texts;
     match module with
       | 0 -> 0
-      | _ -> lowered_coda target module
+      | _ -> lowered_coda target module 0
   )
 
-let lowered_coda : bytes -> u32 -> u32 :=
-  | target module -> (
+// The program may take this many KiB of stack, or as many as it needs for 0.
+let lowered_coda : bytes -> u32 -> u32 -> u32 :=
+  | target module stack -> (
     let ready := passes_for target |> improved_coda module;
     match ready with
       | 0 -> 0
-      | _ -> first_code target ready |> all_code target ready
+      | _ -> first_code target ready stack |> all_code target ready
   )
 
 // With this turn a lowerer can have 16 times the work, as `optimize` behind `wide` below.
 // If it has not the budget for that, it ends without a word.
-let first_code : bytes -> u32 -> u32 :=
-  | target module -> match ask target "" [module, wide_turn 0] with
-    | finished output -> output
-    | stopped verdict -> match length verdict with
-      | 0 -> pass_ask target [module]
-      | _ -> passed_over target verdict
+let first_code : bytes -> u32 -> u32 -> u32 :=
+  | target module stack ->
+    match ask target "" [module, run_request widest_turn stack] with
+      | finished output -> output
+      | stopped verdict -> match length verdict with
+        | 0 -> pass_ask target [module, run_request 0 stack]
+        | _ -> passed_over target verdict
 
 // A module can be too much for one run of the lowerer. Then the answer is a list of
 // numbers and what the next run needs, which gets it behind the module.

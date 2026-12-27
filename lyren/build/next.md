@@ -291,19 +291,21 @@ record has no literal there yet, so it is N38 at its `comptime`.
 | Exit status | Meaning | Codes |
 | --- | --- | --- |
 | 0 | accepted, and the run or the build completed | |
-| 1 | rejected, or a failure reached the caller of `main` or left a `comptime` expression | N1 to N20, N30, N33, N34, N37, N40 |
+| 1 | rejected, or a failure reached the caller of `main` or left a `comptime` expression | N1 to N20, N30, N33, N34, N37, N40, N41 |
 | 2 | not supported yet by the checker, the evaluator or the generator | N31, N35, N38 |
 | 3 | a limit of the parser, the checker, the evaluator or the generator | N21 to N28, N32, N36, N39 |
 
 N1 to N33 are the [codes of the editor](../lsp/README.md#sources-in-the-full-dialect),
 the evaluator gives [N34 to N37](../interpret/README.md#reports-for-lyr) and
-the generator N38 and N39. N40 is about the world of a [component](#components).
+the generator N38 and N39. N40 is about the world of a [component](#components)
+and N41 about the [stack](#what-a-program-costs) of a program.
 [transcript.txt](../../tests/next/transcript.txt) records each kind.
 [cli/next.lyr](../cli/next.lyr) joins the filters.
 
 ## Native programs
 
-`lyr build [--memory MIB] FILE... [--out PROGRAM]` checks the unit and compiles it.
+`lyr build [--memory MIB] [--stack KIB] FILE... [--out PROGRAM]` checks the unit and
+compiles it.
 Units inside the [direct Coda fragment](../coda/README.md) compile straight
 from checked terms through `next_coda`, `optimize`, and the host target
 (`x64_linux` to a compact static ELF on Linux, `aarch64_macos` to an arm64
@@ -362,6 +364,41 @@ that asks for more than the computer has. A unit with this option always takes t
 generator, since a program of `next_coda` has a size of its own. A
 program with [other workers](../generate/turns.md#tasks-on-other-workers) has 15 MiB
 without `--memory`, since each worker starts with a look at all of it.
+
+### What a program costs
+
+`--stack KIB` is a [contract](../.x/spec/31-cost.md#stack-capacity) on the stack, for
+`lyr exec --native` too. Once all functions have their machine code, the lowerer finds
+[how many bytes](../../coda/machine/README.md#the-bound-of-the-stack) their frames can take
+together at most. The program is made if that and the 32 KiB for the way out fit. If they do
+not, or if nothing shows a bound, there is no program:
+
+```text
+$ lyr exec --native --stack 64 bounded.lyr
+bounded.lyr:8:5  error[N41] Nothing shows that this program needs at most 64 KiB of stack
+  | let main :=
+  |     ^
+  = help: Allow more with --stack, or nest fewer calls.
+```
+
+The bound holds for every run, so it is more than most runs use. A small program has one of
+about 350 KiB. The generator counts the frames of a program in its module and next_coda does
+not, so a unit with a contract takes the generator, as one with `--memory` does.
+
+`lyr cost FILE OTHER` compiles two units with the generator and compares their programs. It
+ends with 0 if all bytes are the same, and otherwise shows both sizes and ends with 1. So an
+abstraction shows that it costs nothing by a twin that is written without it. The sizes are
+not those of `lyr build` for a unit that next_coda compiles. The programs of
+[R122](../../tests/next/rules/evaluation/dictionary.lyr) and
+[R177](../../tests/next/rules/products/forwarded.lyr) do that for a dictionary and for a
+spread:
+
+```text
+$ lyr cost dictionary_by_hand.lyr dictionary.lyr
+dictionary_by_hand.lyr and dictionary.lyr are the same program
+```
+
+[cli/cost.lyr](../cli/cost.lyr) has both.
 
 A `main` that gives an [exit](../.x/spec/30-execution.md#program-entry) says the
 status of the program itself, also in the evaluator. Any other program ends with the

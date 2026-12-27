@@ -1,0 +1,173 @@
+// What a program may take and what it costs. lyr cost FILE OTHER makes the native programs
+// of two units and says whether they are the same. So an abstraction shows that it costs
+// nothing by a twin that does without it.
+//
+// --stack KIB of lyr build and lyr exec --native is a contract. The lowerer finds how deep
+// the stack of the program can get at most, see ../../coda/machine/README.md, and a unit
+// gets no program unless that fits. The generator counts the frames of a program in its
+// module, and next_coda does not. So a unit with a contract takes the generator, and link,
+// which finds no bound, is no way out for it.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, put)
+
+// The memory of a program: 256 MiB, or what --memory says, as a power of two in bytes.
+// A small Linux machine starts a program of 256 MiB and refuses one that asks for more
+// than it has. Memory that nobody touches costs nothing. A program with other workers has
+// 15 MiB unless --memory asks for a size, which 32 more tells the generator.
+let memory_choice := (
+  | usual_memory
+  | asked_memory u32
+)
+
+// What a program may take: its memory, and the KiB of its stack or 0 if nobody asked.
+let native_room := new (memory_choice, u32)
+
+let free_room : native_room := native_room (usual_memory, 0)
+
+// next_coda lacks parts that the generator has, so two units may take different ways, and
+// then their programs say nothing of the sources. A unit that asks for its memory always
+// takes the generator, and here it asks for the usual size.
+let one_way : native_room := native_room (asked_memory 28, 0)
+
+let cost_command : u32 -> u32 :=
+  | path -> (
+    let other := option 3;
+    let _     := match other with
+      | 0 -> wants "a second FILE"
+      | _ -> nothing_at 4;
+    let _      := wants_twin path;
+    let _      := wants_twin other;
+    let first  := program_of path;
+    let second := program_of other;
+    match same first second with
+      | true  -> out (cat path (literal " and ") (append other (literal one_program)))
+      | false -> (
+        let _ := out (append (measured path first) (measured other second));
+        process_exit 1
+      )
+  )
+
+let one_program : bytes := " are the same program\n"
+
+let measured : u32 -> u32 -> u32 :=
+  | path program -> (
+    let count := digits (length program);
+    cat path (literal "  ") (append count (literal " bytes\n"))
+  )
+
+let wants_twin : u32 -> u32 :=
+  | path -> match dialect_of by_place path with
+    | in_full -> 0
+    | in_s0   -> (
+      let reason := literal " is in S0. lyr cost needs the full dialect.";
+      append path reason |> fatal 0 0
+    )
+
+let program_of : u32 -> u32 :=
+  | path -> (
+    let named := alloc 4;
+    let _     := store_word named 0 path;
+    let (_, program, _) := unit_from named 0 |> native_program 0 one_way;
+    program
+  )
+
+// The options of a program, each once and in any order, and where the files start.
+let room_options : u32 -> (native_room, u32) :=
+  | at -> (
+    let (early, next)   := stack_option at;
+    let (memory, after) := memory_option next;
+    match early with
+      | 0 -> (
+        let (late, files) := stack_option after;
+        (native_room (memory, late), files)
+      )
+      | _ -> (native_room (memory, early), after)
+  )
+
+let memory_option : u32 -> (memory_choice, u32) :=
+  | at -> match matches (option at) "--memory" with
+    | false -> (usual_memory, at)
+    | true  -> (
+      let power := option (at + 1) |> memory_power;
+      (asked_memory power, at + 2)
+    )
+
+let memory_power : u32 -> u32 :=
+  | mib -> match mib with
+    | _ when matches mib "16"   -> 24
+    | _ when matches mib "32"   -> 25
+    | _ when matches mib "64"   -> 26
+    | _ when matches mib "128"  -> 27
+    | _ when matches mib "256"  -> 28
+    | _ when matches mib "512"  -> 29
+    | _ when matches mib "1024" -> 30
+    | _ -> fail "Expected --memory 16, 32, 64, 128, 256, 512 or 1024 for the MiB."
+
+let memory_text : memory_choice -> u32 :=
+  | choice -> (
+    let power := match choice with
+      | usual_memory   -> 28
+      | asked_memory n -> n + 32;
+    let byte := alloc 1;
+    let _    := put (byte, 0, power);
+    literal byte
+  )
+
+let stack_option : u32 -> (u32, u32) :=
+  | at -> match matches (option at) "--stack" with
+    | false -> (0, at)
+    | true  -> (option (at + 1) |> stack_limit, at + 2)
+
+// No stack of a program has more than 248 MiB.
+let stack_limit : u32 -> u32 :=
+  | word -> (
+    let kib := match word with
+      | 0 -> 0
+      | _ -> read_count word 0 0;
+    let _ := ensure (kib - 1 < 253952)
+      "Expected --stack with a number of KiB from 1 to 253952.";
+    kib
+  )
+
+// The most work that a run of the lowerer can have.
+let widest_turn := 1152000000
+
+// What the lowerer reads behind a module: how much work the run may take and how large the
+// stack may get, with 0 for the usual, see ../../coda/machine/README.md#several-runs.
+let run_request : u32 -> u32 -> u32 :=
+  | turn kib -> (
+    let size := append (digits (kib * 1024)) (literal "]");
+    append (append (literal "[") (digits turn)) (append (literal ",") size)
+  )
+
+let over_stack : bytes -> u32 -> u32 -> u32 :=
+  | files source kib -> (
+    let place := digits (main_place (buffer source) 0 0);
+    let lead  := literal " Nothing shows that this program needs at most ";
+    let row   := cat (literal "N41@") place (append lead (digits kib));
+    let hint  := " KiB of stack\tAllow more with --stack, or nest fewer calls.\n";
+    explain files (append row (literal hint))
+  )
+
+// Where the name of the last main stands in a unit.
+let main_place : bytes -> u32 -> u32 -> u32 :=
+  | b line found -> match get (b, line) with
+    | 0 -> found
+    | _ -> (
+      let place := match names_main b line with
+        | true  -> line + 4
+        | false -> found;
+      let end := line_end b line;
+      match get (b, end) with
+        | 0 -> place
+        | _ -> main_place b (end + 1) place
+    )
+
+let names_main : bytes -> u32 -> bool :=
+  | b line -> match starts_at b line "let main" 0 with
+    | false -> false
+    | true  -> match get (b, line + 8) with
+      | 32 -> true
+      | 58 -> true
+      | _  -> false
