@@ -1,0 +1,406 @@
+// Lower vectors of a fixed number of lanes and their masks to the v128 of Wire v1.
+//
+// simd t n is as many v128 as n numbers of t fill, for the integers of 8, 16, 32 and 64
+// bits and for f32 and f64. The lanes behind number n hold anything, and no result
+// depends on them.
+//
+// A mask does not say which numbers it comes from, so its own words have one form: the
+// widest lanes that fit n times into one v128, and 8 bits for more than 16. This is
+// the form that a comparison of a full v128 gives. Any other takes a shuffle to and
+// from it.
+//
+// Another element, such as u128, f16 or fast f32, is an unsupported type here.
+
+let coda_push_lanes :=
+  | (e f : bytes) (t at : u32) : u32 -> push_v128 e f (lanes_words e t at) at
+
+// The words of a vector or a mask, as many as `coda_flatten_type` appends.
+let lanes_words :=
+  | (e : bytes) (t at : u32) : u32 -> (
+    let lanes := lanes_held  e t;
+    let width := lanes_width e t;
+    match true with
+      | _ when width = 0                 -> unsupported e missing_type_form at
+      | _ when 128 / width * 128 < lanes -> exhausted e limit_bindings at
+      | _                                -> words_filled lanes width
+  )
+
+// The bits of a lane, or zero where no v128 holds such lanes.
+let lanes_width :=
+  | (e : bytes) (t : u32) : u32 -> match is_lanes e t with
+    | true  -> element_width e (type_second e t)
+    | false -> mask_width (type_first e t)
+
+let element_width :=
+  | (e : bytes) (element : u32) : u32 -> (
+    let t    := resolve e element;
+    let bits := match coda_is_int e t with
+      | true  -> coda_int_width e t
+      | false -> 0;
+    match true with
+      | _ when coda_is_f32 e t -> 32
+      | _ when coda_is_f64 e t -> 64
+      | _ when bits = 8        -> 8
+      | _ when bits = 16       -> 16
+      | _ when bits = 32       -> 32
+      | _ when bits = 64       -> 64
+      | _                      -> 0
+  )
+
+let mask_width :=
+  | (lanes : u32) : u32 -> match true with
+    | _ when lanes < 3 -> 64
+    | _ when lanes < 5 -> 32
+    | _ when lanes < 9 -> 16
+    | _                -> 8
+
+let lanes_held :=
+  | (e : bytes) (t : u32) : u32 -> match is_lanes e t with
+    | true  -> type_first e t / lane_span
+    | false -> type_first e t
+
+let words_filled :=
+  | (lanes width : u32) : u32 -> (lanes * width + 127) / 128
+
+let push_v128 :=
+  | (e f : bytes) (count at : u32) : u32 -> match count with
+    | 0 -> 0
+    | _ -> (
+      let own := ir_push_atype e f coda_v128 at;
+      own + push_v128 e f (count - 1) at
+    )
+
+// A module offers no function with a v128, see G13 of Wire v1. An instance of a generic
+// function has a number behind those of the declarations and is never offered.
+let refuse_offered_lanes :=
+  | (e o f : bytes) (index start count at : u32) : u32 ->
+    match true with
+      | _ when elaborate_declaration_limit < index + 1 -> 0
+      | _ when opposite (out_decl_exported o index)    -> 0
+      | _ -> match eff_kind_count f start (start + count) coda_v128 with
+        | 0 -> 0
+        | _ -> unsupported e missing_type_form at
+
+// Lower a call of select_lanes or a member of simd. The inputs run from left to right.
+let lower_lanes :=
+  | (b e f : bytes) (node head first at : u32) : (u32, u32) -> (
+    let call := lanes_call_of b head;
+    let last := last_sibling b first;
+    match call with
+      | fills_lanes        -> lower_splat       b e f node  last  at
+      | loads_lanes        -> lower_lanes_load  b e f node  first at
+      | stores_lanes       -> lower_lanes_store b e f first last  at
+      | counts_lanes       -> (unsupported e missing_expression at, 0)
+      | asks_lanes how     -> lower_lanes_question b e f first how at
+      | compares_lanes how -> lower_lanes_compare  b e f first how at
+      | joins_masks how    -> lower_masks_join     b e f first how at
+      | bounds_lanes how   -> lower_lanes_bound    b e f first how at
+      | roots_lanes        -> lower_lanes_root b e f first at
+      | reads_lane         -> lower_one_lane    b e f first last  at
+      | shuffles_lanes     -> lower_lanes_order b e f node  first at
+      | shows_bits         -> lower_expr         b e f first false
+      | reads_bits         -> lower_expr         b e f first false
+      | selects_lanes      -> lower_lanes_choice b e f first at
+      | other_call         -> (unsupported e missing_expression at, 0)
+  )
+
+let lower_splat :=
+  | (b e f : bytes) (node value at : u32) : (u32, u32) -> (
+    let ty    := coda_node_type b e node;
+    let words := lanes_words e ty at;
+    let x     := lower_scalar b e f value at;
+    match elaborate_failed e with
+      | true  -> (0, 0)
+      | false -> (
+        let shape := element_shape e (type_second e ty);
+        let v     := emit_lanes_one e f does_splat shape x at;
+        let out   := ir_vlist_start f;
+        let _     := push_often e f v words at;
+        (out, words)
+      )
+  )
+
+// The shape of the lanes of a vector, and the one that holds the same bits as integers.
+let element_shape :=
+  | (e : bytes) (element : u32) : u32 -> (
+    let t := resolve e element;
+    match true with
+      | _ when coda_is_f32 e t -> shape_f32
+      | _ when coda_is_f64 e t -> shape_f64
+      | _                      -> integer_shape (element_width e t)
+  )
+
+let integer_shape :=
+  | (width : u32) : u32 -> match width with
+    | 8  -> 0
+    | 16 -> 1
+    | 32 -> shape_i32
+    | _  -> shape_i64
+
+let push_often :=
+  | (e f : bytes) (v count at : u32) : u32 -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := ir_vlist_push e f v at;
+      push_often e f v (count - 1) at
+    )
+
+// +, -, * and / of two vectors.
+let lower_lanes_arith :=
+  | (b e f : bytes) (left right op at : u32) : (u32, u32) -> (
+    let does := match op with
+      | 3 -> does_vadd
+      | 4 -> does_vsub
+      | 5 -> does_vmul
+      | _ -> does_vdiv;
+    let (ty, vs) := laned_operand b e f left  at;
+    let (_,  ws) := laned_operand b e f right at;
+    match elaborate_failed e with
+      | true  -> (0, 0)
+      | false -> join_words e f does (element_shape e (type_second e ty)) vs ws
+        (lanes_words e ty at) at
+  )
+
+// The type of an operand and where its words begin.
+let laned_operand :=
+  | (b e f : bytes) (node at : u32) : (u32, u32) -> (
+    let ty := coda_unloan e (coda_node_type b e node);
+    let (vs, vc) := lower_expr b e f node false;
+    match true with
+      | _ when elaborate_failed e         -> (0, 0)
+      | _ when opposite (laned_type e ty) -> (unsupported e missing_expression at, 0)
+      | _ when lanes_words e ty at = vc   -> (ty, vs)
+      | _                                 -> (unsupported e missing_expression at, 0)
+  )
+
+let join_words :=
+  | (e f : bytes) (does shape vs ws count at : u32) : (u32, u32) -> (
+    let out := ir_vlist_start f;
+    let _   := join_words_from e f does shape vs ws 0 count at;
+    (out, count)
+  )
+
+let join_words_from :=
+  | (e f : bytes) (does shape vs ws i count at : u32) : u32 -> match i < count with
+    | false -> 0
+    | true  -> (
+      let v := ir_vlist_at f (vs + i);
+      let w := ir_vlist_at f (ws + i);
+      let _ := ir_vlist_push e f (emit_lanes_two e f does shape v w at) at;
+      join_words_from e f does shape vs ws (i + 1) count at
+    )
+
+// simd.min and simd.max. The numbers of integers have no operation of their own.
+let lower_lanes_bound :=
+  | (b e f : bytes) (left how at : u32) : (u32, u32) -> (
+    let (ty, vs) := laned_operand b e f left at;
+    let (_,  ws) := laned_operand b e f (next_sibling b left) at;
+    let count := match elaborate_failed e with
+      | true  -> 0
+      | false -> lanes_words e ty at;
+    let element := type_second e ty;
+    let shape   := element_shape e element;
+    match true with
+      | _ when elaborate_failed e -> (0, 0)
+      | _ when coda_is_float e element ->
+        join_words e f (does_vfmin + how) shape vs ws count at
+      | _ -> (
+        let (ms, _) := match how with
+          | 0 -> join_words e f (order_of e element) shape ws vs count at
+          | _ -> join_words e f (order_of e element) shape vs ws count at;
+        choose_words e f ms ws vs count at
+      )
+  )
+
+let order_of :=
+  | (e : bytes) (element : u32) : u32 -> match coda_is_float e element with
+    | true  -> does_vflt
+    | false -> match coda_int_signed e element with
+      | true  -> does_vlt_s
+      | false -> does_vlt_u
+
+let lower_lanes_compare :=
+  | (b e f : bytes) (left how at : u32) : (u32, u32) -> (
+    let (ty, vs) := laned_operand b e f left at;
+    let (_,  ws) := laned_operand b e f (next_sibling b left) at;
+    match elaborate_failed e with
+      | true  -> (0, 0)
+      | false -> (
+        let element := type_second e ty;
+        let count   := lanes_words e ty at;
+        let shape   := element_shape e element;
+        let width   := lanes_width e ty;
+        let lanes   := lanes_held  e ty;
+        let (ms, _) := match how with
+          | 0 -> join_words e f does_veq shape vs ws count at
+          | 3 when coda_is_float e element ->
+            join_words e f does_vfle shape vs ws count at
+          | 3 -> (
+            let (ns, _) := join_words e f (order_of e element) shape ws vs count at;
+            turn_words e f ns count at
+          )
+          | _ -> join_words e f (order_of e element) shape vs ws count at;
+        mask_between e f ms lanes width (mask_width lanes) at
+      )
+  )
+
+// The other bits.
+let turn_words :=
+  | (e f : bytes) (vs count at : u32) : (u32, u32) -> (
+    let ones := emit_const128 e f 4294967295 at;
+    let list := ir_vlist_start f;
+    let _    := push_often e f ones count at;
+    join_bits e f does_vxor vs list count at
+  )
+
+let join_bits :=
+  | (e f : bytes) (does vs ws count at : u32) : (u32, u32) -> (
+    let out := ir_vlist_start f;
+    let _   := join_bits_from e f does vs ws 0 count at;
+    (out, count)
+  )
+
+let join_bits_from :=
+  | (e f : bytes) (does vs ws i count at : u32) : u32 -> match i < count with
+    | false -> 0
+    | true  -> (
+      let v := ir_vlist_at f (vs + i);
+      let w := ir_vlist_at f (ws + i);
+      let _ := ir_vlist_push e f (emit_lanes_bits e f does v w at) at;
+      join_bits_from e f does vs ws (i + 1) count at
+    )
+
+let lower_masks_join :=
+  | (b e f : bytes) (left how at : u32) : (u32, u32) -> (
+    let does := match how with
+      | 0 -> does_vor
+      | _ -> does_vand;
+    let (ty, vs) := laned_operand b e f left at;
+    let (_,  ws) := laned_operand b e f (next_sibling b left) at;
+    match elaborate_failed e with
+      | true  -> (0, 0)
+      | false -> join_bits e f does vs ws (lanes_words e ty at) at
+  )
+
+// simd.any and simd.all, with one bit for each lane.
+let lower_lanes_question :=
+  | (b e f : bytes) (mask how at : u32) : (u32, u32) -> (
+    let (ty, vs) := laned_operand b e f mask at;
+    match elaborate_failed e with
+      | true  -> (0, 0)
+      | false -> (
+        let lanes := lanes_held e ty;
+        let per   := 128 / mask_width lanes;
+        let v     := ask_words e f how vs per lanes at;
+        ir_vlist_one e f v at
+      )
+  )
+
+let ask_words :=
+  | (e f : bytes) (how vs per left at : u32) : u32 -> (
+    let own  := ask_word e f how (ir_vlist_at f vs) per left at;
+    let join := match how with
+      | 0 -> op_or
+      | _ -> op_and;
+    match per < left with
+      | true  -> (
+        let rest := ask_words e f how (vs + 1) per (left - per) at;
+        emit_binary e f join own rest at
+      )
+      | false -> own
+  )
+
+// Only so many lanes of a word belong to the mask.
+let ask_word :=
+  | (e f : bytes) (how v per left at : u32) : u32 -> (
+    let bits := emit_top_bits e f (integer_shape (128 / per)) v at;
+    let all  := match left < per with
+      | true  -> coda_pow2 left - 1
+      | false -> coda_pow2 per  - 1;
+    let full := emit_const32 e f all at;
+    let held := match left < per with
+      | true  -> emit_binary e f op_and bits full at
+      | false -> bits;
+    match how with
+      | 0 -> emit_binary e f op_ne held (emit_const32 e f 0 at) at
+      | _ -> emit_binary e f op_eq held full at
+  )
+
+let lower_lanes_root :=
+  | (b e f : bytes) (node at : u32) : (u32, u32) -> (
+    let (ty, vs) := laned_operand b e f node at;
+    let count := match elaborate_failed e with
+      | true  -> 0
+      | false -> lanes_words e ty at;
+    let shape := element_shape e (type_second e ty);
+    let out   := ir_vlist_start f;
+    let _     := root_words e f shape vs 0 count at;
+    (out, count)
+  )
+
+let root_words :=
+  | (e f : bytes) (shape vs i count at : u32) : u32 -> match i < count with
+    | false -> 0
+    | true  -> (
+      let v := ir_vlist_at f (vs + i);
+      let _ := ir_vlist_push e f (emit_lanes_one e f does_vsqrt shape v at) at;
+      root_words e f shape vs (i + 1) count at
+    )
+
+// A narrow lane comes with zeros above it, which a signed one has to replace.
+let lower_one_lane :=
+  | (b e f : bytes) (index source at : u32) : (u32, u32) -> (
+    let k := digits_of b (unwrapped b index);
+    let (ty, vs) := laned_operand b e f source at;
+    match elaborate_failed e with
+      | true  -> (0, 0)
+      | false -> (
+        let element := type_second e ty;
+        let per     := 128 / lanes_width e ty;
+        let v       := ir_vlist_at f (vs + k / per);
+        let x       := emit_lane e f (element_shape e element) (k % per) v at;
+        ir_vlist_one e f (sign_lane e f x element at) at
+      )
+  )
+
+let sign_lane :=
+  | (e f : bytes) (x element at : u32) : u32 -> match coda_is_float e element with
+    | true  -> x
+    | false -> match coda_int_signed e element with
+      | true  -> emit_normalize e f x element at
+      | false -> x
+
+// select_lanes m x y.
+let lower_lanes_choice :=
+  | (b e f : bytes) (selector at : u32) : (u32, u32) -> (
+    let left := next_sibling b selector;
+    let (_,  ms) := laned_operand b e f selector at;
+    let (ty, vs) := laned_operand b e f left at;
+    let (_,  ws) := laned_operand b e f (next_sibling b left) at;
+    match elaborate_failed e with
+      | true  -> (0, 0)
+      | false -> (
+        let lanes := lanes_held  e ty;
+        let width := lanes_width e ty;
+        let (ns, _) := mask_between e f ms lanes (mask_width lanes) width at;
+        choose_words e f ns vs ws (lanes_words e ty at) at
+      )
+  )
+
+let choose_words :=
+  | (e f : bytes) (ms vs ws count at : u32) : (u32, u32) -> (
+    let out := ir_vlist_start f;
+    let _   := choose_words_from e f ms vs ws 0 count at;
+    (out, count)
+  )
+
+let choose_words_from :=
+  | (e f : bytes) (ms vs ws i count at : u32) : u32 -> match i < count with
+    | false -> 0
+    | true  -> (
+      let m := ir_vlist_at f (ms + i);
+      let v := ir_vlist_at f (vs + i);
+      let w := ir_vlist_at f (ws + i);
+      let _ := ir_vlist_push e f (emit_select_bits e f m v w at) at;
+      choose_words_from e f ms vs ws (i + 1) count at
+    )

@@ -100,6 +100,7 @@ refusal line (`unsupported <reason>@<offset>`) with no partial JSON on stdout.
 | `u33`..`u64` | `i64`, zero-extended in high bits |
 | `i33`..`i64` | `i64`, sign-extended in high bits |
 | `f32`, `f64` (strict `float 32`, `float 64`; literals, `+`, `-`, `*`, `/`, `<`, `>`, `<=`, `>=`, `ieee.equal`, `bits.equal`, `bits.{u32,u64,f32,f64}`) | Coda [F1](../../coda/graph/floats.md) `f32` and `f64` (`const`, `fadd`/`fsub`/`fmul`/`fdiv`, `feq`/`flt`/`fle`, `bits`/`from_bits`); flat-memory loads/stores round-trip through `bits`/`from_bits`; Program mode formats finite, subnormal, `-0`, `inf`, `-inf`, and `nan` values matching `lyr exec`. `float 16`, `float 128`, `fast f32`/`fast f64`, and `fma` refuse cleanly |
+| `simd t n` for the integers of 8 to 64 bits, `f32` and `f64`, masks, all operations but `simd.count_true` | As many `v128` as the lanes fill, with the [vector forms](../../coda/graph/vectors.md) of Coda, see [below](#vectors-of-lanes) |
 | Flat tuples and labeled products `(a, b)`, `(x := a, y := b)` | Concatenated words (multiple inputs/results) |
 | Records & `new t` (including constructor clauses `new t with \| ...`) | Flattened field words in declaration order; `new t` without clauses is zero-cost, while `new t with \| ...` lowers each input-head candidate group to an internal Wire v1 function; supports default initializers, field projection `r.x`, and record/`new` patterns |
 | `option t` | `(i32 tag, <t words>)` (`0` = `none` with zeroed payload, `1` = `some`) |
@@ -155,6 +156,28 @@ nullary constructors and inline sum constructors built from those forms.
 Other bodies still give `unsupported expression` at `with`. In particular,
 `cons (5, box nil)`, a payload constructor of a handle sum and calls that can
 allocate need a way to charge the selected provider and report exhaustion.
+
+### Vectors of lanes
+
+A [`simd t n`](../elaborate/lanes.md) is a row of `v128`. What stands in the last one behind
+lane `n` can be anything, and no result depends on it. The type of a mask does not say which
+numbers it comes from, so all masks of `n` lanes have one form: the widest lanes of which `n`
+fit into one `v128`, or `i8` for more than 16. A comparison of a full vector gives this form,
+and any other takes a shuffle.
+
+| Next dialect | Coda |
+| --- | --- |
+| `v + w` and so on, `simd.min`, `simd.sqrt`, comparisons | One operation for each `v128` |
+| `simd.shuffle` | One `shuffle` if the lanes of a result come from two `v128` at most, or else several |
+| `simd.any`, `simd.all` | `vbits`, with the lanes behind the last one masked away |
+| `simd.load`, `simd.store` | `load128` and `store128`, since an array lies in flat memory as a `v128` has its lanes. The rest behind the last full one moves lane by lane, so no access reaches past the last element |
+| A vector or a mask in a record, a cell, an array or a closure | 16 bytes for each `v128` |
+| `xs[at..at + 4]` | A comparison with the length, in front of the access. The passes of Coda drop it where they can show the range, as for `at := x & 60` and an array of 64 |
+
+These are refused: `simd.count_true`, whose `nat` has no form here, lanes of `u128`, `f16` and
+`fast f32` as `unsupported type`, and an exported function that takes or gives a vector. A
+program with vectors goes to WebAssembly only, since no lowerer for a processor
+[has them](../../coda/graph/vectors.md#the-other-tools).
 
 ### Flat memory
 
@@ -228,51 +251,54 @@ still refuses `"data"` as `unsupported data`). These forms are left out:
     Program-mode stderr formatting via `send` (stream 2).
 17. [numerals.lyr](numerals.lyr) parses 64-bit integer literals and dispatches float literals.
 18. [floats.lyr](floats.lyr) lowers strict `f32`/`f64` literals (rounding once via [literals.lyr](../interpret/literals.lyr)), arithmetic, ordering, `ieee.equal`/`bits.equal`, `bits.*`, and conversions to Wire v1 F1 instructions.
-19. [ops.lyr](ops.lyr) lowers arithmetic, bitwise, shift (with guards), division,
+19. [lane_ops.lyr](lane_ops.lyr) holds the vector forms as rows of the builder,
+    [lanes.lyr](lanes.lyr) lowers operations on [vectors and masks](#vectors-of-lanes), and
+    [lane_moves.lyr](lane_moves.lyr) loads, stores and shuffles.
+20. [ops.lyr](ops.lyr) lowers arithmetic, bitwise, shift (with guards), division,
     comparison, logical and checked conversion operations.
-20. [bounded.lyr](bounded.lyr) lowers `checked`/`overflowing`/`saturating` arithmetic
+21. [bounded.lyr](bounded.lyr) lowers `checked`/`overflowing`/`saturating` arithmetic
     and plain-literal `log "..."`.
-21. [adts.lyr](adts.lyr) lowers zero fillers, `option`, `result`, sums,
+22. [adts.lyr](adts.lyr) lowers zero fillers, `option`, `result`, sums,
     records (with default initializers), projections and pattern classification.
-22. [columns.lyr](columns.lyr) finds the word columns that the result and the
+23. [columns.lyr](columns.lyr) finds the word columns that the result and the
     failures of a function share, and packs and unpacks them.
-23. [failures.lyr](failures.lyr) implements canonical failure-row sorting
+24. [failures.lyr](failures.lyr) implements canonical failure-row sorting
     and structural type equality.
-24. [effects.lyr](effects.lyr) lowers catchable `fail e`, prelude failures,
+25. [effects.lyr](effects.lyr) lowers catchable `fail e`, prelude failures,
     multi-failure rows, `with attempt` / `with (attempt E)` / `let _ := with attempt;`,
     `x?`, and tagged-return calling/propagation conventions.
-25. [matches.lyr](matches.lyr) lowers patterns and `match` expressions.
-26. [closures.lyr](closures.lyr) collects captures and lowers lambdas, first-class
+26. [matches.lyr](matches.lyr) lowers patterns and `match` expressions.
+27. [closures.lyr](closures.lyr) collects captures and lowers lambdas, first-class
     function references, partial/over-applications, and closure dispatch calls.
-27. [closure_emit.lyr](closure_emit.lyr) emits lifted `cl_<id>` closures,
+28. [closure_emit.lyr](closure_emit.lyr) emits lifted `cl_<id>` closures,
     partial-application wrappers, and `cl_apply_<d>` dispatchers.
-28. [refs.lyr](refs.lyr) interns Coda P2 `["fn", ...]` signatures and emits
+29. [refs.lyr](refs.lyr) interns Coda P2 `["fn", ...]` signatures and emits
     `ref` / `call_ref` / `tail_ref` indirect calls, declaration trampolines,
     and `cl_trap_<k>` placeholder functions.
-29. [ref_plan.lyr](ref_plan.lyr) runs the pre-pass P2 eligibility analysis over
+30. [ref_plan.lyr](ref_plan.lyr) runs the pre-pass P2 eligibility analysis over
     exports, flat-memory containers, captures, and curried arities.
-30. [loans.lyr](loans.lyr) tells the place that a name of type `mut t` lends from the
+31. [loans.lyr](loans.lyr) tells the place that a name of type `mut t` lends from the
     value in it, and [expressions.lyr](expressions.lyr) lowers expressions, sequences,
     `let` bindings, tuples, calls and tail calls.
-31. [unions.lyr](unions.lyr) lowers anonymous sums `(a | b)` (`inl`/`inr`),
+32. [unions.lyr](unions.lyr) lowers anonymous sums `(a | b)` (`inl`/`inr`),
     copies of values that hold flat-memory arrays, and nominal types with
     constructor clauses.
-32. [program_print.lyr](program_print.lyr) checks printable Program-mode types
+33. [program_print.lyr](program_print.lyr) checks printable Program-mode types
     and emits CFG/SSA value-printing IR (for stdout and stderr) for scalars (including `f32`/`f64`),
     `string`/`str`, tuples, labeled products, `new t` (including constructor
     clauses), records, record families, `option`, `result`, `(a | b)`, copy sums,
     and prelude failures.
-33. [float_rt.lyr](float_rt.lyr) emits on-demand memory-free Wire v1 `rt_f32`
+34. [float_rt.lyr](float_rt.lyr) emits on-demand memory-free Wire v1 `rt_f32`
     and `rt_f64` formatting helpers for Program mode.
-34. [host.lyr](host.lyr) emits Coda F0 `["start", "exit"]` process service
+35. [host.lyr](host.lyr) emits Coda F0 `["start", "exit"]` process service
     imports and the end of a `main : () -> exit` for Program mode.
-35. [world.lyr](world.lyr) implements World mode (`W`): what the source offers, the
+36. [world.lyr](world.lyr) implements World mode (`W`): what the source offers, the
     functions around those with a string, and the end of a call.
-36. [reach.lyr](reach.lyr) finds the roots in the user's world.
-37. [program.lyr](program.lyr) implements Program mode (`P`), entry validation,
+37. [reach.lyr](reach.lyr) finds the roots in the user's world.
+38. [program.lyr](program.lyr) implements Program mode (`P`), entry validation,
     stderr failure reporting (`send` + `stop 1`),
     and Wire v1 runtime helper and `main` wrapper emission.
-38. [main.lyr](main.lyr) is the filter entry point.
+39. [main.lyr](main.lyr) is the filter entry point.
 
 [properties.lyr](properties.lyr) comes before the builder. It lists what this filter
 relies on beyond a form. A node, a builtin, a type or an effect that it does not know is

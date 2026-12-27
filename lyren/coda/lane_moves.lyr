@@ -1,0 +1,324 @@
+// Lower what brings lanes to other places: simd.load, simd.store, simd.shuffle, the
+// change of a mask to lanes of another width, and a vector or a mask inside another value.
+//
+// The numbers of an array lie as a v128 has them. What is left behind the last full v128
+// moves lane by lane, so no access reaches past the last element.
+
+// simd.load and simd.load_unaligned. Both take any address.
+let lower_lanes_load :=
+  | (b e f : bytes) (node source at : u32) : (u32, u32) -> (
+    let ty      := coda_node_type b e node;
+    let count   := lanes_words e ty at;
+    let element := type_second e ty;
+    let (vs, vc) := lower_lent b e f (unwrapped b source) false;
+    match true with
+      | _ when elaborate_failed e -> (0, 0)
+      | _ when opposite (vc = 2)  -> (unsupported e missing_expression at, 0)
+      | _ -> (
+        let lanes := lanes_held e ty;
+        let out   := ir_vlist_start f;
+        let _     := push_often e f 0 count at;
+        let _     := load_words e f element lanes (ir_vlist_at f vs) out 0 count at;
+        (out, count)
+      )
+  )
+
+let load_words :=
+  | (e f : bytes) (element lanes base out i count at : u32) : u32 ->
+    match i < count with
+      | false -> 0
+      | true  -> (
+        let width := element_width e element;
+        let per   := 128 / width;
+        let v     := match i * per + per < lanes + 1 with
+          | true  -> emit_load128 e f (heap_addr_at e f base (i * 16) at) at
+          | false -> load_lanes e f element base (i * per) (fewer lanes (i * per + per))
+            0 (emit_const128 e f 0 at) at;
+        let _ := ir_vlist_set f (out + i) v;
+        load_words e f element lanes base out (i + 1) count at
+      )
+
+let fewer :=
+  | (x y : u32) : u32 -> match x < y with
+    | true  -> x
+    | false -> y
+
+let load_lanes :=
+  | (e f : bytes) (element base low high lane v at : u32) : u32 ->
+    match low + lane < high with
+      | false -> v
+      | true  -> (
+        let width := element_width e element;
+        let addr  := heap_addr_at e f base ((low + lane) * (width / 8)) at;
+        let x     := match width with
+          | 8  -> emit_load8  e f addr at
+          | 16 -> emit_load16 e f addr at
+          | 32 -> emit_load32 e f addr at
+          | _  -> emit_load64 e f addr at;
+        let next := emit_set_lane e f (integer_shape width) lane v x at;
+        load_lanes e f element base low high (lane + 1) next at
+      )
+
+// simd.store v xs.
+let lower_lanes_store :=
+  | (b e f : bytes) (value target at : u32) : (u32, u32) -> (
+    let (ty, vs) := laned_operand b e f value at;
+    let (ps, pc) := match elaborate_failed e with
+      | true  -> (0, 0)
+      | false -> lower_lent b e f (unwrapped b target) false;
+    match true with
+      | _ when elaborate_failed e -> (0, 0)
+      | _ when opposite (pc = 2)  -> (unsupported e missing_expression at, 0)
+      | _ -> (
+        let element := type_second e ty;
+        let count   := lanes_words e ty at;
+        let _       := store_words e f element (lanes_held e ty) (ir_vlist_at f ps) vs 0
+          count at;
+        (0, 0)
+      )
+  )
+
+let store_words :=
+  | (e f : bytes) (element lanes base vs i count at : u32) : u32 -> match i < count with
+    | false -> 0
+    | true  -> (
+      let width := element_width e element;
+      let per   := 128 / width;
+      let v     := ir_vlist_at f (vs + i);
+      let _     := match i * per + per < lanes + 1 with
+        | true  -> emit_store128 e f (heap_addr_at e f base (i * 16) at) v at
+        | false -> store_lanes e f element base (i * per) (fewer lanes (i * per + per))
+          0 v at;
+      store_words e f element lanes base vs (i + 1) count at
+    )
+
+let store_lanes :=
+  | (e f : bytes) (element base low high lane v at : u32) : u32 ->
+    match low + lane < high with
+      | false -> 0
+      | true  -> (
+        let width := element_width e element;
+        let addr  := heap_addr_at e f base ((low + lane) * (width / 8)) at;
+        let x     := emit_lane e f (integer_shape width) lane v at;
+        let _     := match width with
+          | 8  -> emit_store8  e f addr x at
+          | 16 -> emit_store16 e f addr x at
+          | 32 -> emit_store32 e f addr x at
+          | _  -> emit_store64 e f addr x at;
+        store_lanes e f element base low high (lane + 1) v at
+      )
+
+// The words of a vector or a mask inside another value, 16 bytes each.
+let load_lanes_whole :=
+  | (e f : bytes) (base off count at : u32) : (u32, u32) -> (
+    let out := ir_vlist_start f;
+    let _   := load_each_word e f base off count at;
+    (out, count)
+  )
+
+let load_each_word :=
+  | (e f : bytes) (base off count at : u32) : u32 -> match count with
+    | 0 -> 0
+    | _ -> (
+      let v := emit_load128 e f (heap_addr_at e f base off at) at;
+      let _ := ir_vlist_push e f v at;
+      load_each_word e f base (off + 16) (count - 1) at
+    )
+
+let store_lanes_whole :=
+  | (e f : bytes) (base off vs count at : u32) : u32 -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := emit_store128 e f (heap_addr_at e f base off at) (ir_vlist_at f vs) at;
+      store_lanes_whole e f base (off + 16) (vs + 1) (count - 1) at
+    )
+
+// simd.shuffle (i, j) v w. The words of w stand behind those of v, so lane i of w is
+// lane i of the first word behind them.
+let lower_lanes_order :=
+  | (b e f : bytes) (node order at : u32) : (u32, u32) -> (
+    let left := next_sibling b order;
+    let (ty, vs) := laned_operand b e f left at;
+    let (_,  ws) := laned_operand b e f (next_sibling b left) at;
+    match elaborate_failed e with
+      | true  -> (0, 0)
+      | false -> (
+        let count  := lanes_words e ty at;
+        let width  := lanes_width e ty;
+        let source := ir_vlist_start f;
+        let _      := ir_vlist_push_range e f vs count at;
+        let _      := ir_vlist_push_range e f ws count at;
+        let list   := ir_vlist_start f;
+        let shift  := count * (128 / width) - lanes_held e ty;
+        let _      := push_order b e f (first_child b (unwrapped b order))
+          (lanes_held e ty) shift at;
+        let kept := lanes_held e (coda_node_type b e node);
+        gather_lanes e f source list kept width width at
+      )
+  )
+
+let push_order :=
+  | (b e f : bytes) (item lanes shift at : u32) : u32 -> match item with
+    | 0 -> 0
+    | _ -> (
+      let k     := digits_of b (unwrapped b item);
+      let place := match k < lanes with
+        | true  -> k
+        | false -> k + shift;
+      let _ := ir_vlist_push e f place at;
+      push_order b e f (next_sibling b item) lanes shift at
+    )
+
+// A mask of the same lanes with another width.
+let mask_between :=
+  | (e f : bytes) (ms lanes from onto at : u32) : (u32, u32) -> match from = onto with
+    | true  -> (ms, words_filled lanes from)
+    | false -> (
+      let list := ir_vlist_start f;
+      let _    := ir_vlist_push_seq e f 0 lanes at;
+      gather_lanes e f ms list lanes from onto at
+    )
+
+// Words whose lane i is lane `order[i]` of the words from `source` on. The lanes there
+// have `from` bits and the new ones `onto`. A lane of another width gets its bytes
+// again and again or only the first of them, which is right for one of a mask, whose
+// bytes are equal.
+let gather_lanes :=
+  | (e f : bytes) (source order lanes from onto at : u32) : (u32, u32) -> (
+    let count := words_filled lanes onto;
+    let out   := ir_vlist_start f;
+    let _     := push_often e f 0 count at;
+    let _     := gather_words e f source order lanes (from, onto) out 0 count at;
+    (out, count)
+  )
+
+let gather_words :=
+  | (e f : bytes) (source order lanes : u32) (widths : (u32, u32))
+    (out i count at : u32) : u32 -> match i < count with
+    | false -> 0
+    | true  -> (
+      let (_, onto) := widths;
+      let per  := 128 / onto;
+      let list := order + i * per;
+      let v    := gather_word e f source list (fewer per (lanes - i * per)) widths at;
+      let _    := ir_vlist_set f (out + i) v;
+      gather_words e f source order lanes widths out (i + 1) count at
+    )
+
+// One word from as many as its lanes name. The first shuffle takes those of two words
+// and each later one adds those of another.
+let gather_word :=
+  | (e f : bytes) (source order lanes : u32) (widths : (u32, u32)) (at : u32) : u32 -> (
+    let (from, onto) := widths;
+    let first  := ir_vlist_at f order / (128 / from);
+    let second := other_word f order lanes from first 0;
+    let v      := ir_vlist_at f (source + first);
+    match true with
+      | _ when elaborate_failed e -> 0
+      | _ when from = onto -> match keeps_places f order lanes from first 0 with
+        | true  -> v
+        | false -> (
+          let w := ir_vlist_at f (source + second);
+          let x := shuffle_lanes e f order lanes widths (first, second) v w at;
+          gather_rest e f source order lanes widths (first, second) 0 x at
+        )
+      | _ -> (
+        let w := ir_vlist_at f (source + second);
+        let x := shuffle_lanes e f order lanes widths (first, second) v w at;
+        gather_rest e f source order lanes widths (first, second) 0 x at
+      )
+  )
+
+// Whether each lane is the one with its own number in the word.
+let keeps_places :=
+  | (f : bytes) (order lanes width word i : u32) : bool -> match i < lanes with
+    | false -> true
+    | true  -> match ir_vlist_at f (order + i) = word * (128 / width) + i with
+      | true  -> keeps_places f order lanes width word (i + 1)
+      | false -> false
+
+// The first word that a lane names beside `word`, or that one again.
+let other_word :=
+  | (f : bytes) (order lanes width word i : u32) : u32 -> match i < lanes with
+    | false -> word
+    | true  -> (
+      let found := ir_vlist_at f (order + i) / (128 / width);
+      match found = word with
+        | true  -> other_word f order lanes width word (i + 1)
+        | false -> found
+    )
+
+let gather_rest :=
+  | (e f : bytes) (source order lanes : u32) (widths both : (u32, u32))
+    (i x at : u32) : u32 -> match i < lanes with
+    | false -> x
+    | true  -> (
+      let (from, _)       := widths;
+      let (first, second) := both;
+      let word := ir_vlist_at f (order + i) / (128 / from);
+      let next := match true with
+        | _ when word = first  -> x
+        | _ when word = second -> x
+        | _ when names_word f order from word i -> x
+        | _ -> shuffle_lanes e f order lanes widths (no_place, word) x
+          (ir_vlist_at f (source + word)) at;
+      gather_rest e f source order lanes widths both (i + 1) next at
+    )
+
+// Whether a lane in front of number i names the word.
+let names_word :=
+  | (f : bytes) (order width word i : u32) : bool -> match i with
+    | 0 -> false
+    | _ -> match ir_vlist_at f (order + i - 1) / (128 / width) = word with
+      | true  -> true
+      | false -> names_word f order width word (i - 1)
+
+// The number of no word.
+let no_place := 4294967295
+
+// Take the lanes of word `first` from v and those of `second` from w. Any other byte
+// stays the one of v at the same place.
+let shuffle_lanes :=
+  | (e f : bytes) (order lanes : u32) (widths both : (u32, u32))
+    (v w at : u32) : u32 -> (
+    let list := ir_vlist_start f;
+    let _    := push_bytes e f order lanes widths both 0 at;
+    ir_emit e f op_shuffle list v w 1 at
+  )
+
+let push_bytes :=
+  | (e f : bytes) (order lanes : u32) (widths both : (u32, u32)) (i at : u32) : u32 ->
+    match i with
+      | 4 -> 0
+      | _ -> (
+        let word := bytes_word f order lanes widths both (i * 4) 0;
+        let _    := ir_vlist_push e f word at;
+        push_bytes e f order lanes widths both (i + 1) at
+      )
+
+let bytes_word :=
+  | (f : bytes) (order lanes : u32) (widths both : (u32, u32)) (low k : u32) : u32 ->
+    match k with
+      | 4 -> 0
+      | _ -> (
+        let own := byte_taken f order lanes widths both (low + k);
+        own * coda_pow2 (k * 8) + bytes_word f order lanes widths both low (k + 1)
+      )
+
+let byte_taken :=
+  | (f : bytes) (order lanes : u32) (widths both : (u32, u32)) (k : u32) : u32 -> (
+    let (from, onto)    := widths;
+    let (first, second) := both;
+    let wide := onto / 8;
+    let per  := 128 / from;
+    match k / wide < lanes with
+      | false -> k
+      | true  -> (
+        let place := ir_vlist_at f (order + k / wide);
+        let byte  := place % per * (from / 8) + k % wide % (from / 8);
+        match true with
+          | _ when place / per = first  -> byte
+          | _ when place / per = second -> byte + 16
+          | _                           -> k
+      )
+  )
