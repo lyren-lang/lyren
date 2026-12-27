@@ -495,9 +495,9 @@ The [passes on calls](#passes-on-calls) come before all of these, as
 A program of C0 needs fewer of them. The line `all` stands for `some` with these:
 
 ```text
-ranges halt inputs inline share thread line embed uncalled fold share thread line
-embed inline uncalled loads given fold share ranges dead line embed uncalled thread
-line loads embed move inline move uncalled jumps inputs share ranges dead thread
+ranges halt inputs inline share thread line embed uncalled fold share thread line embed
+inline uncalled loads given fold share ranges dead line embed uncalled thread line loads
+embed move inline move uncalled move uncalled jumps inputs share ranges dead thread
 frames fold given once loads fold share ranges checks line hoist seek charges dead
 ```
 

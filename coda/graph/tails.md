@@ -37,7 +37,10 @@ one such function. Without them it takes 4 % less time in space, 20 % less in th
 AVX2, and 36 % less in space with one contact at a time. No tool of the workspace changed
 its size by more than 200 bytes.
 
-A chain of three functions needs two rounds for that reason, and `all` has two. They come
+A chain of three functions needs two rounds for that reason. `all` has two, and a third
+one behind `uncalled`, which drops the copies first. The generator
+[cuts a long function](../../lyren/generate/parts.md) into such a chain, and the loop of an
+n-body program has four of them. Only when all are one does `jumps` find the loop. They come
 behind the last `embed`, since a function that has taken others with it is too heavy for
 that pass.
 
