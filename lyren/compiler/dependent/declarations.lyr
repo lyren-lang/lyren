@@ -25,11 +25,11 @@ let {pub} check_all :=
     let _    := store32 b 20 base;
     let _    := store32 b (arena.base   b) base;
     let _    := store32 b (arena.unseen b) base;
-    let _    := elaborate b 0 n;
+    let _    := elaborate b b 0 n;
     match arena.failed b with
       | true  -> 0
       | false -> (
-        let _ := prove b;
+        let _ := prove b b;
         store32 b 52 0
       )
   )
@@ -41,26 +41,51 @@ let first_record :=
     | false -> 65620 + (n - 65516) / 20 * 20
 
 // Let the kernel see all records that it has not seen, in this run or in the one that
-// accepted a module. The numbers of its rounds go on from one time to the next.
-let prove :=
-  | (b : bytes) : u32 -> (
-    let _ := match load32 b 52 with
-      | 0 -> store32 b 52 first_round
+// accepted a module. The numbers of its rounds go on from one time to the next. It works
+// in the same arena, or in one of its own that gets copies of the new records and keeps
+// the error.
+let {super} prove :=
+  | (b kernel : bytes) : u32 -> (
+    let _ := match load32 kernel 52 with
+      | 0 -> store32 kernel 52 first_round
       | _ -> 0;
-    let _ := recheck_from b (load32 b (arena.unseen b));
+    let start := load32 b (arena.unseen b);
+    let _     := match load32 kernel (arena.apart kernel) with
+      | 0 -> 0
+      | _ -> give b kernel start;
+    let _ := recheck_from kernel start;
     store32 b (arena.unseen b) (load32 b 20)
   )
+
+// The records up to the cursor, with the place in the text for a limit that the kernel
+// reaches.
+let give :=
+  | (b kernel : bytes) (start : u32) : u32 -> (
+    let end := load32 b 20;
+    let _   := store32 kernel 8 (load32 b 8);
+    let _   := store32 kernel 20 end;
+    copy b start kernel start (end - start)
+  )
+
+let {super} copy :=
+  | (source : bytes) (from : u32) (target : bytes) (to count : u32) : u32 ->
+    match count with
+      | 0 -> 0
+      | _ -> (
+        let _ := store32 target to (load32 source from);
+        copy source (from + 4) target (to + 4) (count - 4)
+      )
 
 // Read the source from one offset up to n and check its declarations before the kernel
 // does. They can use all that stand in the arena already.
 let {super} elaborate :=
-  | (b : bytes) (from n : u32) : u32 -> (
+  | (b kernel : bytes) (from n : u32) : u32 -> (
     let _ := start_over b;
     let _ := match n < 65536 with
       | true  -> put (b, 64 + n, 0)
       | false -> arena.validate_source b from n;
     let _     := store32 b 8 from;
-    let error := check_modules b from n;
+    let error := check_modules b kernel from n;
     let _     := store32 b 8 n;
     conclude b error
   )
@@ -68,13 +93,13 @@ let {super} elaborate :=
 // Read a module up to its header or the end of the text and check it, then go on behind
 // the header. Its error is the error of the unit, since every later module can need it.
 let check_modules :=
-  | (b : bytes) (from n : u32) : u32 -> (
+  | (b kernel : bytes) (from n : u32) : u32 -> (
     let start  := load32 b 20;
     let before := load32 b (arena.modules b);
     let gap    := read_module b from n 0;
     let limit  := load32 b 20;
     let after  := arena.here b;
-    let _      := check_unit b 0 start limit;
+    let _      := check_unit b kernel 0 start limit;
     let error  := first_error b start limit gap gap;
     match error with
       | 0 when load32 b (arena.modules b) = before -> 0
@@ -85,7 +110,7 @@ let check_modules :=
           | false -> 0;
         let _ := modules.take_names b;
         let _ := store32 b 8 after;
-        check_modules b after n
+        check_modules b kernel after n
       )
       | _ -> error
   )
@@ -314,14 +339,14 @@ let set_aside :=
 // Go through the declarations in the order of the text, from item on. The path
 // holds those that wait for others.
 let check_unit :=
-  | (b : bytes) (path item end : u32) : u32 -> match path with
+  | (b kernel : bytes) (path item end : u32) : u32 -> match path with
     | _ when arena.failed b -> 0
     | 0 when item = end     -> 0
-    | 0 -> check_unit b (started b item) (item + 20) end
+    | 0 -> check_unit b kernel (started b item) (item + 20) end
     | _ -> (
       let (members, rest) := groups.next b path;
-      let _ := settle b members;
-      check_unit b rest item end
+      let _ := settle b kernel members;
+      check_unit b kernel rest item end
     )
 
 let started :=
@@ -332,14 +357,14 @@ let started :=
 // Check one declaration or the sums of a group. A limit that it exceeds is
 // reported at its name (E39).
 let settle :=
-  | (b : bytes) (members : u32) : u32 -> (
+  | (b kernel : bytes) (members : u32) : u32 -> (
     let start := load32 b 20;
     let id    := match arena.tag_of b members with
       | 60 -> members + 20
       | _  -> first b members;
     let _ := store32 b 8 (arena.at_pos b id);
     let _ := match arena.tag_of b members with
-      | 60 -> declare b id (checked_entry b members id)
+      | 60 -> declare b id (checked_entry b kernel members id)
       | _  -> (
         let _ := within_limit b members 64;
         sums.define_group b members
@@ -358,7 +383,7 @@ let settle :=
 // A declaration on its own. The statement of a theorem stands without the proof, so the
 // kernel can see that at once and forget it.
 let checked_entry :=
-  | (b : bytes) (item id : u32) : u32 -> (
+  | (b kernel : bytes) (item id : u32) : u32 -> (
     let signature := first b item;
     let term      := second b item;
     let accepted  := load32 b (arena.accepted b);
@@ -372,7 +397,7 @@ let checked_entry :=
       | _ when load32 b (arena.brief b) = 0   -> whole b item id
       | _ when arena.tag_of b signature = 4   -> whole b item id
       | _ when signature + bare = 0 -> whole b item id
-      | _ -> proved_apart b item id (statement b signature bare)
+      | _ -> proved_apart b kernel item id (statement b signature bare)
   )
 
 let whole :=
@@ -391,25 +416,34 @@ let statement :=
 // Let the kernel see the proof at the type that the statement has, then go back to the
 // place behind the statement. A new record takes the mark of the kernel along.
 let proved_apart :=
-  | (b : bytes) (item id entry : u32) : u32 -> (
+  | (b kernel : bytes) (item id entry : u32) : u32 -> (
     let ty    := closed_type b item (second b entry);
     let place := load32 b 20;
     let proof := definition b 0 (first b item) (second b item);
     let seal  := node b 67 0 (first b proof) ty id;
     let _     := match arena.failed b with
       | true  -> 0
-      | false -> prove b;
+      | false -> prove b kernel;
     match arena.failed b with
       | true  -> 0
       | false -> (
-        let mark := arena.braces b seal;
-        let _    := store32 b 20 place;
-        let kept := node b 67 0 0 ty id;
-        let _    := arena.mark_braces b kept mark;
+        let mark := arena.braces kernel seal;
+        let _    := bare_theorem kernel place ty id mark;
+        let kept := bare_theorem b place ty id mark;
         let _    := store32 b (arena.unseen b) (load32 b 20);
         let _    := next_round b;
         typed b kept ty
       )
+  )
+
+// Go back to the place and leave a theorem there without its proof. Both arenas number
+// their records in the same way, so in one arena the second time changes nothing.
+let bare_theorem :=
+  | (b : bytes) (place ty id mark : u32) : u32 -> (
+    let _    := store32 b 20 place;
+    let kept := node b 67 0 0 ty id;
+    let _    := arena.mark_braces b kept mark;
+    kept
   )
 
 // What an application kept in an earlier round can name records that are gone.

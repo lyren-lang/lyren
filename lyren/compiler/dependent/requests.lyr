@@ -1,9 +1,10 @@
 // Check many units against one library, for a tool that writes proofs. requests.md
 // describes the requests and the answers.
 //
-// The kernel works in an arena of its own. After a unit that ends, a reused address
-// means another record. So neither side may use what an older application keeps from
-// before, and both number their rounds, as kernel.lyr explains.
+// The kernel works in an arena of its own. A theorem leaves its statement in both, and
+// the records of its proof make room for the next one. After that or after a unit that
+// ends, a reused address means another record. So neither side may use what an older
+// application keeps from before, and both number their rounds, as kernel.lyr explains.
 
 // Two arenas and enough instructions for some hundred units.
 let env.memory := 15
@@ -16,40 +17,54 @@ let env.package.dependent.arena
 let env.package.dependent.arena.(error_position, failed, load32, store32)
 let env.package.dependent.declarations
 let env.package.dependent.display.(mismatch)
-let env.package.dependent.kernel.(first_round, recheck_from)
+let env.package.dependent.kernel.(first_round)
 
 let main :=
   | (_ : u32) : u32 -> (
     let b      := alloc arena.wide;
     let kernel := alloc arena.wide;
-    let _      := store32 b      20 65620;
-    let _      := store32 kernel 20 65620;
-    let _      := store32 kernel 52 first_round;
-    answer_all b kernel (alloc 65536) (alloc 4160) first_round
+    let _      := begin_at 65620 b;
+    let _      := begin_at 65620 kernel;
+    let _      := store32 kernel (arena.apart kernel) 1;
+    answer_all b kernel (alloc 65536) (alloc 4160)
+  )
+
+let begin_at :=
+  | (start : u32) (b : bytes) : u32 -> (
+    let _ := store32 b 20 start;
+    let _ := store32 b (arena.base   b) start;
+    let _ := store32 b (arena.unseen b) start;
+    store32 b 52 first_round
   )
 
 let answer_all :=
-  | (b kernel places before : bytes) (round : u32) : u32 -> (
+  | (b kernel places before : bytes) : u32 -> (
     let low := read 0;
     match low with
       | 4294967295 -> 0
       | _ -> (
-        let _ := match round with
-          | 4294705152 -> write 256
-          | _          -> store32 b 52 round;
-        let start := load32 b 20;
-        let _     := copy b 0 before 0 64;
-        let _     := copy b (arena.buckets b) before 64 4096;
+        let _     := next_round b;
+        let _     := declarations.copy b 0 before 0 64;
+        let _     := declarations.copy b (arena.buckets b) before 64 4096;
         let until := life_of (word_after low);
         let rows  := read_places places 0 (word 0);
-        let said  := answer b kernel places rows start;
+        let said  := answer b kernel places rows;
         let _     := match said with
           | refused  -> take_back b kernel before
           | accepted -> match until with
             | ends  -> take_back b kernel before
             | stays -> 0;
-        answer_all b kernel places before (round + 262144)
+        answer_all b kernel places before
       )
+  )
+
+// The rounds of the units and of their theorems. The last one ends the process.
+let next_round :=
+  | (b : bytes) : u32 -> (
+    let round := load32 b 52;
+    match round with
+      | 4294705152 -> write 256
+      | _          -> store32 b 52 (round + 262144)
   )
 
 // Whether later units can use the names of a unit.
@@ -96,24 +111,24 @@ let verdict := (
   | refused
 )
 
-// The text follows that of the units that stay, on a line of its own.
+// The text follows that of the units that stay, on a line of its own. The kernel has seen
+// the theorems when the elaborator is done, and it sees the rest then.
 let answer :=
-  | (b kernel places : bytes) (rows start : u32) : verdict -> (
+  | (b kernel places : bytes) (rows : u32) : verdict -> (
     let from := load32 b 8 + 1;
     let _    := put (b, 63 + from, 10);
     let end  := read_text b from (from + word 0);
-    let _    := declarations.elaborate b from end;
-    let said := match failed b with
-      | true  -> refusal b places rows from
-      | false -> (
-        let _ := give b kernel start;
-        let _ := recheck_from kernel start;
-        match failed kernel with
-          | true  -> refusal kernel places rows from
-          | false -> (
-            let _ := write 75;
-            accepted
-          )
+    let _    := store32 b (arena.brief b) 1;
+    let _    := declarations.elaborate b kernel from end;
+    let _    := match failed b with
+      | true  -> 0
+      | false -> declarations.prove b kernel;
+    let said := match true with
+      | _ when failed kernel -> refusal kernel places rows from
+      | _ when failed b      -> refusal b places rows from
+      | _ -> (
+        let _ := write 75;
+        accepted
       );
     let _ := write 10;
     said
@@ -149,29 +164,15 @@ let place_of :=
     | _ when offset < load32 places (rows * 8 - 8) -> place_of places (rows - 1) offset
     | _                                            -> load32 places (rows * 8 - 4)
 
-// Hand the new records to the kernel, with the end of the text for a limit that it
-// reaches.
-let give :=
-  | (b kernel : bytes) (start : u32) : u32 -> (
-    let end := load32 b 20;
-    let _   := store32 kernel 8 (load32 b 8);
-    let _   := store32 kernel 20 end;
-    copy b start kernel start (end - start)
-  )
-
-// Forget the unit: its records, its names, its place in the text and its error.
+// Forget the unit: its records, its names, its place in the text and its error. The
+// rounds go on, since the records that stay can name some that are gone.
 let take_back :=
   | (b kernel before : bytes) : u32 -> (
-    let _ := copy before 0 b 0 64;
-    let _ := copy before 64 b (arena.buckets b) 4096;
+    let round := load32 b 52;
+    let _     := declarations.copy before 0 b 0 64;
+    let _     := declarations.copy before 64 b (arena.buckets b) 4096;
+    let _     := store32 b 52 round;
+    let _     := store32 b (arena.unseen b) (load32 b 20);
+    let _     := store32 kernel 20 (load32 b 20);
     put (kernel, 28, 0)
   )
-
-let copy :=
-  | (source : bytes) (from : u32) (target : bytes) (to count : u32) : u32 ->
-    match count with
-      | 0 -> 0
-      | _ -> (
-        let _ := store32 target to (load32 source from);
-        copy source (from + 4) target (to + 4) (count - 4)
-      )

@@ -22,7 +22,9 @@ library, and a lemma stays too. A goal ends: its names, records and text make ro
 next one. A refused unit leaves nothing behind.
 
 Names are unique among the units that stay and the one at hand (E33). An `opaque` value
-costs later units the least, because no comparison looks into it.
+costs later units the least, because no comparison looks into it. Give it a
+[type of its own](README.md#opaque-definitions). Then only the statement stays, and the
+records of the proof make room for the next one.
 
 ## Answers
 
@@ -75,13 +77,18 @@ answers in answers.txt.
 ## Why the kernel can skip what stays
 
 The filter has two arenas. The elaborator works in the first one. The kernel has the
-second one, gets the new records of each unit and checks these alone. Nothing else writes
-there. So an older record is still the one that the kernel accepted, also if the
-elaborator changed its own copy.
+second one, gets the new records and checks these alone. Nothing else writes there. So an
+older record is still the one that the kernel accepted, also if the elaborator changed its
+own copy.
 
-When a unit ends, the next one uses the same addresses for other records. An application
-that stays can still hold a result for a key at such an address. Both sides number their
-[rounds](kernel.lyr), and a result of another round never counts.
+The kernel gets a theorem as soon as it stands, and all other records at the end of the
+unit. An accepted theorem leaves its statement in both arenas, with the mark that the
+kernel put on it. The rest of its proof is gone. The laws of
+[machine words](../../std/proof/README.md) had no room before.
+
+When a unit or a proof ends, the next one uses the same addresses for other records. An
+application that stays can still hold a result for a key at such an address. Both sides
+number their [rounds](kernel.lyr), and a result of another round never counts.
 
 ## Build
 

@@ -12,7 +12,9 @@ and asks it about the [fixtures](../../dependent/requests/) in one process.
 | `ended` | The name of a unit that ended is unknown (E32). |
 | `again` | A name of the library cannot have a second declaration (E33). It would stay, but a refused unit leaves nothing. |
 | `four`, `five` | Units of the same shape with other numbers do not see each other's results. |
+| `proved`, `later` | Nor does a unit see one from behind a theorem of the unit before. |
 | `full` | The kernel runs out of room (E39), and the next unit has all of it again. |
+| `full_theorem` | The same for a theorem, which the kernel sees before the rest of the unit. |
 
 A second process gets a unit that is too long and then a short one. Two others get a
 request that ends in a word and one that ends in a text. They must fail without an answer.
@@ -33,9 +35,11 @@ Each of these changes made the suite fail:
 
 | Change | Answer |
 | --- | --- |
-| Give all rounds of the elaborator one number | No answer to `five`, out of fuel |
-| Start each run of the kernel at the first round | E39 for `five` |
-| Keep the error of the kernel | E39 for the unit after `full` |
+| Give all rounds of the elaborator one number | E38 for `five` |
+| Take the rounds back with a unit that ends | E38 for `later` |
+| Start each run of the kernel at the first round | E38 for `five` |
+| Keep the error of the kernel | The place of `full` for `full_theorem` |
 | Keep the names of a unit that ended | E38 for `five` |
 | Keep the registers of such a unit | The message of `weak` once more for `ended` |
 | Leave the kernel out | `K` for `full` |
+| Leave out the kernel for theorems alone, or take the mark of the elaborator | E38 for `library` |
