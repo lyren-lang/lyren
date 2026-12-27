@@ -136,8 +136,8 @@ cat "$core"/{layout_wide,lexer,modules,image,signatures,expressions}.lyr \
 chmod 700 "$work/c0_wide"
 bash .x/join.sh "$dependent"/{dialect,arena,syntax,terms,faces,substitution}.lyr \
   "$dependent"/{arithmetic,monomials,composition,transport,glue,kernel}.lyr \
-  "$dependent"/{kernel_paths,kernel_sums,higher,kernel_glue,uses,numbers,paths}.lyr \
-  "$dependent"/{univalence,modules,pairs,sums,groups,check,declarations}.lyr \
+  "$dependent"/{kernel_paths,kernel_sums,higher,kernel_glue,kernel_uses,uses}.lyr \
+  "$dependent"/{numbers,paths,univalence,modules,pairs,sums,groups,check,declarations}.lyr \
   "$dependent"/{facts,display,goals,goals_main}.lyr \
   > "$work/goals.lyr"
 "$work/c0_wide" < "$work/goals.lyr" > "$work/goals.b0"

@@ -147,8 +147,8 @@ d=lyren/compiler/dependent
 t=tests/dependent/specialize
 core=("$d"/{arena,syntax,terms,faces,substitution,arithmetic}.lyr
   "$d"/{monomials,composition,transport,glue,kernel,kernel_paths,kernel_sums,higher}.lyr
-  "$d"/{kernel_glue,uses,numbers,paths,univalence,modules,pairs,sums,groups}.lyr
-  "$d"/{check,declarations,facts,specialize}.lyr)
+  "$d"/{kernel_glue,kernel_uses,uses,numbers,paths,univalence,modules,pairs,sums}.lyr
+  "$d"/{groups,check,declarations,facts,specialize}.lyr)
 bash .x/join.sh "${core[@]}" "$d/specialize_main.lyr" > "$work/stage.lyr"
 bash .x/join.sh "${core[@]}" "$d/tests/function_entry.lyr" > "$work/function.lyr"
 bash .x/join.sh "${core[@]}" "$d/tests/rejections.lyr" > "$work/rejections.lyr"

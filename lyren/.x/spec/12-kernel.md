@@ -558,6 +558,35 @@ These rules prove all that [certificates](13-solver.md#search) of sums and produ
 A proof by contradiction starts from a split, `x ≤ y` or `y < x`. That is a program by
 induction over both numbers and no rule.
 
+## Usage in a normal form
+
+The checker counts the uses of an input in the
+[source](04-typed-clauses.md#usage-annotations). The kernel has the normal form alone,
+where a use can be gone: `(3, x).0` is `3` and `x * 0` is `0`. So it asks for less. This
+is the stage contract of the [dependent checker](../../compiler/dependent/README.md) for
+the body t of each clause, also of one that a call has used up:
+
+```text
+x @ 0    t has no use of x
+x @ 1    t has at most one use of x, at multiplier 1
+x @ q    t has at most one use of x, at multiplier q
+```
+
+- **Multiplier.** It is 1 for t and multiplied by the usage of the input for an argument.
+  As in the source, a use is unrestricted in a type that is a value, in the motive of a
+  path induction or of an induction over a sum with paths, and in the methods and the
+  element of an induction.
+- **No use.** The types that stand beside a value, the parameters of a constructor, the
+  proofs of orders and what fills an `@ 0` input have no use of x. Neither have a line of
+  types that does not vary, the type of a composition and the two types that an
+  equivalence joins. An erased input can come there when a function moves along a path,
+  and it chooses nothing.
+- **Copies.** Computing copies a value where it moves a pair along a path or multiplies a
+  sum. For `@ 1` and `@ q` a projection and all that a path moves are therefore no use,
+  and a sum has the uses of the part that has most.
+- **What stays open.** `x + x` is `2 * x` with a single x. So `| (x @ 1 : nat) -> x + x`
+  and `| (x @ 1 : nat) -> 3` are wrong by the count of the checker alone (E49).
+
 ## Opaque definitions
 
 A law is used for its type. If conversion could still see its proof, each proof

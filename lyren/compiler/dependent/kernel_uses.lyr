@@ -1,0 +1,216 @@
+// The kernel's rule for the usage of an input (spec 10). uses.lyr counts what a source
+// has. The kernel has the normal form alone, where a use can be gone: (3, x).0 is 3 and
+// x * 0 is 0. So it asks for less than the checker. An input @ 0 may have no use when the
+// program runs, an input @ 1 at most one, which is in no argument that can run more
+// often, and an input @ q at most one use at q.
+//
+// Computing also copies. A pair that moves along a path becomes the pair of its moved
+// components, and x * (y + 1) becomes x * y + x. So for an input @ 1 or @ q the kernel
+// counts no projection and nothing that a path moves, and of a sum only the part that
+// uses it most.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.dependent.arena
+let env.package.dependent.arena.(failed, first, node, second, tag_of, third)
+let env.package.dependent.higher.(is_higher)
+let env.package.dependent.kernel.(invalid_evidence)
+let env.package.dependent.kernel_sums.(arguments, head_of, parameters)
+let env.package.dependent.substitution.(convertible, instance)
+let env.package.dependent.terms.(neutral_type)
+
+// Check the input of a lambda. The scope has this input too.
+let {super} verify_usage :=
+  | (b : bytes) (scope term : u32) : u32 -> (
+    let key := first b term;
+    match second b key with
+      | 0 -> 0
+      | _ -> match uses b (locals b scope) key 1 (third b term) with
+        | 2 -> invalid_evidence b
+        | _ -> 0
+  )
+
+// The scope as the environment that neutral_type reads.
+let locals :=
+  | (b : bytes) (scope : u32) : u32 -> match scope with
+    | 0 -> 0
+    | _ -> local b (locals b (third b scope)) (first b scope) (second b scope)
+
+let local :=
+  | (b : bytes) (env key domain : u32) : u32 ->
+    node b 18 0 0 (node b 19 0 key domain 0) env
+
+// How often the term uses the key: 0, 1 or 2 for more. A use counts as more if it is not
+// at the usage of the key. The multiplier m is 0, 1, 2 for unrestricted or the key of a
+// usage parameter.
+let uses :=
+  | (b : bytes) (env key m term : u32) : u32 -> (
+    let depth := arena.enter b;
+    let count := match m with
+      | 0                 -> 0
+      | _ when failed b   -> 0
+      | _ when term = key -> met b (second b key) m
+      | _ when older b term key        -> 0
+      | _ when tag_of b term - 76 < 12 -> moves b env key m term
+      | _                              -> parts b env key m term;
+    arena.leave b count
+  )
+
+let met :=
+  | (b : bytes) (usage m : u32) : u32 -> match tag_of b usage with
+    | 2 when first b usage = m -> 1
+    | _ when usage = m         -> 1
+    | _                        -> 2
+
+// A key precedes every term that contains it. Byte 25 says that this may be wrong here,
+// see relevant in substitution.lyr.
+let older :=
+  | (b : bytes) (term key : u32) : bool -> match get (b, 25) with
+    | 0 -> term < key
+    | _ -> false
+
+// What moves along a path (spec 47). The line says how the element moves, if it varies.
+// Computing can put an erased input into a line that does not, or into the type of a
+// composition. A glued type uses its maps and their proofs but not the types that they
+// join.
+let moves :=
+  | (b : bytes) (env key m term : u32) : u32 -> match erased b key with
+    | false -> 0
+    | true  -> moved b env key m term
+
+let moved :=
+  | (b : bytes) (env key m term : u32) : u32 -> (
+    let x := first b term;
+    let y := second b term;
+    let z := third b term;
+    match tag_of b term with
+      | 76 when varies b x -> add (uses b env key 2 x) (uses b env key m z)
+      | 76                 -> uses b env key m z
+      | 77                 -> both b env key m y z
+      | 78                 -> uses b env key m z
+      | 84                 -> uses b env key m z
+      | 85                 -> both b env key m y z
+      | 86                 -> both b env key m x z
+      | 87                 -> uses b env key m x
+      | _                  -> 0
+  )
+
+let erased :=
+  | (b : bytes) (key : u32) : bool -> (
+    let usage := second b key;
+    match tag_of b usage with
+      | 2 -> first b usage = 0
+      | _ -> false
+  )
+
+let varies :=
+  | (b : bytes) (line : u32) : bool ->
+    match convertible b (instance b line 0) (third b line) with
+      | true  -> false
+      | false -> true
+
+// Types and proofs of an order (72) that stand beside a value have no use, but a type that
+// is a value has. A method of an induction can run many times.
+let parts :=
+  | (b : bytes) (env key m term : u32) : u32 -> (
+    let x := first b term;
+    let y := second b term;
+    let z := third b term;
+    match tag_of b term with
+      | 10            -> add (uses b env key m x) (argument b env key m term)
+      | 11            -> binder b env key term
+      | 46            -> binder b env key term
+      | 12            -> uses b (local b env x y) key m z
+      | 36 when 0 < z -> add (uses b env key 2 x) (both b env key 2 y z)
+      | 39            -> add (uses b env key 2 x) (both b env key m y z)
+      | 47            -> both b env key m x y
+      | 48 when erased b key -> uses b env key m x
+      | 51 -> add (motives b env key x) (both b env key 2 y z)
+      | 53 -> both b env key m x y
+      | 61 -> both b env key m y z
+      | 64 -> uses b env key m z
+      | 65 -> uses b env key m x
+      | 68 -> most (uses b env key m x) (uses b env key m z)
+      | 69 -> both b env key m x y
+      | 71 -> both b env key 2 y z
+      | _  -> 0
+  )
+
+// Two parts of a term. Terms share records, as (x, x) does, and pairs of pairs of it
+// would double the work at each level. So one record counts twice without a second look.
+let both :=
+  | (b : bytes) (env key m x y : u32) : u32 -> (
+    let count := uses b env key m x;
+    match count with
+      | 2            -> 2
+      | _ when x = y -> add count count
+      | _            -> add count (uses b env key m y)
+  )
+
+// A function type or a pair type that is a value. In a -> a the result is the record of
+// the input, which names no input of its own.
+let binder :=
+  | (b : bytes) (env key term : u32) : u32 -> (
+    let x := first b term;
+    let y := second b term;
+    let z := third b term;
+    match uses b env key 2 y with
+      | 0 when y = z -> 0
+      | 0            -> uses b (local b env x y) key 2 z
+      | _            -> 2
+  )
+
+let add :=
+  | (x y : u32) : u32 -> match x with
+    | 0 -> y
+    | _ -> match y with
+      | 0 -> x
+      | _ -> 2
+
+let most :=
+  | (x y : u32) : u32 -> match x < y with
+    | true  -> y
+    | false -> x
+
+// An input takes its argument as often as its usage says.
+let argument :=
+  | (b : bytes) (env key m call : u32) : u32 -> match true with
+    | _ when older b (second b call) key -> 0
+    | _ when parameter b (first b call)  -> 0
+    | _ -> (
+      let ty     := neutral_type b env (first b call);
+      let demand := match tag_of b ty with
+        | 11 -> times b m (first b ty |> second b)
+        | _  -> 2;
+      uses b env key demand (second b call)
+    )
+
+// Whether a constructor takes a parameter of its sum next. It is a part of the type and
+// stands beside the value like one.
+let parameter :=
+  | (b : bytes) (fn : u32) : bool -> (
+    let head := head_of b fn;
+    match tag_of b head with
+      | 50 -> arguments b fn < parameters b (first b head)
+      | _  -> false
+  )
+
+let times :=
+  | (b : bytes) (m usage : u32) : u32 -> match usage with
+    | 0 -> 2
+    | _ when tag_of b usage = 2 -> m * first b usage
+    | _ when m = 1              -> usage
+    | _ when m = usage          -> m
+    | _                         -> 2
+
+// An element of a sum with paths can move along the types that the motive gives, see
+// uses.lyr.
+let motives :=
+  | (b : bytes) (env key link : u32) : u32 -> match link with
+    | 0 -> 0
+    | _ -> (
+      let rest := motives b env key (second b link);
+      match is_higher b (third b link) with
+        | true  -> add rest (uses b env key 2 (first b link))
+        | false -> rest
+    )

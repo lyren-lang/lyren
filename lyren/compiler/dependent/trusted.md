@@ -28,7 +28,7 @@ That the records say what the source says is the word of the elaborator alone.
 ## Code that both halves use
 
 One fault here deceives both halves at once, so this is where a mistake costs most. It
-is about 3,030 of the 4,260 lines that the kernel runs, without comments and blank
+is about 3,030 of the 4,430 lines that the kernel runs, without comments and blank
 lines.
 Normal forms of numbers and the orders of proofs have 980 of them,
 [composition.lyr](composition.lyr) and [transport.lyr](transport.lyr) 410, and
@@ -83,11 +83,11 @@ conformance case already notice the fault.
 
 ## Code of the kernel alone
 
-The other 1,230 lines, in kernel.lyr, [kernel_paths.lyr](kernel_paths.lyr),
-kernel_sums.lyr, [kernel_glue.lyr](kernel_glue.lyr), arithmetic.lyr and arena.lyr. The
-elaborator has the same rules in code of its own. So a fault here lets damaged records pass, but no
-source. Only glued types need kernel_glue.lyr and glue.lyr, so a unit without `ua` rests
-on neither.
+The other 1,400 lines, in kernel.lyr, [kernel_paths.lyr](kernel_paths.lyr),
+kernel_sums.lyr, [kernel_glue.lyr](kernel_glue.lyr), [kernel_uses.lyr](kernel_uses.lyr),
+arithmetic.lyr and arena.lyr. The elaborator has the same rules in code of its own. So a
+fault here lets damaged records pass, but no source. Only glued types need
+kernel_glue.lyr and glue.lyr, so a unit without `ua` rests on neither.
 
 | Functions | They ask |
 | --- | --- |
@@ -105,6 +105,7 @@ on neither.
 | `derive_bound`, `derive_joint`, `derive_scaled` | Does an order follow from the proof that it names, and are the parts of a proof proofs? |
 | `derive_refuted` | Can no number satisfy the order, and is the motive about its proof? |
 | `derive_recursion` | Has an induction over nat a motive, two methods and a number of the right types? |
+| `verify_usage` and the rules below it | Does a body use an erased input nowhere, and one with `@ 1` or `@ q` at most once and at that usage, as far as the [normal form](../../.x/spec/12-kernel.md#usage-in-a-normal-form) shows it? |
 | `verify_sum`, `derive_induction` | Is the sum well formed, and has an induction one motive for each sum and one method for each constructor? |
 
 ## What the kernel cannot see
@@ -115,9 +116,11 @@ a unit that should fail.
 - **Reading.** If the parser takes a number or a name for another one, the records state
   something else, and that is checked. The same holds for what the source leaves out:
   levels, implicit arguments and the arm of an overload.
-- **Usage.** The kernel compares the usage of inputs in types. Whether a body uses its
-  inputs as written is the word of the elaborator, with the count in
-  [uses.lyr](uses.lyr).
+- **Usage.** The kernel finds a use in a body where the
+  [normal form](../../.x/spec/12-kernel.md#usage-in-a-normal-form) still has it. That an
+  `@ 1` input is used at all, or not twice in a sum, a projection or a value that moves
+  along a path, is the word of the elaborator, with the count in [uses.lyr](uses.lyr).
+  The same holds for each use that computing drops, as in `x * 0`.
 - **Completeness.** The kernel checks the declarations and calls that it finds among the
   records. `read_unit`, `check_unit` and `reduce_call` have to hand over all of them.
 - **Names.** Only the elaborator knows that a name is unknown, declared twice or hidden

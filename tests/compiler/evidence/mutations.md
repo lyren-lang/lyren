@@ -6,7 +6,7 @@ that is damaged after the checker accepted it. These are the cases of
 
 [The kernel probe](../../../lyren/compiler/dependent/tests/mutations.lyr)
 takes a single raw byte. Compile the core followed by the probe's cases and the
-probe. The module `cases` has ten variants:
+probe. The module `cases` has eleven variants:
 [cases.kernel.lyr](../../../lyren/compiler/dependent/tests/cases.kernel.lyr)
 imports `pairs.lyr` and has the bytes below 122,
 [cases.sums.lyr](../../../lyren/compiler/dependent/tests/cases.sums.lyr)
@@ -24,9 +24,11 @@ that of transports,
 [cases.compositions.lyr](../../../lyren/compiler/dependent/tests/cases.compositions.lyr)
 that of compositions,
 [cases.higher.lyr](../../../lyren/compiler/dependent/tests/cases.higher.lyr) that of
-sums with paths and
+sums with paths,
 [cases.glue.lyr](../../../lyren/compiler/dependent/tests/cases.glue.lyr) that of glued
-types. First the source must elaborate and pass
+types and
+[cases.uses.lyr](../../../lyren/compiler/dependent/tests/cases.uses.lyr) that of
+[usages](usages.md). First the source must elaborate and pass
 [the rechecker](../../../lyren/compiler/dependent/kernel.lyr). Then the probe
 can change the resulting graph before checking it again. Each rejection hides all
 occurrences and every run must restore the original arena cursor.
@@ -516,7 +518,7 @@ that stays at base. The other two copy a truncation.
 Without a premise of the kernel one of them gives K: 2 to 4 for the declaration and 8 and
 10 for the methods. The sources PRF.HIGHER.011 to 018 ask the same of both halves.
 
-The last filter has the
+The next filter has the
 [evidence of glued types](../../../lyren/compiler/dependent/tests/cases.glue.lyr), for
 the [rules of chapter 47](../../../lyren/.x/spec/47-glued-types.md). The program
 takes types a and b, a map f from a to b, all proofs that it is an equivalence, and x in

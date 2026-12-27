@@ -41,8 +41,8 @@ from a later one, and all share the same arena. Other packages can import the
    [transport.lyr](transport.lyr), which [moves values](paths.md#transport), and
    [glue.lyr](glue.lyr), which makes [glued types](paths.md#equal-types). Those for paths
    are in [kernel_paths.lyr](kernel_paths.lyr), those for sums in
-   [kernel_sums.lyr](kernel_sums.lyr) and [higher.lyr](higher.lyr), and those for glued
-   types in [kernel_glue.lyr](kernel_glue.lyr).
+   [kernel_sums.lyr](kernel_sums.lyr) and [higher.lyr](higher.lyr), for glued types in
+   [kernel_glue.lyr](kernel_glue.lyr) and for usages in [kernel_uses.lyr](kernel_uses.lyr).
 6. [uses.lyr](uses.lyr) counts the uses of each input. [numbers.lyr](numbers.lyr)
    reads and types [sums, products and orders](numbers.md). [paths.lyr](paths.lyr)
    reads `x = y` and types [path, refl, points and elim](paths.md), and
@@ -538,16 +538,16 @@ let shared :=
   publishes its own binders, which stay unrestricted. So do the binders of a type
   that fills an implicit input or is the carrier of `x = y`, since other functions
   have that type too. A common input of two clauses keeps an inferred zero only if
-  both clauses infer it.
-  Conversion and the kernel ignore the bit, so a function with an
+  both clauses infer it. Conversion and the kernel ignore the bit, so a function with an
   inferred zero still fits an unannotated function type.
 - Request X prints the same facts as T and adds `@ 0` after the name of
   each input with an inferred zero, as the expanded preview. T, hover and
   diagnostics show only written usages.
 
 Other unannotated inputs stay unrestricted. [Specialization](specialize.md)
-omits written zero inputs of `main`. The checker does not infer linear or
-shared usage, check runtime resources or recheck usage in the kernel. See the
+omits written zero inputs of `main`. The kernel repeats the check
+[as far as a normal form shows it](../../.x/spec/12-kernel.md#usage-in-a-normal-form).
+The checker does not infer linear or shared usage or check runtime resources. See the
 [acceptance replay](../../../tests/compiler/evidence/README.md#usage-annotations).
 
 ## Static selection
