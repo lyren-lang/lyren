@@ -1,0 +1,491 @@
+// Type constructor matching, refinement, merging, composition, abstraction and
+// anti-unification, see kinds.lyr and higher.lyr.
+
+// Match a constructor (which may hold ctor_open) against a concrete type ty. Return
+// (refined_ctor, extracted_arg), or (0, 0) if ty does not match.
+let refine_ctor :=
+  | (g b : bytes) (ctor ty at : u32) : (u32, u32) -> match generation_descend g at with
+    | false -> (0, 0)
+    | true  -> (
+      let pair := refine_ctor_inner g b ctor ty at;
+      let _    := generation_ascend g 0;
+      pair
+    )
+
+let refine_ctor_inner :=
+  | (g b : bytes) (ctor ty at : u32) : (u32, u32) -> (
+    let first  := ctor_first  g ctor;
+    let second := ctor_second g ctor;
+    let third  := ctor_third  g ctor;
+    match ctor_kind g ctor with
+      | 1  -> (ctor, ty)
+      | 11 -> (intern_ctor g ctor_const ty 0 0 at, 0)
+      | 2  -> match ty = first with
+        | true  -> (ctor, 0)
+        | false -> (0,    0)
+      | 3  -> match is_option ty with
+        | false -> (0, 0)
+        | true  -> refine_unary g b ctor_option first (option_payload g ty) at
+      | 4  -> refine_outcome g b first second third ty at
+      | 5  -> match is_box ty with
+        | false -> (0, 0)
+        | true  -> refine_unary g b ctor_box first (box_held g ty) at
+      | 6  -> match is_vector ty with
+        | false -> (0, 0)
+        | true  -> refine_unary g b ctor_vector first (vector_element g ty) at
+      | 7  -> match is_cell ty with
+        | false -> (0, 0)
+        | true  -> refine_unary g b ctor_cell first (cell_held g ty) at
+      | 8  -> match ty - first < type_primitive_end with
+        | false -> (0, 0)
+        | true  -> refine_ptr g b first second (ty - first) at
+      | 9  -> refine_applied g b first second third ty at
+      | 10 -> refine_product g b first second third ty at
+      | _  -> (0, 0)
+  )
+
+let refine_unary :=
+  | (g b : bytes) (kind inner ty at : u32) : (u32, u32) -> (
+    let (ref_inner, arg) := refine_ctor g b inner ty at;
+    match ref_inner with
+      | 0 -> (0, 0)
+      | _ -> (intern_ctor g kind ref_inner 0 0 at, arg)
+  )
+
+let refine_ptr :=
+  | (g b : bytes) (base inner ty at : u32) : (u32, u32) -> (
+    let (ref_inner, arg) := refine_ctor g b inner ty at;
+    match ref_inner with
+      | 0 -> (0, 0)
+      | _ -> (intern_ctor g ctor_ptr base ref_inner 0 at, arg)
+  )
+
+let refine_outcome :=
+  | (g b : bytes) (owner left right ty at : u32) : (u32, u32) ->
+    match is_outcome ty with
+      | false -> (0, 0)
+      | true  -> match record_owner g ty = owner with
+        | false -> (0, 0)
+        | true  -> (
+          let (ref_l, arg_l) := refine_ctor g b left  (part_type g ty 0) at;
+          let (ref_r, arg_r) := refine_ctor g b right (part_type g ty 1) at;
+          let (ok, arg) := join_extracted arg_l arg_r;
+          match true with
+            | _ when ref_l * ref_r = 0 -> (0, 0)
+            | _ when opposite ok       -> (0, 0)
+            | _ -> (intern_ctor g ctor_outcome owner ref_l ref_r at, arg)
+        )
+
+let refine_applied :=
+  | (g b : bytes) (template start count ty at : u32) : (u32, u32) ->
+    match instance_of g ty template with
+      | false -> (0, 0)
+      | true  -> (
+        let mark := ctor_wait_mark g;
+        let (ok, arg) := refine_template_parts g b (declared_meaning g template) start
+          count 0 ty 0 at;
+        match ok with
+          | false -> (ctor_wait_drop g mark, 0)
+          | true  -> (close_ctor_list g ctor_applied template count at, arg)
+      )
+
+let refine_template_parts :=
+  | (g b : bytes) (param start count i ty seen at : u32) : (bool, u32) ->
+    match i = count with
+      | true  -> (param = 0, seen)
+      | false -> match param with
+        | 0 -> (false, 0)
+        | _ -> (
+          let actual := applied_argument g b ty param;
+          let (ref_p, arg) := refine_ctor g b (ctor_part g (start + i)) actual at;
+          let (ok, next)   := join_extracted seen arg;
+          match true with
+            | _ when ref_p = 0   -> (false, 0)
+            | _ when opposite ok -> (false, 0)
+            | _ -> (
+              let _ := wait_ctor_part g ref_p at;
+              refine_template_parts g b (next_sibling b param) start count (i + 1) ty
+                next at
+            )
+        )
+
+let refine_product :=
+  | (g b : bytes) (owner start count ty at : u32) : (u32, u32) ->
+    match is_product ty with
+      | false -> (0, 0)
+      | true  -> match true with
+        | _ when opposite (record_owner g ty = owner) -> (0, 0)
+        | _ when opposite (part_count g ty = count)   -> (0, 0)
+        | _ -> (
+          let mark := ctor_wait_mark g;
+          let (ok, arg) := refine_product_parts g b start count 0 ty 0 at;
+          match ok with
+            | false -> (ctor_wait_drop g mark, 0)
+            | true  -> (close_ctor_list g ctor_product owner count at, arg)
+        )
+
+let refine_product_parts :=
+  | (g b : bytes) (start count i ty seen at : u32) : (bool, u32) ->
+    match i = count with
+      | true  -> (true, seen)
+      | false -> (
+        let (ref_p, arg) :=
+          refine_ctor g b (ctor_part g (start + i)) (part_type g ty i) at;
+        let (ok, next) := join_extracted seen arg;
+        match true with
+          | _ when ref_p = 0   -> (false, 0)
+          | _ when opposite ok -> (false, 0)
+          | _ -> (
+            let _ := wait_ctor_part g ref_p at;
+            refine_product_parts g b start count (i + 1) ty next at
+          )
+      )
+
+let join_extracted :=
+  | (first second : u32) : (bool, u32) -> match true with
+    | _ when first = 0      -> (true, second)
+    | _ when second = 0     -> (true, first)
+    | _ when first = second -> (true, first)
+    | _                     -> (false, 0)
+
+// Merge two constructors, filling any ctor_open slots from the other. Return 0 on
+// mismatch.
+let merge_ctor :=
+  | (g : bytes) (left right at : u32) : u32 -> match true with
+    | _ when left = right                 -> left
+    | _ when ctor_kind g left = ctor_open -> right
+    | _ when ctor_kind g right = ctor_open -> left
+    | _ when opposite (ctor_kind g left = ctor_kind g right) -> 0
+    | _ -> merge_same_kind g left right at
+
+let merge_same_kind :=
+  | (g : bytes) (left right at : u32) : u32 -> (
+    let kind := ctor_kind  g left;
+    let f1   := ctor_first g left;
+    let f2   := ctor_first g right;
+    match kind with
+      | 3 -> merge_unary g kind f1 f2 at
+      | 5 -> merge_unary g kind f1 f2 at
+      | 6 -> merge_unary g kind f1 f2 at
+      | 7 -> merge_unary g kind f1 f2 at
+      | 4 when f1 = f2  -> (
+        let m1 := merge_ctor g (ctor_second g left) (ctor_second g right) at;
+        let m2 := merge_ctor g (ctor_third  g left) (ctor_third  g right) at;
+        match m1 * m2 with
+          | 0 -> 0
+          | _ -> intern_ctor g ctor_outcome f1 m1 m2 at
+      )
+      | 8 when f1 = f2  -> (
+        let m := merge_ctor g (ctor_second g left) (ctor_second g right) at;
+        match m with
+          | 0 -> 0
+          | _ -> intern_ctor g ctor_ptr f1 m 0 at
+      )
+      | 9 when f1 = f2  -> merge_list_ctor g kind f1 left right at
+      | 10 when f1 = f2 -> merge_list_ctor g kind f1 left right at
+      | _               -> 0
+  )
+
+let merge_unary :=
+  | (g : bytes) (kind left right at : u32) : u32 -> (
+    let merged := merge_ctor g left right at;
+    match merged with
+      | 0 -> 0
+      | _ -> intern_ctor g kind merged 0 0 at
+  )
+
+let merge_list_ctor :=
+  | (g : bytes) (kind owner left right at : u32) : u32 -> (
+    let count := ctor_third g left;
+    match count = ctor_third g right with
+      | false -> 0
+      | true  -> (
+        let mark := ctor_wait_mark g;
+        match merge_parts g (ctor_second g left) (ctor_second g right) count 0 at with
+          | false -> ctor_wait_drop g mark
+          | true  -> close_ctor_list g kind owner count at
+      )
+  )
+
+let merge_parts :=
+  | (g : bytes) (s1 s2 count i at : u32) : bool -> match i = count with
+    | true  -> true
+    | false -> (
+      let m := merge_ctor g (ctor_part g (s1 + i)) (ctor_part g (s2 + i)) at;
+      match m with
+        | 0 -> false
+        | _ -> (
+          let _ := wait_ctor_part g m at;
+          merge_parts g s1 s2 count (i + 1) at
+        )
+    )
+
+// Substitute inner for every ctor_hole inside outer: (outer o inner)(x) = outer(inner(x)).
+let compose_ctor :=
+  | (g : bytes) (outer inner at : u32) : u32 -> match generation_descend g at with
+    | false -> 0
+    | true  -> (
+      let res := compose_ctor_inner g outer inner at;
+      generation_ascend g res
+    )
+
+let compose_ctor_inner :=
+  | (g : bytes) (outer inner at : u32) : u32 -> (
+    let kind := ctor_kind   g outer;
+    let f    := ctor_first  g outer;
+    let s    := ctor_second g outer;
+    let t    := ctor_third  g outer;
+    match kind with
+      | 1  -> inner
+      | 2  -> outer
+      | 11 -> outer
+      | 3  -> intern_ctor g 3 (compose_ctor g f inner at) 0 0 at
+      | 5  -> intern_ctor g 5 (compose_ctor g f inner at) 0 0 at
+      | 6  -> intern_ctor g 6 (compose_ctor g f inner at) 0 0 at
+      | 7  -> intern_ctor g 7 (compose_ctor g f inner at) 0 0 at
+      | 4  -> intern_ctor g 4 f (compose_ctor g s inner at)
+        (compose_ctor g t inner at) at
+      | 8  -> intern_ctor g 8 f (compose_ctor g s inner at) 0 at
+      | 9  -> compose_list_ctor g 9  f s t inner at
+      | 10 -> compose_list_ctor g 10 f s t inner at
+      | _  -> 0
+  )
+
+let compose_list_ctor :=
+  | (g : bytes) (kind owner start count inner at : u32) : u32 -> (
+    let _ := compose_parts g start count 0 inner at;
+    close_ctor_list g kind owner count at
+  )
+
+let compose_parts :=
+  | (g : bytes) (start count i inner at : u32) : u32 -> match i = count with
+    | true  -> 0
+    | false -> (
+      let _ := wait_ctor_part g (compose_ctor g (ctor_part g (start + i)) inner at) at;
+      compose_parts g start count (i + 1) inner at
+    )
+
+// Split a concrete type into (ctor, last_arg) by its last type argument, as chapter 42
+// recovers an omitted constructor, or (0, 0) if the type has no constructor.
+let split_last_ctor :=
+  | (g b : bytes) (ty at : u32) : (u32, u32) -> (
+    let hole := intern_ctor g ctor_hole 0 0 0 at;
+    match true with
+      | _ when is_option ty  ->
+        (intern_ctor g ctor_option hole 0 0 at, option_payload g ty)
+      | _ when is_outcome ty -> (
+        let first := intern_ctor g ctor_const (part_type g ty 0) 0 0 at;
+        (intern_ctor g ctor_outcome (record_owner g ty) first hole at, part_type g ty 1)
+      )
+      | _ when is_box ty     -> (intern_ctor g ctor_box hole 0 0 at, box_held g ty)
+      | _ when is_vector ty  ->
+        (intern_ctor g ctor_vector hole 0 0 at, vector_element g ty)
+      | _ when is_cell ty    -> (intern_ctor g ctor_cell hole 0 0 at, cell_held g ty)
+      | _ when is_pointer ty ->
+        (intern_ctor g ctor_ptr type_pointer_base hole 0 at, ty - type_pointer_base)
+      | _ when is_writer ty  ->
+        (intern_ctor g ctor_ptr type_writer_base  hole 0 at, ty - type_writer_base)
+      | _ when 0 < template_of g ty -> split_template_last g b ty hole at
+      | _                           -> (0, 0)
+  )
+
+let split_template_last :=
+  | (g b : bytes) (ty hole at : u32) : (u32, u32) -> (
+    let template := template_of g ty - 1;
+    let first    := declared_meaning g template;
+    let (count, last) := push_template_last g b ty first hole 0 at;
+    match count with
+      | 0 -> (0, 0)
+      | _ -> (close_ctor_list g ctor_applied template count at, last)
+  )
+
+let push_template_last :=
+  | (g b : bytes) (ty param hole count at : u32) : (u32, u32) -> match param with
+    | 0 -> (count, 0)
+    | _ -> (
+      let actual := applied_argument g b ty param;
+      let next   := next_sibling b param;
+      match next with
+        | 0 -> (
+          let _ := wait_ctor_part g hole at;
+          (count + 1, actual)
+        )
+        | _ -> (
+          let _ := wait_ctor_part g (intern_ctor g ctor_const actual 0 0 at) at;
+          push_template_last g b ty next hole (count + 1) at
+        )
+    )
+
+// Abstract occurrences of target out of a concrete type ty, turning them into ctor_hole.
+let abstract_type :=
+  | (g b : bytes) (ty target at : u32) : u32 -> match generation_descend g at with
+    | false -> 0
+    | true  -> (
+      let res := abstract_type_inner g b ty target at;
+      generation_ascend g res
+    )
+
+let abstract_type_inner :=
+  | (g b : bytes) (ty target at : u32) : u32 -> match true with
+    | _ when ty = target   -> intern_ctor g ctor_hole 0 0 0 at
+    | _ when is_option ty  -> intern_ctor g ctor_option
+      (abstract_type g b (option_payload g ty) target at) 0 0 at
+    | _ when is_outcome ty -> intern_ctor g ctor_outcome (record_owner g ty)
+      (abstract_type g b (part_type g ty 0) target at)
+      (abstract_type g b (part_type g ty 1) target at) at
+    | _ when is_box ty     ->
+      intern_ctor g ctor_box (abstract_type g b (box_held g ty) target at) 0 0 at
+    | _ when is_vector ty  -> intern_ctor g ctor_vector
+      (abstract_type g b (vector_element g ty) target at) 0 0 at
+    | _ when is_cell ty    ->
+      intern_ctor g ctor_cell (abstract_type g b (cell_held g ty) target at) 0 0 at
+    | _ when is_pointer ty -> intern_ctor g ctor_ptr type_pointer_base
+      (abstract_type g b (ty - type_pointer_base) target at) 0 at
+    | _ when is_writer ty  -> intern_ctor g ctor_ptr type_writer_base
+      (abstract_type g b (ty - type_writer_base) target at) 0 at
+    | _ when 0 < template_of g ty -> abstract_template g b ty target at
+    | _ when is_product ty        -> abstract_product  g b ty target at
+    | _                           -> intern_ctor g ctor_const ty 0 0 at
+
+let abstract_template :=
+  | (g b : bytes) (ty target at : u32) : u32 -> (
+    let template := template_of g ty - 1;
+    let count    := abstract_template_parts g b ty (declared_meaning g template) target
+      0 at;
+    close_ctor_list g ctor_applied template count at
+  )
+
+let abstract_template_parts :=
+  | (g b : bytes) (ty param target count at : u32) : u32 -> match param with
+    | 0 -> count
+    | _ -> (
+      let part := abstract_type g b (applied_argument g b ty param) target at;
+      let _    := wait_ctor_part g part at;
+      abstract_template_parts g b ty (next_sibling b param) target (count + 1) at
+    )
+
+let abstract_product :=
+  | (g b : bytes) (ty target at : u32) : u32 -> (
+    let count := part_count g ty;
+    let _     := abstract_product_parts g b ty target 0 count at;
+    close_ctor_list g ctor_product (record_owner g ty) count at
+  )
+
+let abstract_product_parts :=
+  | (g b : bytes) (ty target i count at : u32) : u32 -> match i = count with
+    | true  -> 0
+    | false -> (
+      let _ := wait_ctor_part g (abstract_type g b (part_type g ty i) target at) at;
+      abstract_product_parts g b ty target (i + 1) count at
+    )
+
+// Anti-unify two concrete types r1 (at t1) and r2 (at t2) with t1 != t2 to recover the
+// exact constructor g where g(t1) = r1 and g(t2) = r2.
+let anti_unify_ctor :=
+  | (g b : bytes) (r1 t1 r2 t2 at : u32) : u32 -> match generation_descend g at with
+    | false -> 0
+    | true  -> (
+      let res := anti_unify_inner g b r1 t1 r2 t2 at;
+      generation_ascend g res
+    )
+
+let anti_unify_inner :=
+  | (g b : bytes) (r1 t1 r2 t2 at : u32) : u32 -> match true with
+    | _ when r1 = t1 -> match r2 = t2 with
+      | true  -> intern_ctor g ctor_hole 0 0 0 at
+      | false -> match r1 = r2 with
+        | true  -> intern_ctor g ctor_const r1 0 0 at
+        | false -> 0
+    | _ when r1 = r2 -> intern_ctor g ctor_const r1 0 0 at
+    | _ when is_option r1  -> match is_option r2 with
+      | false -> 0
+      | true  -> anti_unary g b ctor_option (option_payload g r1) t1
+        (option_payload g r2) t2 at
+    | _ when is_outcome r1 -> anti_outcome g b r1 t1 r2 t2 at
+    | _ when is_box r1     -> match is_box r2 with
+      | false -> 0
+      | true  -> anti_unary g b ctor_box (box_held g r1) t1 (box_held g r2) t2 at
+    | _ when is_vector r1  -> match is_vector r2 with
+      | false -> 0
+      | true  -> anti_unary g b ctor_vector (vector_element g r1) t1
+        (vector_element g r2) t2 at
+    | _ when is_cell r1    -> match is_cell r2 with
+      | false -> 0
+      | true  -> anti_unary g b ctor_cell (cell_held g r1) t1 (cell_held g r2) t2 at
+    | _ when same_template g r1 r2 -> anti_template g b r1 t1 r2 t2 at
+    | _ when is_product r1         -> anti_product  g b r1 t1 r2 t2 at
+    | _                            -> 0
+
+let anti_unary :=
+  | (g b : bytes) (kind a1 t1 a2 t2 at : u32) : u32 -> (
+    let inner := anti_unify_ctor g b a1 t1 a2 t2 at;
+    match inner with
+      | 0 -> 0
+      | _ -> intern_ctor g kind inner 0 0 at
+  )
+
+let anti_outcome :=
+  | (g b : bytes) (r1 t1 r2 t2 at : u32) : u32 -> match is_outcome r2 with
+    | false -> 0
+    | true  -> match record_owner g r1 = record_owner g r2 with
+      | false -> 0
+      | true  -> (
+        let left  := anti_unify_ctor g b (part_type g r1 0) t1 (part_type g r2 0) t2 at;
+        let right := anti_unify_ctor g b (part_type g r1 1) t1 (part_type g r2 1) t2 at;
+        match left * right with
+          | 0 -> 0
+          | _ -> intern_ctor g ctor_outcome (record_owner g r1) left right at
+      )
+
+let anti_template :=
+  | (g b : bytes) (r1 t1 r2 t2 at : u32) : u32 -> (
+    let template := template_of g r1 - 1;
+    let mark     := ctor_wait_mark g;
+    let (ok, count) := anti_template_parts g b (declared_meaning g template) r1 t1 r2 t2
+      0 at;
+    match ok with
+      | false -> ctor_wait_drop g mark
+      | true  -> close_ctor_list g ctor_applied template count at
+  )
+
+let anti_template_parts :=
+  | (g b : bytes) (param r1 t1 r2 t2 count at : u32) : (bool, u32) -> match param with
+    | 0 -> (true, count)
+    | _ -> (
+      let a1 := applied_argument g b r1 param;
+      let a2 := applied_argument g b r2 param;
+      let p  := anti_unify_ctor g b a1 t1 a2 t2 at;
+      match p with
+        | 0 -> (false, 0)
+        | _ -> (
+          let _ := wait_ctor_part g p at;
+          anti_template_parts g b (next_sibling b param) r1 t1 r2 t2 (count + 1) at
+        )
+    )
+
+let anti_product :=
+  | (g b : bytes) (r1 t1 r2 t2 at : u32) : u32 -> match is_product r2 with
+    | false -> 0
+    | true  -> match true with
+      | _ when opposite (record_owner g r1 = record_owner g r2) -> 0
+      | _ when opposite (part_count g r1 = part_count g r2)     -> 0
+      | _ -> (
+        let count := part_count g r1;
+        let mark  := ctor_wait_mark g;
+        match anti_product_parts g b r1 t1 r2 t2 0 count at with
+          | false -> ctor_wait_drop g mark
+          | true  -> close_ctor_list g ctor_product (record_owner g r1) count at
+      )
+
+let anti_product_parts :=
+  | (g b : bytes) (r1 t1 r2 t2 i count at : u32) : bool -> match i = count with
+    | true  -> true
+    | false -> (
+      let p := anti_unify_ctor g b (part_type g r1 i) t1 (part_type g r2 i) t2 at;
+      match p with
+        | 0 -> false
+        | _ -> (
+          let _ := wait_ctor_part g p at;
+          anti_product_parts g b r1 t1 r2 t2 (i + 1) count at
+        )
+    )

@@ -661,5 +661,5 @@ against Python's `math` module, and the [laws](../../../tests/next/floats/float_
   functions, as in `via`. A caller that wants effects uses `option.map` itself.
 - **All causes.** `and_then` stops at the first failure. Joining causes needs a
   [semigroup](../functional.md#structures) record the checker cannot read yet.
-- **Native code.** All of `env.std.container` is unsupported there, since the generator
-  makes no instance for a parameter that takes a type. The evaluator runs every module.
+- **Native code.** Every module here, `env.std.container` included, compiles and runs
+  natively as well as in the evaluator.

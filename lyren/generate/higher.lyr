@@ -1,0 +1,651 @@
+// Higher-kinded instantiation: matching applied type-constructor parameters f a against
+// concrete types, reading explicit {f := ...} arguments, extracting outer constructors
+// from polymorphic function inputs such as option.map, result.map, result.from_option
+// and user maps, and probing untyped clause callbacks.
+
+// Match f arg against a concrete type ty in row, refining or binding f and matching arg.
+let match_applied_letter :=
+  | (g b : bytes) (row head arg ty at : u32) : bool -> (
+    let ctor := found_type g b row head;
+    match true with
+      | _ when is_ctor ctor -> refine_applied_letter g b row head arg ctor ty at
+      | _ when 0 < ctor     -> false
+      | _ when opposite (filling g row) -> false
+      | _                               -> infer_applied_letter g b row head arg ty at
+  )
+
+let refine_applied_letter :=
+  | (g b : bytes) (row head arg ctor ty at : u32) : bool -> (
+    let (refined, extracted) := refine_ctor g b ctor ty at;
+    match refined with
+      | 0 -> false
+      | _ -> (
+        let updated := match refined = ctor with
+          | true  -> true
+          | false -> match filling g row with
+            | true  -> replace_letter g b (row_record row) head refined at 0
+            | false -> false;
+        match true with
+          | _ when opposite updated -> false
+          | _ when extracted = 0    -> true
+          | _                       -> match_known g b row arg extracted at
+      )
+  )
+
+let infer_applied_letter :=
+  | (g b : bytes) (row head arg ty at : u32) : bool -> (
+    let known := known_side g b row arg;
+    let (ctor, extracted) := match known with
+      | 0 -> split_last_ctor g b ty at
+      | _ -> infer_with_known g b ty known at;
+    match ctor with
+      | 0 -> false
+      | _ -> (
+        let _ := fill_row g (row_record row) head ctor at 0;
+        match extracted with
+          | 0 -> true
+          | _ -> match_known g b row arg extracted at
+      )
+  )
+
+let infer_with_known :=
+  | (g b : bytes) (ty known at : u32) : (u32, u32) -> (
+    let (last_c, last_a) := split_last_ctor g b ty at;
+    match true with
+      | _ when 0 < last_c -> match last_a = known with
+        | true  -> (last_c, last_a)
+        | false -> abstract_for_known g b ty known at
+      | _                 -> abstract_for_known g b ty known at
+  )
+
+let abstract_for_known :=
+  | (g b : bytes) (ty known at : u32) : (u32, u32) -> (
+    let ctor := abstract_type g b ty known at;
+    match ctor_has_hole g ctor with
+      | true  -> (ctor, known)
+      | false -> (0, 0)
+  )
+
+// Strip leading {a ... : type} -> binders from a polymorphic arrow type.
+let unbind_arrow :=
+  | (b : bytes) (arrow : u32) : u32 -> match binds_parameter b arrow with
+    | false -> arrow
+    | true  -> (
+      let next := arrow_target b arrow;
+      match arrow_of b next with
+        | 0 -> next
+        | _ -> unbind_arrow b (arrow_of b next)
+    )
+
+// Extract outer constructor bindings (such as f, g) from a polymorphic function argument
+// ty passed for arrow (e.g. {a b : type} -> (a -> b) -> f a -> f b / e).
+let tell_polymorphic :=
+  | (g b : bytes) (row arrow ty at : u32) : bool -> match true with
+    | _ when opposite (filling g row)  -> false
+    | _ when opposite (is_function ty) -> false
+    | _ -> (
+      let code    := shape_code g ty;
+      let own     := filled_row g code ty at;
+      let vars    := take_row g at;
+      let first   := input_after b (first_input g b code) (supplied_count g ty);
+      let res     := result_node g b code;
+      let changed := match generation_failed g with
+        | true  -> false
+        | false -> walk_poly_inputs g b row arrow vars own (unbind_arrow b arrow) first
+          res false at;
+      let _ := drop_row g vars;
+      let _ := drop_row g own;
+      changed
+    )
+
+let walk_poly_inputs :=
+  | (g b : bytes) (row arrow vars own body pat res : u32) (changed : bool) (at : u32)
+    : bool -> (
+    let step := aliased_arrow g b body;
+    match step with
+      | 0 -> match true with
+        | _ when 0 < pat -> changed
+        | _ when res = 0 -> changed
+        | _ -> match match_poly_side g b row arrow vars own body res at with
+          | true  -> true
+          | false -> changed
+      | _ -> (
+        let (callee_in, next_pat, next_res) := next_callee_input g b pat res;
+        match callee_in with
+          | 0 -> changed
+          | _ -> (
+            let did := match_poly_side g b row arrow vars own (first_child b step)
+              callee_in at;
+            let now := match did with
+              | true  -> true
+              | false -> changed;
+            walk_poly_inputs g b row arrow vars own (arrow_target b step) next_pat
+              next_res now at
+          )
+      )
+  )
+
+// The next input type of the callee, reading from its clause inputs and then from any
+// trailing arrow in its written result (as in inner : (a -> b) -> option (option a) -> ...).
+let next_callee_input :=
+  | (g b : bytes) (pat res : u32) : (u32, u32, u32) -> match pat with
+    | 0 -> (
+      let res_arrow := aliased_arrow g b res;
+      match res_arrow with
+        | 0 -> (0, 0, 0)
+        | _ -> (first_child b res_arrow, 0, arrow_target b res_arrow)
+    )
+    | _ when open_input b pat -> (0, 0, 0)
+    | _                       -> (written_input b pat, next_sibling b pat, res)
+
+let match_poly_side :=
+  | (g b : bytes) (row arrow vars own left right at : u32) : bool -> (
+    let l_arr  := aliased_arrow g b left;
+    let r_arr  := aliased_arrow g b right;
+    let l_node := unwrapped b left;
+    let l_head := applied_letter_head g b l_node;
+    match true with
+      | _ when 0 < l_arr * r_arr -> (
+        let d1 := match_poly_side g b row arrow vars own (first_child b l_arr)
+          (first_child b r_arr) at;
+        let d2 := match_poly_side g b row arrow vars own (arrow_target b l_arr)
+          (arrow_target b r_arr) at;
+        match d1 with
+          | true  -> true
+          | false -> d2
+      )
+      | _ when both_products b left right -> match_poly_parts g b row arrow vars own
+        (first_part b left) (first_part b right) false at
+      | _ when 0 < l_head -> match_poly_applied g b row arrow vars own l_head
+        (next_sibling b l_head) right at
+      | _ when bound_there b arrow l_node -> (
+        let _ := map_poly_var g b vars own l_node (unwrapped b right) at;
+        false
+      )
+      | _                                 -> false
+  )
+
+let match_poly_parts :=
+  | (g b : bytes) (row arrow vars own left right : u32) (changed : bool) (at : u32)
+    : bool -> match true with
+      | _ when left = 0  -> changed
+      | _ when right = 0 -> changed
+      | _ -> (
+        let did := match_poly_side g b row arrow vars own (part_written b left)
+          (part_written b right) at;
+        let now := match did with
+          | true  -> true
+          | false -> changed;
+        match_poly_parts g b row arrow vars own (next_sibling b left)
+          (next_sibling b right) now at
+      )
+
+let map_poly_var :=
+  | (g b : bytes) (vars own poly_var callee_node at : u32) : bool -> match true with
+    | _ when opposite (free_letter g b callee_node)          -> false
+    | _ when 0 < found_type g b own callee_node              -> false
+    | _ when 0 < bound_type g b (row_record vars) poly_var 0 -> false
+    | _ -> fill_row g (row_record vars) poly_var callee_node at 0
+
+// left is f a (outer constructor head applied to bound poly var arg); right is the
+// callee's written type in own.
+let match_poly_applied :=
+  | (g b : bytes) (row arrow vars own head arg right at : u32) : bool -> (
+    let poly_arg := unwrapped b arg;
+    let mapped   := bound_type g b (row_record vars) poly_arg 0;
+    let found    := match true with
+      | _ when opposite (bound_there b arrow poly_arg) -> 0
+      | _ when 0 < mapped -> mapped
+      | _                 -> sole_unbound_letter g b own right 0;
+    let _ := match true with
+      | _ when 0 < mapped -> false
+      | _ when found = 0  -> false
+      | _                 -> fill_row g (row_record vars) poly_arg found at 0;
+    match found with
+      | 0 -> false
+      | _ -> (
+        let proposed := abstract_written g b own right found at;
+        match proposed with
+          | 0 -> false
+          | _ -> bind_outer_ctor g b row head proposed at
+      )
+  )
+
+let bind_outer_ctor :=
+  | (g b : bytes) (row head proposed at : u32) : bool -> (
+    let existing := found_type g b row head;
+    match true with
+      | _ when existing = 0        -> fill_row g (row_record row) head proposed at 0
+      | _ when existing = proposed -> false
+      | _ when is_ctor existing -> (
+        let merged := merge_ctor g existing proposed at;
+        match true with
+          | _ when merged = 0        -> false
+          | _ when merged = existing -> false
+          | _ -> replace_letter g b (row_record row) head merged at 0
+      )
+      | _                       -> false
+  )
+
+// Find the unique unbound free letter in node (relative to own). Returns 0 if none or
+// if two distinct spellings appear. Uses 1 as a sentinel for ambiguity.
+let sole_unbound_letter :=
+  | (g b : bytes) (own node seen : u32) : u32 -> (
+    let found := scan_unbound_letter g b own node seen;
+    match found = 1 with
+      | true  -> 0
+      | false -> found
+  )
+
+let scan_unbound_letter :=
+  | (g b : bytes) (own node seen : u32) : u32 -> (
+    let inner := unwrapped b node;
+    match true with
+      | _ when inner = 0 -> seen
+      | _ when seen = 1  -> 1
+      | _ when node_with b inner tree_infix 47 ->
+        scan_unbound_letter g b own (first_child b inner) seen
+      | _ when free_letter g b inner  -> match 0 < found_type g b own inner with
+        | true  -> seen
+        | false -> match seen with
+          | 0 -> inner
+          | _ when same_spelling b seen inner -> seen
+          | _                                 -> 1
+      | _ when 0 < first_part b inner ->
+        scan_unbound_among g b own (first_part b inner) seen
+      | _ -> scan_unbound_among g b own (first_child b inner) seen
+  )
+
+let scan_unbound_among :=
+  | (g b : bytes) (own part seen : u32) : u32 -> match true with
+    | _ when part = 0 -> seen
+    | _ when seen = 1 -> 1
+    | _ -> (
+      let next := scan_unbound_letter g b own (part_written b part) seen;
+      scan_unbound_among g b own (next_sibling b part) next
+    )
+
+// Abstract a written type in own with respect to callee letter var_name, producing a
+// constructor code (possibly containing ctor_open for other unbound callee letters).
+let abstract_written :=
+  | (g b : bytes) (own written var_name at : u32) : u32 ->
+    match generation_descend g at with
+      | false -> 0
+      | true  -> (
+        let res := abstract_written_inner g b own (unwrapped b written) var_name at;
+        generation_ascend g res
+      )
+
+let abstract_written_inner :=
+  | (g b : bytes) (own node var_name at : u32) : u32 -> (
+    let app_head := applied_letter_head g b node;
+    let res_args := result_arguments g b node;
+    let tpl      := applied_template g b node;
+    let head     := prelude_head g b node;
+    match true with
+      | _ when free_letter g b node -> abstract_written_letter g b own node var_name at
+      | _ when 0 < app_head -> abstract_written_applied g b own app_head
+        (next_sibling b app_head) var_name at
+      | _ when 0 < res_args -> abstract_written_result g b own node res_args var_name at
+      | _ when 0 < tpl -> abstract_written_template g b own (tpl - 1)
+        (next_sibling b (first_child b node)) var_name at
+      | _ when 0 < first_part b node -> abstract_written_product g b own
+        (first_part b node) var_name at
+      | _ when 0 < head -> abstract_written_prelude g b own head node var_name at
+      | _               -> abstract_written_const g b own node at
+  )
+
+let abstract_written_letter :=
+  | (g b : bytes) (own node var_name at : u32) : u32 ->
+    match same_spelling b node var_name with
+      | true  -> intern_ctor g ctor_hole 0 0 0 at
+      | false -> (
+        let bound := found_type g b own node;
+        match true with
+          | _ when bound = 0      -> intern_ctor g ctor_open 0 0 0 at
+          | _ when is_ctor bound  -> 0
+          | _ when is_arrow bound -> 0
+          | _                     -> intern_ctor g ctor_const bound 0 0 at
+      )
+
+let abstract_written_applied :=
+  | (g b : bytes) (own head arg var_name at : u32) : u32 -> (
+    let outer := found_type g b own head;
+    let inner := abstract_written g b own arg var_name at;
+    match true with
+      | _ when opposite (is_ctor outer) -> 0
+      | _ when inner = 0                -> 0
+      | _                               -> compose_ctor g outer inner at
+  )
+
+let abstract_written_result :=
+  | (g b : bytes) (own node first var_name at : u32) : u32 -> (
+    let owner := match node_with b node tree_infix infix_bar with
+      | true  -> either_owner
+      | false -> outcome_owner;
+    let left  := abstract_written g b own first var_name at;
+    let right := abstract_written g b own (next_sibling b first) var_name at;
+    match left * right with
+      | 0 -> 0
+      | _ -> intern_ctor g ctor_outcome owner left right at
+  )
+
+let abstract_written_template :=
+  | (g b : bytes) (own template first var_name at : u32) : u32 -> (
+    let mark := ctor_wait_mark g;
+    let (ok, count) := abstract_written_args g b own first var_name 0 at;
+    match ok with
+      | false -> ctor_wait_drop g mark
+      | true  -> close_ctor_list g ctor_applied template count at
+  )
+
+let abstract_written_args :=
+  | (g b : bytes) (own arg var_name count at : u32) : (bool, u32) -> match arg with
+    | 0 -> (true, count)
+    | _ -> (
+      let c := abstract_written g b own arg var_name at;
+      match c with
+        | 0 -> (false, 0)
+        | _ -> (
+          let _ := wait_ctor_part g c at;
+          abstract_written_args g b own (next_sibling b arg) var_name (count + 1) at
+        )
+    )
+
+let abstract_written_product :=
+  | (g b : bytes) (own first var_name at : u32) : u32 -> (
+    let owner := labels_owner g b first;
+    let mark  := ctor_wait_mark g;
+    let (ok, count) := abstract_written_parts g b own first var_name 0 at;
+    match ok with
+      | false -> ctor_wait_drop g mark
+      | true  -> close_ctor_list g ctor_product owner count at
+  )
+
+let abstract_written_parts :=
+  | (g b : bytes) (own part var_name count at : u32) : (bool, u32) -> match part with
+    | 0 -> (true, count)
+    | _ -> (
+      let c := abstract_written g b own (part_written b part) var_name at;
+      match c with
+        | 0 -> (false, 0)
+        | _ -> (
+          let _ := wait_ctor_part g c at;
+          abstract_written_parts g b own (next_sibling b part) var_name (count + 1) at
+        )
+    )
+
+let abstract_written_prelude :=
+  | (g b : bytes) (own head node var_name at : u32) : u32 -> (
+    let arg := lone_argument b head;
+    match arg with
+      | 0 -> abstract_written_const g b own node at
+      | _ -> (
+        let c := abstract_written g b own arg var_name at;
+        match true with
+          | _ when c = 0              -> 0
+          | _ when option_word b head -> intern_ctor g ctor_option c 0 0 at
+          | _ when box_word b head    -> intern_ctor g ctor_box    c 0 0 at
+          | _ when prelude_code b head = word_vector ->
+            intern_ctor g ctor_vector c 0 0 at
+          | _ when cell_word b head -> intern_ctor g ctor_cell c 0 0 at
+          | _ when prelude_code b head = word_ptr     ->
+            intern_ctor g ctor_ptr type_pointer_base c 0 at
+          | _ when prelude_code b head = word_ptr_mut ->
+            intern_ctor g ctor_ptr type_writer_base  c 0 at
+          | _ -> abstract_written_const g b own node at
+      )
+  )
+
+let abstract_written_const :=
+  | (g b : bytes) (own node at : u32) : u32 -> (
+    let ty := known_side g b own node;
+    match ty with
+      | 0 -> 0
+      | _ -> intern_ctor g ctor_const ty 0 0 at
+  )
+
+// After all arguments ran, settle non-polymorphic function arguments, probe any
+// remaining untyped polymorphic callbacks, and settle again if a constructor appeared.
+let settle_call_row :=
+  | (g b : bytes) (row first missing at : u32) : u32 -> (
+    let _ := meet_again g b row first at;
+    let _ := match missing with
+      | 0 -> settle_polymorphic g b row first at
+      | _ -> 0;
+    meet_again g b row first at
+  )
+
+// After all arguments and meet_again have run, settle any remaining outer constructor
+// parameter of a polymorphic input whose callback was an untyped clause (such as
+// both (| x -> (x, 1)) (some 3, some true)).
+let settle_polymorphic :=
+  | (g b : bytes) (row pattern at : u32) : u32 -> match true with
+    | _ when generation_failed g -> 0
+    | _ when pattern = 0         -> 0
+    | _ -> (
+      let arrow := aliased_arrow g b (input_written b pattern);
+      let kept  := kept_type g b row (pattern + 1);
+      let _     := match true with
+        | _ when opposite (binds_parameter b arrow) -> 0
+        | _ when opposite (is_function kept)        -> 0
+        | _ when chosen g kept -> 0
+        | _ -> (
+          let _ := tell_polymorphic g b row arrow kept at;
+          probe_polymorphic g b row arrow kept at
+        );
+      settle_polymorphic g b row (next_sibling b pattern) at
+    )
+
+let probe_polymorphic :=
+  | (g b : bytes) (row arrow kept at : u32) : u32 -> (
+    let body  := unbind_arrow b arrow;
+    let step  := aliased_arrow g b body;
+    let in_hd := match step with
+      | 0 -> 0
+      | _ -> applied_letter_head g b (first_child b step);
+    let out_hd := match step with
+      | 0 -> 0
+      | _ -> applied_letter_head g b (arrow_target b step);
+    let in_c := match in_hd with
+      | 0 -> 0
+      | _ -> found_type g b row in_hd;
+    let out_c := match out_hd with
+      | 0 -> 0
+      | _ -> found_type g b row out_hd;
+    match true with
+      | _ when in_hd * out_hd = 0      -> 0
+      | _ when opposite (is_ctor in_c) -> 0
+      | _ when ctor_has_open g in_c    -> 0
+      | _ when 0 < out_c               -> 0
+      | _                              -> probe_result_ctor g b row out_hd in_c kept at
+  )
+
+let probe_result_ctor :=
+  | (g b : bytes) (row out_hd in_c kept at : u32) : u32 -> (
+    let (t1, t2) := sample_row_types g b (row_record row) 0 0 0;
+    let a1 := match t1 with
+      | 0 -> type_word
+      | _ -> t1;
+    let r1   := probe_unary g b kept (apply_ctor g b in_c a1 lacking_instance at) at;
+    let ctor := match true with
+      | _ when generation_failed g -> 0
+      | _ when r1 = 0              -> 0
+      | _ when t2 = 0              -> abstract_type g b r1 a1 at
+      | _ -> (
+        let r2 := probe_unary g b kept (apply_ctor g b in_c t2 lacking_instance at) at;
+        match r2 with
+          | 0 -> 0
+          | _ -> anti_unify_ctor g b r1 a1 r2 t2 at
+      );
+    match ctor with
+      | 0 -> 0
+      | _ -> (
+        let _ := fill_row g (row_record row) out_hd ctor at 0;
+        0
+      )
+  )
+
+// Collect up to two distinct concrete value types from row's type-parameter entries.
+let sample_row_types :=
+  | (g b : bytes) (record i first second : u32) : (u32, u32) -> (
+    let key := match i = generate_row_limit with
+      | true  -> 0
+      | false -> load_word g (record + i * 8);
+    let val := match key with
+      | 0 -> 0
+      | _ -> load_word g (record + i * 8 + 4);
+    let plain := match true with
+      | _ when key = 0     -> false
+      | _ when 0 < key % 4 -> false
+      | _ when opposite (node_kind b key = tree_name) -> false
+      | _ when is_ctor val           -> false
+      | _ when function_or_arrow val -> false
+      | _                            -> 0 < val;
+    match true with
+      | _ when key = 0        -> (first, second)
+      | _ when opposite plain -> sample_row_types g b record (i + 1) first second
+      | _ when first = 0      -> sample_row_types g b record (i + 1) val   second
+      | _ when val = first    -> sample_row_types g b record (i + 1) first second
+      | _ when second = 0     -> (first, val)
+      | _                     -> (first, second)
+  )
+
+// Instantiate a unary open function value at concrete input type in_ty and return its
+// typed result type, or zero.
+let probe_unary :=
+  | (g b : bytes) (kept in_ty at : u32) : u32 -> (
+    let code := shape_code g kept;
+    let own  := filled_row g code kept at;
+    let pat  := input_after b (first_input g b code) (supplied_count g kept);
+    let fits := match true with
+      | _ when generation_failed g    -> false
+      | _ when pat = 0                -> false
+      | _ when 0 < next_sibling b pat -> false
+      | _ when open_input b pat -> fill_row g (row_record own) (pat + 2) in_ty at 0
+      | _                       -> tell_letters g b own (written_input b pat) in_ty at;
+    let settled := match fits with
+      | true  -> settle_function g b kept own at
+      | false -> drop_row g own;
+    match true with
+      | _ when generation_failed g -> 0
+      | _ when chosen g settled    -> typed_result g b (shape_code g settled - 1) at
+      | _                          -> 0
+  )
+
+// Parse an explicit constructor argument in braces, as {f := option}, {f := result u32},
+// {f := list}, {f := g}, or {f := (| x -> option x)}, or return zero for a plain type.
+let written_ctor :=
+  | (g b : bytes) (written at : u32) : u32 -> (
+    let node := unwrapped b written;
+    let hole := intern_ctor g ctor_hole 0 0 0 at;
+    match node_kind b node with
+      | 12 -> written_ctor_clause g b node at
+      | 1  -> written_ctor_name  g b node hole at
+      | 7  -> written_ctor_apply g b node hole at
+      | _  -> 0
+  )
+
+let written_ctor_name :=
+  | (g b : bytes) (node hole at : u32) : u32 -> (
+    let head     := meant_name g b node;
+    let declared := find_declared g b head;
+    let found    := found_type g b (environment g % environment_open) node;
+    match true with
+      | _ when is_ctor found -> found
+      | _ when 0 < declared  -> match is_template g (declared - 1) with
+        | false -> 0
+        | true  -> single_template_ctor g b (declared - 1) hole at
+      | _ when option_word b head -> intern_ctor g ctor_option hole 0 0 at
+      | _ when box_word b head    -> intern_ctor g ctor_box    hole 0 0 at
+      | _ when prelude_code b head = word_vector ->
+        intern_ctor g ctor_vector hole 0 0 at
+      | _ when cell_word b head -> intern_ctor g ctor_cell hole 0 0 at
+      | _ when prelude_code b head = word_ptr     ->
+        intern_ctor g ctor_ptr type_pointer_base hole 0 at
+      | _ when prelude_code b head = word_ptr_mut ->
+        intern_ctor g ctor_ptr type_writer_base hole 0 at
+      | _                                         -> 0
+  )
+
+let single_template_ctor :=
+  | (g b : bytes) (template hole at : u32) : u32 -> (
+    let first := declared_meaning g template;
+    match next_sibling b first with
+      | 0 -> (
+        let _ := wait_ctor_part g hole at;
+        close_ctor_list g ctor_applied template 1 at
+      )
+      | _ -> 0
+  )
+
+let written_ctor_apply :=
+  | (g b : bytes) (node hole at : u32) : u32 -> (
+    let head     := meant_name g b (first_child b node);
+    let arg      := next_sibling b (first_child b node);
+    let declared := find_declared g b head;
+    match true with
+      | _ when prelude_code b head = word_result -> match sibling_of b arg with
+        | 0 -> (
+          let ty := value_type g b arg lacking_instance;
+          match generation_failed g with
+            | true  -> 0
+            | false -> intern_ctor g ctor_outcome outcome_owner
+              (intern_ctor g ctor_const ty 0 0 at) hole at
+        )
+        | _ -> 0
+      | _ when 0 < declared -> match is_template g (declared - 1) with
+        | true  -> partial_template_ctor g b (declared - 1) arg hole at
+        | false -> 0
+      | _                   -> 0
+  )
+
+let partial_template_ctor :=
+  | (g b : bytes) (template first hole at : u32) : u32 -> (
+    let param := declared_meaning g template;
+    let mark  := ctor_wait_mark g;
+    let (ok, count) := push_partial_args g b param first hole 0 at;
+    match ok with
+      | false -> ctor_wait_drop g mark
+      | true  -> close_ctor_list g ctor_applied template count at
+  )
+
+let push_partial_args :=
+  | (g b : bytes) (param arg hole count at : u32) : (bool, u32) -> match true with
+    | _ when param = 0 -> (false, 0)
+    | _ when arg = 0   -> match next_sibling b param with
+      | 0 -> (
+        let _ := wait_ctor_part g hole at;
+        (true, count + 1)
+      )
+      | _ -> (false, 0)
+    | _ -> (
+      let ty := kept_written g b arg lacking_instance;
+      match generation_failed g with
+        | true  -> (false, 0)
+        | false -> (
+          let _ := wait_ctor_part g (intern_ctor g ctor_const ty 0 0 at) at;
+          push_partial_args g b (next_sibling b param) (next_sibling b arg) hole
+            (count + 1) at
+        )
+    )
+
+// | x -> body or | _ -> body as a type-level constructor.
+let written_ctor_clause :=
+  | (g b : bytes) (node at : u32) : u32 -> (
+    let clause := first_child b node;
+    let pats   := child_of b clause;
+    let pat    := child_of b pats;
+    let body   := sibling_of b pats;
+    match true with
+      | _ when 0 < next_sibling b clause -> 0
+      | _ when pat = 0                -> 0
+      | _ when 0 < next_sibling b pat -> 0
+      | _ when wildcard_name b pat -> (
+        let ty := kept_written g b body lacking_instance;
+        match generation_failed g with
+          | true  -> 0
+          | false -> intern_ctor g ctor_const ty 0 0 at
+      )
+      | _ -> abstract_written g b (environment g % environment_open) body pat at
+  )

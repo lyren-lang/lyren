@@ -1,0 +1,423 @@
+// Type constructors of kind type -> type for higher-kinded type parameters such as
+// {f : type -> type}. Each constructor is interned in a canonical table so equal
+// constructors have equal type codes above type_ctor_base and rows compare by word
+// equality.
+//
+// Each record has four words (kind, first, second, third):
+//   1  hole     : x |-> x
+//   2  const    : x |-> first
+//   3  option   : x |-> option (first x)
+//   4  outcome  : x |-> result/either with owner first, value second x, cause third x
+//   5  box      : x |-> box (first x)
+//   6  vector   : x |-> vector (first x)
+//   7  cell     : x |-> cell (first x)
+//   8  ptr      : x |-> ptr/ptr_mut with base first, inner second x
+//   9  applied  : x |-> template first applied to third parts from second on
+//   10 product  : x |-> product with owner first, third parts from second on
+//   11 open     : unknown fixed type inside a constructor (e.g. c in result _ c)
+let type_ctor_base      := 268632064
+
+let generate_ctor_base  := 105760
+
+let generate_ctor_limit := 256
+
+let generate_ctor_parts := 512
+
+let ctor_hole           := 1
+
+let ctor_const          := 2
+
+let ctor_option         := 3
+
+let ctor_outcome        := 4
+
+let ctor_box            := 5
+
+let ctor_vector         := 6
+
+let ctor_cell           := 7
+
+let ctor_ptr            := 8
+
+let ctor_applied        := 9
+
+let ctor_product        := 10
+
+let ctor_open           := 11
+
+let is_ctor :=
+  | (ty : u32) : bool -> ty - type_ctor_base < generate_ctor_limit
+
+let clear_ctors :=
+  | (g : bytes) : u32 -> clear_registers g generate_ctor_base (generate_ctor_base + 12)
+
+// Whether a written type applies a free letter to one argument, as f a. Return the
+// head letter node or zero.
+let applied_letter_head :=
+  | (g b : bytes) (written : u32) : u32 -> (
+    let node := unwrapped b written;
+    let head := match node_kind b node = tree_apply with
+      | true  -> first_child b node
+      | false -> 0;
+    let arg := sibling_of b head;
+    match true with
+      | _ when arg = 0                -> 0
+      | _ when 0 < next_sibling b arg -> 0
+      | _ when free_letter g b head   -> head
+      | _                             -> 0
+  )
+
+// Evaluate f a in the current row.
+let applied_letter_type :=
+  | (g b : bytes) (node feature at : u32) : u32 -> (
+    let head := first_child b node;
+    let arg  := next_sibling b head;
+    let row  := environment g;
+    let ctor := match row = environment_open with
+      | true  -> 0
+      | false -> found_type g b row head;
+    match true with
+      | _ when row = environment_open  -> lacking g feature at
+      | _ when opposite (is_ctor ctor) -> lacking g lacking_instance at
+      | _ when ctor_has_open g ctor    -> lacking g lacking_instance at
+      | _ -> (
+        let inner := kept_written g b arg feature;
+        match generation_failed g with
+          | true  -> 0
+          | false -> apply_ctor g b ctor inner feature at
+      )
+  )
+
+// Whether f a has an open constructor or an unbound argument in row.
+let unbound_applied :=
+  | (g b : bytes) (row head arg : u32) : bool -> (
+    let found := found_type g b row head;
+    match true with
+      | _ when opposite (is_ctor found) -> true
+      | _ when ctor_has_open g found    -> true
+      | _                               -> unbound_ctor_arg g b row arg
+  )
+
+let unbound_ctor_arg :=
+  | (g b : bytes) (row node : u32) : bool -> (
+    let arrow := aliased_arrow g b node;
+    match arrow with
+      | 0 -> unbound_plain_arg g b row node
+      | _ -> match unbound_ctor_arg g b row (first_child b arrow) with
+        | true  -> true
+        | false -> unbound_ctor_arg g b row (arrow_target b arrow)
+  )
+
+let unbound_plain_arg :=
+  | (g b : bytes) (row node : u32) : bool -> (
+    let plain := without_loan g b node;
+    let head  := applied_letter_head g b plain;
+    let part  := first_written g b plain;
+    match true with
+      | _ when 0 < head -> unbound_applied g b row head (next_sibling b head)
+      | _ when 0 < part -> unbound_arg_among g b row part
+      | _ -> match generic_part g b node with
+        | 0 -> false
+        | _ -> (
+          let found := found_type g b row (generic_part g b node);
+          match found = 0 with
+            | true  -> true
+            | false -> is_arrow found
+        )
+  )
+
+let unbound_arg_among :=
+  | (g b : bytes) (row part : u32) : bool -> match true with
+    | _ when part = 0 -> false
+    | _ when unbound_ctor_arg g b row (part_written b part) -> true
+    | _ -> unbound_arg_among g b row (next_sibling b part)
+
+// Whether a constructor holds any open slot waiting for a concrete type.
+let ctor_has_open :=
+  | (g : bytes) (ctor : u32) : bool -> match is_ctor ctor with
+    | false -> false
+    | true  -> match ctor_kind g ctor with
+      | 11 -> true
+      | 3  -> ctor_has_open g (ctor_first g ctor)
+      | 4  -> match ctor_has_open g (ctor_second g ctor) with
+        | true  -> true
+        | false -> ctor_has_open g (ctor_third g ctor)
+      | 5  -> ctor_has_open g (ctor_first  g ctor)
+      | 6  -> ctor_has_open g (ctor_first  g ctor)
+      | 7  -> ctor_has_open g (ctor_first  g ctor)
+      | 8  -> ctor_has_open g (ctor_second g ctor)
+      | 9  -> ctor_parts_open g (ctor_second g ctor) (ctor_third g ctor) 0
+      | 10 -> ctor_parts_open g (ctor_second g ctor) (ctor_third g ctor) 0
+      | _  -> false
+
+let ctor_parts_open :=
+  | (g : bytes) (start count i : u32) : bool -> match i = count with
+    | true  -> false
+    | false -> match ctor_has_open g (ctor_part g (start + i)) with
+      | true  -> true
+      | false -> ctor_parts_open g start count (i + 1)
+
+// Whether a constructor mentions its hole anywhere.
+let ctor_has_hole :=
+  | (g : bytes) (ctor : u32) : bool -> match is_ctor ctor with
+    | false -> false
+    | true  -> match ctor_kind g ctor with
+      | 1  -> true
+      | 3  -> ctor_has_hole g (ctor_first g ctor)
+      | 4  -> match ctor_has_hole g (ctor_second g ctor) with
+        | true  -> true
+        | false -> ctor_has_hole g (ctor_third g ctor)
+      | 5  -> ctor_has_hole g (ctor_first  g ctor)
+      | 6  -> ctor_has_hole g (ctor_first  g ctor)
+      | 7  -> ctor_has_hole g (ctor_first  g ctor)
+      | 8  -> ctor_has_hole g (ctor_second g ctor)
+      | 9  -> ctor_parts_hole g (ctor_second g ctor) (ctor_third g ctor) 0
+      | 10 -> ctor_parts_hole g (ctor_second g ctor) (ctor_third g ctor) 0
+      | _  -> false
+
+let ctor_parts_hole :=
+  | (g : bytes) (start count i : u32) : bool -> match i = count with
+    | true  -> false
+    | false -> match ctor_has_hole g (ctor_part g (start + i)) with
+      | true  -> true
+      | false -> ctor_parts_hole g start count (i + 1)
+
+// Apply a closed constructor to a concrete type.
+let apply_ctor :=
+  | (g b : bytes) (ctor arg feature at : u32) : u32 ->
+    match generation_descend g at with
+      | false -> 0
+      | true  -> (
+        let ty := apply_ctor_inner g b ctor arg feature at;
+        generation_ascend g ty
+      )
+
+let apply_ctor_inner :=
+  | (g b : bytes) (ctor arg feature at : u32) : u32 -> (
+    let first  := ctor_first  g ctor;
+    let second := ctor_second g ctor;
+    let third  := ctor_third  g ctor;
+    match ctor_kind g ctor with
+      | 1  -> arg
+      | 2  -> first
+      | 3  -> (
+        let inner := apply_ctor g b first arg feature at;
+        option_type g inner feature at
+      )
+      | 4  -> (
+        let val   := apply_ctor g b second arg feature at;
+        let cause := apply_ctor g b third  arg feature at;
+        match generation_failed g with
+          | true  -> 0
+          | false -> tagged_type g first val cause feature at
+      )
+      | 5  -> apply_ctor_box    g b first arg feature at
+      | 6  -> apply_ctor_vector g b first arg feature at
+      | 7  -> apply_ctor_cell   g b first arg feature at
+      | 8  -> apply_ctor_ptr g b first second arg feature at
+      | 9  -> apply_ctor_template g b first second third arg feature at
+      | 10 -> apply_ctor_product  g b first second third arg feature at
+      | _  -> lacking g lacking_instance at
+  )
+
+let apply_ctor_box :=
+  | (g b : bytes) (inner arg feature at : u32) : u32 -> (
+    let ty := apply_ctor g b inner arg feature at;
+    match true with
+      | _ when generation_failed g -> 0
+      | _ when box_contents ty     -> box_type g ty at
+      | _                          -> lacking g feature at
+  )
+
+let apply_ctor_vector :=
+  | (g b : bytes) (inner arg feature at : u32) : u32 -> (
+    let ty := apply_ctor g b inner arg feature at;
+    match true with
+      | _ when generation_failed g -> 0
+      | _ when vector_contents ty  -> vector_type g ty at
+      | _                          -> lacking g feature at
+  )
+
+let apply_ctor_cell :=
+  | (g b : bytes) (inner arg feature at : u32) : u32 -> (
+    let ty := apply_ctor g b inner arg feature at;
+    match true with
+      | _ when generation_failed g -> 0
+      | _ when holds_in_cell g ty  -> cell_type (in_cell g ty at)
+      | _                          -> lacking g feature at
+  )
+
+let apply_ctor_ptr :=
+  | (g b : bytes) (base inner arg feature at : u32) : u32 -> (
+    let ty := apply_ctor g b inner arg feature at;
+    match true with
+      | _ when generation_failed g      -> 0
+      | _ when opposite (pointed ty)    -> lacking g feature at
+      | _ when base = type_pointer_base -> base + ty
+      | _ when 1 < words_of ty          -> lacking g feature at
+      | _                               -> base + ty
+  )
+
+let apply_ctor_template :=
+  | (g b : bytes) (template start count arg feature at : u32) : u32 -> (
+    let row := take_row g at;
+    let _   := match generation_failed g with
+      | true  -> 0
+      | false -> fill_ctor_args g b row (declared_meaning g template) start count 0
+        arg feature at;
+    applied_at g b template row at
+  )
+
+let fill_ctor_args :=
+  | (g b : bytes) (row param start count i arg feature at : u32) : u32 ->
+    match true with
+    | _ when generation_failed g -> 0
+    | _ when i = count           -> 0
+    | _ when param = 0           -> lacking g feature at
+    | _ -> (
+      let ty := apply_ctor g b (ctor_part g (start + i)) arg feature at;
+      let _  := match generation_failed g with
+        | true  -> false
+        | false -> fill_row g (row_record row) param ty at 0;
+      fill_ctor_args g b row (next_sibling b param) start count (i + 1) arg feature at
+    )
+
+let apply_ctor_product :=
+  | (g b : bytes) (owner start count arg feature at : u32) : u32 -> (
+    let _ := hold_ctor_parts g b start count 0 arg feature at;
+    close_product g owner count feature at
+  )
+
+let hold_ctor_parts :=
+  | (g b : bytes) (start count i arg feature at : u32) : u32 -> match true with
+    | _ when generation_failed g -> 0
+    | _ when i = count           -> 0
+    | _ -> (
+      let ty := apply_ctor g b (ctor_part g (start + i)) arg feature at;
+      let _  := match generation_failed g with
+        | true  -> 0
+        | false -> hold_part g ty feature at;
+      hold_ctor_parts g b start count (i + 1) arg feature at
+    )
+
+// Table accessors, far-end wait stack and canonical interning.
+let ctor_record :=
+  | (id : u32) : u32 -> generate_ctor_base + 12 + id * 16
+
+let ctor_parts_base := generate_ctor_base + 12 + generate_ctor_limit * 16
+
+let ctor_kind :=
+  | (g : bytes) (ctor : u32) : u32 -> load_word g (ctor_record (ctor - type_ctor_base))
+
+let ctor_first :=
+  | (g : bytes) (ctor : u32) : u32 ->
+    load_word g (ctor_record (ctor - type_ctor_base) + 4)
+
+let ctor_second :=
+  | (g : bytes) (ctor : u32) : u32 ->
+    load_word g (ctor_record (ctor - type_ctor_base) + 8)
+
+let ctor_third :=
+  | (g : bytes) (ctor : u32) : u32 ->
+    load_word g (ctor_record (ctor - type_ctor_base) + 12)
+
+let ctor_part :=
+  | (g : bytes) (index : u32) : u32 -> load_word g (ctor_parts_base + index * 4)
+
+let ctor_wait_mark :=
+  | (g : bytes) : u32 -> load_word g (generate_ctor_base + 8)
+
+let ctor_wait_drop :=
+  | (g : bytes) (mark : u32) : u32 -> (
+    let _ := store_word g (generate_ctor_base + 8) mark;
+    0
+  )
+
+let wait_ctor_part :=
+  | (g : bytes) (ctor at : u32) : u32 -> (
+    let waiting := load_word g (generate_ctor_base + 8) + 1;
+    let place   := generate_ctor_parts - waiting;
+    match place < load_word g (generate_ctor_base + 4) with
+      | true  -> exceeded g exceeded_instances at
+      | false -> (
+        let _ := store_word g (generate_ctor_base + 8) waiting;
+        store_word g (ctor_parts_base + place * 4) ctor
+      )
+  )
+
+// Commit the last count waiting parts into the parts table and intern the list ctor.
+let close_ctor_list :=
+  | (g : bytes) (kind owner count at : u32) : u32 -> (
+    let used    := load_word g (generate_ctor_base + 4);
+    let waiting := load_word g (generate_ctor_base + 8) - count;
+    let _       := store_word g (generate_ctor_base + 8) waiting;
+    match true with
+      | _ when generation_failed g -> 0
+      | _ when generate_ctor_parts - waiting < used + count ->
+        exceeded g exceeded_instances at
+      | _ -> (
+        let _    := take_ctor_parts g used waiting count;
+        let prev := load_word g generate_ctor_base;
+        let made := intern_ctor g kind owner used count at;
+        let _    := match load_word g generate_ctor_base = prev with
+          | true  -> 0
+          | false -> store_word g (generate_ctor_base + 4) (used + count);
+        made
+      )
+  )
+
+let take_ctor_parts :=
+  | (g : bytes) (to waiting count : u32) : u32 -> match count with
+    | 0 -> 0
+    | _ -> (
+      let place := generate_ctor_parts - waiting - 1;
+      let _     := store_word g (ctor_parts_base + to * 4) (ctor_part g place);
+      take_ctor_parts g (to + 1) (waiting + 1) (count - 1)
+    )
+
+let intern_ctor :=
+  | (g : bytes) (kind first second third at : u32) : u32 -> (
+    let count := load_word g generate_ctor_base;
+    let found := find_ctor g kind first second third 0 count;
+    match true with
+      | _ when generation_failed g         -> 0
+      | _ when found < count               -> type_ctor_base + found
+      | _ when count = generate_ctor_limit -> exceeded g exceeded_instances at
+      | _ -> (
+        let rec := ctor_record count;
+        let _   := store_word g rec kind;
+        let _   := store_word g (rec + 4)  first;
+        let _   := store_word g (rec + 8)  second;
+        let _   := store_word g (rec + 12) third;
+        let _   := store_word g generate_ctor_base (count + 1);
+        type_ctor_base + count
+      )
+  )
+
+let find_ctor :=
+  | (g : bytes) (kind first second third i count : u32) : u32 -> match i = count with
+    | true  -> count
+    | false -> (
+      let rec := ctor_record i;
+      match same_ctor_record g rec kind first second third with
+        | true  -> i
+        | false -> find_ctor g kind first second third (i + 1) count
+    )
+
+let same_ctor_record :=
+  | (g : bytes) (rec kind first second third : u32) : bool -> match true with
+    | _ when opposite (load_word g rec = kind)         -> false
+    | _ when opposite (load_word g (rec + 4) = first)  -> false
+    | _ when opposite (load_word g (rec + 12) = third) -> false
+    | _ when kind = ctor_applied ->
+      same_ctor_parts g (load_word g (rec + 8)) second third 0
+    | _ when kind = ctor_product ->
+      same_ctor_parts g (load_word g (rec + 8)) second third 0
+    | _                          -> load_word g (rec + 8) = second
+
+let same_ctor_parts :=
+  | (g : bytes) (s1 s2 count i : u32) : bool -> match i = count with
+    | true  -> true
+    | false -> match ctor_part g (s1 + i) = ctor_part g (s2 + i) with
+      | true  -> same_ctor_parts g s1 s2 count (i + 1)
+      | false -> false

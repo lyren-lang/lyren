@@ -33,6 +33,7 @@ verdicts, [names.lyr](names.lyr), which finds names and reads numerals and the
 prelude's words, [declarations.lyr](declarations.lyr), which reads written types,
 [rows.lyr](rows.lyr), which keeps what type parameters stand for,
 [applied.lyr](applied.lyr), which makes the instances of sums with type parameters,
+[kinds.lyr](kinds.lyr), which interns and applies type constructors for `{f : type -> type}`,
 [products.lyr](products.lyr), which keeps the types of tuples and records,
 [labels.lyr](labels.lyr), which tells tuples apart by their labels,
 [composed.lyr](composed.lyr), which reads the types of cells, arrays and `fin`s,
@@ -69,7 +70,7 @@ output and a verdict. These files follow.
 | | [recursion.lyr](recursion.lyr) finds the functions that call each other and writes each such group as one S0 function. |
 | | [instances.lyr](instances.lyr) finds or makes the instance of a generic function that a call needs. |
 | | [closures.lyr](closures.lyr) makes function values, holds what they need and applies them. [lending.lyr](lending.lyr) finds the places that they hand to a `mut` input, and [copied_parts.lyr](copied_parts.lyr) the elements of which they hold a copy. |
-| | [arrows.lyr](arrows.lyr) matches a function value with the arrow that is written for its place, or leaves it open for a [polymorphic input](polymorphic.md). [callbacks.lyr](callbacks.lyr) supplies `log` as a value, chooses an overload clause by its input type, allows closed callback swaps across recursion and tracks arrow-standing letters. |
+| | [arrows.lyr](arrows.lyr) matches a function value with the arrow that is written for its place, or leaves it open for a [polymorphic input](polymorphic.md). [callbacks.lyr](callbacks.lyr) supplies `log` as a value, chooses an overload clause by its input type, allows closed callback swaps across recursion and tracks arrow-standing letters. [kinds_match.lyr](kinds_match.lyr) and [higher.lyr](higher.lyr) match, refine, infer and probe higher-kinded type constructors (`{f : type -> type}`). |
 | | [stored.lyr](stored.lyr) reads the arrow of a [place that keeps functions](stored.md), and [dispatch.lyr](dispatch.lyr) puts them there and calls them. [rooms.lyr](rooms.lyr) counts the words that a place needs, with what [measures.lyr](measures.lyr) says of a local. |
 | | [futures.lyr](futures.lyr) lowers `.await`, which runs what a future retains. [pauses.lyr](pauses.lyr) lets a function [pause](turns.md), [resumes.lyr](resumes.lyr) writes the one that goes on, [tasks.lyr](tasks.lyr) keeps the tasks of its scopes, and [joins.lyr](joins.lyr) the children of a `join` or a `race` that pause. [loops.lyr](loops.lyr) writes the event loop, and [away.lyr](away.lyr) sends tasks to other workers. |
 | | [regions.lyr](regions.lyr) tracks which providers a value reaches and opens and closes local providers. [result_places.lyr](result_places.lyr) does so for each word of a result. |

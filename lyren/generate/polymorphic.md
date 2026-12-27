@@ -21,6 +21,15 @@ let main :=
   holds what any function value holds, but no owner of its own.
 - The binder may name several parameters, as `{a b : type}`, and several may follow each
   other.
+- A function may also take higher-kinded type constructor parameters of one letter, as
+  `{f : type -> type}` or `{f g : type -> type}`, and polymorphic inputs whose types
+  apply them, as `{a b : type} -> (a -> b) -> f a -> f b / e` or
+  `{a : type} -> f a -> g a / e`. Each constructor (such as `option`, `result _ e`, a
+  parameterized sum or record, a product, or a composition such as `option (option _)` or
+  `option (box _)`) is interned in a canonical table in [kinds.lyr](kinds.lyr), matched
+  and refined in [kinds_match.lyr](kinds_match.lyr), and inferred from polymorphic
+  callbacks, concrete arguments or explicit `{f := ...}` arguments in
+  [higher.lyr](higher.lyr).
 
 [arrows.lyr](arrows.lyr) decides this in `take_function`.
 
@@ -48,8 +57,9 @@ has bound, which has one instance in each instance of that function.
 
 - A function that is one instance already is unsupported `instance`. The checker calls
   it a type error.
-- So is an input whose type also names a parameter of the function around it, as `b` in
-  `({a : type} -> a -> b) -> b`: only a call in the body could tell it.
+- So is an input whose type names a plain type parameter of the function around it, as
+  `b` in `({a : type} -> a -> b) -> b`: only a call in the body could tell it. Outer
+  constructor parameters applied as `f a` are supported.
 - A name for such a type, as `let poly := {a : type} -> a -> a`, is unsupported
   `declaration`.
 - `let g := f;` of such an input or local is unsupported `instance`, as for any generic

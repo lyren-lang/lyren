@@ -14,6 +14,9 @@ The [value programs](values.md) of inputs that stay
 | polymorphic_outer | The input's result is a parameter of the function around it. | unsupported instance at the function |
 | polymorphic_named | A name for the type of the input. | `value (7, true)` |
 | generic_wide | 301 instances of generic functions, past 192 and 255. | `value 1188` |
+| higher_container | `both`, `via`, `keeps`, `fuses` and `moves` over `option`, `result` and a recursive `list`. | `heap 12`, then `value ((ok 2, err 9), ...)` |
+| higher_nested | Composed `option (option _)`, multi-parameter `either _ str`, untyped clause callback, `lift` and `{f := option}`. | `heap 0`, then `value ((some (some 14), ...)` |
+| higher_owners | Owned `string` records (`admit`-style) and `option (box _)` through `via`, `keeps` and `both` in an arena. | `r+10 r+10 r-10 r-10`, `heap 0`, then `value ((ok ("Ada", 30), err "too young"), (some 10, some 10))` |
 
 The checker rejects polymorphic_wrong as a type error at `inc` and accepts the others.
 The evaluator gives the same values and drops for those that pass and `(3, 3)` for
