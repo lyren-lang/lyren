@@ -74,7 +74,7 @@ A wrong choice is refused as `W<rule>@<function>.<block>.<instruction>`.
 | --- | --- |
 | W1 | An operand is not in its spot, or it has none and is no literal |
 | W2 | Two values that are defined at once share a spot |
-| W3 | The register is not for values, or the frame does not know that it is used |
+| W3 | The register is not for values, the frame does not know that it is used, or a slot stands behind one that nothing uses, so outside of the frame |
 | W4 | An edge leads to a block without a value that the block expects |
 | W5 | The steps for [moves that happen at once](#moves) bring a wrong value somewhere |
 
