@@ -54,6 +54,8 @@ stdenvNoCC.mkDerivation {
         --replace-fail /bin/ls ${coreutils}/bin/ls \
         --replace-fail /usr/bin/readlink ${coreutils}/bin/readlink
       substituteInPlace lyren/cli/pool.lyr --replace-fail /usr/bin/nproc ${coreutils}/bin/nproc
+      substituteInPlace lyren/editors/system.lyr \
+        --replace-fail /usr/bin/printenv ${coreutils}/bin/printenv
       substituteInPlace lyren/build/rules.lyr --replace-fail /usr/bin/git ${gitMinimal}/bin/git
       substituteInPlace lyren/build/budget.lyr \
         --replace-fail /usr/bin/wc ${coreutils}/bin/wc \
@@ -92,6 +94,10 @@ stdenvNoCC.mkDerivation {
       cmp expected interpreted
       echo 'let x := 5' > unit.lyr
       "$out/bin/lyr" check --dialect s0 unit.lyr
+      mkdir -p "$TMPDIR/home/.config/nvim"
+      HOME="$TMPDIR/home" XDG_CONFIG_HOME="$TMPDIR/home/.config" \
+        "$out/bin/lyr" editor list > editors
+      grep -Eq '^neovim +yes ' editors
       "$out/bin/lyr" build --dialect full frames.lyr --out frames
       ./frames > compiled
       cmp expected compiled
