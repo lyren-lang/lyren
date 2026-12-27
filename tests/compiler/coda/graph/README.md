@@ -92,6 +92,7 @@ of each function stay.
 | [scalars](modules/scalars.json) | Floats at the boundary of an export for C, beside words, without an action |
 | [made](modules/made.json) | Floats that no list of types and no literal names |
 | [packed_lanes](modules/packed_lanes.json) | More vectors than there are registers, in slots, over a call and around a loop where each changes its place, and the one NaN in a lane. A digit for each lane says what it is, or 1 where it has the bits that it should |
+| [features](modules/features.json) | Functions that [need a feature](../../../../coda/graph/features.md) behind each kind of guard |
 | [rounded](modules/rounded.json) | Rounding, subnormal numbers and each source of a NaN, checked by the module itself, conversions to words at their ends, and a conversion right where the units end |
 | [system](modules/system.json) | System calls of Linux with each type at the boundary, ranges at the end of the memory, and calls between other actions |
 | [process](modules/process.json) | The [services of the process](../../../../coda/graph/imports.md#services-of-the-process), and a function that calls one in a second process with the same memory |
@@ -270,6 +271,11 @@ interpreter, before and after the passes. The engine does not know the instructi
 module has an export `every_row` that compares all of these results itself, and
 [lane_tests.lyr](../../../../.x/lane_tests.lyr) runs it in Wasmtime.
 
+Those of [features.txt](features.txt) call functions that
+[need a feature](../../../../coda/graph/features.md). A request with `+x86_64.avx2` takes the
+way for a processor that has it. The other ones go the ways of floats.txt too, since no engine
+has a feature.
+
 The lines `repair_*` of floats.txt show where a [NaN](../../../../coda/graph/vectors.md#one-nan)
 is put right. The module [repairs](modules/repairs.json) sends the NaN of an operation and one
 with other bits to each kind of use, through blocks, a loop and a swap. The engine sets the
@@ -423,8 +429,8 @@ These answers were checked by hand. Three comparisons of runs look for wrong
 numbers. The first and the last use the longest order of all passes:
 
 - Each run of runs.txt, actions.txt, sends.txt, flat.txt, data.txt, floats.txt,
-  references.txt, atomics.txt, threads.txt and vectors.txt that ends has to give the same
-  output again, and to spend the same units.
+  references.txt, atomics.txt, threads.txt, vectors.txt and features.txt that ends has to
+  give the same output again, and to spend the same units.
   So `fold` has to agree with all 532 results of numbers.json.
 - [sweep.lyr](sweep.lyr) writes a function for each operation. It compares the
   operation on a literal, which a rule can change, with the operation on an

@@ -37,7 +37,7 @@ escapes, since no name needs one.
 - A name matches `^[a-z][a-z_0-9]{0,95}$`. Functions have distinct names.
   Exports are a nonempty list of distinct functions of the module.
 - A function has a list of result types and at least one block. Its inputs
-  are the inputs of block 0, which no edge may lead to.
+  are the inputs of block 0, which no edge may lead to. It can [need features](features.md).
 - A block has a list of input types, a list of instructions and an ending.
 - A type is `i32` or `i64`, a word of 32 or 64 bits, a [float](floats.md), `f32` or `f64`,
   or the signature of a [reference](references.md), `["fn",[inputs],[results]]`. No
@@ -75,6 +75,7 @@ computed whenever it is used.
 | `fadd`, `feq`, `to_s` and thirteen more, `splat`, `lane`, `vadd` and twenty-three more | | The operations on [floats](floats.md) and on [vectors](vectors.md) |
 | `["call",f,a...]` | The inputs of f, which can be an [import](imports.md) | The results of f |
 | `["ref",f]` | | A [reference](references.md) to the function f |
+| `["feature",name]` | | An `i32`, 1 if the processor has this [feature](features.md) |
 | `["call_ref",r,a...]` | A reference and the inputs of its function | The results of its function |
 
 An `i64` is written as two halves because a JSON reader that keeps
@@ -207,7 +208,7 @@ after `@` counts the bytes before the one at which it stands.
 | P5 | A second function or export of one name, or at the end a name without a function |
 | P6 | More than 128 types or operands in one list |
 | P7 | A block or value number above 65,535 |
-| P8 | An unknown type, instruction or ending, or an empty list of start data or of imports |
+| P8 | An unknown type, instruction, ending or [feature](features.md), or an empty list of start data, of imports or of needs |
 | P9 | A limit of the table below, or one for [signatures](references.md#limits) |
 | P10 | A segment of start data that begins before the end of the one before or leaves the memory |
 | P11 to P14 | A result, a length or a system call that an [import](imports.md#refusals) cannot have, and the number of a lane or a byte that no [vector](vectors.md#instructions) has |
@@ -231,7 +232,7 @@ refusal is `G7@data`, and it comes first. [Imports](imports.md#refusals) and the
 | G9 | More than 16,384 values, a block with more than 65,535 instructions, or a reference with one [signature](references.md#limits) too many |
 | G10 | A [reference](references.md#refusals) to an import, or in the inputs or results of an export |
 | G11 | An [order](atomics.md#orders) that an atomic form does not permit. This comes before a missing memory |
-| G12, G13 | A [thread](threads.md#refusals) for an import or a function with results, or in a module with `spend`, and an export that takes or gives a [vector](vectors.md#instructions), as `G13@exports.NAME` |
+| G12 to G14 | A [thread](threads.md#refusals) for an import or a function with results, or in a module with `spend`, an export that takes or gives a [vector](vectors.md#instructions), as `G13@exports.NAME`, and a function that needs a feature, named [without a guard](features.md#guarded-functions) or exported |
 
 Within a function the targets of all edges come first (G4). After that the blocks are
 checked in order and their instructions in order. For each one the number of inputs is
@@ -294,7 +295,8 @@ This prints `return 15`. One unit of fuel pays for one transition of the
 ending of a block. This run takes 29.
 
 The budget of a module that [spends units](#actions) is 4,294,967,295. A smaller
-one stands behind the fuel, as in `100/40 main`. What the module writes comes
+one stands behind the fuel, as in `100/40 main`. A [feature](features.md#who-answers) of the
+processor stands behind both, as in `100+x86_64.avx2 main`. What the module writes comes
 first in the output and ends with a line break. The answer follows, and then a
 line such as `spent 40` if the module has spent any units.
 
@@ -438,6 +440,7 @@ did. With `some` it runs as many of them as [fit](#size-of-a-request).
 | `once` | Asks a question [in front of a loop](frames.md#a-question-asked-once) if its answer is the same in every round | [L7](../optimizations/loops.md) |
 | `loads` | Takes the word of an earlier `store32`, `load32` or `load8`, or of a `store8` that is surely a byte, [instead of a load](checks.md#what-a-load-knows) at the same address, if no store and no call can come between. `load16` and `load64` stay | [M6](../optimizations/memory.md) |
 | `checks` | Drops a check that is there already, and lets [one check stand for several](checks.md#one-check-for-two) of neighbouring addresses | K1 |
+| `bare` | Answers each [`feature`](features.md#who-answers) with 0. As the only word of the line it stands for this pass and those of `all` | |
 | `hoist` | Moves loop-invariant pure, non-trapping computations (and loop-local constants that feed them) out of single-entry natural loops into a ready preheader block. Also recognizes [two integer reductions](reduction.md) | [L2, L5, L13](../optimizations/loops.md) |
 | `seek` | Lets a loop that looks for a byte ask for [eight of them at a time](reduction.md#a-byte-that-a-loop-looks-for). The loop has to read one byte of the memory a turn and do nothing else | [L13](../optimizations/loops.md) |
 
@@ -633,7 +636,7 @@ of `coda/graph` and its seven programs.
 | [segments.lyr](segments.lyr), [filled.lyr](filled.lyr) | [Start data](data.md) in a tool, and as a part of a WebAssembly module |
 | [check.lyr](check.lyr), [usual.lyr](usual.lyr) | The rules of the graph, and a short way through the instructions that most code consists of |
 | [number.lyr](number.lyr), [floats.lyr](floats.lyr), [lanes.lyr](lanes.lyr), [vectors.lyr](vectors.lyr) | What each operation computes, and the same for [floats](floats.md), for a lane and for [vectors](vectors.md) |
-| [kinds.lyr](kinds.lyr) | Whether a module has only words, for the tools that know no floats, no references and no atomic forms, whether it has [vectors](vectors.md) and whether it starts [threads](threads.md) |
+| [features.lyr](features.lyr), [guards.lyr](guards.lyr), [exported.lyr](exported.lyr), [kinds.lyr](kinds.lyr) | The [features](features.md) and their guards, what an export may be, and whether a module has only words, for the tools that know no floats, no references and no atomic forms, whether it has [vectors](vectors.md) and whether it starts [threads](threads.md) |
 | [bounds.lyr](bounds.lyr), [window.lyr](window.lyr) | The least and the greatest number that an operation can give, what a result says about the inputs, and what a test of one item says about [its neighbours](bounds.md#items-of-a-window) |
 | [request.lyr](request.lyr) | The line in front of a module that is run |
 | [state.lyr](state.lyr) | The memory, the budget and the room of a run, and what each action does to them |
@@ -655,8 +658,7 @@ of `coda/graph` and its seven programs.
 | [fold.lyr](fold.lyr), [ranges.lyr](ranges.lyr), [dead.lyr](dead.lyr), [share.lyr](share.lyr), [pure.lyr](pure.lyr), [inputs.lyr](inputs.lyr), [line.lyr](line.lyr), [arms.lyr](arms.lyr), [thread.lyr](thread.lyr), [charges.lyr](charges.lyr), [frames.lyr](frames.lyr), [once.lyr](once.lyr), [loads.lyr](loads.lyr), [checks.lyr](checks.lyr), [hoist.lyr](hoist.lyr), [seek.lyr](seek.lyr), [eight.lyr](eight.lyr) | The passes on one function, and the blocks that `seek` adds |
 | [summary.lyr](summary.lyr), [level.lyr](level.lyr), [depth.lyr](depth.lyr), [questions.lyr](questions.lyr) | Whole-module function summaries: actions, traps and divergence, whether each function gives back its room, and [how much of it is left](frames.md#room-that-surely-is-there) when it starts |
 | [inline.lyr](inline.lyr), [embed.lyr](embed.lyr), [move.lyr](move.lyr), [given.lyr](given.lyr), [loop.lyr](loop.lyr), [halt.lyr](halt.lyr), [uncalled.lyr](uncalled.lyr) | The passes on calls |
-| [print.lyr](print.lyr) | Cells as the text of a module |
-| [passes.lyr](passes.lyr), [wanted.lyr](wanted.lyr) | The words of the passes, and the line in front of a module that asks for some of them |
+| [print.lyr](print.lyr), [passes.lyr](passes.lyr), [wanted.lyr](wanted.lyr) | Cells as the text of a module, the words of the passes, and the line in front of a module that asks for some of them |
 | [halves.lyr](halves.lyr), [wide.lyr](wide.lyr), [helpers.lyr](helpers.lyr), [ink.lyr](ink.lyr) | A module [without words of 64 bits](halves.md): the walk, the operations, the functions for products and divisions, and the space for new code |
 
 The [suites](../../tests/compiler/coda/graph/README.md) have a case for each code, for both

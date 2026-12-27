@@ -77,6 +77,7 @@ come later. Any other name is refused.
 The lowerer uses an instruction only if the target names its feature. A feature that is
 not on the list is refused. A choice at run time
 is the form [`feature`](vectors.md#4-processor-features), with names such as `x86_64.avx2`.
+That is the only name [so far](../../graph/features.md), and no target promises a feature yet.
 
 | x86-64 | What it permits |
 | --- | --- |

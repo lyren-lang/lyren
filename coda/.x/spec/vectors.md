@@ -94,6 +94,9 @@ The answer is the same during a whole run.
 | `["feature","x86_64.avx2"]` | `i32`, 1 if the processor has it and the system saves its registers. A name of another architecture gives 0. It is no action |
 | Field `needs` of a function, behind `name` | A list of features. The lowerer may use their instructions in this function |
 
+[Coda has both](../../graph/features.md), with `"x86_64.avx2"` as the only feature so far. What
+follows is the whole plan.
+
 A function that needs something is **guarded**:
 
 1. A `call`, `tail`, `invoke`, `ref` or `thread` names it only in a reachable block
@@ -126,7 +129,7 @@ chooses once and not in every turn of a loop.
 
 | Who | Does what |
 | --- | --- |
-| Verifier | Checks the three rules. An unknown name is P8 |
+| Verifier | Checks the first two rules as [G14](../../graph/features.md#guarded-functions). The third is one for the passes. An unknown name is P8 |
 | Lowering | Writes 1 for a feature that the target promises, folds foreign-arch `feature` to 0, and drops unreachable blocks before symbol emission so foreign-arch functions are omitted cleanly |
 | Start code | Asks `cpuid` and `xgetbv` on x86-64 once, and the system on aarch64. `ET_REL` libraries run this via `.init_array` or lazy probe on first `feature` test. A Wasm module has no runtime test; its features are those of the build |
 | Interpreter | Answers 0, or 1 for the features that its caller names. Both runs have to agree in the result |
@@ -177,8 +180,8 @@ After arithmetic on floats a NaN in a lane becomes the one pattern, as for
 [single floats](machine.md#4-instructions). A lowering may leave that out where nothing
 reads the bits. Moves such as `splat`, `lane`, `set_lane`, `shuffle` and `vselect` pass the
 question on to what reads their result. The compiler for WebAssembly
-and x86-64 [do so](../../graph/vectors.md#one-nan). In a function with `avx2` the lowerer may join two
-equal operations into one of 256 bits.
+and x86-64 [do so](../../graph/vectors.md#one-nan). In a function with `avx2` the lowerer for
+x86-64 [joins two equal operations](../../arch/x64/README.md#avx2) into one of 256 bits.
 
 ## 6. What is refused
 
@@ -188,14 +191,15 @@ equal operations into one of 256 bits.
 | A lane or a byte number that is too large | P14 |
 | An operand of another type | G2 |
 | An export with a `v128` among its inputs or results | G13 |
-| A guarded function named where a feature is not known, or exported | New reason |
+| A guarded function named where a feature is not known, or exported | G14 |
 
 ## 7. Open points
 
 | Question | State |
 | --- | --- |
 | Feature name prefix table | Examples use `x86_64.avx2`, while targets use `x64_linux`, `aarch64_macos`, etc. A canonical `<arch>.<feature>` registry across all seven architectures is needed |
-| Vectors of 256 and 512 bits as a type | A `simd f32 8` is right as two `v128`, and costs two instructions for each operation. Joining two operations into one of 256 bits may be enough for the rest. A program shows it, or `v256` follows with the same forms. Both need `avx2` or `avx512f` from [section 4](#4-processor-features) first |
+| Vectors of 256 and 512 bits as a type | A `simd f32 8` is two `v128`. With AVX2 [most pairs of operations](../../arch/x64/README.md#avx2) become one of 256 bits, so that needs no type. The 512 bits of `avx512f` would need groups of four |
+| Pairs across a loop | A pair begins and ends in one block. A sum of eight lanes that goes around a loop stays two vectors |
 | `fma`, conversions, sums with saturation | They work lane by lane. A form follows once Lyren [names the operation][l43] |
 | Sum of all lanes | The order decides the result for floats. It is written with `lane` until Lyren fixes one |
 

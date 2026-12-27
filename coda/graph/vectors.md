@@ -140,6 +140,10 @@ The lowerers for aarch64, on macOS, on Linux and for C, have
 that each such processor has. There most operations are one instruction, and no NaN needs a
 repair.
 
+In a function that [needs AVX2](features.md) the lowerer for x86-64 puts two vectors into one
+register of 256 bits and does with [one instruction](../arch/x64/README.md#avx2) what the
+module does with two.
+
 ## The other tools
 
 | Tool | Answer |
@@ -154,9 +158,8 @@ that question there, names the registers for them in its `bank`, and gives the f
 
 ## What is not there
 
-- Vectors of 256 and 512 bits. A producer takes two or four `v128`, as
+- Types for vectors of 256 and 512 bits. A producer takes two or four `v128`, as
   [Lyren](../../lyren/coda/README.md#vectors-of-lanes) does for `simd f32 8` and
-  `simd f32 16`, and each operation on them is so many instructions.
-- `feature` and `needs` of the [proposal](../.x/spec/vectors.md#4-processor-features).
+  `simd f32 16`, and each operation on them is so many instructions, or half as many with AVX2.
 - `fma`, conversions between lanes of words and floats, sums that saturate, and the sum of
   all lanes. A producer writes them with `lane` and `set_lane`.

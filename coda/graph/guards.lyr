@@ -1,0 +1,191 @@
+// The guard of functions that need a feature of the processor. A block may name one only
+// where each of its features is known: the function at hand needs it too, or a switch on
+// `feature` comes before the block and only its edge for 1 leads there. So nothing runs an
+// instruction that the processor does not have.
+//
+// Few functions name such a function. check.lyr notes that one does, and this goes over it
+// once more when all its values have their types.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.features
+
+let env.package.graph.names
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+// The room of the walk over the blocks is free now. A byte for each value has the number of
+// the feature that it answers plus one, or 0.
+let answers := places.visits
+
+// For each block a byte with the number of edges to it, where 2 stands for more, and one
+// with the features that are known there.
+let entries := answers + places.value_room
+
+let known   := entries + places.block_room
+
+// Whether an instruction or an ending names a function that needs something.
+let {pub} note : bytes -> u32 -> u32 :=
+  | b f -> match names.needs b f with
+    | 0 -> 0
+    | _ -> put (b, places.guarded, 1)
+
+// Where a function names another one that it has no guard for, or 0 if it does not. The
+// function has so many blocks and values.
+let {pub} missing : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b owner count values -> match get (b, places.guarded) with
+    | 0 -> 0
+    | _ -> (
+      let _       := cells.clear b answers (answers + values + values % 2);
+      let _       := cells.clear b entries (entries + count  + count  % 2);
+      let _       := cells.clear b known   (known   + count  + count  % 2);
+      let _       := survey b 0 count;
+      let _       := learn b 0 count;
+      let reached := flow.order b 0;
+      let _       := hand_down b reached 1;
+      look b owner 0 count
+    )
+
+// Find the values that answer for a feature and count the edges of the blocks that run.
+let survey : bytes -> u32 -> u32 -> u32 :=
+  | b n count -> match n with
+    | _ when n = count -> 0
+    | _ -> (
+      let list := flow.start  b n;
+      let last := flow.ending b n;
+      let _    := flow.first_value b n + cells.load b list
+        |> values_of b (code.after_list b list) last;
+      let (way, left) := code.first_edge b last;
+      let _ := match flow.order b n with
+        | 0 -> 0
+        | _ -> count_edges b way left;
+      survey b (n + 1) count
+    )
+
+let values_of : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at last v -> match at with
+    | _ when at = last -> 0
+    | _ -> (
+      let _ := match code.operation b at with
+        | _ when code.operation b at = words.feature ->
+          put (b, answers + v, cells.load b (at + 2) + 1)
+        | _                                          -> 0;
+      let (next, more) := code.step b at v;
+      values_of b next last more
+    )
+
+let count_edges : bytes -> u32 -> u32 -> u32 :=
+  | b way left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let place := entries + cells.load b way;
+      let _     := match get (b, place) with
+        | 2 -> 0
+        | _ -> put (b, place, get (b, place) + 1);
+      let (following, rest) := code.next_edge b way left;
+      count_edges b following rest
+    )
+
+// What a switch on such a value says about the block behind its edge for 1. That is the last
+// edge if one for 0 comes before it and none for 1.
+let learn : bytes -> u32 -> u32 -> u32 :=
+  | b n count -> match n with
+    | _ when n = count -> 0
+    | _ -> (
+      let _ := match flow.order b n with
+        | 0 -> 0
+        | _ -> flow.ending b n |> ask b;
+      learn b (n + 1) count
+    )
+
+let ask : bytes -> u32 -> u32 :=
+  | b last -> match code.operation b last with
+    | 24 -> (
+      let answer := answers + cells.load b (last + 2);
+      let (way, left) := code.first_edge b last;
+      match get (b, answer) with
+        | 0 -> 0
+        | _ -> edges b (get (b, answer) - 1) way left false
+    )
+    | _  -> 0
+
+let edges : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b k way left after_zero -> match left with
+    | 0 -> 0
+    | 1 -> match after_zero with
+      | true  -> prove b k (cells.load b way)
+      | false -> 0
+    | _ -> (
+      let (following, rest) := code.next_edge b way left;
+      match cells.load4 b (way - 4) with
+        | 0 -> edges b k following rest true
+        | 1 -> prove b k (cells.load b way)
+        | _ -> edges b k following rest after_zero
+    )
+
+let prove : bytes -> u32 -> u32 -> u32 :=
+  | b k n -> match get (b, entries + n) with
+    | 1 -> put (b, known + n, features.add 0 k)
+    | _ -> 0
+
+// A block knows what those that dominate it know. They come before it in the order.
+let hand_down : bytes -> u32 -> u32 -> u32 :=
+  | b reached k -> match k < reached with
+    | false -> 0
+    | true  -> (
+      let n    := flow.nth b reached k;
+      let over := get (b, known + flow.parent b n);
+      let _    := put (b, known + n, features.union over (get (b, known + n)));
+      hand_down b reached (k + 1)
+    )
+
+let look : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b owner n count -> match n with
+    | _ when n = count -> 0
+    | _ -> (
+      let from := flow.start b n |> code.after_list b;
+      let set  := names.needs b owner |> features.union (get (b, known + n));
+      let at   := look_from b set from (flow.ending b n);
+      match at with
+        | 0 -> look b owner (n + 1) count
+        | _ -> (
+          let _ := cells.store b places.at_block n;
+          at
+        )
+    )
+
+let look_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b set at last -> (
+    let open := code.next_open b at;
+    match open with
+      | _ when is_unguarded b set open -> open
+      | _                              -> go_on b set open last
+  )
+
+let go_on : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b set open last -> match open with
+    | _ when open = last -> 0
+    | _                  -> look_from b set (code.after b open) last
+
+let is_unguarded : bytes -> u32 -> u32 -> bool :=
+  | b set at -> match names_one b at with
+    | false -> false
+    | true  -> match cells.load b (at + 2) |> names.needs b |> features.covers set with
+      | true  -> false
+      | false -> true
+
+let names_one : bytes -> u32 -> bool :=
+  | b at -> match code.operation b at with
+    | 21 -> true
+    | 25 -> true
+    | 62 -> true
+    | 70 -> true
+    | _  -> false

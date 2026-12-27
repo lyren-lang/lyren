@@ -18,6 +18,12 @@ afterwards: no export, no tail call and no [reference](references.md). So a func
 with a single call goes at any weight up to 40, since it only moves. Generated programs
 consist of such functions, one for each arm and for each step of a fold.
 
+A function that [needs a feature](features.md) counts for an eighth of its weight. Its numbers
+are in vectors, and a call changes all registers for these. So each call would write them to
+the frame and read them back, up to 16 for eight lanes. The solver of an engine for
+[physics](../../lyren/examples/realworld/physics/README.md) had five such calls for two
+bundles, and was slower with eight lanes than with four until they were gone.
+
 A tail call in the function becomes a call. It takes the frame that the function had, so
 no run needs more frames.
 
