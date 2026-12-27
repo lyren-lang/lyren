@@ -82,6 +82,8 @@ its value. Status 1 means it failed and already dropped what it held.
   compares unsigned words with `<` alone, so `a > b` is `b < a` after both operands ran
   in order, and `a <= b` negates `b < a`: `let v3 := match v2 < v1 with | true -> 0 |
   false -> 1;`. `!a` is `1 - a`.
+- **Characters.** A `char` is one word, the number of its scalar. It compares and
+  converts as a `u32` does. `say_char` in [runtime_texts.lyr](runtime_texts.lyr) reports one.
 - **Integers.** A value of `u8`, `u16`, `i8`, `i16` or `i32` is one S0
   word, so it passes, returns and binds as a `u32` does. An unsigned one
   is its number. A signed one is its bits in two's complement, extended by

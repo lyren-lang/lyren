@@ -19,7 +19,7 @@ Join sources in this order with [join.sh](../../.x/join.sh). Append
    failure and depth registers and the limits, which only a parse uses.
 3. [reorder.lyr](reorder.lyr) lists the characters that reorder text.
 4. [lexer.lyr](lexer.lyr) splits the source into tokens.
-5. [names.lyr](names.lyr) reads names and their scalars.
+5. [names.lyr](names.lyr) reads names, the reserved glyphs and their scalars.
 6. [blocks.lyr](blocks.lyr) adds the signs that [blocks](#blocks) leave out.
 7. [kinds.lyr](kinds.lyr) numbers the nodes, their roles and what a repair
    found missing.

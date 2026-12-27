@@ -1,14 +1,14 @@
 # Literal contents, fragments, origins and characters
 
 Three files of the [syntax library](README.md) read the text of a literal from
-its token span. [text.lyr](text.lyr) reads the contents of a string literal
-without holes and the scalar of a [character literal](#characters),
-[fragments.lyr](fragments.lyr), after text.lyr, the text between the holes of
-a string, and [origins.lyr](origins.lyr), after fragments.lyr, the
-[piece of source](#origins) that wrote each byte of that text. None needs more
+its token span. [characters.lyr](characters.lyr) reads the scalar of a
+[character literal](#characters), [text.lyr](text.lyr) after it the contents of a
+string literal without holes, [fragments.lyr](fragments.lyr), after both, the text
+between the holes of a string, and [origins.lyr](origins.lyr), after fragments.lyr,
+the [piece of source](#origins) that wrote each byte of that text. None needs more
 than [arena.lyr](arena.lyr), so a unit that holds a tree image but no parser
 can append them. [The literal tests](../../tests/compiler/syntax/literals.md)
-check all three.
+check all of them.
 
 ## Contents
 
@@ -181,7 +181,7 @@ byte outside valid UTF-8 or a character that reorders text splits it into
 error tokens, as for an ordinary string. Both keep the declaration on the next
 line.
 
-`syntax_char b start end` in [text.lyr](text.lyr) reads the token from `start`
+`syntax_char b start end` in [characters.lyr](characters.lyr) reads the token from `start`
 to `end` and gives a `char_reading` with a number. A char holds one Unicode
 scalar, [chapter 14](../.x/spec/14-data.md#text-representations) says, written
 as it is or with an escape of an ordinary string:
@@ -196,8 +196,7 @@ as it is or with an escape of an ordinary string:
 | `char_unquoted` | `start` | a span that two quotes do not frame |
 
 The first scalar that fails decides, so in `'a\q'` the decoder stops at the
-second scalar before it reads the escape. No checker has the type `char` yet:
-`let c : char := '('` is `rejected scope` at the unknown name `char`, and a
-character literal anywhere else is `unsupported expression` at the literal.
+second scalar before it reads the escape. The checker gives the literal the type
+`char` and refuses one without a scalar, see [characters](../elaborate/characters.md).
 The [editor's hover](../lsp/README.md#sources-in-the-full-dialect) shows the
 scalar of a `char_scalar` reading and nothing for the others.

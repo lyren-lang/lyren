@@ -374,9 +374,6 @@ let sum : parser nat := product |> chain (symbol "+" (_ + _))
 let main := parse sum "2 * (3 + 4)"
 ```
 
-(The parser reads character literals such as `'('`, but no checker has the type
-`char` yet.)
-
 `parser a` stands for `mut cursor -> a / fail syntax_error`. The library adds
 only what the language does not say already: tokens, `many`, `chain` for
 operators, `within` for brackets, and positions for messages.

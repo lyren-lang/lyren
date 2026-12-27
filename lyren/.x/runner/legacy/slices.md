@@ -140,12 +140,10 @@ of the thirteen for its rule:
 - With `D` the dependent checker stops at the opening quote of each char
   and text literal (E30) and at R197's `| ->` (E31), which the compiler
   adapter counts as unsupported.
-- In the next dialect `let s := "abc"` is accepted. The lexer reads a
-  [char literal](../../../syntax/literals.md#characters) as one token, but
-  no checker has the type char, so `let x : char := 'a'` is `rejected
-  scope` at `char`, `let c := 'ab'` is `unsupported expression` at the
-  literal, and `let x : array u8 4 := "abcd"` stops the checker at the
-  array (`unsupported type@8`).
+- In the next dialect `let s := "abc"` is accepted, and so is
+  `let x : char := 'a'`, see [characters](../../../elaborate/characters.md), while
+  `let c := 'ab'` is `rejected literal` at the literal. `let x : array u8 4 := "abcd"`
+  stops the checker at the array (`unsupported type@8`).
 
 Chapter 14 states every law here, but no rule lets a text literal
 elaborate at an array, so P15a's acceptance comes from the pair alone.

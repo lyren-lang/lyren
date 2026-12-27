@@ -1,0 +1,173 @@
+// The scalar of a character literal, after lyren/syntax/arena.lyr, and what it shares
+// with the contents of a string: the simple escapes, \u{H} and valid UTF-8, which
+// text.lyr reads as well. Read a span that the lexer gave one token.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// What a character literal holds, chapter 14: one scalar, or the reason that
+// it has none. Its escapes are those of an ordinary string, so \xHH, which
+// only a byte literal holds, is no escape here.
+let char_reading := (
+  | char_scalar
+  | char_malformed
+  | char_escape
+  | char_empty
+  | char_several
+  | char_unquoted
+)
+
+// The scalar of the character literal from its quote at start to the quote
+// before end, which the lexer gave one token. Otherwise the reason and where
+// it fails: at a byte outside valid UTF-8, at the backslash of an escape that
+// the text rules reject, at the closing quote of '', at the second scalar of
+// 'ab', or at start for a span that two quotes do not frame.
+let syntax_char : bytes -> u32 -> u32 -> (char_reading, u32) :=
+  | b start end -> match char_framed b start end with
+    | true  -> char_alone b (start + 1) (end - 1)
+    | false -> (char_unquoted, start)
+
+let char_framed : bytes -> u32 -> u32 -> bool :=
+  | b start end -> match true with
+    | _ when end < start + 2          -> false
+    | _ when source_byte b start = 39 -> source_byte b (end - 1) = 39
+    | _                               -> false
+
+// The scalar at i must end at stop, the closing quote.
+let char_alone : bytes -> u32 -> u32 -> (char_reading, u32) :=
+  | b i stop -> match i with
+    | _ when i = stop -> (char_empty, stop)
+    | _ -> (
+      let (found, next, scalar) := char_at b i stop;
+      match found with
+        | char_scalar -> match next = stop with
+          | true  -> (char_scalar, scalar)
+          | false -> (char_several, next)
+        | _           -> (found, next)
+    )
+
+// The scalar at i, written as it is or as an escape, with the offset after it,
+// or the reason that it is none with the offset where it fails.
+let char_at : bytes -> u32 -> u32 -> (char_reading, u32, u32) :=
+  | b i stop -> match source_byte b i with
+    | 92             -> char_escaped b i stop
+    | c when 127 < c -> char_encoded b i (contents_sequence_end b i)
+    | c              -> (char_scalar, i + 1, c)
+
+// A simple escape names its byte and \u{H} a scalar, as contents_escape reads
+// them. An escape that would take the closing quote fails too.
+let char_escaped : bytes -> u32 -> u32 -> (char_reading, u32, u32) :=
+  | b i stop -> (
+    let e      := source_byte b (i + 1);
+    let simple := contents_simple e;
+    let (next, scalar) := match e with
+      | _ when simple < 256 -> (i + 2, simple)
+      | 117 when source_byte b (i + 2) = 123 -> contents_hex b (i + 3) 0 0
+      | _                                    -> (0, 0);
+    match next with
+      | 0 -> (char_escape, i, 0)
+      | _ when stop < next -> (char_escape, i, 0)
+      | _                  -> (char_scalar, next, scalar)
+  )
+
+// The byte an escape after a backslash names, or 256 for \u and for an
+// escape the text rules reject, \xHH among them.
+let contents_simple : u32 -> u32 :=
+  | e -> match e with
+    | 92  -> 92
+    | 34  -> 34
+    | 39  -> 39
+    | 36  -> 36
+    | 110 -> 10
+    | 114 -> 13
+    | 116 -> 9
+    | 48  -> 0
+    | _   -> 256
+
+// The digits of \u{H} from i: one to six, naming a scalar outside the
+// surrogates. Return the offset after the brace and the scalar, or zeros.
+let contents_hex : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b i count value -> (
+    let digit := contents_digit (source_byte b i);
+    match true with
+      | _ when digit < 16 -> match count with
+        | 6 -> (0, 0)
+        | _ -> contents_hex b (i + 1) (count + 1) (value * 16 + digit)
+      | _ when count = 0  -> (0, 0)
+      | _ when 1114111 < value       -> (0, 0)
+      | _ when value - 55296 < 2048  -> (0, 0)
+      | _ when source_byte b i = 125 -> (i + 1, value)
+      | _                            -> (0, 0)
+  )
+
+let contents_digit : u32 -> u32 :=
+  | c -> match true with
+    | _ when c - 48 < 10 -> c - 48
+    | _ when c - 97 < 6  -> c - 87
+    | _ when c - 65 < 6  -> c - 55
+    | _                  -> 16
+
+// The end of the valid UTF-8 sequence at i, or i itself for a malformed
+// one, by the rules of lex_sequence_end in lyren/syntax/names.lyr, which a
+// unit with only a tree image lacks. A lead lies in c2..f4, and four leads
+// restrict the second byte against overlong forms, surrogates and values
+// past U+10FFFF. An ASCII byte, the closing quote among them, is no
+// continuation, so no sequence runs past its literal.
+let contents_sequence_end : bytes -> u32 -> u32 :=
+  | b i -> (
+    let lead   := source_byte b i;
+    let second := source_byte b (i + 1);
+    match lead with
+      | _ when 50 < lead - 194   -> i
+      | _ when 63 < second - 128 -> i
+      | _ when lead < 224        -> i + 2
+      | 224 when second < 160    -> i
+      | 237 when 159 < second    -> i
+      | 240 when second < 144    -> i
+      | 244 when 143 < second    -> i
+      | _                        -> contents_tail b i lead
+  )
+
+let contents_tail : bytes -> u32 -> u32 -> u32 :=
+  | b i lead -> match true with
+    | _ when 63 < source_byte b (i + 2) - 128 -> i
+    | _ when lead < 240 -> i + 3
+    | _ when 63 < source_byte b (i + 3) - 128 -> i
+    | _                                       -> i + 4
+
+// The scalar of the UTF-8 sequence from i to end, which contents_sequence_end
+// checked, or a malformed byte at i, where the sequence ends before it starts.
+// The lead keeps the bits below its length marks: 192, 224 or 240.
+let char_encoded : bytes -> u32 -> u32 -> (char_reading, u32, u32) :=
+  | b i end -> (
+    let lead := source_byte b i;
+    match end - i with
+      | 0 -> (char_malformed, i, 0)
+      | 2 -> (char_scalar, end, char_continued b (i + 1) end (lead - 192))
+      | 3 -> (char_scalar, end, char_continued b (i + 1) end (lead - 224))
+      | _ -> (char_scalar, end, char_continued b (i + 1) end (lead - 240))
+  )
+
+// Six more bits from each continuation byte from i to end.
+let char_continued : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i end value -> match i with
+    | _ when i = end -> value
+    | _ -> char_continued b (i + 1) end (value * 64 + source_byte b i - 128)
+
+// What stands for a literal without a scalar where a word has to say it: another number
+// of scalars than one, or an escape that no text has. Both lie past the last scalar.
+let char_many   := 1114112
+
+let char_unread := 1114113
+
+let spells_char : bytes -> u32 -> bool :=
+  | b start -> source_byte b start = 39
+
+let char_value : bytes -> u32 -> u32 -> u32 :=
+  | b start end -> (
+    let (found, value) := syntax_char b start end;
+    match found with
+      | char_scalar -> value
+      | char_escape -> char_unread
+      | _           -> char_many
+  )

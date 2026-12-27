@@ -88,7 +88,8 @@ start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six of t
    literal from what uses it, and give it the default last.
 9. [candidates.lyr](candidates.lyr) selects a candidate of an overload set
    by the head of its input.
-10. [literals.lyr](literals.lyr) decides which numerals a scalar type holds.
+10. [literals.lyr](literals.lyr) decides which numerals a scalar type holds, and
+    [char_types.lyr](char_types.lyr) types a [character](characters.md).
 11. [scope.lyr](scope.lyr) keeps the stack of locals and finds locals and
     declarations by the rows of [spellings.lyr](spellings.lyr).
 12. [flow.lyr](flow.lyr) joins what became of each name where the paths of
@@ -415,8 +416,9 @@ and [declarations.md](declarations.md) what it asks of signatures, clauses,
 type parameters, sums, records and overload sets. [Results](results.md),
 [products](products.md), [arrays](arrays.md), [slices](slices.md),
 [indexes](indices.md), [written usages](usages.md), [proofs as inputs](propositions.md),
-[vecs](vecs.md), [arenas](regions.md), [atomic cells](atomics.md), [mutexes](mutexes.md),
-[raw pointers](pointers.md), [named operators](operators.md) and
+[characters](characters.md), [vecs](vecs.md), [arenas](regions.md),
+[atomic cells](atomics.md), [mutexes](mutexes.md), [raw pointers](pointers.md),
+[named operators](operators.md) and
 [values at build time](stages.md) have rules of their own.
 
 ### Bytes
