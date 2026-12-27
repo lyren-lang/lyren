@@ -109,7 +109,7 @@ trimmer.
 
 - The filters, the writer, the prover and Tono move (use.3). Their written S0 is
   checked in as a seed, as `compiler.b0` is, and CI compares it with a fresh one.
-- Families with an index (dep.12), levels (dep.11), handlers that wait, `lazy`,
+- Families with an index (dep.12), levels (dep.11), handlers that wait,
   `retry` and `timeout` (eff.12), owners along a proof (own.18) and rows in the
   kernel (eff.14).
 

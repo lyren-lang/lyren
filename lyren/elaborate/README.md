@@ -16,9 +16,9 @@ The parse filter builds a tree image for the checker. The files in
 joins [clauses by pattern](declarations.md) and resolves scopes,
 `comptime`, [operations](host.md) and [handlers](handlers.md).
 It also moves [text patterns](guards.md#text-patterns) into guards, writes
-[templates](templates.md), [extractors](guards.md#extractors), chains of comparisons
-and [spreads](products.md#spreads) out and opens the scopes of
-[destructors for locals and inputs](declarations.md#destructors).
+[templates](templates.md), [extractors](guards.md#extractors), chains of comparisons,
+[spreads](products.md#spreads) and [lazy inputs](calls.md#lazy-inputs) out and opens the
+scopes of [destructors for locals and inputs](declarations.md#destructors).
 
 The checker comes in two units, since one does not fit the wide
 compiler's limits with room for more rules. The first checks scopes,
@@ -637,8 +637,7 @@ another module, updates of [products with labels](products.md) that no
 record declares, positional record arguments, spreads of a value whose
 [labels the source does not show](products.md#spreads), leading-dot projections
 as standalone stages or inferred from ordinary calls, labeled or `lazy` payloads,
-[delayed inputs and `force`](../.x/tests/evaluation/programs/endings.lyr)
-(RUN.PROG.316–317), a record with parameters that holds one of its
+functions with [lazy inputs](calls.md#lazy-inputs) as values, a record with parameters that holds one of its
 own type, a loan or a cell by its declaration, selections inside an import list,
 a selected name in a pattern that is no constructor, scopes beyond one module
 and on local bindings, abstract types with default evidence, a constructor set

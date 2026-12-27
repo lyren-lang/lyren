@@ -114,6 +114,32 @@ payload of a sum, the element of an array and a
 that runs once is an ownership error if the type was written and unsupported
 `generic` if it was inferred, since another type may fit.
 
+## Lazy inputs
+
+[Chapter 21](../.x/spec/21-resources.md#effects-and-handlers) lets an input wait:
+
+```lyren
+let or_zero : bool -> lazy (u32 / log) -> u32 / log :=
+  | true x  -> force x
+  | false _ -> 0
+```
+
+A call `or_zero ready (work ())` runs `work ()` only where the body has `force x`. The
+[parse filter](lazies.lyr) writes the type as `() -> u32 / log`, the argument as
+`| () -> work ()` and the force as `x ()`, and marks the arrow, since `force` uses the
+computation up. So the marked arrow has the number of a function that runs once from the
+start, and a second `force x` on one path is an ownership error. The effects belong to the
+force, so a function that forces its input has them in its type. A local waits in the
+same way, as in `let later : lazy (u32 / log) := work ();`. The name of a lazy input goes
+on as it is where another function expects one.
+
+The parse filter knows the callee by its name alone. So a function that an expression uses
+in any other way than by a call with all its lazy inputs keeps the word, which is
+`unsupported type`: a prefix such as `or_zero true`, a pipeline into the lazy input and
+the function as a value. So is `lazy` in the type of a field or of a result.
+`force` takes a name. [Programs](../../tests/next/rules/evaluation/not_demanded.lyr) and
+[RUN.PROG.316–317](../.x/tests/evaluation/programs/endings.lyr) show both sides.
+
 ## What is missing
 
 - The checker loses count of an input that is a result itself, as in `| f -> f`, or
