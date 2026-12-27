@@ -1,0 +1,138 @@
+// What flat_solver.lyr does with a bundle, for two bundles of one color at once. Each
+// line here has its twin there, and both have to give the same bits.
+let env.bundle
+let env.eight
+let env.eight.(behind, bodies, load8, oct, octs, save8)
+let env.flat
+let env.flat.(world)
+let env.flat_solver.(fastest)
+let env.pair
+let env.pair.(pairs)
+let env.std.cpu.(avx2, has)
+
+// Solve the normals alone, with the spring.
+let {pub} push :
+  has avx2 -> mut world -> mut pairs -> (u32, u32) -> u32 -> f32 -> f32 -> f32 ->
+    () / state :=
+  | fast w c r first rate bias scale -> (
+    let p  := behind r (first * 4);
+    let q  := behind r (4 - first * 4);
+    let a  := rows c r pair.a;
+    let b  := rows c r pair.b;
+    let va := eight.gather fast w a flat.vx;
+    let vb := eight.gather fast w b flat.vx;
+    let nx := load8 c r pair.nx;
+    let ny := load8 c r pair.ny;
+    let ap := load8 c p pair.arm_a;
+    let bp := load8 c p pair.arm_b;
+    let aq := load8 c q pair.arm_a;
+    let bq := load8 c q pair.arm_b;
+    let dn := (vb.x - va.x) * nx + (vb.y - va.y) * ny;
+    let vp := dn + vb.z * bp - va.z * ap;
+    let dp := sprung fast c p vp rate bias scale;
+    let vq := dn + vb.z * bq - va.z * aq + dp * load8 c r pair.cross;
+    let dq := sprung fast c q vq rate bias scale;
+    let px := (dp + dq) * nx;
+    let py := (dp + dq) * ny;
+    let ka := eight.all 0.0 - va.w;
+    eight.scatter fast w a flat.vx (pushed va ka px py (dp * ap + dq * aq));
+    eight.scatter fast w b flat.vx (pushed vb vb.w px py (dp * bp + dq * bq))
+  )
+
+let pushed : octs -> oct -> oct -> oct -> oct -> octs :=
+  | v k x y turn ->
+    octs (x := v.x + k * x, y := v.y + k * y, z := v.z + k * turn, w := v.w,)
+
+// The hot rows of eight bodies.
+let rows : ref pairs -> (u32, u32) -> u32 -> bodies :=
+  | c (r, s) k -> (
+    let (i, j, m, n) := bundle.words4 c r k;
+    let (o, p, q, t) := bundle.words4 c s k;
+    bodies (
+      one := (flat.hot i, flat.hot j, flat.hot m, flat.hot n),
+      two := (flat.hot o, flat.hot p, flat.hot q, flat.hot t),
+    )
+  )
+
+let sprung :
+  has avx2 -> mut pairs -> (u32, u32) -> oct -> f32 -> f32 -> f32 -> oct / state :=
+  | _ c p speed rate bias scale -> (
+    let gap    := load8 c p pair.gap;
+    let old    := load8 c p pair.push;
+    let open   := simd.lt (eight.all 0.0) gap;
+    let back   := simd.max (eight.all (0.0 - fastest)) (gap * eight.all bias);
+    let wanted := select_lanes open (gap * eight.all rate) back;
+    let keep   := select_lanes open (eight.all 1.0) (eight.all scale);
+    let new    := eight.positive (
+      keep * old - load8 c p pair.mass * (keep * speed + wanted)
+    );
+    save8 c p pair.push new;
+    new - old
+  )
+
+// Take back the speed of the spring, solve friction, and leave the gaps for the next
+// push.
+let {pub} settle :
+  has avx2 -> mut world -> mut pairs -> (u32, u32) -> u32 -> f32 -> () / state :=
+  | fast w c r first rate -> (
+    let p     := behind r (first * 4);
+    let q     := behind r (4 - first * 4);
+    let a     := rows c r pair.a;
+    let b     := rows c r pair.b;
+    let sa    := eight.gather fast w a flat.sx;
+    let sb    := eight.gather fast w b flat.sx;
+    let va    := eight.gather fast w a flat.vx;
+    let vb    := eight.gather fast w b flat.vx;
+    let nx    := load8 c r pair.nx;
+    let ny    := load8 c r pair.ny;
+    let ap    := load8 c p pair.arm_a;
+    let bp    := load8 c p pair.arm_b;
+    let aq    := load8 c q pair.arm_a;
+    let bq    := load8 c q pair.arm_b;
+    let way   := (sb.x - sa.x) * nx + (sb.y - sa.y) * ny;
+    let vx    := vb.x - va.x;
+    let vy    := vb.y - va.y;
+    let dn    := vx * nx + vy * ny;
+    let vp    := dn + vb.z * bp - va.z * ap;
+    let dp    := pressed fast c p vp (way + sb.z * bp - sa.z * ap) rate;
+    let vq    := dn + vb.z * bq - va.z * aq + dp * load8 c r pair.cross;
+    let dq    := pressed fast c q vq (way + sb.z * bq - sa.z * aq) rate;
+    let ta    := load8 c r pair.side_a;
+    let tb    := load8 c r pair.side_b;
+    let slide := vx * ny
+      - vy * nx
+      + vb.z * tb
+      - va.z * ta
+      + dp * load8 c p pair.along
+      + dq * load8 c q pair.along;
+    let dt     := rubbed fast c r slide;
+    let px     := (dp + dq) * nx + dt * ny;
+    let py     := (dp + dq) * ny - dt * nx;
+    let turn_a := dp * ap + dq * aq + dt * ta;
+    let turn_b := dp * bp + dq * bq + dt * tb;
+    eight.scatter fast w a flat.vx (pushed va (eight.all 0.0 - va.w) px py turn_a);
+    eight.scatter fast w b flat.vx (pushed vb vb.w px py turn_b)
+  )
+
+let pressed : has avx2 -> mut pairs -> (u32, u32) -> oct -> oct -> f32 -> oct / state :=
+  | _ c p speed apart rate -> (
+    let gap    := load8 c p pair.start + apart;
+    let old    := load8 c p pair.push;
+    let wanted := eight.positive gap * eight.all rate;
+    let new    := eight.positive (old - load8 c p pair.mass * (speed + wanted));
+    save8 c p pair.gap  gap;
+    save8 c p pair.push new;
+    new - old
+  )
+
+let rubbed : has avx2 -> mut pairs -> (u32, u32) -> oct -> oct / state :=
+  | _ c r slide -> (
+    let old    := load8 c r pair.rub;
+    let weight := load8 c r pair.push + load8 c (behind r 4) pair.push;
+    let cone   := eight.positive (load8 c r pair.rough * weight);
+    let new    := eight.within (old - load8 c r pair.grip * slide) cone;
+    save8 c r pair.rub new;
+    new - old
+  )
+
+let env.module := env.flat_twice

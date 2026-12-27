@@ -5,7 +5,7 @@ physics engines in the full dialect run the scenes that Box2D and Box3D use
 to measure themselves, and both compile to Wasm without a line of C. They solve
 four contacts at a time with SIMD, and are [faster](#speed-and-size-as-wasm) there
 than the SIMD builds of Box2D and Box3D. As [native programs](#speed-as-a-native-program)
-they are about as fast as both.
+they are 1.1 to 1.5 times as fast as both.
 
 They port the design of [rigid](https://github.com/mizchi/blood_libs/tree/main/pkgs/rigid),
 a library for Blood, which shares its solver with
@@ -49,10 +49,10 @@ that does not:
 
 ```console
 $ lyr build flat_native.lyr --out flat_native && ./flat_native
-   Built  flat_native  56864 bytes through Coda
+   Built  flat_native  63969 bytes through Coda
 value 0
 $ lyr build solid_native.lyr --out solid_native && ./solid_native
-   Built  solid_native  100736 bytes through Coda
+   Built  solid_native  99680 bytes through Coda
 value 0
 ```
 
@@ -100,6 +100,7 @@ that `set_velocity` gives it.
 | [flat.lyr](flat.lyr), [pair.lyr](pair.lyr), [solid.lyr](solid.lyr), [patch.lyr](patch.lyr) | Which word holds what |
 | [lanes.lyr](lanes.lyr), [wide.lyr](wide.lyr) | Four numbers, and four vectors in space, side by side |
 | [bundle.lyr](bundle.lyr) | Which four contacts are solved at the same time |
+| [eight.lyr](eight.lyr), [flat_twice.lyr](flat_twice.lyr) | [Two bundles at once](#two-bundles-with-avx2) in the plane |
 | `*_grid.lyr` | A grid finds the pairs whose boxes overlap |
 | `*_shape.lyr`, [solid_face.lyr](solid_face.lyr) | Which points two bodies share |
 | [flat_contact.lyr](flat_contact.lyr), [solid_pairs.lyr](solid_pairs.lyr) | From pairs that overlap to contacts, and back |
@@ -129,6 +130,24 @@ color for as long as each step solves it.
 - Contacts with a fixed body have colors of their own, and come last in each round.
 - The last color takes the contacts of a body that has used up all others. Each of
   them has a bundle for itself.
+
+### Two bundles with AVX2
+
+A processor with AVX2 has registers for eight numbers. The engine for the plane asks for it
+with [`cpu.find avx2`](../../../elaborate/features.md), and then solves two bundles of one
+color at a time. No body is in both, so the order of the two does not matter, and each scene
+ends with the same bits either way.
+
+- A bundle keeps its four lanes. So a color with one bundle left costs what it did, and the
+  arrays look the same with and without AVX2. The two bundles need not lie side by side:
+  `eight.load8` takes the rows of both, and [Coda](../../../../coda/arch/x64/README.md#avx2)
+  joins two loads into one register.
+- [flat_twice.lyr](flat_twice.lyr) says once more what [flat_solver.lyr](flat_solver.lyr)
+  says for four lanes, since [no function has a number of lanes](gaps.md#wider-registers)
+  among its inputs.
+- The list of the bundles marks those that come in twos, so the solver asks nothing about
+  colors.
+- The last color stays with one bundle at a time, since its contacts share a body.
 
 ### Soft steps, margins and rest
 
@@ -160,8 +179,8 @@ one inverse mass per body answers a push and a twist alike.
 - The pins, voxels and threads of the original are not here.
 - A world has room for 2,944 contacts in the plane and 1,024 in space. `lost` counts the
   bodies and pairs without room.
-- Four contacts are solved at a time. The original solves eight, for which Wasm needs
-  two vectors.
+- Four contacts are solved at a time, and eight only in the plane with AVX2. The original
+  solves eight everywhere, for which Wasm needs two vectors.
 
 ## Speed and size as Wasm
 
@@ -199,10 +218,10 @@ long as in the table. The table has a copy with a product and a sum in its place
 
 | Bytes of Wasm | Built for speed | Smallest | Smallest, gzip |
 | --- | ---: | ---: | ---: |
-| Lyren, plane | 66,610 | 32,846 | 10,561 |
+| Lyren, plane | 66,978 | 33,031 | 10,569 |
 | Box2D | 215,263 | 179,230 | 80,601 |
 | `rigid`, plane | 165,853 | 79,028 | 34,626 |
-| Lyren, space | 113,002 | 62,621 | 18,826 |
+| Lyren, space | 118,896 | 63,674 | 18,689 |
 | Box3D | 543,020 | 471,024 | 211,792 |
 | `rigid`, space | 328,653 | 142,816 | 58,410 |
 
@@ -219,28 +238,44 @@ processor. Mean milliseconds per step on x86-64, as above:
 
 | Scene, steps | Lyren | Lyren as Wasm | Box2D | rigid |
 | --- | ---: | ---: | ---: | ---: |
-| Plane, 820 boxes in a pyramid, 600 | 0.213 | 0.198 | 0.212 | 0.065 |
-| Plane, 5,050 boxes in a pyramid, 200 | 1.829 | 1.693 | 1.986 | 0.460 |
-| Plane, 5,000 bodies in a pile, 300 | 1.601 | 1.541 | 1.587 | 0.504 |
-| Plane, 820 boxes in a pyramid, rest, 600 | 0.032 | 0.030 | 0.040 | 0.009 |
-| Plane, 5,000 bodies in a pile, rest, 300 | 1.658 | 1.610 | 1.609 | 0.533 |
+| Plane, 820 boxes in a pyramid, 600 | 0.169 | 0.199 | 0.214 | 0.068 |
+| Plane, 5,050 boxes in a pyramid, 200 | 1.515 | 1.653 | 1.927 | 0.452 |
+| Plane, 5,000 bodies in a pile, 300 | 1.416 | 1.550 | 1.572 | 0.513 |
+| Plane, 820 boxes in a pyramid, rest, 600 | 0.026 | 0.030 | 0.039 | 0.009 |
+| Plane, 5,000 bodies in a pile, rest, 300 | 1.488 | 1.580 | 1.600 | 0.534 |
 
 | Scene, steps | Lyren | Lyren as Wasm | Box3D | rigid |
 | --- | ---: | ---: | ---: | ---: |
-| Space, 820 boxes in a pyramid, 200 | 0.613 | 0.711 | 0.743 | 0.171 |
-| Space, 5,050 boxes in a pyramid, 60 | 5.641 | 6.197 | 7.125 | 1.673 |
-| Space, 5,000 bodies in a pile, 200 | 4.602 | 4.781 | 6.136 | 1.724 |
-| Space, 820 boxes in a pyramid, rest, 600 | 0.093 | 0.107 | 0.132 | 0.022 |
-| Space, 5,000 bodies in a pile, rest, 200 | 4.668 | 4.878 | 6.248 | 1.359 |
+| Space, 820 boxes in a pyramid, 200 | 0.579 | 0.698 | 0.729 | 0.170 |
+| Space, 5,050 boxes in a pyramid, 60 | 5.373 | 5.877 | 6.941 | 1.592 |
+| Space, 5,000 bodies in a pile, 200 | 4.206 | 4.552 | 5.923 | 1.714 |
+| Space, 820 boxes in a pyramid, rest, 600 | 0.088 | 0.106 | 0.129 | 0.022 |
+| Space, 5,000 bodies in a pile, rest, 200 | 4.379 | 4.720 | 6.051 | 1.345 |
 
-Lyren is as fast as Box2D here and 1.2 to 1.4 times as fast as Box3D. Both of them find AVX2
-when they start and solve eight contacts at once. Lyren solves four, with SSE2, since a
-program [cannot ask for more](gaps.md#wider-registers) yet. `rigid` has eight lanes and
-`fma` in one instruction, and is 2.7 to 4.4 times as fast.
+Lyren is 1.1 to 1.5 times as fast as Box2D here and 1.3 to 1.5 times as fast as Box3D. Both of
+them find AVX2 when they start and solve eight contacts at once, and Lyren does so
+[in the plane](#two-bundles-with-avx2). In space it [still solves four](gaps.md#wider-registers).
+`rigid` has eight lanes everywhere and `fma` in one instruction, and is 2.5 to 4 times as
+fast.
 
-Every scene ends with the same bits as in Wasm. A program with one scene has 49,920 bytes in
-the plane and 92,928 in space, without any library. For aarch64 it has 49,684 and 83,924.
-Those ran in an emulator, with the same bits as well, so there is no time for them yet.
+Eight lanes save less than one might think. The same programs with AVX2 out of sight, in
+milliseconds per step:
+
+| Scene | Four lanes | Two bundles with AVX2 | Saved |
+| --- | ---: | ---: | ---: |
+| Plane, 820 boxes in a pyramid | 0.190 | 0.169 | 11 % |
+| Plane, 5,050 boxes in a pyramid | 1.598 | 1.512 | 5 % |
+| Plane, 5,000 bodies in a pile | 1.463 | 1.414 | 3 % |
+
+Only the arithmetic of the solver has eight lanes. The speeds of the 16 bodies still come from
+their rows and go back one by one, and each column of the contacts loads in two halves. Four
+substeps take about two thirds of a step in these pyramids, and a sixth in the first 150
+steps of the pile. The rest finds pairs and points.
+
+Every scene ends with the same bits as in Wasm. A program with one scene has 57,089 bytes in
+the plane, of which 8,833 are for AVX2, and 92,064 in space, without any library. For
+aarch64 it has 50,012 and 87,996. Those ran in an emulator, with the same bits as well, so
+there is no time for them yet.
 
 ### How this was measured
 

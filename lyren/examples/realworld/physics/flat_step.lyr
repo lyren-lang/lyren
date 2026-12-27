@@ -7,11 +7,14 @@ let env.flat_contact
 let env.flat_grid
 let env.flat_rest
 let env.flat_solver
+let env.flat_twice
 let env.lanes
 let env.lanes.(quad)
 let env.pair
 let env.pair.(pairs)
 let env.real
+let env.std.cpu
+let env.std.cpu.(avx2, has)
 
 let substeps : u32 := 4
 
@@ -193,10 +196,20 @@ let list_colors : mut world -> mut pairs -> u32 -> u32 -> () / (state, diverge) 
 let list_bundles : mut world -> mut pairs -> u32 -> () / (state, diverge) :=
   | w c n when n > 0 -> (
     let k := flat.word w 0 flat.todos;
-    flat.set w 0 flat.todos (k + 1);
-    pair.list c k n;
+    let m := bundle.before c n;
     wake_lanes w c ((n - 1) << 2) 4;
-    list_bundles w c (bundle.before c n)
+    match m > 0 ∧ bundle.is_apart (bundle.color c (n - 1)) with
+      | false -> (
+        pair.list c k n;
+        flat.set w 0 flat.todos (k + 1);
+        list_bundles w c m
+      )
+      | true  -> (
+        pair.list_two c k n m;
+        flat.set w 0 flat.todos (k + 2);
+        wake_lanes w c ((m - 1) << 2) 4;
+        list_bundles w c (bundle.before c m)
+      )
   )
   | _ _ _ -> ()
 
@@ -286,11 +299,37 @@ let carry : mut world -> u32 -> u32 -> quad -> () / (state, diverge) :=
 let push_all :
   mut world -> mut pairs -> u32 -> u32 -> u32 -> f32 -> f32 -> f32 ->
     () / (state, diverge) :=
+  | w c k end first rate bias scale -> (
+    match cpu.find avx2 with
+      | some fast -> push_twos fast w c k end first rate bias scale
+      | none      -> push_ones w c k end first rate bias scale
+  )
+
+let push_ones :
+  mut world -> mut pairs -> u32 -> u32 -> u32 -> f32 -> f32 -> f32 ->
+    () / (state, diverge) :=
   | w c k end first rate bias scale when k < end -> (
     flat_solver.push w c (pair.listed c k) first rate bias scale;
-    push_all w c (k + 1) end first rate bias scale
+    push_ones w c (k + 1) end first rate bias scale
   )
   | _ _ _ _ _ _ _ _ -> ()
+
+let push_twos :
+  has avx2 -> mut world -> mut pairs -> u32 -> u32 -> u32 -> f32 -> f32 -> f32 ->
+    () / (state, diverge) :=
+  | fast w c k end first rate bias scale when k < end -> (
+    let r := pair.listed c k;
+    match pair.begins_two c k with
+      | false -> (
+        flat_solver.push w c r first rate bias scale;
+        push_twos fast w c (k + 1) end first rate bias scale
+      )
+      | true  -> (
+        flat_twice.push fast w c (r, pair.listed c (k + 1)) first rate bias scale;
+        push_twos fast w c (k + 2) end first rate bias scale
+      )
+  )
+  | _ _ _ _ _ _ _ _ _ -> ()
 
 let drift : mut world -> u32 -> u32 -> quad -> () / (state, diverge) :=
   | w k end time when k < end -> (
@@ -319,11 +358,36 @@ let hold_still : mut world -> u32 -> u32 -> () / (state, diverge) :=
 
 let settle_all :
   mut world -> mut pairs -> u32 -> u32 -> u32 -> f32 -> () / (state, diverge) :=
+  | w c k end first rate -> (
+    match cpu.find avx2 with
+      | some fast -> settle_twos fast w c k end first rate
+      | none      -> settle_ones w c k end first rate
+  )
+
+let settle_ones :
+  mut world -> mut pairs -> u32 -> u32 -> u32 -> f32 -> () / (state, diverge) :=
   | w c k end first rate when k < end -> (
     flat_solver.settle w c (pair.listed c k) first rate;
-    settle_all w c (k + 1) end first rate
+    settle_ones w c (k + 1) end first rate
   )
   | _ _ _ _ _ _ -> ()
+
+let settle_twos :
+  has avx2 -> mut world -> mut pairs -> u32 -> u32 -> u32 -> f32 ->
+    () / (state, diverge) :=
+  | fast w c k end first rate when k < end -> (
+    let r := pair.listed c k;
+    match pair.begins_two c k with
+      | false -> (
+        flat_solver.settle w c r first rate;
+        settle_twos fast w c (k + 1) end first rate
+      )
+      | true  -> (
+        flat_twice.settle fast w c (r, pair.listed c (k + 1)) first rate;
+        settle_twos fast w c (k + 2) end first rate
+      )
+  )
+  | _ _ _ _ _ _ _ -> ()
 
 let remember_all : mut pairs -> u32 -> u32 -> () / (state, diverge) :=
   | c k end when k < end -> (

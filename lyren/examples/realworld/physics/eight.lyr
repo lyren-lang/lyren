@@ -1,0 +1,103 @@
+// Eight numbers side by side, for two bundles of the same color. A processor with AVX2
+// solves both at once, and each lane gets the same bits as in a bundle for itself. The
+// evidence that the processor has it comes along where a function is more than a few
+// operations, so that all of it runs in wide registers.
+let env.bundle
+let env.bundle.(pairs)
+let env.lanes
+let env.lanes.(quad, world)
+let env.std.cpu.(avx2, has)
+
+let {pub} oct  := simd f32 8
+
+let {pub} octs := (
+  x : oct,
+  y : oct,
+  z : oct,
+  w : oct
+)
+
+// The rows of eight bodies, four for each bundle.
+let {pub} bodies := (
+  one : (u32, u32, u32, u32),
+  two : (u32, u32, u32, u32)
+)
+
+let {pub} all : f32 -> oct :=
+  | x -> simd.splat 8 x
+
+let {pub} both : quad -> quad -> oct :=
+  | p q -> simd.shuffle (0, 1, 2, 3, 4, 5, 6, 7) p q
+
+let {pub} low : oct -> quad :=
+  | v -> simd.shuffle (0, 1, 2, 3) v v
+
+let {pub} high : oct -> quad :=
+  | v -> simd.shuffle (4, 5, 6, 7) v v
+
+let {pub} positive : oct -> oct :=
+  | x -> simd.max (all 0.0) x
+
+let {pub} within : oct -> oct -> oct :=
+  | x bound -> simd.min bound (simd.max (all 0.0 - bound) x)
+
+// The rows so many columns behind these.
+let {pub} behind : (u32, u32) -> u32 -> (u32, u32) :=
+  | (r, s) k -> (r + k, s + k)
+
+// A column of both bundles, by the rows of their first contacts.
+let {pub} load8 : ref pairs -> (u32, u32) -> u32 -> oct :=
+  | c (r, s) k -> both (bundle.load4 c r k) (bundle.load4 c s k)
+
+let {pub} save8 : mut pairs -> (u32, u32) -> u32 -> oct -> () / state :=
+  | c (r, s) k v -> (
+    bundle.save4 c r k (low  v);
+    bundle.save4 c s k (high v)
+  )
+
+// Four columns of eight bodies.
+let {pub} gather : has avx2 -> ref world -> bodies -> u32 -> octs :=
+  | _ w b k -> (
+    let (i, j, m, n) := b.one;
+    let (o, p, q, r) := b.two;
+    flip (
+      octs (
+        x := both (lanes.load4 w i k) (lanes.load4 w o k),
+        y := both (lanes.load4 w j k) (lanes.load4 w p k),
+        z := both (lanes.load4 w m k) (lanes.load4 w q k),
+        w := both (lanes.load4 w n k) (lanes.load4 w r k),
+      )
+    )
+  )
+
+let {pub} scatter : has avx2 -> mut world -> bodies -> u32 -> octs -> () / state :=
+  | _ w b k v -> (
+    let (i, j, m, n) := b.one;
+    let (o, p, q, r) := b.two;
+    let t := flip v;
+    lanes.save4 w i k (low  t.x);
+    lanes.save4 w j k (low  t.y);
+    lanes.save4 w m k (low  t.z);
+    lanes.save4 w n k (low  t.w);
+    lanes.save4 w o k (high t.x);
+    lanes.save4 w p k (high t.y);
+    lanes.save4 w q k (high t.z);
+    lanes.save4 w r k (high t.w)
+  )
+
+// The same as lanes.flip in each half.
+let flip : octs -> octs :=
+  | m -> (
+    let low   := simd.shuffle (0, 8,  1, 9,  4, 12, 5, 13) m.x m.y;
+    let high  := simd.shuffle (2, 10, 3, 11, 6, 14, 7, 15) m.x m.y;
+    let low2  := simd.shuffle (0, 8,  1, 9,  4, 12, 5, 13) m.z m.w;
+    let high2 := simd.shuffle (2, 10, 3, 11, 6, 14, 7, 15) m.z m.w;
+    octs (
+      x := simd.shuffle (0, 1, 8,  9,  4, 5, 12, 13) low  low2,
+      y := simd.shuffle (2, 3, 10, 11, 6, 7, 14, 15) low  low2,
+      z := simd.shuffle (0, 1, 8,  9,  4, 5, 12, 13) high high2,
+      w := simd.shuffle (2, 3, 10, 11, 6, 7, 14, 15) high high2,
+    )
+  )
+
+let env.module := env.eight

@@ -7,7 +7,7 @@ again at `909c976`. A program here is a file next to a world that exports
 | Point | What it costs here |
 | --- | --- |
 | [Vectors](#vectors) | Two versions of a function, and `lyr test` |
-| [Wider registers](#wider-registers) | A factor of up to two in the solver, natively |
+| [Wider registers](#wider-registers) | A second solver for the plane, and none for space |
 | [A NaN is fixed where its bits are read](#a-nan-is-fixed-where-its-bits-are-read) | 7 % to 14 % of the time as Wasm |
 | [Native programs](#native-programs) | Processors other than x86-64 and aarch64, whose back ends refuse vectors |
 | [Memory of a world](#memory-of-a-world) | Scenes of 5,000 bodies, and any use frame by frame |
@@ -38,15 +38,24 @@ for x86-64:
 ### Wider registers
 
 `simd f32 8` and `simd f32 16` compile too, and become two or four vectors of 128 bits. Each
-operation then takes two or four instructions, also on a processor whose registers have 256
-or 512 bits. The engines take four lanes, since a bundle that is only partly full costs as
-much as a full one.
+operation then takes two or four instructions, unless the function has the evidence that the
+processor has [AVX2](../../../elaborate/features.md). Then two of them become one instruction
+with 256 bits. The engine for the plane [does that](README.md#two-bundles-with-avx2). What
+is still in the way:
 
-To use such registers a program has to know that they are there. Coda has a
-[proposal](../../../../coda/.x/spec/vectors.md#4-processor-features) for that, a test and
-functions that need its answer, and nothing reads it yet. With AVX2 the solver could take
-eight contacts in the time of four, and `fma` would be one instruction. Box2D, Box3D and
-`rigid` do that in [the native table](README.md#speed-as-a-native-program).
+- **Space has no room for it.** Coda takes at most 32,760 nodes in the tree of a program, and
+  the engine has 31,516. The parser takes 32,768 tokens. A copy of the compiler with higher
+  limits ran the same two bundles at once in space. It gave the same bits and saved 6 % to 9 %
+  of each step.
+- **No number of lanes as an input.** `simd f32 n` with a letter `n` is an unsupported type.
+  So [flat_twice.lyr](flat_twice.lyr) repeats [flat_solver.lyr](flat_solver.lyr) for eight
+  lanes.
+- **A mask at each access.** `w[at & mask]` is how the engines show that an index is in range,
+  and the compiler keeps the `&`, although each row was in range before. Without these masks
+  a step takes about 6 % less with four lanes, and 12 % less in space with eight.
+- **No `fma`.** It would be one instruction there. Its results have other bits than a product
+  and a sum, so a program has to ask for it.
+- **AVX2 is the only name.** AVX-512 and the features of aarch64 have none yet.
 
 ### A NaN is fixed where its bits are read
 
@@ -154,8 +163,8 @@ let main : () -> u32 / (state, diverge) :=
 
 Floats and vectors have registers of their own there. Before, a float lived in an integer
 register between two operations, and the engine that solves one contact at a time took 1.57
-ms per step for the pyramid of 820 boxes in the plane. The one with four at a time takes
-[0.21 ms](README.md#speed-as-a-native-program) now.
+ms per step for the pyramid of 820 boxes in the plane. The one with vectors takes
+[0.17 ms](README.md#speed-as-a-native-program) now.
 
 - For riscv64, loongarch64, ppc64le and s390x a back end needs such registers, too.
 - `lyr build --memory N` goes around Coda and answers `N38` for a vector. Without the
