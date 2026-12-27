@@ -117,6 +117,10 @@ take, and [features.lyr](features.lyr) gives them more to do:
   processor without AVX2 runs none of that code, so the suite leaves them out there and
   says so.
 
+Where the machine has no AVX2, QEMU can take its place, with `-cpu max` and for the other way
+with `-cpu Nehalem`. It has to be a new one: 11.1 is right, but 8.2 reads 32 bytes for a
+`vinsertf128` from memory instead of 16. So a load of the last bytes of the memory traps there.
+
 No target starts [threads](../../../../coda/graph/threads.md) yet, so each has to refuse the
 programs of [threadless.txt](threadless.txt).
 
