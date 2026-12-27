@@ -6,7 +6,7 @@ checker counts first and reports E49. So the
 [kernel probe](mutations.md) checks a program without usages and then writes one into the
 input of its last function and into the stated type.
 
-[cases.uses.lyr](../../../lyren/compiler/dependent/tests/cases.uses.lyr) has 25
+[cases.uses.lyr](../../../lyren/compiler/dependent/tests/cases.uses.lyr) has 26
 programs with a letter each. A row has three characters:
 
 - the letter of the program,
@@ -14,7 +14,7 @@ programs with a letter each. A row has three characters:
 - the new usage, which is 0, 1 or 2 for q.
 
 The byte is the number of the row. The kernel accepts bytes 0 to 43, the rows of
-`accepted`, and refuses bytes 44 to 127, those of `refused`, with E38@418. Two places
+`accepted`, and refuses bytes 44 to 128, those of `refused`, with E38@418. Two places
 have a meaning of their own. `n` is the last input with a key that is younger than the
 call that holds it. `c` is no input of the function but that of a call which has already
 computed.
@@ -43,14 +43,21 @@ These rows give another answer if the kernel lacks a part of the rule:
 | The parameters of a sum as arguments of a constructor, but not its payload | y00 and y01 against y10 and y11 |
 | No reliance on the order of keys if byte 25 is set | on0 |
 | The input of a call that has computed | wc1 |
+| One record at two multipliers | z01 |
 
 Program r is `x * (y + 1) + w + w`, and its normal form `x * y + x + 2 * w`. So the
 kernel has to accept r01, where computing has copied x. It accepts r21 too, although the
 source has w twice.
 
-Two parts have no row. The kernel skips a term that is older than the input, which only
-saves time. It takes an argument at any multiplier if the head of the call has no known
-type, which no evidence that passed the other checks has.
+The kernel keeps the count of each part in a cell, since records are shared. Without
+cells the 40 levels of `shared_counts` in [shared.lyr](shared.lyr) run out of fuel. A cell
+is for one term, scope and multiplier. If all cells share one slot of the table, these
+rows also notice a missing comparison of any of the three.
+
+Three parts have no row. The kernel skips a term that is older than the input, which only
+saves time. It does not trust a slot of the table that names a record that is gone, which
+no row reaches. It takes an argument at any multiplier if the head of the call has no
+known type, which no evidence that passed the other checks has.
 
 The rows have small programs. To look for a sound program that the kernel refuses, compare
 it with a kernel without the rule on drawn programs, where each input gets the strictest

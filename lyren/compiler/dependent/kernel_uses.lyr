@@ -12,7 +12,9 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get)
 let env.package.dependent.arena
-let env.package.dependent.arena.(failed, first, node, second, tag_of, third)
+let env.package.dependent.arena.(
+  failed, first, load32, node, second, store32, tag_of, third
+)
 let env.package.dependent.higher.(is_higher)
 let env.package.dependent.kernel.(invalid_evidence)
 let env.package.dependent.kernel_sums.(arguments, head_of, parameters)
@@ -50,11 +52,53 @@ let uses :=
       | 0                 -> 0
       | _ when failed b   -> 0
       | _ when term = key -> met b (second b key) m
-      | _ when older b term key        -> 0
-      | _ when tag_of b term - 76 < 12 -> moves b env key m term
-      | _                              -> parts b env key m term;
+      | _ when older b term key   -> 0
+      | _ when tag_of b term < 10 -> 0
+      | _                         -> counted b (inner b env term) key m term;
     arena.leave b count
   )
+
+// Terms share records, and in fork (x, wrap x) each level would double the work of the
+// one below. So a cell (99) keeps what a part has, and its scope belongs to one walk and
+// holds the key. The unused end of the arena is a table of the cells. The records can
+// grow into it, so a slot can hold anything.
+let counted :=
+  | (b : bytes) (env key m term : u32) : u32 -> (
+    let hash := (term * 2654435761 + env) * 2246822519 + m;
+    let slot := arena.blocks b - 32768 + hash % 8192 * 4;
+    match keeps b (load32 b slot) env m term with
+      | true  -> load32 b slot |> third b
+      | false -> (
+        let count := match tag_of b term - 76 < 12 with
+          | true  -> moves b env key m term
+          | false -> parts b env key m term;
+        let cell := node b 99 m term env count;
+        let _    := match slot < load32 b 20 with
+          | true  -> 0
+          | false -> store32 b slot cell;
+        count
+      )
+  )
+
+let keeps :=
+  | (b : bytes) (cell env m term : u32) : bool -> (
+    let place := cell - 65620;
+    match true with
+      | _ when load32 b 20 - 65620 < place + 1 -> false
+      | _ when 0 < place % 20              -> false
+      | _ when 0 < tag_of b cell - 99      -> false
+      | _ when 0 < arena.at_pos b cell - m -> false
+      | _ when 0 < first b cell - term     -> false
+      | _                                  -> second b cell = env
+  )
+
+// The scope without the inputs that the term is too old to have. So a part has the same
+// scope at each of its places.
+let inner :=
+  | (b : bytes) (env term : u32) : u32 -> match env with
+    | 0 -> 0
+    | _ when older b term (first b (second b env)) -> inner b (third b env) term
+    | _                                            -> env
 
 let met :=
   | (b : bytes) (usage m : u32) : u32 -> match tag_of b usage with
@@ -136,28 +180,17 @@ let parts :=
       | _  -> 0
   )
 
-// Two parts of a term. Terms share records, as (x, x) does, and pairs of pairs of it
-// would double the work at each level. So one record counts twice without a second look.
+// Two parts of a term.
 let both :=
-  | (b : bytes) (env key m x y : u32) : u32 -> (
-    let count := uses b env key m x;
-    match count with
-      | 2            -> 2
-      | _ when x = y -> add count count
-      | _            -> add count (uses b env key m y)
-  )
+  | (b : bytes) (env key m x y : u32) : u32 ->
+    add (uses b env key m x) (uses b env key m y)
 
-// A function type or a pair type that is a value. In a -> a the result is the record of
-// the input, which names no input of its own.
+// A function type or a pair type that is a value.
 let binder :=
   | (b : bytes) (env key term : u32) : u32 -> (
     let x := first b term;
     let y := second b term;
-    let z := third b term;
-    match uses b env key 2 y with
-      | 0 when y = z -> 0
-      | 0            -> uses b (local b env x y) key 2 z
-      | _            -> 2
+    add (uses b env key 2 y) (uses b (local b env x y) key 2 (third b term))
   )
 
 let add :=
