@@ -182,7 +182,7 @@ the memory pays for its one form.
 
 These are refused: `simd.count_true`, whose `nat` has no form here, lanes of `u128`, `f16` and
 `fast f32` as `unsupported type`, and an exported function that takes or gives a vector. A
-program with vectors goes to WebAssembly and to x86-64, since the lowerers for other
+program with vectors goes to WebAssembly, x86-64 and aarch64, since the lowerers for other
 processors [do not have them](../../coda/graph/vectors.md#the-other-tools) yet.
 
 ### Flat memory

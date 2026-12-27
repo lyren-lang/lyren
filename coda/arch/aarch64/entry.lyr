@@ -5,10 +5,12 @@
 //
 // It returns 0 after a return, 1 after a trap and 2 if a call found no room.
 // An i32 and an f32 are the lower half of a word, and a result has zeros above it. A float
-// is its bits. The caller gets back how it rounds floats.
+// is its bits. The caller gets back how it rounds floats. No such function takes or gives a
+// vector.
 //
 // The entry keeps x29 on its frame, see frame.lyr. Word 12 has the place for the
 // results.
+let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.graph.cells
@@ -21,6 +23,8 @@ let env.package.arch.bank
 
 let env.package.machine.tables
 
+let env.package.machine.passing
+
 let env.package.arch.encoder
 
 let env.package.arch.branches
@@ -32,6 +36,9 @@ let env.package.arch.steps
 let env.package.arch.frame
 
 let place := 12
+
+// The place of the inputs moves to this register, where none of them comes.
+let inputs := bank.other
 
 // The ways out that all functions share.
 let {pub} exits :=
@@ -57,37 +64,55 @@ let {pub} function :=
       |> encoder.store b 1 29 place
       |> encoder.sub_pages b 16 encoder.stack 64
       |> encoder.store b 16 29 frame.limit
-      |> take b (list + 2) (cells.load b list)
+      |> encoder.move b inputs 0
+      |> take b list 0 (cells.load b list)
       |> jumps.to_function b branches.call f
       |> encoder.load b 16 29 place
-      |> give b 0 (cells.load b results)
+      |> give b results 0 (cells.load b results)
       |> answer b 0
   )
 
-// The place of the inputs is in x0, so that one comes last.
 let take :=
-  | (b : bytes) (at count to : u32) : u32 -> match count with
-    | 0 -> to
+  | (b : bytes) (list k count to : u32) : u32 -> match k with
+    | _ when k = count -> to
     | _ -> (
-      let k    := count - 1;
-      let type := cells.load b (at + 2 * k);
-      let next := match k with
-        | _ when k < bank.passing -> fetch b k k type to
-        | _                       -> fetch b 16 k type to |> steps.hand_over b k 16;
-      take b at k next
+      let type := cells.load b (list + 2 + 2 * k);
+      let next := match passing.of_input b list k with
+        | passing.in_spot spot -> match spot < bank.first_wide with
+          | true  -> fetch b (bank.register_of spot) k type to
+          | false ->
+            encoder.load_double b (bank.wide_of (spot - bank.first_wide)) inputs k to
+        | passing.in_memory n  ->
+          fetch b 16 k type to |> steps.hand_over b (bank.passing + n) 16;
+      take b list (k + 1) count next
     )
 
 let fetch :=
   | (b : bytes) (d k type to : u32) : u32 -> match type % 2 with
-    | 0 -> encoder.load_half b d 0 (2 * k) to
-    | _ -> encoder.load b d 0 k to
+    | 0 -> encoder.load_half b d inputs (2 * k) to
+    | _ -> encoder.load b d inputs k to
 
+// The place of the results is in x16. Above an f32 there can be anything.
 let give :=
-  | (b : bytes) (k count to : u32) : u32 -> match k with
+  | (b : bytes) (list k count to : u32) : u32 -> match k with
     | _ when k = count -> to
     | _ -> (
-      let next := match k with
-        | _ when k < bank.passing -> encoder.store b k 16 k to
-        | _ -> steps.take_over b k 17 to |> encoder.store b 17 16 k;
-      give b (k + 1) count next
+      let type := cells.load b (list + 2 + 2 * k) % 2;
+      let next := match passing.of_input b list k with
+        | passing.in_spot spot -> match spot < bank.first_wide with
+          | true  -> encoder.store b (bank.register_of spot) 16 k to
+          | false -> (
+            let x := spot - bank.first_wide |> bank.wide_of;
+            encoder.float_bits b type 17 x to |> encoder.store b 17 16 k
+          )
+        | passing.in_memory n  ->
+          steps.take_over b (bank.passing + n) 17 to
+            |> cleared b type
+            |> encoder.store b 17 16 k;
+      give b list (k + 1) count next
     )
+
+let cleared :=
+  | (b : bytes) (type to : u32) : u32 -> match type with
+    | 0 -> encoder.lower_half b 17 17 to
+    | _ -> to

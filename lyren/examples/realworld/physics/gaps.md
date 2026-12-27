@@ -9,7 +9,7 @@ again at `909c976`. A program here is a file next to a world that exports
 | [Vectors](#vectors) | Two versions of a function, and `lyr test` |
 | [Wider registers](#wider-registers) | A factor of up to two in the solver, natively |
 | [A NaN is fixed where its bits are read](#a-nan-is-fixed-where-its-bits-are-read) | 7 % to 14 % of the time as Wasm |
-| [Native programs](#native-programs) | Processors other than x86-64, whose back ends refuse vectors |
+| [Native programs](#native-programs) | Processors other than x86-64 and aarch64, whose back ends refuse vectors |
 | [Memory of a world](#memory-of-a-world) | Scenes of 5,000 bodies, and any use frame by frame |
 | [Missing operations on f32](#missing-operations-on-f32) | Code in [real.lyr](real.lyr) that a single instruction could replace |
 
@@ -138,9 +138,9 @@ is a number that somebody has to ask for.
 ## Native programs
 
 A program without a world goes through Coda too, if the module needs no more than
-words, floats, vectors and arrays. This one builds on x86-64, and prints `value 2`. The
-back ends for other processors [refuse vectors](../../../../coda/graph/vectors.md#the-other-tools),
-and then it is `N38`:
+words, floats, vectors and arrays. This one builds on x86-64 and aarch64, and prints
+`value 2`. The back ends for other processors
+[refuse vectors](../../../../coda/graph/vectors.md#the-other-tools), and then it is `N38`:
 
 ```lyren
 let main : () -> u32 / (state, diverge) :=
@@ -157,7 +157,7 @@ register between two operations, and the engine that solves one contact at a tim
 ms per step for the pyramid of 820 boxes in the plane. The one with four at a time takes
 [0.21 ms](README.md#speed-as-a-native-program) now.
 
-- For aarch64 and the other processors a back end needs such registers, too.
+- For riscv64, loongarch64, ppc64le and s390x a back end needs such registers, too.
 - `lyr build --memory N` goes around Coda and answers `N38` for a vector. Without the
   option it works.
 - The arrays of a function have [the same limit](#memory-of-a-world) as in a world.

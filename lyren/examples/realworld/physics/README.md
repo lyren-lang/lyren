@@ -214,8 +214,8 @@ Blood. The smallest build uses `-Oz` or `--opt z` where a compiler has it, then
 ## Speed as a native program
 
 A unit whose `main` steps an engine, as [flat_native.lyr](flat_native.lyr) does, builds with
-`lyr build` for Linux on x86-64. Its vectors then live in the registers of the
-processor. Mean milliseconds per step, as above:
+`lyr build` for x86-64 and aarch64. Its vectors then live in the registers of the
+processor. Mean milliseconds per step on x86-64, as above:
 
 | Scene, steps | Lyren | Lyren as Wasm | Box2D | rigid |
 | --- | ---: | ---: | ---: | ---: |
@@ -239,7 +239,8 @@ program [cannot ask for more](gaps.md#wider-registers) yet. `rigid` has eight la
 `fma` in one instruction, and is 2.7 to 4.4 times as fast.
 
 Every scene ends with the same bits as in Wasm. A program with one scene has 49,920 bytes in
-the plane and 92,928 in space, without any library.
+the plane and 92,928 in space, without any library. For aarch64 it has 49,684 and 83,924.
+Those ran in an emulator, with the same bits as well, so there is no time for them yet.
 
 ### How this was measured
 

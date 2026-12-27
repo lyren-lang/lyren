@@ -14,7 +14,8 @@ with it.
 | x0 to x14 | Values, and the inputs and results of calls. A call may change them all |
 | x19 to x25 | Values that live across a call. A function restores those that it uses |
 | Slots | Values that found no register |
-| x15 to x17 | Free for the lowerer inside of one operation or move |
+| v0 to v7, v16 to v28 | [Floats and vectors](#floats-and-vectors), and the inputs and results of calls among them in this order. A call may change them all |
+| x15 to x17, v29 to v31 | Free for the lowerer inside of one operation or move |
 | x26 to x28 | The room, the units and the memory of a [program](#programs) |
 | x18 | The system owns it |
 | x29, x30, sp | Frames and return addresses |
@@ -38,13 +39,16 @@ An i32 in a register has zeros above it. An instruction that writes 32 bits
 clears the rest, so `extend_u` only needs a move, and none if both values share
 a register.
 
-## Floats
+## Floats and vectors
 
-A [float](../../graph/floats.md) is its bits, in a register or slot for words, and an `f32`
-has zeros above it. So the choice of registers, moves, calls and frames are those of words,
-and nothing on the way can change a bit of a NaN. An operation brings the bits into d0 and
-d1, computes there and takes its result out again. No register for floats that a caller
-keeps is changed. That costs moves which a choice of registers for floats could save.
+A [float](../../graph/floats.md) and a [vector](../../graph/vectors.md) live in v registers,
+or in a [slot](../../machine/README.md#where-values-live). A vector takes two words of the
+frame. An `f32` can have anything above it, in a register and in a slot. Every aarch64 has
+these registers and all instructions that the lowerer writes for them.
+
+A value that lives across a call is in a slot. A [function of
+C](../../system/README.md#functions-of-c) keeps the lower half of `v8` to `v15` for its
+caller, so no value is there, and an entry has nothing to put aside.
 
 - `fpcr` says how the processor rounds, whether it keeps subnormal numbers and whether an
   operation may fault. A standalone program for Linux sets it where it starts. For
@@ -59,6 +63,22 @@ keeps is changed. That costs moves which a choice of registers for floats could 
 - `fcvtzu` and `fcvtzs` take the nearest word if the float has none. So the number without
   its fraction is compared with both ends of the word before, and a NaN is not below the
   upper one.
+- `fmov` writes a [short float](wides.lyr), such as 1.0 or 0.5, without a register for words.
+
+Most operations on vectors are one instruction, and that writes a register of its own. So an
+operand that is still needed takes no copy. These take more:
+
+| Operation | Written as |
+| --- | --- |
+| `vmul` of `i64` | The products of both lanes, made in registers for words |
+| `vfmin`, `vfmax` | `fcmgt` and a choice. `fmin` has another answer for a NaN and for two zeros |
+| `vselect` | `bsl`, `bit` or `bif`, whichever writes over an operand that nobody needs, or a copy of the mask and `bsl` |
+| A shift by a value | `dup` puts the number in each lane, below zero for a shift to the right, and `ushl` or `sshl` shifts |
+| `vbits` | `ushr`, up to three of `usra` that collect the bits of each half, and a sum |
+| `shuffle` | One of `zip`, `uzp`, `trn`, `ext`, `rev64` or `dup` if it moves the lanes so. Groups of four bytes move one by one otherwise, from the vector that has more of them in their places. `tbl` does all others, see [shuffles.lyr](shuffles.lyr) |
+
+A `simd f32 8` or a `simd f32 16` of Lyren is two or four vectors, and each operation on it so
+many instructions. SVE has longer registers, but how long is known only when a program runs.
 
 ## References
 
@@ -94,7 +114,7 @@ again: ldaxr w0, [x15]
   version 8.1, which need no loop, are not used.
 - The address goes to x15, since these instructions add no offset. Then the loop may need more
   registers than x16 and x17. [atomics.lyr](atomics.lyr) borrows one or two that can have a
-  value, and `fmov` keeps that in d0 or d1.
+  value, and `fmov` keeps that in v30 or v31.
 - No instruction in the loop goes to the memory but the two themselves. A literal is written
   there, into the register that `stlxr` answers in.
 - The comparison with a word of one or two bytes takes only these of the expected one.
@@ -102,7 +122,8 @@ again: ldaxr w0, [x15]
 
 ## Calls and frames
 
-The first 15 inputs and results stand in x0, x1 and so on. The others go
+The first 15 words among the inputs and results stand in x0, x1 and so on, and the first 21
+floats and vectors in v0, v1 and so on. The others go
 through words above the [frame of the entry](frame.lyr), which every function
 finds with x29. The caller fills them right before it jumps, and the function
 empties them first. So one place serves all functions, and a tail call needs no
@@ -358,7 +379,10 @@ The programs for this processor are in [targets](../../targets/README.md#program
 | [steps.lyr](steps.lyr) | One step of a value between registers, slots and literals |
 | [frame.lyr](frame.lyr) | The part of the stack that a function uses |
 | [operations.lyr](operations.lyr) | Operations, conversions and comparisons on registers |
+| [wides.lyr](wides.lyr) | Where an instruction finds a float or a vector, and how one moves |
+| [packed.lyr](packed.lyr) | The instructions on whole v registers |
 | [floats.lyr](floats.lyr) | Operations on floats |
+| [vectors.lyr](vectors.lyr), [shuffles.lyr](shuffles.lyr) | Those on vectors |
 | [atomics.lyr](atomics.lyr) | [Atomic forms](#atomic-forms) |
 | [references.lyr](references.lyr) | The address of a function, and a call and a jump to one |
 | [access.lyr](access.lyr) | Loads and stores, and the test of an address |

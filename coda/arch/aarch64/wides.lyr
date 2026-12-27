@@ -1,0 +1,244 @@
+// Floats and vectors on aarch64. They live in the wide registers of bank.lyr or in a slot of
+// the frame. A float takes one of the slots for words, and the bits above an f32 can be
+// anything there and in a register. A vector takes a slot of sixteen bytes.
+//
+// v29, v30 and v31 are for the lowerer. A result without a register is made in v30, and an
+// operand without one comes there, too. A second one comes into v31. What an instruction
+// needs beside those is in v29.
+//
+// The functions run with a mode in which each NaN that an operation makes has the bits that
+// the format states, see frame.lyr. So nothing here has to put one right.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.marks
+
+let env.package.arch.bank
+
+let env.package.machine.registers
+
+let env.package.machine.seats
+
+let env.package.machine.tables
+
+let env.package.machine.constants
+
+let env.package.machine.sizes
+
+let env.package.arch.encoder
+
+let env.package.arch.packed
+
+let env.package.arch.steps
+
+let {pub} first  := 30
+
+let {pub} second := 31
+
+let {pub} third  := 29
+
+// In the place of a register for a value that has none.
+let none := 32
+
+let register_of :=
+  | (spot : u32) : u32 -> match seats.home_of spot with
+    | registers.nowhere    -> none
+    | registers.register _ -> none
+    | registers.wide     n -> bank.wide_of n
+    | registers.slot     _ -> none
+
+let {pub} register :=
+  | (b : bytes) (v : u32) : u32 -> tables.spot b v |> register_of
+
+// Move sixteen bytes from or to the slot of a vector, and eight from or to any other one. The
+// slots for vectors are counted from the last spot down.
+let fetch :=
+  | (b : bytes) (d spot to : u32) : u32 -> match sizes.is_used b spot with
+    | 2 -> packed.load b d encoder.stack (sixteens b spot) to
+    | _ -> encoder.load_double b d encoder.stack (steps.place b (word_of spot)) to
+
+let save :=
+  | (b : bytes) (x spot to : u32) : u32 -> match sizes.is_used b spot with
+    | 2 -> packed.store b x encoder.stack (sixteens b spot) to
+    | _ -> encoder.store_double b x encoder.stack (steps.place b (word_of spot)) to
+
+let sixteens :=
+  | (b : bytes) (spot : u32) : u32 ->
+    cells.load b tables.wide_base / 16 + bank.last_slot - spot
+
+let word_of :=
+  | (spot : u32) : u32 -> spot - registers.first_slot
+
+// A float whose bits are known. A short one needs one instruction, and so does the zero.
+let {pub} literal :=
+  | (b : bytes) (v d to : u32) : u32 -> (
+    let type := marks.kind b v - marks.single;
+    let low  := constants.low  b v;
+    let high := constants.high b v;
+    match low + high with
+      | 0 when low = 0 -> packed.clear b d to
+      | _ -> match short_of type low high with
+        | 256 ->
+          steps.literal b v bank.spare to |> encoder.load_float b type d bank.spare
+        | _   -> encoder.short_float b type d (short_of type low high) to
+  )
+
+// The number of a short float, see encoder.lyr, or 256 for any other one.
+let {pub} short_of :=
+  | (type low high : u32) : u32 -> match type with
+    | 0 -> match low % 524288 with
+      | 0 -> short (low / 2147483648) (low / 8388608 % 256 - 124) (low / 524288 % 128)
+      | _ -> 256
+    | _ -> match low + high % 65536 with
+      | 0 when low = 0 ->
+        short (high / 2147483648) (high / 1048576 % 2048 - 1020) (high / 65536 % 128)
+      | _              -> 256
+
+// The last seven bits of n are the last three of the exponent and four of the fraction.
+let short :=
+  | (sign exponent n : u32) : u32 -> match exponent < 8 with
+    | true  -> 128 * sign + n
+    | false -> 256
+
+// The sixteen bytes that stand in the code at a place.
+let {pub} bytes_at :=
+  | (b : bytes) (at d to : u32) : u32 -> (
+    let p := cells.load4 b at;
+    let q := cells.load4 b (at + 4);
+    let r := cells.load4 b (at + 8);
+    let s := cells.load4 b (at + 12);
+    match is_same p q r s with
+      | false -> number b p q d to |> upper b r s d
+      | true  -> match p with
+        | _ when p = q -> spread b 0 p 0 d to
+        | _            -> spread b 1 p q d to
+  )
+
+let is_same :=
+  | (p q r s : u32) : bool -> match p = r with
+    | true  -> q = s
+    | false -> false
+
+// Eight bytes with zeros above them.
+let number :=
+  | (b : bytes) (low high d to : u32) : u32 -> match high with
+    | 0 when low = 0 -> packed.clear b d to
+    | _ ->
+      encoder.literal b bank.spare low high to
+        |> encoder.load_float b 1 d bank.spare
+
+let upper :=
+  | (b : bytes) (low high d to : u32) : u32 -> match high with
+    | 0 when low = 0 -> to
+    | _ ->
+      encoder.literal b bank.spare low high to |> packed.put_word b 3 d 1 bank.spare
+
+// The same word in all lanes, which have 32 bits for type 0 and 64 for type 1. As for a
+// float, some are short.
+let {pub} spread :=
+  | (b : bytes) (type low high d to : u32) : u32 -> match low with
+    | 0 when high = 0          -> packed.clear b d to
+    | 4294967295 when type = 0 -> packed.ones  b d to
+    | _ -> match short_of type low high with
+      | 256 ->
+        encoder.literal b bank.spare low high to
+          |> packed.spread_word b (2 + type) d bank.spare
+      | _   -> packed.short_floats b type d (short_of type low high) to
+
+// Bring a value into a register.
+let {pub} bring :=
+  | (b : bytes) (v d to : u32) : u32 -> match v with
+    | _ when constants.is_known b v -> literal b v d to
+    | _ -> match register b v with
+      | 32 -> fetch b d (tables.spot b v) to
+      | _  -> packed.copy b d (register b v) to
+
+// Find a value in a register. If it has none, bring it into the given one.
+let {pub} in_register :=
+  | (b : bytes) (v given to : u32) : (u32, u32) -> match v with
+    | _ when constants.is_known b v -> (given, literal b v given to)
+    | _ -> match register b v with
+      | 32 -> (given, fetch b given (tables.spot b v) to)
+      | _  -> (register b v, to)
+
+let {pub} both :=
+  | (b : bytes) (x y to : u32) : (u32, u32, u32) -> (
+    let (r, then) := in_register b x first to;
+    let (s, next) := in_register b y second then;
+    (r, s, next)
+  )
+
+// The register in which a value is made, and its way to a slot from there.
+let {pub} target :=
+  | (b : bytes) (v : u32) : u32 -> match register b v with
+    | 32 -> first
+    | _  -> register b v
+
+let {pub} keep :=
+  | (b : bytes) (v d to : u32) : u32 -> match seats.home_of (tables.spot b v) with
+    | registers.nowhere    -> to
+    | registers.register _ -> to
+    | registers.wide     _ -> to
+    | registers.slot     _ -> save b d (tables.spot b v) to
+
+// One step of moves that happen at once, see order.lyr, where one of the two spots is a wide
+// register or a slot for a vector. A register for words can keep what a slot had while a
+// circle turns. Everything else but a vector has 64 bits here.
+let {pub} is_step :=
+  | (b : bytes) (from spot : u32) : bool -> match register_of from with
+    | 32 -> match register_of spot with
+      | 32 -> sizes.is_used b spot + sizes.is_used b from = 4
+      | _  -> true
+    | _  -> true
+
+let {pub} step :=
+  | (b : bytes) (v from spot to : u32) : u32 -> match from with
+    | 0 -> literal b v (register_of spot) to
+    | _ -> match register_of spot with
+      | 32 -> match register_of from with
+        | 32 -> fetch b second from to |> save b second spot
+        | _  -> leave b (register_of from) spot to
+      | _  -> match register_of from with
+        | 32 -> enter b from (register_of spot) to
+        | _  -> packed.copy b (register_of spot) (register_of from) to
+
+let enter :=
+  | (b : bytes) (from d to : u32) : u32 -> match seats.home_of from with
+    | registers.nowhere    -> to
+    | registers.register n -> encoder.load_float b 1 d (bank.register_of n) to
+    | registers.wide     _ -> to
+    | registers.slot     _ -> fetch b d from to
+
+let leave :=
+  | (b : bytes) (x spot to : u32) : u32 -> match seats.home_of spot with
+    | registers.nowhere    -> to
+    | registers.register n -> encoder.float_bits b 1 (bank.register_of n) x to
+    | registers.wide     _ -> to
+    | registers.slot     _ -> save b x spot to
+
+// What a call or a return passes in word n of the frame of the entry. A vector can stand at
+// a place that is no multiple of sixteen, which its instruction does not reach.
+let {pub} hand_over :=
+  | (b : bytes) (v n to : u32) : u32 -> (
+    let (x, next) := in_register b v second to;
+    let k := steps.own_words + n;
+    match marks.kind b v |> seats.is_double with
+      | false -> encoder.store_double b x 29 k next
+      | true  ->
+        encoder.add_number b 1 bank.spare 29 (bank.word * k) next
+          |> packed.store b x bank.spare 0
+  )
+
+let {pub} take_over :=
+  | (b : bytes) (v n to : u32) : u32 -> (
+    let d    := target b v;
+    let k    := steps.own_words + n;
+    let next := match marks.kind b v |> seats.is_double with
+      | false -> encoder.load_double b d 29 k to
+      | true  ->
+        encoder.add_number b 1 bank.spare 29 (bank.word * k) to
+          |> packed.load b d bank.spare 0;
+    keep b v d next
+  )

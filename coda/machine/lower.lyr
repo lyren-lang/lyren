@@ -4,7 +4,8 @@
 // flow.lyr, so most of them follow a block that leads to them.
 //
 // The first inputs, results and operands of calls stand in registers. The others
-// go through words that all functions share, see sizes.lyr.
+// go through words that all functions share, see passing.lyr.
+let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.graph.places
@@ -17,7 +18,13 @@ let env.package.graph.code
 
 let env.package.graph.flow
 
+let env.package.graph.marks
+
 let env.package.arch.bank
+
+let env.package.machine.seats
+
+let env.package.machine.passing
 
 let env.package.machine.tables
 
@@ -47,6 +54,8 @@ let env.package.machine.moves
 
 let env.package.machine.bring
 
+let env.package.arch.wides
+
 let env.package.arch.operations
 
 let env.package.arch.references
@@ -67,7 +76,12 @@ let {pub} exits :=
 
 // Find out what each block of the function needs, before anything is written.
 let {pub} prepare :=
-  | (b : bytes) (at reached : u32) : needs.outcome -> needs.function b at reached
+  | (b : bytes) (at reached : u32) : needs.outcome -> (
+    let _ := match bank.wides with
+      | 0 -> 0
+      | _ -> cells.load b places.value_count |> marks.begin b;
+    needs.function b at reached
+  )
 
 // Write the function at this place, of which so many blocks are reached, and return the
 // place after its code.
@@ -102,58 +116,73 @@ let write_at :=
 let arrive :=
   | (b : bytes) (v count to : u32) : u32 -> (
     let _    := order.begin b;
-    let k    := arrive_from b v 0 count;
+    let _    := arrive_from b v (v + count) passing.nothing;
     let next := moves.settle b to;
-    take_over b (v + k) k count next
+    take_over b v (v + count) passing.nothing next
   )
 
-// Return how many values have come in registers.
 let arrive_from :=
-  | (b : bytes) (v k count : u32) : u32 -> match k with
-    | _ when k = count        -> k
-    | _ when k = bank.passing -> k
+  | (b : bytes) (v stop taken : u32) : u32 -> match v with
+    | _ when v = stop -> 0
     | _ -> (
-      let _ := tables.spot b v |> order.add b (k + 1) v;
-      arrive_from b (v + 1) (k + 1) count
+      let (from, more) := passing.of_value b v taken;
+      let _ := match from with
+        | passing.in_spot   spot -> tables.spot b v |> order.add b spot v
+        | passing.in_memory _    -> 0;
+      arrive_from b (v + 1) stop more
     )
 
 let take_over :=
-  | (b : bytes) (v k count to : u32) : u32 -> match k with
-    | _ when k = count -> to
+  | (b : bytes) (v stop taken to : u32) : u32 -> match v with
+    | _ when v = stop -> to
     | _ -> (
-      let next := match tables.spot b v with
-        | 0 -> to
-        | _ -> (
-          let d := bring.target b v;
-          steps.take_over b k d to |> bring.keep b v d
-        );
-      take_over b (v + 1) (k + 1) count next
+      let (from, more) := passing.of_value b v taken;
+      let next := match from with
+        | passing.in_spot   _ -> to
+        | passing.in_memory n -> take_one b v n to;
+      take_over b (v + 1) stop more next
     )
+
+let take_one :=
+  | (b : bytes) (v n to : u32) : u32 -> match tables.spot b v with
+    | 0 -> to
+    | _ -> match marks.kind b v |> seats.is_wide with
+      | true  -> wides.take_over b v n to
+      | false -> (
+        let d := bring.target b v;
+        steps.take_over b (bank.passing + n) d to |> bring.keep b v d
+      )
 
 // Pass the values of a list. Those without a register go first, while all
 // values are still in their spots.
 let pass :=
   | (b : bytes) (list to : u32) : u32 -> (
     let _    := order.begin b;
-    let next := pass_from b (list + 2) (code.after_list b list) 0 to;
+    let next := pass_from b (list + 2) (code.after_list b list) passing.nothing to;
     moves.settle b next
   )
 
 let pass_from :=
-  | (b : bytes) (at stop k to : u32) : u32 -> match at with
+  | (b : bytes) (at stop taken to : u32) : u32 -> match at with
     | _ when at = stop -> to
     | _ -> (
-      let v    := cells.load b at;
-      let next := match k with
-        | _ when k < bank.passing -> (
-          let _ := order.add b (tables.spot b v) v (k + 1);
+      let v := cells.load b at;
+      let (place, more) := passing.of_value b v taken;
+      let next := match place with
+        | passing.in_spot spot -> (
+          let _ := order.add b (tables.spot b v) v spot;
           to
         )
-        | _ -> (
-          let (x, there) := bring.value b v bank.spare to;
-          steps.hand_over b k x there
-        );
-      pass_from b (at + 2) stop (k + 1) next
+        | passing.in_memory n  -> pass_one b v n to;
+      pass_from b (at + 2) stop more next
+    )
+
+let pass_one :=
+  | (b : bytes) (v n to : u32) : u32 -> match marks.kind b v |> seats.is_wide with
+    | true  -> wides.hand_over b v n to
+    | false -> (
+      let (x, next) := bring.value b v bank.spare to;
+      steps.hand_over b (bank.passing + n) x next
     )
 
 let blocks :=
@@ -188,7 +217,7 @@ let body :=
           | words.calling     -> call b at v to
           | words.acting      -> actions.instruction b at v to
           | words.charging    -> actions.charge b at to
-          | words.on_vectors  -> to
+          | words.on_vectors  -> compute.instruction b at v to
           | words.on_floats   -> compute.instruction b at v to
           | words.referring   -> compute.instruction b at v to
           | words.calling_ref -> call_through b at v to

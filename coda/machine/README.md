@@ -21,8 +21,10 @@ are, and which of them a call may change.
 A processor can also have wide registers, where [floats](../graph/floats.md) and
 [vectors](../graph/vectors.md) live. A call may change all of them. A vector takes a slot of
 16 bytes, and these are counted from the last one down. A slot keeps its width for a whole
-function. Only [x86-64](../arch/x64/README.md#floats-and-vectors) names such registers so
-far. For the others a float is a word like any other, and they refuse a vector.
+function. [x86-64](../arch/x64/README.md#floats-and-vectors) and
+[aarch64](../arch/aarch64/README.md#floats-and-vectors) name such registers. The others get
+[wideless.lyr](wideless.lyr) for them: a float is a word like any other there, and they
+refuse a vector.
 [seats.lyr](seats.lyr) says what a spot stands for, and [passing.lyr](passing.lyr) where a
 call puts what it passes: words and wide values each take the first registers of their kind.
 
@@ -104,7 +106,7 @@ have no spot, since they are literals that no instruction needs in a register.
 | `P...`, `G...` | 1 | The [refusal](../graph/README.md#refusals) of the module |
 | `W...` | 1 | The witness refused the spots of a function |
 | `unsupported size` | 1 | The module [costs](#several-runs) more than 33,000,000, or a function has more than 12,288 entries in its lists |
-| `unsupported number of slots` | 1 | More than 222 values of a function need a slot at once |
+| `unsupported number of slots` | 1 | More than 200 values of a function need a slot at once, where a vector counts twice. The other processors have 222 slots |
 
 Lines of earlier functions can stand before a refusal.
 
@@ -323,6 +325,7 @@ of the program. The last two also import its
 | [registers/registers.lyr](registers/registers.lyr) | Registers and slots as sums, in the full dialect |
 | [seats.lyr](seats.lyr) | What a spot stands for on this processor |
 | [passing.lyr](passing.lyr) | Where a call, a return or a tail call puts each value |
+| [wideless.lyr](wideless.lyr) | What the others import as `wides` for a processor without wide registers |
 | [operands.lyr](operands.lyr) | The values that an instruction or an ending uses |
 | [tables.lyr](tables.lyr) | Where the lowerer keeps what it knows |
 | [constants.lyr](constants.lyr) | Where a value is defined, and its number if it is a literal |

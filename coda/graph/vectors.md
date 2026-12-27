@@ -4,8 +4,8 @@
 
 The type `v128` has 128 bits. An operation says how it divides them into lanes. This is the
 part of the step [F5](../.x/spec/vectors.md) that the package has: the verifier, the
-interpreter, the passes, the [compilers for WebAssembly](#in-webassembly) and the lowerer
-for [x86-64](#on-x86-64) know it. The [other lowerers](#the-other-tools) do not yet.
+interpreter, the passes, the [compilers for WebAssembly](#in-webassembly) and the lowerers
+for [x86-64 and aarch64](#on-x86-64-and-aarch64) know it. The [other lowerers](#the-other-tools) do not yet.
 
 ```json
 {"version":1,"memory":1,"exports":["sum"],"functions":[
@@ -127,7 +127,7 @@ instead, so that a loop does not do it in each round. That needs a NaN that arit
 made on every way there, since one from the memory may have other bits that count. A number
 alone and a lane follow the same rule.
 
-## On x86-64
+## On x86-64 and aarch64
 
 `//coda/targets:x64_linux` keeps a vector in one of 14 registers `xmm` or in a slot of 16
 bytes, and floats live in the same registers. It takes no more than SSE2, which each
@@ -135,17 +135,22 @@ processor of this kind has. The [lowerer](../arch/x64/README.md#floats-and-vecto
 which operations need more than one instruction. Among them are a shuffle that moves single
 bytes, and products and comparisons of `i64`.
 
+The lowerers for aarch64, on macOS, on Linux and for C, have
+[21 registers](../arch/aarch64/README.md#floats-and-vectors) for both and take the vectors
+that each such processor has. There most operations are one instruction, and no NaN needs a
+repair.
+
 ## The other tools
 
 | Tool | Answer |
 | --- | --- |
-| `aarch64_macos`, `exports`, the lowerer for a board and those for Linux but `x64_linux` | `unsupported vector` for a module that names `v128` or has an operation on vectors, also in a function that nothing calls |
+| The lowerer for a board, and those for riscv64, loongarch64, ppc64le and s390x | `unsupported vector` for a module that names `v128` or has an operation on vectors, also in a function that nothing calls |
 | `narrow` | The same |
 
 They ask [kinds.lyr](kinds.lyr) behind the verifier. Whoever teaches a lowerer vectors drops
 that question there, names the registers for them in its `bank`, and gives the form
 `words.on_vectors` an answer in its code. The
-[proposal](../.x/spec/vectors.md#5-lowering) names the instructions of x86-64 and aarch64.
+[proposal](../.x/spec/vectors.md#5-lowering) says what is planned for the others.
 
 ## What is not there
 

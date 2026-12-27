@@ -28,7 +28,8 @@ order the moves and close the branches. They ask a processor three questions.
 | --- | --- | --- |
 | `bank` | `last_free` | Spots 1 to this one are registers that a call may change |
 | | `word` | How many bytes a register has, and so a word of the frame |
-| | `passing` | How many inputs, results and operands of a call have a register. They have spots 1, 2 and so on |
+| | `passing` | How many words among the inputs, results and operands of a call have a register. They have spots 1, 2 and so on |
+| | `first_wide`, `wides` | The spot of the first [wide register](../machine/README.md#where-values-live) and how many there are, or two zeros |
 | | `first_kept`, `last_kept` | The spots of the registers that a function has to restore. None is above 32 |
 | | `register_of` | The number of the register behind a spot |
 | | `keeper` | A spot for no value. Moves that form a circle keep one there |
@@ -62,7 +63,8 @@ use the same names for the same work.
 | `ranges` | The [routines](../machine/README.md#ranges-of-the-memory) for `copy` and `fill`, and where their operands come. riscv64, loongarch64 and ppc64le pass on the [shared ones](../machine/ranges.lyr) |
 | `linux`, `macos`, `board` | What this system has to know about the processor. For Linux that includes `bring`, which copies the [start data](../system/README.md#start-data). A processor without such a file has no programs for the system |
 | `bridges` | For Linux: the code between a call of an [import](../system/README.md#imports) and the system. All six processors for Linux have it |
-| `floats` | [Floats](../graph/floats.md): `must_fit` looks for what the processor cannot do, and `instruction` writes an operation. [aarch64](aarch64/README.md#floats) and [x86-64](x64/README.md#floats-and-vectors) have a file of their own. The other processors for Linux pass on the [shared one](../machine/floats.lyr). The Cortex-M3 has [no such instruction](thumbv7m/README.md#floats), so it passes on the names of [floatless.lyr](../machine/floatless.lyr) and refuses the module |
+| `floats` | [Floats](../graph/floats.md): `must_fit` looks for what the processor cannot do, and `instruction` writes an operation. [aarch64](aarch64/README.md#floats-and-vectors) and [x86-64](x64/README.md#floats-and-vectors) have a file of their own. The other processors for Linux pass on the [shared one](../machine/floats.lyr). The Cortex-M3 has [no such instruction](thumbv7m/README.md#floats), so it passes on the names of [floatless.lyr](../machine/floatless.lyr) and refuses the module. `on_vectors` writes an operation on [vectors](../graph/vectors.md), if there are registers for them |
+| `wides` | Moves of [floats and vectors](../machine/README.md#where-values-live) between their own registers, slots and the words of a call. A processor without such registers passes on [wideless.lyr](../machine/wideless.lyr) |
 | `scalars` | The steps that the shared `floats` asks for: bring bits into a float register, compute there, and take a result out again. `begin` sets how a program rounds |
 | `references` | [References to functions](../graph/references.md#on-a-processor): the address of a function, and a call and a jump to one. All processors for Linux and macOS have them. The Cortex-M3 passes on the names of [referenceless.lyr](../machine/referenceless.lyr), and `must_fit` of its `floats` refuses the module |
 | `atomics` | [Atomic forms](../graph/atomics.md#on-a-processor). All processors for Linux and macOS have them. The Cortex-M3 passes on the name of [atomicless.lyr](../machine/atomicless.lyr), and `must_fit` of its `floats` refuses the module |

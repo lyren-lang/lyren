@@ -4,8 +4,9 @@
 [Wasm](wasm.md)
 
 Status: sections 1 and 2 are in main. The [graph package](../../graph/vectors.md) reads,
-verifies, runs and optimizes these forms and compiles them for WebAssembly, and the lowerer
-for [x86-64](../../arch/x64/README.md#floats-and-vectors) has them. Section 5 is a plan for
+verifies, runs and optimizes these forms and compiles them for WebAssembly, and the lowerers
+for [x86-64](../../arch/x64/README.md#floats-and-vectors) and
+[aarch64](../../arch/aarch64/README.md#floats-and-vectors) have them. Section 5 is a plan for
 the others. Section 3 holds for [`next_coda`][next_coda]. Section 4 is proposed, and
 no tool reads `feature` or `needs`. Lyren has [vectors][l43] and asks for a
 [checked test][l35] in front of code that needs more than the target promises.

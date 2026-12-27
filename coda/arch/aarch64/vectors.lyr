@@ -1,0 +1,250 @@
+// Operations on vectors for aarch64. Every such processor has these instructions, and most
+// operations are one of them. The results go to a register of their own, so an operand
+// needs no copy.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.lanes
+
+let env.package.graph.code
+
+let env.package.arch.bank
+
+let env.package.machine.tables
+
+let env.package.machine.constants
+
+let env.package.machine.bring
+
+let env.package.arch.encoder
+
+let env.package.arch.packed
+
+let env.package.arch.wides
+
+let env.package.arch.shuffles
+
+let first  := wides.first
+
+let second := wides.second
+
+let third  := wides.third
+
+let {pub} instruction :=
+  | (b : bytes) (at v to : u32) : u32 -> match tables.spot b v with
+    | 0 -> to
+    | _ -> compute b at v to
+
+// The numbers are those of lanes.lyr. All others have two vectors or more.
+let compute :=
+  | (b : bytes) (at v to : u32) : u32 -> (
+    let shape := code.shape b at;
+    let start := code.first_vector b at;
+    let x     := cells.load b start;
+    let y     := cells.load b (start + 2);
+    match code.operation b at with
+      | 97 -> (
+        let d := wides.target b v;
+        wides.bytes_at b (at + 2) d to |> wides.keep b v d
+      )
+      | 72 -> splat b shape x v to
+      | 73 -> lane b shape (code.lane b at) x v to
+      | 74 -> (
+        let d := wides.target b v;
+        set_lane b shape (code.lane b at) x y d to |> wides.keep b v d
+      )
+      | 86 -> shift b packed.to_left         shape x y v to
+      | 87 -> shift b packed.to_right        shape x y v to
+      | 88 -> shift b packed.signed_to_right shape x y v to
+      | 96 -> (
+        let d := bring.target b v;
+        let (r, next) := wides.in_register b x first to;
+        collect b (shape - shape / 4 * 2) r d next |> bring.keep b v d
+      )
+      | 80 -> (
+        let d := wides.target b v;
+        let (r, next) := wides.in_register b x first to;
+        packed.on_one b (packed.on_lanes packed.root shape) d r next
+          |> wides.keep b v d
+      )
+      | _  -> (
+        let d := wides.target b v;
+        let (r, s, next) := wides.both b x y to;
+        combine b at shape r s d next |> wides.keep b v d
+      )
+  )
+
+// The operations on two vectors, which are in the registers r and s now.
+let combine :=
+  | (b : bytes) (at shape r s d to : u32) : u32 ->
+    match code.operation b at |> lanes.operation_of with
+      | lanes.shuffle -> shuffles.make b (at + 2) r s d to
+      | lanes.vadd    -> either b shape packed.add packed.float_add r s d to
+      | lanes.vsub    -> either b shape packed.sub packed.float_sub r s d to
+      | lanes.vmul    -> match shape with
+        | 3 -> product b 0 r s d to |> product b 1 r s d
+        | _ -> either b shape packed.mul packed.float_mul r s d to
+      | lanes.vdiv    -> each b shape packed.float_div r s d to
+      | lanes.vfmin   -> chosen b shape r s r s d to
+      | lanes.vfmax   -> chosen b shape s r r s d to
+      | lanes.vand    -> packed.compute b packed.and d r s to
+      | lanes.vor     -> packed.compute b packed.or  d r s to
+      | lanes.vxor    -> packed.compute b packed.xor d r s to
+      | lanes.veq     -> each b shape packed.equal       r s d to
+      | lanes.vlt_u   -> each b shape packed.above       s r d to
+      | lanes.vlt_s   -> each b shape packed.greater     s r d to
+      | lanes.vfeq    -> each b shape packed.float_equal r s d to
+      | lanes.vflt    -> each b shape packed.float_above s r d to
+      | lanes.vfle    -> each b shape packed.float_at_least s r d to
+      | lanes.vselect -> (
+        let w := code.first_vector b at + 4 |> cells.load b;
+        let (q, next) := wides.in_register b w third to;
+        select b r s q d next
+      )
+      | lanes.literal -> to
+      | lanes.splat   -> to
+      | lanes.lane    -> to
+      | lanes.set_lane -> to
+      | lanes.vsqrt    -> to
+      | lanes.vshl     -> to
+      | lanes.vshr_u   -> to
+      | lanes.vshr_s   -> to
+      | lanes.vbits    -> to
+
+let each :=
+  | (b : bytes) (shape op r s d to : u32) : u32 ->
+    packed.compute b (packed.on_lanes op shape) d r s to
+
+let either :=
+  | (b : bytes) (shape on_words on_floats r s d to : u32) : u32 ->
+    match lanes.is_floating shape with
+      | true  -> each b shape on_floats r s d to
+      | false -> each b shape on_words  r s d to
+
+// No instruction multiplies lanes of 64 bits. A lane is read before the same one is written.
+let product :=
+  | (b : bytes) (k r s d to : u32) : u32 ->
+    packed.take_word b 3 bank.spare r k to
+      |> packed.take_word b 3 bank.other s k
+      |> encoder.operation b words.mul 1 bank.spare bank.spare bank.other
+      |> packed.put_word b 3 d k bank.spare
+
+// The lanes of s where p is above q, and those of r elsewhere. So r is the result where one
+// of both is a NaN.
+let chosen :=
+  | (b : bytes) (shape p q r s d to : u32) : u32 ->
+    each b shape packed.float_above p q third to |> select b third s r d
+
+// The bits of r where the mask m has ones, and those of s elsewhere. Each instruction for
+// this writes over one of the three.
+let select :=
+  | (b : bytes) (m r s d to : u32) : u32 -> match d with
+    | _ when d = r -> packed.compute b packed.put_elsewhere d s m to
+    | _ when d = s -> packed.compute b packed.put_where     d r m to
+    | _            -> packed.copy b d m to |> packed.compute b packed.choose d r s
+
+let splat :=
+  | (b : bytes) (shape x v to : u32) : u32 -> (
+    let d := wides.target b v;
+    to_all b shape x d to |> wides.keep b v d
+  )
+
+let to_all :=
+  | (b : bytes) (shape x d to : u32) : u32 -> match shape with
+    | _ when is_constant b shape x ->
+      wides.spread b (shape % 2) (constants.low b x) (constants.high b x) d to
+    | _ -> match lanes.is_floating shape with
+      | true  -> (
+        let (r, next) := wides.in_register b x first to;
+        packed.spread b shape d r 0 next
+      )
+      | false -> (
+        let (n, next) := bring.value b x bank.spare to;
+        packed.spread_word b shape d n next
+      )
+
+// Whether all lanes get a number that a program knows, and have 32 or 64 bits.
+let is_constant :=
+  | (b : bytes) (shape x : u32) : bool -> match shape < 2 with
+    | true  -> false
+    | false -> constants.is_known b x
+
+let lane :=
+  | (b : bytes) (shape k x v to : u32) : u32 -> (
+    let (r, next) := wides.in_register b x first to;
+    match lanes.is_floating shape with
+      | true  -> (
+        let d := wides.target b v;
+        packed.alone b shape d r k next |> wides.keep b v d
+      )
+      | false -> (
+        let d := bring.target b v;
+        packed.take_word b shape d r k next |> bring.keep b v d
+      )
+  )
+
+let set_lane :=
+  | (b : bytes) (shape k x y d to : u32) : u32 -> match lanes.is_floating shape with
+    | true  -> (
+      let (s, then) := wides.in_register b y second to;
+      let (from, next) := match s with
+        | _ when s = d -> (second, packed.copy b second s then)
+        | _            -> (s, then);
+      wides.bring b x d next |> packed.put_lane b shape d k from 0
+    )
+    | false -> (
+      let (n, next) := bring.value b y bank.spare to;
+      wides.bring b x d next |> packed.put_word b shape d k n
+    )
+
+// The number of a shift counts modulo the width of a lane. If it is not known, all lanes of
+// a register get it.
+let shift :=
+  | (b : bytes) (way shape x y v to : u32) : u32 -> (
+    let d     := wides.target b v;
+    let width := 8 * lanes.lane_bytes shape;
+    let (r, then) := wides.in_register b x first to;
+    let done := match constants.is_known b y with
+      | true  -> packed.shift b way shape d r (constants.low b y % width) then
+      | false -> (
+        let (n, next) := bring.value b y bank.spare then;
+        let op := match way with
+          | _ when way = packed.signed_to_right -> packed.shift_signed
+          | _                                   -> packed.shift_word;
+        encoder.keep_bits b 0 bank.spare n (3 + shape) next
+          |> below_zero b way
+          |> packed.spread_word b shape second bank.spare
+          |> each b shape op r second d
+      );
+    wides.keep b v d done
+  )
+
+let below_zero :=
+  | (b : bytes) (way to : u32) : u32 -> match way with
+    | _ when way = packed.to_left -> to
+    | _ -> encoder.operation b words.sub 1 bank.spare 31 bank.spare to
+
+// The highest bit of each lane, those of the lower lanes first. Each half of the register
+// collects its own in its lowest byte.
+let collect :=
+  | (b : bytes) (shape r d to : u32) : u32 -> (
+    let last := 8 * lanes.lane_bytes shape - 1;
+    packed.shift b packed.to_right shape second r last to
+      |> gather b (shape + 1) last
+      |> packed.take_word b 0 bank.other second 0
+      |> packed.take_word b 0 d second 8
+      |> encoder.add_shifted b d bank.other d (lanes.lane_count shape / 2)
+  )
+
+// Two lanes become one of twice the width, and the bits of the upper one come right above
+// those of the lower one.
+let gather :=
+  | (b : bytes) (shape n to : u32) : u32 -> match shape with
+    | 4 -> to
+    | _ ->
+      packed.shift b packed.to_right_on shape second second n to
+        |> gather b (shape + 1) (2 * n)

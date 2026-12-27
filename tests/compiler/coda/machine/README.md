@@ -62,7 +62,8 @@ function. The assembly was written from the meaning of the request. The code com
 an assembler: Apple clang 17.0.0, and GNU as 2.42 for the five others. GNU as 2.38 gave the
 codes for floats and for calls through an address on aarch64 and x86-64, and GNU as 2.42 those of the others. It also gave
 those of the accesses of two bytes, of the loads and stores with an address in a register
-and of `rep movsb` and `rep stosb`. The suite needs no
+and of `rep movsb` and `rep stosb`. The codes for whole v registers of aarch64 are those of
+`llvm-mc` 18.1.3. The suite needs no
 assembler. To compare the last two columns again on macOS, print both and look for a
 difference:
 
@@ -169,6 +170,9 @@ toward zero, loses subnormal numbers and has one NaN for all. The model stops if
 computes with a float before it has set its own way, and if it returns or calls a function of
 the system without giving that back. It hands on the bits of a NaN, as the processor does
 if the code has not asked for one NaN, and stops at a conversion to a word that does not have the number.
+It keeps the lower eight bytes of a v register, which is all that a float needs, and knows no
+[vectors](../../../../coda/graph/vectors.md). Those run in the
+[suite for Linux](../linux/README.md) on aarch64.
 
 The model has one thread, so a fence does nothing. Every other `stlxr` fails, as if somebody
 else had written to the word, and the code has to try again. The largest memory has no room

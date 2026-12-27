@@ -1,0 +1,157 @@
+// A shuffle on aarch64. One instruction makes most of them. Any other one that moves groups
+// of four bytes puts them into their places one by one, and what is left looks each byte up.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.lanes
+
+let env.package.arch.packed
+
+let env.package.arch.wides
+
+// The result of x and y comes into d. The place has a byte for each of its bytes, which is
+// the number of one in x or, from 16 on, in y. If both are one register, 16 numbers are
+// enough.
+let {pub} make :=
+  | (b : bytes) (at x y d to : u32) : u32 -> (
+    let count := match x with
+      | _ when x = y -> 16
+      | _            -> 32;
+    let k := get (b, at) % count;
+    match is_run b at count k 1 16 with
+      | false -> search b at count 0 x y d to
+      | true  -> match k with
+        | 0             -> packed.copy b d x to
+        | 16            -> packed.copy b d y to
+        | _ when k < 16 -> packed.from_byte b d x y k to
+        | _             -> packed.from_byte b d y x (k - 16) to
+  )
+
+// Whether the bytes from byte n on follow byte k of x and y in their order.
+let is_run :=
+  | (b : bytes) (at count k n stop : u32) : bool -> match n with
+    | _ when n = stop -> true
+    | _ when get (b, at + n) % count = (k + n) % count ->
+      is_run b at count k (n + 1) stop
+    | _                                                -> false
+
+// Try the ways to move lanes of one shape, from the longest lanes on. The last bit of n says
+// whether x and y change sides, and the three in front of it are the way.
+let search :=
+  | (b : bytes) (at count n x y d to : u32) : u32 -> (
+    let shape := 3 - n / 16;
+    let way   := n / 2 % 8;
+    match n with
+      | 64 -> one_by_one b at count x y d to
+      | _ when is_way b at count shape way (16 * (n % 2)) 0 -> match n % 2 with
+        | 0 -> move b at shape way x y d to
+        | _ -> move b at shape way y x d to
+      | _ -> search b at count (n + 1) x y d to
+  )
+
+let is_way :=
+  | (b : bytes) (at count shape way side n : u32) : bool -> (
+    let wide := lanes.lane_bytes shape;
+    let from := lane_for b at shape way (n / wide);
+    let k    := wide * from + n % wide + side;
+    match n with
+      | 16 -> true
+      | _ when get (b, at + n) % count = k % count ->
+        is_way b at count shape way side (n + 1)
+      | _                                          -> false
+  )
+
+// The lane that comes to lane i, where those of the second register follow the ones of the
+// first.
+let lane_for :=
+  | (b : bytes) (at shape way i : u32) : u32 -> (
+    let many := lanes.lane_count shape;
+    let half := many / 2;
+    match way with
+      | 0 -> i / 2 + many * (i % 2)
+      | 1 -> i / 2 + many * (i % 2) + half
+      | 2 -> 2 * i
+      | 3 -> 2 * i + 1
+      | 4 -> i - i % 2 + many * (i % 2)
+      | 5 -> i - i % 2 + many * (i % 2) + 1
+      | 6 -> i / half * half + (half - 1 - i % half)
+      | _ -> first_lane b at shape
+  )
+
+let first_lane :=
+  | (b : bytes) (at shape : u32) : u32 -> get (b, at) % 16 / lanes.lane_bytes shape
+
+let move :=
+  | (b : bytes) (at shape way x y d to : u32) : u32 -> match way with
+    | 0 -> two b packed.zip shape d x y to
+    | 1 -> two b (packed.zip + packed.upper) shape d x y to
+    | 2 -> two b packed.unzip shape d x y to
+    | 3 -> two b (packed.unzip + packed.upper) shape d x y to
+    | 4 -> two b packed.cross shape d x y to
+    | 5 -> two b (packed.cross + packed.upper) shape d x y to
+    | 6 -> packed.on_one b (packed.on_lanes packed.turn shape) d x to
+    | _ -> packed.spread b shape d x (first_lane b at shape) to
+
+let two :=
+  | (b : bytes) (op shape d x y to : u32) : u32 ->
+    packed.compute b (packed.on_lanes op shape) d x y to
+
+// Start with the vector that has more of its groups in their places already.
+let one_by_one :=
+  | (b : bytes) (at count x y d to : u32) : u32 -> (
+    let in_x := in_place b at count 0  0 0;
+    let in_y := in_place b at count 16 0 0;
+    match in_x with
+      | _ when 4 < in_x -> look_up b at x y d to
+      | _ -> (
+        let r := match d with
+          | _ when d = x -> wides.third
+          | _ when d = y -> wides.third
+          | _            -> d;
+        let next := match in_x < in_y with
+          | true  -> packed.copy b r y to |> fill b at count 16 0 x y r
+          | false -> packed.copy b r x to |> fill b at count 0  0 x y r;
+        packed.copy b d r next
+      )
+  )
+
+// How many groups are at their own places in the vector whose first byte has this number,
+// or more than all if four bytes are no group.
+let in_place :=
+  | (b : bytes) (at count side n found : u32) : u32 -> match n with
+    | 16 -> found
+    | _  -> (
+      let k := get (b, at + n) % count;
+      match is_group b (at + n) count k with
+        | false -> 5
+        | true  -> match k with
+          | _ when k = side + n -> in_place b at count side (n + 4) (found + 1)
+          | _                   -> in_place b at count side (n + 4) found
+    )
+
+let is_group :=
+  | (b : bytes) (at count k : u32) : bool -> match k % 4 with
+    | 0 -> is_run b at count k 1 4
+    | _ -> false
+
+let fill :=
+  | (b : bytes) (at count side n x y r to : u32) : u32 -> (
+    let k := get (b, at + n) % count;
+    match n with
+      | 16 -> to
+      | _  -> (
+        let next := match k with
+          | _ when k = side + n -> to
+          | _ when k < 16       -> packed.put_lane b 2 r (n / 4) x (k / 4) to
+          | _                   -> packed.put_lane b 2 r (n / 4) y (k / 4 - 4) to;
+        fill b at count side (n + 4) x y r next
+      )
+  )
+
+// The instruction reads two registers that follow each other.
+let look_up :=
+  | (b : bytes) (at x y d to : u32) : u32 ->
+    packed.copy b wides.first x to
+      |> packed.copy b wides.second y
+      |> wides.bytes_at b at wides.third
+      |> packed.look_up b d wides.first wides.third

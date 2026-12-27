@@ -1,13 +1,18 @@
 // What a bridge does before foreign code runs, for Linux and for C. The inputs of an
-// import come in x0 and so on, and behind them in the frame of the entry.
+// import come in x0 and so on, floats in v0 and so on, and behind both in the frame of the
+// entry.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.graph.words
 
+let env.package.graph.code
+
 let env.package.arch.bank
 
 let env.package.machine.tables
+
+let env.package.machine.passing
 
 let env.package.machine.foreign
 
@@ -48,11 +53,19 @@ let {pub} close :=
 // No input comes in this register, nor in the other two of the lowerer.
 let limit := 15
 
-// Find input k in a register, which is its own or the given one.
+// Find input k in a register for words, which is its own or the given one. A float comes
+// there with all bits that its register has.
 let input :=
-  | (b : bytes) (k given to : u32) : (u32, u32) -> match k < bank.passing with
-    | true  -> (bank.register_of (k + 1), to)
-    | false -> (given, steps.take_over b k given to)
+  | (b : bytes) (at k given to : u32) : (u32, u32) ->
+    match passing.of_input b (code.inputs b at) k with
+      | passing.in_memory n  ->
+        (given, steps.take_over b (bank.passing + n) given to)
+      | passing.in_spot spot -> match spot < bank.first_wide with
+        | true  -> (bank.register_of spot, to)
+        | false -> (
+          let x := spot - bank.first_wide |> bank.wide_of;
+          (given, encoder.float_bits b 1 given x to)
+        )
 
 // Trap if a range is not in the memory.
 let {pub} must_fit :=
@@ -60,7 +73,7 @@ let {pub} must_fit :=
     | _ when k = count -> to
     | _ -> (
       let next := match foreign.form_of b at k with
-        | foreign.range      -> inside b (foreign.limit_of b at k) k to
+        | foreign.range      -> inside b at (foreign.limit_of b at k) k to
         | foreign.whole      -> to
         | foreign.signed   _ -> to
         | foreign.unsigned _ -> to
@@ -71,18 +84,18 @@ let {pub} must_fit :=
 
 // An i32 has zeros above it, so 64 bits are right for both types.
 let inside :=
-  | (b : bytes) (it : foreign.limit) (k to : u32) : u32 -> match it with
+  | (b : bytes) (at : u32) (it : foreign.limit) (k to : u32) : u32 -> match it with
     | foreign.never -> jumps.to_known b branches.jump tables.trap to
     | foreign.start last -> (
-      let (x, next) := input b k bank.spare to;
+      let (x, next) := input b at k bank.spare to;
       at_most b x last 0 next
     )
     | foreign.scaled (length, most, scale) -> (
-      let (n, then) := input b length bank.other to;
+      let (n, then) := input b at length bank.other to;
       let total := at_most b n most 0 then
         |> encoder.literal b limit scale 0
         |> encoder.operation b words.mul 1 bank.other n limit;
-      let (x, next) := input b k bank.spare total;
+      let (x, next) := input b at k bank.spare total;
       let (low, high) := memory_size b;
       encoder.add b 1 bank.other bank.other x next |> at_most b bank.other low high
     )
@@ -98,7 +111,7 @@ let save :=
   | (b : bytes) (at k count j to : u32) : u32 -> match k with
     | _ when k = count -> to
     | _ when foreign.is_seen b at k -> (
-      let (x, there) := input b k bank.spare to;
+      let (x, there) := input b at k bank.spare to;
       let (y, next)  := foreign.form_of b at k |> prepared b x there;
       encoder.store b y encoder.stack j next |> save b at (k + 1) count (j + 1)
     )
