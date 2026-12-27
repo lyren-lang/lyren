@@ -31,8 +31,10 @@ words of negative numbers, `signed_sum` adds one to the greatest number, and
 `signed_least` negates the least one. [web.lyr](../../../lyren/std/proof/web.lyr) and its
 programs come last.
 
-Three more processes check the [rules of the optimizer](../../../coda/rules/README.md)
-behind all laws of words, and eight [rewrites](../../dependent/rules/) that are wrong:
+Seven more processes check the [rules of the optimizer](../../../coda/rules/README.md)
+behind the laws of words, and 13 [rewrites](../../dependent/rules/) that are wrong. The
+texts of a process have room for 64 KiB together, so the replay leaves the comments of laws
+and rules out and each space that keeps no two words apart.
 
 | Rewrite | What is wrong |
 | --- | --- |
@@ -43,9 +45,18 @@ behind all laws of words, and eight [rewrites](../../dependent/rules/) that are 
 | `seventh_short` | A factor for `x / 7` that is too far from 2^34 / 7 |
 | `half_long`, `right_wide` | A half that is a whole word |
 | `full_turn` | A shift by the width as a product |
+| `sign_lost` | `shr_s` as `shr_u` for a word that can have the sign |
+| `sign_past` | The bits of the sign by a count of 32 |
+| `sign_rises` | x as a lower bound of `x shr_s n` without the sign |
+| `halved_up` | `shr_s` by 1 as a division by 2, which gives -3 for -7 |
+| `wide_rest` | 32 less the count for the bits that go from one half to the other |
 
-`third`, `seventh` and `gauss` are uses that hold. The answers of the four processes are
-in answers.txt, remainders.txt, sums.txt and halves.txt.
+`third`, `seventh`, `gauss`, `signed_byte`, `signed_lane`, `halved_down` and `wide_pair` are
+uses that hold. The answers of the seven processes are in answers.txt, remainders.txt,
+sums.txt, halves.txt, signed.txt, lanes.txt and wide.txt. The last two have no laws of
+signed numbers, since the shift on halves needs the room. The last one uses about 93% of
+its [budget](../../../lyren/compiler/dependent/requests.md#answers) of instructions and
+leaves about 6 KiB for more text.
 
 Each of these changes made the suite fail:
 

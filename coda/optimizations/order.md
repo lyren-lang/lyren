@@ -17,8 +17,8 @@ of step 1. Of step 2 they do S1, S2, S4, S5 and I1 for small leaves, of step 3
 C1 to C3, and C4 and K1 for conditions with literals, of step 4 the self calls
 of C9 and the tail calls that are the only ones, and of step 7 the intervals inside one
 function (S7, S12). The suite runs every rule on all 8-bit inputs. The rules
-on values have a [proof for every width](../rules/README.md), but those with `shr_s`, on
-intervals and on the graph of blocks do not [yet](../rules/README.md#not-yet). Step 6
+on values have a [proof for every width](../rules/README.md), but those on intervals and
+on the graph of blocks do not [yet](../rules/README.md#not-yet). Step 6
 [has aarch64](../arch/aarch64/README.md) and [x86-64](../arch/x64/README.md) with a witness for
 the registers, up to whole programs. The rules for choosing instructions are open.
 

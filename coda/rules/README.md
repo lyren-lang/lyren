@@ -20,10 +20,24 @@ The laws of [machine words](../../lyren/std/proof/README.md#laws-of-machine-word
 first, then words.lyr, one file of rules and what uses them:
 
 ```sh
-cat lyren/std/proof/{numbers,words,bits,signed}.lyr coda/rules/words.lyr \
-  coda/rules/halves.lyr > unit.lyr
+cat lyren/std/proof/{numbers,words,bits,signed}.lyr \
+  coda/rules/{words,shifts,signed_shifts,signed_numbers}.lyr |
+  sed 's/^ *//; /^\/\//d; s/ *\([(),|+*]\) */\1/g' > unit.lyr
 lyr check --dependent unit.lyr
 ```
+
+A source has room for 64 KiB, so `sed` takes out the comments and the spaces that keep no two
+words apart. [fold.lyr](fold.lyr), [shorter.lyr](shorter.lyr), [division.lyr](division.lyr),
+[remainders.lyr](remainders.lyr) and [sums.lyr](sums.lyr) need words.lyr alone. The others
+need [shifts.lyr](shifts.lyr) behind it and then:
+
+| File | Also needs |
+| --- | --- |
+| [halves.lyr](halves.lyr), [signed_shifts.lyr](signed_shifts.lyr) | Nothing |
+| [half_shifts.lyr](half_shifts.lyr) | halves.lyr |
+| [signed_numbers.lyr](signed_numbers.lyr), [signed_halves.lyr](signed_halves.lyr) | signed_shifts.lyr |
+| [turned_sign.lyr](turned_sign.lyr) | [xor.lyr](../../lyren/std/proof/README.md#laws-of-bits) before words.lyr, and signed_shifts.lyr |
+| [wide_shifts.lyr](wide_shifts.lyr) | xor.lyr in the place of signed.lyr, for which one source has no room, then signed_shifts.lyr and signed_halves.lyr |
 
 [Suite 66](../../tests/compiler/requests/README.md) checks all of them and
 [wrong rewrites](../../tests/dependent/rules/), which it must refuse.
@@ -39,6 +53,7 @@ not zero, since the program stops there otherwise.
 | `add`, `sub`, `mul`, `wrap`, `extend_u` | `add w`, `sub w`, `mul w`, `wrap w`, nothing |
 | `and`, `or`, `xor` | `both w`, `any w`, `one w` |
 | `shl`, `shr_u` | `shl w x n`, `shr_u x w n` |
+| `shr_s`, `extend_s` | `shr_s w x n` for a word of `w + 1` bits, and `widen w s x` for `s` bits more |
 | `div_u`, `rem_u`, `lt_u` | `quotient`, `remainder`, `lt_u` |
 | `div_s`, `rem_s` | `div_s`, `rem_s` of [remainders.lyr](remainders.lyr) |
 
@@ -47,8 +62,9 @@ not zero, since the program stops there otherwise.
 | Rule | In | Theorem |
 | --- | --- | --- |
 | `x + 0`, `x - 0`, `x * 0`, `x and 0`, `x or 0`, `x xor 0`, `0 / k`, `0 shl n`, `0 shr_u n`, `x < 0` | [fold](../graph/fold.lyr) | `add_zero` to `below_zero` |
+| `0 shr_s n` | fold | `shr_s_of_zero` |
 | `x * 1`, `x / 1`, `x rem 1`, and `and` and `or` with all bits | fold | `mul_one`, `div_one`, `rem_one`, `and_ones`, `or_ones` |
-| A shift by a multiple of the width | fold | `shl_around`, `shr_around` |
+| A shift by a multiple of the width | fold | `shl_around`, `shr_around`, `shr_s_around` |
 | `x - x`, `x xor x`, `x and x`, `x or x`, `x < x` | fold | `sub_itself` to `below_itself` |
 | `(x + y) - y` and `(x - y) + y`, also if the first one wraps | fold | `sum_undone`, `gap_undone` |
 | `x + n < k` in the wider type | [shorter](../graph/shorter.md) | `test_moved`, if `n ≤ k` |
@@ -58,18 +74,31 @@ not zero, since the program stops there otherwise.
 | `(x + c) * k + d` | shorter | `spread_sum` |
 | The halves of a word, together and apart | [halves of a word](../graph/shorter.md#halves-of-a-word) | `halves_give`, `lower_of_halves`, `upper_of_halves`, `wrap_short`, `shift_drops` |
 | A shift of a word on its halves | the last two rows there | `right_of_halves`, `left_of_halves` |
+| `x shr_s n` on halves, without a branch | [words of 32 bits](../graph/halves.md#the-operations) | `right_signed`, with an equation for each line of [wide.lyr](../graph/wide.lyr) |
+| `extend_s` as two halves | the same table | `widen_halves` |
+| The range of `x shr_s n` | [bounds](../graph/bounds.lyr) | `shr_s_plain`, `shr_s_least` and `shr_s_most` for x without the sign, `shr_s_rises` and `shr_s_word` for x with it |
+| `(x shl s) shr_s s` for a short number with a sign | [integers of Lyren](../../lyren/coda/README.md#supported-fragment) | `sign_extends` |
+| `x shr_s n` from `shr_u`, `xor` and `sub` | [lanes of 64 bits](../arch/x64/README.md#floats-and-vectors) | `shr_s_by_shr_u` |
 | `x - (x / y) * y` for a remainder | [quotient and remainder](../graph/reduction.md#quotient-and-remainder) | `rem_u_left`, and `rem_s_left` with a sign, also for the least number by -1 |
 | `x rem 2^k` as a mask | [x86-64](../arch/x64/forms.lyr) | `rem_by_power` |
 | The triangular sum | [triangular sum](../graph/reduction.md#triangular-sum) | `sum_closes`, for every count that a word holds |
 | A division by a literal as a product | [x86-64](../arch/x64/README.md#registers) | `brief_factor`, and `long_factor` if the factor has one more bit than a word |
 
-`right_by` and `left_by` in [halves.lyr](halves.lyr) take a shift below the width to a
-quotient or a product, so the two rows about shifts of halves cover both forms. In
+`right_by` and `left_by` in [shifts.lyr](shifts.lyr) take a shift below the width to a
+quotient or a product, so the row about shifts of a word on its halves covers both forms. In
 [sums.lyr](sums.lyr) a word has at least two bits, since the count 1 is 0 modulo 1.
+
+[number.lyr](../graph/number.lyr) shifts a word with its sign set the other way round and
+turns the result back, and so does `shr_s`. The proofs use that this is the quotient of a
+longer word, with more [copies of the sign](signed_shifts.lyr) above x. `shr_s_floor` says
+what the result means: the quotient of the signed number by `two n`, rounded down. A
+division rounds to zero, so it is not such a shift for a number below zero.
 
 ## Not yet
 
-- Rules with `shr_s`, and those of [ranges](../graph/bounds.md) (S7, S12).
+- The [ranges](../graph/bounds.md) (S7, S12) of the operations other than `shr_s`.
+- The other operations of [wide.lyr](../graph/wide.lyr) and those of
+  [helpers.lyr](../graph/helpers.lyr).
 - The [four bytes per turn](../graph/reduction.md#four-bytes-per-turn), which need a
   memory.
 - Rules on control flow and checks (C, K). They need a meaning for a
