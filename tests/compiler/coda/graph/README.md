@@ -92,6 +92,7 @@ of each function stay.
 | [scalars](modules/scalars.json) | Floats at the boundary of an export for C, beside words, without an action |
 | [made](modules/made.json) | Floats that no list of types and no literal names |
 | [packed_lanes](modules/packed_lanes.json) | More vectors than there are registers, in slots, over a call and around a loop where each changes its place, and the one NaN in a lane. A digit for each lane says what it is, or 1 where it has the bits that it should |
+| [twos](modules/twos.json) | Operations on vectors in twos, which [AVX2](../../../../coda/arch/x64/README.md#avx2) can do at once: with the operands in one register, in halves of two, turned or shared, more pairs than there are registers, over a call and around a loop, loads and stores side by side and with a gap, and sums with factors |
 | [features](modules/features.json) | Functions that [need a feature](../../../../coda/graph/features.md) behind each kind of guard |
 | [rounded](modules/rounded.json) | Rounding, subnormal numbers and each source of a NaN, checked by the module itself, conversions to words at their ends, and a conversion right where the units end |
 | [system](modules/system.json) | System calls of Linux with each type at the boundary, ranges at the end of the memory, and calls between other actions |
@@ -551,7 +552,8 @@ modules](../../../../coda/graph/halves.md) to the module that it reads. A line o
 
 [grow.lyr](grow.lyr) writes a random module and a request for it, with the numbers of
 [dice.lyr](dice.lyr), the floats of [drawn.lyr](drawn.lyr), the kinds of
-[kinds_drawn.lyr](kinds_drawn.lyr) and the vectors of [lanes_drawn.lyr](lanes_drawn.lyr). It takes a kind and a seed, and the same two always
+[kinds_drawn.lyr](kinds_drawn.lyr), the vectors of [lanes_drawn.lyr](lanes_drawn.lyr) and the
+pairs of [twos_drawn.lyr](twos_drawn.lyr). It takes a kind and a seed, and the same two always
 give the same module. Every run of such a module ends, since each block that a loop can
 come back to takes one from a budget. The last function of a module is a small leaf, so that
 `inline` has calls to replace. The interpreter and the compiled code have to
@@ -564,6 +566,7 @@ may not add a step to any of them.
 | `wild` | An edge may lead to any segment, so some modules are unsupported |
 | `real` | As in a tame one, but with floats, their conversions and calls that pass them. The [programs for Linux](../linux/README.md) use it |
 | `lanes` | As in a `real` one, but with vectors too, which are operands of each operation on them, inputs of blocks and of all functions but the export |
+| `pairs` | As in a `lanes` one, but most operations on vectors come in twos with operands that belong together or not |
 | `crowded` | As in a tame one, but many more values live at once, also across calls. A function has up to 30 inputs and 20 results. [Suite 55](../machine/README.md) uses it |
 
 To look for faults with more seeds, build `grow`, `run`, `compile`, `optimize`

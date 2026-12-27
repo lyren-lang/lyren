@@ -141,9 +141,51 @@ These take more, because SSE2 lacks them:
 | `shuffle` of groups of four bytes | One to three of `shufps`, `pshufd` and `unpcklps`, see [shuffles.lyr](shuffles.lyr) |
 | Any other `shuffle` | The longest pieces, out of the memory. `pshufb` would do it, with SSSE3 |
 
-A `simd f32 8` or a `simd f32 16` of Lyren is two or four vectors, and each operation on it so
-many instructions. There is no AVX here: a program would have to know that the processor has
-it, for which Coda has a [proposal](../../.x/spec/vectors.md#4-processor-features).
+### AVX2
+
+A function that [needs `x86_64.avx2`](../../graph/features.md) has the instructions of AVX, and
+all others have those of SSE2. A program with a `feature` asks the processor once,
+[before anything else](cpu.lyr): `cpuid` 7 for AVX2, and `xgetbv` for whether the system keeps
+the upper halves of the registers. The answer waits in the memory of the program. `linked`
+does the same, a library for C answers 0.
+
+**Three operands.** The result goes to a register of its own, so most copies are gone. An
+operand can stand in the memory at any address. [vex.lyr](vex.lyr) has the form of each
+instruction.
+
+**Two vectors in one register.** A `simd f32 8` of Lyren is two vectors, and each operation on it
+stands twice in the module, one right behind the other. [joins.lyr](joins.lyr) finds such
+operations, and both together are one instruction on a `ymm`. Their results are a
+[pair](../../machine/pairs.lyr): one value for the choice of spots, whose halves are the vectors
+of the module.
+
+- A pair begins with two loads, which can stand further apart, and goes on through all
+  operations but products of `i8` and `i64`, unsigned comparisons of `i64` and a `shuffle` of
+  single bytes.
+- What both operations read has to fill both halves. A literal, a `splat` or a load does so where
+  it is defined. Anything else comes together in front of the instruction, which joins only
+  as many of these as it has real pairs.
+- What goes over an edge, into a call or into a reference is no half of a pair. So a sum of
+  eight lanes that goes around a loop stays two vectors.
+- Two stores one behind the other whose addresses are 16 apart become one.
+- A pair without a register has two slots side by side. One store writes both, since the
+  processor hands what it has just stored on to a load only if one store wrote all of it.
+  With two stores the engine for the plane took 11 % to 15 % longer.
+
+**The way out.** An instruction of SSE2 behind one of AVX waits if the upper halves are not
+clear. So `vzeroupper` stands in front of each call and at each end of such a function, if it
+has pairs.
+
+| Scene, one step | SSE2 | AVX2 |
+| --- | ---: | ---: |
+| [Plane](../../../lyren/examples/realworld/physics/README.md#speed-as-a-native-program), 820 boxes in a pyramid | 0.190 ms | 0.169 ms |
+| Plane, 5,050 boxes in a pyramid | 1.598 ms | 1.512 ms |
+| Plane, 5,000 bodies in a pile | 1.463 ms | 1.414 ms |
+
+The solver there reads the speeds of each body from another place, so four lanes come from four
+loads and eight shuffles, and only half of the shuffles become one instruction for two. An
+element of an array also keeps two or three instructions for its address. They do not get
+fewer with wider registers.
 
 ## References
 
@@ -184,6 +226,13 @@ ends the program as a trap. A fault below the stack means that it is full, which
 module without a [room](../../system/README.md#linux) can reach. An
 access at a literal address is decided when the program is lowered. An instruction holds an
 address below 2^31, so a literal behind that goes through a register.
+
+### Scaled sums
+
+`add x (mul y 4)` is one `lea`, if nothing else reads the product and it stands in the same
+block. The factor can be 2, 4 or 8, also as a shift. [scales.lyr](scales.lyr) finds these sums. An
+array of words has one for each element with a computed index. This took 6 % to 8 % off
+the time of the [engine for the plane](../../../lyren/examples/realworld/physics/README.md).
 
 ### Distances
 
@@ -314,7 +363,9 @@ the files of the unit.
 | [frame.lyr](frame.lyr) | The part of the stack that a function uses |
 | [values.lyr](values.lyr) | Where an instruction finds its operands |
 | [zeros.lyr](zeros.lyr) | Operations that read a word where a longer one is asked for |
-| [distances.lyr](distances.lyr) | Accesses that add a literal to their [address](#distances) |
+| [distances.lyr](distances.lyr), [scales.lyr](scales.lyr) | Accesses that add a literal to their [address](#distances), and sums with a [factor](#scaled-sums) |
+| [cpu.lyr](cpu.lyr) | Which [features](#avx2) the processor has |
+| [joins.lyr](joins.lyr), [vex.lyr](vex.lyr) | Two vectors in one register, and the instructions of AVX |
 | [moves.lyr](moves.lyr) | Moves that happen at once |
 | [compute.lyr](compute.lyr) | Operations and comparisons |
 | [wides.lyr](wides.lyr) | Where an instruction finds a float or a vector, and how one gets the NaN of Coda |

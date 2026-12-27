@@ -1,0 +1,139 @@
+// Two vectors that share a wide register, each in one half of it. An instruction of the
+// processor then does with both what one of the module does with each. The lowerer of a
+// processor finds them, see joins.lyr of x86-64, and nobody else has any.
+//
+// The first one lives in the lower half and the other one, which is defined later in the
+// same block, in the upper half. Both have the register as their spot. Without a register
+// they have two slots, and the one of the upper half stands behind the other one.
+//
+// A vector can also fill both halves. Then it is twice in its register, and once in a slot.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.lanes
+
+let env.package.machine.tables
+
+// A byte for each value: 0 for one alone, how much later the upper one is, the same and 128
+// for that one, 254 for one that has to stay alone, or 255 for a vector that fills both halves.
+let row : u32 -> u32 :=
+  | v -> places.pairs + v
+
+// Whether the function has any.
+let any   := places.pairs + places.value_room
+
+let kept  := 254
+
+let twice := 255
+
+// How much later the upper one can be.
+let {pub} most_apart := 100
+
+let {pub} are_there : bytes -> bool :=
+  | b -> get (b, any) = 1
+
+let {pub} begin : bytes -> u32 -> u32 :=
+  | b count -> (
+    let _ := none b;
+    cells.clear b (row 0) (row (count + count % 2))
+  )
+
+let {pub} none : bytes -> u32 :=
+  | b -> put (b, any, 0)
+
+let {pub} join : bytes -> u32 -> u32 -> u32 :=
+  | b low high -> (
+    let _ := put (b, any, 1);
+    let _ := put (b, row low, high - low);
+    put (b, row high, high - low + 128)
+  )
+
+let {pub} keep_alone : bytes -> u32 -> u32 :=
+  | b v -> put (b, row v, kept)
+
+// Whether a value can still become a half of a pair.
+let {pub} is_free : bytes -> u32 -> bool :=
+  | b v -> get (b, row v) = 0
+
+let {pub} fill : bytes -> u32 -> u32 :=
+  | b v -> (
+    let _ := put (b, any, 1);
+    put (b, row v, twice)
+  )
+
+let {pub} part := (
+  | alone
+  | lower
+  | upper
+  | filling
+)
+
+let {pub} part_of : bytes -> u32 -> part :=
+  | b v -> match are_there b with
+    | false -> alone
+    | true  -> match get (b, row v) with
+      | 0   -> alone
+      | 254 -> alone
+      | 255 -> filling
+      | _ when get (b, row v) < 128 -> lower
+      | _                           -> upper
+
+// The value in the other half, or v itself.
+let {pub} mate : bytes -> u32 -> u32 :=
+  | b v -> match part_of b v with
+    | alone   -> v
+    | filling -> v
+    | lower   -> v + get (b, row v)
+    | upper   -> v + 128 - get (b, row v)
+
+// The value in the lower half, or v itself.
+let {pub} first : bytes -> u32 -> u32 :=
+  | b v -> match part_of b v with
+    | alone   -> v
+    | filling -> v
+    | lower   -> v
+    | upper   -> mate b v
+
+// How many slots a value takes besides its own.
+let {pub} extra : bytes -> u32 -> u32 :=
+  | b v -> match mate b v with
+    | _ when mate b v = v -> 0
+    | _                   -> 1
+
+// Whether the instruction at this place is an operation that is done together with the next
+// one. v is the first value that it or an instruction behind it defines. Two loads of a pair
+// can stand apart, and each is an instruction of its own.
+let {pub} are_joined : bytes -> u32 -> u32 -> bool :=
+  | b at v -> match part_of b v with
+    | alone   -> false
+    | filling -> false
+    | upper   -> false
+    | lower   -> is_for_two b at
+
+// Whether an instruction is one of the operations that can be done in both halves.
+let {pub} is_for_two : bytes -> u32 -> bool :=
+  | b at -> code.operation b at - lanes.shuffle_word < 21
+
+// Whether v and w are the lower and the upper half of one register, or one vector fills it.
+let {pub} is_whole : bytes -> u32 -> u32 -> bool :=
+  | b v w -> match part_of b v with
+    | alone   -> false
+    | filling -> v = w
+    | lower   -> mate b v = w
+    | upper   -> false
+
+// Whether v only shares its spot with another value, which stands in front of it there.
+let {pub} is_behind : bytes -> u32 -> bool :=
+  | b v -> match part_of b v with
+    | alone   -> false
+    | filling -> false
+    | lower   -> false
+    | upper   -> match tables.spot b v with
+      | 0 -> false
+      | _ -> tables.spot b v = tables.spot b (mate b v)

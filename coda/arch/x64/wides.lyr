@@ -3,6 +3,11 @@
 // register. A vector takes a slot of sixteen bytes. No address here has to be a multiple of
 // sixteen, so an instruction that wants one gets its operand in a register.
 //
+// A function for AVX2 can have two vectors in one register, see pairs.lyr of the machine. The
+// upper half of a register cannot be an operand by itself, so it comes into another one for
+// that. An instruction that does two operations at once is written with the values of the
+// first one. Each of those then stands for both of its kind.
+//
 // xmm14 and xmm15 are for the lowerer. A result without a register is made in the first one,
 // and an operand without one comes into the second one.
 let env.core.bool.(bool, false, true)
@@ -23,6 +28,8 @@ let env.package.machine.registers
 let env.package.machine.seats
 
 let env.package.machine.tables
+
+let env.package.machine.pairs
 
 let env.package.machine.constants
 
@@ -51,7 +58,37 @@ let register_of : u32 -> u32 :=
     | registers.slot     _ -> 16
 
 let {pub} register : bytes -> u32 -> u32 :=
-  | b v -> tables.spot b v |> register_of
+  | b v -> match encoder.is_double b with
+    | false -> match pairs.is_behind b v with
+      | true  -> 16
+      | false -> tables.spot b v |> register_of
+    | true  -> match other b v |> pairs.is_whole b v with
+      | true  -> tables.spot b v |> register_of
+      | false -> 16
+
+// The value that an instruction reads together with this one, or the same if it does only
+// one operation.
+let {pub} beside : bytes -> u32 -> u32 :=
+  | b v -> match encoder.is_double b with
+    | true  -> other b v
+    | false -> v
+
+// What the second one of two operations has in the place of a value of the first one. A
+// result has its mate there.
+let other : bytes -> u32 -> u32 :=
+  | b v -> match cells.load4 b tables.joined with
+    | 0 -> v
+    | _ -> (
+      let at   := cells.load4 b tables.joined;
+      let next := code.after b at;
+      other_from b v (code.first_vector b at) (code.first_vector b next) next
+    )
+
+let other_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v at there stop -> match at with
+    | _ when at = stop           -> pairs.mate b v
+    | _ when cells.load b at = v -> cells.load b there
+    | _                          -> other_from b v (at + 2) (there + 2) stop
 
 // Where a slot is. A vector has one of sixteen bytes, and those are counted from the last
 // spot down.
@@ -77,6 +114,40 @@ let {pub} store : bytes -> u32 -> u32 -> encoder.place -> u32 -> u32 :=
     | _ when kind = marks.vector -> encoder.packed b packed.store_to x it to
     | _                          -> encoder.store_float b (kind - marks.single) x it to
 
+// Bring a value that has no register, or not the whole one, into a register.
+let fetch : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v d to -> match encoder.is_double b with
+    | true  -> fetch_both b v (other b v) d to
+    | false -> match pairs.is_behind b v with
+      | false -> load b (marks.kind b v) d (place b v) to
+      | true  -> packed.take_above b (above b v) (encoder.register d) to
+
+// The register that has a value in one of its halves, or 16.
+let {pub} above : bytes -> u32 -> u32 :=
+  | b v -> tables.spot b v |> register_of
+
+// The slots of a pair stand one behind the other. Two values that are none come together
+// here, and one that both operations read is twice in the register then.
+let fetch_both : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v w d to -> match above b v with
+    | 16 -> match v with
+      | _ when v = w -> packed.fill_both b d (place b v) to
+      | _ -> match pairs.is_whole b v w with
+        | true  -> load b marks.vector d (place b v) to
+        | false -> packed.fill_both b d (place b v) to |> put_on b d d w
+    | _  -> match pairs.is_behind b v with
+      | false -> put_on b d (above b v) w to
+      | true  ->
+        packed.take_above b (above b v) (encoder.register d) to |> put_on b d d w
+
+// The lower half of x and above it w, which can be in either half of another register.
+let put_on : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b d x w to -> match above b w with
+    | 16 -> packed.put_above b d x (place b w) to
+    | _  -> match pairs.is_behind b w with
+      | false -> packed.put_above b d x (encoder.register (above b w)) to
+      | true  -> packed.blend b d x (above b w) 240 to
+
 // A float whose bits are known. Only the zero of both types has none.
 let {pub} literal : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b v d to -> match constants.low b v with
@@ -90,7 +161,7 @@ let {pub} bring : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b v d to -> match v with
     | _ when constants.is_known b v -> literal b v d to
     | _ -> match register b v with
-      | 16 -> load b (marks.kind b v) d (place b v) to
+      | 16 -> fetch b v d to
       | _  -> packed.copy b d (register b v) to
 
 // Find a value in a register. If it has none, bring it into the given one.
@@ -98,10 +169,11 @@ let {pub} in_register : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b v given to -> match v with
     | _ when constants.is_known b v -> (given, literal b v given to)
     | _ -> match register b v with
-      | 16 -> (given, load b (marks.kind b v) given (place b v) to)
+      | 16 -> (given, fetch b v given to)
       | _  -> (register b v, to)
 
-// Find a value where an instruction can read it. That for a float can do so in its slot.
+// Find a value where an instruction can read it. That for a float can do so in its slot, and
+// one for a vector if it has the new form.
 let {pub} operand : bytes -> u32 -> u32 -> u32 -> (encoder.place, u32) :=
   | b v given to -> match v with
     | _ when is_in_slot b v -> (place b v, to)
@@ -112,9 +184,20 @@ let {pub} operand : bytes -> u32 -> u32 -> u32 -> (encoder.place, u32) :=
 
 let is_in_slot : bytes -> u32 -> bool :=
   | b v -> match marks.kind b v with
-    | _ when marks.kind b v = marks.vector -> false
-    | _ when constants.is_known b v        -> false
+    | _ when constants.is_known b v -> false
+    | _ when marks.kind b v = marks.vector -> match encoder.is_new b with
+      | true  -> is_vector_in_slot b v
+      | false -> false
     | _                                    -> register b v = 16
+
+let is_vector_in_slot : bytes -> u32 -> bool :=
+  | b v -> match tables.spot b v |> register_of with
+    | 16 -> match encoder.is_double b with
+      | false -> true
+      | true  -> match other b v with
+        | _ when other b v = v -> false
+        | _                    -> other b v |> pairs.is_whole b v
+    | _  -> false
 
 // The register in which a value is made, and its way to a slot from there.
 let {pub} target : bytes -> u32 -> u32 :=
@@ -127,11 +210,33 @@ let {pub} keep : bytes -> u32 -> u32 -> u32 -> u32 :=
     | registers.nowhere    -> to
     | registers.register _ -> to
     | registers.wide     _ -> to
-    | registers.slot     _ -> store b (marks.kind b v) d (place b v) to
+    | registers.slot     _ -> match encoder.is_double b with
+      | false -> match pairs.mate b v < v with
+        | false -> store b (marks.kind b v) d (place b v) to
+        | true  -> keep_both b v (encoder.register d) to
+      | true  -> match pairs.mate b v with
+        | _ when pairs.mate b v = v -> encoder.store_lower b d (place b v) to
+        | _                         -> store b marks.vector d (place b v) to
+
+// The later one of a pair goes to the slots together with the first one, which is there
+// already. The processor hands what it has just stored on to a load, but only if one store
+// wrote all of it. Otherwise a load of both waits until the two stores are in the cache.
+let {pub} keep_both : bytes -> u32 -> encoder.place -> u32 -> u32 :=
+  | b v from to -> (
+    let there := pairs.mate b v |> place b;
+    encoder.packed b packed.load_from second there to
+      |> packed.put_above b second second from
+      |> encoder.across b 1 packed.store_to second 0 there
+  )
 
 // d becomes `x op y`, for an instruction that changes its first operand. If y is in d
 // already, the two change sides where that gives the same.
 let {pub} pair : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b op commutes x y d to -> match encoder.is_new b with
+      | true  -> three b 1 op commutes x y d to
+      | false -> replace b op commutes x y d to
+
+let replace : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b op commutes x y d to -> match register b y = d with
       | false -> (
         let (it, next) := bring b x d to |> operand b y second;
@@ -146,6 +251,43 @@ let {pub} pair : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> u32 -> u32 :=
           packed.copy b second d to
             |> bring b x d
             |> encoder.packed b op d (encoder.register second)
+
+// The new form leaves the first operand where it is. If that one has no register and the
+// other one does, the two change sides, since only the second one can be in the memory.
+let three : bytes -> u32 -> u32 -> bool -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b map op commutes x y d to -> match commutes with
+      | false -> in_order b map op x y d to
+      | true  -> match is_in_slot b x with
+        | false -> in_order b map op x y d to
+        | true  -> match is_in_slot b y with
+          | true  -> in_order b map op x y d to
+          | false -> in_order b map op y x d to
+
+let in_order : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b map op x y d to -> (
+    let given := match register b y with
+      | _ when register b y = d -> second
+      | _                       -> d;
+    let (s, then)  := in_register b x given to;
+    let (it, next) := operand b y second then;
+    match map with
+      | 1 -> encoder.three    b op  0  d s it next
+      | _ -> encoder.three_of b map op d s it next
+  )
+
+// The same for an instruction with one operand or a number behind it.
+let {pub} from_one : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b map op x d to -> (
+    let (it, next) := operand b x d to;
+    encoder.three_of b map op d 0 it next
+  )
+
+let {pub} from_both : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b map op x y d to -> in_order b map op x y d to
+
+// The same for an instruction of the second list, which has only the new form.
+let {pub} second_list : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b op commutes x y d to -> three b 2 op commutes x y d to
 
 // Give each NaN in a register the bits that the format states. The lanes are 1 for 32 bits
 // and 2 for 64. The processor makes one with a sign itself, and it hands on what goes in.
@@ -172,11 +314,18 @@ let put_lanes_right : bytes -> u32 -> u32 -> u32 -> u32 :=
     let signs := match lanes with
       | 1 -> packed.single_signs
       | _ -> packed.double_signs;
-    let numbers := packed.copy b second d to
-      |> packed.relate b doubles packed.unordered second second
-      |> packed.signs b signs bank.spare second
-      |> encoder.compare_zero b 0 bank.spare
-      |> encoder.skip_if b encoder.equal;
+    let numbers := match encoder.is_new b with
+      | false ->
+        packed.copy b second d to
+          |> packed.relate b doubles packed.unordered second second
+          |> packed.signs b signs bank.spare second
+          |> encoder.compare_zero b 0 bank.spare
+          |> encoder.skip_if b encoder.equal
+      | true  ->
+        encoder.three b (doubles + packed.relation) 0 second d (encoder.register d) to
+          |> encoder.byte b packed.unordered
+          |> packed.test_signs b (lanes - 1) second
+          |> encoder.skip_if b encoder.equal;
     let width := lanes + 1;
     let mask  := encoder.register second;
     encoder.packed b packed.or d mask numbers
@@ -191,8 +340,10 @@ let put_lanes_right : bytes -> u32 -> u32 -> u32 -> u32 :=
 // see its bits.
 let {pub} result : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b v lanes d to -> match marks.is_wanted b v with
-    | false -> to
     | true  -> put_right b (marks.kind b v) lanes d to
+    | false -> match pairs.mate b v |> marks.is_wanted b with
+      | true  -> put_right b (marks.kind b v) lanes d to
+      | false -> to
 
 // An input of a block can have waited until something reads its bits. Then it is put right
 // where it lives.

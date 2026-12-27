@@ -32,7 +32,9 @@ let {pub} make : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let k := group b (at + 8)  same;
     let l := group b (at + 12) same;
     match i + j + k + l with
-      | _ when i + j + k + l < broken -> by_groups b x y i j k l d to
+      | _ when i + j + k + l < broken -> match encoder.is_new b with
+        | false -> by_groups b x y i j k l d to
+        | true  -> newly b x y i j k l d to
       | _                             -> by_bytes b at x y d to
   )
 
@@ -50,6 +52,23 @@ let group : bytes -> u32 -> u32 -> u32 :=
       | _                -> broken
   )
 
+// Whether all of a shuffle is about groups, and whether two of them are the same.
+let {pub} is_in_groups : bytes -> u32 -> bool :=
+  | b at -> (
+    let half  := group b at 0 + group b (at + 4) 0;
+    let other := group b (at + 8) 0 + group b (at + 12) 0;
+    half + other < broken
+  )
+
+let {pub} is_same : bytes -> u32 -> u32 -> bool :=
+  | b at other -> match cells.load4 b at = cells.load4 b other with
+      | false -> false
+      | true  -> match cells.load4 b (at + 4) = cells.load4 b (other + 4) with
+        | false -> false
+        | true  -> match cells.load4 b (at + 8) = cells.load4 b (other + 8) with
+          | false -> false
+          | true  -> cells.load4 b (at + 12) = cells.load4 b (other + 12)
+
 // The number for four lanes in packed.lyr.
 let lanes_of : u32 -> u32 -> u32 -> u32 -> u32 :=
   | i j k l -> i % 4 + 4 * (j % 4) + 16 * (k % 4) + 64 * (l % 4)
@@ -61,6 +80,41 @@ let vector_of : u32 -> u32 -> u32 -> u32 :=
 
 let is_together : u32 -> u32 -> bool :=
   | i j -> i / 4 = j / 4
+
+// The new form can take lanes of either vector where they are. So what no single instruction
+// does turns both vectors, and then each lane comes from one of them. That number has a bit
+// for each lane, also for those of the upper half.
+let newly : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b x y i j k l d to -> (
+    let p        := vector_of x y i;
+    let q        := vector_of x y k;
+    let lanes    := lanes_of i j k l;
+    let of_y     := i / 4 + 2 * (j / 4) + 4 * (k / 4) + 8 * (l / 4);
+    let mixed_by := 17 * of_y;
+    match i + 8 * j + 64 * k + 512 * l with
+      | 1672 -> wides.bring b x d to
+      | 4012 -> wides.bring b y d to
+      | 2656 -> wides.from_both b 1 packed.low_lanes  x y d to
+      | 836  -> wides.from_both b 1 packed.low_lanes  y x d to
+      | 3826 -> wides.from_both b 1 packed.high_lanes x y d to
+      | 2006 -> wides.from_both b 1 packed.high_lanes y x d to
+      | _    -> match of_y with
+        | 0  -> wides.from_one b 3 packed.turn x d to |> encoder.byte b lanes
+        | 15 -> wides.from_one b 3 packed.turn y d to |> encoder.byte b lanes
+        | _ when lanes = in_place ->
+          wides.from_both b 3 packed.mix_lanes x y d to |> encoder.byte b mixed_by
+        | 3  -> wides.from_both b 1 packed.lanes_of_two p q d to |> encoder.byte b lanes
+        | 12 -> wides.from_both b 1 packed.lanes_of_two p q d to |> encoder.byte b lanes
+        | _  ->
+          wides.from_one b 3 packed.turn x first to
+            |> encoder.byte b lanes
+            |> wides.from_one b 3 packed.turn y second
+            |> encoder.byte b lanes
+            |> packed.blend b d first second mixed_by
+  )
+
+// The number for lanes 0 to 3.
+let in_place := 228
 
 let by_groups : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b x y i j k l d to -> (

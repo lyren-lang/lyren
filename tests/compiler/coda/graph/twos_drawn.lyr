@@ -1,0 +1,193 @@
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(bytes)
+
+// What grow.lyr draws for two vectors at a time, as a program with lanes for two registers
+// has them. Each operation stands there twice, one right behind the other, so that a
+// lowerer can make one of both. They begin with two loads, and go on with the results of the
+// operations before. The memory has 128 bytes of data for that.
+let data_of : bytes -> u32 :=
+  | b -> match has_twos b with
+    | false -> 0
+    | true  -> (
+      let _ := show "\"memory\":1,\"data\":[[0,\"";
+      let _ := data_words b 16;
+      show "\"]],"
+    )
+
+// Two words that are a float of 64 bits, or one of 32 and any.
+let data_words : bytes -> u32 -> u32 :=
+  | b left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let k := pick b 3 + 1;
+      let _ := low_word b k |> hex_word 4;
+      let _ := high_word b k |> hex_word 4;
+      data_words b (left - 1)
+    )
+
+// Four bytes, the lowest first.
+let hex_word : u32 -> u32 -> u32 :=
+  | left n -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := hex_digit (n / 16 % 16);
+      let _ := hex_digit (n % 16);
+      hex_word (left - 1) (n / 256)
+    )
+
+let hex_digit : u32 -> u32 :=
+  | n -> match n < 10 with
+    | true  -> write (48 + n)
+    | false -> write (87 + n)
+
+let on_twos : bytes -> u32 :=
+  | b -> (
+    let (x, y) := two_loads b;
+    let (v, w) := two_others b;
+    pick b 6 + 1 |> strand b x y v w
+  )
+
+// The operands for the next operation: often two loads, one vector for both, or two that have
+// nothing to do with each other.
+let two_others : bytes -> (u32, u32) :=
+  | b -> match pick b 6 with
+    | 0 -> (use b 4, use b 4)
+    | 1 -> constant_lanes b |> for_both
+    | 2 -> (
+      let shape := pick b 6;
+      one_vector b "\"splat\"" shape (lane_type shape) 4 |> for_both
+    )
+    | 3 -> 16 * pick b 8 |> one_load b |> for_both
+    | _ -> two_loads b
+
+let for_both : u32 -> (u32, u32) :=
+  | v -> (v, v)
+
+// Mostly from neighbouring places, and now and then from one that is not aligned.
+let two_loads : bytes -> (u32, u32) :=
+  | b -> (
+    let (from, next) := two_places b;
+    let x := one_load b from;
+    let _ := match pick b 4 with
+      | 0 -> pick b 18 |> on_lanes b
+      | _ -> 0;
+    (x, one_load b next)
+  )
+
+let two_places : bytes -> (u32, u32) :=
+  | b -> (
+    let from := 16 * pick b 7;
+    match pick b 8 with
+      | 0 -> (from, 16 * pick b 8)
+      | 1 -> (from + 5, from + 21)
+      | _ -> (from, from + 16)
+  )
+
+let one_load : bytes -> u32 -> u32 :=
+  | b at -> (
+    let address := constant b 0 at 0;
+    let _       := begin b;
+    let _       := show "\"load128\"";
+    ended b address 4
+  )
+
+let strand : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b x y v w left -> match left with
+    | 0 -> settle_twos b x y
+    | _ -> (
+      let (r, s) := twice b x y v w;
+      match pick b 4 with
+        | 0 -> strand b r s x y (left - 1)
+        | 1 -> strand b v w r s (left - 1)
+        | 2 -> (
+          let (n, m) := two_others b;
+          strand b r s n m (left - 1)
+        )
+        | _ -> strand b r s v w (left - 1)
+    )
+
+// Store both, or not, and put a lane of each into the sum.
+let settle_twos : bytes -> u32 -> u32 -> u32 :=
+  | b x y -> (
+    let (to, next) := two_places b;
+    let _ := match pick b 3 with
+      | 0 -> 0
+      | _ -> (
+        let first  := constant b 0 to   0;
+        let second := constant b 0 next 0;
+        let _      := one_store b first x;
+        one_store b second y
+      );
+    let _ := mix_lane b x;
+    mix_lane b y
+  )
+
+let one_store : bytes -> u32 -> u32 -> u32 :=
+  | b address v -> (
+    let _ := begin b;
+    let _ := show "\"store128\",";
+    let _ := decimal address;
+    let _ := write 44;
+    let _ := decimal v;
+    write 93
+  )
+
+let mix_lane : bytes -> u32 -> u32 :=
+  | b v -> (
+    let k := pick b 4;
+    let _ := begin b;
+    let _ := show "\"lane\",\"i32\",";
+    let _ := decimal k;
+    ended b v 0 |> mix b
+  )
+
+// One operation on x and v, and the same on y and w.
+let twice : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b x y v w -> (
+    let words  := pick b 4;
+    let floats := pick b 2 + 4;
+    match pick b 12 with
+      | 0  -> pick b 3 |> sum_name   |> on_both b words  x y v w
+      | 1  -> pick b 3 |> word_test  |> on_both b words  x y v w
+      | 2  -> pick b 3 |> float_test |> on_both b floats x y v w
+      | 3  -> pick b 2 |> smallest   |> on_both b floats x y v w
+      | 4  -> (
+        let n := use b 0;
+        pick b 3 |> shift_name |> on_both b words x y n n
+      )
+      | 5  -> (
+        let operation := pick b 3 |> logic_name;
+        let r         := with_two_operands b operation x v;
+        (r, with_two_operands b operation y w)
+      )
+      | 6  -> (
+        let r := with_one_operand b "\"vsqrt\"" floats x 4;
+        (r, with_one_operand b "\"vsqrt\"" floats y 4)
+      )
+      | 7  -> shuffled_twice b x y v w
+      | 8  -> shuffled_twice b x y v w
+      | 9  -> (
+        let (m, n) := pick b 3 |> float_test |> on_both b floats x y v w;
+        let r := chosen_from b m x v;
+        (r, chosen_from b n y w)
+      )
+      | 10 -> on_both b floats x y v w "\"vdiv\""
+      | _  -> pick b 3 |> sum_name |> on_both b floats x y v w
+  )
+
+let on_both : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bytes -> (u32, u32) :=
+  | b shape x y v w operation -> (
+    let r := with_shape b operation shape x v;
+    (r, with_shape b operation shape y w)
+  )
+
+// The second one has the same bytes, since it begins with the same random number.
+let shuffled_twice : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b x y v w -> (
+    let seed := load b random;
+    let r    := shuffled_from b x v;
+    let _    := store b random seed;
+    (r, shuffled_from b y w)
+  )

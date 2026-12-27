@@ -19,6 +19,8 @@ let env.package.arch.bank
 
 let env.package.machine.tables
 
+let env.package.machine.pairs
+
 let env.package.machine.constants
 
 let env.package.arch.forms
@@ -28,6 +30,8 @@ let env.package.machine.witness
 let env.package.machine.widths.(eight, four, one, sixteen, two, width, is_inside)
 
 let env.package.arch.encoder
+
+let env.package.arch.packed
 
 let env.package.arch.branches
 
@@ -155,20 +159,118 @@ let {pub} fetch : bytes -> u32 -> width -> encoder.place -> u32 -> u32 :=
       | eight   -> encoder.load b 1 d from to
       | sixteen -> text.stop "unsupported instruction"
 
+// The two halves of a pair come from any places. If the upper one stands behind the lower
+// one, both come at once.
 let load_wide : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b at v more to -> (
-    let d := wides.target b v;
-    let (from, next) := reach b (cells.load b (at + 2)) sixteen more to;
-    wides.load b marks.vector d from next |> wides.keep b v d
-  )
+  | b at v more to -> match cells.load4 b tables.done with
+    | _ when cells.load4 b tables.done = at -> to
+    | _ -> (
+      let d := wides.target b v;
+      let (from, next) := reach b (cells.load b (at + 2)) sixteen more to;
+      match wides.above b v with
+        | 16 -> match pairs.is_behind b v with
+          | true  -> wides.keep_both b v from next
+          | false -> wides.load b marks.vector d from next |> wides.keep b v d
+        | _  -> match pairs.part_of b v with
+          | pairs.alone   -> wides.load b marks.vector d from next
+          | pairs.filling -> packed.fill_both b d from next
+          | pairs.upper   -> load_upper b (wides.above b v) from next
+          | pairs.lower   -> load_lower b at v d more from next
+    )
+
+let load_upper : bytes -> u32 -> encoder.place -> u32 -> u32 :=
+  | b r from to -> packed.put_above b r r from to
+
+let load_lower : bytes -> u32 -> u32 -> u32 -> u32 -> encoder.place -> u32 -> u32 :=
+  | b at v d more from to -> match comes_with b at v more with
+      | false -> wides.load b marks.vector d from to
+      | true  -> encoder.across b 1 packed.load_from d 0 from to
 
 let store_wide : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b at v more to -> (
-    let (target, then) :=
-      wides.before b at v to |> reach b (cells.load b (at + 2)) sixteen more;
-    let (x, next) := wides.in_register b (cells.load b (at + 4)) wides.second then;
-    wides.store b marks.vector x target next
+  | b at v more to -> match cells.load4 b tables.done with
+    | _ when cells.load4 b tables.done = at -> to
+    | _ -> (
+      let (target, then) :=
+        wides.before b at v to |> reach b (cells.load b (at + 2)) sixteen more;
+      let y := cells.load b (at + 4);
+      match is_in_half b y with
+        | true  -> match pairs.is_behind b y with
+          | true  -> packed.take_above b (wides.above b y) target then
+          | false -> store_half b at y more target then
+        | false -> (
+          let (x, next) := wides.in_register b y wides.second then;
+          wides.store b marks.vector x target next
+        )
+    )
+
+let store_half : bytes -> u32 -> u32 -> u32 -> encoder.place -> u32 -> u32 :=
+  | b at y more target to -> match goes_with b at y more with
+      | false -> encoder.store_lower b (wides.above b y) target to
+      | true  -> encoder.across b 1 packed.store_to (wides.above b y) 0 target to
+
+let comes_with : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at v more -> match pairs.mate b v = v + 1 with
+    | true  -> is_followed b at more
+    | false -> false
+
+// Whether a value shares its register with another one.
+let is_in_half : bytes -> u32 -> bool :=
+  | b v -> match pairs.mate b v with
+    | _ when pairs.mate b v = v -> false
+    | _                         -> wides.above b v < 16
+
+let goes_with : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at y more -> match cells.load b (code.after b at + 4) = pairs.mate b y with
+      | true  -> is_followed b at more
+      | false -> false
+
+// Whether the same access to the sixteen bytes behind these comes next. Then this one does
+// both. The operand is the same with another distance, or a sum that has no distance.
+let is_followed : bytes -> u32 -> u32 -> bool :=
+  | b at more -> (
+    let next := code.after b at;
+    let x    := cells.load b (at   + 2);
+    let y    := cells.load b (next + 2);
+    match code.operation b next with
+      | _ when code.operation b next = code.operation b at -> match x with
+        | _ when constants.is_known b x -> false
+        | _ when x = y -> match distances.of b next = more + 16 with
+          | true  -> noted b next
+          | false -> false
+        | _ when constants.is_known b y     -> false
+        | _ when distances.of b next = more -> match is_sum b y x with
+          | true  -> noted b next
+          | false -> false
+        | _                                 -> false
+      | _                                                  -> false
   )
+
+let noted : bytes -> u32 -> bool :=
+  | b next -> (
+    let _ := cells.store4 b tables.done next;
+    true
+  )
+
+// Whether y is defined as x and sixteen more, by an `add` of i32. In a memory of four gigabytes the last sixteen
+// bytes have the first ones behind them that way.
+let is_sum : bytes -> u32 -> u32 -> bool :=
+  | b y x -> match constants.definition b y with
+    | 0 -> false
+    | _ when 65535 < cells.load4 b places.memory -> false
+    | _ -> (
+      let from := constants.definition b y;
+      match cells.load b from with
+        | 1 when cells.load b (from + 2) = x ->
+          is_sixteen b (cells.load b (from + 4))
+        | 1 when cells.load b (from + 4) = x ->
+          is_sixteen b (cells.load b (from + 2))
+        | _                                  -> false
+    )
+
+let is_sixteen : bytes -> u32 -> bool :=
+  | b v -> match constants.is_known b v with
+    | true  -> constants.low b v = 16
+    | false -> false
 
 let {pub} store : bytes -> u32 -> width -> u32 -> u32 -> u32 :=
   | b at many more to -> (

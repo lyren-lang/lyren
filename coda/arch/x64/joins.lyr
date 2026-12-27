@@ -1,0 +1,289 @@
+// Which operations on vectors a processor with AVX2 does two at a time. Two that stand next to
+// each other are one instruction if they are the same on different values. Their results are a
+// pair then, see pairs.lyr of the machine, and the instruction reads pairs, too.
+//
+// A pair begins with two loads that such operations read, which can stand further apart. A
+// value that both operations read has to fill both halves of its register. If a literal, a
+// `splat` or a load defines it, that happens there. Anything else comes together in front of
+// the instruction. So there have to be as many real pairs as operands of that sort.
+//
+// What an edge, a call or a return hands on stays alone, since it goes from spot to spot.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.lanes
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.marks
+
+let env.package.machine.constants
+
+let env.package.machine.pairs
+
+let env.package.arch.shuffles
+
+let {pub} function : bytes -> u32 -> u32 :=
+  | b reached -> (
+    let count := cells.load b places.value_count;
+    let _     := pairs.begin b count;
+    let _     := constants.forget b count;
+    let _     := look b reached 0;
+    blocks b reached 0
+  )
+
+// Note where each value is defined, and which ones stay alone.
+let look : bytes -> u32 -> u32 -> u32 :=
+  | b reached k -> match k with
+    | _ when k = reached -> 0
+    | _ -> (
+      let n    := flow.nth b reached k;
+      let list := flow.start  b n;
+      let last := flow.ending b n;
+      let _    := flow.first_value b n + cells.load b list
+        |> define b (code.after_list b list) last;
+      let (_, from, stop) := code.last_operands b last;
+      let _ := keep b from stop;
+      let (way, left) := code.first_edge b last;
+      let _ := edges b way left;
+      look b reached (k + 1)
+    )
+
+let define : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop v -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let (next, w) := code.step b at v;
+      let _ := constants.define b v at;
+      let _ := match code.gives b at = words.asks with
+        | true  -> (
+          let (_, from, end) := code.operands b at;
+          keep b from end
+        )
+        | false -> 0;
+      define b next stop w
+    )
+
+let edges : bytes -> u32 -> u32 -> u32 :=
+  | b way left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let (following, rest) := code.next_edge b way left;
+      let _ := code.after_edge b way |> keep b (way + 4);
+      edges b following rest
+    )
+
+let keep : bytes -> u32 -> u32 -> u32 :=
+  | b at stop -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := cells.load b at |> pairs.keep_alone b;
+      keep b (at + 2) stop
+    )
+
+let blocks : bytes -> u32 -> u32 -> u32 :=
+  | b reached k -> match k with
+    | _ when k = reached -> 0
+    | _ -> (
+      let n    := flow.nth b reached k;
+      let list := flow.start b n;
+      let v    := flow.first_value b n + cells.load b list;
+      let _    := body b (code.after_list b list) (flow.ending b n) v v;
+      blocks b reached (k + 1)
+    )
+
+// The values of the block begin with this one.
+let body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop v start -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let (next, w) := code.step b at v;
+      match next with
+        | _ when next = stop -> 0
+        | _ when is_same b at next -> match are_joined b at next v start with
+          | true  -> body b (code.after b next) stop (w + 1) start
+          | false -> body b next stop w start
+        | _                        -> body b next stop w start
+    )
+
+// Whether two instructions are the same operation, and one that can be done in both halves of
+// a register.
+let is_same : bytes -> u32 -> u32 -> bool :=
+  | b at next -> match cells.load b at with
+    | _ when cells.load b next < cells.load b at -> false
+    | _ when cells.load b at < cells.load b next -> false
+    | _ when pairs.is_for_two b at ->
+      code.operation b at |> lanes.operation_of |> is_wide b at next
+    | _                            -> false
+
+let is_wide : bytes -> u32 -> u32 -> lanes.vectorial -> bool :=
+  | b at next it -> match it with
+    | lanes.literal  -> false
+    | lanes.splat    -> false
+    | lanes.lane     -> false
+    | lanes.set_lane -> false
+    | lanes.shuffle  -> match shuffles.is_same b (at + 2) (next + 2) with
+      | true  -> shuffles.is_in_groups b (at + 2)
+      | false -> false
+    | lanes.vmul     -> match code.shape b at with
+      | 0 -> false
+      | 3 -> false
+      | _ -> true
+    | lanes.vlt_u    -> code.shape b at < 3
+    | lanes.vbits    -> false
+    | lanes.vadd     -> true
+    | lanes.vsub     -> true
+    | lanes.vdiv     -> true
+    | lanes.vsqrt    -> true
+    | lanes.vfmin    -> true
+    | lanes.vfmax    -> true
+    | lanes.vand     -> true
+    | lanes.vor     -> true
+    | lanes.vxor    -> true
+    | lanes.vshl    -> true
+    | lanes.vshr_u  -> true
+    | lanes.vshr_s  -> true
+    | lanes.veq     -> true
+    | lanes.vlt_s   -> true
+    | lanes.vfeq    -> true
+    | lanes.vflt    -> true
+    | lanes.vfle    -> true
+    | lanes.vselect -> true
+
+// Join the two instructions if that is worth it. The first one defines v.
+let are_joined : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b at next v start -> (
+    let from  := code.first_vector b at;
+    let there := code.first_vector b next;
+    match are_free b v with
+      | false -> false
+      | true  -> match are_apart b from there next with
+        | false -> false
+        | true  -> match value b from there next v start 0 with
+          | false -> false
+          | true  -> (
+            let _ := settle b from there next start;
+            let _ := pairs.join b v (v + 1);
+            true
+          )
+  )
+
+let are_free : bytes -> u32 -> bool :=
+  | b v -> match pairs.is_free b v with
+    | true  -> pairs.is_free b (v + 1)
+    | false -> false
+
+// What stands for a value of the first instruction in the second one has to be the same
+// everywhere, and nothing can be in both halves in two ways.
+let are_apart : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b from there stop -> match from with
+    | _ when from = stop -> true
+    | _ -> match differs b from there (from + 2) (there + 2) stop with
+      | false -> false
+      | true  -> are_apart b (from + 2) (there + 2) stop
+
+let differs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b from there other beside stop -> match other with
+    | _ when other = stop -> true
+    | _ -> (
+      let x := cells.load b from;
+      let y := cells.load b there;
+      let z := cells.load b other;
+      let w := cells.load b beside;
+      match true with
+        | _ when x = z -> match y = w with
+          | true  -> differs b from there (other + 2) (beside + 2) stop
+          | false -> false
+        | _ when y = w -> false
+        | _ when x = w -> false
+        | _ when y = z -> false
+        | _            -> differs b from there (other + 2) (beside + 2) stop
+    )
+
+// What two operands are for one instruction.
+let sort := (
+  | whole
+  | filled
+  | brought
+  | foreign
+)
+
+let sort_of : bytes -> u32 -> u32 -> u32 -> u32 -> sort :=
+  | b x y v start -> match marks.kind b x with
+    | _ when y = v -> foreign
+    | _ when marks.kind b x < marks.vector -> match x = y with
+      | true  -> filled
+      | false -> foreign
+    | _ when pairs.is_whole b x y -> match x = y with
+      | true  -> filled
+      | false -> whole
+    | _ when x = y -> match can_fill b x with
+      | true  -> filled
+      | false -> brought
+    | _ when are_loads b x y start -> whole
+    | _                            -> brought
+
+let can_fill : bytes -> u32 -> bool :=
+  | b v -> match pairs.part_of b v with
+    | pairs.alone   -> match constants.definition b v with
+      | 0 -> false
+      | _ -> match constants.definition b v |> code.operation b with
+        | 72 -> true
+        | 97 -> true
+        | 98 -> true
+        | _  -> false
+    | pairs.filling -> false
+    | pairs.lower   -> false
+    | pairs.upper   -> false
+
+// Two loads of this block that no pair has yet.
+let are_loads : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b x y start -> match x with
+    | _ when x < start -> false
+    | _ when y < x     -> false
+    | _ when pairs.most_apart < y - x -> false
+    | _ -> match is_load b x with
+      | true  -> is_load b y
+      | false -> false
+
+let is_load : bytes -> u32 -> bool :=
+  | b v -> match pairs.is_free b v with
+    | true  -> code.operation b (constants.definition b v) = 98
+    | false -> false
+
+// The sum has sixteen for each pair and one for what comes together only here.
+let value : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b from there stop v start sum -> match from with
+    | _ when from = stop -> match sum % 16 < sum / 16 + 1 with
+      | true  -> 15 < sum
+      | false -> false
+    | _ -> match sort_of b (cells.load b from) (cells.load b there) v start with
+      | foreign -> false
+      | filled  -> value b (from + 2) (there + 2) stop v start sum
+      | brought -> value b (from + 2) (there + 2) stop v start (sum + 1)
+      | whole   -> value b (from + 2) (there + 2) stop v start (sum + 16)
+
+let settle : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b from there stop start -> match from with
+    | _ when from = stop -> 0
+    | _ -> (
+      let x := cells.load b from;
+      let y := cells.load b there;
+      let _ := match marks.kind b x with
+        | _ when marks.kind b x < marks.vector -> 0
+        | _ when pairs.is_whole b x y          -> 0
+        | _ when x = y -> match can_fill b x with
+          | true  -> pairs.fill b x
+          | false -> 0
+        | _ when are_loads b x y start -> pairs.join b x y
+        | _                            -> 0;
+      settle b (from + 2) (there + 2) stop start
+    )

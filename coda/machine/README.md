@@ -57,6 +57,17 @@ The allocator is quick. It gives each value one spot, and no code moves it to an
    free in all earlier places as well. If there is no such value or slot, the new one gets
    a slot.
 
+For floats and vectors the fifth step compares something else. Each of them has a weight for
+each instruction of its life, and the one with the least goes to a slot. A solver loads dozens
+of vectors, uses each of them twice right away, and keeps a few through all of that. The rule
+for words gave the registers to the long lives. This one made the
+[engine for the plane](../../lyren/examples/realworld/physics/README.md) 3 % to 8 % faster and
+left the tools of the compiler, which have words, as they were.
+
+Two vectors can share a wide register of 256 bits, if the [lowerer](../arch/x64/README.md#avx2)
+finds two operations that it can join. They are one value then for all of these steps: they get
+one register or two slots side by side, see [pairs.lyr](pairs.lyr).
+
 ## Witness
 
 [witness.lyr](witness.lyr) does not trust the choice. It reads the code and
@@ -333,6 +344,7 @@ of the program. The last two also import its
 | [lasts.lyr](lasts.lyr) | The last use of each value in a block |
 | [wishes.lyr](wishes.lyr) | Which values need a spot, live across a call or save a move |
 | [weights.lyr](weights.lyr) | How much a register saves for each value |
+| [pairs.lyr](pairs.lyr) | Which two vectors share a wide register or two slots |
 | [spots.lyr](spots.lyr) | The choice |
 | [witness.lyr](witness.lyr) | The check |
 | [sizes.lyr](sizes.lyr) | How much of the stack a function needs |

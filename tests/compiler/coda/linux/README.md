@@ -100,6 +100,23 @@ whose form is that of unbounded.txt.
 - the lines of [vectors.txt](vectors.txt) here, in the form of programs.txt. They call the
   module [packed_lanes](../graph/modules/packed_lanes.json).
 
+Every target runs [features.txt](../graph/README.md#runs), whose functions
+[need AVX2](../../../../coda/graph/features.md) behind a test. `asks` says whether the
+programs of a target ask their processor. Then `/proc/cpuinfo` says which way they have to
+take, and [features.lyr](features.lyr) gives them more to do:
+
+- [needing.lyr](../graph/needing.lyr) makes two functions of each one in a module, `plain_*` and
+  `fast_*`, and only the second one needs AVX2. A new `main` asks once and calls one of both.
+  They compute the same, so what a program writes does not depend on the machine of the test.
+- 60 modules of grow.lyr of the kind `pairs` go through it, and 20 of each of the kinds `lanes`
+  and `real`, before and after all passes.
+- The lines of [features.txt](features.txt) here, in the form of programs.txt, call the modules
+  [twos](../graph/modules/twos.json) and [packed_lanes](../graph/modules/packed_lanes.json)
+  this way.
+- `TARGET.features.wrong.txt` has [mistakes](#mistakes) in what only such a function has. A
+  processor without AVX2 runs none of that code, so the suite leaves them out there and
+  says so.
+
 No target starts [threads](../../../../coda/graph/threads.md) yet, so each has to refuse the
 programs of [threadless.txt](threadless.txt).
 

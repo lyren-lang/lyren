@@ -19,6 +19,8 @@ let env.package.arch.bank
 
 let env.package.machine.tables
 
+let env.package.machine.pairs
+
 let env.package.machine.constants
 
 let env.package.arch.encoder
@@ -42,7 +44,38 @@ let spare  := encoder.register bank.spare
 let {pub} instruction : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at v to -> match tables.spot b v with
     | 0 -> to
-    | _ -> wides.before b at v to |> compute b at v
+    | _ -> match pairs.part_of b v with
+      | pairs.alone   -> wides.before b at v to |> compute b at v
+      | pairs.lower   ->
+        wides.before b at v to
+          |> wides.before b (code.after b at) (v + 1)
+          |> doubly b at v at
+      | pairs.upper   -> to
+      | pairs.filling -> match code.operation b at with
+        | 72 -> to |> wides.before b at v |> fill b at v
+        | 97 -> fill b at v to
+        | _  -> wides.before b at v to |> doubly b at v 0
+
+// Two operations as one, of which the first one stands at this place, or one that fills both
+// halves of its register, which has a 0.
+let doubly : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at v first_at to -> (
+    let _    := cells.store4 b tables.joined first_at;
+    let _    := encoder.set_coding b 2;
+    let next := compute b at v to;
+    let _    := encoder.set_coding b 1;
+    next
+  )
+
+// What comes from a word, a float or the code is made as for one half first.
+let fill : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at v to -> (
+    let d    := wides.target b v;
+    let next := compute b at v to;
+    match wides.above b v with
+      | 16 -> next
+      | _  -> packed.fill_both b d (encoder.register d) next
+  )
 
 let compute : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at v to -> (
@@ -79,7 +112,9 @@ let combine : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | lanes.vmul     -> match shape with
         | 0 -> product_of_bytes b x y d to
         | 1 -> wides.pair b packed.mul_half true x y d to
-        | 2 -> product_of_words b x y d to
+        | 2 -> match encoder.is_new b with
+          | true  -> wides.second_list b packed.mul_words true x y d to
+          | false -> product_of_words b x y d to
         | 3 -> each_long b product x y d to
         | _ -> on_floats b v packed.float_mul true shape x y d to
       | lanes.vdiv     -> on_floats b v packed.float_div false shape x y d to
@@ -100,7 +135,9 @@ let combine : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | lanes.veq     -> equal b shape x y d to
       | lanes.vlt_u   -> below b shape x y d to
       | lanes.vlt_s   -> match shape with
-        | 3 -> each_long b less x y d to
+        | 3 -> match encoder.is_new b with
+          | true  -> wides.second_list b packed.greater_longs false y x d to
+          | false -> each_long b less x y d to
         | _ -> wides.pair b (packed.greater + shape) false y x d to
       | lanes.vfeq    -> relate b shape encoder.float_equal   true  x y d to
       | lanes.vflt    -> relate b shape encoder.float_less    false x y d to
@@ -171,6 +208,21 @@ let upper : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         |> encoder.packed b packed.low_longs d (encoder.register second)
 
 let splat : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b shape x d to -> match encoder.is_new b with
+    | false -> spread b shape x d to
+    | true  -> match shape with
+      | 2 -> (
+        let (r, next) := values.in_register b x bank.spare to;
+        encoder.load_float b 0 d (encoder.register r) next
+          |> packed.give_each b shape d d
+      )
+      | 4 -> (
+        let (r, next) := wides.in_register b x d to;
+        packed.give_each b shape d r next
+      )
+      | _ -> spread b shape x d to
+
+let spread : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b shape x d to -> match shape with
     | 4 -> (
       let (r, next) := wides.in_register b x d to;
@@ -369,6 +421,7 @@ let below : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b shape x y d to -> match shape with
     | 3 -> each_long b lower x y d to
     // The highest bit turned makes words without a sign to those with one.
+    | 2 when encoder.is_new b -> not_most b x y d to
     | 2 -> (
       let made := encoder.fixed layout.made_lanes;
       ones b second to
@@ -387,6 +440,17 @@ let below : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         |> on_second b (packed.equal + shape) d
         |> ones b second
         |> on_second b packed.xor d
+
+// x is less than y where it is not the larger one of both.
+let not_most : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b x y d to -> (
+    let (r, then)  := wides.in_register b x first to;
+    let (it, next) := wides.operand b y second then;
+    encoder.three_of b 2 packed.most_word second r it next
+      |> encoder.three b (packed.equal + 2) 0 d second (encoder.register r)
+      |> ones b second
+      |> on_second b packed.xor d
+  )
 
 // By how much all lanes are shifted: a number, or what stands in the memory.
 let amount := (
@@ -455,8 +519,32 @@ let shift_bytes : bytes -> u32 -> u32 -> amount -> u32 -> u32 :=
     on_second b packed.or d done
   )
 
-// `w xor ((v xor w) and m)` has the bits of v where m has ones.
+// Where the mask has only whole lanes, a processor with AVX has an instruction for it. That
+// needs a register for each operand that it does not find in one.
 let select : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b m v d to w -> match encoder.is_new b with
+    | false -> mix b m v d to w
+    | true  -> match marks.mask b m with
+      | 0                -> mix b m v d to w
+      | _ when d = first -> mix b m v d to w
+      | _ when marks.mask b (wides.beside b m) = 0 -> mix b m v d to w
+      | _ -> (
+        let (r, then) := wides.in_register b m first to;
+        let (s, more) := wides.in_register b w second then;
+        match s with
+          | _ when s < second -> (
+            let (it, next) := wides.operand b v second more;
+            packed.blend_where b d s it r next
+          )
+          | _ when r = d -> mix b m v d to w
+          | _ -> (
+            let (it, next) := wides.operand b v d more;
+            packed.blend_where b d s it r next
+          )
+      )
+
+// `w xor ((v xor w) and m)` has the bits of v where m has ones.
+let mix : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b m v d to w -> match d with
     | _ when wides.register b w = d -> (
       let (r, next) := wides.bring b v second to

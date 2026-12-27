@@ -1,0 +1,183 @@
+// `lea d, [x + y * 2^k]` for k up to 3 does two operations at once. An element of an array
+// is there where this sum says, so programs have many of them.
+//
+//   mul y 4 / add x that      add x y, with k in the type of the operation
+//
+// The product has to stand in the same block, and nobody else may read it. Then nobody
+// computes it, and y takes its place in the sum. The type of an operation is 0 or 1, and
+// two times k comes on top of that. Only compute.lyr asks what the sum does.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, put)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.machine.tables
+
+let env.package.machine.constants
+
+// Two bytes for each value: how many read it, up to 2.
+let reads : u32 -> u32 :=
+  | v -> tables.wishes + 2 * v
+
+// The definitions of the values are known, see distances.lyr.
+let {pub} function : bytes -> u32 -> u32 :=
+  | b reached -> (
+    let count := cells.load b places.value_count;
+    let _     := cells.clear b (reads 0) (reads count);
+    let found := look b reached 0 0;
+    match found with
+      | 0 -> 0
+      | _ -> blocks b reached 0
+  )
+
+// Count who reads each value. Return how many sums there are.
+let look : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k found -> match k with
+    | _ when k = reached -> found
+    | _ -> (
+      let n    := flow.nth b reached k;
+      let last := flow.ending b n;
+      let more := body b (flow.start b n |> code.after_list b) last found;
+      let (one, from, stop) := code.last_operands b last;
+      let _ := all b one from stop;
+      let (way, left) := code.first_edge b last;
+      let _ := edges b way left;
+      look b reached (k + 1) more
+    )
+
+let body : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop found -> match at with
+    | _ when at = stop -> found
+    | _ -> (
+      let (one, from, end) := code.operands b at;
+      let _ := all b one from end;
+      match is_sum b at with
+        | true  -> body b (code.after b at) stop (found + 1)
+        | false -> body b (code.after b at) stop found
+    )
+
+let is_sum : bytes -> u32 -> bool :=
+  | b at -> code.operation b at = 1
+
+let all : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b one at stop -> (
+    let _ := match one with
+      | 0 -> 0
+      | _ -> cells.load b one |> count_one b;
+    all_from b at stop
+  )
+
+let all_from : bytes -> u32 -> u32 -> u32 :=
+  | b at stop -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := cells.load b at |> count_one b;
+      all_from b (at + 2) stop
+    )
+
+let count_one : bytes -> u32 -> u32 :=
+  | b v -> match cells.load b (reads v) with
+    | 0 -> cells.store b (reads v) 1
+    | _ -> cells.store b (reads v) 2
+
+let edges : bytes -> u32 -> u32 -> u32 :=
+  | b way left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := code.after_edge b way |> all_from b (way + 4);
+      let (following, rest) := code.next_edge b way left;
+      edges b following rest
+    )
+
+let blocks : bytes -> u32 -> u32 -> u32 :=
+  | b reached k -> match k with
+    | _ when k = reached -> 0
+    | _ -> (
+      let n    := flow.nth b reached k;
+      let from := flow.start b n |> code.after_list b;
+      let _    := sums b from from (flow.ending b n);
+      blocks b reached (k + 1)
+    )
+
+let sums : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b start at stop -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := match is_sum b at with
+        | false -> 0
+        | true  -> sum b start at;
+      sums b start (code.after b at) stop
+    )
+
+let sum : bytes -> u32 -> u32 -> u32 :=
+  | b start at -> (
+    let second := exponent b start at (at + 4);
+    let first  := exponent b start at (at + 2);
+    match second with
+      | 0 -> match first with
+        | 0 -> 0
+        | _ -> scale b at (at + 2) (at + 4) first
+      | _ -> scale b at (at + 4) (at + 2) second
+  )
+
+// The k of a product that is the operand at a place, or 0. The other operand is no literal,
+// and neither is what the product scales.
+let exponent : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b start at place -> (
+    let v    := cells.load b place;
+    let from := constants.definition b v;
+    match from with
+      | _ when from < start               -> 0
+      | _ when 1 < cells.load b (reads v) -> 0
+      | _ when code.type b from < code.type b at -> 0
+      | _ when code.type b at < code.type b from -> 0
+      | _ when is_literal b (2 * at + 6 - place) -> 0
+      | _ -> match code.operation b from with
+        | 3  -> scaled b from |> power b
+        | 11 -> scaled b from |> shift b
+        | _  -> 0
+  )
+
+// The literal behind an operand that is none, or 0.
+let scaled : bytes -> u32 -> u32 :=
+  | b from -> match is_literal b (from + 2) with
+    | true  -> 0
+    | false -> match is_literal b (from + 4) with
+      | true  -> from + 4
+      | false -> 0
+
+let is_literal : bytes -> u32 -> bool :=
+  | b place -> cells.load b place |> constants.is_known b
+
+let power : bytes -> u32 -> u32 :=
+  | b place -> match place with
+    | 0 -> 0
+    | _ -> match cells.load b place |> constants.exponent b with
+      | constants.other     -> 0
+      | constants.exactly k -> up_to_three k
+
+let shift : bytes -> u32 -> u32 :=
+  | b place -> match place with
+    | 0 -> 0
+    | _ -> cells.load b place |> constants.low b |> up_to_three
+
+let up_to_three : u32 -> u32 :=
+  | k -> match k < 4 with
+    | true  -> k
+    | false -> 0
+
+// The product at one place goes behind the other operand.
+let scale : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at place other k -> (
+    let from := cells.load b place |> constants.definition b;
+    let x    := cells.load b other;
+    let _    := cells.store b (at + 2) x;
+    let _    := cells.load b (from + 2) |> cells.store b (at + 4);
+    put (b, at + 1, code.type b at + 2 * k)
+  )

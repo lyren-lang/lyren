@@ -4,7 +4,7 @@
 // instruction on 32 bits clears the upper half of its result.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, put)
+let env.s0.mem.(bytes, get, put)
 let env.package.graph.places
 
 let env.package.graph.cells
@@ -12,6 +12,10 @@ let env.package.graph.cells
 let env.package.graph.words
 
 let env.package.graph.text
+
+let env.package.machine.tables
+
+let env.package.arch.vex
 
 let {pub} rax   := 0
 
@@ -475,14 +479,78 @@ let of_scalar : u32 -> u32 :=
 let whole := 102
 
 let on_float : bytes -> u32 -> u32 -> u32 -> u32 -> place -> u32 -> u32 :=
-  | b prefix op wide r it to -> byte b prefix to |> on_place b (long + op) wide r it
+  | b prefix op wide r it to -> match is_new b with
+      | false -> byte b prefix to |> on_place b (long + op) wide r it
+      | true  -> (
+        let s := number_of it |> vex.first_of prefix op r;
+        three b (256 * prefix + op) wide r s it to
+      )
+
+// The same in the form that vex.lyr describes, with the first operand s, or 0 if it has
+// none.
+let {pub} three : bytes -> u32 -> u32 -> u32 -> u32 -> place -> u32 -> u32 :=
+  | b code wide r s it to -> extended b 1 (low_bits b code s) wide (code % 256) r it to
+
+// The same for an opcode of another list. All of these have a byte 102 in front.
+let {pub} three_of : bytes -> u32 -> u32 -> u32 -> u32 -> place -> u32 -> u32 :=
+  | b map op r s it to -> extended b map (low_bits b (256 * whole + op) s) 0 op r it to
+
+let low_bits : bytes -> u32 -> u32 -> u32 :=
+  | b code s -> vex.low_bits (get (b, tables.coding)) code s
+
+// The same on registers of 256 bits, whatever the function has otherwise.
+let {pub} across : bytes -> u32 -> u32 -> u32 -> u32 -> place -> u32 -> u32 :=
+  | b map op r s it to ->
+    extended b map (vex.low_bits 2 (256 * whole + op) s) 0 op r it to
+
+let {pub} set_coding : bytes -> u32 -> u32 :=
+  | b n -> put (b, tables.coding, n)
+
+let {pub} is_new : bytes -> bool :=
+  | b -> 0 < get (b, tables.coding)
+
+let {pub} is_double : bytes -> bool :=
+  | b -> get (b, tables.coding) = 2
+
+// `vmovups [place], x` for 128 bits, whatever the function has otherwise.
+let {pub} store_lower : bytes -> u32 -> place -> u32 -> u32 :=
+  | b x it to -> extended b 1 (vex.low_bits 1 17 0) 0 17 x it to
+
+// `vzeroupper`. Nobody needs the upper halves behind it, and an instruction in the old form
+// does not have to keep them.
+let {pub} clear_upper : bytes -> u32 -> u32 :=
+  | b to -> some_bytes b 7862469 3 to
+
+// The map says in which list the opcode is.
+let {pub} extended : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> place -> u32 -> u32 :=
+  | b map low wide op r it to -> (
+    let base := match it with
+      | register x -> x / 8
+      | at (x, _)  -> x / 8
+      | fixed _    -> 0;
+    let next := match map - 1 + base + wide with
+      | 0 -> some_bytes b (vex.short r low op) 3 to
+      | _ -> some_bytes b (vex.long map base wide r low op) 4 to;
+    match it with
+      | register x -> byte b (two r x) next
+      | at (x, n)  -> beside b r x n next
+      | fixed n    -> alone b r n next
+  )
+
+// The number of a register, or 16.
+let number_of : place -> u32 :=
+  | it -> match it with
+    | register x -> x
+    | at _       -> 16
+    | fixed _    -> 16
 
 // An instruction on a whole register, see packed.lyr. Its number has the byte in front of it
 // as well, or 0 if there is none.
 let {pub} packed : bytes -> u32 -> u32 -> place -> u32 -> u32 :=
   | b code r it to -> match code / 256 with
-    | 0 -> on_place b (long + code) 0 r it to
-    | _ -> on_float b (code / 256) (code % 256) 0 r it to
+    | 0 when is_new b -> on_float b 0 code 0 r it to
+    | 0               -> on_place b (long + code) 0 r it to
+    | _               -> on_float b (code / 256) (code % 256) 0 r it to
 
 // `movd x, y` and `movq x, y` take the bits of another register, and `movss` and `movsd`
 // those of a place in the memory. All of them clear the rest of xmm x.
@@ -499,18 +567,6 @@ let {pub} store_float : bytes -> u32 -> u32 -> place -> u32 -> u32 :=
 // `movd d, x`, which clears the upper half of d, and `movq d, x`.
 let {pub} float_bits : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b type d x to -> on_float b whole 126 type x (register d) to
-
-// The operations on two floats, and the root of the second one. The operand can be a
-// float register, which has a number as any other one.
-let {pub} root      := 81
-
-let {pub} float_add := 88
-
-let {pub} float_mul := 89
-
-let {pub} float_sub := 92
-
-let {pub} float_div := 94
 
 // The number of such an operation for `packed`.
 let {pub} on_scalar : u32 -> u32 -> u32 :=
@@ -540,19 +596,19 @@ let {pub} unordered := 10
 
 let {pub} compare_floats : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b type x y to -> match type with
-    | 0 -> on_two b (long + 46) 0 x y to
+    | 0 -> packed b 46 x (register y) to
     | _ -> on_float b whole 46 0 x (register y) to
 
 // The same with an operand that can stand in the memory.
 let {pub} compare_with_float : bytes -> u32 -> u32 -> place -> u32 -> u32 :=
   | b type x it to -> match type with
-    | 0 -> on_place b (long + 46) 0 x it to
+    | 0 -> packed b 46 x it to
     | _ -> on_float b whole 46 0 x it to
 
 // `xorps x, x` makes a zero. An instruction that writes only the lowest bits of x does not
 // have to wait for the old ones then.
 let {pub} clear_float : bytes -> u32 -> u32 -> u32 :=
-  | b x to -> on_two b (long + 87) 0 x x to
+  | b x to -> packed b 87 x (register x) to
 
 // `cvtsi2ss x, [place]` for a word with a sign of 32 bits, or of 64 if it is wide.
 let {pub} float_of : bytes -> u32 -> u32 -> u32 -> place -> u32 -> u32 :=
