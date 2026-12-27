@@ -146,7 +146,10 @@ the whole graph before the first byte goes out, so an answer from below stands a
 does not verify. A tool calls it with a graph that check.lyr has accepted.
 
 A module can be too large for its own reader. Each constant that an operand names becomes
-an instruction of the graph there, and 16,384 values are the most for a function.
+an instruction of the graph there, and 16,384 values are the most for a function. A pass
+shares literals and joins functions, so its new code can fit the graph and not the reader.
+`optimize` asks [written.lyr](written.lyr) about it, and such a function keeps the code that
+it had. Else the request for the passes that are left would be refused.
 
 ## Answers
 

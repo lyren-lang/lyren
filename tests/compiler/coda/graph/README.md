@@ -531,6 +531,11 @@ for `f0`. With 31 the calls of three blocks stay, and the other three still go. 
 cases one function has a single call and too much weight for the room that light ones leave.
 It goes in any case, and with one charge more in the module the light ones do, too.
 
+In the `w` cases `f0` has many stores of one literal and goes on with `f1`, which has as
+many. In Wire v2 each store names two constants, and 8,192 stores have as many as a
+[function can have values](../../../../coda/graph/wire.md#the-way-back). So with 4,096 in
+each function `move` makes one of both, and with 4,097 it does so only for Wire v1.
+
 The suite also builds the optimizer with twelve mistakes. One makes `x - 0` give
 0, and the sweep has to notice it. The second counts new values wrongly. The
 verifier has to refuse that code, and the old code has to stay. The third takes

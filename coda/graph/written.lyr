@@ -1,0 +1,104 @@
+// Whether new code still fits a function once it went through Wire v2. The graph can have
+// one literal for many operands, but the module names a constant at each of them, and the
+// reader makes a literal of its own for each, see wire.md. So a function can be right here
+// and have too many values for the next tool.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.stand
+
+// The code stands from one place to another, and the function had `value_count` values
+// before or has them now. Each operand takes a cell, so most functions need no walk. The
+// marks of stand.lyr are free once the code is written, and here they tell the literals.
+let {pub} fits : bytes -> u32 -> u32 -> bool :=
+  | b at next -> match get (b, places.is_second) with
+    | 0 -> true
+    | _ -> match cells.load b places.value_count + (next - at) / 2 with
+      | most when most < places.value_room -> true
+      | _ -> (
+        let list  := code.blocks b at;
+        let count := cells.load b list;
+        let _     := mark b (list + 2) count 0;
+        blocks b (list + 2) count 0 < places.value_room + 1
+      )
+
+// Mark the literals among the values of so many blocks from a place on.
+let mark : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at left v -> match left with
+    | 0 -> 0
+    | _ -> (
+      let first := cells.load b at |> others b v;
+      let (last, more) := mark_body b (code.after_list b at) first;
+      mark b (code.after_ending b last) (left - 1) more
+    )
+
+let mark_body : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b at v -> (
+    let (next, more) := code.step b at v;
+    match true with
+      | _ when next = at -> (at, v)
+      | _ when code.is_literal b at -> (
+        let _ := stand.mark_live b v;
+        mark_body b next more
+      )
+      | _                           -> others b v (more - v) |> mark_body b next
+  )
+
+// So many values are no literals. Return the next one.
+let others : bytes -> u32 -> u32 -> u32 :=
+  | b v count -> match count with
+    | 0 -> v
+    | _ -> (
+      let _ := stand.mark_dead b v;
+      others b (v + 1) (count - 1)
+    )
+
+// Add up the values other than literals and the operands that name one.
+let blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at left sum -> match left with
+    | 0 -> sum
+    | _ -> (
+      let (last, more) := body b (code.after_list b at) (sum + cells.load b at);
+      let (one, from, stop) := code.last_operands b last;
+      let (edge, ways)      := code.first_edge    b last;
+      let all := operands b one from stop more |> edges b edge ways;
+      blocks b (code.after_ending b last) (left - 1) all
+    )
+
+let body : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b at sum -> (
+    let (next, more) := code.step b at sum;
+    match true with
+      | _ when next = at            -> (at, sum)
+      | _ when code.is_literal b at -> body b next sum
+      | _ -> (
+        let (one, from, stop) := code.operands b at;
+        operands b one from stop more |> body b next
+      )
+  )
+
+let edges : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at left sum -> match left with
+    | 0 -> sum
+    | _ -> (
+      let (next, rest) := code.next_edge b at left;
+      literals b (at + 4) (code.after_edge b at) sum |> edges b next rest
+    )
+
+let operands : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b one at stop sum -> match one with
+    | 0 -> literals b at stop sum
+    | _ -> literals b one (one + 2) sum |> literals b at stop
+
+let literals : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop sum -> match at with
+    | _ when at = stop -> sum
+    | _ -> match cells.load b at |> stand.is_live b with
+      | true  -> literals b (at + 2) stop (sum + 1)
+      | false -> literals b (at + 2) stop sum

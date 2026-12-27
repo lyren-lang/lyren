@@ -72,6 +72,7 @@ reason. The `differs` lines have these:
 | --- | --- |
 | `text_byte_after` | Something stands behind the module, so both refuse it, each at an offset of its own format |
 | `no_bracket`, `number_missing`, `number_more`, `number_too_large` | The refusal of a rest counts from the start of the input, which the shorter module moves |
+| `moved_many` | A function would have more literals than [the reader of Wire v2](../../../coda/graph/wire.md#the-way-back) takes, so it stays as it was |
 | `halted_waits`, `thread_send_store` | Two threads take other turns, since a literal is no step |
 | `priced` | A literal is no instruction, so a module of Wire v2 has less work and fewer bytes of records |
 | `far_across`, `far_trap` | riscv64 writes the far jumps of an island in the order of the name numbers, which the two readers give [differently](../../../coda/graph/wire.md#the-graph-of-a-module). Both programs end the same |
