@@ -480,7 +480,7 @@ proof or a missing drop.
 
 A literal takes one of the 512 unwind entries for each word of its elements.
 Limit 15 is 96 different types of arrays and `fin`s that literals are checked
-against, and the types themselves take the first 1,152 words of the table of
+against, and the types themselves take the 2,048 words of the table of
 limit 14.
 
 ## Not yet

@@ -4,7 +4,7 @@
 
 | Limit | Bound |
 | --- | --- |
-| 1 | 512 declarations that `main` names, itself or through others, constructors and the instances of functions and sums included, in 256 name buckets, and 256 constructors in one sum |
+| 1 | 1,024 declarations that `main` names, itself or through others, constructors and the instances of functions and sums included, in 256 name buckets, and 256 constructors in one sum |
 | 2 | 512 locals in scope |
 | 3 | 512 unwind entries |
 | 4 | 800,000 steps |
@@ -17,7 +17,7 @@
 | 11 | 16 local providers per function |
 | 12 | 2,048 decoded text literals with 32,768 bytes of text |
 | 13 | 256 arms of a match on a bool, an option, a result or a sum, whose patterns look at 128 places |
-| 14 | 192 instances of functions and sums and calls choosing one, with 8 type parameters and functions each, 512 kinds of function values, 512 functions in places and 2,048 words for the types of tuples and records |
+| 14 | 512 instances of functions and sums and calls choosing one, with 8 type parameters and functions each, 512 kinds of function values, 512 functions in places and 2,048 words for the types of tuples and records |
 | 15 | 96 types of options, results, [arrays and `fin`s](arrays.md#limits) that a `none` and literals are checked against |
 
 A level of depth nests at most six calls and a nested typing about eight, so the depth
@@ -97,7 +97,7 @@ another declaration.
 programs took 55 to 77 million of them for each kilobyte of code that they became, so
 the 20 billion of 4 MiB ended at 270 KB, and a program of limit 8 needs up to 40. With
 15 MiB the [interpreter of Coda](../../coda/graph/README.md), which has as much itself,
-could not hold the generator. The arena takes 1.2 MB beside the 1 MB of the syntax
+could not hold the generator. The arena takes 2.1 MB beside the 1 MB of the syntax
 arena, with room for the program, and a second run keeps the tables and the nodes as
 well, up to 0.9 MB. The generator copies each text that goes into the program, so one as
 large as limit 8 allows takes at most 1 MiB for them. A unit of 240 small functions

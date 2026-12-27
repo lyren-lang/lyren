@@ -13,6 +13,7 @@ The [value programs](values.md) of inputs that stay
 | polymorphic_wrong | A function on `u32` alone. | unsupported instance at `inc` |
 | polymorphic_outer | The input's result is a parameter of the function around it. | unsupported instance at the function |
 | polymorphic_named | A name for the type of the input. | `value (7, true)` |
+| generic_wide | 301 instances of generic functions, past 192 and 255. | `value 1188` |
 
 The checker rejects polymorphic_wrong as a type error at `inc` and accepts the others.
 The evaluator gives the same values and drops for those that pass and `(3, 3)` for

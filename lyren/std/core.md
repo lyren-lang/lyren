@@ -118,8 +118,4 @@ What is left, in the order of what it costs:
   one another. `lyr lint` wants each function below its first caller, so a module can have
   no longer chain of calls. A check in the order of the
   [groups](../elaborate/recursion.md) would need no limit.
-- **More instances.** A program has at most 192
-  [instances](../generate/limits.md) of generic functions. One that sorts by many orders
-  written where they are used reaches that. With its declarations they share 512 rows, of
-  which JSON takes 297, and all the modules of step 6 with a map 500.
 - **Truth values in a text.** `"${b}"` reads numbers and texts, but no `bool`.
