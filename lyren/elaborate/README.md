@@ -327,13 +327,15 @@ tree image and the generator after its table: `LTR9`, the number of `default`
 calls, then each call's node and the name node of the nominal declaration whose
 unit entry it runs, then the node and the type of each numeral that was checked
 against a type or got one from its uses or by default. A local name in this list
-reads the bound numeral at the indicated integer width. A zero ends the list.
-Next comes each product
+reads the bound numeral at the indicated integer width, and the name of a declaration
+that [varies](fractions.md#declarations-that-vary) its value at that type. A zero ends
+the list. Next comes each product and each numeral
 that makes a value of the type [expected](products.md#expected-records) and the name
 node of the declaration of that type, and a zero, then the
 argument of each conversion of an integer and the type that it has there, and a
 zero, all as little-endian words. The type is its width, with
-65,536 more for a sign and 262,144 more for a floating one. A numeral of a `fin`
+65,536 more for a sign and 262,144 more for a floating one, and 262,166 for a
+`rational`. A numeral of a `fin`
 or of a fast type has no row. The next list marks `xs[i]` with a nonliteral index,
 shifts with a nonliteral count and divisions that needed proof. Each index or count
 is in bounds and each divisor is nonzero. It also marks conversions checked at runtime,
