@@ -59,7 +59,7 @@ fixed fields of the subgroups they generate.
 ## [physics](realworld/physics/README.md)
 
 Stack boxes in the plane and in space with the solver design of Box2D v3 and
-Box3D, compiled to Wasm.
+Box3D, compiled to Wasm. The solver takes four contacts at a time with SIMD.
 
 Build `flat.wasm` and measure how high a pyramid stands after 300 steps. Turn on
 rest and see how many boxes the engine no longer solves. The page compares speed

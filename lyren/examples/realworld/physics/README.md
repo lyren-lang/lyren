@@ -2,7 +2,9 @@
 
 Drop 5,000 boxes into a well, or watch a pyramid of 5,050 boxes stand. Two
 physics engines in the full dialect run the scenes that Box2D and Box3D use
-to measure themselves, and both compile to Wasm without a line of C.
+to measure themselves, and both compile to Wasm without a line of C. They solve
+four contacts at a time with SIMD, and are [faster](#speed-and-size-as-wasm) there
+than the SIMD builds of Box2D and Box3D.
 
 They port the design of [rigid](https://github.com/mizchi/blood_libs/tree/main/pkgs/rigid),
 a library for Blood, which shares its solver with
@@ -19,20 +21,23 @@ short program for those that are hard to picture.
 With a current workspace `lyr`, run these commands from the repository root.
 
 ```bash
-lyr test lyren/examples/realworld/physics/flat_spec.lyr
 cd lyren/examples/realworld/physics
 lyr build --world flat.wit flat_main.lyr --out flat.wasm
 lyr build --world solid.wit solid_main.lyr --out solid.wasm
+lyr build --world flat_spec.wit flat_spec.lyr --out flat_spec.wasm
 lyr build --world solid_spec.wit solid_spec.lyr --out solid_spec.wasm
 ```
 
-The tests in space go through Wasm, since the generator behind `lyr test`
-[cannot compile that engine](gaps.md#limits-on-the-size-of-a-program). Any
-host for components can call them. With Wasmtime 52, each test from 0 to 11
-has to answer `true`:
+The tests go through Wasm, since the generator behind `lyr test`
+[has no vectors](gaps.md#vectors). Any host for components can call them. With
+Wasmtime 52, each test from 0 to 14 in the plane and from 0 to 12 in space has to
+answer `true`:
 
 ```bash
-for test in 0 1 2 3 4 5 6 7 8 9 10 11; do
+for test in $(seq 0 14); do
+  wasmtime run --invoke "passes($test)" flat_spec.wasm
+done
+for test in $(seq 0 12); do
   wasmtime run --invoke "passes($test)" solid_spec.wasm
 done
 ```
@@ -79,12 +84,39 @@ that `set_velocity` gives it.
 | Files | Work |
 | --- | --- |
 | [flat.lyr](flat.lyr), [pair.lyr](pair.lyr), [solid.lyr](solid.lyr), [patch.lyr](patch.lyr) | Which word holds what |
+| [lanes.lyr](lanes.lyr), [wide.lyr](wide.lyr) | Four numbers, and four vectors in space, side by side |
+| [bundle.lyr](bundle.lyr) | Which four contacts are solved at the same time |
 | `*_grid.lyr` | A grid finds the pairs whose boxes overlap |
 | `*_shape.lyr`, [solid_face.lyr](solid_face.lyr) | Which points two bodies share |
+| [flat_contact.lyr](flat_contact.lyr), [solid_pairs.lyr](solid_pairs.lyr) | From pairs that overlap to contacts, and back |
 | [solid_contact.lyr](solid_contact.lyr) | From points to what the solver reads |
 | `*_solver.lyr` | Push bodies apart, then take back the push's speed |
 | `*_rest.lyr` | Put still bodies to rest, one by one |
 | `*_step.lyr` | The order of all this |
+
+### Four contacts at a time
+
+Two contacts of one body cannot be solved at the same time, since the second one has
+to see the speed that the first one left. So each contact gets a color that no other
+contact of its two bodies has, and four contacts of one color form a bundle.
+[bundle.lyr](bundle.lyr) keeps a word for each body with one bit for each color, so the
+lowest color that is free for both bodies takes a few operations. A contact keeps its
+color for as long as each step solves it.
+
+- The words of a contact lie in columns: the four gaps of a bundle side by side, then
+  the four masses. One load of 16 bytes fills a vector.
+- The words of a body lie in rows, since a contact needs all speeds of a body at once.
+  `lanes.gather` loads the rows of four bodies and turns them into columns with eight
+  shuffles, and `lanes.scatter` writes them back the same way.
+- A lane without a contact is all zeros and names body 0, whose inverse mass is zero.
+  So its impulse is zero, and no code asks which lanes are in use.
+- A branch becomes a choice in each lane. `simd.min` and `simd.max` clamp an impulse,
+  and `select_lanes` takes the spring only where a point has sunk in.
+- Contacts with a fixed body have colors of their own, and come last in each round.
+- The last color takes the contacts of a body that has used up all others. Each of
+  them has a bundle for itself.
+
+### Soft steps, margins and rest
 
 - A step has four substeps. Each solves the contacts with soft springs, moves
   the bodies, then solves once more without springs, as
@@ -108,37 +140,44 @@ one inverse mass per body answers a push and a twist alike.
 
 ## Limits
 
-- An exported function starts with empty memory and has 1 MiB. So a call runs
-  a whole scene, with up to 1,023 bodies in the plane or 511 in space.
+- An exported function starts with empty memory and has 1 MiB for its arrays. So a
+  call runs a whole scene, with up to 1,023 bodies in the plane or 511 in space.
 - `start` fixes the time step. Bodies cannot be removed.
 - The pins, voxels and threads of the original are not here.
-- One contact is solved at a time. The original solves eight with SIMD.
+- A world has room for 2,944 contacts in the plane and 1,024 in space. `lost` counts the
+  bodies and pairs without room.
+- Four contacts are solved at a time. The original solves eight, for which Wasm needs
+  two vectors.
 
 ## Speed and size as Wasm
 
 Mean milliseconds per step on one thread, setup excluded. Lower is better.
 
-| Scene, steps | Lyren | Lyren, `wasm-opt -O3` | Box2D, scalar | Box2D, SIMD | rigid, SIMD |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Plane, 820 boxes in a pyramid, 600 | 0.914 | 0.850 | 0.760 | 0.422 | 0.182 |
-| Plane, 5,050 boxes in a pyramid, 200 | 6.090 | 5.615 | 5.564 | 3.196 | 1.233 |
-| Plane, 5,000 bodies in a pile, 300 | 3.452 | 3.167 | 3.967 | 2.653 | 1.097 |
-| Plane, 820 boxes in a pyramid, rest, 600 | 0.103 | 0.095 | 0.137 | 0.075 | 0.024 |
-| Plane, 5,000 bodies in a pile, rest, 300 | 3.525 | 3.204 | 3.999 | 2.682 | 1.032 |
+| Scene, steps | Lyren | Lyren, `wasm-opt -O3` | Lyren, one contact at a time | Box2D, scalar | Box2D, SIMD | rigid, SIMD |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Plane, 820 boxes in a pyramid, 600 | 0.198 | 0.189 | 0.616 | 0.762 | 0.423 | 0.183 |
+| Plane, 5,050 boxes in a pyramid, 200 | 1.685 | 1.581 | 4.087 | 5.594 | 3.181 | 1.333 |
+| Plane, 5,000 bodies in a pile, 300 | 1.528 | 1.348 | 2.477 | 4.004 | 2.647 | 1.006 |
+| Plane, 820 boxes in a pyramid, rest, 600 | 0.031 | 0.028 | 0.071 | 0.137 | 0.075 | 0.024 |
+| Plane, 5,000 bodies in a pile, rest, 300 | 1.612 | 1.411 | 2.513 | 4.050 | 2.717 | 1.031 |
 
-| Scene, steps | Lyren | Lyren, `wasm-opt -O3` | Box3D, scalar | Box3D, SIMD | rigid, SIMD |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Space, 820 boxes in a pyramid, 200 | 3.383 | 3.138 | 2.675 | 1.274 | 0.578 |
-| Space, 5,050 boxes in a pyramid, 60 | 23.178 | 21.271 | 19.637 | 10.484 | 4.436 |
-| Space, 5,000 bodies in a pile, 200 | 11.543 | 10.739 | 13.562 | 8.704 | 3.496 |
-| Space, 820 boxes in a pyramid, rest, 600 | 0.466 | 0.427 | 0.466 | 0.223 | 0.069 |
-| Space, 5,000 bodies in a pile, rest, 200 | 11.734 | 10.986 | 13.986 | 9.773 | 3.653 |
+| Scene, steps | Lyren | Lyren, `wasm-opt -O3` | Lyren, one contact at a time | Box3D, scalar | Box3D, SIMD | rigid, SIMD |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Space, 820 boxes in a pyramid, 200 | 0.712 | 0.691 | 1.982 | 2.698 | 1.308 | 0.583 |
+| Space, 5,050 boxes in a pyramid, 60 | 5.985 | 5.747 | 13.738 | 20.038 | 10.928 | 4.394 |
+| Space, 5,000 bodies in a pile, 200 | 5.038 | 4.603 | 7.977 | 13.996 | 9.797 | 3.716 |
+| Space, 820 boxes in a pyramid, rest, 600 | 0.107 | 0.103 | 0.272 | 0.466 | 0.270 | 0.070 |
+| Space, 5,000 bodies in a pile, rest, 200 | 4.935 | 4.483 | 8.005 | 14.455 | 9.524 | 3.562 |
 
-Lyren takes between 0.8 and 1.3 times as long as the scalar builds of Box2D and
-Box3D, and 1.2 to 2.7 times as long as their SIMD builds. `rigid` solves eight
-contacts at once, with two vectors of Wasm for eight numbers, and is 3 to 7 times
-as fast as this port of it. [Two gaps in compiled code](gaps.md#speed) explain that:
-there are no lanes, and each operation repairs its NaN.
+Lyren is 1.7 to 2.5 times as fast as the SIMD builds of Box2D and Box3D. `rigid` solves
+eight contacts at once, with two vectors of Wasm for eight numbers, and stays 1.1 to
+1.6 times as fast as this port of it.
+
+The column with one contact at a time is this engine as it was before, built with the
+same compiler. Four contacts at a time bring a factor of 1.6 to 3.1. The rest of the way
+from the first version, which took 0.914 ms for 820 boxes in the plane and 3.383 ms in
+space, is [the repair of a NaN](gaps.md#a-nan-is-fixed-where-its-bits-are-read), which
+now happens only where a program reads the bits.
 
 `rigid` needed a change for this. Wasm has no instruction for `fma`, so the library
 as published calls a function for each lane there, and a step takes 4 to 11 times as
@@ -146,10 +185,10 @@ long as in the table. The table has a copy with a product and a sum in its place
 
 | Bytes of Wasm | Built for speed | Smallest | Smallest, gzip |
 | --- | ---: | ---: | ---: |
-| Lyren, plane | 67,194 | 35,341 | 9,457 |
+| Lyren, plane | 66,610 | 32,846 | 10,561 |
 | Box2D | 215,263 | 179,230 | 80,601 |
 | `rigid`, plane | 165,853 | 79,028 | 34,626 |
-| Lyren, space | 134,256 | 71,795 | 18,617 |
+| Lyren, space | 113,002 | 62,621 | 18,826 |
 | Box3D | 543,020 | 471,024 | 211,792 |
 | `rigid`, space | 328,653 | 142,816 | 58,410 |
 
@@ -158,25 +197,22 @@ shapes, continuous collision and an allocator, and `rigid` holds the runtime of
 Blood. The smallest build uses `-Oz` or `--opt z` where a compiler has it, then
 `wasm-opt -Oz`.
 
-Without Wasm, the same source is much further behind. The pyramid of 820 boxes in
-the plane takes 15.9 ms per step as a program of the generator, against 0.32 ms
-for Box2D and 0.064 ms for `rigid`. Floats there are
-[software](gaps.md#native-programs).
+Only Wasm has these vectors. A native program of this source
+[does not build yet](gaps.md#native-programs).
 
 ### How this was measured
 
 - Intel Xeon with AVX-512, a virtual machine with 4 cores, Linux. Node 22.24
   runs the Wasm, after a warm-up. The best of two or three runs counts.
-- Lyren at `a324dda`, Box2D at `1b7aa84`, Box3D at `804557e`, Blood 0.0.23 with
-  `--release --opt 3 --lto full`, Zig 0.17.1 as the C compiler with `-O3`,
-  Binaryen 134.
+- Lyren at `909c976` with the vectors that came with this engine, Box2D at
+  `1b7aa84`, Box3D at `804557e`, Blood 0.0.23 with `--release --opt 3 --lto full`,
+  Zig 0.17.1 as the C compiler with `-O3`, Binaryen 134.
 - Four substeps of a step of 1/60 second in every engine. Sleep is off, except in
   the rows with rest.
 - These scenes need more than 1 MiB. So the speed of Lyren comes from a compiler
-  with `heap_pages` and `heap_bytes` in
-  [heap.lyr](../../../coda/heap.lyr) set to 512 pages, and from copies of this
-  engine with room for 8 times as many bodies in the plane and 32 times as many in
-  space. The sizes are those of the unchanged compiler and sources.
+  whose `fr_max_bytes` in [frames.lyr](../../../coda/frames.lyr) is 64 MiB, and from
+  copies of this engine with room for 8 times as many bodies in the plane and 32 times
+  as many in space. The sizes are those of the unchanged compiler and sources.
 - The SIMD builds of Box2D and Box3D read their SSE2 code through a small header
   that maps it to Wasm SIMD.
 - `bench/physics_wasm.py` in [blood_libs](https://github.com/mizchi/blood_libs)
@@ -185,7 +221,8 @@ for Box2D and 0.064 ms for `rigid`. Floats there are
 - The machine varies. Take differences below 10 % as none.
 
 A fast engine that lets boxes sink would win for the wrong reason. In space, the
-top box of 100 layers starts at 99.50 m, settles to 98.80 m within 60 steps, as
-in Box3D, and is at 98.83 m after 600. The deepest overlap in the pile after 600
-steps is 0.22 m, against 0.19 m in `rigid`. In the plane it is 0.29 m against
-0.28 m.
+top box of 100 layers starts at 99.50 m, settles to 98.79 m within 60 steps, against
+98.80 m in Box3D, and is at 98.83 m after 600. The deepest overlap in the pile after 600
+steps is 0.27 m in the plane, against 0.28 m in `rigid`. In space it is 0.28 m, against
+0.19 m in `rigid` and 0.15 m with one contact at a time. It goes up and down between
+0.19 m and 0.28 m from step 400 to step 700, as the pile settles.

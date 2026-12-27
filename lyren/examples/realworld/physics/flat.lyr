@@ -9,12 +9,14 @@
 //    8 n  boxes       their boxes in the same order
 //      n  moved       bodies whose box has to be made again
 //      n  active      bodies that this step solves
-//    2 n  free
+//    2 n  counts      and settings, then room
 //
-// Body 0 is no body. Its rows hold the counts and settings of the world.
+// Body 0 is no body. Its rows are zero, for the lanes of a bundle without a contact.
 let {pub} capacity : u32 := 1024
 
 let {pub} flat_words := 65536
+
+let {pub} world      := array u32 flat_words
 
 let mask : u32 := 65535
 
@@ -88,15 +90,15 @@ let {pub} fat : u32 := 8
 
 let {pub} was : u32 := 12
 
-// Where the body will be after the next step, how far a corner turns until then, and
-// how far it has turned until now.
+// Where the body will be after the next step, and how far a corner turns until then.
 let {pub} next_x : u32 := 16
 
 let {pub} next_y : u32 := 17
 
 let {pub} turning : u32 := 18
 
-let {pub} turned : u32 := 19
+// 1 if the body is on the list of moved ones, and 2 once its pairs are known.
+let {pub} fresh : u32 := 19
 
 let {pub} friction : u32 := 20
 
@@ -105,8 +107,8 @@ let {pub} bounce : u32 := 21
 // The steps for which the body has been almost still.
 let {pub} quiet : u32 := 22
 
-// 1 if the body is on the list of moved ones, and 2 once its pairs are known.
-let {pub} fresh : u32 := 23
+// How far a corner has turned until now.
+let {pub} turned : u32 := 23
 
 // The hold with which the body went to rest, and the square of the change that wakes
 // it.
@@ -128,59 +130,64 @@ let {pub} touches : u32 := 30
 // The round of a knock that woke the body in this step.
 let {pub} knocked : u32 := 31
 
-// Counts and settings, in the hot and the cold row of body 0.
-let {pub} bodies : u32 := 0
+// Counts and settings.
+let counts_from : u32 := capacity * 62
 
-let {pub} contacts : u32 := 1
+let {pub} bodies : u32 := counts_from
 
-let {pub} waits : u32 := 2
+let {pub} contacts : u32 := counts_from + 1
 
-let {pub} todos : u32 := 3
+let {pub} waits : u32 := counts_from + 2
 
-let {pub} moves : u32 := 4
+let {pub} todos : u32 := counts_from + 3
 
-let {pub} actives : u32 := 5
+let {pub} moves : u32 := counts_from + 4
 
-let {pub} resting : u32 := 6
+let {pub} actives : u32 := counts_from + 5
+
+let {pub} resting : u32 := counts_from + 6
 
 // 1 if a body woke or went to rest since the loads were summed.
-let {pub} stirred : u32 := 7
+let {pub} stirred : u32 := counts_from + 7
 
 // 1 if the holds contain the impulses of all contacts.
-let {pub} holding : u32 := 8
+let {pub} holding : u32 := counts_from + 8
 
-let {pub} still : u32 := 9
+let {pub} still : u32 := counts_from + 9
 
-let {pub} steps : u32 := 10
+let {pub} steps : u32 := counts_from + 10
 
 // Pairs that found no room.
-let {pub} lost : u32 := 12
+let {pub} lost : u32 := counts_from + 12
 
-let {pub} rests : u32 := 13
+let {pub} rests : u32 := counts_from + 13
 
-let {pub} knocks : u32 := 14
+let {pub} knocks : u32 := counts_from + 14
 
-let {pub} age : u32 := 15
+let {pub} age : u32 := counts_from + 15
 
-let {pub} gravity_x : u32 := cold_from
+let {pub} gravity_x : u32 := counts_from + 16
 
-let {pub} gravity_y : u32 := cold_from + 1
+let {pub} gravity_y : u32 := counts_from + 17
 
-let {pub} time : u32 := cold_from + 2
+let {pub} time : u32 := counts_from + 18
 
 // What a gap may be without a speed that closes it: README.md names the parts.
-let {pub} margin : u32 := cold_from + 3
+let {pub} margin : u32 := counts_from + 19
 
-let {pub} cell_x : u32 := cold_from + 4
+let {pub} cell_x : u32 := counts_from + 20
 
-let {pub} cell_y : u32 := cold_from + 5
+let {pub} cell_y : u32 := counts_from + 21
 
-let {pub} per_x : u32 := cold_from + 6
+let {pub} per_x : u32 := counts_from + 22
 
-let {pub} per_y : u32 := cold_from + 7
+let {pub} per_y : u32 := counts_from + 23
 
-// Where the contacts with a fixed body begin on the list of this step.
-let {pub} fixed : u32 := cold_from + 8
+// Where the bundles with a fixed body begin on the list of this step.
+let {pub} fixed : u32 := counts_from + 24
+
+// 1 if a body ever got a restitution.
+let {pub} bouncy : u32 := counts_from + 25
 
 let {pub} starts : u32 := capacity * 48
 
@@ -202,28 +209,32 @@ let {pub} cold : u32 -> u32 :=
 let {pub} hot_of : u32 -> u32 :=
   | row -> (row - cold_from) >> 1
 
-let {pub} word : ref (array u32 flat_words) -> u32 -> u32 -> u32 :=
+let {pub} word : ref world -> u32 -> u32 -> u32 :=
   | w row k -> w[(row + k) & mask]
 
-let {pub} get : ref (array u32 flat_words) -> u32 -> u32 -> f32 :=
+let {pub} get : ref world -> u32 -> u32 -> f32 :=
   | w row k -> bits.f32 w[(row + k) & mask]
 
-let {pub} set : mut (array u32 flat_words) -> u32 -> u32 -> u32 -> () / state :=
+let {pub} set : mut world -> u32 -> u32 -> u32 -> () / state :=
   | w row k n -> (
     w[(row + k) & mask] := n;
   )
 
-let {pub} put : mut (array u32 flat_words) -> u32 -> u32 -> f32 -> () / state :=
+let {pub} put : mut world -> u32 -> u32 -> f32 -> () / state :=
   | w row k value -> (
     w[(row + k) & mask] := bits.u32 value;
   )
 
 // Whether an impulse can move the body with this hot row. A floor has no inverse mass.
-let {pub} moves_at : ref (array u32 flat_words) -> u32 -> bool :=
-  | w row -> (
-    match () with
-      | _ when get w row mass > 0.0 -> true
-      | _                           -> false
+let {pub} moves_at : ref world -> u32 -> bool :=
+  | w row -> get w row mass > 0.0
+
+// The body itself if an impulse can move it, else 0.
+let {pub} mover : ref world -> u32 -> u32 :=
+  | w i -> (
+    match moves_at w (hot i) with
+      | true  -> i
+      | false -> 0
   )
 
 let env.module := env.flat

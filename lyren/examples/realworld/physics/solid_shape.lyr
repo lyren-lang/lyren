@@ -1,14 +1,21 @@
 // Which points two bodies in space share. A body is a box, or a ball if it has a
 // radius.
+let env.bundle
+let env.bundle.(load4, save4)
+let env.lanes
+let env.lanes.(four, quad)
 let env.patch
-let env.patch.(patch_words)
+let env.patch.(pairs)
 let env.real
 let env.solid
-let env.solid.(solid_words)
+let env.solid.(cold, frame, get, load3, place, radius, word, world)
 let env.solid_contact
 let env.solid_face
 let env.solid_solver
-let env.space.(along, axpy, dot, into, longest, m3, out_of, scale, sizes, sub, v3, vec)
+let env.space.(along, axpy, cross, dot, into, longest, m3, out_of, part, scale)
+let env.space.(sizes, sub, three, v3, vec)
+let env.wide
+let env.wide.(wide)
 
 // While the points of a contact moved less than this, it keeps its shape. That is
 // faster, and a high pile stands more firmly if its arms do not change with each small
@@ -17,17 +24,20 @@ let reuse : f32 := 0.02
 
 // Bring the contact at row r up to date. The answer is 0 without a point, else 1, with
 // 2 more for a hard hit and 4 more where the bodies lost most of a support.
-let {pub} meet :
-  mut (array u32 solid_words) -> mut (array u32 patch_words) -> u32 ->
-    u32 / (state, diverge) :=
+let {pub} meet : mut world -> mut pairs -> u32 -> u32 / (state, diverge) :=
   | w c r -> (
-    let a     := solid.cold (patch.word c r patch.a);
-    let b     := solid.cold (patch.word c r patch.b);
-    let swung := solid.word w a solid.swung | solid.word w b solid.swung;
-    match keeps c r swung with
-      | true  -> again w c r
+    match keeps w c (r - (r & 3)) (r & 3) with
+      | true  -> (
+        patch.keep4 c r patch.start (patch.points4 c r patch.gap);
+        match word w 0 solid.holding with
+          | 0 -> solid_solver.apply w c r 1.0
+          | _ -> ();
+        1
+      )
       | false -> (
-        match solid.word w 0 solid.holding with
+        let a := cold (patch.word c r patch.a);
+        let b := cold (patch.word c r patch.b);
+        match word w 0 solid.holding with
           | 0 -> ()
           | _ -> solid_solver.apply w c r (0.0 - 1.0);
         match round w a b with
@@ -36,54 +46,74 @@ let {pub} meet :
       )
   )
 
-let keeps : ref (array u32 patch_words) -> u32 -> u32 -> bool :=
-  | c r swung -> (
-    match () with
-      | _ when swung = 1 -> false
-      | _ when patch.word c r patch.points = 0  -> false
-      | _ when patch.get c r patch.bounce > 0.0 -> false
-      | _ when slipped c r > reuse * reuse      -> false
-      | _ when patch.word c r patch.points = 1  -> steady c r 0
-      | _ -> steady c r 0 ∧ steady c r 1 ∧ steady c r 2 ∧ steady c r 3
-  )
-
-let slipped : ref (array u32 patch_words) -> u32 -> f32 :=
-  | c r -> (
-    let slid  := patch.load3 c r patch.slid;
-    let twist := slid.z * patch.get c r patch.lever;
-    slid.x * slid.x + slid.y * slid.y + twist * twist
-  )
-
-let steady : ref (array u32 patch_words) -> u32 -> u32 -> bool :=
-  | c r k -> (
-    let risen := patch.load3 c r patch.risen;
-    let rise  := risen.x
-      + patch.get c r (patch.along + k) * risen.y
-      - patch.get c r (patch.across + k) * risen.z;
-    match real.magnitude rise < reuse with
-      | true  -> true
-      | false -> false
-  )
-
-let again :
-  mut (array u32 solid_words) -> mut (array u32 patch_words) -> u32 -> u32 / state :=
+// Bring all four contacts of a bundle up to date if each keeps its shape and no body
+// has a new box. A lane without a contact keeps it too.
+let {pub} meet_all : mut world -> mut pairs -> u32 -> bool / state :=
   | w c r -> (
-    patch.set c r patch.start (patch.word c r patch.gap);
-    patch.set c r (patch.start + 1) (patch.word c r (patch.gap + 1));
-    patch.set c r (patch.start + 2) (patch.word c r (patch.gap + 2));
-    patch.set c r (patch.start + 3) (patch.word c r (patch.gap + 3));
-    match solid.word w 0 solid.holding with
-      | 0 -> solid_solver.apply w c r 1.0
-      | _ -> ();
-    1
+    match decide_bool (word w 0 solid.holding = 1) ∧ keeps w c r 4 with
+      | false -> false
+      | true  -> (
+        restart c r 0;
+        restart c r 1;
+        restart c r 2;
+        restart c r 3;
+        true
+      )
   )
 
-let round : ref (array u32 solid_words) -> u32 -> u32 -> bool :=
-  | w a b -> (
-    match () with
-      | _ when solid.get w a solid.radius + solid.get w b solid.radius > 0.0 -> true
-      | _                                                                    -> false
+let restart : mut pairs -> u32 -> u32 -> () / state :=
+  | c r k -> (
+    let gap := load4 c r (patch.gap + k);
+    save4 c r (patch.start + k) gap
   )
+
+// Whether a contact of the bundle keeps its shape, or all four of them for lane 4.
+let keeps : ref world -> ref pairs -> u32 -> u32 -> bool :=
+  | w c r lane -> (
+    let a      := marks w (bundle.words4 c r patch.a);
+    let b      := marks w (bundle.words4 c r patch.b);
+    let slid   := wide.load3 c r patch.slid;
+    let risen  := wide.load3 c r patch.risen;
+    let twist  := slid.z * load4 c r patch.lever;
+    let far    := slid.x * slid.x + slid.y * slid.y + twist * twist;
+    let one    := simd.max (rise c r 0 risen) (rise c r 1 risen);
+    let two    := simd.max (rise c r 2 risen) (rise c r 3 risen);
+    let most   := simd.max far (simd.max one two);
+    let near   := simd.le most (lanes.all (reuse * reuse));
+    let dull   := simd.le (load4 c r patch.bounce) (lanes.all 0.0);
+    let turned := simd.bits a.y + simd.bits b.y;
+    let zero   := simd.splat 4 (u32 0);
+    match lane with
+      | 4 -> (
+        let moved := turned + simd.bits a.x + simd.bits b.x;
+        simd.all (simd.and (simd.and near dull) (simd.eq moved zero))
+      )
+      | _ -> (
+        let away  := lanes.of 0.0 1.0 2.0 3.0 - lanes.all (real.of lane);
+        let other := simd.lt (lanes.all 0.25) (away * away);
+        let own   := simd.and (simd.and near dull) (simd.eq turned zero);
+        simd.all (simd.or own other)
+      )
+  )
+
+// Whether four bodies have a new box, and whether they have turned far.
+let marks : ref world -> (u32, u32, u32, u32) -> four :=
+  | w (i, j, m, n) -> (
+    let rows := (cold i, cold j, cold m, cold n);
+    lanes.gather w rows solid.fresh
+  )
+
+// The square of how far a point has moved along the normal.
+let rise : ref pairs -> u32 -> u32 -> wide -> quad :=
+  | c r k risen -> (
+    let far := risen.x
+      + load4 c r (patch.along + k) * risen.y
+      - load4 c r (patch.across + k) * risen.z;
+    far * far
+  )
+
+let round : ref world -> u32 -> u32 -> bool :=
+  | w a b -> get w a radius + get w b radius > 0.0
 
 // The best axis between two boxes: the gap along it, and the normal from a to b. The
 // face is 0 to 2 for an axis of a and 3 to 5 for one of b. The edge is 9 unless the
@@ -96,144 +126,122 @@ let cut := (
   edge   : u32
 )
 
-// The best axis among those that stand on an edge of each box: its gap, its number, and
-// its two parts in the frame of a.
-let ridge := (
-  gap  : f32,
-  edge : u32,
-  p    : f32,
-  q    : f32
-)
-
 // Whether two bodies that wait can touch within the step, and the gap that they have at
 // least. The bound is a little less than for a contact, so no pair goes back and forth.
-let {pub} nears : ref (array u32 solid_words) -> u32 -> u32 -> (bool, f32) :=
+let {pub} nears : ref world -> u32 -> u32 -> (bool, f32) :=
   | w a b -> (
-    match round w a b with
+    let (gap, normal) := match round w a b with
       | true  -> (
         let s := touch_of w a b;
-        (soon w a b s.gap s.normal, s.gap)
+        (s.gap, s.normal)
       )
       | false -> (
         let s := cut_of w a b;
-        (soon w a b s.gap s.normal, s.gap)
-      )
+        (s.gap, s.normal)
+      );
+    let most := bound w (closing w a b normal) - solid_contact.slop;
+    (gap < most, gap)
   )
 
-let cut_of : ref (array u32 solid_words) -> u32 -> u32 -> cut :=
+let cut_of : ref world -> u32 -> u32 -> cut :=
   | w a b -> (
-    let own   := solid.frame w a;
-    let other := solid.frame w b;
-    let ha    := solid.load3 w a solid.half;
-    let hb    := solid.load3 w b solid.half;
-    let d     := sub (solid.load3 w b solid.place) (solid.load3 w a solid.place);
-    let da    := into own d;
-    let c  := m3 (x := into other own.x, y := into other own.y, z := into other own.z);
-    let k  := m3 (x := sizes c.x,        y := sizes c.y,        z := sizes c.z);
-    let ga := sub (sub (sizes da) ha) (into k hb);
-    let gb := sub (sub (sizes (into other d)) hb) (out_of k ha);
+    let own   := solid.axes4 w a;
+    let other := solid.axes4 w b;
+    let ha    := lanes.load4 w a solid.half;
+    let hb    := lanes.load4 w b solid.half;
+    let d     := lanes.load4 w b place - lanes.load4 w a place;
+    let mine  := lanes.flip own;
+    let da    := lanes.turn mine d;
+    let db    := lanes.turn (lanes.flip other) d;
+    let c     := four (
+      x := lanes.turn mine other.x,
+      y := lanes.turn mine other.y,
+      z := lanes.turn mine other.z,
+      w := lanes.all 0.0,
+    );
+    let k  := lanes.sizes c;
+    let ga := three (lanes.size da - ha - lanes.turn k hb);
+    let gb := three (lanes.size db - hb - lanes.turn (lanes.flip k) ha);
     let i  := longest ga;
     let j  := longest gb;
-    let gap_a := real.most (real.most ga.x ga.y) ga.z;
-    let gap_b := real.most (real.most gb.x gb.y) gb.z;
-    let (gap, face) := side gap_a gap_b i j;
+    let (gap, face) := side (most_of ga) (most_of gb) i j;
     let axis := match face < 3 with
-      | true  -> along own   i
-      | false -> along other j;
-    let normal := scale (real.sign (dot axis d)) axis;
+      | true  -> along (frame w a) i
+      | false -> along (frame w b) j;
+    let normal := scale (real.sign (dot axis (three d))) axis;
     let plain  := cut (gap := gap, normal := normal, face := face, edge := 9);
-    match most_of k < 0.9999 with
-      | true  -> edges own c k da ha hb plain
-      | false -> plain
-  )
-
-let edges : m3 -> m3 -> m3 -> v3 -> v3 -> v3 -> cut -> cut :=
-  | own c k da ha hb plain -> (
-    let none  := ridge (gap := 0.0 - 1.0e9, edge := 9, p := 0.0, q := 0.0);
-    let far_x := axpy ha.y k.z (scale ha.z k.y);
-    let far_y := axpy ha.z k.x (scale ha.x k.z);
-    let far_z := axpy ha.x k.y (scale ha.y k.x);
-    let one   := three none 0 da.y da.z c.y c.z c.x far_x hb k.x;
-    let two   := three one  3 da.z da.x c.z c.x c.y far_y hb k.y;
-    let best  := three two  6 da.x da.y c.x c.y c.z far_z hb k.z;
-    match best.gap > plain.gap + solid_contact.slop * 0.5 with
+    match most_of (three (simd.max k.x (simd.max k.y k.z))) < 0.9999 with
       | true  ->
-        cut (
-          gap    := best.gap,
-          normal := out_of own (local best.edge best.p best.q),
-          face   := plain.face,
-          edge   := best.edge,
-        )
+        edges w a b plain (
+          three d
+        ) (
+          lean da ha hb c.x k.x k.y k.z
+        ) (
+          lean da ha (next hb) c.y k.y k.z k.x
+        ) (lean da ha (next (next hb)) c.z k.z k.x k.y)
       | false -> plain
   )
 
-// An axis of a against all three of b.
-let three : ridge -> u32 -> f32 -> f32 -> v3 -> v3 -> v3 -> v3 -> v3 -> v3 -> ridge :=
-  | best edge d1 d2 c1 c2 own far hb k -> (
-    let one := lean best edge d1 d2 c1.x c2.x own.x (far.x + hb.y * k.z + hb.z * k.y);
-    let two := lean one (
-      edge + 1
-    ) d1 d2 c1.y c2.y own.y (far.y + hb.z * k.x + hb.x * k.z);
-    lean two (edge + 2) d1 d2 c1.z c2.z own.z (far.z + hb.x * k.y + hb.y * k.x)
-  )
-
-// Edges that are almost parallel give what a face gives already.
-let lean : ridge -> u32 -> f32 -> f32 -> f32 -> f32 -> f32 -> f32 -> ridge :=
-  | best edge d1 d2 c1 c2 own far when 1.0 - own * own > 1.0e-3 -> (
-    let way := d2 * c1 - d1 * c2;
-    let per := 1.0 / real.root (1.0 - own * own);
-    longer best edge way (real.magnitude way - far) per c1 c2
-  )
-  | best _ _ _ _ _ _ _ -> best
-
-let longer : ridge -> u32 -> f32 -> f32 -> f32 -> f32 -> f32 -> ridge :=
-  | best edge way beyond per c1 c2 when beyond * per > best.gap -> (
-    let s := real.sign way * per;
-    ridge (gap := beyond * per, edge := edge, p := 0.0 - c2 * s, q := c1 * s)
-  )
-  | best _ _ _ _ _ _ -> best
-
-let local : u32 -> f32 -> f32 -> v3 :=
-  | edge p q when edge < 3 -> vec 0.0 p q
-  | edge p q when edge < 6 -> vec q 0.0 p
-  | _ p q -> vec p q 0.0
-
-let most_of : m3 -> f32 :=
-  | k -> real.most (most_part k.x) (real.most (most_part k.y) (most_part k.z))
-
-let most_part : v3 -> f32 :=
+let most_of : v3 -> f32 :=
   | p -> real.most (real.most p.x p.y) p.z
+
+let next : quad -> quad :=
+  | v -> simd.shuffle (1, 2, 0, 3) v v
+
+// The gaps along the three axes that stand on an edge of a and on this one of b. Their
+// parts in the frame of a come from c, the edge of b in that frame, and k has the sizes
+// of those parts. Edges that are almost parallel give what a face gives already.
+let lean : quad -> quad -> quad -> quad -> quad -> quad -> quad -> quad :=
+  | d ha hb c k k1 k2 -> (
+    let way := next (next d) * next c - next d * next (next c);
+    let far := next ha * next (next k)
+      + next (next ha) * next k
+      + simd.shuffle (1, 1, 1, 1) hb hb * k2
+      + simd.shuffle (2, 2, 2, 2) hb hb * k1;
+    let square := lanes.all 1.0 - c * c;
+    let clear  := simd.lt (lanes.all 1.0e-3) square;
+    let gap := (lanes.size way - far) / simd.sqrt (simd.max square (lanes.all 1.0e-3));
+    select_lanes clear gap (lanes.all (0.0 - 1.0e9))
+  )
+
+// Take the best of these nine axes if it is clearly better than the one of a face.
+let edges : ref world -> u32 -> u32 -> cut -> v3 -> quad -> quad -> quad -> cut :=
+  | w a b plain d one two last -> (
+    let best := three (simd.max one (simd.max two last));
+    match most_of best > plain.gap + solid_contact.slop * 0.5 with
+      | false -> plain
+      | true  -> (
+        let i   := longest best;
+        let row := vec (part i (three one)) (part i (three two)) (part i (three last));
+        let j   := longest row;
+        let n   := cross (along (frame w a) i) (along (frame w b) j);
+        cut (
+          gap    := part j row,
+          normal := scale (real.sign (dot n d) / real.root (dot n n)) n,
+          face   := plain.face,
+          edge   := i * 3 + j,
+        )
+      )
+  )
 
 // The face of b has to win clearly, so that the choice does not change back and forth.
 let side : f32 -> f32 -> u32 -> u32 -> (f32, u32) :=
   | ga gb _ j when gb > ga + solid_contact.slop * 0.1 -> (gb, j + 3)
   | ga gb i _ -> (real.most ga gb, i)
 
-let soon : ref (array u32 solid_words) -> u32 -> u32 -> f32 -> v3 -> bool :=
-  | w a b gap n -> (
-    match () with
-      | _ when gap < bound w (closing w a b n) - solid_contact.slop -> true
-      | _                                                           -> false
-  )
-
 // How fast b comes closer to a along a normal, before any impulse.
-let closing : ref (array u32 solid_words) -> u32 -> u32 -> v3 -> f32 :=
+let closing : ref world -> u32 -> u32 -> v3 -> f32 :=
   | w a b n ->
     dot n (
-      sub (
-        solid.load3 w (solid.hot_of a) solid.base
-      ) (solid.load3 w (solid.hot_of b) solid.base)
+      sub (load3 w (solid.hot_of a) solid.base) (load3 w (solid.hot_of b) solid.base)
     )
 
 // The gap that a point may have. It can close within the step, so no body passes
 // another.
-let bound : ref (array u32 solid_words) -> f32 -> f32 :=
-  | w speed ->
-    real.positive speed * solid.get w 0 solid.time + solid.get w 0 solid.margin
+let bound : ref world -> f32 -> f32 :=
+  | w speed -> real.positive speed * get w 0 solid.time + get w 0 solid.margin
 
-let boxes :
-  mut (array u32 solid_words) -> mut (array u32 patch_words) -> u32 -> u32 -> u32 ->
-    u32 / (state, diverge) :=
+let boxes : mut world -> mut pairs -> u32 -> u32 -> u32 -> u32 / (state, diverge) :=
   | w c r a b -> (
     let s     := cut_of w a b;
     let speed := closing w a b s.normal;
@@ -249,18 +257,17 @@ let boxes :
 // One edge of each box crosses the other one. The contact lies halfway between the two
 // points that are closest, in the frame of a.
 let ridges :
-  mut (array u32 solid_words) -> mut (array u32 patch_words) -> u32 -> u32 -> u32 ->
-    cut -> f32 -> u32 / state :=
+  mut world -> mut pairs -> u32 -> u32 -> u32 -> cut -> f32 -> u32 / (state, diverge) :=
   | w c r a b s speed -> (
-    let own   := solid.frame w a;
-    let other := solid.frame w b;
+    let own   := frame w a;
+    let other := frame w b;
     let i     := div s.edge 3;
     let j     := s.edge - i * 3;
     let e     := along own   i;
     let f     := along other j;
-    let p     := corner own   (solid.load3 w a solid.half) s.normal i;
-    let q     := corner other (solid.load3 w b solid.half) s.normal j;
-    let d     := sub (solid.load3 w b solid.place) (solid.load3 w a solid.place);
+    let p     := corner own   (load3 w a solid.half) s.normal i;
+    let q     := corner other (load3 w b solid.half) s.normal j;
+    let d     := sub (load3 w b place) (load3 w a place);
     let start := sub d     q;
     let gap   := sub start p;
     let k     := dot e f;
@@ -290,12 +297,11 @@ let corner : m3 -> v3 -> v3 -> u32 -> v3 :=
 
 // A contact with one point.
 let lone :
-  mut (array u32 solid_words) -> mut (array u32 patch_words) -> u32 -> v3 -> f32 ->
-    v3 -> f32 -> u32 / state :=
+  mut world -> mut pairs -> u32 -> v3 -> f32 -> v3 -> f32 -> u32 / (state, diverge) :=
   | w c r at gap n speed -> (
     let plane := solid_contact.tangents c r n;
-    solid_contact.choose c 0 (dot at plane.y) (dot at plane.z) gap 1.0;
-    solid_contact.shape w c r plane (dot at n) 1 speed
+    solid_contact.choose_one c (dot at plane.y) (dot at plane.z) gap;
+    solid_contact.shape w c r plane (dot at n) speed
   )
 
 // Where a ball is closest to a box or to another ball, which is a box without a size:
@@ -306,22 +312,22 @@ let touch := (
   at     : v3
 )
 
-let touch_of : ref (array u32 solid_words) -> u32 -> u32 -> touch :=
+let touch_of : ref world -> u32 -> u32 -> touch :=
   | w a b -> (
-    let ra := solid.get w a solid.radius;
-    let rb := solid.get w b solid.radius;
-    let d  := sub (solid.load3 w b solid.place) (solid.load3 w a solid.place);
+    let ra := get w a radius;
+    let rb := get w b radius;
+    let d  := sub (load3 w b place) (load3 w a place);
     match ra > 0.0 with
       | true  -> (
         let (far, n) := closest (
-          solid.frame w b
-        ) (solid.load3 w b solid.half) (scale (0.0 - 1.0) d);
+          frame w b
+        ) (load3 w b solid.half) (scale (0.0 - 1.0) d);
         let gap := far - ra - rb;
         let out := scale (0.0 - 1.0) n;
         touch (gap := gap, normal := out, at := scale (ra + gap * 0.5) out)
       )
       | false -> (
-        let (far, n) := closest (solid.frame w a) (solid.load3 w a solid.half) d;
+        let (far, n) := closest (frame w a) (load3 w a solid.half) d;
         let gap := far - rb;
         touch (gap := gap, normal := n, at := axpy (0.0 - (rb + gap * 0.5)) n d)
       )
@@ -352,9 +358,7 @@ let closest : m3 -> v3 -> v3 -> (f32, v3) :=
 let clamp : f32 -> f32 -> f32 :=
   | x most -> real.most (real.least x most) (0.0 - most)
 
-let ball :
-  mut (array u32 solid_words) -> mut (array u32 patch_words) -> u32 -> u32 -> u32 ->
-    u32 / state :=
+let ball : mut world -> mut pairs -> u32 -> u32 -> u32 -> u32 / (state, diverge) :=
   | w c r a b -> (
     let s     := touch_of w a b;
     let speed := closing w a b s.normal;

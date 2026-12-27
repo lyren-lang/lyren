@@ -1,0 +1,105 @@
+// Four numbers side by side, for four contacts that are solved at the same time.
+let {pub} quad := simd f32 4
+
+let {pub} four := (
+  x : quad,
+  y : quad,
+  z : quad,
+  w : quad
+)
+
+let {pub} all : f32 -> quad :=
+  | x -> simd.splat 4 x
+
+let {pub} of : f32 -> f32 -> f32 -> f32 -> quad :=
+  | x y z w -> (
+    let low  := simd.shuffle (0, 4, 1, 5) (all x) (all y);
+    let high := simd.shuffle (0, 4, 1, 5) (all z) (all w);
+    simd.shuffle (0, 1, 4, 5) low high
+  )
+
+// Each number without its sign.
+let {pub} size : quad -> quad :=
+  | x -> simd.max x (all 0.0 - x)
+
+let {pub} sum : quad -> f32 :=
+  | v -> (
+    let half := v + simd.shuffle (2, 3, 0, 1) v v;
+    simd.lane 0 half + simd.lane 1 half
+  )
+
+let {pub} positive : quad -> quad :=
+  | x -> simd.max (all 0.0) x
+
+// The number nearest to x that is not further from zero than the bound.
+let {pub} within : quad -> quad -> quad :=
+  | x bound -> simd.min bound (simd.max (all 0.0 - bound) x)
+
+// Rows become columns, and columns rows. A body has its numbers side by side, and a
+// solver wants the same number of four bodies side by side.
+let {pub} flip : four -> four :=
+  | m -> (
+    let low   := simd.shuffle (0, 4, 1, 5) m.x m.y;
+    let high  := simd.shuffle (2, 6, 3, 7) m.x m.y;
+    let low2  := simd.shuffle (0, 4, 1, 5) m.z m.w;
+    let high2 := simd.shuffle (2, 6, 3, 7) m.z m.w;
+    four (
+      x := simd.shuffle (0, 1, 4, 5) low  low2,
+      y := simd.shuffle (2, 3, 6, 7) low  low2,
+      z := simd.shuffle (0, 1, 4, 5) high high2,
+      w := simd.shuffle (2, 3, 6, 7) high high2,
+    )
+  )
+
+// The sum of the columns, each times its number in p. Columns that are the axes of a
+// frame take p out of it, and those of a flipped one take p into it.
+let {pub} turn : four -> quad -> quad :=
+  | m p ->
+    m.x * simd.shuffle (0, 0, 0, 0) p p
+      + m.y * simd.shuffle (1, 1, 1, 1) p p
+      + m.z * simd.shuffle (2, 2, 2, 2) p p
+
+let {pub} sizes : four -> four :=
+  | m -> four (x := size m.x, y := size m.y, z := size m.z, w := m.w)
+
+// The first three numbers of new, and the last one of old.
+let {pub} keep_last : quad -> quad -> quad :=
+  | new old -> simd.shuffle (0, 1, 2, 7) new old
+
+// The words of all bodies of a world. A row has its numbers four by four.
+let {pub} body_words := 65536
+
+let {pub} world      := array u32 body_words
+
+let lane_mask : u32 := 65532
+
+let {pub} load4 : ref world -> u32 -> u32 -> quad :=
+  | w row k -> (
+    let from := (row + k) & lane_mask;
+    simd.from_bits (simd.load w[from..from + 4])
+  )
+
+let {pub} save4 : mut world -> u32 -> u32 -> quad -> () / state :=
+  | w row k value -> (
+    let from := (row + k) & lane_mask;
+    simd.store (simd.bits value) w[from..from + 4]
+  )
+
+// Four columns of four bodies, by their rows.
+let {pub} gather : ref world -> (u32, u32, u32, u32) -> u32 -> four :=
+  | w (i, j, m, n) k ->
+    flip (
+      four (x := load4 w i k, y := load4 w j k, z := load4 w m k, w := load4 w n k,)
+    )
+
+// Write them back. An empty lane has body 0, which stays as it is.
+let {pub} scatter : mut world -> (u32, u32, u32, u32) -> u32 -> four -> () / state :=
+  | w (i, j, m, n) k v -> (
+    let t := flip v;
+    save4 w i k t.x;
+    save4 w j k t.y;
+    save4 w m k t.z;
+    save4 w n k t.w
+  )
+
+let env.module := env.lanes

@@ -1,0 +1,175 @@
+// From pairs whose boxes overlap to contacts, and back.
+let env.bundle
+let env.patch
+let env.patch.(pairs)
+let env.real
+let env.solid
+let env.solid.(awake, cold, contacts, get, hot, load3, save3, set, touches, waits, word)
+let env.solid.(world)
+let env.solid_grid
+let env.solid_rest
+let env.solid_shape
+let env.solid_solver
+let env.space.(dot, sub)
+
+// Go through the pairs that wait. One whose gap may be closing by now becomes a
+// contact, and one whose boxes have parted goes. The last pair takes the place of one
+// that leaves.
+let {pub} look : mut world -> mut pairs -> u32 -> () / (state, diverge) :=
+  | w c k when k < word w 0 waits -> (
+    let r := patch.waiting k;
+    let a := patch.word c r patch.a;
+    let b := patch.word c r patch.b;
+    match word w (hot a) awake + word w (hot b) awake with
+      | 0 -> look w c (k + 1)
+      | _ -> (
+        match ends w c r a b with
+          | true  -> (
+            let last := word w 0 waits - 1;
+            set w 0 waits last;
+            bundle.copy c r (patch.waiting last) patch.wait_columns;
+            look w c k
+          )
+          | false -> look w c (k + 1)
+      )
+  )
+  | _ _ _ -> ()
+
+let ends : mut world -> mut pairs -> u32 -> u32 -> u32 -> bool / state :=
+  | w c r a b -> (
+    let p     := cold a;
+    let q     := cold b;
+    let fresh := word w p solid.fresh + word w q solid.fresh;
+    let d     := sub (load3 w q solid.next) (load3 w p solid.next);
+    let moved := sub d (patch.load3 c r patch.wait_place);
+    let turn  := get w p solid.turning
+      + get w q solid.turning
+      - patch.get c r patch.wait_turn;
+    let room := patch.get c r patch.wait_gap - get w 0 solid.margin - turn;
+    match () with
+      | _ when fresh > 0 ∧ solid_grid.apart w a b         -> true
+      | _ when room > 0.0 ∧ dot moved moved < room * room -> false
+      | _                                                 -> close w c r a b
+  )
+
+// Measure the gap. The pair becomes a contact if the bodies can meet within the step.
+let close : mut world -> mut pairs -> u32 -> u32 -> u32 -> bool / state :=
+  | w c r a b -> (
+    let p := cold a;
+    let q := cold b;
+    let (near, gap) := solid_shape.nears w p q;
+    let d := sub (load3 w q solid.place) (load3 w p solid.place);
+    patch.save3 c r patch.wait_place d;
+    patch.put c r patch.wait_turn (get w p solid.turned + get w q solid.turned);
+    patch.put c r patch.wait_gap gap;
+    match near with
+      | true  -> attach w c a b
+      | false -> false
+  )
+
+// Make a contact, and tell whether there was room for it. It has no color yet. A few
+// bundles stay free, since each color may have one that is not full.
+let attach : mut world -> mut pairs -> u32 -> u32 -> bool / state :=
+  | w c a b -> (
+    match bundle.open c bundle.idle 0 0 (patch.bundles - 32) with
+      | k when k = bundle.nowhere -> (
+        set w 0 solid.lost (word w 0 solid.lost + 1);
+        false
+      )
+      | k -> (
+        let r := patch.at k;
+        let p := cold a;
+        let q := cold b;
+        set w 0 contacts (word w 0 contacts + 1);
+        set w p touches  (word w p touches  + 1);
+        set w q touches  (word w q touches  + 1);
+        patch.set c r patch.a a;
+        patch.set c r patch.b b;
+        patch.put c r patch.slid 1.0;
+        patch.put c r patch.rough (
+          real.root (get w p solid.friction * get w q solid.friction)
+        );
+        patch.put c r patch.bounce (
+          real.most (get w p solid.bounce) (get w q solid.bounce)
+        );
+        true
+      )
+  )
+
+// Bring each contact of a body that is awake up to date, and drop those without a
+// point. Most bundles have not moved, which one look at all four contacts shows.
+let {pub} touch : mut world -> mut pairs -> u32 -> () / (state, diverge) :=
+  | w c k when k < bundle.lanes c -> (
+    let whole := match k & 3 with
+      | 0 -> solid_shape.meet_all w c (patch.at k)
+      | _ -> false;
+    let next := match whole with
+      | true  -> k + 4
+      | false -> touch_one w c k;
+    touch w c next
+  )
+  | _ _ _ -> ()
+
+let touch_one : mut world -> mut pairs -> u32 -> u32 / (state, diverge) :=
+  | w c k -> (
+    let r := patch.at k;
+    let a := patch.word c r patch.a;
+    let b := patch.word c r patch.b;
+    match word w (hot a) awake + word w (hot b) awake with
+      | 0 -> k + 1
+      | _ -> (
+        match touched w c r a b with
+          | true  -> k + 1
+          | false -> detach w c k a b
+      )
+  )
+
+let touched : mut world -> mut pairs -> u32 -> u32 -> u32 -> bool / (state, diverge) :=
+  | w c r a b -> (
+    let found := solid_shape.meet w c r;
+    solid_rest.knock w a b found;
+    let fresh := word w (cold a) solid.fresh + word w (cold b) solid.fresh;
+    match () with
+      | _ when found & 1 = 0 -> false
+      | _ when fresh > 0 ∧ solid_grid.apart w a b -> (
+        solid_solver.apply w c r (0.0 - 1.0);
+        false
+      )
+      | _                                         -> true
+  )
+
+// A pair whose boxes still overlap waits again. The answer is the next lane to look at:
+// the same one again if a contact came there from further on.
+let detach : mut world -> mut pairs -> u32 -> u32 -> u32 -> u32 / (state, diverge) :=
+  | w c k a b -> (
+    let last := bundle.close c k (solid.mover w a) (solid.mover w b) patch.columns;
+    set w 0 contacts (word w 0 contacts - 1);
+    let_go w a;
+    let_go w b;
+    match solid_grid.apart w a b with
+      | true  -> ()
+      | false -> solid_grid.wait w c a b;
+    following k last
+  )
+
+let {pub} following : u32 -> u32 -> u32 :=
+  | k last when last > k -> k
+  | k _ -> k + 1
+
+// A body that nothing touches any more forgets what rounding left of its contacts. It
+// would be added in each step and grow.
+let let_go : mut world -> u32 -> () / state :=
+  | w i -> (
+    let r := cold i;
+    let h := hot i;
+    let n := word w r touches - 1;
+    set w r touches n;
+    match () with
+      | _ when (n = 0) ∧ (word w h awake = 1) ∧ (word w 0 solid.holding = 1) -> (
+        save3 w h solid.speed (load3 w h solid.base);
+        save3 w h solid.spin  (load3 w h solid.base_spin)
+      )
+      | _                                                                    -> ()
+  )
+
+let env.module := env.solid_pairs

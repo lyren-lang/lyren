@@ -1,0 +1,223 @@
+// Which contacts are solved at the same time. Four of them lie in a bundle, each column
+// of all four side by side. No two of them move the same body, so a solver may read
+// four bodies at once and write them back at once. A color is a set of contacts with
+// that property, and each bundle holds contacts of one color. A lane without a contact
+// is zero, and body 0 answers no impulse.
+//
+// The regions lie behind those of the pairs, for n bodies:
+//
+//    2 n  links   for each bundle its color, then the bundle of that color before it
+//      n  used    for each body one bit for each color that its contacts have
+//      n  heads   for each color its last bundle and the room there, then two counts
+//
+// A bundle is named by its number plus one, so that zero is none.
+let env.lanes.(quad)
+
+let {pub} bundle_words := 131072
+
+let {pub} pairs        := array u32 bundle_words
+
+let mask : u32 := 131071
+
+let lane_mask : u32 := 131068
+
+let capacity : u32 := 1024
+
+let links : u32 := capacity * 124
+
+let used : u32 := capacity * 126
+
+let heads : u32 := capacity * 127
+
+// The bundles that were ever in use, and the last one that is free again.
+let count_at : u32 := heads + 128
+
+let free_at : u32 := heads + 129
+
+// Colors before this one are for contacts between two bodies that move. The others are
+// for contacts with a fixed body, which are stiffer.
+let {pub} firm : u32 := 25
+
+// The last color of both kinds takes what finds no other one. There each contact has a
+// bundle for itself, so the color says nothing about its bodies.
+let alone : u32 := 24
+
+let alone_firm : u32 := 31
+
+// Contacts that are not solved, because they have no point or both bodies are at rest.
+let {pub} idle : u32 := 32
+
+let {pub} nowhere : u32 := 0xffffffff
+
+let {pub} lanes : ref pairs -> u32 :=
+  | c -> count c << 2
+
+// The bundles, and the lanes in them, with those that are empty.
+let count : ref pairs -> u32 :=
+  | c -> read c count_at
+
+let read : ref pairs -> u32 -> u32 :=
+  | c at -> c[at & mask]
+
+// The color of a bundle, by its number.
+let {pub} color : ref pairs -> u32 -> u32 :=
+  | c n -> read c (links + (n << 1))
+
+// The last bundle of a color, and the one before it, or 0.
+let {pub} newest : ref pairs -> u32 -> u32 :=
+  | c q -> read c (heads + (q << 1))
+
+let {pub} before : ref pairs -> u32 -> u32 :=
+  | c n -> read c (links + (n << 1) - 1)
+
+// A color for a contact of these two bodies, where 0 stands for one that is fixed.
+let {pub} color_for : ref pairs -> u32 -> u32 -> u32 / diverge :=
+  | c a b -> (
+    let taken := read c (used + a) | read c (used + b);
+    match () with
+      | _ when (a = 0) ∨ (b = 0) -> first_free taken firm alone_firm
+      | _                        -> first_free taken 0    alone
+  )
+
+let first_free : u32 -> u32 -> u32 -> u32 / diverge :=
+  | bits q last -> (
+    let bit := (bits >> (q & 31)) & 1;
+    match () with
+      | _ when (q = last) ∨ (bit = 0) -> q
+      | _                             -> first_free bits (q + 1) last
+  )
+
+// Take a lane of a color for a contact of these two bodies. The answer is nowhere if
+// all of so many bundles are in use.
+let {pub} open : mut pairs -> u32 -> u32 -> u32 -> u32 -> u32 / state :=
+  | c q a b limit -> (
+    match read c (heads + (q << 1) + 1) with
+      | 0 -> (
+        match add_bundle c q limit with
+          | true  -> take c q a b
+          | false -> nowhere
+      )
+      | _ -> take c q a b
+  )
+
+let take : mut pairs -> u32 -> u32 -> u32 -> u32 / state :=
+  | c q a b -> (
+    let at   := heads + (q << 1);
+    let room := read c (at + 1);
+    write c (at + 1) (room - 1);
+    write c (used + a) (read c (used + a) | bit_of a q);
+    write c (used + b) (read c (used + b) | bit_of b q);
+    ((read c at - 1) << 2) + width q - room
+  )
+
+let width : u32 -> u32 :=
+  | 24 -> 1
+  | 31 -> 1
+  | _  -> 4
+
+let write : mut pairs -> u32 -> u32 -> () / state :=
+  | c at n -> (
+    c[at & mask] := n;
+  )
+
+let bit_of : u32 -> u32 -> u32 :=
+  | i q -> (
+    match () with
+      | _ when (i = 0) ∨ (width q = 1) ∨ (q = idle) -> 0
+      | _                                           -> u32 1 << (q & 31)
+  )
+
+let add_bundle : mut pairs -> u32 -> u32 -> bool / state :=
+  | c q limit -> (
+    match (read c free_at, count c) with
+      | (0, n) when n ≥ limit -> false
+      | (0, n) -> (
+        write c count_at (n + 1);
+        link c q (n + 1);
+        true
+      )
+      | (n, _) -> (
+        let next := before c n;
+        write c free_at next;
+        link c q n;
+        true
+      )
+  )
+
+let link : mut pairs -> u32 -> u32 -> () / state :=
+  | c q n -> (
+    let at := heads + (q << 1);
+    write c (links + (n << 1) - 2) q;
+    write c (links + (n << 1) - 1) (read c at);
+    write c at n;
+    write c (at + 1) (width q)
+  )
+
+// Give up the lane of a contact with so many columns. The last contact of its color
+// moves there, and the answer is where that one was.
+let {pub} close : mut pairs -> u32 -> u32 -> u32 -> u32 -> u32 / (state, diverge) :=
+  | c k a b columns -> (
+    let q    := color c (k >> 2);
+    let at   := heads + (q << 1);
+    let n    := read c at;
+    let room := read c (at + 1) + 1;
+    let last := ((n - 1) << 2) + width q - room;
+    write c (used + a) (read c (used + a) & (0xffffffff - bit_of a q));
+    write c (used + b) (read c (used + b) & (0xffffffff - bit_of b q));
+    match decide_bool (last = k) with
+      | true  -> ()
+      | false -> copy c (row k columns) (row last columns) columns;
+    clear c (row last columns) columns;
+    match decide_bool (room = width q) with
+      | false -> write c (at + 1) room
+      | true  -> (
+        let own  := links + (n << 1) - 2;
+        let next := before c n;
+        write c at next;
+        write c (at + 1) 0;
+        write c own idle;
+        write c (own + 1) (read c free_at);
+        write c free_at n
+      );
+    last
+  )
+
+// Where the contact of a lane has its first column. The next one is four words on.
+let {pub} row : u32 -> u32 -> u32 :=
+  | k columns -> (k >> 2) * (columns << 2) + (k & 3)
+
+// A column of all four contacts of a bundle, whose row is the one of its first contact.
+let {pub} load4 : ref pairs -> u32 -> u32 -> quad :=
+  | c row k -> (
+    let from := (row + (k << 2)) & lane_mask;
+    simd.from_bits (simd.load c[from..from + 4])
+  )
+
+let {pub} save4 : mut pairs -> u32 -> u32 -> quad -> () / state :=
+  | c row k value -> (
+    let from := (row + (k << 2)) & lane_mask;
+    simd.store (simd.bits value) c[from..from + 4]
+  )
+
+let {pub} words4 : ref pairs -> u32 -> u32 -> (u32, u32, u32, u32) :=
+  | c row k -> (
+    let from := (row + (k << 2)) & lane_mask;
+    let four := c[from..from + 4];
+    (four[0], four[1], four[2], four[3])
+  )
+
+let {pub} copy : mut pairs -> u32 -> u32 -> u32 -> () / (state, diverge) :=
+  | c to from n when 0 < n -> (
+    write c to (read c from);
+    copy c (to + 4) (from + 4) (n - 1)
+  )
+  | _ _ _ _ -> ()
+
+let clear : mut pairs -> u32 -> u32 -> () / (state, diverge) :=
+  | c at n when 0 < n -> (
+    write c at 0;
+    clear c (at + 4) (n - 1)
+  )
+  | _ _ _ -> ()
+
+let env.module := env.bundle

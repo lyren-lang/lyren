@@ -1,20 +1,23 @@
 // The points where a face of one box meets the closest face of another one. Up to
 // twelve points come from cutting the sides of the second face to the first one, and
 // from the corners of the first one that lie in the second. The four that matter stay.
+let env.bundle.(load4, save4)
+let env.lanes
+let env.lanes.(all, quad)
 let env.patch
-let env.patch.(patch_words)
+let env.patch.(get, pairs)
 let env.real
 let env.solid
-let env.solid.(solid_words)
+let env.solid.(world)
 let env.solid_contact
 let env.solid_contact.(slop)
-let env.space.(add, along, dot, flipped, from, into, longest, m3, scale, sizes)
+let env.space.(dot, from, into, longest, m3, scale, sizes)
 let env.space.(sub, v3, vec)
 
 // A place in the frame of the face: along its two sides, and above it.
 let {pub} faces :
-  mut (array u32 solid_words) -> mut (array u32 patch_words) -> u32 -> u32 -> u32 ->
-    u32 -> u32 -> u32 -> v3 -> f32 -> f32 -> f32 -> u32 / (state, diverge) :=
+  mut world -> mut pairs -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> v3 -> f32 ->
+    f32 -> f32 -> u32 / (state, diverge) :=
   | w c r a b one two i n hand speed most -> (
     let plane := solid_contact.tangents c r n;
     let own   := solid.frame w one;
@@ -24,13 +27,11 @@ let {pub} faces :
     let off   := from i (into own d);
     let turn  := in_face own other i;
     let up    := real.sign off.x;
-    let count := cut c turn (solid.load3 w two solid.half) off h up most;
-    let t     := from i (into own plane.y);
-    let sign  := hand * up;
-    let grid  := grid_of w a b hand plane t sign h.x;
-    match count with
-      | 0 -> solid_contact.parted c r
-      | _ -> pick w c r count plane grid speed
+    cut c turn (solid.load3 w two solid.half) off h up most;
+    let t    := from i (into own plane.y);
+    let sign := hand * up;
+    let grid := grid_of w a b hand plane t sign h.x;
+    pick w c r plane grid speed
   )
 
 // The axes of box two, each with its parts along the normal of the face and its sides.
@@ -42,11 +43,11 @@ let in_face : m3 -> m3 -> u32 -> m3 :=
       z := from i (into own other.z),
     )
 
-// Write the points that may count, and return how many there are. The face of box two
-// that looks most at the first one has its middle at m and half its sides along s and
-// t.
-let cut :
-  mut (array u32 patch_words) -> m3 -> v3 -> v3 -> v3 -> f32 -> f32 -> u32 / state :=
+// Write the points that may count: where the four sides of the second face enter the
+// first one, where they leave it, and the four corners of the first one. The face of
+// box two that looks most at the first one has its middle at m and half its sides along
+// s and t.
+let cut : mut pairs -> m3 -> v3 -> v3 -> v3 -> f32 -> f32 -> () / state :=
   | c turn half off h up most -> (
     let facing := scale up (vec turn.x.x turn.y.x turn.z.x);
     let g      := longest (sizes facing);
@@ -58,70 +59,80 @@ let cut :
     let m      := vec (
       off.y + drop * u.x
     ) (off.z + drop * v.x) (real.magnitude off.x - h.x + drop * rise.x);
-    let s    := scale hy.y (vec u.y v.y rise.y);
-    let t    := scale hy.z (vec u.z v.z rise.z);
-    let wide := h.y + slop * 0.1;
-    let tall := h.z + slop * 0.1;
-    let n1   := cut_side c 0  (add m t) s wide tall most;
-    let n2   := cut_side c n1 (sub m t) s wide tall most;
-    let n3   := cut_side c n2 (add m s) t wide tall most;
-    let n4   := cut_side c n3 (sub m s) t wide tall most;
-    let per  := 1.0 / away_from_zero (s.x * t.y - s.y * t.x);
-    let n5   := corner c n4 h.y h.z m s t per most;
-    let n6   := corner c n5 (0.0 - h.y) h.z m s t per most;
-    let n7   := corner c n6 (0.0 - h.y) (0.0 - h.z) m s t per most;
-    corner c n7 h.y (0.0 - h.z) m s t per most
+    let s := scale hy.y (vec u.y v.y rise.y);
+    let t := scale hy.z (vec u.z v.z rise.z);
+    cut_sides c m s t h most;
+    corners c m s t h most
   )
 
-// The part of a side from m - e to m + e that lies above the face. The face is a little
-// wider here, so that rounding does not lose a side that lies right on its edge.
-let cut_side :
-  mut (array u32 patch_words) -> u32 -> v3 -> v3 -> f32 -> f32 -> f32 -> u32 / state :=
-  | c count m e wide tall most -> (
-    let pu   := 1.0 / away_from_zero e.x;
-    let pv   := 1.0 / away_from_zero e.y;
-    let mu   := 0.0 - m.x * pu;
-    let mv   := 0.0 - m.y * pv;
-    let hu   := real.magnitude (wide * pu);
-    let hv   := real.magnitude (tall * pv);
-    let low  := real.most (real.most (mu - hu) (mv - hv)) (0.0 - 1.0);
-    let high := real.least (real.least (mu + hu) (mv + hv)) 1.0;
-    match low ≤ high with
-      | true  -> (
-        let n := keep c count (
-          m.x + low * e.x
-        ) (m.y + low * e.y) (m.z + low * e.z) most;
-        keep c n (m.x + high * e.x) (m.y + high * e.y) (m.z + high * e.z) most
-      )
-      | false -> count
+// Four sides: those along s, then those along t. The part of one from x - ex to x + ex
+// that lies above the face counts. The face is a little wider here, so that rounding
+// does not lose a side that lies right on its edge.
+let cut_sides : mut pairs -> v3 -> v3 -> v3 -> v3 -> f32 -> () / state :=
+  | c m s t h most -> (
+    let ex := lanes.of s.x s.x t.x t.x;
+    let ey := lanes.of s.y s.y t.y t.y;
+    let ez := lanes.of s.z s.z t.z t.z;
+    let x  := all m.x + lanes.of t.x (0.0 - t.x) s.x (0.0 - s.x);
+    let y  := all m.y + lanes.of t.y (0.0 - t.y) s.y (0.0 - s.y);
+    let z  := all m.z + lanes.of t.z (0.0 - t.z) s.z (0.0 - s.z);
+    let (low_x, high_x) := within x ex (h.y + slop * 0.1);
+    let (low_y, high_y) := within y ey (h.z + slop * 0.1);
+    let low  := simd.max (simd.max low_x low_y) (all (0.0 - 1.0));
+    let high := simd.min (simd.min high_x high_y) (all 1.0);
+    let on   := simd.le low high;
+    let z0   := z + low  * ez;
+    let z1   := z + high * ez;
+    let near := simd.lt z0 (all most);
+    let last := simd.lt z1 (all most);
+    keep c 0 (
+      x + low * ex
+    ) (y + low * ey) z0 (select_lanes (simd.and on near) (all 0.0) (all nowhere));
+    keep c 4 (
+      x + high * ex
+    ) (y + high * ey) z1 (select_lanes (simd.and on last) (all 0.0) (all nowhere))
+  )
+
+// From where to where on its way e a point at x is no further than wide from zero.
+let within : quad -> quad -> f32 -> (quad, quad) :=
+  | x e wide -> (
+    let tiny := all 1.0e-9;
+    let per  := all 1.0 / select_lanes (simd.lt (lanes.size e) tiny) tiny e;
+    let half := lanes.size (all wide * per);
+    (all 0.0 - x * per - half, half - x * per)
+  )
+
+// The corners of the face, if they lie within the other one.
+let corners : mut pairs -> v3 -> v3 -> v3 -> v3 -> f32 -> () / state :=
+  | c m s t h most -> (
+    let x   := lanes.of h.y (0.0 - h.y) (0.0 - h.y) h.y;
+    let y   := lanes.of h.z h.z (0.0 - h.z) (0.0 - h.z);
+    let dx  := x - all m.x;
+    let dy  := y - all m.y;
+    let per := all (1.0 / away_from_zero (s.x * t.y - s.y * t.x));
+    let p   := (dx * all t.y - dy * all t.x) * per;
+    let q   := (dy * all s.x - dx * all s.y) * per;
+    let z   := all m.z + p * all s.z + q * all t.z;
+    let far := simd.max (lanes.size p) (lanes.size q);
+    let on  := simd.and (simd.le far (all 1.0001)) (simd.lt z (all most));
+    keep c 8 x y z (select_lanes on (all 0.0) (all nowhere))
   )
 
 let away_from_zero : f32 -> f32 :=
   | x when real.magnitude x < 1.0e-9 -> 1.0e-9
   | x -> x
 
-let keep :
-  mut (array u32 patch_words) -> u32 -> f32 -> f32 -> f32 -> f32 -> u32 / state :=
-  | c count u v z most when z < most -> (
-    patch.put c (patch.spot count) 0 u;
-    patch.put c (patch.spot count) 1 v;
-    patch.put c (patch.spot count) 2 z;
-    count + 1
-  )
-  | _ count _ _ _ _ -> count
+// How far a point that does not count is behind all others.
+let nowhere : f32 := 0.0 - 1.0e9
 
-// A corner of the face, if it lies within the other one.
-let corner :
-  mut (array u32 patch_words) -> u32 -> f32 -> f32 -> v3 -> v3 -> v3 -> f32 -> f32 ->
-    u32 / state :=
-  | c count u v m s t per most -> (
-    let du := u - m.x;
-    let dv := v - m.y;
-    let p  := (du * t.y - dv * t.x) * per;
-    let q  := (dv * s.x - du * s.y) * per;
-    match real.most (real.magnitude p) (real.magnitude q) ≤ 1.0001 with
-      | true  -> keep c count u v (m.z + p * s.z + q * t.z) most
-      | false -> count
+let keep : mut pairs -> u32 -> quad -> quad -> quad -> quad -> () / state :=
+  | c k x y z back -> (
+    let zero := all 0.0;
+    let on   := simd.le zero back;
+    save4 c (patch.spot k) 0 (select_lanes on x zero);
+    save4 c (patch.spot k) 1 (select_lanes on y zero);
+    save4 c (patch.spot k) 2 z;
+    save4 c (patch.spot k) 3 back
   )
 
 // How places of the face become places in the plane of the contact: both tangents in
@@ -138,8 +149,7 @@ let grid := (
   sign   : f32,
 )
 
-let grid_of :
-  ref (array u32 solid_words) -> u32 -> u32 -> f32 -> m3 -> v3 -> f32 -> f32 -> grid :=
+let grid_of : ref world -> u32 -> u32 -> f32 -> m3 -> v3 -> f32 -> f32 -> grid :=
   | w a b hand plane t sign up -> (
     let d      := sub (solid.load3 w b solid.place) (solid.load3 w a solid.place);
     let behind := real.positive (0.0 - hand);
@@ -159,30 +169,31 @@ let grid_of :
 // The first point is the last one in a fixed direction, the second is farthest from it,
 // and the other two are farthest from the line between these, one on each side.
 let pick :
-  mut (array u32 solid_words) -> mut (array u32 patch_words) -> u32 -> u32 -> m3 ->
-    grid -> f32 -> u32 / (state, diverge) :=
-  | w c r count plane g speed -> (
+  mut world -> mut pairs -> u32 -> m3 -> grid -> f32 -> u32 / (state, diverge) :=
+  | w c r plane g speed -> (
     let least := slop * slop;
-    let (_, i) := ahead c 0 count (
-      g.u1 + 0.37 * g.u2
-    ) (g.v1 + 0.37 * g.v2) (0.0 - 1.0e9) 0;
-    let u := patch.get c (patch.spot i) 0;
-    let v := patch.get c (patch.spot i) 1;
-    let (far, j) := away c 0 count u v (0.0 - 1.0e9) 0;
-    let du    := patch.get c (patch.spot j) 0 - u;
-    let dv    := patch.get c (patch.spot j) 1 - v;
+    let (top, i) := ahead c (g.u1 + 0.37 * g.u2) (g.v1 + 0.37 * g.v2);
+    let u := get c (patch.spot i) 0;
+    let v := get c (patch.spot i) 1;
+    let (far, j) := away c u v;
+    let du    := get c (patch.spot j) 0 - u;
+    let dv    := get c (patch.spot j) 1 - v;
     let bound := real.most least (far * 0.01);
     let nu    := 0.0 - g.sign * dv;
     let nv    := g.sign * du;
     let base  := nu * u + nv * v;
-    let (left, k) := ahead c 0 count nu nv (0.0 - 1.0e9) 0;
-    let (right, l) := ahead c 0 count (0.0 - nu) (0.0 - nv) (0.0 - 1.0e9) 0;
-    match far > least with
-      | false -> (
-        let z := take c g 0 i 1.0;
-        solid_contact.shape w c r plane (g.height + g.hand * z * 0.5) 1 speed
+    let (left, k) := ahead c nu nv;
+    let (right, l) := ahead c (0.0 - nu) (0.0 - nv);
+    match (top > nowhere * 0.5, far > least) with
+      | (false, _) -> solid_contact.parted c r
+      | (_, false) -> (
+        let z := get c (patch.spot i) 2;
+        solid_contact.choose_one c (
+          u * g.u1 + v * g.v1 + g.x
+        ) (u * g.u2 + v * g.v2 + g.y) z;
+        solid_contact.shape w c r plane (g.height + g.hand * z * 0.5) speed
       )
-      | true  -> (
+      | _ -> (
         let on3 := counts (left - base) bound;
         let on4 := counts (right + base) bound;
         let z   := take c g 0 i 1.0
@@ -190,51 +201,64 @@ let pick :
           + take c g 2 k on3
           + take c g 3 l on4;
         let mean := z / (2.0 + on3 + on4);
-        solid_contact.shape w c r plane (g.height + g.hand * mean * 0.5) 4 speed
+        solid_contact.shape w c r plane (g.height + g.hand * mean * 0.5) speed
       )
   )
 
-let ahead :
-  ref (array u32 patch_words) -> u32 -> u32 -> f32 -> f32 -> f32 -> u32 ->
-    (f32, u32) / diverge :=
-  | c k count du dv best at -> (
-    match () with
-      | _ when k < count -> (
-        let far := patch.get c (patch.spot k) 0 * du
-          + patch.get c (patch.spot k) 1 * dv;
-        match far > best with
-          | true  -> ahead c (k + 1) count du dv far  k
-          | false -> ahead c (k + 1) count du dv best at
-      )
-      | _                -> (best, at)
+// The point that is last in a direction, and how far it is.
+let ahead : ref pairs -> f32 -> f32 -> (f32, u32) :=
+  | c du dv -> last_of (far_on c 0 du dv) (far_on c 4 du dv) (far_on c 8 du dv)
+
+let far_on : ref pairs -> u32 -> f32 -> f32 -> quad :=
+  | c k du dv ->
+    load4 c (patch.spot k) 0 * all du
+      + load4 c (patch.spot k) 1 * all dv
+      + load4 c (patch.spot k) 3
+
+// The point that is farthest from a place, and the square of how far it is.
+let away : ref pairs -> f32 -> f32 -> (f32, u32) :=
+  | c u v -> last_of (far_from c 0 u v) (far_from c 4 u v) (far_from c 8 u v)
+
+let far_from : ref pairs -> u32 -> f32 -> f32 -> quad :=
+  | c k u v -> (
+    let du := load4 c (patch.spot k) 0 - all u;
+    let dv := load4 c (patch.spot k) 1 - all v;
+    du * du + dv * dv + load4 c (patch.spot k) 3
   )
 
-let away :
-  ref (array u32 patch_words) -> u32 -> u32 -> f32 -> f32 -> f32 -> u32 ->
-    (f32, u32) / diverge :=
-  | c k count u v best at -> (
-    match () with
-      | _ when k < count -> (
-        let du  := patch.get c (patch.spot k) 0 - u;
-        let dv  := patch.get c (patch.spot k) 1 - v;
-        let far := du * du + dv * dv;
-        match far > best with
-          | true  -> away c (k + 1) count u v far  k
-          | false -> away c (k + 1) count u v best at
-      )
-      | _                -> (best, at)
+// The largest of twelve numbers, and which one it is.
+let last_of : quad -> quad -> quad -> (f32, u32) :=
+  | one two three -> (
+    let later := simd.lt one two;
+    let best  := select_lanes later two one;
+    let from  := select_lanes later (all 4.0) (all 0.0);
+    let third := simd.lt best three;
+    let most  := select_lanes third three best;
+    let place := select_lanes third (all 8.0) from + lanes.of 0.0 1.0 2.0 3.0;
+    let (x, i) := larger (
+      simd.lane 0 most
+    ) (simd.lane 0 place) (simd.lane 1 most) (simd.lane 1 place);
+    let (y, j) := larger (
+      simd.lane 2 most
+    ) (simd.lane 2 place) (simd.lane 3 most) (simd.lane 3 place);
+    let (z, k) := larger x i y j;
+    (z, real.nearest k)
   )
+
+let larger : f32 -> f32 -> f32 -> f32 -> (f32, f32) :=
+  | x _ y j when y > x -> (y, j)
+  | x i _ _            -> (x, i)
 
 let counts : f32 -> f32 -> f32 :=
   | far bound when far > bound -> 1.0
   | _ _ -> 0.0
 
 // Put a point into the plane of the contact and give its gap, if it counts.
-let take : mut (array u32 patch_words) -> grid -> u32 -> u32 -> f32 -> f32 / state :=
+let take : mut pairs -> grid -> u32 -> u32 -> f32 -> f32 / state :=
   | c g k i on -> (
-    let u := patch.get c (patch.spot i) 0;
-    let v := patch.get c (patch.spot i) 1;
-    let z := patch.get c (patch.spot i) 2;
+    let u := get c (patch.spot i) 0;
+    let v := get c (patch.spot i) 1;
+    let z := get c (patch.spot i) 2;
     solid_contact.choose c k (
       u * g.u1 + v * g.v1 + g.x
     ) (u * g.u2 + v * g.v2 + g.y) z on;

@@ -1,35 +1,38 @@
 // From the speed of a body to its next pose, and to what it may reach after that.
+let env.lanes
+let env.lanes.(all, load4, quad, save4)
 let env.real
 let env.solid
-let env.solid.(solid_words)
+let env.solid.(cold, get, hot, load3, put, save3, set, world)
 let env.solid_grid
-let env.space.(add, axes, axpy, cross, dot, m3, mul, scale, sub, turned, v3, v4, vec)
+let env.space.(add, axes, axpy, cross, dot, mul, scale, sub, v3, vec)
 
 // Move a body by its way and turn it by its twist, both of them sums over the step.
-let {pub} advance : mut (array u32 solid_words) -> u32 -> u32 -> f32 -> () / state :=
+let {pub} advance : mut world -> u32 -> u32 -> f32 -> () / state :=
   | w r q time -> (
-    let per    := solid.load3 w q solid.gyration;
-    let half   := scale 0.5 (mul per (solid.load3 w r solid.twist));
+    let per    := load3 w q solid.gyration;
+    let half   := scale 0.5 (mul per (load3 w r solid.twist));
     let square := dot half half;
     let (s, c) := half_turn square;
-    let t   := scale s half;
-    let old := v4 (
-      x := solid.get w q solid.pose,
-      y := solid.get w q (solid.pose + 1),
-      z := solid.get w q (solid.pose + 2),
-      w := solid.get w q (solid.pose + 3),
-    );
-    let new  := turned old (v4 (x := t.x, y := t.y, z := t.z, w := c));
-    let size := new.x * new.x + new.y * new.y + new.z * new.z + new.w * new.w;
-    let k    := 1.5 - 0.5 * size;
-    face w q (v4 (x := new.x * k, y := new.y * k, z := new.z * k, w := new.w * k));
-    swing w q new;
-    let place := solid.load3 w q solid.place;
-    solid.save3 w q solid.place (add place (solid.load3 w r solid.way));
-    solid.save3 w r solid.spin (respin per (solid.load3 w r solid.spin) t c time);
-    let reach := solid.get w q solid.reach;
-    let far   := 2.0 * real.root square * reach;
-    solid.put w q solid.turned (solid.get w q solid.turned + far)
+    let t    := scale s half;
+    let new  := turned (load4 w q solid.pose) (lanes.of t.x t.y t.z c);
+    let pose := new * all (1.5 - 0.5 * lanes.sum (new * new));
+    face w q pose;
+    swing w q pose;
+    save3 w q solid.place (add (load3 w q solid.place) (load3 w r solid.way));
+    save3 w r solid.spin (respin per (load3 w r solid.spin) t c time);
+    let far := 2.0 * real.root square * get w q solid.reach;
+    put w q solid.turned (get w q solid.turned + far)
+  )
+
+// Turn by q after p, where q is a turn in the frame of p.
+let turned : quad -> quad -> quad :=
+  | p q -> (
+    let flip := lanes.of 1.0 1.0 1.0 (0.0 - 1.0);
+    let one  := simd.shuffle (0, 1, 2, 0) p p * simd.shuffle (3, 3, 3, 0) q q;
+    let two  := simd.shuffle (1, 2, 0, 1) p p * simd.shuffle (2, 0, 1, 1) q q;
+    let last := simd.shuffle (2, 0, 1, 2) p p * simd.shuffle (1, 2, 0, 2) q q;
+    simd.shuffle (3, 3, 3, 3) p p * q + (one + two) * flip - last
   )
 
 // The sine of a half turn divided by it, and its cosine, from the square of the half
@@ -46,34 +49,25 @@ let half_turn : f32 -> (f32, f32) :=
   )
 
 // Keep a pose and the axes that belong to it.
-let {pub} face : mut (array u32 solid_words) -> u32 -> v4 -> () / state :=
+let {pub} face : mut world -> u32 -> quad -> () / state :=
   | w q pose -> (
     let m := axes pose;
-    solid.put w q solid.pose pose.x;
-    solid.put w q (solid.pose + 1) pose.y;
-    solid.put w q (solid.pose + 2) pose.z;
-    solid.put w q (solid.pose + 3) pose.w;
-    solid.save3 w q solid.axes m.x;
-    solid.save3 w q (solid.axes + 3) m.y;
-    solid.save3 w q (solid.axes + 6) m.z
+    save4 w q solid.pose pose;
+    save3 w q solid.axes m.x;
+    save3 w q (solid.axes + 4) m.y;
+    save3 w q (solid.axes + 8) m.z
   )
 
 // A body that has turned by more than 5 degrees since the last such mark gets a new
 // one, and its contacts get new shapes: their normals are from before.
-let swing : mut (array u32 solid_words) -> u32 -> v4 -> () / state :=
+let swing : mut world -> u32 -> quad -> () / state :=
   | w q pose -> (
-    let cosine := pose.x * solid.get w q solid.faced
-      + pose.y * solid.get w q (solid.faced + 1)
-      + pose.z * solid.get w q (solid.faced + 2)
-      + pose.w * solid.get w q (solid.faced + 3);
+    let cosine := lanes.sum (pose * load4 w q solid.faced);
     match cosine * cosine < 0.9980973 with
-      | false -> solid.set w q solid.swung 0
+      | false -> set w q solid.swung 0
       | true  -> (
-        solid.set w q solid.swung 1;
-        solid.put w q solid.faced pose.x;
-        solid.put w q (solid.faced + 1) pose.y;
-        solid.put w q (solid.faced + 2) pose.z;
-        solid.put w q (solid.faced + 3) pose.w
+        set w q solid.swung 1;
+        save4 w q solid.faced pose
       )
   )
 
@@ -91,8 +85,7 @@ let respin : v3 -> v3 -> v3 -> f32 -> f32 -> v3 :=
   )
 
 let alike : v3 -> bool :=
-  | p when p.x ≤ p.y ∧ p.y ≤ p.z ∧ p.z ≤ p.x -> true
-  | _                                        -> false
+  | p -> p.x ≤ p.y ∧ p.y ≤ p.z ∧ p.z ≤ p.x
 
 let unspun : v3 -> v3 -> v3 :=
   | per spin -> vec (spin.x / per.x) (spin.y / per.y) (spin.z / per.z)
@@ -123,35 +116,30 @@ let without_dust : f32 -> f32 :=
   | x -> x
 
 // Say where a body will be after a step, and how far its corners may turn until then.
-let {pub} foresee : mut (array u32 solid_words) -> u32 -> f32 -> () / state :=
+let {pub} foresee : mut world -> u32 -> f32 -> () / state :=
   | w i time -> (
-    let r    := solid.cold i;
-    let h    := solid.hot  i;
-    let v    := solid.load3 w h solid.speed;
-    let u    := mul (solid.load3 w r solid.gyration) (solid.load3 w h solid.spin);
-    let turn := real.root (dot u u) * solid.get w r solid.reach * time;
-    solid.save3 w r solid.next (axpy time v (solid.load3 w r solid.place));
-    solid.put w r solid.turning (solid.get w r solid.turned + turn)
+    let r    := cold i;
+    let h    := hot i;
+    let v    := load3 w h solid.speed;
+    let u    := mul (load3 w r solid.gyration) (load3 w h solid.spin);
+    let turn := real.root (dot u u) * get w r solid.reach * time;
+    save3 w r solid.next (axpy time v (load3 w r solid.place));
+    put w r solid.turning (get w r solid.turned + turn)
   )
 
 // Whether the way of the next step leads out of the fat box.
-let {pub} leaves : ref (array u32 solid_words) -> u32 -> u32 -> f32 -> bool :=
+let {pub} leaves : ref world -> u32 -> u32 -> f32 -> bool :=
   | w r q time -> (
-    let fall := real.positive (solid.get w 0 solid.margin - 0.02);
-    let e    := add (solid_grid.extent_of w q) (vec fall fall fall);
-    let s    := scale time (solid.load3 w r solid.speed);
-    let p    := solid.load3 w q solid.place;
-    match (out w q 0 p.x e.x s.x, out w q 1 p.y e.y s.y, out w q 2 p.z e.z s.z) with
-      | (false, false, false) -> false
-      | _                     -> true
-  )
-
-let out : ref (array u32 solid_words) -> u32 -> u32 -> f32 -> f32 -> f32 -> bool :=
-  | w q k p e s -> (
-    match () with
-      | _ when p - e + real.least s 0.0 < solid.get w q (solid.fat + k)    -> true
-      | _ when p + e + real.most s 0.0 > solid.get w q (solid.fat + 3 + k) -> true
-      | _                                                                  -> false
+    let fall := real.positive (get w 0 solid.margin - 0.02);
+    let e    := solid_grid.extent_of w q (get w q solid.radius + fall);
+    let s    := load4 w r solid.speed * all time;
+    let p    := load4 w q solid.place;
+    let zero := all 0.0;
+    let low  := lanes.keep_last (p - e + simd.min s zero) zero;
+    let high := lanes.keep_last (p + e + simd.max s zero) zero;
+    let one  := simd.le (load4 w q solid.fat) low;
+    let two  := simd.le high (load4 w q (solid.fat + 4));
+    ¬simd.all (simd.and one two)
   )
 
 let env.module := env.solid_move

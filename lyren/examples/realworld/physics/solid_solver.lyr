@@ -1,13 +1,16 @@
-// The Soft Step of Box3D for one contact with up to four points on a plane. The
-// relative speed at the middle of the points has six parts, and the speed of each point
-// is linear in where it is. So the bodies are read once and written once for all
-// points.
+// The Soft Step of Box3D for four contacts at a time, each with up to four points on a
+// plane. The relative speed at the middle of the points has six parts, and the speed of
+// each point is linear in where it is. So the bodies are read once and written once for
+// all points. bundle.lyr sees to it that the four contacts move different bodies.
+let env.bundle
+let env.bundle.(load4, save4)
+let env.lanes
+let env.lanes.(all, four, quad)
 let env.patch
-let env.patch.(patch_words)
-let env.real
+let env.patch.(across, along, arm_a, arm_b, normal, pairs, turn_a, turn_b)
 let env.solid
-let env.solid.(solid_words)
-let env.space.(add, axpy, cross, dot, scale, sub, v3, vec)
+let env.solid.(hot, world)
+let env.wide.(add, axpy, cross, dot, load3, save3, scale, sub, wide)
 
 // The largest speed that undoes a penetration.
 let fastest : f32 := 3.0
@@ -15,328 +18,344 @@ let fastest : f32 := 3.0
 // Points closer than this rebound only when they meet faster than one metre a second.
 let rebound_speed : f32 := 1.0
 
-// How fast the bodies part along the normal, and how fast each of them turns around
-// both tangents.
-let {pub} meeting := (
-  n  : f32,
-  a1 : f32,
-  a2 : f32,
-  b1 : f32,
-  b2 : f32
+// The speeds of four pairs of bodies: a and b, each with its spin. The last lanes of
+// a speed are what the bodies answer.
+let motion := (
+  va : four,
+  ua : four,
+  vb : four,
+  ub : four
 )
 
-let {pub} meeting_of :
-  ref (array u32 patch_words) -> u32 -> v3 -> v3 -> v3 -> v3 -> meeting :=
-  | c r va ua vb ub -> (
-    let a1  := dot (patch.load3 c r patch.turn_a) ua;
-    let a2  := dot (patch.load3 c r (patch.turn_a + 3)) ua;
-    let b1  := dot (patch.load3 c r patch.turn_b) ub;
-    let b2  := dot (patch.load3 c r (patch.turn_b + 3)) ub;
-    let n   := dot (patch.load3 c r patch.normal) (sub vb va);
-    let far := patch.get c r (patch.arm_b + 2) * b1
-      - patch.get c r (patch.arm_b + 1) * b2;
-    let near := patch.get c r (patch.arm_a + 2) * a1
-      - patch.get c r (patch.arm_a + 1) * a2;
-    meeting (n := n + (far - near), a1 := a1, a2 := a2, b1 := b1, b2 := b2)
-  )
+// How fast the bodies part along the normal, and how fast each of them turns around
+// both tangents.
+let meeting := (
+  n  : quad,
+  a1 : quad,
+  a2 : quad,
+  b1 : quad,
+  b2 : quad,
+)
 
-let {pub} at_point : ref (array u32 patch_words) -> u32 -> u32 -> meeting -> f32 :=
-  | c r k v ->
-    v.n
-      + patch.get c r (patch.along + k) * (v.b1 - v.a1)
-      - patch.get c r (patch.across + k) * (v.b2 - v.a2)
-
-// Solve the normals alone, with the spring.
-let {pub} push :
-  mut (array u32 solid_words) -> mut (array u32 patch_words) -> u32 -> f32 -> f32 ->
-    f32 -> () / state :=
+// Solve the normals of a bundle alone, with the spring.
+let {pub} push : mut world -> mut pairs -> u32 -> f32 -> f32 -> f32 -> () / state :=
   | w c r rate bias keep -> (
-    let a  := solid.hot (patch.word c r patch.a);
-    let b  := solid.hot (patch.word c r patch.b);
-    let va := solid.load3 w a solid.speed;
-    let ua := solid.load3 w a solid.spin;
-    let vb := solid.load3 w b solid.speed;
-    let ub := solid.load3 w b solid.spin;
-    let t  := normals c r (meeting_of c r va ua vb ub) rate bias keep;
-    let n  := patch.load3 c r patch.normal;
-    let ka := solid.get w a solid.answer;
-    let kb := solid.get w b solid.answer;
-    let a1 := ka * (patch.get c r (patch.arm_a + 2) * t.x + t.y);
-    let a2 := ka * (t.z - patch.get c r (patch.arm_a + 1) * t.x);
-    let b1 := kb * (patch.get c r (patch.arm_b + 2) * t.x + t.y);
-    let b2 := kb * (t.z - patch.get c r (patch.arm_b + 1) * t.x);
-    let ta := axpy a1 (
-      patch.load3 c r patch.turn_a
-    ) (scale a2 (patch.load3 c r (patch.turn_a + 3)));
-    let tb := axpy b1 (
-      patch.load3 c r patch.turn_b
-    ) (scale b2 (patch.load3 c r (patch.turn_b + 3)));
-    solid.save3 w a solid.speed (axpy (0.0 - ka * t.x) n va);
-    solid.save3 w a solid.spin (sub ua ta);
-    solid.save3 w b solid.speed (axpy (kb * t.x) n vb);
-    solid.save3 w b solid.spin (add ub tb)
+    let a  := rows c r patch.a;
+    let b  := rows c r patch.b;
+    let m  := motion_of w a b solid.speed solid.spin;
+    let t  := normals c r (meeting_of c r m) rate bias keep;
+    let n  := load3 c r normal;
+    let p  := load3 c r arm_a;
+    let q  := load3 c r arm_b;
+    let ta := axpy (
+      p.z * t.x + t.y
+    ) (load3 c r turn_a) (scale (t.z - p.y * t.x) (load3 c r (turn_a + 3)));
+    let tb := axpy (
+      q.z * t.x + t.y
+    ) (load3 c r turn_b) (scale (t.z - q.y * t.x) (load3 c r (turn_b + 3)));
+    speed_up w a b m (scale t.x n) ta tb
   )
+
+let meeting_of : ref pairs -> u32 -> motion -> meeting :=
+  | c r m -> (
+    let ua  := first3 m.ua;
+    let ub  := first3 m.ub;
+    let a1  := dot (load3 c r turn_a) ua;
+    let a2  := dot (load3 c r (turn_a + 3)) ua;
+    let b1  := dot (load3 c r turn_b) ub;
+    let b2  := dot (load3 c r (turn_b + 3)) ub;
+    let n   := dot (load3 c r normal) (sub (first3 m.vb) (first3 m.va));
+    let p   := load3 c r arm_a;
+    let q   := load3 c r arm_b;
+    let far := (q.z * b1 - q.y * b2) - (p.z * a1 - p.y * a2);
+    meeting (n := n + far, a1 := a1, a2 := a2, b1 := b1, b2 := b2)
+  )
+
+let first3 : four -> wide :=
+  | v -> wide (x := v.x, y := v.y, z := v.z)
+
+let motion_of :
+  ref world -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> u32 -> u32 -> motion :=
+  | w a b speed spin ->
+    motion (
+      va := lanes.gather w a speed,
+      ua := lanes.gather w a spin,
+      vb := lanes.gather w b speed,
+      ub := lanes.gather w b spin,
+    )
+
+// The hot rows of four bodies.
+let rows : ref pairs -> u32 -> u32 -> (u32, u32, u32, u32) :=
+  | c r k -> (
+    let (i, j, m, n) := bundle.words4 c r k;
+    (hot i, hot j, hot m, hot n)
+  )
+
+// Give four pairs of bodies a push and a twist each. Body a gets what b does not.
+let speed_up :
+  mut world -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> motion -> wide -> wide ->
+    wide -> () / state :=
+  | w a b m push ta tb -> (
+    let ka := all 0.0 - m.va.w;
+    let kb := m.vb.w;
+    lanes.scatter w a solid.speed (pushed m.va ka push);
+    lanes.scatter w a solid.spin  (pushed m.ua ka ta);
+    lanes.scatter w b solid.speed (pushed m.vb kb push);
+    lanes.scatter w b solid.spin  (pushed m.ub kb tb)
+  )
+
+let pushed : four -> quad -> wide -> four :=
+  | v k p -> four (x := v.x + k * p.x, y := v.y + k * p.y, z := v.z + k * p.z, w := v.w)
 
 // Solve the normals of all points. The answer is the sum of the impulses, then the
 // turns that they give around both tangents. Points 0 and 2 come first, each without a
 // look at the other one, and cross tells the other two what these have changed.
-let normals :
-  mut (array u32 patch_words) -> u32 -> meeting -> f32 -> f32 -> f32 -> v3 / state :=
-  | c r v rate bias keep when patch.word c r patch.points = 1 ->
-    vec (press c r 0 v.n rate bias keep) 0.0 0.0
+let normals : mut pairs -> u32 -> meeting -> f32 -> f32 -> f32 -> wide / state :=
   | c r v rate bias keep -> (
     let d0 := press c r 0 (at_point c r 0 v) rate bias keep;
     let d2 := press c r 2 (at_point c r 2 v) rate bias keep;
     let v1 := at_point c r 1 v
-      + d0 * patch.get c r patch.cross
-      + d2 * patch.get c r (patch.cross + 2);
+      + d0 * load4 c r patch.cross
+      + d2 * load4 c r (patch.cross + 2);
     let v3 := at_point c r 3 v
-      + d0 * patch.get c r (patch.cross + 1)
-      + d2 * patch.get c r (patch.cross + 3);
-    let d1    := press c r 1 v1 rate bias keep;
-    let d3    := press c r 3 v3 rate bias keep;
-    let turn1 := d0 * patch.get c r patch.along
-      + d1 * patch.get c r (patch.along + 1)
-      + d2 * patch.get c r (patch.along + 2)
-      + d3 * patch.get c r (patch.along + 3);
-    let turn2 := d0 * patch.get c r patch.across
-      + d1 * patch.get c r (patch.across + 1)
-      + d2 * patch.get c r (patch.across + 2)
-      + d3 * patch.get c r (patch.across + 3);
-    vec (d0 + d1 + (d2 + d3)) turn1 (0.0 - turn2)
+      + d0 * load4 c r (patch.cross + 1)
+      + d2 * load4 c r (patch.cross + 3);
+    let d1 := press c r 1 v1 rate bias keep;
+    let d3 := press c r 3 v3 rate bias keep;
+    wide (
+      x := d0 + d1 + (d2 + d3),
+      y := levers c r along d0 d1 d2 d3,
+      z := all 0.0 - levers c r across d0 d1 d2 d3,
+    )
   )
 
-// Give a point its new impulse and say how much that adds.
-let press :
-  mut (array u32 patch_words) -> u32 -> u32 -> f32 -> f32 -> f32 -> f32 ->
-    f32 / state :=
-  | c r k speed rate bias keep -> (
-    let old  := patch.get c r (patch.push + k);
-    let mass := patch.get c r (patch.mass + k);
-    let gap  := patch.get c r (patch.gap  + k);
-    let new  := sprung mass speed gap old rate bias keep;
-    patch.put c r (patch.push + k) new;
+let at_point : ref pairs -> u32 -> u32 -> meeting -> quad :=
+  | c r k v ->
+    v.n + load4 c r (along + k) * (v.b1 - v.a1) - load4 c r (across + k) * (v.b2 - v.a2)
+
+let levers : ref pairs -> u32 -> u32 -> quad -> quad -> quad -> quad -> quad :=
+  | c r k d0 d1 d2 d3 ->
+    d0 * load4 c r k
+      + d1 * load4 c r (k + 1)
+      + (d2 * load4 c r (k + 2) + d3 * load4 c r (k + 3))
+
+// Give a point its new impulse and say how much that adds. An open gap may close within
+// the substep. A penetration goes back as a spring does.
+let press : mut pairs -> u32 -> u32 -> quad -> f32 -> f32 -> f32 -> quad / state :=
+  | c r k speed rate bias soft -> (
+    let gap    := load4 c r (patch.gap  + k);
+    let old    := load4 c r (patch.push + k);
+    let open   := simd.lt (all 0.0) gap;
+    let back   := simd.max (all (0.0 - fastest)) (gap * all bias);
+    let wanted := select_lanes open (gap * all rate) back;
+    let keep   := select_lanes open (all 1.0) (all soft);
+    let mass   := load4 c r (patch.mass + k);
+    let new    := lanes.positive (keep * old - mass * (keep * speed + wanted));
+    save4 c r (patch.push + k) new;
     new - old
   )
 
-// An open gap may close within the substep. A penetration goes back as a spring does.
-let sprung : f32 -> f32 -> f32 -> f32 -> f32 -> f32 -> f32 -> f32 :=
-  | mass speed gap old rate _ _ when gap > 0.0 ->
-    real.positive (old - mass * (speed + gap * rate))
-  | mass speed gap old _ bias keep ->
-    real.positive (
-      keep * old - mass * (keep * speed + real.most (gap * bias) (0.0 - fastest))
-    )
-
 // Take back the speed of the spring, solve friction, and leave the gaps for the next
 // push.
-let {pub} settle :
-  mut (array u32 solid_words) -> mut (array u32 patch_words) -> u32 -> f32 -> bool ->
-    () / state :=
+let {pub} settle : mut world -> mut pairs -> u32 -> f32 -> bool -> () / state :=
   | w c r rate last -> (
-    let a     := solid.hot (patch.word c r patch.a);
-    let b     := solid.hot (patch.word c r patch.b);
-    let sa    := solid.load3 w a solid.way;
-    let ta    := solid.load3 w a solid.twist;
-    let sb    := solid.load3 w b solid.way;
-    let tb    := solid.load3 w b solid.twist;
-    let moved := meeting_of c r sa ta sb tb;
+    let a     := rows c r patch.a;
+    let b     := rows c r patch.b;
+    let way   := motion_of w a b solid.way solid.twist;
+    let moved := meeting_of c r way;
     match last with
-      | true  -> drifted c r (sliding c r sa ta sb tb moved) moved
+      | true  -> drifted c r (sliding c r way moved) moved
       | false -> ();
     part c r 0 moved;
-    match patch.word c r patch.points with
-      | 1 -> ()
-      | _ -> (
-        part c r 1 moved;
-        part c r 2 moved;
-        part c r 3 moved
-      );
-    let va   := solid.load3 w a solid.speed;
-    let ua   := solid.load3 w a solid.spin;
-    let vb   := solid.load3 w b solid.speed;
-    let ub   := solid.load3 w b solid.spin;
-    let v    := meeting_of c r va ua vb ub;
-    let slip := sliding c r va ua vb ub v;
+    part c r 1 moved;
+    part c r 2 moved;
+    part c r 3 moved;
+    let m    := motion_of w a b solid.speed solid.spin;
+    let v    := meeting_of c r m;
+    let slip := sliding c r m v;
     let t    := normals c r v rate 0.0 1.0;
     let f    := friction c r slip t;
-    shove w c r a b va ua vb ub (vec t.x f.x f.y) (vec f.z t.y t.z)
+    shove w c r a b m (
+      wide (x := t.x, y := f.x, z := f.y)
+    ) (wide (x := f.z, y := t.y, z := t.z))
   )
 
-let part : mut (array u32 patch_words) -> u32 -> u32 -> meeting -> () / state :=
-  | c r k moved ->
-    patch.put c r (
-      patch.gap + k
-    ) (patch.get c r (patch.start + k) + at_point c r k moved)
+let part : mut pairs -> u32 -> u32 -> meeting -> () / state :=
+  | c r k moved -> (
+    let gap := load4 c r (patch.start + k) + at_point c r k moved;
+    save4 c r (patch.gap + k) gap
+  )
 
 // Sum how far the bodies have moved since the shape of the contact was made.
-let drifted : mut (array u32 patch_words) -> u32 -> v3 -> meeting -> () / state :=
-  | c r slid moved -> (
-    let risen := vec moved.n (moved.b1 - moved.a1) (moved.b2 - moved.a2);
-    patch.save3 c r patch.slid  (add (patch.load3 c r patch.slid)  slid);
-    patch.save3 c r patch.risen (add (patch.load3 c r patch.risen) risen)
+let drifted : mut pairs -> u32 -> wide -> meeting -> () / state :=
+  | c r slid m -> (
+    let risen := wide (x := m.n, y := m.b1 - m.a1, z := m.b2 - m.a2);
+    save3 c r patch.slid  (add (load3 c r patch.slid)  slid);
+    save3 c r patch.risen (add (load3 c r patch.risen) risen)
   )
 
 // How fast the bodies slide along both tangents and twist around the normal.
-let sliding :
-  ref (array u32 patch_words) -> u32 -> v3 -> v3 -> v3 -> v3 -> meeting -> v3 :=
-  | c r va ua vb ub v -> (
-    let an   := dot (patch.load3 c r patch.axis_a) ua;
-    let bn   := dot (patch.load3 c r patch.axis_b) ub;
-    let dv   := sub vb va;
-    let n    := patch.load3 c r patch.normal;
-    let side := patch.load3 c r patch.side;
-    let p    := patch.load3 c r patch.arm_a;
-    let q    := patch.load3 c r patch.arm_b;
+let sliding : ref pairs -> u32 -> motion -> meeting -> wide :=
+  | c r m v -> (
+    let an   := dot (load3 c r patch.axis_a) (first3 m.ua);
+    let bn   := dot (load3 c r patch.axis_b) (first3 m.ub);
+    let dv   := sub (first3 m.vb) (first3 m.va);
+    let n    := load3 c r normal;
+    let side := load3 c r patch.side;
+    let p    := load3 c r arm_a;
+    let q    := load3 c r arm_b;
     let one  := (v.b2 * q.x - bn * q.z) - (v.a2 * p.x - an * p.z);
     let two  := (bn * q.y - v.b1 * q.x) - (an * p.y - v.a1 * p.x);
-    vec (dot side dv + one) (dot (cross n side) dv + two) (bn - an)
+    wide (x := dot side dv + one, y := dot (cross n side) dv + two, z := bn - an)
   )
 
 // Friction in the plane and around the normal, as one system of three equations. The
-// answer is what it adds to its impulse.
-let friction : mut (array u32 patch_words) -> u32 -> v3 -> v3 -> v3 / state :=
+// answer is what it adds to its impulse, which has to stay in a cone.
+let friction : mut pairs -> u32 -> wide -> wide -> wide / state :=
   | c r slip t -> (
-    let s1   := slip.x + dot (patch.load3 c r patch.drag) t;
-    let s2   := slip.y + dot (patch.load3 c r (patch.drag + 3)) t;
-    let sn   := slip.z + dot (patch.load3 c r (patch.drag + 6)) t;
-    let old  := patch.load3 c r patch.rub;
-    let k11  := patch.get   c r patch.grip;
-    let k12  := patch.get c r (patch.grip + 1);
-    let k1n  := patch.get c r (patch.grip + 2);
-    let k22  := patch.get c r (patch.grip + 3);
-    let k2n  := patch.get c r (patch.grip + 4);
-    let knn  := patch.get c r (patch.grip + 5);
-    let g1   := old.x - (k11 * s1 + k12 * s2 + k1n * sn);
-    let g2   := old.y - (k12 * s1 + k22 * s2 + k2n * sn);
-    let gn   := old.z - (k1n * s1 + k2n * s2 + knn * sn);
-    let cone := patch.get c r patch.rough * pressure c r;
-    let fit  := within (g1 * g1 + g2 * g2) cone;
-    let most := cone * patch.get c r patch.lever;
-    let new  := vec (g1 * fit) (g2 * fit) (real.most (real.least gn most) (0.0 - most));
-    patch.save3 c r patch.rub new;
+    let s := wide (
+      x := slip.x + dot (load3 c r patch.drag) t,
+      y := slip.y + dot (load3 c r (patch.drag + 3)) t,
+      z := slip.z + dot (load3 c r (patch.drag + 6)) t,
+    );
+    let old := load3 c r patch.rub;
+    let one := load3 c r patch.grip;
+    let two := load3 c r (patch.grip + 3);
+    let g1  := old.x - dot one s;
+    let g2  := old.y - (one.y * s.x + two.x * s.y + two.y * s.z);
+    let gn  := old.z - (one.z * s.x + two.y * s.y + two.z * s.z);
+    let sum := load4 c r patch.push
+      + load4 c r (patch.push + 1)
+      + (load4 c r (patch.push + 2) + load4 c r (patch.push + 3));
+    let cone   := load4 c r patch.rough * sum;
+    let square := g1 * g1 + g2 * g2;
+    let far    := simd.sqrt (simd.max (all 1.0e-24) square);
+    let fit    := select_lanes (simd.le square (cone * cone)) (all 1.0) (cone / far);
+    let turn   := lanes.within gn (cone * load4 c r patch.lever);
+    let new    := wide (x := g1 * fit, y := g2 * fit, z := turn);
+    save3 c r patch.rub new;
     sub new old
   )
 
-// The sum of the impulses of all points.
-let {pub} pressure : ref (array u32 patch_words) -> u32 -> f32 :=
+// Give both bodies a force and a turn at the middle of the points, each along the
+// normal and both tangents.
+let shove :
+  mut world -> ref pairs -> u32 -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) ->
+    motion -> wide -> wide -> () / state :=
+  | w c r a b m force turn -> (
+    let n    := load3 c r normal;
+    let side := load3 c r patch.side;
+    let push := axpy force.x n (axpy force.y side (scale force.z (cross n side)));
+    let ta   := turning c r patch.axis_a turn_a (
+      add turn (cross (load3 c r arm_a) force)
+    );
+    let tb := turning c r patch.axis_b turn_b (
+      add turn (cross (load3 c r arm_b) force)
+    );
+    speed_up w a b m push ta tb
+  )
+
+let turning : ref pairs -> u32 -> u32 -> u32 -> wide -> wide :=
+  | c r axis turn t -> (
+    let last := scale t.z (load3 c r (turn + 3));
+    axpy t.x (load3 c r axis) (axpy t.y (load3 c r turn) last)
+  )
+
+// Add the impulses of one contact to its bodies once, or take them back with -1. The
+// other lanes have body 0, which nothing moves.
+let {pub} apply : mut world -> ref pairs -> u32 -> f32 -> () / state :=
+  | w c row times -> (
+    let r     := row - (row & 3);
+    let d0    := load4 c r patch.push * all times;
+    let d1    := load4 c r (patch.push + 1) * all times;
+    let d2    := load4 c r (patch.push + 2) * all times;
+    let d3    := load4 c r (patch.push + 3) * all times;
+    let rub   := scale (all times) (load3 c r patch.rub);
+    let aside := levers c r across d0 d1 d2 d3;
+    let a     := only (row & 3) (hot (patch.word c row patch.a));
+    let b     := only (row & 3) (hot (patch.word c row patch.b));
+    shove w c r a b (
+      motion_of w a b solid.speed solid.spin
+    ) (
+      wide (x := d0 + d1 + (d2 + d3), y := rub.x, z := rub.y)
+    ) (wide (x := rub.z, y := levers c r along d0 d1 d2 d3, z := all 0.0 - aside,))
+  )
+
+let only : u32 -> u32 -> (u32, u32, u32, u32) :=
+  | 0 i -> (i, 0, 0, 0)
+  | 1 i -> (0, i, 0, 0)
+  | 2 i -> (0, 0, i, 0)
+  | _ i -> (0, 0, 0, i)
+
+// The sum of the impulses of all points of one contact.
+let {pub} pressure : ref pairs -> u32 -> f32 :=
   | c r ->
     patch.get c r patch.push
       + patch.get c r (patch.push + 1)
       + (patch.get c r (patch.push + 2) + patch.get c r (patch.push + 3))
 
-// What keeps an impulse with this square within the cone. Most of them are in it.
-let within : f32 -> f32 -> f32 :=
-  | square cone when square ≤ cone * cone -> 1.0
-  | square cone -> cone / real.root (real.most square 1.0e-24)
-
-// Give both bodies a force and a turn at the middle of the points, each along the
-// normal and both tangents.
-let shove :
-  mut (array u32 solid_words) -> ref (array u32 patch_words) -> u32 -> u32 -> u32 ->
-    v3 -> v3 -> v3 -> v3 -> v3 -> v3 -> () / state :=
-  | w c r a b va ua vb ub force turn -> (
-    let n    := patch.load3 c r patch.normal;
-    let side := patch.load3 c r patch.side;
-    let push := axpy force.x n (axpy force.y side (scale force.z (cross n side)));
-    let ta   := add turn (cross (patch.load3 c r patch.arm_a) force);
-    let tb   := add turn (cross (patch.load3 c r patch.arm_b) force);
-    let ka   := solid.get w a solid.answer;
-    let kb   := solid.get w b solid.answer;
-    solid.save3 w a solid.speed (axpy (0.0 - ka) push va);
-    solid.save3 w a solid.spin (
-      axpy (0.0 - ka) (turning c r patch.axis_a patch.turn_a ta) ua
-    );
-    solid.save3 w b solid.speed (axpy kb push vb);
-    solid.save3 w b solid.spin (axpy kb (turning c r patch.axis_b patch.turn_b tb) ub)
-  )
-
-let turning : ref (array u32 patch_words) -> u32 -> u32 -> u32 -> v3 -> v3 :=
-  | c r axis turn t -> (
-    let third := scale t.z (patch.load3 c r (turn + 3));
-    axpy t.x (patch.load3 c r axis) (axpy t.y (patch.load3 c r turn) third)
-  )
-
-// Add the impulses of a contact to its bodies once, or take them back with -1.
-let {pub} apply :
-  mut (array u32 solid_words) -> ref (array u32 patch_words) -> u32 -> f32 ->
-    () / state :=
-  | w c r times -> (
-    let a     := solid.hot (patch.word c r patch.a);
-    let b     := solid.hot (patch.word c r patch.b);
-    let rub   := patch.load3 c r patch.rub;
-    let force := vec (pressure c r) rub.x rub.y;
-    let turn  := vec rub.z (levers c r patch.along) (0.0 - levers c r patch.across);
-    shove w c r a b (
-      solid.load3 w a solid.speed
-    ) (
-      solid.load3 w a solid.spin
-    ) (
-      solid.load3 w b solid.speed
-    ) (solid.load3 w b solid.spin) (scale times force) (scale times turn)
-  )
-
-let levers : ref (array u32 patch_words) -> u32 -> u32 -> f32 :=
-  | c r k ->
-    patch.get c r patch.push * patch.get c r k
-      + patch.get c r (patch.push + 1) * patch.get c r (k + 1)
-      + (
-        patch.get c r (patch.push + 2) * patch.get c r (k + 2)
-          + patch.get c r (patch.push + 3) * patch.get c r (k + 3)
+// Keep the speed of each point of one contact before the impact.
+let {pub} impact : ref world -> mut pairs -> u32 -> u32 -> () / (state, diverge) :=
+  | w c row k -> (
+    match k with
+      | 4 -> ()
+      | _ -> (
+        let r     := row - (row & 3);
+        let a     := only (row & 3) (hot (patch.word c row patch.a));
+        let b     := only (row & 3) (hot (patch.word c row patch.b));
+        let m     := motion_of w a b solid.base solid.base_spin;
+        let speed := at_point c r k (meeting_of c r m);
+        patch.put c row (patch.speed + k) (lane_of (row & 3) speed);
+        patch.put c row (patch.peak + k) 0.0;
+        impact w c row (k + 1)
       )
+  )
+
+let lane_of : u32 -> quad -> f32 :=
+  | 0 v -> simd.lane 0 v
+  | 1 v -> simd.lane 1 v
+  | 2 v -> simd.lane 2 v
+  | _ v -> simd.lane 3 v
 
 // Keep the largest impulse of each point, which tells whether it was hit at all.
-let {pub} remember :
-  mut (array u32 patch_words) -> u32 -> u32 -> () / (state, diverge) :=
+let {pub} remember : mut pairs -> u32 -> u32 -> () / (state, diverge) :=
   | c r k when k < 4 -> (
-    let most := real.most (
-      patch.get c r (patch.peak + k)
-    ) (patch.get c r (patch.push + k));
-    patch.put c r (patch.peak + k) most;
+    let most := simd.max (load4 c r (patch.peak + k)) (load4 c r (patch.push + k));
+    save4 c r (patch.peak + k) most;
     remember c r (k + 1)
   )
   | _ _ _ -> ()
 
 // Send each point back with a share of the speed at which it came.
-let {pub} rebound :
-  mut (array u32 solid_words) -> mut (array u32 patch_words) -> u32 -> u32 ->
-    () / (state, diverge) :=
-  | w c r k when k < patch.word c r patch.points -> (
-    let speed := patch.get c r (patch.speed + k);
-    match returns speed (patch.get c r (patch.peak + k)) with
-      | true  -> rebound_point w c r k
-      | false -> ();
+let {pub} rebound : mut world -> mut pairs -> u32 -> u32 -> () / (state, diverge) :=
+  | w c r k when k < 4 -> (
+    let a       := rows c r patch.a;
+    let b       := rows c r patch.b;
+    let m       := motion_of w a b solid.speed solid.spin;
+    let v       := at_point c r k (meeting_of c r m);
+    let old     := load4 c r (patch.push  + k);
+    let came    := load4 c r (patch.speed + k);
+    let bounce  := load4 c r patch.bounce;
+    let mass    := load4 c r (patch.mass + k);
+    let sent    := lanes.positive (old - mass * (v + bounce * came));
+    let fast    := simd.lt came (all (0.0 - rebound_speed));
+    let hit     := simd.lt (all 0.0) (load4 c r (patch.peak + k));
+    let springs := simd.lt (all 0.0) bounce;
+    let new     := select_lanes (simd.and (simd.and fast hit) springs) sent old;
+    let d       := new - old;
+    let zero    := all 0.0;
+    save4 c r (patch.push + k) new;
+    shove w c r a b m (
+      wide (x := d, y := zero, z := zero)
+    ) (
+      wide (
+        x := zero,
+        y := d * load4 c r (along + k),
+        z := zero - d * load4 c r (across + k),
+      )
+    );
     rebound w c r (k + 1)
   )
   | _ _ _ _ -> ()
-
-let returns : f32 -> f32 -> bool :=
-  | speed peak when speed < 0.0 - rebound_speed ∧ peak > 0.0 -> true
-  | _ _ -> false
-
-let rebound_point :
-  mut (array u32 solid_words) -> mut (array u32 patch_words) -> u32 -> u32 ->
-    () / state :=
-  | w c r k -> (
-    let a      := solid.hot (patch.word c r patch.a);
-    let b      := solid.hot (patch.word c r patch.b);
-    let va     := solid.load3 w a solid.speed;
-    let ua     := solid.load3 w a solid.spin;
-    let vb     := solid.load3 w b solid.speed;
-    let ub     := solid.load3 w b solid.spin;
-    let v      := at_point c r k (meeting_of c r va ua vb ub);
-    let old    := patch.get c r (patch.push + k);
-    let wanted := patch.get c r patch.bounce * patch.get c r (patch.speed + k);
-    let new    := real.positive (old - patch.get c r (patch.mass + k) * (v + wanted));
-    let d      := new - old;
-    patch.put c r (patch.push + k) new;
-    shove w c r a b va ua vb ub (
-      vec d 0.0 0.0
-    ) (
-      vec 0.0 (
-        d * patch.get c r (patch.along + k)
-      ) (0.0 - d * patch.get c r (patch.across + k))
-    )
-  )
 
 let env.module := env.solid_solver
