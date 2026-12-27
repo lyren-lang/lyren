@@ -96,10 +96,6 @@ What is left, in the order of what it costs:
   region`, in a vector of vectors as in `hash_map u32 (vector u32)`. The type of the
   container has [no place](../elaborate/vectors.md) for the provider that serves the inner
   one. So a program cannot group items under a key yet.
-- **A letter for a loan of a box.** `texts |> by (| (x : ref string) -> string.view x)`
-  orders texts, and `a` is `ref string` in it. A native program has no instance for a
-  `ref (box u32)`, so an order by what a box holds has to be written out. A loan of a
-  record works.
 - **More loans in a value.** An `option` holds a shared loan of a box, but no run has one
   that holds a `mut` loan, nor a `result` with a loan of a box. `deque` has `replace` and
   no `update`. A pattern such as `some (x : mut a)` could give it one now.

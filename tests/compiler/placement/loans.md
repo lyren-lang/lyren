@@ -32,6 +32,7 @@ evaluator say of them.
 | lent_behind | A tuple made for a loan behind an owned argument. | unsupported expression at its first `box` |
 | lent_letter | `ref a` takes an owner. | `heap+N heap-N`, then `value 7` |
 | generic_text_loan | A letter stands for a `ref string` where an argument is one, also behind a call, and for a string that the call makes. 300 turns. | `log rice7`, then `value (54454, 21748200, "tea7", "rice7")` |
+| generic_box_loan | A letter stands for a `ref (box t)` (for numbers, nested boxes, records and texts), through calls, closures and pipelines, and for an owned box that a call makes. 300 turns. | 12 slots, each once, `log 7`, then `value (7, 4, 7, 352011900, (865, 11), 479, 10)` |
 | lent_shared | A shared loan where an exclusive one is asked for. | rejected type at `xs` |
 | lent_written | A pointer that would write a list. | unsupported expression at `xs` |
 | lent_place | A function gives a `mut u32` back. | unsupported expression at `n` |

@@ -363,8 +363,9 @@ so `p.x := e;` through it reaches the owner. With a text in it, it is a copy.
 A letter that no declaration names, as `a` in `(x : a)`, is a type parameter in
 the inputs, the result and the signature of a function with one clause. It
 stands for a number type, `bool`, `str`, `string`, unit, `provider`, an option,
-a tuple, a record, a sum, a box, a cell or a `ref string`, as the argument tells. In
-`option a` it stands for what an option may hold. The parts of a tuple may name several, as
+a tuple, a record, a sum, a box, a cell, a `ref string` or a `ref (box t)`, as the
+argument tells. In `option a` it stands for what an option may hold. The parts of a
+tuple may name several, as
 in `(a, b) -> (b, a)`. `cell a` needs an `a` that an earlier argument gave its
 type, as in `(x : a) (c : ref {r} (cell a))`. See [instances](lowering.md) for
 how a call chooses. Each instance is typed at its own types, and a generic
