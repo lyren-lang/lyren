@@ -184,9 +184,11 @@ What is left, in the order of what it costs:
   bytes](../generate/program.md). A reader that calls itself for each level takes some
   hundred of them, so `regex` stops at 64 groups in one another and `json` at 128 levels.
 - **Long programs.** A unit has at most 32,760 [nodes](../syntax/README.md#limits-and-cost),
-  and `regex` beside `fs` and `text.scan` had more. A long unit goes
+  and `regex` beside `text.scan` had more. A long unit goes
   [without what it does not name](../build/next.md#modules-and-files), and since step 13 a
-  word counts there only where it can mean something of another module.
+  word counts there only where it can mean something of another module. So these two fit,
+  see [waits.lyr](../../tests/next/regex/waits.lyr), and so do `regex` and `hash_map`.
+  `regex` beside `sorted_map` still has more.
 - **Long chains.** The checker reads a declaration where it is first used, at most 16 within
   one another. `lyr lint` wants each function below its first caller, so a module can have
   no longer chain of calls. A check in the order of the
