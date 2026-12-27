@@ -101,6 +101,8 @@ refused like the cell. Every other use of `r` in the body keeps its own answer. 
 | --- | --- | --- |
 | `rc t`, `guard t`, `read_guard t` | Never | Never |
 | `ptr t`, `ptr_mut t` | Never | Never |
+| `slice t` | sync of `t` | sync of `t` |
+| `mut (slice t)` | send of `t` | sync of `t` |
 | `arc t` | send and sync of `t` | send and sync of `t` |
 | `mutex t` | send of `t` | send of `t` |
 | `rw_lock t` | send of `t` | send and sync of `t` |
@@ -110,6 +112,12 @@ can cross. An `arc (rw_lock (cell u32))` could let two readers change the
 same cell and stays local. In a function that sends an `arc (mutex a)` the
 caller must establish send of `a`. Substituting `cell u32` works and `rc u32`
 fails.
+
+A `slice t` is a shared loan like `ref t`, so a task that takes one still shares the
+elements. Two tasks with one `slice (cell u32)` could write one cell at once, as in
+EFF.TASK.043, also when an option holds the slice (EFF.TASK.044). Numbers can cross in
+one (EFF.TASK.045). A `mut (slice t)` lends its elements to one task alone, like a
+`mut` of the array (EFF.TASK.046).
 
 A raw pointer says nothing about who else reaches its place, and it copies. Two tasks
 with one pointer could write at once, as in MEM.SHARE.257. So it stays with its worker,

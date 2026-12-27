@@ -341,7 +341,7 @@ A raw pointer carries an address-space requirement. Typed offsets scale by eleme
 | `ref_cell a` | Check conflicting access dynamically. Transfer requires send a. Never infer sync from interior mutability. |
 | `mutex a` | Exclusive guard controls access. Transfer and sharing require send a. Finish the whole update before releasing the guard. |
 | `arc a` | Atomic sharing requires send and sync for a. It does not add synchronization to arbitrary mutation. |
-| `ref a`, `mut a` | Sending shared access requires sync a. Sending exclusive access requires send a. Both also require a sufficient lifetime. |
+| `ref a`, `mut a` | Sending shared access requires sync a. Sending exclusive access requires send a. Both also require a sufficient lifetime. A `slice a` is shared access to its elements, and a `mut (slice a)` exclusive access. |
 
 Combine these constraints through products and captures. `arc (mutex u64)` can cross threads. A task of `fork` may run on another [worker](29-concurrency.md#workers), so it must not capture an rc. Release synchronous guards before suspension. Channels transfer ownership and must expose closure. A bounded channel can exert backpressure. Atomic orders are operation-specific: release is invalid for a pure load. Volatile access supplies no inter-thread ordering.
 
