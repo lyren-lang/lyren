@@ -538,7 +538,7 @@ some loads given fold share ranges dead line embed uncalled thread line loads em
 ...
 ```
 
-Passes on single functions, and `inline`, can [stop behind any](groups.md#a-pass-in-several-requests).
+Most passes can [stop behind any function](groups.md#a-pass-in-several-requests).
 If another one is too much alone, the answer is `unsupported size`, and the boot [leaves it
 out](../../lyren/build/native_darwin.md#a-pass-that-is-too-much). If it is the first one of
 `all` or `bare`, the answer has the names of their passes, so that the boot knows it.

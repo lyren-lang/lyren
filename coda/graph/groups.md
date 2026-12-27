@@ -22,11 +22,18 @@ some 512 thread line loads embed move inline move uncalled jumps inputs share ..
 ```
 
 The next request goes on there, and at last the module is the one that a single request
-would give. `is_lasting` in [passes.lyr](passes.lyr) names these passes. A number in front
-of another one is a `malformed request`, except for `inline`. That one does look at other
-functions, but only at those without calls, which it leaves as they are. A function whose
-last calls went in the first request is one of them in the second, so a pass in parts can
-write a few more in place of calls. [portion.lyr](portion.lyr) decides where to stop:
+would give. `is_lasting` in [passes.lyr](passes.lyr) names these passes, and `may_stop` adds
+four that do look at other functions. A number in front of any other pass is a
+`malformed request`.
+
+| Pass | What it asks about other functions | What a stop changes |
+| --- | --- | --- |
+| `inline` | Whether they have calls. It leaves those without any as they are | A function whose last calls went in the first request has none in the second. So it can go into others, too |
+| `move` | Which one has the only tail call to them | A function that already holds another one moves with it. The one inside has no caller then |
+| `dead` | Whether they [act, trap or may not end](summary.lyr) | The next request asks again. By then a function can only do less |
+| `once` | Whether each gives back [the room that it takes](level.lyr) | Nothing, since no pass changes that |
+
+So `inline` and `move` in parts can write a few more functions in place of calls. [portion.lyr](portion.lyr) decides where to stop:
 
 | What the rest of the budget is good for | Then |
 | --- | --- |

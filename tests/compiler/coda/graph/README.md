@@ -456,6 +456,7 @@ change from 0 to 1 on the path around the guard.
 | [hash](modules/hash.json), [hash_joined](modules/hash_joined.json) | A loop over helper functions. After two rounds of `inline` nothing calls the helpers |
 | [series](modules/series.json), [series_loop](modules/series_loop.json) | The tail call of `series` becomes a jump, since two of its five inputs change. That of `ramp` stays with `loop`, with two of four |
 | [moved](modules/moved.json), [moved_less](modules/moved_less.json) | A function goes to the only tail call of it, with its loops and its own tail call. One stays if two functions go on with it, if it is also called, exported or in a `ref`, or if it goes on with itself. One that only returns what it gets goes to each tail call |
+| [parted](modules/parted.json) | Four loops that `once` changes and three functions with a tail call to the next one, on both sides of a long function. A pass that stops there finds the rest in the next request |
 | [joined_bits](modules/joined_bits.json), [joined_bits_less](modules/joined_bits_less.json) | A sum less the common bits of its two words becomes an `or`, and less twice these an `xor`, in both types and orders. It stays if one word, one number or the order of the difference is another |
 | [powers](modules/powers.json), [powers_less](modules/powers_less.json) | A product and a quotient with `1 shl n` become shifts, and the numbers before and behind a product become one, also around 2^32. Another base, a division of the power and one with a sign stay |
 | [packed](modules/packed.json), [packed_less](modules/packed_less.json) | Two halves of one word that meet again are the word, a half of a word that two halves made is that half, and a shift computed on both halves is one shift, also with a quotient and a product by a power of two. A word whose upper half is 0 for sure needs no `wrap` in front of `extend_u`. Beside them stand halves of two words, a shift by 31 or 33, counts that do not add up to 32, unlike counts, a divisor of 9, a mask with one bit more, a shift with a sign and a shift of both halves by a count that nobody knows. These stay |
@@ -561,9 +562,11 @@ NAME | MODULE | PASS | REQUESTS | ANSWER
 ```
 
 After so many requests the module has to be the one that a single request gives, and
-`ANSWER` is `-`. In two lines `ANSWER` is the report of what is left. In `waiting_inline` the
-second request finds a function that has lost its calls, so the module gets larger than the
-663 cells of a single request. In `large_function` one function is too much for any.
+`ANSWER` is `-`. In three lines `ANSWER` is the report of what is left. In `waiting_inline`
+the second request finds a function that has lost its calls, so the module gets larger than
+the 663 cells of a single request. In `parted_move` the function `middle` already holds
+`last` when `first` gets it, which makes 1,006 cells and not 1,001. In `large_function` one
+function is too much for any.
 
 ### Imports behind the passes
 

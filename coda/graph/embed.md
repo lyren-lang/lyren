@@ -37,10 +37,10 @@ All of these hold at once:
   calls of one weight go together or not at all, so the order of the functions plays no
   part. A heavier function goes only if nobody needs it without its single call. It takes
   no room from the others then.
-- The passes behind `embed` still have to fit. `dead` and `move` are the dearest of them in
-  the usual order that [cannot stop](groups.md#a-pass-in-several-requests) halfway, but for
-  `frames`. With room for what `move` brings, that makes 72,000,000 / 56 = 1,285,714 units
-  of work. Only a module of more than 857,000 can meet this limit.
+- The passes behind `embed` still have to fit. `given` is the dearest of them in the usual
+  order that [cannot stop](groups.md#a-pass-in-several-requests) halfway, but for `frames`.
+  With room for what `inline` brings in between, that makes 72,000,000 / 54 = 1,333,333 units
+  of work. Only a module of more than 888,888 can meet this limit.
 - A function gets at most 96 blocks this way. If its calls bring more, only the functions
   with the fewest blocks go: all up to the greatest number of blocks that fits together
   with the lower ones. One of a single block always fits, since it becomes a part of the
@@ -56,23 +56,24 @@ quarters, `link` had 37 % more bytes than before and was no faster.
 
 ## A small change can move a whole weight
 
-`lsp_check` and `next_generate` are so large that the second limit decides. With another
-one they would have these bytes, and take so many million instructions for the numbers of
-`json` and for a program with a map:
+`lsp_check` and `next_generate` are so large that the second limit decides. They come as
+[Wire v2](wire.md), whose literals are 8 % of the work of `next_generate` before the first
+`embed`. With another limit they would have these bytes, and take so many million
+instructions for a program with a map:
 
 | Most units of work | `lsp_check` | Instructions | `next_generate` | Instructions |
 | --- | ---: | ---: | ---: | ---: |
-| 1,125,000 | 1,063,673 | 87.6 | 1,288,516 | 40.8 |
-| 1,180,000 | 1,014,375 | 77.8 | 1,260,149 | 37.7 |
-| 1,220,338 | 1,033,215 | 77.5 | 1,200,167 | 34.9 |
-| 1,250,000 | 1,053,247 | 76.6 | 1,213,311 | 34.5 |
-| 1,285,714 | 1,075,125 | 75.4 | 1,212,879 | 34.4 |
-| 1,333,333 | 1,105,129 | 74.9 | 1,260,031 | 33.8 |
+| 1,285,714 | 1,070,640 | 14.18 | 1,277,981 | 12.05 |
+| 1,309,090 | 1,080,368 | 14.13 | 1,298,293 | 12.01 |
+| 1,333,333 | 1,087,792 | 14.14 | 1,237,135 | 11.20 |
+| 1,358,490 | 1,106,856 | 14.03 | 1,236,039 | 11.28 |
 
-With the first one `frames` still fits behind it, and with the last one the second `move`
-no longer does. A change of the sources moves a weight in or out in the same way, so a size
-can jump by tens of thousands of bytes. [tool_sizes.lyr](../../.x/tool_sizes.lyr) leaves
-room for that.
+With the last one `given` no longer fits for `next_generate`. The first one was the limit
+until 2026-12-28, when `dead` and `move` could not stop. It left the first `embed` of
+`next_generate` room for no weight at all, where the same module in Wire v1 had room for all
+up to 5. A change of the sources moves a weight in or out in the same way, so a size can
+jump by tens of thousands of bytes. [tool_sizes.lyr](../../.x/tool_sizes.lyr) leaves room for
+that.
 
 Two such steps were worse until 2026-12-27. `inline` could not stop, so a limit of 1,260,000
 left it out and `lsp_check` took 10 % more instructions. And the calls of a function went
