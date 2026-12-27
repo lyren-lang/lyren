@@ -3,8 +3,8 @@
 Measurements of generated programs before and after a change to the
 [passes of Coda](../../coda/graph/README.md#optimize-a-module). Older ones stand in
 [performance.md](performance.md#generated-programs-through-coda--2026-12-25), and those
-beside C++ and Rust in [native.md](native.md). How long the passes themselves take has
-[its own page](optimize.md).
+beside C++ and Rust in [native.md](native.md). [Fewer calls](calls.md) and how long the
+passes themselves take have [their own pages](optimize.md).
 
 ## Calls and jumps in generated programs · 2026-12-26
 

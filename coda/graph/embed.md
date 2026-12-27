@@ -16,7 +16,8 @@ instructions, weighs at most 40, does not call itself and has no edge that leads
 There are as many copies as calls, but one less if nobody needs the function itself
 afterwards: no export, no tail call and no [reference](references.md). So a function
 with a single call goes at any weight up to 40, since it only moves. Generated programs
-consist of such functions, one for each arm and for each step of a fold.
+consist of such functions, one for each arm and for each step of a fold. Those that are
+heavier or have a loop wait for [`move`](tails.md#the-place-of-the-only-call).
 
 A function that [needs a feature](features.md) counts for an eighth of its weight. Its numbers
 are in vectors, and a call changes all registers for these. So each call would write them to
@@ -58,8 +59,8 @@ quarters, `link` had 37 % more bytes than before and was no faster.
 
 `lsp_check` and `next_generate` are so large that the second limit decides. They come as
 [Wire v2](wire.md), whose literals are 8 % of the work of `next_generate` before the first
-`embed`. With another limit they would have these bytes, and take so many million
-instructions for a program with a map:
+`embed`. With another limit they had these bytes on 2026-12-28, before `move` took more than
+tail calls, and took so many million instructions for a program with a map:
 
 | Most units of work | `lsp_check` | Instructions | `next_generate` | Instructions |
 | --- | ---: | ---: | ---: | ---: |

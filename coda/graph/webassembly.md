@@ -105,5 +105,7 @@ locals by itself and gains 3 to 6 %.
 
 `compile_component` takes 12 ms in place of 9 for the verifier of Coda, a module of 683 KB.
 
-Not here is what would need another pass. A function with one caller stays one if it is
-[too large for `embed`](embed.md).
+A function with a single call is [no function any more](tails.md#the-place-of-the-only-call),
+unless the one around it has too many blocks then. That came later and is not in the table.
+It takes another 3.8 percent of the bytes of programs, and 2 to 3 percent of those of the
+engines.

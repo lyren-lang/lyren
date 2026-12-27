@@ -72,6 +72,12 @@ instructions of this kind go where the call was.
 With an `l`, `f1` has that many literals and gets one more from its only call. A pass has
 places for 7,900 numbers, and `given` needs one for each input that it drops. Without places
 of its own the sum in `l7900` came out as 7,901.
+With a `b`, `f0` calls three functions once each, of that many blocks, of 32 and of 3. With
+`b60` the function around the calls gets 96 blocks. With one more the largest stays.
+With an `o`, so many functions have 10,000 charges each and call a small one of their own.
+[move](../../../../coda/graph/tails.md#what-a-move-costs) writes 30 of them. Behind `share`
+less of the request is left, and it writes 10. Behind ten other passes it stops after 12 of
+16 functions.
 With an `h` the number counts calls of `f1`, each with 128 of 3,000 literals. All literals
 have one hash in the [table of constants](../../../../coda/graph/locals.lyr). In `h100` a
 search without a bound spends the steps of `compile`.
@@ -464,7 +470,9 @@ change from 0 to 1 on the path around the guard.
 | [hash](modules/hash.json), [hash_joined](modules/hash_joined.json) | A loop over helper functions. After two rounds of `inline` nothing calls the helpers |
 | [series](modules/series.json), [series_loop](modules/series_loop.json) | The tail call of `series` becomes a jump, since two of its five inputs change. That of `ramp` stays with `loop`, with two of four |
 | [moved](modules/moved.json), [moved_less](modules/moved_less.json) | A function goes to the only tail call of it, with its loops and its own tail call. One stays if two functions go on with it, if it is also called, exported or in a `ref`, or if it goes on with itself. One that only returns what it gets goes to each tail call |
-| [parted](modules/parted.json) | Four loops that `once` changes and three functions with a tail call to the next one, on both sides of a long function. A pass that stops there finds the rest in the next request |
+| [moved_call](modules/moved_call.json), [moved_call_less](modules/moved_call_less.json) | A function goes to the only call to it: with a loop, into a loop, with one block, with two results from two places, and with a tail call at its end, which becomes a call. One stays that never comes back, that two calls name, that calls itself, and that is exported or in a `ref` |
+| [moved_chain](modules/moved_chain.json), [moved_chain_less](modules/moved_chain_less.json) | A loop that turns through eight functions, each with a tail call to the next one. `all` makes one of them, and a loop with no call |
+| [parted](modules/parted.json) | Four loops that `once` changes and three functions with a tail call to the next one, on both sides of a function with many blocks. A pass that stops there finds the rest in the next request |
 | [joined_bits](modules/joined_bits.json), [joined_bits_less](modules/joined_bits_less.json) | A sum less the common bits of its two words becomes an `or`, and less twice these an `xor`, in both types and orders. It stays if one word, one number or the order of the difference is another |
 | [powers](modules/powers.json), [powers_less](modules/powers_less.json) | A product and a quotient with `1 shl n` become shifts, and the numbers before and behind a product become one, also around 2^32. Another base, a division of the power and one with a sign stay |
 | [packed](modules/packed.json), [packed_less](modules/packed_less.json) | Two halves of one word that meet again are the word, a half of a word that two halves made is that half, and a shift computed on both halves is one shift, also with a quotient and a product by a power of two. A word whose upper half is 0 for sure needs no `wrap` in front of `extend_u`. Beside them stand halves of two words, a shift by 31 or 33, counts that do not add up to 32, unlike counts, a divisor of 9, a mask with one bit more, a shift with a sign and a shift of both halves by a count that nobody knows. These stay |
@@ -573,7 +581,7 @@ After so many requests the module has to be the one that a single request gives,
 `ANSWER` is `-`. In three lines `ANSWER` is the report of what is left. In `waiting_inline`
 the second request finds a function that has lost its calls, so the module gets larger than
 the 663 cells of a single request. In `parted_move` the function `middle` already holds
-`last` when `first` gets it, which makes 1,006 cells and not 1,001. In `large_function` one
+`last` when `first` gets it, which makes 562 cells and not 557. In `large_function` one
 function is too much for any.
 
 ### Imports behind the passes
@@ -605,8 +613,9 @@ NAME | MODULE | REQUEST | STEPS BEFORE | STEPS AFTER
 
 The counts do not depend on the machine. A better compiler or pass changes
 them, and then the new numbers belong in the table. [moves](modules/moves.json)
-has to stay as it is, because a loop would cost steps there. The line
-`loop_unused` shows what the [guess of
+has to stay as it is, because a loop would cost steps there. The line `moved_once` pays two
+steps more, for the engine counts a call as one. Its way back is now a jump with a value.
+The line `loop_unused` shows what the [guess of
 `loop`](../../../../coda/graph/README.md#passes-on-calls) can cost: five steps for
 a function that never turns.
 

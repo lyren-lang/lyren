@@ -16,7 +16,7 @@ gives each function the same code whichever others it goes over. So it can stop 
 of them, and a number says how many it has behind it:
 
 ```text
-some 512 thread line loads embed move inline move uncalled move uncalled jumps ...
+some 512 thread line loads embed move uncalled inline move uncalled jumps move ...
 {"version":1,"exports":["main"],"functions":[
 ...
 ```
@@ -29,7 +29,7 @@ four that do look at other functions. A number in front of any other pass is a
 | Pass | What it asks about other functions | What a stop changes |
 | --- | --- | --- |
 | `inline` | Whether they have calls. It leaves those without any as they are | A function whose last calls went in the first request has none in the second. So it can go into others, too |
-| `move` | Which one has the only tail call to them | A function that already holds another one moves with it. The one inside has no caller then |
+| `move` | Which one has the only call or tail call to them | A function that already holds another one moves with it. The one inside has no caller then. What a moved function calls has two calls until `uncalled` runs, and stays |
 | `dead` | Whether they [act, trap or may not end](summary.lyr) | The next request asks again. By then a function can only do less |
 | `once` | Whether each gives back [the room that it takes](level.lyr) | Nothing, since no pass changes that |
 
