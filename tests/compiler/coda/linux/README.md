@@ -90,9 +90,18 @@ around a call through a reference, inputs move over the reference, and the
 more. It has to refuse the requests of [unbounded_references.txt](unbounded_references.txt),
 whose form is that of unbounded.txt.
 
-No target starts [threads](../../../../coda/graph/threads.md) yet or has registers for
-[vectors](../../../../coda/graph/vectors.md), so each has to refuse the programs of
-[threadless.txt](threadless.txt) and of [vectorless.txt](vectorless.txt).
+`has_vectors` says whether the target has registers for
+[vectors](../../../../coda/graph/vectors.md). One without them has to refuse the programs of
+[vectorless.txt](vectorless.txt), whose form is that of floatless.txt. One that has them runs
+
+- the [runs of vectors.txt](../graph/README.md#runs), which have each operation in each shape,
+- 40 modules of grow.lyr of the kind `lanes`, where vectors, floats and words live side by
+  side, also over calls, edges and in slots,
+- the lines of [vectors.txt](vectors.txt) here, in the form of programs.txt. They call the
+  module [packed_lanes](../graph/modules/packed_lanes.json).
+
+No target starts [threads](../../../../coda/graph/threads.md) yet, so each has to refuse the
+programs of [threadless.txt](threadless.txt).
 
 In the same way `shares` says whether the target knows
 [atomic forms](../../../../coda/graph/atomics.md#on-a-processor). One that does not has to refuse

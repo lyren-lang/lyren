@@ -6,7 +6,7 @@
 // it holds, and every operand has to be where the machine code looks for
 // it. No path can break a promise that each edge keeps. A list or a spot
 // that is wrong is refused at the first edge or operand that it harms.
-let env.core.bool.(bool, false)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(bytes, get, put4)
@@ -24,9 +24,13 @@ let env.package.graph.code
 
 let env.package.graph.flow
 
+let env.package.graph.marks
+
 let env.package.arch.bank
 
 let env.package.machine.registers
+
+let env.package.machine.seats
 
 let env.package.machine.operands
 
@@ -42,19 +46,21 @@ let {pub} function :=
   | (b : bytes) (at reached : u32) : u32 -> (
     let _    := cells.load b at |> cells.store b places.at_function;
     let _    := stand b 0 0;
-    let stop := tables.board + 2 * highest b registers.last_slot + 2;
+    let stop := tables.board + 2 * highest b last_spot + 2;
     let _    := cells.clear b tables.board stop;
     let _    := needs.head b 0 |> promised b;
     blocks b stop reached 0
   )
 
-// The frame has room for the spots up to this one.
+let last_spot := 254
+
+// The function has values in the spots up to this one.
 let highest :=
   | (b : bytes) (spot : u32) : u32 -> match get (b, tables.used + spot) with
-    | 1 -> spot
-    | _ -> match spot with
+    | 0 -> match spot with
       | 0 -> 0
       | _ -> highest b (spot - 1)
+    | _ -> spot
 
 let blocks :=
   | (b : bytes) (stop reached k : u32) : u32 -> match k with
@@ -161,7 +167,7 @@ let through :=
     find_all b from stop
   )
 
-// A call may change every register that no function has to restore.
+// A call may change every register that no function has to restore, and each wide one.
 let clobber :=
   | (b : bytes) (at : u32) : u32 -> match code.form b at with
     | words.literal     -> 0
@@ -180,8 +186,11 @@ let clobber :=
     | words.formless    -> 0
 
 let clobber_free :=
-  | (b : bytes) : u32 ->
-    cells.clear b tables.board (tables.board + 2 * bank.first_kept)
+  | (b : bytes) : u32 -> (
+    let _     := cells.clear b tables.board (tables.board + 2 * bank.first_kept);
+    let first := tables.board + 2 * bank.first_wide;
+    cells.clear b first (first + 2 * bank.wides)
+  )
 
 // Values that are defined at once take their spots at once.
 let define :=
@@ -211,23 +220,27 @@ let owns :=
   | (b : bytes) (v spot : u32) : u32 -> match spot with
     | 0 -> 0
     | _ when held b spot = v + 1 -> match spot with
-      | _ when is_in_frame b spot -> 0
-      | _                         -> refuse b 3
+      | _ when is_in_frame b spot (marks.kind b v) -> 0
+      | _                                          -> refuse b 3
     | _                          -> refuse b 2
 
 // A spot has to be one for values, and the frame has to know it, since it
-// restores registers and has room for slots.
+// restores registers and has room for slots. A register and a slot have to be of the
+// width that the kind of the value asks for.
 let is_in_frame :=
-  | (b : bytes) (spot : u32) : bool -> match spot with
-    | _ when registers.is_home (bank_bounds 0) spot -> get (b, tables.used + spot) = 1
-    | _                                             -> false
-
-let bank_bounds :=
-  | (_ : u32) : registers.bounds -> registers.bounds (
-    last_free  := bank.last_free,
-    first_kept := bank.first_kept,
-    last_kept  := bank.last_kept,
-  )
+  | (b : bytes) (spot kind : u32) : bool -> match seats.is_home spot with
+    | false -> false
+    | true  -> match seats.home_of spot with
+      | registers.nowhere    -> false
+      | registers.register _ -> match seats.is_wide kind with
+        | true  -> false
+        | false -> get (b, tables.used + spot) = 1
+      | registers.wide _     -> match seats.is_wide kind with
+        | true  -> get (b, tables.used + spot) = 1
+        | false -> false
+      | registers.slot _     -> match seats.is_double kind with
+        | true  -> get (b, tables.used + spot) = 2
+        | false -> get (b, tables.used + spot) = 1
 
 let ending :=
   | (b : bytes) (at : u32) : u32 -> (

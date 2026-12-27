@@ -4,8 +4,9 @@
 [Wasm](wasm.md)
 
 Status: sections 1 and 2 are in main. The [graph package](../../graph/vectors.md) reads,
-verifies, runs and optimizes these forms and compiles them for WebAssembly. No lowerer for a
-processor has them. Section 3 holds for [`next_coda`][next_coda]. Section 4 is proposed, and
+verifies, runs and optimizes these forms and compiles them for WebAssembly, and the lowerer
+for [x86-64](../../arch/x64/README.md#floats-and-vectors) has them. Section 5 is a plan for
+the others. Section 3 holds for [`next_coda`][next_coda]. Section 4 is proposed, and
 no tool reads `feature` or `needs`. Lyren has [vectors][l43] and asks for a
 [checked test][l35] in front of code that needs more than the target promises.
 
@@ -57,9 +58,9 @@ whose lanes have only ones or only zeros. It has no type of its own.
 
 | Lyren | In Coda |
 | --- | --- |
-| `simd t n` | As many `v128` as its lanes fill. Lanes of the last one that do not exist hold anything, and no result depends on them |
+| `simd t n` | As many `v128` as its lanes fill, so two for `simd f32 8` and four for `simd f32 16`. Lanes of the last one that do not exist hold anything, and no result depends on them |
 | `simd` of 128-bit integers, `f16` or `f128` | One scalar for each lane. `next_coda` refuses it as `unsupported type` |
-| Mask, `select_lanes` | A mask, `vselect`. Its lanes are the widest ones that fit so many times into one `v128` |
+| Mask, `select_lanes` | A mask, `vselect`. Its lanes are the widest ones that fit so many times into one `v128`. A choice in the same function takes the masks of the comparison as they are, one for each `v128` |
 | `simd.any`, `simd.all` | `vbits` with one bit for each lane, and a comparison |
 | `simd.count_true` | The same, and the bits of that word are counted. `next_coda` refuses it, since its result is a `nat` |
 | `simd.load`, `simd.store` | Accesses of 16 bytes. A rest is read lane by lane, and so are numbers of 8 and 16 bits, which take a word each in its flat memory |
@@ -167,7 +168,7 @@ tracking zero-size evidence tokens, the lowering handles `has f` as follows:
 | `vmul` | `pmullw`, `mulps`, `mulpd`. For `i8`, `i32`, `i64` a sequence of `pmullw` or `pmuludq` | `mul`. For `i64` lane by lane | `mul` for `i16`/`i32`/`i64`; for `i8`, widen to `i16`, multiply, and extract low bytes with `i8x16.shuffle` |
 | `veq`, `vlt_s` | `pcmpeq`, `pcmpgt` (with operands `(w, v)`). For `i64` a sequence | `cmeq`, `cmgt` (with operands `(w, v)`) | `eq`, `lt_s` |
 | `vlt_u` | The highest bits flipped, then `vlt_s` | `cmhi` (with operands `(w, v)`) | `lt_u`. For `i64` as on x86-64 |
-| `vselect` | `pand` `pandn` `por` | `bsl` | `v128.bitselect` |
+| `vselect` | `pxor` `pand` `pxor`, or `pand` `pandn` `por` | `bsl` | `v128.bitselect` |
 | `vbits` | `pmovmskb` `movmskps` `movmskpd`; for `i16`, `packsswb(v, zero)` (or mask `& 0xff`) so upper bits are 0 | A sequence with `ushr` and `addv` | `bitmask` (`i32x4.bitmask`/`i64x2.bitmask` for `f32`/`f64`) |
 | `shuffle` | `pshufd`, `punpckl` and shifts, or byte by byte. `pshufb` with `ssse3` | `tbl` | `i8x16.shuffle` |
 
@@ -175,7 +176,7 @@ After arithmetic on floats a NaN in a lane becomes the one pattern, as for
 [single floats](machine.md#4-instructions). A lowering may leave that out where nothing
 reads the bits. Moves such as `splat`, `lane`, `set_lane`, `shuffle` and `vselect` pass the
 question on to what reads their result. The compiler for WebAssembly
-[does so](../../graph/vectors.md#one-nan). In a function with `avx2` the lowerer may join two
+and x86-64 [do so](../../graph/vectors.md#one-nan). In a function with `avx2` the lowerer may join two
 equal operations into one of 256 bits.
 
 ## 6. What is refused
@@ -193,7 +194,7 @@ equal operations into one of 256 bits.
 | Question | State |
 | --- | --- |
 | Feature name prefix table | Examples use `x86_64.avx2`, while targets use `x64_linux`, `aarch64_macos`, etc. A canonical `<arch>.<feature>` registry across all seven architectures is needed |
-| Vectors of 256 and 512 bits as a type | Joining two operations may be enough. A program shows it, or `v256` follows with the same forms |
+| Vectors of 256 and 512 bits as a type | A `simd f32 8` is right as two `v128`, and costs two instructions for each operation. Joining two operations into one of 256 bits may be enough for the rest. A program shows it, or `v256` follows with the same forms. Both need `avx2` or `avx512f` from [section 4](#4-processor-features) first |
 | `fma`, conversions, sums with saturation | They work lane by lane. A form follows once Lyren [names the operation][l43] |
 | Sum of all lanes | The order decides the result for floats. It is written with `lane` until Lyren fixes one |
 

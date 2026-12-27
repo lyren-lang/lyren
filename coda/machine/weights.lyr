@@ -1,0 +1,157 @@
+// How much a register saves for each value: how many instructions define or use it. One in a
+// loop counts eight times as much as one around it. spots.lyr takes registers from values
+// that have little of this.
+//
+// A loop goes from the block that an edge leads back to up to the block of that edge, in the
+// order of flow.lyr. Blocks behind the loop can stand between them. They count too much
+// then, which is no mistake.
+let env.core.num.(u32)
+let env.s0.mem.(bytes, put4)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.machine.operands
+
+let env.package.machine.tables
+
+let row :=
+  | (v : u32) : u32 -> tables.weights + 2 * v
+
+let {pub} of :=
+  | (b : bytes) (v : u32) : u32 -> row v |> cells.load b
+
+// How many loops begin at block k of the order and how many end there. needs.lyr had its
+// ways in these cells.
+let begins :=
+  | (k : u32) : u32 -> tables.block k + 2
+
+let ends :=
+  | (k : u32) : u32 -> tables.block k + 4
+
+let {pub} function :=
+  | (b : bytes) (reached : u32) : u32 -> (
+    let count := cells.load b places.value_count;
+    let _     := cells.clear b (row 0) (row count);
+    let _     := forget b 0 reached;
+    let _     := loops b reached 0;
+    blocks b reached 0 0
+  )
+
+let forget :=
+  | (b : bytes) (k reached : u32) : u32 -> match k with
+    | _ when k = reached -> 0
+    | _ -> (
+      let _ := put4 (b, begins k, 0);
+      forget b (k + 1) reached
+    )
+
+let loops :=
+  | (b : bytes) (reached k : u32) : u32 -> match k with
+    | _ when k = reached -> 0
+    | _ -> (
+      let (way, left) := flow.nth b reached k |> flow.ending b |> code.first_edge b;
+      let _ := back b k way left;
+      loops b reached (k + 1)
+    )
+
+let back :=
+  | (b : bytes) (k way left : u32) : u32 -> match left with
+    | 0 -> 0
+    | _ -> (
+      let (following, rest) := code.next_edge b way left;
+      let to := cells.load b way |> flow.order b;
+      let _  := match to with
+        | _ when k < to -> 0
+        | _ -> (
+          let _ := begins to |> count_one b;
+          ends k |> count_one b
+        );
+      back b k following rest
+    )
+
+let count_one :=
+  | (b : bytes) (cell : u32) : u32 -> cells.load b cell + 1 |> cells.store b cell
+
+let blocks :=
+  | (b : bytes) (reached k around : u32) : u32 -> match k with
+    | _ when k = reached -> 0
+    | _ -> (
+      let n     := flow.nth b reached k;
+      let depth := around + cells.load b (begins k);
+      let more  := weight_at depth;
+      let list  := flow.start b n;
+      let v     := flow.first_value b n;
+      let next  := v + cells.load b list;
+      let last  := flow.ending b n;
+      let _     := defined b more v next;
+      let _     := body b more (code.after_list b list) last next;
+      let (from, stop) := operands.at_end b last;
+      let _ := used b more from stop;
+      let _ := through b more last;
+      let (way, left) := code.first_edge b last;
+      let _ := edges b more way left;
+      blocks b reached (k + 1) (depth - cells.load b (ends k))
+    )
+
+let weight_at :=
+  | (depth : u32) : u32 -> match depth with
+    | 0 -> 1
+    | 1 -> 8
+    | 2 -> 64
+    | _ -> 512
+
+let body :=
+  | (b : bytes) (more at stop v : u32) : u32 -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let (from, end) := operands.of b at;
+      let _    := used b more from end;
+      let _    := through b more at;
+      let next := v + code.defined b at;
+      let _    := defined b more v next;
+      body b more (code.after b at) stop next
+    )
+
+let through :=
+  | (b : bytes) (more at : u32) : u32 -> (
+    let (from, stop) := operands.called b at;
+    used b more from stop
+  )
+
+let edges :=
+  | (b : bytes) (more way left : u32) : u32 -> match left with
+    | 0 -> 0
+    | _ -> (
+      let (following, rest) := code.next_edge b way left;
+      let _ := code.after_edge b way |> used b more (way + 4);
+      edges b more following rest
+    )
+
+let used :=
+  | (b : bytes) (more at stop : u32) : u32 -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := cells.load b at |> add b more;
+      used b more (at + 2) stop
+    )
+
+let defined :=
+  | (b : bytes) (more v stop : u32) : u32 -> match v with
+    | _ when v = stop -> 0
+    | _ -> (
+      let _ := add b more v;
+      defined b more (v + 1) stop
+    )
+
+let add :=
+  | (b : bytes) (more v : u32) : u32 -> (
+    let sum := of b v + more;
+    match sum with
+      | _ when sum < 65536 -> cells.store b (row v) sum
+      | _                  -> 0
+  )

@@ -28,6 +28,8 @@ let env.package.machine.needs
 
 let env.package.machine.lasts
 
+let env.package.machine.passing
+
 // What a value asks for: no spot, any spot, or one that calls leave alone.
 let {pub} trait := (
   | unneeded
@@ -62,14 +64,14 @@ let {pub} function :=
     let _    := cells.load b places.value_count |> tables.forget b;
     let _    := cells.store b tables.calls 0;
     let list := code.inputs b at;
-    let _    := arrivals b 0 0 (cells.load b list);
+    let _    := arrivals b 0 (cells.load b list) passing.nothing;
     let _    := look b reached 0;
     match cells.load b tables.calls with
       | 0 -> 0
       | _ -> cross b reached 0
   )
 
-// A wish is a spot, or a value plus 64 whose spot would do. The first one
+// A wish is a spot, or a value plus 256 whose spot would do. The first one
 // counts.
 let wish :=
   | (b : bytes) (v to : u32) : u32 -> (
@@ -84,19 +86,21 @@ let {pub} of :=
   | (b : bytes) (v : u32) : u32 -> (
     let to := cells.load b (tables.wishes + 2 * v);
     match to with
-      | _ when to < 64 -> to
-      | _              -> tables.spot b (to - 64)
+      | _ when to < 256 -> to
+      | _               -> tables.spot b (to - 256)
   )
 
 // The first inputs of a function and results of a call arrive in the first
 // registers.
 let arrivals :=
-  | (b : bytes) (v k count : u32) : u32 -> match k with
-    | _ when k = count        -> 0
-    | _ when k = bank.passing -> 0
+  | (b : bytes) (v stop taken : u32) : u32 -> match v with
+    | _ when v = stop -> 0
     | _ -> (
-      let _ := wish b (v + k) (k + 1);
-      arrivals b v (k + 1) count
+      let (from, more) := passing.of_value b v taken;
+      let _ := match from with
+        | passing.in_spot   spot -> wish b v spot
+        | passing.in_memory _    -> 0;
+      arrivals b (v + 1) stop more
     )
 
 let look :=
@@ -126,13 +130,16 @@ let body :=
         | words.single   -> need_held b (at + 2)
         | words.calling  -> (
           let _ := cells.store b tables.calls 1;
-          let _ := arrivals b v 0 count;
+          let _ := arrivals b v (v + count) passing.nothing;
           let (from, end) := operands.of b at;
-          passed b from end 1
+          passed b from end passing.nothing
         )
         | words.acting   -> acting b at
         | words.charging -> 0
-        | words.on_vectors  -> 0
+        | words.on_vectors  -> (
+          let (from, end) := operands.of b at;
+          moved b from end
+        )
         | words.on_floats   -> (
           let (from, end) := operands.of b at;
           moved b from end
@@ -140,10 +147,10 @@ let body :=
         | words.referring   -> 0
         | words.calling_ref -> (
           let _ := cells.store b tables.calls 1;
-          let _ := arrivals b v 0 count;
+          let _ := arrivals b v (v + count) passing.nothing;
           let _ := need b (at + 2);
           let (from, end) := operands.of b at;
-          passed b from end 1
+          passed b from end passing.nothing
         )
         | words.atomic   -> (
           let (from, end) := operands.of b at;
@@ -161,7 +168,8 @@ let body :=
       body b (code.after b at) stop (v + count)
     )
 
-// An operation on floats and an atomic form can write a literal where they need it.
+// An operation on floats or vectors and an atomic form can write a literal where they need
+// it.
 let moved :=
   | (b : bytes) (at stop : u32) : u32 -> match at with
     | _ when at = stop -> 0
@@ -254,31 +262,32 @@ let need_moved :=
 
 // Operands that go to the first registers.
 let passed :=
-  | (b : bytes) (at stop spot : u32) : u32 -> match at with
+  | (b : bytes) (at stop taken : u32) : u32 -> match at with
     | _ when at = stop -> 0
     | _ -> (
       let v := cells.load b at;
       let _ := need_moved b v;
-      let _ := match spot with
-        | _ when spot < bank.passing + 1 -> wish b v spot
-        | _                              -> 0;
-      passed b (at + 2) stop (spot + 1)
+      let (to, more) := passing.of_value b v taken;
+      let _ := match to with
+        | passing.in_spot   spot -> wish b v spot
+        | passing.in_memory _    -> 0;
+      passed b (at + 2) stop more
     )
 
 let ending :=
   | (b : bytes) (at : u32) : u32 -> (
     let (from, stop) := operands.at_end b at;
     match code.finish b at with
-      | words.return   -> passed b from stop 1
+      | words.return   -> passed b from stop passing.nothing
       | words.jump     -> 0
       | words.switch   -> match forms.subject_of b at with
         | forms.flags -> 0
         | forms.value -> need_held b from
-      | words.tail     -> passed b from stop 1
+      | words.tail     -> passed b from stop passing.nothing
       | words.trap     -> 0
       | words.tail_ref -> (
         let _ := need b (at + 2);
-        passed b from stop 1
+        passed b from stop passing.nothing
       )
       | words.endless  -> 0
   )
@@ -300,8 +309,8 @@ let given :=
     | _ -> (
       let v := cells.load b at;
       let _ := need_moved b v;
-      let _ := wish b v     (input + 64);
-      let _ := wish b input (v     + 64);
+      let _ := wish b v     (input + 256);
+      let _ := wish b input (v     + 256);
       given b (at + 2) stop (input + 1)
     )
 

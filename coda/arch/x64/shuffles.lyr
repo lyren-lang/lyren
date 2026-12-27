@@ -1,0 +1,176 @@
+// A shuffle on x86-64. If it moves groups of four bytes, one to three instructions choose
+// them. The processors without SSSE3 have nothing for single bytes, so any other shuffle
+// takes the longest pieces that it can out of the memory.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.cells
+
+let env.package.arch.bank
+
+let env.package.arch.encoder
+
+let env.package.arch.packed
+
+let env.package.arch.layout
+
+let env.package.arch.wides
+
+let first  := wides.first
+
+let second := wides.second
+
+// The result comes into d. The place has a byte for each of its bytes, which is the number
+// of one in x or, from 16 on, in y.
+let {pub} make :=
+  | (b : bytes) (at x y d to : u32) : u32 -> (
+    let same := match x with
+      | _ when x = y -> 1
+      | _            -> 0;
+    let i := group b at same;
+    let j := group b (at + 4)  same;
+    let k := group b (at + 8)  same;
+    let l := group b (at + 12) same;
+    match i + j + k + l with
+      | _ when i + j + k + l < broken -> by_groups b x y i j k l d to
+      | _                             -> by_bytes b at x y d to
+  )
+
+let broken := 256
+
+// Which of the eight groups of both vectors comes here, or a large number if the four
+// bytes are none. If both are the same, the first one has all.
+let group :=
+  | (b : bytes) (at same : u32) : u32 -> (
+    let n := get (b, at);
+    match cells.load4 b at with
+      | _ when n % 4 = 0 -> match cells.load4 b at = 50462976 + 16843009 * n with
+        | true  -> n / 4 % (8 - 4 * same)
+        | false -> broken
+      | _                -> broken
+  )
+
+// The number for four lanes in packed.lyr.
+let lanes_of :=
+  | (i j k l : u32) : u32 ->
+    i % 4 + 4 * (j % 4) + 16 * (k % 4) + 64 * (l % 4)
+
+let vector_of :=
+  | (x y i : u32) : u32 -> match i / 4 with
+    | 0 -> x
+    | _ -> y
+
+let is_together :=
+  | (i j : u32) : bool -> i / 4 = j / 4
+
+let by_groups :=
+  | (b : bytes) (x y i j k l d to : u32) : u32 -> (
+    let p     := vector_of x y i;
+    let q     := vector_of x y k;
+    let lanes := lanes_of i j k l;
+    let name  := i + 8 * j + 64 * k + 512 * l;
+    match name with
+      // [0,1,2,3], [4,5,6,7], and then what interleaves both or takes one lane of the other.
+      | 1672 -> wides.bring b x d to
+      | 4012 -> wides.bring b y d to
+      | 2656 -> wides.pair b packed.low_lanes  false x y d to
+      | 836  -> wides.pair b packed.low_lanes  false y x d to
+      | 3826 -> wides.pair b packed.high_lanes false x y d to
+      | 2006 -> wides.pair b packed.high_lanes false y x d to
+      | 1676 -> wides.pair b packed.low_single false x y d to
+      | 4008 -> wides.pair b packed.low_single false y x d to
+      | _    -> match is_together i j with
+        | true  -> match is_together k l with
+          | true  -> two_halves b p q lanes d to
+          | false -> (
+            let then := mixed b x y k l second first to;
+            wides.bring b p first then
+              |> packed.choose b first (encoder.register second) (lanes_of i j 0 2)
+              |> packed.copy b d first
+          )
+        | false -> match is_together k l with
+          | true  -> (
+            let then := mixed b x y i j first second to;
+            let (r, next) := wides.in_register b q second then;
+            packed.choose b first (encoder.register r) (lanes_of 0 2 k l) next
+              |> packed.copy b d first
+          )
+          | false ->
+            mixed b x y k l second first to
+              |> packed.set_out b second layout.made_lanes
+              |> mixed b x y i j first second
+              |> packed.choose b first (encoder.fixed layout.made_lanes) 136
+              |> packed.copy b d first
+  )
+
+// The first two lanes come from one vector and the last two from one, too.
+let two_halves :=
+  | (b : bytes) (p q lanes d to : u32) : u32 -> match p with
+    | _ when p = q -> (
+      let (r, next) := wides.in_register b p d to;
+      packed.spread b d r lanes next
+    )
+    | _ -> match wides.register b q = d with
+      | true  ->
+        wides.bring b p second to
+          |> packed.choose b second (encoder.register d) lanes
+          |> packed.copy b d second
+      | false -> (
+        let (r, next) := wides.bring b p d to |> wides.in_register b q second;
+        packed.choose b d (encoder.register r) lanes next
+      )
+
+// Lanes i and j come from two vectors. Bring them to the lanes 0 and 2 of a register. The
+// other one is free until then.
+let mixed :=
+  | (b : bytes) (x y i j r free to : u32) : u32 -> (
+    let brought := wides.bring b (vector_of x y i) r to;
+    let (s, next) := wides.in_register b (vector_of x y j) free brought;
+    packed.choose b r (encoder.register s) (lanes_of i i j j) next
+  )
+
+let by_bytes :=
+  | (b : bytes) (at x y d to : u32) : u32 -> (
+    let (r, then) := wides.in_register b x second to;
+    let (s, more) :=
+      packed.set_out b r layout.lanes then |> wides.in_register b y second;
+    let next := packed.set_out b s (layout.lanes + 16) more;
+    match run_from b at 0 16 with
+      | true  ->
+        encoder.packed b packed.load_from d
+          (encoder.fixed (layout.lanes + get (b, at))) next
+      | false -> pieces b at 0 next |> packed.take_in b d layout.made_lanes
+  )
+
+// Whether so many bytes from byte n on stand in the memory in this order.
+let run_from :=
+  | (b : bytes) (at n count : u32) : bool -> match count with
+    | 1 -> true
+    | _ -> match get (b, at + n + 1) = get (b, at + n) + 1 with
+      | true  -> run_from b at (n + 1) (count - 1)
+      | false -> false
+
+let pieces :=
+  | (b : bytes) (at n to : u32) : u32 -> match n with
+    | 16 -> to
+    | _  -> (
+      let count := longest b at n 8;
+      piece b count (get (b, at + n)) n to |> pieces b at (n + count)
+    )
+
+let longest :=
+  | (b : bytes) (at n count : u32) : u32 -> match n % count with
+    | 0 when run_from b at n count -> count
+    | _                            -> longest b at n (count / 2)
+
+let piece :=
+  | (b : bytes) (count from n to : u32) : u32 -> (
+    let place  := encoder.fixed (layout.lanes + from);
+    let target := encoder.fixed (layout.made_lanes + n);
+    let r      := bank.spare;
+    match count with
+      | 8 -> encoder.load b 1 r place to |> encoder.store b 1 r target
+      | 4 -> encoder.load b 0 r place to |> encoder.store b 0 r target
+      | 2 -> encoder.load_two_bytes b r place to |> encoder.store_two_bytes b r target
+      | _ -> encoder.load_byte b r place to |> encoder.store_byte b r target
+  )

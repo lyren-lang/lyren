@@ -4,8 +4,8 @@
 
 The type `v128` has 128 bits. An operation says how it divides them into lanes. This is the
 part of the step [F5](../.x/spec/vectors.md) that the package has: the verifier, the
-interpreter, the passes and the [compilers for WebAssembly](#in-webassembly) know it. No
-lowerer for a processor does yet.
+interpreter, the passes, the [compilers for WebAssembly](#in-webassembly) and the lowerer
+for [x86-64](#on-x86-64) know it. The [other lowerers](#the-other-tools) do not yet.
 
 ```json
 {"version":1,"memory":1,"exports":["sum"],"functions":[
@@ -110,9 +110,10 @@ which all browsers, Node.js and Wasmtime have. It uses no relaxed instruction.
 
 ### One NaN
 
-An engine can choose the bits of a NaN that arithmetic makes, and an operation on a vector
-costs as much as the comparison and the choice behind it that put the NaN right. So
-[nans.lyr](nans.lyr) looks for where it matters. The bits of a NaN can be seen only by
+An engine can choose the bits of a NaN that arithmetic makes, x86-64 has another one than
+Coda, and an operation on a vector costs as much as the comparison and the choice behind it
+that put the NaN right. So [nans.lyr](nans.lyr) looks for where it matters, for WebAssembly
+and for x86-64. The bits of a NaN can be seen only by
 
 - a `store128` or a `bits`,
 - a `return`, a call and what leaves for a reference or an import,
@@ -126,19 +127,31 @@ instead, so that a loop does not do it in each round. That needs a NaN that arit
 made on every way there, since one from the memory may have other bits that count. A number
 alone and a lane follow the same rule.
 
+## On x86-64
+
+`//coda/targets:x64_linux` keeps a vector in one of 14 registers `xmm` or in a slot of 16
+bytes, and floats live in the same registers. It takes no more than SSE2, which each
+processor of this kind has. The [lowerer](../arch/x64/README.md#floats-and-vectors) says
+which operations need more than one instruction. Among them are a shuffle that moves single
+bytes, and products and comparisons of `i64`.
+
 ## The other tools
 
 | Tool | Answer |
 | --- | --- |
-| `aarch64_macos`, `exports` and the lowerers for Linux and a board | `unsupported vector` for a module that names `v128` or has an operation on vectors, also in a function that nothing calls |
+| `aarch64_macos`, `exports`, the lowerer for a board and those for Linux but `x64_linux` | `unsupported vector` for a module that names `v128` or has an operation on vectors, also in a function that nothing calls |
 | `narrow` | The same |
 
 They ask [kinds.lyr](kinds.lyr) behind the verifier. Whoever teaches a lowerer vectors drops
-that question there and gives the form `words.on_vectors` an answer in its code. The
+that question there, names the registers for them in its `bank`, and gives the form
+`words.on_vectors` an answer in its code. The
 [proposal](../.x/spec/vectors.md#5-lowering) names the instructions of x86-64 and aarch64.
 
 ## What is not there
 
+- Vectors of 256 and 512 bits. A producer takes two or four `v128`, as
+  [Lyren](../../lyren/coda/README.md#vectors-of-lanes) does for `simd f32 8` and
+  `simd f32 16`, and each operation on them is so many instructions.
 - `feature` and `needs` of the [proposal](../.x/spec/vectors.md#4-processor-features).
 - `fma`, conversions between lanes of words and floats, sums that saturate, and the sum of
   all lanes. A producer writes them with `lane` and `set_lane`.

@@ -85,7 +85,8 @@ progress of a long computation.
 | --- | --- |
 | rax, rcx, rdx, r8, r9, r10, rsi, rdi | Values, and the inputs and results of calls in this order. A call may change them all |
 | rbx, rbp, r12, r13 | Values that live across a call. A function restores those that it uses |
-| r11, xmm0, xmm1 | Free for the lowerer inside of one operation |
+| xmm0 to xmm13 | [Floats and vectors](#floats-and-vectors), and the inputs and results of calls among them in this order. A call may change them all |
+| r11, xmm14, xmm15 | Free for the lowerer inside of one operation |
 | r14, r15 | The room and the units that are left |
 
 An operand can also be in its slot or, as a literal, in the instruction. So no
@@ -100,14 +101,16 @@ the word.
 An i32 has zeros above it in every register and slot. So an operation that takes the
 result of `extend_u` takes the word itself, see [zeros.lyr](zeros.lyr).
 
-## Floats
+## Floats and vectors
 
-A [float](../../graph/floats.md) is its bits, in a register or slot of the table above, and an
-`f32` has zeros above it. So the choice of registers, moves, calls, frames and the
-[bound of the stack](../../machine/README.md#the-bound-of-the-stack) are those of words, and
-nothing on the way can change a bit of a NaN. An operation brings the bits into xmm0 and
-xmm1, computes with scalar SSE2 and takes its result out again. That costs moves which a
-choice of registers for floats could save.
+A [float](../../graph/floats.md) and a [vector](../../graph/vectors.md) live in registers of
+their own, or in a [slot](../../machine/README.md#where-values-live). A vector takes two words
+of the frame. An `f32` can have anything above it, in a register and in a slot. All that such
+a program needs is SSE2, which every processor of this kind has.
+
+A value that lives across a call is in a slot, since a call may change all of these
+registers. A slot need not start at a multiple of 16, so an instruction on a vector gets such
+an operand in a register first.
 
 - A program starts with `ldmxcsr`. It rounds to nearest, keeps subnormal numbers and faults
   at nothing, whatever the system had set. Linux gives this register back as it was. A
@@ -115,12 +118,32 @@ choice of registers for floats could save.
   gets its first eight floats in `xmm0` to `xmm7` and further ones on the stack, and
   returns a float in `xmm0`.
 - The processor hands on the bits of a NaN that goes in, and one that it makes has a sign.
-  So a comparison of the result with itself follows, and a NaN becomes the one of the format.
+  So a comparison of the result with itself follows where something can
+  [see the bits](../../graph/vectors.md#one-nan), and a NaN becomes the one of the format.
 - `ucomisd` calls two floats equal if one is a NaN. The predicates of `cmpsd` do not.
 - `cvttsd2si` has one answer, the smallest number, for all that does not fit. So the
   conversions to words compare again before they trap.
 - There is no conversion of an unsigned word of 64 bits. If its highest bit is set, half of
   the number is converted and doubled, with the lost bit kept for the rounding.
+
+Most operations on vectors are one instruction, or two if the first operand is still needed.
+These take more, because SSE2 lacks them:
+
+| Operation | Written as |
+| --- | --- |
+| `vmul` of `i8` and `i32` | Products of every second lane, put together again |
+| `vmul`, `vlt_s` and `vlt_u` of `i64` | The same on words, one lane after the other |
+| `vshr_s` of `i64` | `vshr_u`, with the highest bit turned before and after |
+| Shifts of `i8` | Those of 16 bits, for the lower and the upper bytes on their own |
+| `vlt_u` of the others | `pcmpgtd` with the highest bit of both turned, or whether `psubus` leaves something |
+| `veq` of `i64` | The comparison of both halves |
+| `vselect` | `w xor ((v xor w) and m)`, since a blend came later |
+| `shuffle` of groups of four bytes | One to three of `shufps`, `pshufd` and `unpcklps`, see [shuffles.lyr](shuffles.lyr) |
+| Any other `shuffle` | The longest pieces, out of the memory. `pshufb` would do it, with SSSE3 |
+
+A `simd f32 8` or a `simd f32 16` of Lyren is two or four vectors, and each operation on it so
+many instructions. There is no AVX here: a program would have to know that the processor has
+it, for which Coda has a [proposal](../../.x/spec/vectors.md#4-processor-features).
 
 ## References
 
@@ -294,7 +317,10 @@ the files of the unit.
 | [distances.lyr](distances.lyr) | Accesses that add a literal to their [address](#distances) |
 | [moves.lyr](moves.lyr) | Moves that happen at once |
 | [compute.lyr](compute.lyr) | Operations and comparisons |
-| [floats.lyr](floats.lyr) | The same for floats |
+| [wides.lyr](wides.lyr) | Where an instruction finds a float or a vector, and how one gets the NaN of Coda |
+| [packed.lyr](packed.lyr) | The instructions of SSE2 on vectors |
+| [floats.lyr](floats.lyr) | Operations on floats |
+| [vectors.lyr](vectors.lyr), [shuffles.lyr](shuffles.lyr) | Those on vectors |
 | [references.lyr](references.lyr) | The address of a function, and where a call through one finds it |
 | [atomics.lyr](atomics.lyr) | [Atomic forms](#atomic-forms) |
 | [actions.lyr](actions.lyr) | Memory, streams, checks and charges |

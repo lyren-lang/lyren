@@ -11,11 +11,15 @@ let env.package.graph.cells
 
 let env.package.graph.words
 
+let env.package.graph.code
+
 let env.package.arch.bank
 
 let env.package.machine.tables
 
 let env.package.machine.foreign
+
+let env.package.machine.passing
 
 let env.package.arch.encoder
 
@@ -67,11 +71,21 @@ let {pub} open :=
       |> jumps.to_known b branches.call tables.flush
       |> push b at 0 count
 
-// Where input k is.
+// Where input k is, if it is a word.
 let place :=
-  | (k : u32) : encoder.place -> match k < bank.passing with
-    | true  -> encoder.register (bank.register_of (k + 1))
-    | false -> frame.passed k
+  | (b : bytes) (at k : u32) : encoder.place ->
+    match passing.of_input b (code.inputs b at) k with
+      | passing.in_spot   spot -> bank.register_of spot |> encoder.register
+      | passing.in_memory n    -> frame.passed n
+
+// Put a float on the stack, wherever it is.
+let push_float :=
+  | (b : bytes) (at k to : u32) : u32 ->
+    match passing.of_input b (code.inputs b at) k with
+      | passing.in_memory n    -> encoder.push_from b (frame.passed n) to
+      | passing.in_spot   spot ->
+        encoder.float_bits b 1 bank.spare (spot - bank.first_wide) to
+          |> encoder.push b bank.spare
 
 // Trap if a range is not in the memory. The function has paid what it owes.
 let must_fit :=
@@ -79,7 +93,7 @@ let must_fit :=
     | _ when k = count -> to
     | _ -> (
       let next := match foreign.form_of b at k with
-        | foreign.range      -> inside b (foreign.limit_of b at k) k to
+        | foreign.range      -> inside b at (foreign.limit_of b at k) k to
         | foreign.whole      -> to
         | foreign.signed   _ -> to
         | foreign.unsigned _ -> to
@@ -91,14 +105,15 @@ let must_fit :=
 // A pointer is an i32, so 32 bits of it are compared, and they take any number. A length
 // can be an i64. The sum has 64 bits and cannot start again at zero.
 let inside :=
-  | (b : bytes) (it : foreign.limit) (k to : u32) : u32 -> match it with
+  | (b : bytes) (at : u32) (it : foreign.limit) (k to : u32) : u32 -> match it with
     | foreign.never -> jumps.to_known b branches.jump tables.trap to
     | foreign.start last ->
-      encoder.change_number b words.eq 0 (place k) last to |> trap_if b encoder.above
+      encoder.change_number b words.eq 0 (place b at k) last to
+        |> trap_if b encoder.above
     | foreign.scaled (length, most, scale) ->
-      at_most b (place length) most to
-        |> encoder.multiply_number b 1 bank.spare (place length) scale
-        |> encoder.operation_with b words.add 1 bank.spare (place k)
+      at_most b (place b at length) most to
+        |> encoder.multiply_number b 1 bank.spare (place b at length) scale
+        |> encoder.operation_with b words.add 1 bank.spare (place b at k)
         |> ends_inside b
 
 // An instruction holds a number of 32 bits with a sign, so one of 2^31 or more goes
@@ -129,15 +144,14 @@ let push :=
   | (b : bytes) (at k count to : u32) : u32 -> match k with
     | _ when k = count -> to
     | _ -> (
-      let it   := place k;
       let next := match foreign.form_of b at k with
         | foreign.hidden     -> to
-        | foreign.whole      -> encoder.push_from b it to
-        | foreign.floating _ -> encoder.push_from b it to
-        | foreign.signed   n -> narrow b it encoder.signed_right n to
-        | foreign.unsigned n -> narrow b it encoder.right n to
+        | foreign.whole      -> encoder.push_from b (place b at k) to
+        | foreign.floating _ -> push_float b at k to
+        | foreign.signed   n -> narrow b (place b at k) encoder.signed_right n to
+        | foreign.unsigned n -> narrow b (place b at k) encoder.right n to
         | foreign.range ->
-          encoder.load b 0 bank.spare it to
+          encoder.load b 0 bank.spare (place b at k) to
             |> encoder.operation_number b words.add 1 bank.spare layout.memory
             |> encoder.push b bank.spare;
       push b at (k + 1) count next

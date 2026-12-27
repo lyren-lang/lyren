@@ -18,6 +18,14 @@ A value has one *spot* for its whole life. That is a register or a slot of
 eight bytes in the frame of its function. The processor says which registers there
 are, and which of them a call may change.
 
+A processor can also have wide registers, where [floats](../graph/floats.md) and
+[vectors](../graph/vectors.md) live. A call may change all of them. A vector takes a slot of
+16 bytes, and these are counted from the last one down. A slot keeps its width for a whole
+function. Only [x86-64](../arch/x64/README.md#floats-and-vectors) names such registers so
+far. For the others a float is a word like any other, and they refuse a vector.
+[seats.lyr](seats.lyr) says what a spot stands for, and [passing.lyr](passing.lyr) where a
+call puts what it passes: words and wide values each take the first registers of their kind.
+
 Two kinds of values may have no spot. One is a literal that every instruction
 can hold in itself, or that only goes to a place where a move writes it. The
 other is a comparison whose only use is the switch or the `check` right behind
@@ -25,7 +33,7 @@ it, since the processor keeps the result in its flags.
 
 ## How a spot is chosen
 
-The allocator is quick. It gives each value one spot and never moves it
+The allocator is quick. It gives each value one spot, and no code moves it to another
 ([row G9](../optimizations/machine.md)).
 
 1. [needs.lyr](needs.lyr) lists for each block the values that it needs from
@@ -39,7 +47,13 @@ The allocator is quick. It gives each value one spot and never moves it
    defined, so a value only has to avoid what lives at its definition.
 4. A value gets the register that it wishes if that is free and a call does not
    change it too early. Else it gets the last free one of those that a call may
-   change, or the first free one of the others if it lives across a call, or a slot.
+   change, or the first free one of the others if it lives across a call.
+5. If all of these are taken, [weights.lyr](weights.lyr) says how many instructions use
+   each value, where one in a loop counts eight times. The value takes the register of
+   another one that has less than a quarter of its weight and does not end soon. That one
+   gets a slot instead, for its whole life: a slot that nothing has had before, so it is
+   free in all earlier places as well. If there is no such value or slot, the new one gets
+   a slot.
 
 ## Witness
 
@@ -113,7 +127,7 @@ function once.
 The operands of an edge, a call or a return move at once, but the processor
 does one step after the other. A move goes first if no other one still reads
 its target. What is left are circles, and a register of the lowerer keeps one value
-of each.
+of each, or a wide one of its own for a circle of floats and vectors.
 
 [order.lyr](order.lyr) makes a list of these steps. It does them on names
 before it writes them, and refuses a list that does not bring the right name to
@@ -307,12 +321,15 @@ of the program. The last two also import its
 | File | Contents |
 | --- | --- |
 | [registers/registers.lyr](registers/registers.lyr) | Registers and slots as sums, in the full dialect |
+| [seats.lyr](seats.lyr) | What a spot stands for on this processor |
+| [passing.lyr](passing.lyr) | Where a call, a return or a tail call puts each value |
 | [operands.lyr](operands.lyr) | The values that an instruction or an ending uses |
 | [tables.lyr](tables.lyr) | Where the lowerer keeps what it knows |
 | [constants.lyr](constants.lyr) | Where a value is defined, and its number if it is a literal |
 | [needs.lyr](needs.lyr) | The values that each block needs from above |
 | [lasts.lyr](lasts.lyr) | The last use of each value in a block |
 | [wishes.lyr](wishes.lyr) | Which values need a spot, live across a call or save a move |
+| [weights.lyr](weights.lyr) | How much a register saves for each value |
 | [spots.lyr](spots.lyr) | The choice |
 | [witness.lyr](witness.lyr) | The check |
 | [sizes.lyr](sizes.lyr) | How much of the stack a function needs |

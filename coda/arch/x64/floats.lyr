@@ -1,8 +1,6 @@
-// Floats on x86-64. A value of type f32 or f64 is its bits in a spot like that of any other
-// value, with zeros above an f32. So moves, slots, calls and the bound of the stack know
-// nothing of floats, and nothing on the way can change a bit of a NaN. An instruction
-// brings the bits into xmm0 and xmm1 and takes its result out again, so no float lives in
-// such a register, and no call has to save one.
+// Floats on x86-64. A value of type f32 or f64 lives in a register from xmm0 on or in a slot,
+// see wides.lyr. The operations here have that as their operands and results, and a word
+// where the type says so.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -13,6 +11,8 @@ let env.package.graph.words
 let env.package.graph.code
 
 let env.package.graph.kinds
+
+let env.package.graph.marks
 
 let env.package.arch.bank
 
@@ -30,9 +30,11 @@ let env.package.arch.debts
 
 let env.package.arch.values
 
-// Every kind of values but vectors and every form but `spawn` and `join` has code here.
+let env.package.arch.wides
+
+// Every kind of values and every form but `spawn` and `join` has code here.
 let {pub} must_fit :=
-  | (b : bytes) : u32 -> kinds.must_fit_registers b
+  | (b : bytes) : u32 -> kinds.must_have_no_threads b
 
 // Round to the nearest number and a tie to the even one, keep subnormal numbers, and let no
 // operation fault. A program starts with this. Linux keeps it over its calls.
@@ -67,114 +69,149 @@ let {pub} instruction :=
       | _ -> compute b op at v to
   )
 
-// The types of the encoder: 1 for 64 bits.
-let compute :=
-  | (b : bytes) (op : words.floating) (at v to : u32) : u32 -> (
-    let d    := values.target b v;
-    let x    := cells.load b (at + 2);
-    let from := code.input_type  b at % 2;
-    let type := code.result_type b at % 2;
-    let done := match op with
-      | words.fadd  -> arithmetic b encoder.float_add at type d to
-      | words.fsub  -> arithmetic b encoder.float_sub at type d to
-      | words.fmul  -> arithmetic b encoder.float_mul at type d to
-      | words.fdiv  -> arithmetic b encoder.float_div at type d to
-      | words.fsqrt -> (
-        let (it, next) := operand b type x first to;
-        encoder.compute_float b encoder.root type first it next |> result b type d
-      )
-      | words.feq   -> relation b encoder.float_equal   at from d to
-      | words.flt   -> relation b encoder.float_less    at from d to
-      | words.fle   -> relation b encoder.float_at_most at from d to
-      | words.bits  -> values.bring b x d to
-      | words.from_bits -> values.bring b x d to
-      | words.from_u    -> match from with
-        | 0 -> converted b type 1 d x to
-        | _ -> from_wide b type d x to
-      | words.from_s    -> converted b type from d x to
-      | words.widen     -> resized b from d x to
-      | words.narrow    -> resized b from d x to
-      | words.to_u -> match type with
-        | 0 -> narrow_word b from false d x to
-        | _ -> unsigned_word b from d x to
-      | words.to_s -> match type with
-        | 0 -> narrow_word b from true d x to
-        | _ -> signed_word b from d x to;
-    values.keep b v d done
-  )
+let first  := wides.first
 
-// The numbers of xmm0 and xmm1.
-let first  := 0
-
-let second := 1
+let second := wides.second
 
 let spare  := encoder.register bank.spare
 
-// Find a float where an instruction for floats can read it: in its slot, or in the given
-// float register.
-let operand :=
-  | (b : bytes) (type v given to : u32) : (encoder.place, u32) -> match v with
-    | _ when constants.is_known b v -> (
-      encoder.register given,
-      values.literal b v bank.spare to |> encoder.load_float b type given spare
-    )
-    | _ -> match values.register b v with
-      | 16 -> (values.place b v, to)
-      | _  -> (
-        encoder.register given,
-        encoder.load_float b type given (values.place b v) to
+// The types of the encoder: 1 for 64 bits.
+let compute :=
+  | (b : bytes) (op : words.floating) (at v to : u32) : u32 -> (
+    let x    := cells.load b (at + 2);
+    let from := code.input_type  b at % 2;
+    let type := code.result_type b at % 2;
+    match op with
+      | words.fadd   -> arithmetic b encoder.float_add true  at v to
+      | words.fsub   -> arithmetic b encoder.float_sub false at v to
+      | words.fmul   -> arithmetic b encoder.float_mul true  at v to
+      | words.fdiv   -> arithmetic b encoder.float_div false at v to
+      | words.fsqrt  -> (
+        let d := wides.target b v;
+        let (it, next) := alone b x d to |> wides.operand b x second;
+        encoder.compute_float b encoder.root type d it next |> finish b v type
       )
+      | words.widen  -> resized b from x v to
+      | words.narrow -> resized b from x v to
+      | words.from_bits -> (
+        let d := wides.target b v;
+        match constants.is_known b x with
+          | true  -> from_literal b type x d to |> wides.keep b v d
+          | false ->
+            encoder.load_float b type d (values.place b x) to |> wides.keep b v d
+      )
+      | words.from_u    -> match from with
+        | 0 -> converted b type 1 x v to
+        | _ -> (
+          let d := wides.target b v;
+          from_wide b type d x to |> wides.keep b v d
+        )
+      | words.from_s    -> converted b type from x v to
+      | words.bits -> bits b from at v to
+      | words.feq  -> (
+        let d := values.target b v;
+        let (it, next) := wides.bring b x first to
+          |> wides.operand b (cells.load b (at + 4)) second;
+        encoder.relate_floats b encoder.float_equal from first it next
+          |> encoder.float_bits b 0 d first
+          |> encoder.operation_number b words.and 0 d 1
+          |> values.keep b v d
+      )
+      | words.flt  -> ordered b at v to
+      | words.fle  -> ordered b at v to
+      | words.to_u -> (
+        let d    := values.target b v;
+        let done := match type with
+          | 0 -> narrow_word b from false d x to
+          | _ -> unsigned_word b from d x to;
+        values.keep b v d done
+      )
+      | words.to_s -> (
+        let d    := values.target b v;
+        let done := match type with
+          | 0 -> narrow_word b from true d x to
+          | _ -> signed_word b from d x to;
+        values.keep b v d done
+      )
+  )
 
-// Bring a float into a float register.
-let bring :=
-  | (b : bytes) (type v given to : u32) : u32 -> match v with
-    | _ when constants.is_known b v ->
-      values.literal b v bank.spare to |> encoder.load_float b type given spare
-    | _ -> encoder.load_float b type given (values.place b v) to
+// The result goes to its slot if it has one. Its NaN gets the bits that the format states
+// if somebody can see them.
+let finish :=
+  | (b : bytes) (v type to : u32) : u32 -> (
+    let d := wides.target b v;
+    wides.result b v (type + 1) d to |> wides.keep b v d
+  )
 
 let arithmetic :=
-  | (b : bytes) (op at type d to : u32) : u32 -> (
-    let then := bring b type (cells.load b (at + 2)) first to;
-    let (it, next) := operand b type (cells.load b (at + 4)) second then;
-    encoder.compute_float b op type first it next |> result b type d
-  )
-
-// Take the result out of xmm0. The processor hands on the bits of a NaN that goes in and
-// makes one with a sign itself, so each NaN gets the bits that the format states.
-let result :=
-  | (b : bytes) (type d to : u32) : u32 -> (
-    let number := encoder.float_bits b type d first to
-      |> encoder.compare_floats b type first first
-      |> encoder.skip_if b (encoder.opposite encoder.unordered);
-    let next := match type with
-      | 0 -> encoder.literal b d 2143289344 0 number
-      | _ -> encoder.literal b d 0 2146959360 number;
-    encoder.land b number next
-  )
-
-let relation :=
-  | (b : bytes) (which at type d to : u32) : u32 -> (
-    let then := bring b type (cells.load b (at + 2)) first to;
-    let (it, next) := operand b type (cells.load b (at + 4)) second then;
-    encoder.relate_floats b which type first it next
-      |> encoder.float_bits b 0 d first
-      |> encoder.operation_number b words.and 0 d 1
+  | (b : bytes) (op : u32) (commutes : bool) (at v to : u32) : u32 -> (
+    let type := code.result_type b at % 2;
+    let x    := cells.load b (at + 2);
+    let y    := cells.load b (at + 4);
+    wides.pair b (encoder.on_scalar type op) commutes x y (wides.target b v) to
+      |> finish b v type
   )
 
 let resized :=
-  | (b : bytes) (from d x to : u32) : u32 -> (
-    let (it, next) := operand b from x first to;
-    encoder.other_width b from first it next |> result b (1 - from) d
+  | (b : bytes) (from x v to : u32) : u32 -> (
+    let d := wides.target b v;
+    let (it, next) := alone b x d to |> wides.operand b x second;
+    encoder.other_width b from d it next |> finish b v (1 - from)
+  )
+
+// Such an instruction leaves the upper bits of d as they are, so it waits for what was there
+// before. Zeros need no wait.
+let alone :=
+  | (b : bytes) (x d to : u32) : u32 -> match wides.register b x with
+    | _ when wides.register b x = d -> to
+    | _                             -> encoder.clear_float b d to
+
+let from_literal :=
+  | (b : bytes) (type x d to : u32) : u32 ->
+    values.literal b x bank.spare to |> encoder.load_float b type d spare
+
+let bits :=
+  | (b : bytes) (type at v to : u32) : u32 -> (
+    let x    := cells.load b (at + 2);
+    let d    := values.target b v;
+    let next := wides.before b at v to;
+    let done := match x with
+      | _ when constants.is_known b x -> values.literal b x d next
+      | _ -> match wides.register b x with
+        | 16 -> encoder.load b type d (values.place b x) next
+        | _  -> encoder.float_bits b type d (wides.register b x) next;
+    values.keep b v d done
+  )
+
+let ordered :=
+  | (b : bytes) (at v to : u32) : u32 -> (
+    let d := values.target b v;
+    let (condition, next) := compare b at to;
+    encoder.set_if b d condition next |> values.keep b v d
+  )
+
+// Compare for `flt` or `fle`, and say which condition then means yes. That is one about y
+// and x, since no comparison of x and y tells that x is less from a NaN.
+let {pub} compare :=
+  | (b : bytes) (at to : u32) : (u32, u32) -> (
+    let type := code.input_type b at % 2;
+    let (y, then)  := wides.in_register b (cells.load b (at + 4)) first to;
+    let (it, next) := wides.operand b (cells.load b (at + 2)) second then;
+    let condition := match code.operation b at with
+      | 52 -> encoder.above
+      | _  -> encoder.not_below;
+    (condition, encoder.compare_with_float b type y it next)
   )
 
 // The nearest float to a word with a sign. An i32 without one is a positive number of 64
 // bits, since it has zeros above it.
 let converted :=
-  | (b : bytes) (type wide d x to : u32) : u32 -> (
+  | (b : bytes) (type wide x v to : u32) : u32 -> (
+    let d := wides.target b v;
     let (it, next) := values.anywhere b x bank.spare to;
-    encoder.clear_float b first next
-      |> encoder.float_of b type wide first it
-      |> encoder.float_bits b type d first
+    encoder.clear_float b d next
+      |> encoder.float_of b type wide d it
+      |> wides.keep b v d
   )
 
 // The processor takes a word of 64 bits for one with a sign. If the highest bit is set,
@@ -183,18 +220,18 @@ let converted :=
 let from_wide :=
   | (b : bytes) (type d x to : u32) : u32 -> (
     let small := values.bring b x bank.spare to
-      |> encoder.clear_float b first
+      |> encoder.clear_float b d
       |> encoder.compare_zero b 1 bank.spare
       |> encoder.skip_if b encoder.negative;
-    let large := encoder.float_of b type 1 first spare small |> encoder.skip b;
+    let large := encoder.float_of b type 1 d spare small |> encoder.skip b;
     let even  := encoder.land b small large
       |> encoder.shift_number b encoder.right 1 bank.spare 1
       |> encoder.skip_if b (encoder.opposite encoder.carry);
     let done := encoder.operation_number b words.or 1 bank.spare 1 even
       |> encoder.land b even
-      |> encoder.float_of b type 1 first spare
-      |> encoder.compute_float b encoder.float_add type first (encoder.register first);
-    encoder.land b large done |> encoder.float_bits b type d first
+      |> encoder.float_of b type 1 d spare
+      |> encoder.compute_float b encoder.float_add type d (encoder.register d);
+    encoder.land b large done
   )
 
 // The number has to be the same if only its lower half stays, with its sign or with zeros
@@ -202,7 +239,7 @@ let from_wide :=
 let narrow_word :=
   | (b : bytes) (from : u32) (has_sign : bool) (d x to : u32) : u32 -> (
     let whole := encoder.fixed layout.aside;
-    let next  := bring b from x first to
+    let next  := wides.bring b x first to
       |> encoder.word_of b from bank.spare first
       |> encoder.store b 1 bank.spare whole;
     let half := match has_sign with
@@ -217,7 +254,7 @@ let narrow_word :=
 // it is the float again. A smaller float with the same number does not exist.
 let signed_word :=
   | (b : bytes) (from d x to : u32) : u32 -> (
-    let right := bring b from x first to
+    let right := wides.bring b x first to
       |> encoder.word_of b from bank.spare first
       |> encoder.compare_number b 1 bank.spare 1
       |> encoder.skip_if b encoder.no_overflow;
@@ -233,7 +270,7 @@ let signed_word :=
 // there still is no positive number, the float was below zero, too large or a NaN.
 let unsigned_word :=
   | (b : bytes) (from d x to : u32) : u32 -> (
-    let right := bring b from x first to
+    let right := wides.bring b x first to
       |> encoder.word_of b from bank.spare first
       |> encoder.compare_zero b 1 bank.spare
       |> encoder.skip_if b (encoder.opposite encoder.negative);

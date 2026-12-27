@@ -1,0 +1,503 @@
+// Operations on vectors for x86-64, with what every such processor has, which is SSE2. Most
+// of them are one instruction. A few have none for some lanes. Those are made of several, or
+// take the vectors apart in the memory, and then a processor waits a little for what it has
+// just written there.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.lanes
+
+let env.package.graph.marks
+
+let env.package.graph.code
+
+let env.package.arch.bank
+
+let env.package.machine.tables
+
+let env.package.machine.constants
+
+let env.package.arch.encoder
+
+let env.package.arch.packed
+
+let env.package.arch.layout
+
+let env.package.arch.values
+
+let env.package.arch.wides
+
+let env.package.arch.shuffles
+
+let first  := wides.first
+
+let second := wides.second
+
+let spare  := encoder.register bank.spare
+
+let {pub} instruction :=
+  | (b : bytes) (at v to : u32) : u32 -> match tables.spot b v with
+    | 0 -> to
+    | _ -> wides.before b at v to |> compute b at v
+
+let compute :=
+  | (b : bytes) (at v to : u32) : u32 -> (
+    let shape := code.shape b at;
+    let start := code.first_vector b at;
+    let x     := cells.load b start;
+    let y     := cells.load b (start + 2);
+    match code.operation b at with
+      | 73 -> lane b v shape (code.lane b at) x to
+      | 96 -> (
+        let d := values.target b v;
+        collect b shape x d to |> values.keep b v d
+      )
+      | _  -> (
+        let d := wides.target b v;
+        combine b at v shape x y d to |> wides.keep b v d
+      )
+  )
+
+let combine :=
+  | (b : bytes) (at v shape x y d to : u32) : u32 ->
+    match code.operation b at |> lanes.operation_of with
+      | lanes.literal  -> literal b (at + 2) d to
+      | lanes.splat    -> splat b shape x d to
+      | lanes.lane     -> to
+      | lanes.set_lane -> set_lane b shape (code.lane b at) x y d to
+      | lanes.shuffle  -> shuffles.make b (at + 2) x y d to
+      | lanes.vadd     -> match shape with
+        | 3                -> wides.pair b packed.add_long true x y d to
+        | _ when shape < 3 -> wides.pair b (packed.add + shape) true x y d to
+        | _                -> on_floats b v packed.float_add true shape x y d to
+      | lanes.vsub     -> match shape < 4 with
+        | true  -> wides.pair b (packed.sub + shape) false x y d to
+        | false -> on_floats b v packed.float_sub false shape x y d to
+      | lanes.vmul     -> match shape with
+        | 0 -> product_of_bytes b x y d to
+        | 1 -> wides.pair b packed.mul_half true x y d to
+        | 2 -> product_of_words b x y d to
+        | 3 -> each_long b product x y d to
+        | _ -> on_floats b v packed.float_mul true shape x y d to
+      | lanes.vdiv     -> on_floats b v packed.float_div false shape x y d to
+      | lanes.vsqrt    -> (
+        let (r, next) := wides.in_register b x second to;
+        encoder.packed b (packed.root + more_for shape) d (encoder.register r) next
+          |> wides.result b v (shape - 3) d
+      )
+      // `minps y, x` is y if that is less, and x if it is not or if one is a NaN.
+      | lanes.vfmin   -> wides.pair b (packed.float_min + more_for shape) false y x d to
+      | lanes.vfmax   -> wides.pair b (packed.float_max + more_for shape) false y x d to
+      | lanes.vand    -> wides.pair b packed.and true x y d to
+      | lanes.vor     -> wides.pair b packed.or  true x y d to
+      | lanes.vxor    -> wides.pair b packed.xor true x y d to
+      | lanes.vshl    -> shift b packed.to_left         shape x y d to
+      | lanes.vshr_u  -> shift b packed.to_right        shape x y d to
+      | lanes.vshr_s  -> shift b packed.signed_to_right shape x y d to
+      | lanes.veq     -> equal b shape x y d to
+      | lanes.vlt_u   -> below b shape x y d to
+      | lanes.vlt_s   -> match shape with
+        | 3 -> each_long b less x y d to
+        | _ -> wides.pair b (packed.greater + shape) false y x d to
+      | lanes.vfeq    -> relate b shape encoder.float_equal   true  x y d to
+      | lanes.vflt    -> relate b shape encoder.float_less    false x y d to
+      | lanes.vfle    -> relate b shape encoder.float_at_most false x y d to
+      | lanes.vselect ->
+        code.first_vector b at + 4 |> cells.load b |> select b x y d to
+      | lanes.vbits   -> to
+
+// What an instruction on floats of 64 bits has in front of the one on those of 32.
+let more_for :=
+  | (shape : u32) : u32 -> match shape with
+    | 5 -> packed.on_doubles
+    | _ -> 0
+
+let on_floats :=
+  | (b : bytes) (v op : u32) (commutes : bool) (shape x y d to : u32) : u32 ->
+    wides.pair b (op + more_for shape) commutes x y d to
+      |> wides.result b v (shape - 3) d
+
+let relate :=
+  | (b : bytes) (shape relation : u32) (commutes : bool) (x y d to : u32) : u32 ->
+    wides.pair b (packed.relation + more_for shape) commutes x y d to
+      |> encoder.byte b relation
+
+let ones :=
+  | (b : bytes) (d to : u32) : u32 ->
+    encoder.packed b (packed.equal + 2) d (encoder.register d) to
+
+let twice :=
+  | (b : bytes) (d to : u32) : u32 ->
+    encoder.packed b packed.low_longs d (encoder.register d) to
+
+// The sixteen bytes that stand in the code at a place.
+let literal :=
+  | (b : bytes) (at d to : u32) : u32 -> (
+    let p := cells.load4 b at;
+    let q := cells.load4 b (at + 4);
+    let r := cells.load4 b (at + 8);
+    let s := cells.load4 b (at + 12);
+    match is_same p q r s with
+      | false -> number b p q d to |> upper b r s d
+      | true  -> match p = q with
+        | false -> number b p q d to |> twice b d
+        | true  -> match p with
+          | 0          -> encoder.clear_float b d to
+          | 4294967295 -> ones b d to
+          | _ ->
+            encoder.literal b bank.spare p 0 to
+              |> encoder.load_float b 0 d spare
+              |> packed.spread b d d 0
+  )
+
+let is_same :=
+  | (p q r s : u32) : bool -> match p = r with
+    | true  -> q = s
+    | false -> false
+
+// Eight bytes with zeros above them.
+let number :=
+  | (b : bytes) (low high d to : u32) : u32 -> match high with
+    | 0 when low = 0 -> encoder.clear_float b d to
+    | _ ->
+      encoder.literal b bank.spare low high to |> encoder.load_float b 1 d spare
+
+let upper :=
+  | (b : bytes) (low high d to : u32) : u32 -> match high with
+    | 0 when low = 0 -> to
+    | _ ->
+      number b low high second to
+        |> encoder.packed b packed.low_longs d (encoder.register second)
+
+let splat :=
+  | (b : bytes) (shape x d to : u32) : u32 -> match shape with
+    | 4 -> (
+      let (r, next) := wides.in_register b x d to;
+      packed.spread b d r 0 next
+    )
+    | 5 -> (
+      let (r, next) := wides.in_register b x d to;
+      packed.spread b d r 68 next
+    )
+    | _ -> (
+      let (r, then) := values.in_register b x bank.spare to;
+      let next := encoder.load_float b (shape / 3) d (encoder.register r) then;
+      match shape with
+        | 0 ->
+          encoder.packed b packed.low_bytes d (encoder.register d) next
+            |> packed.spread_halves b d d 0
+            |> twice b d
+        | 1 -> packed.spread_halves b d d 0 next |> twice b d
+        | 2 -> packed.spread b d d 0 next
+        | _ -> twice b d next
+    )
+
+let lane :=
+  | (b : bytes) (v shape k x to : u32) : u32 -> match shape < 4 with
+    | true  -> (
+      let d := values.target b v;
+      let (r, next) := wides.in_register b x second to;
+      word_at b shape k r d next |> values.keep b v d
+    )
+    | false -> (
+      let d := wides.target b v;
+      let (r, next) := wides.in_register b x d to;
+      let done := match k with
+        | 0 -> packed.copy b d r next
+        | _ -> packed.spread b d r (place_of shape k) next;
+      wides.keep b v d done
+    )
+
+// The number for `spread` that brings lane k of 32 or 64 bits to the front.
+let place_of :=
+  | (shape k : u32) : u32 -> match shape % 2 with
+    | 0 -> k
+    | _ -> 238 * k
+
+let word_at :=
+  | (b : bytes) (shape k r d to : u32) : u32 -> match shape with
+    | 0 -> (
+      let next := packed.take_half b d r (k / 2) to;
+      match k % 2 with
+        | 0 -> encoder.load_byte b d (encoder.register d) next
+        | _ -> encoder.shift_number b encoder.right 0 d 8 next
+    )
+    | 1 -> packed.take_half b d r k to
+    | _ -> match k with
+      | 0 -> encoder.float_bits b (shape - 2) d r to
+      | _ ->
+        packed.spread b second r (place_of shape k) to
+          |> encoder.float_bits b (shape - 2) d second
+
+let set_lane :=
+  | (b : bytes) (shape k x y d to : u32) : u32 -> match shape with
+    | 0 -> (
+      let (r, then) := wides.in_register b x second to;
+      let (n, next) :=
+        packed.set_out b r layout.lanes then |> values.in_register b y bank.spare;
+      encoder.store_byte b n (encoder.fixed (layout.lanes + k)) next
+        |> packed.take_in b d layout.lanes
+    )
+    | 1 -> (
+      let (n, next) := wides.bring b x d to |> values.in_register b y bank.spare;
+      packed.put_half b d n k next
+    )
+    | _ -> (
+      let ready := match shape < 4 with
+        | false -> wides.bring b y second to
+        | true  -> (
+          let (n, next) := values.in_register b y bank.spare to;
+          encoder.load_float b (shape - 2) second (encoder.register n) next
+        );
+      let next := wides.bring b x d ready;
+      let from := encoder.register second;
+      match shape % 2 with
+        | 0 -> put_single b k d next
+        | _ -> match k with
+          | 0 -> encoder.packed b packed.low_double d from next
+          | _ -> encoder.packed b packed.low_longs  d from next
+    )
+
+// Lane k of d becomes the first one of the second register. That one gets it twice and what
+// stands beside the lane first.
+let put_single :=
+  | (b : bytes) (k d to : u32) : u32 -> (
+    let from := encoder.register second;
+    let own  := encoder.register d;
+    match k with
+      | 0 -> encoder.packed b packed.low_single d from to
+      | 1 ->
+        packed.choose b second own 0 to
+          |> packed.choose b second own 226
+          |> packed.copy b d second
+      | 2 -> packed.choose b second own 240 to |> packed.choose b d from 132
+      | _ -> packed.choose b second own 160 to |> packed.choose b d from 36
+  )
+
+// Both vectors in the memory, one behind the other.
+let set_out :=
+  | (b : bytes) (x y to : u32) : u32 -> (
+    let (r, then) := wides.in_register b x second to;
+    let (s, next) :=
+      packed.set_out b r layout.lanes then |> wides.in_register b y second;
+    packed.set_out b s (layout.lanes + 16) next
+  )
+
+let on_second :=
+  | (b : bytes) (op d to : u32) : u32 ->
+    encoder.packed b op d (encoder.register second) to
+
+// The products of the lower bytes in each lane of 16 bits, and those of the upper ones.
+let product_of_bytes :=
+  | (b : bytes) (x y d to : u32) : u32 -> (
+    let made := encoder.fixed layout.made_lanes;
+    set_out b x y to
+      |> packed.take_in b second layout.lanes
+      |> packed.shift_number b packed.to_right 1 second 8
+      |> packed.set_out b second layout.made_lanes
+      |> packed.take_in b second (layout.lanes + 16)
+      |> packed.shift_number b packed.to_right 1 second 8
+      |> encoder.packed b packed.mul_half second made
+      |> packed.shift_number b packed.to_left 1 second 8
+      |> packed.take_in b d layout.lanes
+      |> encoder.packed b packed.mul_half d (encoder.fixed (layout.lanes + 16))
+      |> packed.shift_number b packed.to_left  1 d 8
+      |> packed.shift_number b packed.to_right 1 d 8
+      |> on_second b packed.or d
+  )
+
+// `pmuludq` has products of 64 bits for the first and the third lane, and their lower halves
+// do not depend on the signs.
+let product_of_words :=
+  | (b : bytes) (x y d to : u32) : u32 -> (
+    let made := encoder.fixed layout.made_lanes;
+    set_out b x y to
+      |> packed.take_in b second layout.lanes
+      |> packed.shift_number b packed.to_right 3 second 32
+      |> packed.set_out b second layout.made_lanes
+      |> packed.take_in b second (layout.lanes + 16)
+      |> packed.shift_number b packed.to_right 3 second 32
+      |> encoder.packed b packed.mul_long second made
+      |> packed.take_in b d layout.lanes
+      |> encoder.packed b packed.mul_long d (encoder.fixed (layout.lanes + 16))
+      |> packed.spread b d d 8
+      |> packed.spread b second second 8
+      |> on_second b packed.low_words d
+  )
+
+// What has no instruction for lanes of 64 bits goes through a register for words.
+let on_longs := (
+  | product
+  | less
+  | lower
+)
+
+let each_long :=
+  | (b : bytes) (how : on_longs) (x y d to : u32) : u32 ->
+    set_out b x y to
+      |> long b how 0
+      |> long b how 8
+      |> packed.take_in b d layout.made_lanes
+
+let long :=
+  | (b : bytes) (how : on_longs) (k to : u32) : u32 -> (
+    let other := encoder.fixed (layout.lanes + 16 + k);
+    let next  := encoder.load b 1 bank.spare (encoder.fixed (layout.lanes + k)) to;
+    let done  := match how with
+      | product -> encoder.operation_with b words.mul 1 bank.spare other next
+      | less    ->
+        encoder.compare_with b 1 bank.spare other next |> mask b encoder.less
+      | lower   ->
+        encoder.compare_with b 1 bank.spare other next |> mask b encoder.below;
+    encoder.store b 1 bank.spare (encoder.fixed (layout.made_lanes + k)) done
+  )
+
+let mask :=
+  | (b : bytes) (condition to : u32) : u32 ->
+    encoder.set_if b bank.spare condition to |> encoder.negate b 1 bank.spare
+
+let equal :=
+  | (b : bytes) (shape x y d to : u32) : u32 -> match shape with
+    // A lane of 64 bits is equal if both halves are.
+    | 3 ->
+      wides.pair b (packed.equal + 2) true x y d to
+        |> packed.spread b second d 177
+        |> on_second b packed.and d
+    | _ -> wides.pair b (packed.equal + shape) true x y d to
+
+let below :=
+  | (b : bytes) (shape x y d to : u32) : u32 -> match shape with
+    | 3 -> each_long b lower x y d to
+    // The highest bit turned makes words without a sign to those with one.
+    | 2 -> (
+      let made := encoder.fixed layout.made_lanes;
+      ones b second to
+        |> packed.shift_number b packed.to_left 2 second 31
+        |> packed.set_out b second layout.made_lanes
+        |> wides.bring b x second
+        |> encoder.packed b packed.xor second made
+        |> wides.bring b y d
+        |> encoder.packed b packed.xor d made
+        |> on_second b (packed.greater + 2) d
+    )
+    // y less x is zero where x is not less than y, since it does not go below zero.
+    | _ ->
+      wides.pair b (packed.sub_most + shape) false y x d to
+        |> encoder.clear_float b second
+        |> on_second b (packed.equal + shape) d
+        |> ones b second
+        |> on_second b packed.xor d
+
+// By how much all lanes are shifted: a number, or what stands in the memory.
+let amount := (
+  | known u32
+  | there
+)
+
+let shift_by :=
+  | (b : bytes) (way width x : u32) (n : amount) (to : u32) : u32 -> match n with
+    | known k -> packed.shift_number b way width x k to
+    | there   ->
+      packed.shift b way width x (encoder.fixed layout.made_lanes) to
+
+let shift :=
+  | (b : bytes) (way shape x y d to : u32) : u32 -> (
+    let width := 8 * lanes.lane_bytes shape;
+    match constants.is_known b y with
+      | true  -> (
+        let n := constants.low b y % width |> known;
+        wides.bring b x d to |> shift_lanes b way shape d n
+      )
+      | false ->
+        values.bring b y bank.spare to
+          |> encoder.operation_number b words.and 0 bank.spare (width - 1)
+          |> encoder.store b 1 bank.spare (encoder.fixed layout.made_lanes)
+          |> wides.bring b x d
+          |> shift_lanes b way shape d there
+  )
+
+let shift_lanes :=
+  | (b : bytes) (way shape d : u32) (n : amount) (to : u32) : u32 -> match shape with
+    | 0 -> shift_bytes b way d n to
+    | 3 when way = packed.signed_to_right -> shift_longs b d n to
+    | _                                   -> shift_by b way shape d n to
+
+// A number with a sign is one without it if the highest bit is turned, and then less by as
+// much. After the shift that bit stands somewhere else.
+let shift_longs :=
+  | (b : bytes) (d : u32) (n : amount) (to : u32) : u32 ->
+    ones b second to
+      |> packed.shift_number b packed.to_left 3 second 63
+      |> shift_by b packed.to_right 3 second n
+      |> shift_by b packed.to_right 3 d n
+      |> on_second b packed.xor d
+      |> on_second b (packed.sub + 3) d
+
+// The lower bytes in each lane of 16 bits go to its upper half and back again, and the upper
+// ones are shifted right there. Each time zeros come in on the way.
+let shift_bytes :=
+  | (b : bytes) (way d : u32) (n : amount) (to : u32) : u32 -> (
+    let start := packed.copy b second d to
+      |> packed.shift_number b packed.to_left 1 d 8;
+    let done := match way with
+      | 6 ->
+        shift_by b way 1 d n start
+          |> packed.shift_number b packed.to_right 1 d 8
+          |> packed.shift_number b packed.to_right 1 second 8
+          |> packed.shift_number b packed.to_left  1 second 8
+          |> shift_by b way 1 second n
+      | _ ->
+        shift_by b way 1 d n start
+          |> packed.shift_number b packed.to_right 1 d 8
+          |> shift_by b way 1 second n
+          |> packed.shift_number b packed.to_right 1 second 8
+          |> packed.shift_number b packed.to_left  1 second 8;
+    on_second b packed.or d done
+  )
+
+// `w xor ((v xor w) and m)` has the bits of v where m has ones.
+let select :=
+  | (b : bytes) (m v d to w : u32) : u32 -> match d with
+    | _ when wides.register b w = d -> (
+      let (r, next) := wides.bring b v second to
+        |> encoder.packed b packed.xor second (encoder.register d)
+        |> wides.in_register b m first;
+      encoder.packed b packed.and second (encoder.register r) next
+        |> on_second b packed.xor d
+    )
+    | _ when wides.register b m = d -> (
+      let (r, next) := wides.bring b v second to |> wides.in_register b w first;
+      encoder.packed b packed.xor second (encoder.register r) next
+        |> on_second b packed.and d
+        |> encoder.packed b packed.xor d (encoder.register r)
+    )
+    | _ ->
+      wides.bring b v d to
+        |> with_value b packed.xor d w
+        |> with_value b packed.and d m
+        |> with_value b packed.xor d w
+
+let with_value :=
+  | (b : bytes) (op d v to : u32) : u32 -> (
+    let (r, next) := wides.in_register b v second to;
+    encoder.packed b op d (encoder.register r) next
+  )
+
+let collect :=
+  | (b : bytes) (shape x d to : u32) : u32 -> (
+    let (r, next) := wides.in_register b x second to;
+    match shape with
+      | 0 -> packed.signs b packed.byte_signs d r next
+      | 1 ->
+        packed.copy b second r next
+          |> on_second b packed.pack_halves second
+          |> packed.signs b packed.byte_signs d second
+          |> encoder.operation_number b words.and 0 d 255
+      | _ -> match shape % 2 with
+        | 0 -> packed.signs b packed.single_signs d r next
+        | _ -> packed.signs b packed.double_signs d r next
+  )

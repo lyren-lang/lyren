@@ -1,0 +1,311 @@
+// Floats and vectors on x86-64. They live in xmm0 to xmm13 or in a slot of the frame. A float
+// takes one of the slots for words, and the bits above an f32 can be anything there and in a
+// register. A vector takes a slot of sixteen bytes. No address here has to be a multiple of
+// sixteen, so an instruction that wants one gets its operand in a register.
+//
+// xmm14 and xmm15 are for the lowerer. A result without a register is made in the first one,
+// and an operand without one comes into the second one.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.marks
+
+let env.package.graph.nans
+
+let env.package.arch.bank
+
+let env.package.machine.registers
+
+let env.package.machine.seats
+
+let env.package.machine.tables
+
+let env.package.machine.constants
+
+let env.package.machine.sizes
+
+let env.package.arch.encoder
+
+let env.package.arch.packed
+
+let env.package.arch.frame
+
+let env.package.arch.values
+
+let {pub} first  := 14
+
+let {pub} second := 15
+
+let spare        := encoder.register bank.spare
+
+// The register that a spot is, or 16.
+let register_of :=
+  | (spot : u32) : u32 -> match seats.home_of spot with
+    | registers.nowhere    -> 16
+    | registers.register _ -> 16
+    | registers.wide     x -> x
+    | registers.slot     _ -> 16
+
+let {pub} register :=
+  | (b : bytes) (v : u32) : u32 -> tables.spot b v |> register_of
+
+// Where a slot is. A vector has one of sixteen bytes, and those are counted from the last
+// spot down.
+let {pub} slot :=
+  | (b : bytes) (spot : u32) : encoder.place -> match sizes.is_used b spot with
+    | 2 -> (
+      let base := cells.load b tables.wide_base;
+      encoder.at (encoder.stack, base + 16 * (bank.last_slot - spot))
+    )
+    | _ -> frame.slot (spot - registers.first_slot)
+
+let place :=
+  | (b : bytes) (v : u32) : encoder.place -> tables.spot b v |> slot b
+
+// Move a value of this kind from a slot or another register into one, and into a slot.
+let {pub} load :=
+  | (b : bytes) (kind d : u32) (it : encoder.place) (to : u32) : u32 -> match kind with
+    | _ when kind = marks.vector -> encoder.packed b packed.load_from d it to
+    | _                          -> encoder.load_float b (kind - marks.single) d it to
+
+let {pub} store :=
+  | (b : bytes) (kind x : u32) (it : encoder.place) (to : u32) : u32 -> match kind with
+    | _ when kind = marks.vector -> encoder.packed b packed.store_to x it to
+    | _                          -> encoder.store_float b (kind - marks.single) x it to
+
+// A float whose bits are known. Only the zero of both types has none.
+let {pub} literal :=
+  | (b : bytes) (v d to : u32) : u32 -> match constants.low b v with
+    | 0 when constants.high b v = 0 -> encoder.clear_float b d to
+    | _ ->
+      values.literal b v bank.spare to
+        |> encoder.load_float b (marks.kind b v - marks.single) d spare
+
+// Bring a value into a register.
+let {pub} bring :=
+  | (b : bytes) (v d to : u32) : u32 -> match v with
+    | _ when constants.is_known b v -> literal b v d to
+    | _ -> match register b v with
+      | 16 -> load b (marks.kind b v) d (place b v) to
+      | _  -> packed.copy b d (register b v) to
+
+// Find a value in a register. If it has none, bring it into the given one.
+let {pub} in_register :=
+  | (b : bytes) (v given to : u32) : (u32, u32) -> match v with
+    | _ when constants.is_known b v -> (given, literal b v given to)
+    | _ -> match register b v with
+      | 16 -> (given, load b (marks.kind b v) given (place b v) to)
+      | _  -> (register b v, to)
+
+// Find a value where an instruction can read it. That for a float can do so in its slot.
+let {pub} operand :=
+  | (b : bytes) (v given to : u32) : (encoder.place, u32) -> match v with
+    | _ when is_in_slot b v -> (place b v, to)
+    | _ -> (
+      let (x, next) := in_register b v given to;
+      (encoder.register x, next)
+    )
+
+let is_in_slot :=
+  | (b : bytes) (v : u32) : bool -> match marks.kind b v with
+    | _ when marks.kind b v = marks.vector -> false
+    | _ when constants.is_known b v        -> false
+    | _                                    -> register b v = 16
+
+// The register in which a value is made, and its way to a slot from there.
+let {pub} target :=
+  | (b : bytes) (v : u32) : u32 -> match register b v with
+    | 16 -> first
+    | _  -> register b v
+
+let {pub} keep :=
+  | (b : bytes) (v d to : u32) : u32 -> match seats.home_of (tables.spot b v) with
+    | registers.nowhere    -> to
+    | registers.register _ -> to
+    | registers.wide     _ -> to
+    | registers.slot     _ -> store b (marks.kind b v) d (place b v) to
+
+// d becomes `x op y`, for an instruction that changes its first operand. If y is in d
+// already, the two change sides where that gives the same.
+let {pub} pair :=
+  | (b : bytes) (op : u32) (commutes : bool) (x y d to : u32) : u32 ->
+    match register b y = d with
+      | false -> (
+        let (it, next) := bring b x d to |> operand b y second;
+        encoder.packed b op d it next
+      )
+      | true  -> match commutes with
+        | true  -> (
+          let (it, next) := operand b x second to;
+          encoder.packed b op d it next
+        )
+        | false ->
+          packed.copy b second d to
+            |> bring b x d
+            |> encoder.packed b op d (encoder.register second)
+
+// Give each NaN in a register the bits that the format states. The lanes are 1 for 32 bits
+// and 2 for 64. The processor makes one with a sign itself, and it hands on what goes in.
+let {pub} put_right :=
+  | (b : bytes) (kind lanes d to : u32) : u32 -> match kind with
+    | _ when kind = marks.vector -> put_lanes_right b lanes d to
+    | _ -> (
+      let type   := kind - marks.single;
+      let number := encoder.compare_floats b type d d to
+        |> encoder.skip_if b (encoder.opposite encoder.unordered);
+      let bits := match type with
+        | 0 -> encoder.literal b bank.spare 2143289344 0 number
+        | _ -> encoder.literal b bank.spare 0 2146959360 number;
+      encoder.load_float b type d spare bits |> encoder.land b number
+    )
+
+// A lane with a NaN becomes ones, and then loses those that this NaN does not have: all
+// below its highest ten or thirteen bits, and the first one.
+let put_lanes_right :=
+  | (b : bytes) (lanes d to : u32) : u32 -> (
+    let doubles := match lanes with
+      | 1 -> 0
+      | _ -> packed.on_doubles;
+    let signs := match lanes with
+      | 1 -> packed.single_signs
+      | _ -> packed.double_signs;
+    let numbers := packed.copy b second d to
+      |> packed.relate b doubles packed.unordered second second
+      |> packed.signs b signs bank.spare second
+      |> encoder.compare_zero b 0 bank.spare
+      |> encoder.skip_if b encoder.equal;
+    let width := lanes + 1;
+    let mask  := encoder.register second;
+    encoder.packed b packed.or d mask numbers
+      |> packed.shift_number b packed.to_right width second (7 + 3 * lanes)
+      |> encoder.packed b packed.xor d mask
+      |> packed.shift_number b packed.to_left width second (32 * lanes - 1)
+      |> encoder.packed b packed.xor d mask
+      |> encoder.land b numbers
+  )
+
+// The same for the result of an operation on floats, if nans.lyr says that somebody can
+// see its bits.
+let {pub} result :=
+  | (b : bytes) (v lanes d to : u32) : u32 -> match marks.is_wanted b v with
+    | false -> to
+    | true  -> put_right b (marks.kind b v) lanes d to
+
+// An input of a block can have waited until something reads its bits. Then it is put right
+// where it lives.
+let {pub} settle :=
+  | (b : bytes) (v to : u32) : u32 -> match marks.late b v with
+    | 0 -> to
+    | _ when tables.spot b v = 0 -> to
+    | _ -> (
+      let (x, next) := in_register b v first to;
+      put_right b (marks.kind b v) (marks.late b v) x next |> keep b v x
+    )
+
+// Do so for what an instruction reads, which defines the value v, and for all values of a
+// list.
+let {pub} before :=
+  | (b : bytes) (at v to : u32) : u32 -> match marks.has_late b with
+    | false -> to
+    | true  -> (
+      let (_, from, stop) := code.operands b at;
+      inputs b at v from stop 0 to
+    )
+
+let inputs :=
+  | (b : bytes) (at v from stop k to : u32) : u32 -> match from + 2 * k with
+    | _ when from + 2 * k = stop -> to
+    | _ -> (
+      let x    := cells.load b (from + 2 * k);
+      let next := match marks.late b x with
+        | 0 -> to
+        | _ -> match nans.reads_bits b at k x v with
+          | false -> to
+          | true  -> settle b x to;
+      inputs b at v from stop (k + 1) next
+    )
+
+let {pub} before_all :=
+  | (b : bytes) (from stop to : u32) : u32 -> match marks.has_late b with
+    | false -> to
+    | true  -> each b from stop to
+
+let each :=
+  | (b : bytes) (at stop to : u32) : u32 -> match at with
+    | _ when at = stop -> to
+    | _                -> settle b (cells.load b at) to |> each b (at + 2) stop
+
+// And for what an edge brings to an input that is put right itself. The first input has
+// this number.
+let {pub} before_edge :=
+  | (b : bytes) (from stop input to : u32) : u32 -> match marks.has_late b with
+    | false -> to
+    | true  -> edge b from stop input to
+
+let edge :=
+  | (b : bytes) (at stop input to : u32) : u32 -> match at with
+    | _ when at = stop -> to
+    | _ -> (
+      let next := match marks.is_wanted b input with
+        | true  -> settle b (cells.load b at) to
+        | false -> to;
+      edge b (at + 2) stop (input + 1) next
+    )
+
+// One step of moves that happen at once, see order.lyr, where one of the two spots is a wide
+// register or a slot for a vector. A register for words can keep what a slot had while a
+// circle turns. Everything else but a vector has 64 bits here.
+let {pub} is_step :=
+  | (b : bytes) (from spot : u32) : bool -> match register_of from with
+    | 16 -> match register_of spot with
+      | 16 -> sizes.is_used b spot + sizes.is_used b from = 4
+      | _  -> true
+    | _  -> true
+
+let {pub} step :=
+  | (b : bytes) (v from spot to : u32) : u32 -> match from with
+    | 0 -> literal b v (register_of spot) to
+    | _ -> match register_of spot with
+      | 16 -> match register_of from with
+        | 16 ->
+          load b marks.vector second (slot b from) to
+            |> store b marks.vector second (slot b spot)
+        | _  -> leave b (register_of from) spot to
+      | _  -> match register_of from with
+        | 16 -> enter b from (register_of spot) to
+        | _  -> packed.copy b (register_of spot) (register_of from) to
+
+let kind_in :=
+  | (b : bytes) (spot : u32) : u32 -> match sizes.is_used b spot with
+    | 2 -> marks.vector
+    | _ -> marks.double
+
+let enter :=
+  | (b : bytes) (from d to : u32) : u32 -> match values.register_of from with
+    | 16 -> load b (kind_in b from) d (slot b from) to
+    | _  ->
+      encoder.load_float b 1 d (values.register_of from |> encoder.register) to
+
+let leave :=
+  | (b : bytes) (x spot to : u32) : u32 -> match values.register_of spot with
+    | 16 -> store b (kind_in b spot) x (slot b spot) to
+    | _  -> encoder.float_bits b 1 (values.register_of spot) x to
+
+// What a call or a return passes in memory.
+let {pub} hand_over :=
+  | (b : bytes) (v n to : u32) : u32 -> (
+    let (x, next) := in_register b v second to;
+    store b (marks.kind b v) x (frame.passed n) next
+  )
+
+let {pub} take_over :=
+  | (b : bytes) (v n to : u32) : u32 -> match tables.spot b v with
+    | 0 -> to
+    | _ -> (
+      let d := target b v;
+      load b (marks.kind b v) d (frame.passed n) to |> keep b v d
+    )

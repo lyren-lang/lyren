@@ -18,6 +18,10 @@ let env.package.graph.code
 
 let env.package.graph.flow
 
+let env.package.graph.marks
+
+let env.package.graph.nans
+
 let env.package.arch.bank
 
 let env.package.machine.tables
@@ -40,6 +44,10 @@ let env.package.machine.sizes
 
 let env.package.machine.order
 
+let env.package.machine.passing
+
+let env.package.machine.seats
+
 let env.package.arch.encoder
 
 let env.package.arch.branches
@@ -55,6 +63,8 @@ let env.package.arch.frame
 let env.package.arch.distances
 
 let env.package.arch.values
+
+let env.package.arch.wides
 
 let env.package.arch.moves
 
@@ -94,6 +104,9 @@ let {pub} exits :=
 // Find out what each block of the function needs, before anything is written.
 let {pub} prepare :=
   | (b : bytes) (at reached : u32) : needs.outcome -> (
+    let _ := match cells.load b places.value_count |> marks.begin b with
+      | 0 -> 0
+      | _ -> code.blocks b at |> cells.load b |> nans.find b;
     let _ := distances.function b at reached;
     needs.function b at reached
   )
@@ -128,59 +141,75 @@ let filled :=
 // last, since their spots can be registers that others leave first.
 let arrive :=
   | (b : bytes) (v count to : u32) : u32 -> (
-    let _    := order.begin b;
-    let k    := arrive_from b v 0 count;
-    let next := moves.settle b to;
-    take_over b (v + k) k count next
+    let _ := order.begin b;
+    let _ := arrive_from b v (v + count) passing.nothing;
+    moves.settle b to |> take_over b v (v + count) passing.nothing
   )
 
-// Return how many values have come in registers.
 let arrive_from :=
-  | (b : bytes) (v k count : u32) : u32 -> match k with
-    | _ when k = count        -> k
-    | _ when k = bank.passing -> k
+  | (b : bytes) (v stop taken : u32) : u32 -> match v with
+    | _ when v = stop -> 0
     | _ -> (
-      let _ := tables.spot b v |> order.add b (k + 1) v;
-      arrive_from b (v + 1) (k + 1) count
+      let (from, more) := passing.of_value b v taken;
+      let _ := match from with
+        | passing.in_spot   spot -> tables.spot b v |> order.add b spot v
+        | passing.in_memory _    -> 0;
+      arrive_from b (v + 1) stop more
     )
 
 let take_over :=
-  | (b : bytes) (v k count to : u32) : u32 -> match k with
-    | _ when k = count -> to
+  | (b : bytes) (v stop taken to : u32) : u32 -> match v with
+    | _ when v = stop -> to
     | _ -> (
-      let next := match tables.spot b v with
-        | 0 -> to
-        | _ -> (
-          let d := values.target b v;
-          encoder.load b 1 d (frame.passed k) to |> values.keep b v d
-        );
-      take_over b (v + 1) (k + 1) count next
+      let (from, more) := passing.of_value b v taken;
+      let next := match from with
+        | passing.in_spot   _ -> to
+        | passing.in_memory n -> take_one b v n to;
+      take_over b (v + 1) stop more next
     )
+
+let take_one :=
+  | (b : bytes) (v n to : u32) : u32 -> match tables.spot b v with
+    | 0 -> to
+    | _ -> match marks.kind b v |> seats.is_wide with
+      | true  -> wides.take_over b v n to
+      | false -> (
+        let d := values.target b v;
+        encoder.load b 1 d (frame.passed n) to |> values.keep b v d
+      )
 
 // Pass the values of a list. Those without a register go first, while all
 // values are still in their spots.
 let pass :=
   | (b : bytes) (list to : u32) : u32 -> (
+    let stop := code.after_list b list;
     let _    := order.begin b;
-    let next := pass_from b (list + 2) (code.after_list b list) 0 to;
+    let next := wides.before_all b (list + 2) stop to
+      |> pass_from b (list + 2) stop passing.nothing;
     moves.settle b next
   )
 
 let pass_from :=
-  | (b : bytes) (at stop k to : u32) : u32 -> match at with
+  | (b : bytes) (at stop taken to : u32) : u32 -> match at with
     | _ when at = stop -> to
     | _ -> (
-      let v    := cells.load b at;
-      let next := match k with
-        | _ when k < bank.passing -> (
-          let _ := order.add b (tables.spot b v) v (k + 1);
+      let v := cells.load b at;
+      let (place, more) := passing.of_value b v taken;
+      let next := match place with
+        | passing.in_spot spot -> (
+          let _ := order.add b (tables.spot b v) v spot;
           to
         )
-        | _ -> (
-          let (x, there) := values.in_register b v bank.spare to;
-          encoder.store b 1 x (frame.passed k) there
-        );
-      pass_from b (at + 2) stop (k + 1) next
+        | passing.in_memory n  -> pass_one b v n to;
+      pass_from b (at + 2) stop more next
+    )
+
+let pass_one :=
+  | (b : bytes) (v n to : u32) : u32 -> match marks.kind b v |> seats.is_wide with
+    | true  -> wides.hand_over b v n to
+    | false -> (
+      let (x, next) := values.in_register b v bank.spare to;
+      encoder.store b 1 x (frame.passed n) next
     )
 
 let blocks :=
@@ -217,7 +246,7 @@ let body :=
           | words.calling     -> call b at v to
           | words.acting      -> actions.instruction b at v to
           | words.charging    -> actions.charge b at to
-          | words.on_vectors  -> to
+          | words.on_vectors  -> compute.instruction b at v to
           | words.on_floats   -> compute.instruction b at v to
           | words.referring   -> compute.instruction b at v to
           | words.calling_ref -> call_through b at v to
@@ -303,11 +332,21 @@ let collect_from :=
       collect_from b (at + 2) stop (v + 1)
     )
 
+// An input that is put right where a block begins gets no other NaN from an edge.
+let put_right :=
+  | (b : bytes) (way to : u32) : u32 -> (
+    let first := cells.load b way |> flow.first_value b;
+    wides.before_edge b (way + 4) (code.after_edge b way) first to
+  )
+
 let last_edge :=
   | (b : bytes) (follower way to : u32) : u32 -> (
     let _    := collect b way;
     let n    := cells.load b way;
-    let next := debts.cross b n to |> rooms.cross b n |> moves.settle b;
+    let next := debts.cross b n to
+      |> rooms.cross b n
+      |> put_right b way
+      |> moves.settle b;
     match n with
       | _ when n = follower -> next
       | _                   -> jumps.to_block b branches.jump n next
@@ -324,7 +363,10 @@ let case_edge :=
       | 0 when is_level b n -> jumps.to_block b w n to
       | _ -> (
         let start := branches.wait b (branches.unless w) 0 to;
-        let ready := debts.cross b n start |> rooms.cross b n |> moves.settle b;
+        let ready := debts.cross b n start
+          |> rooms.cross b n
+          |> put_right b way
+          |> moves.settle b;
         match ready with
           | _ when ready = start -> jumps.to_block b w n to
           | _ -> (
@@ -336,9 +378,11 @@ let case_edge :=
   )
 
 let is_level :=
-  | (b : bytes) (n : u32) : bool -> match debts.is_level b n with
-    | true  -> rooms.is_level b n
-    | false -> false
+  | (b : bytes) (n : u32) : bool -> match marks.has_late b with
+    | true  -> false
+    | false -> match debts.is_level b n with
+      | true  -> rooms.is_level b n
+      | false -> false
 
 // Take the first edge if the branch w goes, or else the second one.
 let two_ways :=

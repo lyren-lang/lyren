@@ -80,9 +80,10 @@ the result of `iter.count`, which chapter 43 types as a `nat`.
 - A conversion between lanes of integers and floating lanes.
 - A write such as `xs[1] := v` to an array whose elements are vectors, which the
   evaluator does not run yet. `simd.store` writes to an array of scalars.
-- Native programs. The [generator](../generate/README.md) and the lowerers of
-  [Coda](../../coda/graph/vectors.md#the-other-tools) answer `unsupported` for each use of
-  a vector. So `lyr build` takes one for WebAssembly alone, and `lyr test` takes none.
+- Native programs for other processors than x86-64. Their lowerers in
+  [Coda](../../coda/graph/vectors.md#the-other-tools) and the
+  [generator](../generate/README.md) answer `unsupported` for each use of a vector. So
+  `lyr build` takes one for WebAssembly and for Linux on x86-64, and `lyr test` takes none.
 
 [RUN.LANE](../.x/tests/evaluation/lanes/vectors.lyr) shows the rules, also those of
 [loads and stores](../.x/tests/evaluation/lanes/memory.lyr), of
