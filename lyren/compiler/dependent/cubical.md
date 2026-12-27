@@ -73,7 +73,7 @@ and boxes chapter 12 says which premises it asks.
 - **Shared code.** Reductions and conversion stay in `substitution.lyr`, which
   the kernel shares with the checker.
 
-The kernel has 1,400 lines of its own and shares 3,030 with the checker.
+The kernel has 1,440 lines of its own and shares 3,030 with the checker.
 [The trusted base](trusted.md) says what a fault there proves. Transport added 60 lines
 to the kernel and 145 to the shared ones, composition 70 and 290, sums with paths
 120 to the shared ones, glued types 80 and 20, their elements 40 and 150, and transport

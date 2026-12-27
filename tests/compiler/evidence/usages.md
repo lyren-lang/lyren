@@ -14,10 +14,15 @@ programs with a letter each. A row has three characters:
 - the new usage, which is 0, 1 or 2 for q.
 
 The byte is the number of the row. The kernel accepts bytes 0 to 43, the rows of
-`accepted`, and refuses bytes 44 to 128, those of `refused`, with E38@418. Two places
-have a meaning of their own. `n` is the last input with a key that is younger than the
-call that holds it. `c` is no input of the function but that of a call which has already
-computed.
+`accepted`, and refuses bytes 44 to 137, those of `refused`, with E38@418. The last two
+are about a sum, so their error stands at its name (E38@4). Four places have a meaning
+of their own:
+
+- `n` is the last input with a key that is younger than the call that holds it.
+- `c` is no input of the function but that of a call which has already computed.
+- `w` is an erased input that goes through two calls of a function, whose own input has
+  the usage 2^16 or 10^9. No source has such a usage.
+- `s` is the parameter of the sum t.
 
 These rows give another answer if the kernel lacks a part of the rule:
 
@@ -37,12 +42,15 @@ These rows give another answer if the kernel lacks a part of the rule:
 | The element of a transport, the sides and base of a composition | h40, i10, i40, i50 |
 | Nothing that moves, for any other input | h31, t31 |
 | The map and proofs of a glued type, but not its two types | j20 to j60 against j00 and j10 |
+| The same where they take an element of that type to its base | l20 to l60 against l00 and l10 |
 | The base and points of a glued element, and taking one apart | k70, k80, k90, l90 |
 | The usage of the input that takes an argument | m31, n31, n42 and q00 against n22, n32 and n51 |
 | No proof of an order | p00, p10, p20, p21 |
 | The parameters of a sum as arguments of a constructor, but not its payload | y00 and y01 against y10 and y11 |
 | No reliance on the order of keys if byte 25 is set | on0 |
 | The input of a call that has computed | wc1 |
+| No numeral but 0 and 1 as a multiplier, since a product can wrap around to 0 | ow0, ow1 |
+| No usage for the parameter of a sum, whose constructors can use it as a type | ys0, ys1 |
 | One record at two multipliers | z01 |
 
 Program r is `x * (y + 1) + w + w`, and its normal form `x * y + x + 2 * w`. So the

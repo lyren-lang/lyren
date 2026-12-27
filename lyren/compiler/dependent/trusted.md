@@ -28,7 +28,7 @@ That the records say what the source says is the word of the elaborator alone.
 ## Code that both halves use
 
 One fault here deceives both halves at once, so this is where a mistake costs most. It
-is about 3,030 of the 4,430 lines that the kernel runs, without comments and blank
+is about 3,030 of the 4,470 lines that the kernel runs, without comments and blank
 lines.
 Normal forms of numbers and the orders of proofs have 980 of them,
 [composition.lyr](composition.lyr) and [transport.lyr](transport.lyr) 410, and
@@ -83,7 +83,7 @@ conformance case already notice the fault.
 
 ## Code of the kernel alone
 
-The other 1,400 lines, in kernel.lyr, [kernel_paths.lyr](kernel_paths.lyr),
+The other 1,440 lines, in kernel.lyr, [kernel_paths.lyr](kernel_paths.lyr),
 kernel_sums.lyr, [kernel_glue.lyr](kernel_glue.lyr), [kernel_uses.lyr](kernel_uses.lyr),
 arithmetic.lyr and arena.lyr. The elaborator has the same rules in code of its own. So a
 fault here lets damaged records pass, but no source. Only glued types need
@@ -106,7 +106,7 @@ kernel_glue.lyr and glue.lyr, so a unit without `ua` rests on neither.
 | `derive_refuted` | Can no number satisfy the order, and is the motive about its proof? |
 | `derive_recursion` | Has an induction over nat a motive, two methods and a number of the right types? |
 | `verify_usage` and the rules below it | Does a body use an erased input nowhere, and one with `@ 1` or `@ q` at most once and at that usage, as far as the [normal form](../../.x/spec/12-kernel.md#usage-in-a-normal-form) shows it? |
-| `verify_sum`, `derive_induction` | Is the sum well formed, and has an induction one motive for each sum and one method for each constructor? |
+| `verify_sum`, `derive_induction` | Is the sum well formed without a usage at a parameter, and has an induction one motive for each sum and one method for each constructor? |
 
 ## What the kernel cannot see
 

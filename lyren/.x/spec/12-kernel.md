@@ -575,12 +575,16 @@ x @ q    t has at most one use of x, at multiplier q
 - **Multiplier.** It is 1 for t and multiplied by the usage of the input for an argument.
   As in the source, a use is unrestricted in a type that is a value, in the motive of a
   path induction or of an induction over a sum with paths, and in the methods and the
-  element of an induction.
+  element of an induction. A usage is 0, 1 or a parameter. Any other number counts as
+  unrestricted.
 - **No use.** The types that stand beside a value, the parameters of a constructor, the
   proofs of orders and what fills an `@ 0` input have no use of x. Neither have a line of
   types that does not vary, the type of a composition and the two types that an
   equivalence joins. An erased input can come there when a function moves along a path,
-  and it chooses nothing.
+  and it chooses nothing. The map and the proofs of the equivalence do have uses, also
+  where they take a glued element to its base.
+- **Sums.** The types of the constructors use the parameters of their sum without a limit.
+  So the family of a declared sum has no usage at a parameter.
 - **Copies.** Computing copies a value where it moves a pair along a path or multiplies a
   sum. For `@ 1` and `@ q` a projection and all that a path moves are therefore no use,
   and a sum has the uses of the part that has most.
