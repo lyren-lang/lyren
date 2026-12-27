@@ -268,13 +268,13 @@ Then the suite checks three cases next to
 without linking anything:
 
 ```text
-a truth value in a hole is unsupported
+a truth value in a hole is accepted
 a str with holes is unsupported
 an escape after a hole is a literal error
 ```
 
-In case flag_hole, `"ready=${true}"` checks its hole, but how a truth
-value renders is not specified for this fragment. In case borrowed_hole
+In case flag_hole, `"ready=${true}"` checks its hole and renders the
+truth value as `true`. In case borrowed_hole
 the literal's one hole renders, yet a `str` borrows text that exists,
 and holes make new text each time the literal runs. In case late_escape
 `\q` follows a hole that renders, and the checker still rejects it at

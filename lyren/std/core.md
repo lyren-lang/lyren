@@ -118,4 +118,3 @@ What is left, in the order of what it costs:
   one another. `lyr lint` wants each function below its first caller, so a module can have
   no longer chain of calls. A check in the order of the
   [groups](../elaborate/recursion.md) would need no limit.
-- **Truth values in a text.** `"${b}"` reads numbers and texts, but no `bool`.

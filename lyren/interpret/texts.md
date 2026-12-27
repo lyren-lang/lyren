@@ -12,7 +12,8 @@ each fragment between the holes with the lexer's
 [fragments.lyr](../syntax/fragments.lyr), as the checker reads the
 literal, so escapes decode, a multiline literal loses its framing line
 breaks and its closing indentation, and a raw literal keeps every byte.
-A number renders in decimal and a text through its own literal and holes.
+A number renders in decimal, a truth value as `true` or `false`, and a text
+through its own literal and holes.
 
 ## How a program reads a text
 
@@ -80,10 +81,9 @@ decode or a hole of another value prints `other`, never part of a text,
 since the observer renders each text once unseen before it prints it.
 A hole may hold a text that a call made, so RUN.UNIT.024 nests 16 texts. A text that
 would nest deeper gets its bytes when it is made, as if the program had read it, so
-RUN.UNIT.025 nests 17 and renders too. The checker
-accepts neither a content line short of the closing indentation nor a
-truth value in a hole. The evaluator shares a text like a number, so the
-new text that holes make takes no allocation and no drop that a run
+RUN.UNIT.025 nests 17 and renders too. The checker accepts no content line
+short of the closing indentation. The evaluator shares a text like a number, so
+the new text that holes make takes no allocation and no drop that a run
 reports.
 
 The observer has the native fuel of one run for its line, so it counts

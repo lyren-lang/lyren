@@ -301,13 +301,13 @@ have the rules for [guards and patterns](guards.md) and for
   A field in a hole is read in place too, so `"${r.id} ${r.title}"`
   leaves `r` where it is. A hole's value renders as text, as
   [quotation and interpolation](../.x/spec/14-data.md#quotation-and-interpolation)
-  asks: an integer in decimal, as R220 renders a sum, and text as it is,
-  as R221 renders a nested string. So a literal whose holes hold integers
-  or text, as `"n=${u8 255 + 1}"` or `"a${"b${1}"}"`, is a `string`,
-  multiline ones included. How any other type renders, such as a truth
-  value or a nominal handle, is not specified for this fragment, so its
-  hole is unsupported once every part of the literal checks, and an
-  error in a later part wins over it. A literal with holes makes new text
+  asks: an integer in decimal, as R220 renders a sum, a truth value as `true`
+  or `false`, and text as it is, as R221 renders a nested string. So a literal
+  whose holes hold integers, truth values or text, as `"n=${u8 255 + 1}"`,
+  `"ok=${true}"` or `"a${"b${1}"}"`, is a `string`, multiline ones included.
+  How any other type renders, such as a nominal handle, is not specified for
+  this fragment, so its hole is unsupported once every part of the literal
+  checks, and an error in a later part wins over it. A literal with holes makes new text
   each time it runs, so against `str`, which borrows text that exists, it
   is unsupported too. Byte literals are unsupported,
   so naming `bytes` is never an unknown name.
