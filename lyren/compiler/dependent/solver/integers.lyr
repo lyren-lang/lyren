@@ -1,0 +1,248 @@
+// State integers for the kernel, which has naturals alone. An integer is a pair of
+// them, what counts for it and what counts against it. So its order is one of naturals,
+// and the sums and products of proofs in bounds.lyr serve for integers too.
+//
+// Only a square needs more than counting. Rule 11 accepts what is left of a sum if no
+// square counts below zero. A pair (p, m) has the square p * p + m * m less 2 * p * m,
+// so a proof has to name the squares that are left. The polynomials of the checker tell
+// how often. A wrong number of them is no danger, since the kernel adds up the proof.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, put)
+let env.package.dependent.arena
+let env.package.dependent.arithmetic.(numeral, parts, plus, times)
+let env.package.dependent.solver
+let env.package.dependent.solver.check
+let env.package.dependent.solver.proof
+let env.package.dependent.syntax.(compare_nat, limb, split_nat)
+let env.package.dependent.terms.(fresh)
+
+// The part of the prelude behind that for naturals.
+let {super} line : u32 -> bytes :=
+  | 0  -> "let int : type 0 := (nat, nat)\n"
+  | 1  -> "let whole := | (n : nat) : int -> (n, 0)\n"
+  | 2  -> "let below := | (n : nat) : int -> (0, n)\n"
+  | 3  -> "let add := | (x y : int) : int -> (x.0 + y.0, x.1 + y.1)\n"
+  | 4  -> "let mul := | (x y : int) : int ->\n"
+  | 5  -> " (x.0 * y.0 + x.1 * y.1, x.0 * y.1 + x.1 * y.0)\n"
+  | 6  -> "let most := | (x y : int) : type 0 -> x.0 + y.1 <= y.0 + x.1\n"
+  | 7  -> "let less := | (x y : int) : type 0 -> x.0 + y.1 < y.0 + x.1\n"
+  | 8  -> "let square := opaque | (x : int) : most (whole 0) (mul x x) ->\n"
+  | 9  -> " elim (| (e : either x.0 x.1) -> most (whole 0) (mul x x))\n"
+  | 10 -> "  (| (h : x.0 <= x.1) -> h * h) (| (h : x.1 < x.0) -> h * h + 2 * h)\n"
+  | 11 -> "  (decide x.1 x.0)\n"
+  | 12 -> "let other_int := opaque\n"
+  | 13 -> " | (x y : int) (no : less y x -> 1 <= 0) : most x y ->\n"
+  | 14 -> " other (x.0 + y.1) (y.0 + x.1) no\n"
+  | 15 -> "let one_of_int := opaque\n"
+  | 16 -> " | (x y : int) (b : type 0) (else : less y x -> b) : or (most x y) b ->\n"
+  | 17 -> " one_of (x.0 + y.1) (y.0 + x.1) b else\n"
+  | _  -> ""
+
+// Whether a term or a comparison at a form position is about integers. A comparison
+// has the sort of its left side.
+let {super} compared :=
+  | (b : bytes) (form : u32) : bool -> solver.word b (form + 2) = 7
+
+let {super} used :=
+  | (b : bytes) (t : u32) : bool -> match t < solver.word b 1 with
+    | false -> false
+    | true  -> match proof.term b t 1 with
+      | 7 -> true
+      | _ -> used b (t + 1)
+
+// The word of a constant is its two's complement.
+let {super} constant :=
+  | (b : bytes) (n : u32) : u32 -> (
+    let _ := match n < 2147483648 with
+      | true  -> solver.put_named b "(whole " n
+      | false -> solver.put_named b "(below " (0 - n);
+    solver.put_byte b 41
+  )
+
+// A natural less another one, both as the checker's own polynomials.
+let value := new (u32, u32)
+
+// The squares that a node of rule 11 leaves over: -1 less its terms.
+let {super} left_by_terms :=
+  | (b : bytes) (i params limit : u32) : u32 -> (
+    let count := solver.word b params / 4;
+    let _     := open b;
+    let sum   := terms b i (params + 1) count limit (literal b 1);
+    squares b sum 0
+  )
+
+// Those of rule 13: the rows of both comparisons and one.
+let {super} left_by_sides :=
+  | (b : bytes) (first second limit : u32) : u32 -> (
+    let _   := open b;
+    let one := added b (row b first limit) (literal b 1);
+    squares b (opposite (added b one (row b second limit))) 0
+  )
+
+// Records start where the checker starts them. The variable in slot i is record i. It
+// stands for a natural, since the squares do not depend on its sign.
+let open :=
+  | (b : bytes) : u32 -> (
+    let _ := put (b, 28, 0);
+    let _ := arena.store32 b 20 first_record;
+    let _ := arena.store32 b (arena.base b) first_record;
+    keys b 16
+  )
+
+let first_record := 65620
+
+let keys :=
+  | (b : bytes) (count : u32) : u32 -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := fresh b;
+      keys b (count - 1)
+    )
+
+let terms :=
+  | (b : bytes) (i at left limit : u32) (sum : value) : value -> match left with
+    | 0 -> sum
+    | _ -> (
+      let low  := literal b (solver.word b at);
+      let high := literal b (solver.word b (at + 1));
+      let half := literal b 65536;
+      let wide := multiplied b (multiplied b high half) half;
+      let one  := factor b i (solver.word b (at + 2)) limit;
+      let both := multiplied b one (factor b i (solver.word b (at + 3)) limit);
+      let more := added b sum (multiplied b (added b low wide) both);
+      terms b i (at + 4) (left - 1) limit more
+    )
+
+// The codes are those of bounds.lyr. Code 17 is -1 less the row of the conclusion.
+let factor :=
+  | (b : bytes) (i code limit : u32) : value -> (
+    let origin := check.node b i;
+    match code with
+      | 0  -> literal b 1
+      | 17 -> (
+        let own := row b (check.conclusion b origin) limit;
+        opposite (added b own (literal b 1))
+      )
+      | _ when code < 17 -> variable b (code - 1)
+      | _ when code - 18 < solver.word b (origin + 1) -> (
+        let premise := check.node b (solver.word b (origin + 2 + code - 18));
+        row b (check.conclusion b premise) limit
+      )
+      | _                                             -> literal b 0
+  )
+
+// How much a comparison leaves, which is below zero if it does not hold.
+let row :=
+  | (b : bytes) (form limit : u32) : value -> (
+    let gap := difference b (form + 1) limit;
+    match solver.word b form with
+      | 6 -> added b gap (opposite (literal b 1))
+      | 7 -> gap
+      | _ -> literal b 0
+  )
+
+let difference :=
+  | (b : bytes) (at limit : u32) : value -> (
+    let middle := proof.skip b at limit;
+    let closed := match middle with
+      | 0 -> 0
+      | _ -> proof.skip b middle limit;
+    match closed with
+      | 0 -> literal b 0
+      | _ -> added b (term b middle limit) (opposite (term b at limit))
+  )
+
+// Both sides of the form have been skipped, so it ends before the limit.
+let term :=
+  | (b : bytes) (at limit : u32) : value -> (
+    let operand := solver.word b (at + 2);
+    let right   := proof.skip b (at + 2) limit;
+    match solver.word b at with
+      | 1 -> variable b operand
+      | 2 when operand < 2147483648 -> literal b operand
+      | 2 -> opposite (literal b (0 - operand))
+      | 3 -> added b (term b (at + 2) limit) (term b right limit)
+      | 4 -> multiplied b (term b (at + 2) limit) (term b right limit)
+      | _ -> literal b 0
+  )
+
+let variable :=
+  | (b : bytes) (slot : u32) : value -> match slot < 16 with
+    | true  -> value (first_record + slot * 20, numeral b 0)
+    | false -> literal b 0
+
+let literal :=
+  | (b : bytes) (n : u32) : value ->
+    value (numeral b (limb b (n % 1000000000) (n / 1000000000)), numeral b 0)
+
+let added :=
+  | (b : bytes) (value (p, m) : value) (value (q, n) : value) : value ->
+    value (plus b p q, plus b m n)
+
+let opposite :=
+  | (value (p, m) : value) : value -> value (m, p)
+
+let multiplied :=
+  | (b : bytes) (value (p, m) : value) (value (q, n) : value) : value -> (
+    let more := plus b (times b p q) (times b m n);
+    value (more, plus b (times b p n) (times b m q))
+  )
+
+// Add the square of each variable as often as the sum lacks it.
+let squares :=
+  | (b : bytes) (sum : value) (slot : u32) : u32 -> match slot < solver.word b 0 with
+    | false -> 0
+    | true  -> (
+      let value (more, less) := sum;
+      let key  := first_record + slot * 20;
+      let here := times_squared b more key;
+      let lost := times_squared b less key;
+      let _    := match compare_nat b here lost 0 with
+        | 1 -> (
+          let _ := solver.put_text b " + given (" 0;
+          let _ := put_offset b here;
+          let _ := solver.put_text b " <= " 0;
+          let _ := put_offset b lost;
+          let _ := solver.put_named b ") refl * square v" slot;
+          0
+        )
+        | _ -> 0;
+      squares b sum (slot + 1)
+    )
+
+// How often a polynomial has the product of a variable with itself.
+let times_squared :=
+  | (b : bytes) (sum key : u32) : u32 -> (
+    let (product, count, rest) := parts b sum;
+    match arena.tag_of b product with
+      | _ when arena.failed b           -> 0
+      | 69 when is_square b product key -> count
+      | _ when rest = 0                 -> 0
+      | _                               -> times_squared b rest key
+  )
+
+let is_square :=
+  | (b : bytes) (product key : u32) : bool -> match arena.first b product = key with
+    | true  -> arena.second b product = key
+    | false -> false
+
+// Offsets of naturals have the base 10^9, the low part first.
+let put_offset :=
+  | (b : bytes) (n : u32) : u32 -> (
+    let (low, high) := split_nat b n;
+    match high with
+      | 0 -> solver.put_number b low
+      | _ -> (
+        let _ := put_offset b high;
+        put_digits b low 100000000
+      )
+  )
+
+let put_digits :=
+  | (b : bytes) (n unit : u32) : u32 -> match unit with
+    | 0 -> 0
+    | _ -> (
+      let _ := solver.put_byte b (48 + n / unit);
+      put_digits b (n % unit) (unit / 10)
+    )

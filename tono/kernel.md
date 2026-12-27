@@ -84,8 +84,69 @@ elim (
 ) (one_of a 0 (1 ≤ a) (| n -> n))
 ```
 
-The adapter computes no row and compares no weight. If the numbers do not add up, the
-kernel refuses the sum (E37 or E38).
+For naturals the adapter computes no row and compares no weight. If the numbers do not
+add up, the kernel refuses the sum (E37 or E38).
+
+## Integers in the kernel
+
+The checker has no integers either. The prelude makes them from two naturals, what counts
+for a number and what counts against it. The [second replay](../lyren/audit/README.md)
+counts in the same way:
+
+```lyren
+let int : type 0 := (nat, nat)
+
+let whole := | (n : nat) : int -> (n, 0)
+
+let below := | (n : nat) : int -> (0, n)
+
+let add := | (x y : int) : int -> (x.0 + y.0, x.1 + y.1)
+
+let mul :=
+  | (x y : int) : int -> (x.0 * y.0 + x.1 * y.1, x.0 * y.1 + x.1 * y.0)
+
+let most := | (x y : int) : type 0 -> x.0 + y.1 ≤ y.0 + x.1
+
+let less := | (x y : int) : type 0 -> x.0 + y.1 < y.0 + x.1
+```
+
+So the constant -5 is `below 5`, and a number has many pairs, such as `(0, 5)` and
+`(1, 6)`. A comparison is true for all of them or for none, and a goal compares numbers.
+Nothing says that two pairs are equal.
+
+A comparison of integers is one of naturals. So a proof by rule 11 is the same sum of
+products as [above](#naturals-in-the-kernel), with `other_int` in place of `other`. The
+definition of `other_int` only applies `other` to both sums. In the same way
+rule 13 becomes `one_of_int`. Rule 2 never concludes a comparison of integers.
+
+What rule 11 leaves over is a sum of [squares](bounds.md#rule-11), and counting does not
+show that one is at least zero. For a pair `(p, m)` it says `2 * p * m ≤ p * p + m * m`. The
+prelude proves it by a split. If `p ≤ m` holds, the product of this proof with itself
+is the claim, and otherwise `m < p` gives it:
+
+```lyren
+let square := opaque
+  | (x : int) : most (whole 0) (mul x x) ->
+    elim (
+      | (e : either x.0 x.1) -> most (whole 0) (mul x x)
+    ) (
+      | (h : x.0 ≤ x.1) -> h * h
+    ) (| (h : x.1 < x.0) -> h * h + 2 * h) (decide x.1 x.0)
+```
+
+The proof names each square that is left over. So `0 <= x * x` becomes this one, where n0
+says that `x * x` is less than zero:
+
+```lyren
+other_int (whole 0) (mul x x) (| n0 -> 1 * n0 + given (0 ≤ 1) refl * square x)
+```
+
+The certificate does not say how many squares are left, so here the adapter does count. It
+multiplies the terms out as rule 11 says, with the polynomials that the checker has for
+naturals. A wrong number is no danger, since the kernel adds up the proof.
+
+A goal with integers may have naturals beside them. Their variables stay naturals, and
+their comparisons keep the order of the checker.
 
 ## Paths in the kernel
 
@@ -162,7 +223,6 @@ Tono accepts these certificates in a replay, but the kernel does not check them:
 
 | Certificate | Refusal | Cause |
 | --- | --- | --- |
-| An integer | U6 | A type of integers with sums, products and an order. |
 | Eight-bit cases | U6 | A finite type with an eliminator, or a computation the kernel can run. One case split has up to 65,536 assignments. |
 | Another connective than `or` | U6 | Terms for falsity, `not`, `and` and `->`. |
 | Many facts in one sum | E39 | Room for the records of the [checker](../lyren/compiler/dependent/README.md). Each partial sum has a normal form of its own. Fifteen facts about 16 variables pass in a chain. If the goal is the sum of their variables, thirteen facts pass and fourteen do not. |

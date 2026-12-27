@@ -175,8 +175,8 @@ rows ask whether a product, a negation or an absolute value fits its type.
 
 [kernel.txt](kernel.txt) lists, per phase B frame, what the kernel adapter
 observed for its replay. It accepts (`K`) the certificate of every comparison of
-naturals, of every disjunction of them and of every path in the scenarios. The other
-lines are:
+naturals or of integers, of every disjunction of them and of every path in the scenarios.
+The other lines are:
 
 | Line | Rows |
 | --- | --- |
@@ -184,7 +184,7 @@ lines are:
 | U4 | `join_crossed`, which cites the hypothesis of one case in the other |
 | E37 | The two rows with a wrong divisor, whose terms do not add up |
 | U2, U3 and U5 | A cyclic premise, an unknown rule and a missing case |
-| U6 | Integers, propositions and eight-bit cases, which the adapter does not state |
+| U6 | Propositions and eight-bit cases, which the adapter does not state |
 
 `chain_full` cites 15 facts about 16 variables. The costliest row, `chain_full` or one by
 induction, takes 2.6 of the 20 billion fuel units of a process. If a change makes the
@@ -200,7 +200,11 @@ form run over the second goal and answered `K`. Frame 1 declares a
 constructor that takes a function on its own carrier (U1). Frame 2 has five nodes of
 rule 11 for the false goal `x <= y`. Two of them do not add up (E37), two have a premise
 or a word that is not there (U5), and one names a variable that nobody declared (U1). Its
-last goal is `x <= x` with a proof of 17 terms (K).
+last goal is `x <= x` with a proof of 17 terms (K). Frame 3 is about
+[integers](../../tono/kernel.md#integers-in-the-kernel). Its proofs have a negation and
+squares alone, so they show `0 <= x * x`, also with the weight 2^32, and `0 <= y or
+y <= x * x` (K). With them the kernel refuses five goals that are false (E37), among them
+`0 <= x * y` and `0 < x * x`. A goal about a natural stands beside them (K).
 
 [sessions.txt](sessions.txt) holds the lines for the sessions of the
 [wire checks](#wire-checks). Most of them forge a certificate for one check of a replay,
@@ -291,10 +295,11 @@ the process.
 [wire_integers.lyr](wire_integers.lyr) is about sort 7. Most of its sessions come in
 pairs, a valid proof and one that differs only in what a check is about. An integer
 variable is no factor, and neither it nor a product of two different ones may be left
-over, while a square may. A proof about integers cites no fact about naturals, and
-rule 2 concludes nothing about them. The other sessions fix the words of a proof that
-search finds, of a natural and of an integer value of two words, and the refusal of
-sort 7 under version 8.
+over, while a square may. A proof about integers cites no fact about naturals, and rule
+2 concludes nothing about them. The kernel takes the valid proofs and refuses the others
+but the one that cites a natural, whose goal needs no fact. The other sessions fix the
+words of a proof that search finds, of a natural and of an integer value of two words,
+and the refusal of sort 7 under version 8.
 
 [parts.lyr](../../tono/tests/parts.lyr) takes the numbers of the library in a unit of
 its own. It checks what no session can show. An arena below the minimum
