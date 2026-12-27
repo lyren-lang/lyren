@@ -1,0 +1,206 @@
+// The Soft Step of Box2D v3 for one contact with up to two points: push the bodies
+// apart with a spring, move them, then take back the speed that the spring gave.
+let env.flat
+let env.flat.(flat_words)
+let env.pair
+let env.pair.(pair_words)
+let env.real
+
+// The largest speed that undoes a penetration.
+let fastest : f32 := 3.0
+
+// Points closer than this rebound only when they meet faster than one metre a second.
+let rebound_speed : f32 := 1.0
+
+// Add the impulses of a contact to its bodies once, or take them back with -1.
+let {pub} apply
+    : mut (array u32 flat_words) -> ref (array u32 pair_words) -> u32 -> f32
+    -> () / state :=
+  | w c r times -> (
+    let nx := pair.get c r pair.nx;
+    let ny := pair.get c r pair.ny;
+    let one := pair.get c r pair.push * times;
+    let two := pair.get c (r + 1) pair.push * times;
+    let rub := pair.get c r pair.rub * times;
+    let px := (one + two) * nx + rub * ny;
+    let py := (one + two) * ny - rub * nx;
+    let wa := one * pair.get c r pair.arm_a + two * pair.get c (r + 1) pair.arm_a;
+    let wb := one * pair.get c r pair.arm_b + two * pair.get c (r + 1) pair.arm_b;
+    shove w (flat.hot (pair.word c r pair.a)) (0.0 - 1.0) px py
+      (wa + rub * pair.get c r pair.side_a);
+    shove w (flat.hot (pair.word c r pair.b)) 1.0 px py
+      (wb + rub * pair.get c r pair.side_b)
+  )
+
+let shove
+    : mut (array u32 flat_words) -> u32 -> f32 -> f32 -> f32 -> f32 -> () / state :=
+  | w at sign px py turn -> (
+    let k := flat.get w at flat.answer * sign;
+    flat.put w at flat.vx (flat.get w at flat.vx + k * px);
+    flat.put w at flat.vy (flat.get w at flat.vy + k * py);
+    flat.put w at flat.vw (flat.get w at flat.vw + k * turn)
+  )
+
+// Solve the normal alone, point first before the other one. The second speed starts
+// from the same velocities as the first one, and cross adds what the first impulse
+// changed.
+let {pub} push
+    : mut (array u32 flat_words) -> mut (array u32 pair_words) -> u32 -> u32 -> f32
+    -> f32 -> f32 -> () / state :=
+  | w c r first rate bias scale -> (
+    let p := r + first;
+    let q := r + 1 - first;
+    let a := flat.hot (pair.word c r pair.a);
+    let b := flat.hot (pair.word c r pair.b);
+    let nx := pair.get c r pair.nx;
+    let ny := pair.get c r pair.ny;
+    let ap := pair.get c p pair.arm_a;
+    let bp := pair.get c p pair.arm_b;
+    let aq := pair.get c q pair.arm_a;
+    let bq := pair.get c q pair.arm_b;
+    let ax := flat.get w a flat.vx;
+    let ay := flat.get w a flat.vy;
+    let aw := flat.get w a flat.vw;
+    let bx := flat.get w b flat.vx;
+    let by := flat.get w b flat.vy;
+    let bw := flat.get w b flat.vw;
+    let dn := (bx - ax) * nx + (by - ay) * ny;
+    let vp := dn + bw * bp - aw * ap;
+    let vq := dn + bw * bq - aw * aq;
+    let old_p := pair.get c p pair.push;
+    let old_q := pair.get c q pair.push;
+    let new_p := sprung (pair.get c p pair.mass) vp (pair.get c p pair.gap)
+      old_p rate bias scale;
+    let dp := new_p - old_p;
+    let new_q := sprung (pair.get c q pair.mass) (vq + dp * pair.get c r pair.cross)
+      (pair.get c q pair.gap) old_q rate bias scale;
+    let dq := new_q - old_q;
+    pair.put c p pair.push new_p;
+    pair.put c q pair.push new_q;
+    let px := (dp + dq) * nx;
+    let py := (dp + dq) * ny;
+    let ka := flat.get w a flat.answer;
+    let kb := flat.get w b flat.answer;
+    flat.put w a flat.vx (ax - ka * px);
+    flat.put w a flat.vy (ay - ka * py);
+    flat.put w a flat.vw (aw - ka * (dp * ap + dq * aq));
+    flat.put w b flat.vx (bx + kb * px);
+    flat.put w b flat.vy (by + kb * py);
+    flat.put w b flat.vw (bw + kb * (dp * bp + dq * bq))
+  )
+
+// The new impulse of a point with a speed and a gap. An open gap may close within the
+// substep. A penetration goes back as a spring does.
+let sprung : f32 -> f32 -> f32 -> f32 -> f32 -> f32 -> f32 -> f32 :=
+  | mass speed gap old rate _ _ when gap > 0.0 ->
+    real.positive (old - mass * (speed + gap * rate))
+  | mass speed gap old _ bias scale ->
+    real.positive
+      (scale * old - mass * (scale * speed + real.most (gap * bias) (0.0 - fastest)))
+
+// Take back the speed of the spring, solve friction, and leave the gaps for the next
+// push.
+let {pub} settle
+    : mut (array u32 flat_words) -> mut (array u32 pair_words) -> u32 -> u32 -> f32
+    -> () / state :=
+  | w c r first rate -> (
+    let p := r + first;
+    let q := r + 1 - first;
+    let a := flat.hot (pair.word c r pair.a);
+    let b := flat.hot (pair.word c r pair.b);
+    let nx := pair.get c r pair.nx;
+    let ny := pair.get c r pair.ny;
+    let ap := pair.get c p pair.arm_a;
+    let bp := pair.get c p pair.arm_b;
+    let aq := pair.get c q pair.arm_a;
+    let bq := pair.get c q pair.arm_b;
+    let ra := flat.get w a flat.sw;
+    let rb := flat.get w b flat.sw;
+    let sn := (flat.get w b flat.sx - flat.get w a flat.sx) * nx
+      + (flat.get w b flat.sy - flat.get w a flat.sy) * ny;
+    let gap_p := pair.get c p pair.start + sn + rb * bp - ra * ap;
+    let gap_q := pair.get c q pair.start + sn + rb * bq - ra * aq;
+    pair.put c p pair.gap gap_p;
+    pair.put c q pair.gap gap_q;
+    let ax := flat.get w a flat.vx;
+    let ay := flat.get w a flat.vy;
+    let aw := flat.get w a flat.vw;
+    let bx := flat.get w b flat.vx;
+    let by := flat.get w b flat.vy;
+    let bw := flat.get w b flat.vw;
+    let vx := bx - ax;
+    let vy := by - ay;
+    let dn := vx * nx + vy * ny;
+    let old_p := pair.get c p pair.push;
+    let old_q := pair.get c q pair.push;
+    let new_p := real.positive (old_p - pair.get c p pair.mass
+      * (dn + bw * bp - aw * ap + real.positive gap_p * rate));
+    let dp := new_p - old_p;
+    let new_q := real.positive (old_q - pair.get c q pair.mass
+      * (dn + bw * bq - aw * aq + dp * pair.get c r pair.cross
+        + real.positive gap_q * rate));
+    let dq := new_q - old_q;
+    pair.put c p pair.push new_p;
+    pair.put c q pair.push new_q;
+    let sa := pair.get c r pair.side_a;
+    let sb := pair.get c r pair.side_b;
+    let slide := vx * ny - vy * nx + bw * sb - aw * sa
+      + dp * pair.get c p pair.along + dq * pair.get c q pair.along;
+    let old_t := pair.get c r pair.rub;
+    let cone := pair.get c r pair.rough * (new_p + new_q);
+    let new_t := within (old_t - pair.get c r pair.grip * slide) cone;
+    let dt := new_t - old_t;
+    pair.put c r pair.rub new_t;
+    let px := (dp + dq) * nx + dt * ny;
+    let py := (dp + dq) * ny - dt * nx;
+    let ka := flat.get w a flat.answer;
+    let kb := flat.get w b flat.answer;
+    flat.put w a flat.vx (ax - ka * px);
+    flat.put w a flat.vy (ay - ka * py);
+    flat.put w a flat.vw (aw - ka * (dp * ap + dq * aq + dt * sa));
+    flat.put w b flat.vx (bx + kb * px);
+    flat.put w b flat.vy (by + kb * py);
+    flat.put w b flat.vw (bw + kb * (dp * bp + dq * bq + dt * sb))
+  )
+
+let within : f32 -> f32 -> f32 :=
+  | x bound -> real.most (real.least x bound) (0.0 - bound)
+
+// Keep the largest impulse of each point, which tells whether it was hit at all.
+let {pub} remember : mut (array u32 pair_words) -> u32 -> () / state :=
+  | c r -> (
+    let one := real.most (pair.get c r pair.peak) (pair.get c r pair.push);
+    let two := real.most (pair.get c (r + 1) pair.peak) (pair.get c (r + 1) pair.push);
+    pair.put c r pair.peak one;
+    pair.put c (r + 1) pair.peak two
+  )
+
+// Send a point back with a share of the speed at which it came.
+let {pub} rebound
+    : mut (array u32 flat_words) -> mut (array u32 pair_words) -> u32 -> u32
+    -> () / state :=
+  | w c r p when returns (pair.get c p pair.speed) (pair.get c p pair.peak) -> (
+    let a := flat.hot (pair.word c r pair.a);
+    let b := flat.hot (pair.word c r pair.b);
+    let nx := pair.get c r pair.nx;
+    let ny := pair.get c r pair.ny;
+    let ap := pair.get c p pair.arm_a;
+    let bp := pair.get c p pair.arm_b;
+    let vn := (flat.get w b flat.vx - flat.get w a flat.vx) * nx
+      + (flat.get w b flat.vy - flat.get w a flat.vy) * ny
+      + flat.get w b flat.vw * bp - flat.get w a flat.vw * ap;
+    let old := pair.get c p pair.push;
+    let wanted := pair.get c r pair.bounce * pair.get c p pair.speed;
+    let new := real.positive (old - pair.get c p pair.mass * (vn + wanted));
+    let d := new - old;
+    pair.put c p pair.push new;
+    shove w a (0.0 - 1.0) (d * nx) (d * ny) (d * ap);
+    shove w b 1.0 (d * nx) (d * ny) (d * bp)
+  )
+  | _ _ _ _ -> ()
+
+let returns : f32 -> f32 -> bool :=
+  | speed peak when speed < 0.0 - rebound_speed ∧ peak > 0.0 -> true
+  | _ _ -> false
+
+let env.module := env.flat_solver

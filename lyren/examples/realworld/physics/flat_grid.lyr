@@ -1,0 +1,307 @@
+// The pairs of bodies whose fat boxes overlap. A grid keeps each body in the cell of
+// its middle, and its cells repeat, so a world has no edge. A cell is as large as
+// almost every box, so what overlaps a box lies in the nine cells around its middle.
+// The few larger bodies have a list of their own, which every search reads.
+let env.flat
+let env.flat.(flat_words)
+let env.pair
+let env.pair.(pair_words)
+let env.real
+
+let cells : u32 := flat.across * flat.down
+
+// Every this many times the grid is made, the cells are measured again.
+let ages : u32 := 15
+
+// Give each moved body a new box and find the pairs that this makes.
+let {pub} search
+    : mut (array u32 flat_words) -> mut (array u32 pair_words)
+    -> () / (state, diverge) :=
+  | w c when 0 < flat.word w 0 flat.moves -> (
+    let moves := flat.word w 0 flat.moves;
+    refit_all w 0 moves;
+    match flat.word w 0 flat.age & ages with
+      | 0 -> measure w
+      | _ -> ();
+    flat.set w 0 flat.age (flat.word w 0 flat.age + 1);
+    build w;
+    ask_all w c 0 moves;
+    forget_all w 0 moves
+  )
+  | _ _ -> ()
+
+let refit_all : mut (array u32 flat_words) -> u32 -> u32 -> () / (state, diverge) :=
+  | w k end when k < end -> (
+    refit w (flat.word w flat.moved k);
+    refit_all w (k + 1) end
+  )
+  | _ _ _ -> ()
+
+// A fat box has a margin on each side and reaches ahead for four steps.
+let refit : mut (array u32 flat_words) -> u32 -> () / state :=
+  | w i -> (
+    let r := flat.cold i;
+    let c := real.magnitude (flat.get w r flat.cosine);
+    let s := real.magnitude (flat.get w r flat.sine);
+    let wide := flat.get w r flat.wide;
+    let tall := flat.get w r flat.tall;
+    let round := flat.get w r flat.radius;
+    let spare := real.least 0.1 ((real.most wide tall + round) * 0.25);
+    let ex := c * wide + s * tall + round + spare;
+    let ey := s * wide + c * tall + round + spare;
+    let ahead := flat.get w 0 flat.time * 4.0;
+    let sx := flat.get w (flat.hot i) flat.vx * ahead;
+    let sy := flat.get w (flat.hot i) flat.vy * ahead;
+    let x := flat.get w r flat.x;
+    let y := flat.get w r flat.y;
+    flat.put w r flat.fat (x - ex + real.least sx 0.0);
+    flat.put w r (flat.fat + 1) (y - ey + real.least sy 0.0);
+    flat.put w r (flat.fat + 2) (x + ex + real.most sx 0.0);
+    flat.put w r (flat.fat + 3) (y + ey + real.most sy 0.0)
+  )
+
+// The size of a cell comes from the average root of the sizes of all boxes, so a few
+// huge floors do not count for much. If many boxes are still larger, the cells grow.
+let measure : mut (array u32 flat_words) -> () / (state, diverge) :=
+  | w -> (
+    let count := flat.word w 0 flat.bodies;
+    let per := 1.0 / real.of count;
+    let mx := roots w 1 count 0 0.0 * per;
+    let my := roots w 1 count 1 0.0 * per;
+    let sx := widen w (real.most (mx * mx * 1.75) 1.0e-3) 0 3;
+    let sy := widen w (real.most (my * my * 1.75) 1.0e-3) 1 3;
+    flat.put w 0 flat.cell_x sx;
+    flat.put w 0 flat.cell_y sy;
+    flat.put w 0 flat.per_x (1.0 / sx);
+    flat.put w 0 flat.per_y (1.0 / sy)
+  )
+
+let roots : ref (array u32 flat_words) -> u32 -> u32 -> u32 -> f32 -> f32 / diverge :=
+  | w i last k sum -> (match () with
+    | _ when i ≤ last -> (
+      let side := real.root (extent w (flat.cold i) k);
+      roots w (i + 1) last k (sum + side)
+    )
+    | _ -> sum
+  )
+
+let extent : ref (array u32 flat_words) -> u32 -> u32 -> f32 :=
+  | w r k -> flat.get w r (flat.fat + 2 + k) - flat.get w r (flat.fat + k)
+
+let widen : ref (array u32 flat_words) -> f32 -> u32 -> u32 -> f32 / diverge :=
+  | w size k tries -> (match () with
+    | _ when 0 < tries -> (
+      let count := flat.word w 0 flat.bodies;
+      let over := larger w 1 count k size 0;
+      match over * 128 ≤ count + 1024 with
+        | true  -> size
+        | false -> widen w (size * 1.5) k (tries - 1)
+    )
+    | _ -> size
+  )
+
+let larger
+    : ref (array u32 flat_words) -> u32 -> u32 -> u32 -> f32 -> u32 -> u32 / diverge :=
+  | w i last k size n -> (match () with
+    | _ when i ≤ last -> (match extent w (flat.cold i) k > size with
+      | true  -> larger w (i + 1) last k size (n + 1)
+      | false -> larger w (i + 1) last k size n
+    )
+    | _ -> n
+  )
+
+// Sort the bodies by cell: count each cell, sum the counts, then place each body.
+let build : mut (array u32 flat_words) -> () / (state, diverge) :=
+  | w -> (
+    let count := flat.word w 0 flat.bodies;
+    clear w 0;
+    tally w 1 count;
+    sum w 1 0;
+    place w 1 count
+  )
+
+let clear : mut (array u32 flat_words) -> u32 -> () / (state, diverge) :=
+  | w k when k < cells + 3 -> (
+    flat.set w flat.starts k 0;
+    clear w (k + 1)
+  )
+  | _ _ -> ()
+
+let tally : mut (array u32 flat_words) -> u32 -> u32 -> () / (state, diverge) :=
+  | w i last when i ≤ last -> (
+    let at := cell_of w (flat.cold i);
+    flat.set w (flat.cold i) flat.cell at;
+    flat.set w flat.starts (at + 2) (flat.word w flat.starts (at + 2) + 1);
+    tally w (i + 1) last
+  )
+  | _ _ _ -> ()
+
+// The number behind all cells stands for a body that is larger than one.
+let cell_of : ref (array u32 flat_words) -> u32 -> u32 :=
+  | w r -> (match () with
+    | _ when extent w r 0 > flat.get w 0 flat.cell_x -> cells
+    | _ when extent w r 1 > flat.get w 0 flat.cell_y -> cells
+    | _ -> (
+      let x := flat.get w r flat.fat + flat.get w r (flat.fat + 2);
+      let y := flat.get w r (flat.fat + 1) + flat.get w r (flat.fat + 3);
+      let cx := real.nearest (x * 0.5 * flat.get w 0 flat.per_x) & (flat.across - 1);
+      let cy := real.nearest (y * 0.5 * flat.get w 0 flat.per_y) & (flat.down - 1);
+      cy * flat.across + cx
+    )
+  )
+
+let sum : mut (array u32 flat_words) -> u32 -> u32 -> () / (state, diverge) :=
+  | w k before when k < cells + 3 -> (
+    let total := before + flat.word w flat.starts k;
+    flat.set w flat.starts k total;
+    sum w (k + 1) total
+  )
+  | _ _ _ -> ()
+
+let place : mut (array u32 flat_words) -> u32 -> u32 -> () / (state, diverge) :=
+  | w i last when i ≤ last -> (
+    let r := flat.cold i;
+    let at := flat.word w r flat.cell + 1;
+    let k := flat.word w flat.starts at;
+    flat.set w flat.starts at (k + 1);
+    flat.set w flat.items k i;
+    copy_box w (flat.boxes + k * 8) (r + flat.fat) 8;
+    place w (i + 1) last
+  )
+  | _ _ _ -> ()
+
+// The box and the one before it lie side by side.
+let copy_box
+    : mut (array u32 flat_words) -> u32 -> u32 -> u32 -> () / (state, diverge) :=
+  | w to from n when 0 < n -> (
+    flat.set w to 0 (flat.word w from 0);
+    copy_box w (to + 1) (from + 1) (n - 1)
+  )
+  | _ _ _ _ -> ()
+
+let ask_all
+    : mut (array u32 flat_words) -> mut (array u32 pair_words) -> u32 -> u32
+    -> () / (state, diverge) :=
+  | w c k end when k < end -> (
+    let i := flat.word w flat.moved k;
+    flat.set w (flat.cold i) flat.fresh 2;
+    ask w c i (flat.word w (flat.cold i) flat.cell);
+    ask_all w c (k + 1) end
+  )
+  | _ _ _ _ -> ()
+
+let ask
+    : mut (array u32 flat_words) -> mut (array u32 pair_words) -> u32 -> u32
+    -> () / (state, diverge) :=
+  | w c i at when at < cells -> (
+    let cx := at & (flat.across - 1);
+    let cy := at - cx;
+    let rest := cells - flat.across;
+    scan w c i cells 1;
+    row w c i cx cy;
+    row w c i cx ((cy + flat.across) & (rest | flat.across));
+    row w c i cx ((cy + rest) & (rest | flat.across))
+  )
+  | w c i _ -> scan w c i 0 (cells + 1)
+
+// Three cells side by side, which follow each other but at the end of a row.
+let row
+    : mut (array u32 flat_words) -> mut (array u32 pair_words) -> u32 -> u32 -> u32
+    -> () / (state, diverge) :=
+  | w c i cx from when 0 < cx ∧ cx < flat.across - 1 -> scan w c i (from + cx - 1) 3
+  | w c i cx from -> (
+    scan w c i (from + cx) 1;
+    let right := (cx + 1) & (flat.across - 1);
+    let left := (cx - 1) & (flat.across - 1);
+    scan w c i (from + right) 1;
+    scan w c i (from + left) 1
+  )
+
+let scan
+    : mut (array u32 flat_words) -> mut (array u32 pair_words) -> u32 -> u32 -> u32
+    -> () / (state, diverge) :=
+  | w c i at n -> (
+    let r := flat.cold i;
+    compare w c i (flat.word w flat.starts at) (flat.word w flat.starts (at + n))
+      (flat.get w r flat.fat) (flat.get w r (flat.fat + 1))
+        (flat.get w r (flat.fat + 2))
+      (flat.get w r (flat.fat + 3))
+  )
+
+let compare
+    : mut (array u32 flat_words) -> mut (array u32 pair_words) -> u32 -> u32 -> u32
+    -> f32 -> f32 -> f32 -> f32 -> () / (state, diverge) :=
+  | w c i k end x0 y0 x1 y1 when k < end -> (
+    match meets w (flat.boxes + k * 8) x0 y0 x1 y1 with
+      | true  -> found w c i (flat.word w flat.items k) (flat.boxes + k * 8 + 4)
+      | false -> ();
+    compare w c i (k + 1) end x0 y0 x1 y1
+  )
+  | _ _ _ _ _ _ _ _ _ -> ()
+
+let meets : ref (array u32 flat_words) -> u32 -> f32 -> f32 -> f32 -> f32 -> bool :=
+  | w box x0 y0 x1 y1 -> (match () with
+    | _ when flat.get w box 0 ≤ x1 ∧ x0 ≤ flat.get w box 2
+      ∧ flat.get w box 1 ≤ y1 ∧ y0 ≤ flat.get w box 3 -> true
+    | _ -> false
+  )
+
+// Two boxes that overlapped before have their pair. A moved body that still waits for
+// its turn will find this one, and nothing moves two fixed bodies together.
+let found
+    : mut (array u32 flat_words) -> mut (array u32 pair_words) -> u32 -> u32 -> u32
+    -> () / state :=
+  | w c i j before -> (
+    let r := flat.cold i;
+    let old := meets w before (flat.get w r flat.was) (flat.get w r (flat.was + 1))
+      (flat.get w r (flat.was + 2)) (flat.get w r (flat.was + 3));
+    let later := decide_bool (flat.word w (flat.cold j) flat.fresh = 1);
+    let bound := flat.get w (flat.hot i) flat.mass + flat.get w (flat.hot j) flat.mass;
+    match (old, later) with
+      | (false, false) -> join w c i j bound
+      | _              -> ()
+  )
+
+let join
+    : mut (array u32 flat_words) -> mut (array u32 pair_words) -> u32 -> u32 -> f32
+    -> () / state :=
+  | w c i j bound when bound > 0.0 ∧ i < j -> wait w c i j
+  | w c i j bound when bound > 0.0 ∧ j < i -> wait w c j i
+  | _ _ _ _ _ -> ()
+
+// A new pair waits until its bodies are close. Nothing is known of its gap yet, so the
+// next look measures it.
+let {pub} wait
+    : mut (array u32 flat_words) -> mut (array u32 pair_words) -> u32 -> u32
+    -> () / state :=
+  | w c a b when flat.word w 0 flat.waits < pair.capacity -> (
+    let k := flat.word w 0 flat.waits;
+    let r := pair.waiting k;
+    flat.set w 0 flat.waits (k + 1);
+    pair.set c r pair.a a;
+    pair.set c r pair.b b;
+    pair.put c r pair.wait_x 0.0;
+    pair.put c r pair.wait_y 0.0;
+    pair.put c r pair.wait_turn 0.0;
+    pair.put c r pair.wait_gap 0.0
+  )
+  | w _ _ _ -> flat.set w 0 flat.lost (flat.word w 0 flat.lost + 1)
+
+let forget_all : mut (array u32 flat_words) -> u32 -> u32 -> () / (state, diverge) :=
+  | w k end when k < end -> (
+    let r := flat.cold (flat.word w flat.moved k);
+    copy_box w (r + flat.was) (r + flat.fat) 4;
+    forget_all w (k + 1) end
+  )
+  | _ _ _ -> ()
+
+// Whether the fat boxes of two bodies have parted.
+let {pub} apart : ref (array u32 flat_words) -> u32 -> u32 -> bool :=
+  | w a b -> (
+    let r := flat.cold b;
+    let box := flat.cold a + flat.fat;
+    ¬ meets w box (flat.get w r flat.fat) (flat.get w r (flat.fat + 1))
+      (flat.get w r (flat.fat + 2)) (flat.get w r (flat.fat + 3))
+  )
+
+let env.module := env.flat_grid

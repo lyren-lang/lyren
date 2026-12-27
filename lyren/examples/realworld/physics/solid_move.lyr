@@ -1,0 +1,155 @@
+// From the speed of a body to its next pose, and to what it may reach after that.
+let env.real
+let env.solid
+let env.solid.(solid_words)
+let env.solid_grid
+let env.space.(add, axes, axpy, cross, dot, m3, mul, scale, sub, turned, v3, v4, vec)
+
+// Move a body by its way and turn it by its twist, both of them sums over the step.
+let {pub} advance : mut (array u32 solid_words) -> u32 -> u32 -> f32 -> () / state :=
+  | w r q time -> (
+    let per := solid.load3 w q solid.gyration;
+    let half := scale 0.5 (mul per (solid.load3 w r solid.twist));
+    let square := dot half half;
+    let (s, c) := half_turn square;
+    let t := scale s half;
+    let old := v4 (
+      x := solid.get w q solid.pose,
+      y := solid.get w q (solid.pose + 1),
+      z := solid.get w q (solid.pose + 2),
+      w := solid.get w q (solid.pose + 3),
+    );
+    let new := turned old (v4 (x := t.x, y := t.y, z := t.z, w := c));
+    let size := new.x * new.x + new.y * new.y + new.z * new.z + new.w * new.w;
+    let k := 1.5 - 0.5 * size;
+    face w q (v4 (x := new.x * k, y := new.y * k, z := new.z * k, w := new.w * k));
+    swing w q new;
+    let place := solid.load3 w q solid.place;
+    solid.save3 w q solid.place (add place (solid.load3 w r solid.way));
+    solid.save3 w r solid.spin (respin per (solid.load3 w r solid.spin) t c time);
+    let reach := solid.get w q solid.reach;
+    let far := 2.0 * real.root square * reach;
+    solid.put w q solid.turned (solid.get w q solid.turned + far)
+  )
+
+// The sine of a half turn divided by it, and its cosine, from the square of the half
+// turn.
+let half_turn : f32 -> (f32, f32) :=
+  | square when square > 0.25 -> (
+    let angle := real.root square;
+    let (c, s) := real.turn angle;
+    (s / angle, c)
+  )
+  | square -> (
+    1.0 + square * (square * 8.333333e-3 - 0.16666667),
+    1.0 + square * (square * 0.041666667 - 0.5),
+  )
+
+// Keep a pose and the axes that belong to it.
+let {pub} face : mut (array u32 solid_words) -> u32 -> v4 -> () / state :=
+  | w q pose -> (
+    let m := axes pose;
+    solid.put w q solid.pose pose.x;
+    solid.put w q (solid.pose + 1) pose.y;
+    solid.put w q (solid.pose + 2) pose.z;
+    solid.put w q (solid.pose + 3) pose.w;
+    solid.save3 w q solid.axes m.x;
+    solid.save3 w q (solid.axes + 3) m.y;
+    solid.save3 w q (solid.axes + 6) m.z
+  )
+
+// A body that has turned by more than 5 degrees since the last such mark gets a new
+// one, and its contacts get new shapes: their normals are from before.
+let swing : mut (array u32 solid_words) -> u32 -> v4 -> () / state :=
+  | w q pose -> (
+    let cosine := pose.x * solid.get w q solid.faced
+      + pose.y * solid.get w q (solid.faced + 1)
+      + pose.z * solid.get w q (solid.faced + 2)
+      + pose.w * solid.get w q (solid.faced + 3);
+    match cosine * cosine < 0.9980973 with
+      | false -> solid.set w q solid.swung 0
+      | true  -> (
+        solid.set w q solid.swung 1;
+        solid.put w q solid.faced pose.x;
+        solid.put w q (solid.faced + 1) pose.y;
+        solid.put w q (solid.faced + 2) pose.z;
+        solid.put w q (solid.faced + 3) pose.w
+      )
+  )
+
+// The spin stays the same in the world, so in the frame of the body it turns the other
+// way. A body that is not alike around all its axes also changes its spin without any
+// push, and one step of Newton solves for the one at the end of the step.
+let respin : v3 -> v3 -> v3 -> f32 -> f32 -> v3 :=
+  | per u t c time -> (
+    let spin := mul per u;
+    let twice := scale 2.0 (cross spin t);
+    let now := add (axpy c twice spin) (cross twice t);
+    match alike per with
+      | true  -> unspun per now
+      | false -> unspun per (precess per now time)
+  )
+
+let alike : v3 -> bool :=
+  | p when p.x ≤ p.y ∧ p.y ≤ p.z ∧ p.z ≤ p.x -> true
+  | _ -> false
+
+let unspun : v3 -> v3 -> v3 :=
+  | per spin -> vec (spin.x / per.x) (spin.y / per.y) (spin.z / per.z)
+
+let precess : v3 -> v3 -> f32 -> v3 :=
+  | per spin h -> (
+    let k := vec (1.0 / (per.x * per.x)) (1.0 / (per.y * per.y))
+      (1.0 / (per.z * per.z));
+    let r := vec (without_dust spin.x) (without_dust spin.y) (without_dust spin.z);
+    let yz := h * (k.z - k.y);
+    let zx := h * (k.x - k.z);
+    let xy := h * (k.y - k.x);
+    let g := vec (yz * r.y * r.z) (zx * r.z * r.x) (xy * r.x * r.y);
+    let c1 := vec k.x (zx * r.z) (xy * r.y);
+    let c2 := vec (yz * r.z) k.y (xy * r.x);
+    let c3 := vec (yz * r.y) (zx * r.x) k.z;
+    let c23 := cross c2 c3;
+    let det := 1.0 / dot c1 c23;
+    let change := vec (dot g c23) (dot c1 (cross g c3)) (dot c1 (cross c2 g));
+    sub spin (scale det change)
+  )
+
+// The products of tiny numbers fall below what a normal float holds, and a processor is
+// very slow with those.
+let without_dust : f32 -> f32 :=
+  | x when real.magnitude x < 1.0e-6 -> 0.0
+  | x -> x
+
+// Say where a body will be after a step, and how far its corners may turn until then.
+let {pub} foresee : mut (array u32 solid_words) -> u32 -> f32 -> () / state :=
+  | w i time -> (
+    let r := solid.cold i;
+    let h := solid.hot i;
+    let v := solid.load3 w h solid.speed;
+    let u := mul (solid.load3 w r solid.gyration) (solid.load3 w h solid.spin);
+    let turn := real.root (dot u u) * solid.get w r solid.reach * time;
+    solid.save3 w r solid.next (axpy time v (solid.load3 w r solid.place));
+    solid.put w r solid.turning (solid.get w r solid.turned + turn)
+  )
+
+// Whether the way of the next step leads out of the fat box.
+let {pub} leaves : ref (array u32 solid_words) -> u32 -> u32 -> f32 -> bool :=
+  | w r q time -> (
+    let fall := real.positive (solid.get w 0 solid.margin - 0.02);
+    let e := add (solid_grid.extent_of w q) (vec fall fall fall);
+    let s := scale time (solid.load3 w r solid.speed);
+    let p := solid.load3 w q solid.place;
+    match (out w q 0 p.x e.x s.x, out w q 1 p.y e.y s.y, out w q 2 p.z e.z s.z) with
+      | (false, false, false) -> false
+      | _ -> true
+  )
+
+let out : ref (array u32 solid_words) -> u32 -> u32 -> f32 -> f32 -> f32 -> bool :=
+  | w q k p e s -> (match () with
+    | _ when p - e + real.least s 0.0 < solid.get w q (solid.fat + k) -> true
+    | _ when p + e + real.most s 0.0 > solid.get w q (solid.fat + 3 + k) -> true
+    | _ -> false
+  )
+
+let env.module := env.solid_move

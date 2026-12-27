@@ -1,0 +1,336 @@
+// The pairs of bodies whose fat boxes overlap. A grid keeps each body in the cell of
+// its middle, and its cells repeat, so a world has no edge. A cell is as large as
+// almost every box, so what overlaps a box lies in the 27 cells around its middle. The
+// few larger bodies have a list of their own, which every search reads.
+let env.patch
+let env.patch.(patch_words)
+let env.real
+let env.solid
+let env.solid.(solid_words)
+let env.space.(add, axpy, scale, sizes, sub, v3, vec)
+
+let layer : u32 := solid.across * solid.down
+
+let cells : u32 := layer * solid.deep
+
+// Every this many times the grid is made, the cells are measured again.
+let ages : u32 := 15
+
+// Give each moved body a new box and find the pairs that this makes.
+let {pub} search
+    : mut (array u32 solid_words) -> mut (array u32 patch_words)
+    -> () / (state, diverge) :=
+  | w c when 0 < solid.word w 0 solid.moves -> (
+    let moves := solid.word w 0 solid.moves;
+    refit_all w 0 moves;
+    match solid.word w 0 solid.age & ages with
+      | 0 -> measure w
+      | _ -> ();
+    solid.set w 0 solid.age (solid.word w 0 solid.age + 1);
+    build w;
+    ask_all w c 0 moves;
+    forget_all w 0 moves
+  )
+  | _ _ -> ()
+
+let refit_all : mut (array u32 solid_words) -> u32 -> u32 -> () / (state, diverge) :=
+  | w k end when k < end -> (
+    refit w (solid.word w solid.moved k);
+    refit_all w (k + 1) end
+  )
+  | _ _ _ -> ()
+
+// A fat box has a margin on each side and reaches ahead for four steps.
+let refit : mut (array u32 solid_words) -> u32 -> () / state :=
+  | w i -> (
+    let r := solid.cold i;
+    let half := solid.load3 w r solid.half;
+    let round := solid.get w r solid.radius;
+    let most := real.most (real.most half.x half.y) (real.most half.z round);
+    let fall := real.positive (solid.get w 0 solid.margin - 0.02);
+    let spare := real.least 0.05 (most * 0.25) + fall;
+    let e := add (extent_of w r) (vec spare spare spare);
+    let way := scale (solid.get w 0 solid.time * 4.0)
+      (solid.load3 w (solid.hot i) solid.speed);
+    let p := solid.load3 w r solid.place;
+    solid.save3 w r solid.fat (add (sub p e) (parts real.least way));
+    solid.save3 w r (solid.fat + 3) (add (add p e) (parts real.most way))
+  )
+
+// Half the size of the box around a body that is turned.
+let {pub} extent_of : ref (array u32 solid_words) -> u32 -> v3 :=
+  | w r -> (
+    let half := solid.load3 w r solid.half;
+    let round := solid.get w r solid.radius;
+    let m := solid.frame w r;
+    axpy half.x (sizes m.x) (axpy half.y (sizes m.y)
+      (axpy half.z (sizes m.z) (vec round round round)))
+  )
+
+let parts : (f32 -> f32 -> f32) -> v3 -> v3 :=
+  | choice p -> vec (choice p.x 0.0) (choice p.y 0.0) (choice p.z 0.0)
+
+// The size of a cell comes from the average root of the sizes of all boxes, so a few
+// huge floors do not count for much. If many boxes are still larger, the cells grow.
+let measure : mut (array u32 solid_words) -> () / (state, diverge) :=
+  | w -> (
+    measure_side w 0;
+    measure_side w 1;
+    measure_side w 2
+  )
+
+let measure_side : mut (array u32 solid_words) -> u32 -> () / (state, diverge) :=
+  | w k -> (
+    let count := solid.word w 0 solid.bodies;
+    let mean := roots w 1 count k 0.0 / real.of count;
+    let size := widen w (real.most (mean * mean * 1.75) 1.0e-3) k 3;
+    solid.put w 0 (solid.sides + k) size;
+    solid.put w 0 (solid.per + k) (1.0 / size)
+  )
+
+let roots : ref (array u32 solid_words) -> u32 -> u32 -> u32 -> f32 -> f32 / diverge :=
+  | w i last k sum -> (match () with
+    | _ when i ≤ last -> (
+      let side := real.root (extent w (solid.cold i) k);
+      roots w (i + 1) last k (sum + side)
+    )
+    | _ -> sum
+  )
+
+let extent : ref (array u32 solid_words) -> u32 -> u32 -> f32 :=
+  | w r k -> solid.get w r (solid.fat + 3 + k) - solid.get w r (solid.fat + k)
+
+let widen : ref (array u32 solid_words) -> f32 -> u32 -> u32 -> f32 / diverge :=
+  | w size k tries -> (match () with
+    | _ when 0 < tries -> (
+      let count := solid.word w 0 solid.bodies;
+      let over := larger w 1 count k size 0;
+      match over * 128 ≤ count + 1024 with
+        | true  -> size
+        | false -> widen w (size * 1.5) k (tries - 1)
+    )
+    | _ -> size
+  )
+
+let larger
+    : ref (array u32 solid_words) -> u32 -> u32 -> u32 -> f32 -> u32 -> u32 / diverge :=
+  | w i last k size n -> (match () with
+    | _ when i ≤ last -> (match extent w (solid.cold i) k > size with
+      | true  -> larger w (i + 1) last k size (n + 1)
+      | false -> larger w (i + 1) last k size n
+    )
+    | _ -> n
+  )
+
+// Sort the bodies by cell: count each cell, sum the counts, then place each body.
+let build : mut (array u32 solid_words) -> () / (state, diverge) :=
+  | w -> (
+    let count := solid.word w 0 solid.bodies;
+    clear w 0;
+    tally w 1 count;
+    sum w 1 0;
+    place w 1 count
+  )
+
+let clear : mut (array u32 solid_words) -> u32 -> () / (state, diverge) :=
+  | w k when k < cells + 3 -> (
+    solid.set w solid.starts k 0;
+    clear w (k + 1)
+  )
+  | _ _ -> ()
+
+let tally : mut (array u32 solid_words) -> u32 -> u32 -> () / (state, diverge) :=
+  | w i last when i ≤ last -> (
+    let at := cell_of w (solid.cold i);
+    solid.set w (solid.cold i) solid.cell at;
+    solid.set w solid.starts (at + 2) (solid.word w solid.starts (at + 2) + 1);
+    tally w (i + 1) last
+  )
+  | _ _ _ -> ()
+
+// The number behind all cells stands for a body that is larger than one.
+let cell_of : ref (array u32 solid_words) -> u32 -> u32 :=
+  | w r -> (match () with
+    | _ when extent w r 0 > solid.get w 0 solid.sides -> cells
+    | _ when extent w r 1 > solid.get w 0 (solid.sides + 1) -> cells
+    | _ when extent w r 2 > solid.get w 0 (solid.sides + 2) -> cells
+    | _ -> (
+      let x := middle w r 0 & (solid.across - 1);
+      let y := middle w r 1 & (solid.down - 1);
+      let z := middle w r 2 & (solid.deep - 1);
+      z * layer + y * solid.across + x
+    )
+  )
+
+let middle : ref (array u32 solid_words) -> u32 -> u32 -> u32 :=
+  | w r k -> (
+    let twice := solid.get w r (solid.fat + k) + solid.get w r (solid.fat + 3 + k);
+    real.nearest (twice * 0.5 * solid.get w 0 (solid.per + k))
+  )
+
+let sum : mut (array u32 solid_words) -> u32 -> u32 -> () / (state, diverge) :=
+  | w k before when k < cells + 3 -> (
+    let total := before + solid.word w solid.starts k;
+    solid.set w solid.starts k total;
+    sum w (k + 1) total
+  )
+  | _ _ _ -> ()
+
+let place : mut (array u32 solid_words) -> u32 -> u32 -> () / (state, diverge) :=
+  | w i last when i ≤ last -> (
+    let r := solid.cold i;
+    let at := solid.word w r solid.cell + 1;
+    let k := solid.word w solid.starts at;
+    solid.set w solid.starts at (k + 1);
+    solid.set w solid.items k i;
+    copy_box w (solid.boxes + k * 12) (r + solid.fat) 12;
+    place w (i + 1) last
+  )
+  | _ _ _ -> ()
+
+// The box and the one before it lie side by side.
+let copy_box
+    : mut (array u32 solid_words) -> u32 -> u32 -> u32 -> () / (state, diverge) :=
+  | w to from n when 0 < n -> (
+    solid.set w to 0 (solid.word w from 0);
+    copy_box w (to + 1) (from + 1) (n - 1)
+  )
+  | _ _ _ _ -> ()
+
+let ask_all
+    : mut (array u32 solid_words) -> mut (array u32 patch_words) -> u32 -> u32
+    -> () / (state, diverge) :=
+  | w c k end when k < end -> (
+    let i := solid.word w solid.moved k;
+    solid.set w (solid.cold i) solid.fresh 2;
+    ask w c i (solid.word w (solid.cold i) solid.cell);
+    ask_all w c (k + 1) end
+  )
+  | _ _ _ _ -> ()
+
+let ask
+    : mut (array u32 solid_words) -> mut (array u32 patch_words) -> u32 -> u32
+    -> () / (state, diverge) :=
+  | w c i at when at < cells -> (
+    let cx := at & (solid.across - 1);
+    let cy := (at & (layer - 1)) - cx;
+    let cz := at - cx - cy;
+    scan w c i cells 1;
+    sheet w c i cx cy cz;
+    sheet w c i cx cy ((cz + layer) & (cells - layer));
+    sheet w c i cx cy ((cz + cells - layer) & (cells - layer))
+  )
+  | w c i _ -> scan w c i 0 (cells + 1)
+
+let sheet
+    : mut (array u32 solid_words) -> mut (array u32 patch_words) -> u32 -> u32 -> u32
+    -> u32 -> () / (state, diverge) :=
+  | w c i cx cy from -> (
+    let rest := layer - solid.across;
+    row w c i cx (from + cy);
+    row w c i cx (from + ((cy + solid.across) & rest));
+    row w c i cx (from + ((cy + rest) & rest))
+  )
+
+// Three cells side by side, which follow each other but at the end of a row.
+let row
+    : mut (array u32 solid_words) -> mut (array u32 patch_words) -> u32 -> u32 -> u32
+    -> () / (state, diverge) :=
+  | w c i cx from when 0 < cx ∧ cx < solid.across - 1 -> scan w c i (from + cx - 1) 3
+  | w c i cx from -> (
+    scan w c i (from + cx) 1;
+    let right := (cx + 1) & (solid.across - 1);
+    let left := (cx - 1) & (solid.across - 1);
+    scan w c i (from + right) 1;
+    scan w c i (from + left) 1
+  )
+
+let scan
+    : mut (array u32 solid_words) -> mut (array u32 patch_words) -> u32 -> u32 -> u32
+    -> () / (state, diverge) :=
+  | w c i at n -> (
+    let r := solid.cold i;
+    compare w c i (solid.word w solid.starts at) (solid.word w solid.starts (at + n))
+      (solid.load3 w r solid.fat) (solid.load3 w r (solid.fat + 3))
+  )
+
+let compare
+    : mut (array u32 solid_words) -> mut (array u32 patch_words) -> u32 -> u32 -> u32
+    -> v3 -> v3 -> () / (state, diverge) :=
+  | w c i k end low high when k < end -> (
+    match meets w (solid.boxes + k * 12) low high with
+      | true  -> found w c i (solid.word w solid.items k) (solid.boxes + k * 12 + 6)
+      | false -> ();
+    compare w c i (k + 1) end low high
+  )
+  | _ _ _ _ _ _ _ -> ()
+
+let meets : ref (array u32 solid_words) -> u32 -> v3 -> v3 -> bool :=
+  | w box low high -> (match () with
+    | _ when solid.get w box 0 > high.x -> false
+    | _ when low.x > solid.get w box 3  -> false
+    | _ when solid.get w box 2 > high.z -> false
+    | _ when low.z > solid.get w box 5  -> false
+    | _ when solid.get w box 1 > high.y -> false
+    | _ when low.y > solid.get w box 4  -> false
+    | _ -> true
+  )
+
+// Two boxes that overlapped before have their patch. A moved body that still waits for
+// its turn will find this one, and nothing moves two fixed bodies together.
+let found
+    : mut (array u32 solid_words) -> mut (array u32 patch_words) -> u32 -> u32 -> u32
+    -> () / state :=
+  | w c i j before -> (
+    let r := solid.cold i;
+    let old := meets w before (solid.load3 w r solid.was)
+      (solid.load3 w r (solid.was + 3));
+    let later := decide_bool (solid.word w (solid.cold j) solid.fresh = 1);
+    let bound := solid.get w (solid.hot i) solid.mass
+      + solid.get w (solid.hot j) solid.mass;
+    match (old, later) with
+      | (false, false) -> join w c i j bound
+      | _              -> ()
+  )
+
+let join
+    : mut (array u32 solid_words) -> mut (array u32 patch_words) -> u32 -> u32 -> f32
+    -> () / state :=
+  | w c i j bound when bound > 0.0 ∧ i < j -> wait w c i j
+  | w c i j bound when bound > 0.0 ∧ j < i -> wait w c j i
+  | _ _ _ _ _ -> ()
+
+// A new pair waits until its bodies are close. Nothing is known of its gap yet, so the
+// next look measures it.
+let {pub} wait
+    : mut (array u32 solid_words) -> mut (array u32 patch_words) -> u32 -> u32
+    -> () / state :=
+  | w c a b when solid.word w 0 solid.waits < patch.waiting_capacity -> (
+    let k := solid.word w 0 solid.waits;
+    let r := patch.waiting k;
+    solid.set w 0 solid.waits (k + 1);
+    patch.set c r patch.a a;
+    patch.set c r patch.b b;
+    patch.save3 c r patch.wait_place (vec 0.0 0.0 0.0);
+    patch.put c r patch.wait_turn 0.0;
+    patch.put c r patch.wait_gap 0.0
+  )
+  | w _ _ _ -> solid.set w 0 solid.lost (solid.word w 0 solid.lost + 1)
+
+let forget_all : mut (array u32 solid_words) -> u32 -> u32 -> () / (state, diverge) :=
+  | w k end when k < end -> (
+    let r := solid.cold (solid.word w solid.moved k);
+    copy_box w (r + solid.was) (r + solid.fat) 6;
+    forget_all w (k + 1) end
+  )
+  | _ _ _ -> ()
+
+// Whether the fat boxes of two bodies have parted.
+let {pub} apart : ref (array u32 solid_words) -> u32 -> u32 -> bool :=
+  | w a b -> (
+    let r := solid.cold b;
+    let box := solid.cold a + solid.fat;
+    ¬ meets w box (solid.load3 w r solid.fat) (solid.load3 w r (solid.fat + 3))
+  )
+
+let env.module := env.solid_grid

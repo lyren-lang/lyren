@@ -1,0 +1,661 @@
+// One step of a world: Soft Step with four substeps, contacts that keep their shape
+// while nothing moves, and rest for each body.
+let env.flat
+let env.flat.(flat_words)
+let env.flat_grid
+let env.flat_rest
+let env.flat_shape
+let env.flat_solver
+let env.pair
+let env.pair.(pair_words)
+let env.real
+
+let {pub} substeps : u32 := 4
+
+// The sums of angles lose digits as they grow, so they start again after this many
+// steps.
+let renewal : u32 := 4095
+
+let {pub} steps
+    : mut (array u32 flat_words) -> mut (array u32 pair_words) -> u32
+    -> () / (state, diverge) :=
+  | w c n when 0 < n -> (
+    step w c;
+    steps w c (n - 1)
+  )
+  | _ _ _ -> ()
+
+// If nothing moved and nobody touched the world since, nothing would change.
+let {pub} step
+    : mut (array u32 flat_words) -> mut (array u32 pair_words)
+    -> () / (state, diverge) :=
+  | w _ when flat.word w 0 flat.still = 1 -> ()
+  | w c -> (
+    let h := flat.get w 0 flat.time * (1.0 / real.of substeps);
+    let gx := flat.get w 0 flat.gravity_x * h;
+    let gy := flat.get w 0 flat.gravity_y * h;
+    flat_grid.search w c;
+    renew w c;
+    flat_rest.weigh w c;
+    begin w 1 (flat.word w 0 flat.bodies) gx gy;
+    look w c 0;
+    touch w c 0;
+    unlist w 0 (flat.word w 0 flat.moves);
+    flat_rest.spread w c gx gy;
+    plan w c;
+    solve w c h gx gy;
+    flat.set w 0 flat.moves 0;
+    finish w 0 (flat.word w 0 flat.actives);
+    flat.set w 0 flat.holding 1;
+    settle_down w
+  )
+
+let renew
+    : mut (array u32 flat_words) -> mut (array u32 pair_words)
+    -> () / (state, diverge) :=
+  | w c -> (
+    let n := flat.word w 0 flat.steps + 1;
+    flat.set w 0 flat.steps n;
+    match n & renewal with
+      | 0 -> (
+        unturn w 1 (flat.word w 0 flat.bodies);
+        unsee c 0 (flat.word w 0 flat.contacts);
+        unwait c 0 (flat.word w 0 flat.waits);
+        match flat.word w 0 flat.resting with
+          | 0 -> flat.set w 0 flat.holding 0
+          | _ -> ()
+      )
+      | _ -> ()
+  )
+
+let unturn : mut (array u32 flat_words) -> u32 -> u32 -> () / (state, diverge) :=
+  | w i last when i ≤ last -> (
+    let r := flat.cold i;
+    flat.put w r flat.turning (flat.get w r flat.turning - flat.get w r flat.turned);
+    flat.put w r flat.turned 0.0;
+    unturn w (i + 1) last
+  )
+  | _ _ _ -> ()
+
+let unsee : mut (array u32 pair_words) -> u32 -> u32 -> () / (state, diverge) :=
+  | c k end when k < end -> (
+    pair.put c (pair.at k) pair.seen (0.0 - 1.0);
+    unsee c (k + 1) end
+  )
+  | _ _ _ -> ()
+
+let unwait : mut (array u32 pair_words) -> u32 -> u32 -> () / (state, diverge) :=
+  | c k end when k < end -> (
+    pair.put c (pair.waiting k) pair.wait_turn 0.0;
+    pair.put c (pair.waiting k) pair.wait_gap 0.0;
+    unwait c (k + 1) end
+  )
+  | _ _ _ -> ()
+
+let begin
+    : mut (array u32 flat_words) -> u32 -> u32 -> f32 -> f32 -> () / (state, diverge) :=
+  | w i last gx gy when i ≤ last -> (
+    begin_body w (flat.hot i) gx gy;
+    begin w (i + 1) last gx gy
+  )
+  | _ _ _ _ _ -> ()
+
+let begin_body : mut (array u32 flat_words) -> u32 -> f32 -> f32 -> () / state :=
+  | w r _ _ when flat.word w r flat.awake = 0 -> ()
+  | w r gx gy when flat.get w r flat.mass > 0.0 ->
+    flat_rest.lift w r gx gy (decide_bool (flat.word w 0 flat.holding = 1))
+  | w r _ _ -> (
+    flat_rest.lift w r 0.0 0.0 false;
+    flat.put w r flat.pull 0.0
+  )
+
+// Go through the pairs that wait. One whose gap may be closing by now becomes a
+// contact, and one whose boxes have parted goes. The last pair takes the place of one
+// that leaves.
+let look
+    : mut (array u32 flat_words) -> mut (array u32 pair_words) -> u32
+    -> () / (state, diverge) :=
+  | w c k when k < flat.word w 0 flat.waits -> (
+    let r := pair.waiting k;
+    let a := pair.word c r pair.a;
+    let b := pair.word c r pair.b;
+    match flat.word w (flat.hot a) flat.awake + flat.word w (flat.hot b) flat.awake with
+      | 0 -> look w c (k + 1)
+      | _ -> (match ends w c r a b with
+        | true  -> (
+          let last := flat.word w 0 flat.waits - 1;
+          flat.set w 0 flat.waits last;
+          pair.copy c r (pair.waiting last) 8;
+          look w c k
+        )
+        | false -> look w c (k + 1)
+      )
+  )
+  | _ _ _ -> ()
+
+let ends
+    : mut (array u32 flat_words) -> mut (array u32 pair_words) -> u32 -> u32 -> u32
+    -> bool / state :=
+  | w c r a b -> (
+    let p := flat.cold a;
+    let q := flat.cold b;
+    let fresh := flat.word w p flat.fresh + flat.word w q flat.fresh;
+    let dx := flat.get w q flat.next_x - flat.get w p flat.next_x
+      - pair.get c r pair.wait_x;
+    let dy := flat.get w q flat.next_y - flat.get w p flat.next_y
+      - pair.get c r pair.wait_y;
+    let turn := flat.get w p flat.turning + flat.get w q flat.turning
+      - pair.get c r pair.wait_turn;
+    let room := pair.get c r pair.wait_gap - flat.get w 0 flat.margin - turn;
+    match () with
+      | _ when fresh > 0 ∧ flat_grid.apart w a b -> true
+      | _ when room > 0.0 ∧ dx * dx + dy * dy < room * room -> false
+      | _ -> close w c r a b
+  )
+
+// Measure the gap. The pair becomes a contact if the bodies can meet within the step.
+let close
+    : mut (array u32 flat_words) -> mut (array u32 pair_words) -> u32 -> u32 -> u32
+    -> bool / state :=
+  | w c r a b -> (
+    let p := flat.cold a;
+    let q := flat.cold b;
+    let h := flat.hot a;
+    let i := flat.hot b;
+    let gap := flat_shape.distance w p q;
+    let speed := real.magnitude (flat.get w i flat.bx - flat.get w h flat.bx)
+      + real.magnitude (flat.get w i flat.by - flat.get w h flat.by);
+    pair.put c r pair.wait_x (flat.get w q flat.x - flat.get w p flat.x);
+    pair.put c r pair.wait_y (flat.get w q flat.y - flat.get w p flat.y);
+    pair.put c r pair.wait_turn (flat.get w p flat.turned + flat.get w q flat.turned);
+    pair.put c r pair.wait_gap gap;
+    match gap < speed * flat.get w 0 flat.time + flat.get w 0 flat.margin with
+      | true  -> attach w c a b
+      | false -> false
+  )
+
+// Make a contact, and tell whether there was room for it.
+let attach
+    : mut (array u32 flat_words) -> mut (array u32 pair_words) -> u32 -> u32
+    -> bool / state :=
+  | w c a b when flat.word w 0 flat.contacts < pair.capacity -> (
+    let k := flat.word w 0 flat.contacts;
+    let r := pair.at k;
+    let p := flat.cold a;
+    let q := flat.cold b;
+    flat.set w 0 flat.contacts (k + 1);
+    flat.set w p flat.touches (flat.word w p flat.touches + 1);
+    flat.set w q flat.touches (flat.word w q flat.touches + 1);
+    pair.set c r pair.a a;
+    pair.set c r pair.b b;
+    pair.put c r pair.nx 0.0;
+    pair.put c r pair.ny 0.0;
+    pair.put c r pair.push 0.0;
+    pair.put c (r + 1) pair.push 0.0;
+    pair.put c r pair.rub 0.0;
+    pair.put c r pair.seen (0.0 - 1.0);
+    pair.put c r pair.rough
+      (real.root (flat.get w p flat.friction * flat.get w q flat.friction));
+    pair.put c r pair.bounce
+      (real.most (flat.get w p flat.bounce) (flat.get w q flat.bounce));
+    true
+  )
+  | w _ _ _ -> (
+    flat.set w 0 flat.lost (flat.word w 0 flat.lost + 1);
+    false
+  )
+
+// Bring each contact of a body that is awake up to date, and drop those without a
+// point.
+let touch
+    : mut (array u32 flat_words) -> mut (array u32 pair_words) -> u32
+    -> () / (state, diverge) :=
+  | w c k when k < flat.word w 0 flat.contacts -> (
+    let r := pair.at k;
+    let a := pair.word c r pair.a;
+    let b := pair.word c r pair.b;
+    match flat.word w (flat.hot a) flat.awake + flat.word w (flat.hot b) flat.awake with
+      | 0 -> touch w c (k + 1)
+      | _ -> (match touched w c r a b with
+        | true  -> touch w c (k + 1)
+        | false -> (
+          detach w c r a b;
+          touch w c k
+        )
+      )
+  )
+  | _ _ _ -> ()
+
+let touched
+    : mut (array u32 flat_words) -> mut (array u32 pair_words) -> u32 -> u32 -> u32
+    -> bool / state :=
+  | w c r a b -> (
+    let found := flat_shape.meet w c r;
+    flat_rest.knock w a b found;
+    let fresh := flat.word w (flat.cold a) flat.fresh
+      + flat.word w (flat.cold b) flat.fresh;
+    match () with
+      | _ when found & 1 = 0 -> false
+      | _ when fresh > 0 ∧ flat_grid.apart w a b -> (
+        flat_solver.apply w c r (0.0 - 1.0);
+        false
+      )
+      | _ -> true
+  )
+
+// A pair whose boxes still overlap waits again. The last contact takes the free row.
+let detach
+    : mut (array u32 flat_words) -> mut (array u32 pair_words) -> u32 -> u32 -> u32
+    -> () / (state, diverge) :=
+  | w c r a b -> (
+    let last := flat.word w 0 flat.contacts - 1;
+    flat.set w 0 flat.contacts last;
+    pair.copy c r (pair.at last) 32;
+    let_go w a;
+    let_go w b;
+    match flat_grid.apart w a b with
+      | true  -> ()
+      | false -> flat_grid.wait w c a b
+  )
+
+// A body that nothing touches any more forgets what rounding left of its contacts. It
+// would be added in each step and grow.
+let let_go : mut (array u32 flat_words) -> u32 -> () / state :=
+  | w i -> (
+    let r := flat.cold i;
+    let h := flat.hot i;
+    let n := flat.word w r flat.touches - 1;
+    flat.set w r flat.touches n;
+    match () with
+      | _ when (n = 0) ∧ (flat.word w h flat.awake = 1)
+        ∧ (flat.word w 0 flat.holding = 1) -> (
+        flat.set w h flat.vx (flat.word w h flat.bx);
+        flat.set w h flat.vy (flat.word w h flat.by);
+        flat.set w h flat.vw (flat.word w h flat.bw)
+      )
+      | _ -> ()
+  )
+
+let unlist : mut (array u32 flat_words) -> u32 -> u32 -> () / (state, diverge) :=
+  | w k end when k < end -> (
+    flat.set w (flat.cold (flat.word w flat.moved k)) flat.fresh 0;
+    unlist w (k + 1) end
+  )
+  | _ _ _ -> ()
+
+// List the bodies and the contacts of this step. Contacts between moving bodies come
+// from the front of the list and those with a fixed one, which are stiffer, from its
+// end.
+let plan
+    : mut (array u32 flat_words) -> mut (array u32 pair_words)
+    -> () / (state, diverge) :=
+  | w c -> (
+    flat.set w 0 flat.actives 0;
+    list_awake w 1 (flat.word w 0 flat.bodies);
+    list_contacts w c 0 (flat.word w 0 flat.contacts) 0 pair.capacity
+  )
+
+let list_awake : mut (array u32 flat_words) -> u32 -> u32 -> () / (state, diverge) :=
+  | w i last when i ≤ last -> (
+    match flat.word w (flat.hot i) flat.awake with
+      | 0 -> ()
+      | _ -> list_body w i;
+    list_awake w (i + 1) last
+  )
+  | _ _ _ -> ()
+
+let list_body : mut (array u32 flat_words) -> u32 -> () / state :=
+  | w i -> (
+    let n := flat.word w 0 flat.actives;
+    flat.set w flat.active n i;
+    flat.set w 0 flat.actives (n + 1)
+  )
+
+let list_contacts
+    : mut (array u32 flat_words) -> mut (array u32 pair_words) -> u32 -> u32 -> u32
+    -> u32 -> () / (state, diverge) :=
+  | w c k end front back when k < end -> (
+    let r := pair.at k;
+    let a := pair.word c r pair.a;
+    let b := pair.word c r pair.b;
+    let points := pair.get c r pair.mass + pair.get c (r + 1) pair.mass;
+    let up := flat.word w (flat.hot a) flat.awake + flat.word w (flat.hot b) flat.awake;
+    let both := flat.get w (flat.hot a) flat.mass * flat.get w (flat.hot b) flat.mass;
+    match () with
+      | _ when up = 0        -> list_contacts w c (k + 1) end front back
+      | _ when points ≤ 0.0  -> list_contacts w c (k + 1) end front back
+      | _ when both > 0.0 -> (
+        list_resting w a;
+        list_resting w b;
+        pair.set c pair.todo front r;
+        list_contacts w c (k + 1) end (front + 1) back
+      )
+      | _ -> (
+        pair.set c pair.todo (back - 1) r;
+        list_contacts w c (k + 1) end front (back - 1)
+      )
+  )
+  | w _ _ _ front back -> (
+    flat.set w 0 flat.todos front;
+    flat.set w 0 flat.fixed back
+  )
+
+// A body at rest that something awake touches takes part once.
+let list_resting : mut (array u32 flat_words) -> u32 -> () / state :=
+  | w i when flat_rest.dozes w i ∧ flat_rest.knocked_in w i 0 -> (
+    flat.set w (flat.cold i) flat.knocked 1;
+    list_body w i
+  )
+  | _ _ -> ()
+
+// The spring of a contact: a frequency that the substep can follow, and damping that
+// brings bodies apart without a bounce.
+let solve
+    : mut (array u32 flat_words) -> mut (array u32 pair_words) -> f32 -> f32 -> f32
+    -> () / (state, diverge) :=
+  | w c h gx gy -> (
+    let rate := 1.0 / h;
+    let hertz := real.least 30.0 (rate * 0.125);
+    let (bias, scale) := soften hertz 10.0 h;
+    let (firm_bias, firm_scale) := soften (hertz * 2.0) 10.0 h;
+    let all := flat.word w 0 flat.actives;
+    substep w c 0 all h gx gy rate (bias, scale) (firm_bias, firm_scale);
+    rebound_all w c 0 (flat.word w 0 flat.todos);
+    rebound_all w c (flat.word w 0 flat.fixed) pair.capacity
+  )
+
+let {pub} soften : f32 -> f32 -> f32 -> (f32, f32) :=
+  | hertz damping h -> (
+    let omega := 6.2831855 * hertz;
+    let a1 := 2.0 * damping + h * omega;
+    let a2 := h * omega * a1;
+    let scale := a2 / (a2 + 1.0);
+    (scale * omega / a1, scale)
+  )
+
+let substep
+    : mut (array u32 flat_words) -> mut (array u32 pair_words) -> u32 -> u32 -> f32
+    -> f32 -> f32 -> f32 -> (f32, f32) -> (f32, f32) -> () / (state, diverge) :=
+  | w c k all h gx gy rate (bias, scale) (firm_bias, firm_scale) when k < substeps -> (
+    let first := k & 1;
+    let front := flat.word w 0 flat.todos;
+    let back := flat.word w 0 flat.fixed;
+    match k with
+      | 0 -> ()
+      | _ -> carry w 0 all gx gy;
+    push_all w c 0 front first rate bias scale;
+    push_all w c back pair.capacity first rate firm_bias firm_scale;
+    drift w 0 all h;
+    match substeps - k with
+      | 1 -> hold_still w 0 all
+      | _ -> ();
+    settle_all w c 0 front first rate;
+    settle_all w c back pair.capacity first rate;
+    substep w c (k + 1) all h gx gy rate (bias, scale) (firm_bias, firm_scale)
+  )
+  | _ _ _ _ _ _ _ _ _ _ -> ()
+
+// The arms stay the same within a step. So what the impulses of the last substep did is
+// the speed now without the speed before them, and to add this again carries over the
+// impulses of all contacts without a look at one of them.
+let carry
+    : mut (array u32 flat_words) -> u32 -> u32 -> f32 -> f32 -> () / (state, diverge) :=
+  | w k end gx gy when k < end -> (
+    let r := flat.hot (flat.word w flat.active k);
+    let pull := flat.get w r flat.pull;
+    let vx := flat.get w r flat.vx;
+    let vy := flat.get w r flat.vy;
+    let vw := flat.get w r flat.vw;
+    let nx := vx + pull * gx;
+    let ny := vy + pull * gy;
+    flat.put w r flat.vx (nx + (vx - flat.get w r flat.bx));
+    flat.put w r flat.vy (ny + (vy - flat.get w r flat.by));
+    flat.put w r flat.vw (vw + (vw - flat.get w r flat.bw));
+    flat.put w r flat.bx nx;
+    flat.put w r flat.by ny;
+    flat.put w r flat.bw vw;
+    carry w (k + 1) end gx gy
+  )
+  | _ _ _ _ _ -> ()
+
+let push_all
+    : mut (array u32 flat_words) -> mut (array u32 pair_words) -> u32 -> u32 -> u32
+    -> f32 -> f32 -> f32 -> () / (state, diverge) :=
+  | w c k end first rate bias scale when k < end -> (
+    flat_solver.push w c (pair.word c pair.todo k) first rate bias scale;
+    push_all w c (k + 1) end first rate bias scale
+  )
+  | _ _ _ _ _ _ _ _ -> ()
+
+let drift : mut (array u32 flat_words) -> u32 -> u32 -> f32 -> () / (state, diverge) :=
+  | w k end h when k < end -> (
+    let r := flat.hot (flat.word w flat.active k);
+    flat.put w r flat.sx (flat.get w r flat.sx + flat.get w r flat.vx * h);
+    flat.put w r flat.sy (flat.get w r flat.sy + flat.get w r flat.vy * h);
+    flat.put w r flat.sw (flat.get w r flat.sw + flat.get w r flat.vw * h);
+    drift w (k + 1) end h
+  )
+  | _ _ _ _ -> ()
+
+// A body at rest does not move in the end, so the last gaps count from where it is.
+let hold_still : mut (array u32 flat_words) -> u32 -> u32 -> () / (state, diverge) :=
+  | w _ _ when flat.word w 0 flat.resting = 0 -> ()
+  | w k end when k < end -> (
+    let i := flat.word w flat.active k;
+    match flat_rest.dozes w i with
+      | true  -> (
+        flat.put w (flat.hot i) flat.sx 0.0;
+        flat.put w (flat.hot i) flat.sy 0.0;
+        flat.put w (flat.hot i) flat.sw 0.0
+      )
+      | false -> ();
+    hold_still w (k + 1) end
+  )
+  | _ _ _ -> ()
+
+let settle_all
+    : mut (array u32 flat_words) -> mut (array u32 pair_words) -> u32 -> u32 -> u32
+    -> f32 -> () / (state, diverge) :=
+  | w c k end first rate when k < end -> (
+    let r := pair.word c pair.todo k;
+    flat_solver.settle w c r first rate;
+    match pair.get c r pair.bounce > 0.0 with
+      | true  -> flat_solver.remember c r
+      | false -> ();
+    settle_all w c (k + 1) end first rate
+  )
+  | _ _ _ _ _ _ -> ()
+
+let rebound_all
+    : mut (array u32 flat_words) -> mut (array u32 pair_words) -> u32 -> u32
+    -> () / (state, diverge) :=
+  | w c k end when k < end -> (
+    let r := pair.word c pair.todo k;
+    match pair.get c r pair.bounce > 0.0 with
+      | true  -> (
+        flat_solver.rebound w c r r;
+        flat_solver.rebound w c r (r + 1)
+      )
+      | false -> ();
+    rebound_all w c (k + 1) end
+  )
+  | _ _ _ _ -> ()
+
+let finish : mut (array u32 flat_words) -> u32 -> u32 -> () / (state, diverge) :=
+  | w k end when k < end -> (
+    let i := flat.word w flat.active k;
+    match flat_rest.dozes w i with
+      | true  -> lean w i
+      | false -> finish_body w i;
+    finish w (k + 1) end
+  )
+  | _ _ _ -> ()
+
+// A body at rest wakes if it is held in another way than when it went to rest.
+let lean : mut (array u32 flat_words) -> u32 -> () / state :=
+  | w i -> (
+    let r := flat.hot i;
+    let q := flat.cold i;
+    flat.set w q flat.knocked 0;
+    flat_rest.absorb w r;
+    let dx := flat.get w r flat.hx - flat.get w q flat.kept_x;
+    let dy := flat.get w r flat.hy - flat.get w q flat.kept_y;
+    let dw := flat.get w r flat.hw - flat.get w q flat.kept_w;
+    match dx * dx + dy * dy + dw * dw < flat.get w q flat.bear with
+      | true  -> ()
+      | false -> flat_rest.rouse w i
+  )
+
+let finish_body : mut (array u32 flat_words) -> u32 -> () / state :=
+  | w i -> (
+    let r := flat.hot i;
+    let q := flat.cold i;
+    let time := flat.get w 0 flat.time;
+    flat.put w r flat.hx (flat.get w r flat.vx - flat.get w r flat.bx);
+    flat.put w r flat.hy (flat.get w r flat.vy - flat.get w r flat.by);
+    flat.put w r flat.hw (flat.get w r flat.vw - flat.get w r flat.bw);
+    match flat.word w 0 flat.rests with
+      | 0 -> ()
+      | _ -> calm w i (1.0 / time);
+    advance w r q;
+    foresee w i time;
+    match flat.word w r flat.awake with
+      | 0 -> flat_rest.halt w r
+      | _ -> (match leaves w r q time with
+        | true  -> move w i
+        | false -> ()
+      )
+  )
+
+// Say where a body will be after a step, and how far its corners may turn until then. A
+// corner is at most √3 radii of gyration away from the middle.
+let {pub} foresee : mut (array u32 flat_words) -> u32 -> f32 -> () / state :=
+  | w i time -> (
+    let r := flat.cold i;
+    let h := flat.hot i;
+    let turn := real.magnitude (flat.get w h flat.vw) * 1.7320508 * time;
+    flat.put w r flat.next_x (flat.get w r flat.x + flat.get w h flat.vx * time);
+    flat.put w r flat.next_y (flat.get w r flat.y + flat.get w h flat.vy * time);
+    flat.put w r flat.turning (flat.get w r flat.turned + turn)
+  )
+
+// Count the steps in which a body was slow at each corner, both at the end and on its
+// way.
+let calm : mut (array u32 flat_words) -> u32 -> f32 -> () / state :=
+  | w i rate -> (
+    let r := flat.hot i;
+    let q := flat.cold i;
+    let vx := flat.get w r flat.vx;
+    let vy := flat.get w r flat.vy;
+    let vw := flat.get w r flat.vw;
+    let sx := flat.get w r flat.sx;
+    let sy := flat.get w r flat.sy;
+    let sw := flat.get w r flat.sw;
+    let speed := vx * vx + vy * vy + 3.0 * vw * vw;
+    let travel := (sx * sx + sy * sy + 3.0 * sw * sw) * 0.25 * rate * rate;
+    let limit := flat_rest.calm_speed * flat_rest.calm_speed;
+    let n := flat.word w q flat.quiet + 1;
+    match real.most speed travel < limit with
+      | false -> flat.set w q flat.quiet 0
+      | true  -> (match n < flat_rest.calm_steps with
+        | true  -> flat.set w q flat.quiet n
+        | false -> lie_down w i speed
+      )
+  )
+
+let lie_down : mut (array u32 flat_words) -> u32 -> f32 -> () / state :=
+  | w i _ when flat.word w (flat.hot i) flat.awake > 1 -> ()
+  | w i _ when flat.get w (flat.hot i) flat.mass > 0.0 -> (
+    let r := flat.hot i;
+    let q := flat.cold i;
+    flat.set w r flat.awake 0;
+    flat.put w r flat.answer (flat.get w r flat.mass * flat_rest.doze);
+    flat.put w r flat.vx 0.0;
+    flat.put w r flat.vy 0.0;
+    flat.put w r flat.vw 0.0;
+    flat.set w q flat.kept_x (flat.word w r flat.hx);
+    flat.set w q flat.kept_y (flat.word w r flat.hy);
+    flat.set w q flat.kept_w (flat.word w r flat.hw);
+    flat.set w 0 flat.resting (flat.word w 0 flat.resting + 1);
+    flat.set w 0 flat.stirred 1
+  )
+  | w i speed when speed > 0.0 -> ()
+  | w i _ -> flat.set w (flat.hot i) flat.awake 0
+
+// Move the pose. Two terms of the sine are enough below half a radian.
+let advance : mut (array u32 flat_words) -> u32 -> u32 -> () / state :=
+  | w r q -> (
+    let way := flat.get w r flat.sw;
+    let turn := way * flat.get w q flat.gyration;
+    let (c, s) := short_turn turn;
+    let c0 := flat.get w q flat.cosine;
+    let s0 := flat.get w q flat.sine;
+    let c1 := c0 * c - s0 * s;
+    let s1 := s0 * c + c0 * s;
+    let per := 1.5 - 0.5 * (c1 * c1 + s1 * s1);
+    flat.put w q flat.cosine (c1 * per);
+    flat.put w q flat.sine (s1 * per);
+    flat.put w q flat.x (flat.get w q flat.x + flat.get w r flat.sx);
+    flat.put w q flat.y (flat.get w q flat.y + flat.get w r flat.sy);
+    flat.put w q flat.turned (flat.get w q flat.turned + real.magnitude way * 1.7320508)
+  )
+
+let short_turn : f32 -> (f32, f32) :=
+  | x when x * x > 0.25 -> real.turn x
+  | x -> (
+    let z := x * x;
+    (1.0 + z * (z * 0.041666667 - 0.5), x * (1.0 - z * 0.16666667))
+  )
+
+// Whether the way of the next step leads out of the fat box.
+let leaves : ref (array u32 flat_words) -> u32 -> u32 -> f32 -> bool :=
+  | w r q time -> (
+    let c := real.magnitude (flat.get w q flat.cosine);
+    let s := real.magnitude (flat.get w q flat.sine);
+    let wide := flat.get w q flat.wide;
+    let tall := flat.get w q flat.tall;
+    let round := flat.get w q flat.radius;
+    let ex := c * wide + s * tall + round;
+    let ey := s * wide + c * tall + round;
+    let x := flat.get w q flat.x;
+    let y := flat.get w q flat.y;
+    let sx := flat.get w r flat.vx * time;
+    let sy := flat.get w r flat.vy * time;
+    match () with
+      | _ when x - ex + real.least sx 0.0 < flat.get w q flat.fat -> true
+      | _ when y - ey + real.least sy 0.0 < flat.get w q (flat.fat + 1) -> true
+      | _ when x + ex + real.most sx 0.0 > flat.get w q (flat.fat + 2) -> true
+      | _ when y + ey + real.most sy 0.0 > flat.get w q (flat.fat + 3) -> true
+      | _ -> false
+  )
+
+// Put a body on the list of those that need a new box.
+let {pub} move : mut (array u32 flat_words) -> u32 -> () / state :=
+  | w i when flat.word w (flat.cold i) flat.fresh = 0 -> (
+    let k := flat.word w 0 flat.moves;
+    flat.set w (flat.cold i) flat.fresh 1;
+    flat.set w flat.moved k i;
+    flat.set w 0 flat.moves (k + 1);
+    flat.set w 0 flat.still 0
+  )
+  | _ _ -> ()
+
+// The world stands still once all its bodies are at rest and their loads are known.
+let settle_down : mut (array u32 flat_words) -> () / (state, diverge) :=
+  | w when (flat.word w 0 flat.moves = 0) ∧ (flat.word w 0 flat.stirred = 0) ->
+    (match any_awake w 1 (flat.word w 0 flat.bodies) with
+      | true  -> ()
+      | false -> flat.set w 0 flat.still 1
+    )
+  | _ -> ()
+
+let any_awake : ref (array u32 flat_words) -> u32 -> u32 -> bool / diverge :=
+  | w i last -> (match () with
+    | _ when i ≤ last -> (match flat.word w (flat.hot i) flat.awake with
+      | 0 -> any_awake w (i + 1) last
+      | _ -> true
+    )
+    | _ -> false
+  )
+
+let env.module := env.flat_step

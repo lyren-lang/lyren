@@ -1,0 +1,287 @@
+// Bodies that are still go to rest one by one, as piles seldom move as a whole. A body
+// at rest answers an impulse with a small part of its speed. So it holds what lies on
+// it almost as a floor does, and its speed after a step tells the sum of the impulses.
+let env.flat
+let env.flat.(flat_words)
+let env.flat_shape
+let env.pair
+let env.pair.(pair_words)
+
+// The part of its answer that a body keeps at rest.
+let {pub} doze : f32 := 0x1p-6
+
+let {pub} undoze : f32 := 0x1p6
+
+// A corner slower than this for so many steps is still. Box2D has the same numbers.
+let {pub} calm_speed : f32 := 0.05
+
+let {pub} calm_steps : u32 := 30
+
+// How many contacts a hard hit goes along within one step.
+let rounds : u32 := 6
+
+// Sum what each body carries, after some of them woke or went to rest. A body at rest
+// wakes when the impulses on it change by a tenth of that.
+let {pub} weigh
+    : mut (array u32 flat_words) -> ref (array u32 pair_words)
+    -> () / (state, diverge) :=
+  | w c -> (match () with
+    | _ when flat.word w 0 flat.stirred = 1 -> (
+      let count := flat.word w 0 flat.bodies;
+      flat.set w 0 flat.stirred 0;
+      unload w 1 count;
+      load_all w c 0 (flat.word w 0 flat.contacts);
+      judge w 1 count
+    )
+    | _ -> ()
+  )
+
+let unload : mut (array u32 flat_words) -> u32 -> u32 -> () / (state, diverge) :=
+  | w i last when i ≤ last -> (
+    flat.put w (flat.cold i) flat.load 0.0;
+    unload w (i + 1) last
+  )
+  | _ _ _ -> ()
+
+let load_all
+    : mut (array u32 flat_words) -> ref (array u32 pair_words) -> u32 -> u32
+    -> () / (state, diverge) :=
+  | w c k end -> (match () with
+    | _ when k < end -> (
+      let r := pair.at k;
+      let push := pair.get c r pair.push + pair.get c (r + 1) pair.push;
+      let a := flat.cold (pair.word c r pair.a);
+      let b := flat.cold (pair.word c r pair.b);
+      flat.put w a flat.load (flat.get w a flat.load + push);
+      flat.put w b flat.load (flat.get w b flat.load + push);
+      load_all w c (k + 1) end
+    )
+    | _ -> ()
+  )
+
+let judge : mut (array u32 flat_words) -> u32 -> u32 -> () / (state, diverge) :=
+  | w i last when i ≤ last -> (
+    let r := flat.cold i;
+    let slack := calm_speed * 0.25
+      + flat.get w r flat.load * flat.get w (flat.hot i) flat.mass * 0.1;
+    flat.put w r flat.bear (slack * slack);
+    judge w (i + 1) last
+  )
+  | _ _ _ -> ()
+
+// Note that a contact hit bodies at rest (1), or that they lost a support (8). Support
+// alone goes no further than its two bodies, so its number lies behind all rounds.
+let {pub} knock : mut (array u32 flat_words) -> u32 -> u32 -> u32 -> () / state :=
+  | w a b found when flat.word w 0 flat.resting > 0 ∧ found > 1 -> (
+    let round := match found & 2 with
+      | 0 -> 8
+      | _ -> 1;
+    mark w a round;
+    mark w b round
+  )
+  | _ _ _ _ -> ()
+
+let mark : mut (array u32 flat_words) -> u32 -> u32 -> () / state :=
+  | w i round when dozes w i ∧ ¬ knocked_in w i 1 -> (
+    flat.set w (flat.cold i) flat.knocked round;
+    flat.set w 0 flat.knocks 1
+  )
+  | _ _ _ -> ()
+
+let {pub} knocked_in : ref (array u32 flat_words) -> u32 -> u32 -> bool :=
+  | w i round -> decide_bool (flat.word w (flat.cold i) flat.knocked = round)
+
+// Whether a body that can move is at rest.
+let {pub} dozes : ref (array u32 flat_words) -> u32 -> bool :=
+  | w i -> (match () with
+    | _ when flat.word w (flat.hot i) flat.awake = 0 -> flat.moves_at w (flat.hot i)
+    | _ -> false
+  )
+
+// Wake the bodies that were hit, then those that touch them, and so on. They join the
+// step that is under way, and so do their contacts.
+let {pub} spread
+    : mut (array u32 flat_words) -> mut (array u32 pair_words) -> f32 -> f32
+    -> () / (state, diverge) :=
+  | w c gx gy when flat.word w 0 flat.knocks = 1 -> (
+    let count := flat.word w 0 flat.bodies;
+    let contacts := flat.word w 0 flat.contacts;
+    flat.set w 0 flat.knocks 0;
+    absorb_all w 1 count;
+    rouse_marked w 1 count;
+    rounds_from w c 1 contacts;
+    lift_all w 1 count gx gy;
+    weigh w c;
+    join_all w c 0 contacts;
+    unmark w 1 count
+  )
+  | _ _ _ _ -> ()
+
+let absorb_all : mut (array u32 flat_words) -> u32 -> u32 -> () / (state, diverge) :=
+  | w i last when i ≤ last -> (
+    match dozes w i with
+      | true  -> absorb w (flat.hot i)
+      | false -> ();
+    absorb_all w (i + 1) last
+  )
+  | _ _ _ -> ()
+
+// Move what the contacts have given to a body at rest into its hold.
+let {pub} absorb : mut (array u32 flat_words) -> u32 -> () / state :=
+  | w r -> (
+    let gx := (flat.get w r flat.vx - flat.get w r flat.bx) * undoze;
+    let gy := (flat.get w r flat.vy - flat.get w r flat.by) * undoze;
+    let gw := (flat.get w r flat.vw - flat.get w r flat.bw) * undoze;
+    flat.put w r flat.hx (flat.get w r flat.hx + gx);
+    flat.put w r flat.hy (flat.get w r flat.hy + gy);
+    flat.put w r flat.hw (flat.get w r flat.hw + gw);
+    halt w r
+  )
+
+// A body at rest has no speed and no way behind it.
+let {pub} halt : mut (array u32 flat_words) -> u32 -> () / state :=
+  | w r -> (
+    flat.put w r flat.vx 0.0;
+    flat.put w r flat.vy 0.0;
+    flat.put w r flat.vw 0.0;
+    flat.put w r flat.sx 0.0;
+    flat.put w r flat.sy 0.0;
+    flat.put w r flat.sw 0.0;
+    flat.put w r flat.bx 0.0;
+    flat.put w r flat.by 0.0;
+    flat.put w r flat.bw 0.0;
+    flat.put w r flat.pull 0.0
+  )
+
+let rouse_marked : mut (array u32 flat_words) -> u32 -> u32 -> () / (state, diverge) :=
+  | w i last when i ≤ last -> (
+    match flat.word w (flat.cold i) flat.knocked with
+      | 0 -> ()
+      | _ -> rouse w i;
+    rouse_marked w (i + 1) last
+  )
+  | _ _ _ -> ()
+
+let {pub} rouse : mut (array u32 flat_words) -> u32 -> () / state :=
+  | w i when dozes w i -> (
+    let r := flat.hot i;
+    flat.set w (flat.cold i) flat.quiet 0;
+    flat.set w r flat.awake 1;
+    flat.put w r flat.answer (flat.get w r flat.mass);
+    flat.set w 0 flat.resting (flat.word w 0 flat.resting - 1);
+    flat.set w 0 flat.stirred 1
+  )
+  | w i -> flat.set w (flat.cold i) flat.quiet 0
+
+let rounds_from
+    : mut (array u32 flat_words) -> ref (array u32 pair_words) -> u32 -> u32
+    -> () / (state, diverge) :=
+  | w c round end -> (match () with
+    | _ when round ≤ rounds -> (match pass_on w c round 0 end 0 with
+      | 0 -> ()
+      | _ -> rounds_from w c (round + 1) end
+    )
+    | _ -> ()
+  )
+
+// How many bodies this round woke.
+let pass_on
+    : mut (array u32 flat_words) -> ref (array u32 pair_words) -> u32 -> u32 -> u32
+    -> u32 -> u32 / (state, diverge) :=
+  | w c round k end woke -> (match () with
+    | _ when k < end -> (
+      let r := pair.at k;
+      let a := pair.word c r pair.a;
+      let b := pair.word c r pair.b;
+      let n := reach w a b round + reach w b a round;
+      pass_on w c round (k + 1) end (woke + n)
+    )
+    | _ -> woke
+  )
+
+let reach : mut (array u32 flat_words) -> u32 -> u32 -> u32 -> u32 / state :=
+  | w from to round when knocked_in w from round ∧ dozes w to -> (
+    flat.set w (flat.cold to) flat.knocked (round + 1);
+    rouse w to;
+    1
+  )
+  | _ _ _ _ -> 0
+
+let lift_all
+    : mut (array u32 flat_words) -> u32 -> u32 -> f32 -> f32 -> () / (state, diverge) :=
+  | w i last gx gy when i ≤ last -> (
+    match flat.word w (flat.cold i) flat.knocked with
+      | 0 -> ()
+      | _ -> lift w (flat.hot i) gx gy true;
+    lift_all w (i + 1) last gx gy
+  )
+  | _ _ _ _ _ -> ()
+
+// Start the step of a body: gravity, then what held it in the last step.
+let {pub} lift
+    : mut (array u32 flat_words) -> u32 -> f32 -> f32 -> bool -> () / state :=
+  | w r gx gy held -> (
+    let vx := flat.get w r flat.vx + gx;
+    let vy := flat.get w r flat.vy + gy;
+    let vw := flat.get w r flat.vw;
+    flat.put w r flat.bx vx;
+    flat.put w r flat.by vy;
+    flat.put w r flat.bw vw;
+    flat.put w r flat.pull 1.0;
+    flat.put w r flat.sx 0.0;
+    flat.put w r flat.sy 0.0;
+    flat.put w r flat.sw 0.0;
+    match held with
+      | true  -> (
+        flat.put w r flat.vx (vx + flat.get w r flat.hx);
+        flat.put w r flat.vy (vy + flat.get w r flat.hy);
+        flat.put w r flat.vw (vw + flat.get w r flat.hw)
+      )
+      | false -> (
+        flat.put w r flat.vx vx;
+        flat.put w r flat.vy vy
+      )
+  )
+
+// A contact without a body that was awake before has not been looked at in this step.
+let join_all
+    : mut (array u32 flat_words) -> mut (array u32 pair_words) -> u32 -> u32
+    -> () / (state, diverge) :=
+  | w c k end when k < end -> (
+    let r := pair.at k;
+    let a := pair.word c r pair.a;
+    let b := pair.word c r pair.b;
+    match (early w a, early w b, late w a, late w b) with
+      | (false, false, true, _) -> (
+        let _ := flat_shape.meet w c r;
+        ()
+      )
+      | (false, false, _, true) -> (
+        let _ := flat_shape.meet w c r;
+        ()
+      )
+      | _ -> ();
+    join_all w c (k + 1) end
+  )
+  | _ _ _ _ -> ()
+
+let early : ref (array u32 flat_words) -> u32 -> bool :=
+  | w i -> (match () with
+    | _ when flat.word w (flat.hot i) flat.awake > 0 ∧ knocked_in w i 0 -> true
+    | _ -> false
+  )
+
+let late : ref (array u32 flat_words) -> u32 -> bool :=
+  | w i -> (match () with
+    | _ when flat.word w (flat.cold i) flat.knocked > 0 -> true
+    | _ -> false
+  )
+
+let unmark : mut (array u32 flat_words) -> u32 -> u32 -> () / (state, diverge) :=
+  | w i last when i ≤ last -> (
+    flat.set w (flat.cold i) flat.knocked 0;
+    unmark w (i + 1) last
+  )
+  | _ _ _ -> ()
+
+let env.module := env.flat_rest

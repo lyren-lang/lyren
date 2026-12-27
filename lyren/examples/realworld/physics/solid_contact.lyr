@@ -1,0 +1,433 @@
+// From the points of a contact to the numbers that the solver reads. The points lie on
+// a plane, so three numbers place the plane and two more place each point on it.
+let env.patch
+let env.patch.(patch_words)
+let env.real
+let env.solid
+let env.solid.(solid_words)
+let env.solid_solver
+let env.space.(add, axpy, cross, dot, into, m3, mul, scale, sub, v3, vec)
+
+// How far apart boxes may be while they still count as touching.
+let {pub} slop : f32 := 0.005
+
+// Columns of a chosen point: where it is from a along both tangents, its gap, whether
+// it counts, as 1 or 0. The free point 3 of a contact with four gives way to a swap.
+let {pub} spot_x : u32 := 0
+
+let {pub} spot_y : u32 := 1
+
+let {pub} spot_z : u32 := 2
+
+let {pub} spot_on : u32 := 3
+
+let {pub} choose
+    : mut (array u32 patch_words) -> u32 -> f32 -> f32 -> f32 -> f32 -> () / state :=
+  | c k x y z on -> (
+    patch.put c (patch.chosen k) spot_x x;
+    patch.put c (patch.chosen k) spot_y y;
+    patch.put c (patch.chosen k) spot_z z;
+    patch.put c (patch.chosen k) spot_on on
+  )
+
+// The tangents for a normal. They follow the last ones, so friction keeps its direction
+// when another body has the face.
+let {pub} tangents : ref (array u32 patch_words) -> u32 -> v3 -> m3 :=
+  | c r n -> (
+    let old := patch.load3 c r patch.side;
+    let raw := matching n old (dot (patch.load3 c r patch.normal) n);
+    let flat := axpy (0.0 - dot n raw) n raw;
+    let per := 1.0 / real.root (real.most (dot flat flat) 1.0e-12);
+    let side := scale per flat;
+    m3 (x := n, y := side, z := cross n side)
+  )
+
+let matching : v3 -> v3 -> f32 -> v3 :=
+  | _ old same when same > 0.9 -> old
+  | n _ _ when real.magnitude n.x < 0.7 -> vec 0.0 n.z (0.0 - n.y)
+  | n _ _ -> vec (0.0 - n.z) 0.0 n.x
+
+// What one body yields to unit impulses at the middle of the points: a push and turns
+// around both tangents, then friction along them and around the normal.
+let yield := (
+  nn : f32, n1 : f32, n2 : f32, q11 : f32, q12 : f32, q22 : f32,
+  c1 : v3, c2 : v3, cn : v3,
+  f11 : f32, f12 : f32, f1n : f32, f22 : f32, f2n : f32, fnn : f32,
+)
+
+// Write the contact from its chosen points, with the axes of the plane and the height
+// of their middle above a. The answer has 1, then 2 for a hard hit and 4 for a lost
+// support.
+let {pub} shape
+    : mut (array u32 solid_words) -> mut (array u32 patch_words) -> u32 -> m3 -> f32
+    -> u32 -> f32 -> u32 / state :=
+  | w c r plane height points speed -> (
+    let a := patch.word c r patch.a;
+    let b := patch.word c r patch.b;
+    let p := solid.cold a;
+    let q := solid.cold b;
+    untangle c points;
+    let share := 1.0 / real.of (counted c points);
+    let cx := average c spot_x points * share;
+    let cy := average c spot_y points * share;
+    let d := sub (solid.load3 w q solid.place) (solid.load3 w p solid.place);
+    let arm_a := vec height cx cy;
+    let arm_b := sub arm_a (into plane d);
+    let old := solid_solver.pressure c r;
+    let lever := centre c points cx cy * share;
+    let by_b := solid.moves_at w (solid.hot b);
+    let was := seen_from by_b (patch.load3 c r patch.arm_a)
+      (patch.load3 c r patch.arm_b);
+    warm c r points plane.x (sub (seen_from by_b arm_a arm_b) was) lever;
+    let ta := turned_by w p plane;
+    let tb := turned_by w q plane;
+    let k := both (give (solid.get w (solid.hot a) solid.mass) ta arm_a)
+      (give (solid.get w (solid.hot b) solid.mass) tb arm_b);
+    patch.set c r patch.points points;
+    write_points c r points k;
+    write_grip c r points k;
+    patch.save3 c r patch.normal plane.x;
+    patch.save3 c r patch.side plane.y;
+    patch.save3 c r patch.axis_a ta.x;
+    patch.save3 c r patch.turn_a ta.y;
+    patch.save3 c r (patch.turn_a + 3) ta.z;
+    patch.save3 c r patch.axis_b tb.x;
+    patch.save3 c r patch.turn_b tb.y;
+    patch.save3 c r (patch.turn_b + 3) tb.z;
+    patch.save3 c r patch.arm_a arm_a;
+    patch.save3 c r patch.arm_b arm_b;
+    patch.save3 c r patch.drag k.c1;
+    patch.save3 c r (patch.drag + 3) k.c2;
+    patch.save3 c r (patch.drag + 6) k.cn;
+    patch.put c r patch.lever lever;
+    patch.save3 c r patch.slid (vec 0.0 0.0 0.0);
+    patch.save3 c r patch.risen (vec 0.0 0.0 0.0);
+    impact w c r (solid.hot a) (solid.hot b);
+    solid_solver.apply w c r 1.0;
+    1 + struck speed + slack (solid_solver.pressure c r) old
+  )
+
+let both : yield -> yield -> yield :=
+  | p q -> yield (
+    nn := p.nn + q.nn,
+    n1 := p.n1 + q.n1,
+    n2 := p.n2 + q.n2,
+    q11 := p.q11 + q.q11,
+    q12 := p.q12 + q.q12,
+    q22 := p.q22 + q.q22,
+    c1 := add p.c1 q.c1,
+    c2 := add p.c2 q.c2,
+    cn := add p.cn q.cn,
+    f11 := p.f11 + q.f11,
+    f12 := p.f12 + q.f12,
+    f1n := p.f1n + q.f1n,
+    f22 := p.f22 + q.f22,
+    f2n := p.f2n + q.f2n,
+    fnn := p.fnn + q.fnn,
+  )
+
+let give : f32 -> m3 -> v3 -> yield :=
+  | m turn r -> (
+    let gnn := m * dot turn.x turn.x;
+    let gn1 := m * dot turn.x turn.y;
+    let gn2 := m * dot turn.x turn.z;
+    let g11 := m * dot turn.y turn.y;
+    let g12 := m * dot turn.y turn.z;
+    let g22 := m * dot turn.z turn.z;
+    let en := gn1 * r.z - gn2 * r.y;
+    let e1 := g11 * r.z - g12 * r.y;
+    let e2 := g12 * r.z - g22 * r.y;
+    let pn := gn2 * r.x - gnn * r.z;
+    let p1 := g12 * r.x - gn1 * r.z;
+    let p2 := g22 * r.x - gn2 * r.z;
+    let qn := gnn * r.y - gn1 * r.x;
+    let q1 := gn1 * r.y - g11 * r.x;
+    let q2 := gn2 * r.y - g12 * r.x;
+    yield (
+      nn := m - e2 * r.y + e1 * r.z,
+      n1 := e1,
+      n2 := e2,
+      q11 := g11,
+      q12 := g12,
+      q22 := g22,
+      c1 := vec (e2 * r.x - en * r.z) p1 p2,
+      c2 := vec (en * r.y - e1 * r.x) q1 q2,
+      cn := vec en gn1 gn2,
+      f11 := m - pn * r.z + p2 * r.x,
+      f12 := pn * r.y - p1 * r.x,
+      f1n := pn,
+      f22 := m - q1 * r.x + qn * r.y,
+      f2n := qn,
+      fnn := gnn,
+    )
+  )
+
+// The plane seen from a body, where each part counts by the radius of gyration.
+let turned_by : ref (array u32 solid_words) -> u32 -> m3 -> m3 :=
+  | w row plane -> (
+    let own := solid.frame w row;
+    let per := solid.load3 w row solid.gyration;
+    m3 (
+      x := mul per (into own plane.x),
+      y := mul per (into own plane.y),
+      z := mul per (into own plane.z),
+    )
+  )
+
+// Points 0 and 2 are solved without a look at each other, and so are 1 and 3. Two
+// points close to each other must not be such a pair, so points 2 and 3 may change
+// places.
+let untangle : mut (array u32 patch_words) -> u32 -> () / state :=
+  | c 4 when spot c 3 spot_on > 0.0 ∧ apart c 0 2 < apart c 0 3 * 0.8 -> (
+    swap c spot_x;
+    swap c spot_y;
+    swap c spot_z
+  )
+  | _ _ -> ()
+
+let spot : ref (array u32 patch_words) -> u32 -> u32 -> f32 :=
+  | c k column -> patch.get c (patch.chosen k) column
+
+let apart : ref (array u32 patch_words) -> u32 -> u32 -> f32 :=
+  | c i j -> (
+    let dx := spot c i spot_x - spot c j spot_x;
+    let dy := spot c i spot_y - spot c j spot_y;
+    dx * dx + dy * dy
+  )
+
+let swap : mut (array u32 patch_words) -> u32 -> () / state :=
+  | c k -> (
+    let one := patch.word c (patch.chosen 2) k;
+    let two := patch.word c (patch.chosen 3) k;
+    patch.set c (patch.chosen 2) k two;
+    patch.set c (patch.chosen 3) k one
+  )
+
+let counted : ref (array u32 patch_words) -> u32 -> u32 :=
+  | c points -> (match points with
+    | 1 -> 1
+    | _ -> real.nearest (spot c 0 spot_on + spot c 1 spot_on + spot c 2 spot_on
+      + spot c 3 spot_on)
+  )
+
+let average : ref (array u32 patch_words) -> u32 -> u32 -> f32 :=
+  | c k points -> (match points with
+    | 1 -> spot c 0 k
+    | _ -> spot c 0 k * spot c 0 spot_on + spot c 1 k * spot c 1 spot_on
+      + spot c 2 k * spot c 2 spot_on + spot c 3 k * spot c 3 spot_on
+  )
+
+// Move the points around their middle and sum how far they are from it.
+let centre : mut (array u32 patch_words) -> u32 -> f32 -> f32 -> f32 / state :=
+  | c 1 _ _ -> (
+    patch.put c (patch.chosen 0) spot_x 0.0;
+    patch.put c (patch.chosen 0) spot_y 0.0;
+    0.0
+  )
+  | c _ cx cy -> centre_point c 0 cx cy + centre_point c 1 cx cy
+    + centre_point c 2 cx cy + centre_point c 3 cx cy
+
+let centre_point : mut (array u32 patch_words) -> u32 -> f32 -> f32 -> f32 / state :=
+  | c k cx cy -> (
+    let on := spot c k spot_on;
+    let x := (spot c k spot_x - cx) * on;
+    let y := (spot c k spot_y - cy) * on;
+    patch.put c (patch.chosen k) spot_x x;
+    patch.put c (patch.chosen k) spot_y y;
+    real.root (x * x + y * y)
+  )
+
+let seen_from : bool -> v3 -> v3 -> v3 :=
+  | true _ q  -> q
+  | false p _ -> p
+
+// Find the old impulse of each point. It is the one of an old point at almost the same
+// place, as the body that moves sees it.
+let warm : mut (array u32 patch_words) -> u32 -> u32 -> v3 -> v3 -> f32 -> () / state :=
+  | c r points n moved lever -> (
+    let same := below 0.9 (dot (patch.load3 c r patch.normal) n);
+    let near := lever * 0.25 + slop * 4.0;
+    let dx := moved.y;
+    let dy := moved.z;
+    let one := held c r same (near * near) dx dy 0 0;
+    let (two, three, four) := match points with
+      | 1 -> (0.0, 0.0, 0.0)
+      | _ -> (
+        held c r same (near * near) dx dy 1 1,
+        held c r same (near * near) dx dy 2 3,
+        held c r same (near * near) dx dy 3 2,
+      );
+    patch.put c r patch.push one;
+    patch.put c r (patch.push + 1) two;
+    patch.put c r (patch.push + 2) three;
+    patch.put c r (patch.push + 3) four;
+    match same with
+      | true  -> ()
+      | false -> patch.save3 c r patch.rub (vec 0.0 0.0 0.0)
+  )
+
+let below : f32 -> f32 -> bool :=
+  | x y when x < y -> true
+  | _ _            -> false
+
+let held
+    : ref (array u32 patch_words) -> u32 -> bool -> f32 -> f32 -> f32 -> u32 -> u32
+    -> f32 :=
+  | c r same near dx dy k other -> (match same with
+    | false -> 0.0
+    | true when spot c k spot_on ≤ 0.0 -> 0.0
+    | true when beside c r dx dy k k < near     -> patch.get c r (patch.push + k)
+    | true when beside c r dx dy k other < near -> patch.get c r (patch.push + other)
+    | true -> 0.0
+  )
+
+let beside : ref (array u32 patch_words) -> u32 -> f32 -> f32 -> u32 -> u32 -> f32 :=
+  | c r dx dy k old -> (
+    let x := dx + spot c k spot_x - patch.get c r (patch.across + old);
+    let y := dy + spot c k spot_y - patch.get c r (patch.along + old);
+    x * x + y * y
+  )
+
+// What an impulse at a point changes at the middle: the speed along the normal and both
+// turns.
+let echo := (n : f32, t1 : f32, t2 : f32)
+
+let write_points : mut (array u32 patch_words) -> u32 -> u32 -> yield -> () / state :=
+  | c r 1 k -> (
+    write_point c r 0 0.0 0.0;
+    patch.put c r patch.mass (1.0 / k.nn)
+  )
+  | c r _ k -> (
+    let x0 := spot c 0 spot_x;
+    let y0 := spot c 0 spot_y;
+    let x1 := spot c 1 spot_x;
+    let y1 := spot c 1 spot_y;
+    let x2 := spot c 2 spot_x;
+    let y2 := spot c 2 spot_y;
+    let x3 := spot c 3 spot_x;
+    let y3 := spot c 3 spot_y;
+    let e0 := echo_of k x0 y0;
+    let e1 := echo_of k x1 y1;
+    let e2 := echo_of k x2 y2;
+    let e3 := echo_of k x3 y3;
+    write_point c r 0 x0 y0;
+    write_point c r 1 x1 y1;
+    write_point c r 2 x2 y2;
+    write_point c r 3 x3 y3;
+    let even := beside_on c 0 2 (echo_at e0 x2 y2);
+    let odd := beside_on c 1 3 (echo_at e1 x3 y3);
+    patch.put c r patch.mass (share_of c 0 (echo_at e0 x0 y0) even);
+    patch.put c r (patch.mass + 1) (share_of c 1 (echo_at e1 x1 y1) odd);
+    patch.put c r (patch.mass + 2) (share_of c 2 (echo_at e2 x2 y2) even);
+    patch.put c r (patch.mass + 3) (share_of c 3 (echo_at e3 x3 y3) odd);
+    patch.put c r patch.cross (echo_at e0 x1 y1);
+    patch.put c r (patch.cross + 1) (echo_at e0 x3 y3);
+    patch.put c r (patch.cross + 2) (echo_at e2 x1 y1);
+    patch.put c r (patch.cross + 3) (echo_at e2 x3 y3)
+  )
+
+// The same change at another point.
+let echo_at : echo -> f32 -> f32 -> f32 :=
+  | e x y -> y * e.t1 - x * e.t2 + e.n
+
+let echo_of : yield -> f32 -> f32 -> echo :=
+  | k x y -> echo (
+    n := k.n1 * y - k.n2 * x + k.nn,
+    t1 := k.q11 * y - k.q12 * x + k.n1,
+    t2 := k.q12 * y - k.q22 * x + k.n2,
+  )
+
+let write_point
+    : mut (array u32 patch_words) -> u32 -> u32 -> f32 -> f32 -> () / state :=
+  | c r k x y -> (
+    let z := spot c k spot_z;
+    patch.put c r (patch.across + k) x;
+    patch.put c r (patch.along + k) y;
+    patch.put c r (patch.gap + k) z;
+    patch.put c r (patch.start + k) z
+  )
+
+let beside_on : ref (array u32 patch_words) -> u32 -> u32 -> f32 -> f32 :=
+  | c i j k -> real.magnitude k * spot c i spot_on * spot c j spot_on
+
+// Two points that do not see each other would push too far together, the more so the
+// closer they are. So each of them counts as heavier.
+let share_of : ref (array u32 patch_words) -> u32 -> f32 -> f32 -> f32 :=
+  | c k own near -> (match () with
+    | _ when spot c k spot_on > 0.0 -> 1.0 / real.most own (0.65 * (own + near))
+    | _ -> 0.0
+  )
+
+// The inverse of what friction meets. One point cannot hold a twist.
+let write_grip : mut (array u32 patch_words) -> u32 -> u32 -> yield -> () / state :=
+  | c r 1 k -> (
+    let per := inverse (k.f11 * k.f22 - k.f12 * k.f12);
+    patch.put c r patch.grip (k.f22 * per);
+    patch.put c r (patch.grip + 1) (0.0 - k.f12 * per);
+    patch.put c r (patch.grip + 2) 0.0;
+    patch.put c r (patch.grip + 3) (k.f11 * per);
+    patch.put c r (patch.grip + 4) 0.0;
+    patch.put c r (patch.grip + 5) 0.0
+  )
+  | c r _ k -> (
+    let i11 := k.f22 * k.fnn - k.f2n * k.f2n;
+    let i12 := k.f1n * k.f2n - k.f12 * k.fnn;
+    let i1n := k.f12 * k.f2n - k.f22 * k.f1n;
+    let per := inverse (k.f11 * i11 + k.f12 * i12 + k.f1n * i1n);
+    patch.put c r patch.grip (i11 * per);
+    patch.put c r (patch.grip + 1) (i12 * per);
+    patch.put c r (patch.grip + 2) (i1n * per);
+    patch.put c r (patch.grip + 3) ((k.f11 * k.fnn - k.f1n * k.f1n) * per);
+    patch.put c r (patch.grip + 4) ((k.f12 * k.f1n - k.f11 * k.f2n) * per);
+    patch.put c r (patch.grip + 5) ((k.f11 * k.f22 - k.f12 * k.f12) * per)
+  )
+
+let inverse : f32 -> f32 :=
+  | k when k > 0.0 -> 1.0 / k
+  | _ -> 0.0
+
+// A contact that bounces keeps the speed of its points before the impact.
+let impact
+    : ref (array u32 solid_words) -> mut (array u32 patch_words) -> u32 -> u32 -> u32
+    -> () / state :=
+  | w c r a b -> (match () with
+    | _ when patch.get c r patch.bounce > 0.0 -> (
+      let v := solid_solver.meeting_of c r (solid.load3 w a solid.base)
+        (solid.load3 w a solid.base_spin) (solid.load3 w b solid.base)
+        (solid.load3 w b solid.base_spin);
+      patch.put c r patch.speed (solid_solver.at_point c r 0 v);
+      patch.put c r (patch.speed + 1) (solid_solver.at_point c r 1 v);
+      patch.put c r (patch.speed + 2) (solid_solver.at_point c r 2 v);
+      patch.put c r (patch.speed + 3) (solid_solver.at_point c r 3 v);
+      patch.put c r patch.peak 0.0;
+      patch.put c r (patch.peak + 1) 0.0;
+      patch.put c r (patch.peak + 2) 0.0;
+      patch.put c r (patch.peak + 3) 0.0
+    )
+    | _ -> ()
+  )
+
+// A hit faster than half a metre a second wakes what is connected to the bodies in the
+// same step.
+let struck : f32 -> u32 :=
+  | speed when speed > 0.5 -> 2
+  | _                      -> 0
+
+let slack : f32 -> f32 -> u32 :=
+  | new old when new < old * 0.5 -> 4
+  | _ _                          -> 0
+
+// No point is left. The impulses are out of the velocities already.
+let {pub} parted : mut (array u32 patch_words) -> u32 -> u32 / state :=
+  | c r -> (
+    let old := solid_solver.pressure c r;
+    patch.save3 c r patch.push (vec 0.0 0.0 0.0);
+    patch.put c r (patch.push + 3) 0.0;
+    patch.save3 c r patch.rub (vec 0.0 0.0 0.0);
+    patch.set c r patch.points 0;
+    match old > 0.0 with
+      | true  -> 4
+      | false -> 0
+  )
+
+let env.module := env.solid_contact

@@ -1,0 +1,382 @@
+// Which points two rounded boxes share. One shape is all there is: a box without a
+// radius, a circle without a size, a capsule without one of the two.
+let env.flat
+let env.flat.(flat_words)
+let env.flat_solver
+let env.pair
+let env.pair.(pair_words)
+let env.real
+
+// How far apart boxes may be while they still count as touching.
+let {pub} slop : f32 := 0.005
+
+// While a pair moved and turned less than this together, its contact keeps its shape.
+let reuse : f32 := 0.01
+
+// A hit faster than this wakes what is connected to the bodies in the same step.
+let knock_speed : f32 := 0.5
+
+// Bring the contact at row r up to date. The answer is 0 without a point, else 1, with
+// 2 more for a hard hit and 4 more where the bodies lost most of a support.
+let {pub} meet
+    : mut (array u32 flat_words) -> mut (array u32 pair_words) -> u32 -> u32 / state :=
+  | w c r -> (
+    let a := flat.cold (pair.word c r pair.a);
+    let b := flat.cold (pair.word c r pair.b);
+    let dx := flat.get w b flat.next_x - flat.get w a flat.next_x
+      - pair.get c r pair.seen_x;
+    let dy := flat.get w b flat.next_y - flat.get w a flat.next_y
+      - pair.get c r pair.seen_y;
+    let turned := flat.get w a flat.turning + flat.get w b flat.turning
+      - pair.get c r pair.seen;
+    match keeps (dx * dx + dy * dy) turned (pair.get c r pair.bounce) with
+      | true  -> again w c r
+      | false -> collide w c r a b
+  )
+
+let keeps : f32 -> f32 -> f32 -> bool :=
+  | far turned bounce when far ≤ reuse * reuse ∧ turned ≤ reuse ∧ bounce ≤ 0.0 -> true
+  | _ _ _ -> false
+
+let again
+    : mut (array u32 flat_words) -> mut (array u32 pair_words) -> u32 -> u32 / state :=
+  | w c r -> (
+    pair.set c r pair.start (pair.word c r pair.gap);
+    pair.set c (r + 1) pair.start (pair.word c (r + 1) pair.gap);
+    match flat.word w 0 flat.holding with
+      | 0 -> flat_solver.apply w c r 1.0
+      | _ -> ();
+    1
+  )
+
+// Look along the four sides of both boxes. The side with the largest gap is the face,
+// and b has to win clearly, so that the choice does not change back and forth.
+let collide
+    : mut (array u32 flat_words) -> mut (array u32 pair_words) -> u32 -> u32 -> u32
+    -> u32 / state :=
+  | w c r a b -> (
+    let ca := flat.get w a flat.cosine;
+    let sa := flat.get w a flat.sine;
+    let cb := flat.get w b flat.cosine;
+    let sb := flat.get w b flat.sine;
+    let dx := flat.get w b flat.x - flat.get w a flat.x;
+    let dy := flat.get w b flat.y - flat.get w a flat.y;
+    let ax := ca * dx + sa * dy;
+    let ay := ca * dy - sa * dx;
+    let bx := 0.0 - cb * dx - sb * dy;
+    let by := sb * dx - cb * dy;
+    let c1 := real.magnitude (ca * cb + sa * sb);
+    let s1 := real.magnitude (ca * sb - sa * cb);
+    let wa := flat.get w a flat.wide;
+    let ha := flat.get w a flat.tall;
+    let wb := flat.get w b flat.wide;
+    let hb := flat.get w b flat.tall;
+    let gap_ax := real.magnitude ax - wa - (c1 * wb + s1 * hb);
+    let gap_ay := real.magnitude ay - ha - (s1 * wb + c1 * hb);
+    let gap_bx := real.magnitude bx - wb - (c1 * wa + s1 * ha);
+    let gap_by := real.magnitude by - hb - (s1 * wa + c1 * ha);
+    match flat.word w 0 flat.holding with
+      | 0 -> ()
+      | _ -> flat_solver.apply w c r (0.0 - 1.0);
+    match side gap_ax gap_ay gap_bx gap_by with
+      | 0 -> against w c r a b (real.sign ax * ca) (real.sign ax * sa) wa ha
+      | 1 -> against w c r a b (0.0 - real.sign ay * sa) (real.sign ay * ca) ha wa
+      | 2 -> against w c r b a (real.sign bx * cb) (real.sign bx * sb) wb hb
+      | _ -> against w c r b a (0.0 - real.sign by * sb) (real.sign by * cb) hb wb
+  )
+
+let side : f32 -> f32 -> f32 -> f32 -> u32 :=
+  | ax ay bx by when real.most bx by > real.most ax ay + slop * 0.1 -> 2 + steeper by bx
+  | ax ay _ _ -> steeper ay ax
+
+let steeper : f32 -> f32 -> u32 :=
+  | y x when y > x -> 1
+  | _ _            -> 0
+
+// The face has the outward normal (fx, fy), lies up from the middle of box one and is
+// half as long as reach on each side. Read box two along the normal and the tangent,
+// which is the normal after a quarter turn to the left. Its edge that looks most at the
+// face has the middle (en, et) and the direction (un, ut).
+let against
+    : mut (array u32 flat_words) -> mut (array u32 pair_words) -> u32 -> u32 -> u32
+    -> f32 -> f32 -> f32 -> f32 -> u32 / state :=
+  | w c r one two fx fy up reach -> (
+    let ox := flat.get w two flat.x - flat.get w one flat.x;
+    let oy := flat.get w two flat.y - flat.get w one flat.y;
+    let dn := ox * fx + oy * fy;
+    let dt := oy * fx - ox * fy;
+    let ic := flat.get w two flat.cosine;
+    let is := flat.get w two flat.sine;
+    let p := ic * fx + is * fy;
+    let q := ic * fy - is * fx;
+    let iw := flat.get w two flat.wide;
+    let ih := flat.get w two flat.tall;
+    match real.magnitude p < real.magnitude q with
+      | false -> (
+        let s := real.sign p;
+        clip w c r one two fx fy up reach dn dt
+          (dn - s * iw * p) (dt + s * iw * q) (s * q)
+          (s * p) ih
+      )
+      | true  -> (
+        let s := real.sign q;
+        clip w c r one two fx fy up reach dn dt (dn - s * ih * q) (dt - s * ih * p)
+          (0.0 - s * p) (s * q) iw
+      )
+  )
+
+// Cut the edge to the width of the face. ut is at least the cosine of 45 degrees.
+let clip
+    : mut (array u32 flat_words) -> mut (array u32 pair_words) -> u32 -> u32 -> u32
+    -> f32 -> f32 -> f32 -> f32 -> f32 -> f32 -> f32 -> f32 -> f32 -> f32 -> f32
+    -> u32 / state :=
+  | w c r one two fx fy up reach dn dt en et un ut long -> (
+    let per := 1.0 / ut;
+    let low := real.most (0.0 - long) ((0.0 - reach - et) * per);
+    let high := real.least long ((reach - et) * per);
+    let r1 := flat.get w one flat.radius;
+    let r2 := flat.get w two flat.radius;
+    match () with
+      | _ when low > high -> (
+        let beyond := reach * real.sign et;
+        let last := 0.0 - long * real.sign et;
+        corner w c r one two fx fy up beyond dn dt (en + last * un - up)
+          (et + last * ut - beyond) r1 r2
+      )
+      | _ when high - low < slop -> (
+        let k := (low + high) * 0.5;
+        single w c r one two fx fy dn dt 1.0 0.0 (en + k * un - up - r1 - r2)
+          ((up + r1 + en + k * un - r2) * 0.5) (et + k * ut)
+      )
+      | _ -> double w c r one two fx fy dn dt (en + low * un - up - r1 - r2)
+        ((up + r1 + en + low * un - r2) * 0.5) (et + low * ut)
+        (en + high * un - up - r1 - r2) ((up + r1 + en + high * un - r2) * 0.5)
+        (et + high * ut)
+  )
+
+// Outside of the face two corners are closest. The normal goes from one to the other.
+let corner
+    : mut (array u32 flat_words) -> mut (array u32 pair_words) -> u32 -> u32 -> u32
+    -> f32 -> f32 -> f32 -> f32 -> f32 -> f32 -> f32 -> f32 -> f32 -> f32
+    -> u32 / state :=
+  | w c r one two fx fy up beyond dn dt cn ct r1 r2 -> (
+    let far := real.root (real.most (cn * cn + ct * ct) 1.0e-12);
+    let per := 1.0 / far;
+    let vn := cn * per;
+    let vt := ct * per;
+    let k := (far + r1 - r2) * 0.5;
+    single w c r one two fx fy dn dt vn vt
+      (far - r1 - r2) (up + vn * k) (beyond + vt * k)
+  )
+
+// One point at (mn, mt) with the normal (vn, vt), all in the frame of the face.
+let single
+    : mut (array u32 flat_words) -> mut (array u32 pair_words) -> u32 -> u32 -> u32
+    -> f32 -> f32 -> f32 -> f32 -> f32 -> f32 -> f32 -> f32 -> f32 -> u32 / state :=
+  | w c r one two fx fy dn dt vn vt gap mn mt -> (
+    let nx := vn * fx - vt * fy;
+    let ny := vn * fy + vt * fx;
+    let near := mn * vt - mt * vn;
+    let away := (mn - dn) * vt - (mt - dt) * vn;
+    let near_t := 0.0 - mn * vn - mt * vt;
+    let away_t := (dn - mn) * vn + (dt - mt) * vt;
+    let speed := closing w one two nx ny;
+    match (gap < bound w speed, starts c r one) with
+      | (false, _)    -> parted c r
+      | (true, true)  ->
+        shape w c r speed (nx, ny)
+          (near, away, gap, true) (0.0, 0.0, 1.0, false) (near_t, away_t)
+      | (true, false) -> shape w c r speed (0.0 - nx, 0.0 - ny)
+        (0.0 - away, 0.0 - near, gap, true)
+        (0.0, 0.0, 1.0, false) (0.0 - away_t, 0.0 - near_t)
+  )
+
+// How fast box two comes closer to box one along a normal, before any impulse.
+let closing : ref (array u32 flat_words) -> u32 -> u32 -> f32 -> f32 -> f32 :=
+  | w one two nx ny -> (
+    let p := flat.hot_of one;
+    let q := flat.hot_of two;
+    (flat.get w p flat.bx - flat.get w q flat.bx) * nx
+      + (flat.get w p flat.by - flat.get w q flat.by) * ny
+  )
+
+// The gap that a point may have. It can close within the step, so no body passes
+// another.
+let bound : ref (array u32 flat_words) -> f32 -> f32 :=
+  | w speed -> real.positive speed * flat.get w 0 flat.time + flat.get w 0 flat.margin
+
+let starts : ref (array u32 pair_words) -> u32 -> u32 -> bool :=
+  | c r one -> decide_bool (flat.cold (pair.word c r pair.a) = one)
+
+// Two points with the normal of the face, at (m1, t1) and (m2, t2) in its frame.
+let double
+    : mut (array u32 flat_words) -> mut (array u32 pair_words) -> u32 -> u32 -> u32
+    -> f32 -> f32 -> f32 -> f32 -> f32 -> f32 -> f32 -> f32 -> f32 -> f32
+    -> u32 / state :=
+  | w c r one two fx fy dn dt gap1 m1 t1 gap2 m2 t2 -> (
+    let speed := closing w one two fx fy;
+    let most := bound w speed;
+    let on1 := below gap1 most;
+    let on2 := below gap2 most;
+    let mid := middle on1 on2 m1 m2;
+    match (on1, on2, starts c r one) with
+      | (false, false, _) -> parted c r
+      | (_, _, true) ->
+        shape w c r speed (fx, fy) (0.0 - t1, dt - t1, gap1, on1)
+          (0.0 - t2, dt - t2, gap2, on2) (0.0 - mid, dn - mid)
+      | (_, _, false) ->
+        shape w c r speed (0.0 - fx, 0.0 - fy) (t2 - dt, t2, gap2, on2)
+          (t1 - dt, t1, gap1, on1) (mid - dn, mid)
+  )
+
+let below : f32 -> f32 -> bool :=
+  | x y when x < y -> true
+  | _ _            -> false
+
+let middle : bool -> bool -> f32 -> f32 -> f32 :=
+  | true false x _ -> x
+  | false true _ y -> y
+  | _ _ x y        -> (x + y) * 0.5
+
+// No point is left. The impulses are out of the velocities already.
+let parted : mut (array u32 pair_words) -> u32 -> u32 / state :=
+  | c r -> (
+    let old := pair.get c r pair.push + pair.get c (r + 1) pair.push;
+    pair.put c r pair.push 0.0;
+    pair.put c (r + 1) pair.push 0.0;
+    pair.put c r pair.rub 0.0;
+    pair.put c r pair.mass 0.0;
+    pair.put c (r + 1) pair.mass 0.0;
+    match old > 0.0 with
+      | true  -> 4
+      | false -> 0
+  )
+
+// Write the contact. Its arms are lengths here. If the normal is almost the old one,
+// the old impulses are where the solver starts. A point has its arms for a and b, its
+// gap, and whether it counts.
+let shape
+    : mut (array u32 flat_words) -> mut (array u32 pair_words) -> u32 -> f32
+    -> (f32, f32) -> (f32, f32, f32, bool) -> (f32, f32, f32, bool) -> (f32, f32)
+    -> u32 / state :=
+  | w c r speed (nx, ny) (p1, q1, gap1, on1) (p2, q2, gap2, on2) (pt, qt) -> (
+    let a := pair.word c r pair.a;
+    let b := pair.word c r pair.b;
+    let ga := flat.get w (flat.cold a) flat.gyration;
+    let gb := flat.get w (flat.cold b) flat.gyration;
+    let ma := flat.get w (flat.hot a) flat.mass;
+    let mb := flat.get w (flat.hot b) flat.mass;
+    let at := pt * ga;
+    let bt := qt * gb;
+    let old1 := pair.get c r pair.push;
+    let old2 := pair.get c (r + 1) pair.push;
+    let same := below 0.9 (pair.get c r pair.nx * nx + pair.get c r pair.ny * ny);
+    let (one, two) := carried same on1 on2 old1 old2;
+    pair.put c r pair.nx nx;
+    pair.put c r pair.ny ny;
+    pair.put c r pair.side_a at;
+    pair.put c r pair.side_b bt;
+    pair.put c r pair.grip (1.0 / (ma * (at * at + 1.0) + mb * (bt * bt + 1.0)));
+    pair.put c r pair.cross
+      (ma * (p1 * p2 * ga * ga + 1.0) + mb * (q1 * q2 * gb * gb + 1.0));
+    pair.put c r pair.rub (kept same (pair.get c r pair.rub));
+    point c r ma mb (p1 * ga) (q1 * gb) at bt gap1 one on1;
+    point c (r + 1) ma mb (p2 * ga) (q2 * gb) at bt gap2 two on2;
+    see w c r;
+    approach w c r;
+    flat_solver.apply w c r 1.0;
+    1 + struck speed + slack (one + two) (old1 + old2)
+  )
+
+let point
+    : mut (array u32 pair_words) -> u32 -> f32 -> f32 -> f32 -> f32 -> f32 -> f32 -> f32
+    -> f32 -> bool -> () / state :=
+  | c r ma mb a b at bt gap push on -> (
+    pair.put c r pair.arm_a a;
+    pair.put c r pair.arm_b b;
+    let moves := ma * (a * a + 1.0) + mb * (b * b + 1.0);
+    pair.put c r pair.mass (share on moves);
+    pair.put c r pair.along (ma * a * at + mb * b * bt);
+    pair.put c r pair.push push;
+    pair.put c r pair.gap gap;
+    pair.put c r pair.start gap
+  )
+
+let carried : bool -> bool -> bool -> f32 -> f32 -> (f32, f32) :=
+  | true true true one two  -> (one, two)
+  | true true false one two -> (one + two, 0.0)
+  | true false true _ two   -> (0.0, two)
+  | _ _ _ _ _               -> (0.0, 0.0)
+
+let share : bool -> f32 -> f32 :=
+  | true k  -> 1.0 / k
+  | false _ -> 0.0
+
+let kept : bool -> f32 -> f32 :=
+  | true x  -> x
+  | false _ -> 0.0
+
+// Where the pair is now, to tell later whether it has moved.
+let see
+    : ref (array u32 flat_words) -> mut (array u32 pair_words) -> u32 -> () / state :=
+  | w c r -> (
+    let a := flat.cold (pair.word c r pair.a);
+    let b := flat.cold (pair.word c r pair.b);
+    pair.put c r pair.seen_x (flat.get w b flat.x - flat.get w a flat.x);
+    pair.put c r pair.seen_y (flat.get w b flat.y - flat.get w a flat.y);
+    pair.put c r pair.seen (flat.get w a flat.turned + flat.get w b flat.turned)
+  )
+
+// A contact that bounces keeps the speed of its points before the impact.
+let approach
+    : ref (array u32 flat_words) -> mut (array u32 pair_words) -> u32 -> () / state :=
+  | w c r -> (match () with
+    | _ when pair.get c r pair.bounce > 0.0 -> (
+      let a := flat.hot (pair.word c r pair.a);
+      let b := flat.hot (pair.word c r pair.b);
+      let vn := (flat.get w b flat.bx - flat.get w a flat.bx) * pair.get c r pair.nx
+        + (flat.get w b flat.by - flat.get w a flat.by) * pair.get c r pair.ny;
+      let aw := flat.get w a flat.bw;
+      let bw := flat.get w b flat.bw;
+      pair.put c r pair.speed
+        (vn + bw * pair.get c r pair.arm_b - aw * pair.get c r pair.arm_a);
+      pair.put c (r + 1) pair.speed
+        (vn + bw * pair.get c (r + 1) pair.arm_b - aw * pair.get c (r + 1) pair.arm_a);
+      pair.put c r pair.peak 0.0;
+      pair.put c (r + 1) pair.peak 0.0
+    )
+    | _ -> ()
+  )
+
+let struck : f32 -> u32 :=
+  | speed when speed > knock_speed -> 2
+  | _                              -> 0
+
+let slack : f32 -> f32 -> u32 :=
+  | new old when new < old * 0.5 -> 4
+  | _ _                          -> 0
+
+// The gap between two boxes that wait, as far as their sides show it.
+let {pub} distance : ref (array u32 flat_words) -> u32 -> u32 -> f32 :=
+  | w a b -> (
+    let ca := flat.get w a flat.cosine;
+    let sa := flat.get w a flat.sine;
+    let cb := flat.get w b flat.cosine;
+    let sb := flat.get w b flat.sine;
+    let dx := flat.get w b flat.x - flat.get w a flat.x;
+    let dy := flat.get w b flat.y - flat.get w a flat.y;
+    let c1 := real.magnitude (ca * cb + sa * sb);
+    let s1 := real.magnitude (ca * sb - sa * cb);
+    let wa := flat.get w a flat.wide;
+    let ha := flat.get w a flat.tall;
+    let wb := flat.get w b flat.wide;
+    let hb := flat.get w b flat.tall;
+    let ax := real.magnitude (ca * dx + sa * dy) - wa - (c1 * wb + s1 * hb);
+    let ay := real.magnitude (ca * dy - sa * dx) - ha - (s1 * wb + c1 * hb);
+    let bx := real.magnitude (cb * dx + sb * dy) - wb - (c1 * wa + s1 * ha);
+    let by := real.magnitude (cb * dy - sb * dx) - hb - (s1 * wa + c1 * ha);
+    real.most (real.most ax ay) (real.most bx by) - flat.get w a flat.radius
+      - flat.get w b flat.radius
+  )
+
+let env.module := env.flat_shape

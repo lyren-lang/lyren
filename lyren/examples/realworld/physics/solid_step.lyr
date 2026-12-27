@@ -1,0 +1,588 @@
+// One step of a world: Soft Step with four substeps, contacts that keep their shape
+// while nothing moves, and rest for each body.
+let env.solid
+let env.solid.(solid_words)
+let env.solid_grid
+let env.solid_move
+let env.solid_rest
+let env.solid_shape
+let env.solid_solver
+let env.patch
+let env.patch.(patch_words)
+let env.real
+let env.space.(add, axpy, dot, mul, scale, sub, v3, vec)
+
+let {pub} substeps : u32 := 4
+
+// The sums of angles lose digits as they grow, so they start again after this many
+// steps.
+let renewal : u32 := 4095
+
+let {pub} steps
+    : mut (array u32 solid_words) -> mut (array u32 patch_words) -> u32
+    -> () / (state, diverge) :=
+  | w c n when 0 < n -> (
+    step w c;
+    steps w c (n - 1)
+  )
+  | _ _ _ -> ()
+
+// If nothing moved and nobody touched the world since, nothing would change.
+let {pub} step
+    : mut (array u32 solid_words) -> mut (array u32 patch_words)
+    -> () / (state, diverge) :=
+  | w _ when solid.word w 0 solid.still = 1 -> ()
+  | w c -> (
+    let h := solid.get w 0 solid.time * (1.0 / real.of substeps);
+    let g := scale h (solid.load3 w 0 solid.gravity);
+    solid_grid.search w c;
+    renew w c;
+    solid_rest.weigh w c;
+    begin w 1 (solid.word w 0 solid.bodies) g;
+    look w c 0;
+    touch w c 0;
+    unlist w 0 (solid.word w 0 solid.moves);
+    solid_rest.spread w c g;
+    plan w c;
+    solve w c h g;
+    solid.set w 0 solid.moves 0;
+    finish w 0 (solid.word w 0 solid.actives);
+    solid.set w 0 solid.holding 1;
+    settle_down w
+  )
+
+let renew
+    : mut (array u32 solid_words) -> mut (array u32 patch_words)
+    -> () / (state, diverge) :=
+  | w c -> (
+    let n := solid.word w 0 solid.steps + 1;
+    solid.set w 0 solid.steps n;
+    match n & renewal with
+      | 0 -> (
+        unturn w 1 (solid.word w 0 solid.bodies);
+        unwait c 0 (solid.word w 0 solid.waits);
+        match solid.word w 0 solid.resting with
+          | 0 -> solid.set w 0 solid.holding 0
+          | _ -> ()
+      )
+      | _ -> ()
+  )
+
+let unturn : mut (array u32 solid_words) -> u32 -> u32 -> () / (state, diverge) :=
+  | w i last when i ≤ last -> (
+    let r := solid.cold i;
+    solid.put w r solid.turning
+      (solid.get w r solid.turning - solid.get w r solid.turned);
+    solid.put w r solid.turned 0.0;
+    unturn w (i + 1) last
+  )
+  | _ _ _ -> ()
+
+let unwait : mut (array u32 patch_words) -> u32 -> u32 -> () / (state, diverge) :=
+  | c k end when k < end -> (
+    patch.put c (patch.waiting k) patch.wait_turn 0.0;
+    patch.put c (patch.waiting k) patch.wait_gap 0.0;
+    unwait c (k + 1) end
+  )
+  | _ _ _ -> ()
+
+let begin : mut (array u32 solid_words) -> u32 -> u32 -> v3 -> () / (state, diverge) :=
+  | w i last g when i ≤ last -> (
+    begin_body w (solid.hot i) g;
+    begin w (i + 1) last g
+  )
+  | _ _ _ _ -> ()
+
+let begin_body : mut (array u32 solid_words) -> u32 -> v3 -> () / state :=
+  | w r _ when solid.word w r solid.awake = 0 -> ()
+  | w r g when solid.get w r solid.mass > 0.0 ->
+    solid_rest.lift w r g (decide_bool (solid.word w 0 solid.holding = 1))
+  | w r _ -> (
+    solid_rest.lift w r (vec 0.0 0.0 0.0) false;
+    solid.put w r solid.pull 0.0
+  )
+
+// Go through the pairs that wait. One whose gap may be closing by now becomes a
+// contact, and one whose boxes have parted goes. The last pair takes the place of one
+// that leaves.
+let look
+    : mut (array u32 solid_words) -> mut (array u32 patch_words) -> u32
+    -> () / (state, diverge) :=
+  | w c k when k < solid.word w 0 solid.waits -> (
+    let r := patch.waiting k;
+    let a := patch.word c r patch.a;
+    let b := patch.word c r patch.b;
+    match solid.word w (solid.hot a) solid.awake
+      + solid.word w (solid.hot b) solid.awake with
+      | 0 -> look w c (k + 1)
+      | _ -> (match ends w c r a b with
+        | true  -> (
+          let last := solid.word w 0 solid.waits - 1;
+          solid.set w 0 solid.waits last;
+          patch.copy c r (patch.waiting last) 8;
+          look w c k
+        )
+        | false -> look w c (k + 1)
+      )
+  )
+  | _ _ _ -> ()
+
+let ends
+    : mut (array u32 solid_words) -> mut (array u32 patch_words) -> u32 -> u32 -> u32
+    -> bool / state :=
+  | w c r a b -> (
+    let p := solid.cold a;
+    let q := solid.cold b;
+    let fresh := solid.word w p solid.fresh + solid.word w q solid.fresh;
+    let d := sub (solid.load3 w q solid.next) (solid.load3 w p solid.next);
+    let moved := sub d (patch.load3 c r patch.wait_place);
+    let turn := solid.get w p solid.turning + solid.get w q solid.turning
+      - patch.get c r patch.wait_turn;
+    let room := patch.get c r patch.wait_gap - solid.get w 0 solid.margin - turn;
+    match () with
+      | _ when fresh > 0 ∧ solid_grid.apart w a b -> true
+      | _ when room > 0.0 ∧ dot moved moved < room * room -> false
+      | _ -> close w c r a b
+  )
+
+// Measure the gap. The pair becomes a contact if the bodies can meet within the step.
+let close
+    : mut (array u32 solid_words) -> mut (array u32 patch_words) -> u32 -> u32 -> u32
+    -> bool / state :=
+  | w c r a b -> (
+    let p := solid.cold a;
+    let q := solid.cold b;
+    let (near, gap) := solid_shape.nears w p q;
+    let d := sub (solid.load3 w q solid.place) (solid.load3 w p solid.place);
+    patch.save3 c r patch.wait_place d;
+    patch.put c r patch.wait_turn
+      (solid.get w p solid.turned + solid.get w q solid.turned);
+    patch.put c r patch.wait_gap gap;
+    match near with
+      | true  -> attach w c a b
+      | false -> false
+  )
+
+// Make a contact, and tell whether there was room for it.
+let attach
+    : mut (array u32 solid_words) -> mut (array u32 patch_words) -> u32 -> u32
+    -> bool / state :=
+  | w c a b when solid.word w 0 solid.contacts < patch.capacity -> (
+    let k := solid.word w 0 solid.contacts;
+    let r := patch.at k;
+    let p := solid.cold a;
+    let q := solid.cold b;
+    solid.set w 0 solid.contacts (k + 1);
+    solid.set w p solid.touches (solid.word w p solid.touches + 1);
+    solid.set w q solid.touches (solid.word w q solid.touches + 1);
+    patch.set c r patch.a a;
+    patch.set c r patch.b b;
+    let zero := vec 0.0 0.0 0.0;
+    patch.save3 c r patch.normal zero;
+    patch.save3 c r patch.side zero;
+    patch.save3 c r patch.push zero;
+    patch.put c r (patch.push + 3) 0.0;
+    patch.save3 c r patch.rub zero;
+    patch.save3 c r patch.arm_a zero;
+    patch.save3 c r patch.arm_b zero;
+    patch.set c r patch.points 0;
+    patch.put c r patch.rough
+      (real.root (solid.get w p solid.friction * solid.get w q solid.friction));
+    patch.put c r patch.bounce
+      (real.most (solid.get w p solid.bounce) (solid.get w q solid.bounce));
+    true
+  )
+  | w _ _ _ -> (
+    solid.set w 0 solid.lost (solid.word w 0 solid.lost + 1);
+    false
+  )
+
+// Bring each contact of a body that is awake up to date, and drop those without a
+// point.
+let touch
+    : mut (array u32 solid_words) -> mut (array u32 patch_words) -> u32
+    -> () / (state, diverge) :=
+  | w c k when k < solid.word w 0 solid.contacts -> (
+    let r := patch.at k;
+    let a := patch.word c r patch.a;
+    let b := patch.word c r patch.b;
+    match solid.word w (solid.hot a) solid.awake
+      + solid.word w (solid.hot b) solid.awake with
+      | 0 -> touch w c (k + 1)
+      | _ -> (match touched w c r a b with
+        | true  -> touch w c (k + 1)
+        | false -> (
+          detach w c r a b;
+          touch w c k
+        )
+      )
+  )
+  | _ _ _ -> ()
+
+let touched
+    : mut (array u32 solid_words) -> mut (array u32 patch_words) -> u32 -> u32 -> u32
+    -> bool / (state, diverge) :=
+  | w c r a b -> (
+    let found := solid_shape.meet w c r;
+    solid_rest.knock w a b found;
+    let fresh := solid.word w (solid.cold a) solid.fresh
+      + solid.word w (solid.cold b) solid.fresh;
+    match () with
+      | _ when found & 1 = 0 -> false
+      | _ when fresh > 0 ∧ solid_grid.apart w a b -> (
+        solid_solver.apply w c r (0.0 - 1.0);
+        false
+      )
+      | _ -> true
+  )
+
+// A pair whose boxes still overlap waits again. The last contact takes the free row.
+let detach
+    : mut (array u32 solid_words) -> mut (array u32 patch_words) -> u32 -> u32 -> u32
+    -> () / (state, diverge) :=
+  | w c r a b -> (
+    let last := solid.word w 0 solid.contacts - 1;
+    solid.set w 0 solid.contacts last;
+    patch.copy c r (patch.at last) 96;
+    let_go w a;
+    let_go w b;
+    match solid_grid.apart w a b with
+      | true  -> ()
+      | false -> solid_grid.wait w c a b
+  )
+
+// A body that nothing touches any more forgets what rounding left of its contacts. It
+// would be added in each step and grow.
+let let_go : mut (array u32 solid_words) -> u32 -> () / state :=
+  | w i -> (
+    let r := solid.cold i;
+    let h := solid.hot i;
+    let n := solid.word w r solid.touches - 1;
+    solid.set w r solid.touches n;
+    match () with
+      | _ when (n = 0) ∧ (solid.word w h solid.awake = 1)
+        ∧ (solid.word w 0 solid.holding = 1) -> (
+        solid.save3 w h solid.speed (solid.load3 w h solid.base);
+        solid.save3 w h solid.spin (solid.load3 w h solid.base_spin)
+      )
+      | _ -> ()
+  )
+
+let unlist : mut (array u32 solid_words) -> u32 -> u32 -> () / (state, diverge) :=
+  | w k end when k < end -> (
+    solid.set w (solid.cold (solid.word w solid.moved k)) solid.fresh 0;
+    unlist w (k + 1) end
+  )
+  | _ _ _ -> ()
+
+// List the bodies and the contacts of this step. Contacts between moving bodies come
+// from the front of the list and those with a fixed one, which are stiffer, from its
+// end.
+let plan
+    : mut (array u32 solid_words) -> mut (array u32 patch_words)
+    -> () / (state, diverge) :=
+  | w c -> (
+    solid.set w 0 solid.actives 0;
+    list_awake w 1 (solid.word w 0 solid.bodies);
+    list_contacts w c 0 (solid.word w 0 solid.contacts) 0 patch.capacity
+  )
+
+let list_awake : mut (array u32 solid_words) -> u32 -> u32 -> () / (state, diverge) :=
+  | w i last when i ≤ last -> (
+    match solid.word w (solid.hot i) solid.awake with
+      | 0 -> ()
+      | _ -> list_body w i;
+    list_awake w (i + 1) last
+  )
+  | _ _ _ -> ()
+
+let list_body : mut (array u32 solid_words) -> u32 -> () / state :=
+  | w i -> (
+    let n := solid.word w 0 solid.actives;
+    solid.set w solid.active n i;
+    solid.set w 0 solid.actives (n + 1)
+  )
+
+let list_contacts
+    : mut (array u32 solid_words) -> mut (array u32 patch_words) -> u32 -> u32 -> u32
+    -> u32 -> () / (state, diverge) :=
+  | w c k end front back when k < end -> (
+    let r := patch.at k;
+    let a := patch.word c r patch.a;
+    let b := patch.word c r patch.b;
+    let points := patch.word c r patch.points;
+    let up := solid.word w (solid.hot a) solid.awake
+      + solid.word w (solid.hot b) solid.awake;
+    let both := solid.get w (solid.hot a) solid.mass
+      * solid.get w (solid.hot b) solid.mass;
+    match () with
+      | _ when up = 0        -> list_contacts w c (k + 1) end front back
+      | _ when points = 0    -> list_contacts w c (k + 1) end front back
+      | _ when both > 0.0 -> (
+        list_resting w a;
+        list_resting w b;
+        patch.set c patch.todo front r;
+        list_contacts w c (k + 1) end (front + 1) back
+      )
+      | _ -> (
+        patch.set c patch.todo (back - 1) r;
+        list_contacts w c (k + 1) end front (back - 1)
+      )
+  )
+  | w _ _ _ front back -> (
+    solid.set w 0 solid.todos front;
+    solid.set w 0 solid.fixed back
+  )
+
+// A body at rest that something awake touches takes part once.
+let list_resting : mut (array u32 solid_words) -> u32 -> () / state :=
+  | w i when solid_rest.dozes w i ∧ solid_rest.knocked_in w i 0 -> (
+    solid.set w (solid.cold i) solid.knocked 1;
+    list_body w i
+  )
+  | _ _ -> ()
+
+// The spring of a contact: a frequency that the substep can follow, and damping that
+// brings bodies apart without a bounce.
+let solve
+    : mut (array u32 solid_words) -> mut (array u32 patch_words) -> f32 -> v3
+    -> () / (state, diverge) :=
+  | w c h g -> (
+    let rate := 1.0 / h;
+    let hertz := real.least 30.0 (rate * 0.125);
+    let (bias, scale) := soften hertz 10.0 h;
+    let (firm_bias, firm_scale) := soften (hertz * 2.0) 10.0 h;
+    let all := solid.word w 0 solid.actives;
+    substep w c 0 all h g rate (bias, scale) (firm_bias, firm_scale);
+    rebound_all w c 0 (solid.word w 0 solid.todos);
+    rebound_all w c (solid.word w 0 solid.fixed) patch.capacity
+  )
+
+let {pub} soften : f32 -> f32 -> f32 -> (f32, f32) :=
+  | hertz damping h -> (
+    let omega := 6.2831855 * hertz;
+    let a1 := 2.0 * damping + h * omega;
+    let a2 := h * omega * a1;
+    let scale := a2 / (a2 + 1.0);
+    (scale * omega / a1, scale)
+  )
+
+let substep
+    : mut (array u32 solid_words) -> mut (array u32 patch_words) -> u32 -> u32 -> f32
+    -> v3 -> f32 -> (f32, f32) -> (f32, f32) -> () / (state, diverge) :=
+  | w c k all h g rate (bias, scale) (firm_bias, firm_scale) when k < substeps -> (
+    let front := solid.word w 0 solid.todos;
+    let back := solid.word w 0 solid.fixed;
+    match k with
+      | 0 -> ()
+      | _ -> carry w 0 all g;
+    push_all w c 0 front rate bias scale;
+    push_all w c back patch.capacity rate firm_bias firm_scale;
+    drift w 0 all h;
+    match substeps - k with
+      | 1 -> hold_still w 0 all
+      | _ -> ();
+    let last := decide_bool (k + 1 = substeps);
+    settle_all w c 0 front rate last;
+    settle_all w c back patch.capacity rate last;
+    substep w c (k + 1) all h g rate (bias, scale) (firm_bias, firm_scale)
+  )
+  | _ _ _ _ _ _ _ _ _ -> ()
+
+// The arms stay the same within a step. So what the impulses of the last substep did is
+// the speed now without the speed before them, and to add this again carries over the
+// impulses of all contacts without a look at one of them.
+let carry : mut (array u32 solid_words) -> u32 -> u32 -> v3 -> () / (state, diverge) :=
+  | w k end g when k < end -> (
+    let r := solid.hot (solid.word w solid.active k);
+    let v := solid.load3 w r solid.speed;
+    let u := solid.load3 w r solid.spin;
+    let n := axpy (solid.get w r solid.pull) g v;
+    let base := solid.load3 w r solid.base;
+    let base_spin := solid.load3 w r solid.base_spin;
+    solid.save3 w r solid.speed (add n (sub v base));
+    solid.save3 w r solid.spin (add u (sub u base_spin));
+    solid.save3 w r solid.base n;
+    solid.save3 w r solid.base_spin u;
+    carry w (k + 1) end g
+  )
+  | _ _ _ _ -> ()
+
+let push_all
+    : mut (array u32 solid_words) -> mut (array u32 patch_words) -> u32 -> u32 -> f32
+    -> f32 -> f32 -> () / (state, diverge) :=
+  | w c k end rate bias scale when k < end -> (
+    solid_solver.push w c (patch.word c patch.todo k) rate bias scale;
+    push_all w c (k + 1) end rate bias scale
+  )
+  | _ _ _ _ _ _ _ -> ()
+
+let drift : mut (array u32 solid_words) -> u32 -> u32 -> f32 -> () / (state, diverge) :=
+  | w k end h when k < end -> (
+    let r := solid.hot (solid.word w solid.active k);
+    let v := solid.load3 w r solid.speed;
+    let u := solid.load3 w r solid.spin;
+    solid.save3 w r solid.way (axpy h v (solid.load3 w r solid.way));
+    solid.save3 w r solid.twist (axpy h u (solid.load3 w r solid.twist));
+    drift w (k + 1) end h
+  )
+  | _ _ _ _ -> ()
+
+// A body at rest does not move in the end, so the last gaps count from where it is.
+let hold_still : mut (array u32 solid_words) -> u32 -> u32 -> () / (state, diverge) :=
+  | w _ _ when solid.word w 0 solid.resting = 0 -> ()
+  | w k end when k < end -> (
+    let i := solid.word w solid.active k;
+    match solid_rest.dozes w i with
+      | true  -> (
+        solid.save3 w (solid.hot i) solid.way (vec 0.0 0.0 0.0);
+        solid.save3 w (solid.hot i) solid.twist (vec 0.0 0.0 0.0)
+      )
+      | false -> ();
+    hold_still w (k + 1) end
+  )
+  | _ _ _ -> ()
+
+let settle_all
+    : mut (array u32 solid_words) -> mut (array u32 patch_words) -> u32 -> u32 -> f32
+    -> bool -> () / (state, diverge) :=
+  | w c k end rate last when k < end -> (
+    let r := patch.word c patch.todo k;
+    solid_solver.settle w c r rate last;
+    match patch.get c r patch.bounce > 0.0 with
+      | true  -> solid_solver.remember c r 0
+      | false -> ();
+    settle_all w c (k + 1) end rate last
+  )
+  | _ _ _ _ _ _ -> ()
+
+let rebound_all
+    : mut (array u32 solid_words) -> mut (array u32 patch_words) -> u32 -> u32
+    -> () / (state, diverge) :=
+  | w c k end when k < end -> (
+    let r := patch.word c patch.todo k;
+    match patch.get c r patch.bounce > 0.0 with
+      | true  -> solid_solver.rebound w c r 0
+      | false -> ();
+    rebound_all w c (k + 1) end
+  )
+  | _ _ _ _ -> ()
+
+let finish : mut (array u32 solid_words) -> u32 -> u32 -> () / (state, diverge) :=
+  | w k end when k < end -> (
+    let i := solid.word w solid.active k;
+    match solid_rest.dozes w i with
+      | true  -> lean w i
+      | false -> finish_body w i;
+    finish w (k + 1) end
+  )
+  | _ _ _ -> ()
+
+// A body at rest wakes if it is held in another way than when it went to rest.
+let lean : mut (array u32 solid_words) -> u32 -> () / state :=
+  | w i -> (
+    let r := solid.hot i;
+    let q := solid.cold i;
+    solid.set w q solid.knocked 0;
+    solid.set w q solid.swung 0;
+    solid_rest.absorb w r;
+    let dv := sub (solid.load3 w r solid.hold) (solid.load3 w q solid.kept);
+    let du := sub (solid.load3 w r solid.hold_spin) (solid.load3 w q solid.kept_spin);
+    match dot dv dv + dot du du < solid.get w q solid.bear with
+      | true  -> ()
+      | false -> solid_rest.rouse w i
+  )
+
+let finish_body : mut (array u32 solid_words) -> u32 -> () / state :=
+  | w i -> (
+    let r := solid.hot i;
+    let q := solid.cold i;
+    let time := solid.get w 0 solid.time;
+    let v := solid.load3 w r solid.speed;
+    let u := solid.load3 w r solid.spin;
+    solid.save3 w r solid.hold (sub v (solid.load3 w r solid.base));
+    solid.save3 w r solid.hold_spin (sub u (solid.load3 w r solid.base_spin));
+    match solid.word w 0 solid.rests with
+      | 0 -> ()
+      | _ -> calm w i (1.0 / time);
+    solid_move.advance w r q time;
+    solid_move.foresee w i time;
+    match solid.word w r solid.awake with
+      | 0 -> solid_rest.halt w r
+      | _ -> (match solid_move.leaves w r q time with
+        | true  -> move w i
+        | false -> ()
+      )
+  )
+
+// Count the steps in which a body was slow at each corner, both at the end and on its
+// way.
+let calm : mut (array u32 solid_words) -> u32 -> f32 -> () / state :=
+  | w i rate -> (
+    let r := solid.hot i;
+    let q := solid.cold i;
+    let round := solid.get w q solid.radius;
+    let square := solid.get w q solid.reach * solid.get w q solid.reach + round * round;
+    let per := solid.load3 w q solid.gyration;
+    let v := solid.load3 w r solid.speed;
+    let u := mul per (solid.load3 w r solid.spin);
+    let s := solid.load3 w r solid.way;
+    let t := mul per (solid.load3 w r solid.twist);
+    let speed := dot v v + square * dot u u;
+    let travel := (dot s s + square * dot t t) * 0.25 * rate * rate;
+    let limit := solid_rest.calm_speed * solid_rest.calm_speed;
+    let n := solid.word w q solid.quiet + 1;
+    match real.most speed travel < limit with
+      | false -> solid.set w q solid.quiet 0
+      | true  -> (match n < solid_rest.calm_steps with
+        | true  -> solid.set w q solid.quiet n
+        | false -> lie_down w i speed
+      )
+  )
+
+let lie_down : mut (array u32 solid_words) -> u32 -> f32 -> () / state :=
+  | w i _ when solid.get w (solid.hot i) solid.mass > 0.0 -> (
+    let r := solid.hot i;
+    let q := solid.cold i;
+    solid.set w r solid.awake 0;
+    solid.put w r solid.answer (solid.get w r solid.mass * solid_rest.doze);
+    solid.save3 w r solid.speed (vec 0.0 0.0 0.0);
+    solid.save3 w r solid.spin (vec 0.0 0.0 0.0);
+    solid.save3 w q solid.kept (solid.load3 w r solid.hold);
+    solid.save3 w q solid.kept_spin (solid.load3 w r solid.hold_spin);
+    solid.set w 0 solid.resting (solid.word w 0 solid.resting + 1);
+    solid.set w 0 solid.stirred 1
+  )
+  | w i speed when speed > 0.0 -> ()
+  | w i _ -> solid.set w (solid.hot i) solid.awake 0
+
+// Put a body on the list of those that need a new box.
+let {pub} move : mut (array u32 solid_words) -> u32 -> () / state :=
+  | w i when solid.word w (solid.cold i) solid.fresh = 0 -> (
+    let k := solid.word w 0 solid.moves;
+    solid.set w (solid.cold i) solid.fresh 1;
+    solid.set w solid.moved k i;
+    solid.set w 0 solid.moves (k + 1);
+    solid.set w 0 solid.still 0
+  )
+  | _ _ -> ()
+
+// The world stands still once all its bodies are at rest and their loads are known.
+let settle_down : mut (array u32 solid_words) -> () / (state, diverge) :=
+  | w when (solid.word w 0 solid.moves = 0) ∧ (solid.word w 0 solid.stirred = 0) ->
+    (match any_awake w 1 (solid.word w 0 solid.bodies) with
+      | true  -> ()
+      | false -> solid.set w 0 solid.still 1
+    )
+  | _ -> ()
+
+let any_awake : ref (array u32 solid_words) -> u32 -> u32 -> bool / diverge :=
+  | w i last -> (match () with
+    | _ when i ≤ last -> (match solid.word w (solid.hot i) solid.awake with
+      | 0 -> any_awake w (i + 1) last
+      | _ -> true
+    )
+    | _ -> false
+  )
+
+let env.module := env.solid_step

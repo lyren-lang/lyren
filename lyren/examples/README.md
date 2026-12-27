@@ -55,3 +55,12 @@ Compute which field elements stay fixed under a group of automorphisms.
 Start with a monic irreducible polynomial over the rationals. Use the
 composition table to find two maps whose order matters, then compare the
 fixed fields of the subgroups they generate.
+
+## [physics](realworld/physics/README.md)
+
+Stack boxes in the plane and in space with the solver design of Box2D v3 and
+Box3D, compiled to Wasm.
+
+Build `flat.wasm` and measure how high a pyramid stands after 300 steps. Turn on
+rest and see how many boxes the engine no longer solves. The page compares speed
+and size with both engines, and [lists what Lyren lacks](realworld/physics/gaps.md).
