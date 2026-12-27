@@ -18,10 +18,10 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    and [atomic_cases.txt](atomic_cases.txt) runs the same checks except
    `//coda/graph:halves`, which does not support floats, references, or atomic forms.
    The rows of [lane_cases.txt](lane_cases.txt), whose programs compute with
-   [vectors](../../../../lyren/elaborate/lanes.md), run in the interpreter alone, before and
-   after `//coda/graph:optimize`. Neither the engine nor a lowerer knows vectors, so
+   [vectors](../../../../lyren/elaborate/lanes.md), run in the interpreter, before and after
+   `//coda/graph:optimize`, and as native programs for x86-64. The engine knows no vectors, so
    [lane_tests.lyr](../../../../.x/lane_tests.lyr) runs each program as a component in Wasmtime
-   and compares its `main`.
+   and compares its `main`. `lane_wide` has vectors of 256 and 512 bits.
 3. Selected cases are wrapped with [`wrap.lyr`](../machine/wrap.lyr), lowered
    to standalone Linux x86-64 binaries with `//coda/targets:x64_linux`, executed
    natively, and compared with `//coda/graph:evaluate`.

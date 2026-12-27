@@ -159,11 +159,17 @@ allocate need a way to charge the selected provider and report exhaustion.
 
 ### Vectors of lanes
 
-A [`simd t n`](../elaborate/lanes.md) is a row of `v128`. What stands in the last one behind
-lane `n` can be anything, and no result depends on it. The type of a mask does not say which
-numbers it comes from, so all masks of `n` lanes have one form: the widest lanes of which `n`
-fit into one `v128`, or `i8` for more than 16. A comparison of a full vector gives this form,
-and any other takes a shuffle.
+A [`simd t n`](../elaborate/lanes.md) is a row of `v128`: one for `simd f32 4`, two for the
+256 bits of a `simd f32 8` and four for the 512 of a `simd f32 16`. What stands in the last
+one behind lane `n` can be anything, and no result depends on it.
+
+The type of a mask does not say which numbers it comes from, so all masks of `n` lanes have
+one form: the widest lanes of which `n` fit into one `v128`, or `i8` for more than 16. A
+comparison of one full `v128` gives this form, and any other takes a shuffle. `next_coda`
+keeps in mind which comparison a mask comes from, though. `simd.and`, `simd.or`,
+`select_lanes`, `simd.any` and `simd.all` in the same function take the lanes as they were
+compared, and `dead` drops the shuffle. So only a mask that goes through a call, a loop or
+the memory pays for its one form.
 
 | Next dialect | Coda |
 | --- | --- |
@@ -176,8 +182,8 @@ and any other takes a shuffle.
 
 These are refused: `simd.count_true`, whose `nat` has no form here, lanes of `u128`, `f16` and
 `fast f32` as `unsupported type`, and an exported function that takes or gives a vector. A
-program with vectors goes to WebAssembly only, since no lowerer for a processor
-[has them](../../coda/graph/vectors.md#the-other-tools).
+program with vectors goes to WebAssembly and to x86-64, since the lowerers for other
+processors [do not have them](../../coda/graph/vectors.md#the-other-tools) yet.
 
 ### Flat memory
 
