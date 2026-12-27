@@ -37,7 +37,7 @@ behind all laws of words, and eight [rewrites](../../dependent/rules/) that are 
 | Rewrite | What is wrong |
 | --- | --- |
 | `gap_twice` | `(a - b) - b` does not give a |
-| `moved_past` | `x + 9 < 5` as `x < 5 - 9`, a difference that wraps |
+| `moved_past` | `x + 9 < 5` as `x < 5 - 9`, where the word 5 - 9 wraps |
 | `scaled_more` | `x / n < k` as `x < k * n + 1` |
 | `xor_once` | `x + y - (x and y)` as `xor` |
 | `seventh_short` | A factor for `x / 7` that is too far from 2^34 / 7 |
