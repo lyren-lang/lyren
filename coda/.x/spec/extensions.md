@@ -10,7 +10,8 @@ from the complete graph before execution. Reject unknown fields and
 operations even in dead code. Report a target limitation separately
 from malformed input. Include required profiles in artifact identity.
 F1 and P2 are independent. Flat F3 needs F0. No profile implies owned
-memory, pointer niches or SIMD.
+memory, pointer niches or SIMD. The package has [vectors](../../graph/vectors.md) without a
+settled profile.
 
 ## F0
 

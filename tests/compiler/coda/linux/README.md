@@ -90,8 +90,9 @@ around a call through a reference, inputs move over the reference, and the
 more. It has to refuse the requests of [unbounded_references.txt](unbounded_references.txt),
 whose form is that of unbounded.txt.
 
-No target starts [threads](../../../../coda/graph/threads.md) yet, so each has to refuse
-the programs of [threadless.txt](threadless.txt).
+No target starts [threads](../../../../coda/graph/threads.md) yet or has registers for
+[vectors](../../../../coda/graph/vectors.md), so each has to refuse the programs of
+[threadless.txt](threadless.txt) and of [vectorless.txt](vectorless.txt).
 
 In the same way `shares` says whether the target knows
 [atomic forms](../../../../coda/graph/atomics.md#on-a-processor). One that does not has to refuse

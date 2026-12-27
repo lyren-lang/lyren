@@ -87,7 +87,7 @@ These declarations of the old chapters have no field.
 | --- | --- | --- | --- | --- |
 | `"i32"`, `"i64"` | All words of 32 or 64 bits, without a sign | No | The word | main |
 | `"f32"`, `"f64"` | All bit patterns of binary32 and binary64, every NaN included | No | The float | F1 |
-| `"v128"` | 128 bits, read as [lanes](vectors.md) | No | A vector register | F5 |
+| `"v128"` | 128 bits, read as [lanes](vectors.md) | No | A vector register | main |
 | `["fn",[in...],[out...]]` | References to functions with these inputs and results. Never null | No | A code address | P2 |
 | `"ptr"`, `["ptr",align]` | An address and the object that it came from. The address is a multiple of `align`, which is 1 if it is not written | No | The address, 64 bits on a 64-bit target | F2 |
 | `"own"`, `["own",p,size,by]` | The duty to end one object | Yes | Nothing | F2 |
@@ -395,7 +395,7 @@ then has to
 | Shared mode in a grant | `share` makes grants that `r`, `rw` and `w` do not describe, and they have no notation |
 | A pointer that may be absent, as one word | No null exists. Until then a tag stands beside the pointer. For a result two [outcomes](instructions.md#outcomes) do it |
 | Where resource bounds are written | Beside the module. Its form belongs to the artifact |
-| Byte order on big-endian `s390x_linux` | Wire v1 flat memory stays little-endian; byte order for F2 owned memory, F3 atomics/futex, and F5 `v128` memory on `s390x_linux` needs a decision |
+| Byte order on big-endian `s390x_linux` | Wire v1 flat memory stays little-endian; and so do `load128` and `store128`. Byte order for F2 owned memory and F3 atomics/futex on `s390x_linux` needs a decision |
 
 [g7]: overview.md#10-what-is-missing-for-all-of-lyren
 [graph]: ../../graph/README.md

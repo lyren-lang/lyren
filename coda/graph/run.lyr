@@ -22,6 +22,8 @@ let env.package.graph.floats
 
 let env.package.graph.state
 
+let env.package.graph.vectors
+
 let env.package.graph.orders
 
 let env.package.graph.atomics
@@ -294,12 +296,12 @@ let step :=
           let _  := cells.store4 b (to + 4) 0;
           step b (fuel - 1) frame (at + 6) (next + 1)
         )
-        | words.acting    -> act b fuel frame next at
-        | words.charging  -> match cells.load4 b (at + 2) |> state.pay b op with
+        | words.acting     -> act b fuel frame next at
+        | words.charging   -> match cells.load4 b (at + 2) |> state.pay b op with
           | state.paid      -> step b (fuel - 1) frame (at + 6) next
           | state.exhausted -> exhausted
           | state.crowded   -> trapped
-        | words.on_floats -> (
+        | words.on_floats  -> (
           let last  := code.after b at;
           let left  := cells.load b (at + 2) |> value frame;
           let right := cells.load b (last - 2) |> value frame;
@@ -316,21 +318,38 @@ let step :=
               step b (on_floats_more op |> pay b fuel) frame last (next + 1)
             )
         )
-        | words.atomic    -> atomic b fuel frame next at
-        | words.spawning  -> spawn b fuel frame next at
-        | words.joining   -> (
+        | words.on_vectors -> (
+          let first := code.first_vector b at;
+          let last  := code.after        b at;
+          let shape := code.shape        b at;
+          let x     := cells.load b first |> value frame;
+          let y     := nth_value b frame first 1 last;
+          let z     := nth_value b frame first 2 last;
+          let _     := value frame next
+            |> vectors.compute b op shape (code.lane b at) (at + 2) x y z;
+          step b (vectors.more op shape |> pay b fuel) frame last (next + 1)
+        )
+        | words.atomic     -> atomic b fuel frame next at
+        | words.spawning   -> spawn b fuel frame next at
+        | words.joining    -> (
           let handle := cells.load b (at + 2) |> value frame |> cells.load4 b;
           match threads.join b handle with
             | false -> trapped
             | true  -> step b (fuel - 1) frame (at + 4) next
         )
-        | words.formless  -> (
+        | words.formless   -> (
           let (end, to, start, first, more) := ending b frame op at;
           match to with
             | 0 -> end
             | _ -> step b (pay b fuel more) to start first
         )
     )
+
+// The place of input k of an operation on vectors, or 0 if it takes fewer.
+let nth_value :=
+  | (b : bytes) (frame first k last : u32) : u32 -> match first + 2 * k with
+    | _ when first + 2 * k < last -> cells.load b (first + 2 * k) |> value frame
+    | _                           -> 0
 
 // An action, unless an access of it would race.
 let act :=
@@ -352,10 +371,24 @@ let act :=
           | state.unknown -> out_of_streams
           | state.done    -> (
             let left := moved op z + races.cost b |> pay b fuel;
+            let _    := upper_half b frame next at op (state.memory + x + 8);
             define b op frame next low top |> step b left frame (at + 2 + 2 * count)
           )
       )
   )
+
+// Take the last eight bytes of a vector from its place in the memory, or write them there.
+let upper_half :=
+  | (b : bytes) (frame next at op place : u32) : u32 -> match op with
+    | 98 -> (
+      let to := value frame next + state.above;
+      cells.copy b place (place + 8) to
+    )
+    | 99 -> (
+      let from := (cells.load b (at + 4) |> value frame) + state.above;
+      cells.copy b from (from + 8) place
+    )
+    | _  -> 0
 
 // The same for an atomic form. Only when it is done it is known whether it has written, and
 // after a race nobody sees the memory.
@@ -473,8 +506,10 @@ let moved :=
     | words.load8     -> 0
     | words.load16    -> 0
     | words.load64    -> 0
+    | words.load128   -> 0
     | words.store16   -> 0
     | words.store64   -> 0
+    | words.store128  -> 0
     | words.load32    -> 0
     | words.input     -> 0
     | words.room_left -> 0
@@ -570,7 +605,7 @@ let replace :=
     match enter b n frame frame with
       | places.fits -> (
         let count := cells.load b list;
-        let _     := cells.copy b state.spare (state.spare + 8 * count) (value frame 0);
+        let _     := move b state.spare count (value frame 0);
         let row   := state.rows + 6 * names.mark b n;
         (returned, frame, cells.load4 b row, count, count)
       )
@@ -579,8 +614,14 @@ let replace :=
 
 // Copy the values that a list names to a place outside of the frame.
 let operands :=
-  | (b : bytes) (frame list to : u32) : u32 ->
-    operands_from b frame (list + 2) (code.after_list b list) to
+  | (b : bytes) (frame list to : u32) : u32 -> (
+    let stop := code.after_list b list;
+    let _    := match state.has_vectors b with
+      | true  ->
+        operands_from b (frame + state.above) (list + 2) stop (to + state.above)
+      | false -> 0;
+    operands_from b frame (list + 2) stop to
+  )
 
 let operands_from :=
   | (b : bytes) (frame at stop to : u32) : u32 -> match at with
@@ -592,6 +633,13 @@ let operands_from :=
       operands_from b frame (at + 2) stop (to + 8)
     )
 
+// Copy so many values from outside of a frame.
+let move :=
+  | (b : bytes) (from count to : u32) : u32 -> (
+    let _ := vectors.lift b from count to;
+    cells.copy b from (from + 8 * count) to
+  )
+
 // Take an edge. All its operands are read before an input of the target is
 // written, since the target may be the block itself. Return its first
 // instruction, the value that this one defines and the number of operands.
@@ -601,7 +649,7 @@ let follow :=
     let first := cells.load b (row  + 4);
     let count := cells.load b (edge + 2);
     let _     := operands b frame (edge + 2) state.spare;
-    let _ := value frame first |> cells.copy b state.spare (state.spare + 8 * count);
+    let _     := value frame first |> move b state.spare count;
     (cells.load4 b row, first + count, count)
   )
 

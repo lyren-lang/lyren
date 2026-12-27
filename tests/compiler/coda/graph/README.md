@@ -261,6 +261,19 @@ writes the byte, but the flag changes from 1 to 0.
 [atomic_cases.txt](atomic_cases.txt) has the form of cases.txt and goes through every
 order and every pair of them. The tables of refusals have lines for these forms as well.
 
+Those of [vectors.txt](vectors.txt) compute with
+[vectors](../../../../coda/graph/vectors.md), each operation in each shape that it has. The
+module [vectors](modules/vectors.json) and the results come from a program in Python that
+computes lane by lane with integers and with `struct` for the floats. They run in the
+interpreter, before and after the passes. The engine does not know the instructions, so the
+module has an export `every_row` that compares all of these results itself, and
+[lane_tests.lyr](../../../../.x/lane_tests.lyr) runs it in Wasmtime.
+
+The lines `repair_*` of floats.txt show where a [NaN](../../../../coda/graph/vectors.md#one-nan)
+is put right. The module [repairs](modules/repairs.json) sends the NaN of an operation and one
+with other bits to each kind of use, through blocks, a loop and a swap. The engine sets the
+sign of each NaN that it makes, so a missing repair changes the answer.
+
 The interpreter cannot call an [import](../../../../coda/graph/imports.md). The lines
 `import_unresolved`, `import_uncalled` and `import_service` of runs.txt show that it says so before the module
 writes anything. All lowerers have a line in their tables of refusals.
@@ -402,7 +415,8 @@ These answers were checked by hand. Three comparisons of runs look for wrong
 numbers. The first and the last use the longest order of all passes:
 
 - Each run of runs.txt, actions.txt, sends.txt, flat.txt, data.txt, floats.txt,
-  references.txt, atomics.txt and threads.txt that ends has to give the same output again, and to spend the same units.
+  references.txt, atomics.txt, threads.txt and vectors.txt that ends has to give the same
+  output again, and to spend the same units.
   So `fold` has to agree with all 532 results of numbers.json.
 - [sweep.lyr](sweep.lyr) writes a function for each operation. It compares the
   operation on a literal, which a rule can change, with the operation on an

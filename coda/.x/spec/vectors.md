@@ -3,8 +3,11 @@
 [Contents](README.md) · [Instructions](instructions.md) · [Machine code](machine.md) ·
 [Wasm](wasm.md)
 
-Status: proposed, step F5. No tool reads these forms. Lyren has [vectors][l43] and asks
-for a [checked test][l35] in front of code that needs more than the target promises.
+Status: sections 1 and 2 are in main. The [graph package](../../graph/vectors.md) reads,
+verifies, runs and optimizes these forms and compiles them for WebAssembly. No lowerer for a
+processor has them. Section 3 holds for [`next_coda`][next_coda]. Section 4 is proposed, and
+no tool reads `feature` or `needs`. Lyren has [vectors][l43] and asks for a
+[checked test][l35] in front of code that needs more than the target promises.
 
 ## 1. The type
 
@@ -33,6 +36,7 @@ whose lanes have only ones or only zeros. It has no type of its own.
 | `["shuffle",[k...],v,w]` | `v128` | 16 literals from 0 to 31. Byte i is byte k of v and w behind each other | |
 | `["vadd",L,v,w]` `vsub` `vmul` | `v128` | In each lane as `add` or `fadd` and so on | all |
 | `["vdiv",L,v,w]`, `["vsqrt",L,v]` | `v128` | In each lane as `fdiv`, `fsqrt` | floats |
+| `["vfmin",L,v,w]` `vfmax` | `v128` | In each lane that of w if it is less (greater), else that of v. So a NaN in one of them gives that of v | floats |
 | `["vand",v,w]` `vor` `vxor` | `v128` | Each bit | |
 | `["vshl",L,v,b]` `vshr_u` `vshr_s` | `v128` | All lanes by the `i32` b, modulo the width of a lane | integers |
 | `["veq",L,v,w]` `vlt_u` `vlt_s` | mask | In each lane | integers |
@@ -45,16 +49,21 @@ whose lanes have only ones or only zeros. It has no type of its own.
 - The two memory forms are actions. All others move freely.
 - Each lane has the result of the scalar form, bit for bit, with the one pattern of a
   [NaN](instructions.md#3-floats). So every target gives the same answer.
+- `vfmin` and `vfmax` compare and choose, so they make no NaN and keep the bits of one. On
+  x86-64 `minps` of w and v does this, and in WebAssembly `pmin` of v and w.
+- An export or an import has no `v128`, since no host has a value for one.
 
 ## 3. How a Lyren vector arrives
 
 | Lyren | In Coda |
 | --- | --- |
 | `simd t n` | As many `v128` as its lanes fill. Lanes of the last one that do not exist hold anything, and no result depends on them |
-| `simd` of 128-bit integers, `f16` or `f128` | One scalar for each lane |
-| Mask, `select_lanes` | A mask, `vselect` |
-| `simd.count_true` | `vbits` with one bit for each lane, and the bits of that word are counted |
-| `simd.load`, `simd.store` | Accesses of 16 bytes. A rest is read lane by lane |
+| `simd` of 128-bit integers, `f16` or `f128` | One scalar for each lane. `next_coda` refuses it as `unsupported type` |
+| Mask, `select_lanes` | A mask, `vselect`. Its lanes are the widest ones that fit so many times into one `v128` |
+| `simd.any`, `simd.all` | `vbits` with one bit for each lane, and a comparison |
+| `simd.count_true` | The same, and the bits of that word are counted. `next_coda` refuses it, since its result is a `nat` |
+| `simd.load`, `simd.store` | Accesses of 16 bytes. A rest is read lane by lane, and so are numbers of 8 and 16 bits, which take a word each in its flat memory |
+| `simd.lane`, `simd.shuffle` | `lane`, `shuffle`, also for lanes of several `v128` |
 
 No access reaches past the last element, not even one whose result is dropped. The first
 bits of `vbits` behind the last real lane are masked away.
@@ -163,18 +172,20 @@ tracking zero-size evidence tokens, the lowering handles `has f` as follows:
 | `shuffle` | `pshufd`, `punpckl` and shifts, or byte by byte. `pshufb` with `ssse3` | `tbl` | `i8x16.shuffle` |
 
 After arithmetic on floats a NaN in a lane becomes the one pattern, as for
-[single floats](machine.md#4-instructions). Any scalar float feeding `splat`,
-`set_lane`, `vbits`, bitwise vector ops, `shuffle`, or `store128` must be canonicalized
-first. In a function with `avx2` the lowerer may join two equal operations into one of
-256 bits.
+[single floats](machine.md#4-instructions). A lowering may leave that out where nothing
+reads the bits. Moves such as `splat`, `lane`, `set_lane`, `shuffle` and `vselect` pass the
+question on to what reads their result. The compiler for WebAssembly
+[does so](../../graph/vectors.md#one-nan). In a function with `avx2` the lowerer may join two
+equal operations into one of 256 bits.
 
 ## 6. What is refused
 
 | Reason | Code |
 | --- | --- |
 | A shape that the form does not have, an unknown feature | P8 |
-| A lane or a byte number that is too large | New reason |
+| A lane or a byte number that is too large | P14 |
 | An operand of another type | G2 |
+| An export with a `v128` among its inputs or results | G13 |
 | A guarded function named where a feature is not known, or exported | New reason |
 
 ## 7. Open points
@@ -183,9 +194,10 @@ first. In a function with `avx2` the lowerer may join two equal operations into 
 | --- | --- |
 | Feature name prefix table | Examples use `x86_64.avx2`, while targets use `x64_linux`, `aarch64_macos`, etc. A canonical `<arch>.<feature>` registry across all seven architectures is needed |
 | Vectors of 256 and 512 bits as a type | Joining two operations may be enough. A program shows it, or `v256` follows with the same forms |
-| `fma`, conversions, minimum, sums with saturation | They work lane by lane. A form follows once Lyren [names the operation][l43] |
+| `fma`, conversions, sums with saturation | They work lane by lane. A form follows once Lyren [names the operation][l43] |
 | Sum of all lanes | The order decides the result for floats. It is written with `lane` until Lyren fixes one |
 
+[next_coda]: ../../../lyren/coda/README.md
 [l35]: ../../../lyren/.x/spec/35-abi.md
 [l35f]: ../../../lyren/.x/spec/35-abi.md#features-of-the-processor
 [l43]: ../../../lyren/.x/spec/43-operations.md

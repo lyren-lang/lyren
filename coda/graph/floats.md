@@ -99,7 +99,8 @@ become `trunc`, which traps for the same inputs. `trunc_sat` would give a number
 An engine can choose the sign and the lower bits of a NaN that an operation makes. On x86-64
 0 / 0 has a sign, for example. So behind each operation that can make one, the compiled code
 compares the result with itself and selects `7fc00000` or `7ff8000000000000` if they differ.
-Locals, literals, calls and `bits` keep every bit.
+It does so only where [something reads the bits](vectors.md#one-nan). Locals, literals, calls
+and `bits` keep every bit.
 
 An export or an [import](imports.md) takes and gives floats as `f32` and `f64`. A host can
 change the bits of a NaN there. JavaScript may do so for each number that it reads. A

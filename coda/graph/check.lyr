@@ -8,6 +8,8 @@ let env.package.graph.cells
 
 let env.package.graph.words
 
+let env.package.graph.lanes
+
 let env.package.graph.text
 
 let env.package.graph.names
@@ -61,8 +63,8 @@ let foreign_from :=
         text.stop ""
       )
 
-// Nobody outside of the module can make a reference or use one. The refusal names the
-// export.
+// Nobody outside of the module can make a reference or use one, and no convention gives a
+// vector over that border. The refusal names the export.
 let {pub} exports :=
   | (b : bytes) : u32 -> cells.load b places.export_count |> exports_from b 0
 
@@ -70,33 +72,32 @@ let exports_from :=
   | (b : bytes) (k count : u32) : u32 -> match k with
     | _ when k = count -> 0
     | _ -> (
-      let at    := names.exported b k |> names.code b;
-      let given := code.inputs  b at |> has_reference b;
-      let back  := code.results b at |> has_reference b;
-      let _     := match given with
-        | true  -> crossing b k
-        | false -> match back with
-          | true  -> crossing b k
-          | false -> 0;
+      let at := names.exported b k |> names.code b;
+      let _  := code.inputs  b at |> crossing b k;
+      let _  := code.results b at |> crossing b k;
       exports_from b (k + 1) count
     )
 
 let crossing :=
-  | (b : bytes) (k : u32) : u32 -> (
-    let _ := text.show "G10@exports.";
-    let _ := names.exported b k |> names.print b;
-    text.stop ""
+  | (b : bytes) (k list : u32) : u32 -> (
+    let type := foreign_type b (list + 2) (code.after_list b list);
+    match type with
+      | 0 -> 0
+      | _ -> (
+        let _ := match type with
+          | _ when type = words.vector -> text.show "G13@exports."
+          | _                          -> text.show "G10@exports.";
+        let _ := names.exported b k |> names.print b;
+        text.stop ""
+      )
   )
 
-let has_reference :=
-  | (b : bytes) (list : u32) : bool ->
-    has_reference_from b (list + 2) (code.after_list b list)
-
-let has_reference_from :=
-  | (b : bytes) (at stop : u32) : bool -> match at with
-    | _ when at = stop -> false
-    | _ when cells.load b at |> signatures.is_one -> true
-    | _                                           -> has_reference_from b (at + 2) stop
+// The first type of a list that is no number, or 0.
+let foreign_type :=
+  | (b : bytes) (at stop : u32) : u32 -> match at with
+    | _ when at = stop -> 0
+    | _ when cells.load b at < words.vector -> foreign_type b (at + 2) stop
+    | _                                     -> cells.load b at
 
 let functions :=
   | (b : bytes) (at : u32) : u32 -> match at with
@@ -335,7 +336,8 @@ let rarer_instruction :=
 let is_acting :=
   | (op : u32) : bool -> match op with
     | _ when op < 38 -> op - 27 < 8
-    | _              -> op < 46
+    | _ when op < 46 -> true
+    | _              -> op - 98 < 2
 
 let rarest_instruction :=
   | (b : bytes) (n at values : u32) : u32 -> match code.form b at with
@@ -356,13 +358,14 @@ let rarest_instruction :=
           define_list b n (signatures.results b type) values
         )
     )
-    | words.atomic   -> atomic b n at values
-    | words.spawning -> spawn b n at values
-    | words.joining  -> (
+    | words.atomic     -> atomic b n at values
+    | words.spawning   -> spawn b n at values
+    | words.joining    -> (
       let _ := expect b n values 0 (at + 2);
       values
     )
-    | words.formless -> values
+    | words.on_vectors -> on_vectors b n at values
+    | words.formless   -> values
 
 // A thread runs a function of this module that gives nothing back. A module with one spends
 // no units, since the order of the threads would decide which of them finds too few.
@@ -439,6 +442,24 @@ let on_floats :=
     let _      := put (b, at + 1, type + 16 * result);
     define b n result values
   )
+
+// The shape says which inputs are no vectors.
+let on_vectors :=
+  | (b : bytes) (n at values : u32) : u32 -> (
+    let op    := code.operation    b at;
+    let shape := code.shape        b at;
+    let first := code.first_vector b at;
+    let _     := code.after b at |> vectors b n values op shape 0 first;
+    define b n (lanes.given_type op shape) values
+  )
+
+let vectors :=
+  | (b : bytes) (n values op shape k at stop : u32) : u32 -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := expect b n values (lanes.taken_type op shape k) at;
+      vectors b n values op shape (k + 1) (at + 2) stop
+    )
 
 // The address is an i32 and the words have the type of the width. The orders come first,
 // since no value can mend them.

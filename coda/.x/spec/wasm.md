@@ -22,11 +22,12 @@ main, `wasi_main.lyr` currently emits `_start` before `memory` and returns `-1` 
 than refusing `_start`/`__coda_trap_code` collisions; §3, §6, and §8 state the target
 alpha contract.) Both call [imports](../../graph/imports.md#in-webassembly) from `"wasm"`,
 and repeat the entry of one that the compiler adds as well. Both compile
-[floats](../../graph/floats.md#in-webassembly), but for `fma` and `fmuladd`, and apply the NaN
-rule to each result. Both give a
+[floats](../../graph/floats.md#in-webassembly), but for `fma` and `fmuladd`, and
+[vectors](../../graph/vectors.md#in-webassembly), and apply the NaN rule where something reads
+the bits. Both give a
 [reference](../../graph/references.md#in-webassembly) a place in a table, and both compile the
 flat [atomic forms](../../graph/atomics.md#in-webassembly). All other rules there stay as they are. The rest of this page adds F0 (`data`, start services), F1 (`fma`/`fmuladd`), F2 (`slot`/`alloc`),
-the rest of F3 (`_at` forms, `min`/`max`, `threads`), and F5 (`v128`).
+and the rest of F3 (`_at` forms, `min`/`max`, `threads`).
 
 ## 2. Targets
 
@@ -171,9 +172,10 @@ program waits for input, calls an import or ends in any way.
 operation makes. Coda has one NaN ([ADR-076](decisions.md#adr-076)). So the compiler
 compares the result with itself and selects the bits `0x7fc00000` or
 `0x7ff8000000000000` if they differ. It may leave this out only if the result feeds
-solely scalar arithmetic, `widen`, `narrow` or a comparison (it is required before
-`bits`, stores, calls, returns, and `v128` bit-observing ops). Moves, loads, stores and
-`bits` keep all bits. `fmuladd` contraction is recorded in build evidence.
+solely arithmetic, `widen`, `narrow` or a comparison, also through a block or a move between
+vectors (it is required before `bits`, stores, calls, returns, and `v128` bit-observing ops).
+Moves, loads, stores and `bits` keep all bits. [nans.lyr](../../graph/vectors.md#one-nan)
+decides this for each result. `fmuladd` contraction is recorded in build evidence.
 
 ### 6.3 Calls
 

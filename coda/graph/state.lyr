@@ -36,6 +36,21 @@ let {pub} shadow   := memory + 65536 * threaded_pages
 
 let {pub} beyond   := shadow + 8 * 65536 * threaded_pages
 
+// The upper half of a vector stands so far behind the lower one. That is in the last pages,
+// which a module with vectors cannot ask for.
+let half_pages  := 6
+
+let {pub} above := extent - 65536 * half_pages - spare
+
+let {pub} has_vectors :=
+  | (b : bytes) : bool -> get (b, places.vectors) = 1
+
+// The end of what else a run can keep.
+let {pub} limit :=
+  | (b : bytes) : u32 -> match has_vectors b with
+    | true  -> extent - 65536 * half_pages
+    | false -> extent
+
 let {pub} has_threads :=
   | (b : bytes) : bool -> get (b, places.threads) = 1
 
@@ -43,7 +58,9 @@ let {pub} has_threads :=
 let {pub} page_room :=
   | (b : bytes) : u32 -> match has_threads b with
     | true  -> threaded_pages
-    | false -> most_pages
+    | false -> match has_vectors b with
+      | true  -> most_pages - half_pages
+      | false -> most_pages
 
 // With threads the room for frames has a part of this size for each, the one of the export
 // first.
@@ -148,20 +165,14 @@ let {pub} act :=
       | words.load16    -> match x with
         | _ when x < size_of b - 1 -> (done, half b (memory + x), 0)
         | _                        -> (trapped, 0, 0)
-      | words.load64    -> match x with
-        | _ when x < size_of b - 7 ->
-          (done, cells.load4 b (memory + x), cells.load4 b (memory + x + 4))
-        | _                        -> (trapped, 0, 0)
+      | words.load64    -> load_wide b x 7
+      | words.load128   -> load_wide b x 15
       | words.store16   -> match x with
         | _ when x < size_of b - 1 ->
           cells.store b (memory + x) (y % 65536) |> nothing
         | _                        -> (trapped, 0, 0)
-      | words.store64   -> match x with
-        | _ when x < size_of b - 7 -> (
-          let _ := cells.store4 b (memory + x) y;
-          cells.store4 b (memory + x + 4) high |> nothing
-        )
-        | _                        -> (trapped, 0, 0)
+      | words.store64   -> store_wide b x 7  y high
+      | words.store128  -> store_wide b x 15 y high
       | words.copying   -> match holds b x z with
         | false -> (trapped, 0, 0)
         | true  -> match holds b y z with
@@ -183,6 +194,22 @@ let {pub} act :=
         | false -> (trapped, 0, 0)
         | true  -> send b x y z
       | words.stopping  -> (stopped, x % 256, 0)
+
+// The first eight bytes of an access that has so many more behind its first one. The rest
+// of a vector goes over in run.lyr.
+let load_wide :=
+  | (b : bytes) (x more : u32) : (result, u32, u32) -> match x < size_of b - more with
+    | true  -> (done, cells.load4 b (memory + x), cells.load4 b (memory + x + 4))
+    | false -> (trapped, 0, 0)
+
+let store_wide :=
+  | (b : bytes) (x more low high : u32) : (result, u32, u32) ->
+    match x < size_of b - more with
+      | true  -> (
+        let _ := cells.store4 b (memory + x) low;
+        cells.store4 b (memory + x + 4) high |> nothing
+      )
+      | false -> (trapped, 0, 0)
 
 // Two bytes, the lowest first. Behind the last ones of the largest memory the region ends,
 // so nothing reads four there.

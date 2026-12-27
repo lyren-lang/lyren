@@ -25,7 +25,7 @@ need no memory model.
 | S14 | **Comparison chains**<br>several fields in one compare | [LLVM mergeicmps], [Cranelift icmp.isle], [Cranelift spaceship.isle] | SSA, state | The merged compare reads bytes that the source may skip. Both ranges must be proved live and initialized. | Missing | S |
 | S15 | **Bit idioms**<br>rotate, byte swap, count of ones | [LLVM aggressive-instcombine], [Cranelift bitops.isle], [Cranelift shifts.isle] | SSA, target | A shift by the width or more is `poison` in LLVM. In Lyren it [fails](../../lyren/.x/spec/30-execution.md#operation-preconditions), so an idiom must keep that check or prove it. | Missing | S |
 | S16 | **Floating point fusion**<br>multiply-add, sine with cosine, exact integers | [MLIR math-uplift-to-fma], [MLIR math-sincos-fusion], [LLVM float2int] | types, target | Fusing changes the rounding. The [`fast` profile](../../lyren/.x/spec/15-numeric.md#floating-semantics) permits one multiply-add and nothing else. Exact integer forms need no permission. | Missing | M |
-| S17 | **Canonical NaN**<br>one bit pattern per NaN result | [Cranelift nan_canonicalization.rs] | types | None. | Missing | S |
+| S17 | **Canonical NaN**<br>one bit pattern per NaN result | [Cranelift nan_canonicalization.rs] | types | None. | Partial: the compilers for WebAssembly [do so](../graph/vectors.md#one-nan) | S |
 | S18 | **Placement of `freeze`**<br>stops the spread of `poison` | [LLVM canon-freeze] | – | The problem is `poison` itself. | No subject: Coda has no undefined value | – |
 
 ## Control flow

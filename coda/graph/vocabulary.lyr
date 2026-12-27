@@ -1,0 +1,189 @@
+// The spellings of the words, and what else depends on the number of a word alone. Both
+// stand in tables of the region that every tool has, see places.lyr. An entry takes
+// fourteen bytes and NUL fills it up.
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.lanes
+
+let width   := 14
+
+let no_word := 255
+
+// Write the table once, since each byte literal takes new storage. A word
+// is found by the hash that text.lyr takes of a string, through a table with
+// each word's number plus one. No text has a string `-`, which is the literal of a vector.
+let {pub} install :=
+  | (b : bytes) : u32 ->
+    spread b "const add sub mul div_u rem_u div_s rem_s and or xor " 0 0 0 0
+      |> spread b "shl shr_u shr_s eq ne lt_u lt_s wrap extend_u extend_s " 0 0 0
+      |> spread b "call return jump switch tail trap load8 load32 read room " 0 0 0
+      |> spread b "check write store8 store32 spend enter leave send stop " 0 0 0
+      |> spread b "load16 load64 store16 store64 copy fill " 0 0 0
+      |> spread b "fadd fsub fmul fdiv fsqrt feq flt fle bits from_bits " 0 0 0
+      |> spread b "from_u from_s widen narrow to_u to_s ref call_ref tail_ref " 0 0 0
+      |> spread b "atomic_load atomic_store atomic_rmw atomic_cas fence " 0 0 0
+      |> spread b "spawn join " 0 0 0
+      |> spread b "splat lane set_lane shuffle vadd vsub vmul vdiv vsqrt " 0 0 0
+      |> spread b "vfmin vfmax vand vor vxor vshl vshr_u vshr_s veq vlt_u " 0 0 0
+      |> spread b "vlt_s vfeq vflt vfle vselect vbits - load128 store128 " 0 0 0
+      |> spread b "i32 i64 f32 f64 v128 version memory exports functions name " 0 0 0
+      |> spread b "results blocks args body end data imports from reach linux c " 0 0 0
+      |> spread b "wasm all flat hidden arg r rw s8 s16 u8 u16 fn " 0 0 0
+      |> spread b "i8 i16 relaxed acquire release acq_rel seq_cst xchg " 0 0 0
+      |> spread b "start argc arg_size arg_copy exit " 0 0 0
+      |> measured b 0
+
+// Give each word that a space ends its entry. Return the next number.
+let spread :=
+  | (b text : bytes) (i k hash n : u32) : u32 -> match size text - i with
+    | 0 -> n
+    | _ -> (
+      let x := get (text, i);
+      match x with
+        | 32 -> (
+          let _ := note b n hash;
+          spread b text (i + 1) 0 0 (n + 1)
+        )
+        | _  -> (
+          let _ := put (b, entry n + k, x);
+          spread b text (i + 1) (k + 1) (hash * 37 + x) n
+        )
+    )
+
+// Most instructions of a module are read many times, so what depends only on the operation
+// stands in tables, see places.lyr. They have 0 bytes and `asks` values for one that has to
+// look further.
+let measured :=
+  | (b : bytes) (op made : u32) : u32 -> match op with
+    | _ when op = words.first_type -> made
+    | _ -> (
+      let _ := put (b, places.counts + op, fixed_count op);
+      let _ := put (b, places.lists  + op, last_list   op);
+      let _ := put (b, places.lengths + op, fixed_length op 0);
+      let _ := put (b, places.lengths + 256 + op, fixed_length op 4);
+      let _ := put (b, places.gifts + op, fixed_gift op 0);
+      let _ := put (b, places.gifts + 256 + op, fixed_gift op 1);
+      let _ := put (b, places.gifts + 512 + op, fixed_gift op 2);
+      let _ := put (b, places.gifts + 768 + op, fixed_gift op 3);
+      measured b (op + 1) made
+    )
+
+let fixed_length :=
+  | (op more : u32) : u32 -> match words.form_of op with
+    | words.literal     -> 6 + more
+    | words.pair        -> 6
+    | words.single      -> 4
+    | words.calling     -> 0
+    | words.acting      -> 2 + 2 * words.taken op
+    | words.charging    -> 6
+    | words.on_floats   -> 2 + 2 * words.taken op
+    | words.referring   -> 0
+    | words.calling_ref -> 0
+    | words.atomic      -> 4 + 2 * words.atomic_taken op
+    | words.spawning    -> 0
+    | words.joining     -> 4
+    | words.on_vectors  -> 2 + 2 * lanes.taken op + lanes.extra_bytes op
+    | words.formless    -> 0
+
+// How far behind an ending its last list is: what it returns, or hands on. A switch has
+// one for each edge, and the others have none.
+let last_list :=
+  | (op : u32) : u32 -> match op with
+    | 22 -> 2
+    | 23 -> 4
+    | 25 -> 4
+    | 64 -> 6
+    | _  -> 0
+
+let fixed_count :=
+  | (op : u32) : u32 -> match words.form_of op with
+    | words.literal     -> 1
+    | words.pair        -> 1
+    | words.single      -> 1
+    | words.calling     -> words.asks
+    | words.acting      -> words.given op
+    | words.charging    -> 0
+    | words.on_floats   -> 1
+    | words.referring   -> 1
+    | words.calling_ref -> words.asks
+    | words.atomic      -> words.atomic_given op
+    | words.spawning    -> 1
+    | words.joining     -> 0
+    | words.on_vectors  -> 1
+    | words.formless    -> 0
+
+// The type of the only value that an operation on inputs of a type defines, no_value if
+// there is none, and `asks` if one has to look further.
+let fixed_gift :=
+  | (op type : u32) : u32 -> match words.form_of op with
+    | words.literal  -> type
+    | words.pair     -> match op with
+      | _ when op < words.first_comparison -> type
+      | _                                  -> 0
+    | words.single   -> 1 - words.single_type op
+    | words.calling  -> words.asks
+    | words.acting   -> match words.given op with
+      | 0 -> words.no_value
+      | _ -> words.given_type op
+    | words.charging -> words.no_value
+    | words.on_floats   -> words.asks
+    | words.referring   -> words.asks
+    | words.calling_ref -> words.asks
+    | words.atomic      -> words.asks
+    | words.spawning    -> words.asks
+    | words.joining     -> words.no_value
+    | words.on_vectors -> match op with
+      | 73 -> words.asks
+      | _  -> lanes.given_type op 0
+    | words.formless   -> words.no_value
+
+let {pub} entry :=
+  | (n : u32) : u32 -> places.vocabulary + n * width
+
+let slot :=
+  | (hash : u32) : u32 -> places.word_slots + hash % 256
+
+let note :=
+  | (b : bytes) (n hash : u32) : u32 -> match get (b, slot hash) with
+    | 0 -> put (b, slot hash, n + 1)
+    | _ -> note b n (hash + 1)
+
+// The number of the string that was read last, or one that no word has.
+let {pub} find :=
+  | (b : bytes) : u32 -> cells.load b places.string_hash |> find_from b
+
+let find_from :=
+  | (b : bytes) (hash : u32) : u32 -> (
+    let n := get (b, slot hash);
+    match n with
+      | 0 -> no_word
+      | _ when matches b (entry (n - 1)) -> n - 1
+      | _                                -> find_from b (hash + 1)
+  )
+
+// For three to seven letters the first and last four bytes cover the
+// entire string including its NUL. Both reads stay inside the entry.
+let matches :=
+  | (b : bytes) (at : u32) : bool -> (
+    let last := cells.load b places.string_size - 3;
+    match last with
+      | _ when last < 5 -> match get4 (b, at) = get4 (b, places.string) with
+        | false -> false
+        | true  -> get4 (b, at + last) = get4 (b, places.string + last)
+      | _               -> cells.is_same b at places.string
+  )
+
+let {pub} print :=
+  | (b : bytes) (n : u32) : u32 -> print_from b (entry n)
+
+let print_from :=
+  | (b : bytes) (at : u32) : u32 -> match get (b, at) with
+    | 0 -> 0
+    | _ -> (
+      let _ := write (get (b, at));
+      print_from b (at + 1)
+    )

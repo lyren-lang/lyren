@@ -1,0 +1,589 @@
+// Which NaN of a function in WebAssembly has to be the one of Coda. An engine may choose the
+// sign and the lower bits of one that arithmetic makes, and most uses cannot tell: a sum of
+// it is a NaN again, and no comparison holds. So only what reaches a use that reads bits is
+// put right, which is a call, a return, a store, `bits` or an operation on a vector as
+// integers.
+//
+// A result is put right where it is defined if such a use can see it, also through moves
+// between vectors, a choice or an edge. The input of a block is put right before the use
+// instead if that does no harm, since a loop would do it in each round. It does none if each
+// NaN that can come there has the bits of Coda's anyway: the NaN of a load can have others.
+//
+// Each value has eight bytes. The first four are the place of its definition, or 0 for an
+// input of a block. The others are a byte each:
+//
+//   plain   each NaN in it has the bits of Coda's
+//   raw     arithmetic may have left another NaN in it
+//   mask    its lanes are ones or zeros
+//   wanted  a use reads its bits
+//
+// Each of the first three is the sum of 1 for lanes of 32 bits and 2 for those of 64. A
+// scalar is one lane.
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.lanes
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.homes
+
+let table := places.own + 180224
+
+// Whether the function that was examined last has such arithmetic.
+let active := table + 8 * places.value_room
+
+let row :=
+  | (v : u32) : u32 -> table + 8 * v
+
+let plain :=
+  | (b : bytes) (v : u32) : u32 -> get (b, row v + 4)
+
+let raw :=
+  | (b : bytes) (v : u32) : u32 -> get (b, row v + 5)
+
+let mask :=
+  | (b : bytes) (v : u32) : u32 -> get (b, row v + 6)
+
+// Whether the result of arithmetic is put right where it is defined.
+let {pub} is_wanted :=
+  | (b : bytes) (v : u32) : bool -> get (b, row v + 7) = 1
+
+// The raw lanes of a value that is put right before a use of its bits, or 0.
+let {pub} late :=
+  | (b : bytes) (v : u32) : u32 -> match cells.load4 b (row v) with
+    | 0 -> match raw b v with
+      | 3 -> 0
+      | _ when both (raw b v) (plain b v) = raw b v -> raw b v
+      | _                                           -> 0
+    | _ -> 0
+
+// What two sets of lanes have in common, and what is in one of them.
+let both :=
+  | (x y : u32) : u32 -> match x with
+    | 0 -> 0
+    | 3 -> y
+    | _ -> match y with
+      | 3            -> x
+      | _ when x = y -> x
+      | _            -> 0
+
+let either :=
+  | (x y : u32) : u32 -> x + y - both x y
+
+// Fill the table for a function of so many blocks, whose own tables are filled.
+let {pub} find :=
+  | (b : bytes) (count : u32) : u32 -> (
+    let _ := put (b, active, 1);
+    let _ := begin b 0 count;
+    let _ := settle b count most_rounds;
+    let _ := uses b 0 count;
+    hand_back b count most_rounds
+  )
+
+// The same for a module without such arithmetic. Then nobody reads the table.
+let {pub} skip :=
+  | (b : bytes) : u32 -> put (b, active, 0)
+
+let {pub} is_active :=
+  | (b : bytes) : bool -> get (b, active) = 1
+
+// Before the first round each input of a block can only have what is good, except for those
+// of the function. Nothing is known about them.
+let begin :=
+  | (b : bytes) (n count : u32) : u32 -> match n with
+    | _ when n = count -> 0
+    | _ -> (
+      let good := match n with
+        | 0 -> 0
+        | _ -> 3 + 65536 * 3;
+      let _ := inputs b n good;
+      begin b (n + 1) count
+    )
+
+// Give each input of a block the same notes.
+let inputs :=
+  | (b : bytes) (n notes : u32) : u32 -> (
+    let first := flow.first_value b n;
+    note_all b first (first + (flow.start b n |> cells.load b)) 0 notes
+  )
+
+let note_all :=
+  | (b : bytes) (v stop at notes : u32) : u32 -> match v with
+    | _ when v = stop -> 0
+    | _ -> (
+      let _ := note b v at notes;
+      note_all b (v + 1) stop at notes
+    )
+
+let note :=
+  | (b : bytes) (v at notes : u32) : u32 -> (
+    let _ := cells.store4 b (row v) at;
+    cells.store4 b (row v + 4) notes
+  )
+
+// Go over the function until no edge brings something new.
+let most_rounds := 12
+
+let settle :=
+  | (b : bytes) (count left : u32) : u32 -> match blocks b 0 count false with
+    | false -> 0
+    | true  -> match left with
+      | 0 -> give_up b 0 count
+      | _ -> settle b count (left - 1)
+
+// Take the worst for each input of a block, and look at what follows from it.
+let give_up :=
+  | (b : bytes) (n count : u32) : u32 -> match n with
+    | _ when n = count -> (
+      let _ := blocks b 0 count false;
+      0
+    )
+    | _ -> (
+      let _ := inputs b n (256 * 3);
+      give_up b (n + 1) count
+    )
+
+let blocks :=
+  | (b : bytes) (n count : u32) (news : bool) : bool -> match n with
+    | _ when n = count -> news
+    | _ -> (
+      let list := flow.start  b n;
+      let last := flow.ending b n;
+      let _    := flow.first_value b n + cells.load b list
+        |> definitions b (code.after_list b list) last;
+      let (way, left) := code.first_edge b last;
+      edges b way left news |> blocks b (n + 1) count
+    )
+
+let definitions :=
+  | (b : bytes) (at last v : u32) : u32 -> match at with
+    | _ when at = last -> 0
+    | _ -> (
+      let (next, more) := code.step b at v;
+      let op := code.operation b at;
+      let _  := match op with
+        | 0 -> scalar_literal b at |> note b v at
+        | _ when op - 46 < 16 -> on_floats  b at |> note b v at
+        | _ when op - 72 < 26 -> on_vectors b at |> note b v at
+        | _                   -> note_all b v more at 0;
+      definitions b next last more
+    )
+
+// The notes of a value: plain, raw and mask.
+let notes_of :=
+  | (good bad ones : u32) : u32 -> good + 256 * bad + 65536 * ones
+
+let scalar_literal :=
+  | (b : bytes) (at : u32) : u32 -> match code.type b at with
+    | 2 -> notes_of (cells.load4 b (at + 2) |> plain_word) 0 0
+    | 3 -> notes_of (plain_pair b (at + 2)) 0 0
+    | _ -> 0
+
+// 1 if 32 bits are no NaN or that of Coda.
+let plain_word :=
+  | (x : u32) : u32 -> match x % 2147483648 with
+    | _ when x % 2147483648 < 2139095041 -> 1
+    | _ when x = 2143289344              -> 1
+    | _                                  -> 0
+
+// 2 if the 64 bits at a place are so.
+let plain_pair :=
+  | (b : bytes) (at : u32) : u32 -> (
+    let low  := cells.load4 b at;
+    let high := cells.load4 b (at + 4);
+    let top  := high % 2147483648;
+    match low with
+      | _ when top < 2146435072  -> 2
+      | 0 when top  = 2146435072 -> 2
+      | 0 when high = 2146959360 -> 2
+      | _                        -> 0
+  )
+
+let on_floats :=
+  | (b : bytes) (at : u32) : u32 -> (
+    let width := code.result_type b at - 1;
+    match code.operation b at |> words.floating_of with
+      | words.fadd      -> notes_of width width 0
+      | words.fsub      -> notes_of width width 0
+      | words.fmul      -> notes_of width width 0
+      | words.fdiv      -> notes_of width width 0
+      | words.fsqrt     -> notes_of width width 0
+      | words.widen     -> notes_of width width 0
+      | words.narrow    -> notes_of width width 0
+      | words.from_u    -> notes_of width 0     0
+      | words.from_s    -> notes_of width 0     0
+      | words.from_bits -> 0
+      | words.bits      -> 0
+      | words.feq       -> 0
+      | words.flt       -> 0
+      | words.fle       -> 0
+      | words.to_u      -> 0
+      | words.to_s      -> 0
+  )
+
+// The lanes of a shape of floats: 1 for f32 and 2 for f64.
+let lanes_of :=
+  | (shape : u32) : u32 -> match shape with
+    | 4 -> 1
+    | 5 -> 2
+    | _ -> 0
+
+let on_vectors :=
+  | (b : bytes) (at : u32) : u32 -> (
+    let op    := code.operation b at;
+    let shape := code.shape     b at;
+    let own   := lanes_of shape;
+    let first := code.first_vector b at;
+    let x     := cells.load b first;
+    let y     := cells.load b (first + 2);
+    match lanes.operation_of op with
+      | lanes.literal  -> vector_literal b (at + 2)
+      | lanes.splat    -> match own with
+        | 0 -> 0
+        | _ -> notes_of (plain b x) (raw b x) 0
+      | lanes.lane     -> notes_of (both own (plain b x)) (both own (raw b x)) 0
+      | lanes.set_lane -> match own with
+        | 0 -> notes_of 0 (raw b x) 0
+        | _ -> notes_of (both (plain b x) (plain b y)) (either (raw b x) (raw b y)) 0
+      | lanes.shuffle  -> (
+        let whole := moved_whole b (at + 2);
+        notes_of (both (plain b x) (plain b y) |> both whole)
+          (either (raw b x) (raw b y)) (both (mask b x) (mask b y) |> both whole)
+      )
+      | lanes.vfmin    -> lesser_or_greater b x y own
+      | lanes.vfmax    -> lesser_or_greater b x y own
+      | lanes.vand     -> (
+        let good := either (both (mask b x) (plain b y)) (both (mask b y) (plain b x));
+        notes_of good (either (raw b x) (raw b y)) (both (mask b x) (mask b y))
+      )
+      | lanes.vor     -> notes_of 0 0 (both (mask b x) (mask b y))
+      | lanes.vxor    -> notes_of 0 0 (both (mask b x) (mask b y))
+      | lanes.vselect -> (
+        let z     := cells.load b (first + 4);
+        let whole := mask b x;
+        notes_of (both (plain b y) (plain b z) |> both whole)
+          (either (raw b y) (raw b z)) (both (mask b y) (mask b z) |> both whole)
+      )
+      | lanes.veq     -> notes_of 0 0 (mask_of shape)
+      | lanes.vlt_u   -> notes_of 0 0 (mask_of shape)
+      | lanes.vlt_s   -> notes_of 0 0 (mask_of shape)
+      | lanes.vfeq    -> notes_of 0 0 (mask_of shape)
+      | lanes.vflt    -> notes_of 0 0 (mask_of shape)
+      | lanes.vfle    -> notes_of 0 0 (mask_of shape)
+      | lanes.vadd    -> notes_of own own 0
+      | lanes.vsub    -> notes_of own own 0
+      | lanes.vmul    -> notes_of own own 0
+      | lanes.vdiv    -> notes_of own own 0
+      | lanes.vsqrt   -> notes_of own own 0
+      | lanes.vshl    -> 0
+      | lanes.vshr_u  -> 0
+      | lanes.vshr_s  -> 0
+      | lanes.vbits   -> 0
+  )
+
+// `vfmin` and `vfmax` take the second number only if it is less or greater, which no NaN
+// is. So with a first one that is never a NaN neither is the result.
+let lesser_or_greater :=
+  | (b : bytes) (x y own : u32) : u32 -> match is_number b x own 8 with
+    | true  -> notes_of own 0 0
+    | false ->
+      notes_of (both (plain b x) (plain b y) |> both own) (either (raw b x) (raw b y)) 0
+
+// Whether the definition of a vector shows that no lane is a NaN: it is a literal, one
+// number for all lanes, or the lesser or greater one of a number and something else.
+let is_number :=
+  | (b : bytes) (v own left : u32) : bool -> (
+    let at    := cells.load4 b (row v);
+    let first := match at with
+      | 0 -> 0
+      | _ -> code.first_vector b at |> cells.load b;
+    let same := (code.shape b at |> lanes.lane_bytes) = 4 * own;
+    match code.operation b at with
+      | _ when at = 0 -> false
+      | 72 when same  -> (
+        let place := cells.load4 b (row first);
+        match code.operation b place with
+          | 0 when 0 < place -> numbers_at b (place + 4 * own - 2) own 1
+          | _                -> false
+      )
+      | 97 -> numbers_at b (at + 4 * own - 2) own (4 / own)
+      | _ when picks b at same -> match left with
+        | 0 -> false
+        | _ -> is_number b first own (left - 1)
+      | _                      -> false
+  )
+
+let picks :=
+  | (b : bytes) (at : u32) (same : bool) : bool -> match same with
+    | true  -> code.operation b at - 81 < 2
+    | false -> false
+
+// The upper word of a lane tells it, and an infinity is left out.
+let numbers_at :=
+  | (b : bytes) (at own left : u32) : bool -> match left with
+    | 0 -> true
+    | _ -> match cells.load4 b at % 2147483648 with
+      | _ when cells.load4 b at % 2147483648 < 2139095040 ->
+        numbers_at b (at + 4 * own) own (left - 1)
+      | _                                                 -> false
+
+// A lane of 64 bits with only ones or zeros is two of 32 bits.
+let mask_of :=
+  | (shape : u32) : u32 -> match lanes.lane_bytes shape with
+    | 4 -> 1
+    | 8 -> 3
+    | _ -> 0
+
+let vector_literal :=
+  | (b : bytes) (at : u32) : u32 -> (
+    let words_good := plain_words b at 0;
+    let pairs_good := both (plain_pair b at) (plain_pair b (at + 8));
+    let ones       := match full_words b at 0 with
+      | false -> 0
+      | true  -> match cells.load4 b at = cells.load4 b (at + 4) with
+        | false -> 1
+        | true  -> match cells.load4 b (at + 8) = cells.load4 b (at + 12) with
+          | false -> 1
+          | true  -> 3;
+    notes_of (words_good + pairs_good) 0 ones
+  )
+
+let plain_words :=
+  | (b : bytes) (at k : u32) : u32 -> match k with
+    | 4 -> 1
+    | _ -> match cells.load4 b (at + 4 * k) |> plain_word with
+      | 0 -> 0
+      | _ -> plain_words b at (k + 1)
+
+let full_words :=
+  | (b : bytes) (at k : u32) : bool -> match k with
+    | 4 -> true
+    | _ -> match cells.load4 b (at + 4 * k) + 1 with
+      | _ when cells.load4 b (at + 4 * k) + 1 < 2 -> full_words b at (k + 1)
+      | _                                         -> false
+
+// The lanes that a shuffle leaves whole.
+let moved_whole :=
+  | (b : bytes) (at : u32) : u32 -> match follow_on b at 0 4 with
+    | false -> 0
+    | true  -> match follow_on b at 0 8 with
+      | false -> 1
+      | true  -> 3
+
+// Whether each group of so many bytes comes from one group.
+let follow_on :=
+  | (b : bytes) (at n width : u32) : bool -> match n with
+    | 16 -> true
+    | _  -> (
+      let start := get (b, at + n - n % width);
+      match start % width with
+        | 0 when get (b, at + n) = start + n % width -> follow_on b at (n + 1) width
+        | _                                          -> false
+    )
+
+let edges :=
+  | (b : bytes) (way left : u32) (news : bool) : bool -> match left with
+    | 0 -> news
+    | _ -> (
+      let (following, rest) := code.next_edge b way left;
+      let v := cells.load b way |> flow.first_value b;
+      meet_all b (way + 4) (code.after_edge b way) v news |> edges b following rest
+    )
+
+// An input has only what all the values have that come there.
+let meet_all :=
+  | (b : bytes) (at stop v : u32) (news : bool) : bool -> match at with
+    | _ when at = stop -> news
+    | _ -> (
+      let x   := cells.load b at;
+      let all := notes_of (both (plain b v) (plain b x)) (either (raw b v) (raw b x))
+        (both (mask b v) (mask b x));
+      match all with
+        | _ when all = cells.load4 b (row v + 4) ->
+          meet_all b (at + 2) stop (v + 1) news
+        | _ -> (
+          let _ := cells.store4 b (row v + 4) all;
+          meet_all b (at + 2) stop (v + 1) true
+        )
+    )
+
+// The raw lanes that input k of an instruction can have although it is not put right.
+let harmless :=
+  | (b : bytes) (at k : u32) : u32 -> (
+    let op := code.operation b at;
+    match op with
+      | 54 -> 0
+      | _ when op - 46 < 16 -> 3
+      | _ when op - 72 < 26 -> in_vectors b at op k
+      | _                   -> 0
+  )
+
+// `splat`, `set_lane`, `shuffle`, `vand` and `vselect` do not calculate.
+let in_vectors :=
+  | (b : bytes) (at op k : u32) : u32 -> (
+    let first := code.first_vector b at;
+    let shape := code.shape b at;
+    match op with
+      | 72 -> 3
+      | 74 -> match k with
+        | 1 -> 3
+        | _ -> mask_of shape
+      | 75 -> moved_whole b (at + 2)
+      | 83 -> cells.load b (first + 2 - 2 * k) |> mask b
+      | 95 -> match k with
+        | 0 -> 0
+        | _ -> cells.load b first |> mask b
+      | 96 -> 0
+      | _  -> lanes_of shape
+  )
+
+// Whether the result shows bits of the inputs, as that of a choice or a move does.
+let hands_on :=
+  | (b : bytes) (at : u32) : bool -> (
+    let op := code.operation b at;
+    match op with
+      | _ when op - 72 < 4 -> true
+      | _ when op - 81 < 3 -> true
+      | 95                 -> true
+      | _                  -> false
+  )
+
+// Whether input k, which is the value x, must have the right bits there if the instruction
+// defines v.
+let {pub} reads_bits :=
+  | (b : bytes) (at k x v : u32) : bool -> match can_stay b at k x with
+    | false -> true
+    | true  -> match hands_on b at with
+      | true  -> is_wanted b v
+      | false -> false
+
+let can_stay :=
+  | (b : bytes) (at k x : u32) : bool -> both (raw b x) (harmless b at k) = raw b x
+
+// Note each value that an instruction or the end of a block reads the bits of.
+let uses :=
+  | (b : bytes) (n count : u32) : u32 -> match n with
+    | _ when n = count -> 0
+    | _ -> (
+      let list := flow.start  b n;
+      let last := flow.ending b n;
+      let _    := body_uses b (code.after_list b list) last;
+      let (_, from, stop) := code.last_operands b last;
+      let _ := want_all b from stop 0;
+      uses b (n + 1) count
+    )
+
+let body_uses :=
+  | (b : bytes) (at last : u32) : u32 -> match at with
+    | _ when at = last -> 0
+    | _ -> (
+      let (_, from, stop) := code.operands b at;
+      let _ := inputs_used b at from stop 0;
+      body_uses b (code.after b at) last
+    )
+
+let inputs_used :=
+  | (b : bytes) (at from stop k : u32) : u32 -> match from + 2 * k with
+    | _ when from + 2 * k = stop -> 0
+    | _ -> (
+      let x := cells.load b (from + 2 * k);
+      let _ := match raw b x with
+        | 0 -> 0
+        | _ -> match can_stay b at k x with
+          | true  -> 0
+          | false -> want b x;
+      inputs_used b at from stop (k + 1)
+    )
+
+// Return how many of the values that a list names nobody wanted before.
+let want_all :=
+  | (b : bytes) (at stop news : u32) : u32 -> match at with
+    | _ when at = stop -> news
+    | _                -> news + (cells.load b at |> want b) |> want_all b (at + 2) stop
+
+// Return 1 if nobody wanted it before.
+let want :=
+  | (b : bytes) (v : u32) : u32 -> match raw b v with
+    | 0 -> 0
+    | _ -> match late b v with
+      | 0 -> match is_wanted b v with
+        | true  -> 0
+        | false -> (
+          let _ := put (b, row v + 7, 1);
+          1
+        )
+      | _ -> 0
+
+// What an instruction hands on is wanted if its result is, and so is what an edge brings to
+// a wanted input. Go up until nothing is new. After too many rounds all of it is wanted.
+let hand_back :=
+  | (b : bytes) (count left : u32) : u32 -> (
+    let stop := cells.load b places.value_count;
+    match up b count stop 0 with
+      | 0 -> 0
+      | _ -> match left with
+        | 0 -> want_values b 0 stop
+        | _ -> hand_back b count (left - 1)
+  )
+
+let want_values :=
+  | (b : bytes) (v stop : u32) : u32 -> match v with
+    | _ when v = stop -> 0
+    | _ -> (
+      let _ := want b v;
+      want_values b (v + 1) stop
+    )
+
+// The blocks below n, whose values end before `stop`.
+let up :=
+  | (b : bytes) (n stop news : u32) : u32 -> match n with
+    | 0 -> news
+    | _ -> (
+      let first := flow.first_value b (n - 1);
+      let (way, left) := flow.ending b (n - 1) |> code.first_edge b;
+      let more := edges_up b way left news;
+      values_up b first stop more |> up b (n - 1) first
+    )
+
+let edges_up :=
+  | (b : bytes) (way left news : u32) : u32 -> match left with
+    | 0 -> news
+    | _ -> (
+      let (following, rest) := code.next_edge b way left;
+      let v := cells.load b way |> flow.first_value b;
+      edge_up b (way + 4) (code.after_edge b way) v news |> edges_up b following rest
+    )
+
+let edge_up :=
+  | (b : bytes) (at stop v news : u32) : u32 -> match at with
+    | _ when at = stop -> news
+    | _ -> (
+      let more := match is_wanted b v with
+        | true  -> cells.load b at |> want b
+        | false -> 0;
+      edge_up b (at + 2) stop (v + 1) (news + more)
+    )
+
+let values_up :=
+  | (b : bytes) (first v news : u32) : u32 -> match v with
+    | _ when v = first -> news
+    | _ -> (
+      let more := match is_wanted b (v - 1) with
+        | false -> news
+        | true  -> asks_on b (cells.load4 b (row (v - 1))) news;
+      values_up b first (v - 1) more
+    )
+
+// An operation that hands a NaN on asks its operands for what somebody asks of it.
+let asks_on :=
+  | (b : bytes) (at news : u32) : u32 -> match at with
+    | 0 -> news
+    | _ -> match hands_on b at with
+      | false -> news
+      | true  -> want_all b (code.first_vector b at) (code.after b at) news

@@ -28,7 +28,13 @@ let env.package.graph.imports
 
 let env.package.graph.host_call
 
+let env.package.graph.nans
+
+let env.package.graph.word_ops
+
 let env.package.graph.real_ops
+
+let env.package.graph.vector_ops
 
 let env.package.graph.atomic_ops
 
@@ -68,12 +74,16 @@ let {pub} running :=
 let {pub} be_library :=
   | (b : bytes) : u32 -> put (b, flags + 12, 1)
 
+// Whether some arithmetic of the module can make a NaN.
+let counting := flags + 13
+
 // Find which actions and charges the module uses so the sections only include
 // the imports and globals that it needs.
 let {pub} scan :=
   | (b : bytes) : u32 -> (
     let _ := cells.store4 b flags 0;
     let _ := put (b, flags + 12, 0);
+    let _ := put (b, counting, 0);
     let _ := imports.stop b |> scan_functions b;
     set_io b 0 (has_read b) 0
   )
@@ -133,21 +143,28 @@ let note_action :=
       | words.stopping  -> unsupported "instruction"
       | words.load16    -> 0
       | words.load64    -> 0
+      | words.load128   -> 0
       | words.store16   -> 0
       | words.store64   -> 0
+      | words.store128  -> 0
       | words.copying   -> 0
       | words.filling   -> 0
     | words.charging -> match words.charge_of op with
       | words.spend -> put (b, flags + 3, 1)
       | words.enter -> put (b, flags + 2, 1)
       | words.leave -> put (b, flags + 2, 1)
-    | words.on_floats   -> 0
+    | words.on_vectors  -> match vector_ops.makes_nan b at with
+      | true  -> put (b, counting, 1)
+      | false -> 0
+    | words.on_floats   -> match real_ops.makes_nan op with
+      | true  -> put (b, counting, 1)
+      | false -> 0
     | words.referring   -> cells.load b (at + 2) |> table.want b
     | words.calling_ref -> 0
-    | words.atomic      -> 0
-    | words.spawning    -> 0
-    | words.joining     -> 0
-    | words.formless    -> 0
+    | words.atomic   -> 0
+    | words.spawning -> 0
+    | words.joining  -> 0
+    | words.formless -> 0
 
 let {pub} part := (
   | tree
@@ -205,6 +222,9 @@ let {pub} body :=
     let count  := cells.load b places.value_count;
     let groups := groups_from b inputs count 0;
     let start  := binary.number b groups at |> locals b inputs count;
+    let _      := match get (b, counting) with
+      | 0 -> nans.skip b
+      | _ -> code.blocks b function |> cells.load b |> nans.find b;
     push b tree 0 0 0 0 |> run b start 0
   )
 
@@ -301,7 +321,10 @@ let ending :=
   | (b : bytes) (n last at level count : u32) : (u32, u32, u32) ->
     match code.operation b last |> words.ending_of with
       | words.return   -> (
-        let next := checked at |> values b (last + 2) |> binary.byte b 15;
+        let next := checked at
+          |> real_ops.before_end b last
+          |> values b (last + 2)
+          |> binary.byte b 15;
         (next, level, count)
       )
       | words.jump     -> edge b n (last + 2) at level count
@@ -312,6 +335,7 @@ let ending :=
       | words.tail     -> (
         let index := cells.load b (last + 2) |> names.mark b;
         let next  := checked at
+          |> real_ops.before_end b last
           |> values b (last + 4)
           |> binary.byte   b 18
           |> binary.number b index;
@@ -319,7 +343,10 @@ let ending :=
       )
       | words.trap     -> (binary.byte b 0 (checked at), level, count)
       | words.tail_ref -> (
-        let next := checked at |> values b (last + 6) |> table.tail_call b last;
+        let next := checked at
+          |> real_ops.before_end b last
+          |> values b (last + 6)
+          |> table.tail_call b last;
         (next, level, count)
       )
       | words.endless  -> (at, level, count)
@@ -351,6 +378,7 @@ let edge :=
     let to    := cells.load b way;
     let first := flow.first_value b to;
     let moved := checked at
+      |> real_ops.before_edge b way first
       |> values b (way + 2)
       |> set_locals b first (cells.load b (way + 2));
     match shape.route_of b from to with
@@ -384,7 +412,7 @@ let instructions :=
       let op   := code.operation b place;
       let type := code.type      b place;
       let stop := code.after     b place;
-      let next := checked at;
+      let next := checked at |> real_ops.before b place value;
       match words.form_of op with
         | words.literal  -> (
           let low  := cells.load4 b (place + 2);
@@ -400,13 +428,13 @@ let instructions :=
         | words.pair     -> (
           let left  := cells.load b (place + 2);
           let right := cells.load b (place + 4);
-          pair b op type left right next
+          word_ops.pair b op type left right next
             |> set_local b value
             |> instructions b stop last (value + 1)
         )
         | words.single   ->
           get_local b (cells.load b (place + 2)) next
-            |> binary.byte b (conversion op)
+            |> binary.byte b (word_ops.conversion op)
             |> set_local b value
             |> instructions b stop last (value + 1)
         | words.calling  -> (
@@ -430,6 +458,9 @@ let instructions :=
         | words.charging ->
           charge b op (cells.load4 b (place + 2)) next
             |> instructions b stop last value
+        | words.on_vectors  ->
+          vector_ops.operation b place value next
+            |> instructions b stop last (value + 1)
         | words.on_floats   ->
           real_ops.operation b place value next
             |> instructions b stop last (value + 1)
@@ -455,10 +486,11 @@ let instructions :=
 let action :=
   | (b : bytes) (op place value at : u32) : u32 ->
     match words.action_of op with
-      | words.load8     -> load b 45 0 place value at
-      | words.load16    -> load b 47 1 place value at
-      | words.load32    -> load b 40 3 place value at
-      | words.load64    -> load b 41 7 place value at
+      | words.load8     -> load b 45  0  place value at
+      | words.load16    -> load b 47  1  place value at
+      | words.load32    -> load b 40  3  place value at
+      | words.load64    -> load b 41  7  place value at
+      | words.load128   -> load b 256 15 place value at
       | words.input     ->
         binary.byte b 16 at
           |> binary.number b (cells.load b (flags + 4))
@@ -479,10 +511,11 @@ let action :=
           |> binary.byte   b 113
           |> binary.byte   b 16
           |> binary.number b (cells.load b (flags + 6))
-      | words.store8    -> store b 58 0 place at
-      | words.store16   -> store b 59 1 place at
-      | words.store32   -> store b 54 3 place at
-      | words.store64   -> store b 55 7 place at
+      | words.store8    -> store b 58  0  place at
+      | words.store16   -> store b 59  1  place at
+      | words.store32   -> store b 54  3  place at
+      | words.store64   -> store b 55  7  place at
+      | words.store128  -> store b 267 15 place at
       | words.copying   -> (
         let count := cells.load b (place + 6);
         range_check b (cells.load b (place + 2)) count at
@@ -552,8 +585,12 @@ let bulk_op :=
   | (b : bytes) (op at : u32) : u32 -> binary.byte b 252 at |> binary.byte b op
 
 let memory_op :=
-  | (b : bytes) (op at : u32) : u32 ->
-    binary.byte b op at |> binary.byte b 0 |> binary.byte b 0
+  | (b : bytes) (op at : u32) : u32 -> (
+    let next := match op with
+      | _ when op < 256 -> binary.byte b op at
+      | _               -> vector_ops.simd b (op - 256) at;
+    binary.byte b 0 next |> binary.byte b 0
+  )
 
 let charge :=
   | (b : bytes) (op amount at : u32) : u32 -> match words.charge_of op with
@@ -595,62 +632,3 @@ let charge :=
         |> binary.signed b amount 0
         |> binary.byte   b 106
         |> set_global    b 0
-
-let conversion :=
-  | (op : u32) : u32 -> match words.conversion_of op with
-    | words.wrap     -> 167
-    | words.extend_u -> 173
-    | words.extend_s -> 172
-
-let pair :=
-  | (b : bytes) (op type left right at : u32) : u32 ->
-    match words.arithmetic_of op with
-      | words.add   -> plain b (106 + 18 * type) left right at
-      | words.sub   -> plain b (107 + 18 * type) left right at
-      | words.mul   -> plain b (108 + 18 * type) left right at
-      | words.div_u -> plain b (110 + 18 * type) left right at
-      | words.rem_u -> plain b (112 + 18 * type) left right at
-      | words.div_s -> divide b type left right at
-      | words.rem_s -> plain b (111 + 18 * type) left right at
-      | words.and   -> plain b (113 + 18 * type) left right at
-      | words.or    -> plain b (114 + 18 * type) left right at
-      | words.xor   -> plain b (115 + 18 * type) left right at
-      | words.shl   -> plain b (116 + 18 * type) left right at
-      | words.shr_u -> plain b (118 + 18 * type) left right at
-      | words.shr_s -> plain b (117 + 18 * type) left right at
-      | words.eq    -> plain b (70  + 11 * type) left right at
-      | words.ne    -> plain b (71  + 11 * type) left right at
-      | words.lt_u  -> plain b (73  + 11 * type) left right at
-      | words.lt_s  -> plain b (72  + 11 * type) left right at
-
-let plain :=
-  | (b : bytes) (op left right at : u32) : u32 ->
-    get_local b left at |> get_local b right |> binary.byte b op
-
-// WebAssembly traps where the smallest number is divided by -1. Coda gives
-// the smallest number. So a divisor of -1 selects 0 - a, and the division
-// beside it takes 1 instead.
-let divide :=
-  | (b : bytes) (type left right at : u32) : u32 ->
-    word b type 0 at
-      |> get_local b left
-      |> binary.byte b (107 + 18 * type)
-      |> get_local b left
-      |> word b type 1
-      |> get_local b right
-      |> is_minus_one b type right
-      |> binary.byte b 27
-      |> binary.byte b (109 + 18 * type)
-      |> is_minus_one b type right
-      |> binary.byte b 27
-
-let word :=
-  | (b : bytes) (type n at : u32) : u32 ->
-    binary.byte b (65 + type) at |> binary.byte b n
-
-// 127 is -1 as a signed number of one byte.
-let is_minus_one :=
-  | (b : bytes) (type value at : u32) : u32 ->
-    get_local b value at
-      |> word b type 127
-      |> binary.byte b (70 + 11 * type)

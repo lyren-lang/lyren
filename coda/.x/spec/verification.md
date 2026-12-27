@@ -444,7 +444,7 @@ codes from upstream.
 | V618 | Volatile access outside of a mapping, or of another width |
 | V317, V619 to V621 | An order, type or operation that atomics do not have |
 | V643, V725, V732 | A function that [needs a feature](vectors.md#4-processor-features) is named without its test, or exported |
-| V645 | A lane or a byte number of a [vector](vectors.md) is too large |
+| V645 (P14 in main) | A lane or a byte number of a [vector](vectors.md) is too large |
 
 ### 9.3 Decided by the lowering
 

@@ -1,0 +1,286 @@
+// Run an operation on vectors. A value has eight bytes in a frame of the interpreter,
+// which are the lower half of a vector. Its upper half stands as far behind them as that
+// of any other, in the last pages of the region. Only a module with vectors has them.
+//
+// Each lane has the result that number.lyr or floats.lyr gives for the same scalars.
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.lanes
+
+let env.package.graph.number
+
+let env.package.graph.floats
+
+let env.package.graph.state
+
+// The place of 32 bits of a vector in a frame, or of the byte n.
+let {pub} word :=
+  | (at k : u32) : u32 -> match k with
+    | _ when k < 2 -> at + 4 * k
+    | _            -> at + 4 * k - 8 + state.above
+
+let octet :=
+  | (at n : u32) : u32 -> match n with
+    | _ when n < 8 -> at + n
+    | _            -> at + n - 8 + state.above
+
+// Copy the upper halves of `count` values.
+let {pub} lift :=
+  | (b : bytes) (from count to : u32) : u32 -> match state.has_vectors b with
+    | false -> 0
+    | true  -> (
+      let start := from + state.above;
+      cells.copy b start (start + 8 * count) (to + state.above)
+    )
+
+// Do the operation at `code`. Its inputs stand at x, y and z, and its result goes to `to`,
+// which is none of them. A literal and a shuffle have sixteen bytes in the instruction.
+let {pub} compute :=
+  | (b : bytes) (op shape k code x y z to : u32) : u32 ->
+    match lanes.operation_of op with
+      | lanes.splat    -> (
+        let low  := cells.load4 b x;
+        let high := cells.load4 b (x + 4);
+        spread b shape to low high 0 (lanes.lane_count shape)
+      )
+      | lanes.lane     -> (
+        let (low, high) := lane b shape x k;
+        let _ := cells.store4 b to low;
+        cells.store4 b (to + 4) high
+      )
+      | lanes.set_lane -> (
+        let _ := same b x to 0;
+        set_lane b shape to k (cells.load4 b y) (cells.load4 b (y + 4))
+      )
+      | lanes.shuffle  -> shuffle b code x y to 0
+      | lanes.vand     -> bits b 8  x y to 0
+      | lanes.vor     -> bits b 9  x y to 0
+      | lanes.vxor    -> bits b 10 x y to 0
+      | lanes.vselect -> select b x y z to 0
+      | lanes.vbits   -> (
+        let _ := top_bits b shape x (lanes.lane_count shape) 0 |> cells.store4 b to;
+        cells.store4 b (to + 4) 0
+      )
+      | lanes.literal -> literal b code to 0
+      | lanes.vadd    -> each b op shape x y to 0
+      | lanes.vsub    -> each b op shape x y to 0
+      | lanes.vmul    -> each b op shape x y to 0
+      | lanes.vdiv    -> each b op shape x y to 0
+      | lanes.vsqrt   -> each b op shape x x to 0
+      | lanes.vfmin   -> each b op shape x y to 0
+      | lanes.vfmax   -> each b op shape x y to 0
+      | lanes.veq     -> each b op shape x y to 0
+      | lanes.vlt_u   -> each b op shape x y to 0
+      | lanes.vlt_s   -> each b op shape x y to 0
+      | lanes.vfeq    -> each b op shape x y to 0
+      | lanes.vflt    -> each b op shape x y to 0
+      | lanes.vfle    -> each b op shape x y to 0
+      | lanes.vshl    -> shift b op shape x (amount b shape y) to 0
+      | lanes.vshr_u  -> shift b op shape x (amount b shape y) to 0
+      | lanes.vshr_s  -> shift b op shape x (amount b shape y) to 0
+
+// How many more transitions the operation counts for. A quotient and a root take longest.
+let {pub} more :=
+  | (op shape : u32) : u32 -> match op with
+    | 97                 -> 0
+    | _ when op < 75     -> 1
+    | 75                 -> 4
+    | 95                 -> 12
+    | _ when op - 83 < 3 -> 8
+    | _ when op - 79 < 2 -> 9 * lanes.lane_count shape
+    | _                  -> 3 * lanes.lane_count shape
+
+// A lane as the two halves of a value.
+let lane :=
+  | (b : bytes) (shape at k : u32) : (u32, u32) -> match lanes.lane_bytes shape with
+    | 1 -> (get (b, octet at k), 0)
+    | 2 -> (octet at (2 * k) |> cells.load b, 0)
+    | 4 -> (word at k |> cells.load4 b, 0)
+    | _ -> (word at (2 * k) |> cells.load4 b, word at (2 * k + 1) |> cells.load4 b)
+
+let set_lane :=
+  | (b : bytes) (shape at k low high : u32) : u32 -> match lanes.lane_bytes shape with
+    | 1 -> put (b, octet at k, low % 256)
+    | 2 -> cells.store b (octet at (2 * k)) (low % 65536)
+    | 4 -> cells.store4 b (word at k) low
+    | _ -> (
+      let _ := cells.store4 b (word at (2 * k)) low;
+      cells.store4 b (word at (2 * k + 1)) high
+    )
+
+let spread :=
+  | (b : bytes) (shape to low high k count : u32) : u32 -> match k with
+    | _ when k = count -> 0
+    | _ -> (
+      let _ := set_lane b shape to k low high;
+      spread b shape to low high (k + 1) count
+    )
+
+let same :=
+  | (b : bytes) (x to k : u32) : u32 -> match k with
+    | 4 -> 0
+    | _ -> (
+      let _ := word x k |> cells.load4 b |> cells.store4 b (word to k);
+      same b x to (k + 1)
+    )
+
+let shuffle :=
+  | (b : bytes) (code x y to n : u32) : u32 -> match n with
+    | 16 -> 0
+    | _  -> (
+      let k    := get (b, code + n);
+      let from := match k with
+        | _ when k < 16 -> octet x k
+        | _             -> octet y (k - 16);
+      let _ := put (b, octet to n, get (b, from));
+      shuffle b code x y to (n + 1)
+    )
+
+let literal :=
+  | (b : bytes) (code to k : u32) : u32 -> match k with
+    | 4 -> 0
+    | _ -> (
+      let _ := cells.load4 b (code + 4 * k) |> cells.store4 b (word to k);
+      literal b code to (k + 1)
+    )
+
+let bits :=
+  | (b : bytes) (op x y to k : u32) : u32 -> match k with
+    | 4 -> 0
+    | _ -> (
+      let _ := on_bits op (word x k |> cells.load4 b) (word y k |> cells.load4 b)
+        |> cells.store4 b (word to k);
+      bits b op x y to (k + 1)
+    )
+
+// The operation is `and`, `or` or `xor` of two words.
+let on_bits :=
+  | (op x y : u32) : u32 -> (
+    let (_, low, _) := number.pair op 0 x 0 y 0;
+    low
+  )
+
+// A bit of y where m has 1, or else one of z.
+let select :=
+  | (b : bytes) (m y z to k : u32) : u32 -> match k with
+    | 4 -> 0
+    | _ -> (
+      let there := word z k |> cells.load4 b;
+      let _     := word y k |> cells.load4 b
+        |> on_bits 10 there
+        |> on_bits 8 (word m k |> cells.load4 b)
+        |> on_bits 10 there
+        |> cells.store4 b (word to k);
+      select b m y z to (k + 1)
+    )
+
+let top_bits :=
+  | (b : bytes) (shape x left sum : u32) : u32 -> match left with
+    | 0 -> sum
+    | _ -> (
+      let last := left * lanes.lane_bytes shape - 1;
+      top_bits b shape x (left - 1) (2 * sum + get (b, octet x last) / 128)
+    )
+
+// The lanes from k on of an operation on two vectors.
+let each :=
+  | (b : bytes) (op shape x y to k : u32) : u32 -> match k with
+    | _ when k = lanes.lane_count shape -> 0
+    | _ -> (
+      let (al, ah)    := lane b shape x k;
+      let (bl, bh)    := lane b shape y k;
+      let (low, high) := match lanes.is_floating shape with
+        | true  -> on_floats op (shape - 2) al ah bl bh
+        | false -> on_words op shape al ah bl bh;
+      let _ := set_lane b shape to k low high;
+      each b op shape x y to (k + 1)
+    )
+
+let on_floats :=
+  | (op type al ah bl bh : u32) : (u32, u32) -> match op with
+    | 81 -> match is_less type bl bh al ah with
+      | 0 -> (al, ah)
+      | _ -> (bl, bh)
+    | 82 -> match is_less type al ah bl bh with
+      | 0 -> (al, ah)
+      | _ -> (bl, bh)
+    | _ when op < 81 -> scalar_of op |> calculate type type al ah bl bh
+    | _ -> (
+      let (low, _) := scalar_of op |> calculate type 0 al ah bl bh;
+      mask low
+    )
+
+let is_less :=
+  | (type al ah bl bh : u32) : u32 -> (
+    let (low, _) := calculate type 0 al ah bl bh words.flt;
+    low
+  )
+
+let calculate :=
+  | (from to al ah bl bh : u32) (op : words.floating) : (u32, u32) -> (
+    let (_, low, high) := floats.compute op from to al ah bl bh;
+    (low, high)
+  )
+
+let scalar_of :=
+  | (op : u32) : words.floating -> match op with
+    | 76 -> words.fadd
+    | 77 -> words.fsub
+    | 78 -> words.fmul
+    | 79 -> words.fdiv
+    | 80 -> words.fsqrt
+    | 92 -> words.feq
+    | 93 -> words.flt
+    | _  -> words.fle
+
+let mask :=
+  | (truth : u32) : (u32, u32) -> (0 - truth, 0 - truth)
+
+// Integers of 8 and 16 bits are words with zeros above, or with their sign there.
+let on_words :=
+  | (op shape al ah bl bh : u32) : (u32, u32) -> match op with
+    | _ when op < 79 -> on_word (op - 75) shape al ah bl bh
+    | 89             -> compare 14 shape al ah bl bh
+    | 90             -> compare 16 shape al ah bl bh
+    | _              -> compare 17 shape (signed shape al) ah (signed shape bl) bh
+
+let compare :=
+  | (op shape al ah bl bh : u32) : (u32, u32) -> (
+    let (truth, _) := on_word op shape al ah bl bh;
+    mask truth
+  )
+
+let on_word :=
+  | (op shape al ah bl bh : u32) : (u32, u32) -> (
+    let (_, low, high) := number.pair op (width_of shape) al ah bl bh;
+    (low, high)
+  )
+
+let width_of :=
+  | (shape : u32) : u32 -> match shape with
+    | 3 -> 1
+    | _ -> 0
+
+let signed :=
+  | (shape x : u32) : u32 -> match shape with
+    | 0 -> x + x / 128   * 4294967040
+    | 1 -> x + x / 32768 * 4294901760
+    | _ -> x
+
+// By how many bits all lanes are shifted.
+let amount :=
+  | (b : bytes) (shape y : u32) : u32 -> cells.load4 b y % (8 * lanes.lane_bytes shape)
+
+let shift :=
+  | (b : bytes) (op shape x by to k : u32) : u32 -> match k with
+    | _ when k = lanes.lane_count shape -> 0
+    | _ -> (
+      let (al, ah)    := lane b shape x k;
+      let (low, high) := match op with
+        | 88 -> on_word 13 shape (signed shape al) ah by 0
+        | _  -> on_word (op - 75) shape al ah by 0;
+      let _ := set_lane b shape to k low high;
+      shift b op shape x by to (k + 1)
+    )

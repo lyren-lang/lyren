@@ -15,7 +15,8 @@ Lyren.
 | [Extension contracts](extensions.md): F0, P2, F1, Flat F3, M2 | Settled. Requirements for future readers ([#3092][i3092], [#3093][i3093]) |
 | Everything else that the other pages propose | Proposed. It awaits review and is not approved |
 
-The settled profiles do not include F2 owned memory, pointer niches or SIMD. A proposed
+The settled profiles do not include F2 owned memory, pointer niches or SIMD. Of the last
+one [`v128`](vectors.md) is in main and the tests for processor features are not. A proposed
 page may cover a settled profile too. Where it differs from the extension contracts, the
 contracts win, and the rest of the page stays a proposal. A settled status does not say
 that a tool implements the profile.

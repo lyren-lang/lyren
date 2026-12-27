@@ -73,7 +73,7 @@ computed whenever it is used.
 | `["eq",a,b]`, `ne`, `lt_u`, `lt_s` | Two words of one type | 1 or 0 as an `i32` |
 | `["wrap",a]` | An `i64` | Its low half as an `i32` |
 | `["extend_u",a]`, `extend_s` | An `i32` | The same unsigned or signed number as an `i64` |
-| `fadd`, `feq`, `to_s` and thirteen more | | The [operations on floats](floats.md) |
+| `fadd`, `feq`, `to_s` and thirteen more, `splat`, `lane`, `vadd` and twenty-three more | | The operations on [floats](floats.md) and on [vectors](vectors.md) |
 | `["call",f,a...]` | The inputs of f, which can be an [import](imports.md) | The results of f |
 | `["ref",f]` | | A [reference](references.md) to the function f |
 | `["call_ref",r,a...]` | A reference and the inputs of its function | The results of its function |
@@ -107,7 +107,7 @@ except for the word of `load64` and `store64`. Addresses and counts are read wit
 | `["leave",n]` | | No result. Gives n bytes back |
 | `["room"]` | | How many bytes are left |
 | `["stop",a]` | A word | No result. Ends the run with the low byte of a as its status. A producer puts `trap` behind it |
-| `atomic_load`, `atomic_store`, `atomic_rmw`, `atomic_cas`, `fence` | | The [atomic forms](atomics.md) |
+| `atomic_load`, `atomic_store`, `atomic_rmw`, `atomic_cas`, `fence`, `load128`, `store128` | | The [atomic forms](atomics.md), and the accesses to [vectors](vectors.md) |
 | `spawn`, `join` | | The start and the end of a [thread](threads.md) |
 
 Every [Linux](../system/README.md#linux) lowerer, [aarch64 macOS](../arch/aarch64/README.md)
@@ -211,7 +211,7 @@ after `@` counts the bytes before the one at which it stands.
 | P8 | An unknown type, instruction or ending, or an empty list of start data or of imports |
 | P9 | A limit of the table below, or one for [signatures](references.md#limits) |
 | P10 | A segment of start data that begins before the end of the one before or leaves the memory |
-| P11 to P13 | A result, a length or a system call that an [import](imports.md#refusals) cannot have |
+| P11 to P14 | A result, a length or a system call that an [import](imports.md#refusals) cannot have, and the number of a lane or a byte that no [vector](vectors.md#instructions) has |
 
 Then the graph is checked, one function after the other. A refusal such as `G2@sum.3.1`
 names the function, the block and the instruction, where the ending counts as the
@@ -232,7 +232,7 @@ refusal is `G7@data`, and it comes first. [Imports](imports.md#refusals) and the
 | G9 | More than 16,384 values, a block with more than 65,535 instructions, or a reference with one [signature](references.md#limits) too many |
 | G10 | A [reference](references.md#refusals) to an import, or in the inputs or results of an export |
 | G11 | An [order](atomics.md#orders) that an atomic form does not permit. This comes before a missing memory |
-| G12 | A [thread](threads.md#refusals) for an import or a function with results, or in a module with `spend` |
+| G12, G13 | A [thread](threads.md#refusals) for an import or a function with results, or in a module with `spend`, and an export that takes or gives a [vector](vectors.md#instructions), as `G13@exports.NAME` |
 
 Within a function the targets of all edges come first (G4). After that the blocks are
 checked in order and their instructions in order. For each one the number of inputs is
@@ -307,7 +307,7 @@ line such as `spent 40` if the module has spent any units.
 | `race N` | 0 | Two [threads](threads.md#in-the-interpreter) met at the byte N without an order |
 | `exhausted` | 0 | The budget had fewer units left than the module wanted to spend |
 | `inconclusive fuel` | 0 | No unit of fuel was left, or the run took more [steps](#run-a-module) than this tool can do |
-| `inconclusive room` | 0 | The frames filled the 342,304 bytes for them, or the module has more than 40,000 blocks, more than 216 pages of memory or more [start data](data.md) than fits. A module with [threads](threads.md#in-the-interpreter) has less room for each |
+| `inconclusive room` | 0 | The frames filled the 342,304 bytes for them, or the module has more than 40,000 blocks, more than 216 pages of memory (210 with [vectors](vectors.md#in-the-interpreter)) or more [start data](data.md) than fits. A module with [threads](threads.md#in-the-interpreter) has less room for each |
 | `inconclusive import` | 0 | The module has [imports](imports.md), and this tool knows no foreign code |
 | `inconclusive stream` | 0 | The module sends to another stream than 1, which is the output. This one takes every byte |
 | `P...`, `G...`, `unsupported size` | 1 | The [refusal](#refusals) of the module. Offsets count from its start |
@@ -622,7 +622,7 @@ of `coda/graph` and its six programs.
 | --- | --- |
 | [places.lyr](places.lyr) | Where a tool keeps a module, and so the limits |
 | [cells.lyr](cells.lyr) | Numbers of two and four bytes |
-| [words.lyr](words.lyr) | The words of the format and the operations, with tables of what each one takes and gives |
+| [words.lyr](words.lyr), [vocabulary.lyr](vocabulary.lyr) | The words of the format and the operations, and their spellings with tables of what each one takes and gives |
 | [text.lyr](text.lyr) | JSON from standard input, and lines of output |
 | [names.lyr](names.lyr) | Functions by name |
 | [reader.lyr](reader.lyr), [parts.lyr](parts.lyr) | The text of a module into cells, and pieces that its imports take too |
@@ -635,8 +635,8 @@ of `coda/graph` and its six programs.
 | [work.lyr](work.lyr), [starts.lyr](starts.lyr) | The place and work of each function. Before verification, multiply the reader's count of calls to each callee by its result count. Scan the code for [functions without records](../../tests/compiler/coda/graph/README.md#passes) and after rewrites |
 | [segments.lyr](segments.lyr), [filled.lyr](filled.lyr) | [Start data](data.md) in a tool, and as a part of a WebAssembly module |
 | [check.lyr](check.lyr) | The rules of the graph |
-| [number.lyr](number.lyr), [floats.lyr](floats.lyr) | What each operation computes, and the same for [floats](floats.md) |
-| [kinds.lyr](kinds.lyr) | Whether a module has only words, for the tools that know no floats, no references and no atomic forms, and whether it starts [threads](threads.md) |
+| [number.lyr](number.lyr), [floats.lyr](floats.lyr), [lanes.lyr](lanes.lyr), [vectors.lyr](vectors.lyr) | What each operation computes, and the same for [floats](floats.md), for a lane and for [vectors](vectors.md) |
+| [kinds.lyr](kinds.lyr) | Whether a module has only words, for the tools that know no floats, no references and no atomic forms, whether it has [vectors](vectors.md) and whether it starts [threads](threads.md) |
 | [bounds.lyr](bounds.lyr), [window.lyr](window.lyr) | The least and the greatest number that an operation can give, what a result says about the inputs, and what a test of one item says about [its neighbours](bounds.md#items-of-a-window) |
 | [request.lyr](request.lyr) | The line in front of a module that is run |
 | [state.lyr](state.lyr) | The memory, the budget and the room of a run, and what each action does to them |
@@ -644,7 +644,7 @@ of `coda/graph` and its six programs.
 | [run.lyr](run.lyr), [threads.lyr](threads.lyr), [clocks.lyr](clocks.lyr), [races.lyr](races.lyr) | The interpreter, the turns and handles of [threads](threads.md), what each knows of the others, and which accesses race |
 | [shape.lyr](shape.lyr) | The nesting of blocks for WebAssembly |
 | [binary.lyr](binary.lyr) | Numbers in the binary format |
-| [wasm.lyr](wasm.lyr), [real_ops.lyr](real_ops.lyr), [atomic_ops.lyr](atomic_ops.lyr), [table.lyr](table.lyr) | One function as WebAssembly, its operations on floats, its [atomic forms](atomics.md#in-webassembly), and its [references](references.md#in-webassembly) with their table |
+| [wasm.lyr](wasm.lyr), [word_ops.lyr](word_ops.lyr), [real_ops.lyr](real_ops.lyr), [vector_ops.lyr](vector_ops.lyr), [atomic_ops.lyr](atomic_ops.lyr), [table.lyr](table.lyr), [nans.lyr](nans.lyr) | One function as WebAssembly, its operations on words, on floats and on [vectors](vectors.md#in-webassembly), its [atomic forms](atomics.md#in-webassembly), its [references](references.md#in-webassembly) with their table, and which [NaN](vectors.md#one-nan) has to be the one of Coda |
 | [host_call.lyr](host_call.lyr), [host_type.lyr](host_type.lyr), [preview1.lyr](preview1.lyr), [wasi_start.lyr](wasi_start.lyr) | [Imports in WebAssembly](imports.md#in-webassembly): a call, their types and entries, the functions of WASI Preview 1, and F0 start services |
 | [library.lyr](library.lyr), [sections.lyr](sections.lyr), [core_module.lyr](core_module.lyr) | What an export does around its function if the module has imports, sections on their way out, and the module that `compile` or a [component](../component/README.md) writes |
 | [stand.lyr](stand.lyr) | What a pass knows about the values of a function |
