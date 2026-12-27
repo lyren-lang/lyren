@@ -1,0 +1,217 @@
+// Chapter 03 compares names in NFC, so é is one name whether it is one scalar or an e
+// and a combining accent (R228). No reader of a tree has the tables of Unicode. Where a
+// unit spells one name in several ways, the parse filter gives each of these names the
+// number of the name, see name_number in lyren/syntax/arena.lyr, and the source keeps its
+// spelling. A name is compared here with its marks apart and in one order. Two names have
+// one NFC just when these scalars are the same.
+//
+// A name without a mark is in NFC, since composed.lyr has no letter that stands for
+// another one. So all this is only for a unit whose source has a mark somewhere.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, size)
+
+// The scalars of the name at s stand from s * 6 on, with a zero behind them. A name of n
+// bytes has at most 3n / 2 of them, and a byte of the source follows it.
+let form_of : bytes -> u32 -> u32 :=
+  | b name -> node_start b name * 6
+
+let buckets_alike := 1024
+
+let row_alike     := 16
+
+// Number the names of the nodes up to last.
+let number_names : bytes -> u32 -> u32 :=
+  | b last -> match holds_mark b 0 (source_length b) with
+    | false -> 0
+    | true  -> (
+      let table := alloc (composed_limit * 4);
+      let _     := load_compositions table 0;
+      let room  := source_length b * 6 + 16;
+      let loose := alloc room;
+      let forms := alloc room;
+      let rows  := alloc (alike_row last);
+      let _     := form_names b table loose forms syntax_node_base last;
+      let count := match_names b forms rows syntax_node_base last 0;
+      match count with
+        | 0 -> 0
+        | _ -> (
+          let _ := store_word b names_numbered 1;
+          give_numbers b rows syntax_node_base last
+        )
+    )
+
+// Whether the source has a combining mark from i on, in a name or anywhere else. In the
+// middle of a scalar no sequence starts, so each byte outside ASCII can be asked.
+let holds_mark : bytes -> u32 -> u32 -> bool :=
+  | b i stop -> match i < stop with
+    | false -> false
+    | true  -> match source_byte b i < 128 with
+      | true  -> holds_mark b (i + 1) stop
+      | false -> match lex_mark b i with
+        | true  -> true
+        | false -> holds_mark b (i + 1) stop
+
+// A name outside ASCII, which alone can have a mark or a letter of the table.
+let outside_ascii : bytes -> u32 -> bool :=
+  | b node -> match node_kind b node with
+    | 1 -> has_wide b (node_start b node) (node_end b node)
+    | _ -> false
+
+let has_wide : bytes -> u32 -> u32 -> bool :=
+  | b i stop -> match i < stop with
+    | false -> false
+    | true  -> match source_byte b i < 128 with
+      | true  -> has_wide b (i + 1) stop
+      | false -> true
+
+let form_names : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b table loose forms node last -> match node < last with
+    | false -> 0
+    | true  -> (
+      let _ := match outside_ascii b node with
+        | false -> 0
+        | true  -> (
+          let at    := form_of b node;
+          let start := node_start b node;
+          let stop  := spread_scalars b table loose at start (node_end b node);
+          order_marks loose forms at stop at
+        );
+      form_names b table loose forms (node + 20) last
+    )
+
+let spread_scalars : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b table loose p i stop -> match i < stop with
+    | false -> p
+    | true  -> match source_byte b i with
+      | c when c < 128 ->
+        spread_scalars b table loose (hold_scalar loose p c) (i + 1) stop
+      | _ -> (
+        let end := lex_sequence_end b i;
+        let x   := lex_scalar b i end;
+        spread_scalars b table loose (spread_letter table loose p x) end stop
+      )
+
+// Copy the scalars from i up to stop to p on, the marks of each letter by their classes,
+// and a zero behind them.
+let order_marks : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | loose forms i stop p -> match i < stop with
+    | false -> store_word forms p 0
+    | true  -> match mark_class (load_word loose i) with
+      | 0 ->
+        order_marks loose forms (i + 4) stop (hold_scalar forms p (load_word loose i))
+      | _ -> (
+        let end := marks_end loose i stop;
+        order_marks loose forms end stop (copy_classes loose forms i end p 1)
+      )
+
+let marks_end : bytes -> u32 -> u32 -> u32 :=
+  | loose i stop -> match i < stop with
+    | false -> stop
+    | true  -> match mark_class (load_word loose i) with
+      | 0 -> i
+      | _ -> marks_end loose (i + 4) stop
+
+let copy_classes : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | loose forms i end p class -> match class < mark_classes + 1 with
+    | false -> p
+    | true  -> (
+      let next := copy_class loose forms i end p class;
+      copy_classes loose forms i end next (class + 1)
+    )
+
+let copy_class : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | loose forms i end p class -> match i < end with
+    | false -> p
+    | true  -> (
+      let x    := load_word loose i;
+      let next := match mark_class x = class with
+        | true  -> hold_scalar forms p x
+        | false -> p;
+      copy_class loose forms (i + 4) end next class
+    )
+
+let form_sum : bytes -> u32 -> u32 -> u32 :=
+  | forms p sum -> match load_word forms p with
+    | 0 -> sum + sum / 65536
+    | x -> form_sum forms (p + 4) ((sum + x) * 2654435769)
+
+let same_form : bytes -> u32 -> u32 -> bool :=
+  | forms p q -> match load_word forms p = load_word forms q with
+    | false -> false
+    | true  -> match load_word forms p with
+      | 0 -> true
+      | _ -> same_form forms (p + 4) (q + 4)
+
+// Each such name has a row behind the buckets: the sum of its scalars, the first node with
+// the same name, the next one of the bucket and, for the first node of a name, the number
+// that it gets once it has a second spelling.
+let alike_row : u32 -> u32 :=
+  | node -> buckets_alike * 4 + (node - syntax_node_base) / 20 * row_alike
+
+let match_names : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b forms rows node last count -> match node < last with
+    | false -> count
+    | true  -> (
+      let more := match outside_ascii b node with
+        | true  -> match_name b forms rows node count
+        | false -> 0;
+      match_names b forms rows (node + 20) last (count + more)
+    )
+
+let match_name : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b forms rows node count -> (
+    let sum   := form_sum forms (form_of b node) 0;
+    let head  := sum % buckets_alike * 4;
+    let row   := alike_row node;
+    let first := first_spelling b forms rows node sum (load_word rows head);
+    let _     := store_word rows row sum;
+    match first with
+      | 0 -> (
+        let _ := store_word rows (row + 4) node;
+        let _ := store_word rows (row + 8) (load_word rows head);
+        let _ := store_word rows head node;
+        0
+      )
+      | _ -> (
+        let _ := store_word rows (row + 4) first;
+        match true with
+          | _ when spelled_one_way b first node              -> 0
+          | _ when 0 < load_word rows (alike_row first + 12) -> 0
+          | _ -> (
+            let _ := store_word rows (alike_row first + 12) (count + 1);
+            1
+          )
+      )
+  )
+
+let first_spelling : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b forms rows node sum other -> match other with
+    | 0 -> 0
+    | _ -> (
+      let row  := alike_row other;
+      let same := match load_word rows row = sum with
+        | true  -> same_form forms (form_of b other) (form_of b node)
+        | false -> false;
+      match same with
+        | true  -> other
+        | false -> first_spelling b forms rows node sum (load_word rows (row + 8))
+    )
+
+let give_numbers : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b rows node last -> match node < last with
+    | false -> 0
+    | true  -> (
+      let number := match outside_ascii b node with
+        | true  -> load_word rows (alike_row (load_word rows (alike_row node + 4)) + 12)
+        | false -> 0;
+      let _ := match number with
+        | 0 -> 0
+        | _ -> (
+          let place := number_place (node_start b node);
+          let _     := put (b, place, number);
+          let _     := put (b, place + 1, number / 256);
+          number_name b node number
+        );
+      give_numbers b rows (node + 20) last
+    )

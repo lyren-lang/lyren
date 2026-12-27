@@ -21,8 +21,9 @@ the observer, with one LF between files. [memory.lyr](memory.lyr) stands before 
 them and asks for the memory that either filter needs. For the run filter, then join
 these files in this order.
 
-1. [values.lyr](values.lyr) makes values, resources, captures and texts
-   with the values of their holes, and wraps integers.
+1. [spelled.lyr](spelled.lyr) compares names of the tree and of the tool, and
+   [values.lyr](values.lyr) makes values, resources, captures and texts with the values
+   of their holes, and wraps integers.
 2. [evaluate.lyr](evaluate.lyr) evaluates names, calls and groups in frames
    of bindings. [snapshots.lyr](snapshots.lyr) notes what a call of `log`, `print`,
    `println` or `debug` writes, for `debug` with a copy of the value as it is then.

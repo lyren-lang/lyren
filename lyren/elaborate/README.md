@@ -91,7 +91,8 @@ start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six of t
 10. [literals.lyr](literals.lyr) decides which numerals a scalar type holds, and
     [char_types.lyr](char_types.lyr) types a [character](characters.md).
 11. [scope.lyr](scope.lyr) keeps the stack of locals and finds locals and
-    declarations by the rows of [spellings.lyr](spellings.lyr).
+    declarations by the rows of [spellings.lyr](spellings.lyr). The parse filter tells
+    with [names_alike.lyr](names_alike.lyr) which [spellings](names.md) are one name.
 12. [flow.lyr](flow.lyr) joins what became of each name where the paths of
     match arms, `∧`, `∨` and failures meet.
 13. [loan_types.lyr](loan_types.lyr) reads from the type of a callee which

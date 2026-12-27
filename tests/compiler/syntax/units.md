@@ -34,6 +34,7 @@ builds them with the [wide compiler](../../../lyren/bootstrap/c0/core/README.md#
 | Bits | [rewrite.lyr](rewrite.lyr), [rows.lyr](rows.lyr), [integers.lyr](../../../lyren/syntax/integers.lyr), [numerals.lyr](../../../lyren/syntax/numerals.lyr), [bits.lyr](bits.lyr), after the arena, its tokens, the lexer and the output buffer alone | [bits.jsonl](../../../lyren/.x/tests/bits.jsonl) |
 | Agreement | [integers.lyr](../../../lyren/syntax/integers.lyr), [numerals.lyr](../../../lyren/syntax/numerals.lyr), [agree.lyr](agree.lyr), after the arena, its tokens, the lexer and the output buffer alone | None |
 | Decimals | [integers.lyr](../../../lyren/syntax/integers.lyr), [numerals.lyr](../../../lyren/syntax/numerals.lyr), [decimal.lyr](../../../lyren/syntax/decimal.lyr), [decimals.lyr](decimals.lyr), after the arena, its tokens, the lexer and the output buffer alone | None |
+| Composed | [composed.lyr](composed.lyr), then the arena, its tokens and the lexer, [characters.lyr](../../../lyren/syntax/characters.lyr) and [lyren/syntax/composed.lyr](../../../lyren/syntax/composed.lyr) alone | None |
 | Lexical | [trees.lyr](trees.lyr), [format.lyr](format.lyr), [settle.lyr](settle.lyr), [lexical.lyr](lexical.lyr) | None |
 | Lines | [trees.lyr](trees.lyr), [format.lyr](format.lyr), [settle.lyr](settle.lyr), [lines.lyr](lines.lyr) | None |
 | Brackets | [trees.lyr](trees.lyr), [format.lyr](format.lyr), [settle.lyr](settle.lyr), [brackets.lyr](brackets.lyr) | None |
