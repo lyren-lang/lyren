@@ -25,6 +25,10 @@ the frame and read them back, up to 16 for eight lanes. The solver of an engine 
 [physics](../../lyren/examples/realworld/physics/README.md) had five such calls for two
 bundles, and was slower with eight lanes than with four until they were gone.
 
+A function that computes with floats counts for half of its weight for the same reason. The
+machine keeps no float in a register over a call, so a loop with floats of its own writes
+them to the frame around each one.
+
 A tail call in the function becomes a call. It takes the frame that the function had, so
 no run needs more frames.
 

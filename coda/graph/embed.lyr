@@ -43,10 +43,34 @@ let most_code := 120
 // such a function may have so many times the instructions for the same weight.
 let vector_share := 8
 
-let share_of : bytes -> u32 -> u32 :=
-  | b f -> match names.needs b f with
-    | 0 -> 1
+// A function that computes with floats has them in the same registers, one in each. So a
+// caller that goes on with its own floats behind the call pays for them in the same way.
+let float_share := 2
+
+// The share of a function whose code starts at a place and ends at another one.
+let share_of : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b f at stop -> match names.needs b f with
+    | 0 -> match computes b at stop with
+      | true  -> float_share
+      | false -> 1
     | _ -> vector_share
+
+// Whether there is an operation on floats that is more than another view of their bits.
+let computes : bytes -> u32 -> u32 -> bool :=
+  | b at stop -> match at with
+    | _ when at = stop -> false
+    | _                -> computes_in b (code.after_list b at) stop
+
+let computes_in : bytes -> u32 -> u32 -> bool :=
+  | b at stop -> (
+    let next := code.after     b at;
+    let op   := code.operation b at;
+    match op with
+      | _ when next = at    -> computes b (code.after_ending b at) stop
+      | _ when op - 54 < 2  -> computes_in b next stop
+      | _ when op - 46 < 16 -> true
+      | _                   -> computes_in b next stop
+    )
 
 // The most blocks of a function that calls become a part of. The lowerers keep a list of
 // the values that each block needs, and in a large function these lists get long.
@@ -235,14 +259,17 @@ let mark_all : bytes -> u32 -> u32 :=
       let _     := put (b, needed  + f, 0);
       let _     := put (b, weights + f, 0);
       let _     := cells.store b (calls_of f) 0;
-      let own   := match count with
+      let share := match count with
+        | _ when most_blocks < count -> 1
+        | _                          -> share_of b f (list + 2) next;
+      let own := match count with
         | _ when most_blocks < count -> 0
-        | _ -> weigh_blocks b f (list + 2) 0 count count 0 false;
+        | _ -> weigh_blocks b f share (list + 2) 0 count count 0 false;
       let _ := match own with
         | 0 -> 0
         | _ -> (
           let _ := (next - at) / 2 + 16 * count |> names.set_values b f;
-          let _ := put (b, weights + f, (own - 1) / share_of b f + 1);
+          let _ := put (b, weights + f, (own - 1) / share + 1);
           names.set_mark b f count
         );
       mark_all b (left - 1)
@@ -250,14 +277,14 @@ let mark_all : bytes -> u32 -> u32 :=
 
 // The weight of a function whose blocks from number n on are light together with those
 // before them, if one of them returns, or 0.
-let weigh_blocks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
-  | b f at n count weight length returns -> match n with
+let weigh_blocks :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b f share at n count weight length returns -> match n with
       | _ when n = count -> match returns with
         | true  -> weight
         | false -> 0
       | _ -> (
         let first := code.after_list b at;
-        let share := share_of b f;
         let (last, more, longer) := weigh b f first (most_ever * share) weight length;
         match more with
           | _ when most_ever * share < more   -> 0
@@ -265,8 +292,8 @@ let weigh_blocks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u3
           | _ -> (
             let next := code.after_ending b last;
             match way_on b f last n with
-              | nowhere -> weigh_blocks b f next (n + 1) count more longer returns
-              | out     -> weigh_blocks b f next (n + 1) count more longer true
+              | nowhere -> weigh_blocks b f share next (n + 1) count more longer returns
+              | out     -> weigh_blocks b f share next (n + 1) count more longer true
               | back    -> 0
           )
       )
