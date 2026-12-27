@@ -19,3 +19,11 @@ the programs that rules R085 and R086 and the book decide, and
 | [lanes_stepped](cases/lanes_stepped.lyr) | lanes_loaded | `xs[i..i + 4]` of eight elements may end at 9 for an `i` below 6, and the pure result names no failure: an effect error at the end. |
 | [lanes_packed](cases/lanes_packed.lyr) | lanes_less | The integer type that `simd.bitmask` gives is open, so it is unsupported. |
 | [lanes_loaded](cases/lanes_loaded.lyr) | lanes_less | A load gives as many lanes as its slice has elements, and the type `slice u8` hides how many, so it is unsupported. |
+| [lanes_counted](cases/lanes_counted.lyr) | lanes_none | `simd.lane` reads the lane that a numeral names. A lane that a name gives needs a proof of its bound, so it is unsupported. |
+| [lanes_ordered](cases/lanes_ordered.lyr) | lanes_counted | The order of `simd.shuffle` is a tuple of numerals at the call, so one that has a name is unsupported. |
+| [lanes_single](cases/lanes_single.lyr) | lanes_ordered | No chapter writes a tuple with one place, so a shuffle that gives one lane is unsupported. |
+| [lanes_root](cases/lanes_root.lyr) | lanes_truth | `simd.sqrt` is for floating lanes of 16 to 64 bits. |
+| [lanes_recoded](cases/lanes_recoded.lyr) | lanes_equal_floats | `simd.from_bits` takes lanes of `u32` or `u64`, which are what `simd.bits` gives. |
+| [lanes_masks](cases/lanes_masks.lyr) | lanes_less | `simd.eq` compares integers, and no chapter gives a mask an equality. |
+| [lanes_unnumbered](cases/lanes_unnumbered.lyr) | lanes_none | A name for `simd u8` would be a type constructor over numbers, so it is unsupported. |
+| [lanes_alias](cases/lanes_alias.lyr) | lanes_unnumbered | A declaration may give a vector or an array type a name, which is the same type. The array holds two vectors of four lanes. |

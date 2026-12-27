@@ -78,7 +78,8 @@ join these files in this order.
 20. [quadruple.lyr](quadruple.lyr) rounds to `float 128` and runs its
     operators, with whole numbers of any size. [fused.lyr](fused.lyr) runs
     `fma` for every format in the same way.
-21. [lanes.lyr](lanes.lyr) runs [vectors and masks](operators.md#lanes).
+21. [roots.lyr](roots.lyr) finds square roots with integers, and
+    [lanes.lyr](lanes.lyr) runs [vectors and masks](operators.md#lanes).
 22. [arrays.lyr](arrays.lyr) makes arrays and reads their elements,
     [array_copies.lyr](array_copies.lyr) copies them,
     [stored_arrays.lyr](stored_arrays.lyr) keeps `stack.array` in a sparse

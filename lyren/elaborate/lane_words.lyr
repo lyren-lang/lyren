@@ -1,0 +1,173 @@
+// What a call does whose head names an operation on vectors, see lanes.lyr. The
+// members of simd have no code, so their spelling tells them apart. A local or a
+// declaration may take the first name of the head.
+//
+// simd.splat makes a vector, simd.load and simd.load_unaligned read one from a slice
+// and simd.store writes one. simd.eq, simd.lt_u, simd.lt and simd.le compare two and
+// give a mask, simd.or and simd.and join two masks, select_lanes picks lanes by one
+// and simd.count_true counts its true lanes. simd.any and simd.all ask whether one of
+// them or each of them is true. simd.min and simd.max take the smaller and the larger
+// number of each lane and simd.sqrt its square root. simd.lane reads one lane and
+// simd.shuffle puts lanes of two vectors into another order. simd.bits and
+// simd.from_bits do in each lane what bits.u32 and its siblings do.
+let lanes_call := (
+  | fills_lanes
+  | loads_lanes
+  | stores_lanes
+  | counts_lanes
+  | asks_lanes     u32
+  | compares_lanes u32
+  | joins_masks    u32
+  | bounds_lanes   u32
+  | roots_lanes
+  | reads_lane
+  | shuffles_lanes
+  | shows_bits
+  | reads_bits
+  | selects_lanes
+  | other_call
+)
+
+// How compares_lanes compares.
+let lanes_equal   := 0
+
+let lanes_below_u := 1
+
+let lanes_below   := 2
+
+let lanes_most    := 3
+
+// Whether joins_masks asks for either truth value or for both.
+let masks_either := 0
+
+let masks_both   := 1
+
+// Whether asks_lanes wants one true lane or all of them.
+let lanes_any := 0
+
+let lanes_all := 1
+
+// Whether bounds_lanes takes the smaller or the larger number.
+let lanes_min := 0
+
+let lanes_max := 1
+
+// The word that tells two types simd t n apart holds the count above lane_span and
+// below it what tells their elements apart: the kind and, for the fast type of a
+// floating format, lane_fast.
+let lane_fast := 64
+
+let lane_span := 128
+
+let lanes_call_of :=
+  | (b : bytes) (head : u32) : lanes_call -> match node_kind b head with
+    | 1 when word_code b head = word_select_lanes -> selects_lanes
+    | 26 when word_code b (first_child b head) = word_simd ->
+      lanes_member b (next_sibling b (first_child b head))
+    | _                                                    -> other_call
+
+// How many arguments such a call takes, or zero for any other call.
+let lanes_arity :=
+  | (call : lanes_call) : u32 -> match call with
+    | fills_lanes      -> 2
+    | loads_lanes      -> 1
+    | stores_lanes     -> 2
+    | counts_lanes     -> 1
+    | asks_lanes _     -> 1
+    | compares_lanes _ -> 2
+    | joins_masks _    -> 2
+    | bounds_lanes _   -> 2
+    | roots_lanes      -> 1
+    | reads_lane       -> 2
+    | shuffles_lanes   -> 3
+    | shows_bits       -> 1
+    | reads_bits       -> 1
+    | selects_lanes    -> 3
+    | other_call       -> 0
+
+let lanes_member :=
+  | (b : bytes) (member : u32) : lanes_call -> (
+    let word   := spelled_word b member 0;
+    let second := spelled_word b member 4;
+    match node_end b member - node_start b member with
+      | 2 -> two_letters (word % 65536)
+      | 3 -> three_letters (word % 16777216)
+      | 4 -> four_letters word
+      | 5 -> five_letters word (second % 256)
+      | 7 when word = packed 115 104 117 102 ->
+        match second % 16777216 = packed 102 108 101 0 with
+          | true  -> shuffles_lanes
+          | false -> other_call
+      | 9 when word = packed 102 114 111 109 -> match spells_bits b member with
+        | true  -> reads_bits
+        | false -> other_call
+      | 10 when word = packed 99 111 117 110 -> match spells_count b member with
+        | true  -> counts_lanes
+        | false -> other_call
+      | 14 when word = packed 108 111 97 100 -> match spells_unaligned b member with
+        | true  -> loads_lanes
+        | false -> other_call
+      | _                                    -> other_call
+  )
+
+// eq, lt, le and or.
+let two_letters :=
+  | (word : u32) : lanes_call -> match true with
+    | _ when word = packed 101 113 0 0 -> compares_lanes lanes_equal
+    | _ when word = packed 108 116 0 0 -> compares_lanes lanes_below
+    | _ when word = packed 108 101 0 0 -> compares_lanes lanes_most
+    | _ when word = packed 111 114 0 0 -> joins_masks masks_either
+    | _                                -> other_call
+
+// and, any, all, min and max.
+let three_letters :=
+  | (word : u32) : lanes_call -> match true with
+    | _ when word = packed 97 110 100 0  -> joins_masks masks_both
+    | _ when word = packed 97 110 121 0  -> asks_lanes lanes_any
+    | _ when word = packed 97 108 108 0  -> asks_lanes lanes_all
+    | _ when word = packed 109 105 110 0 -> bounds_lanes lanes_min
+    | _ when word = packed 109 97 120 0  -> bounds_lanes lanes_max
+    | _                                  -> other_call
+
+// lt_u, load, lane, sqrt and bits.
+let four_letters :=
+  | (word : u32) : lanes_call -> match true with
+    | _ when word = packed 108 116 95 117  -> compares_lanes lanes_below_u
+    | _ when word = packed 108 111 97 100  -> loads_lanes
+    | _ when word = packed 108 97 110 101  -> reads_lane
+    | _ when word = packed 115 113 114 116 -> roots_lanes
+    | _ when word = packed 98 105 116 115  -> shows_bits
+    | _                                    -> other_call
+
+// splat and store.
+let five_letters :=
+  | (word last : u32) : lanes_call -> match last with
+    | 116 when word = packed 115 112 108 97  -> fills_lanes
+    | 101 when word = packed 115 116 111 114 -> stores_lanes
+    | _                                      -> other_call
+
+// The letters _bits behind from.
+let spells_bits :=
+  | (b : bytes) (member : u32) : bool ->
+    match spelled_word b member 4 = packed 95 98 105 116 with
+      | true  -> spelled_word b member 8 % 256 = 115
+      | false -> false
+
+// The letters t_true behind coun, and those of _unaligned behind load.
+let spells_count :=
+  | (b : bytes) (member : u32) : bool ->
+    match spelled_word b member 4 = packed 116 95 116 114 with
+      | true  -> spelled_word b member 8 % 65536 = packed 117 101 0 0
+      | false -> false
+
+let spells_unaligned :=
+  | (b : bytes) (member : u32) : bool -> match true with
+    | _ when opposite (spelled_word b member 4 = packed 95 117 110 97)   -> false
+    | _ when opposite (spelled_word b member 8 = packed 108 105 103 110) -> false
+    | _ -> spelled_word b member 12 % 65536 = packed 101 100 0 0
+
+// The name that a local or a declaration may take from such a head.
+let lanes_name :=
+  | (b : bytes) (head : u32) : u32 -> match node_kind b head = tree_select with
+    | true  -> first_child b head
+    | false -> head

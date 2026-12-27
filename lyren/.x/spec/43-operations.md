@@ -447,7 +447,7 @@ beside them.
 | net.accept | mut listener | result stream net_error / selected provider |
 | sync.send | A, mut sender[A] | result unit (A,send_error) / async, state r |
 | simd.load | ref slice[A,N] | lanes[A,N] at [element alignment](35-abi.md#portable-lane-access) |
-| simd.store | lanes[A,N], mut slice[A,N] | unit at [element alignment](35-abi.md#portable-lane-access) |
+| simd.store | lanes[A,N], mut slice[A,N] | unit at [element alignment](35-abi.md#portable-lane-access), beside [others on lanes](35-abi.md#lane-operations) |
 | math.sum | additive identity and operation, iter[A,E] | A / E and operation effects |
 | proof.decide | decision evidence for P | decision P |
 

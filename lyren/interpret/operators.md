@@ -55,8 +55,10 @@ compares each width with a name up to 64 bits with Python's integers.
 [lanes.lyr](lanes.lyr) keeps a [vector or a mask](../elaborate/lanes.md) as a list
 with one value for each lane. An operator on two vectors gives each pair of lanes to
 the code that runs it on two scalars, from the first lane on, so a lane wraps, rounds
-and compares exactly as they do, on every machine. `select_lanes` reads the mask and
-takes the lane of one vector. Arguments run once, from left to right, before any lane
+and compares exactly as they do, on every machine. The root of a lane is found with
+integers and rounded once. `select_lanes` reads the mask and
+takes the lane of one vector. `simd.lane` and `simd.shuffle` take lanes by their numbers,
+and `simd.min` and `simd.max` one of two, so none of these makes a new number. Arguments run once, from left to right, before any lane
 does. Each lane costs a step and a value record, and one more record where it holds a
 new value. A vector with more lanes than there are records ends the run with `limit
 5`. A load takes the numbers of the elements, which a later write to an element

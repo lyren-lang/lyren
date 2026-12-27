@@ -111,7 +111,8 @@ start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six of t
     beyond the rule of a sum.
 24. [division.lyr](division.lyr) checks `div`, `mod`, `quot` and `rem`, and
     [fused.lyr](fused.lyr) `fma`.
-25. [lanes.lyr](lanes.lyr) checks [vectors and masks](lanes.md).
+25. [lane_words.lyr](lane_words.lyr) and [lanes.lyr](lanes.lyr) check
+    [vectors and masks](lanes.md).
 26. [conversions.lyr](conversions.lyr) reads guards for integer conversions and
     [guarded_indices.lyr](guarded_indices.lyr) for `fin` inputs.
     [refinements.lyr](refinements.lyr) checks [refinements](refinements.md).

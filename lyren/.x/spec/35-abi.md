@@ -295,3 +295,19 @@ range and bounds, including a short tail. Never overread adjacent storage.
 Scalar lowering is valid. An explicitly instruction-specific operation
 still requires the corresponding `has f` even on a machine that can
 execute the instruction.
+
+### Lane operations
+
+Each works lane by lane beside `+`, `-`, `*` and, for floats, `/`. A mask has a lane for
+each lane that was compared.
+
+| Operation | Inputs | Result |
+| --- | --- | --- |
+| simd.min, simd.max | lanes[A,N], lanes[A,N] | lanes[A,N], in each lane the second input if it is less or greater, else the first |
+| simd.sqrt | lanes[A,N] of floats | lanes[A,N], each root rounded once |
+| simd.lt, simd.le | lanes[A,N], lanes[A,N] | mask[N], false for a NaN |
+| simd.and, simd.or | mask[N], mask[N] | mask[N] |
+| simd.any, simd.all | mask[N] | bool |
+| simd.lane | literal below N, lanes[A,N] | A |
+| simd.shuffle | M literals below 2N, lanes[A,N], lanes[A,N] | lanes[A,M], those of the second input counted from N on |
+| simd.bits, simd.from_bits | lanes[f32,N] or lanes[f64,N], and back | lanes[u32,N] or lanes[u64,N] with the same bits |

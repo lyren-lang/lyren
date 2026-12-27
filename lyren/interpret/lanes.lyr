@@ -16,34 +16,30 @@ let value_mask  := 43
 // local nor a declaration takes its name.
 let calls_lanes :=
   | (b v : bytes) (head : u32) : bool -> (
-    let name  := lanes_name b head;
-    let known := match lanes_call_of b head with
-      | other_call    -> false
-      | fills_lanes   -> true
-      | loads_lanes   -> true
-      | stores_lanes  -> true
-      | counts_lanes  -> true
-      | equates_lanes -> true
-      | orders_lanes  -> true
-      | joins_masks   -> true
-      | selects_lanes -> true;
+    let name := lanes_name b head;
     match true with
-      | _ when opposite known       -> false
+      | _ when lanes_arity (lanes_call_of b head) = 0 -> false
       | _ when local_place b v name -> false
       | _                           -> lookup_declaration b v name = 0
   )
 
 let evaluate_lanes :=
   | (b v : bytes) (head argument at : u32) : u32 -> match lanes_call_of b head with
-    | fills_lanes   -> evaluate_splat b v argument at
-    | loads_lanes   -> evaluate_load  b v argument at
-    | stores_lanes  -> evaluate_store b v argument at
-    | counts_lanes  -> evaluate_count b v argument at
-    | equates_lanes -> evaluate_pair b v argument lanes_equal  at
-    | orders_lanes  -> evaluate_pair b v argument lanes_below  at
-    | joins_masks   -> evaluate_pair b v argument masks_joined at
-    | selects_lanes -> evaluate_selection b v argument at
-    | other_call    -> lacking v lacking_expression at
+    | fills_lanes        -> evaluate_splat b v argument at
+    | loads_lanes        -> evaluate_load  b v argument at
+    | stores_lanes       -> evaluate_store b v argument at
+    | counts_lanes       -> evaluate_count b v argument at
+    | asks_lanes how     -> evaluate_question b v argument how at
+    | compares_lanes how -> evaluate_pair b v argument (lanes_compared how) at
+    | joins_masks how    -> evaluate_pair b v argument (masks_joined   how) at
+    | bounds_lanes how   -> evaluate_pair b v argument (lanes_bounded  how) at
+    | roots_lanes        -> evaluate_each b v argument lanes_rooted at
+    | reads_lane         -> evaluate_lane    b v argument at
+    | shuffles_lanes     -> evaluate_shuffle b v argument at
+    | shows_bits         -> evaluate_each b v argument lanes_recoded at
+    | reads_bits         -> evaluate_each b v argument lanes_recoded at
+    | selects_lanes      -> evaluate_selection b v argument at
+    | other_call         -> lacking v lacking_expression at
 
 // simd.splat n x runs x once. A number that shows no scalar is unsupported.
 let evaluate_splat :=
@@ -105,9 +101,9 @@ let holds_lanes :=
 // operator gives, or a truth value.
 let lane_rule := (
   | lanes_computed u32
-  | lanes_equal
-  | lanes_below
-  | masks_joined
+  | lanes_compared u32
+  | lanes_bounded  u32
+  | masks_joined   u32
 )
 
 // Whether two values are vectors of one scalar or masks, of one number of lanes.
@@ -141,9 +137,9 @@ let join_lanes :=
     let word := value_second v first;
     let (taken, kind, shown) := match rule with
       | lanes_computed _ -> (value_lanes, value_lanes, word)
-      | lanes_equal      -> (value_lanes, value_mask,  0)
-      | lanes_below      -> (value_lanes, value_mask,  0)
-      | masks_joined     -> (value_mask,  value_mask,  0);
+      | lanes_compared _ -> (value_lanes, value_mask,  0)
+      | lanes_bounded _  -> (value_lanes, value_lanes, word)
+      | masks_joined _   -> (value_mask, value_mask, 0);
     match lanes_alike v taken first second with
       | false -> lacking v lacking_expression at
       | true  -> (
@@ -164,14 +160,45 @@ let join_each :=
         let right := value_second v second;
         let made  := match rule with
           | lanes_computed operator -> operate_lane v operator left right word at
-          | lanes_equal             -> truth_value (same_number v left right)
-          | lanes_below  -> truth_value (number_order v left right = order_below)
-          | masks_joined -> match holds_boolean v left 1 with
-            | true  -> left
-            | false -> right;
+          | lanes_compared how      -> truth_value (compare_lane v how word left right)
+          | lanes_bounded  how      -> bound_lane v how word left right
+          | masks_joined how        -> join_truths v how left right;
         let lane := add_lane v last made at;
         join_each v rule word (value_first v first) (value_first v second) lane at
       )
+
+// < and <= of floating numbers are false beside a NaN.
+let compare_lane :=
+  | (v : bytes) (how word left right : u32) : bool -> match how with
+    | 0 -> same_number v left right
+    | 3 when float_word word -> float_ordered v 15 word left right
+    | 3 -> opposite (number_order v right left = order_below)
+    | _ when float_word word -> float_ordered v 60 word left right
+    | _                      -> number_order v left right = order_below
+
+// The lane of the first vector stays unless that of the second is less, or greater,
+// so it also stays where either is a NaN and where both are zeros.
+let bound_lane :=
+  | (v : bytes) (how word left right : u32) : u32 -> (
+    let passed := match how with
+      | 0 -> compare_lane v lanes_below word right left
+      | _ -> compare_lane v lanes_below word left  right;
+    match passed with
+      | true  -> right
+      | false -> left
+  )
+
+// The first truth value, unless the second decides: it does behind a false one for
+// either and behind a true one for both.
+let join_truths :=
+  | (v : bytes) (how left right : u32) : u32 -> (
+    let first := match holds_boolean v left 1 with
+      | true  -> masks_both
+      | false -> masks_either;
+    match first = how with
+      | true  -> right
+      | false -> left
+  )
 
 // What an operator gives for the numbers of one lane, as it does for two
 // numbers of that scalar.
@@ -188,6 +215,114 @@ let operate_lane :=
       | bitwise    -> lacking v lacking_expression at
       | shifting   -> lacking v lacking_expression at
       | foreign    -> lacking v lacking_expression at
+
+// What a lane gets from that of the one operand: the root, or the same bits as
+// another scalar.
+let single_rule := (
+  | lanes_rooted
+  | lanes_recoded
+)
+
+let evaluate_each :=
+  | (b v : bytes) (given : u32) (rule : single_rule) (at : u32) : u32 -> (
+    let held  := evaluate b v given take_consume;
+    let word  := value_second v held;
+    let shown := match rule with
+      | lanes_rooted  -> word
+      | lanes_recoded -> bits_partner word;
+    match true with
+      | _ when run_halted v -> 0
+      | _ when opposite (holds_lanes v held) -> lacking v lacking_expression at
+      | _ when shown = 0 -> lacking v lacking_expression at
+      | _ -> (
+        let made := new_value v value_lanes 0 shown (value_third v held) at;
+        let _    := change_each v rule (word, shown) (value_first v held) made at;
+        made
+      )
+  )
+
+let change_each :=
+  | (v : bytes) (rule : single_rule) (words : (u32, u32)) (from last at : u32) : u32 ->
+    match from with
+      | 0 -> 0
+      | _ when opposite (enter_lane v at) -> 0
+      | _ -> (
+        let (word, shown) := words;
+        let value := value_second v from;
+        let made  := match rule with
+          | lanes_rooted  -> float_root v word value at
+          | lanes_recoded -> recoded_number v shown value at;
+        let lane := add_lane v last made at;
+        change_each v rule words (value_first v from) lane at
+      )
+
+// The lane that a numeral names, as a number of its own.
+let evaluate_lane :=
+  | (b v : bytes) (index at : u32) : u32 -> (
+    let held := evaluate b v (next_sibling b index) take_consume;
+    match true with
+      | _ when run_halted v -> 0
+      | _ when opposite (holds_lanes v held) -> lacking v lacking_expression at
+      | _ -> (
+        let lane := lane_after v (value_first v held) (written_index b index);
+        match lane with
+          | 0 -> lacking v lacking_expression at
+          | _ -> value_second v lane
+      )
+  )
+
+let written_index :=
+  | (b : bytes) (node : u32) : u32 -> (
+    let number := inside_parentheses b node;
+    let start  := node_start b number;
+    let (_, _, index) := digits_value b start (node_end b number) 10 0 0;
+    index
+  )
+
+let lane_after :=
+  | (v : bytes) (lane count : u32) : u32 -> match lane with
+    | 0                -> 0
+    | _ when count = 0 -> lane
+    | _                -> lane_after v (value_first v lane) (count - 1)
+
+// simd.shuffle runs both vectors and then takes the lanes in the order of the tuple.
+let evaluate_shuffle :=
+  | (b v : bytes) (order at : u32) : u32 -> (
+    let left   := next_sibling b order;
+    let first  := evaluate b v left take_consume;
+    let second := match run_halted v with
+      | true  -> 0
+      | false -> evaluate b v (next_sibling b left) take_consume;
+    let item := first_child b (inside_parentheses b order);
+    match true with
+      | _ when run_halted v -> 0
+      | _ when lanes_alike v value_lanes first second -> (
+        let made := new_value v value_lanes 0 (value_second v first) 0 at;
+        let _    := order_each b v item (first, second) made 0 made at;
+        made
+      )
+      | _                                             -> lacking v lacking_expression at
+  )
+
+let order_each :=
+  | (b v : bytes) (item : u32) (both : (u32, u32)) (made count last at : u32) : u32 ->
+    match item with
+      | 0 -> store_word v (made + 12) count
+      | _ when opposite (enter_lane v at) -> 0
+      | _ -> (
+        let (first, second) := both;
+        let lanes := value_third v first;
+        let index := written_index b item;
+        let taken := match index < lanes with
+          | true  -> lane_after v (value_first v first) index
+          | false -> lane_after v (value_first v second) (index - lanes);
+        match taken with
+          | 0 -> lacking v lacking_expression at
+          | _ -> (
+            let lane := add_lane v last (value_second v taken) at;
+            order_each b v (next_sibling b item) both made (count + 1) lane at
+          )
+      )
 
 // select_lanes m x y runs all three, then takes each lane from x where that of
 // m is true and from y where it is not.
@@ -318,6 +453,27 @@ let evaluate_count :=
         new_value v value_u32 count word_nat 0 at
       )
   )
+
+let evaluate_question :=
+  | (b v : bytes) (given how at : u32) : u32 -> (
+    let mask := evaluate b v given take_consume;
+    match true with
+      | _ when run_halted v -> 0
+      | _ when opposite (value_kind v mask = value_mask) ->
+        lacking v lacking_expression at
+      | _ -> match asked_each v (value_first v mask) how at with
+        | true  -> shared_value shared_true
+        | false -> shared_value shared_false
+  )
+
+// The first lane that decides it is a true one for simd.any and a false one for
+// simd.all.
+let asked_each :=
+  | (v : bytes) (lane how at : u32) : bool -> match lane with
+    | 0 -> how = lanes_all
+    | _ when opposite (enter_lane v at) -> false
+    | _ when holds_boolean v (value_second v lane) (1 - how) -> how = lanes_any
+    | _ -> asked_each v (value_first v lane) how at
 
 let count_each :=
   | (v : bytes) (lane count at : u32) : u32 -> match lane with
