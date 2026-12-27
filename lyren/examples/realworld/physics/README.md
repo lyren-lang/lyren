@@ -4,7 +4,8 @@ Drop 5,000 boxes into a well, or watch a pyramid of 5,050 boxes stand. Two
 physics engines in the full dialect run the scenes that Box2D and Box3D use
 to measure themselves, and both compile to Wasm without a line of C. They solve
 four contacts at a time with SIMD, and are [faster](#speed-and-size-as-wasm) there
-than the SIMD builds of Box2D and Box3D.
+than the SIMD builds of Box2D and Box3D. As [native programs](#speed-as-a-native-program)
+they are about as fast as both.
 
 They port the design of [rigid](https://github.com/mizchi/blood_libs/tree/main/pkgs/rigid),
 a library for Blood, which shares its solver with
@@ -28,10 +29,10 @@ lyr build --world flat_spec.wit flat_spec.lyr --out flat_spec.wasm
 lyr build --world solid_spec.wit solid_spec.lyr --out solid_spec.wasm
 ```
 
-The tests go through Wasm, since the generator behind `lyr test`
-[has no vectors](gaps.md#vectors). Any host for components can call them. With
-Wasmtime 52, each test from 0 to 14 in the plane and from 0 to 12 in space has to
-answer `true`:
+`lyr test` cannot run the tests, since the generator behind it
+[has no vectors](gaps.md#vectors). So they are components, and any host for components
+can call them. With Wasmtime 52, each test from 0 to 14 in the plane and from 0 to 12 in
+space has to answer `true`:
 
 ```bash
 for test in $(seq 0 14); do
@@ -40,6 +41,19 @@ done
 for test in $(seq 0 12); do
   wasmtime run --invoke "passes($test)" solid_spec.wasm
 done
+```
+
+On Linux with x86-64 the same tests also run as a [native program](#speed-as-a-native-program).
+It answers `value 0` if all of them pass, and otherwise has bit `k` set for each test `k`
+that does not:
+
+```console
+$ lyr build flat_native.lyr --out flat_native && ./flat_native
+   Built  flat_native  56864 bytes through Coda
+value 0
+$ lyr build solid_native.lyr --out solid_native && ./solid_native
+   Built  solid_native  100736 bytes through Coda
+value 0
 ```
 
 `flat.wasm` and `solid.wasm` export one function. It builds a scene, runs it
@@ -197,8 +211,35 @@ shapes, continuous collision and an allocator, and `rigid` holds the runtime of
 Blood. The smallest build uses `-Oz` or `--opt z` where a compiler has it, then
 `wasm-opt -Oz`.
 
-Only Wasm has these vectors. A native program of this source
-[does not build yet](gaps.md#native-programs).
+## Speed as a native program
+
+A unit whose `main` steps an engine, as [flat_native.lyr](flat_native.lyr) does, builds with
+`lyr build` for Linux on x86-64. Its vectors then live in the registers of the
+processor. Mean milliseconds per step, as above:
+
+| Scene, steps | Lyren | Lyren as Wasm | Box2D | rigid |
+| --- | ---: | ---: | ---: | ---: |
+| Plane, 820 boxes in a pyramid, 600 | 0.213 | 0.198 | 0.212 | 0.065 |
+| Plane, 5,050 boxes in a pyramid, 200 | 1.829 | 1.693 | 1.986 | 0.460 |
+| Plane, 5,000 bodies in a pile, 300 | 1.601 | 1.541 | 1.587 | 0.504 |
+| Plane, 820 boxes in a pyramid, rest, 600 | 0.032 | 0.030 | 0.040 | 0.009 |
+| Plane, 5,000 bodies in a pile, rest, 300 | 1.658 | 1.610 | 1.609 | 0.533 |
+
+| Scene, steps | Lyren | Lyren as Wasm | Box3D | rigid |
+| --- | ---: | ---: | ---: | ---: |
+| Space, 820 boxes in a pyramid, 200 | 0.613 | 0.711 | 0.743 | 0.171 |
+| Space, 5,050 boxes in a pyramid, 60 | 5.641 | 6.197 | 7.125 | 1.673 |
+| Space, 5,000 bodies in a pile, 200 | 4.602 | 4.781 | 6.136 | 1.724 |
+| Space, 820 boxes in a pyramid, rest, 600 | 0.093 | 0.107 | 0.132 | 0.022 |
+| Space, 5,000 bodies in a pile, rest, 200 | 4.668 | 4.878 | 6.248 | 1.359 |
+
+Lyren is as fast as Box2D here and 1.2 to 1.4 times as fast as Box3D. Both of them find AVX2
+when they start and solve eight contacts at once. Lyren solves four, with SSE2, since a
+program [cannot ask for more](gaps.md#wider-registers) yet. `rigid` has eight lanes and
+`fma` in one instruction, and is 2.7 to 4.4 times as fast.
+
+Every scene ends with the same bits as in Wasm. A program with one scene has 49,920 bytes in
+the plane and 92,928 in space, without any library.
 
 ### How this was measured
 
@@ -218,6 +259,10 @@ Only Wasm has these vectors. A native program of this source
 - `bench/physics_wasm.py` in [blood_libs](https://github.com/mizchi/blood_libs)
   builds the other engines, runs all scenes and prints these tables. It takes a
   component from here with `--add rigid2:lyren=flat.wasm`.
+- The native programs are from the compiler that came with this table. A second program
+  without steps gives the time for the setup, which is subtracted. Box2D and Box3D are the
+  same versions with the release settings of Clang, and all of them use one thread. The best
+  of three runs counts, and Wasm ran in the same hour.
 - The machine varies. Take differences below 10 % as none.
 
 A fast engine that lets boxes sink would win for the wrong reason. In space, the

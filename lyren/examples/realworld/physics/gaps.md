@@ -7,8 +7,9 @@ again at `909c976`. A program here is a file next to a world that exports
 | Point | What it costs here |
 | --- | --- |
 | [Vectors](#vectors) | Two versions of a function, and `lyr test` |
+| [Wider registers](#wider-registers) | A factor of up to two in the solver, natively |
 | [A NaN is fixed where its bits are read](#a-nan-is-fixed-where-its-bits-are-read) | 7 % to 14 % of the time as Wasm |
-| [Native programs](#native-programs) | All of them, since the back ends refuse vectors |
+| [Native programs](#native-programs) | Processors other than x86-64, whose back ends refuse vectors |
 | [Memory of a world](#memory-of-a-world) | Scenes of 5,000 bodies, and any use frame by frame |
 | [Missing operations on f32](#missing-operations-on-f32) | Code in [real.lyr](real.lyr) that a single instruction could replace |
 
@@ -22,20 +23,30 @@ Together they made the pyramid of 820 boxes 4.6 times as fast in the plane and
 
 ### Vectors
 
-The [vectors of the checker](../../../elaborate/lanes.md) compile through Coda, and
-only as Wasm:
+The [vectors of the checker](../../../elaborate/lanes.md) compile through Coda, as Wasm and
+for x86-64:
 
 | Wanted | What happens | In its place |
 | --- | --- | --- |
-| A native program, or `lyr test` | `N38`. The generator has no vectors, and the native back ends of Coda refuse them | A component |
+| `lyr test` | `N38`, since the generator has no vectors | A program or a component |
 | `simd.count_true` | `N38`, since its result is a `nat` | `simd.any`, `simd.all` |
 | `&`, `\|`, `<<` and `<` on lanes | `N31` | `simd.min` and `simd.max` for a sign, `simd.lt` and `simd.le` for `<` |
 | `fma` on lanes | `N31` | A product and a sum |
 | The sum of all lanes | No name | Two shuffles, `lanes.sum` |
 | One function for `f32` and for lanes | No spelling | [real.lyr](real.lyr) beside [lanes.lyr](lanes.lyr), and [space.lyr](space.lyr) beside [wide.lyr](wide.lyr) |
 
-`simd f32 8` compiles too, to two vectors of Wasm. The engines take four lanes, since
-a bundle that is only partly full costs as much as a full one.
+### Wider registers
+
+`simd f32 8` and `simd f32 16` compile too, and become two or four vectors of 128 bits. Each
+operation then takes two or four instructions, also on a processor whose registers have 256
+or 512 bits. The engines take four lanes, since a bundle that is only partly full costs as
+much as a full one.
+
+To use such registers a program has to know that they are there. Coda has a
+[proposal](../../../../coda/.x/spec/vectors.md#4-processor-features) for that, a test and
+functions that need its answer, and nothing reads it yet. With AVX2 the solver could take
+eight contacts in the time of four, and `fma` would be one instruction. Box2D, Box3D and
+`rigid` do that in [the native table](README.md#speed-as-a-native-program).
 
 ### A NaN is fixed where its bits are read
 
@@ -127,8 +138,9 @@ is a number that somebody has to ask for.
 ## Native programs
 
 A program without a world goes through Coda too, if the module needs no more than
-words, floats and arrays. This one fails with `N38`, since the back ends for processors
-[refuse vectors](../../../../coda/graph/vectors.md#the-other-tools):
+words, floats, vectors and arrays. This one builds on x86-64, and prints `value 2`. The
+back ends for other processors [refuse vectors](../../../../coda/graph/vectors.md#the-other-tools),
+and then it is `N38`:
 
 ```lyren
 let main : () -> u32 / (state, diverge) :=
@@ -140,11 +152,15 @@ let main : () -> u32 / (state, diverge) :=
   )
 ```
 
-The engine that solves one contact at a time still builds natively. The pyramid of 820
-boxes in the plane takes it 1.57 ms per step, more than twice its time as Wasm, against
-0.32 ms for Box2D. Its floats live in integer registers between operations. So a back
-end needs registers for floats first, and then vectors in them. A pass that takes a
-vector apart into four words would let the engine here build before that.
+Floats and vectors have registers of their own there. Before, a float lived in an integer
+register between two operations, and the engine that solves one contact at a time took 1.57
+ms per step for the pyramid of 820 boxes in the plane. The one with four at a time takes
+[0.21 ms](README.md#speed-as-a-native-program) now.
+
+- For aarch64 and the other processors a back end needs such registers, too.
+- `lyr build --memory N` goes around Coda and answers `N38` for a vector. Without the
+  option it works.
+- The arrays of a function have [the same limit](#memory-of-a-world) as in a world.
 
 No way to build has threads that share an array.
 
@@ -158,7 +174,8 @@ No way to build has threads that share an array.
   [memory.lyr](../../../elaborate/memory.lyr) now has 3 MiB.
 - Coda counts at most 8,192 calls in a program. The engine in space has more than 4,096,
   where the limit was before.
-- `lyr test` has no vectors, so it cannot run the tests of either engine.
+- `lyr test` has no vectors, so it cannot run the tests of either engine. They run as
+  [a program](flat_native.lyr) of `lyr build` or in a Wasm host.
 - `lyr exec` stops at its limit of steps before a scene ends.
 - `lyr test` does not run a world. The tests need a Wasm host.
 
