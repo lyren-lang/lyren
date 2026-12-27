@@ -8,6 +8,7 @@ again at `909c976`. A program here is a file next to a world that exports
 | --- | --- |
 | [Vectors](#vectors) | Two versions of a function, and `lyr test` |
 | [Wider registers](#wider-registers) | A second solver for the plane, and none for space |
+| [One mask for each row](#one-mask-for-each-row) | Nobody notices a column that is too large |
 | [A NaN is fixed where its bits are read](#a-nan-is-fixed-where-its-bits-are-read) | 7 % to 14 % of the time as Wasm |
 | [Native programs](#native-programs) | Processors other than x86-64 and aarch64, whose back ends refuse vectors |
 | [Memory of a world](#memory-of-a-world) | Scenes of 5,000 bodies, and any use frame by frame |
@@ -44,18 +45,63 @@ with 256 bits. The engine for the plane [does that](README.md#two-bundles-with-a
 is still in the way:
 
 - **Space has no room for it.** Coda takes at most 32,760 nodes in the tree of a program, and
-  the engine has 31,516. The parser takes 32,768 tokens. A copy of the compiler with higher
+  the engine has 31,602. The parser takes 32,768 tokens. A copy of the compiler with higher
   limits ran the same two bundles at once in space. It gave the same bits and saved 6 % to 9 %
   of each step.
 - **No number of lanes as an input.** `simd f32 n` with a letter `n` is an unsupported type.
   So [flat_twice.lyr](flat_twice.lyr) repeats [flat_solver.lyr](flat_solver.lyr) for eight
   lanes.
-- **A mask at each access.** `w[at & mask]` is how the engines show that an index is in range,
-  and the compiler keeps the `&`, although each row was in range before. Without these masks
-  a step takes about 6 % less with four lanes, and 12 % less in space with eight.
 - **No `fma`.** It would be one instruction there. Its results have other bits than a product
   and a sum, so a program has to ask for it.
 - **AVX2 is the only name.** AVX-512 and the features of aarch64 have none yet.
+
+### One mask for each row
+
+An engine reads its rows from memory, so it has to show that an index is in range. It did
+that with `w[(row + column) & mask]`, and the compiler kept the `&` for each column. The
+checker also knows the largest sum of two masked numbers. So the arrays now have room for one
+row behind the last one, and an access is in range like this:
+
+```lyren
+let words := 65600
+
+let word : ref (array u32 words) -> u32 -> u32 -> u32 :=
+  | w row k -> w[(row & 65535) + (k & 63)]
+```
+
+A column is nearly always a numeral, and then nothing is left of the second mask. All columns
+of a row share the first one. A program for the pyramid had 845 `&` in the plane and 1,057 in
+space, and has 430 and 419. It is 3 % to 4 % smaller. In milliseconds per step, both measured
+in turns:
+
+| Scene | A mask for each access | One for each row | Saved |
+| --- | ---: | ---: | ---: |
+| Plane, 820 boxes in a pyramid | 0.169 | 0.165 | 2.6 % |
+| Plane, 5,050 boxes in a pyramid | 1.498 | 1.444 | 3.6 % |
+| Plane, 5,000 bodies in a pile | 1.401 | 1.358 | 3.1 % |
+| Space, 820 boxes in a pyramid | 0.585 | 0.569 | 2.8 % |
+| Space, 5,050 boxes in a pyramid | 5.304 | 5.168 | 2.6 % |
+| Space, 5,000 bodies in a pile | 4.189 | 4.110 | 1.9 % |
+
+As Wasm a step takes 1 % to 5 % less. The masks of the rows still cost something. A script
+that removes them as well leaves every bit as it is, and saves another 5 % to 6 % in the
+plane and 2 % to 6 % in space.
+
+A rule of the optimizer would need no change of the source. One that took columns out of
+`(row + k) & mask` saved 1 %, since it seldom knows which bits of a row are zero. It changed 2
+of 381 other programs and made neither smaller, so Coda has no such rule.
+
+What is still in the way:
+
+- **A type for columns.** A column of 64 or more comes back as another one, and nobody
+  notices. `refine u32 (| k -> k < 64)` would make the checker refuse it, and needs no mask.
+  But Coda answers `N38` for an input of a refined type. A row could have such a type, too,
+  and then a function would not have to mask the row that it is given.
+- **Room for the proofs.** The searches for all proofs of a program may take 12,288 steps
+  together. With a refined column at each access, those of either engine take more, and
+  the first column behind that limit gets an `N31`. A copy of the checker with room for
+  60,000 steps proved every column of both engines. While this was written, it also found
+  a row and a column in the wrong order, which no test and no digest had noticed.
 
 ### A NaN is fixed where its bits are read
 
@@ -100,13 +146,13 @@ solver.
 
 ### What the Wasm looks like
 
-`wasm-opt -O3` saves 3 % to 12 % of the time and `-Oz` half of the size. That shows how
+`wasm-opt -O3` saves 6 % to 12 % of the time and `-Oz` half of the size. That shows how
 much a few passes could bring:
 
-- None of the 754 loads in space uses the offset field of the instruction. Each
+- Only 2 of the 972 loads in space use the offset field of the instruction. Each
   field of a body costs an add.
 - All loads declare an alignment of 1, although the arrays are aligned.
-- One function has 610 locals. Inlining is generous, and nothing merges locals.
+- One function has 603 locals. Inlining is generous, and nothing merges locals.
 
 ### Copies at a call with two clauses
 
@@ -164,7 +210,7 @@ let main : () -> u32 / (state, diverge) :=
 Floats and vectors have registers of their own there. Before, a float lived in an integer
 register between two operations, and the engine that solves one contact at a time took 1.57
 ms per step for the pyramid of 820 boxes in the plane. The one with vectors takes
-[0.17 ms](README.md#speed-as-a-native-program) now.
+[0.16 ms](README.md#speed-as-a-native-program) now.
 
 - For riscv64, loongarch64, ppc64le and s390x a back end needs such registers, too.
 - `lyr build --memory N` goes around Coda and answers `N38` for a vector. Without the
@@ -176,8 +222,8 @@ No way to build has threads that share an array.
 ## Limits on the size of a program
 
 - The parser takes 32,768 tokens for all files of a program together. The engine in
-  space has 3,880 lines, and 100 small functions more bring it over that limit. There is
-  no room for joints or a third shape.
+  space and its tests leave fewer than 30 of them. There is no room for joints, a third
+  shape or another test.
 - The checker had 2 MiB of memory, and the engine in space filled them when the checker
   got tables for its names. The answer was `N33`, without a word about memory.
   [memory.lyr](../../../elaborate/memory.lyr) now has 3 MiB.
