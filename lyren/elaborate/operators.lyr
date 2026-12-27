@@ -17,7 +17,7 @@ let synth_infix : bytes -> bytes -> u32 -> u32 :=
         let ty := synth_operands b e left (computed (node_detail b node));
         request_digits e ty (range_of b e node 0) at
       )
-      | dividing   -> synth_operands b e left (divided (operator_start b node))
+      | dividing   -> synth_quotient b e node
       | ordering   -> truth_after (related_operands b e left ordered)
       | equality   -> unsupported e missing_expression at
       | connective -> synth_logical b e left
@@ -204,9 +204,12 @@ let operand_mode : operand_use -> u32 :=
 // offset.
 let met_operands : bytes -> bytes -> u32 -> u32 -> operand_use -> u32 -> u32 :=
   | b e open later use at -> (
-    let given  := lent_operand b e later (operand_mode use);
-    let _      := suggest_number b e later given;
-    let _      := suggest_fraction e given use;
+    let given := lent_operand b e later (operand_mode use);
+    let _     := suggest_number b e later given;
+    let _     := suggest_fraction e given use;
+    let _     := match is_open e (resolve e given) with
+      | true  -> unify e open given
+      | false -> false;
     let second := resolve e given;
     let ty     := match is_open e second with
       | true  -> open_operands e use second at
@@ -226,10 +229,12 @@ let open_operands : bytes -> operand_use -> u32 -> u32 -> u32 :=
       | computed operator -> ask_width e open (computed_width operator)
       | counted           -> ask_whole e open
       | combined          -> ask_whole e open
-      | divided _         -> unsupported e missing_expression at
+      | divided _         -> ask_fraction e open fraction_only
       | ordered           -> 0
       | compared          -> unsupported e missing_expression at
-      | equated           -> ask_open e open asks_integer;
+      | equated -> match fraction_asked e open with
+        | 0 -> ask_open e open asks_integer
+        | _ -> stand_for e open (new_scalar e type_rational 0 at);
     match elaborate_failed e with
       | true  -> 0
       | false -> open
@@ -296,19 +301,32 @@ let synth_named : bytes -> bytes -> u32 -> u32 -> u32 :=
             let range := joined_range first (range_of b e left 0);
             request_digits e given range (node_start b head)
           )
-          | _          -> given;
+          | _          -> divided_alone e use (node_start b head) given;
         operator_result use ty
       )
       | _ -> unsupported e missing_expression (node_start b head)
   )
+
+// The operator / alone takes floating numbers, since nothing looks at its divisor here.
+let divided_alone : bytes -> operand_use -> u32 -> u32 -> u32 :=
+  | e use at ty -> match use with
+    | divided _  -> match ty with
+      | 0 -> 0
+      | _ -> floating_operand e (resolve e ty) at
+    | computed _ -> ty
+    | counted    -> ty
+    | ordered    -> ty
+    | compared   -> ty
+    | combined   -> ty
+    | equated    -> ty
 
 let open_operand : bytes -> bytes -> u32 -> operand_use -> u32 :=
   | b e left use -> (
     let at    := inner_start b left;
     let given := resolve e (synth b e left use_consume);
     let ty    := match is_open e given with
-      | true  -> open_operands e use given at
-      | false -> operand_type e use given at;
+      | true  -> open_operands e use given at |> divided_alone e use at
+      | false -> operand_type e use given at |> divided_alone e use at;
     match ty with
       | 0 -> 0
       | _ -> new_type e type_arrow ty (operator_result use ty) (partial_row e use ty) at
@@ -368,12 +386,13 @@ let operand_type : bytes -> operand_use -> u32 -> u32 -> u32 :=
       | ordered    -> match true with
         | _ when is_text e ty               -> ty
         | _ when type_kind e ty = type_char -> ty
-        | _                                 -> floating_operand e ty at
+        | _                                 -> fraction_operand e ty at
       | compared   -> floating_operand e ty at
       | combined   -> unsupported e missing_expression at
       | equated    -> match type_kind e ty with
         | 1  -> ty
         | 82 -> ty
+        | 83 -> ty
         | _ when is_text e ty          -> ty
         | 43 when compares_states e ty -> ty
         | 10 -> reject_rule e rule_decision at
@@ -405,7 +424,12 @@ let whole_operand : bytes -> operand_use -> u32 -> u32 -> u32 :=
 let real_operand : bytes -> u32 -> u32 -> u32 :=
   | e ty at -> match never_computed e ty with
     | true  -> reject_because e reason_operand ty rule_type at
-    | false -> floating_operand e ty at
+    | false -> fraction_operand e ty at
+
+let fraction_operand : bytes -> u32 -> u32 -> u32 :=
+  | e ty at -> match fraction_type e ty with
+    | true  -> ty
+    | false -> unsupported e missing_expression at
 
 // Whether a type holds truth values or characters, with which nothing is computed.
 let never_computed : bytes -> u32 -> bool :=
@@ -528,7 +552,7 @@ let plain_value : bytes -> u32 -> bool :=
   | e ty -> match true with
     | _ when elaborate_failed e   -> false
     | _ when integer_type e ty    -> true
-    | _ when float_type e ty      -> true
+    | _ when fraction_type e ty   -> true
     | _ when is_open e ty         -> true
     | _ when borrows_literal e ty -> true
     | _ -> match type_kind e ty with

@@ -1,0 +1,60 @@
+# Fractions without a type
+
+[Chapter 14](../.x/spec/14-data.md#literal-elaboration) gives a decimal that nothing asks a
+type of the default `rational`, and lets a pure `1 / 3` be exact in one place and an `f64` in
+another. [fractions.lyr](fractions.lyr) holds both rules, and
+[rationals.lyr](../interpret/rationals.lyr) of the evaluator computes with the numbers.
+
+## The type `rational`
+
+A `rational` is exact and of any size. `+`, `-`, `*`, the comparisons and
+`decide_bool (a = b)` take two of them, and so does `/`:
+
+| Divisor of `/` | Result |
+| --- | --- |
+| A number that is known to be 0, as in `1 / 0` | A type error at the divisor |
+| A numeral other than 0 | The quotient |
+| Any other expression | The quotient, and the effect `fail zero_divisor` |
+
+A division of floating numbers has no such condition, since IEEE gives it a result. The
+evaluator prints a rational as `3/10` and a whole one as `2`.
+
+No conversion leads from a rational to another number type or back. `f64 x` for a rational
+`x` is a type error, since a resolved rational needs an explicit approximation.
+[std](../std/next/num/rational.lyr) has a record of its own for approximations.
+
+## The default
+
+An open numeral keeps in a byte of its type what it asks of the type that it meets:
+
+| Byte | Set by | Meaning |
+| --- | --- | --- |
+| `fraction_first` | A numeral such as `0.1` | Its default is rational |
+| `fraction_only` | A quotient of open numerals, a use of a declaration below | It has a quotient, so it is no integer type |
+| `fraction_ieee` | A zero that divides at an open type | It holds this quotient, so it is a floating type |
+
+Two open types that meet keep the stronger request. A zero keeps `fraction_ieee` to itself,
+so that the message points at it. `2.0` still fits an integer type that something asks for
+it, and `1 / 3` does not.
+
+## Declarations that vary
+
+A declaration varies if it has no signature and its value consists of numerals and the
+operators `+`, `-`, `*` and `/`, with a decimal or a quotient among them. Each use of its
+name is then typed like a numeral, so `let third := 1 / 3` serves as a `rational`, an `f64`
+and an `f32` in one unit. The checker writes the type of the use behind the node of the name,
+and `instance_of` in the evaluator computes the value at that type. So the quotient is
+rounded once, to the format of the use.
+
+A declaration with a signature, one with a name in its value and one of whole numerals alone
+keep the one type that they had before.
+
+## What is missing
+
+These stay unsupported and are never accepted with another meaning:
+
+- `%`, `**`, `fma`, `ieee.equal` and the functions on bits at a rational
+- A decimal pattern such as `| 0.5 ->`
+- Uses of one local binding at two types, as in `let half := 0.5; (half * f64 2, half * f32 3)`
+- Native code for a rational and for a declaration that varies. `lyr exec --native` says so,
+  and `lyr exec` runs both

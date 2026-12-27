@@ -1,0 +1,161 @@
+// Fractional numbers that no type is written for, chapter 14. The default of a decimal,
+// as 0.1, and of a quotient of numerals, as 1 / 3, is rational, which is exact.
+//
+// A declaration without a signature whose value is computed from numerals alone, with a
+// decimal or a quotient among them, has the type that each use asks for: after
+// let third := 1 / 3 one use may be a rational and another one an f64. So a use of its
+// name is typed like a numeral, and the evaluator computes the value at that type.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+// What the numeral of an open type asks of it in the byte behind its kind: rational as
+// its default, a type with quotients, which no integer type is, or one that holds the
+// quotient by this zero, as only a floating one does.
+let asks_fraction  := 1
+
+let fraction_first := 1
+
+let fraction_only  := 2
+
+let fraction_ieee  := 3
+
+let ask_fraction : bytes -> u32 -> u32 -> u32 :=
+  | e open asked -> match open with
+    | 0 -> 0
+    | _ when get (e, open + asks_fraction) < asked ->
+      put (e, open + asks_fraction, asked)
+    | _                                            -> 0
+
+let fraction_asked : bytes -> u32 -> u32 :=
+  | e open -> get (e, open + asks_fraction)
+
+// Whether an open type has a quotient, which an integer type lacks.
+let lacks_quotient : bytes -> u32 -> u32 -> bool :=
+  | e open ty -> match fraction_asked e open < fraction_only with
+    | true  -> false
+    | false -> integer_type e ty
+
+// Whether a zero that divides at an open type turned out to divide a rational.
+let divides_exactly : bytes -> u32 -> u32 -> bool :=
+  | e open ty -> match fraction_asked e open = fraction_ieee with
+    | false -> false
+    | true  -> match is_open e ty with
+      | true  -> true
+      | false -> type_kind e ty = type_rational
+
+// The type of a use of such a declaration, whose name stands for its numerals.
+let open_fraction : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> (
+    let open := open_numeral b e node;
+    let _    := ask_fraction e open fraction_only;
+    open
+  )
+
+// What a type that is still open stands for in the end.
+let last_choice : bytes -> u32 -> u32 :=
+  | e open -> match fraction_asked e open with
+    | 0 -> default_word ()
+    | _ -> new_scalar e type_rational 0 nowhere
+
+// How an expression is made of numerals: not of these alone, of whole ones alone, or
+// with a decimal or a quotient among them.
+let numeral_mix := (
+  | mixes_others
+  | mixes_whole
+  | mixes_fractions
+)
+
+let varies : bytes -> bytes -> u32 -> bool :=
+  | b e index -> (
+    let name := declaration_name e index;
+    match declaration_signature b name with
+      | 0 when declaration_kind e index = kind_value ->
+        match numerals_in b e (declaration_body b name) with
+          | mixes_fractions -> true
+          | mixes_whole     -> false
+          | mixes_others    -> false
+      | _                                            -> false
+  )
+
+let numerals_in : bytes -> bytes -> u32 -> numeral_mix :=
+  | b e written -> (
+    let node := unwrapped b written;
+    match true with
+      | _ when is_char b node                 -> mixes_others
+      | _ when opposite (numeral_node b node) -> mixed_operands b e node
+      | _ when whole_numeral b (unsigned_number b node) -> mixes_whole
+      | _                                               -> mixes_fractions
+  )
+
+let mixed_operands : bytes -> bytes -> u32 -> numeral_mix :=
+  | b e node -> (
+    match true with
+      | _ when opposite (node_kind b node = tree_infix)  -> mixes_others
+      | _ when opposite (has_room e (node_start b node)) -> mixes_others
+      | _ -> (
+        let left  := first_child b node;
+        let mixed := joined_mix (numerals_in b e left)
+          (numerals_in b e (next_sibling b left));
+        match operation_of (node_detail b node) with
+          | arithmetic -> mixed
+          | dividing   -> match mixed with
+            | mixes_others    -> mixes_others
+            | mixes_whole     -> mixes_fractions
+            | mixes_fractions -> mixes_fractions
+          | ordering   -> mixes_others
+          | equality   -> mixes_others
+          | connective -> mixes_others
+          | bitwise    -> mixes_others
+          | shifting   -> mixes_others
+          | foreign    -> mixes_others
+      )
+  )
+
+let joined_mix : numeral_mix -> numeral_mix -> numeral_mix :=
+  | left right -> match left with
+    | mixes_others    -> mixes_others
+    | mixes_whole     -> right
+    | mixes_fractions -> match right with
+      | mixes_others    -> mixes_others
+      | mixes_whole     -> mixes_fractions
+      | mixes_fractions -> mixes_fractions
+
+// x / y for two numbers of one floating type or two rational ones. An IEEE quotient by
+// zero is a number. A rational one is none: a divisor that is known to be zero is a type
+// error, and one that is not known to be another number may fail with zero_divisor.
+// Where the type is still open, only a numeral that is not zero divides.
+let synth_quotient : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> (
+    let left  := first_child b node;
+    let right := next_sibling b left;
+    let given := synth_operands b e left (divided (operator_start b node));
+    let ty    := resolve e given;
+    let kind  := type_kind e ty;
+    let at    := node_start b right;
+    match true with
+      | _ when elaborate_failed e -> 0
+      | _ when opposite (kind = type_rational) -> match is_open e ty with
+        | false -> given
+        | true  -> match divisor_of b e right with
+          | never_zero  -> given
+          | known_zero  -> (
+            let zero := open_numeral b e (written_number b e right 0);
+            let _    := ask_fraction e zero fraction_ieee;
+            let _    := unify e zero ty;
+            given
+          )
+          | maybe_zero  -> unsupported e missing_expression at
+          | unread_zero -> unsupported e missing_expression at
+      | _ -> match divisor_of b e right with
+        | known_zero  -> reject_because e reason_divisor 0 rule_type at
+        | never_zero  -> given
+        | maybe_zero  -> may_divide_by_zero e given
+        | unread_zero -> may_divide_by_zero e given
+  )
+
+let may_divide_by_zero : bytes -> u32 -> u32 :=
+  | e ty -> (
+    let _ := add_effect_word e (raised_failure failure_zero_divisor);
+    ty
+  )

@@ -52,18 +52,18 @@ have the rules for [guards and patterns](guards.md) and for
   `let n := 7;` give `n` one. A numeral outside the type that it meets is a
   type error at the numeral, as 300 would be in place of the 7. An operator
   on two open numerals leaves the type open, so in `let x : u8 := 255 + 1`
-  the sum is an octet. An open numeral usually defaults to `u32`. Comparisons,
-  holes and arithmetic on whole numerals alone returned directly by the unit
-  entry keep exact integers. Thus `let main := | () -> 1 - 2` gives −1 in
-  the evaluator. The generator cannot lower that exact result. For
-  `let f := | () -> 4294967295` the sum `f () + 1` remains unsupported,
-  while `f () + u32 1` has the width of that operand.
-  For a plain unannotated local bound to a numeral, the first width fixes
-  the stored value. A later consuming use checked against another fixed
-  integer width checks the original digits again. So 255 can pass to both
-  a `u16` and a `u8` input, while 256 fails at the numeral. Mutable places,
-  computations and top-level declarations still share one type. An inferred
-  use such as an operand also needs one type. Mixing it with uses at different
+  the sum is an octet. An open numeral usually defaults to `u32`, a
+  [fraction](fractions.md) to `rational`. Comparisons, holes and arithmetic on
+  whole numerals alone returned directly by the unit entry keep exact integers.
+  Thus `let main := | () -> 1 - 2` gives −1 in the evaluator. The generator
+  cannot lower that exact result. For `let f := | () -> 4294967295` the sum `f
+  () + 1` remains unsupported, while `f () + u32 1` has the width of that
+  operand. For a plain unannotated local bound to a numeral, the first width
+  fixes the stored value. A later consuming use checked against another fixed
+  integer width checks the original digits again. So 255 can pass to both a
+  `u16` and a `u8` input, while 256 fails at the numeral. Mutable places,
+  computations and top-level declarations still share one type. An inferred use
+  such as an operand also needs one type. Mixing it with uses at different
   widths remains unsupported, whichever use comes first.
   [INF.NUM](../.x/tests/inference/numerals/open.lyr) shows each rule.
 - **Floating types.** A numeral checked against a floating type, as in

@@ -219,8 +219,8 @@ rational default in exact.lyr. Each source had one ID. No chapter names
 R140's `parse_as`; chapter 14 states its range rule for literals, which
 the case applies to parsed text. The literal adapter answers
 `unsupported` for all three. With `D` the dependent checker stops at
-R141's slash (E30), and the next checker leaves `let third := 1 / 3`
-unsupported as well. R122, the dispatch of known dictionaries, joined
+R141's slash (E30). The next checker accepts `let third := 1 / 3` and
+[third.lyr](../../../../tests/next/rules/numbers/third.lyr) uses it at three types. R122, the dispatch of known dictionaries, joined
 TYP.SPEC under [Ownership](#ownership), since chapter 9 states it.
 
 ## Costs

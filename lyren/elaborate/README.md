@@ -124,8 +124,9 @@ start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six of t
     or `decide_bool` [states](guards.md#guards). [decisions.lyr](decisions.lyr) checks
     [`decide`](propositions.md#decisions) and its patterns `yes` and `no`.
 22. [exact.lyr](exact.lyr) checks what `nat` and `int` take less than a type
-    of a fixed width, gives numerals alone their default and tells which exact numbers
-    may request storage.
+    of a fixed width, gives numerals alone their default, as
+    [fractions.lyr](fractions.lyr) does for [decimals](fractions.md), and tells which
+    exact numbers may request storage.
 23. [bits.lyr](bits.lyr) checks the shifts, `~` and what `&`, `|` and `^` ask
     beyond the rule of a sum.
 24. [division.lyr](division.lyr) checks `div`, `mod`, `quot` and `rem`, and
