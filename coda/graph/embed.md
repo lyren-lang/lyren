@@ -29,6 +29,9 @@ A function that computes with floats counts for half of its weight for the same 
 machine keeps no float in a register over a call, so a loop with floats of its own writes
 them to the frame around each one.
 
+The last `embed` of `all` comes once `loads`, `fold` and `dead` have cleaned up what the
+others brought. A function that took another one with it can be light enough only then.
+
 A tail call in the function becomes a call. It takes the frame that the function had, so
 no run needs more frames.
 
