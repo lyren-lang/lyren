@@ -4,9 +4,10 @@
 
 A pass may replace an operation only by one with the same result for every input. The
 [suite](../../tests/compiler/coda/graph/README.md#passes) runs each rule on all words of 8
-bits. Here each rule on values has a proof for words of `w` bits, for every `w`, so also
-for 32 and 64. The [dependent checker](../../lyren/compiler/dependent/README.md) reads
-them, and its kernel accepts them. No build runs these files, and no pass reads them.
+bits. Here the rules on values have a proof for words of `w` bits, for every `w`, so also
+for 32 and 64, but some are still [open](#not-yet). The
+[dependent checker](../../lyren/compiler/dependent/README.md) reads the proofs, and its
+kernel accepts them. No build runs these files, and no pass reads them.
 
 A proof is about the numbers that [words.lyr](words.lyr) gives to an operation. That
 these are the ones of [Wire v1](../graph/README.md#instructions) is for a reader to

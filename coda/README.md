@@ -64,8 +64,8 @@ Both modules give 42 for the input 7. [Try it](#try-it) has the commands.
   [traps](.x/spec/semantics.md). A pass may use a checked fact, never a promise.
 - **Passes are checked again.** The verifier reads what each pass wrote and keeps the old
   function if it refuses the new one. That the new one computes the same is what the
-  [suites](../tests/compiler/coda/README.md) compare, and rules on words have a
-  [proof for every width](rules/README.md).
+  [suites](../tests/compiler/coda/README.md) compare, and most rules on
+  words have a [proof for every width](rules/README.md).
 - **Registers come with a witness.** A [second check](machine/README.md) goes over the place of
   each value before any machine code is written.
 - **Runs are exact.** The interpreter counts each step, so a run that is out of fuel says
