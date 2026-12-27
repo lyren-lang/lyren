@@ -1,6 +1,6 @@
 # Shorter tests and sums
 
-[Passes of Wire v1](README.md#optimize-a-module)
+[Passes of Wire v1](README.md#optimize-a-module) · [Proofs](../rules/README.md#proved)
 
 [shorter.lyr](shorter.lyr) knows tests and sums that need fewer instructions than the code
 has for them. They change whenever a pass writes a function again, and `fold` writes

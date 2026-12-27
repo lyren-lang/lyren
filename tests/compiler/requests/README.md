@@ -19,7 +19,7 @@ and asks it about the [fixtures](../../dependent/requests/) in one process.
 A second process gets a unit that is too long and then a short one. Two others get a
 request that ends in a word and one that ends in a text. They must fail without an answer.
 
-A last process gets [numbers.lyr](../../../lyren/std/proof/numbers.lyr) and
+Another process gets [numbers.lyr](../../../lyren/std/proof/numbers.lyr) and
 [words.lyr](../../../lyren/std/proof/words.lyr) as its library and then the
 [programs about machine words](../../dependent/words/). Seven of them hold. `lost` leaves
 out the bound that keeps a sum from wrapping, `borrow` the order that a difference needs,
@@ -30,6 +30,22 @@ programs that hold and three that do not. `signed_long` allows a length that rea
 words of negative numbers, `signed_sum` adds one to the greatest number, and
 `signed_least` negates the least one. [web.lyr](../../../lyren/std/proof/web.lyr) and its
 programs come last.
+
+Three more processes check the [rules of the optimizer](../../../coda/rules/README.md)
+behind all laws of words, and eight [rewrites](../../dependent/rules/) that are wrong:
+
+| Rewrite | What is wrong |
+| --- | --- |
+| `gap_twice` | `(a - b) - b` does not give a |
+| `moved_past` | `x + 9 < 5` as `x < 5 - 9`, a difference that wraps |
+| `scaled_more` | `x / n < k` as `x < k * n + 1` |
+| `xor_once` | `x + y - (x and y)` as `xor` |
+| `seventh_short` | A factor for `x / 7` that is too far from 2^34 / 7 |
+| `half_long`, `right_wide` | A half that is a whole word |
+| `full_turn` | A shift by the width as a product |
+
+`third`, `seventh` and `gauss` are uses that hold. The answers of the three processes are
+in answers.txt, sums.txt and halves.txt.
 
 Each of these changes made the suite fail:
 
@@ -43,3 +59,4 @@ Each of these changes made the suite fail:
 | Keep the registers of such a unit | The message of `weak` once more for `ended` |
 | Leave the kernel out | `K` for `full` |
 | Leave out the kernel for theorems alone, or take the mark of the elaborator | E38 for `library` |
+| Keep the proofs of theorems | E39 for the laws of signed words behind those of bits |

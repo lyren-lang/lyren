@@ -140,7 +140,7 @@ instruction above the block of its fact loses the fact.
 | Layer | Shows | Cost | Required for |
 | --- | --- | --- | --- |
 | Verifier | The output is a module, tokens and facts still hold | Linear | Every pass, every run |
-| Rule proof | A rewrite is right for all inputs and widths | Once per rule | Rules on values (S, C, K) |
+| [Rule proof](../rules/README.md) | A rewrite is right for all inputs and widths | Once per rule | Rules on values (S, C, K) |
 | Translation validation | This output refines this input | Per function | Passes that reorganize a function: L, M, G |
 | Witness check | Each value is where the code reads it | Linear | Register allocation, block moves, scheduling |
 | Reference run | Equal answers on chosen inputs | Per test | Every pass in CI. It finds errors and proves nothing |

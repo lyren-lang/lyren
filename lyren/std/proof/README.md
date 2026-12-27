@@ -174,10 +174,12 @@ shows that it is at most `hi`.
 
 ## Cost and programs
 
-The four files take about a tenth of a second. A tool with many programs sends them once to the
-[filter for requests](../../compiler/dependent/requests.md). More
-[programs](../../../tests/dependent/words/) show an index, a chunk of a set of bits, a
-cell of a table and masks, and four that lose something. Those whose names start with
-`signed` show an index with one comparison, the next index, the middle and the bits
-of a sign, and three that leave the range. Division and shifts to the right have no laws
-for signed numbers yet.
+The four files take about a tenth of a second. A tool with many programs sends them once
+to the [filter for requests](../../compiler/dependent/requests.md), each as a unit of its
+own. The [rules of the optimizer](../../../coda/rules/README.md) are the largest user of
+these laws. More [programs](../../../tests/dependent/words/) show an index, a chunk of a
+set of bits, a cell of a table and masks, and four that lose something. Those whose names
+start with `signed` show an index with one comparison, the next index, the middle and the
+bits of a sign, and three that leave the range. Shifts to the right have no laws for signed
+numbers yet, and a division with a sign has
+[only one](../../../coda/rules/README.md#proved).

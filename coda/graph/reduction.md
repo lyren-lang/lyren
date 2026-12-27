@@ -27,7 +27,8 @@ halving are 2k + 1 and k. For n = 2k + 1 they are 2k + 1 and k + 1. Thus
 
     s + (n | 1) * ((n >> 1) + (n & 1))
 
-also works for n = 2³² - 1, where forming n + 1 first would wrap.
+also works for n = 2³² - 1, where forming n + 1 first would wrap. Both this and the
+remainder above have a [proof](../rules/README.md#proved).
 
 ## Four bytes per turn
 
