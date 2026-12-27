@@ -13,7 +13,7 @@ numerals without a width never wraps. The
 | [exact_bits](cases/exact_bits.lyr) | plus_numerals | `x & 1` of an `int`, which has no width, is unsupported. |
 | [exact_masked](cases/exact_masked.lyr) | exact_bits | So is `(_ & _)` where its type is `int -> int -> int`. |
 | [exact_checked](cases/exact_checked.lyr) | plus_numerals | `checked.add` of a `nat`, which has no end to pass, is unsupported. |
-| [exact_fraction](cases/exact_fraction.lyr) | plus_numerals | `1.5 < 2` compares rational numbers, which this fragment lacks. |
+| [exact_fraction](cases/exact_fraction.lyr) | plus_numerals | `1.5 < 2` compares rational numbers: `true`. |
 | [exact_successor](cases/exact_successor.lyr) | plus_numerals | `succ n` belongs to `nat`: unsupported, never an unknown name. |
 | [exact_width](cases/exact_width.lyr) | plus_numerals | `int 8` names a fixed width, so it is `i8`. |
 | [exact_named](cases/exact_named.lyr) | exact_width | By [chapter 2](../../../lyren/.x/spec/02-language.md) `int n` is a type of that width for a `nat`, so it is no conversion here. |

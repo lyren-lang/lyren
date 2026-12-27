@@ -156,18 +156,19 @@ fits when its digits without leading zeros are fewer than those of the
 type's largest value, or as many and not greater at the first
 difference. A numeral with a point is an integer when every digit after
 the point is zero. Without a written type the largest value is the `u32`
-one, and a numeral beyond it is unsupported, since full Lyren keeps its
-exact value. Without a written type the addition is `let n := 0 + 0255`,
-whose left operand is a numeral too, so it is unsupported at that `0`
-whatever the spelling. The checker must print `accepted`,
+one, and an integer beyond it is unsupported, since full Lyren keeps its
+exact value, while a fraction is a `rational`. Without a written type the
+addition is `let n := 0 + 0255`, whose left operand is a numeral too, so it is
+unsupported at that `0` unless the other one has a point, which makes both
+rational. The checker must print `accepted`,
 `rejected type@6` at the colon of a value's type, `rejected type` at the
 numeral in a clause's body or an addition, or `unsupported expression`
 at the numeral's first digit. Counting by hand, the model accepts 14
-spellings at `u8` and 28 at `u32` and without a type, in every form but
-the untyped addition, so 252 of the 444 programs:
+spellings at `u8` and 28 at `u32` in every form, 29 without a type in every form
+but the addition and the 5 with a point there, so 260 of the 444 programs:
 
 ```text
-444 numerals, 252 of them accepted, agree with the model
+444 numerals, 260 of them accepted, agree with the model
 ```
 
 Then each of the ten integer types, `u8` to `u128` and `i8` to `i128`,

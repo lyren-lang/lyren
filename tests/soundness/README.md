@@ -164,8 +164,9 @@ other corpora: 283 agree, 118 have no native run, 0 wrong
 
 If the generator does not take a new program, name it in
 [evaluated.txt](../compiler/soundness/evaluated.txt) with the reason, or the suite
-fails with `the evaluator says ...; natively: unsupported ...`. Never put a program
-there that runs and gives something else. `evaluated.txt is old, now: ...` fails
+fails with `the evaluator says ...; natively: unsupported ...`. So does one that stops
+natively where its storage is full, as `fault: ...` or `limit ...` says. Never put a
+program there that runs and gives something else. `evaluated.txt is old, now: ...` fails
 nothing: the generator can do more or says something else, so repair the line, or
 delete it if the program runs natively now.
 

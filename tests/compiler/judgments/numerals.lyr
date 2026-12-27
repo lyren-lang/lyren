@@ -1,14 +1,15 @@
 // The numeral programs of suite 45: a matrix of spellings that a model
 // judges, and the edges of every integer type. replay.lyr supplies the
 // filters it built, their requests and the list helpers.
-let env.core.bool.(bool, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, size)
 
 // Whether a spelling names an integer that the written type, or u32
-// without one, holds.
+// without one, holds. Between two integers is a fraction.
 let numeral_reach := (
   | within
+  | between
   | outside
 )
 
@@ -34,8 +35,8 @@ let numeral_matrix : bytes -> bytes -> bytes :=
 // than the largest value's, or as many and not greater at the first
 // difference. A numeral with a point is an integer when every digit after
 // the point is zero. Without an expected type a numeral is a u32 when it
-// fits one. Full Lyren keeps the exact value of
-// any other, which this fragment cannot, so it is unsupported.
+// fits one and a rational when it is no integer. Full Lyren keeps the exact
+// value of any other, which this fragment cannot, so it is unsupported.
 let numeral_spellings : u32 -> bytes :=
   | _ -> (
     let octets := "0 00 9 10 99 100 249 250 254 255 0255 256 00256 260 300 999 ";
@@ -49,7 +50,7 @@ let numeral_spellings : u32 -> bytes :=
 
 // One written type, or none, in each form. Every form holds the same
 // numeral, so the model accepts it in all four or in none, except that
-// without a written type an addition of two numerals holds none.
+// without a written type an addition holds only one with a point.
 let check_written : bytes -> bytes -> bytes -> bytes -> (u32, u32) :=
   | dir buffer spellings written -> (
     let values    := check_spellings dir buffer spellings written 0 0 0;
@@ -58,7 +59,7 @@ let check_written : bytes -> bytes -> bytes -> bytes -> (u32, u32) :=
     let added     := check_spellings dir buffer spellings written 3 0 0;
     let accepted  := model_accepts spellings written 0 0;
     let additions := match size written with
-      | 0 -> 0
+      | 0 -> count_pointed spellings 0 0
       | _ -> accepted;
     let programs := values + grouped + returned + added;
     (programs, accepted + accepted + accepted + additions)
@@ -85,7 +86,7 @@ let numeral_in_type : bytes -> bytes -> numeral_reach :=
     let start  := significant spelling 0;
     let length := end - start;
     match length with
-      | _ when nonzero_from spelling (end + 1) < size spelling -> outside
+      | _ when nonzero_from spelling (end + 1) < size spelling -> between
       | _ when length < size largest                -> within
       | _ when size largest < length                -> outside
       | _ when not_greater spelling largest start 0 -> within
@@ -147,7 +148,8 @@ let check_program : bytes -> bytes -> bytes -> bytes -> u32 -> numeral_reach -> 
 let check_numeral : bytes -> bytes -> bytes -> bytes -> u32 -> numeral_reach -> u32 :=
   | dir buffer spelling written form reach -> (
     let (text, start) := numeral_program spelling written form;
-    let expected := numeral_expected written form start reach;
+    let pointed  := has_point spelling;
+    let expected := numeral_expected written form start reach pointed;
     let path     := append_bytes dir "numeral.lyr";
     let image    := append_bytes dir "numeral-image";
     let said     := append_bytes dir "numeral-said";
@@ -194,20 +196,22 @@ let numeral_program : bytes -> bytes -> u32 -> (bytes, u32) :=
 
 // What the checker must print. A typed value rejects at the colon of its
 // type, and a clause and an addition at the numeral. Without a written
-// type the numeral is unsupported where it starts, and an addition at the
-// 0 on its left, whose type full Lyren solves from both numerals.
-let numeral_expected : bytes -> u32 -> u32 -> numeral_reach -> bytes :=
-  | written form start reach -> (
-    let at := append_bytes (digits start) "\n";
+// type an integer that no u32 holds is unsupported where it starts, and an addition
+// of two whole numerals at the 0 on its left, whose type full Lyren solves from both.
+// One with a point makes both rational.
+let numeral_expected : bytes -> u32 -> u32 -> numeral_reach -> bool -> bytes :=
+  | written form start reach pointed -> (
+    let at    := append_bytes (digits start) "\n";
+    let holds := numeral_held written reach;
     match form with
-      | 3 when size written = 0 -> "unsupported expression@9\n"
-      | _ -> match reach with
-        | within  -> "accepted\n"
-        | outside -> match form with
-          | _ when size written = 0 -> append_bytes "unsupported expression@" at
-          | 2 -> append_bytes "rejected type@" at
-          | 3 -> append_bytes "rejected type@" at
-          | _ -> "rejected type@6\n"
+      | 3 when size written = 0 -> match pointed with
+        | true  -> "accepted\n"
+        | false -> "unsupported expression@9\n"
+      | _ when holds            -> "accepted\n"
+      | _ when size written = 0 -> append_bytes "unsupported expression@" at
+      | 2 -> append_bytes "rejected type@" at
+      | 3 -> append_bytes "rejected type@" at
+      | _ -> "rejected type@6\n"
   )
 
 // How many spellings from i on the model accepts at the written type.
@@ -216,12 +220,28 @@ let model_accepts : bytes -> bytes -> u32 -> u32 -> u32 :=
     | _ when i < size spellings -> (
       let stop     := name_stop spellings i;
       let spelling := copy_name spellings (alloc (stop - i)) i 0;
-      let held     := match numeral_in_type spelling written with
-        | within  -> 1
-        | outside -> 0;
+      let held     := match numeral_held written (numeral_in_type spelling written) with
+        | true  -> 1
+        | false -> 0;
       model_accepts spellings written (stop + 1) (accepted + held)
     )
     | _                         -> accepted
+
+let count_pointed : bytes -> u32 -> u32 -> u32 :=
+  | spellings i count -> match i with
+    | _ when i = size spellings      -> count
+    | _ when get (spellings, i) = 46 -> count_pointed spellings (i + 1) (count + 1)
+    | _                              -> count_pointed spellings (i + 1) count
+
+let has_point : bytes -> bool :=
+  | spelling -> 0 < count_pointed spelling 0 0
+
+// Whether the written type, or the default without one, has the numeral.
+let numeral_held : bytes -> numeral_reach -> bool :=
+  | written reach -> match reach with
+    | within  -> true
+    | between -> size written = 0
+    | outside -> false
 
 // Each of the ten types has four edges in decimal and in hex, and u8 has
 // the 22 hex forms, each in two programs.
@@ -301,8 +321,8 @@ let check_edges :
         let stop    := name_stop edges i;
         let numeral := copy_name edges (alloc (stop - i)) i 0;
         let next    := match reach with
-          | within  -> outside
-          | outside -> within;
+          | within -> outside
+          | _      -> within;
         let _ := check_program dir buffer numeral written 0 reach;
         let _ := check_program dir buffer numeral written 2 reach;
         check_edges dir buffer edges written (stop + 1) next (count + 2)

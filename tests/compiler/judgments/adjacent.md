@@ -40,7 +40,7 @@ The programs beside the scenarios of the [replay](README.md).
 | [minus_apart](cases/minus_apart.lyr) | judgments_range | A space between the minus and the number changes nothing: `- 128` is an `i8` like `-128`. |
 | [negated](cases/negated.lyr) | judgments_range | `-one` negates a value, which is an operation and no numeral: unsupported. |
 | [untyped_beyond](cases/untyped_beyond.lyr) | judgments_range | Without an expected type 4294967296 is unsupported, where full Lyren keeps the exact integer: the run never starts, so nothing truncates it. |
-| [untyped_half](cases/untyped_half.lyr) | judgments_range | Without an expected type 1.5 is unsupported, where full Lyren keeps the exact fraction: nothing rounds it. |
+| [untyped_half](cases/untyped_half.lyr) | judgments_range | Without an expected type 1.5 is a `rational`, which keeps the exact fraction: nothing rounds it. |
 | [plus](cases/plus.lyr) | judgments_bad_add | `u8 1 + u8 2` checks as an octet, and the run gives 3. |
 | [plus_truth](cases/plus_truth.lyr) | judgments_bad_add | `u8 1 + true` is a type error at `true`: a truth value cannot be added on either side. |
 | [plus_widths](cases/plus_widths.lyr) | judgments_bad_add | `u8 1 + u32 2` is a type error at `u32`: both operands have one type. |
@@ -65,7 +65,7 @@ The programs beside the scenarios of the [replay](README.md).
 | [minus_numerals](cases/minus_numerals.lyr) | plus_numerals | `1 - 2` is unsupported like `4294967295 + 1`: the exact difference is no `u32`. |
 | [divided](cases/divided.lyr) | difference | `/` is not for integers, as law R127 of [chapter 16](../../../lyren/.x/spec/16-division.md#failure-and-evidence) says: an operator error at it. |
 | [remainder_sign](cases/remainder_sign.lyr) | divided | So is `%`, also when only the right operand has a type. |
-| [divided_numerals](cases/divided_numerals.lyr) | divided | `1 / 2` may be an exact fraction, which this fragment lacks. |
+| [divided_numerals](cases/divided_numerals.lyr) | divided | `1 / 2` is the exact fraction, a `rational`. |
 | [division_numerals](cases/division_numerals.lyr) | minus_numerals | Two numerals, as for a difference. |
 | [division_float](cases/division_float.lyr) | division_numerals | [Chapter 16](../../../lyren/.x/spec/16-division.md#arithmetic) divides integers, so a floating dividend is unsupported. |
 | [division_dynamic](cases/division_dynamic.lyr) | difference | A divisor that may be zero infers the failure effect of the check that [chapter 30](../../../lyren/.x/spec/30-execution.md#operation-preconditions) asks for. |
