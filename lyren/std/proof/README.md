@@ -51,6 +51,10 @@ dependent checker [adds up orders](../../compiler/dependent/numbers.md) by itsel
 | `remainder_below n k h` | `remainder n k < k` if `1 ≤ k` |
 | `quotient_most n k h`, `quotient_least n k h` | `k * quotient n k ≤ n` and `n < k * quotient n k + k` |
 | `only_quotient`, `only_remainder` | There is no other quotient or remainder |
+| `cuts n k q r` | A division of `n` by `k` found in any way, as a type that determines its four numbers |
+| `cut n k h`, `quotient_is e`, `remainder_is e` | The division itself as such a value, and `quotient n k = q` and `remainder n k = r` from one |
+| `cut_twice e f`, `cut_scaled e b some`, `cut_onto e y f` | A division by a product, one of both numbers times `b`, and one of a sum whose first number may drop turns |
+| `back h`, `chained h k` | `y = x`, and `x = z` from `x = y` and `y = z`, for numbers |
 
 ## Laws of machine words
 
@@ -103,11 +107,28 @@ cat lyren/std/proof/numbers.lyr lyren/std/proof/words.lyr \
 lyr check --dependent unit.lyr
 ```
 
+## Laws of bits
+
+[bits.lyr](bits.lyr) comes after both and says more about `both`, `any` and `one`, for
+words of any width. A law that two words share takes an induction over the width, and
+those of `any` and `one` follow from it.
+
+| Name | What it gives |
+| --- | --- |
+| `both_turned`, `any_turned`, `one_turned` | The order of the operands makes no difference |
+| `both_none`, `any_none`, `one_none` | The result with 0 |
+| `both_same`, `any_same`, `one_same` | The result of a word with itself |
+| `ones k`, `ones_law k` | The number with the last `k` bits, and `ones k + 1 = two k` |
+| `both_all`, `any_all` | The result with all bits of the width |
+| `both_ones s k x` | The last `k` bits of `x` are its remainder by `two k` |
+| `both_apart w x y s h`, `any_apart w x y s h` | `x` below `two s` shares no bit with `y * two s`, so `any` is their sum |
+| `any_is`, `one_is`, `one_sum` | `any` and `one` from the sum of the words and the bits that both have |
+
 ## Laws of signed numbers
 
-[signed.lyr](signed.lyr) comes after both and describes the signed numbers of `w + 1` bits,
-so `w` is 31 for 32 bits. The machine adds, subtracts and multiplies them like unsigned
-ones. So the operations are those above, and only the reading of a word differs:
+[signed.lyr](signed.lyr) comes after words.lyr and describes the signed numbers of `w + 1`
+bits, so `w` is 31 for 32 bits. The machine adds, subtracts and multiplies them like
+unsigned ones. So the operations are those above, and only the reading of a word differs:
 
 | Statement | Meaning |
 | --- | --- |
@@ -121,6 +142,7 @@ No operation loses what a word stands for, however often it wraps. So the laws c
 | Name | What it gives |
 | --- | --- |
 | `stands_itself`, `stands_add`, `stands_sub`, `stands_mul`, `stands_wrap` | What a result stands for |
+| `one_word w a b h k` | Two words are equal if they stand for the same number |
 | `stands_exact w a word low high` | `means v m t` for an unsigned result that fits |
 | `reads_exact w a word fits` | `reads w v m t` for a signed result that fits |
 | `signed_add`, `signed_sub`, `signed_mul`, `signed_shift` | What a signed result reads as, if it fits |
@@ -152,8 +174,7 @@ shows that it is at most `hi`.
 
 ## Cost and programs
 
-The three files take about 0.04 seconds and less than half of the room that one check
-has. A tool with many programs sends them once to the
+The four files take about a tenth of a second. A tool with many programs sends them once to the
 [filter for requests](../../compiler/dependent/requests.md). More
 [programs](../../../tests/dependent/words/) show an index, a chunk of a set of bits, a
 cell of a table and masks, and four that lose something. Those whose names start with
