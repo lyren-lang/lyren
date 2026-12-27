@@ -103,8 +103,60 @@ cat lyren/std/proof/numbers.lyr lyren/std/proof/words.lyr \
 lyr check --dependent unit.lyr
 ```
 
-The two files take about 0.2 seconds and three fifths of the instructions that one check
-may use. A tool with many programs sends them once to the
+## Laws of signed numbers
+
+[signed.lyr](signed.lyr) comes after both and describes the signed numbers of `w + 1` bits,
+so `w` is 31 for 32 bits. The machine adds, subtracts and multiplies them like unsigned
+ones. So the operations are those above, and only the reading of a word differs:
+
+| Statement | Meaning |
+| --- | --- |
+| `reads w v m t` | The word `v` of `w + 1` bits reads as the signed number `m` less `t` |
+| `stands w v m t` | The word `v` of `w` bits is `m` less `t`, up to a multiple of `two w` |
+| `ranged w m t` | `m` less `t` lies between `-two w` and `two w - 1` |
+
+No operation loses what a word stands for, however often it wraps. So the laws called
+`stands` have no condition on the range, and only the last result has to fit:
+
+| Name | What it gives |
+| --- | --- |
+| `stands_itself`, `stands_add`, `stands_sub`, `stands_mul`, `stands_wrap` | What a result stands for |
+| `stands_exact w a word low high` | `means v m t` for an unsigned result that fits |
+| `reads_exact w a word fits` | `reads w v m t` for a signed result that fits |
+| `signed_add`, `signed_sub`, `signed_mul`, `signed_shift` | What a signed result reads as, if it fits |
+| `signed_negate w a more` | The negative of every number but the least one |
+| `signed_plain w v h`, `signed_word w v h` | A reading of a number below `two w`, and one of any word |
+| `reads_range a`, `reads_word a` | The range of a signed number and of its word |
+| `biased w x`, `signed_less`, `signed_most` | With the bit of the sign changed, the unsigned order is the signed one |
+| `both_bounds a n length h` | `0 ≤ x < n` from the unsigned `x < n` alone, if `n ≤ two w` |
+| `narrow w s a fits`, `widen_law w s a` | A cast to `s` bits fewer or more keeps the number |
+| `squares m t` | A square is not below zero |
+
+This program finds the middle of two signed numbers. `hi - lo` can be too large for a
+signed number, for example from -2^31 to 2^31 - 1. It still stands for the difference,
+which fits as an unsigned number, and so does its half:
+
+```lyren
+let gap := opaque
+  | {lo m t : nat} (a : reads 31 lo m t) {hi n u : nat} (b : reads 31 hi n u)
+    (h : m + u ≤ n + t) : means (sub 32 hi lo) (n + t) (u + m) ->
+      stands_exact 32 (
+        stands_sub 32 (reads_stands b) (reads_stands a) (reads_word a)
+      ) (
+        wrap_below 32 (minus (hi + two 32) lo)
+      ) h ((reads_range a).0 + (reads_range b).1)
+```
+
+[signed_middle](../../../tests/dependent/words/signed_middle.lyr) goes on to the middle and
+shows that it is at most `hi`.
+
+## Cost and programs
+
+The three files take about 0.04 seconds and less than half of the room that one check
+has. A tool with many programs sends them once to the
 [filter for requests](../../compiler/dependent/requests.md). More
 [programs](../../../tests/dependent/words/) show an index, a chunk of a set of bits, a
-cell of a table and masks, and four that lose something. Signed numbers have no laws yet.
+cell of a table and masks, and four that lose something. Those whose names start with
+`signed` show an index with one comparison, the next index, the middle and the bits
+of a sign, and three that leave the range. Division and shifts to the right have no laws
+for signed numbers yet.

@@ -23,6 +23,12 @@ A last process gets [numbers.lyr](../../../lyren/std/proof/numbers.lyr) and
 out the bound that keeps a sum from wrapping, `borrow` the order that a difference needs,
 `narrow` asks for less than a mask gives, and `rounded` wants back what a shift dropped.
 
+Then [signed.lyr](../../../lyren/std/proof/signed.lyr) joins the library, with four more
+programs that hold and three that do not. `signed_long` allows a length that reaches the
+words of negative numbers, `signed_sum` adds one to the greatest number, and
+`signed_least` negates the least one. [web.lyr](../../../lyren/std/proof/web.lyr) and its
+programs come last.
+
 Each of these changes made the suite fail:
 
 | Change | Answer |
