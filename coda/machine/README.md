@@ -58,7 +58,7 @@ The allocator is quick. It gives each value one spot, and no code moves it to an
    change, or the first free one of the others if it lives across a call.
 5. If all of these are taken, [weights.lyr](weights.lyr) says how many instructions use
    each value, where one in a loop counts eight times. The value takes the register of
-   another one that has less than a quarter of its weight and does not end soon. That one
+   another one that has less than four times its weight and does not end soon. That one
    gets a slot instead, for its whole life: a slot that nothing has had before, so it is
    free in all earlier places as well. If there is no such value or slot, the new one gets
    a slot.
