@@ -49,10 +49,10 @@ that does not:
 
 ```console
 $ lyr build flat_native.lyr --out flat_native && ./flat_native
-   Built  flat_native  54689 bytes through Coda
+   Built  flat_native  53393 bytes through Coda
 value 0
 $ lyr build solid_native.lyr --out solid_native && ./solid_native
-   Built  solid_native  84896 bytes through Coda
+   Built  solid_native  83897 bytes through Coda
 value 0
 ```
 
@@ -190,23 +190,23 @@ Mean milliseconds per step on one thread, setup excluded. Lower is better.
 
 | Scene, steps | Lyren | Lyren, `wasm-opt -O3` | Lyren, one contact at a time | Box2D, scalar | Box2D, SIMD | rigid, SIMD |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Plane, 820 boxes in a pyramid, 600 | 0.184 | 0.178 | 0.546 | 0.759 | 0.423 | 0.195 |
-| Plane, 5,050 boxes in a pyramid, 200 | 1.548 | 1.508 | 3.618 | 5.532 | 3.223 | 1.305 |
-| Plane, 5,000 bodies in a pile, 300 | 1.269 | 1.247 | 2.195 | 3.929 | 2.636 | 1.012 |
-| Plane, 820 boxes in a pyramid, rest, 600 | 0.028 | 0.026 | 0.062 | 0.136 | 0.076 | 0.025 |
-| Plane, 5,000 bodies in a pile, rest, 300 | 1.299 | 1.256 | 2.219 | 3.979 | 2.665 | 1.067 |
+| Plane, 820 boxes in a pyramid, 600 | 0.174 | 0.174 | 0.524 | 0.759 | 0.424 | 0.194 |
+| Plane, 5,050 boxes in a pyramid, 200 | 1.510 | 1.480 | 3.517 | 5.528 | 3.211 | 1.309 |
+| Plane, 5,000 bodies in a pile, 300 | 1.252 | 1.231 | 2.139 | 3.940 | 2.645 | 1.016 |
+| Plane, 820 boxes in a pyramid, rest, 600 | 0.027 | 0.026 | 0.060 | 0.136 | 0.076 | 0.025 |
+| Plane, 5,000 bodies in a pile, rest, 300 | 1.283 | 1.258 | 2.180 | 4.016 | 2.704 | 1.061 |
 
 | Scene, steps | Lyren | Lyren, `wasm-opt -O3` | Lyren, one contact at a time | Box3D, scalar | Box3D, SIMD | rigid, SIMD |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Space, 820 boxes in a pyramid, 200 | 0.639 | 0.620 | 1.660 | 2.663 | 1.266 | 0.622 |
-| Space, 5,050 boxes in a pyramid, 60 | 5.554 | 5.511 | 11.635 | 19.125 | 10.109 | 4.719 |
-| Space, 5,000 bodies in a pile, 200 | 4.002 | 3.922 | 6.884 | 12.772 | 8.211 | 3.495 |
-| Space, 820 boxes in a pyramid, rest, 600 | 0.096 | 0.092 | 0.230 | 0.461 | 0.218 | 0.075 |
-| Space, 5,000 bodies in a pile, rest, 200 | 4.071 | 3.972 | 7.010 | 12.603 | 8.293 | 3.819 |
+| Space, 820 boxes in a pyramid, 200 | 0.637 | 0.627 | 1.635 | 2.700 | 1.279 | 0.617 |
+| Space, 5,050 boxes in a pyramid, 60 | 5.548 | 5.700 | 11.607 | 19.479 | 10.377 | 4.787 |
+| Space, 5,000 bodies in a pile, 200 | 3.950 | 3.927 | 6.777 | 14.021 | 8.968 | 3.600 |
+| Space, 820 boxes in a pyramid, rest, 600 | 0.095 | 0.093 | 0.226 | 0.462 | 0.218 | 0.078 |
+| Space, 5,000 bodies in a pile, rest, 200 | 4.004 | 3.933 | 6.838 | 13.248 | 8.657 | 3.576 |
 
-Lyren is 1.8 to 2.7 times as fast as the SIMD builds of Box2D and Box3D. `rigid` solves
+Lyren is 1.9 to 2.8 times as fast as the SIMD builds of Box2D and Box3D. `rigid` solves
 eight contacts at once, with two vectors of Wasm for eight numbers, and stays up to
-1.3 times as fast as this port of it.
+1.2 times as fast as this port of it.
 
 Since values [wait on the stack](../../../../coda/graph/webassembly.md) and no frame asks for
 room, the Wasm has a little more than half of the bytes that it had and takes 4 % to 17 % less
@@ -226,10 +226,10 @@ long as in the table. The table has a copy with a product and a sum in its place
 
 | Bytes of Wasm | Built for speed | Smallest | Smallest, gzip |
 | --- | ---: | ---: | ---: |
-| Lyren, plane | 30,430 | 28,576 | 10,294 |
+| Lyren, plane | 29,657 | 28,478 | 10,146 |
 | Box2D | 215,263 | 179,230 | 80,601 |
 | `rigid`, plane | 165,853 | 79,028 | 34,626 |
-| Lyren, space | 56,815 | 55,228 | 18,591 |
+| Lyren, space | 55,624 | 55,102 | 18,712 |
 | Box3D | 543,020 | 471,024 | 211,792 |
 | `rigid`, space | 328,653 | 142,816 | 58,410 |
 
@@ -246,19 +246,19 @@ processor. Mean milliseconds per step on x86-64, as above:
 
 | Scene, steps | Lyren | Lyren as Wasm | Box2D | rigid |
 | --- | ---: | ---: | ---: | ---: |
-| Plane, 820 boxes in a pyramid, 600 | 0.136 | 0.183 | 0.213 | 0.064 |
-| Plane, 5,050 boxes in a pyramid, 200 | 1.231 | 1.567 | 1.970 | 0.465 |
-| Plane, 5,000 bodies in a pile, 300 | 1.171 | 1.278 | 1.572 | 0.509 |
-| Plane, 820 boxes in a pyramid, rest, 600 | 0.022 | 0.028 | 0.039 | 0.009 |
-| Plane, 5,000 bodies in a pile, rest, 300 | 1.226 | 1.325 | 1.620 | 0.535 |
+| Plane, 820 boxes in a pyramid, 600 | 0.136 | 0.173 | 0.215 | 0.065 |
+| Plane, 5,050 boxes in a pyramid, 200 | 1.229 | 1.517 | 1.924 | 0.481 |
+| Plane, 5,000 bodies in a pile, 300 | 1.174 | 1.241 | 1.564 | 0.511 |
+| Plane, 820 boxes in a pyramid, rest, 600 | 0.022 | 0.026 | 0.039 | 0.009 |
+| Plane, 5,000 bodies in a pile, rest, 300 | 1.226 | 1.277 | 1.597 | 0.535 |
 
 | Scene, steps | Lyren | Lyren as Wasm | Box3D | rigid |
 | --- | ---: | ---: | ---: | ---: |
-| Space, 820 boxes in a pyramid, 200 | 0.534 | 0.638 | 0.730 | 0.171 |
-| Space, 5,050 boxes in a pyramid, 60 | 5.064 | 5.570 | 6.854 | 1.731 |
-| Space, 5,000 bodies in a pile, 200 | 3.741 | 4.006 | 5.908 | 1.730 |
-| Space, 820 boxes in a pyramid, rest, 600 | 0.079 | 0.095 | 0.127 | 0.022 |
-| Space, 5,000 bodies in a pile, rest, 200 | 3.822 | 4.032 | 5.882 | 1.364 |
+| Space, 820 boxes in a pyramid, 200 | 0.525 | 0.636 | 0.741 | 0.172 |
+| Space, 5,050 boxes in a pyramid, 60 | 5.019 | 5.526 | 6.884 | 1.613 |
+| Space, 5,000 bodies in a pile, 200 | 3.748 | 4.044 | 5.993 | 1.724 |
+| Space, 820 boxes in a pyramid, rest, 600 | 0.079 | 0.094 | 0.128 | 0.022 |
+| Space, 5,000 bodies in a pile, rest, 200 | 3.742 | 4.019 | 5.946 | 1.359 |
 
 Lyren is 1.3 to 1.8 times as fast as Box2D here and 1.4 to 1.6 times as fast as Box3D. Both of
 them find AVX2 when they start and solve eight contacts at once, and Lyren does so
@@ -271,18 +271,18 @@ milliseconds per step:
 
 | Scene | Four lanes | Two bundles with AVX2 | Saved |
 | --- | ---: | ---: | ---: |
-| Plane, 820 boxes in a pyramid | 0.171 | 0.137 | 20 % |
-| Plane, 5,050 boxes in a pyramid | 1.530 | 1.259 | 18 % |
-| Plane, 5,000 bodies in a pile | 1.270 | 1.186 | 7 % |
+| Plane, 820 boxes in a pyramid | 0.166 | 0.135 | 18 % |
+| Plane, 5,050 boxes in a pyramid | 1.478 | 1.214 | 18 % |
+| Plane, 5,000 bodies in a pile | 1.264 | 1.176 | 7 % |
 
 Only the arithmetic of the solver has eight lanes. The speeds of the 16 bodies still come from
 their rows and go back one by one, and each column of the contacts loads in two halves. Four
 substeps take about two thirds of a step in these pyramids, and a sixth in the first 150
 steps of the pile. The rest finds pairs and points.
 
-Every scene ends with the same bits as in Wasm. A program with one scene has 47,681 bytes in
-the plane, of which 7,457 are for AVX2, and 76,960 in space, without any library. For
-aarch64 it has 44,576 and 79,448. Those ran in an emulator, with the same bits as well, so
+Every scene ends with the same bits as in Wasm. A program with one scene has 46,570 bytes in
+the plane, of which 7,169 are for AVX2, and 76,305 in space, without any library. For
+aarch64 it has 41,328 and 76,996. Those ran in an emulator, with the same bits as well, so
 there is no time for them yet.
 
 ### How this was measured

@@ -148,11 +148,12 @@ solver.
 
 Coda once wrote each value to a local of its own, and `wasm-opt -O3` saved 6 % to 12 % of the
 time and `-Oz` half of the size. Now values [wait on the stack](../../../../coda/graph/webassembly.md),
-and the two save 1 % to 7 % and 3 % to 6 %. This is left for passes of Coda:
+and a function goes [to the place of its only call](../../../../coda/graph/tails.md#the-place-of-the-only-call).
+The two save at most 4 % each. This is left for passes of Coda:
 
-- The engine in space has 110 functions, and `wasm-opt -O3` leaves 48. 58 of them have a
-  single call. Coda puts a function there only if it is
-  [small and has no loop](../../../../coda/graph/embed.md).
+- The engine in space has 82 functions, where it had 110, and `wasm-opt -O3` leaves 48. 30
+  of them still have a single call. Nearly all of those calls are in the function that is
+  exported. It builds a scene and steps it, and has the 96 blocks that Coda allows.
 - 239 of the 1,059 loads in space still add something to their address by themselves: an
   index, or a number where nothing shows that the sum stays below 2^32.
 - All loads declare an alignment of 1, although the arrays are aligned. The engines of today
