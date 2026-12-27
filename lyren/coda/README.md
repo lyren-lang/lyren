@@ -84,8 +84,9 @@ program. `verify` has not seen the module here, while `convert` verifies what it
 The [literals](../../coda/graph/wire.md#the-way-back) stand in the operands, so `const`
 takes no step in Wire v2.
 
-Two things have no Wire v2 here and answer `unsupported wire@0`: a module with
-[vectors](../elaborate/lanes.md), which the writer of Coda refuses too, and
+Three things have no Wire v2 here and answer `unsupported wire@0`: a module with
+[vectors](../elaborate/lanes.md) or with [features of the
+processor](#features-of-the-processor), which the writer of Coda refuses too, and
 [World mode](#world-mode), which writes a world in front of its module. Beyond
 [the limits of JSON](#supported-fragment), a module can have 4,095 functions, 512
 signatures, 16,384 constants and 65,536 places that name a constant, a type or a function.
@@ -234,6 +235,30 @@ These are refused: `simd.count_true`, whose `nat` has no form here, lanes of `u1
 program with vectors goes to WebAssembly, x86-64 and aarch64, since the lowerers for other
 processors [do not have them](../../coda/graph/vectors.md#the-other-tools) yet.
 
+On x86-64 a function that has AVX2 joins the two halves of a `simd f32 8` into
+[one register](../../coda/arch/x64/README.md#avx2). Everywhere else it does the same with two.
+
+### Features of the processor
+
+[`cpu.find avx2`](../elaborate/features.md) is the instruction
+[`feature`](../../coda/graph/features.md), whose answer is the tag of the option. The evidence
+takes no word. `env.target.find` gives `none`, since no profile promises a feature yet.
+
+Coda wants a test in front of each call of a function that needs a feature. A Lyren program
+can keep the evidence in a record, or hand on a function that takes it, so the test may be far
+away. Each function with a `has avx2` among its inputs is therefore two in Wire v1:
+
+| Function | What it does |
+| --- | --- |
+| `fn_has_<name>`, with `"needs":["x86_64.avx2"]` | The work |
+| `<name>` | Asks once more and goes to the first one with a tail call. It traps on a `no`, which no checked program sees |
+
+A function that has the feature itself calls the first one. `embed` puts the second one into
+its callers, and behind a test the optimizer drops the question. So no loop asks.
+
+A type can hold the evidence through a letter, as in `t -> t`. Then the function for
+`t := has avx2` needs the feature as well.
+
 ### Flat memory
 
 An `i64` in flat memory takes one `load64` or `store64`, 16-bit values take
@@ -348,7 +373,8 @@ still refuses `"data"` as `unsupported data`). These forms are left out:
 20. [floats.lyr](floats.lyr) lowers strict `f32`/`f64` literals (rounding once via [literals.lyr](../interpret/literals.lyr)), arithmetic, ordering, `ieee.equal`/`bits.equal`, `bits.*`, and conversions to Wire v1 F1 instructions.
 21. [lane_ops.lyr](lane_ops.lyr) holds the vector forms as rows of the builder,
     [lanes.lyr](lanes.lyr) lowers operations on [vectors and masks](#vectors-of-lanes), and
-    [lane_moves.lyr](lane_moves.lyr) loads, stores and shuffles.
+    [lane_moves.lyr](lane_moves.lyr) loads, stores and shuffles. [features.lyr](features.lyr)
+    lowers the [tests for a processor](#features-of-the-processor).
 22. [ops.lyr](ops.lyr) lowers arithmetic, bitwise, shift (with guards), division,
     comparison, logical and checked conversion operations.
 23. [bounded.lyr](bounded.lyr) lowers `checked`/`overflowing`/`saturating` arithmetic

@@ -52,7 +52,8 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    [vectors](../../../../lyren/elaborate/lanes.md), run in the interpreter, before and after
    `//coda/graph:optimize`, and as native programs for x86-64. The engine knows no vectors, so
    [lane_tests.lyr](../../../../.x/lane_tests.lyr) runs each program as a component in Wasmtime
-   and compares its `main`. `lane_wide` has vectors of 256 and 512 bits.
+   and compares its `main`. `lane_wide` has vectors of 256 and 512 bits. `lane_features` asks for
+   [AVX2](../../../../lyren/coda/README.md#features-of-the-processor) and gives the same on both ways.
 3. Selected cases are wrapped with [`wrap.lyr`](../machine/wrap.lyr), lowered
    to standalone Linux x86-64 binaries with `//coda/targets:x64_linux`, executed
    natively, and compared with `//coda/graph:evaluate`.

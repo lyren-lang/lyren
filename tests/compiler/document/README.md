@@ -22,9 +22,11 @@ A case that the evaluator runs to its end also takes the direct way, see
 [lowered.lyr](lowered.lyr): [next_coda](../../../lyren/coda/) in Program mode, `optimize`
 and `x64_linux`. The program has to write the same bytes to stdout and stderr as
 `lyr exec` and end with the same status, or the suite ends with the source and both
-answers. What a lowering refuses as unsupported counts nothing, and `lowered:` gives the
-count of the others. A step that teaches `next_coda` more forms thus meets every program
-of the corpora that has them.
+answers. The evaluator has no [feature of a processor](../../../lyren/elaborate/features.md),
+so the program is compiled without them too and gives the same on each machine. What a
+lowering refuses as unsupported counts nothing, and `lowered:` gives the count of the
+others. A step that teaches `next_coda` more forms thus meets every program of the
+corpora that has them.
 
 The lists of these shards then give the [evidence for the
 rules](../../../.x/coverage.md#rules-and-their-evidence). [rules.txt](rules.txt)

@@ -32,6 +32,10 @@ let main :=
 - The [evaluator](../interpret/README.md) has no feature, so both functions give `none`. A
   profile that guarantees a feature does not reach these stages yet.
 
+[next_coda](../coda/README.md#features-of-the-processor) lowers `cpu.find avx2` to a test that
+the program makes once, and gives a function that takes the evidence the instructions of
+AVX2.
+
 [library.lyr](library.lyr) gives the names their meaning in the parse filter,
 [features.lyr](features.lyr) checks the calls and the type, and
 [ABI.CPU](../.x/tests/abi/cpu/features.lyr) shows each rule.
