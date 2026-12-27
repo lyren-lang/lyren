@@ -124,6 +124,9 @@ those of `any` and `one` follow from it.
 | `both_apart w x y s h`, `any_apart w x y s h` | `x` below `two s` shares no bit with `y * two s`, so `any` is their sum |
 | `any_is`, `one_is`, `one_sum` | `any` and `one` from the sum of the words and the bits that both have |
 
+[xor.lyr](xor.lyr) has one law more, `one_undone w x y h k`: `one` with the same word twice
+changes nothing. Few programs need it, and its proof is almost half as long as bits.lyr.
+
 ## Laws of signed numbers
 
 [signed.lyr](signed.lyr) comes after words.lyr and describes the signed numbers of `w + 1`
@@ -180,6 +183,6 @@ own. The [rules of the optimizer](../../../coda/rules/README.md) are the largest
 these laws. More [programs](../../../tests/dependent/words/) show an index, a chunk of a
 set of bits, a cell of a table and masks, and four that lose something. Those whose names
 start with `signed` show an index with one comparison, the next index, the middle and the
-bits of a sign, and three that leave the range. Shifts to the right have no laws for signed
-numbers yet, and a division with a sign has
-[only one](../../../coda/rules/README.md#proved).
+bits of a sign, and three that leave the range. The laws of a shift to the right with a sign
+are among those [rules](../../../coda/rules/README.md#proved), and so is the only one of a
+division with a sign.
