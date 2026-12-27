@@ -427,12 +427,12 @@ did. With `some` it runs as many of them as [fit](#size-of-a-request).
 
 | Pass | What it does | Rows of the [plan](../optimizations/values.md) |
 | --- | --- | --- |
-| `fold` | Computes operations on literals. Replaces one that always gives an input or the same number, such as `x * 1` or `x - x`. Cancels [offsets](../../tests/compiler/coda/graph/modules/offsets.json) in `(x + y) - y` and `(x - y) + y` with either order of the addition, even when the word wraps. Takes away [halves](shorter.md#halves-of-a-word) of a word that meet again. A switch on a literal becomes a jump. Finds tests with a [shorter form](shorter.md) | S1, S2 |
+| `fold` | Computes operations on literals. Replaces one that always gives an input or the same number, such as `x * 1` or `x - x`. Cancels [offsets](../../tests/compiler/coda/graph/modules/offsets.json) in `(x + y) - y` and `(x - y) + y` with either order of the addition, even when the word wraps. Takes away [halves](shorter.md#halves-of-a-word) of a word that meet again, and a [`bits` and a `from_bits`](shorter.md#floats-that-a-block-gets) that undo each other. A switch on a literal becomes a jump. Finds tests with a [shorter form](shorter.md) | S1, S2 |
 | `dead` | Leaves out instructions, dead calls to proven pure and total functions, a `room` that nobody reads, and inputs of blocks that nothing needs | S5, I6 |
 | `share` | Uses an earlier value again if it has the same operation and operands and its block dominates this one. A [dominating quotient](reduction.md#quotient-and-remainder) can also give a remainder. The order of the operands of `add` and the like does not matter. It compares at most three unequal pairs for each value of the function, so an equal value may stay in a function where many have one hash | S4 |
 | `pure` | Uses the results of an earlier call to the same proven pure and total function with equal operands when its block dominates this one | S4, I6 |
 | `ranges` | Finds the least and the greatest number that a value can have, and decides operations, checks and switches by them | S7, S12, C4, K1 |
-| `inputs` | Drops an input of a block if every edge gives it the same value or literal. An edge around a loop can also give it back to itself. Two inputs that are the [halves of a word](shorter.md#halves-that-a-block-gets) become one | C3 |
+| `inputs` | Drops an input of a block if every edge gives it the same value or literal. An edge around a loop can also give it back to itself. Two inputs that are the [halves of a word](shorter.md#halves-that-a-block-gets) become one, and the [bits of a float](shorter.md#floats-that-a-block-gets) become the float | C3 |
 | `line` | Makes a switch a jump if [all its ways do the same](arms.lyr). If they only differ in a 0 and a 1 that a comparison decides, the comparison itself goes on. Joins a block to the only jump that leads to it. Leaves out an empty block that only jumps on | C1 |
 | `thread` | Lets an edge pass blocks whose switch the literals of the edge [decide](thread.md) | C5 |
 | `charges` | Joins two `spend`, `enter` or `leave` charges of one kind in a block if their sum is at most 2147483647 and nothing between them forbids it, as the [charge rules](../.x/spec/semantics.md#charges) allow | K5 |
@@ -497,8 +497,8 @@ A program of C0 needs fewer of them. The line `all` stands for `some` with these
 ```text
 ranges halt inputs inline share thread line embed uncalled fold share thread line embed inline
 uncalled loads given fold share ranges dead line embed uncalled thread line loads embed move
-uncalled inline move uncalled jumps move uncalled jumps inputs share ranges dead thread frames
-fold given once loads fold share ranges checks line hoist seek charges dead uncalled
+uncalled inline move uncalled jumps move uncalled jumps inputs share ranges dead thread frames fold
+given once loads fold share ranges checks line hoist seek charges dead uncalled inputs fold dead
 ```
 
 `./x boot` and [`lyr build`](../arch/x64/README.md#programs-of-lyr-build) use it.

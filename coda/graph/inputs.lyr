@@ -1,5 +1,6 @@
 // Drop an input of a block if every edge gives it the same value or literal.
-// An edge around a loop can also give the input back to itself.
+// An edge around a loop can also give the input back to itself. Then look for inputs that
+// are halves of a word or the bits of a float.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -52,7 +53,8 @@ let {pub} function : bytes -> u32 -> u32 -> u32 :=
       let _     := cells.clear b places.notes (arguments values);
       let top   := gather b reached 0 bottom;
       let found := work b top bottom;
-      halves b reached values 0 found
+      let _     := paired.forget_uses b values;
+      halves b reached values 0 found |> floats b reached values 0
     )
 
 // Fill the stack in block order. Selecting replacements reverses it again.
@@ -255,11 +257,15 @@ let halves : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       halves b reached values (k + 1) more
     )
 
+// Note on the way which values a `from_bits` reads.
 let halves_in : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b values at last found -> match at with
     | _ when at = last -> found
     | _ -> (
       let next := code.after b at;
+      let _    := match code.operation b at with
+        | 55 -> paired.use b at
+        | _  -> 0;
       match cells.load b at with
         | 265 -> try_halves b values at found |> halves_in b values next last
         | _   -> halves_in b values next last found
@@ -289,4 +295,43 @@ let comes_whole : bytes -> u32 -> u32 -> bool :=
       match packed.word_of b x y < packed.nothing with
         | true  -> true
         | false -> comes_whole b (cells.load b (row i)) distance
+    )
+
+// Look for the inputs of all blocks but the first that can be floats.
+let floats : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached values k found -> match k with
+    | _ when k = reached -> found
+    | _ -> (
+      let n    := flow.nth b reached k;
+      let v    := flow.first_value b n;
+      let more := match n with
+        | 0 -> found
+        | _ -> floats_in b values v (v + cells.load b (flow.start b n)) found;
+      floats b reached values (k + 1) more
+    )
+
+let floats_in : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b values v stop found -> match v with
+    | _ when v = stop -> found
+    | _ when paired.can_turn b v -> (
+      let more := match cells.load b (arguments v) |> comes_as_bits b with
+        | true  -> found + paired.turn b values v
+        | false -> found;
+      floats_in b values (v + 1) stop more
+    )
+    | _                          -> floats_in b values (v + 1) stop found
+
+// Whether an edge gives the bits of a float.
+let comes_as_bits : bytes -> u32 -> bool :=
+  | b i -> match i with
+    | 0 -> false
+    | _ -> (
+      let v    := argument b i;
+      let from := match stand.meaning_of v with
+        | stand.known       -> 0
+        | stand.other_value -> stand.definition b v;
+      match from with
+        | 0 -> cells.load b (row i) |> comes_as_bits b
+        | _ when code.operation b from = 54 -> true
+        | _                                 -> cells.load b (row i) |> comes_as_bits b
     )

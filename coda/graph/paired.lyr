@@ -37,8 +37,11 @@ let upper := 65535
 
 let alone := 65534
 
+// An input for a word that takes a float with the same bits in its place, see below.
+let turned := 65533
+
 // Two bytes for each cell of the function: the number of the word that a way has for
-// the lower half that stands there. Nothing else of this pass is needed by then.
+// the lower half that stands there, or of the float for a turned one. Nothing else of this pass is needed by then.
 let made := places.notes
 
 // The operations as the code has them, see packed.lyr.
@@ -54,16 +57,37 @@ let wide_left  := 267
 
 let wide_right := 268
 
+// Whether the pass found any input to join or to turn.
+let {pub} has_mates : bytes -> bool :=
+  | b -> get (b, stand.pairs) = 1
+
 let mate : bytes -> u32 -> u32 :=
-  | b v -> match get (b, stand.pairs) with
-    | 0 -> 0
-    | _ -> cells.load b (mates + 2 * v)
+  | b v -> match has_mates b with
+    | false -> 0
+    | true  -> cells.load b (mates + 2 * v)
 
 let {pub} is_lower : bytes -> u32 -> bool :=
   | b v -> match mate b v with
     | 0 -> false
-    | _ when mate b v < alone -> true
-    | _                       -> false
+    | _ when mate b v < turned -> true
+    | _                        -> false
+
+let is_turned : bytes -> u32 -> bool :=
+  | b v -> mate b v = turned
+
+// Whether the ways into the block have a new value for this input.
+let {pub} is_made : bytes -> u32 -> bool :=
+  | b v -> match is_lower b v with
+    | true  -> true
+    | false -> is_turned b v
+
+// The type of an input in the new code.
+let {pub} type : bytes -> u32 -> u32 :=
+  | b v -> match is_lower b v with
+    | true  -> 1
+    | false -> match is_turned b v with
+      | true  -> homes.type b v + 2
+      | false -> homes.type b v
 
 // Whether an input stays one, if only as a word.
 let {pub} has_input : bytes -> u32 -> bool :=
@@ -98,6 +122,56 @@ let {pub} join : bytes -> u32 -> u32 -> u32 -> u32 :=
     1
   )
 
+// A loop that computes with a float can carry its bits, and then every turn makes a float
+// of them and bits of its result. If the code reads such an input with `from_bits`, and
+// some way into the block has it from `bits`, the input becomes the float:
+//
+//   block n (v)                       block n (f)
+//     x = from_bits v                   v = bits f
+//     ...                               x = from_bits v
+//     jump n (bits y)                   ...
+//                                       jump n (from_bits (bits y))
+//
+// `fold` then takes away both `from_bits`, and `dead` the `bits` that nobody reads. What
+// still reads the word shares one `bits` for the two operations that are gone.
+//
+// Two bytes for each value: whether a `from_bits` reads it.
+let as_float : u32 -> u32 :=
+  | v -> stand.spare + 2 * v
+
+let {pub} forget_uses : bytes -> u32 -> u32 :=
+  | b values -> cells.clear b (as_float 0) (as_float values)
+
+// The value that the `from_bits` at a place reads, which can be in the place of another.
+let {pub} use : bytes -> u32 -> u32 :=
+  | b at -> (
+    let v := cells.load b (at + 2) |> stand.resolve b;
+    match stand.meaning_of v with
+      | stand.known       -> 0
+      | stand.other_value -> cells.store b (as_float v) 1
+  )
+
+// Whether the input v of a block is read as a float and has no mate yet.
+let {pub} can_turn : bytes -> u32 -> bool :=
+  | b v -> match cells.load b (as_float v) with
+    | 0 -> false
+    | _ -> match mate b v with
+      | 0 -> stand.is_original b v
+      | _ -> false
+
+let {pub} turn : bytes -> u32 -> u32 -> u32 :=
+  | b values v -> (
+    let _ := note b values v turned;
+    1
+  )
+
+// The operations with both types of words and floats of so many bits: 0 for 32, 1 for 64.
+let {pub} bits_of : u32 -> u32 :=
+  | wide -> 566 + 4352 * wide
+
+let from_bits_of : u32 -> u32 :=
+  | wide -> 8247 + 4352 * wide
+
 // No way into the block gives one word for both, so nothing has to ask that again. Else
 // a block with many edges and many such pairs would take the product of the two in
 // time.
@@ -116,11 +190,17 @@ let note : bytes -> u32 -> u32 -> u32 -> u32 :=
     cells.store b (mates + 2 * v) x
   )
 
-// Write both halves of an input at the start of its block. Return the place and the
+// Write both halves of an input at the start of its block, or its bits. Return the place and the
 // number of the next value.
 let {pub} halves : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b v to value -> match is_lower b v with
-    | false -> (to, value)
+    | false -> match is_turned b v with
+      | false -> (to, value)
+      | true  -> (
+        let float := number_of b v;
+        let _     := set_number b v value;
+        (cell b (homes.type b v |> bits_of) to |> cell b float, value + 1)
+      )
     | true  -> (
       let whole := number_of b v;
       let _     := set_number b (mate b v - 1) (value + 3);
@@ -154,7 +234,14 @@ let for_inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b v at stop to value -> match at with
     | _ when at = stop -> (to, value)
     | _ -> match is_lower b v with
-      | false -> for_inputs b (v + 1) (at + 2) stop to value
+      | false -> match is_turned b v with
+        | false -> for_inputs b (v + 1) (at + 2) stop to value
+        | true  -> (
+          let given := cells.load b at |> number_of b;
+          let _     := cells.store b (place_of b at) value;
+          let end   := cell b (homes.type b v |> from_bits_of) to |> cell b given;
+          for_inputs b (v + 1) (at + 2) stop end (value + 1)
+        )
       | true  -> (
         let other := at + 2 * (mate b v - 1 - v);
         let low   := cells.load b at    |> number_of b;
@@ -170,6 +257,6 @@ let for_inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
 let place_of : bytes -> u32 -> u32 :=
   | b at -> made + (at - stand.start_of b)
 
-// The number of the word for the lower half at a cell of an edge.
+// The number of what a way has for such an input at a cell of an edge.
 let {pub} word_at : bytes -> u32 -> u32 :=
   | b at -> place_of b at |> cells.load b

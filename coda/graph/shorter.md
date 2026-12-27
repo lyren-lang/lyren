@@ -93,6 +93,29 @@ the same lower half. To keep both edges for this search, [inputs](inputs.lyr)
 records its shortcut separately. The shortcut table is free for the mates
 as soon as the search for replacements ends.
 
+## Floats that a block gets
+
+`bits` and `from_bits` keep every bit, also those of a NaN. So `fold` takes away one behind
+the other, and a literal behind one of them is a literal of the other type.
+
+A program that keeps a float as a word makes a float of it in every turn of a loop, and bits
+of the result. Once `inputs` has joined the halves and `fold` and `dead` have cleaned up, the
+last `inputs` of `all` looks for an input that a `from_bits` reads. If some edge gives it
+from `bits`, [paired.lyr](paired.lyr) makes it a float:
+
+```text
+block 1 (n v)                         block 1 (n f)
+  x = from_bits v                       v = bits f
+  ...                                   x = from_bits v
+  jump 1 (n - 1, bits y)                ...
+                                        jump 1 (n - 1, from_bits (bits y))
+```
+
+Two operations go for each turn, and one `bits` stays if something still reads the word. An
+input that no edge gives from `bits` stays a word, since that would only move the work. The
+[functions](../../tests/compiler/coda/graph/modules/viewed.json) of the suite show both
+widths, two floats that change places, a NaN with other bits and what stays as it is.
+
 ## Literals
 
 A literal right behind a comparison changes places with it. Else the zero of the first
