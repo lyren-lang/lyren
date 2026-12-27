@@ -161,7 +161,7 @@ A function on a type of numbers belongs into the module of that type, as
 | --- | --- | --- | --- | --- | --- |
 | `mem` | `malloc` family of `stdlib.h`, `memcpy` family of `string.h`, `stddef.h`, `stdalign.h`, Go `structs` | Prelude: [`box`, `arena`, `alloc`](../elaborate/fragment.md), [sizes, alignments and offsets](../elaborate/layouts.md#layout-queries), [explicit layouts](../elaborate/layouts.md#explicit-layouts) | `storage`, `destructors`, `failure` | alloc, fail oom | large |
 | `mem.map` | `sys/mman.h` | None | `services`, `pointers`, `destructors` | fs, unsafe | medium |
-| `ptr` | Go `unsafe` | Library: [addresses and origins](ptr/README.md). The prelude has `ptr`, `ptr_mut`. | `pointers` | unsafe to access | medium |
+| `ptr` | Go `unsafe` | Library: [addresses and origins](ptr/README.md). The prelude has `ptr`, `ptr_mut`. Next dialect: [registers of a device](next/device.md), simulated | `pointers` | unsafe to access | medium |
 | `rc` | Go `weak` | Library: [counted words](mem/README.md#counted-sharing) | `storage`, `destructors`, `tasks` for `arc` | alloc | medium |
 | `simd` | Go `simd`, `simd/archsimd` | None | `lanes`, `storage` | none | large |
 

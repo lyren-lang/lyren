@@ -151,7 +151,8 @@ their width and disjoint, at an eight-byte aligned base whose mapping
 ends before the last 32-bit address. A `register_pointer` lives in the
 device's address space. It is a different type from a RAM `pointer`, so
 C0 rejects either where the other is expected, even when both hold the
-same number.
+same number. The [module of the next dialect](../next/device.md) has the same two sides
+as types and leaves the accesses to a handler.
 
 | Operation | Checks, in order | Result |
 | --- | --- | --- |

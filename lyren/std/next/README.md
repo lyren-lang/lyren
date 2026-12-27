@@ -42,6 +42,7 @@ the module header that gives its import path.
 | [net/tcp.lyr](net/tcp.lyr), [net/address.lyr](net/address.lyr) and [net/block.lyr](net/block.lyr) | `env.std.net.tcp`, see [connections over TCP](tcp.md), `env.std.net.address`, see [addresses of the Internet](address.md), and `env.std.net.block`, see [blocks](address.md#blocks) |
 | [http.lyr](http.lyr) and [nine below it](http/) | `env.std.http`, see [programs that answer over HTTP](http.md) |
 | [html.lyr](html.lyr) and [nine below it](html/) | `env.std.html`, see [pages as programs](html.md) |
+| [ptr/device.lyr](ptr/device.lyr) | `env.std.ptr.device`, see [registers of a device](device.md) |
 | [channel.lyr](channel.lyr) | `env.std.channel`, see [texts between tasks](channel.md) |
 | [cmp.lyr](cmp.lyr) | `env.std.cmp` |
 | [algebra.lyr](algebra.lyr) | `env.std.algebra`, see [monoids](algebra.md) |
