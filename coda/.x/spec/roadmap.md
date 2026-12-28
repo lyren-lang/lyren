@@ -150,10 +150,10 @@ maintain two formats ([ADR-069](decisions.md#adr-069)).
 | --- | --- | --- | --- |
 | **0. Decision** (done) | Maintainer (`wogikaze`) | Review decision on [ADR-084](decisions.md#adr-084) | [Approval](https://github.com/ubugeeei-prod/lyren/pull/3725#issuecomment-8118319031) of `6c2b085f7` recorded on PR #3725; `ubugeeei` has recorded none |
 | **1. Core reader + tools** (done) | `coda/graph` | Add `.cw` reader (format-detected on byte 0: `0x43` `"CODA\r\n\x1a\n"` vs `0x7B` `"{"`) and `.cw` writer in `coda/graph`, plus `coda_asm` and `coda_dis`, for the profiles that `coda/graph` has, with [constants in the graph](wire-v2-binary.md#constants-in-a-graph). F2, F3 owned sync, F4, F5, `wait` and `wake` answered `unsupported` in this phase. All 17 downstream tools inherit `.cw` input automatically | [CW01, CW03, CW05–CW12, CW15–CW19 and CW21](../tests/wire-v2.md) pass; `coda_asm`/`coda_dis` round-trip byte-identical; all existing Wire v1 suites stay green |
-| **2. First user (`next_coda`)** (done) | `lyren/coda`, `lyren/build/optimize.lyr`, `lyren/cli/{program,world}.lyr` | Switch `next_coda` to emit `.cw`; update driver turn detection (`0x43` vs `"["`/`"some"`), still taking JSON from `lift`. Up to 0.3 ms more for a small program is accepted | Suite 75, Suite 84, and `coda_native` pass on Linux and Apple silicon over `.cw`. `mac.yml` has [no run](#the-order-of-phase-5) of suites 75 and 84 |
+| **2. First user (`next_coda`)** (done) | `lyren/coda`, `lyren/build/optimize.lyr`, `lyren/cli/{program,world}.lyr` | Switch `next_coda` to emit `.cw`; update driver turn detection (`0x43` vs `"["`/`"some"`), still taking JSON from `lift`. Up to 0.3 ms more for a small program is accepted | Suite 75, Suite 84, and `coda_native` pass on Linux and Apple silicon over `.cw`. Suites 75 and 84 ran on Apple silicon [only later](#the-order-of-phase-5) |
 | **3. Bootstrap producer (`lift`)** (done) | `coda/lift` | Emit `.cw` from `lift`, which writes [nothing else](../../lift/README.md#wire-v2) | Bit-identical or differentially verified native/Wasm outputs across all compiler filters and drawn programs |
 | **4. F2/F4 & LYRA Kind 4** | `coda/graph`, `coda/ownership`, `lyren/std/artifact` | Fold F2 owned-memory verification into the single `coda/graph` Wire v2 verifier, with F3 owned sync and F4; a stripped `.cw` in LYRA Kind 4 and `.work/next/.cache/` [waits](#when-is-a-module-kept) | CW14 and CW20 pass; `coda/ownership` standalone reader retired. F2 and owned F3 are [done](../../graph/owned.md), so CW20 passes and that reader is gone. `verify`, the interpreter, `coda_dis` and `coda_asm` also have [F4](../../graph/roots.md), so CW14 passes. |
-| **5. Retire Wire v1** (done) | `coda/graph`, `tests/compiler/coda/`, docs | The fixtures and examples are `.coda` and `.cw`, the documents show Wire v2, and the JSON reader, its printer and `convert` are gone | One verifier and one exchange format in `check.yml` and `mac.yml`. `mac.yml` runs the [Darwin suites](../../../tests/compiler/darwin/README.md) and compares the tools of Coda. It does not run suites 75 and 84, so nothing repeats those on a Mac |
+| **5. Retire Wire v1** (done) | `coda/graph`, `tests/compiler/coda/`, docs | The fixtures and examples are `.coda` and `.cw`, the documents show Wire v2, and the JSON reader, its printer and `convert` are gone | One verifier and one exchange format in `check.yml` and `mac.yml`. `mac.yml` runs the [Darwin suites](../../../tests/compiler/darwin/README.md) and compares the tools of Coda. It has suites 75 and 84 [once a week](#the-order-of-phase-5) and when somebody starts it |
 | **6. F5, `wait` and `wake`** | `coda/graph` | The F5 forms are done, and so are [`wait` and `wake`](../../graph/threads.md#sleep), which Wire v1 lacks. Programs for macOS on aarch64 [start threads](../../system/README.md#threads), without `wait` and `wake`. No other compiler or lowerer has threads yet | [CW22 to CW25](../tests/wire-v2.md#cw22-vectors-beside-the-other-flat-profiles) pass. `verify` answers CW02, CW04 and CW13 as stated. `evaluate` runs CW02. To go through its text, the other tools need F4 from phase 4 |
 
 ### The order of phase 5
@@ -163,9 +163,15 @@ The steps were the fixtures, one suite at a time, then the documents, and last
 that only a JSON case covered got a case of Wire v2 before the JSON one went.
 [#3819](https://github.com/ubugeeei-prod/lyren/issues/3819) has the list of each step.
 
-The gate of phase 2 names suites 75 and 84 on Apple silicon, but `mac.yml` does not run
-them. On Linux suite 75 only lowers its host programs for macOS. So whoever changes
-`next_coda` or the lowerer for macOS has to run both on a Mac by hand until a job does.
+The gate of phase 2 names suites 75 and 84 on Apple silicon. Neither had run there when
+the phase landed. Both [passed](https://github.com/ubugeeei-prod/lyren/actions/runs/52401659025)
+on 2026-12-28 for the first time, after Wire v1 was gone. Suite 75 ran its native programs and
+those of Program mode as arm64 code of `aarch64_macos`, so the code of `x64_linux` runs on
+Linux alone. Suite 84 has no native programs. `coda_native` runs in every job on a Mac.
+[mac.yml](../../../.github/workflows/mac.yml) has the
+[two suites](../../../tests/compiler/darwin/README.md#sources-through-coda) once a week and
+when somebody starts it, but not in a pull request or on each half hour of main. So whoever
+changes `next_coda` or the lowerer for macOS should start the job for the branch.
 
 ### When is a module kept?
 

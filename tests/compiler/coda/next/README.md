@@ -1,6 +1,9 @@
 # Next-dialect lowering to Coda
 
 Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
+On Apple silicon [`aarch64_macos`](../../darwin/README.md#sources-through-coda) takes the
+place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
+[on_linux.lyr](on_linux.lyr).
 
 1. Every program in [programs.txt](programs.txt) (and its sibling program
    tables, including [float_programs.txt](float_programs.txt),

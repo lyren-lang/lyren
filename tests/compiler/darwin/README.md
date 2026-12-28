@@ -29,6 +29,8 @@ It prints a line for each suite and `Darwin suites passed.` at the end. A failed
 suite shows all its messages and the runner goes on with the others. Names behind
 the two directories select suites, such as `tables loaded`. The second directory
 must be new. The unit, the table and the object of each program stay there.
+`coda_next` and `coda_api` run only if you name them, or with the word `every`, which
+stands for all suites.
 
 | Suite | Program | What it checks |
 | --- | --- | --- |
@@ -42,6 +44,7 @@ must be new. The unit, the table and the object of each program stay there.
 | `boots` | [boots.lyr](../../../lyren/build/tests/boots.lyr) | What a boot takes over from the install before. It boots a clone of the checkout, so of its last commit |
 | `cli` | [cli_tests.lyr](../../../.x/cli_tests.lyr) | Diagnostics, editor responses and the [transcripts](../../../lyren/build/tests/README.md) |
 | `manifest`, `native`, `linker` | [wasi_tests.lyr](../../../.x/wasi_tests.lyr) | Its offline modes: wrong configurations, failed native tests, artifacts that stay and literal arguments, and a linker of the workspace |
+| `coda_next`, `coda_api` | [replay.lyr](../coda/next/replay.lyr), [replay.lyr](../coda/api/replay.lyr) | Suites 75 and 84, see [sources through Coda](#sources-through-coda) |
 
 The last suites were written for Linux, where a linker and a lowerer write a
 program. Here both write an object. So [linked.lyr](linked.lyr) stands in their
@@ -230,6 +233,33 @@ and [listed.lyr](listed.lyr) in the full dialect. They have to take the way thro
 The first one writes a file, adds to it and reads it. The second one names the error of
 a write to a closed descriptor and to a pipe that nobody reads. The third one lists a
 folder and says where a link in it leads.
+
+## Sources through Coda
+
+`coda_next` is [suite 75](../coda/next/README.md) and `coda_api` is
+[suite 84](../coda/api/README.md), with the same tables and controls as on Linux. The lists
+[coda_next.files](coda_next.files) and [coda_api.files](coda_api.files) name their files.
+[darwin_units.lyr](../../../lyren/build/tests/darwin_units.lyr) compiles both on Linux. Both
+print what they counted, also when they pass.
+
+Suite 0 has no tools for a Mac. So [bound_unit.lyr](bound_unit.lyr) with the binder stands in
+the place of the compiler, and [linked.lyr](linked.lyr) with the linker in that of the
+lowerer. Their programs are arm64 Mach-O files, for which
+[elf.darwin.lyr](../native/elf.darwin.lyr) stands in the place of the check of an ELF file.
+
+Suite 75 runs a native program for each row that has one on Linux.
+[on_macos.lyr](../coda/next/on_macos.lyr) gives it `aarch64_macos` of the boot in the place of
+`x64_linux`. In Program mode the module for Linux passes the checks first and is compiled to
+WASI. Then `next_coda` lowers the source again for macOS, and that program runs. Nothing is
+left out but the code of x86-64 itself. Suite 84 runs its components in the engine of the
+Wasm suite, so it has no native program on either system.
+
+The job on a Mac runs the two once a week and when somebody starts it, not on each half hour
+of main. They take about 45 seconds alone:
+
+```bash
+"$run/replay" "$work" "$(mktemp -d)" coda_next coda_api
+```
 
 ## Programs with threads
 

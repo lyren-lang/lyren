@@ -124,7 +124,9 @@ If your change can break a Mac in another way, start the job for your branch:
 gh workflow run mac.yml --ref BRANCH
 ```
 
-Its result shows up among the checks of the pull request.
+Its result shows up among the checks of the pull request. Such a run and the weekly one
+also have [suites 75 and 84](../tests/compiler/darwin/README.md#sources-through-coda). So
+start it if you change `next_coda` or the lowerer for macOS.
 
 ### Move a branch over the new name
 

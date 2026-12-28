@@ -144,10 +144,12 @@ lines, also one that starts with `//`.
 
 [darwin_units.lyr](darwin_units.lyr) compiles on Linux what a boot on Apple
 silicon binds, because few pull requests run on a
-[Mac](../../../.github/CONTRIBUTING.md#a-mac-in-ci). It has no list of its own.
+[Mac](../../../.github/CONTRIBUTING.md#a-mac-in-ci). It has no list of units of its own.
 The [boot](../../../.x/boot.sh) joins its first tools for it with
 `--mac-units DIR`, and the [list of the packer](../../../.x/darwin_units.lyr) has the others,
-so each unit has the text that the boot gives it. A list that names a missing
+so each unit has the text that the boot gives it. It also compiles
+[two suites](../../../tests/compiler/darwin/README.md#sources-through-coda) that a Mac
+runs once a week. A list that names a missing
 file stops the join. C0 refuses a name that a unit misses or declares twice, and
 a line that asks for memory behind another one.
 
