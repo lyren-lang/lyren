@@ -210,10 +210,13 @@ or in an arm before, and where a function begins or ends, since its body
 may run again after the vec changed. A call that takes another vec or record, as
 `cut ys`, keeps the length of `xs`: no two exclusive loans that are in use are of one
 place. A length that an argument asked ends with a call that takes a vec or a record
-in this way, since the callee runs behind the arguments. The index may be a name that
-`some`, `ok` or `err` binds, as in `some i when i < vec.len xs -> xs[i]`: an option of
-integers holds some number of their type, and so does a result whose two payloads are of
-one type, see `some_outcome` in [matched.lyr](matched.lyr). The
+in this way, since the callee runs behind the arguments. An argument may still read
+`xs` behind one that lends it exclusively, as in `take xs (xs[i] + 1)`, since the
+[reserved loan](../.x/spec/21-resources.md) waits for the call, see RUN.STORE.134–136.
+The index may be a name that `some`, `ok` or `err` binds, as in
+`some i when i < vec.len xs -> xs[i]`: an option of integers holds some number of their
+type, and so does a result whose two payloads are of one type, see `some_outcome` in
+[matched.lyr](matched.lyr). The
 [guards](../.x/tests/evaluation/units/vec_guards.lyr) show what is proved, and the
 attacks `index_*` and `length_*` of the [soundness tests](../../tests/soundness/README.md) what is not.
 
