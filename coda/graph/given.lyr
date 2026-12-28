@@ -2,6 +2,9 @@
 // gets the number as a literal of its own. What a function passes on from an input of
 // its own counts as what its callers give, so this goes through chains of calls.
 //
+// An input that nobody reads goes as well, whatever the calls give it. Passing it on to an
+// input that nobody reads is no use of it.
+//
 // The memory can hold such a number too. `main` of a lifted program stores where the
 // free memory starts and calls the program, which loads that at once.
 //
@@ -9,7 +12,7 @@
 // reference names keeps its inputs, as an export does, and so does one that a thread runs.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get, put)
 let env.package.graph.places
 
 let env.package.graph.cells
@@ -50,8 +53,14 @@ let loaded := waiting + 4 * interface.row_room + 4
 // The function under examination.
 let start := loaded + 8
 
+// One byte for each row: 1 if anybody reads the input. Then whether a round over the links
+// has found something.
+let readers := start + 4
+
+let changed := readers + interface.row_room
+
 // The room that a tool with these tables needs.
-let {pub} extent := start + 4
+let {pub} extent := changed + 4
 
 // Two bytes for each value of the function: the cell of the instruction that gives a
 // known number, counted from the start, or 0.
@@ -66,6 +75,7 @@ let {pub} choose : bytes -> u32 :=
     let _    := cells.store4 b link_count 1;
     let _    := cells.clear  b heads      links;
     let _    := cells.store4 b loaded     0;
+    let _    := cells.clear  b readers    changed;
     match make_all_rows b with
       | false -> 0
       | true  -> (
@@ -73,6 +83,9 @@ let {pub} choose : bytes -> u32 :=
         let _ := look_at_main b at stop;
         let _ := gather b at stop;
         let _ := settle b 0;
+        let _ := find_readers b at stop;
+        let _ := follow_links b rounds;
+        let _ := drop_idle b 0;
         interface.activate b
       )
   )
@@ -124,7 +137,9 @@ let open_inputs : bytes -> u32 -> u32 -> u32 :=
   | b f left -> match left with
     | 0 -> 0
     | _ -> (
-      let _ := interface.row_of b f (left - 1) |> interface.give_other b;
+      let r := interface.row_of b f (left - 1);
+      let _ := interface.give_other b r;
+      let _ := put (b, readers + r, 1);
       open_inputs b f (left - 1)
     )
 
@@ -374,7 +389,10 @@ let link : bytes -> u32 -> u32 -> u32 :=
     let n := cells.load4 b link_count;
     match n with
       | _ when from = to     -> 0
-      | _ when n = link_room -> interface.give_other b to
+      | _ when n = link_room -> (
+        let _ := put (b, readers + from, 1);
+        interface.give_other b to
+      )
       | _ -> (
         let head := heads + 2 * from;
         let _    := cells.store b (links + 4 * n) to;
@@ -416,6 +434,128 @@ let pass_on : bytes -> u32 -> u32 -> u32 -> u32 :=
         | 0 -> 0
         | _ -> cells.store b (waiting + 2 * left) to;
       cells.load b (links + 4 * n + 2) |> pass_on b r (left + news)
+    )
+
+// Find the inputs that an instruction reads or that go on to a block.
+let find_readers : bytes -> u32 -> u32 -> u32 :=
+  | b at stop -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let list  := code.blocks b at;
+      let first := interface.row_of b (cells.load b at) 0;
+      let count := input_count b at;
+      find_readers b (read_in b first count (list + 2) (cells.load b list)) stop
+    )
+
+let read_in : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b first count at left -> match left with
+    | 0 -> at
+    | _ -> (
+      let last := code.after_list b at |> read_by b first count;
+      let (apart, from, stop) := code.last_operands b last;
+      let _ := match code.operation b last with
+        | 25 -> 0
+        | _  -> read_all b first count apart from stop;
+      let (way, edges) := code.first_edge b last;
+      let _ := read_on b first count way edges;
+      read_in b first count (code.after_ending b last) (left - 1)
+    )
+
+// A call only hands its operands on, see `pass`.
+let read_by : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b first count at -> (
+    let next := code.after b at;
+    match next with
+      | _ when next = at -> at
+      | _ -> (
+        let (apart, from, stop) := code.operands b at;
+        let _ := match code.operation b at with
+          | 21 -> 0
+          | _  -> read_all b first count apart from stop;
+        read_by b first count next
+      )
+  )
+
+// The operands of an instruction: one that stands apart, if there is one, and a list.
+let read_all : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b first count apart from stop -> (
+    let _ := match apart with
+      | 0 -> 0
+      | _ -> read_list b first count apart (apart + 2);
+    read_list b first count from stop
+  )
+
+let read_list : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b first count at stop -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let v := cells.load b at;
+      let _ := match v < count with
+        | true  -> put (b, readers + first + v, 1)
+        | false -> 0;
+      read_list b first count (at + 2) stop
+    )
+
+let read_on : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b first count way left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let (following, rest) := code.next_edge b way left;
+      let _ := code.after_edge b way |> read_list b first count (way + 4);
+      read_on b first count following rest
+    )
+
+// How often to go through all links for the inputs whose callee reads them.
+let rounds := 8
+
+// The last round takes each input that goes on to another function for one with a reader. So
+// nothing is left to find then.
+let follow_links : bytes -> u32 -> u32 :=
+  | b left -> (
+    let _ := cells.store4 b changed 0;
+    let _ := readers_behind b (left = 1) 0;
+    match cells.load4 b changed with
+      | 0 -> 0
+      | _ -> match left with
+        | 1 -> 0
+        | _ -> follow_links b (left - 1)
+  )
+
+let readers_behind : bytes -> bool -> u32 -> u32 :=
+  | b all r -> match r with
+    | _ when r = interface.count b -> 0
+    | _ -> (
+      let _ := match get (b, readers + r) with
+        | 0 -> cells.load b (heads + 2 * r) |> has_reader b all r
+        | _ -> 0;
+      readers_behind b all (r + 1)
+    )
+
+let has_reader : bytes -> bool -> u32 -> u32 -> u32 :=
+  | b all r n -> match n with
+    | 0 -> 0
+    | _ -> (
+      let to   := cells.load b (links + 4 * n);
+      let seen := match all with
+        | true  -> 1
+        | false -> get (b, readers + to);
+      match seen with
+        | 0 -> cells.load b (links + 4 * n + 2) |> has_reader b all r
+        | _ -> (
+          let _ := cells.store4 b changed 1;
+          put (b, readers + r, 1)
+        )
+    )
+
+// Any number will do for an input without a reader.
+let drop_idle : bytes -> u32 -> u32 :=
+  | b r -> match r with
+    | _ when r = interface.count b -> 0
+    | _ -> (
+      let _ := match get (b, readers + r) with
+        | 0 -> interface.forget b r
+        | _ -> 0;
+      drop_idle b (r + 1)
     )
 
 // Give a function its literals. Return how many inputs it loses, how many loads are

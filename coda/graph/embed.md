@@ -62,6 +62,24 @@ Half as a limit for the module gave the fastest tools on 2026-12-26 for about th
 size. With a third, `lower` took 2 % more instructions than before the rule. With three
 quarters, `link` had 37 % more bytes than before and was no faster.
 
+## A module that stays short
+
+`spare` is the same pass for a module that goes over a network, and `small` has it in the place of
+`embed`. A function there has a cost instead of a weight, which also counts its literals and
+charges, since they need bytes too:
+
+- its weight and an eighth of its [work](README.md#refusals),
+- less 6 for the call and what the function needs itself, and 3 for each input.
+
+A function that costs up to 10 goes into all of its calls, and a dearer one if cost times copies
+is at most 48.
+
+That is the rule for a call in a loop. Any other one runs once for each time that its caller does,
+and saves little time. So there the function gains only 3 for the call and 2 for each input, one
+that calls others costs 8 more, and it needs a cost of at most 8 or a product of cost and copies
+of at most 48. A function with a float or a vector among its inputs and results counts as in a loop, for
+its caller would have to write all others to memory.
+
 ## A small change can move a whole weight
 
 `lsp_check` and `next_generate` are so large that the second limit decides. They come as

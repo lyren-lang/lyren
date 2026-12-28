@@ -1,0 +1,463 @@
+// Leave out a result of a function if no call reads it, or if the function always returns
+// the same number there. A call then has that number as a literal of its own. What computes
+// the result is for `dead`.
+//
+// A tail call returns all results of its callee, so both functions keep the same ones. Such
+// functions are a group here, which has the rows of one of them. What a function returns from
+// a call only has a reader if its own result has one, so this goes through chains of calls.
+//
+// Somebody else reads the results of an export, of a function that a reference names and of
+// one that a thread runs. So all of these keep theirs.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.names
+
+let env.package.graph.code
+
+let env.package.graph.starts
+
+let env.package.graph.stand
+
+let env.package.graph.interface
+
+// Two bytes for each name: another function of its group, or the function itself, and then
+// the row of its first result.
+let others   := interface.stop
+
+let first_of := others + 2 * places.name_room
+
+// Twelve bytes for each result: what the function returns there, whether anybody reads it,
+// and the number.
+let rows     := first_of + 2 * places.name_room
+
+let row_room := 8192
+
+let row : u32 -> u32 :=
+  | r -> rows + 12 * r
+
+let nothing    := 0
+
+let one_number := 1
+
+let several    := 2
+
+// Two bytes for each value of the function under examination. First they hold the number of
+// that function, from 1 on, if anybody there reads the value. Then they hold the cell of its
+// literal, counted from the start, or 0.
+let marks := stand.spare
+
+let kind_of : bytes -> u32 -> u32 :=
+  | b r -> cells.load b (row r)
+
+let has_reader : bytes -> u32 -> bool :=
+  | b r -> cells.load b (row r + 2) = 1
+
+let first_row : bytes -> u32 -> u32 :=
+  | b f -> cells.load b (first_of + 2 * group b f)
+
+// The function whose rows the group of this one has.
+let group : bytes -> u32 -> u32 :=
+  | b f -> match cells.load b (others + 2 * f) with
+    | g when g = f -> f
+    | g -> (
+      let first := group b g;
+      let _     := cells.store b (others + 2 * f) first;
+      first
+    )
+
+let count_of : bytes -> u32 -> u32 :=
+  | b f -> names.code b f |> code.results b |> cells.load b
+
+// Whether result k of a function goes.
+let {pub} goes : bytes -> u32 -> u32 -> bool :=
+  | b f k -> match names.code b f |> code.is_import b with
+    | true  -> false
+    | false -> (
+      let r := first_row b f + k;
+      match has_reader b r with
+        | false -> true
+        | true  -> kind_of b r = one_number
+    )
+
+// How many of the first LEFT results of a function stay.
+let {pub} stay : bytes -> u32 -> u32 -> u32 :=
+  | b f left -> match left with
+    | 0 -> 0
+    | _ -> match goes b f (left - 1) with
+      | true  -> stay b f (left - 1)
+      | false -> stay b f (left - 1) + 1
+
+// Whether a call has to find the number of a result that goes, and that number.
+let {pub} is_known : bytes -> u32 -> u32 -> bool :=
+  | b f k -> first_row b f + k |> has_reader b
+
+let {pub} low : bytes -> u32 -> u32 -> u32 :=
+  | b f k -> cells.load4 b (row (first_row b f + k) + 4)
+
+let {pub} high : bytes -> u32 -> u32 -> u32 :=
+  | b f k -> cells.load4 b (row (first_row b f + k) + 8)
+
+// How often to go through all functions for the readers of what others return.
+let rounds := 4
+
+// Find the results that go before any function changes.
+let {pub} choose : bytes -> u32 :=
+  | b -> (
+    let at   := starts.first b;
+    let stop := starts.stop  b;
+    let _    := interface.begin b;
+    match make_rows b 0 0 with
+      | false -> 0
+      | true  -> (
+        let _ := each b at stop grouped;
+        let _ := keep_exports b 0;
+        let _ := each b at stop kept;
+        let _ := read_by_all b at stop rounds;
+        let _ := each b at stop returned;
+        interface.shorten b
+      )
+  )
+
+let make_rows : bytes -> u32 -> u32 -> bool :=
+  | b k r -> match k with
+    | _ when k = starts.count b -> true
+    | _ -> (
+      let f     := starts.at b k |> cells.load b;
+      let count := count_of b f;
+      match row_room - r < count with
+        | true  -> false
+        | false -> (
+          let _ := cells.store b (others   + 2 * f) f;
+          let _ := cells.store b (first_of + 2 * f) r;
+          let _ := cells.clear b (row r) (row (r + count));
+          make_rows b (k + 1) (r + count)
+        )
+    )
+
+let keep_exports : bytes -> u32 -> u32 :=
+  | b k -> match k with
+    | _ when k = cells.load b places.export_count -> 0
+    | _ -> (
+      let _ := names.exported b k |> keep b;
+      keep_exports b (k + 1)
+    )
+
+let keep : bytes -> u32 -> u32 :=
+  | b f -> match names.code b f |> code.is_import b with
+    | true  -> 0
+    | false -> (
+      let first := first_row b f;
+      first + count_of b f |> keep_rows b first
+    )
+
+let keep_rows : bytes -> u32 -> u32 -> u32 :=
+  | b r stop -> match r with
+    | _ when r = stop -> 0
+    | _ -> (
+      let _ := cells.store b (row r) several;
+      let _ := cells.store b (row r + 2) 1;
+      keep_rows b (r + 1) stop
+    )
+
+// What to do with each function.
+let deed := (
+  | grouped
+  | kept
+  | returned
+)
+
+let each : bytes -> u32 -> u32 -> deed -> u32 :=
+  | b at stop what -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let list := code.blocks b at;
+      let f    := cells.load b at;
+      each b (each_block b f at (list + 2) (cells.load b list) 0 what) stop what
+    )
+
+let each_block : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> deed -> u32 :=
+  | b f start at left v what -> match left with
+    | 0 -> at
+    | _ -> (
+      let first := v + cells.load b at;
+      let body  := code.after_list b at;
+      let (last, next) := match what with
+        | grouped  -> (code.ending b body, 0)
+        | kept     -> (keep_named b f body, 0)
+        | returned -> (
+          let _ := forget b v first;
+          note b start body first
+        );
+      let _ := match what with
+        | grouped  -> join b f last
+        | kept     -> keep_ending b f last
+        | returned -> returns b f start last;
+      each_block b f start (code.after_ending b last) (left - 1) next what
+    )
+
+// Two functions are one group if one ends with a call of the other.
+let join : bytes -> u32 -> u32 -> u32 :=
+  | b f last -> match code.operation b last with
+    | 25 -> (
+      let g := cells.load b (last + 2);
+      match names.code b g |> code.is_import b with
+        | true  -> 0
+        | false -> group b g |> cells.store b (others + 2 * group b f)
+    )
+    | _  -> 0
+
+// The functions that a reference or a thread names keep all.
+let keep_named : bytes -> u32 -> u32 -> u32 :=
+  | b f at -> (
+    let here := code.next_open b at;
+    let next := code.after     b here;
+    let _    := match code.operation b here with
+      | 62 -> cells.load b (here + 2) |> keep b
+      | 70 -> cells.load b (here + 2) |> keep b
+      | _  -> 0;
+    match next with
+      | _ when next = here -> here
+      | _                  -> keep_named b f next
+  )
+
+// So does one that returns what a call of foreign code or one through a reference gives.
+let keep_ending : bytes -> u32 -> u32 -> u32 :=
+  | b f last -> match code.finish b last with
+    | words.tail     -> (
+      let to := cells.load b (last + 2) |> names.code b;
+      match code.is_import b to with
+        | true  -> keep b f
+        | false -> 0
+    )
+    | words.tail_ref -> keep b f
+    | _              -> 0
+
+let forget : bytes -> u32 -> u32 -> u32 :=
+  | b v stop -> match v with
+    | _ when v = stop -> 0
+    | _ -> (
+      let _ := cells.store b (marks + 2 * v) 0;
+      forget b (v + 1) stop
+    )
+
+// Note where each literal of a block stands. Return the place of its ending and the number of
+// the next value.
+let note : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b start at v -> (
+    let (next, more) := code.step b at v;
+    match next with
+      | _ when next = at -> (at, v)
+      | _ -> (
+        let _     := forget b v more;
+        let index := (at - start) / 2;
+        let _     := match code.operation b at with
+          | 0 when index < 65536 -> cells.store b (marks + 2 * v) index
+          | _                    -> 0;
+        note b start next more
+      )
+  )
+
+let returns : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b f start last -> match code.finish b last with
+    | words.return ->
+      first_row b f |> returns_from b start (last + 4) (code.after_ending b last)
+    | _            -> 0
+
+let returns_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b start at stop r -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let v := cells.load b at;
+      let _ := match cells.load b (marks + 2 * v) with
+        | 0     -> cells.store b (row r) several
+        | index -> (
+          let place := start + 2 * index;
+          one_more b r (cells.load4 b (place + 2)) (code.high b place)
+        );
+      returns_from b start (at + 2) stop (r + 1)
+    )
+
+let one_more : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b r bottom top -> match kind_of b r with
+    | 0 -> (
+      let _ := cells.store4 b (row r + 4) bottom;
+      let _ := cells.store4 b (row r + 8) top;
+      cells.store b (row r) one_number
+    )
+    | 1 when cells.load4 b (row r + 4) = bottom -> match cells.load4 b (row r + 8) with
+      | n when n = top -> 0
+      | _              -> cells.store b (row r) several
+    | _                                         -> cells.store b (row r) several
+
+// Find the readers. The last round takes each value that a function returns for one that has
+// a reader. So nothing is left to find then.
+let read_by_all : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop left -> (
+    let _ := cells.clear b marks (marks + 2 * places.value_room);
+    match read_by b at stop 1 (left = 1) 0 with
+      | 0 -> 0
+      | _ -> match left with
+        | 1 -> 0
+        | _ -> read_by_all b at stop (left - 1)
+  )
+
+let read_by : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b at stop n all found -> match at with
+    | _ when at = stop -> found
+    | _ -> (
+      let list := code.blocks b at;
+      let left := cells.load b list;
+      let f    := cells.load b at;
+      let _    := operands_of b f n (list + 2) left all;
+      let (next, news) := calls_of b n (list + 2) left 0 0;
+      read_by b next stop (n + 1) all (found + news)
+    )
+
+let operands_of : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b f n at left all -> match left with
+    | 0 -> 0
+    | _ -> (
+      let last := code.after_list b at |> in_block b n;
+      let (apart, from, stop) := code.last_operands b last;
+      let _ := one b n apart;
+      let _ := match code.finish b last with
+        | words.return -> match all with
+          | true  -> read_list b n from stop
+          | false -> first_row b f |> with_reader b n from stop
+        | _            -> read_list b n from stop;
+      let (way, edges) := code.first_edge b last;
+      let _ := given b n way edges;
+      operands_of b f n (code.after_ending b last) (left - 1) all
+    )
+
+// Mark what the instructions from one on read, and return the place of the ending.
+let in_block : bytes -> u32 -> u32 -> u32 :=
+  | b n at -> (
+    let next := code.after b at;
+    match next with
+      | _ when next = at -> at
+      | _ -> (
+        let (apart, from, stop) := code.operands b at;
+        let _ := one b n apart;
+        let _ := read_list b n from stop;
+        in_block b n next
+      )
+  )
+
+let one : bytes -> u32 -> u32 -> u32 :=
+  | b n at -> match at with
+    | 0 -> 0
+    | _ -> read_list b n at (at + 2)
+
+let read_list : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n at stop -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := cells.store b (marks + 2 * cells.load b at) n;
+      read_list b n (at + 2) stop
+    )
+
+let with_reader : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n at stop r -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := match has_reader b r with
+        | true  -> one b n at
+        | false -> 0;
+      with_reader b n (at + 2) stop (r + 1)
+    )
+
+let given : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n way left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let (next, rest) := code.next_edge b way left;
+      let _ := code.after_edge b way |> read_list b n (way + 4);
+      given b n next rest
+    )
+
+// The results of calls that anybody reads. Return the place of the next function and how
+// many of these had no reader before.
+let calls_of : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b n at left v found -> match left with
+    | 0 -> (at, found)
+    | _ -> (
+      let first := v + cells.load b at;
+      let (last, next, more) := calls_in b n (code.after_list b at) first found;
+      calls_of b n (code.after_ending b last) (left - 1) next more
+    )
+
+let calls_in : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b n at v found -> (
+    let (next, more) := code.step b at v;
+    match next with
+      | _ when next = at -> (at, v, found)
+      | _ -> match code.operation b at with
+        | 21 -> (
+          let g    := cells.load b (at + 2);
+          let here := match names.code b g |> code.is_import b with
+            | true  -> 0
+            | false -> first_row b g |> results_of b n v more;
+          calls_in b n next more (found + here)
+        )
+        | _  -> calls_in b n next more found
+  )
+
+let results_of : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n v stop r -> match v with
+    | _ when v = stop -> 0
+    | _ -> (
+      let here := match cells.load b (marks + 2 * v) with
+        | m when m = n -> match has_reader b r with
+          | true  -> 0
+          | false -> (
+            let _ := cells.store b (row r + 2) 1;
+            1
+          )
+        | _            -> 0;
+      here + results_of b n (v + 1) stop (r + 1)
+    )
+
+// How many results a function loses, and how many of its calls give less.
+let {pub} function : bytes -> u32 -> u32 :=
+  | b at -> match interface.is_shorter b with
+    | false -> 0
+    | true  -> (
+      let f     := cells.load b at;
+      let count := count_of b f;
+      let place := code.blocks b at;
+      count - stay b f count + less b (place + 2) (cells.load b place) 0
+    )
+
+let less : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at left found -> match left with
+    | 0 -> found
+    | _ -> (
+      let (last, more) := less_in b (code.after_list b at) found;
+      less b (code.after_ending b last) (left - 1) more
+    )
+
+let less_in : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b at found -> (
+    let here := code.next_open b at;
+    let next := code.after     b here;
+    let more := match code.operation b here with
+      | 21 -> (
+        let g     := cells.load b (here + 2);
+        let count := count_of b g;
+        match stay b g count with
+          | n when n = count -> found
+          | _                -> found + 1
+      )
+      | _  -> found;
+    match next with
+      | _ when next = here -> (here, more)
+      | _                  -> less_in b next more
+  )

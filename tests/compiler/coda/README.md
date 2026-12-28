@@ -71,6 +71,7 @@ needs `moved.lyr`, which knows neither, and is never the reason for another answ
 | Kind | Meaning | Needs a line |
 | --- | --- | --- |
 | `literals` | Wire v2 has the answer to the text that `convert` writes of the module. That text has one literal for each use, see [the way back](../../../coda/graph/wire.md#the-way-back). [moved.lyr](wire/moved.lyr) has to make the same text of the module | No |
+| `later` | The passes [stop in the middle](../../../coda/graph/groups.md#a-pass-in-several-requests) for both texts, but at another place, since a literal is work in Wire v1. The next request goes on in both | No |
 | `fuel` | A run answers the same with all the fuel there is. A literal of Wire v2 costs none | Yes |
 | `room` | The literals take room in the graph, and the module of Wire v2 has too much | Yes |
 | `unwritten` | `convert` has no module of Wire v2, and its refusal is not the answer of the tool: the graph has no such profile, or a size is over a limit of the format | Yes |

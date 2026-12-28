@@ -1,0 +1,133 @@
+// Which functions can take the place of a call, for the passes that write one there. Such a
+// pass gives each function a mark, which is 0 if it stays, and the block with the call then
+// has guests.
+//
+// A call in a loop can run often for each time its function does, so its code is worth more
+// room than that of another one. The cell with the guests of a block says in its highest bit
+// whether it is a part of a loop, since a block has far fewer guests. So rewrite.lyr knows it
+// when it comes to the calls.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.features
+
+let env.package.graph.cells
+
+let env.package.graph.names
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.stand
+
+// The greatest mark of a function that can take the place of a call here, or 0 if all can.
+let greatest := stand.pairs + 2
+
+// Whether the calls at hand stand in a loop.
+let inside := stand.pairs + 4
+
+// What the mark of a function has more if it only takes the place of calls in loops.
+let {pub} in_loops := 1024
+
+// The mark of a function whose body can take the place of a call here, or 0. One that needs
+// a feature of the processor stays out of a function that does not, where the lowerer could
+// not use it.
+let {pub} of : bytes -> u32 -> u32 :=
+  | b f -> match names.needs b f with
+    | 0 -> names.mark b f |> as_here b |> admit b
+    | _ -> match serves b (names.needs b f) with
+      | true  -> names.mark b f |> as_here b |> admit b
+      | false -> 0
+
+let as_here : bytes -> u32 -> u32 :=
+  | b mark -> match mark < in_loops with
+    | true  -> mark
+    | false -> match get (b, inside) with
+      | 0 -> 0
+      | _ -> mark - in_loops
+
+let admit : bytes -> u32 -> u32 :=
+  | b mark -> match cells.load b greatest with
+    | 0 -> mark
+    | most when most < mark -> 0
+    | _                     -> mark
+
+// Until the next function has its turn, only functions with a mark up to this one count.
+let {pub} admit_up_to : bytes -> u32 -> u32 :=
+  | b mark -> cells.store b greatest mark
+
+// Whether the function at hand needs all features of a set.
+let serves : bytes -> u32 -> bool :=
+  | b wanted -> features.covers (stand.name b |> names.needs b) wanted
+
+let in_loop := 32768
+
+// No block of a loop.
+let nowhere := 65535
+
+// Mark the blocks in loops, from the last one of the order up. An edge back to a block or to
+// one before it closes a loop, and a block that leads into a loop from behind its head is a
+// part of it. While this goes on, each of them has the place of the outermost head.
+let {pub} find_loops : bytes -> u32 -> u32 :=
+  | b reached -> each b reached reached
+
+let each : bytes -> u32 -> u32 -> u32 :=
+  | b reached left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let n    := flow.nth b reached (left - 1);
+      let last := flow.ending b n;
+      let own  := match flow.start b n |> code.after_list b |> calls_itself b last with
+        | true  -> in_loop
+        | false -> nowhere;
+      let (edge, count) := code.first_edge b last;
+      let head := outermost b reached (left - 1) edge count own;
+      let _    := match head = nowhere with
+        | true  -> stand.set_guests b n 0
+        | false -> stand.set_guests b n head;
+      each b reached (left - 1)
+    )
+
+// A call to the function at hand is a way back to its first block.
+let calls_itself : bytes -> u32 -> u32 -> bool :=
+  | b last at -> (
+    let open := code.next_open b at;
+    match open with
+      | _ when open = last -> false
+      | _ -> match code.operation b open with
+        | 21 when cells.load b (open + 2) = stand.name b -> true
+        | _ -> code.after b open |> calls_itself b last
+  )
+
+let outermost : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k edge left head -> match left with
+    | 0 -> head
+    | _ -> (
+      let (following, rest) := code.next_edge b edge left;
+      let n    := cells.load b edge;
+      let to   := reached - flow.order b n;
+      let seen := match k < to with
+        | true  -> stand.guests_cell n |> cells.load b
+        | false -> in_loop + to;
+      farther_out k seen head |> outermost b reached k following rest
+    )
+
+// A head behind a block is that of a loop that does not have this block.
+let farther_out : u32 -> u32 -> u32 -> u32 :=
+  | k seen head -> match seen with
+    | _ when seen < in_loop     -> head
+    | _ when k < seen - in_loop -> head
+    | _ when head < seen        -> head
+    | _                         -> seen
+
+// Say how many guests a marked block has.
+let {pub} set_count : bytes -> u32 -> u32 -> u32 :=
+  | b n count -> (
+    let cell := stand.guests_cell n;
+    cells.load b cell / in_loop * in_loop + count |> cells.store b cell
+  )
+
+// The next calls are those of block n.
+let {pub} enter : bytes -> u32 -> u32 :=
+  | b n -> put (b, inside, (stand.guests_cell n |> cells.load b) / in_loop)

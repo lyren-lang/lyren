@@ -25,6 +25,7 @@ b2:  v6 = const 63; v7 = and v3 v6          local.get 1  i32.const 63  i32.and
   [branches](#branches) and [texts](#texts)
 - What the whole module shares: [room](#room), [constants, types and
   functions](#one-place-for-many-functions)
+- [A program that stays short](#a-program-that-stays-short)
 
 ## Where a value waits
 
@@ -199,6 +200,7 @@ room, or in which a function gives back another number than it took.
 | --- | --- |
 | A number of 64 bits, a float or a vector in several functions | In a global that nobody can change, if that needs fewer bytes. A word stays in the code, for a global would be a load each time. See [pool.lyr](pool.lyr) |
 | Equal types | [Once](wasm_types.lyr) in the type section |
+| The functions with the most calls | [First](rank.lyr), so that their number has one byte. The pass `rank` does that |
 
 ## What a host needs in the memory
 
@@ -212,3 +214,14 @@ That page comes only if the program asks for its [arguments or its
 status](imports.md#services-of-the-process), or if the module is for an adapter, which needs
 pages for its own stack. The line `adapter` in front of the module says that. Then each access
 compares its address as before, unless reach.lyr shows that it stays below.
+
+## A program that stays short
+
+`lyr build` with `optimize` asks for a module that is both fast and short. For WebAssembly its
+passes are those of `small` in place of [`all`](README.md#optimize-a-module):
+
+- `spare` stands in the place of `embed`. It [copies less](embed.md#a-module-that-stays-short).
+- `unread` leaves out the results of a function that no call reads.
+- `given` also leaves out inputs that nobody reads.
+- The order is the result of a search over many orders. It kept a change only if the programs and
+  the physics engines ran as fast as before.

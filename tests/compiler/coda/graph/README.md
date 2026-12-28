@@ -96,7 +96,9 @@ of 3. With `b60` the function around the calls gets 96 blocks. With one more the
 stays. With an `o`, so many functions have 10,000 charges each and call a small one of
 their own. [move](../../../../coda/graph/tails.md#what-a-move-costs) writes 30 of them.
 Behind `share` less of the request is left, and it writes 10. Behind ten other passes it
-stops after 12 of 16 functions. With an `h` the number counts calls of `f1`, each with
+stops after 12 of 16 functions. With an `e`,
+`f0` calls the last of so many functions three times and the one before it twice. `rank`
+puts them in front in `e121`, but leaves `e120` alone. With an `h` the number counts calls of `f1`, each with
 128 of 3,000 literals. All literals have one hash in the [table of
 constants](../../../../coda/graph/locals.lyr). In `h100` a search without a bound spends
 the steps of `compile`.
@@ -378,6 +380,8 @@ For the module `window`, [windows.lyr](windows.lyr) gives the edit to a generato
 | [growth](modules/growth.coda) | Six calls to a heavier function just fit into the half that a module may grow by. With one charge less they do not, and the light calls still go |
 | [detours](modules/detours.coda), [detours_taken](modules/detours_taken.coda) | Edges with literals pass one block, two and eight, with their charges, output and a division by 0, to a case, to a default and to a place that others reach too. They stay in front of the first block of a loop, a call, a ninth operation, a 33rd instruction, a number that nobody knows and a value that is needed later |
 | [threaded](modules/threaded.coda), [threaded_after](modules/threaded_after.coda), [thread_actions](modules/thread_actions.coda) | The numbers 1 and 0 of a test decide the next switch, and the one behind it. A literal of the passed block that is needed later moves to the first block |
+| [spared](modules/spared.coda), [spared_less](modules/spared_less.coda) | What [`spare`](../../../../coda/graph/embed.md#a-module-that-stays-short) writes into calls inside and outside of a loop, and what `embed` does with the same module |
+| [ignored](modules/ignored.coda), [ignored_less](modules/ignored_less.coda), [unheard](modules/unheard.coda), [unheard_less](modules/unheard_less.coda) | An input that a function hands on in a circle but never reads goes with `given`, and a result that no call reads or that is always the same with `unread` |
 | [doubled](modules/doubled.coda) | Three blocks add a number to itself six times each. To follow both operands each time would take 262,144 steps for one edge |
 | [foreign](modules/foreign.coda), [foreign_local](modules/foreign_local.coda) | Calls of an import that nobody reads, that repeat and that get one number stay as they are, and so does an import that nothing calls. In the second module `peek` is an ordinary function, and the same passes change each of these calls |
 | [inexact](modules/inexact.coda), [inexact_less](modules/inexact_less.coda) | With floats, only two equal operations with the same order of operands become one, and an unused one goes unless it can trap. x + 0, x * 1, x - x, x / x, sums in another order, and sums of literals stay. In `round` the root moves but the product takes the previous result and stays |

@@ -543,7 +543,9 @@ embed uncalled thread line loads inputs fold share ranges line checks gather che
 assured dead share hoist line charges dead uncalled
 ```
 
-`./x boot` and [`lyr build`](../arch/x64/README.md#programs-of-lyr-build) use it.
+`./x boot` and [`lyr build`](../arch/x64/README.md#programs-of-lyr-build) use it. The line
+`small` stands for others that [keep a module short](webassembly.md#a-program-that-stays-short),
+see [wanted.lyr](wanted.lyr).
 
 A line of the report has the pass, the function and how many values and
 switches it changed. The last line has the cells before and after.
@@ -599,13 +601,16 @@ These passes change how functions call each other.
 | Pass | What it does | Rows of the plan |
 | --- | --- | --- |
 | `inline` | Writes a function in the place of each call to it, if it has one block, at most 32 instructions, or 128 that are all literals and charges, without inputs also words made of them, no call, also none through a reference, and a `return` | [I1](../optimizations/program.md) |
-| `given` | Drops an input of a function if every call gives it the same number and it has no [reference](references.md#in-the-passes). The function gets a literal instead | [I3](../optimizations/program.md) |
+| `given` | Drops an input of a function if every call gives it the same number or nobody reads it, and the function has no [reference](references.md#in-the-passes). It gets a literal instead | [I3](../optimizations/program.md) |
 | `embed` | Writes a function with up to 20 blocks in the place of the calls to it, if it is light or [has few of them](embed.md). It may call others, but not itself, and no edge may lead back | [I1](../optimizations/program.md) |
+| `spare` | The same as `embed` for a module that [has to stay short](embed.md#a-module-that-stays-short) | [I1](../optimizations/program.md) |
 | `move` | Writes a function in the place of the only call or [tail call](tails.md) to it, if nothing else needs it, or of each tail call if it only returns what it gets | [C9](../optimizations/values.md) |
 | `jumps`, `loop` | `jumps` replaces a [triangular sum](reduction.md#triangular-sum) with its closed form and other self tail calls with jumps. `loop` makes a jump where [that pays in WebAssembly](tails.md#loops) | [C9](../optimizations/values.md) |
 | `wholes` | Passes and returns [a word of 64 bits in one piece](wholes.md) where a function gets or gives its halves, and as an f64 where everybody wants a float | [I5](../optimizations/program.md) |
 | `halt` | Ends a block with a `trap` behind a check of the literal 0 and behind a call to a function that never comes back | [C2](../optimizations/values.md), [I6](../optimizations/program.md) |
+| `unread` | Drops a result of a function if no call reads it, or if it is always the same number. Then each call gets a literal | [I3](../optimizations/program.md) |
 | `uncalled` | Leaves out the functions that no export reaches through calls and [references](references.md#in-the-passes) | [I7](../optimizations/program.md) |
+| `rank` | Puts the [functions with the most calls](webassembly.md#one-place-for-many-functions) in front if there are more than 120 | |
 
 `inline` takes the bodies as they were before the pass, so another round is needed for a
 function that became a leaf by it. A leaf calls nothing, so the calls never form a cycle
@@ -642,9 +647,9 @@ the rest of its code, and `ranges` knows more behind the test in front of it. Th
 literal 0 has to stand in the block of the check. So `ranges` comes first, since it
 writes one there for a test that always fails.
 
-In the report `inline`, `embed`, `move`, `jumps` and `loop` count calls, `thread` counts
+In the report `inline`, `embed`, `spare`, `move`, `jumps` and `loop` count calls, `thread` counts
 edges, `once` loops, and `halt` the blocks that end earlier. `given` counts the inputs that
-a function loses, its calls that give less and the load. `uncalled` has a line with the
+a function loses, its calls that give less and the load, and `unread` the same for results. `uncalled` has a line with the
 number 1 for each function that goes. `too large` stands for a function that would
 have more than 131,072 bytes of cells or 4,096 blocks, or for which the module has no
 room: a pass can make it three times as large at most.

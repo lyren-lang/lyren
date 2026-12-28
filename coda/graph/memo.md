@@ -11,7 +11,7 @@ wide memo all lanes
 MODULE LOG
 ```
 
-The word `memo` goes with `all`, `bare` and `some`, on either side of
+The word `memo` goes with `all`, `small`, `bare` and `some`, on either side of
 [`wide`](groups.md#a-wide-request). The log stands behind the module, and may be empty. The
 answer begins with what becomes of it:
 

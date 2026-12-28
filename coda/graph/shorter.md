@@ -50,8 +50,8 @@ Words of 32 and 64 bits wrap, so each of these gives the same word. It must not 
 anything: the new root is in a block that dominates this one already, or each inner sum has
 no other reader and stands in the same block, so that it goes. A product only moves if
 `c * k` is small, which is below 4096 to either side. Two numbers become one if their sum
-is small. Else only a large one, such as the place of a memory, joins the root, and a small
-one stays outside. So a number only ever moves out, and a second `share` finds nothing to
+is small, or if both are large and the inner sum has no other reader. Else only a large one,
+such as the place of a memory, joins the root, and a small one stays outside. So a number only ever moves out, and a second `share` finds nothing to
 turn back.
 
 One case does cost. The readers are counted once, before `share` has made all equal values
