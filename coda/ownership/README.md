@@ -13,7 +13,10 @@ memory, which every tool reads:
 
 ```sh
 lyr build //coda/ownership:lower --profile release
-.work/release/coda+ownership/lower < tests/compiler/coda/ownership/modules/f2_01_accept.json
+lyr build //coda/graph:coda_asm --profile release
+M=tests/compiler/coda/ownership/modules
+.work/release/coda+graph/coda_asm < "$M/f2_01_accept.coda" |
+  .work/release/coda+ownership/lower
 ```
 
 | Here | There |

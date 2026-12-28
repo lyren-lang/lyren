@@ -4,7 +4,7 @@
 [Records](wire-v2-records.md) · [Text notation](wire-v2-text.md) ·
 [Decisions](decisions.md#adr-084)
 
-Status: approved. Phases 1 and 2 are on `main`, and phases 3, 4 and 6 have begun, see
+Status: approved. Phases 1 and 2 are on `main`, and phases 3 to 6 have begun, see
 [section 4](#4-phased-migration-plan). This page supplies the measurements, first user, and
 Wire v1-to-v2 migration plan of [ADR-084](decisions.md#adr-084). Maintainer wogikaze
 [approved](https://github.com/ubugeeei-prod/lyren/pull/3725#issuecomment-8118319031)
@@ -162,6 +162,18 @@ formats permanently.
 | **4. F2/F4 & LYRA Kind 4** | `coda/graph`, `coda/ownership`, `lyren/std/artifact` | Fold F2 owned-memory verification into the single `coda/graph` Wire v2 verifier, with F3 owned sync and F4; a stripped `.cw` in LYRA Kind 4 and `.work/next/.cache/` [waits](#when-is-a-module-kept) | CW14 and CW20 pass; `coda/ownership` standalone reader retired. F2 and owned F3 are [done](../../graph/owned.md), so CW20 passes and that reader is gone. F4 and CW14 remain |
 | **5. Retire Wire v1** | `coda/graph`, `tests/compiler/coda/`, docs | Convert the 255 test fixtures and 4 examples to `.coda`/`.cw` via `coda_dis`/`coda_asm`; update remaining 18 doc/guide files; delete Wire v1 JSON reader/printer from `coda/graph` | Zero `"version":1` producers or readers remain in-tree; full CI (`check.yml` + `mac.yml`) passes with one verifier and one exchange format |
 | **6. F5, `wait` and `wake`** | `coda/graph` | The F5 forms are done, and so are [`wait` and `wake`](../../graph/threads.md#sleep), which Wire v1 lacks. No compiler or lowerer has threads yet | [CW22 to CW25](../tests/wire-v2.md#cw22-vectors-beside-the-other-flat-profiles) pass. CW02, CW04 and CW13 pass too, once phase 4 has added the F2 and F4 that they also have |
+
+### The order of phase 5
+
+1. **Fixtures**, one suite at a time. While Wire v1 is there, a suite assembles its `.coda`
+   and works on what `convert` makes of it, so each tool still answers for both formats.
+   The valid modules of [suite 82](../../../tests/compiler/coda/ownership/README.md) are done.
+2. **Documents**, once the files that they name have moved.
+3. **The reader and the printer**, last, with the requests and the way back in the drivers.
+
+A fixture waits if its suite needs the text of Wire v1 or if the module is wrong: every
+tool that writes Wire v2 verifies first. [#3819](https://github.com/ubugeeei-prod/lyren/issues/3819)
+has the list of what is left and what holds it up.
 
 ### When is a module kept?
 

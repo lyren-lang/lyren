@@ -110,6 +110,7 @@ let build_tools : bytes -> u32 :=
     let _     := build_wide dir "tests/compiler/coda/machine/wrap.lyr" "wrap";
     let tools := "check run compile optimize program";
     let _     := in_both_formats dir tools;
+    let _     := build_graph dir "asm";
     build_engine dir
   )
 
@@ -130,7 +131,7 @@ let check_wire_v1_baseline : bytes -> u32 :=
 let check_case : bytes -> bytes -> u32 :=
   | dir line -> (
     let name     := part line 1;
-    let path     := own_module name;
+    let path     := own_module dir name;
     let expected := part line 2;
     let graph    := append_bytes dir "check";
     let low      := append_bytes dir "lower_owned";
@@ -268,8 +269,34 @@ let joined : [bytes] -> bytes :=
     | []              -> alloc 0
     | [first, ..rest] -> joined rest |> append_bytes first
 
-let own_module : bytes -> bytes :=
-  | name -> append_bytes "modules/" (append_bytes name ".json") |> own_file
+// The path of a module in Wire v1. One that is right is a text of Wire v2 in modules/, and
+// `convert` makes the Wire v1 of what `coda_asm` assembles. Both tools refuse any other one,
+// so its file is Wire v1.
+let own_module : bytes -> bytes -> bytes :=
+  | dir name -> (
+    let leaf := append_bytes "modules/" name |> own_file;
+    let text := append_bytes leaf ".coda";
+    match is_there text with
+      | false -> append_bytes leaf ".json"
+      | true  -> (
+        let module := append_bytes dir (append_bytes name ".cw");
+        let wire   := append_bytes dir (append_bytes name ".json");
+        let _      := run dir (append_bytes dir "asm") text module 0;
+        let _      := run dir (append_bytes dir "both-convert") module wire 0;
+        wire
+      )
+  )
+
+let is_there : bytes -> bool :=
+  | path -> (
+    let fd := open_file path 0 0;
+    match fd < 2147483648 with
+      | false -> false
+      | true  -> (
+        let _ := host_close fd;
+        true
+      )
+  )
 
 let check_case_lower : bytes -> bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
   | dir name path expected low graph -> match same expected "valid" with
@@ -319,7 +346,7 @@ let check_run : bytes -> bytes -> u32 :=
     let mod_name := part line 1;
     let path     := match same mod_name "sum" with
       | true  -> "coda/examples/sum.json"
-      | false -> own_module mod_name;
+      | false -> own_module dir mod_name;
     let req      := part line 2;
     let ans      := part line 3;
     let expected := output_of req ans;
@@ -394,7 +421,7 @@ let check_promotion : bytes -> u32 :=
 let must_promote : bytes -> bytes -> u32 :=
   | dir name -> (
     let wire := append_bytes dir "prom.json";
-    let _    := run dir (append_bytes dir "lower_owned") (own_module name) wire 0;
+    let _    := run dir (append_bytes dir "lower_owned") (own_module dir name) wire 0;
     let txt  := load wire;
     let _    := require (count_of txt "\"memory\"" 0 0 = 0)
       (append_bytes "promoted module must omit memory: " name);
@@ -407,7 +434,7 @@ let must_promote : bytes -> bytes -> u32 :=
 let must_keep_memory : bytes -> bytes -> u32 :=
   | dir name -> (
     let wire := append_bytes dir "mem.json";
-    let _    := run dir (append_bytes dir "lower_owned") (own_module name) wire 0;
+    let _    := run dir (append_bytes dir "lower_owned") (own_module dir name) wire 0;
     let txt  := load wire;
     require (0 < count_of txt "\"memory\"" 0 0)
       (append_bytes "escaping/memory module must keep memory: " name)
@@ -416,7 +443,7 @@ let must_keep_memory : bytes -> bytes -> u32 :=
 let diff_ptr_export : bytes -> bytes -> bytes -> bytes -> u32 :=
   | dir name req want -> (
     let wire := append_bytes dir "ptr.json";
-    let _    := run dir (append_bytes dir "lower_owned") (own_module name) wire 0;
+    let _    := run dir (append_bytes dir "lower_owned") (own_module dir name) wire 0;
     observe_file dir (append_bytes dir "run") (with_request dir req wire) 0 want
   )
 
@@ -453,7 +480,7 @@ let check_wasm_lowered : bytes -> u32 :=
 let wasm_one : bytes -> bytes -> bytes -> bytes -> u32 :=
   | dir name req want -> (
     let wire := append_bytes dir "wasm-in.json";
-    let _    := run dir (append_bytes dir "lower_owned") (own_module name) wire 0;
+    let _    := run dir (append_bytes dir "lower_owned") (own_module dir name) wire 0;
     let _    := compiled dir wire;
     must_answer dir req want
   )
@@ -481,7 +508,7 @@ let check_native_lowered : bytes -> u32 :=
 let native_one : bytes -> bytes -> bytes -> u32 -> u32 :=
   | dir name req want_status -> (
     let wire := append_bytes dir "nat-in.json";
-    let _    := run dir (append_bytes dir "lower_owned") (own_module name) wire 0;
+    let _    := run dir (append_bytes dir "lower_owned") (own_module dir name) wire 0;
     let mod  := wrap_module dir wire req;
     let exe  := append_bytes dir "native-bin";
     let _    := run dir (append_bytes dir "program") mod exe 0;
@@ -539,7 +566,7 @@ let check_eval_refuses : bytes -> u32 :=
 
 let eval_refuse : bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
   | dir tool name req code -> (
-    let input := own_module name |> with_request dir req;
+    let input := own_module dir name |> with_request dir req;
     observe_file dir tool input 1 (append_bytes code "\n")
   )
 
@@ -560,7 +587,7 @@ let check_runtime_traps : bytes -> u32 :=
 
 let expect_trap : bytes -> bytes -> bytes -> bytes -> u32 :=
   | dir exe name req -> (
-    let input := own_module name |> with_request dir req;
+    let input := own_module dir name |> with_request dir req;
     observe_file dir exe input 0 "trap\n"
   )
 
@@ -598,7 +625,7 @@ let check_mutant_linear : bytes -> u32 :=
     let neu  := "| _ when k = n -> 0";
     let unit := write_edited dir "check.lyr" old neu "bad_linear";
     let exe  := compile_wide dir unit "bad_linear";
-    observe_file dir exe (own_module "f2_01_refuse") 1 "F10@f2_01.0.2\n"
+    observe_file dir exe (own_module dir "f2_01_refuse") 1 "F10@f2_01.0.2\n"
   )
 
 // If two ranges of an object always count as apart, a module is accepted that reads memory
@@ -613,7 +640,7 @@ let check_mutant_alias : bytes -> u32 :=
     let neu  := "| true  -> true";
     let unit := write_edited dir "check.lyr" old neu "bad_alias";
     let exe  := compile_wide dir unit "bad_alias";
-    let _    := observe_file dir exe (own_module "f2_07_refuse") 1 "F6@f2_07.0.1\n";
+    let _    := observe_file dir exe (own_module dir "f2_07_refuse") 1 "F6@f2_07.0.1\n";
     let bad  := drawn dir 2820;
     let _    := observe_file dir exe bad 0 (alloc 0);
     let eval := append_bytes dir "eval_unchecked";

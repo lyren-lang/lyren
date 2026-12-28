@@ -13,7 +13,7 @@ give modules to the tools themselves.
 | --- | --- | --- |
 | [cases.txt](cases.txt) | `NAME \| MODULE \| EDITS \| BYTES \| ANSWER` | `framed`, which is silence, or the whole refusal |
 | [dumps.txt](dumps.txt) | The same | What the tables have, with `; ` between the lines |
-| [owned.txt](owned.txt) | `NAME \| MODULE \| EDITS \| BYTES \| VERDICT \| ANSWER` | For a module with [owned memory](../../../../coda/graph/wire.md#owned-memory) what `verify` says, and the cells of the imports, of the functions and of each type with a record. MODULE can be a `.json` file of [suite 82](../ownership/README.md) |
+| [owned.txt](owned.txt) | `NAME \| MODULE \| EDITS \| BYTES \| VERDICT \| ANSWER` | For a module with [owned memory](../../../../coda/graph/wire.md#owned-memory) what `verify` says, and the cells of the imports, of the functions and of each type with a record. MODULE can be a `.json` file of [text](text/) |
 | [numbers.txt](numbers.txt) | `KIND \| BYTES \| ANSWER` | Integers of up to 32 bits (`u`), signed (`s`) and of up to 64 bits (`w`) as two halves |
 | [graphs.txt](graphs.txt) | `NAME \| MODULE \| EDITS \| BYTES \| ANSWER` | What `verify` says: `valid`, which is silence, or the whole refusal |
 | [runs.txt](runs.txt) | `NAME \| MODULE \| EDITS \| REQUEST \| ANSWER` | What `evaluate` says, with a request as in [runs.txt](../graph/README.md#runs) of suite 51 |
@@ -22,7 +22,7 @@ give modules to the tools themselves.
 | [text.txt](text.txt) | `NAME \| MODULE \| EDITS \| BYTES \| REQUEST \| ANSWER` | What [coda_dis](../../../../coda/graph/dis.md) prints. REQUEST is `-` or `ascii`. ANSWER is a refusal, or `text` for the file `text/NAME.coda` |
 
 - MODULE is a text here without its extension. The head of builder.lyr has its words. In
-  text.txt a name with `.` is a file of [text](text/), a module of Wire v1.
+  text.txt and owned.txt a name with `.` is a file of [text](text/), a module of Wire v1.
 - EDITS is `-` or `OLD => NEW; OLD => NEW`, which replaces the first OLD each time before
   the module is built. So the lengths and the directory fit the change.
 - BYTES is `-`, `OFFSET BYTE` for one byte that changes afterwards, or `cut OFFSET`. The
@@ -84,8 +84,9 @@ each file of [text](text/) that a line of text.txt names. The result has to be t
 the module of that line, from builder.lyr or `convert`, and `coda_dis` has to print the file
 from them again. The text of CW01 has to give the bytes of cw01.hex.
 
-The valid modules of [suite 82](../ownership/README.md) go the same way: the text that
-`coda_dis` prints has to give the bytes of `convert`.
+The valid modules of [suite 82](../ownership/README.md) are texts too. `coda_dis` has to print
+each one again, from the bytes of `coda_asm` and from the Wire v1 that `convert` makes of
+them, and that has to give the same bytes on its way back. Print a new one with `coda_dis`.
 
 A line of [assembled.txt](assembled.txt) is `NAME | TEXT | EDITS | ANSWER`:
 

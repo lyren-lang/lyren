@@ -15,7 +15,11 @@ Each line of [cases.txt](cases.txt) has three columns:
 NAME | MODULE | ANSWER
 ```
 
-- `MODULE` names a JSON file under [modules](modules/) without `.json`.
+- `MODULE` names a file under [modules](modules/) without its extension. A valid module is a
+  [text of Wire v2](../../../../coda/graph/asm.md). The suite assembles it and makes the
+  Wire v1 of that with [`convert`](../../../../coda/graph/wire.md#the-way-back).
+- A module that is wrong is a file of Wire v1. `coda_asm`, `coda_dis` and `convert` all refuse
+  it, so nothing makes a `.cw` module of it for the other tools.
 - `ANSWER` is what `coda/graph:verify` says about the module in either format: `valid` for
   exit status 0 with silent stdout, or an exact refusal line with exit status 1.
 - Every `valid` module is also lowered by `//coda/ownership:lower`

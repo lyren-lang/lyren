@@ -10,8 +10,8 @@ column changes only the indicated part of the valid case.
 ## Verified rows
 
 Every row has an accept/refuse pair in
-[cases.txt](../../../tests/compiler/coda/ownership/cases.txt) and its JSON
-modules under [modules](../../../tests/compiler/coda/ownership/modules/). F2.15 is in
+[cases.txt](../../../tests/compiler/coda/ownership/cases.txt) and its two modules under
+[modules](../../../tests/compiler/coda/ownership/modules/). F2.15 is in
 [pairs.txt](../../../tests/compiler/coda/ownership/pairs.txt).
 
 | ID | Accept | Refuse | Cases |
