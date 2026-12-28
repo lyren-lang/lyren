@@ -1,71 +1,173 @@
-let env.core.bool.(false, true)
-let env.core.num.(u32)
-let env.s0.io.(read, write)
-let env.s0.mem.(alloc, bytes, get, put, size)
-let env.std.sql.project.(
-  project_id, project, migrate, add, lookup, list_active, rename, archive, remove,
+// One operation per invocation. The same frame represents a project being created or an
+// entry returned by an ordered SELECT. A refused request writes nothing and leaves
+// with 1.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut),
+  num.(u8, u32),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(bytes),
 )
-let env.std.sql.plan.(inspect, octet, word)
+let env.std.(
+  encoding.binary.(little, u32_at),
+  host.(exit, failure, gather_input, success, write_output),
+  sql.plan.(inspect),
+  sql.project.(
+    add, archive, list_active, lookup, migrate, project, project_id, remove, rename
+  ),
+  vec,
+)
 
-// One operation per invocation. The same frame represents a project
-// being created or an entry returned by an ordered SELECT.
-let main :=
+// The request does not have the shape of an operation, or a module refused it.
+let refusal := (
+  | refused
+)
+
+let desk := arena 4000000
+
+let main : () -> exit / alloc, fail oom, io, state, diverge :=
   | () -> (
-    let _ := request (read 0);
-    match read 0 with
-      | 4294967295 -> 0
-      | _          -> write 256
+    let data := mut (vec.empty_in desk ());
+    let out  := mut (vec.empty_in desk ());
+    match gather_input data with
+      | err _ -> failure 1
+      | ok _  -> match with attempt (request (vec.view data) out) with
+        | err _ -> failure 1
+        | ok _  -> match write_output (vec.view out) with
+          | err _ -> failure 1
+          | ok _  -> success
   )
 
-let request : u32 -> u32 :=
-  | op -> match op with
-    | 0 -> migrate ()
-    | 1 -> add (read_project ())
-    | 2 -> lookup (project_id (word ()))
-    | 3 -> list_active (word ())
-    | 4 -> (let id := word (); rename (project_id id) (read_name ()))
-    | 5 -> archive (project_id (word ()))
-    | 6 -> remove (project_id (word ()))
-    | 7 -> render (read_project ())
-    | 8 -> inspect (word ())
-    | _ -> write 256
+let request :
+  bytes -> mut {r} (vec u8) -> () / alloc, fail oom, fail refusal, state r :=
+  | data xs when 0 < slice.len data -> (
+    match data[0] with
+      | 0 -> (
+        ended data 1;
+        let done := with attempt
+          migrate xs;
+        accepted done
+      )
+      | 1 -> (
+        let (entry, next) := read_project data 1;
+        ended data next;
+        let done := with attempt
+          add entry xs;
+        accepted done
+      )
+      | 2 -> (
+        let id := word data 1;
+        ended data 5;
+        let done := with attempt
+          lookup (project_id id) xs;
+        accepted done
+      )
+      | 3 -> (
+        let limit := word data 1;
+        ended data 5;
+        let done := with attempt
+          list_active limit xs;
+        accepted done
+      )
+      | 4 -> (
+        let id := word data 1;
+        let (title, next) := read_name data 5;
+        ended data next;
+        let done := with attempt
+          rename (project_id id) title xs;
+        accepted done
+      )
+      | 5 -> (
+        let id := word data 1;
+        ended data 5;
+        let done := with attempt
+          archive (project_id id) xs;
+        accepted done
+      )
+      | 6 -> (
+        let id := word data 1;
+        ended data 5;
+        let done := with attempt
+          remove (project_id id) xs;
+        accepted done
+      )
+      | 7 -> (
+        let (entry, next) := read_project data 1;
+        ended data next;
+        render entry xs
+      )
+      | 8 -> (
+        let plan := rest data 5 (word data 1);
+        let done := with attempt
+          inspect plan xs;
+        accepted done
+      )
+      | _ -> fail refused
+  )
+  | _ _ -> fail refused
 
-let read_project : () -> project :=
-  | () -> (
-    let id     := project_id (word ());
-    let title  := read_name ();
-    let active := match read 0 with
-      | 0 -> false
-      | 1 -> true
-      | _ -> (let _ := write 256; false);
-    project (id, title, active)
+let accepted : result () e -> () / fail refusal :=
+  | ok _  -> ()
+  | err _ -> fail refused
+
+// A request has nothing after its operation.
+let ended : bytes -> u32 -> () / fail refusal :=
+  | data i when i = slice.len data -> ()
+  | _ _ -> fail refused
+
+let word : bytes -> u32 -> u32 / fail refusal :=
+  | data i -> match u32_at little i data with
+    | some n -> n
+    | none   -> fail refused
+
+// Each reader gives what it found and where the next field starts.
+let read_project : bytes -> u32 -> (project, u32) / fail refusal :=
+  | data i -> (
+    let id := word data i;
+    let (title, flag) := read_name data (i + 4);
+    match flag < slice.len data with
+      | false -> fail refused
+      | true  -> (project (project_id id, title, enabled data[flag]), flag + 1)
   )
 
-let render : project -> u32 :=
-  | (project (_, title, active)) -> (
-    let _ := match active with
-      | true  -> write 43
-      | false -> write 45;
-    emit title 0
+let enabled : u8 -> bool / fail refusal :=
+  | 0 -> false
+  | 1 -> true
+  | _ -> fail refused
+
+let read_name : bytes -> u32 -> (bytes, u32) / fail refusal :=
+  | data i -> taken data (i + 4) (word data i)
+
+let taken : bytes -> u32 -> u32 -> (bytes, u32) / fail refusal :=
+  | data start n
+    when n ≤ 65536 ∧ start ≤ slice.len data ∧ n ≤ slice.len data - start -> (
+      data[start..start + n],
+      start + n
+    )
+  | _ _ _ -> fail refused
+
+// A plan fills the rest of the request.
+let rest : bytes -> u32 -> u32 -> bytes / fail refusal :=
+  | data start n when start ≤ slice.len data ∧ n ≤ slice.len data - start -> (
+    match start + n with
+      | end when end = slice.len data -> data[start..end]
+      | _                             -> fail refused
+  )
+  | _ _ _ -> fail refused
+
+let render : project -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | (project (_, title, active)) xs -> (
+    let sign := match active with
+      | true  -> 43
+      | false -> 45;
+    pushed (vec.push   sign  xs);
+    pushed (vec.append title xs)
   )
 
-let emit : bytes -> u32 -> u32 :=
-  | s i -> match i = size s with
-    | true  -> 0
-    | false -> (let _ := write (get (s, i)); emit s (i + 1))
-
-let read_name : () -> bytes :=
-  | () -> (
-    let n := word ();
-    let _ := match n < 65537 with
-      | true  -> 0
-      | false -> write 256;
-    let s := alloc n;
-    let _ := fill s 0;
-    s
-  )
-
-let fill : bytes -> u32 -> u32 :=
-  | s i -> match i = size s with
-    | true  -> 0
-    | false -> (let _ := put (s, i, octet ()); fill s (i + 1))
+let pushed : result () e -> () / fail oom :=
+  | ok _  -> ()
+  | err _ -> fail (oom ())

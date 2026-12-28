@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 
-_DEFAULT = Path(__file__).resolve().parents[3] / "site/.work/sql_demo"
+_DEFAULT = Path(__file__).resolve().parents[3] / ".work/sql_demo"
 
 
 def execute(db, plan, *, binary=_DEFAULT):

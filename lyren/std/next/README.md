@@ -31,7 +31,6 @@ the module header that gives its import path.
 | [text/diff.lyr](text/diff.lyr) | `env.std.text.diff`, see [what changes between two texts](diff.md) |
 | [text/scan.lyr](text/scan.lyr) | `env.std.text.scan`, see [lines and words of a file](scan.md) |
 | [text/terminated.lyr](text/terminated.lyr) | `env.std.text.terminated`, see [texts for C](text.md#texts-for-c) |
-| [sql.lyr](sql.lyr) | `env.std.sql`, see [statements](sql.md) |
 | [regex.lyr](regex.lyr) and [six below it](regex/) | `env.std.regex`, see [searches with an expression](regex.md) |
 | [parse.lyr](parse.lyr) | `env.std.parse`, see [numbers from texts](parse.md) |
 | [fmt.lyr](fmt.lyr) | `env.std.fmt`, see [numbers as texts](fmt.md) |

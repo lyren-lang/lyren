@@ -1,0 +1,230 @@
+// What env.std.sql.query writes for the example model and what env.std.sql.plan finds
+// in it. A plan is compared with a text whose \u{..} stand for single bytes.
+let env.core.(
+  array.(slice, vec),
+  bool.(true),
+  effect.(attempt, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut),
+  num.(u8, u32),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(bytes, str, string),
+)
+let env.std.(
+  sql.plan.(flaw, inspect, malformed, oversized),
+  sql.project.(
+    add, archive, list_active, lookup, migrate, project, project_id, remove, rename
+  ),
+  sql.query.(
+    bad_limit, bad_name, find, last_column, number, numeric, one, primary, problem,
+    relation
+  ),
+  testing.(expect, it, missed, suite),
+  vec,
+)
+
+let desk := arena 1000000
+
+let main :=
+  | () -> with suite
+    with it "writes the migrations of the model in their order"
+      wrote migration (written migrating)
+    with it "writes a SELECT with its values and its limit behind the SQL"
+      wrote by_id  (written (looking 42))
+      wrote listed (written (listing 5))
+    with it "writes the values of a change in the order of their marks"
+      wrote added    (written adding)
+      wrote renamed  (written renaming)
+      wrote archived (written archiving)
+      wrote removed  (written removing)
+    with it "takes a limit from 1 to 256"
+      wrote "bad limit 0"   (written (listing 0))
+      wrote "bad limit 257" (written (listing 257))
+      sized "96 bytes" (written (listing 256))
+    with it "takes a name of 1 to 63 lower case letters, digits and _"
+      sized "70 bytes"  (named "a")
+      sized "132 bytes" (named longest)
+      wrote "bad name" (named "")
+      wrote "bad name" (named "Projects")
+      wrote "bad name" (named "9lives")
+      wrote "bad name" (named "a-b")
+      wrote "bad name" (named too_long)
+    with it "gives the place of each part of a plan"
+      found by_id_parts  by_id
+      found listed_parts listed
+      found added_parts  added
+    with it "refuses an empty plan and the first byte that cannot stand there"
+      found "oversized"    ""
+      found "malformed 0"  "XSELECT 1\u{0}\u{0}"
+      found "malformed 1"  "SINSERT INTO \"t\"\u{0}\u{0}"
+      found "malformed 13" "DDELETE FROM \u{80}\u{0}\u{0}"
+      found "malformed 11" "SSELECT 1\u{0}\u{3}\u{2}\u{0}"
+      found "malformed 10" "SSELECT 1\u{0}\u{0}\u{0}"
+      found "malformed 1"  "M\u{2}\u{0}\u{0}\u{0}CREATE TABLE \"t\"\u{0}"
+
+// An operation of the example model with fixed values.
+let operation := (
+  | migrating
+  | looking u32
+  | listing u32
+  | adding
+  | renaming
+  | archiving
+  | removing
+)
+
+let written : operation -> result (vec u8) problem / alloc, fail oom :=
+  | op -> with attempt problem
+    let xs := mut (vec.empty_in desk ())
+    run op xs
+    xs
+
+let run :
+  operation -> mut {r} (vec u8) -> () / alloc, fail oom, fail problem, state r :=
+  | migrating xs   -> migrate xs
+  | (looking n) xs -> lookup (project_id n) xs
+  | (listing n) xs -> list_active n xs
+  | adding xs      -> add (project (project_id 7, str.bytes "orbit", true)) xs
+  | renaming xs    -> rename (project_id 3) (str.bytes "x") xs
+  | archiving xs   -> archive (project_id 9) xs
+  | removing xs    -> remove (project_id 9) xs
+
+// A lookup in a relation of this name, or why the name is refused.
+let named : str -> result (vec u8) problem / alloc, fail oom :=
+  | name -> with attempt problem
+    let xs    := mut (vec.empty_in desk ())
+    let key   := primary (numeric "id")
+    let table := relation (name, last_column key)
+    find table (one (number (numeric "id", 1))) (numeric "id") 1 xs
+    xs
+
+let wrote : str -> result (vec u8) problem -> () / missed :=
+  | wanted (ok  xs)  -> expect (compared (vec.view xs) wanted) "${wanted}"
+  | wanted (err why) -> expect (refusal why) "${wanted}"
+
+let sized : str -> result (vec u8) problem -> () / missed :=
+  | wanted (ok  xs)  -> expect "${vec.len xs} bytes" "${wanted}"
+  | wanted (err why) -> expect (refusal why) "${wanted}"
+
+let refusal : problem -> string :=
+  | bad_name    -> "bad name"
+  | bad_limit n -> "bad limit ${n}"
+
+let found : str -> str -> () / alloc, fail oom, missed :=
+  | wanted plan -> (
+    let inspected := with attempt flaw
+      let xs := mut (vec.empty_in desk ())
+      inspect (str.bytes plan) xs
+      xs;
+    match inspected with
+      | ok xs              -> expect (compared (vec.view xs) wanted) "${wanted}"
+      | err oversized      -> expect "oversized" "${wanted}"
+      | err (malformed at) -> expect "malformed ${at}" "${wanted}"
+  )
+
+// The wanted text when the bytes are the same, or else where they part.
+let compared : bytes -> str -> string :=
+  | got wanted -> match parted got (str.bytes wanted) 0 with
+    | none   -> "${wanted}"
+    | some i -> "parts at ${i}"
+
+let parted : bytes -> bytes -> u32 -> option u32 :=
+  | got wanted i when i < slice.len got ∧ i < slice.len wanted -> (
+    match got[i] with
+      | c when c = wanted[i] -> parted got wanted (i + 1)
+      | _                    -> some i
+  )
+  | got wanted _ when slice.len got = slice.len wanted -> none
+  | _ _ i -> some i
+
+let migration := string.view migration_made
+
+let migration_made := (
+  let p0 := "M\u{1}\u{0}\u{0}\u{0}CREATE TABLE \"projects\" (\"id\" INTEGER PRIMARY";
+  let p1 := " KEY CHECK (\"id\" BETWEEN 0 AND 4294967295), \"name\" TEXT NOT NULL, ";
+  let p2 := "\"active\" INTEGER NOT NULL CHECK (\"active\" IN (0, 1))) STRICT\u{0}M";
+  let p3 := "\u{2}\u{0}\u{0}\u{0}CREATE INDEX \"projects_active_id\" ON \"projects";
+  let p4 := "\" (\"active\", \"id\")\u{0}";
+  "${p0}${p1}${p2}${p3}${p4}"
+)
+
+let by_id := string.view by_id_made
+
+let by_id_made := (
+  let p0 := "SSELECT \"id\", \"name\", \"active\" FROM \"projects\" WHERE \"id\" = ";
+  let p1 := "? ORDER BY \"id\" LIMIT ?\u{0}\u{1}*\u{0}\u{0}\u{0}\u{1}\u{1}\u{0}";
+  let p2 := "\u{0}\u{0}\u{0}";
+  "${p0}${p1}${p2}"
+)
+
+let listed := string.view listed_made
+
+let listed_made := (
+  let p0 := "SSELECT \"id\", \"name\", \"active\" FROM \"projects\" WHERE \"active";
+  let p1 := "\" = ? ORDER BY \"id\" LIMIT ?\u{0}\u{3}\u{1}\u{1}\u{5}\u{0}\u{0}\u{0}";
+  let p2 := "\u{0}";
+  "${p0}${p1}${p2}"
+)
+
+let added := string.view added_made
+
+let added_made := (
+  let p0 := "DINSERT INTO \"projects\" (\"id\", \"name\", \"active\") VALUES (?, ?,";
+  let p1 := " ?)\u{0}\u{1}\u{7}\u{0}\u{0}\u{0}\u{2}\u{5}\u{0}\u{0}\u{0}orbit\u{3}";
+  let p2 := "\u{1}\u{0}";
+  "${p0}${p1}${p2}"
+)
+
+let renamed := string.view renamed_made
+
+let renamed_made := (
+  let p0 := "DUPDATE \"projects\" SET \"name\" = ? WHERE \"id\" = ?\u{0}\u{2}\u{1}";
+  let p1 := "\u{0}\u{0}\u{0}x\u{1}\u{3}\u{0}\u{0}\u{0}\u{0}";
+  "${p0}${p1}"
+)
+
+let archived := string.view archived_made
+
+let archived_made := (
+  let p0 := "DUPDATE \"projects\" SET \"active\" = ? WHERE \"active\" = ? AND \"id";
+  let p1 := "\" = ?\u{0}\u{3}\u{0}\u{3}\u{1}\u{1}\u{9}\u{0}\u{0}\u{0}\u{0}";
+  "${p0}${p1}"
+)
+
+let removed := string.view removed_made
+
+let removed_made := (
+  let p0 := "DDELETE FROM \"projects\" WHERE \"id\" = ?\u{0}\u{1}\u{9}\u{0}\u{0}";
+  let p1 := "\u{0}\u{0}";
+  "${p0}${p1}"
+)
+
+let by_id_parts := string.view by_id_parts_made
+
+let by_id_parts_made := (
+  let p0 := "S\u{1}\u{0}\u{0}\u{0}R\u{0}\u{0}\u{0}\u{1}*\u{0}\u{0}\u{0}\u{0}\u{0}";
+  let p1 := "\u{0}\u{0}\u{1}\u{1}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}";
+  "${p0}${p1}"
+)
+
+let listed_parts := string.view listed_parts_made
+
+let listed_parts_made := (
+  let p0 := "S\u{1}\u{0}\u{0}\u{0}V\u{0}\u{0}\u{0}\u{1}\u{1}\u{0}\u{0}\u{0}\u{0}";
+  let p1 := "\u{0}\u{0}\u{0}\u{1}\u{5}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}";
+  "${p0}${p1}"
+)
+
+let added_parts := string.view added_parts_made
+
+let added_parts_made := (
+  let p0 := "D\u{1}\u{0}\u{0}\u{0}@\u{0}\u{0}\u{0}\u{1}\u{7}\u{0}\u{0}\u{0}\u{0}";
+  let p1 := "\u{0}\u{0}\u{0}\u{2}L\u{0}\u{0}\u{0}\u{5}\u{0}\u{0}\u{0}\u{1}\u{1}";
+  let p2 := "\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}";
+  "${p0}${p1}${p2}"
+)
+
+let longest  := "_abcdefghijklmnopqrstuvwxyz0123456789_abcdefghijklmnopqrstuvwxy"
+
+let too_long := "_abcdefghijklmnopqrstuvwxyz0123456789_abcdefghijklmnopqrstuvwxyz"

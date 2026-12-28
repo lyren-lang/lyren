@@ -1,15 +1,22 @@
-let env.core.bool.(bool, false, true)
-let env.core.num.(u32)
-let env.s0.io.(write)
-let env.s0.mem.(bytes, get, size)
+// env.std.sql.query: typed plans for SQLite, see README.md. A column name carries the
+// type of its parameter. SQL names come from trusted model definitions. The host
+// receives values in a separate frame.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32),
+  result.(err, ok),
+  text.(bytes, str),
+)
 
-// A column name carries the type of its parameter. SQL names come from
-// trusted model definitions. The host receives values in a separate frame.
-let {pub} numeric := new bytes
+let {pub} numeric := new str
 
-let {pub} textual := new bytes
+let {pub} textual := new str
 
-let {pub} logical := new bytes
+let {pub} logical := new str
 
 let {pub} column  := (
   | primary  numeric
@@ -23,7 +30,7 @@ let {pub} columns := (
   | then_column (column, columns)
 )
 
-let {pub} relation := new (bytes, columns)
+let {pub} relation := new (str, columns)
 
 let {pub} binding  := (
   | number  (numeric, u32)
@@ -31,229 +38,290 @@ let {pub} binding  := (
   | boolean (logical, bool)
 )
 
-// Assignments and AND predicates are nonempty by construction. There is
-// no update or delete without a condition, and no raw SQL constructor.
+// Assignments and AND predicates are nonempty by construction. There is no update or
+// delete without a condition, and no raw SQL constructor.
 let {pub} bindings := (
   | one  binding
   | more (binding, bindings)
 )
 
-let {pub} create_table : u32 -> relation -> u32 :=
-  | version (relation (name, fields)) -> (
-    let _ := migration version;
-    let _ := sql "CREATE TABLE ";
-    let _ := identifier name;
-    let _ := sql " (";
-    let _ := projection fields true;
-    let _ := sql ") STRICT";
-    write 0
+// Why a plan cannot be made. The plan so far must be discarded.
+let {pub} problem := (
+  // A name of the model is not one of [a-z_][a-z0-9_]{0,62}.
+  | bad_name
+  // A limit is not one of 1 through 256.
+  | bad_limit u32
+)
+
+// How a list of columns is written: with the types of a table, or as names alone.
+let layout := (
+  | in_schema
+  | in_select
+)
+
+// How a binding is written: as its name, as a mark for its value, or as both.
+let piece := (
+  | named
+  | marked
+  | assigned
+)
+
+let {pub} create_table :
+  u32 -> ref relation -> mut {r} (vec u8) ->
+    () / alloc, fail oom, fail problem, state r :=
+  | version (relation (name, fields)) xs -> (
+    migration version xs;
+    sql "CREATE TABLE " xs;
+    identifier name xs;
+    sql " (" xs;
+    projection fields in_schema xs;
+    sql ") STRICT" xs;
+    byte 0 xs
   )
 
-let {pub} create_index : u32 -> relation -> bytes -> columns -> u32 :=
-  | version (relation (name, _)) index fields -> (
-    let _ := migration version;
-    let _ := sql "CREATE INDEX ";
-    let _ := identifier index;
-    let _ := sql " ON ";
-    let _ := identifier name;
-    let _ := sql " (";
-    let _ := projection fields false;
-    let _ := sql ")";
-    write 0
+let {pub} create_index :
+  u32 -> ref relation -> str -> ref columns -> mut {r} (vec u8) ->
+    () / alloc, fail oom, fail problem, state r :=
+  | version (relation (name, _)) index fields xs -> (
+    migration version xs;
+    sql "CREATE INDEX " xs;
+    identifier index xs;
+    sql " ON " xs;
+    identifier name xs;
+    sql " (" xs;
+    projection fields in_select xs;
+    sql ")" xs;
+    byte 0 xs
   )
 
-let migration : u32 -> u32 :=
-  | version -> (let _ := write 77; word version)
+let migration : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | version xs -> (
+    byte 77 xs;
+    word version xs
+  )
 
 // A SELECT lists every field in schema order, with deterministic key order.
-let {pub} find : relation -> bindings -> numeric -> u32 -> u32 :=
-  | (relation (name, fields)) where (numeric key) limit -> (
-    let _ := write 83;
-    let _ := sql "SELECT ";
-    let _ := projection fields false;
-    let _ := sql " FROM ";
-    let _ := identifier name;
-    let _ := predicate where;
-    let _ := sql " ORDER BY ";
-    let _ := identifier key;
-    let _ := sql " LIMIT ?";
-    let _ := write 0;
-    let _ := values where;
-    let _ := write 1;
-    let _ := match limit - 1 < 256 with
-      | true  -> word limit
-      | false -> write 256;
-    write 0
+let {pub} find :
+  ref relation -> ref bindings -> numeric -> u32 -> mut {r} (vec u8) ->
+    () / alloc, fail oom, fail problem, state r :=
+  | (relation (name, fields)) where order limit xs -> (
+    byte 83 xs;
+    sql "SELECT " xs;
+    projection fields in_select xs;
+    sql " FROM " xs;
+    identifier name xs;
+    predicate where xs;
+    sql " ORDER BY " xs;
+    identifier (key_name order) xs;
+    sql " LIMIT ?" xs;
+    byte 0 xs;
+    values where xs;
+    byte 1 xs;
+    bounded limit;
+    word limit xs;
+    byte 0 xs
   )
 
-let {pub} insert : relation -> bindings -> u32 :=
-  | (relation (name, _)) row -> (
-    let _ := write 68;
-    let _ := sql "INSERT INTO ";
-    let _ := identifier name;
-    let _ := sql " (";
-    let _ := pieces row ", " 0;
-    let _ := sql ") VALUES (";
-    let _ := pieces row ", " 1;
-    let _ := sql ")";
-    let _ := write 0;
-    let _ := values row;
-    write 0
-  )
-
-let {pub} update : relation -> bindings -> bindings -> u32 :=
-  | (relation (name, _)) changes where -> (
-    let _ := write 68;
-    let _ := sql "UPDATE ";
-    let _ := identifier name;
-    let _ := sql " SET ";
-    let _ := pieces changes ", " 2;
-    let _ := predicate where;
-    let _ := write 0;
-    let _ := values changes;
-    let _ := values where;
-    write 0
-  )
-
-let {pub} delete : relation -> bindings -> u32 :=
-  | (relation (name, _)) where -> (
-    let _ := write 68;
-    let _ := sql "DELETE FROM ";
-    let _ := identifier name;
-    let _ := predicate where;
-    let _ := write 0;
-    let _ := values where;
-    write 0
-  )
-
-let predicate : bindings -> u32 :=
-  | where -> (
-    let _ := sql " WHERE ";
-    pieces where " AND " 2
-  )
-
-let projection : columns -> bool -> u32 :=
-  | fields ddl -> match fields with
-    | last_column field -> declare field ddl
-    | then_column (field, tail) -> (
-      let _ := declare field ddl;
-      let _ := sql ", ";
-      projection tail ddl
-    )
-
-let declare : column -> bool -> u32 :=
-  | field ddl -> (
-    let name := match field with
-      | primary column_name  -> numeric_name column_name
-      | quantity column_name -> numeric_name column_name
-      | label column_name    -> textual_name column_name
-      | flag column_name     -> logical_name column_name;
-    let _ := identifier name;
-    match ddl with
-      | false -> 0
-      | true  -> match field with
-        | primary _  -> integer name " INTEGER PRIMARY KEY"
-        | quantity _ -> integer name " INTEGER NOT NULL"
-        | label _    -> sql " TEXT NOT NULL"
-        | flag _     -> (
-          let _ := sql " INTEGER NOT NULL CHECK (";
-          let _ := identifier name;
-          sql " IN (0, 1))"
-        )
-  )
-
-let numeric_name : numeric -> bytes :=
+let key_name : numeric -> str :=
   | (numeric s) -> s
 
-let textual_name : textual -> bytes :=
-  | (textual s) -> s
+let bounded : u32 -> () / fail problem :=
+  | limit when 1 ≤ limit ∧ limit ≤ 256 -> ()
+  | limit -> fail (bad_limit limit)
 
-let logical_name : logical -> bytes :=
-  | (logical s) -> s
-
-let integer : bytes -> bytes -> u32 :=
-  | name kind -> (
-    let _ := sql kind;
-    let _ := sql " CHECK (";
-    let _ := identifier name;
-    sql " BETWEEN 0 AND 4294967295)"
+let {pub} insert :
+  ref relation -> ref bindings -> mut {r} (vec u8) ->
+    () / alloc, fail oom, fail problem, state r :=
+  | (relation (name, _)) row xs -> (
+    byte 68 xs;
+    sql "INSERT INTO " xs;
+    identifier name xs;
+    sql " (" xs;
+    pieces row ", " named xs;
+    sql ") VALUES (" xs;
+    pieces row ", " marked xs;
+    sql ")" xs;
+    byte 0 xs;
+    values row xs;
+    byte 0 xs
   )
 
-let pieces : bindings -> bytes -> u32 -> u32 :=
-  | row separator mode -> match row with
-    | one item -> piece item mode
-    | more (item, tail) -> (
-      let _ := piece item mode;
-      let _ := sql separator;
-      pieces tail separator mode
-    )
-
-let piece : binding -> u32 -> u32 :=
-  | item mode -> match mode with
-    | 1 -> write 63
-    | _ -> (
-      let _ := match item with
-        | number (column_name, _)  -> identifier (numeric_name column_name)
-        | text (column_name, _)    -> identifier (textual_name column_name)
-        | boolean (column_name, _) -> identifier (logical_name column_name);
-      match mode with
-        | 2 -> sql " = ?"
-        | _ -> 0
-    )
-
-let values : bindings -> u32 :=
-  | row -> match row with
-    | one item          -> value item
-    | more (item, tail) -> (let _ := value item; values tail)
-
-let value : binding -> u32 :=
-  | item -> match item with
-    | number (_, n)  -> (let _ := write 1; word n)
-    | text (_, s)    -> (
-      let _ := write 2;
-      let _ := word (size s);
-      sql s
-    )
-    | boolean (_, b) -> (
-      let _ := write 3;
-      match b with
-        | true  -> write 1
-        | false -> write 0
-    )
-
-// SQLite cannot bind identifiers. Admit a short ASCII subset and quote
-// even keywords. A failed plan must always be discarded by the caller.
-let identifier : bytes -> u32 :=
-  | s -> match size s - 1 < 63 with
-    | false -> write 256
-    | true  -> (let _ := write 34; name_bytes s 0)
-
-let name_bytes : bytes -> u32 -> u32 :=
-  | s i -> match i = size s with
-    | true  -> write 34
-    | false -> (
-      let c := get (s, i);
-      let _ := match c with
-        | 95                 -> write c
-        | _ when c - 97 < 26 -> write c
-        | _ when i = 0       -> write 256
-        | _ when c - 48 < 10 -> write c
-        | _                  -> write 256;
-      name_bytes s (i + 1)
-    )
-
-let word : u32 -> u32 :=
-  | n -> (
-    let _ := write (n % 256);
-    let _ := write (n / 256   % 256);
-    let _ := write (n / 65536 % 256);
-    write (n / 16777216)
+let {pub} update :
+  ref relation -> ref bindings -> ref bindings -> mut {r} (vec u8) ->
+    () / alloc, fail oom, fail problem, state r :=
+  | (relation (name, _)) changes where xs -> (
+    byte 68 xs;
+    sql "UPDATE " xs;
+    identifier name xs;
+    sql " SET " xs;
+    pieces changes ", " assigned xs;
+    predicate where xs;
+    byte 0 xs;
+    values changes xs;
+    values where   xs;
+    byte 0 xs
   )
 
-let sql : bytes -> u32 :=
-  | s -> emit s 0
+let {pub} delete :
+  ref relation -> ref bindings -> mut {r} (vec u8) ->
+    () / alloc, fail oom, fail problem, state r :=
+  | (relation (name, _)) where xs -> (
+    byte 68 xs;
+    sql "DELETE FROM " xs;
+    identifier name xs;
+    predicate where xs;
+    byte 0 xs;
+    values where xs;
+    byte 0 xs
+  )
 
-let emit : bytes -> u32 -> u32 :=
-  | s i -> match i = size s with
-    | true  -> 0
-    | false -> (let _ := write (get (s, i)); emit s (i + 1))
+let predicate :
+  ref bindings -> mut {r} (vec u8) -> () / alloc, fail oom, fail problem, state r :=
+  | where xs -> (
+    sql " WHERE " xs;
+    pieces where " AND " assigned xs
+  )
+
+let projection :
+  ref columns -> layout -> mut {r} (vec u8) ->
+    () / alloc, fail oom, fail problem, state r :=
+  | (last_column field) use xs -> declare field use xs
+  | (then_column (field, tail)) use xs -> (
+    declare field use xs;
+    sql ", " xs;
+    projection tail use xs
+  )
+
+let declare :
+  ref column -> layout -> mut {r} (vec u8) ->
+    () / alloc, fail oom, fail problem, state r :=
+  | field use xs -> (
+    let name := column_name field;
+    identifier name xs;
+    match use with
+      | in_select -> ()
+      | in_schema -> declared field name xs
+  )
+
+let declared :
+  ref column -> str -> mut {r} (vec u8) ->
+    () / alloc, fail oom, fail problem, state r :=
+  | (primary  _) name xs -> integer name " INTEGER PRIMARY KEY" xs
+  | (quantity _) name xs -> integer name " INTEGER NOT NULL"    xs
+  | (label    _) _    xs -> sql " TEXT NOT NULL" xs
+  | (flag     _) name xs -> (
+    sql " INTEGER NOT NULL CHECK (" xs;
+    identifier name xs;
+    sql " IN (0, 1))" xs
+  )
+
+let column_name : ref column -> str :=
+  | (primary  (numeric s)) -> s
+  | (quantity (numeric s)) -> s
+  | (label    (textual s)) -> s
+  | (flag     (logical s)) -> s
+
+let integer :
+  str -> str -> mut {r} (vec u8) -> () / alloc, fail oom, fail problem, state r :=
+  | name kind xs -> (
+    sql kind xs;
+    sql " CHECK (" xs;
+    identifier name xs;
+    sql " BETWEEN 0 AND 4294967295)" xs
+  )
+
+let pieces :
+  ref bindings -> str -> piece -> mut {r} (vec u8) ->
+    () / alloc, fail oom, fail problem, state r :=
+  | (one item) _ how xs -> written item how xs
+  | (more (item, tail)) separator how xs -> (
+    written item how xs;
+    sql separator xs;
+    pieces tail separator how xs
+  )
+
+let written :
+  ref binding -> piece -> mut {r} (vec u8) ->
+    () / alloc, fail oom, fail problem, state r :=
+  | _ marked xs      -> byte 63 xs
+  | item named    xs -> identifier (binding_name item) xs
+  | item assigned xs -> (
+    identifier (binding_name item) xs;
+    sql " = ?" xs
+  )
+
+let binding_name : ref binding -> str :=
+  | (number  (numeric s, _)) -> s
+  | (text    (textual s, _)) -> s
+  | (boolean (logical s, _)) -> s
+
+let values : ref bindings -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | (one item) xs -> value item xs
+  | (more (item, tail)) xs -> (
+    value item xs;
+    values tail xs
+  )
+
+let value : ref binding -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | (number (_, n)) xs  -> (
+    byte 1 xs;
+    word n xs
+  )
+  | (text (_, s)) xs    -> (
+    byte 2 xs;
+    word (slice.len s) xs;
+    keep s xs
+  )
+  | (boolean (_, b)) xs -> (
+    byte 3 xs;
+    match b with
+      | true  -> byte 1 xs
+      | false -> byte 0 xs
+  )
+
+// SQLite cannot bind identifiers. Admit a short ASCII subset and quote even keywords.
+let identifier :
+  str -> mut {r} (vec u8) -> () / alloc, fail oom, fail problem, state r :=
+  | s xs -> (
+    let name := str.bytes s;
+    admitted name 0;
+    byte 34 xs;
+    keep name xs;
+    byte 34 xs
+  )
+
+let admitted : bytes -> u32 -> () / fail problem :=
+  | name 0 when slice.len name < 1 ∨ 63 < slice.len name -> fail bad_name
+  | name i when i < slice.len name -> (
+    name_byte name[i] i;
+    admitted name (i + 1)
+  )
+  | _ _ -> ()
+
+let name_byte : u8 -> u32 -> () / fail problem :=
+  | 95 _ -> ()
+  | c _ when 97 ≤ c ∧ c ≤ 122 -> ()
+  | _ 0 -> fail bad_name
+  | c _ when 48 ≤ c ∧ c ≤ 57 -> ()
+  | _ _ -> fail bad_name
+
+let word : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | n xs -> (
+    byte (u8 (n & 255)) xs;
+    byte (u8 (n >> 8  & 255)) xs;
+    byte (u8 (n >> 16 & 255)) xs;
+    byte (u8 (n >> 24)) xs
+  )
+
+let sql : str -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | s xs -> keep (str.bytes s) xs
+
+let keep : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | part xs -> match vec.append part xs with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let byte : u8 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | b xs -> match vec.push b xs with
+    | ok _  -> ()
+    | err _ -> fail (oom ())

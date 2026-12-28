@@ -260,7 +260,7 @@ A function on a type of numbers belongs into the module of that type, as
 | `image.png` | Go `image/png` | None | `compress.deflate`, `checksum` modules | caller's | medium |
 | `image.gif` | Go `image/gif` | None | `compress.lzw` module | caller's | medium |
 | `image.jpeg` | Go `image/jpeg` | None | `image` module | caller's | large |
-| `database` | Go `database/sql`, `database/sql/driver` | Next dialect: [statements with their values beside them](next/sql.md), no driver | `dictionaries`, `parameters`, `tasks`, `destructors` | provider's | medium |
+| `database` | Go `database/sql`, `database/sql/driver` | Library: [statements with their values beside them](sql/README.md#statements) and [typed SQLite plans](sql/README.md), no driver | `dictionaries`, `parameters`, `tasks`, `destructors` | provider's | medium |
 
 The database module is the interface only. Drivers are packages.
 

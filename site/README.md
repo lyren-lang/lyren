@@ -46,9 +46,10 @@ owns the cases, SQLite sessions and assertions. The build joins it with
   byte. Native exit 1 must pair with a Wasm runtime trap. Discard all partial
   output on rejection, including descriptors preceding a malformed binding.
 - [SQLite sessions](tests/sqlite.lyr) keep one in-memory database open per
-  scenario. Only trusted plans from [the demo](../lyren/std/sql/demo.lyr)
-  reach SQLite. [Project operations](tests/sql_projects.lyr) bind the indexed
-  values separately. Hex transport preserves text through NUL and line breaks
+  scenario. Only trusted plans from [the demo](tests/sql_demo.lyr) reach
+  SQLite. It is the S0 version of the [SQL package](../lyren/std/sql/README.md),
+  kept here because only S0 builds to Wasm. [Project operations](tests/sql_projects.lyr)
+  bind the indexed values separately. Hex transport preserves text through NUL and line breaks
   in both directions. The row returned by SQLite goes back to the demo.
 - [Migration checks](tests/sql_history.lyr) compare the ordered DDL prefix and
   latest schema snapshot inside a write transaction. The suite checks rollback
