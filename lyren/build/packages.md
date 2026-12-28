@@ -158,7 +158,9 @@ cases is added to it. That code imports from the module
 
 `lyr check`, `lyr types`, `lyr exec`, `lyr profile` and `lyr test`
 also take a file that no target names, and a [lint task](../lint/README.md)
-takes a rule. The imports of the file lead to the others. The workspace is the
+takes a rule. `lyr types` and `lyr profile` read S0 only, so for a file in the
+[full dialect](next.md#dialects) they stop and name `lyr check`. The imports of the file
+lead to the others. The workspace is the
 one around the file, or else the one around the current directory.
 
 ```sh

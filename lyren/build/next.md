@@ -20,7 +20,9 @@ let {pub} project := package (dialect := full,)
 `full` is Lyren as its [specification](../.x/spec/) describes it. `s0` is
 [the part of it](../.x/spec/s0/README.md) in which Lyren itself is written. The text of a
 source never decides. `lyr check`, `exec`, `build` and `fmt` take the first of these
-that names a dialect:
+that names a dialect. So do `lyr types` and `lyr profile`, but they read S0 only. For a
+file in the full dialect they say so and name `lyr check`, or `--dialect s0` for an S0 file
+that no configuration names:
 
 1. `--dialect full` or `--dialect s0` right behind the command.
 2. The `.config.lyr` in the directory of the file, or the next one around it, up to the
