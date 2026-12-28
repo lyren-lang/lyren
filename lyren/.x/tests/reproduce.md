@@ -44,8 +44,9 @@ g=lyren/generate d=lyren/compiler/dependent
 bash .x/join.sh "$d"/{dialect,arena,syntax,terms,faces,substitution,arithmetic}.lyr \
   "$d"/{monomials,products,composition,transport,glue,rows,kernel{,_paths,_sums},higher}.lyr \
   "$d"/{kernel_{glue,ends,uses,calls},calls,uses,numbers,paths,univalence,modules,pairs}.lyr \
-  "$d"/{sums,groups,written_rows,check,solutions,implicits,signatures,declarations,facts}.lyr \
-  "$d"/{display{_rows,},specialize,executable}.lyr |
+  "$d"/{sums,nested{,_maps,_inductions},groups,written_rows,check,solutions}.lyr \
+  "$d"/{implicits,signatures,declarations,facts,display{_rows,},specialize}.lyr \
+  "$d"/executable.lyr |
   "$work/c0_wide" | "$work/lower" > "$work/dependent"
 # This one reads files, so the binder and the linker of the boot make it.
 bash .x/join.sh lyren/build/native/records.lyr lyren/cli/{links,named,joined}.lyr \

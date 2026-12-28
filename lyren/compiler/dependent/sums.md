@@ -38,9 +38,9 @@ and its second one takes it from `x` to `succ x`.
   name is a top-level name, so no other declaration can have it (E33). A sum
   at any other place is a syntax error (E31).
 - **Payload.** It lives in the universe of the sum or a smaller one (E38).
-  The sum can be the whole payload, a component of a pair or the result of a
-  [function](#functions-into-a-sum). Any other use, as in `tree -> nat` or
-  `list tree`, is rejected (E58).
+  The sum can be the whole payload, a component of a pair, the result of a
+  [function](#functions-into-a-sum) or a parameter of [an older sum](#nested-types).
+  Any other use, as in `tree -> nat`, is rejected (E58).
 - **Induction.** The motive decides what `elim` is. One that gives a type for
   an element of a declared sum starts an induction over that sum. One that
   takes a path as well is [path induction](paths.md). Then follow one method
@@ -208,6 +208,78 @@ let five : first_and_empty.0 (node (5, empty)) = 5 := refl
   the other sums count as any other payload. Two motives for one sum, or one
   for a sum of another group, are no argument of `elim` (E37).
 
+## Nested types
+
+A payload can have the sum in the parameters of an older one. The children of a tree
+are a list of trees here:
+
+```lyren
+let env.core.num.(nat)
+let env.core.proof.(elim, refl)
+let env.core.universe.(type)
+
+let list :=
+  | (a : type u) : type u -> (
+    | nil
+    | cons (a, list a)
+  )
+
+let tree :=
+  | (a : type u) : type u -> (
+    | leaf a
+    | node (list (tree a))
+  )
+
+let of_tree :=
+  | (t : tree nat) -> nat
+
+let of_trees :=
+  | (ts : list (tree nat)) -> nat
+
+let total := elim (of_tree, of_trees) (| (x : nat) -> x) (
+  | (ts : list (tree nat)) (n : nat) -> n
+) 0 (| (x : (tree nat, list (tree nat))) (m n : nat) -> m + n)
+
+let last : list (tree nat) := cons (leaf 2, nil)
+
+let five : total.0 (node (cons (leaf 3, last))) = 5 := refl
+```
+
+- **Places.** The older sum shows by its constructors where its parameter stands, so
+  `code bad` is rejected (E58) for a `code a` with a payload `a -> nat`. The same holds
+  for the variable f in `f (fix f)`, which has no constructors. Nested types can stand
+  in each other, as in `list (option tree)`, in pairs and in the result of a function.
+- **Refused.** The rest are types that the translation below does not reach (E58): the
+  sum at other parameters or in an index, a type that mentions a constructor of the sum
+  or an input of its own constructor, one that a later input mentions, an older sum
+  [with paths](#sums-with-paths) and one that has nested types itself. A group has at
+  most 64 nested types (E39).
+- **Induction.** A motive can be about a nested type, as `of_trees` is. Its methods are
+  those of the constructors of the older sum. They follow those of the group, in the
+  order in which the nested types stand in the declaration. With `elim p` alone the
+  list counts as any other payload, and `node` gets no hypothesis.
+- **Computation.** An induction over closed values computes to its methods. For a
+  variable `ts` the equations at `node ts` and `cons (t, ts)` hold by `refl` if the
+  motives give the same type for each element, as above. Else `refl` fails (E38), since
+  the value comes back along a path.
+- **Taking apart.** `kids (node ts)` is `ts` by `refl` for a closed list alone.
+  [PRF.SUM.058](../../.x/tests/evidence/sums/nested.lyr) has the induction that shows
+  it for each list, and PRF.SUM.063 is the refusal without it.
+
+The kernel has no such type. The elaborator adds a sum to the group for each nested one,
+here a list of trees with a `nil` and a `cons` of its own. [nested.lyr](nested.lyr)
+makes these sums, and [nested_maps.lyr](nested_maps.lyr) the functions between
+`list (tree a)` and the new sum with a proof for each way back. So `node` becomes a
+function that takes a list to the new sum first, and an induction of
+[nested_inductions.lyr](nested_inductions.lyr) goes back along these proofs. All of it is
+checked like the terms of a source. Types that the checker prints show the source's
+names, with ` ...` in place of the parameters of a new sum.
+
+This has a price. [trees.lyr](../../../tests/dependent/theorems/trees.lyr) proves a law
+about the map of trees and takes 146,000 of the 191,557
+[records](README.md#diagnostics-and-tests) of a unit. The same proof over a tree and a
+forest that are written as [a group](#groups) takes 69,000.
+
 ## Sums with paths
 
 An alternative can end in a path between two elements of its sum. The circle has a
@@ -270,5 +342,6 @@ mutations](../../../tests/compiler/evidence/mutations.md)
 122 to 188 break each premise of the kernel's rules. The cases of
 [sums](../../.x/tests/evidence/sums/declared.lyr),
 [families](../../.x/tests/evidence/sums/families.lyr),
-[functions](../../.x/tests/evidence/sums/functions.lyr) and
-[groups](../../.x/tests/evidence/sums/groups.lyr) pin what the checker accepts.
+[functions](../../.x/tests/evidence/sums/functions.lyr),
+[groups](../../.x/tests/evidence/sums/groups.lyr) and
+[nested types](../../.x/tests/evidence/sums/nested.lyr) pin what the checker accepts.

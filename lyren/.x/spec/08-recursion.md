@@ -25,9 +25,68 @@ parameters of `result` and to the element type of `array`, whose values own
 what they hold of it, and to that of `future` and `lazy`, whose values
 compute it. `ref`, `mut`, `cell` and the pointer types have none.
 
+## Nested types
+
+A field can have the group in a parameter of an older inductive type, as the list of
+trees in `node (list (tree a))`. The summary of that parameter comes from the
+constructors of the older type. Put the field's argument in place of the parameter and
+check each of them as a constructor of the group. One failure refuses the field, so a
+parameter to the left of an arrow, a function parameter and an abstract type are no
+place for the group. Two negative occurrences do not cancel out.
+
+The group must have its own parameters inside the nested type as well. An index of the
+older type cannot mention the group. In a parameter the group stands as a type alone, so
+a nested type mentions no constructor of the group. A nested type is part of the group
+for recursion, so an induction can have a motive for it and a call into its elements
+descends.
+
+An implementation may translate the declaration to a group with a further type for each
+nested one. Constructors, motives and methods keep the types of the source. The
+translation needs checked functions between a nested type and its stand-in, and checked
+proofs that these are inverse to each other. It adds no reduction to the kernel. A
+nested type that a stage cannot translate is refused, not taken for a regular one.
+
 The [nested inductive design](48-mathematical-foundations.md#nested-inductive-types)
 records the target support and proof obligations for elaborating regular
 nested declarations into checked mutually inductive families.
+
+The [dependent checker](../../compiler/dependent/sums.md#nested-types) does this for its
+[declared sums](12-kernel.md#declared-sums). It declares one more sum s of the group for
+each nested type and gives the kernel terms over that:
+
+```text
+let list := | (a : type u) : type u -> ( | nil | cons (a, list a) )
+let tree := | (a : type u) : type u -> ( | leaf a | node (list (tree a)) )
+
+s a          : type u,  with  nil' : s a  and  cons' : (tree a, s a) -> s a
+node         : list (tree a) -> tree a
+node xs      = node' (to xs)
+to, back     : list (tree a) -> s a,  s a -> list (tree a)
+law xs       : back (to xs) = xs
+law' y       : to (back y) = y
+elim (p, q)  : ∀ (l : ∀ (x : a) -> p (leaf x)) (n : m) (e : q nil) (c : k) -> r
+m            : ∀ (xs : list (tree a)) -> q xs -> p (node xs)
+k            : ∀ (x : (tree a, list (tree a))) -> p x.0 -> q x.1 -> q (cons x)
+r            : (∀ (t : tree a) -> p t, ∀ (xs : list (tree a)) -> q xs)
+```
+
+- The kernel checks s with its group, and to, back and both laws as ordinary inductions.
+  No source can name s, node' or these functions.
+- The types of node, of the motives and of the methods are those of the source.
+- A motive can be about a nested type at the parameters of the group. Its methods are
+  those of the constructors of the older sum. They come behind the methods of the group,
+  in the order in which the nested types occur in the declaration. Without that motive
+  a component of the nested type gives no hypothesis, as for any sum of a group.
+- `elim (p, q) l n e c` at a constructor of closed lists is its method at the source's
+  arguments and at the inductions over the components. At `node xs` and `cons (t, xs)`
+  with a variable xs the same holds by conversion if the motives do not depend on their
+  elements. Else the value comes back along `law xs`, which is no conversion.
+- With `kids : tree a -> list (tree a)` and `kids (node xs) := xs`, `kids (node xs)` is
+  `back (to xs)`. So for a variable xs `kids (node xs) = xs` needs an induction like law.
+- Refused with E58: the group in an index or at other parameters, a nested type that
+  mentions a constructor of the group or an input of its own constructor, one that a later
+  input mentions, and an older sum with [paths](12-kernel.md#sums-with-paths) or with
+  nested types of its own.
 
 ## Inductive computation
 

@@ -23,7 +23,10 @@ Then these hold for the records:
   substitution gives.
 - Each sum is strictly positive, fits its universe and lists its own constructors.
 
-That the records say what the source says is the word of the elaborator alone.
+That the records say what the source says is the word of the elaborator alone. This
+includes [nested types](sums.md#nested-types). The kernel checks the sum that stands for
+`list (tree a)`, the functions to it and back and the proofs that they are inverse. That
+`node` in the source means the function that goes through them is not its question.
 
 ## Code that both halves use
 
@@ -153,6 +156,12 @@ An escaping partial application gets a normal value. A function argument
 can expose a new call in the body, so the checker reduces that step
 immediately. An implicit input, a computed head or a choice of clauses
 also needs the ordinary path. An opaque name has no lambda to open.
+
+An induction over [nested types](sums.md#nested-types) is a function of its methods too.
+Each of them stays in the induction that comes out, so its call leaves no record (32) and
+the kernel checks the method there, in the form that it has behind the functions of
+nested_maps.lyr. A part of a method that this form no longer has was checked by the
+elaborator alone. The calls inside a method keep records of their own.
 
 A prefix belongs only to the head of a call record (32). It never
 enters the language of normal values. The [replay](kernel_calls.lyr) reads

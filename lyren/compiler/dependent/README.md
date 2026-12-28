@@ -52,7 +52,10 @@ unit by hand, give its files in this order to [join.sh](../../../.x/join.sh).
    [univalence.lyr](univalence.lyr) types [ua, glue and unglue](paths.md#equal-types).
 7. [modules.lyr](modules.lyr) reads the [imports](modules.md) of a unit.
    [pairs.lyr](pairs.lyr) types [dependent pairs](pairs.md), structures and projections,
-   then [sums.lyr](sums.lyr) declares [sums](sums.md) and types induction.
+   then [sums.lyr](sums.lyr) declares [sums](sums.md) and types induction. For [nested
+   types](sums.md#nested-types), [nested.lyr](nested.lyr) adds sums to a group,
+   [nested_maps.lyr](nested_maps.lyr) the functions to them and back, and
+   [nested_inductions.lyr](nested_inductions.lyr) the inductions.
    [groups.lyr](groups.lyr) gives the order in which declarations are checked.
 8. [check.lyr](check.lyr), behind `written_rows.lyr`, selects clauses and checks terms.
    [implicits.lyr](implicits.lyr) fills the implicit inputs of a call.
@@ -530,7 +533,7 @@ this check and the [trusted base](trusted.md) for the code that it rests on.
 | 44 | Different numbers of declared inputs |
 | 48 | Usage annotation names no earlier usage parameter, or annotates a level |
 | 49 | Body does not use an input as its written usage requires |
-| 58 | An alternative mentions its sum outside a strictly positive place, as in the input of a function, or at another parameter |
+| 58 | An alternative mentions its sum outside a strictly positive place, as in the input of a function, at another parameter or in a [nested type](sums.md#nested-types) that is refused |
 | 65 | A line in a block at the column of its first token, or at the column of no block |
 
 The [native CLI tests](../../build/tests/diagnostics.lyr) check the four

@@ -38,9 +38,10 @@ Under `lyren/compiler/dependent/`, core consists of `arena.lyr`, `syntax.lyr`,
 `kernel_paths.lyr`, `kernel_sums.lyr`, `higher.lyr`, `kernel_glue.lyr`,
 `kernel_ends.lyr`, `kernel_uses.lyr`, `kernel_calls.lyr`, `calls.lyr`, `uses.lyr`,
 `numbers.lyr`, `paths.lyr`, `univalence.lyr`, `modules.lyr`, `pairs.lyr`, `sums.lyr`,
-`groups.lyr`, `written_rows.lyr`, `check.lyr`, `solutions.lyr`, `implicits.lyr`,
-`signatures.lyr`, `declarations.lyr`, `facts.lyr`, `display_rows.lyr` and `display.lyr`
-in that order. The pass adds `specialize.lyr`.
+`nested.lyr`, `nested_maps.lyr`, `nested_inductions.lyr`, `groups.lyr`,
+`written_rows.lyr`, `check.lyr`, `solutions.lyr`, `implicits.lyr`, `signatures.lyr`,
+`declarations.lyr`, `facts.lyr`, `display_rows.lyr` and `display.lyr` in that order.
+The pass adds `specialize.lyr`.
 
 | Filter | Files in order |
 | --- | --- |

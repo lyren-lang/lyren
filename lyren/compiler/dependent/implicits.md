@@ -138,7 +138,8 @@ signature form a schema, as those of a clause do, so the chapter's `id` can be d
 as `∀ {u : level} -> ∀ {a : type u} -> ∀ (x : a) -> a` with the clause `| (x : a) -> x`.
 Schemas convert binder by binder.
 
-The expected type comes first for a constructor of a [declared sum](sums.md).
+The expected type comes first for a constructor of a [declared sum](sums.md), also for
+one that takes a [nested type](sums.md#nested-types) and is a function for the kernel.
 In `let xs : vec nat (succ zero) := cons (1, nil)` it fixes `a` and `n`, so
 the payload checks against `(nat, vec nat zero)`, the numeral as a `nat` and
 `nil` at `vec nat zero`. Any value whose inputs are all implicit, such as

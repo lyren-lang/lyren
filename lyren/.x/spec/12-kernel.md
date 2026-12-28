@@ -345,7 +345,8 @@ p      : t -> type v
   with the same alternatives.
 - The sum must be [strictly positive](08-recursion.md#inductive-declarations) in each
   payload. This stage takes it as the whole payload, as a component of a pair or as the
-  codomain of a function, and nowhere else. Pairs and functions nest.
+  codomain of a function. Pairs and functions nest. The one other place is the parameter
+  of an older sum, as in [nested types](08-recursion.md#nested-types).
 - A component `f : ∀ (z : e) -> t` gives d the hypothesis `∀ (z : e) -> p (f z)`. At a
   constructor `elim p c d` supplies `| (z : e) -> elim p c d (f z)` for it.
 - A payload lives in the universe of its sum or a smaller one. The motive

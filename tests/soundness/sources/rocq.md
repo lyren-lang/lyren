@@ -13,9 +13,9 @@ hold once it comes.
 
 | Mechanism | There | Here |
 | --- | --- | --- |
-| A sum on the left of an arrow, also behind a definition | the oldest rule | Refused (E58), behind an alias, a parameter, a group and an opaque type: `sum_in_input_by_alias`, `sum_in_result_by_alias`, `sum_in_opaque_type`, `sum_in_parameter`, `sum_twice_negative`, `sum_in_computed_type`, `group_negative` |
+| A sum on the left of an arrow, also behind a definition | the oldest rule | Refused (E58), behind an alias, a parameter, a group and an opaque type: `sum_in_input_by_alias`, `sum_in_result_by_alias`, `sum_in_opaque_type`, `sum_in_parameter`, `nested_sum_below_a_list`, `nested_sum_under_two_arrows`, `sum_twice_negative`, `sum_in_computed_type`, `group_negative` |
 | Parameters that a constructor changes | #11039, #21701, #21797, #22382, #22510, #22645 | A parameter is the same in each occurrence, so nothing is inferred: `parameter_not_uniform`, `group_swaps_parameters` |
-| A sum in a universe below what it holds | #9294, #11039, "two parameters in the same universe level" | The universe is written, and the kernel compares it with each input: `small_sum_holds_a_type`, `parameter_above_its_sum`, `two_parameters_one_level`, `index_above_its_family` |
+| A sum in a universe below what it holds | #9294, #11039, "two parameters in the same universe level" | The universe is written, and the kernel compares it with each input: `small_sum_holds_a_type`, `nested_sum_above_its_universe`, `parameter_above_its_sum`, `two_parameters_one_level`, `index_above_its_family` |
 | Elimination of a sum in `Prop` or `Set` into `Type` | #3211, #15838, #21694, #22933 | Absent: there is no impredicative universe. With one, an elimination from it needs a rule of its own |
 | Definitions inside the type of a constructor | #22378, #22383, #22385, #22387, #22391, #22675 | Absent: an input of a constructor has a type and no value |
 | Records as sums with primitive projections | #4588, #4876, #7909, #9684, #22761, #22941 | Pairs alone have projections, by rules of their own, and a pair is not recursive: `projection_of_other_place`, `pair_swapped` |
