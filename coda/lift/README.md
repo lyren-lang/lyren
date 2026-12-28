@@ -126,7 +126,7 @@ different offset, even when the literal just before the call is valid.
 | The function of programs of S0 that gives [2 to a power](../../lyren/generate/bits.lyr) below 32 as a factor for each bit of it | `shl` of the literal 1. The function takes the power modulo 32, as `shl` does |
 | A function that only [copies](copies.lyr) bytes or words of a value, a turn for each, behind an `F`, from the first one on or from the last one | A way in front of the loop with one `copy`, where both parts lie inside of the value and no turn reads what one before it wrote. Else the loop runs as it is, a trap included |
 | One of the [fourteen functions](#words-of-64-bits) of programs of S0 that compute with the halves of a `u64`, behind an `F` | One instruction for words of 64 bits, with `extend_u`, `shl` by 32 and `or` around its inputs and `wrap` and `shr_u` by 32 behind it. The function has no `enter` and no `leave` |
-| One of the [fourteen functions](#floating-numbers) of programs of S0 that compute one operation on an `f32` or an `f64`, behind an `F` | `from_bits` of both, one instruction, and `bits` if the result is such a number |
+| One of the [fifteen functions](#floating-numbers) of programs of S0 that compute one operation on an `f32` or an `f64`, behind an `F` | `from_bits` of each, one instruction, and `bits` if the result is such a number |
 | A byte that is stored or written | A `check` that it is less than 256 before it |
 | A word of a sum or a list in the arena | `load32` or `store32` |
 | The two bytes at address 0 that count the free bytes for frames | A room of 64,512 bytes, with `enter N` and `leave N` for a frame of N bytes, and `room` where `slack ()` reads them |
@@ -194,15 +194,16 @@ one word at `f32` and two at `f64`:
 | `f32_sum`, `f32_difference`, `f32_product`, `f32_quotient` | `fadd`, `fsub`, `fmul`, `fdiv` |
 | `f32_below`, `f32_equal`, `f32_at_most` | `flt`, `feq`, `fle` |
 | `f64_sum` and so on | The same at `f64` |
+| `f64_root` | `fsqrt` |
 
-Both round to nearest with ties to even, keep subnormal numbers and give the one NaN that
+They round to nearest with ties to even, keep subnormal numbers and give the one NaN that
 [Coda has](../graph/floats.md), so each bit of a result is the same. Such a function goes
-through up to thirty others. [reals.lyr](reals.lyr) has the records of the 47 in question
+through up to thirty others. [reals.lyr](reals.lyr) has the records of the 49 in question
 as texts in the language of [shapes.lyr](shapes.lyr), and a function with one other record
 somewhere stays what it is.
 
 Nobody writes these texts. [write_reals.lyr](write_reals.lyr) makes them from the image of
-a program whose last function calls the fourteen. If C0 or one of the functions changes,
+a program whose last function calls the fifteen. If C0 or one of the functions changes,
 [suite 62](../../tests/compiler/coda/lift/README.md) says so, and this writes them again:
 
 ```sh

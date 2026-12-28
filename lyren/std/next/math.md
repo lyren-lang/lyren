@@ -284,8 +284,8 @@ Allow for one unit.
 
 The digits come from pairs of numbers, see below, and from published methods:
 
-- `sqrt` takes steps of Newton and then tests on which side of the middle between
-  two numbers the root lies. `cbrt` takes steps of Halley and one with a pair.
+- `sqrt` is the operation of the format on one lane, which rounds once. `cbrt` takes
+  steps of Halley and one with a pair.
 - `exp` takes out multiples of the logarithm of 2 in three parts, after Cody and
   Waite, and sums Taylor's series.
 - `sin`, `cos` and `tan` take quarter turns out after Payne and Hanek. That needs
@@ -335,9 +335,9 @@ are zero. There is no infinite pair.
 ## Cost
 
 The functions allocate nothing. A native program does its arithmetic of `f64` in
-software so far. So a call of `sqrt` takes about 25 microseconds, one of `exp` or
-`log` 70 and one of `power` 220, and the fuel of a program ends after some 40,000,
-15,000 or 5,000 of them. The reference evaluator has room for
+software where Coda does not compile it. Then a call of `exp` or `log` takes about 70
+microseconds and one of `power` 220, and the fuel of a program ends after some 15,000 or
+5,000 of them. With Coda, `sqrt` is one instruction of the processor. The reference evaluator has room for
 two hundred calls of `power` in a run and for more of the others.
 
 ## Tests

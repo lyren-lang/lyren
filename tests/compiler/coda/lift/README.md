@@ -64,12 +64,13 @@ lifter has to know a function through all that it calls. The last of seven funct
 differs in one number for the second quotient, so that one stays as it is.
 
 [reals.files](programs/reals.files) joins the runtime of generated programs with
-[reals.lyr](programs/reals.lyr), which computes the fourteen operations on
+[reals.lyr](programs/reals.lyr), which computes the fifteen operations on
 [floating numbers](../../../../coda/lift/README.md#floating-numbers) for each two of 18
 numbers. The sums in [reals.txt](reals.txt) come from a model with exact fractions in Python and not
 from a run. Two more functions differ from the real ones in the order of two inputs and
-in one number of a function that they call. So the module has `from_bits` 28 times, twice
-for each of the fourteen. The suite also writes
+in one number of a function that they call. The root of each number is compared with the
+bits that Python gives for it. So the module has `from_bits` 29 times, once for the root
+and twice for each other one, and `fsqrt` once. The suite also writes
 [the texts of the lifter](../../../../coda/lift/reals.lyr) again and compares them. The
 same numbers go through [a program of a user](../../program/operations.lyr), which runs
 natively.
