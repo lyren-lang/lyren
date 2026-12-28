@@ -1,0 +1,107 @@
+// Lists in the arms of others. The bar that starts a line goes to the list that has its
+// column, so an arm may hold a match without parentheses:
+//
+//   | 0 -> match rest with
+//     | 0 -> 1
+//     | _ -> 2
+//   | _ -> 3
+//
+// The third bar stands further left than the list of the inner match and ends it. Nothing
+// here counts constructors, and no line without a bar in front ends a list. A list whose
+// bars all stand inside a line has no column, but its arms are further right than the bar
+// around them, so that one ends it too.
+//
+// blocks.lyr keeps one list for each block or group. A list in an arm of that one gets an
+// entry of its own, which has the column of the block or group and this mark in byte 8.
+// Whatever compares a line with the steps looks through it.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+// A let adds one to the marks of ungrouped.lyr, and none of them becomes this one.
+let drawn_list := 8
+
+let block_is_list : bytes -> u32 -> bool :=
+  | b entry -> get (b, entry + 8) = drawn_list
+
+let block_is_group : bytes -> u32 -> bool :=
+  | b entry -> match block_is_list b entry with
+    | true  -> false
+    | false -> block_column b entry = 0
+
+// The block or the group that holds the lists from an entry on.
+let block_holding : bytes -> u32 -> u32 :=
+  | b entry -> match block_is_list b entry with
+    | true  -> block_holding b (entry - block_entry_size)
+    | false -> entry
+
+// The entry for a list that opens in the step or the arm of another entry.
+let block_open_list : bytes -> u32 -> u32 :=
+  | b entry -> (
+    let list := match block_listed b entry with
+      | false -> entry
+      | true  -> (
+        let inner := entry + block_entry_size;
+        let _     := block_push b inner (block_column b entry);
+        let _     := put (b, inner + 8, drawn_list);
+        inner
+      );
+    let _ := put (b, list + 9, 1);
+    list
+  )
+
+// A bar at the start of a line goes to the list of its group that has its column,
+// or else to the nearest one, and ends what is open inside.
+let block_sibling : bytes -> u32 -> u32 -> u32 :=
+  | b entry line -> (
+    let owner := block_owner b entry line;
+    match owner with
+      | 0 -> block_nearest b entry line
+      | _ -> (
+        let _ := block_end_lists b owner;
+        block_clause b owner line line
+      )
+  )
+
+// Without a list the bar is an operator.
+let block_nearest : bytes -> u32 -> u32 -> u32 :=
+  | b entry line -> match true with
+    | _ when block_listed b entry   -> (
+      let _ := block_close b entry;
+      block_clause b entry (block_bars b entry) line
+    )
+    | _ when block_is_group b entry -> block_short b (load_word b block_innermost) line
+    | _                             -> block_nearest b (entry - block_entry_size) line
+
+// The list whose bars stand at the column of a line, or zero. Only those that stand
+// further right than the line are left for it, and no list outside of a group is.
+let block_owner : bytes -> u32 -> u32 -> u32 :=
+  | b entry line -> (
+    let bars := block_bars b entry;
+    match get (b, entry + 9) with
+      | 2 when bars = line            -> entry
+      | _ when line = 0               -> 0
+      | 1 when bars < line            -> 0
+      | 2 when bars < line            -> 0
+      | _ when block_is_group b entry -> 0
+      | _                             -> block_owner b (entry - block_entry_size) line
+  )
+
+// End what is open inside an entry. A block that has its parentheses ends with them, and
+// any other list gets the sign that the parser needs.
+let block_end_lists : bytes -> u32 -> u32 :=
+  | b owner -> (
+    let inner := load_word b block_innermost;
+    let last  := token_end b (token_count b - 1);
+    match inner with
+      | _ when inner = owner -> owner
+      | _ when block_listed b inner -> (
+        let _ := block_sign b token_ended last;
+        let _ := block_close b (inner - block_entry_size);
+        block_end_lists b owner
+      )
+      | _ -> (
+        let _ := block_close b (inner - block_entry_size);
+        block_end_lists b owner
+      )
+  )

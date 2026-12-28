@@ -337,3 +337,7 @@ The predicate in the original [guarded slice](cases/guarded_slice/) now
 new input tests for one byte before reading the second, and its repair changes the
 threshold inside the same helper. Keep earlier scores with the original inputs; they
 cannot serve as a baseline for this new case.
+
+The [outer clause](cases/outer_clause/) now misses its column by one space.
+An aligned bar [resumes the outer list](../../lyren/syntax/ungrouped.md#clauses-behind-a-match)
+without parentheses. Earlier scores cover the original input.
