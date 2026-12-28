@@ -164,23 +164,25 @@ differ in bytes, so they stay apart. The literal adapter answers
 `unsupported` for all sixteen, and with `D` the dependent checker stops
 at the `=` of the first field (E31) in R162, P06a and P06b.
 
-[Chapter 2](../../spec/02-language.md#labels-spread-and-assignment)
-supersedes the draft examples R158, R160, R161 and R165 wherever they
-conflict, and three of them do:
+The draft's examples for R158, R161 and R165 broke
+[chapter 2](../../spec/02-language.md#labels-spread-and-assignment). These
+cases have an example in the next dialect instead, and the laws R161 and
+R165 say what chapter 2 does:
 
-| Case | ID | Legacy observation | Current rule |
+| Case | ID | The draft's example | Example now |
 | --- | --- | --- | --- |
-| TYP.PROD.001 | R158 | `()` asks connect for its defaults | A bare `()` remains unit ([chapter 7](../../spec/07-defaults.md#expected-record-type)) |
-| TYP.PROD.004 | R161 | Fields out of declaration order are accepted | Explicit fields follow declaration order |
-| TYP.PROD.010 | R165 | A bare `x` reads as `x = x` | `(x, y)` is positional, with no shorthand |
+| TYP.PROD.001 | R158 | `()` asks connect for its defaults | The labels of one record. A bare `()` remains unit ([chapter 7](../../spec/07-defaults.md#expected-record-type)) |
+| TYP.PROD.004 | R161 | Fields out of declaration order are accepted | The trace of fields in declaration order |
+| TYP.PROD.010 | R165 | A bare `x` reads as `x = x` | A bare `x` for a labeled field is rejected |
 
 R160's anonymous product keeps its observation under the current rules.
-The next checker shows the current side of R161 and R165 on suite 39's
-programs: [ordered](../../../../tests/compiler/defaults/cases/ordered.lyr)
-is accepted, [reversed](../../../../tests/compiler/defaults/cases/reversed.lyr)
+[Programs](../../../../tests/next/rules/products/transcript.txt) show both
+sides of the other three, and suite 39 those of R161 and R165:
+[ordered](../../../../tests/compiler/defaults/cases/ordered.lyr) is
+accepted, [reversed](../../../../tests/compiler/defaults/cases/reversed.lyr)
 is `rejected type@160` and
 [bare_names](../../../../tests/compiler/defaults/cases/bare_names.lyr)
-`rejected type@154`. It also rejects a repeated label in a product
+`rejected type@154`. The next checker also rejects a repeated label in a product
 literal, `let p := (x := u32 1, x := u32 2)`, as `scope@22`, an unknown
 field as `type@91` and a missing required one as `type@66`, and accepts
 `(a := u32 1, b := u32 2)`, so R162, R163, R164 and P06 have controls in
@@ -275,20 +277,17 @@ R058–R060 state what definitional equality may use, a pure
 interpretation of local state, no unfolding of an opaque export and no
 simplifier rule, so they form TYP.CONV. Each source had one ID. The
 literal adapter answers `unsupported` for all twelve, and with `D` the
-dependent checker stops at R056's `| ->` (E31) and R057's effect slash
-(E30).
+dependent checker stops at R056's result type `()` (E31) and R057's
+effect slash (E30).
 
-R056 waits for a decision. Its law, "Infer omitted effects from a body
-even with explicit argument and result types", has the draft infer
-stdout for `let f : int -> unit = | n -> print n`. The next checker's
-[contract](../../../elaborate/README.md) gives "a function type in a
-signature" exactly the effects it names and lets only a clause infer
-them, and chapter 21 does not say which reading holds. On this
-revision, with `noisy` declared `| (x : u32) : u32 / log -> ...`, the
-next checker rejects `let quiet : u32 -> u32 := | (x : u32) -> noisy x`
-as `effect@66` and accepts `let quiet := | (x : u32) : u32 -> noisy x`.
-Until the specification settles it, the case keeps its observation and
-counts as neither covered nor failed.
+The draft's example for R056 inferred stdout for
+`let f : int -> unit = | n -> print n`. The next checker's
+[contract](../../../elaborate/effects.md) gives a function type in a
+signature exactly the effects it names and lets only a clause infer them,
+and [chapter 9](../../spec/09-types.md) says so now. The law and its case
+follow. [effects_of_clause](../../../../tests/next/rules/types/effects_of_clause.lyr)
+and [effects_of_signature](../../../../tests/next/rules/types/effects_of_signature.lyr)
+show both sides.
 
 ## Memory
 

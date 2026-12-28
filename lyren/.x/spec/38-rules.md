@@ -85,7 +85,7 @@ Each ID opens the exact source fixture. The observation opens its expected recor
 | [R053](../tests/effects/handlers/operations.lyr#L26) | [Resolution](rules/05-effects-and-public-contracts.json#L30) | 335 | [trace](../tests/effects/handlers/operations.lyr#L36) |
 | [R054](../tests/effects/handlers/operations.lyr#L41) | [Composition](rules/05-effects-and-public-contracts.json#L36) | 335 | [infer](../tests/effects/handlers/operations.lyr#L51) |
 | [R055](../tests/effects/handlers/operations.lyr#L55) | [Upper bound](rules/05-effects-and-public-contracts.json#L42) | 335 | [check](../tests/effects/handlers/operations.lyr#L65) |
-| [R056](../tests/effects/handlers/operations.lyr#L72) | [Partial signatures](rules/05-effects-and-public-contracts.json#L48) | 335 | [infer](../tests/effects/handlers/operations.lyr#L81) |
+| [R056](../tests/effects/handlers/operations.lyr#L71) | [Partial signatures](rules/05-effects-and-public-contracts.json#L48) | 335 | [infer](../tests/effects/handlers/operations.lyr#L81) |
 | [R057](../tests/effects/handlers/operations.lyr#L86) | [Local mutation](rules/05-effects-and-public-contracts.json#L54) | 336 | [check](../tests/effects/handlers/operations.lyr#L96) |
 | [R058](../tests/types/conversion/conversion.lyr#L11) | [Logical evaluation](rules/05-effects-and-public-contracts.json#L60) | 336 | [prove](../tests/types/conversion/conversion.lyr#L21) |
 | [R059](../tests/types/conversion/conversion.lyr#L26) | [Opacity](rules/05-effects-and-public-contracts.json#L66) | 336 | [check](../tests/types/conversion/conversion.lyr#L36) |
@@ -234,11 +234,11 @@ and [the target cases](../tests/defaults/products.jsonl).
 | [R158](../tests/types/products/labels.lyr#L14) | [Labels](rules/13-labeled-products.json#L6) | 364 | [property](../tests/types/products/labels.lyr#L24) |
 | [R159](../tests/types/products/labels.lyr#L29) | [Construction](rules/13-labeled-products.json#L12) | 364 | [parse](../tests/types/products/labels.lyr#L38) |
 | [R160](../tests/types/products/labels.lyr#L42) | [Lookup](rules/13-labeled-products.json#L18) | 364 | [value](../tests/types/products/labels.lyr#L51) |
-| [R161](../tests/types/products/labels.lyr#L57) | [Evaluation](rules/13-labeled-products.json#L24) | 364 | [trace](../tests/types/products/labels.lyr#L67) |
-| [R162](../tests/types/products/labels.lyr#L71) | [Duplicate](rules/13-labeled-products.json#L30) | 365 | [check](../tests/types/products/labels.lyr#L80) |
-| [R163](../tests/types/products/labels.lyr#L110) | [Unknown](rules/13-labeled-products.json#L36) | 365 | [check](../tests/types/products/labels.lyr#L120) |
-| [R164](../tests/types/products/labels.lyr#L124) | [Missing](rules/13-labeled-products.json#L42) | 365 | [check](../tests/types/products/labels.lyr#L134) |
-| [R165](../tests/types/products/labels.lyr#L139) | [Shorthand](rules/13-labeled-products.json#L48) | 366 | [value](../tests/types/products/labels.lyr#L149) |
+| [R161](../tests/types/products/labels.lyr#L56) | [Evaluation](rules/13-labeled-products.json#L24) | 364 | [trace](../tests/types/products/labels.lyr#L66) |
+| [R162](../tests/types/products/labels.lyr#L70) | [Duplicate](rules/13-labeled-products.json#L30) | 365 | [check](../tests/types/products/labels.lyr#L79) |
+| [R163](../tests/types/products/labels.lyr#L109) | [Unknown](rules/13-labeled-products.json#L36) | 365 | [check](../tests/types/products/labels.lyr#L119) |
+| [R164](../tests/types/products/labels.lyr#L123) | [Missing](rules/13-labeled-products.json#L42) | 365 | [check](../tests/types/products/labels.lyr#L133) |
+| [R165](../tests/types/products/labels.lyr#L138) | [Shorthand](rules/13-labeled-products.json#L48) | 366 | [check](../tests/types/products/labels.lyr#L148) |
 | [R166](../tests/types/products/defaults.lyr#L9) | [Override](rules/13-labeled-products.json#L54) | 366 | [trace](../tests/types/products/defaults.lyr#L19) |
 | [R167](../tests/types/products/defaults.lyr#L24) | [Default effects](rules/13-labeled-products.json#L60) | 366 | [infer](../tests/types/products/defaults.lyr#L34) |
 | [R168](../tests/types/products/defaults.lyr#L38) | [Dependency](rules/13-labeled-products.json#L66) | 367 | [value](../tests/types/products/defaults.lyr#L48) |

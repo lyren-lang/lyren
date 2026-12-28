@@ -128,7 +128,7 @@ An accepted checker verdict alone does not establish runtime cost.
 For records, use the indicated labeled fields. Check each observation independently
 of diagnostic wording. Compare direct and specialized calls after
 erasure, including effect traces and allocations. The [older cases](../../../tests/cases.jsonl) are historical.
-R165 used shorthand. See [explicit fields](../../../tests/compiler/defaults/cases/ordered.lyr)
+R165 has no shorthand. See [explicit fields](../../../tests/compiler/defaults/cases/ordered.lyr)
 and [positional rejection](../../../tests/compiler/defaults/cases/bare_names.lyr).
 
 ### Values at module scope

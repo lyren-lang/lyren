@@ -95,18 +95,14 @@ counts as run by models only. A model computes a value, so its case stands
 on the accepting side.
 
 The [document runner](../tests/compiler/document/shards.lyr) prints the line of
-numbers over the table and holds two bounds for it: how many rules at least run
-on both sides, and how many at most have nothing. Changes that add evidence need
-no new number. When one fails there, a rule lost evidence, so look for the reason
-before you move a bound.
+numbers over the table and holds a bound for it, how many rules at least run on
+both sides. Changes that add evidence need no new number. When it fails there, a
+rule lost evidence, so look for the reason before you move the bound. No rule may
+have nothing, so a new rule comes with a case or a program that names it.
 Many rules state a value or an order and forbid nothing, so they keep an
 empty cell for good. [rules.txt](../tests/compiler/document/rules.txt) holds
 evidence of every kind for an index of its own, and
 [rules.out](../tests/compiler/document/rules.out) the page for it.
-
-No case may name R158, R161 or R165. Chapter 2 supersedes these examples of the
-draft, see [Labels](../lyren/.x/runner/legacy/slices.md#labels). R056 waits for
-a [decision](../lyren/.x/runner/legacy/slices.md#effects).
 
 ## CI report driver
 

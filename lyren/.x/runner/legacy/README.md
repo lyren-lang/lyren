@@ -6,7 +6,9 @@ families U, X, T, I, N, C and F. Its cases move into the families of
 [lyren/.x/tests](../../tests/README.md) by language concept, one slice
 at a time. A moved case keeps every legacy ID that named its source, the
 source bytes and the observation that
-[tests/cases.jsonl](../../../../tests/cases.jsonl) gave it.
+[tests/cases.jsonl](../../../../tests/cases.jsonl) gave it. Only the examples
+of [R158, R161, R165](slices.md#labels) and [R056](slices.md#effects) are new,
+since those of the draft broke the current rules.
 
 | Family | Shards | Legacy IDs |
 | --- | --- | --- |

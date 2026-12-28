@@ -403,8 +403,8 @@ Write both sides even when they have the same spelling. In expressions
 `(x := x, y := y)` reads two values. In a pattern it binds two names.
 `(x, y)` is always positional. Neither `:x` nor `x :=` abbreviates
 `x := x`. A missing right side remains incomplete during editing.
-These rules supersede the draft call, reordering and shorthand examples
-R158, R160, R161 and R165 wherever they conflict.
+R158, R161 and R165 state this with an example each. The field access of
+R160 needs no expected type, so its fields may stand in any order.
 
 A leading `..` at a component spreads a value. Positional spread preserves order. Named spread retains labels and order. Check the resulting sequence after resolving overrides. An override replaces its original slot, and still runs where the source has it. Allow one explicit override, require resolution of competing sources and preserve unused owned fields in the source where partial moves are legal. Spread cannot expose hidden representation. Recompute dependent implicit fields from the replacement. A spread field already present is not a missing default.
 
