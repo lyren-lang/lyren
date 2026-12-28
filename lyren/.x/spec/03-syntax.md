@@ -124,10 +124,12 @@ let count :=
    at the column of a block around it or, for the `let` of the next
    declaration, at column 0.
 3. A line that starts with `|`, `|>` or a closing sign always continues. A bar
-   goes to the list that [chapter 5](05-bars.md#parsing) gives it to and ends
-   the blocks that opened in the arm before it. So an inner match keeps its
-   parentheses when an arm of an outer match follows. A bar inside a line ends
-   no block.
+   that starts a line goes to the innermost list whose bars stand at its column.
+   It ends the lists and the blocks that opened further right in the arm before
+   it, so an inner match needs no parentheses when an arm of an outer match
+   follows. No constructors are counted. If no list has the column, the bar goes
+   to the list that [chapter 5](05-bars.md#parsing) gives it to. A bar inside a
+   line ends nothing.
 4. A bar, `|>` and the body of an arm start no line further left than what they
    continue, also where no block is open. The first bar of a list that starts a
    line sets the column of the list, and its later bars stand there or further
@@ -174,6 +176,18 @@ let main : () -> u32 :=
 The explicit form stays, for one line as in `(line a b; line 33 10)` and for
 generated code. A semicolon belongs to the innermost parentheses. In a block
 without them it is an error.
+
+The last bar below has the column of the bar in front of `0 -> match`, so it ends the
+inner match:
+
+```text
+let weight :=
+  | (n limit : u32) -> match n with
+    | 0 -> match limit with
+      | 0 -> 1
+      | _ -> 2
+    | _ -> 3
+```
 
 A step can hold a block, continue on deeper lines and end in a pipe:
 
@@ -249,14 +263,25 @@ A block ends with its value, so its last step is no `let`.
 ```text
     match total with
       | 0 -> match rest with
-        | 0 -> 1
-        | _ -> 2
+      | 0 -> 1
+      | _ -> 2
       | _ -> 3
 ```
 
-By chapter 5 the last arm belongs to the inner match, although it looks like
-one of the outer match. It stands further left than the inner list, which is an
-error. Parentheses around the inner match give the arm to the outer one.
+By chapter 5 all of these arms belong to the inner match, and they stand no further
+right than the arm around it, which is an error. Either indent the two arms
+of the inner match, or write parentheses around it.
+
+```text
+    match total with
+      | 0 -> match rest with
+        | 0 -> 1
+       | _ -> 2
+      | _ -> 3
+```
+
+The third bar stands left of the inner list and right of the outer one. It has the
+column of neither, so it is an error, and the arm stays in the inner match.
 
 ```text
     match total with

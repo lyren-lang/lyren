@@ -4,12 +4,12 @@
 
 The next dialect keeps infix `|`. A clause body reserves a bare bar at
 its own delimiter depth for the next clause. Apply the same rule to
-match arms, functions and anonymous callbacks. Neither a newline nor
-indentation closes a clause. The [layout of
-sequences](03-syntax.md#layout-of-sequences) leaves the bars to this rule: a
-bar that starts a line ends the blocks inside the arm before it. If the bar
-stands further left than the list that it goes to, that is an error, and the
-clause stays in the list. S0 keeps its own parser.
+match arms, functions and anonymous callbacks. Inside a line only a delimiter
+closes a list. By the [layout of sequences](03-syntax.md#layout-of-sequences) a
+bar that starts a line at the column of an outer list ends the lists and blocks
+inside the arm before it. If the bar stands further left than the list that it
+goes to, that is an error, and the clause stays in the list. S0 keeps its own
+parser, which counts constructors.
 
 ```lyren
 let combine :=
@@ -36,9 +36,10 @@ let mask :=
    The guard before an arrow is a separate expression slot. In a valid
    guard an infix bar can occur there as in a match subject.
 4. An ungrouped nested clause list owns all following sibling bars until
-   its enclosing expression ends. To resume an outer list, close a group
-   around the inner match or callback first. Never count constructors
-   or consult exhaustiveness. A semicolon sequences outside the match.
+   its enclosing expression ends or a line starts with a bar of an outer list. To
+   resume an outer list inside a line, close a group around the inner match or
+   callback first. Never count constructors or consult exhaustiveness. A
+   semicolon sequences outside the match.
 5. Outside clause bodies ordinary infix syntax applies. Preserve a
    neutral infix node for `(a | b)` until elaboration distinguishes a sum
    from bitwise OR. Both readings share a parse tree and precedence.

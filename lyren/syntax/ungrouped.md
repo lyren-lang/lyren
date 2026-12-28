@@ -95,41 +95,29 @@ and 24 tell of something else, half of them at the `;` behind an update.
 
 ## Clauses behind a match
 
-A `match` without parentheses takes each bar on the lines below it. So the next clause of
-a function is one more arm if the clause above it is such a `match`:
+A bar that starts a line goes to the list whose bars have its column, by rule 4 of
+[chapter 5](../.x/spec/05-bars.md). So the clauses of a function go on behind a `match`
+without parentheses:
 
 ```text
 $ printf 'Tlet f :=\n  | 0 b -> match b with\n    | _ -> 1\n  | _ _ -> 2' | syntax
-recovered
-(unit (let f (clauses (clause (0 b) (match b (clauses (clause (_) 1) (error | (clause (_ _) 2))))))))
+parsed
+(unit (let f (clauses (clause (0 b) (match b (clauses (clause (_) 1)))) (clause (_ _) 2))))
 ```
 
-The error is the bar, which starts further left than the arms. Its message used to give
-their column first, and moving the clause there never helped. Now
-[outer_arms.lyr](../lsp/outer_arms.lyr) of the language server says whose clause it is:
-`This clause of f reads as an arm of match b, since no parentheses end it. Write ( in front
-of that match and ) above this line`.
+A bar at the column of no list stays in the `match` above it, as an error. The message of
+the language server gives the two columns that can be meant: `This bar stands at the column
+of no list. Start it at column 5 for an arm of match b, or at column 3 for a clause of f`.
 
-A `loop ... with` is an application with a list of clauses, so the same holds for the
-clause behind it. The message calls it a clause of the loop and shows the state that it
-starts with: `This clause of count reads as a clause of loop (u32 0), since no parentheses
-end it. Write ( in front of that loop and ) above this line`. A loop inside an arm of a
-`match` has the arm of that `match` behind it in the same way.
-
-- The bar goes on with the list around the `match` whose bars have its column, or else with
-  a function that takes as many inputs. One pattern is no clause of a function with several
-  inputs. The written type counts them, or a clause that cannot be a constructor with what
-  it holds, as `some n` can.
-- With several matches inside of each other the outermost one below that list needs the
-  parentheses. A `match` on several lines or over 48 bytes is `the match above`.
+- The second column is the one of the lists around the `match` that is nearest to the bar.
+  Lists outside of the brackets around the bar do not count, and neither do lists whose
+  bars all stand inside of a line.
+- The same rule applies after a `loop ... with`. The message names the loop and
+  shows its initial state, including all arguments of an application.
+- A `match` or `loop` on several lines or over 48 bytes is `a match` or `a loop`.
 - If the first arm of a `match` starts no further right than the bar in front of it, all of
   its arms have to move. The message says so and gives the column.
 - The message has no line number: a unit has the files that it imports in front.
 
-There are 41 places in this repository where the parentheses of such a `match` can go away
-and leave this error. Each message was followed to the letter there, and in 1,200 small
-programs that lost all such pairs, one after the other. The checker accepts the 41 and
-1,191 of the programs again. The other 9 pass the 32 levels of the parser, since each
-clause is one level further in, and tell only of that.
-
-[outer.lyr](../../tests/next/groups/outer.lyr) holds the forms.
+[lists.txt](../../tests/compiler/syntax/lists.txt) has the trees of nested lists, and
+[outer.lyr](../../tests/next/groups/outer.lyr) the messages.

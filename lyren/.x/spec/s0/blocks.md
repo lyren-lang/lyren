@@ -75,12 +75,12 @@ count. Comments and blank lines have no column.
 
 The lexer of C0 writes the signs that a block leaves out, so everything behind
 it reads the explicit form. It compares columns only in a block. The next
-dialect refuses three layouts that S0 takes:
+dialect refuses two layouts that S0 takes:
 
 - A bar, a pipe or the body of an arm may stand further left than what it goes
-  on with. The bar still belongs to the match to which the signs give it.
-- An arm of an outer match may follow a match without parentheses if that match
-  ends a block of two steps or more.
+  on with. The next dialect gives a bar to the list that has its column, see
+  [chapter 5](../05-bars.md). S0 counts the arms of a match and never looks at
+  the column, so there a bar may stand at the column of no list.
 - A tab in front of the first token of a line makes the line go on with the step
   above it. Indent with spaces.
 

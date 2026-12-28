@@ -4,12 +4,14 @@
 //
 //   twin    a source that is its own layout, then the same with signs
 //   laid    a source, the same with signs, then the layout of the first
+//   read    a source that is its own layout, then its tree
+//   moved   a source, its tree, then its layout
 //   broken  a source that must recover, then its tree
 //
-// A source must give the tree of its explicit form, with LF and with CRLF, and
-// its layout must keep that tree and lay out to itself. The summary counts the
-// cases of both kinds, and the runner compares it with the lines that start
-// them.
+// A source must give its tree or the one of its explicit form, with LF and with
+// CRLF, and its layout must keep that tree and lay out to itself. The summary counts
+// the sources that parse and those that recover, and the runner compares it with
+// the lines that start them.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(read)
@@ -21,9 +23,13 @@ let main : u32 -> u32 :=
     let all    := rewrite_exact buffer (blocks_read buffer 0);
     let b      := alloc syntax_parse_size;
     let out    := alloc 8192;
-    let _      := blocks_tabs  b out;
-    let _      := blocks_holes b out;
-    let _      := blocks_far   b out;
+    // The lexer can still put ^^ in an arm before a synthetic list end.
+    let _ := match token_ended = token_xor with
+      | true  -> check_fail "lists" "list end aliases xor"
+      | false -> 0;
+    let _ := blocks_tabs  b out;
+    let _ := blocks_holes b out;
+    let _ := blocks_far   b out;
     let (complete, recovered) := blocks_cases b out all 0 0 0;
     let _ := check_put "blocks: ";
     let _ := check_count complete;
@@ -44,8 +50,8 @@ let blocks_read : bytes -> u32 -> u32 :=
       )
   )
 
-// Only spaces indent the lines that a block compares, those of bars included.
-// Outside a block a bar behind a tab stays one.
+// Only spaces indent the lines that a block compares, those of bars included. So it is
+// with a list in the arm of another. Outside of both a bar behind a tab stays one.
 let blocks_tabs : bytes -> bytes -> u32 :=
   | b out -> (
     let value  := parsed_tree "tab" b out "let f :=\n\ta\n" recovers observe_spelled;
@@ -58,8 +64,12 @@ let blocks_tabs : bytes -> bytes -> u32 :=
     let whole  := "(clauses (clause (x) (group (seq a ";
     let last   := "(match b (clauses (error | (clause (y) c))))))))";
     let _      := check_text "tab" bar (check_join whole last);
-    let list   := "let f :=\n\t| 0 -> a\n\t| _ -> b\n";
-    let free   := parsed_tree "tab" b out list parses observe_spelled;
+    let inner  := "match a with\n\t| 0 -> match b with\n\t\t| 1 -> c\n";
+    let nested := parsed_tree "tab" b out inner recovers observe_spelled;
+    let lost   := "(match b (clauses (error | (clause (1) c)))))))";
+    let _ := check_text "tab" nested (check_join "(match a (clauses (clause (0) " lost);
+    let list := "let f :=\n\t| 0 -> a\n\t| _ -> b\n";
+    let free := parsed_tree "tab" b out list parses observe_spelled;
     check_text "tab" free "(unit (let f (clauses (clause (0) a) (clause (_) b))))"
   )
 
@@ -102,6 +112,8 @@ let blocks_spaces : bytes -> u32 -> u32 -> u32 :=
 let blocks_kind := (
   | twin
   | laid
+  | read_as
+  | moved
   | broken
 )
 
@@ -118,17 +130,27 @@ let blocks_cases : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
       let end    := blocks_end  all second;
       let other  := blocks_cut all second end;
       match blocks_kind_of name with
-        | twin   -> (
+        | twin    -> (
           let _ := blocks_twin name b out source other source;
           blocks_cases b out all end (complete + 1) recovered
         )
-        | laid   -> (
+        | laid    -> (
           let third := blocks_next all end;
           let last  := blocks_end  all third;
           let _     := blocks_twin name b out source other (blocks_cut all third last);
           blocks_cases b out all last (complete + 1) recovered
         )
-        | broken -> (
+        | read_as -> (
+          let _ := blocks_read_as name b out source other source;
+          blocks_cases b out all end (complete + 1) recovered
+        )
+        | moved   -> (
+          let third := blocks_next all end;
+          let last  := blocks_end  all third;
+          let _ := blocks_read_as name b out source other (blocks_cut all third last);
+          blocks_cases b out all last (complete + 1) recovered
+        )
+        | broken  -> (
           let seen := parsed_tree name b out source recovers observe_located;
           let _    := check_text name seen (blocks_cut other 0 (size other - 1));
           blocks_cases b out all end complete (recovered + 1)
@@ -167,6 +189,8 @@ let blocks_kind_of : bytes -> blocks_kind :=
   | name -> match get (name, 0) with
     | 116 -> twin
     | 108 -> laid
+    | 114 -> read_as
+    | 109 -> moved
     | 98  -> broken
     | _   -> (
       let _ := check_fail name "unknown case";
@@ -175,7 +199,17 @@ let blocks_kind_of : bytes -> blocks_kind :=
 
 let blocks_twin : bytes -> bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
   | name b out source signs written -> (
-    let want := parsed_tree name b out signs  parses observe_spelled;
+    let want := parsed_tree name b out signs parses observe_spelled;
+    blocks_same name b out source want written
+  )
+
+// A tree in the table ends its line, as the parts around it do.
+let blocks_read_as : bytes -> bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
+  | name b out source tree written ->
+    blocks_same name b out source (blocks_cut tree 0 (size tree - 1)) written
+
+let blocks_same : bytes -> bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
+  | name b out source want written -> (
     let seen := parsed_tree name b out source parses observe_spelled;
     let _    := check_text name seen want;
     let _    := format_same name (format_of name b out source) written;

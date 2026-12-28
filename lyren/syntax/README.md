@@ -8,7 +8,7 @@ Join sources in order with [join.sh](../../.x/join.sh) and append [main.lyr](mai
 2. [tokens.lyr](tokens.lyr): token kinds/table, failure/depth registers, limits (parser only).
 3. [reorder.lyr](reorder.lyr), [lexer.lyr](lexer.lyr), [multiline.lyr](multiline.lyr): UTF-8 decoding, bidi controls, tokenization, multiline strings.
 4. [names.lyr](names.lyr), [composed.lyr](composed.lyr): identifiers, reserved glyphs, scalars, and decomposition for the [checker](../elaborate/names.md).
-5. [blocks.lyr](blocks.lyr): inserts implicit [block](#blocks) tokens.
+5. [blocks.lyr](blocks.lyr): inserts implicit [block](#blocks) tokens. [lists.lyr](lists.lyr) ends inner lists at an outer bar.
 6. [kinds.lyr](kinds.lyr), [expressions.lyr](expressions.lyr), [groups.lyr](groups.lyr), [clauses.lyr](clauses.lyr), [loops.lyr](loops.lyr): node kinds/builders/budgets, operands, groups, effect rows, clauses, matches, loops, declarations.
 7. [output.lyr](output.lyr), [observe.lyr](observe.lyr) (optional; S-expression printer), [layout.lyr](layout.lyr), [writer.lyr](writer.lyr), [declarations.lyr](declarations.lyr) (preserves unparsed decls). [reread.lyr](reread.md) maintains trees across edits.
 
@@ -82,7 +82,8 @@ sum         = ("|" atom* [":" result])+      -- first ends at | or )
 1. Clause bodies stop at bare `|` before checking infix precedence (`| x -> f x + n | y -> 2` has two clauses).
 2. Groups reset the bar stop (`(x | y)` is infix; `(| y -> (x | y))` sets an inner stop).
 3. Match subjects, guards, and result types are slots ended by `with`/`->`; bare `|` is infix in subjects/guards but ends result types (`| x : (nat | string) -> x`).
-4. Ungrouped clause lists own following bars until ended by a group boundary or `;`.
+4. A line-leading bar at an outer list’s column resumes that list within the same group.
+   Inside a line, only a group boundary or `;` ends the list.
 5. Bodies never start with a clause list (`| x -> | y -> 1` leaves the first body missing).
 6. Clause headers are flat sequences of atoms/selections (`shapes.line`); elaboration distinguishes constructors from parameters.
 7. [Usage](../.x/spec/04-typed-clauses.md#usage-annotations) `x @ q` binds tighter than application (only `0`, `1`, names, or `(q)`; legacy `(0 x : a)` errors on `0`, while `u8 3` still applies).

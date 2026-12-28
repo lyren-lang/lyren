@@ -9,7 +9,8 @@
 //
 //   0   column of the steps, zero for a group and the declarations
 //   4   token row of the first step
-//   8   one once the block has its parenthesis, and more for ungrouped.lyr
+//   8   one once the block has its parenthesis, and more for ungrouped.lyr and
+//       lists.lyr
 //   9   one while the step holds an open clause list, two once a bar of the
 //       list started a line
 //   10  the head that the step is in the middle of
@@ -286,7 +287,7 @@ let block_continues : u32 -> bool :=
 // Any other line that ended a block has lost its place.
 let block_align : bytes -> u32 -> u32 -> block_place -> block_place :=
   | b kind column ended -> (
-    let entry := load_word b block_innermost;
+    let entry := block_holding b (load_word b block_innermost);
     let own   := block_column b entry;
     match own with
       | 0 -> match kind with
@@ -320,6 +321,7 @@ let block_begin : bytes -> u32 -> u32 -> u32 -> block_place :=
 
 let block_next : bytes -> u32 -> u32 :=
   | b entry -> (
+    let _ := store_word b block_innermost entry;
     let _ := match get (b, entry + 8) with
       | 0 -> block_draw b entry
       | _ -> 0;
@@ -366,7 +368,7 @@ let block_before : bytes -> u32 :=
 let block_unclosed : bytes -> u32 -> bool :=
   | b entry -> match entry with
     | _ when load_word b block_innermost < entry -> false
-    | _ when block_column b entry = 0 -> (
+    | _ when block_is_group b entry -> (
       let opening := token_start b (load_word b (entry + 4));
       match opening < load_word b block_repaired with
         | true  -> false
@@ -375,7 +377,7 @@ let block_unclosed : bytes -> u32 -> bool :=
           true
         )
     )
-    | _                               -> block_unclosed b (entry + block_entry_size)
+    | _                             -> block_unclosed b (entry + block_entry_size)
 
 // A let that starts a step or an element of a sequence binds a local name, and so
 // does one inside a group further right than column 0, which lacks its separator.
@@ -461,9 +463,9 @@ let block_bar : bytes -> u32 -> u32 -> u32 :=
   | b entry line -> (
     match line with
       | _ when block_lists (block_before b)     -> (
-        let margin := block_margin b entry;
-        let _      := put (b, entry + 9, 1);
-        block_clause b entry margin line
+        let margin := block_margin    b entry;
+        let list   := block_open_list b entry;
+        block_clause b list margin line
       )
       | _ when block_head b entry = head_clause -> 0
       | _ when 0 < block_head b entry -> block_short b entry line
@@ -483,17 +485,6 @@ let block_lists : u32 -> bool :=
     | 91  -> true
     | 123 -> true
     | _   -> false
-
-// A bar at the start of a line goes to the nearest open list of its group and
-// ends the blocks inside it. Without a list it is an operator.
-let block_sibling : bytes -> u32 -> u32 -> u32 :=
-  | b entry line -> match block_column b entry with
-    | _ when block_listed b entry -> (
-      let _ := block_close b entry;
-      block_clause b entry (block_bars b entry) line
-    )
-    | 0 -> block_short b (load_word b block_innermost) line
-    | _ -> block_sibling b (entry - block_entry_size) line
 
 // The bar of a clause in the list of an entry. The first one that starts a
 // line sets the column of the list. One left of the margin sets it again, so
@@ -519,13 +510,13 @@ let block_clause : bytes -> u32 -> u32 -> u32 -> u32 :=
 let block_short : bytes -> u32 -> u32 -> u32 :=
   | b entry line -> block_reach b entry (block_margin b entry) line
 
-// Behind a tab a line has no column. Only a block compares it.
+// Behind a tab a line has no column. Only a block and a list in an arm compare it.
 let block_reach : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b entry margin line -> match line with
     | 0 -> 0
-    | _ when block_tab < line -> match block_column b entry with
-      | 0 -> 0
-      | _ -> margin_unknown
+    | _ when block_tab < line -> match block_is_group b entry with
+      | true  -> 0
+      | false -> margin_unknown
     | _ when line < margin    -> block_least margin
     | _                       -> 0
 
@@ -577,9 +568,9 @@ let block_clear : bytes -> u32 -> u32 :=
 
 // The entry of the group around a block, or of the declarations.
 let block_group : bytes -> u32 -> u32 :=
-  | b entry -> match block_column b entry with
-    | 0 -> entry
-    | _ -> block_group b (entry - block_entry_size)
+  | b entry -> match block_is_group b entry with
+    | true  -> entry
+    | false -> block_group b (entry - block_entry_size)
 
 let block_push : bytes -> u32 -> u32 -> u32 :=
   | b entry column -> (
@@ -603,6 +594,7 @@ let block_close : bytes -> u32 -> u32 :=
         let _    := match get (b, inner + 8) with
           | 0 when block_column b inner = 0 -> block_sign b token_unclosed last
           | 0 -> 0
+          | 8 -> 0
           | _ -> block_sign b 41 (block_tail b last last (block_column b inner));
         let _ := store_word b block_innermost (inner - block_entry_size);
         block_close b entry
