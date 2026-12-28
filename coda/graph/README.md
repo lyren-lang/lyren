@@ -300,15 +300,14 @@ size` and ends with status 1. Checking takes at most 28,000 units for each one o
 Only a text with much white space, or with very long names in most calls, can still spend
 the budget. None of this is a verdict about a module.
 
-The largest tool of this repository is the [generator](../../lyren/generate/README.md).
-In December 2026 its image had 249,693 records. The module took 532,000 cells and
-808,000 units of work, and 642,000 and 992,000 after the passes. The longest image that
-[C0](../../lyren/bootstrap/b0/README.md#length) writes has 557,056 records. With the same
-shares that is a module of 1,430,000 cells and 2,220,000 units, so the reader and the
-verifier take any program of C0 that looks like this one. The
-[optimizer](#size-of-a-request) takes less, since it does more for each unit. A lowerer
-can take [several runs](../machine/README.md#several-runs), but each of them reads the whole
-module.
+The largest tool of this repository is the [generator](../../lyren/generate/README.md). In
+December 2026 its image had 249,693 records. The module took 532,000 cells and 808,000 units
+of work, and 642,000 and 992,000 after the passes. The longest image that
+[C0](../../lyren/bootstrap/b0/README.md#length) writes has 557,056 records. With the same shares
+that is a module of 1,430,000 cells and 2,220,000 units, so the reader and the verifier take any
+program of C0 that looks like this one. The [optimizer](#size-of-a-request) takes less, since
+it does more for each unit. A lowerer can take [several runs](../machine/README.md#several-runs),
+but each of them reads the whole module.
 
 ## Run a module
 
@@ -376,10 +375,9 @@ spent. A run has 3,000,000 steps less two for each unit of work for the module.
 
 ## Compile a module
 
-[compile_main.lyr](compile_main.lyr) verifies a module and writes it as
-WebAssembly. The output exports the same names and uses functions with
-several results and the tail calls of WebAssembly 3. A module without
-imports, memory or actions has no imports, no memory and no globals here either.
+[compile_main.lyr](compile_main.lyr) verifies a module and writes it as WebAssembly. The
+output exports the same names and uses functions with several results and the tail calls of
+WebAssembly 3. A module without imports, memory or actions has none of them here either.
 
 Compile [the loop](#wire-v2) to a module that exports `sum`.
 
@@ -404,54 +402,50 @@ Actions and charges add only the WebAssembly sections that a module needs:
   `memory.copy` and `memory.fill`, which check before they write.
 - [Start data](data.md) becomes a data section with an active segment for each of its
   own. An engine can have a limit for their number, such as 100,000.
-- `check` runs `unreachable` inside an `if` behind the opposite of its test.
+- `check` leads to an `unreachable` for the opposite of its test. The engine makes
+  [some of them itself](webassembly.md#checks-that-the-engine-makes).
 - `read` and `write` import `env.read: () -> i32` and `env.write: (i32) -> ()`
   only when used, shifting every defined function index in calls, tail calls
   and exports by the number of imports. `write` masks its operand to its low
   byte before calling `env.write`.
 - [Imports](imports.md#in-webassembly) from `"wasm"` stand behind these two. The exports of
   such a module keep the rules of a library.
-- `room`, `enter` and `leave` use a mutable `i32` global initialized to the
-  module's `room` value. `enter n` checks with `i32.lt_u` and traps on
-  shortage before subtracting `n`; `leave n` adds `n` modulo 2^32.
-- `spend` uses a mutable `i64` budget global initialized to 4,294,967,295
-  and a mutable `i32` global exported as `__coda_trap_code` initialized to
-  0. When fewer than `n` units remain (`i64.lt_u`), `spend n` leaves the
-  budget unchanged, sets `__coda_trap_code` to 20 and executes
-  `unreachable`, since WebAssembly has no distinct *exhausted* stop. A host
-  can inspect `__coda_trap_code` after a trap to distinguish exhaustion from
-  a trap.
+- What is left of the room is [an input of the functions](webassembly.md#room) that ask
+  for it, or else a mutable `i32` global. `enter n` checks with `i32.lt_u`.
+- `spend` uses a mutable `i64` global that starts with the budget of 4,294,967,295 and a
+  mutable `i32` global exported as `__coda_trap_code`. When fewer than `n` units remain
+  (`i64.lt_u`), it leaves the budget, sets that code to 20 and executes `unreachable`, since
+  WebAssembly has no distinct *exhausted* stop. So a host can tell the two apart.
 
-WebAssembly has no jump to any place, so [shape.lyr](shape.lyr) finds a
-nesting for the blocks. A block that several forward edges reach is a join.
-It stands behind a `block` inside of the block that dominates it, and an
-edge to it leaves that `block`. A block with an edge from behind opens a
-`loop`. Every other block has one edge to it and stands in place of that
-edge. A block that no path reaches is left out.
+WebAssembly has no jump to any place, so [shape.lyr](shape.lyr) finds a nesting for the
+blocks. A block that several forward edges reach is a join. It stands behind a `block` inside
+of the block that dominates it, and an edge to it leaves that `block`. A block with an edge
+from behind opens a `loop`. Every other block has one edge to it and stands in its place.
+A block that no path reaches is left out.
 
-A module that the verifier refuses gets the same line here. A valid one can still be more
-than this compiler does. Then it prints one of these lines and ends with status 1. This is
-no verdict about the module, and the interpreter runs it.
+A module that the verifier refuses gets the same line here. A valid one can still be more than
+this compiler does. Then it prints one of these lines and ends with status 1. This is no
+verdict about the module, and the interpreter runs it.
 
 | Answer | Reason |
 | --- | --- |
 | `unsupported imports` | The module has an [import](imports.md) that does not come from `"wasm"` |
 | `unsupported instruction` | The module uses `send`, `stop`, `spawn` or `join` |
 | `unsupported loop with two entries` | A loop can be entered at two blocks, so no nesting has its shape |
-| `unsupported size` | The [work](#refusals) for the module and one unit for every 200 bytes of start data are more than 1,600,000 (`compile_wasi`: 85,000), there is more [start data](data.md) than fits, or its types, imports, table, memory, globals, exports and code take more than 1,048,576 bytes |
+| `unsupported size` | The [work](#refusals) for the module and one unit for every 200 bytes of start data are more than 1,600,000 (`compile_wasi`: 520,000), there is more [start data](data.md) than fits, or its types, imports, table, memory, globals, exports and code take more than 1,048,576 bytes |
 
 A WebAssembly engine has its own limit for the depth of calls and for memory size. Where
 the interpreter says `inconclusive room`, an engine traps or stops at another depth.
 
 [wasi_main.lyr](wasi_main.lyr) (`//coda/graph:compile_wasi`) compiles a module
 with an exported `main : () -> ()` to a WASI Preview 1 command module. It
-exports `_start`, `memory` and the module's exports, imports `fd_read` and
-`fd_write` when used, binds the F0 `["start", ...]` [services](imports.md#services-of-the-process),
-and places a private scratch page at `M * 65536` with bounds checks when user memory is
-present. A module with imports lets an adapter add 15 pages for its stack. It refuses
-`unsupported missing main`, `unsupported main signature` or `unsupported memory export`, and
-requires WASI Preview 1 for any `"wasm"` [import](imports.md#in-webassembly). A
-[component](../component/README.md) needs no adapter.
+exports `_start`, `memory` and the module's exports, imports `fd_read` and `fd_write` when
+used, and binds the F0 `["start", ...]` [services](imports.md#services-of-the-process), which
+[need a page](webassembly.md#what-a-host-needs-in-the-memory) of their own. With the line
+`adapter` in front of the module an adapter can add 15 pages. It refuses `unsupported missing
+main`, `unsupported main signature` or `unsupported memory export`, and requires WASI Preview 1
+for any `"wasm"` [import](imports.md#in-webassembly). A [component](../component/README.md)
+needs no adapter.
 
 ## Optimize a module
 

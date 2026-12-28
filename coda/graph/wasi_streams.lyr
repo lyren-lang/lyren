@@ -1,0 +1,121 @@
+// The functions for `read` and `write` in a command of WASI Preview 1. Each passes one byte
+// through `fd_read` or `fd_write`.
+//
+// The host finds what it needs in the memory of the module, and nothing there is free. So a
+// call borrows the first sixteen bytes and gives them back before anything else runs:
+//
+//   0   the address of the byte, which is 12
+//   4   the number of bytes, which is 1
+//   8   how many bytes the host has passed
+//   12  the byte
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.binary
+
+let env.package.graph.binary.(get_local, set_local, trap_if)
+
+// The function FD_READ answers for the input 0. The result is the byte, or -1 at the end
+// and after an error.
+let {pub} read_body : bytes -> u32 -> u32 -> u32 :=
+  | b fd_read to -> (
+    let failed := 2;
+    let result := 3;
+    binary.byte b 2 to
+      |> locals b 2 126
+      |> locals b 2 127
+      |> borrow b 0
+      |> exchange  b 0 fd_read
+      |> set_local b failed
+      |> literal   b 0
+      |> memory    b 45 12
+      |> set_local b result
+      |> missed    b failed
+      |> set_local b failed
+      |> give_back b 0
+      |> get_local b result
+      |> literal   b 127
+      |> get_local b failed
+      |> binary.byte b 69
+      |> binary.byte b 27
+      |> binary.byte b 11
+  )
+
+// Write the byte in local 0 to the output 1. An error traps, and so does a byte that the
+// host has not taken.
+let {pub} write_body : bytes -> u32 -> u32 -> u32 :=
+  | b fd_write to -> (
+    let failed := 3;
+    binary.byte b 2 to
+      |> locals b 2 126
+      |> locals b 1 127
+      |> borrow b 1
+      |> literal   b 0
+      |> get_local b 0
+      |> memory    b 58 12
+      |> exchange  b 1 fd_write
+      |> set_local b failed
+      |> missed    b failed
+      |> set_local b failed
+      |> give_back b 1
+      |> get_local b failed
+      |> trap_if b
+      |> binary.byte b 11
+  )
+
+let locals : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b count type at -> binary.byte b count at |> binary.byte b type
+
+let literal : bytes -> u32 -> u32 -> u32 :=
+  | b n at -> binary.byte b 65 at |> binary.byte b n
+
+// An access whose address is a literal on the stack.
+let memory : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b op far at -> binary.byte b op at |> binary.byte b 0 |> binary.byte b far
+
+// Keep the bytes in two locals from FIRST on, then put the address and the number there.
+let borrow : bytes -> u32 -> u32 -> u32 :=
+  | b first at ->
+    kept b first 0 at
+      |> kept        b (first + 1) 8
+      |> literal     b 0
+      |> binary.byte b 66
+      |> binary.signed b 12 1
+      |> memory      b 55 0
+
+// Without a memory in the module nobody misses them.
+let kept : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b local far at -> match cells.load4 b places.memory with
+    | 0 -> at
+    | _ -> literal b 0 at |> memory b 41 far |> set_local b local
+
+let give_back : bytes -> u32 -> u32 -> u32 :=
+  | b first at -> returned b first 0 at |> returned b (first + 1) 8
+
+let returned : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b local far at -> match cells.load4 b places.memory with
+    | 0 -> at
+    | _ -> literal b 0 at |> get_local b local |> memory b 55 far
+
+// Call the host for a file number. Its answer stays on the stack.
+let exchange : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b file host at ->
+    literal b file at
+      |> literal b 0
+      |> literal b 1
+      |> literal b 8
+      |> binary.byte   b 16
+      |> binary.number b host
+
+// Not 0 if the answer in a local was an error or the host has not passed one byte.
+let missed : bytes -> u32 -> u32 -> u32 :=
+  | b failed at ->
+    literal b 0 at
+      |> memory      b 40 8
+      |> literal     b 1
+      |> binary.byte b 115
+      |> get_local   b failed
+      |> binary.byte b 114

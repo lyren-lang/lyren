@@ -1,0 +1,126 @@
+// Operations on a word and a literal that another one does with a shorter literal. A product
+// with a power of two becomes a shift, and so does a quotient. A signed number has seven bits
+// in each byte, so 64 takes two, but -64 and 63 take one: a sum and a difference change
+// places, a remainder becomes a mask, and less than 64 is 63 at most.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.homes
+
+let env.package.graph.code
+
+let env.package.graph.slots
+
+// The number of the other operation for the instruction at a place and its literal, or 0. The
+// upper half of the literal is the sign of the lower one. A comparison keeps its number, but
+// the new literal can be equal.
+let {pub} find : bytes -> u32 -> (u32, u32) :=
+  | b place -> (
+    let op := code.operation b place;
+    match can_change op with
+      | false -> (0, 0)
+      | true  -> (
+        let right := cells.load b (place + 4) |> slots.place b;
+        match right with
+          | 0 -> (0, 0)
+          | _ -> match code.operation b right with
+            | 0 when code.high b right = 0 -> cells.load4 b (right + 2) |> other_for op
+            | _                            -> (0, 0)
+      )
+  )
+
+let can_change : u32 -> bool :=
+  | op -> match op - 1 < 5 with
+    | true  -> true
+    | false -> op - 16 < 2
+
+let other_for : u32 -> u32 -> (u32, u32) :=
+  | op n -> match words.arithmetic_of op with
+    | words.add   -> at_limit n 2 (0 - n)
+    | words.sub   -> at_limit n 1 (0 - n)
+    | words.mul   -> shifted 11 n (power n 0)
+    | words.div_u -> shifted 12 n (power n 0)
+    | words.rem_u -> at_limit n 8  (n - 1)
+    | words.lt_u  -> at_limit n 16 (n - 1)
+    | words.lt_s  -> at_limit n 17 (n - 1)
+    | _           -> (0, 0)
+
+let shifted : u32 -> u32 -> u32 -> (u32, u32) :=
+  | op n k -> match k with
+    | 32 -> (0, 0)
+    | _  -> (op, k)
+
+// The number of a power of two, or 32.
+let power : u32 -> u32 -> u32 :=
+  | n k -> match n with
+    | 0                -> 32
+    | 1                -> k
+    | _ when 0 < n % 2 -> 32
+    | _                -> power (n / 2) (k + 1)
+
+let at_limit : u32 -> u32 -> u32 -> (u32, u32) :=
+  | n op other -> match n with
+    | 64        -> (op, other)
+    | 8192      -> (op, other)
+    | 1048576   -> (op, other)
+    | 134217728 -> (op, other)
+    | _         -> (0, 0)
+
+// By how many bits, up to 30, the instruction at a place moves its first operand: as the
+// shift OP does, or as the operation OTHER with a power of two. Or 32 if it does neither.
+let {pub} shift : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b place op other -> match code.operation b place with
+    | _ when code.operation b place = op    -> last_literal b place |> up_to 31
+    | _ when code.operation b place = other ->
+      power (last_literal b place) 0 |> up_to 31
+    | _                                     -> 32
+
+let up_to : u32 -> u32 -> u32 :=
+  | limit k -> match k < limit with
+    | true  -> k
+    | false -> 32
+
+// The last operand if it is a literal, or else 0.
+let last_literal : bytes -> u32 -> u32 :=
+  | b place -> (
+    let right := cells.load b (place + 4) |> slots.place b;
+    match right with
+      | 0 -> 0
+      | _ -> match code.operation b right with
+        | 0 when code.high b right = 0 -> cells.load4 b (right + 2)
+        | _                            -> 0
+  )
+
+// The number with zeros in so many bits, or 0 if there are no such ones.
+let {pub} mask : u32 -> u32 :=
+  | k -> match k with
+    | 0  -> 0
+    | 32 -> 0
+    | _  -> 0 - doubled k 1
+
+let doubled : u32 -> u32 -> u32 :=
+  | k n -> match k with
+    | 0 -> n
+    | _ -> doubled (k - 1) (2 * n)
+
+// The instruction for whether a word is below a number, and the literal it needs.
+let {pub} below : u32 -> (u32, u32) :=
+  | n -> (
+    let (op, less) := at_limit n 77 (n - 1);
+    match op with
+      | 0 -> (73, n)
+      | _ -> (op, less)
+  )
+
+// Whether the last operand at a place is a literal that another one stands for.
+let {pub} is_replaced : bytes -> u32 -> bool :=
+  | b place -> (
+    let (op, _) := find b place;
+    0 < op
+  )

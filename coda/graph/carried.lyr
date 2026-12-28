@@ -1,0 +1,265 @@
+// Which input of a block comes there on the stack. The edges to a join leave a `block`, and
+// its result can be one of the inputs:
+//
+//   block                                        block (result i32)
+//     ... ; const 1 ; set 3 ; br 0                 ... ; const 1 ; br 0
+//     ... ; get 2   ; set 3                        ... ; get 2
+//   end ; get 3 ; use                            end ; use
+//
+// So no edge sets a local, and the join only does if it does not use the value at once. An
+// edge gives this input first, below all others. One that only jumps needs a `get` for it,
+// and a `br_if` becomes an `if` around both. That can cost more than the sets, so each edge
+// counts for or against an input here.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.homes
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.shape
+
+let env.package.graph.marks
+
+let env.package.graph.nans
+
+let env.package.graph.operands
+
+let env.package.graph.uses
+
+let env.package.graph.slots
+
+let env.package.graph.mates
+
+// Four bytes for each value: how many bytes a function has less if the value comes on the
+// stack, plus LEVEL.
+let gains      := mates.stop
+
+let level      := 1073741824
+
+let {pub} stop := gains + 4 * places.value_room
+
+let gain : bytes -> u32 -> u32 :=
+  | b v -> cells.load4 b (gains + 4 * v)
+
+let add : bytes -> u32 -> u32 -> u32 :=
+  | b v n -> cells.store4 b (gains + 4 * v) (gain b v + n)
+
+let less : bytes -> u32 -> u32 -> u32 :=
+  | b v n -> cells.store4 b (gains + 4 * v) (gain b v - n)
+
+// The input of block n that comes on the stack, plus one, or 0.
+let {pub} of : bytes -> u32 -> u32 :=
+  | b n -> shape.carried b n
+
+let {pub} is : bytes -> u32 -> u32 -> bool :=
+  | b n v -> shape.carried b n = v + 1
+
+// The place of the value that an edge gives as number k on the stack.
+let {pub} place : bytes -> u32 -> u32 -> u32 :=
+  | b way k -> (
+    let to := cells.load b way;
+    match of b to with
+      | 0 -> way + 4 + 2 * k
+      | v -> (
+        let own := v - 1 - flow.first_value b to;
+        match k with
+          | 0 -> way + 4 + 2 * own
+          | _ when k < own + 1 -> way + 2 + 2 * k
+          | _                  -> way + 4 + 2 * k
+      )
+  )
+
+// Whether `block`s begin in front of the first instruction of block n. What is on the stack
+// then cannot be read behind that. See `open_joins` in wasm.lyr.
+let {pub} opens : bytes -> u32 -> bool :=
+  | b n -> match shape.first_join b n with
+    | 0    -> false
+    | join -> match shape.next_join b (join - 1) with
+      | 0 -> match flow.ending b n |> code.finish b with
+        | words.switch -> false
+        | _            -> true
+      | _ -> true
+
+// Choose for the blocks of a function whose uses and mates are known.
+let {pub} find : bytes -> u32 -> u32 :=
+  | b count -> (
+    let _ := begin b 0 (cells.load b places.value_count);
+    let _ := edges b 0 count;
+    joins b 1 count
+  )
+
+let begin : bytes -> u32 -> u32 -> u32 :=
+  | b v stop_at -> match v with
+    | _ when v = stop_at -> 0
+    | _ -> (
+      let _ := cells.store4 b (gains + 4 * v) level;
+      begin b (v + 1) stop_at
+    )
+
+let edges : bytes -> u32 -> u32 -> u32 :=
+  | b n count -> match n with
+    | _ when n = count -> 0
+    | _ -> match flow.order b n with
+      | 0 -> edges b (n + 1) count
+      | _ -> (
+        let last := flow.ending b n;
+        let (way, left) := code.first_edge b last;
+        let _ := edges_of b n way left (1 < left);
+        edges b (n + 1) count
+      )
+
+let edges_of : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b n way left chooses -> match left with
+    | 0 -> 0
+    | _ -> (
+      let to := cells.load b way;
+      let _  := match can_carry b to with
+        | false -> 0
+        | true  -> (
+          let first   := flow.first_value b to;
+          let stop_at := code.after_edge b way;
+          let _       := values b n (way + 4) stop_at first chooses;
+          choose_edge b (way + 4) stop_at first chooses
+        );
+      let (following, rest) := code.next_edge b way left;
+      edges_of b n following rest chooses
+    )
+
+let choose_edge : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b at stop_at first chooses -> match chooses with
+    | false -> 0
+    | true  -> match only_mates b at stop_at first with
+      | false -> 0
+      | true  -> all_less b at stop_at first
+
+let can_carry : bytes -> u32 -> bool :=
+  | b n -> match shape.is_join b n with
+    | false -> false
+    | true  -> match shape.is_head b n with
+      | true  -> false
+      | false -> true
+
+let values : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b n at stop_at input chooses -> match at with
+    | _ when at = stop_at -> 0
+    | _ -> (
+      let v := cells.load b at;
+      let _ := match needs_get b n v input chooses with
+        | true  -> less b input 2
+        | false -> add b input 2;
+      values b n (at + 2) stop_at (input + 1) chooses
+    )
+
+// Whether a value has the local of the input and stays there.
+let needs_get : bytes -> u32 -> u32 -> u32 -> bool -> bool :=
+  | b n v input chooses -> match mates.are b v input with
+    | false -> false
+    | true  -> match slots.is_alone b v with
+      | false -> true
+      | true  -> match chooses with
+        | false -> false
+        | true  -> 0 < (slots.place b v |> uses.grade b)
+
+let only_mates : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at stop_at input -> match at with
+    | _ when at = stop_at -> true
+    | _ -> match mates.are b (cells.load b at) input with
+      | false -> false
+      | true  -> only_mates b (at + 2) stop_at (input + 1)
+
+let all_less : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop_at input -> match at with
+    | _ when at = stop_at -> 0
+    | _ -> (
+      let _ := less b input 3;
+      all_less b (at + 2) stop_at (input + 1)
+    )
+
+let joins : bytes -> u32 -> u32 -> u32 :=
+  | b n count -> match n < count with
+    | false -> 0
+    | true  -> (
+      let _ := match flow.order b n with
+        | 0 -> 0
+        | _ -> match can_carry b n with
+          | false -> 0
+          | true  -> (
+            let first  := flow.first_value b n;
+            let inputs := flow.start b n |> cells.load b;
+            best b n first (first + inputs) 0 level |> shape.set_carried b n
+          );
+      joins b (n + 1) count
+    )
+
+// The input with the greatest gain, plus one, or 0 if none has any.
+let best : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n v stop_at found most -> match v with
+    | _ when v = stop_at -> found
+    | _ -> match is_plain b v with
+      | false -> best b n (v + 1) stop_at found most
+      | true  -> (
+        let all := match is_soon b n v with
+          | true  -> gain b v + 2
+          | false -> gain b v - 2;
+        match most < all with
+          | true  -> best b n (v + 1) stop_at (v + 1) all
+          | false -> best b n (v + 1) stop_at found most
+      )
+
+// Whether the value has a use, and nobody makes a NaN in it the only one.
+let is_plain : bytes -> u32 -> bool :=
+  | b v -> match slots.uses b v with
+    | 0 -> false
+    | _ -> match nans.is_active b with
+      | false -> true
+      | true  -> match marks.is_wanted b v with
+        | true  -> false
+        | false -> marks.late b v = 0
+
+// Whether the first use of an input of block n can take it from the stack. This looks at so
+// many instructions.
+let most_steps := 64
+
+let is_soon : bytes -> u32 -> u32 -> bool :=
+  | b n v -> match opens b n with
+    | true  -> false
+    | false -> (
+      let last := flow.ending b n;
+      comes_first b (flow.start b n |> code.after_list b) last v most_steps
+    )
+
+let comes_first : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b at last v left -> match at with
+    | _ when at = last -> match operands.last_count b last with
+      | 0 -> gives_first b last v
+      | _ -> operands.last_nth b last 0 = v
+    | _ -> match left with
+      | 0 -> false
+      | _ -> match operands.count b at |> place_among b at v with
+        | 0 -> comes_first b (code.after b at) last v (left - 1)
+        | 1 -> true
+        | _ -> false
+
+let gives_first : bytes -> u32 -> u32 -> bool :=
+  | b last v -> match code.finish b last with
+    | words.jump -> match cells.load b (last + 4) with
+      | 0 -> false
+      | _ -> cells.load b (last + 6) = v
+    | _          -> false
+
+// The number of the first operand that is this value, plus one, or 0.
+let place_among : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at v left -> match left with
+    | 0 -> 0
+    | _ -> match place_among b at v (left - 1) with
+      | 0 when operands.nth b at (left - 1) = v -> left
+      | n -> n

@@ -1,0 +1,285 @@
+// Blocks that compare one word with a literal each and go on to the next one if both differ, as
+// C0 writes a `match` with many cases. One `br_table` does the same for literals that are close
+// together:
+//
+//   block 0: switch (x = 3) to 5, else block 1        get x ; const 3 ; sub
+//   block 1: switch (x = 4) to 6, else block 2        br_table 5 6 7 else 7
+//   block 2: switch (x = 5) to 7, else 7
+//
+// Behind the first of these blocks nothing else happens, so no other code is lost.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.binary
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.shape
+
+let env.package.graph.slots
+
+let env.package.graph.carried
+
+// Twelve bytes for each comparison: its block, the level of the label for its edge, the place
+// of that edge, and its literal. The row behind the last one is for the edge that remains.
+let rows := carried.stop
+
+let most := 255
+
+let row : u32 -> u32 :=
+  | i -> rows + 12 * i
+
+// Two bytes for each entry of the table: the row of a comparison plus one, or 0.
+let entries   := row (most + 1)
+
+let most_span := 1024
+
+// How many comparisons there are, or 0 without a table, then the first number of the table and
+// how many it has.
+let count_cell := entries + 2 * most_span
+
+let first_cell := count_cell + 4
+
+let span_cell  := count_cell + 8
+
+let {pub} stop := count_cell + 12
+
+let {pub} count : bytes -> u32 :=
+  | b -> cells.load4 b count_cell
+
+let {pub} block : bytes -> u32 -> u32 :=
+  | b i -> cells.load b (row i)
+
+let {pub} level : bytes -> u32 -> u32 :=
+  | b i -> cells.load b (row i + 2)
+
+let {pub} set_level : bytes -> u32 -> u32 -> u32 :=
+  | b i n -> cells.store b (row i + 2) n
+
+let {pub} edge : bytes -> u32 -> u32 :=
+  | b i -> cells.load4 b (row i + 4)
+
+let literal : bytes -> u32 -> u32 :=
+  | b i -> cells.load4 b (row i + 8)
+
+let set_row : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b i n way key -> (
+    let _ := cells.store b (row i) n;
+    let _ := cells.store4 b (row i + 4) way;
+    cells.store4 b (row i + 8) key
+  )
+
+// Whether a table is the shorter way for the comparisons that begin with block n.
+let {pub} find : bytes -> u32 -> bool :=
+  | b n -> (
+    let _ := cells.store4 b count_cell 0;
+    let (word, key, same, other) := test_of b n;
+    match word with
+      | 65535 -> false
+      | _ when waits_below b n -> false
+      | _ -> (
+        let _     := set_row b 0 n same key;
+        let found := follow b word other n 1;
+        match found < 3 with
+          | true  -> false
+          | false -> is_short b found
+      )
+  )
+
+// Whether an input of the block stays on the stack. The joins before a table begin in front of
+// all else.
+let waits_below : bytes -> u32 -> bool :=
+  | b n -> match carried.of b n with
+    | 0 -> false
+    | v -> match slots.home b (v - 1) = slots.below with
+      | true  -> true
+      | false -> slots.waits b (v - 1) = 2
+
+// What the end of a block compares: the word, the literal, the edge if both are the same, and
+// the other one. No value has the number 65535.
+let test_of : bytes -> u32 -> (u32, u32, u32, u32) :=
+  | b n -> (
+    let last := flow.ending b n;
+    match code.finish b last with
+      | words.switch -> match cells.load b (last + 4) with
+        | 1 -> (
+          let word := cells.load b (last + 2);
+          compared b word (cells.load4 b (last + 6)) (last + 10)
+        )
+        | _ -> (65535, 0, 0, 0)
+      | _            -> (65535, 0, 0, 0)
+  )
+
+// The switch looks at v and takes the edge at a place for KEY.
+let compared : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) :=
+  | b v key way -> (
+    let rest  := code.after_edge b way;
+    let place := slots.place b v;
+    let op    := match slots.home b v = slots.on_stack with
+      | true  -> cells.load b place
+      | false -> 0;
+    match op with
+      | 14 -> sides b place (key = 1) key way rest
+      | 15 -> sides b place (key = 0) key way rest
+      | _  -> (v, key, way, rest)
+  )
+
+let sides : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) :=
+  | b place is_same key way rest -> (
+    let right := cells.load b (place + 4) |> slots.place b;
+    let kind  := match right with
+      | 0 -> 1
+      | _ -> code.operation b right;
+    match kind + key / 2 with
+      | 0 -> (
+        let word := cells.load  b (place + 2);
+        let n    := cells.load4 b (right + 2);
+        match is_same with
+          | true  -> (word, n, way,  rest)
+          | false -> (word, n, rest, way)
+      )
+      | _ -> (65535, 0, 0, 0)
+  )
+
+// Add the comparisons behind the edge at a place of block n to so many. Return their number.
+let follow : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b word way n found -> (
+    let to := cells.load b way;
+    match found < most with
+      | false -> end_with b found n way
+      | true  -> match is_next b n to way with
+        | false -> end_with b found n way
+        | true  -> (
+          let (other, key, same, rest) := test_of b to;
+          let fits := match other = word with
+            | true  -> only_tests b to
+            | false -> false;
+          match fits with
+            | false -> end_with b found n way
+            | true  -> (
+              let _ := set_row b found to same key;
+              follow b word rest to (found + 1)
+            )
+        )
+  )
+
+let end_with : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b found n way -> (
+    let _ := set_row b found n way 0;
+    found
+  )
+
+// Whether nothing but the edge leads to its target, and nothing goes along.
+let is_next : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n to way -> match shape.route_of b n to with
+    | shape.here -> match cells.load b (way + 2) with
+      | 0 -> match shape.is_head b to with
+        | true  -> false
+        | false -> true
+      | _ -> false
+    | _          -> false
+
+// Whether a block has only literals and what its end looks at.
+let only_tests : bytes -> u32 -> bool :=
+  | b n -> (
+    let last := flow.ending b n;
+    let v    := cells.load b (last + 2);
+    let from := flow.start b n |> code.after_list b;
+    literals b from last (slots.place b v)
+  )
+
+let literals : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at last test_place -> match at with
+    | _ when at = last       -> true
+    | _ when at = test_place -> literals b (code.after b at) last test_place
+    | _ -> match code.is_literal b at with
+      | true  -> literals b (code.after b at) last test_place
+      | false -> false
+
+// Compare the bytes for so many comparisons with those of a table, and fill that.
+let is_short : bytes -> u32 -> bool :=
+  | b found -> (
+    let (low, high, all) := bounds b 0 found 4294967295 0 0;
+    let first := match low < 4 with
+      | true  -> 0
+      | false -> low;
+    let span := high - first + 1;
+    match high - first < most_span with
+      | false -> false
+      | true  -> match span + 12 < all with
+        | false -> false
+        | true  -> (
+          let _ := cells.clear b entries (entries + 2 * span);
+          let _ := fill b first found;
+          let _ := cells.store4 b first_cell first;
+          let _ := cells.store4 b span_cell  span;
+          let _ := cells.store4 b count_cell found;
+          true
+        )
+  )
+
+// The least and the greatest literal, and what all comparisons take: `local.get`, `i32.const`,
+// `i32.eq` and `br_if`.
+let bounds : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b i found low high sum -> match i with
+    | _ when i = found -> (low, high, sum)
+    | _ -> (
+      let key  := literal b i;
+      let less := match key < low with
+        | true  -> key
+        | false -> low;
+      let more := match high < key with
+        | true  -> key
+        | false -> high;
+      bounds b (i + 1) found less more (sum + 6 + binary.width (2 * key))
+    )
+
+// The first of two comparisons with one literal counts.
+let fill : bytes -> u32 -> u32 -> u32 :=
+  | b first left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := cells.store b (entries + 2 * (literal b (left - 1) - first)) left;
+      fill b first (left - 1)
+    )
+
+// The word of the comparisons is on the stack. LEVEL is that of the code here.
+let {pub} table : bytes -> u32 -> u32 -> u32 :=
+  | b now at -> (
+    let first := cells.load4 b first_cell;
+    let span  := cells.load4 b span_cell;
+    let start := match first with
+      | 0 -> at
+      | _ ->
+        binary.byte b 65 at |> binary.signed b first (binary.sign first)
+          |> binary.byte b 107;
+    binary.byte b 14 start
+      |> binary.number b span
+      |> labels b now 0 span
+      |> binary.number b (now - level b (count b))
+  )
+
+let labels : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b now i span at -> match i with
+    | _ when i = span -> at
+    | _ -> (
+      let own := match cells.load b (entries + 2 * i) with
+        | 0 -> count b
+        | k -> k - 1;
+      binary.number b (now - level b own) at |> labels b now (i + 1) span
+    )
+
+// The word that all of them look at, for the first one.
+let {pub} word_of : bytes -> u32 -> u32 :=
+  | b n -> (
+    let (word, _, _, _) := test_of b n;
+    word
+  )

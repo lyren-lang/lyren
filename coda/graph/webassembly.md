@@ -4,30 +4,37 @@
 
 WebAssembly has a stack for what comes next and locals for everything else. Coda gives each
 value a number and says nothing about a place. `compile`, `compile_wasi` and
-`compile_component` choose the place for each value, so that a browser gets fewer bytes and
-its first compiler, which keeps every local in memory, less to do.
+`compile_component` choose the place for each value and the shortest code for each
+instruction. So a browser gets fewer bytes, and its first compiler, which keeps every local in
+memory, has less to do.
 
 This is the loop of a function that adds the numbers of a table:
 
 ```text
 b2:  v6 = const 63; v7 = and v3 v6          local.get 1  i32.const 63  i32.and
-     v8 = const 4;  v9 = mul v7 v8          i32.const 4  i32.mul
+     v8 = const 4;  v9 = mul v7 v8          i32.const 2  i32.shl
      v10 = const 16; v11 = add v9 v10       f32.load offset=16
      v12 = load32 v11; v13 = from_bits v12
      v14 = fadd v4 v13                      f32.add
      jump b1 v16 v14                        local.set 2
 ```
 
-With a local for each `v` that is no literal, the module had 169 bytes. It has 122 now.
+- [Where a value waits](#where-a-value-waits), [locals](#locals),
+  [values with one local](#values-with-one-local) and [block results](#a-block-with-a-result)
+- [Shorter instructions](#shorter-instructions), [checks](#checks-that-the-engine-makes),
+  [branches](#branches) and [texts](#texts)
+- What the whole module shares: [room](#room), [constants, types and
+  functions](#one-place-for-many-functions)
 
 ## Where a value waits
 
 [trees.lyr](trees.lyr) goes through each block from its end, just as the code comes out but
-backwards, and [slots.lyr](slots.lyr) keeps what it finds:
+backwards. [uses.lyr](uses.lyr) counts first who takes what, and [slots.lyr](slots.lyr) keeps
+what both find:
 
 | A value | Waits |
 | --- | --- |
-| With one use, in its own block | On the stack, if its instruction can stand right in front of the one that takes it |
+| With one use, in its own block | On the stack, if its instruction can stand right in front of the one that takes it, or below what comes between if all of that leaves the stack as it was |
 | With several uses in its own block, whose first use could take it like that | In a local. `local.tee` sets it and leaves it on the stack |
 | A literal | Nowhere. It is written again for each use, or [all with the same bits](wire.md#constants-in-webassembly) share a local that has them from the start of the function |
 | Any other one that somebody takes, and each input of a block | In a local |
@@ -40,7 +47,8 @@ it does:
 | --- | --- |
 | Only computes, such as `add` or `fmul` | Everything |
 | Reads the memory or the room, or can trap | Others like it, but nothing that writes, calls or pays |
-| Writes, calls or pays | Only what computes |
+| Calls | What computes, and a `leave`, which has no code in most modules |
+| Writes or pays | Only what computes |
 
 So a trap still comes behind each `write` in front of it, and a load sees what it saw. On the
 edges of a switch only what computes moves, since just one of them is taken.
@@ -56,9 +64,42 @@ The constants that [locals.lyr](locals.lyr) gives a local have the first ones of
 and no other value takes those.
 
 An edge has all of its values on the stack before it sets an input. An input with the local of
-the value that comes there needs no move. That holds only while no other value of the edge
-writes to that local on its way to the stack, so a value that shares its local this way gets it
-before the others choose theirs.
+the value that comes there needs no move.
+
+## Values with one local
+
+[mates.lyr](mates.lyr) looks for such inputs before any value has a local. It takes the edges
+back to a loop first and then all others, and asks for each value on an edge whether it can live
+where the input lives. They can if none of the two is alive where the other one gets its value.
+A value counts as alive up to the last place where an instruction that reads it can stand, since
+one that waits on the stack stands later than in the module:
+
+```text
+b1: k          t = lt_u k n; switch t ...
+b2:            k2 = add k 1; p = mul k k2; s2 = add s p; jump b1 k2 s2
+```
+
+Here `mul` reads k behind the place where k2 begins, so they have two locals. Without that
+product they have one, and the edge moves nothing. Values that share a local are a set, and two
+sets become one if this holds for each pair of them.
+
+The table for this has two bits for each value and block. A function that needs more than
+256 KiB of it, or more work than its bytes allow, goes on without.
+
+## A block with a result
+
+[carried.lyr](carried.lyr) lets one input of a join stay on the stack. The `block` around the
+join then has a result, and no edge has to set it:
+
+```text
+block (result i32)
+  ...  i32.const 1  br 0
+  ...  local.get 2
+end
+```
+
+It counts what that saves and costs on each edge. A `br_if` that sets nothing else would have to
+become an `if`, for example. The same goes for an `if` with an `else`.
 
 ## Shorter instructions
 
@@ -66,46 +107,108 @@ before the others choose theirs.
 
 | In Coda | In WebAssembly |
 | --- | --- |
-| A load or a store at `x + n`, where [spans.lyr](spans.lyr) shows that the sum stays below 2^32 | `x` with n in the offset of the access. That sum has 33 bits and would not begin again at 0 |
+| A load or a store at `x + n`, where [reach.lyr](reach.lyr) and [spans.lyr](spans.lyr) show that the sum stays below 2^32 | `x` with n in the offset of the access. That sum has 33 bits and would not begin again at 0 |
 | `from_bits` of a `load32` or `load64` | `f32.load`, `f64.load` |
 | A `store32` or `store64` of `bits` | `f32.store`, `f64.store` |
+| `extend_u` or `extend_s` of a load, a store of `wrap` | The load or the store of an `i64` with fewer bytes |
+| `store8 p (and x 255)`, `store16 p (and x 65535)` | The store without the mask |
 | `x = 0` | `i32.eqz`, `i64.eqz` |
-| A switch or a `check` on a comparison | The comparison, or its opposite for a word |
-| An edge of a switch that sets nothing | `br_if` |
-| A jump to the block that comes next | Nothing |
+| `x = 1` for a value that can only be 0 or 1 | Nothing, or `i32.eqz` for `x = 0` |
+| A `switch` or a `check` on a word that is not 0 | The word itself |
+| A product with 2^k, a quotient by 2^k, a remainder of 2^k | `shl`, `shr_u`, `and` |
+| `x >> k << k`, and `x / 2^k * 2^k` | One `and` |
+| `x + 64`, `x - -64`, `x < 64` and the like | `x - -64`, `x + -64`, `x <= 63` |
+
+A signed number has seven bits in each byte, so 64 takes two bytes, but -64 and 63 take one.
+[short_ops.lyr](short_ops.lyr) finds the last three rows.
+
+[truths.lyr](truths.lyr) finds the values that can only be 0 or 1. A comparison is one.
+For the input of a block and the result of a call it looks at the whole module: all could be
+one at first, and each function takes that back for what gets another number, until nothing
+changes.
 
 A signed division by a literal other than -1 needs no code around it, for only that one is no
 division in WebAssembly.
 
-A program for WASI has a page behind its memory that belongs to the host. So a load or a store
-there [compares its address](README.md#compile-a-module) with the end first, and reads it from
-a local for that. If `spans.lyr` shows that the address stays below, it does not. The address
-has its local before the value for the store chooses one.
+## Checks that the engine makes
 
-## What it brings
+An access behind the end of the memory traps in WebAssembly as it does in Coda, so no code
+compares an address. Only a command [with a page for its host](#what-a-host-needs-in-the-memory)
+has to.
 
-On 2026-12-27, for the [physics engines](../../lyren/examples/realworld/physics/README.md#speed-and-size-as-wasm)
-and some modules of the tests, in bytes:
+A `check` in front of an access says something else, as a rule: that an index is below the
+length of its array. [engine_checks.lyr](engine_checks.lyr) leaves it out if the last bytes of
+the array are the last of the memory, since both then trap for the same indices. Nothing that
+somebody could see may stand between the two.
 
-| Module | Before | Now |
-| --- | ---: | ---: |
-| Physics in the plane | 58,982 | 30,430 |
-| Physics in space | 96,830 | 56,815 |
-| [sum](../examples/sum.json) | 84 | 74 |
-| [hash](../../tests/compiler/coda/graph/modules/hash.coda) | 219 | 150 |
-| [calls](../../tests/compiler/coda/graph/modules/calls.coda) | 307 | 257 |
-| [floats](../../tests/compiler/coda/graph/modules/floats.coda) | 2,107 | 1,774 |
+```text
+v2 = const 97; v3 = lt_u v0 v2; check v3
+v4 = const 65436; v5 = add v0 v4; v6 = load32 v5      local.get 0  i32.load offset=65436
+```
 
-Before, all values but [literals](wire.md#constants-in-webassembly) had a local. The first two
-also ask for [no room](frames.md#room-that-surely-is-there) any more, which is a tenth of their
-bytes. [Other programs](../../.x/bench/optimizer.md#values-on-the-stack-of-webassembly--2026-12-27)
-have 0.72 of theirs. An engine has two compilers. The quick one keeps each local in
-memory, and with it alone they are 1.5 times as fast as before. The other one finds registers for
-locals by itself and gains 3 to 6 %.
+All other checks of a function that fail leave [one block](escape.lyr) with an `unreachable`
+behind it. That is a `br_if` of two bytes for each of them, in place of an `if` with an
+`unreachable` of its own.
 
-`compile_component` takes 12 ms in place of 9 for the verifier of Coda, a module of 683 KB.
+## Branches
 
-A function with a single call is [no function any more](tails.md#the-place-of-the-only-call),
-unless the one around it has too many blocks then. That came later and is not in the table.
-It takes another 3.8 percent of the bytes of programs, and 2 to 3 percent of those of the
-engines.
+| In Coda | In WebAssembly |
+| --- | --- |
+| A switch or a `check` on a comparison | The comparison, or its opposite for a word |
+| An edge of a switch that sets nothing | `br_if` |
+| A jump to the block that comes next, a `return` at the end of a function | Nothing |
+| A switch with two blocks that nobody else reaches | `if` with `else`, whose first arm is the one that needs no `i32.eqz` |
+| A block behind another one, each with a test of the same word against a literal | One `br_table`, if the literals lie close together |
+
+[branches.lyr](branches.lyr) finds the chains for the last row. C0 writes a `match` with many
+cases like that.
+
+## Texts
+
+A program that writes a line often stores its letters word by word. [texts.lyr](texts.lyr) puts
+literals that stand side by side into fewer and wider stores. The last one may write some bytes a
+second time:
+
+```text
+store32 p "hell"            i64.store           "hello wo"
+store32 (p + 4) "o wo"      i32.store offset=7  "orld"
+store16 (p + 8) "rl"
+store8 (p + 10) "d"
+```
+
+## Room
+
+`enter` and `leave` used to read and write a global. [room_inputs.lyr](room_inputs.lyr) gives a
+function what is left of the room as one more input instead, if it can tell how much each of its
+blocks has taken. `leave` then has no code, and `enter 24` is a comparison:
+
+```text
+enter 24            local.get 1  i32.const 24  i32.lt_u  br_if 0
+call f x            local.get 0  local.get 1  i32.const 24  i32.sub  call f
+leave 24
+```
+
+A function that every call starts with as much room needs no input, and
+[its number](room_code.lyr) is a literal. An export starts with all of it. The global stays for
+a module in which a reference names a function, in which something calls an export that asks for
+room, or in which a function gives back another number than it took.
+
+## One place for many functions
+
+| What | Where it stands |
+| --- | --- |
+| A number of 64 bits, a float or a vector in several functions | In a global that nobody can change, if that needs fewer bytes. A word stays in the code, for a global would be a load each time. See [pool.lyr](pool.lyr) |
+| Equal types | [Once](wasm_types.lyr) in the type section |
+
+## What a host needs in the memory
+
+A host finds the address and the length of what it passes in the memory of the module. A command
+for WASI Preview 1 once had a page for that behind its own memory. So each access of the program
+had to compare its address with the end of its part. Now
+[wasi_streams.lyr](wasi_streams.lyr) borrows the first sixteen bytes for each `read` and `write`
+and gives them back before anything else runs.
+
+That page comes only if the program asks for its [arguments or its
+status](imports.md#services-of-the-process), or if the module is for an adapter, which needs
+pages for its own stack. The line `adapter` in front of the module says that. Then each access
+compares its address as before, unless reach.lyr shows that it stays below.

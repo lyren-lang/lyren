@@ -157,9 +157,9 @@ gives an `i32`. Beyond the MVP it knows functions with several results, `return_
 on a memory that is not shared. Decoding checks every body before
 anything runs: each opcode is one the engine executes, immediates end
 inside the body, blocks nest, and indices of locals, globals, functions
-and types exist. `else`, `br_table`, blocks with a type, rotations, `ne`,
-`gt`, `ge`, `abs`, `neg`, `ceil`, `floor`, `trunc`, `nearest`, `min`, `max` and `copysign` of
-floats, and the other MVP opcodes are refused rather than guessed.
+and types exist, and an `else` follows its `if`. `br_table`, blocks with a type, rotations,
+`ne`, `gt`, `ge`, `abs`, `neg`, `ceil`, `floor`, `trunc`, `nearest`, `min`, `max` and
+`copysign` of floats, and the other MVP opcodes are refused rather than guessed.
 
 [floats.lyr](engine/floats.lyr) computes floats with words. A NaN that an operation makes has
 its sign set there, so its bits are `ffc00000` or `fff8000000000000`. The standard permits
@@ -180,10 +180,10 @@ export without inputs runs it twice in one instance, and the lines tell the seco
 | H | The export returned |
 | T | The guest trapped: unreachable, a memory or table bound, a null or mistyped table entry, a zero divisor, or the smallest number divided by -1 |
 | U | Unsupported or invalid input, module or instruction |
-| L | An engine limit: 200,000 instructions, a host transfer of 1 MiB, or capacity for values, calls or memory chunks |
+| L | An engine limit: 180,000 instructions, a host transfer of 1 MiB, or capacity for values, calls or memory chunks |
 
 Output written before the outcome stays in place, so a trap after a
-Write still shows the byte. The engine costs about 20,000 B0
+Write still shows the byte. The engine costs 20,000 to 30,000 B0
 instructions per Wasm instruction, so its instruction budget keeps it
 below its own native budget. That budget ends a run long before a guest
 could spend its five billion units of B0 fuel. The 81,920-record images

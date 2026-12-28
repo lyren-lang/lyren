@@ -1,0 +1,311 @@
+// Constants that many functions of a module take. A number of 64 bits, a float or a vector
+// has up to 18 bytes behind its instruction. If it stands in several functions, the module
+// has a global that nobody can change for it, and each of them takes that with two bytes.
+//
+// A word stays where it is: engines compute with one that stands in the code, and a global
+// would be a load from memory each time.
+//
+// A function still sets a local if it takes a constant often, see locals.lyr. So a loop has
+// nothing to load.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.table
+
+let env.package.graph.lanes
+
+let env.package.graph.imports
+
+let env.package.graph.binary
+
+let env.package.graph.constants
+
+let env.package.graph.wasm_types
+
+// Sixteen bytes for each constant: the place of its first literal, how often it stands in
+// the code, the function that was last to take it, and how often that one does. In the end
+// the second cell has the number of its global plus one, or 0. The hash table has the number
+// of a row plus one, and is empty from the first constant on that is long enough.
+let rows      := wasm_types.stop
+
+let most_rows := 2048
+
+let slots     := rows + 16 * most_rows
+
+let span      := 4096
+
+// How many rows there are, how many globals and the number of the first, the function at hand,
+// and room for a constant.
+let row_count    := slots + 2 * span
+
+let global_count := row_count + 4
+
+let first_global := row_count + 8
+
+let at_hand      := row_count + 12
+
+let section_end  := row_count + 16
+
+let spare        := row_count + 20
+
+// For each kind of NaN how many stand in the code, and the number of its global plus one.
+let nan_uses := spare + 24
+
+// The section with all globals, whose number is one byte.
+let {pub} section := nan_uses + 8 * 6
+
+let {pub} extent  := section + 3072
+
+// The numbers of these globals and of those that every module can have take one byte.
+let most_globals := 112
+
+// A constant looks at so many slots, and does without a global if all of them belong to
+// others.
+let most_looks := 8
+
+// Look at all functions before any of them is written. The module has so many other globals.
+let {pub} choose : bytes -> u32 -> u32 :=
+  | b others -> (
+    let _ := cells.clear  b row_count    section;
+    let _ := cells.store4 b first_global others;
+    let _ := imports.stop b |> functions b;
+    number b 0 (cells.load4 b row_count) (enough b 2) 0
+      |> cells.store4 b global_count
+  )
+
+let functions : bytes -> u32 -> u32 :=
+  | b at -> match at with
+    | _ when at = cells.load4 b places.code_end -> 0
+    | _ -> (
+      let _    := cells.store4 b at_hand at;
+      let list := code.blocks b at;
+      blocks b (cells.load b list) (list + 2) |> functions b
+    )
+
+let blocks : bytes -> u32 -> u32 -> u32 :=
+  | b left at -> match left with
+    | 0 -> at
+    | _ -> code.after_list b at |> instructions b |> blocks b (left - 1)
+
+let instructions : bytes -> u32 -> u32 :=
+  | b at -> (
+    let next := code.after b at;
+    match next - at with
+      | 0 -> code.after_ending b at
+      | _ -> (
+        let _ := match is_long b at with
+          | true  -> take_note b at
+          | false -> 0;
+        instructions b next
+      )
+  )
+
+// Whether a literal stands here that is no word.
+let is_long : bytes -> u32 -> bool :=
+  | b at -> match code.operation b at with
+    | 0 -> 0 < code.type b at
+    | _ -> code.operation b at = lanes.literal_word
+
+let length : bytes -> u32 -> u32 :=
+  | b place -> constants.literal b place spare - spare
+
+let row : u32 -> u32 :=
+  | n -> rows + 16 * n
+
+let take_note : bytes -> u32 -> u32 :=
+  | b place -> match length b place with
+    | long when long < 3 -> 0
+    | long -> (
+      let _ := match cells.load4 b row_count with
+        | 0 -> cells.clear b slots row_count
+        | _ -> 0;
+      note b place long
+    )
+
+let note : bytes -> u32 -> u32 -> u32 :=
+  | b place long -> (
+    let slot := slot_of b place;
+    let next := cells.load4 b row_count;
+    match cells.load b (slots + 2 * slot) with
+      | _ when slot = span -> 0
+      | 0 -> match next with
+        | _ when next = most_rows -> 0
+        | _ -> (
+          let _ := cells.store b (slots + 2 * slot) (next + 1);
+          let _ := cells.store4 b row_count (next + 1);
+          let _ := cells.store4 b (row next) place;
+          let _ := cells.store4 b (row next + 4) 0;
+          let _ := cells.store4 b (row next + 8) 0;
+          count_in b (row next) long
+        )
+      | n -> count_in b (row (n - 1)) long
+  )
+
+let count_in : bytes -> u32 -> u32 -> u32 :=
+  | b at long -> (
+    let here := cells.load4 b at_hand;
+    let had  := match cells.load4 b (at + 8) = here with
+      | true  -> cells.load4 b (at + 12)
+      | false -> 0;
+    let sum := cells.load4 b (at + 4) + copies long (had + 1) - copies long had;
+    let _   := cells.store4 b (at + 4) sum;
+    let _   := cells.store4 b (at + 8) here;
+    cells.store4 b (at + 12) (had + 1)
+  )
+
+// How often a constant with so many bytes and uses stands in the code of a function.
+let copies : u32 -> u32 -> u32 :=
+  | long uses -> match constants.is_shorter long uses with
+    | true  -> 1
+    | false -> uses
+
+// The slot of a constant, or the free one that it can have, or `span`.
+let slot_of : bytes -> u32 -> u32 :=
+  | b place -> slot_from b place (constants.hash_of b place / 65536 % span) 0
+
+let slot_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b place slot looks -> match cells.load b (slots + 2 * slot) with
+    | _ when looks = most_looks -> span
+    | 0 -> slot
+    | n -> match cells.load4 b (row (n - 1)) |> constants.is_same b place with
+      | true  -> slot
+      | false -> slot_from b place ((slot + looks + 1) % span) (looks + 1)
+
+// How many bytes a global saves, or 0. It has its type, whether it can change, its constant
+// and an end, and the two for its number.
+let saved : bytes -> u32 -> u32 :=
+  | b n -> (
+    let long := cells.load4 b (row n) |> length b;
+    let all  := cells.load4 b (row n + 4) * (long - 2);
+    match long + 3 < all with
+      | true  -> all - long - 3
+      | false -> 0
+  )
+
+// The least that a global has to save so that not too many constants get one.
+let enough : bytes -> u32 -> u32 :=
+  | b least -> match how_many b 0 (cells.load4 b row_count) least 0 with
+    | n when n < most_globals + 1 -> least
+    | _                           -> enough b (2 * least)
+
+let how_many : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n count least sum -> match n with
+    | _ when n = count -> sum
+    | _ -> match saved b n < least with
+      | true  -> how_many b (n + 1) count least sum
+      | false -> how_many b (n + 1) count least (sum + 1)
+
+let number : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n count least k -> match n with
+    | _ when n = count -> k
+    | _ -> match saved b n < least with
+      | true  -> (
+        let _ := cells.store4 b (row n + 4) 0;
+        number b (n + 1) count least k
+      )
+      | false -> (
+        let _ := cells.store4 b (row n + 4) (k + 1);
+        number b (n + 1) count least (k + 1)
+      )
+
+// The number of the type of the literal at PLACE, counted from `i32` as WebAssembly does.
+let {pub} type_of : bytes -> u32 -> u32 :=
+  | b place -> (
+    let type := match code.operation b place with
+      | 0 -> code.type b place
+      | _ -> words.vector;
+    127 - table.value_type type
+  )
+
+// Write the globals for constants behind all others, which end at TO.
+let {pub} globals : bytes -> u32 -> u32 :=
+  | b to -> (
+    let sum := cells.load4 b first_global + cells.load4 b global_count;
+    let _   := put (b, section, sum);
+    globals_from b 0 (cells.load4 b row_count) to |> cells.store4 b section_end
+  )
+
+let globals_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n count to -> match n with
+    | _ when n = count -> to
+    | _ -> match cells.load4 b (row n + 4) with
+      | 0 -> globals_from b (n + 1) count to
+      | _ -> (
+        let place := cells.load4 b (row n);
+        binary.byte b (127 - type_of b place) to
+          |> binary.byte b 0
+          |> constants.literal b place
+          |> binary.byte b 11
+          |> globals_from b (n + 1) count
+      )
+
+// Where the section ends when all code is there. A module without a global has none.
+let {pub} stop : bytes -> u32 :=
+  | b -> match get (b, section) with
+    | 0 -> section
+    | _ -> cells.load4 b section_end
+
+// Put the NaN of this kind on the stack, see real_ops.lyr. Nobody knows beforehand how many
+// of them the code needs. So it gets a global once as many stand there as that would save.
+let {pub} nan : bytes -> u32 -> u32 -> u32 :=
+  | b kind at -> (
+    let state := nan_uses + 8 * kind;
+    match cells.load4 b (state + 4) with
+      | 0 -> (
+        let uses := cells.load4 b state + 1;
+        let _    := cells.store4 b state uses;
+        let next := constants.nan b kind at;
+        match uses * (next - at - 2) < next - at + 3 with
+          | true  -> next
+          | false -> (
+            let n := one_more b kind;
+            let _ := cells.store4 b (state + 4) (n + 1);
+            binary.get_global b n at
+          )
+      )
+      | n -> binary.get_global b (n - 1) at
+  )
+
+// Add a global for a NaN, and return its number.
+let one_more : bytes -> u32 -> u32 :=
+  | b kind -> (
+    let n    := get (b, section);
+    let _    := put (b, section, n + 1);
+    let type := match kind < words.vector with
+      | true  -> 127 - kind
+      | false -> 127 - words.vector;
+    let _ := cells.load4 b section_end
+      |> binary.byte   b type
+      |> binary.byte   b 0
+      |> constants.nan b kind
+      |> binary.byte   b 11
+      |> cells.store4  b section_end;
+    n
+  )
+
+// Put the constant of the literal at PLACE on the stack.
+let {pub} take : bytes -> u32 -> u32 -> u32 :=
+  | b place at -> match global_of b place with
+    | 0 -> constants.literal b place at
+    | k -> binary.get_global b (cells.load4 b first_global + k - 1) at
+
+let global_of : bytes -> u32 -> u32 :=
+  | b place -> match is_long b place with
+    | false -> 0
+    | true  -> match cells.load4 b global_count with
+      | 0 -> 0
+      | _ -> (
+        let slot := slot_of b place;
+        match cells.load b (slots + 2 * slot) with
+          | _ when slot = span -> 0
+          | 0 -> 0
+          | n -> cells.load4 b (row (n - 1) + 4)
+      )

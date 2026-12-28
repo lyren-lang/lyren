@@ -1,0 +1,102 @@
+// The type section of a WebAssembly module, where each function type stands once. The parts
+// of a compiler write a type for each function, import and signature in their order, and
+// number them so. `section` keeps the first one of equal types. From then on `of` gives the
+// number of a type in the section for that number.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.binary
+
+// Two bytes for each written type: its number in the section.
+let numbers := places.extent
+
+// More than all functions, imports and signatures of a module.
+let row_room := 8192
+
+// Eight bytes for each type of the section: its place, and the one before it with the same
+// hash plus one. Then two bytes for each hash: the last one that has it plus one.
+let kept       := numbers + 2 * row_room
+
+let heads      := kept + 8 * row_room
+
+let head_room  := 256
+
+let {pub} stop := heads + 2 * head_room
+
+// The number of types goes in front of them in the end.
+let ahead := 4
+
+// Where the first type is written for a section that starts at a place.
+let {pub} first_place : u32 -> u32 :=
+  | to -> to + ahead
+
+let {pub} of : bytes -> u32 -> u32 :=
+  | b n -> cells.load b (numbers + 2 * n)
+
+// Write the section at a place, from COUNT types behind it. Return its end.
+let {pub} section : bytes -> u32 -> u32 -> u32 :=
+  | b count to -> (
+    let _    := cells.clear b heads stop;
+    let from := first_place to;
+    let (end, types) := each b 0 count from from 0;
+    binary.number b types to |> cells.copy b from end
+  )
+
+// AT is where type n was written, and TO where the next one goes.
+let each : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b n count at to types -> match n with
+    | _ when n = count -> (to, types)
+    | _ -> (
+      let next := after_list b (at + 1) |> after_list b;
+      let head := heads + 2 * (hash b at next 0 % head_room);
+      match cells.load b head |> same_one b at next with
+        | 0   -> (
+          let row := kept + 8 * types;
+          let _   := cells.store4 b row to;
+          let _   := cells.load b head |> cells.store4 b (row + 4);
+          let _   := cells.store b head (types + 1);
+          let _   := cells.store b (numbers + 2 * n) types;
+          let end := cells.copy b at next to;
+          each b (n + 1) count next end (types + 1)
+        )
+        | one -> (
+          let _ := cells.store b (numbers + 2 * n) (one - 1);
+          each b (n + 1) count next to types
+        )
+    )
+
+// The place behind a list of types, which begins with their number.
+let after_list : bytes -> u32 -> u32 :=
+  | b at -> length_at b at 1 0
+
+let length_at : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at unit sum -> match get (b, at) with
+    | digit when digit < 128 -> at + 1 + sum + digit * unit
+    | digit -> length_at b (at + 1) (unit * 128) (sum + (digit - 128) * unit)
+
+let hash : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at next sum -> match at with
+    | _ when at = next -> sum / 1024 + sum
+    | _                -> hash b (at + 1) next (sum * 31 + get (b, at))
+
+// The type of the section with the same bytes plus one, from one on that has the hash.
+let same_one : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at next one -> match one with
+    | 0 -> 0
+    | _ -> (
+      let row := kept + 8 * (one - 1);
+      match is_equal b at next (cells.load4 b row) with
+        | true  -> one
+        | false -> cells.load4 b (row + 4) |> same_one b at next
+    )
+
+let is_equal : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at next other -> match at with
+    | _ when at = next -> true
+    | _ -> match get (b, at) - get (b, other) with
+      | 0 -> is_equal b (at + 1) next (other + 1)
+      | _ -> false

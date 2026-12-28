@@ -1,0 +1,73 @@
+// Where a function of WebAssembly goes when one of its checks fails. A `block` stands
+// around all of its code with `unreachable` behind it, so a check leaves that with a
+// `br_if` of two bytes. An `if` around an `unreachable` of its own has two more:
+//
+//   block
+//     .. local.get 0 ; i32.const 8 ; i32.ge_u ; br_if 0 ..
+//   end
+//   unreachable
+//
+// The block has three bytes, so a function with a single check has none.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.binary
+
+let env.package.graph.setting
+
+// How many labels are open inside of the block, plus one, or 0 if there is no block.
+let depth := setting.rest
+
+// The place behind the last instruction that never goes on, and behind the last `return`.
+let lost     := depth + 4
+
+let returned := depth + 8
+
+let {pub} begin : bytes -> u32 -> u32 :=
+  | b checks -> (
+    let _ := cells.store4 b lost     0;
+    let _ := cells.store4 b returned 0;
+    match checks < 2 with
+      | true  -> cells.store4 b depth 0
+      | false -> cells.store4 b depth 1
+  )
+
+let {pub} is_shared : bytes -> bool :=
+  | b -> 0 < cells.load4 b depth
+
+// What comes next stands inside of so many labels.
+let {pub} inside : bytes -> u32 -> u32 :=
+  | b level -> match cells.load4 b depth with
+    | 0 -> 0
+    | _ -> cells.store4 b depth (level + 1)
+
+// Trap if the word on top of the stack is not 0.
+let {pub} trap_if : bytes -> u32 -> u32 :=
+  | b at -> match cells.load4 b depth with
+    | 0    -> binary.trap_if b at
+    | more -> binary.byte b 13 at |> binary.number b (more - 1)
+
+let {pub} return_op : bytes -> u32 -> u32 :=
+  | b at -> (
+    let _ := cells.store4 b returned (at + 1);
+    binary.byte b 15 at |> never_on b
+  )
+
+// The code that ends here goes somewhere else in the end.
+let {pub} never_on : bytes -> u32 -> u32 :=
+  | b at -> (
+    let _ := cells.store4 b lost at;
+    at
+  )
+
+// Close the function. Its own end returns, too, and nobody reaches that otherwise. A
+// validator only sees so if the last instruction never goes on. Else it needs `unreachable`.
+let {pub} close : bytes -> u32 -> u32 :=
+  | b at -> match is_shared b with
+    | true  -> binary.byte b 11 at |> binary.byte b 0 |> binary.byte b 11
+    | false -> match at with
+      | _ when at = cells.load4 b returned -> binary.byte b 11 (at - 1)
+      | _ when at = cells.load4 b lost     -> binary.byte b 11 at
+      | _                                  -> binary.byte b 0 at |> binary.byte b 11

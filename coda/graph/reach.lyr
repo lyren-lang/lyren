@@ -1,0 +1,317 @@
+// Which addresses an access of WebAssembly can compute itself. It adds a number of its own
+// to the word on the stack, and that sum has 33 bits. A sum of i32 begins again at 0 behind
+// 2^32. So the number can only take the place of an addition that stays below that.
+//
+// An access that did not trap says how great its address is at most, and so does a `check`
+// of `lt_u`. This holds in the rest of the block and in all blocks that it dominates:
+//
+//   store32 p x        p is at least 4 below the end of the memory
+//   q = add p 4        so this cannot wrap
+//   store32 q y        an access of p with the number 4
+//
+// This changes the cells of the function: the access gets p for q, and its operation the
+// number of a row in a table of such numbers. An addition that nobody needs any more becomes
+// a literal without a use, which has as many cells.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.binary
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.bounds
+
+let env.package.graph.known
+
+let env.package.graph.spans
+
+let env.package.graph.engine_checks
+
+let env.package.graph.room_inputs
+
+// Four bytes for each number, behind what trees.lyr has.
+let numbers  := known.here - 4 * most_rows
+
+let count_of := numbers - 4
+
+// How many checks went.
+let gone := count_of - 4
+
+// The tables of texts.lyr end here.
+let {pub} tables := gone
+
+// The number of a row stands above the nine bits of an operation that tell its length.
+let {pub} most_rows := 127
+
+// How many additions in a row an access takes.
+let most_steps := 4
+
+// The number that an access adds to its address.
+let {pub} far : bytes -> u32 -> u32 :=
+  | b at -> match cells.load b at / 512 with
+    | 0 -> 0
+    | n -> cells.load4 b (numbers + 4 * n)
+
+// Change a function whose blocks are in order. COUNT is their number. Return how many
+// checks it has, as far as nothing else can trap.
+let {pub} find : bytes -> u32 -> u32 :=
+  | b count -> (
+    let _      := cells.store4 b count_of 0;
+    let _      := cells.store4 b gone     0;
+    let _      := cells.load b places.value_count |> known.begin b;
+    let checks := survey b 0 count 0;
+    let _      := flow.order b 0 |> blocks b 0;
+    let _      := known.close b;
+    checks - cells.load4 b gone
+  )
+
+// Note where each value is defined and how often it is used.
+let survey : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n count checks -> match n with
+    | _ when n = count -> checks
+    | _ -> match flow.order b n with
+      | 0 -> survey b (n + 1) count checks
+      | _ -> (
+        let start := flow.start  b n;
+        let last  := flow.ending b n;
+        let first := flow.first_value b n + cells.load b start;
+        let more  := definitions b (code.after_list b start) last first checks;
+        let (apart, from, stop) := code.last_operands b last;
+        let _ := operands b apart from stop;
+        let (way, left) := code.first_edge b last;
+        let _ := edges b way left;
+        survey b (n + 1) count more
+      )
+
+let definitions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at last v checks -> match at with
+    | _ when at = last -> checks
+    | _ -> (
+      let (next, more) := code.step b at v;
+      let _ := places_of b v more at;
+      let (apart, from, stop) := code.operands b at;
+      let _ := operands b apart from stop;
+      let _ := match absorbed b at with
+        | 0    -> 0
+        | cell -> cells.load b cell |> known.take b;
+      definitions b next last more (checks + check_at b at)
+    )
+
+// How many checks an instruction becomes: a `check` and an `enter` are one. An `enter` of
+// room_code.lyr is counted there.
+let check_at : bytes -> u32 -> u32 :=
+  | b at -> match code.operation b at with
+    | 31 -> 1
+    | 36 -> match room_inputs.is_active b with
+      | true  -> 0
+      | false -> 1
+    | _  -> 0
+
+// The cell with the address of an access, or with the word that gets a literal, or 0.
+let absorbed : bytes -> u32 -> u32 :=
+  | b at -> match engine_checks.width b at with
+    | 0 -> match known.added b at with
+      | 0    -> 0
+      | cell -> 2 * at + 6 - cell
+    | _ -> at + 2
+
+let places_of : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v stop at -> match v with
+    | _ when v = stop -> 0
+    | _ -> (
+      let _ := known.set_place b v at;
+      places_of b (v + 1) stop at
+    )
+
+let operands : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b apart from stop -> (
+    let _ := match apart with
+      | 0 -> 0
+      | _ -> cells.load b apart |> known.use b;
+    each_use b from stop
+  )
+
+let each_use : bytes -> u32 -> u32 -> u32 :=
+  | b at stop -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := cells.load b at |> known.use b;
+      each_use b (at + 2) stop
+    )
+
+let edges : bytes -> u32 -> u32 -> u32 :=
+  | b way left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let (following, rest) := code.next_edge b way left;
+      let _ := code.after_edge b way |> each_use b (way + 4);
+      edges b following rest
+    )
+
+let blocks : bytes -> u32 -> u32 -> u32 :=
+  | b k reached -> match k with
+    | _ when k = reached -> 0
+    | _ -> (
+      let n := flow.nth b reached k;
+      let _ := known.enter b n;
+      let _ := flow.start b n
+        |> code.after_list b
+        |> instructions b (flow.ending b n);
+      blocks b (k + 1) reached
+    )
+
+let instructions : bytes -> u32 -> u32 -> u32 :=
+  | b last at -> match at with
+    | _ when at = last -> 0
+    | _ -> (
+      let _ := match engine_checks.width b at with
+        | 0     -> match code.operation b at with
+          | 31 -> test b at last
+          | _  -> 0
+        | width -> access b at width;
+      code.after b at |> instructions b last
+    )
+
+let test : bytes -> u32 -> u32 -> u32 :=
+  | b at last -> (
+    let v := cells.load b (at + 2);
+    let _ := known.place b v |> holds b;
+    let (place, more) := engine_checks.find b at last;
+    match place with
+      | 0 -> 0
+      | _ -> hand_over b v place more
+  )
+
+// The access at a place does what the check of v would, if nobody else needs v. Its lt_u
+// becomes a 1, and a check of that has no code.
+let hand_over : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v place more -> match known.uses b v with
+    | 1 -> (
+      let from   := known.place b v;
+      let x      := cells.load b (from + 2);
+      let number := row_of b more (cells.load4 b count_of);
+      match number with
+        | 0 -> 0
+        | _ -> (
+          let _ := move_to b place x number;
+          let _ := known.drop b x;
+          let _ := cells.store b from 0;
+          let _ := cells.store4 b (from + 2) 1;
+          cells.store4 b gone (cells.load4 b gone + 1)
+        )
+    )
+    | _ -> 0
+
+// Let an access add the number of a row to another address.
+let move_to : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b place base number -> (
+    let v := cells.load b (place + 2);
+    let _ := cells.store b place (cells.load b place % 512 + 512 * number);
+    let _ := cells.store b (place + 2) base;
+    let _ := known.use  b base;
+    let _ := known.take b base;
+    lose b v
+  )
+
+// What a `check` of the word that is defined at a place says about an operand of it.
+let holds : bytes -> u32 -> u32 :=
+  | b at -> match at with
+    | 0 -> 0
+    | _ -> match cells.load b at with
+      | 16 -> match cells.load b (at + 4) |> spans.greatest b with
+        | 0    -> 0
+        | most -> known.learn b (cells.load b (at + 2)) (most - 1)
+      | _  -> 0
+
+let access : bytes -> u32 -> u32 -> u32 :=
+  | b at width -> (
+    let had := far b at;
+    let (base, more) := base_of b (cells.load b (at + 2)) had most_steps;
+    let _ := match more - had with
+      | 0 -> 0
+      | _ -> match cells.load4 b count_of |> row_of b more with
+        | 0      -> 0
+        | number -> move_to b at base number;
+    let last := engine_checks.memory_last b - (width - 1);
+    match last < far b at with
+      | true  -> 0
+      | false -> known.learn b (cells.load b (at + 2)) (last - far b at)
+  )
+
+// A value and a number whose sum is the address v, and FAR more.
+let base_of : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b v more left -> match left with
+    | 0 -> (v, more)
+    | _ -> (
+      let (x, n) := known.parts b v;
+      match n with
+        | 0 -> (v, more)
+        | _ -> match goes_on b v x n more with
+          | true  -> base_of b x (more + n) (left - 1)
+          | false -> (v, more)
+    )
+
+// Only if x with both numbers is still a word.
+let goes_on : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b v x n more -> (
+    let above := bounds.most - spans.greatest b x;
+    match above < n with
+      | true  -> false
+      | false -> match above - n < more with
+        | true  -> false
+        | false -> is_worth b v x n (more + n)
+  )
+
+// Whether an access takes x and MORE instead of the sum v of x and N. If each instruction
+// that has v can do so, v goes, and with it its literal and its addition. For that each
+// access gets a longer number. Else x is only as good as v if it has a local anyway, and
+// only if the number stays as short. The number has to lie in the memory.
+let is_worth : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b v x n more -> match engine_checks.memory_last b < more with
+    | true  -> false
+    | false -> (
+      let longer := binary.width more - binary.width (more - n);
+      match known.is_taken b v with
+        | true  -> known.uses b v * longer < binary.width (2 * n) + 3
+        | false -> match longer with
+          | 0 -> 1 < known.uses b x
+          | _ -> false
+    )
+
+// The row for a number, or 0 if there is none left.
+let row_of : bytes -> u32 -> u32 -> u32 :=
+  | b n count -> match count with
+    | 0 -> match cells.load4 b count_of with
+      | _ when cells.load4 b count_of = most_rows - 1 -> 0
+      | had -> (
+        let _ := cells.store4 b count_of (had + 1);
+        let _ := cells.store4 b (numbers + 4 * (had + 1)) n;
+        had + 1
+      )
+    | _ when cells.load4 b (numbers + 4 * count) = n -> count
+    | _                                              -> row_of b n (count - 1)
+
+// One instruction less takes a value. A sum that nobody takes any more goes.
+let lose : bytes -> u32 -> u32 :=
+  | b v -> match known.use_less b v with
+    | 0 -> (
+      let at := known.place b v;
+      match at with
+        | 0 -> 0
+        | _ when 0 < known.added b at -> (
+          let (x, _) := known.added b at |> known.terms b at;
+          let _ := cells.store b at 0;
+          let _ := cells.store4 b (at + 2) 0;
+          lose b x
+        )
+        | _                           -> 0
+    )
+    | _ -> 0

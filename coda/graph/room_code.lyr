@@ -1,0 +1,388 @@
+// What a function of WebAssembly does with the input that says how much room is left, see
+// room_inputs.lyr. An `enter` asks whether the input is less than all that is taken then,
+// unless an earlier one has asked for as much on each way. A `leave` has no code. A call of
+// a function that can tell gets the input without what is taken.
+//
+// If many calls get the same rest, a local has it. It gets that at the start of the function
+// or where an `enter` asks, whichever needs fewer bytes:
+//
+//   local.get r ; i32.const 24 ; i32.sub ; local.tee s ; i32.const 0 ; i32.lt_s ; br_if 0
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.levels
+
+let env.package.graph.binary
+
+let env.package.graph.escape
+
+let env.package.graph.room_inputs
+
+let env.package.graph.short_ops
+
+let env.package.graph.truths
+
+// Four bytes for each block: the most room that a check on each way to its end has found.
+let found := truths.extent
+
+// Sixteen bytes for each amount that is taken where somebody gets the rest: the amount, how
+// many get it, how many of these have a check of the amount on each way, how many such
+// checks there are, where the rest comes from, and the number of its local.
+let rows     := found + 4 * places.block_room
+
+let row_room := 62
+
+// The blocks of these checks.
+let blocks_of   := rows + 16 * row_room
+
+let most_blocks := 4
+
+// How many rows and locals the function has, what is taken at the place that is written, the
+// local of the input, the first local for a rest, the room at the start if the function has
+// no input, and whether somebody found no row.
+let row_count   := blocks_of + 2 * most_blocks * row_room
+
+let local_count := row_count + 4
+
+let level_now   := row_count + 8
+
+let input       := row_count + 12
+
+let first_local := row_count + 16
+
+let start_room  := row_count + 20
+
+let was_full    := row_count + 24
+
+let {pub} stop  := row_count + 28
+
+// Above the nine bits of an operation that tell its length: an `enter` that asks and one
+// whose rest a local can have. A call and a `room` behind such an `enter` on each way have
+// the first bit, too, and then the number of their row and 1 more, or 0 if nothing is taken.
+// So a `leave` does not have to stay behind them. Without a row it does.
+let asks       := 512
+
+let keeps      := 1024
+
+let behind_one := 512
+
+let numbered   := 1024
+
+let no_number  := row_room + 1
+
+let has_bit : bytes -> u32 -> u32 -> bool :=
+  | b at bit -> cells.load b at / bit % 2 = 1
+
+let set_bit : bytes -> u32 -> u32 -> u32 :=
+  | b at bit -> cells.store b at (cells.load b at + bit)
+
+// Where the rest of a row comes from.
+let anew     := 0
+
+let at_start := 1
+
+let at_check := 2
+
+let row : u32 -> u32 :=
+  | k -> rows + 16 * k
+
+// Look at a function whose blocks are in order. Return how many checks it needs.
+let {pub} plan : bytes -> u32 -> u32 -> u32 :=
+  | b function count -> (
+    let name := cells.load b function;
+    let _    := cells.store4 b row_count   0;
+    let _    := cells.store4 b local_count 0;
+    let _    := cells.store4 b was_full    0;
+    match room_inputs.is_active b with
+      | false -> 0
+      | true  -> match room_inputs.can_tell b name with
+        | false -> 0
+        | true  -> (
+          let _   := room_inputs.at_start b name |> cells.store4 b start_room;
+          let own := code.inputs b function |> cells.load b;
+          let _   := cells.store4 b input own;
+          let _   := levels.find b room_inputs.taken count;
+          let sum := flow.order b 0 |> blocks b 0 0;
+          let _   := settle b 0;
+          sum
+        )
+  )
+
+let blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k sum reached -> match k with
+    | _ when k = reached -> sum
+    | _ -> (
+      let n   := flow.nth b reached k;
+      let had := match n with
+        | 0 -> cells.load4 b start_room
+        | _ -> found + 4 * flow.parent b n |> cells.load4 b;
+      let from := flow.start b n |> code.after_list b;
+      let took := levels.at_start b room_inputs.taken n;
+      let more := instructions b n from (flow.ending b n) took had 0;
+      blocks b (k + 1) (sum + more) reached
+    )
+
+// HAD is the most that a check has found on each way here.
+let instructions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n at last took had sum -> match at with
+    | _ when at = last -> (
+      let _ := cells.store4 b (found + 4 * n) had;
+      sum
+    )
+    | _ -> (
+      let next := code.after b at;
+      match code.operation b at with
+        | 36 -> (
+          let all := took + cells.load4 b (at + 2);
+          let _   := cells.store4 b (at + 2) all;
+          match had < all with
+            | false -> instructions b n next last all had sum
+            | true  -> (
+              let _ := set_bit b at asks;
+              let _ := row_of b all 0 |> add_check b n at;
+              instructions b n next last all all (sum + 1)
+            )
+        )
+        | 37 -> instructions b n next last (took - cells.load4 b (at + 2)) had sum
+        | 30 -> (
+          let _ := add_use b n at took;
+          instructions b n next last took had sum
+        )
+        | 21 -> (
+          let _ := match cells.load b (at + 2) |> room_inputs.has_input b with
+            | false -> 0
+            | true  -> add_use b n at took;
+          instructions b n next last took had sum
+        )
+        | _  -> instructions b n next last took had sum
+    )
+
+// The row for an amount from row k on, or row_room if there is none left.
+let row_of : bytes -> u32 -> u32 -> u32 :=
+  | b amount k -> match k with
+    | _ when k = cells.load4 b row_count    -> match k < row_room with
+      | true  -> (
+        let _ := cells.clear b (row k) (row k + 16);
+        let _ := cells.store4 b (row k) amount;
+        let _ := cells.store4 b row_count (k + 1);
+        k
+      )
+      | false -> row_room
+    | _ when cells.load4 b (row k) = amount -> k
+    | _                                     -> row_of b amount (k + 1)
+
+let raise : bytes -> u32 -> u32 :=
+  | b cell -> cells.store b cell (cells.load b cell + 1)
+
+let block_cell : u32 -> u32 -> u32 :=
+  | k i -> blocks_of + 2 * (most_blocks * k + i)
+
+let add_check : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n at k -> match k with
+    | _ when k = row_room -> 0
+    | _ -> (
+      let i := cells.load b (row k + 8);
+      match i with
+        | _ when i = most_blocks -> 0
+        | _ -> (
+          let _ := cells.store b (block_cell k i) n;
+          let _ := set_bit b at keeps;
+          raise b (row k + 8)
+        )
+    )
+
+let add_use : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n at took -> match took with
+    | 0 -> 0
+    | _ -> (
+      let k := row_of b took 0;
+      let _ := set_bit b at (numbered * (k + 1));
+      match k with
+        | _ when k = row_room -> cells.store4 b was_full 1
+        | _ -> (
+          let _ := raise b (row k + 4);
+          match cells.load b (row k + 8) |> has_check b n k with
+            | false -> 0
+            | true  -> (
+              let _ := set_bit b at behind_one;
+              raise b (row k + 6)
+            )
+        )
+    )
+
+// Whether a check of row k from the first COUNT stands on each way to a place in block n.
+let has_check : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n k count -> match count with
+    | 0 -> false
+    | _ -> match flow.dominates b (cells.load b (block_cell k (count - 1))) n with
+      | true  -> true
+      | false -> has_check b n k (count - 1)
+
+// Whether nobody has to know where the `enter` or `leave` at a place stands. It has no code,
+// and each call and each `room` knows by itself what is taken there.
+let {pub} is_apart : bytes -> u32 -> bool :=
+  | b place -> match room_inputs.is_active b with
+    | false -> false
+    | true  -> match has_bit b place asks with
+      | true  -> false
+      | false -> cells.load4 b was_full = 0
+
+// Choose for each row what needs the fewest bytes. A function without an input has literals.
+let settle : bytes -> u32 -> u32 :=
+  | b k -> match k with
+    | _ when k = cells.load4 b row_count  -> 0
+    | _ when 0 < cells.load4 b start_room -> 0
+    | _ -> (
+      let literal := binary.width (2 * cells.load4 b (row k)) + 1;
+      let uses    := cells.load b (row k + 4);
+      let covered := cells.load b (row k + 6);
+      let checks  := cells.load b (row k + 8);
+      let plain   := uses * (literal + 3);
+      let early   := literal + 6 + 2 * uses;
+      let late    := 5 * checks + 2 * covered + (uses - covered) * (literal + 3) + 1;
+      let _       := match plain with
+        | _ when plain < early + 1 -> match late < plain with
+          | true  -> give_local b k at_check
+          | false -> 0
+        | _ when early < late -> give_local b k at_start
+        | _                   -> give_local b k at_check;
+      settle b (k + 1)
+    )
+
+let give_local : bytes -> u32 -> u32 -> u32 :=
+  | b k source -> (
+    let n := cells.load4 b local_count;
+    let _ := cells.store4 b local_count (n + 1);
+    let _ := cells.store b (row k + 10) source;
+    cells.store4 b (row k + 12) n
+  )
+
+let {pub} locals : bytes -> u32 :=
+  | b -> cells.load4 b local_count
+
+let {pub} set_first : bytes -> u32 -> u32 :=
+  | b n -> cells.store4 b first_local n
+
+let local_of : bytes -> u32 -> u32 :=
+  | b k -> cells.load4 b first_local + cells.load4 b (row k + 12)
+
+// Set the locals that have a rest from the start.
+let {pub} begin : bytes -> u32 -> u32 :=
+  | b at -> begin_from b 0 at
+
+let begin_from : bytes -> u32 -> u32 -> u32 :=
+  | b k at -> match k with
+    | _ when k = cells.load4 b row_count -> at
+    | _ -> match cells.load b (row k + 10) with
+      | 1 -> (
+        let next := cells.load4 b (row k)
+          |> less b at
+          |> binary.set_local b (local_of b k);
+        begin_from b (k + 1) next
+      )
+      | _ -> begin_from b (k + 1) at
+
+// The input without an amount.
+let less : bytes -> u32 -> u32 -> u32 :=
+  | b at amount ->
+    binary.get_local b (cells.load4 b input) at
+      |> literal_of b amount
+      |> binary.byte b 107
+
+let literal_of : bytes -> u32 -> u32 -> u32 :=
+  | b n at -> binary.byte b 65 at |> binary.signed b n (binary.sign n)
+
+// What comes next stands in block n.
+let {pub} enter_block : bytes -> u32 -> u32 :=
+  | b n -> match room_inputs.is_active b with
+    | false -> 0
+    | true  -> levels.at_start b room_inputs.taken n |> cells.store4 b level_now
+
+let {pub} enter : bytes -> u32 -> u32 -> u32 :=
+  | b place at -> (
+    let all := cells.load4 b (place + 2);
+    let _   := cells.store4 b level_now all;
+    match has_bit b place asks with
+      | false -> at
+      | true  -> match cells.load4 b start_room with
+        | 0 -> check b place all at |> escape.trap_if b
+        | _ -> literal_of b 1 at |> escape.trap_if b
+  )
+
+let check : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b place all at -> (
+    let k := match has_bit b place keeps with
+      | true  -> row_of b all 0
+      | false -> row_room;
+    match k with
+      | _ when k = row_room -> asked b all at
+      | _ -> match cells.load b (row k + 10) with
+        | 2 -> (
+          let n := local_of b k;
+          less b at all
+            |> binary.byte   b 34
+            |> binary.number b n
+            |> literal_of    b 0
+            |> binary.byte   b 72
+        )
+        | _ -> asked b all at
+  )
+
+let asked : bytes -> u32 -> u32 -> u32 :=
+  | b all at -> (
+    let (instruction, number) := short_ops.below all;
+    binary.get_local b (cells.load4 b input) at
+      |> literal_of b number
+      |> binary.byte b instruction
+  )
+
+let {pub} leave : bytes -> u32 -> u32 :=
+  | b place ->
+    cells.load4 b level_now - cells.load4 b (place + 2) |> cells.store4 b level_now
+
+// How much is left, for a `room` or a call.
+let {pub} rest : bytes -> u32 -> u32 -> u32 :=
+  | b place at -> (
+    let number := cells.load b place / numbered;
+    let took   := match number with
+      | 0 -> 0
+      | _ when number = no_number -> cells.load4 b level_now
+      | _                         -> cells.load4 b (row (number - 1));
+    match cells.load4 b start_room with
+      | 0   -> match number with
+        | 0 -> binary.get_local b (cells.load4 b input) at
+        | _ -> rest_in b (number - 1) took (has_bit b place behind_one) at
+      | all -> literal_of b (all - took) at
+  )
+
+let rest_in : bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b k took is_behind at -> match k with
+    | _ when k = row_room -> less b at took
+    | _ -> match cells.load b (row k + 10) with
+      | 1 -> binary.get_local b (local_of b k) at
+      | 2 -> match is_behind with
+        | true  -> binary.get_local b (local_of b k) at
+        | false -> less b at took
+      | _ -> less b at took
+
+// The input of a function that is called at a place, if it has one.
+let {pub} hand : bytes -> u32 -> u32 -> u32 :=
+  | b place at -> match cells.load b (place + 2) |> room_inputs.has_input b with
+    | false -> at
+    | true  -> rest b place at
+
+// The same for a call that takes the place of its caller, which has given all back.
+let {pub} hand_on : bytes -> u32 -> u32 -> u32 :=
+  | b last at -> match cells.load b (last + 2) |> room_inputs.has_input b with
+    | false -> at
+    | true  -> match cells.load4 b start_room with
+      | 0   -> binary.get_local b (cells.load4 b input) at
+      | all -> literal_of b all at

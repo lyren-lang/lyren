@@ -1,0 +1,135 @@
+// Checks that a WebAssembly engine makes itself. An access behind the end of the memory
+// traps. If the last bytes of an array are the last of the memory, that says all that a
+// `check` in front of the access does. Here the memory has 65,536 bytes and the array the
+// last 100, and i is a place in it:
+//
+//   check (lt_u i 97)
+//   load32 (add i 65436)       local.get i ; i32.load offset=65436
+//
+// The access traps from i = 97 on, also where the sum of 32 bits would begin again at 0,
+// for the engine adds the offset without that.
+//
+// No action may stand between the two, since it would happen before the trap. Something
+// that only traps or computes a value may, for nobody sees that behind a trap.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.known
+
+let env.package.graph.setting
+
+// The place of the access that makes the check of an instruction needless, and the number
+// that it has to add, or 0. LAST is the end of the block.
+let {pub} find : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b at last -> match setting.limit b with
+    | 0 -> (
+      let test := cells.load b (at + 2) |> known.place b;
+      match bound_of b test with
+        | 0     -> (0, 0)
+        | bound -> (
+          let v := cells.load b (test + 2);
+          code.after b at |> search b last v bound most_steps
+        )
+    )
+    | _ -> (0, 0)
+
+// The number in `x < number` at a place, or 0 if something else stands there.
+let bound_of : bytes -> u32 -> u32 :=
+  | b test -> match test with
+    | 0 -> 0
+    | _ -> match cells.load b test with
+      | 16 -> (
+        let v := cells.load b (test + 4);
+        match known.is_literal b v with
+          | true  -> known.number b v
+          | false -> 0
+      )
+      | _  -> 0
+
+// How many instructions behind a check are read. The access mostly comes at once.
+let most_steps := 100
+
+// V is the word that has to be below BOUND.
+let search : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b last v bound left at -> match left with
+    | 0                -> (0, 0)
+    | _ when at = last -> (0, 0)
+    | _ -> match width b at with
+      | 0     -> match is_silent b at with
+        | true  -> code.after b at |> search b last v bound (left - 1)
+        | false -> (0, 0)
+      | count -> (
+        let far := memory_last b + 2 - count - bound;
+        match checks b v far at with
+          | true  -> (at, far)
+          | false -> behind_load b last v bound left at
+      )
+
+// Go on behind an access that is no store. What stands behind a store would come too late.
+let behind_load : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b last v bound left at -> match is_store b at with
+    | true  -> (0, 0)
+    | false -> code.after b at |> search b last v bound (left - 1)
+
+// Whether the access at a place has the address FAR behind v. It has to lie in the memory.
+let checks : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b v far at -> match memory_last b < far with
+    | true  -> false
+    | false -> cells.load b (at + 2) |> is_behind b v far
+
+// Whether the word x is FAR more than v in 32 bits.
+let is_behind : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b v far x -> (
+    let (from, more) := known.parts b v;
+    let (base, all)  := known.parts b x;
+    match from with
+      | _ when from = base -> all - more = far
+      | _                  -> false
+  )
+
+let is_silent : bytes -> u32 -> bool :=
+  | b at -> match code.form b at with
+    | words.literal    -> true
+    | words.pair       -> true
+    | words.single     -> true
+    | words.on_floats  -> true
+    | words.on_vectors -> true
+    | words.acting     -> code.operation b at = 31
+    | _                -> false
+
+// How many bytes the access at a place has, or 0 if it is none.
+let {pub} width : bytes -> u32 -> u32 :=
+  | b at -> match code.form b at with
+    | words.acting -> match code.operation b at |> words.action_of with
+      | words.load8    -> 1
+      | words.store8   -> 1
+      | words.load16   -> 2
+      | words.store16  -> 2
+      | words.load32   -> 4
+      | words.store32  -> 4
+      | words.load64   -> 8
+      | words.store64  -> 8
+      | words.load128  -> 16
+      | words.store128 -> 16
+      | _              -> 0
+    | _            -> 0
+
+let is_store : bytes -> u32 -> bool :=
+  | b at -> match code.operation b at |> words.action_of with
+    | words.store8   -> true
+    | words.store16  -> true
+    | words.store32  -> true
+    | words.store64  -> true
+    | words.store128 -> true
+    | _              -> false
+
+let {pub} memory_last : bytes -> u32 :=
+  | b -> cells.load4 b places.memory * 65536 - 1

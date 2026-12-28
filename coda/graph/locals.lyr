@@ -11,13 +11,9 @@ let env.package.graph.places
 
 let env.package.graph.cells
 
-let env.package.graph.words
-
-let env.package.graph.code
-
-let env.package.graph.table
-
 let env.package.graph.constants
+
+let env.package.graph.pool
 
 let env.package.graph.slots
 
@@ -93,61 +89,45 @@ let {pub} use : bytes -> u32 -> u32 :=
           | uses  -> cells.store b (row (n - 1) + 4) (uses + 1)
     )
 
+// One of the operands that took the literal at PLACE does so no more.
+let {pub} use_less : bytes -> u32 -> u32 :=
+  | b place -> match length b place < 3 with
+    | true  -> 0
+    | false -> (
+      let span := cells.load4 b span_cell;
+      let slot := slot_of b span place;
+      match cells.load b (hashes + 2 * slot) with
+        | _ when slot = span -> 0
+        | 0 -> 0
+        | n -> match shared b (n - 1) with
+          | 0    -> 0
+          | uses -> cells.store b (row (n - 1) + 4) (uses - 1)
+    )
+
 // The slot of a constant, or the free one that it gets. It is SPAN if all that the constant
 // looks at belong to others. Then each use of it has the constant.
 let slot_of : bytes -> u32 -> u32 -> u32 :=
-  | b span place -> (
-    let stop := code.after b place;
-    let hash := hash_of b (place + 2) stop (cells.load b place);
-    slot_from b span place stop (hash / 65536 % span) 0
-  )
+  | b span place ->
+    slot_from b span place (constants.hash_of b place / 65536 % span) 0
 
-let hash_of : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b at stop hash -> match at with
-    | _ when at = stop -> hash * 2654435769
-    | _                -> hash_of b (at + 4) stop (hash * 2654435769 + cells.load4 b at)
-
-let slot_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b span place stop slot looks -> match cells.load b (hashes + 2 * slot) with
+let slot_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b span place slot looks -> match cells.load b (hashes + 2 * slot) with
     | _ when looks = most_looks -> span
     | 0 -> slot
-    | n -> match cells.load4 b (row (n - 1)) |> is_same b place stop with
+    | n -> match cells.load4 b (row (n - 1)) |> constants.is_same b place with
       | true  -> slot
-      | false ->
-        slot_from b span place stop ((slot + looks + 1) % span) (looks + 1)
+      | false -> slot_from b span place ((slot + looks + 1) % span) (looks + 1)
 
-// Whether another literal has the type and the bits of the one up to STOP.
-let is_same : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b place stop other -> match cells.load b place = cells.load b other with
-    | false -> false
-    | true  -> same_words b (place + 2) stop (other + 2)
-
-let same_words : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b at stop other -> match at with
-    | _ when at = stop -> true
-    | _ when cells.load4 b at = cells.load4 b other ->
-      same_words b (at + 4) stop (other + 4)
-    | _                                             -> false
-
-// Whether constant n takes fewer bytes in a local: it stands there once with a `local.set`,
-// and each use is a `local.get`. The local itself counts as one byte. All of this has two
-// bytes for each local, so what is shared does not depend on the number that it gets.
+// Whether constant n takes fewer bytes in a local.
 let {pub} is_shorter : bytes -> u32 -> bool :=
   | b n -> (
-    let uses := shared b n;
     let long := cells.load4 b (row n) |> length b;
-    long + 3 + 2 * uses < long * uses
+    constants.is_shorter long (shared b n)
   )
 
 // The type of constant n as WebAssembly has it.
 let {pub} type_of : bytes -> u32 -> u32 :=
-  | b n -> (
-    let place := cells.load4 b (row n);
-    let type  := match code.operation b place with
-      | 0 -> code.type b place
-      | _ -> words.vector;
-    127 - table.value_type type
-  )
+  | b n -> cells.load4 b (row n) |> pool.type_of b
 
 // Let constant n have local k of its type.
 let {pub} give : bytes -> u32 -> u32 -> u32 :=
@@ -184,6 +164,6 @@ let set_from : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ -> match shared b n with
       | 0 -> set_from b (n + 1) count at
       | _ ->
-        constants.literal b (cells.load4 b (row n)) at
+        pool.take b (cells.load4 b (row n)) at
           |> slots.keep_at b (home_of b n)
           |> set_from b (n + 1) count

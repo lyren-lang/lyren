@@ -27,6 +27,18 @@ let env.package.graph.wasm
 
 let env.package.graph.setting
 
+let env.package.graph.wasm_types
+
+let env.package.graph.room_inputs
+
+let env.package.graph.truths
+
+let env.package.graph.pool
+
+let env.package.graph.room_code
+
+let env.package.graph.branches
+
 let env.package.graph.table
 
 let env.package.graph.imports
@@ -41,7 +53,7 @@ let env.package.graph.sections
 
 // Four bytes for the length of each function's code. An export of a library has a second
 // function.
-let sizes := setting.room
+let sizes := branches.stop
 
 // Where each section but the code and the data starts, then the end of the last one, the
 // number of functions and the bytes of their code.
@@ -62,23 +74,27 @@ let {pub} audience := (
 // Lay out a module that was checked and whose actions setting.scan has found.
 let {pub} plan : bytes -> audience -> u32 :=
   | b seen_by -> (
+    let _        := room_inputs.choose b;
+    let _        := truths.choose b;
     let added    := library.functions b;
+    let _        := setting.globals b |> pool.choose b;
     let streams  := setting.has_read b + setting.has_write b;
     let imported := host_type.number b streams;
     let count    := number b (imports.stop b) imported - imported;
     let types    := places.other_code;
-    let foreign  := binary.number b (count + imported + signatures.number b) types
+    let _        := wasm_types.first_place types
       |> function_types b (imports.stop b)
       |> import_types b
       |> host_type.types b
       |> table.types b (count + imported);
+    let foreign := wasm_types.section b (count + imported + signatures.number b) types;
     let functions := import_section b count foreign;
     let memories  := binary.number b (count + added) functions
       |> indices b 0 count
       |> library.types b 0 imported;
     let tables  := setting.checked memories |> table.section b;
-    let globals := memory_section b tables;
-    let exports := global_section b globals;
+    let exports := memory_section b tables;
+    let _       := global_section b;
     let filling := export_section b seen_by (imported + count) exports;
     let codes   := setting.checked filling |> table.elements b;
     let _       := bodies b (imports.stop b) 0 codes |> entry_bodies b 0 count;
@@ -87,7 +103,7 @@ let {pub} plan : bytes -> audience -> u32 :=
     let _       := set_bound b 2 functions;
     let _       := set_bound b 3 memories;
     let _       := set_bound b 4 tables;
-    let _       := set_bound b 5 globals;
+    let _       := set_bound b 5 exports;
     let _       := set_bound b 6 exports;
     let _       := set_bound b 7 filling;
     let _       := set_bound b 8 codes;
@@ -98,6 +114,12 @@ let {pub} plan : bytes -> audience -> u32 :=
 
 let bound : bytes -> u32 -> u32 :=
   | b k -> cells.load4 b (bounds + 4 * k)
+
+// Where section k starts and ends. The globals are not complete before the code is.
+let part : bytes -> u32 -> (u32, u32) :=
+  | b k -> match k with
+    | 5 -> (pool.section, pool.stop b)
+    | _ -> (bound b k, bound b (k + 1))
 
 let set_bound : bytes -> u32 -> u32 -> u32 :=
   | b k at -> cells.store4 b (bounds + 4 * k) at
@@ -139,14 +161,16 @@ let function_types : bytes -> u32 -> u32 -> u32 :=
     | _ when at = cells.load4 b places.code_end -> to
     | _ ->
       setting.checked to
-        |> table.function_type b (code.inputs b at) (code.results b at)
+        |> room_inputs.function_type b at
         |> function_types b (after_function b at)
 
 let indices : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b n count to -> match n with
     | _ when n = count -> to
     | _ ->
-      setting.checked to |> binary.number b n |> indices b (n + 1) count
+      setting.checked to
+        |> binary.number b (wasm_types.of b n)
+        |> indices b (n + 1) count
 
 let import_types : bytes -> u32 -> u32 :=
   | b to ->
@@ -188,7 +212,7 @@ let maybe_import : bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
         name_bytes b "env" to
           |> name_bytes b field
           |> binary.byte   b 0
-          |> binary.number b type_index
+          |> binary.number b (wasm_types.of b type_index)
 
 let memory_section : bytes -> u32 -> u32 :=
   | b to -> (
@@ -202,26 +226,22 @@ let memory_section : bytes -> u32 -> u32 :=
           |> binary.number b pages
   )
 
-let global_section : bytes -> u32 -> u32 :=
-  | b to -> (
+let global_section : bytes -> u32 :=
+  | b -> (
     let has_room  := setting.has_room  b;
     let has_spend := setting.has_spend b;
     let running   := nonzero (setting.running b);
-    let added     := has_room + 2 * has_spend + running;
-    match added with
-      | 0 -> to
-      | _ ->
-        binary.number b added (setting.checked to)
-          |> maybe_room_global  b has_room
-          |> maybe_spend_global b has_spend
-          |> maybe_flag         b running
+    maybe_room_global b has_room (pool.section + 1)
+      |> maybe_spend_global b has_spend
+      |> maybe_flag         b running
+      |> pool.globals       b
   )
 
 let maybe_room_global : bytes -> u32 -> u32 -> u32 :=
   | b present to -> match present with
     | 0 -> to
     | _ ->
-      binary.byte b 127 (setting.checked to)
+      binary.byte b 127 to
         |> binary.byte   b 1
         |> binary.byte   b 65
         |> binary.signed b (cells.load4 b places.room) 0
@@ -231,7 +251,7 @@ let maybe_spend_global : bytes -> u32 -> u32 -> u32 :=
   | b present to -> match present with
     | 0 -> to
     | _ ->
-      binary.byte b 126 (setting.checked to)
+      binary.byte b 126 to
         |> binary.byte   b 1
         |> binary.byte   b 66
         |> binary.signed b 4294967295 0
@@ -367,12 +387,15 @@ let total : bytes -> u32 -> u32 -> u32 -> u32 :=
 
 // The bytes of the module that was laid out.
 let {pub} length : bytes -> u32 :=
-  | b -> 8 + lengths b 0 0 + sections.length (bound b 10) + filled.length b 0 0
+  | b -> 8 + lengths b 0 0 + sections.length (bound b 10) + filled.length b
 
 let lengths : bytes -> u32 -> u32 -> u32 :=
   | b k sum -> match k with
     | _ when k = section_count -> sum
-    | _ -> lengths b (k + 1) (sections.length (bound b (k + 1) - bound b k) + sum)
+    | _ -> (
+      let (at, stop) := part b k;
+      lengths b (k + 1) (sections.length (stop - at) + sum)
+    )
 
 let {pub} emit : bytes -> u32 :=
   | b -> (
@@ -383,14 +406,15 @@ let {pub} emit : bytes -> u32 :=
     let _     := bound b 10 |> sections.number;
     let _     := sections.number count;
     let _     := bound b section_count |> emit_bodies b 0 count;
-    filled.emit b 0 0
+    filled.emit b
   )
 
 let emit_from : bytes -> u32 -> u32 :=
   | b k -> match k with
     | _ when k = section_count -> 0
     | _ -> (
-      let _ := sections.optional b (section_id k) (bound b k) (bound b (k + 1));
+      let (at, stop) := part b k;
+      let _ := sections.optional b (section_id k) at stop;
       emit_from b (k + 1)
     )
 

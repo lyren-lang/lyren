@@ -3,11 +3,11 @@
 // and `memory`, lowers `read`/`write` through `fd_read`/`fd_write`, and
 // lowers F0 `["start", ...]` services through `args_sizes_get`, `args_get`
 // and `proc_exit`.
-let env.memory := 7
+let env.memory := 8
 
-let env.core.bool.(false, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.io.(write)
+let env.s0.io.(read, write)
 let env.s0.mem.(alloc, bytes, get, size)
 let env.package.graph.places
 
@@ -16,6 +16,8 @@ let env.package.graph.cells
 let env.package.graph.names
 
 let env.package.graph.reader
+
+let env.package.graph.text
 
 let env.package.graph.code
 
@@ -35,6 +37,18 @@ let env.package.graph.wasm
 
 let env.package.graph.setting
 
+let env.package.graph.wasm_types
+
+let env.package.graph.room_inputs
+
+let env.package.graph.truths
+
+let env.package.graph.pool
+
+let env.package.graph.room_code
+
+let env.package.graph.branches
+
 let env.package.graph.table
 
 let env.package.graph.segments
@@ -47,6 +61,8 @@ let env.package.graph.preview1
 
 let env.package.graph.wasi_start
 
+let env.package.graph.wasi_streams
+
 let env.package.graph.filled
 
 let env.package.graph.sections
@@ -58,91 +74,107 @@ let env.package.graph.kinds
 // Four bytes for the length of each defined function's code (up to 4096
 // module functions plus at most two WASI I/O helpers, five start helpers
 // and `_start`).
-let sizes := setting.room
+let sizes := branches.stop
 
 // To read and to write 200 bytes of start data takes less than a unit of work.
-let most_work := 85000
+let most_work := 520000
 
 let main : u32 -> u32 :=
   | _ -> (
     let b           := alloc (sizes + 4 * 4112);
-    let _           := checked_module b;
-    let main_name   := checked_main   b;
+    let first       := read 0;
+    let adapts      := first = 97;
+    let _           := behind_request adapts first |> checked_module b;
+    let main_name   := checked_main b;
     let _           := setting.scan b;
+    let _           := room_inputs.choose b;
+    let _           := truths.choose b;
+    let _           := setting.globals b |> pool.choose b;
     let _           := wasi_start.scan b;
     let reads       := setting.has_read  b;
     let writes      := setting.has_write b;
     let streams     := reads + writes;
-    let has_scratch := nonzero (streams + wasi_start.need_scratch b);
-    let hosted      := streams + imports.count b |> nonzero;
+    let has_scratch := wasi_start.need_scratch b;
     let imported    := host_type.number b (streams + wasi_start.wasm_imports b);
     let count       := number b (imports.stop b) imported - imported;
     let _           := wasi_start.bind b streams imported count;
     let main_fn     := names.mark b main_name;
     let pages       := cells.load4 b places.memory;
-    let limit       := user_limit pages hosted;
-    let _           := setting.set_io b (imported + count) (imported + count + reads)
-      limit;
-    emit_module b count reads writes has_scratch hosted imported main_fn pages
+    let grows       := match has_scratch with
+      | 0 -> adapts
+      | _ -> true;
+    let _ := user_limit pages grows
+      |> setting.set_io b (imported + count) (imported + count + reads);
+    emit_module b count reads writes has_scratch grows imported main_fn pages
   )
 
+let page := 65536
+
+// The line `adapter` in front of the module asks for one that an adapter can make a
+// component of. Return the first byte of the module.
+let behind_request : bool -> u32 -> u32 :=
+  | adapts first -> match adapts with
+    | false -> first
+    | true  -> rest_of "adapter\n" 1
+
+let rest_of : bytes -> u32 -> u32 :=
+  | request i -> match size request - i with
+    | 0 -> read 0
+    | _ -> match read 0 with
+      | x when x = get (request, i) -> rest_of request (i + 1)
+      | _                           -> text.stop "malformed request"
+
 let emit_module :
-  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b count reads writes has_scratch hosted imported main_fn pages -> (
+  bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> u32 -> u32 :=
+  | b count reads writes has_scratch grows imported main_fn pages -> (
     let streams     := reads + writes;
     let has_io      := nonzero streams;
     let helpers     := wasi_start.helper_count b;
-    let defined     := count + streams + helpers + 1;
+    let defined     := count + streams + helpers;
     let types       := places.other_code;
     let start_types := count + streams + has_io;
-    let wasm_types  := start_types + wasi_start.type_count b;
-    let first_ref   := wasm_types + wasi_start.user_wasm b;
-    let foreign     := binary.number b (first_ref + signatures.number b) types
+    let host_types  := start_types + wasi_start.type_count b;
+    let first_ref   := host_types + wasi_start.user_wasm b;
+    let _           := wasm_types.first_place types
       |> function_types b (imports.stop b)
       |> io_types b reads writes has_io
       |> wasi_start.types b
       |> host_type.types b
       |> table.types b first_ref;
+    let foreign   := wasm_types.section b (first_ref + signatures.number b) types;
     let functions := import_section b reads writes imported (count + streams)
-      start_types wasm_types foreign;
+      start_types host_types foreign;
     let memories := function_section b count reads writes start_types
       (main_fn - imported) functions;
     let tables  := setting.checked memories |> table.section b;
-    let globals := memory_section b pages has_scratch hosted tables;
-    let exports := global_section b globals;
-    let filling := export_section b (imported + count + streams + helpers) exports;
+    let exports := memory_section b pages has_scratch grows tables;
+    let _       := global_section b;
+    let filling := export_section b main_fn exports;
     let codes   := setting.checked filling |> table.elements b;
-    let (data, data_end) := build_code b count reads writes has_io
-      (pages * 65536) main_fn codes;
-    let _ := sections.text "\x00asm\x01\x00\x00\x00";
-    let _ := sections.section  b 1 types     foreign;
-    let _ := sections.optional b 2 foreign   functions;
-    let _ := sections.section  b 3 functions memories;
-    let _ := sections.optional b 4 memories  tables;
-    let _ := sections.section  b 5 tables    globals;
-    let _ := sections.optional b 6 globals   exports;
-    let _ := sections.section  b 7 exports   filling;
-    let _ := sections.optional b 9 filling   codes;
-    let _ := code_section b defined codes;
-    filled.emit b data data_end
+    let _       := build_code b count reads writes (pages * page) codes;
+    let _       := sections.text "\x00asm\x01\x00\x00\x00";
+    let _       := sections.section  b 1 types     foreign;
+    let _       := sections.optional b 2 foreign   functions;
+    let _       := sections.section  b 3 functions memories;
+    let _       := sections.optional b 4 memories  tables;
+    let _       := sections.section  b 5 tables    exports;
+    let _       := pool.stop b |> sections.optional b 6 pool.section;
+    let _       := sections.section  b 7 exports filling;
+    let _       := sections.optional b 9 filling codes;
+    let _       := code_section b defined codes;
+    filled.emit b
   )
 
-let build_code : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b count reads writes has_io scratch main_fn codes -> (
-    let streams   := reads + writes;
-    let helpers   := wasi_start.helper_count b;
-    let after_mod := bodies b (imports.stop b) 0 codes;
-    let after_io  := helper_bodies b count reads writes scratch after_mod;
-    let after_svc := wasi_start.bodies b sizes (count + streams) scratch after_io;
-    let data      := start_body b (count + streams + helpers) main_fn after_svc;
-    let data_end  := scratch_segment b has_io scratch data;
-    (data, data_end)
-  )
+let build_code : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b count reads writes scratch codes ->
+    bodies b (imports.stop b) 0 codes
+      |> helper_bodies b count reads writes
+      |> wasi_start.bodies b sizes (count + reads + writes) scratch
 
-let checked_module : bytes -> u32 :=
-  | b -> (
+let checked_module : bytes -> u32 -> u32 :=
+  | b first -> (
     let _ := segments.keep b;
-    let _ := reader.module b;
+    let _ := reader.module_from b first;
     let _ := segments.must_fit b;
     let _ := most_work - segments.total b / 200 |> work.within b;
     let _ := check.module b;
@@ -195,12 +227,12 @@ let nonzero : u32 -> u32 :=
     | 0 -> 0
     | _ -> 1
 
-// Only the engine has to find an access behind the memory of a module without a host. With
-// one there can be more memory behind it, as memory_section says.
-let user_limit : u32 -> u32 -> u32 :=
-  | pages hosted -> match pages with
-    | 0 -> 0
-    | _ -> pages * 65536 * hosted
+// The engine finds an access behind the end of the memory. If more memory can come there, as
+// memory_section says, an access has to look for itself.
+let user_limit : u32 -> bool -> u32 :=
+  | pages grows -> match grows with
+    | false -> 0
+    | true  -> pages * page
 
 // Number the module's functions in the order of the text, behind imports.
 let number : bytes -> u32 -> u32 -> u32 :=
@@ -232,7 +264,7 @@ let function_types : bytes -> u32 -> u32 -> u32 :=
     | _ when at = cells.load4 b places.code_end -> to
     | _ ->
       setting.checked to
-        |> table.function_type b (code.inputs b at) (code.results b at)
+        |> room_inputs.function_type b at
         |> function_types b (after_function b at)
 
 let io_types : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -270,14 +302,14 @@ let maybe_wasi_type : bytes -> u32 -> u32 -> u32 :=
 
 // Compiler-added WASI imports stand first, followed by the module's own wasm imports.
 let import_section : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b reads writes added wasi_type start_types wasm_types to -> match added with
+  | b reads writes added wasi_type start_types host_types to -> match added with
       | 0 -> to
       | _ ->
         binary.number b added (setting.checked to)
           |> maybe_import b reads  "fd_read"  wasi_type
           |> maybe_import b writes "fd_write" wasi_type
           |> wasi_start.entries b start_types
-          |> host_type.entries b wasm_types
+          |> host_type.entries b host_types
 
 let maybe_import : bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
   | b present field type_index to -> match present with
@@ -286,40 +318,43 @@ let maybe_import : bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
         name_bytes b "wasi_snapshot_preview1" to
           |> name_bytes b field
           |> binary.byte   b 0
-          |> binary.number b type_index
+          |> binary.number b (wasm_types.of b type_index)
 
 let function_section : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b count reads writes start_types start_type to ->
-    binary.number b (count + reads + writes + wasi_start.helper_count b + 1)
+    binary.number b (count + reads + writes + wasi_start.helper_count b)
       (setting.checked to)
       |> indices b 0 count
       |> maybe_index b reads  count
       |> maybe_index b writes (count + reads)
       |> wasi_start.functions b start_types start_type
-      |> binary.number b start_type
 
 let indices : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b n count to -> match n with
     | _ when n = count -> to
     | _ ->
-      setting.checked to |> binary.number b n |> indices b (n + 1) count
+      setting.checked to
+        |> binary.number b (wasm_types.of b n)
+        |> indices b (n + 1) count
 
 let maybe_index : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b present value to -> match present with
     | 0 -> to
-    | _ -> binary.number b value (setting.checked to)
+    | _ -> binary.number b (wasm_types.of b value) (setting.checked to)
 
-// The page for the exchange with the host comes behind those of the module. An adapter
-// that makes a component of the command asks for pages of its own behind that, and so do
-// arguments that the page cannot hold.
-let memory_section : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b pages has_scratch hosted to -> (
+// A page for the arguments of the process comes behind those of the module, and so do more
+// if one cannot hold them. An adapter that makes a component of the command asks for pages of
+// its own there. Else the memory never grows.
+let memory_section : bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b pages has_scratch grows to -> (
     let total_pages := match pages with
       | 0 -> 1
-      | _ -> with_exchange (pages + has_scratch);
-    let most := match wasi_start.can_grow b with
-      | 0 -> least 65536 (total_pages + adapter_pages * hosted)
-      | _ -> 65536;
+      | _ -> addressable (pages + has_scratch);
+    let most := match grows with
+      | false -> total_pages
+      | true  -> match wasi_start.can_grow b with
+        | 0 -> least 65536 (total_pages + adapter_pages)
+        | _ -> 65536;
     binary.byte b 1 (setting.checked to)
       |> binary.byte   b 1
       |> binary.number b total_pages
@@ -334,29 +369,25 @@ let least : u32 -> u32 -> u32 :=
     | _ when a < b -> a
     | _            -> b
 
-let with_exchange : u32 -> u32 :=
+let addressable : u32 -> u32 :=
   | pages -> match pages < 65537 with
     | true  -> pages
     | false -> setting.unsupported "memory"
 
-let global_section : bytes -> u32 -> u32 :=
-  | b to -> (
+let global_section : bytes -> u32 :=
+  | b -> (
     let has_room  := setting.has_room  b;
     let has_spend := setting.has_spend b;
-    let added     := has_room + 2 * has_spend;
-    match added with
-      | 0 -> to
-      | _ ->
-        binary.number b added (setting.checked to)
-          |> maybe_room_global  b has_room
-          |> maybe_spend_global b has_spend
+    maybe_room_global b has_room (pool.section + 1)
+      |> maybe_spend_global b has_spend
+      |> pool.globals       b
   )
 
 let maybe_room_global : bytes -> u32 -> u32 -> u32 :=
   | b present to -> match present with
     | 0 -> to
     | _ ->
-      binary.byte b 127 (setting.checked to)
+      binary.byte b 127 to
         |> binary.byte   b 1
         |> binary.byte   b 65
         |> binary.signed b (cells.load4 b places.room) 0
@@ -366,7 +397,7 @@ let maybe_spend_global : bytes -> u32 -> u32 -> u32 :=
   | b present to -> match present with
     | 0 -> to
     | _ ->
-      binary.byte b 126 (setting.checked to)
+      binary.byte b 126 to
         |> binary.byte   b 1
         |> binary.byte   b 66
         |> binary.signed b 4294967295 0
@@ -420,12 +451,12 @@ let maybe_export : bytes -> u32 -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ -> write_export b name kind index to
 
 let name_bytes : bytes -> bytes -> u32 -> u32 :=
-  | b text to -> binary.number b (size text) (setting.checked to) |> copy_text b text 0
+  | b word to -> binary.number b (size word) (setting.checked to) |> copy_text b word 0
 
 let copy_text : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b text i to -> match size text - i with
+  | b word i to -> match size word - i with
     | 0 -> to
-    | _ -> binary.byte b (get (text, i)) to |> copy_text b text (i + 1)
+    | _ -> binary.byte b (get (word, i)) to |> copy_text b word (i + 1)
 
 let bodies : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at n to -> match at with
@@ -441,121 +472,25 @@ let bodies : bytes -> u32 -> u32 -> u32 -> u32 :=
       bodies b next (n + 1) end
     )
 
-let helper_bodies : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b count reads writes scratch to ->
-    maybe_read_body b count reads scratch to
-      |> maybe_write_body b (count + reads) writes reads scratch
-
-// 1-byte fd_read on fd 0 using the 16-byte scratch block at `scratch`.
-// Returns the byte (0..255), or -1 on EOF or error.
-let maybe_read_body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b slot present scratch to -> match present with
-    | 0 -> to
-    | _ -> (
-      let end := binary.byte b 0 (setting.checked to)
-        |> i32_const b 0
-        |> i32_const b scratch
-        |> i32_const b 1
-        |> i32_const b (scratch + 8)
-        |> binary.byte   b 16
-        |> binary.number b 0
-        |> binary.byte   b 4
-        |> binary.byte   b 64
-        |> binary.byte   b 65
-        |> binary.byte   b 127
-        |> binary.byte   b 15
-        |> binary.byte   b 11
-        |> i32_const b (scratch + 8)
-        |> binary.byte   b 40
-        |> binary.byte   b 0
-        |> binary.byte   b 0
-        |> i32_const b 1
-        |> binary.byte   b 70
-        |> binary.byte   b 4
-        |> binary.byte   b 64
-        |> i32_const b (scratch + 12)
-        |> binary.byte   b 45
-        |> binary.byte   b 0
-        |> binary.byte   b 0
-        |> binary.byte   b 15
-        |> binary.byte   b 11
-        |> binary.byte   b 65
-        |> binary.byte   b 127
-        |> binary.byte   b 11;
-      let _ := cells.store4 b (sizes + 4 * slot) (end - to);
-      end
-    )
-
-// 1-byte fd_write on fd 1 using the 16-byte scratch block at `scratch`.
-// Traps on nonzero errno or short write.
-let maybe_write_body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b slot present fd_write_fn scratch to -> match present with
+let helper_bodies : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b count reads writes to -> (
+    let next := match reads with
       | 0 -> to
-      | _ -> (
-        let end := binary.byte b 0 (setting.checked to)
-          |> i32_const b (scratch + 12)
-          |> binary.byte   b 32
-          |> binary.byte   b 0
-          |> binary.byte   b 58
-          |> binary.byte   b 0
-          |> binary.byte   b 0
-          |> i32_const b 1
-          |> i32_const b scratch
-          |> i32_const b 1
-          |> i32_const b (scratch + 8)
-          |> binary.byte   b 16
-          |> binary.number b fd_write_fn
-          |> binary.byte   b 4
-          |> binary.byte   b 64
-          |> binary.byte   b 0
-          |> binary.byte   b 11
-          |> i32_const b (scratch + 8)
-          |> binary.byte   b 40
-          |> binary.byte   b 0
-          |> binary.byte   b 0
-          |> i32_const b 1
-          |> binary.byte   b 71
-          |> binary.byte   b 4
-          |> binary.byte   b 64
-          |> binary.byte   b 0
-          |> binary.byte   b 11
-          |> binary.byte   b 11;
-        let _ := cells.store4 b (sizes + 4 * slot) (end - to);
-        end
-      )
-
-let i32_const : bytes -> u32 -> u32 -> u32 :=
-  | b n at -> binary.byte b 65 at |> binary.signed b n (binary.sign n)
-
-let start_body : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b slot main_fn to -> (
-    let end := binary.byte b 0 (setting.checked to)
-      |> binary.byte   b 16
-      |> binary.number b main_fn
-      |> binary.byte   b 11;
-    let _ := cells.store4 b (sizes + 4 * slot) (end - to);
-    end
+      | _ -> setting.checked to |> wasi_streams.read_body b 0 |> counted b count to;
+    match writes with
+      | 0 -> next
+      | _ ->
+        setting.checked next
+          |> wasi_streams.write_body b reads
+          |> counted b (count + reads) next
   )
 
-// Active data segment initializing the single iovec { buf = scratch + 12, len = 1 }.
-let scratch_segment : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b has_io scratch to -> match has_io with
-    | 0 -> to
-    | _ ->
-      binary.byte b 0 (setting.checked to)
-        |> binary.byte   b 65
-        |> binary.signed b scratch (binary.sign scratch)
-        |> binary.byte   b 11
-        |> binary.byte   b 8
-        |> word32 b (scratch + 12)
-        |> word32 b 1
-
-let word32 : bytes -> u32 -> u32 -> u32 :=
-  | b n at ->
-    binary.byte b (n % 256) at
-      |> binary.byte b (n / 256 % 256)
-      |> binary.byte b (n / 65536 % 256)
-      |> binary.byte b (n / 16777216 % 256)
+// Note the length of a function that has been written.
+let counted : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b slot from end -> (
+    let _ := cells.store4 b (sizes + 4 * slot) (end - from);
+    end
+  )
 
 let code_section : bytes -> u32 -> u32 -> u32 :=
   | b count at -> (

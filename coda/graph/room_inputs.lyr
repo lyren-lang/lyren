@@ -1,0 +1,306 @@
+// The room that is left as an input of the functions of a WebAssembly module. A global
+// would do as well, but each `enter` had to read and write it, and each `leave` again. A
+// function that knows how much there was at its start has nothing to write:
+//
+//   enter 24      local.get r ; i32.const 24 ; i32.lt_u ; br_if 0
+//   call f x      local.get x ; local.get r ; i32.const 24 ; i32.sub ; call f
+//   leave 24
+//
+// Each function that can tell how much is left has the input r behind its own ones. An
+// export starts with all of the room, so it has a number for that and no input. The same
+// holds for a function if there is as much left at each of its calls.
+//
+// This only holds if each function gives back what it takes, see levels.lyr. A module with
+// a reference to a function, or one that calls an export that can tell, has the global.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.names
+
+let env.package.graph.code
+
+let env.package.graph.signatures
+
+let env.package.graph.imports
+
+let env.package.graph.flow
+
+let env.package.graph.levels
+
+let env.package.graph.setting
+
+let env.package.graph.table
+
+// One byte for each name: 1 if the function can tell how much is left, and 2 more if
+// somebody calls it.
+let marks := setting.room
+
+// For levels.lyr.
+let {pub} taken := marks + places.name_room
+
+// 1 if the module works like this, and 1 if the walk over the module has found something.
+let active  := taken + levels.extent
+
+let changes := active + 4
+
+// Four bytes for each name: 0 before a call gives the function a number, that number, or
+// `several`.
+let numbers := active + 8
+
+let several := 4294967295
+
+// Two bytes for each function whose own calls have to hear a new number, twice for each name
+// at most.
+let waiting    := numbers + 4 * places.name_room
+
+let {pub} stop := waiting + 4 * places.name_room
+
+let {pub} is_active : bytes -> bool :=
+  | b -> cells.load4 b active = 1
+
+let {pub} can_tell : bytes -> u32 -> bool :=
+  | b name -> get (b, marks + name) % 2 = 1
+
+let note : bytes -> u32 -> u32 -> u32 :=
+  | b name bit -> match get (b, marks + name) / bit % 2 with
+    | 1 -> 0
+    | _ -> (
+      let _ := cells.store4 b changes 1;
+      put (b, marks + name, get (b, marks + name) + bit)
+    )
+
+// Find out whether the module works like this once setting.lyr has scanned it.
+let {pub} choose : bytes -> u32 :=
+  | b -> (
+    let _ := cells.store4 b active 0;
+    let _ := marks + 4 + cells.load b places.name_count / 4 * 4 |> cells.clear b marks;
+    match setting.has_room b with
+      | 0 -> 0
+      | _ -> match can_work b with
+        | false -> 0
+        | true  -> (
+          let _     := setting.drop_room b;
+          let known := cells.load b places.name_count;
+          let _     := cells.clear b numbers (numbers + 4 * known);
+          let _     := start_exports b 0 0 |> tell b;
+          cells.store4 b active 1
+        )
+  )
+
+let can_work : bytes -> bool :=
+  | b -> match signatures.has_any b with
+    | true  -> false
+    | false -> match imports.stop b |> functions b with
+      | false -> false
+      | true  -> match spread b most_rounds with
+        | false -> false
+        | true  -> exports_start b 0
+
+// A chain of so many calls against the order of the text is too long.
+let most_rounds := 16
+
+let functions : bytes -> u32 -> bool :=
+  | b at -> match at with
+    | _ when at = cells.load4 b places.code_end -> true
+    | _ -> (
+      let next  := flow.survey b at;
+      let count := code.blocks b at |> cells.load b;
+      match levels.find b taken count with
+        | false -> false
+        | true  -> (
+          let _ := actions b (cells.load b at) 0 count;
+          functions b next
+        )
+    )
+
+// Note whether a function reads or takes room, and whom it calls.
+let actions : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b name n count -> match n with
+    | _ when n = count -> 0
+    | _ -> (
+      let _ := flow.start b n
+        |> code.after_list b
+        |> instructions b name (flow.ending b n);
+      actions b name (n + 1) count
+    )
+
+let instructions : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b name last at -> match at with
+    | _ when at = last -> match code.finish b last with
+      | words.tail -> note b (cells.load b (last + 2)) 2
+      | _          -> 0
+    | _ -> (
+      let _ := match code.operation b at with
+        | 21 -> note b (cells.load b (at + 2)) 2
+        | 30 -> note b name 1
+        | 36 -> note b name 1
+        | 37 -> note b name 1
+        | _  -> 0;
+      code.after b at |> instructions b name last
+    )
+
+// A function can also tell if it calls one that can.
+let spread : bytes -> u32 -> bool :=
+  | b left -> match left with
+    | 0 -> false
+    | _ -> (
+      let _ := cells.store4 b changes 0;
+      let _ := imports.stop b |> callers b;
+      match cells.load4 b changes with
+        | 0 -> true
+        | _ -> spread b (left - 1)
+    )
+
+let callers : bytes -> u32 -> u32 :=
+  | b at -> match at with
+    | _ when at = cells.load4 b places.code_end -> 0
+    | _ -> (
+      let name := cells.load b at;
+      let list := code.blocks b at;
+      let next := caller_blocks b name (cells.load b list) (list + 2);
+      callers b next
+    )
+
+let caller_blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b name left at -> match left with
+    | 0 -> at
+    | _ -> (
+      let last := code.after_list b at |> calls b name;
+      code.after_ending b last |> caller_blocks b name (left - 1)
+    )
+
+// Return the place of the ending.
+let calls : bytes -> u32 -> u32 -> u32 :=
+  | b name at -> (
+    let next := code.after b at;
+    let _    := match code.operation b at with
+      | 21 -> cells.load b (at + 2) |> hears b name
+      | 25 -> cells.load b (at + 2) |> hears b name
+      | _  -> 0;
+    match next - at with
+      | 0 -> at
+      | _ -> calls b name next
+  )
+
+let hears : bytes -> u32 -> u32 -> u32 :=
+  | b name callee -> match can_tell b callee with
+    | true  -> note b name 1
+    | false -> 0
+
+let exports_start : bytes -> u32 -> bool :=
+  | b k -> match k with
+    | _ when k = cells.load b places.export_count -> true
+    | _ -> match get (b, marks + names.exported b k) with
+      | 3 -> false
+      | _ -> exports_start b (k + 1)
+
+let start_exports : bytes -> u32 -> u32 -> u32 :=
+  | b k count -> match k with
+    | _ when k = cells.load b places.export_count -> count
+    | _ -> (
+      let all := cells.load4 b places.room;
+      hear b (names.exported b k) all count |> start_exports b (k + 1)
+    )
+
+// A function starts with a number, or it is not known with which. If that is news, the
+// function waits.
+let hear : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b name number count -> (
+    let cell := numbers + 4 * name;
+    let next := match cells.load4 b cell with
+      | 0 when 0 < number -> number
+      | n when n = number -> n
+      | _                 -> several;
+    match cells.load4 b cell = next with
+      | true  -> count
+      | false -> (
+        let _ := cells.store4 b cell next;
+        let _ := cells.store b (waiting + 2 * count) name;
+        count + 1
+      )
+  )
+
+// Go through the calls of the functions that wait.
+let tell : bytes -> u32 -> u32 :=
+  | b count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let name   := cells.load b (waiting + 2 * (count - 1));
+      let at     := names.code b name;
+      let _      := flow.survey b at;
+      let blocks := code.blocks b at |> cells.load b;
+      let _      := levels.find b taken blocks;
+      let number := cells.load4 b (numbers + 4 * name);
+      tell_blocks b number 0 blocks (count - 1) |> tell b
+    )
+
+let tell_blocks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b number n blocks count -> match n with
+    | _ when n = blocks -> count
+    | _ -> match cells.load4 b (taken + 4 * n) with
+      | 0 -> tell_blocks b number (n + 1) blocks count
+      | _ -> (
+        let from := flow.start b n |> code.after_list b;
+        let took := levels.at_start b taken n;
+        let more := tell_calls b number (flow.ending b n) took count from;
+        tell_blocks b number (n + 1) blocks more
+      )
+
+let tell_calls : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b number last took count at -> match at with
+    | _ when at = last -> match code.finish b last with
+      | words.tail -> hear b (cells.load b (last + 2)) number count
+      | _          -> count
+    | _ -> (
+      let next := code.after b at;
+      match code.operation b at with
+        | 36 -> tell_calls b number last (took + cells.load4 b (at + 2)) count next
+        | 37 -> tell_calls b number last (took - cells.load4 b (at + 2)) count next
+        | 21 -> (
+          let more := hear b (cells.load b (at + 2)) (less number took) count;
+          tell_calls b number last took more next
+        )
+        | _  -> tell_calls b number last took count next
+    )
+
+// A call that would have less than nothing never runs.
+let less : u32 -> u32 -> u32 :=
+  | number took -> match took with
+    | _ when number = several -> several
+    | _ when took < number    -> number - took
+    | _                       -> several
+
+// How much is left when a function starts, or 0 if it has an input for that.
+let {pub} at_start : bytes -> u32 -> u32 :=
+  | b name -> match cells.load4 b (numbers + 4 * name) with
+    | n when n = several -> 0
+    | n -> n
+
+// Whether a function has the input.
+let {pub} has_input : bytes -> u32 -> bool :=
+  | b name -> match is_active b with
+    | false -> false
+    | true  -> match can_tell b name with
+      | false -> false
+      | true  -> at_start b name = 0
+
+// The type of the function at a place.
+let {pub} function_type : bytes -> u32 -> u32 -> u32 :=
+  | b at to -> match cells.load b at |> has_input b with
+    | false -> table.function_type b (code.inputs b at) (code.results b at) to
+    | true  -> table.wider_type    b (code.inputs b at) (code.results b at) to
+
+// How many inputs the function has with this one.
+let {pub} inputs : bytes -> u32 -> u32 :=
+  | b function -> (
+    let own := code.inputs b function |> cells.load b;
+    match cells.load b function |> has_input b with
+      | true  -> own + 1
+      | false -> own
+  )

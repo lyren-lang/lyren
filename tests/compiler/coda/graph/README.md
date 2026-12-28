@@ -186,6 +186,9 @@ the steps of `compile`.
 | [bounded](modules/bounded.coda) | Addresses whose parts have limits from a byte, half a word, a remainder, a mask, a shift, a product or a comparison with a masked value. A large product, a sum of two loose bounds or an unknown operand can let an address wrap to 0 |
 | [stacked](modules/stacked.coda), [stacked_floats](modules/stacked_floats.coda) | Values that can wait on the [stack of WebAssembly](../../../../coda/graph/webassembly.md): a load in front of a store and of a `write`, an address that is read again behind the value for it, an edge whose last value writes to a local, an i64 whose halves cancel, and floats that never were words |
 | [lengths](modules/lengths.coda) | A `copy` of each length up to 136 bytes by a distance, up or down, and a number for the words at both ends and in the middle of each |
+| [brief](modules/brief.coda) | Functions with a [short form](../../../../coda/graph/webassembly.md#shorter-instructions) in WebAssembly: rounding, literals on both sides of a byte, tables of branches with gaps, numbers that are 0 or 1 and values that share a local |
+| [placed](modules/placed.coda) | [Texts](../../../../coda/graph/webassembly.md#texts) of each length and [arrays at the end of the memory](../../../../coda/graph/webassembly.md#checks-that-the-engine-makes), up to the first index behind them |
+| [pooled](modules/pooled.coda), [awaited](modules/awaited.coda) | Literals of each type in many functions beside a room that is an input, and atomic forms with values that wait below them |
 | [distances](modules/distances.coda) | One `copy` of up to 3,001 bytes, up or down by 1 to 3,001 bytes, and a number for all words of the memory after it. A target may do long copies in another way than short ones, and those by a few bytes in a third one |
 | [top_long](modules/top_long.coda) | A word of 64 bits in the largest memory |
 | [top_data](modules/top_data.coda), [top_send](modules/top_send.coda) | Start data on both sides of 2^31 and up to the last byte of the largest memory, and that byte for a stream |
@@ -399,7 +402,7 @@ product just once. With only one place left, `coefficients_full` moves neither.
 These answers were checked by hand. Three comparisons of runs look for wrong
 numbers. The first and the last use the longest order of all passes:
 
-- Each run of runs.txt, actions.txt, sends.txt, flat.txt, data.txt, floats.txt,
+- Each run of runs.txt, brief.txt, actions.txt, sends.txt, flat.txt, data.txt, floats.txt,
   references.txt, atomics.txt, threads.txt, vectors.txt and features.txt that ends has to
   give the same output again, and to spend the same units.
   So `fold` has to agree with all 532 results of numbers.json.

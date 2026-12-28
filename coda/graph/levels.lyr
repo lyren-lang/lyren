@@ -1,0 +1,126 @@
+// How much room each block of a function has taken from it, for level.lyr and the way to
+// WebAssembly. That is a number if the function takes as much on each way to a block, and
+// nothing in the end.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+// A caller has so many bytes for the table: four for each block with what is taken at its
+// start and 1 more, or 0 before a way led there, and two for each one that waits for its
+// turn.
+let {pub} extent := 6 * places.block_room
+
+let waiting : u32 -> u32 :=
+  | to -> to + 4 * places.block_room
+
+// The most room that a module can have.
+let {pub} most := 2147483647
+
+let {pub} at_start : bytes -> u32 -> u32 -> u32 :=
+  | b to n -> cells.load4 b (to + 4 * n) - 1
+
+// Fill the table for a function of COUNT blocks that flow.lyr knows. Return whether all of
+// it holds.
+let {pub} find : bytes -> u32 -> u32 -> bool :=
+  | b to count -> (
+    let _ := cells.clear b to (to + 4 * count);
+    reach b to 0 1 0 |> blocks b to
+  )
+
+let reach : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b to n took count -> (
+    let _ := cells.store4 b (to + 4 * n) took;
+    let _ := cells.store b (waiting to + 2 * count) n;
+    count + 1
+  )
+
+let blocks : bytes -> u32 -> u32 -> bool :=
+  | b to count -> match count with
+    | 0 -> true
+    | _ -> (
+      let n    := cells.load b (waiting to + 2 * (count - 1));
+      let from := flow.start b n |> code.after_list b;
+      let last := flow.ending b n;
+      let took := cells.load4 b (to + 4 * n) |> walk b from last;
+      match took with
+        | 0 -> false
+        | _ -> match code.finish b last with
+          | words.return   -> level b to took (count - 1)
+          | words.tail     -> level b to took (count - 1)
+          | words.tail_ref -> level b to took (count - 1)
+          | words.trap     -> blocks b to (count - 1)
+          | words.endless  -> blocks b to (count - 1)
+          | words.jump     -> follow b to last took (count - 1)
+          | words.switch   -> follow b to last took (count - 1)
+    )
+
+let level : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b to took count -> match took with
+    | 1 -> blocks b to count
+    | _ -> false
+
+let follow : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b to last took count -> (
+    let (way, left) := code.first_edge b last;
+    targets b to took way left count
+  )
+
+let targets : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b to took way left count -> match left with
+    | 0 -> blocks b to count
+    | _ -> (
+      let (following, rest) := code.next_edge b way left;
+      let n    := cells.load b way;
+      let here := cells.load4 b (to + 4 * n);
+      match here with
+        | 0 -> reach b to n took count |> targets b to took following rest
+        | _ when here = took -> targets b to took following rest count
+        | _                  -> false
+    )
+
+// What is taken and 1 more at the end of a block, or 0 if that is less than nothing or
+// more than any module has.
+let walk : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at last taken -> match at with
+    | _ when at = last -> taken
+    | _ -> (
+      let next := code.after b at;
+      match code.form b at with
+        | words.charging    -> charge b at next last taken
+        | words.literal     -> walk b next last taken
+        | words.pair        -> walk b next last taken
+        | words.single      -> walk b next last taken
+        | words.acting      -> walk b next last taken
+        | words.calling     -> walk b next last taken
+        | words.on_vectors  -> walk b next last taken
+        | words.on_floats   -> walk b next last taken
+        | words.referring   -> walk b next last taken
+        | words.testing     -> walk b next last taken
+        | words.calling_ref -> walk b next last taken
+        | words.atomic      -> walk b next last taken
+        | words.spawning    -> walk b next last taken
+        | words.joining     -> walk b next last taken
+        | words.formless    -> walk b next last taken
+    )
+
+let charge : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at next last taken -> (
+    let n := cells.load4 b (at + 2);
+    match code.operation b at |> words.charge_of with
+      | words.spend -> walk b next last taken
+      | words.enter -> match n with
+        | _ when most - taken < n -> 0
+        | _                       -> walk b next last (taken + n)
+      | words.leave -> match n with
+        | _ when n < taken -> walk b next last (taken - n)
+        | _                -> 0
+  )

@@ -1,0 +1,134 @@
+// What reach.lyr knows about the values of a function, sixteen bytes for each: the place of
+// its instruction, or 0 for the input of a block, how great it is at most, the block where
+// somebody found that out plus one, how many operands are this value, and how many of these
+// are addresses or get a literal added. slots.lyr has this room later.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let table := places.other_code + 1114112
+
+let row : u32 -> u32 :=
+  | v -> table + 16 * v
+
+// The block under examination plus one, or 0 while nobody asks. Others still ask spans.lyr
+// when slots.lyr has the room above, so this stands somewhere else.
+let {pub} here := places.other_data - 4
+
+let {pub} begin : bytes -> u32 -> u32 :=
+  | b count -> cells.clear b table (row count)
+
+let {pub} enter : bytes -> u32 -> u32 :=
+  | b n -> cells.store4 b here (n + 1)
+
+let {pub} close : bytes -> u32 :=
+  | b -> cells.store4 b here 0
+
+let {pub} place : bytes -> u32 -> u32 :=
+  | b v -> cells.load4 b (row v)
+
+let {pub} set_place : bytes -> u32 -> u32 -> u32 :=
+  | b v at -> cells.store4 b (row v) at
+
+let {pub} is_literal : bytes -> u32 -> bool :=
+  | b v -> match place b v with
+    | 0  -> false
+    | at -> code.is_literal b at
+
+// The cell with the literal of an `add` of 32 bits, or 0 if the instruction at a place is
+// none or adds two other words.
+let {pub} added : bytes -> u32 -> u32 :=
+  | b at -> match cells.load b at with
+    | 1 -> match cells.load b (at + 4) |> is_literal b with
+      | true  -> at + 4
+      | false -> match cells.load b (at + 2) |> is_literal b with
+        | true  -> at + 2
+        | false -> 0
+    | _ -> 0
+
+// The two operands of that `add`: the other word, and the number that is added.
+let {pub} terms : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b at cell -> (
+    let more := cells.load b cell |> number b;
+    (cells.load b (2 * at + 6 - cell), more)
+  )
+
+// A word as another one and a number that is added to it.
+let {pub} parts : bytes -> u32 -> (u32, u32) :=
+  | b v -> (
+    let at := place b v;
+    match at with
+      | 0 -> (v, 0)
+      | _ -> match added b at with
+        | 0    -> (v, 0)
+        | cell -> terms b at cell
+  )
+
+// The number that a literal of 32 bits stands for.
+let {pub} number : bytes -> u32 -> u32 :=
+  | b v -> place b v + 2 |> cells.load4 b
+
+let {pub} use : bytes -> u32 -> u32 :=
+  | b v -> raise b (row v + 10)
+
+let {pub} take : bytes -> u32 -> u32 :=
+  | b v -> raise b (row v + 12)
+
+// A value with this many or more keeps the number, so nobody finds that it has none left.
+let {pub} many := 65535
+
+let raise : bytes -> u32 -> u32 :=
+  | b cell -> match cells.load b cell with
+    | _ when cells.load b cell = many -> 0
+    | n -> cells.store b cell (n + 1)
+
+// An address or a word that got a literal is another value now. Return how many operands
+// are left.
+let {pub} use_less : bytes -> u32 -> u32 :=
+  | b v -> (
+    let _ := lower b (row v + 12);
+    drop b v
+  )
+
+// The same for any other operand.
+let {pub} drop : bytes -> u32 -> u32 :=
+  | b v -> (
+    let _ := lower b (row v + 10);
+    uses b v
+  )
+
+let lower : bytes -> u32 -> u32 :=
+  | b cell -> match cells.load b cell with
+    | _ when cells.load b cell = many -> 0
+    | n -> cells.store b cell (n - 1)
+
+let {pub} uses : bytes -> u32 -> u32 :=
+  | b v -> cells.load b (row v + 10)
+
+// Whether each operand that is this value can do without it if the sums behind it can.
+let {pub} is_taken : bytes -> u32 -> bool :=
+  | b v -> uses b v = cells.load b (row v + 12)
+
+// A value is at most N from here on.
+let {pub} learn : bytes -> u32 -> u32 -> u32 :=
+  | b v n -> match n < most b v with
+    | false -> 0
+    | true  -> (
+      let _ := cells.store4 b (row v + 4) n;
+      cells.load4 b here |> cells.store b (row v + 8)
+    )
+
+let {pub} most : bytes -> u32 -> u32 :=
+  | b v -> match cells.load4 b here with
+    | 0 -> 4294967295
+    | n -> match cells.load b (row v + 8) with
+      | 0 -> 4294967295
+      | from when flow.dominates b (from - 1) (n - 1) -> cells.load4 b (row v + 4)
+      | _                                             -> 4294967295

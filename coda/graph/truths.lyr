@@ -1,0 +1,353 @@
+// Which values can only be 0 or 1. WebAssembly has a short instruction for whether a word is
+// 0, and an `if` or a `br_if` asks for that anyway. So a choice between the two numbers has
+// to compare nothing:
+//
+//   switch v case 1 goto A default B      local.get v ; if A else B
+//
+// Comparisons say this of themselves. The result of a call and the input of a block take
+// their numbers from elsewhere, so this looks at the whole module. All of them could be 0 or
+// 1 at first, and then each function takes that back for what gets another number. It goes on
+// until nothing changes, so loops and functions that call themselves are no obstacle.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.imports
+
+let env.package.graph.flow
+
+let env.package.graph.room_inputs
+
+// One byte for each name, where bit k says that result k can only be 0 or 1. The first
+// eight results have one.
+let results := room_inputs.stop
+
+// One byte for each value of the function at hand: `one_bit`, 0 if it can have another number,
+// or which literal it is if that makes a bit of another operand.
+let values  := results + places.name_room
+
+let one_bit := 1
+
+let two     := 2
+
+let top     := 3
+
+// 1 if a sweep over a function has changed a value, 1 if one over the module has changed a
+// result, and how many blocks the function has if nobody has asked for its values yet.
+let moved   := values + places.value_room
+
+let fewer   := moved + 4
+
+let unasked := moved + 8
+
+// How many values the function has.
+let value_count  := moved + 12
+
+let {pub} extent := moved + 16
+
+// The function that is written has so many blocks.
+let {pub} begin : bytes -> u32 -> u32 :=
+  | b count -> cells.store4 b unasked count
+
+let {pub} is_one : bytes -> u32 -> bool :=
+  | b v -> (
+    let count := cells.load4 b unasked;
+    let _     := match count with
+      | 0 -> 0
+      | _ -> (
+        let _ := cells.store4 b unasked 0;
+        values_to b (count - 1) |> look b count
+      );
+    is_bit b v
+  )
+
+// How many values the blocks up to block n have.
+let values_to : bytes -> u32 -> u32 :=
+  | b n -> (
+    let at := flow.start b n;
+    code.after_list b at
+      |> number_in b (flow.ending b n) (flow.first_value b n + cells.load b at)
+  )
+
+let is_bit : bytes -> u32 -> bool :=
+  | b v -> get (b, values + v) = one_bit
+
+let most_rounds := 16
+
+let most_sweeps := 16
+
+// Look at all functions before any of them is written.
+let {pub} choose : bytes -> u32 :=
+  | b -> (
+    let _ := each_name b 4294967295;
+    let _ := open_imports b imports.first;
+    rounds b most_rounds
+  )
+
+// Set the results of all names, and up to three bytes behind them.
+let each_name : bytes -> u32 -> u32 :=
+  | b word -> fill b results (results + cells.load b places.name_count) word
+
+let fill : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop word -> match at < stop with
+    | false -> 0
+    | true  -> (
+      let _ := cells.store4 b at word;
+      fill b (at + 4) stop word
+    )
+
+// Foreign code can return anything.
+let open_imports : bytes -> u32 -> u32 :=
+  | b at -> match at with
+    | _ when at = imports.stop b -> 0
+    | _ -> (
+      let _ := put (b, results + cells.load b at, 0);
+      imports.after b at |> open_imports b
+    )
+
+// Without an end in sight nobody can rely on what is there.
+let rounds : bytes -> u32 -> u32 :=
+  | b left -> match left with
+    | 0 -> each_name b 0
+    | _ -> (
+      let _ := cells.store4 b fewer 0;
+      let _ := imports.stop b |> functions b;
+      match cells.load4 b fewer with
+        | 0 -> 0
+        | _ -> rounds b (left - 1)
+    )
+
+let functions : bytes -> u32 -> u32 :=
+  | b at -> match at with
+    | _ when at = cells.load4 b places.code_end -> 0
+    | _ -> (
+      let next  := flow.survey b at;
+      let count := code.blocks  b at |> cells.load b;
+      let some  := code.results b at |> cells.load b;
+      let _     := match some * get (b, results + cells.load b at) with
+        | 0 -> 0
+        | _ -> (
+          let _ := number b 0 count 0 |> look b count;
+          endings b (cells.load b at) 0 count
+        );
+      functions b next
+    )
+
+// Tell flow.lyr the first value of each block. Return how many values there are.
+let number : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n count v -> match n with
+    | _ when n = count -> v
+    | _ -> (
+      let _ := flow.set_first_value b n v;
+      values_to b n |> number b (n + 1) count
+    )
+
+let number_in : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b last v at -> match at with
+    | _ when at = last -> v
+    | _ -> (
+      let (next, more) := code.step b at v;
+      number_in b last more next
+    )
+
+// Take back what a function returns.
+let endings : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b f n count -> match n with
+    | _ when n = count -> 0
+    | _ -> (
+      let last := flow.ending b n;
+      let all  := match code.finish b last with
+        | words.return   -> returned b (last + 4) (code.after_ending b last) 1 0
+        | words.tail     -> get (b, results + cells.load b (last + 2))
+        | words.tail_ref -> 0
+        | _              -> 255;
+      let had := get (b, results + f);
+      let now := common had all 128 0;
+      let _   := match now with
+        | _ when now = had -> 0
+        | _ -> (
+          let _ := cells.store4 b fewer 1;
+          put (b, results + f, now)
+        );
+      endings b f (n + 1) count
+    )
+
+let returned : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop bit all -> match at with
+    | _ when at = stop -> all
+    | _ -> match bit with
+      | 256 -> all
+      | _   -> match cells.load b at |> is_bit b with
+        | true  -> returned b (at + 2) stop (2 * bit) (all + bit)
+        | false -> returned b (at + 2) stop (2 * bit) all
+
+// The bits that two bytes have in common.
+let common : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | x y bit all -> match bit with
+    | 0 -> all
+    | _ -> match x / bit % 2 + y / bit % 2 with
+      | 2 -> common x y (bit / 2) (all + bit)
+      | _ -> common x y (bit / 2) all
+
+// Find the values of the function that flow.lyr has at hand. It has COUNT blocks and so many
+// values.
+let look : bytes -> u32 -> u32 -> u32 :=
+  | b count all -> (
+    let _ := cells.store4 b value_count all;
+    let _ := fill b values (values + all) 16843009;
+    let _ := inputs b 0 (flow.start b 0 |> cells.load b);
+    sweeps b count most_sweeps
+  )
+
+let inputs : bytes -> u32 -> u32 -> u32 :=
+  | b v count -> match v with
+    | _ when v = count -> 0
+    | _ -> (
+      let _ := put (b, values + v, 0);
+      inputs b (v + 1) count
+    )
+
+// If the last sweep still finds something, no input has a known number. What the
+// instructions make of that holds.
+let sweeps : bytes -> u32 -> u32 -> u32 :=
+  | b count left -> (
+    let _ := cells.store4 b moved 0;
+    let _ := blocks b 0 count;
+    match cells.load4 b moved with
+      | 0 -> 0
+      | _ -> match left with
+        | 0 -> (
+          let _ := fill b values (values + cells.load4 b value_count) 0;
+          blocks b 0 count
+        )
+        | _ -> sweeps b count (left - 1)
+  )
+
+let blocks : bytes -> u32 -> u32 -> u32 :=
+  | b n count -> match n with
+    | _ when n = count -> 0
+    | _ -> (
+      let at    := flow.start  b n;
+      let last  := flow.ending b n;
+      let first := flow.first_value b n + cells.load b at;
+      let _     := code.after_list b at |> instructions b last first;
+      let (way, left) := code.first_edge b last;
+      let _ := edges b way left;
+      blocks b (n + 1) count
+    )
+
+let instructions : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b last v at -> match at with
+    | _ when at = last -> 0
+    | _ -> (
+      let (next, more) := code.step b at v;
+      let _ := match code.operation b at with
+        | 21 ->
+          get (b, results + cells.load b (at + 2)) |> results_of b v (more - v) 0
+        | op -> match more - v with
+          | 1 -> note b v (made b op at)
+          | n -> results_of b v n 0 0;
+      instructions b last more next
+    )
+
+// The values from v on are the results of a call.
+let results_of : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v count k all -> match k with
+    | _ when k = count -> 0
+    | _ -> (
+      let _ := note b (v + k) (all % 2);
+      results_of b v count (k + 1) (all / 2)
+    )
+
+let note : bytes -> u32 -> u32 -> u32 :=
+  | b v now -> match get (b, values + v) with
+    | had when had = now -> 0
+    | _ -> (
+      let _ := put (b, values + v, now);
+      cells.store4 b moved 1
+    )
+
+let made : bytes -> u32 -> u32 -> u32 :=
+  | b op at -> match op with
+    | _ when op - words.first_comparison < 4 -> one_bit
+    | _ when op - 51 < 3        -> one_bit
+    | _ when 12 < op            -> 0
+    | _ when 0 < code.type b at -> 0
+    | 0 -> cells.load4 b (at + 2) |> literal
+    | _ -> (
+      let x := get (b, values + cells.load b (at + 2));
+      let y := get (b, values + cells.load b (at + 4));
+      pair op x y
+    )
+
+let literal : u32 -> u32 :=
+  | n -> match n with
+    | 0  -> one_bit
+    | 1  -> one_bit
+    | 2  -> two
+    | 31 -> top
+    | _  -> 0
+
+let pair : u32 -> u32 -> u32 -> u32 :=
+  | op x y -> match words.arithmetic_of op with
+    | words.add   -> 0
+    | words.sub   -> 0
+    | words.mul   -> both x y
+    | words.upper -> 0
+    | words.div_s -> 0
+    | words.div_u -> 0
+    | words.rem_s -> 0
+    | words.rem_u -> is_same y two
+    | words.and   -> either x y
+    | words.or    -> both x y
+    | words.xor   -> both x y
+    | words.shl   -> 0
+    | words.shr_s -> 0
+    | words.shr_u -> is_same y top
+    | words.eq    -> one_bit
+    | words.ne    -> one_bit
+    | words.lt_s  -> one_bit
+    | words.lt_u  -> one_bit
+
+let both : u32 -> u32 -> u32 :=
+  | x y -> match x + 256 * y with
+    | 257 -> one_bit
+    | _   -> 0
+
+let either : u32 -> u32 -> u32 :=
+  | x y -> match x with
+    | 1 -> one_bit
+    | _ -> is_same y one_bit
+
+let is_same : u32 -> u32 -> u32 :=
+  | y other -> match y with
+    | _ when y = other -> one_bit
+    | _                -> 0
+
+// Take back what an edge gives to the inputs of its block.
+let edges : bytes -> u32 -> u32 -> u32 :=
+  | b way left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let (following, rest) := code.next_edge b way left;
+      let input := cells.load b way |> flow.first_value b;
+      let _     := code.after_edge b way |> given b input (way + 4);
+      edges b following rest
+    )
+
+let given : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b input at stop -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := match cells.load b at |> is_bit b with
+        | true  -> 0
+        | false -> note b input 0;
+      given b (input + 1) (at + 2) stop
+    )

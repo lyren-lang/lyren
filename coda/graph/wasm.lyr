@@ -29,9 +29,21 @@ let env.package.graph.operands
 
 let env.package.graph.slots
 
+let env.package.graph.homes
+
 let env.package.graph.locals
 
 let env.package.graph.trees
+
+let env.package.graph.reach
+
+let env.package.graph.texts
+
+let env.package.graph.escape
+
+let env.package.graph.room_code
+
+let env.package.graph.truths
 
 let env.package.graph.instructions
 
@@ -40,6 +52,10 @@ let env.package.graph.instructions.(push, truth)
 let env.package.graph.setting
 
 let env.package.graph.real_ops
+
+let env.package.graph.branches
+
+let env.package.graph.carried
 
 let env.package.graph.table
 
@@ -55,21 +71,27 @@ let {pub} part := (
   | after
   | choice
   | close
+  | alternate
+  | target
 )
 
 let number_of : part -> u32 :=
   | kind -> match kind with
-    | tree   -> 0
-    | after  -> 1
-    | choice -> 2
-    | close  -> 3
+    | tree      -> 0
+    | after     -> 1
+    | choice    -> 2
+    | close     -> 3
+    | alternate -> 4
+    | target    -> 5
 
 let kind_of : u32 -> part :=
   | n -> match n with
     | 0 -> tree
     | 1 -> after
     | 2 -> choice
-    | _ -> close
+    | 3 -> close
+    | 4 -> alternate
+    | _ -> target
 
 let enter : bytes -> part -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b kind left place from count -> (
@@ -89,11 +111,19 @@ let {pub} body : bytes -> u32 -> u32 -> u32 :=
     let _     := match setting.makes_nan b with
       | false -> nans.skip b
       | true  -> nans.find b count;
+    let _     := truths.begin b count;
+    let rooms := room_code.plan b function count;
+    let _     := reach.find b count + rooms |> escape.begin b;
+    let _     := texts.find b;
     let _     := setting.limit b |> trees.find b function count;
     let start := binary.number b (groups b 0 0) at
       |> declared b 0
-      |> locals.set_all b;
-    enter b tree 0 0 0 0 |> run b start 0
+      |> locals.set_all b
+      |> room_code.begin b;
+    let first := match escape.is_shared b with
+      | true  -> opening b 2 start
+      | false -> start;
+    enter b tree 0 0 0 0 |> run b first 0
   )
 
 // The locals of each type stand together.
@@ -114,11 +144,10 @@ let declared : bytes -> u32 -> u32 -> u32 :=
           |> binary.byte b (127 - type)
           |> declared b (type + 1)
 
-// Write open parts until none is left. No path reaches the end of the
-// code, which the instruction `unreachable` tells a validator.
+// Write open parts until none is left. No path reaches the end of the code.
 let run : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at level count -> match count with
-    | 0 -> binary.byte b 0 at |> binary.byte b 11
+    | 0 -> escape.close b at
     | _ -> (
       let last  := parts + 10 * (count - 1);
       let place := cells.load4 b (last + 4);
@@ -138,58 +167,195 @@ let run : bytes -> u32 -> u32 -> u32 -> u32 :=
           run b next deep open
         )
         | close  -> run b (binary.byte b 11 at) (level - 1) (count - 1)
+        | alternate -> run b (binary.byte b 5 at) level (count - 1)
+        | target    -> (
+          let from  := cells.load b (last + 8);
+          let start := binary.byte b 11 at;
+          let (next, deep, open) := edge b from place start (level - 1) (count - 1);
+          run b next deep open
+        )
     )
 
 // A block with everything that it dominates.
 let tree_of : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
   | b n at level count -> (
+    let begin := match carried.of b n with
+      | 0 -> at
+      | v -> slots.keep b (v - 1) at;
     let (inside, deep, open) := match n with
       | _ when shape.is_head b n -> (
         let _ := shape.set_head_level b n (level + 1);
-        (opening b 3 at, level + 1, enter b close 0 0 0 count)
+        open_loop b (wanted b count) begin level count
       )
-      | _                        -> (at, level, count);
-    let (start, low, all) := shape.first_join b n
-      |> open_joins b inside deep open;
+      | _                        -> (begin, level, count);
+    let last := flow.ending b n;
+    let ifs  := match branches.find b n with
+      | true  -> false
+      | false -> chooses b last;
+    let (start, low, all) := shape.first_join b n |> open_joins b ifs inside deep open;
     let list  := flow.start b n;
     let value := cells.load b list + flow.first_value b n;
-    let last  := flow.ending b n;
+    let _     := escape.inside b low;
+    let _     := room_code.enter_block b n;
     let next  := instructions.all b (code.after_list b list) last value start;
     ending b n last next low all
   )
 
 // `block` or `loop` without a type.
 let opening : bytes -> u32 -> u32 -> u32 :=
-  | b op at -> setting.checked at |> binary.byte b op |> binary.byte b 64
+  | b op at -> opening_for b 0 op at
 
-let open_joins : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
-  | b at level count join -> match join with
+// The same with a result of a type, or without one for 0.
+let opening_for : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b type op at -> (
+    let next := setting.checked at |> binary.byte b op;
+    match type with
+      | 0 -> binary.byte b 64   next
+      | _ -> binary.byte b type next
+  )
+
+// The type of the input that comes to block n on the stack, or 0.
+let type_to : bytes -> u32 -> u32 :=
+  | b n -> match carried.of b n with
+    | 0 -> 0
+    | v -> homes.type b (v - 1) |> table.value_type
+
+// No path reaches the end of a loop, but what is behind it can expect a value there.
+let open_loop : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b type at level count ->
+    (opening_for b type 3 at, level + 1, enter b close type 0 0 count)
+
+// The type of the value that has to be on the stack where the last open part goes on.
+let wanted : bytes -> u32 -> u32 :=
+  | b count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let last := parts + 10 * (count - 1);
+      match kind_of (get (b, last)) with
+        | after     -> cells.load4 b (last + 4) |> type_to b
+        | alternate -> wanted b (count - 2)
+        | close     -> cells.load b (last + 2)
+        | _         -> 0
+    )
+
+// If the block ends in a choice, the innermost join waits for it. The `if` that comes then
+// can end where the join begins, and needs no `block` around it.
+let open_joins : bytes -> bool -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b choice_comes at level count join -> match join with
     | 0 -> (at, level, count)
     | _ -> (
-      let n    := join - 1;
-      let _    := shape.set_exit_level b n (level + 1);
-      let open := enter b after 0 n 0 count;
-      shape.next_join b n |> open_joins b (opening b 2 at) (level + 1) open
+      let n     := join - 1;
+      let _     := shape.set_exit_level b n (level + 1);
+      let open  := enter b after 0 n 0 count;
+      let inner := shape.next_join b n;
+      match inner with
+        | 0 when choice_comes -> (at, level, open)
+        | _ -> (
+          let inside := opening_for b (type_to b n) 2 at;
+          open_joins b choice_comes inside (level + 1) open inner
+        )
+    )
+
+let chooses : bytes -> u32 -> bool :=
+  | b last -> match code.finish b last with
+    | words.switch -> true
+    | _            -> false
+
+// The join that waits, plus one. Its label counts from a level that is not open.
+let waiting : bytes -> u32 -> u32 -> u32 :=
+  | b level count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let last := parts + 10 * (count - 1);
+      match kind_of (get (b, last)) with
+        | after -> (
+          let n := cells.load4 b (last + 4);
+          match level < shape.exit_level b n with
+            | true  -> n + 1
+            | false -> 0
+        )
+        | _     -> 0
+    )
+
+// Open its `block` if there is no `if` that does.
+let edge_inside : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b from way at level count -> match waiting b level count with
+    | 0    -> edge b from way at level count
+    | join -> (
+      let inside := opening_for b (type_to b (join - 1)) 2 at;
+      edge b from way inside (level + 1) count
     )
 
 let ending : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
   | b n last at level count -> match code.finish b last with
-      | words.return   -> (handed b last at |> binary.byte b 15, level, count)
+      | words.return   -> (handed b last at |> escape.return_op b, level, count)
       | words.jump     -> edge b n (last + 2) at level count
-      | words.switch   -> (
-        let cases := cells.load b (last + 4);
-        (at, level, enter b choice cases (last + 6) n count)
-      )
+      | words.switch   -> match branches.count b with
+        | 0 -> (
+          let cases := cells.load b (last + 4);
+          (at, level, enter b choice cases (last + 6) n count)
+        )
+        | _ -> (
+          let word  := branches.word_of b n;
+          let first := instructions.ahead b word at;
+          let (start, low, all) := joins_behind b 1 first level count;
+          let (next, deep, open) := branches.count b + 1 |> targets b start low all;
+          let done := push b word next
+            |> branches.table b deep
+            |> escape.never_on b;
+          (done, deep, open)
+        )
       | words.tail     -> (
         let index := cells.load b (last + 2) |> names.mark b;
         let next  := handed b last at
+          |> room_code.hand_on b last
           |> binary.byte   b 18
-          |> binary.number b index;
+          |> binary.number b index
+          |> escape.never_on b;
         (next, level, count)
       )
-      | words.trap     -> (binary.byte b 0 (setting.checked at), level, count)
-      | words.tail_ref -> (handed b last at |> table.tail_call b last, level, count)
+      | words.trap     -> (
+        binary.byte b 0 (setting.checked at) |> escape.never_on b,
+        level,
+        count
+      )
+      | words.tail_ref -> (
+        handed b last at |> table.tail_call b last |> escape.never_on b,
+        level,
+        count
+      )
       | words.endless  -> (at, level, count)
+
+// Open the joins of all comparisons behind the first one.
+let joins_behind : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b i at level count -> match i with
+    | _ when i = branches.count b -> (at, level, count)
+    | _ -> (
+      let (next, deep, open) := branches.block b i |> shape.first_join b
+        |> open_joins b false at level count;
+      joins_behind b (i + 1) next deep open
+    )
+
+// Find a label for each of the first LEFT edges of a table, the last one first. One that does
+// more than jump stands behind a `block` of its own.
+let targets : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b at level count left -> match left with
+    | 0 -> (at, level, count)
+    | _ -> (
+      let from := branches.block b (left - 1);
+      let way  := branches.edge  b (left - 1);
+      match only_jumps b from way with
+        | true  -> (
+          let to := cells.load b way;
+          let _  := level - label b from to level |> branches.set_level b (left - 1);
+          targets b at level count (left - 1)
+        )
+        | false -> (
+          let _ := branches.set_level b (left - 1) (level + 1);
+          targets b (opening b 2 at) (level + 1) (enter b target 0 way from count)
+            (left - 1)
+        )
+    )
 
 // What a function returns or hands on at its end.
 let handed : bytes -> u32 -> u32 -> u32 :=
@@ -204,46 +370,113 @@ let handed_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | _ -> push b (operands.last_nth b last k) at |> handed_from b last (k + 1) count
 
 // Compare with one case after the other. The last edge needs no test. An edge that only jumps
-// takes a `br_if`, and so does the last one behind another that does more.
+// takes a `br_if`, and so does the last one behind another that does more. If a join waits,
+// all that comes before it goes into one `if`: an edge that only jumps there is its end, and
+// the edges behind a first one that does more are its `else`.
 let choose : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
   | b from place left at level count -> match left with
-      | 0 -> edge b from place at level count
+      | 0 -> edge_inside b from place at level count
       | _ -> (
-        let value := flow.ending b from + 2 |> cells.load b;
-        let key   := cells.load4 b place;
-        let next  := code.after_edge b (place + 4);
+        let _     := escape.inside b level;
         let start := setting.checked at;
+        let next  := code.after_edge b (place + 4);
         match only_jumps b from (place + 4) with
-          | true  -> (
-            let to   := cells.load b (place + 4);
-            let done := is_key b value key true start
-              |> binary.byte   b 13
-              |> binary.number b (label b from to level);
-            choose b from next (left - 1) done level count
-          )
+          | true  -> jump_first b from place left start level count
           | false -> match left with
-            | 1 when only_jumps b from next -> (
-              let to   := cells.load b next;
-              let done := is_key b value key false start
-                |> binary.byte   b 13
-                |> binary.number b (label b from to level);
-              edge b from (place + 4) done level count
-            )
-            | _ -> (
-              let test := is_key b value key true start;
-              let open := count
-                |> enter b choice (left - 1) next from
-                |> enter b close 0 0 0;
-              edge b from (place + 4) (opening b 4 test) (level + 1) open
-            )
+            | 1 when only_jumps b from next -> jump_last b from place start level count
+            | _ -> two_ways b from place left start level count
       )
 
-// Put an i32 on the stack that is 0 or not, just as a value is the key of a case, or just as
-// it is another one.
+// The first edge only jumps, and the others come behind it.
+let jump_first : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b from place left at level count -> (
+    let to   := cells.load b (place + 4);
+    let next := code.after_edge b (place + 4);
+    let rest := enter b choice (left - 1) next from count;
+    match waiting b level count with
+      | join when join = to + 1 -> (
+        let test := is_case b from place false at;
+        (opening b 4 test, level + 1, rest)
+      )
+      | _ -> (is_case b from place true at |> leave b from to level, level, rest)
+  )
+
+// The last of two edges only jumps, so the first one comes behind it.
+let jump_last : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b from place at level count -> (
+    let to := code.after_edge b (place + 4) |> cells.load b;
+    match waiting b level count with
+      | join when join = to + 1 -> (
+        let test := is_case b from place true at |> opening b 4;
+        edge b from (place + 4) test (level + 1) count
+      )
+      | _ -> (
+        let done := is_case b from place false at |> leave b from to level;
+        edge_inside b from (place + 4) done level count
+      )
+  )
+
+// An `if` that can end where the join begins that waits.
+let opening_if : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b level count at -> match waiting b level count with
+    | 0    -> opening b 4 at
+    | join -> opening_for b (type_to b (join - 1)) 4 at
+
+let two_ways : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b from place left at level count -> match left with
+    | 1 when is_longer b from place -> last_first b from place at level count
+    | _                             -> first_first b from place left at level count
+
+// Whether the test for the case at a place needs a byte that the one for another does not.
+let is_longer : bytes -> u32 -> u32 -> bool :=
+  | b from place -> (
+    let value := flow.ending b from + 2 |> cells.load b;
+    match cells.load4 b place with
+      | 0 -> instructions.turns b value true
+      | 1 when truths.is_one b value -> instructions.turns b value false
+      | _                            -> false
+  )
+
+let last_first : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b from place at level count -> (
+    let test := is_case b from place false at;
+    let next := code.after_edge b (place + 4);
+    let all  := enter b choice 0 (place + 4) from count |> behind_way b level count;
+    edge b from next (opening_if b level count test) (level + 1) all
+  )
+
+// What stands between the two ways of a choice.
+let behind_way : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b level count open -> match waiting b level count with
+    | 0 -> enter b close     0 0 0 open
+    | _ -> enter b alternate 0 0 0 open
+
+let first_first : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b from place left at level count -> (
+    let test := is_case b from place true at;
+    let next := code.after_edge b (place + 4);
+    let all  := enter b choice (left - 1) next from count |> behind_way b level count;
+    edge b from (place + 4) (opening_if b level count test) (level + 1) all
+  )
+
+// `br_if` to a block that begins elsewhere.
+let leave : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b from to level at ->
+    binary.byte b 13 at |> binary.number b (label b from to level)
+
+// Put an i32 on the stack that is 0 or not, just as the choice takes the case at PLACE, or
+// just as it takes another one.
+let is_case : bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b from place same at -> (
+    let value := flow.ending b from + 2 |> cells.load b;
+    is_key b value (cells.load4 b place) same at
+  )
+
+// The same for a value and the key of a case.
 let is_key : bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
   | b value key same at -> match key with
     | 0 -> truth b value same at
-    | 1 when instructions.is_bit b value ->
+    | 1 when truths.is_one b value ->
       truth b value (instructions.opposite same) at
     | _ -> (
       let both := push b value at
@@ -260,8 +493,9 @@ let only_jumps : bytes -> u32 -> u32 -> bool :=
     let to := cells.load b way;
     match shape.route_of b from to with
       | shape.here -> false
-      | _ ->
-        flow.first_value b to |> moves_none b (way + 4) (code.after_edge b way)
+      | _ -> match carried.of b to with
+        | 0 -> flow.first_value b to |> moves_none b (way + 4) (code.after_edge b way)
+        | _ -> false
   )
 
 let moves_none : bytes -> u32 -> u32 -> u32 -> bool :=
@@ -300,8 +534,10 @@ let edge : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
     let first := flow.first_value b to;
     let stop  := code.after_edge b way;
     let sure  := behind_trees b (way + 4) stop;
+    let _     := escape.inside b level;
     let moved := setting.checked at
       |> real_ops.before_edge b way first
+      |> carry b to way
       |> brought b (way + 4) stop first sure
       |> set_inputs b (way + 4) first (cells.load b (way + 2)) sure;
     match shape.route_of b from to with
@@ -309,10 +545,18 @@ let edge : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
       | _ -> match comes_next b to count with
         | true  -> (moved, level, count)
         | false -> (
-          let next := binary.byte b 12 moved |> binary.number b (label b from to level);
+          let next := binary.byte b 12 moved
+            |> binary.number b (label b from to level)
+            |> escape.never_on b;
           (next, level, count)
         )
   )
+
+// The value of an edge that stays on the stack comes first.
+let carry : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b to way at -> match carried.of b to with
+    | 0 -> at
+    | _ -> push b (carried.place b way 0 |> cells.load b) at
 
 // Whether the last open part of so many ends the `block` in front of this one.
 let comes_next : bytes -> u32 -> u32 -> bool :=
@@ -321,8 +565,9 @@ let comes_next : bytes -> u32 -> u32 -> bool :=
     | _ -> (
       let last := parts + 10 * (count - 1);
       match kind_of (get (b, last)) with
-        | after -> cells.load4 b (last + 4) = to
-        | _     -> false
+        | after     -> cells.load4 b (last + 4) = to
+        | alternate -> comes_next b to (count - 2)
+        | _         -> false
     )
 
 // The place behind the last value of an edge that comes with its instruction, or the first
@@ -337,15 +582,18 @@ let behind_trees : bytes -> u32 -> u32 -> u32 :=
         | false -> behind_trees b from (stop - 2)
     )
 
-// Whether the value at a place of the edge is in the right local when all of them are there.
+// Whether the value at a place of the edge is in the right local when all of them are there,
+// or on the stack.
 let is_there : bytes -> u32 -> u32 -> u32 -> bool :=
   | b at input sure -> (
     let v := cells.load b at;
-    match at < sure with
-      | false -> stays b v input
-      | true  -> match slots.is_alone b v with
-        | true  -> false
+    match carried.is b (homes.block b input) input with
+      | true  -> true
+      | false -> match at < sure with
         | false -> stays b v input
+        | true  -> match slots.is_alone b v with
+          | true  -> false
+          | false -> stays b v input
   )
 
 let brought : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=

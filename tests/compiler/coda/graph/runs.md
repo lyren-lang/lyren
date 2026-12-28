@@ -24,10 +24,7 @@ with halves, and [suite 69](../linux/README.md) starts them as programs.
 
 Those of [flat.txt](flat.txt) have it too, for the module [flat](modules/flat.coda) with
 `load16`, `load64`, `store16`, `store64`, `copy` and `fill`. The interpreter and the engine
-run them. Each run is also wrapped as a program for WASI, whose scratch page lies right behind
-the memory, so a range that leaves the memory has to trap there without the help of the
-engine. The suite builds that compiler with a limit one byte too far, and the engine has to
-notice it. [flat.lyr](flat.lyr) holds each write to
+run them. Each run is also wrapped as a program for WASI. With the line `adapter` the memory of such a program can grow, so the program checks the ends of its ranges itself, and also each address that can lie behind the memory. The suite adds a page to one and builds that compiler with a limit one byte too far, and the engine has to notice it. Another compiler forgets to [give back](../../../../coda/graph/wasi_streams.lyr) the bytes that a program lends to its host. [flat.lyr](flat.lyr) holds each write to
 a rule for the single byte: it is the new one where the action writes, and else the old one.
 After a trap all 65,536 are the old ones. Its addresses and counts are drawn, and most lie at
 an end of the memory. The suite also builds it with a copy that overwrites bytes before it
@@ -164,12 +161,12 @@ compares the results itself. So the interpreter and the compiled code are
 held to the results of Python too. The module `numbers` has the table, and
 `wrong` has the table with one wrong result, which `main` has to name.
 
-The suite also builds a compiler that writes an addition for each subtraction,
-to show that the engine notices it.
+The suite also builds a compiler that writes an addition for each subtraction, to show that the engine notices it. Another one lets [two values share a local](../../../../coda/graph/webassembly.md#values-with-one-local) where an instruction reads one behind the place of the other, and a third takes every value for one that is [0 or 1](../../../../coda/graph/webassembly.md#shorter-instructions).
+
+The lines of [brief.txt](brief.txt), `placed_*` of data.txt, `pooled_*` of floats.txt and `awaited_*` of atomics.txt show what makes a module for WebAssembly short, both in the code of the module itself and behind the passes. The makers of their answers are formulas in Python and an interpreter of its own.
 
 [wasi.txt](wasi.txt) tests [wasi_main.lyr](../../../../coda/graph/wasi_main.lyr)
 (`//coda/graph:compile_wasi`) in the same engine: standalone WASI Preview 1 modules
-with `read`, `write`, `memory` (including out-of-bounds traps at the extra
-scratch page `M * 65536`), `room`, `spend`, loops and preserved exports, as
+with `read`, `write`, `memory` (including out-of-bounds traps at its end `M * 65536`), `room`, `spend`, loops and preserved exports, as
 well as refusals for missing or ill-typed `main`, for `"memory"` export
-collisions and for a memory that leaves no page for the scratch bytes. The lines `wasi_host` call `fd_write` and `proc_exit` as imports of the module.
+collisions and for a memory that leaves no page for the arguments of the process. The lines `wasi_host` call `fd_write` and `proc_exit` as imports of the module.

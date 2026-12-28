@@ -13,7 +13,7 @@ let env.package.graph.places
 
 let env.package.graph.cells
 
-let env.package.graph.constants
+let env.package.graph.pool
 
 let env.package.graph.binary
 
@@ -23,7 +23,7 @@ let table := places.other_code + 1114112
 // Sixteen bytes for each value: the place of its instruction, or 0 for the input of a block,
 // its home in four bytes, then the number of its instruction in the block. Behind those stand
 // one byte each for how many uses it has, up to 255 of them, how many of these its own block
-// has, whether another one has any, and whether its instruction stands with its first use.
+// has, whether another one has any, and whether something waits for its first use, see WAITS.
 let row : u32 -> u32 :=
   | v -> table + 16 * v
 
@@ -85,8 +85,10 @@ let {pub} is_alone : bytes -> u32 -> bool :=
       | true  -> false
       | false -> uses b v = 1
 
-let {pub} waits : bytes -> u32 -> bool :=
-  | b v -> get (b, row v + 13) = 1
+// What waits for the first use of a value with a local: nothing, its instruction, or the
+// value itself on the stack.
+let {pub} waits : bytes -> u32 -> u32 :=
+  | b v -> get (b, row v + 13)
 
 let {pub} use : bytes -> u32 -> u32 :=
   | b v -> (
@@ -114,13 +116,16 @@ let {pub} use_less : bytes -> u32 -> u32 :=
 let {pub} set_waits : bytes -> u32 -> u32 -> u32 :=
   | b v flag -> put (b, row v + 13, flag)
 
-// The homes: nowhere, on the stack, a literal, or local k of a type. The inputs of the
+// The homes: nowhere, on the stack from its instruction right in front of its use, a literal,
+// on the stack below all that comes until its use, or local k of a type. The inputs of the
 // function count as one more type.
 let {pub} nowhere     := 0
 
 let {pub} on_stack    := 1
 
 let {pub} literal     := 2
+
+let {pub} below       := 3
 
 let {pub} first_local := 16
 
@@ -146,7 +151,7 @@ let number_of : bytes -> u32 -> u32 :=
 // on the stack beside the local.
 let {pub} fetch : bytes -> u32 -> u32 -> u32 :=
   | b v at -> match home b v with
-    | 2 -> constants.literal b (place b v) at
+    | 2 -> pool.take b (place b v) at
     | _ -> (
       let n := local b v;
       match cells.load4 b last_end with
@@ -160,11 +165,14 @@ let {pub} fetch : bytes -> u32 -> u32 -> u32 :=
         | _                                  -> binary.get_local b n at
     )
 
-// Give the value on the stack to its local, or drop it if it has none.
+// Give the value on the stack to its local, or drop it if it has none. It can stay there, too.
 let {pub} keep : bytes -> u32 -> u32 -> u32 :=
   | b v at -> match home b v with
     | 0     -> binary.byte b 26 at
-    | where -> keep_at b where at
+    | 3     -> at
+    | where -> match waits b v with
+      | 2 -> binary.byte b 34 at |> binary.number b (number_of b where)
+      | _ -> keep_at b where at
 
 let {pub} keep_at : bytes -> u32 -> u32 -> u32 :=
   | b where at -> (

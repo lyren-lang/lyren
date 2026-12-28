@@ -1,0 +1,205 @@
+// Where the values of a function are defined and used, for trees.lyr: the rows of slots.lyr and
+// those of locals.lyr. A narrow store takes a word without the mask around it, since it writes
+// only the low bits.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.homes
+
+let env.package.graph.marks
+
+let env.package.graph.nans
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.slots
+
+let env.package.graph.locals
+
+let env.package.graph.short_ops
+
+let env.package.graph.operands
+
+let env.package.graph.real_ops
+
+let env.package.graph.vector_ops
+
+let env.package.graph.room_code
+
+// Go through a function of so many blocks, whose own tables are filled.
+let {pub} find : bytes -> u32 -> u32 :=
+  | b count -> (
+    let _ := definitions b 0 count 0 |> locals.begin b;
+    of_blocks b 0 count
+  )
+
+// Note where each value is defined. Return how many literals there are.
+let definitions : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n count literals -> match n with
+    | _ when n = count -> literals
+    | _ -> match flow.order b n with
+      | 0 -> definitions b (n + 1) count literals
+      | _ -> (
+        let start := flow.start b n;
+        let first := flow.first_value b n + cells.load b start;
+        block_places b (code.after_list b start) (flow.ending b n) first literals
+          |> definitions b (n + 1) count
+      )
+
+let block_places : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at last v literals -> match at with
+    | _ when at = last -> literals
+    | _ -> (
+      let (next, more) := code.step b at v;
+      let _   := places_of b v more at;
+      let sum := match code.is_literal b at with
+        | true  -> literals + 1
+        | false -> literals;
+      block_places b next last more sum
+    )
+
+// Note where each value is used.
+let of_blocks : bytes -> u32 -> u32 -> u32 :=
+  | b n count -> match n with
+    | _ when n = count -> 0
+    | _ -> match flow.order b n with
+      | 0 -> of_blocks b (n + 1) count
+      | _ -> (
+        let last := flow.ending b n;
+        let _    := block_uses b n (flow.start b n |> code.after_list b) last;
+        let (apart, from, stop) := code.last_operands b last;
+        let _ := one_use b n apart;
+        let _ := list_uses b n from stop;
+        let (way, left) := code.first_edge b last;
+        let _ := edge_uses b n way left;
+        of_blocks b (n + 1) count
+      )
+
+let block_uses : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n at last -> match at with
+    | _ when at = last -> 0
+    | _ -> (
+      let _ := match code.operation b at with
+        | 33 -> bare_word b (at + 4) 256
+        | 42 -> bare_word b (at + 4) 65536
+        | _  -> 0;
+      let (apart, from, stop) := code.operands b at;
+      let _ := one_use b n apart;
+      let _ := match short_ops.is_replaced b at with
+        | false -> list_uses b n from stop
+        | true  -> (
+          let _ := cells.load b (stop - 2) |> count_use b n;
+          list_uses b n from (stop - 2)
+        );
+      block_uses b n (code.after b at) last
+    )
+
+// Take masks away from the operand of a store that writes only what is below SPAN. If nobody
+// else has used the word with a mask, its literal counts no more.
+let bare_word : bytes -> u32 -> u32 -> u32 :=
+  | b at span -> (
+    let v    := cells.load b at;
+    let from := slots.place b v;
+    match masks b from span with
+      | false -> 0
+      | true  -> (
+        let _ := match slots.uses b v with
+          | 0 -> cells.load b (from + 4) |> slots.place b |> locals.use_less b
+          | _ -> 0;
+        let _ := cells.load b (from + 2) |> cells.store b at;
+        bare_word b at span
+      )
+  )
+
+// Whether the instruction at a place keeps all bits below SPAN of its first operand.
+let masks : bytes -> u32 -> u32 -> bool :=
+  | b at span -> match at with
+    | 0 -> false
+    | _ -> match cells.load b at with
+      | 5 -> match literal_of b (at + 4) with
+        | 0 -> false
+        | n -> n % span = 0
+      | 8 -> literal_of b (at + 4) % span = span - 1
+      | _ -> false
+
+// The literal that an operand is, or 0.
+let literal_of : bytes -> u32 -> u32 :=
+  | b at -> (
+    let v := cells.load b at;
+    match is_literal b v with
+      | true  -> cells.load4 b (slots.place b v + 2)
+      | false -> 0
+  )
+
+// What an instruction does, see operands.lyr. A division by a literal cannot trap, and a call
+// can stand on the other side of an `enter` or `leave` that has no code.
+let {pub} grade : bytes -> u32 -> u32 :=
+  | b at -> match code.operation b at with
+    | 36 when room_code.is_apart b at -> operands.computes
+    | 37 when room_code.is_apart b at -> operands.computes
+    | op when op - 4 < 4 -> match literal_of b (at + 4) with
+      | 0 -> operands.reads
+      | _ -> operands.computes
+    | _                  -> operands.grade b at
+
+let places_of : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v stop at -> match v with
+    | _ when v = stop -> 0
+    | _ -> (
+      let _ := slots.set_place b v at;
+      places_of b (v + 1) stop at
+    )
+
+let one_use : bytes -> u32 -> u32 -> u32 :=
+  | b n at -> match at with
+    | 0 -> 0
+    | _ -> list_uses b n at (at + 2)
+
+let count_use : bytes -> u32 -> u32 -> u32 :=
+  | b n v -> match homes.block b v with
+    | _ when homes.block b v = n -> slots.use b v
+    | _                          -> slots.use_elsewhere b v
+
+let list_uses : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n at stop -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let v := cells.load b at;
+      let _ := count_use b n v;
+      let _ := match is_literal b v with
+        | false -> 0
+        | true  -> slots.place b v |> locals.use b;
+      list_uses b n (at + 2) stop
+    )
+
+let {pub} is_literal : bytes -> u32 -> bool :=
+  | b v -> match slots.place b v with
+    | 0  -> false
+    | at -> code.is_literal b at
+
+let edge_uses : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n way left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let (following, rest) := code.next_edge b way left;
+      let _ := list_uses b n (way + 4) (code.after_edge b way);
+      edge_uses b n following rest
+    )
+
+// Whether the result of arithmetic is compared with itself, for which it needs a local. See
+// real_ops.lyr.
+let {pub} is_put_right : bytes -> u32 -> u32 -> bool :=
+  | b at v -> match nans.is_active b with
+    | false -> false
+    | true  -> match marks.is_wanted b v with
+      | false -> false
+      | true  -> match code.form b at with
+        | words.on_floats  -> code.operation b at |> real_ops.makes_nan
+        | words.on_vectors -> vector_ops.makes_nan b at
+        | _                -> false

@@ -1,0 +1,656 @@
+// Which values of a function can have one local. An edge gives a value to an input of its
+// target, and if both have the same local, nothing moves there:
+//
+//   local.get 1 ; local.set 2 ; br 0        becomes   br 0
+//
+// Two values can do so if none is alive where the other one gets its value. The values that
+// share a local are a set, and an edge joins two sets if this holds for each pair of them. A
+// set gets a local that nothing else has in the blocks that the lowest one above all of its
+// values dominates, or that of the input of the function in it. See trees.lyr.
+//
+// An instruction can stand later than in the module, with the one that takes its result. So a
+// value is alive up to the last place where one that reads it can stand.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.homes
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.slots
+
+let env.package.graph.room_code
+
+// Two bytes for each value: the number of its row plus one, or 0.
+let numbers := room_code.stop
+
+// Eight bytes for each value that may join others: the value, the row of the first value of
+// its set, the next row of the set plus one, and how many the set has.
+let rows     := numbers + 2 * places.value_room
+
+let row_room := 4096
+
+// Four bytes for each block: the last edge to it plus one, and the last set that begins there,
+// as its row plus one.
+let heads := rows + 8 * row_room
+
+// Four bytes for each edge: where it comes from, and the one before it with the same target.
+let edges     := heads + 4 * places.block_room
+
+let edge_room := 16384
+
+// The blocks that a walk still has to look at.
+let waiting := edges + 4 * edge_room
+
+// For each instruction of one block its place, and the last place where it can stand.
+let steps     := waiting + 2 * places.block_room
+
+let step_room := 4096
+
+// The block whose instructions stand there plus one, and how many it has. How many rows and
+// edges there are, how many bytes the blocks of one row take, and how much work is left.
+let listed     := steps + 8 * step_room
+
+let length     := listed + 4
+
+let row_count  := listed + 8
+
+let edge_count := listed + 12
+
+let span       := listed + 16
+
+let left_over  := listed + 20
+
+// For each row and each block two bits: whether the value is alive at the start of the block,
+// and whether it is at the end.
+let alive      := listed + 24
+
+let alive_room := 262144
+
+let {pub} stop := alive + alive_room
+
+let row : u32 -> u32 :=
+  | r -> rows + 8 * r
+
+let value_of : bytes -> u32 -> u32 :=
+  | b r -> cells.load b (row r)
+
+let first_of : bytes -> u32 -> u32 :=
+  | b r -> cells.load b (row r + 2)
+
+let next_of : bytes -> u32 -> u32 :=
+  | b r -> cells.load b (row r + 4)
+
+let size_of : bytes -> u32 -> u32 :=
+  | b r -> cells.load b (row r + 6)
+
+let number_of : bytes -> u32 -> u32 :=
+  | b v -> cells.load b (numbers + 2 * v)
+
+// The end of a block, behind the place of each instruction.
+let at_end        := 4294967295
+
+let work_for_byte := 16
+
+// Find the sets of a function whose uses are counted. No value but an input of the function
+// has a local so far.
+let {pub} find : bytes -> u32 -> u32 -> u32 :=
+  | b function count -> (
+    let values    := cells.load b places.value_count;
+    let _         := cells.clear b numbers (numbers + 2 * values);
+    let _         := cells.clear b heads   (heads   + 4 * count);
+    let _         := cells.store4 b listed     0;
+    let _         := cells.store4 b row_count  0;
+    let _         := cells.store4 b edge_count 0;
+    let _         := cells.store4 b span (count / 8 * 2 + 2);
+    let bytes_all := flow.ending b (count - 1) - function;
+    let _         := cells.store4 b left_over (bytes_all * work_for_byte);
+    match each_edge b 0 count noted with
+      | false -> cells.clear b heads (heads + 4 * count)
+      | true  -> (
+        let all := cells.load4 b row_count * cells.load4 b span;
+        let _   := cells.clear b alive (alive + all);
+        let _   := cells.clear b heads (heads + 4 * count);
+        match each_edge b 0 count linked with
+          | false -> cells.clear b heads (heads + 4 * count)
+          | true  -> (
+            let _ := spread b 0 count;
+            let _ := each_edge b 0 count joined_back;
+            let _ := each_edge b 0 count joined_on;
+            let _ := cells.clear b heads (heads + 4 * count);
+            place_sets b 0
+          )
+      )
+  )
+
+// What to do with each edge, see each_edge.
+let deed := (
+  | noted
+  | linked
+  | joined_back
+  | joined_on
+)
+
+// Go through the edges of all blocks. Return false if there is no room for all.
+let each_edge : bytes -> u32 -> u32 -> deed -> bool :=
+  | b n count what -> match n with
+    | _ when n = count -> true
+    | _ -> match flow.order b n with
+      | 0 -> each_edge b (n + 1) count what
+      | _ -> (
+        let (way, left) := flow.ending b n |> code.first_edge b;
+        match edges_of b n way left what with
+          | false -> false
+          | true  -> each_edge b (n + 1) count what
+      )
+
+let edges_of : bytes -> u32 -> u32 -> u32 -> deed -> bool :=
+  | b n way left what -> match left with
+    | 0 -> true
+    | _ -> (
+      let to      := cells.load b way;
+      let input   := flow.first_value b to;
+      let stop_at := code.after_edge b way;
+      let done    := match what with
+        | noted  -> note_pairs b (way + 4) stop_at input
+        | linked -> link b n to
+        | joined_back -> match flow.dominates b to n with
+          | true  -> join_pairs b (way + 4) stop_at input
+          | false -> true
+        | joined_on   -> join_pairs b (way + 4) stop_at input;
+      let (following, rest) := code.next_edge b way left;
+      match done with
+        | false -> false
+        | true  -> edges_of b n following rest what
+    )
+
+// Give both a row if they may join.
+let note_pairs : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at last input -> match at with
+    | _ when at = last -> true
+    | _ -> (
+      let v    := cells.load b at;
+      let done := match can_join b v input with
+        | false -> true
+        | true  -> match enlist b v with
+          | false -> false
+          | true  -> enlist b input
+      ;
+      match done with
+        | false -> false
+        | true  -> note_pairs b (at + 2) last (input + 1)
+    )
+
+// A value with one use stays on the stack, a literal has no local, and nobody needs an input
+// without a use.
+let can_join : bytes -> u32 -> u32 -> bool :=
+  | b v input -> match slots.uses b input with
+    | 0                -> false
+    | _ when v = input -> false
+    | _ when slots.is_alone b v -> false
+    | _ -> match slots.place b v with
+      | 0 -> true
+      // A compare-and-swap sets its first result, then reads an operand again.
+      | at when code.operation b at = 68 -> false
+      | at -> match code.is_literal b at with
+        | true  -> false
+        | false -> true
+
+let enlist : bytes -> u32 -> bool :=
+  | b v -> match number_of b v with
+    | 0 -> (
+      let r    := cells.load4 b row_count;
+      let need := (r + 1) * cells.load4 b span;
+      match r < row_room with
+        | false -> false
+        | true  -> match alive_room < need with
+          | true  -> false
+          | false -> (
+            let _ := cells.store b (numbers + 2 * v) (r + 1);
+            let _ := cells.store b (row r) v;
+            let _ := cells.store b (row r + 2) r;
+            let _ := cells.store b (row r + 4) 0;
+            let _ := cells.store b (row r + 6) 1;
+            let _ := cells.store4 b row_count (r + 1);
+            true
+          )
+    )
+    | _ -> true
+
+let link : bytes -> u32 -> u32 -> bool :=
+  | b from to -> (
+    let e := cells.load4 b edge_count;
+    match e < edge_room with
+      | false -> false
+      | true  -> (
+        let _ := cells.store b (edges + 4 * e) from;
+        let _ := cells.load b (heads + 4 * to) |> cells.store b (edges + 4 * e + 2);
+        let _ := cells.store b (heads + 4 * to) (e + 1);
+        let _ := cells.store4 b edge_count (e + 1);
+        true
+      )
+  )
+
+// Two bits of the byte for four blocks.
+let unit : u32 -> u32 :=
+  | n -> match n % 4 with
+    | 0 -> 1
+    | 1 -> 4
+    | 2 -> 16
+    | _ -> 64
+
+let cell_of : bytes -> u32 -> u32 -> u32 :=
+  | b r n -> alive + r * cells.load4 b span + n / 4
+
+// 1 if the value of a row is alive at the start of a block, and 2 more if it is at the end.
+let state : bytes -> u32 -> u32 -> u32 :=
+  | b r n -> get (b, cell_of b r n) / unit n % 4
+
+let add_state : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b r n bit -> match state b r n / bit % 2 with
+    | 0 -> (
+      let cell := cell_of b r n;
+      put (b, cell, get (b, cell) + bit * unit n)
+    )
+    | _ -> 0
+
+// Take some of the work that is left. Return false if there is none.
+let pay : bytes -> u32 -> bool :=
+  | b amount -> (
+    let had := cells.load4 b left_over;
+    match had < amount with
+      | true  -> (let _ := cells.store4 b left_over 0; false)
+      | false -> (let _ := cells.store4 b left_over (had - amount); true)
+  )
+
+// Find out where the values with a row are alive.
+let spread : bytes -> u32 -> u32 -> u32 :=
+  | b n count -> match n with
+    | _ when n = count -> 0
+    | _ -> match flow.order b n with
+      | 0 -> spread b (n + 1) count
+      | _ -> (
+        let last := flow.ending b n;
+        let _    := flow.start b n |> code.after_list b |> spread_block b n last;
+        let (apart, from, until) := code.last_operands b last;
+        let _ := spread_one b n apart;
+        let _ := spread_list b n until from;
+        let (way, left) := code.first_edge b last;
+        let _ := spread_edges b n way left;
+        spread b (n + 1) count
+      )
+
+let spread_block : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n last at -> match at with
+    | _ when at = last -> 0
+    | _ -> (
+      let (apart, from, until) := code.operands b at;
+      let _ := spread_one b n apart;
+      let _ := spread_list b n until from;
+      code.after b at |> spread_block b n last
+    )
+
+let spread_one : bytes -> u32 -> u32 -> u32 :=
+  | b n at -> match at with
+    | 0 -> 0
+    | _ -> spread_list b n (at + 2) at
+
+let spread_edges : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n way left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let (following, rest) := code.next_edge b way left;
+      let _ := spread_list b n (code.after_edge b way) (way + 4);
+      spread_edges b n following rest
+    )
+
+let spread_list : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n last at -> match at with
+    | _ when at = last -> 0
+    | _ -> (
+      let v := cells.load b at;
+      let _ := match number_of b v with
+        | 0 -> 0
+        | r -> match homes.block b v with
+          | _ when homes.block b v = n -> 0
+          | own -> start_walk b (r - 1) own n
+      ;
+      spread_list b n last (at + 2)
+    )
+
+let start_walk : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b r own n -> match reach_start b r n 0 with
+    | 0     -> 0
+    | count -> walk b r own count
+
+// Note that the value is alive at the start of a block, and that the walk has to go on there.
+let reach_start : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b r n count -> match state b r n % 2 with
+    | 1 -> count
+    | _ -> (
+      let _ := add_state b r n 1;
+      let _ := cells.store b (waiting + 2 * count) n;
+      count + 1
+    )
+
+let walk : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b r own count -> match count with
+    | 0 -> 0
+    | _ -> match pay b 1 with
+      | false -> 0
+      | true  -> (
+        let n := cells.load b (waiting + 2 * (count - 1));
+        cells.load b (heads + 4 * n) |> walk_edges b r own (count - 1)
+      )
+
+let walk_edges : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b r own count e -> match e with
+    | 0 -> walk b r own count
+    | _ -> (
+      let from := cells.load b (edges + 4 * (e - 1));
+      let next := cells.load b (edges + 4 * (e - 1) + 2);
+      let _    := add_state b r from 2;
+      let more := match from with
+        | _ when from = own -> count
+        | _                 -> reach_start b r from count;
+      walk_edges b r own more next
+    )
+
+let join_pairs : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at last input -> match at with
+    | _ when at = last -> true
+    | _ -> (
+      let v := cells.load b at;
+      let _ := match can_join b v input with
+        | false -> 0
+        | true  -> join b (number_of b v - 1) (number_of b input - 1);
+      join_pairs b (at + 2) last (input + 1)
+    )
+
+// Make one set of those of two rows if no value stands in the way.
+let join : bytes -> u32 -> u32 -> u32 :=
+  | b r q -> (
+    let one   := first_of b r;
+    let other := first_of b q;
+    let work  := size_of b one * size_of b other;
+    match pay b (2 * work) with
+      | false -> 0
+      | true  -> match one with
+        | _ when one = other                 -> 0
+        | _ when both_fixed b one other      -> 0
+        | _ when meets_any b one (other + 1) -> 0
+        | _ when meets_any b other (one + 1) -> 0
+        | _ when size_of b one < size_of b other -> unite b other one
+        | _                                      -> unite b one   other
+  )
+
+// An input of the function has a local that nothing can change. It is the first one of its
+// set, see unite.
+let is_fixed : bytes -> u32 -> bool :=
+  | b first -> 0 < slots.home b (value_of b first)
+
+let both_fixed : bytes -> u32 -> u32 -> bool :=
+  | b one other -> match is_fixed b one with
+    | true  -> is_fixed b other
+    | false -> false
+
+// Whether a value of the set is alive where one of the rows from this one on begins.
+let meets_any : bytes -> u32 -> u32 -> bool :=
+  | b set at -> match at with
+    | 0 -> false
+    | _ -> match meets b set (value_of b (at - 1)) with
+      | true  -> true
+      | false -> next_of b (at - 1) |> meets_any b set
+
+let meets : bytes -> u32 -> u32 -> bool :=
+  | b set v -> (
+    let n := homes.block b v;
+    match against b n (slots.place b v) (set + 1) false with
+      | none    -> false
+      | surely  -> true
+      | perhaps -> is_read_behind b set n (slots.place b v)
+  )
+
+// How the values of a set are alive where another one begins.
+let answer := (
+  | none
+  | perhaps
+  | surely
+)
+
+// Look at a set from a row on. AT is the place of the instruction that defines the other
+// value in block n, or 0 for an input.
+let against : bytes -> u32 -> u32 -> u32 -> bool -> answer :=
+  | b n at r doubt -> match r with
+    | 0 -> match doubt with
+      | true  -> perhaps
+      | false -> none
+    | _ -> (
+      let v     := value_of b (r - 1);
+      let bits  := state b (r - 1) n;
+      let begun := match homes.block b v with
+        | _ when homes.block b v = n -> match slots.place b v with
+          | _ when slots.place b v = at -> 3
+          | _ when at < slots.place b v -> 0
+          | _                           -> 1 + bits / 2 * 2
+        | _ when bits % 2 = 0 -> 0
+        | _ when at = 0       -> 3
+        | _                   -> bits;
+      match begun with
+        | 3 -> surely
+        | 0 -> next_of b (r - 1) |> against_rest b n at doubt
+        | _ -> next_of b (r - 1) |> against_rest b n at true
+    )
+
+let against_rest : bytes -> u32 -> u32 -> bool -> u32 -> answer :=
+  | b n at doubt r -> against b n at r doubt
+
+// Whether an instruction that can stand behind the one at a place of block n reads a value of
+// the set that is alive there.
+let is_read_behind : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b set n at -> (
+    let count := instructions_of b n;
+    match pay b count with
+      | false -> true
+      | true  -> match count with
+        | _ when count = step_room -> true
+        | _ -> (
+          let _    := clear_steps b count;
+          let last := flow.ending b n;
+          let (apart, from, until) := code.last_operands b last;
+          let (way, left) := code.first_edge b last;
+          match true with
+            | _ when reads_one b set n at at_end apart  -> true
+            | _ when reads b set n at at_end until from -> true
+            | _ when edges_read b set n at way left     -> true
+            | _                                         -> reads_before b set n at count
+        )
+  )
+
+let clear_steps : bytes -> u32 -> u32 :=
+  | b count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := cells.store4 b (steps + 8 * (count - 1) + 4) 0;
+      clear_steps b (count - 1)
+    )
+
+// List the instructions of a block. Return how many there are, or all of the room for more.
+let instructions_of : bytes -> u32 -> u32 :=
+  | b n -> match cells.load4 b listed with
+    | had when had = n + 1 -> cells.load4 b length
+    | _ -> (
+      let list  := flow.start b n;
+      let v     := flow.first_value b n + cells.load b list;
+      let count := list_from b (code.after_list b list) (flow.ending b n) v 0;
+      let _     := cells.store4 b listed (n + 1);
+      let _     := cells.store4 b length count;
+      count
+    )
+
+let list_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at last v i -> match at with
+    | _ when at = last     -> i
+    | _ when i = step_room -> i
+    | _ -> (
+      let (next, more) := code.step b at v;
+      let _ := cells.store4 b (steps + 8 * i) at;
+      let _ := set_indices b v more i;
+      list_from b next last more (i + 1)
+    )
+
+let set_indices : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v last i -> match v with
+    | _ when v = last -> 0
+    | _ -> (
+      let _ := slots.set_index b v i;
+      set_indices b (v + 1) last i
+    )
+
+let edges_read : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b set n at way left -> match left with
+    | 0 -> false
+    | _ -> match reads b set n at at_end (code.after_edge b way) (way + 4) with
+      | true  -> true
+      | false -> (
+        let (following, rest) := code.next_edge b way left;
+        edges_read b set n at following rest
+      )
+
+// The same for the first COUNT instructions, the last one first. One whose result somebody
+// takes in this block can stand where the first of these can. That at the place itself reads
+// its operands before it sets anything, and so do all that stand with it.
+let reads_before : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b set n at count -> match count with
+    | 0 -> false
+    | _ -> (
+      let step  := steps + 8 * (count - 1);
+      let place := cells.load4 b step;
+      let late  := match place with
+        | _ when place = at -> place
+        | _ -> match cells.load4 b (step + 4) with
+          | 0     -> place
+          | there -> there;
+      let (apart, from, until) := code.operands b place;
+      match reads_one b set n at late apart with
+        | true  -> true
+        | false -> match reads b set n at late until from with
+          | true  -> true
+          | false -> reads_before b set n at (count - 1)
+    )
+
+let reads_one : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b set n at late operand -> match operand with
+    | 0 -> false
+    | _ -> reads b set n at late (operand + 2) operand
+
+// The operands of an instruction that can stand at LATE. That is also where those that
+// compute them can stand.
+let reads : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b set n at late last operand -> match operand with
+    | _ when operand = last -> false
+    | _ -> (
+      let v     := cells.load b operand;
+      let place := slots.place b v;
+      let here  := homes.block b v = n;
+      let _     := match place with
+        | 0 -> 0
+        | _ -> match here with
+          | true  -> cells.store4 b (steps + 8 * slots.index b v + 4) late
+          | false -> 0;
+      let bad := match number_of b v with
+        | _ when late < at + 1 -> false
+        | 0 -> false
+        | r when first_of b (r - 1) = set -> match here with
+          | true  -> place < at
+          | false -> true
+        | _                               -> false;
+      match bad with
+        | true  -> true
+        | false -> reads b set n at late last (operand + 2)
+    )
+
+// Put the rows of a set behind the last one of another. An input of the function comes first.
+let unite : bytes -> u32 -> u32 -> u32 :=
+  | b one other -> match is_fixed b other with
+    | true  -> unite_all b other one
+    | false -> unite_all b one   other
+
+let unite_all : bytes -> u32 -> u32 -> u32 :=
+  | b one other -> (
+    let _    := size_of b one + size_of b other |> cells.store b (row one + 6);
+    let last := settle_rows b other one;
+    let _    := next_of b one |> cells.store b (row last + 4);
+    cells.store b (row one + 4) (other + 1)
+  )
+
+// Make another row the first one of a set. Return the last row.
+let settle_rows : bytes -> u32 -> u32 -> u32 :=
+  | b r first -> (
+    let _ := cells.store b (row r + 2) first;
+    match next_of b r with
+      | 0    -> r
+      | next -> settle_rows b (next - 1) first
+  )
+
+// Give each set the local of an input of the function, or note it with the block where it
+// needs one of its own.
+let place_sets : bytes -> u32 -> u32 :=
+  | b r -> match r with
+    | _ when r = cells.load4 b row_count -> 0
+    | _ -> (
+      let _ := match first_of b r with
+        | _ when first_of b r < r -> 0
+        | _ when r < first_of b r -> 0
+        | _ when size_of b r = 1  -> 0
+        | _ -> match is_fixed b r with
+          | true  -> value_of b r |> slots.home b |> set_homes b (r + 1)
+          | false -> (
+            let n    := value_of b r |> homes.block b |> above_all b (next_of b r);
+            let head := heads + 4 * n + 2;
+            let _    := cells.load b head |> cells.store b (row r + 6);
+            cells.store b head (r + 1)
+          );
+      place_sets b (r + 1)
+    )
+
+let above_all : bytes -> u32 -> u32 -> u32 :=
+  | b r n -> match r with
+    | 0 -> n
+    | _ ->
+      value_of b (r - 1)
+        |> homes.block b
+        |> flow.common b n
+        |> above_all   b (next_of b (r - 1))
+
+// Whether two values are in one set.
+let {pub} are : bytes -> u32 -> u32 -> bool :=
+  | b v w -> match number_of b v with
+    | 0 -> false
+    | r -> match number_of b w with
+      | 0 -> false
+      | q -> first_of b (r - 1) = first_of b (q - 1)
+
+let {pub} set_homes : bytes -> u32 -> u32 -> u32 :=
+  | b r home -> match r with
+    | 0 -> 0
+    | _ -> (
+      let _ := slots.set_home b (value_of b (r - 1)) home;
+      set_homes b (next_of b (r - 1)) home
+    )
+
+// The sets that begin in a block: a row plus one, or 0, and the next one behind it.
+let {pub} first_set : bytes -> u32 -> u32 :=
+  | b n -> cells.load b (heads + 4 * n + 2)
+
+let {pub} next_set : bytes -> u32 -> u32 :=
+  | b r -> cells.load b (row (r - 1) + 6)
+
+let {pub} value : bytes -> u32 -> u32 :=
+  | b r -> value_of b (r - 1)

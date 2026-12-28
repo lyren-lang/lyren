@@ -1,0 +1,232 @@
+// Literals that a block stores one behind the other, as the letters of a text. The stores
+// become fewer and wider ones. The last one may write some bytes a second time:
+//
+//   store32 p "hell"           i64.store of "hello wo"
+//   store32 (p + 4) "o wo"     i32.store offset=7 of "orld"
+//   store16 (p + 8) "rl"
+//   store8 (p + 10) "d"
+//
+// Only instructions that give a value stand between them, so nobody can see that some bytes
+// come sooner. The first store then has a record with all bytes, and the others become a
+// `spend` that costs nothing and tells where that record is.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.setting
+
+let env.package.graph.reach
+
+let env.package.graph.known
+
+let env.package.graph.operands
+
+// The records stand in front of what reach.lyr has. Each has the number that the first
+// store adds to its address, how many bytes it writes, and these.
+let room    := 16384
+
+let records := reach.tables - room
+
+// The place behind the last record.
+let end_of := records - 4
+
+// The marks above the nine bits of an operation that tell its length: for a first store in
+// place of the number of a row, and for one that it replaces, which is a `spend` now.
+let first_mark := 512 * reach.most_rows
+
+let gone_mark  := 512 + 35
+
+// Change a function whose blocks are in order, right behind reach.lyr.
+let {pub} find : bytes -> u32 :=
+  | b -> match setting.limit b with
+    | 0 -> (
+      let _ := cells.store4 b end_of records;
+      flow.order b 0 |> blocks b 0
+    )
+    | _ -> 0
+
+let blocks : bytes -> u32 -> u32 -> u32 :=
+  | b k reached -> match k with
+    | _ when k = reached -> 0
+    | _ -> (
+      let _ := flow.nth b reached k |> flow.start b |> code.after_list b |> stores b;
+      blocks b (k + 1) reached
+    )
+
+let stores : bytes -> u32 -> u32 :=
+  | b at -> match code.after b at with
+    | next when next = at -> 0
+    | next -> (
+      let _ := match width b at with
+        | 0 -> 0
+        | n -> begin b at n next;
+      stores b next
+    )
+
+// How many bytes a store of a literal writes, or 0 for any other instruction.
+let width : bytes -> u32 -> u32 :=
+  | b at -> (
+    let wide := match cells.load b at % 512 with
+      | 33 -> 1
+      | 34 -> 4
+      | 42 -> 2
+      | 43 -> 8
+      | _  -> 0;
+    match wide with
+      | 0 -> 0
+      | _ -> match cells.load b (at + 4) |> known.is_literal b with
+        | true  -> wide
+        | false -> 0
+  )
+
+let begin : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at n next -> (
+    let record := cells.load4 b end_of;
+    match reach.tables - record with
+      | left when left < 256 -> 0
+      | _ -> (
+        let _     := reach.far b at |> cells.store4 b record;
+        let _     := keep b at n (record + 8);
+        let count := collect b at record n next;
+        match count with
+          | _ when count = n -> 0
+          | _ -> (
+            let _ := cells.store4 b (record + 4) count;
+            let _ := cells.store4 b end_of (record + 8 + count);
+            cells.store b at (cells.load b at % 512 + first_mark)
+          )
+      )
+  )
+
+// Add the stores that follow a first one with so many bytes. Return how many it has then.
+let collect : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b first record count at -> match code.after b at with
+    | next when next = at -> count
+    | next -> match width b at with
+      | 0 -> match operands.grade b at with
+        | 0 -> collect b first record count next
+        | _ -> count
+      | _ when 200 < count -> count
+      | n -> match follows b first count at with
+        | false -> count
+        | true  -> (
+          let _ := keep b at n (record + 8 + count);
+          let _ := cells.store b at gone_mark;
+          let _ := cells.store4 b (at + 2) record;
+          collect b first record (count + n) next
+        )
+
+// Whether a store writes so many bytes behind the begin of the first one.
+let follows : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b first count at -> (
+    let (base,  from) := address b first;
+    let (other, next) := address b at;
+    match base with
+      | _ when base = other -> next = from + count
+      | _                   -> false
+  )
+
+// A value and a number whose sum is the address of a store. No value has the number 65536,
+// which stands for a literal.
+let address : bytes -> u32 -> (u32, u32) :=
+  | b at -> (
+    let v    := cells.load b (at + 2);
+    let more := reach.far b at;
+    match known.is_literal b v with
+      | false -> (v, more)
+      | true  -> match known.number b v with
+        | n when n < 1073741824 -> (65536, n + more)
+        | _                     -> (v, more)
+  )
+
+// Copy the bytes that a store writes from its literal.
+let keep : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at n to -> (
+    let from := cells.load b (at + 4) |> known.place b;
+    copy b (from + 2) to n
+  )
+
+let copy : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b from to left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := put (b, to, get (b, from));
+      copy b (from + 1) (to + 1) (left - 1)
+    )
+
+let {pub} is_gone : bytes -> u32 -> bool :=
+  | b at -> cells.load b at = gone_mark
+
+// The record of a first store, or 0 for any other one.
+let {pub} record_of : bytes -> u32 -> u32 :=
+  | b at -> match cells.load b at / 512 with
+    | n when n = reach.most_rows -> code.after b at |> next_gone b
+    | _                          -> 0
+
+let next_gone : bytes -> u32 -> u32 :=
+  | b at -> match is_gone b at with
+    | true  -> cells.load4 b (at + 2)
+    | false -> code.after b at |> next_gone b
+
+// How an instruction reads its operands. A record with several stores reads the address for
+// each of them, and the earlier ones could change what it is computed from.
+let {pub} mode_of : bytes -> u32 -> u32 -> operands.mode :=
+  | b at limit -> match record_of b at with
+    | 0 -> operands.mode_of b at limit
+    | record -> (
+      let all := length b record;
+      let (n, _) := piece 0 all;
+      match n with
+        | _ when n = all -> operands.from_stack
+        | _              -> operands.from_locals
+    )
+
+// The number that the first store adds to its address, and how many bytes a record has.
+let {pub} adds : bytes -> u32 -> u32 :=
+  | b record -> cells.load4 b record
+
+let {pub} length : bytes -> u32 -> u32 :=
+  | b record -> cells.load4 b (record + 4)
+
+// The next store for a record of ALL bytes when the first FROM are written: how many bytes
+// it writes, and which is the first of these.
+let {pub} piece : u32 -> u32 -> (u32, u32) :=
+  | from all -> match all - from with
+    | left when 7 < left -> (8, from)
+    | left when 4 < left -> match all < 8 with
+      | true  -> (4, from)
+      | false -> (8, all - 8)
+    | 3 when 3 < all     -> (4, all - 4)
+    | 4 -> (4, from)
+    | 1 -> (1, from)
+    | _ -> (2, from)
+
+// The two halves of the literal for the bytes from a place in the record on. Only as many
+// as the store writes count, so the others can make it short.
+let {pub} low : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b record from n -> (
+    let at := record + 8 + from;
+    match n with
+      | 1 -> get (b, at) |> filled 256
+      | 2 -> cells.load b at |> filled 65536
+      | _ -> cells.load4 b at
+  )
+
+// The sign of a number below END in all bits above it.
+let filled : u32 -> u32 -> u32 :=
+  | end n -> match n < end / 2 with
+    | true  -> n
+    | false -> n - end
+
+// SIGN is the high half for a literal of 32 bits.
+let {pub} high : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b record from n sign -> match n with
+    | 8 -> cells.load4 b (record + 12 + from)
+    | _ -> sign

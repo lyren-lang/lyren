@@ -4,7 +4,7 @@
 // the way through WebAssembly answers instead. modules.lyr reads what a
 // request says about the input and the output of the program. The runs of sends.txt
 // have no such way, since the compiler refuses their module. Those of flat.txt also run
-// as WASI programs, whose memory has a page behind that of the module. flat.lyr holds the
+// as WASI programs. flat.lyr holds the
 // actions of flat.txt that write to a rule for each byte. The runs of data.txt read start
 // data and go the same ways, and the interpreter also gets the most that it can keep.
 // Those of floats.txt compute with floats and go the same ways as those of flat.txt.
@@ -19,7 +19,7 @@
 // The engine has no room for the largest memory. So for a range of an import there, the
 // suite reads the code instead: each one has to compare its end with 2^32.
 //
-// Five compilers with a mistake show that the engine notices one. At last the
+// Eight compilers with a mistake show that the engine notices one. At last the
 // suite looks for a line for every scenario of coda/.x/tests/semantics.jsonl.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
@@ -33,6 +33,8 @@ let main : u32 -> u32 :=
     let _    := in_child dir "tools" built;
     let runs := every_line dir (graph_file "runs.txt") evaluated;
     let _    := report runs " runs got the same answers from the engine\n";
+    let less := every_line dir (graph_file "brief.txt") evaluated;
+    let _    := report less " runs of short instructions got their answers\n";
     let acts := every_line dir (graph_file "actions.txt") evaluated;
     let _    := report acts " runs with actions got their answers\n";
     let ends := every_line dir (graph_file "sends.txt") sent;
@@ -75,10 +77,13 @@ let wrong_compilers : bytes -> u32 :=
   | dir -> (
     let _ := in_child dir "wrong_compiler" controlled;
     let _ := in_child dir "wrong_check"    unchecked;
+    let _ := in_child dir "wrong_loan"     unreturned;
     let _ := in_child dir "wrong_nan"      nan_kept;
     let _ := in_child dir "wrong_tail"     tail_kept;
     let _ := in_child dir "wrong_constant" merged;
-    show "five wrong compilers were noticed\n"
+    let _ := in_child dir "wrong_mate"     mated;
+    let _ := in_child dir "wrong_bit"      believed;
+    show "eight wrong compilers were noticed\n"
   )
 
 let atomic_runs : bytes -> u32 :=
@@ -126,9 +131,12 @@ let task := (
   | far_ranged
   | controlled
   | unchecked
+  | unreturned
   | nan_kept
   | tail_kept
   | merged
+  | mated
+  | believed
   | searched
 )
 
@@ -153,9 +161,12 @@ let answer_line : bytes -> bytes -> task -> u32 :=
     | far_ranged   -> largest_ranges dir
     | controlled   -> control dir
     | unchecked    -> control_check    dir
+    | unreturned   -> control_loan     dir
     | nan_kept     -> control_nan      dir
     | tail_kept    -> control_tail     dir
     | merged       -> control_constant dir
+    | mated        -> control_mate     dir
+    | believed     -> control_bit      dir
     | searched     -> scenarios_known 0
 
 let build_tools : bytes -> u32 :=
@@ -394,60 +405,126 @@ let control : bytes -> u32 :=
     must_answer dir "100 sub 7 5" "return 12\n"
   )
 
-// Give the WASI compiler a limit for ranges that is one byte too far. Then a fill from the
-// last byte on can write into the page behind the memory.
+// An adapter can add pages behind those of the program, so a module for one checks the ends
+// of ranges itself, and also each address that can lie behind the memory. Give the compiler
+// a limit that is one byte too far. Then a fill from the last byte on writes into the page
+// behind the memory.
 let control_check : bytes -> u32 :=
   | dir -> (
+    let _     := stays_inside dir (far_word  0);
+    let _     := stays_inside dir (far_input 0);
     let edit  := "chk %4 => chk %4\\n    mfill [65535:i32], 0:i32, 2:i32";
-    let input := module_file dir "wasi_mem" edit;
-    let _     := run dir (append_bytes dir "wasi") input (case_file dir) 0;
+    let input := module_file dir "wasi_mem" edit |> with_request dir "adapter";
+    let _     := with_page dir (append_bytes dir "wasi") input;
     let _     := must_answer dir "0 _start < Z" "ZAB\ntrap\n";
     let unit  := write_edited dir "wasi.lyr" "binary.signed b limit high"
       "binary.signed b (limit + 1) high" "wrong_wasi";
     let wrong := compile_wide dir unit "wrong_wasi";
-    let _     := run dir wrong input (case_file dir) 0;
+    let _     := with_page dir wrong input;
     must_answer dir "0 _start < Z" "ZAB\nreturn\n"
+  )
+
+// An access adds a number to its address that alone goes past the end of the memory.
+let far_word : u32 -> bytes :=
+  | _ -> "chk %4 => chk %4\\n    %5 := %1 + 65535:i32\\n    %6 := ld32 [%5]"
+
+// The address is computed from an input that nothing is known about.
+let far_input : u32 -> bytes :=
+  | _ -> (
+    let ends := "\\n    \xe2\x86\x90\\n  }";
+    let load := "\\n    %1 := %0 \xe2\x8a\x95 3:i32\\n    %2 := ld8 [%1]";
+    let past := append_bytes "\\n  @past(%0: i32) -> () {\\n  ^0:" load;
+    append_bytes ends past
+      |> append_bytes "chk %4 => chk %4\\n    @past(65536:i32)"
+  )
+
+let stays_inside : bytes -> bytes -> u32 :=
+  | dir edit -> (
+    let input := module_file dir "wasi_mem" edit |> with_request dir "adapter";
+    let _     := with_page dir (append_bytes dir "wasi") input;
+    must_answer dir "0 _start < Z" "ZAB\ntrap\n"
+  )
+
+// What a command makes of the module in a file, with one more page behind its first one.
+let with_page : bytes -> bytes -> bytes -> u32 :=
+  | dir command input -> (
+    let _      := run dir command input (case_file dir) 0;
+    let module := case_file dir |> load;
+    let at     := place_of module "\x05\x04\x01\x01\x01" 0 + 4;
+    append_bytes "\x02" (slice module (at + 1) (size module))
+      |> append_bytes (slice module 0 at)
+      |> save (case_file dir)
+  )
+
+// A program lends its first bytes to the host for each byte that it writes. Let the compiler
+// forget to give them back.
+let control_loan : bytes -> u32 :=
+  | dir -> (
+    let input := module_path dir "wasi_mem";
+    let _     := run dir (append_bytes dir "wasi") input (case_file dir) 0;
+    let _     := must_answer dir "0 _start < Z" "ZAB\nreturn\n";
+    let old   := "\n      |> give_back b 1";
+    let unit  := write_edited dir "wasi.lyr" old "" "wrong_loan";
+    let wrong := compile_wide dir unit "wrong_loan";
+    let _     := run dir wrong input (case_file dir) 0;
+    must_answer dir "0 _start < Z" "Z\x0cB\nreturn\n"
   )
 
 // Let the compiler keep the NaN that the engine makes, whose sign is set.
 let control_nan : bytes -> u32 :=
   | dir -> (
-    let input := module_path dir "floats";
-    let _     := compiled dir input;
-    let _     := must_answer dir "0 fdiv_f32 0 0" "return 2143289344\n";
-    let old   := "real_ops.set_right b v (kind b place) done";
-    let unit  := write_edited dir "compile.lyr" old "slots.keep b v done" "wrong";
-    let wrong := compile_wide dir unit "wrong";
-    let _     := run dir wrong input (case_file dir) 0;
-    must_answer dir "0 fdiv_f32 0 0" "return -4194304\n"
+    let old := "real_ops.set_right b v (kind b place) done";
+    let _   := damaged dir old "slots.keep b v done";
+    differs dir "floats" "0 fdiv_f32 0 0" "return 2143289344\n" "return -4194304\n"
   )
 
 // Let the compiler keep the caller at a tail call through a reference. The engine has room
 // for 256 calls.
 let control_tail : bytes -> u32 :=
   | dir -> (
-    let input := module_path dir "references";
-    let _     := compiled dir input;
-    let _     := must_answer dir "0 counted 300" "return 300\n";
-    let unit := write_edited dir "compile.lyr" "through b 19 at to" "through b 17 at to"
-      "wrong";
-    let wrong := compile_wide dir unit "wrong";
-    let _     := run dir wrong input (case_file dir) 0;
-    must_answer dir "0 counted 300" "limit\n"
+    let _ := damaged dir "through b 19 at to" "through b 17 at to";
+    differs dir "references" "0 counted 300" "return 300\n" "limit\n"
   )
 
 // Let the compiler take two constants for one if their first 32 bits are the same. The two
 // of `halves` start the search for their row at the same slot.
 let control_constant : bytes -> u32 :=
   | dir -> (
-    let input := module_path dir "constants";
+    let _ := damaged dir "same_words b (at + 4) stop (other + 4)" "true";
+    differs dir "constants" "0 halves -5 9" "return 507 14\n" "return 507 10\n"
+  )
+
+// Let two values have one local although somebody reads the first one behind the second. The
+// loop adds the products of k and k + 1, and then the squares of k + 1.
+let control_mate : bytes -> u32 :=
+  | dir -> (
+    let old := "perhaps -> is_read_behind b set n (slots.place b v)";
+    let _   := damaged dir old "perhaps -> false";
+    differs dir "brief" "0 read_behind 5" "return 40\n" "return 55\n"
+  )
+
+// Let the compiler believe that each value is 0 or 1.
+let control_bit : bytes -> u32 :=
+  | dir -> (
+    let _ := damaged dir "get (b, values + v) = one_bit" "true";
+    differs dir "brief" "0 picked_word 7 2" "return 14\n" "return -5\n"
+  )
+
+// Build the compiler with other words in one place.
+let damaged : bytes -> bytes -> bytes -> bytes :=
+  | dir old new -> (
+    let unit := write_edited dir "compile.lyr" old new "wrong";
+    compile_wide dir unit "wrong"
+  )
+
+// Compile a module with the right compiler and with the wrong one.
+let differs : bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
+  | dir name request right wrong -> (
+    let input := module_path dir name;
     let _     := compiled dir input;
-    let _     := must_answer dir "0 halves -5 9" "return 507 14\n";
-    let unit  := write_edited dir "compile.lyr" "same_words b (at + 4) stop (other + 4)"
-      "true" "wrong";
-    let wrong := compile_wide dir unit "wrong";
-    let _     := run dir wrong input (case_file dir) 0;
-    must_answer dir "0 halves -5 9" "return 507 10\n"
+    let _     := must_answer dir request right;
+    let _     := run dir (append_bytes dir "wrong") input (case_file dir) 0;
+    must_answer dir request wrong
   )
 
 // Give each narrow cmpxchg an unmasked expected word. Only -1 matches the low
