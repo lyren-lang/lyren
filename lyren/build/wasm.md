@@ -11,6 +11,8 @@ forks and Atomics-backed locks.
 
 Run lyr build //app:main --profile wasip1 in a new project. All four
 profiles use the .wasm suffix. Select one by its name in .config.lyr.
+A target in the full dialect takes [another way](#the-full-dialect), and
+the rest of this section is about S0.
 
 | Name | Output | Required host |
 | --- | --- | --- |
@@ -43,6 +45,50 @@ let small := profile (name := "small", backend := wasip2 (), optimize := true)
 
 These profiles make commands. A component with functions for other programs comes from
 [`lyr build --world`](next.md#components), which needs the full dialect.
+
+### The full dialect
+
+A target whose source is in the [full dialect](next.md) builds with a `wasip1` and with a
+`wasip2` profile. No task, no adapter and no other tool is needed for either, and `optimize`
+changes nothing, for there is only one way. [`next_coda`](../coda/README.md) lowers the
+program itself if it can, and the line of the build ends in `through Coda` then. Any other
+program goes through the [generator](../generate/program.md) and the
+[lifter](../../coda/lift/README.md). [webassembly.lyr](../cli/webassembly.lyr) joins the
+filters. The other profiles for WebAssembly refuse such a target.
+
+| | |
+| --- | --- |
+| Memory | 32 MiB for a program that allocates, all from the start. One for the host has more, so `oom` comes earlier here |
+| Streams | The three of the process. `wasip2` imports only those that the program uses. A read gives one byte |
+| Status | That of `main` with `wasip1`. A component of WASI 0.2 can only tell success from failure, so each status above 0 is 1 |
+| Arguments | With `wasip1`. A `wasip2` profile refuses a program that asks for them |
+| Files, connections, clocks, other programs, workers | Refused with a message, and no file is written |
+| A program that does not end | Runs until its host stops it |
+
+The texts that a program writes go to the host as a whole, and not byte by byte.
+
+#### Sizes
+
+[Wado compares](https://github.com/wado-lang/wado/tree/main/wasm-size) the sizes of the same
+programs from several compilers. The last columns are its table of 2026-12-24, with the
+settings that it chose for each compiler. The first two are those of
+[tests/next/commands](../../tests/next/commands) here on 2026-12-28. Sizes are in bytes.
+
+| Program | `wasip1` | `wasip2` | Wado | C | MoonBit | Zig | Rust |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [hello](../../tests/next/commands/hello.lyr), a line of text | 230 | 879 | 3,426 | 5,939 | 9,313 | 31,421 | 37,429 |
+| [pi](../../tests/next/commands/pi.lyr), a sum of 1,000,000 floats and its text | 5,066 | 6,008 | 7,587 | 18,861 | 23,593 | 36,087 | 56,811 |
+| [gunzip](../../tests/next/commands/gunzip.lyr), from the input to the output | 18,297 | 19,618 | 26,106 | 36,316 | | 47,393 | 91,141 |
+
+Its page says that Wado makes components of Preview 3, and that the C, Zig, Rust and MoonBit
+programs are modules for Preview 1. So `wasip2` stands beside the first and `wasip1` beside
+the others. It has MoonBit 0.10.14, the last one that its package for WASI builds with. The
+programs do the same work, each in its own language and with its own library. That comparison
+also has a highlighter for SQL, which has no counterpart here.
+
+The [WASI checks](../../.x/command_tests.lyr) build these programs for both and for the host,
+hold the output, the error output and the status of all three together in Wasmtime, and fail if
+a size goes over a bound a little above the one here.
 
 Every other component profile requires two listed `run` tasks that wait for none. For
 example, provide a compatible Preview 1 command adapter file for Preview 2

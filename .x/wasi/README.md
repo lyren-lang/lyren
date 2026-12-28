@@ -13,6 +13,14 @@ source. The compiler and optimizer read the resulting `.cw` files directly.
 | [isolated.coda](isolated.coda) | With the argument service present, a store at 65536 must still trap just beyond the one user page. |
 | `full.coda` | [abreast](../../tests/compiler/coda/graph/modules/abreast.coda) with 65,536 pages instead of one: `clear(-4, 8, 1)` must return 2021960035 before and after `abreast`. The first word is at the end of memory and the next seven wrap to zero. |
 
+[command_tests.lyr](../command_tests.lyr) builds the programs of
+[tests/next/commands](../../tests/next/commands) for Preview 1, as components and for the
+host, and compares what they write and how they end. It also bounds the sizes that
+[wasm.md](../../lyren/build/wasm.md#sizes) states. The
+[program](../../tests/compiler/coda/linux/bound/streams.lyr) that asks for slices of its
+streams does there what [bound.txt](../../tests/compiler/coda/linux/bound.txt) says for Linux
+and Windows, apart from the status of a component and one number of an error.
+
 [inputs.sha256](inputs.sha256) pins the canonical bytes from the **old** inputs.
 At `e96853f79`, run `//coda/graph:convert` of that commit on the
 polynomial example, its `mul` → `add` mutation, the module built by

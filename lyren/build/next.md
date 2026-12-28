@@ -323,9 +323,10 @@ let {pub} app := package (
 
 `lyr build //app:hello`, `lyr build` and `lyr test //app:hello` make a
 [native program](#native-programs) of the host at `.work/PROFILE/app/hello`. Its profile
-needs `backend := native`, with or without `optimize`, which changes nothing here.
-`lyr test` runs its target here, so it makes that program for any profile. A `suite` of
-the full dialect, as `//std/flags:spec`, is such a target.
+needs `backend := native`, or one of the two for [WASI](wasm.md#the-full-dialect), with or
+without `optimize`, which changes nothing here. `lyr test` runs its target here, so it
+makes that program for any profile. A `suite` of the full dialect, as `//std/flags:spec`, is
+such a target.
 
 An S0 `binary`, `library` or `suite` can depend on a `lib` in a `dialect := full`
 package, and single-file S0 commands (`lyr check`, `run`, `types`, `test`) can import
@@ -627,3 +628,6 @@ types.wit:4:10  error[N40] The source has other types for add
 [This transcript](../../tests/next/world/transcript.txt) records each kind, and
 [cli/world.lyr](../cli/world.lyr) joins the filters. The
 [component compiler](../../coda/component/README.md) has more about worlds.
+
+A program with a `main` becomes a command for WASI in a workspace, with a
+[`wasip1` or a `wasip2` profile](wasm.md#the-full-dialect).

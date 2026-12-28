@@ -1,0 +1,147 @@
+// The WebAssembly of a target whose source is in the full dialect: a command module for a
+// wasip1 profile and a component for wasip2. next_coda writes the module, as it does for a
+// program of the host. A unit that it refuses goes through the generator, bind and lift.
+// Either way the passes make it short. Nothing else can write one, so a profile gets the
+// same with `optimize` and without.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc)
+
+let wasm_form := (
+  | command_module
+  | command_component
+  | other_system
+)
+
+// The backends by the first byte of a plan, see ../build/plan/README.md.
+let wasm_form_of : u32 -> wasm_form :=
+  | mode -> match mode with
+    | 49 -> command_module
+    | 86 -> command_module
+    | 50 -> command_component
+    | 67 -> command_component
+    | _  -> other_system
+
+let wasm_writer : wasm_form -> bytes :=
+  | form -> match form with
+    | command_module -> "compile_wasi"
+    | _              -> "compile_component"
+
+let full_wasm : wasm_form -> u32 -> u32 -> u32 -> (u32, product_state) :=
+  | form dir path target -> (
+    let named := alloc 4;
+    let _     := store_word named 0 path;
+    unit_from named 0 |> wasm_program form dir target
+  )
+
+// The caller has checked the features, so a build that fails there leaves the old file.
+let place_wasm : u32 -> u32 -> u32 -> (u32, product_state) -> u32 :=
+  | dir target profile (wasm, state) -> (
+    let place := artifact (dir, target, profile, literal ".wasm");
+    let _     := match same (optional place) wasm with
+      | true  -> 0
+      | false -> (
+        let _ := ensure_parent place;
+        publish_file place wasm 420
+      );
+    let _ := report_build place (length wasm) state;
+    wasm
+  )
+
+// It stands with the programs of the host, and its key names other tools.
+let wasm_program : wasm_form -> u32 -> u32 -> bytes -> (u32, product_state) :=
+  | form dir target files -> (
+    let source := joined_source files;
+    let input  := wasm_input form source;
+    let place  := append (literal ".work/next/.cache/") (digest_of input 0);
+    let (path, old) := kept_program (join dir place) input;
+    match length old with
+      | 0 -> (
+        let (wasm, state) := wasm_unit form target files source;
+        let (_, saved)    := make_program path (wasm_bytes wasm) input;
+        (saved, state)
+      )
+      | _ -> (old, reused)
+  )
+
+let wasm_input : wasm_form -> u32 -> [u32] :=
+  | form source -> (
+    let _       := require_tool "lyr-tools";
+    let checks  := ["lsp_parse", "next_groups", "lsp_check", "lsp_settle", "next_run"];
+    let makers  := ["next_collect", "next_generate", "bind"];
+    let coda    := ["next_coda", "lift", "optimize", wasm_writer form];
+    let runtime := [program_runtime 0, floats_runtime 0, workers_runtime 0];
+    let texts   := own_tools [source, ..runtime];
+    named_tools coda (named_tools makers (named_tools checks texts))
+  )
+
+let wasm_unit : wasm_form -> u32 -> bytes -> u32 -> (u32, product_state) :=
+  | form target files source -> (
+    let unit   := accepted_unit files source for_program;
+    let plain  := valued_image files unit;
+    let direct := direct_module unit plain |> short_wasm form;
+    match direct with
+      | 0 -> (generated_module target files unit plain |> last_wasm form target, made)
+      | _ -> (direct, made_through_coda)
+  )
+
+// The I stands for WASI, as the M of coda_program does for macOS.
+let direct_module : accepted -> u32 -> u32 :=
+  | unit image -> (
+    let accepted (_, _, _, marks) := unit;
+    let marked := coda_answer "lsp_check" (end_of marks);
+    match marked with
+      | 0 -> 0
+      | _ -> coda_ask "next_coda" "PI" [marked, image]
+  )
+
+// A module takes its whole memory when it starts, so it has 32 MiB, as that of next_coda.
+let wasm_memory := asked_memory 25
+
+let generated_module : u32 -> bytes -> accepted -> u32 -> u32 :=
+  | target files unit plain -> (
+    let table := generated files "next_collect" "" [plain];
+    let input := [memory_text wasm_memory, plain, table, solution unit];
+    let text  := generated files "next_generate" "P" input;
+    let bound := assembled "bind" (append (joined_runtime text) text);
+    match ask "lift" "FIE" [bound] with
+      | finished module -> module
+      | stopped verdict -> match is_refusal verdict with
+        | false -> broken_wasm "lift" verdict
+        | true  -> fatal 0 0 (append target (literal no_system))
+  )
+
+// What lift refuses there is an operation of the host, see ../../coda/lift/imports.lyr.
+let no_system : bytes :=
+  " needs files, connections, other programs or workers. WebAssembly has none of them yet."
+
+// 0 for no module, and for one that a tool of Coda refuses.
+let short_wasm : wasm_form -> u32 -> u32 :=
+  | form module -> match module with
+    | 0 -> 0
+    | _ -> match improved_coda 0 module "small\n" with
+      | 0     -> 0
+      | ready -> coda_ask (wasm_writer form) "" (wasm_texts form ready)
+
+let wasm_texts : wasm_form -> u32 -> [u32] :=
+  | form module -> match form with
+    | command_component -> [command_world 0, module]
+    | _                 -> [module]
+
+let last_wasm : wasm_form -> u32 -> u32 -> u32 :=
+  | form target module -> match improved_coda 0 module "small\n" with
+    | 0     -> broken_wasm "optimize" (literal "no answer")
+    | ready -> match ask (wasm_writer form) "" (wasm_texts form ready) with
+      | finished wasm   -> wasm
+      | stopped verdict -> match starts verdict "unsupported imports" with
+        | false -> broken_wasm (wasm_writer form) verdict
+        | true  -> fatal 0 0 (append target (literal no_arguments))
+
+// The arguments are all that a module for WASI imports by a name.
+let no_arguments : bytes :=
+  " asks for its arguments. Those are missing with backend := wasip2, and wasip1 has them."
+
+let broken_wasm : bytes -> u32 -> u32 :=
+  | unit verdict ->
+    append (literal "The WebAssembly compiler failed in ") (verdict_line unit verdict)
+      |> fatal 0 0

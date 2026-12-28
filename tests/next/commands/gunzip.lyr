@@ -1,0 +1,99 @@
+// Unpack a gzip file, RFC 1952, from the standard input to the standard output.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut),
+  num.(u8, u32),
+  option.(none, some),
+  result.(err, ok),
+  text.(bytes),
+)
+let env.std.(
+  checksum.crc32, compress.deflate,
+  compress.deflate.(cut, damaged, flaw),
+  encoding.binary,
+  encoding.binary.(little),
+  host.(exit, failure, gather_input, print_error, success, write_output),
+  vec,
+)
+
+let desk := arena 100000000
+
+let main : () -> exit / alloc, fail oom, io, state, diverge :=
+  | () -> (
+    let packed := mut (vec.empty_in desk ());
+    let plain  := mut (vec.empty_in desk ());
+    match gather_input packed with
+      | err _ -> (
+        let _ := print_error "gunzip: the input cannot be read\n";
+        failure 1
+      )
+      | ok _  -> match with (attempt flaw) (gunzip 0 plain (vec.view packed)) with
+        | err why -> (
+          let _ := print_error "gunzip: ${deflate.explain why}\n";
+          failure 1
+        )
+        | ok ()   -> match write_output (vec.view plain) with
+          | ok _  -> success
+          | err _ -> failure 1
+  )
+
+// Each stream stands behind a head and in front of the CRC-32 and the length of its data.
+// A file has one or more of them, and its data is that of all.
+let gunzip :
+  u32 -> mut {r} (vec u8) -> bytes ->
+    () / alloc, fail oom, fail flaw, state r, diverge :=
+  | start plain data -> (
+    let first := vec.len plain;
+    let stop  := deflate.stream 0xffffffff plain (head start data) data;
+    let part  := behind first (vec.view plain);
+    match (binary.u32_at little stop data, binary.u32_at little (stop + 4) data) with
+      | (some sum, some size) when is_whole sum size part -> ()
+      | (some _, some _) -> fail (damaged stop)
+      | _                -> fail cut;
+    match slice.len data with
+      | end when stop + 8 < end -> gunzip (stop + 8) plain data
+      | _                       -> ()
+  )
+
+let behind : u32 -> bytes -> bytes :=
+  | first all when first ≤ slice.len all -> all[first..slice.len all]
+  | _ all -> all
+
+let is_whole : u32 -> u32 -> bytes -> bool :=
+  | sum size all when (sum = crc32.of all) ∧ (size = slice.len all) -> true
+  | _ _ _ -> false
+
+// The index behind a head. It has ten bytes, and what the flags in the fourth one say: more
+// fields, two texts, a sum.
+let head : u32 -> bytes -> u32 / fail flaw :=
+  | start data -> match binary.u32_at little start data with
+    | none -> fail cut
+    | some word when word & 0xe0ffffff = 0x00088b1f -> (
+      let flags := word >> 24;
+      let at    := match flags & 4 with
+        | 0 -> start + 10
+        | _ -> match binary.u16_at little (start + 10) data with
+          | some size -> start + 12 + u32 size
+          | none      -> fail cut;
+      let at := match flags & 8 with
+        | 0 -> at
+        | _ -> text_end at data;
+      let at := match flags & 16 with
+        | 0 -> at
+        | _ -> text_end at data;
+      match flags & 2 with
+        | 0 -> at
+        | _ -> at + 2
+    )
+    | some _ -> fail (damaged start)
+
+let text_end : u32 -> bytes -> u32 / fail flaw :=
+  | at data when at < slice.len data -> (
+    match data[at] with
+      | 0 -> at + 1
+      | _ -> text_end (at + 1) data
+  )
+  | _ _ -> fail cut

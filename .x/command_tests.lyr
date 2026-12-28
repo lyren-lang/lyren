@@ -1,0 +1,289 @@
+// Programs of the full dialect as commands of WASI, for the driver in wasi_tests.lyr. Each
+// one does in a module of Preview 1 and in a component what it does on the host.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+
+// The sizes are bounds a little above those of the table in ../lyren/build/wasm.md. Raise one
+// only for a reason, and measure the table again.
+let command_suite : u32 -> u32 :=
+  | dir -> (
+    let home := command_workspace dir;
+    let _    := short_command home "hello"  256   1024;
+    let _    := short_command home "pi"     5376  6400;
+    let _    := short_command home "gunzip" 19200 20480;
+    let _    := short_command home "fails"  512   1536;
+    let _    := every_way home "hello" 0 (0, 0) (literal "Hello, World!\n") "";
+    let _    := every_way home "pi" 0 (0, 0) (literal "pi = 3.1415916535897743\n") "";
+    let _    := every_way home "fails" 0 (3, 1) (literal "out\n") "said\n";
+    let _    := unpacked_by_command home;
+    let _    := command_arguments home;
+    let _    := refused_commands home;
+    let part := file (join home (command_path "two" "fails" ".wasm"));
+    let _    := glued dir (buffer part) "send";
+    stream_table dir
+  )
+
+// The two configurations have names of their own in the repository, since it is a workspace.
+let command_workspace : u32 -> u32 :=
+  | dir -> (
+    let home  := join dir (literal "commands");
+    let _     := command 0 (append (literal "mkdir\t") home);
+    let from  := literal "cp\t-R\ttests/next/commands\t";
+    let inner := join home (literal "app");
+    let _     := command 0 (append from inner);
+    let _     := join inner (literal "workspace.lyr")
+      |> file
+      |> save (join home (literal ".config.lyr"));
+    let _ := join inner (literal "package.lyr")
+      |> file
+      |> save (join inner (literal ".config.lyr"));
+    home
+  )
+
+let command_path : bytes -> bytes -> bytes -> u32 :=
+  | profile name ending -> (
+    let folder := cat (literal ".work/") (literal profile) (literal "/app/");
+    cat folder (literal name) (literal ending)
+  )
+
+// Build a program in all three ways, and hold both forms of WebAssembly to their sizes.
+let short_command : u32 -> bytes -> u32 -> u32 -> u32 :=
+  | home name module part -> (
+    let _     := command home (command_line name "host");
+    let _     := command home (command_line name "one");
+    let _     := command home (command_line name "two");
+    let core  := command_path "one" name ".wasm";
+    let valid := literal "wasm-tools\tvalidate\t";
+    let plain := append valid (literal "--features=-simd,-relaxed-simd,-threads\t");
+    let _     := command home (append plain core);
+    let whole := command_path "two" name ".wasm";
+    let _     := command home (append valid whole);
+    let _     := within home core module;
+    within home whole part
+  )
+
+let command_line : bytes -> bytes -> u32 :=
+  | name profile -> (
+    let start := append (arg 1) (literal "\tbuild\t//app:");
+    let end   := append (literal "\t--profile\t") (literal profile);
+    cat start (literal name) end
+  )
+
+let within : u32 -> u32 -> u32 -> u32 :=
+  | home path most -> match most < length (file (join home path)) with
+    | false -> 0
+    | true  -> fail_with path " is longer than its bound.\n"
+
+let fail_with : u32 -> bytes -> u32 :=
+  | subject what -> (
+    let _ := log subject;
+    fail what
+  )
+
+// The first status is that of the host and of Preview 1. A component of WASI 0.2 has only
+// one for a failure.
+let every_way : u32 -> bytes -> u32 -> (u32, u32) -> u32 -> bytes -> u32 :=
+  | home name input (status, failed) text error -> (
+    let native := append (literal "./") (command_path "host" name "");
+    let _      := ends_with_texts home native input status text error;
+    let _      := wasm_command "one" name
+      |> ends_with_texts_of home input status text error;
+    wasm_command "two" name |> ends_with_texts_of home input failed text error
+  )
+
+let wasm_command : bytes -> bytes -> u32 :=
+  | profile name ->
+    append (literal "wasmtime\trun\t-C\tcache=n\t") (command_path profile name ".wasm")
+
+let ends_with_texts_of : u32 -> u32 -> u32 -> u32 -> bytes -> u32 -> u32 :=
+  | home input status text error line ->
+    ends_with_texts home line input status text error
+
+let ends_with_texts : u32 -> u32 -> u32 -> u32 -> u32 -> bytes -> u32 :=
+  | home line input status text error -> (
+    let ended := capture_in line input home;
+    let _     := match ended = status with
+      | true  -> 0
+      | false -> (
+        let _ := log (stream 2);
+        fail_with line " ended with another status.\n"
+      );
+    let _ := match same (stream 1) text with
+      | true  -> 0
+      | false -> fail_with line " wrote something else.\n";
+    match is (stream 2) error with
+      | true  -> 0
+      | false -> fail_with line " said something else.\n"
+  )
+
+// One of these programs is long enough to pack. A file can hold two of its kind, and what is
+// cut off has to be an error.
+let unpacked_by_command : u32 -> u32 :=
+  | home -> (
+    let plain  := literal "app/gunzip.lyr";
+    let packed := join home (literal "packed.gz");
+    let _      := append (literal "gzip\t-nc\t") plain |> command home |> save packed;
+    let text   := file (join home plain);
+    let _      := every_way home "gunzip" packed (0, 0) text "";
+    let double := join home (literal "double.gz");
+    let _      := save double (append (file packed) (file packed));
+    let _      := every_way home "gunzip" double (0, 0) (append text text) "";
+    let cut    := join home (literal "cut.gz");
+    let _      := save cut (slice (file packed) 0 40);
+    let error  := "gunzip: the packed bytes end too early\n";
+    every_way home "gunzip" cut (1, 1) (literal "") error
+  )
+
+// A module of Preview 1 gets arguments as a program of the host does.
+let command_arguments : u32 -> u32 :=
+  | home -> (
+    let _      := command home (command_line "ends" "host");
+    let _      := command home (command_line "ends" "one");
+    let native := append (literal "./") (command_path "host" "ends" "");
+    let _      := three_ends home native;
+    three_ends home (wasm_command "one" "ends")
+  )
+
+let three_ends : u32 -> u32 -> u32 :=
+  | home line -> (
+    let _    := ends_with_texts home line 0 0 (literal "") "";
+    let one  := append line (literal "\tone word");
+    let _    := ends_with_texts home one 0 3 (literal "one word\n") "said\n";
+    let both := append one (literal "\tmore");
+    ends_with_texts home both 0 41 (literal "one word\n") "said\n"
+  )
+
+// What a profile cannot have stands in the message, and no file remains.
+let refused_commands : u32 -> u32 :=
+  | home -> (
+    let none := "WebAssembly has none of them yet.";
+    let _    := reject home "build\t//app:files\t--profile\tone" none
+      ".work/one/app/files.wasm";
+    let _ := reject home "build\t//app:files\t--profile\ttwo" none
+      ".work/two/app/files.wasm";
+    let _ := reject home "build\t//app:ends\t--profile\ttwo" "asks for its arguments."
+      ".work/two/app/ends.wasm";
+    let _ := reject home "build\t//app:hello\t--profile\tbare" "Declare validate_wasm"
+      ".work/bare/app/hello.wasm";
+    reject home "build\t//app:hello\t--profile\tthree" "wasip1 or wasip2"
+      ".work/three/app/hello.wasm"
+  )
+
+// A program of C0 that asks its host for slices of the streams goes over the lifter. Its
+// runs are those of the lowerers for Linux and Windows.
+let stream_table : u32 -> u32 :=
+  | dir -> (
+    let join_line := "bash\t.x/join.sh\ttests/compiler/coda/linux/bound/streams.lyr";
+    let image     := command dir (literal join_line) |> passed_through dir "bind";
+    let module    := append (literal "FIE") image
+      |> passed_through dir "lift"
+      |> append (literal "small\n")
+      |> passed_through dir "optimize";
+    let core  := passed_through dir "compile_wasi" module;
+    let _     := save (join dir (literal "asks.wasm")) core;
+    let world := file (literal "tests/compiler/coda/component/worlds/streams.wit");
+    let part  := append world module |> passed_through dir "compile_component";
+    let _     := save (join dir (literal "asks.part.wasm")) part;
+    let table := file (literal "tests/compiler/coda/linux/bound.txt");
+    stream_rows dir table (buffer table) 0
+  )
+
+let passed_through : u32 -> bytes -> u32 -> u32 :=
+  | dir name input -> (
+    let path := join dir (literal "passed");
+    let _    := save path input;
+    let tool := cat (parent_path (arg 0)) (literal "workspace-tools/") (literal name);
+    match capture_in tool path dir with
+      | 0 -> stream 1
+      | _ -> (
+        let _ := log (stream 1);
+        fail_with tool " refused the program.\n"
+      )
+  )
+
+// A row is `NAME | streams | < INPUT > OUTPUT | STATUS TEXT`, without the output if there is
+// none, and without the text if the error output stays empty.
+let stream_rows : u32 -> u32 -> bytes -> u32 -> u32 :=
+  | dir table b at -> match get (b, at) with
+    | 0 -> 0
+    | _ -> (
+      let end   := line_from b at;
+      let input := byte_from b at 60 + 2;
+      let bar   := byte_from b input 124;
+      let sign  := byte_from b input 62;
+      let _     := save (join dir (literal "given")) (slice table input (bar - 1));
+      let other := match sign < bar with
+        | true  -> split_row dir table input sign bar
+        | false -> literal "";
+      let wanted   := slice table (bar + 2) (end - 1);
+      let name     := slice table at (byte_from b at 32);
+      let trapping := is wanted "1";
+      let output   := in_single_bytes name other;
+      let first    := first_preview name output;
+      let _        := stream_run dir "asks.wasm" first wanted trapping name;
+      let failed   := one_failure wanted;
+      let _        := stream_run dir "asks.part.wasm" output failed trapping name;
+      stream_rows dir table b end
+    )
+
+// The place of a byte in the row, or its end.
+let byte_from : bytes -> u32 -> u32 -> u32 :=
+  | b i wanted -> match get (b, i) with
+    | 10                -> i
+    | x when x = wanted -> i
+    | _                 -> byte_from b (i + 1) wanted
+
+let split_row : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | dir table input sign bar -> (
+    let _ := save (join dir (literal "given")) (slice table input (sign - 1));
+    slice table (sign + 2) (bar - 1)
+  )
+
+// A read of a slice gives one byte here, and the rest of the room keeps its zeros.
+let in_single_bytes : u32 -> u32 -> u32 :=
+  | name output -> match true with
+    | _ when is name "bound_input_short"      -> literal "1;"
+    | _ when is name "bound_middle"           -> literal "1;(a\x00\x00)5;"
+    | _ when is name "bound_bytes_and_slices" -> literal "97;1;b\x0099;100;"
+    | _                                       -> output
+
+// `send` tells EPIPE from every other error of Preview 1, which is EIO then.
+let first_preview : u32 -> u32 -> u32 :=
+  | name output -> match is name "bound_no_output" with
+    | true  -> literal "-5;"
+    | false -> output
+
+// A component ends with 1 for each status above 0.
+let one_failure : u32 -> u32 :=
+  | wanted -> match get (buffer wanted, 0) with
+    | 48 -> wanted
+    | _  -> append (literal "1") (text_from wanted 0)
+
+// What stands behind the number.
+let text_from : u32 -> u32 -> u32 :=
+  | wanted i -> match get (buffer wanted, i) - 48 < 10 with
+    | true  -> text_from wanted (i + 1)
+    | false -> slice wanted i (length wanted)
+
+// The 1 alone stands for a trap in every table of programs for a processor. A component also
+// ends with it for any other status, and then it must not trap.
+let stream_run : u32 -> bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | dir leaf output wanted trapping name -> (
+    let line  := append (literal "wasmtime\trun\t-C\tcache=n\t") (literal leaf);
+    let ended := capture_in line (join dir (literal "given")) dir;
+    let error := stream 2;
+    let _     := match same (stream 1) output with
+      | true  -> 0
+      | false -> fail_with name " wrote something else.\n";
+    let ends := match length error with
+      | 0 -> decimal ended
+      | n -> cat (decimal ended) (literal " ") (slice error 0 (n - 1));
+    match contains (buffer error) 0 "wasm trap" with
+      | true  -> match trapping with
+        | true  -> 0
+        | false -> fail_with name " trapped.\n"
+      | false -> match same ends wanted with
+        | true  -> 0
+        | false -> fail_with name " ended in another way.\n"
+  )
