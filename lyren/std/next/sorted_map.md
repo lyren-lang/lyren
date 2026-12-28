@@ -91,7 +91,8 @@ item in place of the entry. Its `insert` tells whether the item is new.
   fails has put a new key in with `start`.
 - **Refused storage.** `insert`, `update` and `push` fail with `oom` where the provider
   refuses. The [map has what it had](../../../tests/next/sorted_maps/refused.lyr), and the
-  new key and value are gone.
+  new key and value are gone. A key that the map has needs no storage, so its value
+  changes in a full map.
 - **What a key and a value may be.** Anything that a [vec](../../elaborate/vecs.md)
   takes from a generic function, such as
   [texts and boxes](../../../tests/next/sorted_maps/owned.lyr) or

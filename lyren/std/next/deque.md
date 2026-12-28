@@ -95,7 +95,8 @@ place, so `at 0 d` is the first one.
   taken. No other change asks for storage, and nothing gives it back before the deque ends,
   not even `clear`.
 - **Refused storage.** A push fails with `oom` where the provider refuses. The deque
-  [has what it had](../../../tests/next/deques/refused.lyr), and the new item is gone.
+  [has what it had](../../../tests/next/deques/refused.lyr), also in its order where the
+  row goes round, and the new item is gone.
 
 [deque.lyr](deque.lyr) lets the row go round in the vec. It knows the slot of the first
 item and how many there are, and behind the last slot the row goes on at the first one. The

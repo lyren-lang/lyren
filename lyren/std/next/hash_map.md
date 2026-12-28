@@ -111,7 +111,8 @@ its `remove` gives the item back.
   back before the map ends.
 - **Refused storage.** `insert`, `update`, `push` and `reserve` fail with `oom` where the provider
   refuses. The [map has what it had](../../../tests/next/hash_maps/refused.lyr), and the new
-  key and value are gone. A key gets a group only together with
+  key and value are gone. A key that the map has needs no storage, so its value changes
+  in a full map. A key gets a group only together with
   [its first item](../../../tests/next/hash_maps/groups_refused.lyr).
 - **What a value may be.** Anything that a [vec](../../elaborate/vecs.md) takes from a
   generic function: numbers, texts, boxes, records, vecs and
