@@ -88,7 +88,9 @@ the time that it takes and how often it fails, as
 - **Half of the lanes**, rounded down, take the suite that holds up the end for the
   longest time. That is its own time and that of the suites that wait for it in a row.
 - **The others** take the suite that is the most likely to fail by the second that it
-  runs. A suite that others wait for counts as much as the best of these.
+  runs. A suite that others wait for counts as much as the best of these. Once half of the
+  work has started, they choose as the first half does. Two suites take about a minute
+  each, and until these end no other lane would start the next longest ones.
 
 So the first failure shows within seconds on most runs, and a run without one still ends
 about as soon as it can. After each suite the runner prints one line that says how it
