@@ -147,6 +147,8 @@ v2 = const 97; v3 = lt_u v0 v2; check v3
 v4 = const 65436; v5 = add v0 v4; v6 = load32 v5      local.get 0  i32.load offset=65436
 ```
 
+A program has its first array there if the [lifter](../lift/README.md) got an `E`.
+
 All other checks of a function that fail leave [one block](escape.lyr) with an `unreachable`
 behind it. That is a `br_if` of two bytes for each of them, in place of an `if` with an
 `unreachable` of its own.

@@ -1,0 +1,86 @@
+// The first allocation of a program at the end of its memory, if an E asks for it. Most
+// programs take one large piece of a fixed size at the start of `main`, and little or
+// nothing after it. An access at `piece + i` is then in the memory exactly if i is below
+// the size, so WebAssembly needs no check in front of it, see
+// coda/graph/engine_checks.lyr.
+//
+// The piece has the place that its size gives, and the other ones end in front of it. All
+// of them together have as much room as before, so the same one traps.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.cells
+
+let env.package.lift.room
+
+let env.package.lift.image
+
+let env.package.lift.runtime
+
+let env.package.lift.functions
+
+// The place of the piece is a multiple of this, as it was before.
+let alignment := 4
+
+// Look for it once the functions of the image are known. STOP is behind the last record.
+let {pub} find : bytes -> u32 -> u32 :=
+  | b stop -> match cells.load4 b room.asked_pages with
+    | 0 when get (b, room.wants_last) = 1 -> (
+      let n    := image.operand b runtime.call_of_main |> functions.starting_at b 0;
+      let head := functions.head b n;
+      let at   := functions.body b n + 2 * functions.inputs b n;
+      match is_first b at with
+        | false -> 0
+        | true  -> match runs_once b head (at + 1) stop 0 with
+          | false -> 0
+          | true  -> (
+            let _ := cells.store4 b room.last_call (at + 1);
+            cells.store4 b room.last_place (image.memory b - image.operand b at)
+          )
+    )
+    | _                                   -> 0
+
+// Whether record i is a number and the next one asks for so many bytes, which can go to the
+// end.
+let is_first : bytes -> u32 -> bool :=
+  | b i -> match image.code_at b i with
+    | 1 when image.code_at b (i + 1) = 14 ->
+      match image.operand b (i + 1) |> allocates with
+        | true  -> image.memory b - 65536 |> has_place (image.operand b i)
+        | false -> false
+    | _                                   -> false
+
+let has_place : u32 -> u32 -> bool :=
+  | long free -> match long % alignment with
+    | 0 when 0 < long -> long < free + 1
+    | _               -> false
+
+let allocates : u32 -> bool :=
+  | to -> match runtime.routine_at to with
+    | runtime.allocate -> true
+    | _                -> false
+
+// Whether only the entry leads to a record from HEAD to FINAL.
+let runs_once : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b head final stop i -> match i with
+    | _ when i = stop                 -> true
+    | _ when i = runtime.call_of_main -> runs_once b head final stop (i + 1)
+    | _ when image.code_at b i - 12 < 3 -> match image.operand b i - head with
+      | _ when image.operand b i - head < final - head + 1 -> false
+      | _ -> runs_once b head final stop (i + 1)
+    | _                                 -> runs_once b head final stop (i + 1)
+
+// Whether the walk is at the call that asks for it.
+let {pub} is_here : bytes -> bool :=
+  | b -> match cells.load4 b room.last_call with
+    | 0    -> false
+    | call -> call = cells.load4 b room.here
+
+let {pub} place : bytes -> u32 :=
+  | b -> cells.load4 b room.last_place
+
+// The end of the memory for all others.
+let {pub} end_of_others : bytes -> u32 :=
+  | b -> match cells.load4 b room.last_call with
+    | 0 -> image.memory b
+    | _ -> place b

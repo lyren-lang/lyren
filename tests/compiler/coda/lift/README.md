@@ -196,6 +196,18 @@ A line of [changed.txt](changed.txt) has such changes, too, but the image still
 runs. The parts behind them are the input, the output and the end. A branch enters
 the sum of [entered.lyr](programs/entered.lyr) there, so it must not become an `and`.
 
+A line of [pieces.txt](pieces.txt) ends with the place of the [first
+allocation](../../../../coda/lift/piece.lyr) in the module behind an `E`, or with a `-` if that
+module is the same as without it. The interpreter of B0 runs the image, and the module has to do
+the same. In [pieces.lyr](programs/pieces.lyr) record 250 is the size of that allocation. The
+program has 983,040 bytes for all of them, so behind 100 bytes a second one of 982,940 fits and
+one of 982,941 traps, wherever the first one is:
+
+```text
+piece_last_byte | pieces | - | dc | ABC | return | 1048476
+piece_odd | pieces | record 250 1 98 | fa | ABC | return | -
+```
+
 In `saved_word`, [turns](programs/turns.lyr) leaves two copies of 20 on
 the stack. It stores the input `U` (85) at offset 36 and reads it back.
 The exchange at 257 puts 20 on top of 85, so the subtraction gives

@@ -29,6 +29,12 @@ An `M` asks for a module that calls the [library of macOS](#on-macos) and not Li
 `W` for one that calls [functions of Windows](#on-windows). The letter stands behind the `F` if
 both are there.
 
+An `E` asks for the first allocation of a program at the end of its memory, if `main` makes it
+before anything else and its size is a literal. The others then end in front of it. An index
+behind that array is an address behind the memory, so WebAssembly [needs no
+check](../graph/webassembly.md#checks-that-the-engine-makes) for it. `lyr build` asks for this
+in a module for WebAssembly. It stands behind the `F` and the letter of a system.
+
 A `P`, a number of pages and a line feed in front of the image ask for a module with that
 `memory`, instead of the pages of the image. It stands behind these letters.
 Only the field changes. The allocator still ends where the image has it, so with fewer
@@ -175,6 +181,7 @@ failure comes first.
 | A byte that is stored or written | A `check` that it is less than 256 before it |
 | A word of a sum or a list in the arena | `load32` or `store32` |
 | The two bytes at address 0 that count the free bytes for frames | A room of 64,512 bytes, with `enter N` and `leave N` for a frame of N bytes, and `room` where `slack ()` reads them |
+| The first allocation of the program, behind an `E` | A literal, the end of the memory less its size |
 | The units that the records take | One `spend` for each segment, or nothing behind an `F` |
 
 No function of an image says how many words it gives back. The lifter follows
@@ -557,6 +564,7 @@ stands before it.
 | [wide.lyr](wide.lyr) | Finds the functions that compute with [words of 64 bits](#words-of-64-bits) and with floating numbers, and writes their instruction |
 | [joins.lyr](joins.lyr) | The places where ways meet |
 | [values.lyr](values.lyr) | What stands in the slots and on the stack |
+| [piece.lyr](piece.lyr) | The first allocation, at the end of the memory |
 | [out.lyr](out.lyr) | The instructions of the module, as the walk finds them |
 | [codes.lyr](codes.lyr), [names.lyr](names.lyr) | The operations and the names of a module, as numbers and as texts |
 | [origins.lyr](origins.lyr) | The declarations of what a module imports |
