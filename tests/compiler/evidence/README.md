@@ -478,6 +478,7 @@ last line:
 | `reject/chinese` | E38 at a number with two given remainders for divisors that may have a common factor |
 | `reject/factors` | E38 at a permutation of any two lists with one product, whose numbers need not be prime |
 | `reject/fermat` | E38 at a ^ p = a modulo p for a p that is at least 2 but need not be prime |
+| `reject/rsa` | E38 at a key of RSA for any two primes, which may be the same one |
 | `reject/wilson` | E38 at the claim that each n + 1 divides n! + 1, also if it is no prime |
 | `reject/propositions` | E38 at `refl` for any two paths with the same ends |
 | `reject/excluded_middle` | E38 at a proof by contradiction for a type that is no proposition |

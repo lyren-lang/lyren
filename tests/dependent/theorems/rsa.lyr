@@ -1,0 +1,275 @@
+let env.core.(
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+
+// RSA: with n = p * q for two primes p and q, the power d takes a number below n back
+// from its power e modulo n. fermat.lyr gives this modulo each prime, and chinese.lyr
+// says that these two remainders determine the number. This is about correctness only.
+// It does not say how hard it is to find d.
+//
+// Nat.ModEq: two numbers with one remainder.
+let modulo : nat -> nat -> nat -> type 0 :=
+  | n x y -> remainder x n = remainder y n
+
+let modulo_by : ∀ (n x y : nat) -> 1 ≤ n -> exceeds n x y -> modulo n x y := opaque
+  | n x y o v ->
+    only_remainder x n (quotient y n + v.0) (remainder y n) (
+      chained (extended (parts y n o) (n * v.0)) (back v.1)
+    ) (remainder_below y n o)
+
+let modulo_to : ∀ (n z : nat) {x y : nat} -> x = y -> modulo n (x * z) (y * z) := opaque
+  | n z e -> image (| (t : nat) -> remainder (t * z) n) e
+
+let modulo_rest :
+  ∀ (n x r z : nat) -> 1 ≤ n -> remainder x n = r -> modulo n (x * z) (r * z) := opaque
+    | n x r z o e ->
+      chained (
+        modulo_by n (x * z) (remainder x n * z) o (
+          quotient x n * z,
+          times (back (parts x n o)) z
+        )
+      ) (modulo_to n z e)
+
+let modulo_times :
+  ∀ (n x y z : nat) -> 1 ≤ n -> modulo n x y -> modulo n (x * z) (y * z) := opaque
+    | n x y z o e ->
+      agreed (modulo_rest n x (remainder y n) z o e) (
+        modulo_rest n y (remainder y n) z o refl
+      )
+
+// Nat.ModEq.pow
+let modulo_pow :
+  ∀ (n x y k : nat) -> 1 ≤ n -> modulo n x y -> modulo n (pow x k) (pow y k) := opaque
+    | n x y k o e ->
+      elim (| (k : nat) -> modulo n (pow x k) (pow y k)) refl (
+        | (k : nat) (r : modulo n (pow x k) (pow y k)) ->
+          chained (modulo_times n x y (pow x k) o e) (
+            modulo_times n (pow x k) (pow y k) y o r
+          )
+      ) k
+
+let pow_add : ∀ (a m n : nat) -> pow a m * pow a n = pow a (m + n) := opaque
+  | a m ->
+    elim (| (n : nat) -> pow a m * pow a n = pow a (m + n)) refl (
+      | (n : nat) (r : pow a m * pow a n = pow a (m + n)) -> times r a
+    )
+
+let pow_mul : ∀ (a m n : nat) -> pow (pow a m) n = pow a (m * n) := opaque
+  | a m ->
+    elim (| (n : nat) -> pow (pow a m) n = pow a (m * n)) refl (
+      | (n : nat) (r : pow (pow a m) n = pow a (m * n)) ->
+        chained (times r (pow a m)) (pow_add a m (m * n))
+    )
+
+let pow_one : ∀ (k : nat) -> pow 1 k = 1 := opaque (
+  elim (| (k : nat) -> pow 1 k = 1) refl (| (k : nat) (r : pow 1 k = 1) -> r)
+)
+
+// The power k of a message m modulo n. The same function encrypts, decrypts and signs.
+let crypt : nat -> nat -> nat -> nat :=
+  | n k m -> remainder (pow m k) n
+
+let modulo_again : ∀ (n x : nat) -> 1 ≤ n -> modulo n (remainder x n) x := opaque
+  | n x o -> back (modulo_by n x (remainder x n) o (quotient x n, back (parts x n o)))
+
+let crypt_twice :
+  ∀ (n a b m : nat) -> 1 ≤ n -> crypt n b (crypt n a m) = crypt n (a * b) m := opaque
+    | n a b m o ->
+      chained (
+        modulo_pow n (crypt n a m) (pow m a) b o (modulo_again n (pow m a) o)
+      ) (image (| (t : nat) -> remainder t n) (pow_mul m a b))
+
+// The key exchange of Diffie and Hellman: both sides get the same key from g, where one
+// knows a and the power b of g, and the other one b and the power a.
+let key_exchange :
+  ∀ (n g a b : nat) -> 1 ≤ n -> crypt n b (crypt n a g) = crypt n a (crypt n b g) :=
+  opaque
+    | n g a b o -> agreed (crypt_twice n a b g o) (crypt_twice n b a g o)
+
+// Fermat's theorem for each power that is 1 more than a multiple of p - 1.
+let unit_power :
+  ∀ (p a k : nat) ->
+    prime p -> (dvd p a -> void) -> modulo p (pow a (minus p 1 * k)) 1 := opaque
+      | p a k h no ->
+        chained (
+          image (| (t : nat) -> remainder t p) (back (pow_mul a (minus p 1) k))
+        ) (
+          chained (
+            modulo_pow p (pow a (minus p 1)) 1 k h.0 (
+              modulo_by p (pow a (minus p 1)) 1 h.0 (pow_before_prime p a h no)
+            )
+          ) (image (| (t : nat) -> remainder t p) (pow_one k))
+        )
+
+let same_power : ∀ (p a k : nat) -> prime p -> modulo p (pow a (minus p 1 * k + 1)) a :=
+  opaque
+    | p a k h ->
+      elim (
+        | (s : or (dvd p a) (dvd p a -> void)) -> modulo p (pow a (minus p 1 * k + 1)) a
+      ) (
+        | (v : dvd p a) ->
+          agreed (
+            only_remainder (a * pow a (minus p 1 * k)) p (
+              v.0 * pow a (minus p 1 * k)
+            ) 0 (times v.1 (pow a (minus p 1 * k))) h.0
+          ) (only_remainder a p v.0 0 v.1 h.0)
+      ) (
+        | (no : dvd p a -> void) ->
+          modulo_times p (pow a (minus p 1 * k)) 1 a h.0 (unit_power p a k h no)
+      ) (dvd_dec p a h.0)
+
+// Nat.coprime_primes
+let primes_coprime :
+  ∀ (p q : nat) -> prime p -> prime q -> (p = q -> void) -> coprime p q := opaque
+    | p q h k no d v w ->
+      elim (| (s : or (d = 1) (d = p)) -> d = 1) (| (e : d = 1) -> e) (
+        | (e : d = p) ->
+          elim (| (s : or (d = 1) (d = q)) -> d = 1) (| (f : d = 1) -> f) (
+            | (f : d = q) -> absurd (d = 1) (no (chained (back e) f))
+          ) (k.1 d w)
+      ) (h.1 d v)
+
+// Nat.mod_mul_right_mod
+let modulo_factor :
+  ∀ (m n x : nat) -> 1 ≤ m -> 1 ≤ n -> modulo m (remainder x (m * n)) x := opaque
+    | m n x o u ->
+      back (
+        modulo_by m x (remainder x (m * n)) o (
+          n * quotient x (m * n),
+          back (parts x (m * n) (m * u + o))
+        )
+      )
+
+let restored :
+  ∀ (p q k m : nat) ->
+    prime p -> prime q -> (p = q -> void) -> m < p * q ->
+    crypt (p * q) (minus p 1 * minus q 1 * k + 1) m = m := opaque
+      | p q k m h j no l ->
+        equal_by_remainders p q (
+          crypt (p * q) (minus p 1 * minus q 1 * k + 1) m
+        ) m h.0 j.0 (primes_coprime p q h j no) (
+          remainder_below (
+            pow m (minus p 1 * minus q 1 * k + 1)
+          ) (p * q) (p * j.0 + h.0)
+        ) l (
+          chained (
+            modulo_factor p q (pow m (minus p 1 * minus q 1 * k + 1)) h.0 j.0
+          ) (same_power p m (minus q 1 * k) h),
+          chained (
+            modulo_factor q p (pow m (minus p 1 * minus q 1 * k + 1)) j.0 h.0
+          ) (same_power q m (minus p 1 * k) j)
+        )
+
+// Nat.totient of p * q for two primes p and q.
+let phi : nat -> nat -> nat :=
+  | p q -> minus p 1 * minus q 1
+
+let rsa :
+  ∀ (p q e d m : nat) ->
+    prime p -> prime q -> (p = q -> void) -> exceeds (phi p q) (e * d) 1 -> m < p * q ->
+    crypt (p * q) d (crypt (p * q) e m) = m := opaque
+      | p q e d m h j no v l ->
+        chained (crypt_twice (p * q) e d m (p * j.0 + h.0)) (
+          chained (
+            image (| (t : nat) -> crypt (p * q) t m) v.1
+          ) (restored p q v.0 m h j no l)
+        )
+
+// Nat.exists_mul_mod_eq_one_of_coprime: a number e without a common factor with n has
+// an inverse modulo n. The function that takes x to e * x is one-to-one and reaches 1.
+let scaled : ∀ (n : nat) -> nat -> 1 ≤ n -> fin n -> fin n :=
+  | n e o x -> (remainder (e * x.0) n, remainder_below (e * x.0) n o)
+
+let minus_scaled : ∀ (e x y : nat) -> x ≤ y -> minus (e * y) (e * x) = e * minus y x :=
+  opaque
+    | e x y l ->
+      same_number (minus (e * y) (e * x)) (e * minus y x) (
+        at_most (minus_law (e * y) (e * x) (e * l))
+          + at_least (times (minus_law y x l) e)
+      ) (
+        at_least (minus_law (e * y) (e * x) (e * l))
+          + at_most (times (minus_law y x l) e)
+      )
+
+let scaled_ordered :
+  ∀ (n e x y : nat) ->
+    1 ≤ n -> coprime e n -> y < n -> modulo n (e * x) (e * y) -> x ≤ y -> x = y :=
+  opaque
+    | n e x y o c g s l ->
+      no_gap_left n x y l g (
+        coprime_dvd n e (minus y x) o c (
+          (dvd_gap n (e * x) (e * y) o (e * l) s).0,
+          chained (dvd_gap n (e * x) (e * y) o (e * l) s).1 (minus_scaled e x y l)
+        )
+      )
+
+let scaled_injective :
+  ∀ (n e : nat) (o : 1 ≤ n) -> coprime e n -> injective (scaled n e o) := opaque
+    | n e o c x y s ->
+      fin_same n x y (
+        elim (| (t : compared x.0 y.0) -> x.0 = y.0) (
+          | (l : x.0 ≤ y.0) -> scaled_ordered n e x.0 y.0 o c y.1 (first n s) l
+        ) (
+          | (l : y.0 < x.0) ->
+            back (scaled_ordered n e y.0 x.0 o c x.1 (back (first n s)) l)
+        ) (compare x.0 y.0)
+      )
+
+let inverse_of :
+  ∀ (n e : nat) (h : 2 ≤ n) ->
+    reached n (scaled n e h) (1, h) -> (d : nat, exceeds n (e * d) 1) := opaque
+      | n e h w -> (
+        w.0.0,
+        quotient (e * w.0.0) n,
+        chained (back (parts (e * w.0.0) n h)) (
+          extended (first n w.1) (n * quotient (e * w.0.0) n)
+        )
+      )
+
+let inverse_exists :
+  ∀ (n e : nat) -> 2 ≤ n -> coprime e n -> (d : nat, exceeds n (e * d) 1) := opaque
+    | n e h c ->
+      inverse_of n e h (
+        injective_reaches n (scaled n e h) (scaled_injective n e h c) (1, h)
+      )
+
+let before : ∀ (k p : nat) -> k + 1 ≤ p -> k ≤ minus p 1 := opaque
+  | k p h -> at_least (minus_law p 1 h) + h
+
+let phi_big : ∀ (p q : nat) -> prime p -> prime q -> (p = q -> void) -> 2 ≤ phi p q :=
+  opaque
+    | p q h j no ->
+      elim (| (t : compared 3 p) -> 2 ≤ phi p q) (
+        | (l : 3 ≤ p) -> minus p 1 * before 1 q j.0 + before 2 p l
+      ) (
+        | (g : p < 3) ->
+          minus q 1 * before 1 p h.0 + before 2 q (
+            otherwise 3 q (| (s : q < 3) -> no (same_number p q (g + j.0) (s + h.0)))
+          )
+      ) (compare 3 p)
+
+// Each of the powers e and d takes a message below n back from the other one.
+let key_pair : nat -> nat -> nat -> type 0 :=
+  | n e d ->
+    ∀ (m : nat) -> m < n -> (crypt n d (crypt n e m) = m, crypt n e (crypt n d m) = m)
+
+let pair_of :
+  ∀ (p q e : nat) ->
+    prime p -> prime q -> (p = q -> void) ->
+    ∀ (d : nat) -> exceeds (phi p q) (e * d) 1 -> key_pair (p * q) e d := opaque
+      | p q e h j no d v m l -> (rsa p q e d m h j no v l, rsa p q d e m h j no v l)
+
+// Each e without a common factor with (p - 1) * (q - 1) has a key d. It decrypts what e
+// encrypts, and e confirms what d signs.
+let rsa_key :
+  ∀ (p q e : nat) ->
+    prime p -> prime q -> (p = q -> void) -> coprime e (phi p q) ->
+    (d : nat, key_pair (p * q) e d) := opaque
+      | p q e h j no c -> (
+        (inverse_exists (phi p q) e (phi_big p q h j no) c).0,
+        pair_of p q e h j no (
+          inverse_exists (phi p q) e (phi_big p q h j no) c
+        ).0 (inverse_exists (phi p q) e (phi_big p q h j no) c).1
+      )
