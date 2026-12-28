@@ -42,8 +42,8 @@ linkers also take [another budget](../../build/native_darwin.md#a-budget).
 
 | Tools | Supported |
 | --- | --- |
-| The [process linkers](../../compiler/backends/native/), for a program without [workers](../../build/native/README.md#more-than-15-mib) | 1 to 15, 24 to 30 |
-| The same linkers for a program with workers, the [native lowerers](../../compiler/backends/native/), [constant folding](../../compiler/README.md#optional-constant-folding), [inlining](../../compiler/inspect/README.md#inlining) and the [archive packer](../../build/README.md#embedded-tool-archive) | 1 to 15 |
+| The [native lowerers and process linkers](../../compiler/backends/native/) and [lift](../../../coda/lift/) | 1 to 15, 24 to 30 |
+| [Constant folding](../../compiler/README.md#optional-constant-folding), [inlining](../../compiler/inspect/README.md#inlining) and the [archive packer](../../build/README.md#embedded-tool-archive) | 1 to 15 |
 | The seeds of the [first boot](#native-first-boot), the [WebAssembly lowerer](../../compiler/backends/wasm/) and the [playground](../../playground/) | 1 |
 
 C0 writes 1 unless the unit [asks for more](../../.x/spec/s0/README.md#memory).

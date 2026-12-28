@@ -94,7 +94,8 @@ let main :=
   )
 ~~~
 
-This program writes `A`. The decimal count (`1` to `15` MiB) is recorded in the
+This program writes `A`. The decimal count in MiB can be 1 to 15 or a power of
+two from 16 to 1,024. It is recorded in the
 [image](../../../bootstrap/b0/README.md#memory) so backends reserve that memory, bounds-check
 every access, and stop execution after five billion instructions per MiB. The header is
 not a declaration and cannot be read at runtime. In a package, it belongs only at the top

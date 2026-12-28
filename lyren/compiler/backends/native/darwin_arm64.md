@@ -79,7 +79,9 @@ dispatch loop. The backend needs no external code generator.
 * The entry uses calloc for the zeroed
   [memory of the image](../../../bootstrap/b0/README.md#memory), 4,096 operand
   words and 4,096 return pointers. Bounds checks keep B0 memory accesses inside
-  that memory. Its size fits one MOVZ or CMP immediate up to 15 MiB. For a larger one, a power of two that only the process linker takes, TST with the bits above it stands in the place of the CMP. Arithmetic wraps at 32 bits. Division, remainder and
+  that memory. Its size fits one MOVZ or CMP immediate up to 15 MiB. For a larger one,
+  TST with the bits above the size stands in the place of the CMP. Convert the
+  exponent to MiB before reserving the memory and setting the budget. Arithmetic wraps at 32 bits. Division, remainder and
   less-than use unsigned operands.
 * A Zero reached only by fallthrough with its operand in a cached
   register branches if that word is zero. After Eq, subtract the two

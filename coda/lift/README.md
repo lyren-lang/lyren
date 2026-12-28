@@ -272,6 +272,9 @@ With no `mremap`, a 0-byte `memcpy` to address 0 returns the memory base. Argume
 
 Every C import declares `stack` 32 KiB ([`stack.lyr`](../system/stack.lyr), [verified at startup](../system/README.md#the-stack-of-c)). Unimplemented imports fail with `unsupported import N` only if actually called; workers, multi-fd/signal waits, and sockets fall back to the [process linker](../../lyren/generate/program.md#through-coda). Single-byte readers with process imports also get a retrying `take`. Tested by [`lifted.lyr`](../../tests/compiler/darwin/lifted.lyr). Only process images may exceed 15 MiB memory, encoding `log2(bytes)` in the last header byte (`24` = 16 MiB through `30` = 1 GiB).
 
+For a filter or process above 15 MiB, the last header byte is the base-two
+logarithm of its memory in bytes, from 24 for 16 MiB to 30 for 1 GiB.
+
 ### On Windows
 
 Behind `W`, the module imports [Windows APIs](../system/README.md#functions-of-windows) for exit and standard I/O (`4` `process_exit` -> `stop`, `7` `host_read` -> `ReadFile` once, `8` `host_write` -> `WriteFile` once); any other called import yields `unsupported import N`. `GetStdHandle` resolves fds `0..2`; other values are 32-bit handles directly. Errors map `GetLastError` via [windows.lyr](windows.lyr) to negative Linux errnos (default `EIO`); broken pipe on read signals EOF.
