@@ -35,7 +35,7 @@ Join sources in this order with [join.sh](../../.x/join.sh). Append
 14. [writer.lyr](writer.lyr) writes the tokens and comments there.
 15. [declarations.lyr](declarations.lyr) keeps the declarations that did not parse.
 
-A unit that prints no tree can leave out observe.lyr, about 7 KB.
+A unit without observe.lyr prints no tree. [reread.lyr](reread.md) keeps one over edits.
 
 [text.lyr](text.lyr) reads the [contents](#literal-contents) of a string literal,
 [fragments.lyr](fragments.lyr), after text.lyr, the text between its holes,

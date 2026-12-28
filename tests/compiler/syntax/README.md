@@ -356,6 +356,25 @@ of tokens.lyr whose reset kept the repair count failed the restored parse,
 and one that kept the node cursor failed the parse. The runner checks
 `edits: 5 inner closers deleted, recovered and restored`.
 
+## Rereads
+
+[rereads.lyr](rereads.lyr) edits [a unit](rereads.txt) with three groups of operators 300
+times and reads it [with the tree from before at hand](../../../lyren/syntax/reread.md),
+then goes back from the edited source to the unit in the same way. Each tree must have
+the nodes of a reading from scratch, links and spans included. The drawn edits take bytes
+out, put pieces in, change a byte, give a group of operators another place or
+associativity or take a declaration out. A second run has
+[broken declarations](rereads_broken.txt) behind the unit.
+
+The runner also pins how many declarations were kept,
+`rereads: 300 edits, 2908 declarations kept, and 2896 on the way back`. These copies of
+reread.lyr fail: one that compares no grammar, one that keeps a declaration with an error
+or with two operators without an order, one that compares no kinds or no ends of tokens,
+one that keeps a declaration whose text changed and one that starts a line anywhere.
+
+Before the edits, 600 uses of one operator have to parse. A reading of the unit without
+its operators took each of them for two errors, and the parser stops behind 1,024.
+
 ## Constructors
 
 [constructors.lyr](constructors.lyr) pins 18 located trees written from

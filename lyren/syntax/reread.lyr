@@ -1,0 +1,352 @@
+// Read a source again after a change. A declaration keeps its tree from the reading
+// before if its text and its tokens are the same and so is the grammar of the operators
+// in it. The parser reads the others, see reread.md. So a new order of one operator
+// leaves alone what does not use it, and the tree is that of a reading from scratch.
+//
+// The arena of the reading before is called held. The change goes from the first byte
+// that differs to the last one, so held has a counterpart for each place outside of it.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+// Scratch behind that of fixity.lyr, before the first node: where the texts start to
+// differ, where the new one stops to, and how much longer it is. Then the walk through
+// the declarations of held: the one that it is at, the one before and the token that it
+// starts with. Behind them stand how many declarations the new tree has, which groups
+// of operators the one at the cursor uses, and a byte for each declaration that says
+// whether it was kept.
+let reread_first  := 150000
+
+let reread_tail   := 150004
+
+let reread_longer := 150008
+
+let reread_old    := 150012
+
+let reread_before := 150016
+
+let reread_token  := 150020
+
+let reread_count  := 150024
+
+let reread_groups := 150040
+
+let reread_notes  := 150112
+
+// The root of the source at syntax_source_base, or zero after a failure. The root of
+// the tree in held is kept, or zero if there is none.
+let syntax_reread : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b held kept length -> (
+    let grammar := fixity_tokens b length;
+    let old     := match node_detail held kept with
+      | 1 when 0 < kept -> first_child held kept
+      | _               -> 0;
+    let _ := store_word b reread_old    old;
+    let _ := store_word b reread_before 0;
+    let _ := store_word b reread_token  0;
+    let _ := store_word b reread_count  0;
+    match grammar with
+      | grammar_broken   -> match syntax_source_limit < length with
+        | true  -> syntax_parse b length
+        | false -> (
+          let _ := syntax_reset b length;
+          let _ := lex_source b length;
+          reread_plain b held length
+        )
+      | grammar_extended -> reread_unit b held
+      | grammar_plain    -> reread_plain b held length
+  )
+
+// Read a unit without operators, or without those that it declares if they break a rule.
+let reread_plain : bytes -> bytes -> u32 -> u32 :=
+  | b held length -> (
+    let seen := block_cut b syntax_node_base;
+    let root := reread_unit b held;
+    match true with
+      | _ when root = 0             -> 0
+      | _ when seen * repairs b = 0 -> root
+      | _ -> (
+        let _ := store_word b reread_count 0;
+        parse_again b length
+      )
+  )
+
+let reread_unit : bytes -> bytes -> u32 :=
+  | b held -> match syntax_failed b with
+    | true  -> 0
+    | false -> (
+      let _    := forget_steps b;
+      let _    := reread_compare b held;
+      let root := match cursor_kind b with
+        | 5 -> (
+          let first := reread_declaration b held;
+          let _     := reread_declarations b held first;
+          adopt b (new_node b tree_root 1 0 (source_length b)) first
+        )
+        | _ -> parse_root b;
+      match syntax_failed b with
+        | true  -> 0
+        | false -> root
+    )
+
+// Find what both texts start and end with.
+let reread_compare : bytes -> bytes -> u32 :=
+  | b held -> (
+    let n    := source_length b;
+    let m    := source_length held;
+    let most := match n < m with
+      | true  -> n
+      | false -> m;
+    let first := same_front b held most 0;
+    let last  := same_back b held (n - 1) (m - 1) (most - first) 0;
+    let _     := store_word b reread_first first;
+    let _     := store_word b reread_tail (n - last);
+    store_word b reread_longer (n - m)
+  )
+
+let same_front : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b held most i -> match true with
+    | _ when i = most -> i
+    | _ when source_byte b i = source_byte held i -> same_front b held most (i + 1)
+    | _                                           -> i
+
+let same_back : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b held i j most n -> match true with
+    | _ when n = most -> n
+    | _ when source_byte b (i - n) = source_byte held (j - n) ->
+      same_back b held i j most (n + 1)
+    | _                                                       -> n
+
+let reread_declarations : bytes -> bytes -> u32 -> u32 :=
+  | b held last -> (
+    let kind := cursor_kind b;
+    match kind with
+      | 0 -> last
+      | _ when step b (cursor_start b) -> (
+        let next := match kind with
+          | 5 -> reread_declaration b held
+          | _ -> parse_junk b mode_arrows;
+        reread_declarations b held (link_after b last next)
+      )
+      | _                              -> last
+  )
+
+let reread_declaration : bytes -> bytes -> u32 :=
+  | b held -> (
+    let end   := reread_match b held (cursor_start b);
+    let count := load_word b reread_count;
+    let _     := store_word b reread_count (count + 1);
+    match end with
+      | 0 -> (
+        let _ := put (b, reread_notes + count, 0);
+        parse_declaration b
+      )
+      | _ -> (
+        let _ := put (b, reread_notes + count, 1);
+        reread_copy b held end
+      )
+  )
+
+// The token behind the declaration at the cursor if held has the same one, or zero.
+let reread_match : bytes -> bytes -> u32 -> u32 :=
+  | b held at -> (
+    let place := reread_place b at;
+    let _     := match place = no_place with
+      | true  -> 0
+      | false -> reread_seek b held place;
+    let old := load_word b reread_old;
+    match true with
+      | _ when place = no_place -> 0
+      | _ when old = 0          -> 0
+      | _ when opposite (node_start held old = place)             -> 0
+      | _ when crosses_change b at (node_end held old)            -> 0
+      | _ when opposite (reread_whole b held (reread_from b) old) -> 0
+      | _ -> (
+        let _   := clear_groups b 0;
+        let row := load_word b reread_token;
+        let end := same_tokens b held (cursor b) row (at - place) (node_end held old);
+        match same_grammar b held 13 1 with
+          | true  -> end
+          | false -> 0
+      )
+  )
+
+let no_place := 4294967295
+
+// Where the text at a place stood before the change. Behind the change the line has to
+// start there too, since a string in a declaration can ask for its column.
+let reread_place : bytes -> u32 -> u32 :=
+  | b at -> match at < load_word b reread_first with
+    | true  -> at
+    | false -> match line_starts_behind b at (load_word b reread_tail) with
+      | true  -> at - load_word b reread_longer
+      | false -> no_place
+
+let line_starts_behind : bytes -> u32 -> u32 -> bool :=
+  | b i tail -> match true with
+    | _ when i < tail -> false
+    | _ when i = 0    -> true
+    | _ when source_byte b (i - 1) = 10 -> true
+    | _                                 -> line_starts_behind b (i - 1) tail
+
+// Whether a declaration that starts in front of the change ends behind its start.
+let crosses_change : bytes -> u32 -> u32 -> bool :=
+  | b at end -> (
+    let first := load_word b reread_first;
+    match at < first with
+      | true  -> first < end
+      | false -> false
+  )
+
+// Go on to the declaration of held that starts at a place or behind it.
+let reread_seek : bytes -> bytes -> u32 -> u32 :=
+  | b held place -> (
+    let old := load_word b reread_old;
+    match true with
+      | _ when old = 0 -> 0
+      | _ when opposite (node_start held old < place) -> 0
+      | _ -> (
+        let next := next_sibling held old;
+        let row  := match next with
+          | 0 -> 0
+          | _ -> token_at held (load_word b reread_token) (node_start held next);
+        let _ := store_word b reread_before old;
+        let _ := store_word b reread_old    next;
+        let _ := store_word b reread_token  row;
+        reread_seek b held place
+      )
+  )
+
+// The first token from row i on that the source writes at a place or behind it.
+let token_at : bytes -> u32 -> u32 -> u32 :=
+  | held i place -> match true with
+    | _ when token_kind held i = 0      -> i
+    | _ when token_start held i < place -> token_at held (i + 1) place
+    | _ when hidden held i              -> token_at held (i + 1) place
+    | _                                 -> i
+
+// A declaration is the last one of its nodes, and they stand behind the one before.
+let reread_from : bytes -> u32 :=
+  | b -> match load_word b reread_before with
+    | 0      -> syntax_node_base
+    | before -> before + 20
+
+// Whether both are declarations, no node has an error and there is room for them. What
+// stands on its own between two declarations is an error.
+let reread_whole : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b held from old -> (
+    let limit := syntax_node_base + syntax_node_limit * 20;
+    let alone := match from with
+      | _ when from = syntax_node_base -> tree_declaration
+      | _                              -> node_kind held (from - 20);
+    match true with
+      | _ when limit < load_word b 20 + (old + 20 - from)       -> false
+      | _ when opposite (node_kind held old = tree_declaration) -> false
+      | _ when opposite (alone = tree_declaration)              -> false
+      | _ -> no_errors held from old
+  )
+
+let no_errors : bytes -> u32 -> u32 -> bool :=
+  | held node last -> match true with
+    | _ when node_kind held node = tree_error   -> false
+    | _ when node_kind held node = tree_missing -> false
+    | _ when node = last -> true
+    | _                  -> no_errors held (node + 20) last
+
+let clear_groups : bytes -> u32 -> u32 :=
+  | b i -> match i with
+    | 64 -> 0
+    | _  -> (
+      let _ := store_word b (reread_groups + i) 0;
+      clear_groups b (i + 4)
+    )
+
+// The token behind the declaration whose tokens are those from row j of held on, or
+// zero. Its own tokens end at the next let or the end of the source. The text is the
+// same by now. So a token differs if another one in front of it closed a block or a
+// group, or if the unit gives its glyph another meaning. Note each group of operators.
+// Two operators without an order leave no error in the tree. So where a rule of
+// operators was broken, each declaration with one is read again.
+let same_tokens : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b held i j shift end -> (
+    let kind  := token_kind  held j;
+    let start := token_start held j;
+    match true with
+      | _ when opposite (token_kind b i = kind) -> 0
+      | _ when start < end      -> same_token b held i j shift end
+      | _ when kind = token_eof -> i
+      | _ when kind = token_let -> i
+      | _                       -> same_token b held i j shift end
+  )
+
+let same_token : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b held i j shift end -> match token_kind held j with
+    | 0 -> 0
+    | _ when opposite (token_start b i = token_start held j + shift) -> 0
+    | _ when opposite (token_end b i = token_end held j + shift)     -> 0
+    | _ when opposite (token_margin b i = token_margin held j)       -> 0
+    | kind when kind < 128 -> same_tokens b held (i + 1) (j + 1) shift end
+    | _ when 0 < load_word held fixity_broken -> 0
+    | _ when opposite (token_pieces b i = token_pieces held j) -> 0
+    | kind -> (
+      let _ := put (b, reread_groups + kind - 128, 1);
+      same_tokens b held (i + 1) (j + 1) shift end
+    )
+
+// How many words an operator has behind its glyph, see fx_usage.
+let token_pieces : bytes -> u32 -> u32 :=
+  | b i -> get (b, token_row i + 1)
+
+// Whether each group i of operators in the declaration stands to the others there and
+// to those of the language as it did.
+let same_grammar : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b held i j -> match true with
+    | _ when i = 64 -> true
+    | _ when j = 64 -> same_grammar b held (i + 1) 1
+    | _ when get (b, reread_groups + i) = 0 -> same_grammar b held (i + 1) 1
+    | _ when 12 < j -> match get (b, reread_groups + j) with
+      | 0 -> same_grammar b held i (j + 1)
+      | _ -> same_order b held i j
+    | _             -> same_order b held i j
+
+let same_order : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b held i j -> match true with
+    | _ when opposite (same_cell b held (fixity_cell i j)) -> false
+    | _ when opposite (same_cell b held (fixity_cell j i)) -> false
+    | _ -> same_grammar b held i (j + 1)
+
+let same_cell : bytes -> bytes -> u32 -> bool :=
+  | b held at -> get (b, at) = get (held, at)
+
+// Put the nodes of the declaration behind those of the new tree and go on behind it. A
+// let or the end follows in both sources, so the last node gets the right sibling.
+let reread_copy : bytes -> bytes -> u32 -> u32 :=
+  | b held end -> (
+    let old  := load_word b reread_old;
+    let from := reread_from b;
+    let node := load_word b 20;
+    let text := cursor_start b - node_start held old;
+    let _    := copy_nodes b held from old (node - from) text;
+    let copy := old + (node - from);
+    let _    := store_word b 20 (copy + 20);
+    let _    := store_word b 16 end;
+    copy
+  )
+
+let copy_nodes : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b held node last moved text -> (
+    let copy := node + moved;
+    let _    := store_word b copy (load_word held node);
+    let _    := store_word b (copy + 4) (load_word held (node + 4) + text);
+    let _    := store_word b (copy + 8) (load_word held (node + 8) + text);
+    let _    := store_word b (copy + 12) (moved_link (first_child  held node) moved);
+    let _    := store_word b (copy + 16) (moved_link (next_sibling held node) moved);
+    match node = last with
+      | true  -> copy
+      | false -> copy_nodes b held (node + 20) last moved text
+  )
+
+let moved_link : u32 -> u32 -> u32 :=
+  | node moved -> match node with
+    | 0 -> 0
+    | _ -> node + moved

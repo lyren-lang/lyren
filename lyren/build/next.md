@@ -231,6 +231,12 @@ rule. The group filter [finds the words](../elaborate/modules.md#declared-words)
 front of that place, as [an editor offers them](../lsp/completion.md). FILE only
 has to parse. `--steps N` bounds how many names it looks at.
 
+### What an edit leaves alone
+
+`lyr reparse OLD NEW` parses NEW with the tree of OLD at hand and prints which
+declarations [keep their tree](../syntax/reread.md). The others changed or use an operator
+whose grammar did. Neither unit runs.
+
 ### Targets
 
 A `binary` of a package in the full dialect has its root alone as `source`. Its other files

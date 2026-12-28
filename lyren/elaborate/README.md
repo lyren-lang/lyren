@@ -21,7 +21,9 @@ It also moves [text patterns](guards.md#text-patterns) into guards, writes
 [lazy inputs](calls.md#lazy-inputs) and [typed quotations](quotes.md) out and opens the
 scopes of
 [destructors for locals and inputs](declarations.md#destructors).
-[lyr expand](expansions.md) shows what it writes for a file.
+[lyr expand](expansions.md) shows what it writes for a file, and
+[rereading.lyr](rereading.lyr) which declarations an edit
+[leaves alone](../syntax/reread.md).
 
 The checker comes in two units, since one does not fit the wide
 compiler's limits with room for more rules. The first checks scopes,

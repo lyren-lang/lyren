@@ -1,0 +1,230 @@
+// Edit a unit at drawn places and read it again with the tree from before at hand, see
+// lyren/syntax/reread.lyr. The tree has to be the one of a reading from scratch, node for
+// node with its spans, however broken the edited source is. Then the edit goes away
+// again, so the tree before is the one of the edited source. An edit takes up to eight
+// bytes out, puts a piece in or does both. One in four gives a group of operators another
+// place or associativity instead, one in eight changes a byte, and one in eight takes a
+// whole declaration out.
+//
+// The last line counts what was kept. A reading that kept nothing would pass the rest.
+// Three arenas need the memory, and C0 reads its size before any declaration, so this
+// file comes first in its unit.
+let env.memory := 8
+
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+let env.s0.mem.(alloc, bytes, get, put)
+
+let main : u32 -> u32 :=
+  | _ -> (
+    let clean := alloc syntax_parse_size;
+    let fresh := alloc syntax_parse_size;
+    let b     := alloc syntax_parse_size;
+    let root  := fixity_syntax clean (rereads_input clean 0);
+    let _     := check_require "rereads" (0 < root) "the unit has no tree";
+    let _     := rereads_many fresh clean;
+    let (kept, back) := rereads_rounds b clean fresh root 300 1 0 0;
+    let _ := check_put "rereads: 300 edits, ";
+    let _ := check_count kept;
+    let _ := check_put " declarations kept, and ";
+    let _ := check_count back;
+    check_put " on the way back\n"
+  )
+
+// An operator may be used as often as there is room for: each use is two errors for the
+// grammar without it, which reads no more than 1,024.
+let rereads_many : bytes -> bytes -> u32 :=
+  | b clean -> (
+    let base  := syntax_source_base;
+    let last  := source_length clean;
+    let _     := rereads_copy b clean base base (base + last);
+    let start := place_text b "\n\nlet many := [" last;
+    let end   := place_text b "]\n" (rereads_uses b start 600);
+    let root  := fixity_syntax b end;
+    let same  := match root with
+      | 0 -> false
+      | _ -> repairs b = repairs clean;
+    check_require "rereads" same "600 uses of one operator are too many"
+  )
+
+let rereads_uses : bytes -> u32 -> u32 -> u32 :=
+  | b at count -> match count with
+    | 0 -> at
+    | _ -> rereads_uses b (place_text b "1 \xe2\x8a\x97 2, " at) (count - 1)
+
+let rereads_input : bytes -> u32 -> u32 :=
+  | b i -> (
+    let c := read 0;
+    match c < 256 with
+      | false -> i
+      | true  -> (
+        let _ := put (b, syntax_source_base + i, c);
+        rereads_input b (i + 1)
+      )
+  )
+
+// How many declarations the rounds that are left keep, on the way to an edit and back,
+// onto those so far.
+let rereads_rounds :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b clean fresh root left state kept back -> match left with
+    | 0 -> (kept, back)
+    | _ -> (
+      let place  := drawn_next state;
+      let cut    := drawn_next place;
+      let piece  := drawn_next cut;
+      let length := match state % 8 with
+        | 0 -> rereads_regroup fresh clean (place % 9) (piece % 4)
+        | 4 -> rereads_regroup fresh clean (place % 9) (piece % 4)
+        | 2 -> rereads_edit fresh clean (place % source_length clean) 1
+          (rereads_sign (piece % 5))
+        | 6 -> rereads_without fresh clean (place % 24)
+        | _ -> (
+          let taken := match cut % 3 with
+            | 0 -> 0
+            | _ -> cut % 8 + 1;
+          let put_in := match cut % 3 with
+            | 1 -> ""
+            | _ -> rereads_piece (piece % 13);
+          rereads_edit fresh clean (place % source_length clean) taken put_in
+        );
+      let edited := fixity_syntax fresh length;
+      let there  := rereads_same b clean root   fresh edited;
+      let home   := rereads_same b fresh edited clean root;
+      rereads_rounds b clean fresh root (left - 1) (drawn_next piece) (kept + there)
+        (back + home)
+    )
+
+// Read the source of goal in b with the tree of held at hand, and compare the tree with
+// that of goal. Return how many declarations it kept.
+let rereads_same : bytes -> bytes -> u32 -> bytes -> u32 -> u32 :=
+  | b held root goal want -> (
+    let base   := syntax_source_base;
+    let length := source_length goal;
+    let _      := rereads_copy b goal base base (base + length);
+    let again  := syntax_reread b held root length;
+    let same   := match true with
+      | _ when opposite (want = again) -> false
+      | _ when want = 0                -> true
+      | _ when opposite (repairs b = repairs goal)       -> false
+      | _ when opposite (kept_nodes b = kept_nodes goal) -> false
+      | _ -> rereads_match b goal syntax_node_base (load_word b 20);
+    match same with
+      | true  -> rereads_kept b (load_word b reread_count) 0
+      | false -> (
+        let _ := check_span held base (base + source_length held);
+        let _ := check_put "\nbecame\n";
+        let _ := check_span goal base (base + length);
+        let _ := write 10;
+        check_fail "rereads" "the trees differ"
+      )
+  )
+
+let rereads_match : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b goal at last -> match true with
+    | _ when at = last -> true
+    | _ when load_word b at = load_word goal at -> rereads_match b goal (at + 4) last
+    | _                                         -> false
+
+let rereads_kept : bytes -> u32 -> u32 -> u32 :=
+  | b count found -> match count with
+    | 0 -> found
+    | _ -> rereads_kept b (count - 1) (found + get (b, reread_notes + count - 1))
+
+// A byte that takes the place of another one, so that the token keeps its span.
+let rereads_sign : u32 -> bytes :=
+  | i -> match i with
+    | 0 -> "0"
+    | 1 -> "7"
+    | 2 -> "x"
+    | 3 -> "\""
+    | _ -> "$"
+
+// Take the declaration behind count others out.
+let rereads_without : bytes -> bytes -> u32 -> u32 :=
+  | b held count -> (
+    let from := rereads_blank held 0    count;
+    let end  := rereads_blank held from 1;
+    rereads_edit b held from (end - from) ""
+  )
+
+// Where a blank line ends, after count others from i on, or the end of the source.
+let rereads_blank : bytes -> u32 -> u32 -> u32 :=
+  | b i count -> match true with
+    | _ when count = 0           -> i
+    | _ when i = source_length b -> i
+    | _ -> match source_byte b i with
+      | 10 when source_byte b (i + 1) = 10 -> rereads_blank b (i + 2) (count - 1)
+      | _                                  -> rereads_blank b (i + 1) count
+
+// Give one of the nine fields of the groups another value: the third one of each is its
+// associativity, and the others name a group.
+let rereads_regroup : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b held field value -> (
+    let from   := rereads_field held 0 (field + field / 3 + 1);
+    let end    := rereads_field_end held from;
+    let put_in := match field % 3 with
+      | 2 -> match value % 2 with
+        | 0 -> "left"
+        | _ -> "right"
+      | _ -> match value with
+        | 0 -> "sum"
+        | 1 -> "product"
+        | 2 -> "differences"
+        | _ -> "digits";
+    rereads_edit b held from (end - from) put_in
+  )
+
+// Where the text behind a := starts, after count others.
+let rereads_field : bytes -> u32 -> u32 -> u32 :=
+  | b i count -> match true with
+    | _ when opposite (source_byte b i = 61) -> rereads_field b (i + 1) count
+    | _ when count = 0 -> i + 2
+    | _                -> rereads_field b (i + 1) (count - 1)
+
+let rereads_field_end : bytes -> u32 -> u32 :=
+  | b i -> match source_byte b i with
+    | 41 -> i
+    | 44 -> i
+    | _  -> rereads_field_end b (i + 1)
+
+// The source of held without the bytes taken at a spot and with a piece there.
+let rereads_edit : bytes -> bytes -> u32 -> u32 -> bytes -> u32 :=
+  | b held spot taken put_in -> (
+    let base   := syntax_source_base;
+    let length := source_length held;
+    let _      := rereads_copy b held base base (base + spot);
+    let behind := place_text b put_in spot;
+    let from   := match length < spot + taken with
+      | true  -> length
+      | false -> spot + taken;
+    let _ := rereads_copy b held (base + behind) (base + from) (base + length);
+    behind + (length - from)
+  )
+
+let rereads_copy : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b held to from end -> match from with
+    | _ when from = end -> 0
+    | _ -> (
+      let _ := put (b, to, get (held, from));
+      rereads_copy b held (to + 1) (from + 1) end
+    )
+
+// The operators of the unit, whose signs are written out here, and what opens, closes,
+// separates or comments.
+let rereads_piece : u32 -> bytes :=
+  | i -> match i with
+    | 0  -> " \xe2\x8a\x96 3"
+    | 1  -> " \xe2\x8a\x97 3"
+    | 2  -> "\xe2\x8a\x96"
+    | 3  -> "("
+    | 4  -> ")"
+    | 5  -> "\""
+    | 6  -> "\n"
+    | 7  -> "\n\nlet x := 1\n\n"
+    | 8  -> "let "
+    | 9  -> "// "
+    | 10 -> "|"
+    | 11 -> " + 1"
+    | _  -> "  "

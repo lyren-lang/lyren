@@ -120,6 +120,8 @@ Build, highlighting, completion, formatting, rename and `^?` share immutable rev
 
 A completion works within a budget of its own. When that runs out, the answer says that names may be missing. A diagnostic, the result of a build and the meaning of a program never depend on whether a completion was whole. [`lyr complete`](../../lsp/completion.md) takes the budget as an option.
 
+An edit of a grammar reaches the source that uses it and nothing else. So a parser may keep the tree of a declaration if the declaration has the same tokens and its operators the same order and associativity, and it has to read each other one again. The result is the tree of a reading from scratch. [`lyr reparse`](../../syntax/reread.md) shows what it kept and compares both.
+
 For human and AI changes record the stage, rule, old observation, new observation and smallest reproducer. Add a nearby success, failure and boundary case. Keep an independent oracle. Compare semantic observations under the [test protocol](../../../tests/README.md). Separate rejection from traps, crashes, timeouts and unsupported inputs. Require deterministic replay from distinct paths and environments. [Edit scenarios](../../../tests/edits.jsonl) and [compatibility scenarios](../../../tests/compat.jsonl) constrain policy models. Passing those models alone cannot certify the compiler.
 
 ### Inferred input hints
