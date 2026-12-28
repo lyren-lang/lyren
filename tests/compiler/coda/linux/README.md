@@ -37,6 +37,9 @@ Each runs these modules:
 Every module also goes through the lowerer [in turns](../machine/README.md#programs), which
 has to give the same program.
 
+[bound.txt](bound.txt) has runs of [a program](bound/streams.lyr) of C0 that asks the system
+itself. It goes over the [imports of the lifter](../../../../coda/lift/README.md#processes), with
+units and without, on x86-64 and on [Windows](../windows/README.md).
 [streams.txt](streams.txt) has what Linux answers to a `send` without a stream.
 [programs.txt](programs.txt) states what the interpreter does not say: the exit
 status and the line on stderr. Its lines end a budget exactly or one unit too

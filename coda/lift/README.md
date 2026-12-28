@@ -25,11 +25,12 @@ so nothing ends it for lack of them. `lyr build` asks for
 [a program of the full dialect](../../lyren/generate/program.md#through-coda) so, since
 [Lyren gives none a budget](../.x/spec/memory.md#11-budgets).
 
-An `M` asks for a module that calls the [library of macOS](#on-macos) and not Linux. It
-stands behind the `F` if both are there.
+An `M` asks for a module that calls the [library of macOS](#on-macos) and not Linux, and a
+`W` for one that calls [functions of Windows](#on-windows). The letter stands behind the `F` if
+both are there.
 
 A `P`, a number of pages and a line feed in front of the image ask for a module with that
-`memory`, instead of the pages of the image. It stands behind the `F` and the `M`.
+`memory`, instead of the pages of the image. It stands behind these letters.
 Only the field changes. The allocator still ends where the image has it, so with fewer
 pages a program can trap on memory that it was given. The changed runs of `lyr`
 [ask for 4,096](../../lyren/build/optimize.lyr) this way, and so does the boot for
@@ -478,6 +479,25 @@ with a library that lets a signal come first.
 Only the image of a process can have more memory than 15 MiB. The last byte of its header
 is then the power of two of its bytes, from 24 for 16 MiB to 30 for 1 GiB.
 
+### On Windows
+
+Behind a `W` the module imports [functions of
+Windows](../system/README.md#functions-of-windows). So far a program can end and use its three
+streams there. The lifter refuses one with any other import, with `unsupported import N`.
+
+| Import | In the module |
+| --- | --- |
+| 4, `process_exit` | `stop`, as for Linux |
+| 7, `host_read` | `ReadFile`, once |
+| 8, `host_write` | `WriteFile`, once |
+
+`GetStdHandle` gives the handle for the numbers 0 to 2. Any other number is a handle itself.
+Windows promises that 32 bits of a handle count, so a program can keep one in a word.
+
+A failure has the reason of `GetLastError`, and the program gets the number of Linux for it
+below zero. [windows.lyr](windows.lyr) has a table of those that a program can do something
+about, and any other one is `EIO`. A pipe without a writer is the end of the input.
+
 ## What stays the same
 
 A program that halts writes the same as a module, and spends the same units. If
@@ -508,7 +528,7 @@ to them:
 | Answer | Meaning |
 | --- | --- |
 | `malformed image` | The letters in front stand in another order, the number behind `P` is not from 1 to 65536 or has no line feed, the header is wrong, a record is cut off or unknown, or a branch leaves the image |
-| `unsupported import N` | The program calls import N of the table of LRPE, for which the lifter has no blocks for [macOS](#on-macos). A worker of LRP5 has the number from 41 on that it has in LRPE. This is the first line |
+| `unsupported import N` | The program calls import N of the table of LRPE, for which the lifter has no blocks for [macOS](#on-macos) or [Windows](#on-windows). A worker of LRP5 has the number from 41 on that it has in LRPE. This is the first line |
 | `unsupported record N` | C0 does not write record N there, or the lifter does not follow it, such as the 1,025th word of a function on the stack, or the 129th where two ways meet. For N = 0 the first 246 records are not the ones that it knows |
 | `unsupported size` | More than 557,056 records, which C0 never writes, or 4,000 functions, or a function with more than 4,000 joins, 4,095 blocks, 16,000 segments or 60,000 values. Also a table of more than 48 imports |
 
@@ -525,6 +545,7 @@ stands before it.
 | [bodies.lyr](bodies.lyr), [calls.lyr](calls.lyr) | The blocks of each import, and the words for blocks that no walk finds |
 | [starts.lyr](starts.lyr) | The imports that start another program, and the functions for single bytes beside them |
 | [reasons.lyr](reasons.lyr) | What the blocks for [macOS](#on-macos) do with a failure |
+| [windows.lyr](windows.lyr) | How a program reads and writes on [Windows](#on-windows), and the reasons for a failure |
 | [waits.lyr](waits.lyr), [sockets.lyr](sockets.lyr) | The imports that wait, and the one for sockets |
 | [workers.lyr](workers.lyr) | Those of [workers](#workers), and the tests in front of the others |
 | [runtime.lyr](runtime.lyr) | The 246 records of C0 and what a call of each routine costs |

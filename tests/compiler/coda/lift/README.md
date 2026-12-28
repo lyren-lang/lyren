@@ -15,7 +15,9 @@ the pages of a request and with the imports of a process. Four programs of
 [suite 71](../../files) show every import, and
 [streams.lyr](../../darwin/streams.lyr), [opened.lyr](../../darwin/opened.lyr),
 [looks.lyr](../../darwin/looks.lyr), [only.lyr](../../darwin/only.lyr) and the programs of
-[alone](../../darwin/alone) those for macOS. A refusal has to stand alone, with no part of a module before it.
+[alone](../../darwin/alone) those for macOS. [streams.lyr](../linux/bound/streams.lyr) has
+those for Windows, and one with other imports is refused. A refusal has to stand alone, with
+no part of a module before it.
 
 ## Tables
 

@@ -2,7 +2,7 @@
 // numbers are those of Linux on x86-64, for which the linker of the table writes its
 // bodies, too. One that asks for nothing but its output and its end imports nothing and
 // goes to any target. The numbers from 2048 on are none of Linux, see workers.lyr. A
-// module for macOS imports functions of C, also for its output, since that system promises
+// module for macOS or Windows imports functions of a library, since these systems promise
 // no numbers.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
@@ -86,12 +86,14 @@ let origin : bytes -> pass -> imports.import -> u32 -> u32 :=
     | imports.clock     -> match imports.on_mac b with
       | true  -> library b how names.clock_gettime "it" "i" n
       | false -> system b how names.clock 228 "it" n
-    | imports.open_file -> either b how names.open       2   opened opened "i" n
-    | imports.read_slice    -> either b how names.input      0   filled "iql"  "l" n
-    | imports.close_file    -> either b how names.close      3   "i"    "i"    "i" n
-    | imports.make_folder   -> either b how names.mkdir      83  moded  moded  "i" n
-    | imports.set_mode      -> either b how names.chmod      90  moded  moded  "i" n
-    | imports.remove_file   -> either b how names.unlink     87  path   path   "i" n
+    | imports.open_file -> either b how names.open 2 opened opened "i" n
+    | imports.read_slice  -> match imports.system_of b with
+      | imports.windows -> input_of_windows b how n
+      | _               -> either b how names.input 0 filled "iql" "l" n
+    | imports.close_file  -> either b how names.close      3   "i"    "i"    "i" n
+    | imports.make_folder -> either b how names.mkdir      83  moded  moded  "i" n
+    | imports.set_mode    -> either b how names.chmod      90  moded  moded  "i" n
+    | imports.remove_file -> either b how names.unlink     87  path   path   "i" n
     | imports.remove_folder -> either b how names.rmdir      84  path   path   "i" n
     | imports.rename        -> either b how names.rename     82  paths  paths  "i" n
     | imports.link          -> either b how names.link       86  paths  paths  "i" n
@@ -123,9 +125,12 @@ let origin : bytes -> pass -> imports.import -> u32 -> u32 :=
       | false -> start b how n |> variables b how
     | imports.choose_stream -> n
     | imports.process_exit  -> n
-    | imports.write_slice   -> match imports.on_mac b with
-      | true  -> library b how names.output "i2l" "l" n
-      | false -> n
+    | imports.write_slice   -> match imports.system_of b with
+      | imports.linux   -> n
+      | imports.macos   -> library b how names.output "i2l" "l" n
+      | imports.windows ->
+        function b how names.output names.write_file "l2iwl" "i" n
+          |> behind_slice b how (imports.asks b 7)
     | imports.scratch     -> n
     | imports.take_signal ->
       system b how names.rt_sigprocmask 14 "imli" n
@@ -261,11 +266,26 @@ let single : bytes -> pass -> u32 -> u32 :=
 
 // On Linux a command reads its variables, which declares read, too.
 let read_byte : bytes -> pass -> u32 -> u32 :=
-  | b how n -> match imports.on_mac b with
-    | true  -> library b how names.input "iql" "l" n
-    | false -> match imports.asks b 19 with
+  | b how n -> match imports.system_of b with
+    | imports.macos   -> library b how names.input "iql" "l" n
+    | imports.windows -> input_of_windows b how n
+    | imports.linux   -> match imports.asks b 19 with
       | true  -> n
       | false -> system b how names.input 0 filled n
+
+// What windows.lyr calls to read.
+let input_of_windows : bytes -> pass -> u32 -> u32 :=
+  | b how n ->
+    function b how names.input names.read_file "lqiwl" "i" n
+      |> behind_slice b how false
+
+// What both reading and writing need, unless another import has asked for that.
+let behind_slice : bytes -> pass -> bool -> u32 -> u32 :=
+  | b how is_there n -> match is_there with
+    | true  -> n
+    | false ->
+      function b how names.std_handle names.get_std_handle "i" "l" n
+        |> function b how names.last_error names.get_last_error "" "i"
 
 // A call of Linux with this number, or the function of the library for the same.
 let either
@@ -333,25 +353,33 @@ let library_stack := 32768
 
 // A function of C.
 let library : bytes -> pass -> u32 -> bytes -> bytes -> u32 -> u32 :=
-  | b how name args results n -> library_with b how name args results 0 n
+  | b how name args results n ->
+    function b how name (names.symbol name) args results n
 
 // The same for one that reaches all of the memory, whatever its inputs say.
 let library_reaching : bytes -> pass -> u32 -> bytes -> bytes -> u32 -> u32 :=
-  | b how name args results n -> library_with b how name args results 1 n
+  | b how name args results n ->
+    function_with b how name (names.symbol name) args results 1 n
+
+// The same for any name of the function in its library.
+let function : bytes -> pass -> u32 -> u32 -> bytes -> bytes -> u32 -> u32 :=
+  | b how name symbol args results n ->
+    function_with b how name symbol args results 0 n
 
 // The 4 says that the bytes of the stack follow, and 2 more that the call reaches all
 // of the memory.
-let library_with : bytes -> pass -> u32 -> bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b how name args results far n -> (
+let function_with
+  : bytes -> pass -> u32 -> u32 -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b how name symbol args results far n -> (
     let _ := match how with
       | numbered -> (
-        let _ := names.symbol name |> wire.mention b;
+        let _ := wire.mention b symbol;
         wire.import b name n
       )
       | packed   -> (
         let _ := named b name;
         let _ := wire.byte b 0;
-        let _ := names.symbol name |> named b;
+        let _ := named b symbol;
         let _ := packed_types b args results;
         let _ := wire.byte b (4 + 2 * far);
         wire.number b library_stack

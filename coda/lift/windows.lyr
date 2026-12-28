@@ -1,0 +1,123 @@
+// What the blocks of an import for Windows share. A program knows its streams and its files
+// by numbers, as on Linux. Windows has a handle for each. The three streams are asked for by
+// a number below zero, and any other number of a program is a handle itself.
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let env.package.lift.names
+
+let env.package.lift.codes
+
+let env.package.lift.out
+
+let env.package.lift.calls
+
+// Read at most so many bytes once. Go on in a block with the answer: how many came, 0 at
+// the end of the input, or the reason of a failure below zero, as on Linux.
+let {pub} receive : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b stream place count ->
+    transfer b names.input stream place count
+      |> unless_ended b
+      |> settle b
+
+// Write so many bytes once. The answer is how many of them Windows took, or the reason.
+let {pub} give : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b stream place count ->
+    transfer b names.output stream place count |> reason_of b |> settle b
+
+// ReadFile and WriteFile have the same inputs. Go on in the block for a failure with what
+// GetLastError says about it.
+let transfer : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b name stream place count -> (
+    let handle := handle_of b stream;
+    let at     := out.literal b moved;
+    let none   := out.long_literal b 0;
+    let given  := (handle, place, count, at);
+    let done   := calls.call_more b name 5 given (none, 0);
+    let next   := calls.coming b;
+    let _      := calls.choose b next (next + 1) done;
+    let _      := calls.block b;
+    calls.call b names.last_error 0 (0, 0, 0, 0)
+  )
+
+// Where a call leaves the count of the bytes, in the room of the frames.
+let moved := 16
+
+// End the block for a failure with its answer, write that for a success, and go on behind
+// both.
+let settle : bytes -> u32 -> u32 :=
+  | b answer -> (
+    let next := calls.coming b;
+    let _    := calls.jump_with b (next + 1) answer;
+    let _    := calls.block b;
+    let _    := out.literal b moved
+      |> calls.one b codes.load32
+      |> calls.jump_with b (next + 1);
+    let _ := out.block b 1;
+    calls.input b
+  )
+
+// GetStdHandle knows the input as -10, the output as -11 and the error output as -12. A
+// handle has 32 bits that count, and Windows takes it with its sign in front of them. So it
+// goes from block to block as any other word of a program.
+let handle_of : bytes -> u32 -> u32 :=
+  | b stream -> (
+    let three := out.literal b 3;
+    let next  := calls.coming b;
+    let _     := calls.two b codes.lt_u stream three |> calls.choose b next (next + 1);
+    let _     := calls.block b;
+    let _     := calls.jump_with b (next + 2) stream;
+    let _     := calls.block b;
+    let ten   := out.literal b 4294967286;
+    let known := calls.two b codes.sub ten stream;
+    let _     := calls.call b names.std_handle 1 (known, 0, 0, 0)
+      |> calls.one b codes.wrap
+      |> calls.jump_with b (next + 2);
+    let _ := out.block b 1;
+    calls.input b |> calls.one b codes.extend_s
+  )
+
+// ERROR_BROKEN_PIPE says that nobody writes to a pipe any more. That is the end of the
+// input, and so is ERROR_HANDLE_EOF.
+let unless_ended : bytes -> u32 -> u32 :=
+  | b why -> (
+    let broken := out.literal b 109 |> calls.two b codes.eq why;
+    let behind := out.literal b 38  |> calls.two b codes.eq why;
+    let zero   := out.literal b 0;
+    let fails  := calls.two b codes.or broken behind |> calls.two b codes.eq zero;
+    reason_of b why |> calls.two b codes.mul fails
+  )
+
+// The reasons of Windows that a program can do something about, each with the number of
+// Linux for it: EACCES, EBADF, ENOSPC twice and EPIPE twice.
+let known_reasons : [(u32, u32)] := [
+  (5, 13),
+  (6, 9),
+  (39, 28),
+  (112, 28),
+  (109, 32),
+  (232, 32),
+]
+
+// Any other reason is an EIO.
+let other := 5
+
+// The number of Linux below zero.
+let reason_of : bytes -> u32 -> u32 :=
+  | b why -> (
+    let number := out.literal b other |> among b why known_reasons;
+    let zero   := out.literal b 0;
+    calls.two b codes.sub zero number
+  )
+
+let among : bytes -> u32 -> [(u32, u32)] -> u32 -> u32 :=
+  | b why pairs number -> match pairs with
+    | [] -> number
+    | [(windows, linux), ..rest] -> (
+      let change := out.literal b (linux - other);
+      out.literal b windows
+        |> calls.two b codes.eq why
+        |> calls.two b codes.mul change
+        |> calls.two b codes.add number
+        |> among b why rest
+    )
