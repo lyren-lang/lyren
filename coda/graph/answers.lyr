@@ -27,6 +27,8 @@ let env.package.graph.stand
 
 let env.package.graph.interface
 
+let env.package.graph.outgoing
+
 // Twelve bytes for each value of the function under examination: what it can be, and the
 // number. These tables and those of given.lyr are never in use together.
 let facts := interface.stop
@@ -79,6 +81,9 @@ let {pub} choose : bytes -> u32 :=
     let found := match add_rows b 0 with
       | false -> 0
       | true  -> rounds b true;
+    let _ := match found with
+      | 0 -> 0
+      | _ -> touch b 0;
     cells.store4 b done found
   )
 
@@ -130,18 +135,30 @@ let round : bytes -> bool -> u32 -> u32 -> u32 :=
     )
 
 // Whether a function has a turn now, and there is enough work left for it. The time is that
-// of its last one.
+// of its last one. A result that was several numbers stays so, and only a function with
+// another one has something to find.
 let is_next : bytes -> u32 -> u32 -> u32 -> bool :=
   | b at effort time -> match time with
+    | _ when has_no_news b at -> false
     | 0 -> pay b effort
     | _ -> match pay b (effort / looks + 1) with
       | false -> false
       | true  -> (
-        let list := code.blocks b at;
-        match calls_newer b (list + 2) (cells.load b list) time with
+        match calls_newer b (cells.load b at) at time with
           | true  -> pay b effort
           | false -> false
       )
+
+let has_no_news : bytes -> u32 -> bool :=
+  | b at -> interface.row_of b (cells.load b at) 0 |> are_several b (result_count b at)
+
+let are_several : bytes -> u32 -> u32 -> bool :=
+  | b left r -> match left with
+    | 0 -> true
+    | _ -> match interface.given_to b r with
+      | interface.several    -> are_several b (left - 1) (r + 1)
+      | interface.one_number -> false
+      | interface.nothing    -> false
 
 // Take an amount of work from what is left. Without enough nothing is left.
 let pay : bytes -> u32 -> bool :=
@@ -157,25 +174,17 @@ let pay : bytes -> u32 -> bool :=
 
 // Whether a function calls one with an answer that is newer than its last turn.
 let calls_newer : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b at blocks time -> match blocks with
-    | 0 -> false
-    | _ -> match code.after_list b at |> newer b time with
-      | 0    -> true
-      | last -> calls_newer b (code.after_ending b last) (blocks - 1) time
+  | b f at time -> match outgoing.list_of b f at with
+    | 0    -> true
+    | list -> has_newer b (list + 2) (code.after_list b list) time
 
-// The ending of a block without such a call, or 0.
-let newer : bytes -> u32 -> u32 -> u32 :=
-  | b time at -> (
-    let next         := code.after b at;
-    let when_changed := match code.operation b at with
-      | 21 -> cells.load b (at + 2) |> change_of b
-      | 25 -> cells.load b (at + 2) |> change_of b
-      | _  -> 0;
-    match next with
-      | _ when time < when_changed -> 0
-      | _ when next = at           -> at
-      | _                          -> newer b time next
-  )
+let has_newer : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at stop time -> match at with
+    | _ when at = stop -> false
+    | _ when outgoing.is_call b at -> match outgoing.name_of b at |> change_of b with
+      | n when time < n -> true
+      | _               -> has_newer b (at + 2) stop time
+    | _                            -> has_newer b (at + 2) stop time
 
 let change_of : bytes -> u32 -> u32 :=
   | b f -> cells.load4 b (changes + 4 * f)
@@ -502,6 +511,27 @@ let hand_over : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         |> become b v (cells.load4 b from) (cells.load4 b (from + 4));
       hand_over b (v + 1) (at + 2) stop (news + more)
     )
+
+// Mark the functions that give a number. Those that call one have work to do.
+let touch : bytes -> u32 -> u32 :=
+  | b k -> match k with
+    | _ when k = starts.count b -> 0
+    | _ -> (
+      let at := starts.at b k;
+      let f  := cells.load b at;
+      let _  := result_count b at |> gives_number b (interface.row_of b f 0)
+        |> outgoing.touch b f;
+      touch b (k + 1)
+    )
+
+// 1 if one of so many results is a number.
+let gives_number : bytes -> u32 -> u32 -> u32 :=
+  | b r left -> match left with
+    | 0 -> 0
+    | _ -> match interface.given_to b r with
+      | interface.one_number -> 1
+      | interface.nothing    -> gives_number b (r + 1) (left - 1)
+      | interface.several    -> gives_number b (r + 1) (left - 1)
 
 // Put the numbers behind the calls of a function. Return how many there are.
 let {pub} function : bytes -> u32 -> u32 :=

@@ -5,6 +5,9 @@
 // shelf. It has no room for all of them, so it loses some, but never the last one. Print
 // the turn of the first fault and end with status 1, or print how many of the others
 // were there.
+//
+// The shelf also forgets which functions one names, see coda/graph/outgoing.lyr. This looks
+// at the lists of some functions with many calls, which have no room side by side.
 let env.memory := 15
 
 let env.core.bool.(false, true)
@@ -21,6 +24,8 @@ let env.deps.coda.graph.reader
 
 let env.deps.coda.graph.flow
 
+let env.deps.coda.graph.outgoing
+
 let env.deps.coda.graph.shelf
 
 let turns     := 600
@@ -28,7 +33,7 @@ let turns     := 600
 let functions := 48
 
 // Four bytes for each function: the number that its blocks were made from.
-let seeds := shelf.extent
+let seeds := outgoing.extent
 
 // Sixteen functions with 4,096 blocks fill the shelf. They are all there then, and none
 // is when one more came.
@@ -38,6 +43,7 @@ let main : u32 -> u32 :=
   | _ -> (
     let b     := alloc (seeds + 4 * functions);
     let _     := checked b;
+    let _     := lists b;
     let _     := shelf.forget_all b;
     let _     := text.decimal (turn b 1 0);
     let _     := write 10;
@@ -71,6 +77,109 @@ let checked : bytes -> u32 :=
       | 0 -> 0
       | _ -> fault 0
   )
+
+// Function 1 calls 5 twice, makes a reference to 6 and calls 7 at the end.
+let lists : bytes -> u32 :=
+  | b -> (
+    let at := places.other_code;
+    let _  := write_calls b at 1 2 6 7;
+    let _  := has_names b at 5;
+    let _  := cells.store b (at + 10) 8;
+    let _  := has_names b at 5;
+    let _  := shelf.forget b 1;
+    let _  := has_names b at 8;
+    let _  := touched b at;
+    let _  := write_calls b (at + 64) 2 40000 6 7;
+    let _  := has_length b 2  40002;
+    let _  := has_length b 3  40002;
+    let _  := has_names  b at 8;
+    let _  := has_length b 2  40002;
+    let _  := write_calls b (at + 64) 4 65532 6 7;
+    let _  := has_length b 4 65534;
+    let _  := write_calls b (at + 64) 4 65533 6 7;
+    let _  := shelf.forget b 4;
+    match outgoing.list_of b 4 (at + 64) with
+      | 0 -> match outgoing.calls_untouched b 4 (at + 64) with
+        | true  -> fault 0
+        | false -> has_names b at 8
+      | _ -> fault 0
+  )
+
+// A function without inputs and results in one block with so many calls.
+let write_calls : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at f count held last -> (
+    let _    := cells.store b at f;
+    let _    := cells.store b (at + 2) 0;
+    let _    := cells.store b (at + 4) 1;
+    let _    := cells.store b (at + 6) 0;
+    let next := call_each b (at + 8) count;
+    let _    := cells.store b next 62;
+    let _    := cells.store b (next + 2) held;
+    let _    := cells.store b (next + 4) 0;
+    write_call b (next + 6) 25 last
+  )
+
+let call_each : bytes -> u32 -> u32 -> u32 :=
+  | b at left -> match left with
+    | 0 -> at
+    | _ -> (
+      let _ := write_call b at 21 5;
+      call_each b (at + 6) (left - 1)
+    )
+
+let write_call : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at op f -> (
+    let _ := cells.store b at op;
+    let _ := cells.store b (at + 2) f;
+    cells.store b (at + 4) 0
+  )
+
+// The list of function 1, whose first call goes to a function that is given.
+let has_names : bytes -> u32 -> u32 -> u32 :=
+  | b at first -> (
+    let list   := outgoing.list_of b 1 at;
+    let length := cells.load b list |> differs 4;
+    let one    := cells.load b (list + 2) |> differs first;
+    let other  := cells.load b (list + 4) |> differs 5;
+    let held   := outgoing.name_of b (list + 6) |> differs 6;
+    let last   := outgoing.name_of b (list + 8) |> differs 7;
+    let calls  := match outgoing.is_call b (list + 6) with
+      | true  -> 1
+      | false -> match outgoing.is_call b (list + 8) with
+        | true  -> 0
+        | false -> 1;
+    match length + one + other + held + last + calls with
+      | 0 -> 0
+      | _ -> fault 0
+  )
+
+let has_length : bytes -> u32 -> u32 -> u32 :=
+  | b f count -> (
+    let list := outgoing.list_of b f (places.other_code + 64);
+    match cells.load b list = count with
+      | true  -> 0
+      | false -> fault 0
+  )
+
+// A function keeps its code if neither it nor one that it names gets other inputs.
+let touched : bytes -> u32 -> u32 :=
+  | b at -> (
+    let before := is_kept b at;
+    let _      := outgoing.touch b 6 1;
+    let named  := is_kept b at;
+    let _      := outgoing.touch b 6 0;
+    let _      := outgoing.touch b 1 1;
+    let own    := is_kept b at;
+    let _      := outgoing.touch b 1 0;
+    match before + 2 * named + 4 * own with
+      | 1 -> 0
+      | _ -> fault 0
+  )
+
+let is_kept : bytes -> u32 -> u32 :=
+  | b at -> match outgoing.is_untouched b 1 at with
+    | true  -> 1
+    | false -> 0
 
 let bring_all : bytes -> u32 -> u32 :=
   | b f -> match f with

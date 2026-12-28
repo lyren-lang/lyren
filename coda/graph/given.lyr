@@ -25,13 +25,13 @@ let env.package.graph.code
 
 let env.package.graph.starts
 
-let env.package.graph.flow
-
 let env.package.graph.stand
 
 let env.package.graph.interface
 
 let env.package.graph.imports
+
+let env.package.graph.outgoing
 
 // Two bytes for each row: its last link, or 0.
 let heads := interface.stop
@@ -64,34 +64,30 @@ let {pub} extent := changed + 4
 
 // Two bytes for each value of the function: the cell of the instruction that gives a
 // known number, counted from the start, or 0.
-let known := stand.spare
+let {pub} known := stand.spare
 
 // Find the inputs that go before any function changes.
 let {pub} choose : bytes -> u32 :=
   | b -> (
-    let at   := starts.first b;
-    let stop := starts.stop  b;
-    let _    := interface.begin b;
-    let _    := cells.store4 b link_count 1;
-    let _    := cells.clear  b heads      links;
-    let _    := cells.store4 b loaded     0;
-    let _    := cells.clear  b readers    changed;
+    let _ := interface.begin b;
+    let _ := cells.store4 b link_count 1;
+    let _ := cells.clear  b heads      links;
+    let _ := cells.store4 b loaded     0;
+    let _ := cells.clear  b readers    changed;
     match make_all_rows b with
       | false -> 0
       | true  -> (
         let _ := open_exports b 0;
-        let _ := look_at_main b at stop;
-        let _ := gather b at stop;
+        let _ := look_at_main b;
+        let _ := gather b 0;
         let _ := settle b 0;
-        let _ := find_readers b at stop;
+        let _ := find_readers b 0;
         let _ := follow_links b rounds;
         let _ := drop_idle b 0;
-        interface.activate b
+        let _ := interface.activate b;
+        touch b 0
       )
   )
-
-let input_count : bytes -> u32 -> u32 :=
-  | b at -> code.inputs b at |> cells.load b
 
 let make_all_rows : bytes -> bool :=
   | b -> match make_rows b 0 with
@@ -103,7 +99,7 @@ let make_rows : bytes -> u32 -> bool :=
     | _ when k = starts.count b -> true
     | _ -> (
       let at := starts.at b k;
-      match input_count b at |> interface.add b (cells.load b at) with
+      match imports.inputs b at |> interface.add b (cells.load b at) with
         | true  -> make_rows b (k + 1)
         | false -> false
     )
@@ -114,7 +110,7 @@ let open_imports : bytes -> u32 -> bool :=
     | _ when at = imports.stop b -> true
     | _ -> (
       let f     := cells.load b at;
-      let count := input_count b at;
+      let count := imports.inputs b at;
       match interface.add b f count with
         | false -> false
         | true  -> (
@@ -129,7 +125,7 @@ let open_exports : bytes -> u32 -> u32 :=
     | _ when k = cells.load b places.export_count -> 0
     | _ -> (
       let f := names.exported b k;
-      let _ := names.code b f |> input_count b |> open_inputs b f;
+      let _ := names.code b f |> imports.inputs b |> open_inputs b f;
       open_exports b (k + 1)
     )
 
@@ -147,11 +143,11 @@ let open_inputs : bytes -> u32 -> u32 -> u32 :=
 // load is known. Nothing comes between the two, and only the export calls that function. An
 // import can call the export once more, but then both do the same again. If another thread
 // can run meanwhile as well, it could write there between the two.
-let look_at_main : bytes -> u32 -> u32 -> u32 :=
-  | b at stop -> match cells.load b places.export_count with
+let look_at_main : bytes -> u32 :=
+  | b -> match cells.load b places.export_count with
     | 1 when imports.count b * get (b, places.threads) = 0 -> (
       let main  := names.exported b 0;
-      let first := names.code b main |> input_count b;
+      let first := names.code b main |> imports.inputs b;
       let (call, address, n) := names.code b main |> begin b |> last_store b first 0 0;
       match call with
         | 0 -> 0
@@ -159,14 +155,14 @@ let look_at_main : bytes -> u32 -> u32 -> u32 :=
         | _ when cells.load b (call + 2) |> names.code b |> code.is_import b -> 0
         | _ -> (
           let f := cells.load b (call + 2);
-          match calls_from b main f at stop 0 with
-            | 1 -> (
-              let v    := names.code b f |> input_count b;
+          match are_called_once b main f 0 0 with
+            | true  -> (
+              let v    := names.code b f |> imports.inputs b;
               let load := names.code b f |> begin b |> first_load b address v;
               let _    := cells.store4 b (loaded + 4) n;
               cells.store4 b loaded load
             )
-            | _ -> 0
+            | false -> 0
         )
     )
     | _                                                    -> 0
@@ -175,11 +171,11 @@ let look_at_main : bytes -> u32 -> u32 -> u32 :=
 let begin : bytes -> u32 -> u32 :=
   | b at -> (
     let _ := cells.store4 b start at;
-    let _ := input_count b at |> forget b 0;
+    let _ := imports.inputs b at |> forget b 0;
     code.inputs b at |> code.after_list b
   )
 
-let forget : bytes -> u32 -> u32 -> u32 :=
+let {pub} forget : bytes -> u32 -> u32 -> u32 :=
   | b v stop -> match v with
     | _ when v = stop -> 0
     | _ -> (
@@ -263,58 +259,49 @@ let loads_from : bytes -> u32 -> u32 -> bool :=
       | _ -> cells.load4 b (from + 2) = address
   )
 
-// How many calls of two functions stand between two places. A reference can lead to any
-// number of them.
-let calls_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+// Whether no function but one names these two, and that one does so once.
+let are_called_once : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b f g k count -> match k with
+    | _ when k = starts.count b -> count = 1
+    | _ -> (
+      let at := starts.at b k;
+      match outgoing.list_of b (cells.load b at) at with
+        | 0    -> false
+        | list -> named b f g (list + 2) (code.after_list b list) count
+          |> are_called_once b f g (k + 1)
+    )
+
+let named : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b f g at stop count -> match at with
-    | _ when at = stop -> count
+    | _ when at = stop                 -> count
+    | _ when outgoing.is_unnamed b at  -> named b f g (at + 2) stop count
+    | _ when outgoing.name_of b at = f -> named b f g (at + 2) stop (count + 1)
+    | _ when outgoing.name_of b at = g -> named b f g (at + 2) stop (count + 1)
+    | _                                -> named b f g (at + 2) stop count
+
+// Go through all calls and note what they give. A function that names nobody has none.
+let gather : bytes -> u32 -> u32 :=
+  | b k -> match k with
+    | _ when k = starts.count b -> 0
     | _ -> (
-      let list := code.blocks b at;
-      let (next, more) := calls_in b f g (list + 2) (cells.load b list) count;
-      calls_from b f g next stop more
-    )
-
-let calls_in : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b f g at left count -> match left with
-    | 0 -> (at, count)
-    | _ -> (
-      let (last, more) := calls_of b f g (code.after_list b at) count;
-      calls_in b f g (code.after_ending b last) (left - 1) more
-    )
-
-let calls_of : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b f g at count -> (
-    let more := match code.operation b at with
-      | 21 -> count + is_one_of f g (cells.load b (at + 2))
-      | 25 -> count + is_one_of f g (cells.load b (at + 2))
-      | 62 -> count + 2 * is_one_of f g (cells.load b (at + 2))
-      | 70 -> count + is_one_of f g (cells.load b (at + 2))
-      | _  -> count;
-    let next := code.after b at;
-    match next with
-      | _ when next = at -> (at, more)
-      | _                -> calls_of b f g next more
-  )
-
-let is_one_of : u32 -> u32 -> u32 -> u32 :=
-  | f g h -> match h with
-    | _ when h = f -> 1
-    | _ when h = g -> 1
-    | _            -> 0
-
-// Go through all calls and note what they give.
-let gather : bytes -> u32 -> u32 -> u32 :=
-  | b at stop -> match at with
-    | _ when at = stop -> 0
-    | _ -> (
-      let _    := begin b at;
-      let list := code.blocks b at;
-      gather b (gather_blocks b (list + 2) (cells.load b list) 0) stop
+      let at   := starts.at b k;
+      let list := outgoing.list_of b (cells.load b at) at;
+      let none := match list with
+        | 0 -> false
+        | _ -> cells.load b list = 0;
+      let _ := match none with
+        | true  -> 0
+        | false -> (
+          let _    := begin b at;
+          let list := code.blocks b at;
+          gather_blocks b (list + 2) (cells.load b list) 0
+        );
+      gather b (k + 1)
     )
 
 let gather_blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at left v -> match left with
-    | 0 -> at
+    | 0 -> 0
     | _ -> (
       let first := v + cells.load b at;
       let _     := forget b v first;
@@ -355,13 +342,13 @@ let gather_calls : bytes -> u32 -> u32 -> (u32, u32) :=
   )
 
 let keep_inputs : bytes -> u32 -> u32 :=
-  | b f -> names.code b f |> input_count b |> open_inputs b f
+  | b f -> names.code b f |> imports.inputs b |> open_inputs b f
 
 // What a call or a tail call gives to each input.
 let pass : bytes -> u32 -> u32 :=
   | b at -> (
     let caller := cells.load4 b start;
-    let own    := input_count b caller;
+    let own    := imports.inputs b caller;
     let first  := interface.row_of b (cells.load b caller) 0;
     let to     := interface.row_of b (cells.load b (at + 2)) 0;
     pass_from b own first (at + 6) (code.after_list b (at + 4)) to
@@ -439,19 +426,23 @@ let pass_on : bytes -> u32 -> u32 -> u32 -> u32 :=
     )
 
 // Find the inputs that an instruction reads or that go on to a block.
-let find_readers : bytes -> u32 -> u32 -> u32 :=
-  | b at stop -> match at with
-    | _ when at = stop -> 0
+let find_readers : bytes -> u32 -> u32 :=
+  | b k -> match k with
+    | _ when k = starts.count b -> 0
     | _ -> (
+      let at    := starts.at b k;
       let list  := code.blocks b at;
       let first := interface.row_of b (cells.load b at) 0;
-      let count := input_count b at;
-      find_readers b (read_in b first count (list + 2) (cells.load b list)) stop
+      let _     := read_in b first (imports.inputs b at) (list + 2) (cells.load b list);
+      find_readers b (k + 1)
     )
 
+// Most functions read all of their inputs in one of their first blocks. The others have
+// nothing to tell then.
 let read_in : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b first count at left -> match left with
-    | 0 -> at
+    | 0 -> 0
+    | _ when are_read b first (first + count) -> 0
     | _ -> (
       let last := code.after_list b at |> read_by b first count;
       let (apart, from, stop) := code.last_operands b last;
@@ -462,6 +453,13 @@ let read_in : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let _ := read_on b first count way edges;
       read_in b first count (code.after_ending b last) (left - 1)
     )
+
+let are_read : bytes -> u32 -> u32 -> bool :=
+  | b r stop -> match r with
+    | _ when r = stop -> true
+    | _ -> match get (b, readers + r) with
+      | 0 -> false
+      | _ -> are_read b (r + 1) stop
 
 // A call only hands its operands on, see `pass`.
 let read_by : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -560,6 +558,21 @@ let drop_idle : bytes -> u32 -> u32 :=
       drop_idle b (r + 1)
     )
 
+// Mark the functions that lose an input, and the one with the load whose number is known.
+let touch : bytes -> u32 -> u32 :=
+  | b k -> match k with
+    | _ when k = starts.count b -> 0
+    | _ -> (
+      let at      := starts.at b k;
+      let size    := starts.after b k - at;
+      let f       := cells.load b at;
+      let changes := match cells.load4 b loaded - at with
+        | place when place < size -> 1
+        | _                       -> imports.inputs b at |> loses b f;
+      let _ := outgoing.touch b f changes;
+      touch b (k + 1)
+    )
+
 // Give a function its literals. Return how many inputs it loses, how many loads are
 // known and how many calls give less.
 let {pub} function : bytes -> u32 -> u32 :=
@@ -567,7 +580,7 @@ let {pub} function : bytes -> u32 -> u32 :=
     | false -> 0
     | true  -> (
       let f     := cells.load b at;
-      let count := input_count b at;
+      let count := imports.inputs b at;
       let list  := code.blocks b at;
       let lost  := inputs b f 0 count 0;
       calls b (list + 2) (cells.load b list) 0 lost

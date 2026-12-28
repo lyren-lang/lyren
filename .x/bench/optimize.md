@@ -347,3 +347,50 @@ they save in one place they lose in another, since all processors are busy alrea
 How this was checked: 65 modules of the boot, 1,607 random lists of passes over these and
 20,221 over the modules of the tests gave the same bytes as before. Two and four processes
 gave those of a single one for each of the 65.
+
+## Who names whom · 2026-12-28
+
+Seven passes look at the whole module before any function changes, and most functions stay as
+they are. Each of these passes went through all code to find the calls, and then visited every
+function to find that nothing in it changes. Now [outgoing.lyr](../../coda/graph/outgoing.lyr)
+keeps the functions that each function names until its code changes. It also knows which
+functions lose inputs or results.
+
+- `given`, `unread`, `answers` and `wholes` leave out a function if neither it nor one
+  that it calls has other inputs or results. The verifier leaves out the same ones after
+  such a pass, but it reads the calls again from the code that is there then.
+- `unread` looks again at a function only if one that it calls has a result that got a reader
+  since. It went over all code up to four times before.
+- `answers` gives no turn to a function without results, or with nothing but results that can
+  be anything. The search gets further with the same allowance for that.
+
+Instructions of `optimize` as code for x86-64 Linux, in millions, for all passes over a tool
+of the boot. Before is `87b2f93cd`:
+
+| Tool | Module | Before | After | |
+| --- | ---: | ---: | ---: | ---: |
+| `next_generate` | 1,033,296 bytes | 6,915 | 6,214 | -10.1 % |
+| `lsp_check` | 987,908 bytes | 5,740 | 5,066 | -11.7 % |
+| `next_coda` | 579,816 bytes | 6,289 | 5,913 | -6.0 % |
+| `next_run` | 478,224 bytes | 4,520 | 4,219 | -6.7 % |
+| `next_collect` | 165,736 bytes | 1,568 | 1,477 | -5.8 % |
+| `next_groups` | 137,412 bytes | 1,261 | 1,197 | -5.1 % |
+
+The boots are medians of five in seconds on four processors, and both revisions take turns:
+
+| Boot | Before | After |
+| --- | ---: | ---: |
+| After an edit of `coda/graph/inline.lyr` | 5.58 | 5.19 |
+| `LYREN_BOOT_REBUILD=1` | 10.95 | 10.29 |
+
+How this was checked: 65 modules of the boot gave the same bytes as before. So did 6,293 of
+6,294 random lists of passes over these. In the other one, `answers` on `lyr` had used up its
+allowance before and found nothing, and now it is done and finds numbers. Two, three and four
+processes gave the bytes of a single one for each of the 65.
+
+`uncalled` still goes through the code, since
+[components](../../coda/component/README.md) use it without the tables of the optimizer.
+With the lists it would save 0.7 percent more.
+
+`lift` takes at most 4,080 functions of a program, and `optimize` has about 4,070. Whoever adds some
+should first look for helpers that already exist elsewhere.

@@ -1,0 +1,139 @@
+// The functions that each function names, kept from one look at it to the next, and which
+// functions get other inputs or results. Several passes ask for nothing else before they
+// leave most functions as they are.
+//
+// New code can name others: forget the list of the old code. shelf.lyr does that.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.wire_space
+
+// How many cells the lists have. This stands behind the tables of the passes and of the
+// log. A tool can have 15 MiB with its frames and texts.
+let {pub} start := wire_space.stop + 1650000
+
+// Four bytes for each function: one more than the number of the cell where its list starts,
+// or 0 if nobody has asked for it yet.
+let entry : u32 -> u32 :=
+  | f -> start + 4 + 4 * f
+
+// A list has its length and then the functions in the order of the code, each as often as
+// it occurs. How the function names it stands above the number: 0 for a call, 1 for one at
+// the end, 2 for a reference or a thread. A call through a reference at the end names
+// nobody. For it the list has the function itself with a 3.
+let cell      := entry places.name_room
+
+let cell_room := 65536
+
+// One byte for each function: 1 if the pass at hand is to change its inputs or results. A
+// pass that is active has set all of them. An import has a 0.
+let touched      := cell + 2 * cell_room
+
+let {pub} extent := touched + places.name_room
+
+let {pub} forget : bytes -> u32 -> u32 :=
+  | b f -> cells.store4 b (entry f) 0
+
+let {pub} forget_all : bytes -> u32 :=
+  | b -> cells.clear b start cell
+
+// The list of a function whose code is at a place, or 0 if it names more than all lists
+// have room for.
+let {pub} list_of : bytes -> u32 -> u32 -> u32 :=
+  | b f at -> match cells.load4 b (entry f) with
+    | 0 -> make b f at
+    | n -> cell + 2 * (n - 1)
+
+let {pub} name_of : bytes -> u32 -> u32 :=
+  | b at -> cells.load b at % places.name_room
+
+let {pub} manner_of : bytes -> u32 -> u32 :=
+  | b at -> cells.load b at / 16384
+
+// Whether this is no name but the note of a call through a reference.
+let {pub} is_unnamed : bytes -> u32 -> bool :=
+  | b at -> manner_of b at = 3
+
+let {pub} is_call : bytes -> u32 -> bool :=
+  | b at -> manner_of b at < 2
+
+let {pub} touch : bytes -> u32 -> u32 -> u32 :=
+  | b f changes -> put (b, touched + f, changes)
+
+// Whether a function and all that it calls keep their inputs and results. A function that a
+// reference or a thread names always does.
+let {pub} is_untouched : bytes -> u32 -> u32 -> bool :=
+  | b f at -> match get (b, touched + f) with
+    | 0 -> calls_untouched b f at
+    | _ -> false
+
+let {pub} calls_untouched : bytes -> u32 -> u32 -> bool :=
+  | b f at -> match list_of b f at with
+    | 0    -> false
+    | list -> are_untouched b (list + 2) (code.after_list b list)
+
+let are_untouched : bytes -> u32 -> u32 -> bool :=
+  | b at stop -> match at with
+    | _ when at = stop -> true
+    | _ -> match get (b, touched + name_of b at) with
+      | 0 -> are_untouched b (at + 2) stop
+      | _ -> false
+
+// If there is no more room, the others lose theirs.
+let make : bytes -> u32 -> u32 -> u32 :=
+  | b f at -> (
+    let first  := cells.load4 b start;
+    let list   := cell + 2 * first;
+    let blocks := code.blocks b at;
+    let from   := code.after_list b (blocks + 2);
+    let last   := collect b (f + 49152) from (cells.load b blocks) (list + 2);
+    match last < touched with
+      | true  -> (
+        let _ := (last - list) / 2 - 1 |> cells.store b list;
+        let _ := cells.store4 b (entry f) (first + 1);
+        let _ := (last - cell) / 2 |> cells.store4 b start;
+        list
+      )
+      | false -> match first with
+        | 0 -> 0
+        | _ -> (
+          let _ := forget_all b;
+          make b f at
+        )
+  )
+
+// Go through all blocks.
+let collect : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b own at left to -> (
+    let open := code.next_open b at;
+    let next := code.after     b open;
+    let more := match code.operation b open with
+      | 21 -> cells.load b (open + 2) |> add b to
+      | 25 -> cells.load b (open + 2) + 16384 |> add b to
+      | 62 -> cells.load b (open + 2) + 32768 |> add b to
+      | 70 -> cells.load b (open + 2) + 32768 |> add b to
+      | 64 -> add b to own
+      | _  -> to;
+    match next with
+      | _ when next = open -> match left with
+        | 1 -> more
+        | _ -> (
+          let from := code.after_ending b open |> code.after_list b;
+          collect b own from (left - 1) more
+        )
+      | _                  -> collect b own next left more
+  )
+
+let add : bytes -> u32 -> u32 -> u32 :=
+  | b to entry -> match to < touched with
+    | false -> to
+    | true  -> (
+      let _ := cells.store b to entry;
+      to + 2
+    )

@@ -34,4 +34,6 @@ answers are true.
 
 It can take 8 times the work of the module. If that is not enough, the pass finds nothing. The
 programs of Are We Fast Yet take up to 6 times. The functions take their turns from the last to
-the first and then back, so a long chain of calls in either order needs few rounds.
+the first and then back, so a long chain of calls in either order needs few rounds. A function
+without results, or with nothing but results that can be anything, takes no turn and costs
+nothing.
