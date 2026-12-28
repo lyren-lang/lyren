@@ -81,13 +81,12 @@ let value_start : u32 -> bool :=
     | _   -> operand_start kind
 
 // Binding power of a binary operator, zero for any other token. From the
-// loosest: the path former =, |>, ||, &&, the comparisons, |, ^, &, the
+// loosest: |>, ||, &&, the comparisons and the path former =, |, ^, &, the
 // shifts << and >>, + and -, then *, / and %, and tightest **, the only
-// one that associates right. The draft puts = just above an arrow and the
-// pipeline below arithmetic. The rest follows Rust for both languages.
+// one that associates right. Chapter 10 places = and the pipeline.
 let binding_power : u32 -> u32 :=
   | kind -> match kind with
-    | 61  -> 1
+    | 61  -> 5
     | 12  -> 2
     | 11  -> 3
     | 17  -> 4
@@ -111,16 +110,25 @@ let binding_power : u32 -> u32 :=
     | 22  -> 12
     | _   -> 0
 
-// A path is non-associative and cannot join a comparison chain, so the
-// second = of true = true = true is left for the enclosing list to keep as
-// junk.
+// A path is non-associative and cannot join a comparison chain, so the second
+// sign of a = b = c, a = b < c and a < b = c is left for the enclosing list to
+// keep as junk. parse_joined takes all comparisons in a row, so one of its nodes
+// stands on the left of a further sign only if one of the two is a path.
 let chained : bytes -> u32 -> u32 -> bool :=
   | b kind left -> match binding_power kind with
-    | 1 when node_kind b left = tree_infix -> binding_power (node_detail b left) = 1
+    | 5 when node_kind b left = tree_chain -> true
+    | 5 when node_kind b left = tree_infix -> binding_power (node_detail b left) = 5
     | _                                    -> false
 
 let comparison : u32 -> bool :=
-  | kind -> binding_power kind = 5
+  | kind -> match kind with
+    | 61 -> false
+    | _  -> binding_power kind = 5
+
+let chains : u32 -> u32 -> bool :=
+  | kind next -> match comparison kind with
+    | true  -> comparison next
+    | false -> false
 
 // ** associates right, so its right operand may hold another **, as rule
 // R232 reads a ** b ** c as a ** (b ** c). Every other operator leaves
@@ -556,24 +564,22 @@ let parse_operation_inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // a < b <= c reads (chain a (< b) (<= c)), which evaluates b once and stops
 // at the first false comparison.
 let parse_joined : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b mode kind start left right -> (
-    let power := binding_power kind;
-    match power with
-      | 5 when comparison (cursor_kind b) -> (
-        let first := adopt b (new_node b tree_link kind start (cursor_after b)) right;
-        let _     := parse_links b mode (link_after b left first);
-        adopt b (new_node b tree_chain 0 (node_start b left) (cursor_after b)) left
-      )
-      | _ -> (
-        let node := new_node b tree_infix kind (node_start b left) (cursor_after b);
-        let _    := link_after b left right;
-        adopt b node left
-      )
-  )
+  | b mode kind start left right -> match chains kind (cursor_kind b) with
+    | true  -> (
+      let first := adopt b (new_node b tree_link kind start (cursor_after b)) right;
+      let _     := parse_links b mode (link_after b left first);
+      adopt b (new_node b tree_chain 0 (node_start b left) (cursor_after b)) left
+    )
+    | false -> (
+      let node := new_node b tree_infix kind (node_start b left) (cursor_after b);
+      let _    := link_after b left right;
+      adopt b node left
+    )
 
 let parse_links : bytes -> u32 -> u32 -> u32 :=
-  | b mode last -> match binding_power (cursor_kind b) with
-    | 5 when step b (cursor_start b) ->
+  | b mode last -> match true with
+    | _ when opposite (comparison (cursor_kind b)) -> last
+    | _ when step b (cursor_start b) ->
       parse_links b mode (link_after b last (parse_link b mode))
     | _                              -> last
 
