@@ -4,6 +4,38 @@ Measurements of `optimize` itself, the tool with the
 [passes of Coda](../../coda/graph/README.md#optimize-a-module). What the passes bring for
 programs stands in [optimizer.md](optimizer.md).
 
+## Coda makes itself in three rounds · 2026-12-28
+
+A boot from nothing spent much of its time on `optimize` for the tools of Coda. The linker
+of the boot had made that `optimize`, so it had the code of a stack machine, and it ran all
+passes on `optimize`, the lowerer, `lift` and `c0_wide`. Now the slow tools only lift and
+lower, and an `optimize` [without the passes](../../coda/arch/x64/README.md#the-tools-of-a-boot)
+does the rest. Nobody makes a slow `optimize` any more.
+
+An Apple M5 Max with macOS 27.2, retired instructions in millions with the tools of
+`f7453e661`. The first request for the module of `optimize` itself, the largest of the four:
+
+| `optimize` | Instructions |
+| --- | ---: |
+| Made by the linker of the boot | 4,695 |
+| Lifted and lowered without a pass | 1,394 |
+| With all passes, as it ships | 577 |
+
+All three give the same answer. With the last one all requests for the four modules take
+29,400 million. The slow lifter and the slow lowerer take 17,200 million to make the plain
+tools.
+
+`LYREN_BOOT_REBUILD=1 ./x boot` at `5130b48bd`, both ways in turn on a machine with a load of
+90 to 190, so only the time on a processor says something:
+
+| | Before | After |
+| --- | ---: | ---: |
+| User time, first pair | 47.5 s | 32.1 s |
+| User time, second pair | 48.0 s | 37.5 s |
+
+The programs of Coda, all tools of the package, `bind` and `link` are the same bytes in both
+installs.
+
 ## What a pass before has found · 2026-12-27
 
 The machine is the one of [the other measurements](optimizer.md), and the compiler before is

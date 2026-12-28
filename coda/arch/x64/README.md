@@ -26,11 +26,16 @@ streams and ends with a status. It refuses one that uses any other call of the s
 ## The tools of a boot
 
 On Linux `./x boot` makes the compiler, the checkers, the formatters and all other
-filters of the package with Coda, see [pack.lyr](../../../.x/pack.lyr). A first
-compiler makes the three tools of Coda, and these make themselves again, because
-Coda's code is several times as fast. They stay in the directory `coda` of the
-install. If Coda refuses a filter, the boot takes the lowerer `filter` for it and says
-so. Programs that call the system, such as `lyr` itself, have their own linker.
+filters of the package with Coda, see [pack.lyr](../../../.x/pack.lyr). Three rounds make
+the tools of Coda, since most of this work is that of `optimize` on itself:
+
+1. The lowerer `filter` writes `lift` and this lowerer as slow programs.
+2. These write all three tools without a pass. Such an `optimize` gives the same answers as
+   a slow one for a third of the instructions.
+3. These write all three with all passes. They stay in the directory `coda` of the install.
+
+If Coda refuses a filter, the boot takes `filter` for it and says so. Programs that call
+the system, such as `lyr` itself, have their own linker.
 
 The modules of the filters go from [lift](../../lift/README.md#wire-v2) to this lowerer in
 [Wire v2](../../graph/wire.md). If one of the three tools refuses that, the boot says so and
@@ -43,7 +48,7 @@ Coda takes JSON for next_generate: optimize unsupported size
 A boot on a Mac does the same. In December 2026 no filter needs JSON, and neither do the
 three tools themselves.
 
-The first ones of these three come from a lowerer without passes. They are several times
+The first two of these come from a lowerer without passes. They are several times
 slower, so the [places of their tables](../../graph/wire.md#places-in-a-boot) have to be
 literals.
 

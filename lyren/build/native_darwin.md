@@ -421,11 +421,11 @@ passes, also for [Linux](../../coda/arch/x64/README.md#the-tools-of-a-boot). The
 driver, the editor and the language server call the host. They still take `bind` and
 `link`.
 
-Before the first filter, `bind` and `link` make Coda's three programs and
-`c0_wide`. Then these make themselves again, because Coda's code is several times
-as fast. The second ones stay in the directory `coda` of the install, and the next
-boot takes them over if C0, Coda and its passes have the same texts. If Coda has
-changed, a boot makes only these four again and
+Before the first filter, `bind` and `link` make Coda's lifter, its lowerer and `c0_wide`.
+These make all four without the passes, and then those make themselves again with
+[all passes](../../coda/arch/x64/README.md#the-tools-of-a-boot). The last ones stay in the
+directory `coda` of the install, and the next boot takes them over if C0, Coda and its
+passes have the same texts. If Coda has changed, a boot makes only these four again and
 [compares them](../bootstrap/b0/native/README.md#reuse) before it builds a tool.
 
 If Coda refuses a filter, the boot makes it with `bind` and `link` and says so:
@@ -466,9 +466,9 @@ with Coda.
 
 ### How the boot is built
 
-The builder runs `bind` and `link` for every process, so
-[boot.sh](../../.x/boot.sh) builds the two as buffered processes too, with a
-plain pair that it uses only for this. The seed lowers that pair. The plain
+The builder runs `bind` and `link` for each program that calls the host, so
+[boot.sh](../../.x/boot.sh) builds the two as buffered processes, with a plain
+pair for this alone. The seed lowers that pair. The plain
 programs write to a pipe, where a system call per byte costs little. On a file
 it takes most of the time of a boot. `bind` has the
 [wide layout](../bootstrap/c0/core/README.md#units-with-more-tokens), which the
