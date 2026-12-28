@@ -43,6 +43,10 @@ a link. [hex.lyr](hex.lyr) spells each byte as two hexadecimal digits.
 | `hex.put_byte region byte at` | The index after the two digits of the byte, which it writes into a region of the caller |
 | `hex.byte_at text at` | `stands byte` for the two digits at an index, or `fails at` with the index of the first character that is no digit |
 
+[The Base64 alphabets](sextets/sextets.lyr) use `u6` for each group of six
+bits. A character outside the selected alphabet gives `none` before the S0
+interface converts the result to `digit` or `other`.
+
 `base64.decode` accepts one text for each region. It refuses a missing or
 extra filler, a line break, and bits that the last character has too many.
 
