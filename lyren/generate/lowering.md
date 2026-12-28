@@ -292,7 +292,7 @@ its value. Status 1 means it failed and already dropped what it held.
   arm that it decides is `(0, 0, 0)` or `(0, 1, 0)`, and the other one runs `b`
   in a group of its own, as a match arm runs, so nothing of a skipped `b`
   happens and a failure inside it undoes only what `b` acquired before the
-  expression fails and undoes the rest. When `b` has type `never`, the deciding
+  expression fails and undoes the rest. A `b` without such a step needs no group. When `b` has type `never`, the deciding
   arm alone supplies a value, so `a` determines the type. `b` may pause. As in a
   match arm, its variables end with its group, so no later frame saves one. `b` may
   not move an owned value from outside, which the deciding arm would still hold. That
@@ -485,11 +485,13 @@ its value. Status 1 means it failed and already dropped what it held.
   total recursion by a descending argument, or lets a runtime definition carry
   `diverge`, while the generator accepts `build`, whose argument grows toward its arm
   `3`, with neither.
-- **Calls that cannot fail.** Such a call has no failure arm and opens no group. The
-  program names its callee, which is typed, may not pause, is in no group of functions
-  that call each other with the caller and has no step that may give the status 1.
-  [calls.lyr](calls.lyr) decides that from the steps that were lowered, and any
-  other call is checked.
+- **Calls that cannot fail.** Such a call has no failure arm and opens no group. Its
+  callee may not pause and has no step that may give the status 1. That is also so
+  for a call of the function itself, for one of a function that calls the caller, and for
+  each function that a value can stand for. [calls.lyr](calls.lyr) takes a function for one
+  that never fails until typing finds a step that may. Then all callers that wrote no
+  check are typed again, and theirs too. `&&`, `||` and a guard count only the steps
+  inside of them.
 - **Tail calls.** The step that ends the body of a function or of an arm gives
   its triple as the body's own, unchecked, when the body holds
   nothing else. It is a call or a match, also in parentheses or behind the

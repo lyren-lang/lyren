@@ -239,8 +239,8 @@ parser gap passes as one of these rejections.
 | logical_held | held | A local of the right operand is dropped at its end, before the match: `heap+5 heap-5 heap+6`. |
 | logical_moves | arm_moves | A right operand that moves an owned value from outside is not read yet. |
 | logical_left | logical_moves | The left operand always runs, so it may move one: `heap+1 heap-1 heap+2`. |
-| logical_wide | fourteen_scopes | Twenty operands joined by `∧` fit one generated function beside a match and two leaves. |
-| logical_wider | logical_wide | One more reaches limit 7, the levels of a function. |
+| logical_wide | fourteen_scopes | Twenty-eight operands joined by `∧` fit one generated function beside a match and two leaves. |
+| logical_wider | logical_wide | One more reaches limit 6, the names of a function. |
 | typed_local | scope_end | A local of a written type drops at its scope's end as any other: `s+7 r+1 s-7`. |
 | typed_moved | twice | It moves as any other too: rejected ownership at its second use. |
 | given_early | arm_moves | An arm owns `b` from its start, so a request that fails before the move drops it: `r!9 heap-2 heap-1`. |

@@ -4,9 +4,12 @@
 // The default is a check. Every step counts as one that may fail, and only a call of a
 // declared function by its name asks what the lowering of that function noted. Nothing
 // but steps gives a function its status: one that it checks and passes on, or one that
-// it gives as its own. A function that writes only steps of the third kind below, or
-// calls of itself, cannot give the status 1 either, since the first one to do so would
-// have to get it from a call.
+// it gives as its own. A function that writes only steps of the second kind below cannot
+// give the status 1 either, since the first one to do so would have to get it from a call.
+//
+// So a function counts as one that never fails until a step says otherwise, also while it
+// is lowered itself or stands in a group with its caller. That step then tells all that
+// relied on it, see fails_too.
 //
 // A table or a call stack that is full and a broken rule end the program, see
 // machine_stop, and give no status.
@@ -17,33 +20,22 @@ let env.s0.mem.(bytes)
 let call_kind := (
   // The callee may fail, or nobody knows.
   | may_fail
-  // The function calls itself. The check stays, but only the other steps of the
-  // function tell whether it may fail.
-  | calls_itself
-  // The callee is typed, is in no group with the function and has no step that fails.
+  // The callee has no step that fails.
   | cannot_fail
 )
 
-// index is the function that a step calls, and named says that the program names it,
-// so no function value, clause or future chose it.
-let kind_of_call : bytes -> u32 -> bool -> call_kind :=
-  | g index named -> match true with
-    | _ when opposite named             -> may_fail
-    | _ when index + 1 = load_word g 92 -> calls_itself
-    | _ when declared_state g index < 2 -> may_fail
-    | _ when in_one_group g index (load_word g 92 - 1) -> may_fail
+// index is the function that a step calls. A function value, a clause and a future have a
+// case for each function that they can be, so that one is known as well.
+let kind_of_call : bytes -> u32 -> call_kind :=
+  | g index -> match true with
     | _ when may_pause g index -> may_fail
     | _ when mask_has (pause_flags g index) gives_status -> may_fail
     | _                                                  -> note_unfailing g index
 
-let in_one_group : bytes -> u32 -> u32 -> bool :=
-  | g first second -> group_leader g first = group_leader g second
-
 let note_kind : bytes -> call_kind -> u32 :=
   | g kind -> match kind with
-    | may_fail     -> note_status g
-    | calls_itself -> count_step g
-    | cannot_fail  -> 0
+    | may_fail    -> note_status g
+    | cannot_fail -> 0
 
 // The function being lowered has a step that may fail. The passes without output found
 // that before any call was written. If the last pass is the first to find it, a caller
@@ -56,9 +48,47 @@ let note_status : bytes -> u32 :=
       | _ -> add_flag g (load_word g 92 - 1) gives_status;
     match true with
       | _ when first = 0           -> 0
-      | _ when generation_typing g -> 0
+      | _ when generation_typing g -> fails_too g (load_word g 92 - 1) 0
       | _                          -> lacking g lacking_expression 0
   )
+
+// A function may fail after all. So may each one from this reader on that wrote a call of it
+// without a check, and all of those need another pass.
+let fails_too : bytes -> u32 -> u32 -> u32 :=
+  | g index reader -> match reader < declared_count g with
+    | false -> 0
+    | true  -> (
+      let _ := match mask_has (get (g, call_mark reader index)) called_unfailing with
+        | false -> 0
+        | true  -> (
+          let _ := mark_stale g reader;
+          match add_flag g reader gives_status with
+            | 0 -> 0
+            | _ -> fails_too g reader 0
+        );
+      fails_too g index (reader + 1)
+    )
+
+// Only the last pass writes the steps of a function that wait for its tasks or for another
+// turn, and each of them may fail. So such a function counts as one that does as soon as
+// all of them are known.
+let settle_waiting : bytes -> u32 -> u32 :=
+  | g index -> match index < declared_count g with
+    | false -> 0
+    | true  -> (
+      let flags := pause_flags g index;
+      let waits := match true with
+        | _ when mask_has flags pause_gives -> true
+        | _ when mask_has flags pause_keeps -> true
+        | _                                 -> mask_has flags pause_away;
+      let first := match waits with
+        | false -> 0
+        | true  -> add_flag g index gives_status;
+      let _ := match first with
+        | 0 -> 0
+        | _ -> fails_too g index 0;
+      settle_waiting g (index + 1)
+    )
 
 // How many steps with a check the lowering met. A match or a part that has none gives
 // no status either.
@@ -72,9 +102,8 @@ let close_call : bytes -> call_kind -> bool -> u32 -> u32 -> u32 :=
   | g kind direct status at -> match direct with
       | true  -> close_step g direct status at
       | false -> match kind with
-        | cannot_fail  -> emit_byte g 59
-        | may_fail     -> close_step g direct status at
-        | calls_itself -> close_step g direct status at
+        | cannot_fail -> emit_byte g 59
+        | may_fail    -> close_step g direct status at
 
 // Close a match or a part that began when so many steps were counted. A function that
 // pauses checks each for the status 3 too.
@@ -112,7 +141,7 @@ let step_into :
           | _ when keeps_call g b ty argument            -> false
           | _ -> live_entries g (top - count) 0 = 0;
         let direct := passes_pause g ends paused;
-        let kind   := kind_of_call g index named;
+        let kind   := kind_of_call g index;
         let _      := note_kind g kind;
         let late   := reads_late g (top - count) top;
         let form   := call_form g direct ty;

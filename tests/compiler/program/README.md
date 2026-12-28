@@ -177,6 +177,8 @@ Each of these changes makes the suite fail:
   that may leave.
 - A task that leaves although a call of it writes to a place around it or waits: at_home
   prints other numbers and counts more tasks.
+- A generator that finds only in the last pass that a function waits for its tasks, so that
+  its callers have no check for them: moved_task is an unsupported expression.
 - A generator that takes a write of a number for one of a whole input: written_numbers is
   an unsupported instance.
 - A program with tasks on other workers, with files or with other programs that does not
