@@ -141,18 +141,18 @@ A function on a type of numbers belongs into the module of that type, as
 | Module | Takes over | Today | Needs | Effect | Size |
 | --- | --- | --- | --- | --- | --- |
 | `iter` | Go `iter` | Library: [traversals of words](iter/README.md) | `parameters`, `dictionaries`, `closures`, `storage` | caller's | large |
-| `slice` | `bsearch` of `stdlib.h`, `lfind` of `search.h`, Go `slices` | Next dialect: [questions about items](next/slice.md), and `sort` and `search` of a [vec](next/vec.md). Library: [word slices](collections/README.md#fixed-storage) | `storage`, `views`, `closures` | none | medium |
+| `slice` | `bsearch` of `stdlib.h`, `lfind` of `search.h`, Go `slices` | Next dialect: [questions about items](next/slice.md), and `sort` and `search` of a [vec](next/vec.md) | `storage`, `views`, `closures` | none | medium |
 | `slice.sort` | `qsort` of `stdlib.h`, Go `sort`, `slices` | Next dialect: [`sort` and `sort_unstable`](next/vec.md) of a vec. Library: [sorted words](collections/README.md#words-in-order) | `storage`, `dictionaries` | caller's | medium |
-| `vec` | `realloc` of `stdlib.h`, Go `append` | Next dialect: [`search`, `sort`, `retain`, `remove` and twenty-four more](next/vec.md). Library: [fixed word vec](collections/README.md#fixed-storage) | `parameters`, `storage`, `views`. Growth also needs `destructors`, `failure`. | alloc for growth | large |
-| `deque` | Go `container/ring` | Next dialect: [pushes and pops at both ends, `at`, `rotate` and nine more](next/deque.md). Library: [word ring](collections/README.md#fixed-storage) | `storage`, `views` | alloc for growth | medium |
+| `vec` | `realloc` of `stdlib.h`, Go `append` | Next dialect: [`search`, `sort`, `retain`, `remove` and twenty-four more](next/vec.md) | `parameters`, `storage`, `views`. Growth also needs `destructors`, `failure`. | alloc for growth | large |
+| `deque` | Go `container/ring` | Next dialect: [pushes and pops at both ends, `at`, `rotate` and nine more](next/deque.md) | `storage`, `views` | alloc for growth | medium |
 | `heap` | Go `container/heap` | Next dialect: [`push`, `pop`, `push_pop`, `update` and six more](next/heap.md) | `storage`, `dictionaries` | alloc for growth | small |
 | `list` | `insque` of `search.h`, Go `container/list` | Next dialect: [`build`, `fold`, `look`, `map`, `sort` and fourteen more](next/list.md) | `storage`, `destructors` | alloc | medium |
 | `tree` | `tsearch` of `search.h`, C++ `std::set` and `std::map` | Next dialect: [`insert`, `remove`, `find`, `pop` and eight more](next/tree.md) | `storage`, `destructors` | alloc | medium |
 | `non_empty` | Haskell `Data.List.NonEmpty` | Next dialect: [`group`, `least`, `merge` and five more](next/non_empty.md) | `storage`, `destructors` | alloc | small |
 | `queue` | `STAILQ` of BSD `sys/queue.h`, Haskell `Data.Sequence` | Next dialect: [`push`, `pop`, `peek` and five more](next/queue.md) | `storage`, `destructors` | alloc | small |
-| `map` | `hsearch` and `tsearch` of `search.h`, Go `maps` | Next dialect: [`insert`, `remove`, `get` and four more](next/map.md), in the order of the keys, and [`hash_map`](next/hash_map.md) and [`sorted_map`](next/sorted_map.md), which change in place. Library: [sorted and hashed word maps](collections/README.md#ordered-maps-and-sets) | `parameters`, `dictionaries`, `storage`, `views` | alloc for growth | large |
-| `set` | none, Go uses maps | Next dialect: [`insert`, `remove`, `contains` and three more](next/map.md), and [`hash_set`](next/hash_map.md) and [`sorted_set`](next/sorted_map.md), which change in place. Library: [sorted word set](collections/README.md#ordered-maps-and-sets) | as `map` | alloc for growth | small |
-| `hash` | Go `hash`, `hash/fnv`, `hash/maphash` | Library: [a word hash](collections/README.md#ordered-maps-and-sets). Next dialect: [FNV-1a](checksum/README.md), [texts, numbers and parts](next/hash.md) | `integers`, `dictionaries`, `storage` | none | medium |
+| `map` | `hsearch` and `tsearch` of `search.h`, Go `maps` | Next dialect: [`insert`, `remove`, `get` and four more](next/map.md), in the order of the keys, and [`hash_map`](next/hash_map.md) and [`sorted_map`](next/sorted_map.md), which change in place | `parameters`, `dictionaries`, `storage`, `views` | alloc for growth | large |
+| `set` | none, Go uses maps | Next dialect: [`insert`, `remove`, `contains` and three more](next/map.md), and [`hash_set`](next/hash_map.md) and [`sorted_set`](next/sorted_map.md), which change in place | as `map` | alloc for growth | small |
+| `hash` | Go `hash`, `hash/fnv`, `hash/maphash` | Next dialect: [FNV-1a](checksum/README.md), [texts, numbers and parts](next/hash.md) | `integers`, `dictionaries`, `storage` | none | medium |
 | `intern` | Go `unique` | None | `storage`, `views` | alloc, state | small |
 
 ### Memory

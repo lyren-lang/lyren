@@ -66,7 +66,7 @@ joins before its own code.
 | [build](build/README.md) | The values of a `.config.lyr` |
 | [checksum](checksum/README.md) | CRC-32, Adler-32 and FNV-1a |
 | [cmp](cmp/README.md) | The order of words and texts |
-| [collections](collections/README.md) | Vecs, slices, deques, maps and sets of words, sorting |
+| [collections](collections/README.md) | Words side by side in a region, sorted and searched |
 | [compress](compress/README.md) | DEFLATE and the frames of zlib and gzip, reading and writing, with the fixed codes |
 | [core](core/) | The [words of the language](../.x/spec/17-library.md#declared-words), as `u32` and `some`, each with its type and a comment |
 | [doc](doc/README.md) | Document trees, Markdown, search, HTML and [markup checks](doc/markup.md) |

@@ -1,115 +1,23 @@
 # Collections
 
-Vecs, slices, deques, maps and sets of words. This package is
-`//std/collections`.
+The S0 package `//std/collections` has one library left, `words`, the
+module `env.std.collections.words`. Its suite is
+`lyr test //std/collections:words_spec`.
 
-| Library | Holds |
-| --- | --- |
-| `storage` | Vecs of fixed capacity and slices |
-| `deque` | A ring that grows and shrinks at both ends |
-| `ordered` | Maps and sets in key order |
-| `hashed` | A map with an explicit hash, which returns the results of `ordered` |
-| `words` | [Words in order](#words-in-order), the module `env.std.collections.words` |
+Programs of the full dialect take
+[env.std.vec, slice, deque, hash_map, sorted_map and sorted_set](../next/README.md)
+instead. The libraries `storage`, `deque`, `ordered` and `hashed` of this
+package went in [#4409](https://github.com/ubugeeei-prod/lyren/issues/4409),
+after the tests of those modules took the cases of their suite. The CLI suite
+keeps the fixed storage of `storage` for two programs, as
+[fixed_storage.lyr](../../.x/tests/operations/fixed_storage.lyr).
 
-Name each library whose functions or results a target uses, as in
-`external (package := "std/collections", name := "deque")`. Run
-`lyr test //std/collections:spec` to check the first four. The suite of
-`words` is `//std/collections:words_spec`.
-
-## Fixed storage
-
-[storage.lyr](storage.lyr) implements the vec and slice operations of
-[43-operations.md](../../.x/spec/43-operations.md#storage-text-and-services)
-for words in a caller's region. Nothing in it allocates, and no vec
-grows.
-
-| Operation | Contract | Result |
-| --- | --- | --- |
-| `vec_in region` | an empty vec: the length word, then size / 4 - 1 item slots | `vec_ready`, `region_too_small` below four bytes |
-| `try_push x v` | vec.try_push with fixed capacity | `pushed`, or `vec_full x` with the region unchanged |
-| `pop v` | vec.pop | `popped x`, `vec_empty` |
-| `slice_of region`, `vec_items v` | every whole word of a region, the items of a vec | `word_slice` |
-| `slice_get i s` | slice.get | `found_item x`, `index_outside` |
-| `split_at i s` | slice.split_at: the first i items and the rest, sharing the region | `split_into (prefix, suffix)`, `split_refused` past the end |
-
-A vec is its region: pushing and popping write the length word, so
-every copy of the vec sees the change, as a `mut vec` would. A
-slice is a start and a count over a region and copies nothing. S0
-cannot enforce exclusive access, so the disjointness of a split's prefix
-and suffix is a property of their ranges only. The
-[operations programs](../../.x/tests/operations/README.md) check
-operations_push and operations_split.
-
-[deque.lyr](deque.lyr) keeps a double-ended queue of words in a caller's
-region the same way: the index of the front item, the count, then a ring
-of size / 4 - 2 slots. `deque_in region` returns `deque_ready`, or
-`deque_too_small` below eight bytes. `push_back x d` and `push_front x d`
-return `deque_pushed`, or `deque_full x` with the region unchanged.
-`pop_front d`, deque.pop_front, and `pop_back d` return `deque_item x` or
-`deque_empty`. Every operation does a constant amount of work, and a
-deque of capacity zero is always full and empty, without dividing by its
-capacity. The [deque program](../../.x/tests/operations/README.md) checks
-the order of both ends across the end of the ring.
-
-## Ordered maps and sets
-
-[ordered.lyr](ordered.lyr) implements map.get, map.insert and
-set.contains of
-[43-operations.md](../../.x/spec/43-operations.md#storage-text-and-services)
-for word keys in a caller's region.
-Keys compare with word equality and unsigned order, a lawful total
-order, so there is no hash, key policy or entropy. The region holds the
-count, then the entries in increasing key order: a key and a value for
-an `ordered_map`, a key for an `ordered_set`.
-
-| Operation | Contract | Result |
-| --- | --- | --- |
-| `map_in region`, `set_in region` | an empty container with (size / 4 - 1) / 2 entries, or size / 4 - 1 keys | `map_ready`, `set_ready`, or `map_too_small`, `set_too_small` below four bytes |
-| `map_get k m` | map.get | `map_found v`, `map_missing` |
-| `map_insert k v m` | map.insert | `map_inserted`, `map_replaced previous`, or `map_full (k, v)` with the region unchanged |
-| `set_contains k s` | set.contains | bool |
-| `set_insert k s` | add a key | `set_added`, `set_present`, or `set_full k` |
-
-A lookup is a binary search over the sorted entries. An insert of a new
-key shifts the later entries up by one, so it moves at most the whole
-container. Replacing the value of a resident key keeps that key, returns
-the previous value and needs no room, so it succeeds in a full map. A
-new key that finds no room comes back with its value, and nothing is
-written. Words have no identity beyond their bits, so keeping the
-resident key and releasing the input key are not observable here. The
-[map program](../../.x/tests/operations/README.md) checks both containers
-and compares a 60-entry map with a table indexed by key.
-
-[hashed.lyr](hashed.lyr) keeps a `hashed_map` of word keys with an
-explicit hash and returns the `map_lookup` and `map_insertion` of
-ordered.lyr. `hashed_in hash region` takes a `word_hash`: `multiplicative
-m` sends a key to (key × m, wrapping) mod the slot count. Equal keys
-always hash alike, word equality is lawful, and nothing comes from
-entropy, so the hashed-collection requirements of 43-operations.md hold
-by construction. The region holds the count and (size / 4 - 1) / 3 slots
-of a used flag, a key and a value; it needs 16 bytes for one slot.
-`hashed_get` and `hashed_insert` probe linearly from the home slot and
-visit each slot at most once, so a full map refuses a new key with both
-inputs after one pass, while a resident key's value is still replaced.
-Nothing is removed, so a probe stops at the first unused slot. A
-multiplier of 0 puts every key in slot 0; lookups stay correct and cost
-up to one probe per entry.
-
-## What the suite leaves
-
-`lyr test --mutate //std/collections:spec` reports four
-[survivors](../../test/mutation.md#the-report), and none of them makes a
-difference:
-
-| Change | Why no case can notice it |
-| --- | --- |
-| `clear_slots` and `shift_up` return 1 at their end | Every caller drops the result |
-| `hashed_insert` marks a used slot with 2 | A probe asks only whether the mark is 0 |
-| `lower_bound` takes the lower third as its middle | The middle stays in the range, so the search gives the same place in more steps |
-
-A deque with room for one word is the only one that tells a front of 1
-from a front of 0, since `pop_front` reads the slot of the front without a
-remainder. The suite keeps such a deque for that reason.
+`words` stays until the tools that import it move to the full dialect:
+[evict.lyr](../../build/evict.lyr) of `lyren/build` and
+[build_model.lyr](../../../tests/build_model.lyr), which are tools in S0, the
+S0 modules [env.std.thread](../thread/README.md) and
+[regex](../regex/README.md), and the
+[programs of the workers](../../../tests/compiler/workers/README.md).
 
 ## Words in order
 
