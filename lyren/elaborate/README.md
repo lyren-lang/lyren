@@ -17,8 +17,9 @@ joins [clauses by pattern](declarations.md) and resolves scopes,
 `comptime`, [operations](host.md) and [handlers](handlers.md).
 It also moves [text patterns](guards.md#text-patterns) into guards, writes
 [templates](templates.md), [extractors](guards.md#extractors), chains of comparisons,
-[spreads](products.md#spreads) and [lazy inputs](calls.md#lazy-inputs) out and opens the
-scopes of [destructors for locals and inputs](declarations.md#destructors).
+[spreads](products.md#spreads), [lazy inputs](calls.md#lazy-inputs) and
+[typed quotations](quotes.md) out and opens the scopes of
+[destructors for locals and inputs](declarations.md#destructors).
 
 The checker comes in two units, since one does not fit the wide
 compiler's limits with room for more rules. The first checks scopes,
@@ -64,7 +65,8 @@ start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six of t
    [decided.lyr](decided.lyr) holds the type of a decision and of the name of a proof.
    [lengths.lyr](lengths.lyr) reads the index of an array or a `fin`: a number,
    or an input `n` of a declaration, and [carriers.lyr](carriers.lyr) the type that a
-   refinement selects from. [tags.lyr](tags.lyr) counts the states of a sum.
+   refinement selects from. [tags.lyr](tags.lyr) counts the states of a sum, and
+   [code_types.lyr](code_types.lyr) tells the type of [code](quotes.md).
 5. [nodes.lyr](nodes.lyr) reads numerals, patterns and records in a tree,
    which needs no type. [bindings.lyr](bindings.lyr) tells the metadata of an export
    from a constant.
@@ -205,7 +207,7 @@ start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six of t
     [product_regions.lyr](product_regions.lyr)
     and [raises.lyr](raises.lyr), in this order, reject a box or a vec that
     outlives its [arena](regions.md). The last one also checks `.await`.
-46. [constants.lyr](constants.lyr) checks `comptime e`, and
+46. [constants.lyr](constants.lyr) checks `comptime e` and `splice c`, and
     [indices.lyr](indices.lyr) computes the index of a type, binds
     `{n : nat}` and finds it from the arguments. [endpoints.lyr](endpoints.lyr)
     unfolds the calls in the [ends of a path](indices.md#endpoints-of-a-path).
@@ -248,7 +250,8 @@ proofs of a unit and gives it the verdict `internal` if they are in doubt.
    below the length, by its type or by a proof. It decides what becomes of a place
    without a proof.
 8. [spelling.lyr](spelling.lyr) spells the type of the declaration `target`, with
-   [spelled_sums.lyr](spelled_sums.lyr) for `(a | b)` and a decision.
+   [spelled_sums.lyr](spelled_sums.lyr) for `(a | b)` and a decision, and
+   [code_spelling.lyr](code_spelling.lyr) for the type of code.
 9. [extents.lyr](../compiler/layout/extents.lyr) does the arithmetic of
    layouts, and [layouts.lyr](layouts.lyr) walks the types that a source
    writes with it. The evaluator and the generator join both files too.
@@ -422,8 +425,8 @@ type parameters, sums, records and overload sets. [Results](results.md),
 [indexes](indices.md), [written usages](usages.md), [proofs as inputs](propositions.md),
 [characters](characters.md), [vecs](vecs.md), [arenas](regions.md),
 [atomic cells](atomics.md), [mutexes](mutexes.md), [raw pointers](pointers.md),
-[named operators](operators.md) and
-[values at build time](stages.md) have rules of their own.
+[named operators](operators.md), [values at build time](stages.md) and
+[typed quotations](quotes.md) have rules of their own.
 
 ### Bytes
 

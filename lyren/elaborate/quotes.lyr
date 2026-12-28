@@ -1,0 +1,209 @@
+// Code as a value, chapter 40. quote e is the code of e, whose type is expr t, and
+// splice c puts code in its place. The pass writes both out, so no later stage reads
+// the words. Code is a computation that waits, and to put it in a place is to run it
+// there:
+//
+//   let next : expr u32 -> expr u32 :=      (* -> u32) -> (* -> u32) :=
+//     | x -> quote (splice x + 1)             | x -> (| * -> (x) * + 1)
+//
+// Each name keeps the meaning that it has where the source writes it, as in any
+// function. So a local of a quotation never takes a name of the code that comes into it.
+//
+// The sign * stands for (), whose node has the fact stage_unit. The checker gives it a
+// type of its own, so nothing but quote makes code and nothing but splice runs it. The
+// parentheses around the code of a splice have the fact stage_code. phases.lyr counts
+// the stages by both, and constants.lyr asks that the code comes without an effect.
+//
+// Each word takes one argument. A declaration that uses one in any other way, or binds
+// it as a local, keeps all of them, and nothing has these names then. A module may
+// declare the name of a word, and there it is no word.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, put)
+
+let code_word := (
+  | word_expr
+  | word_quote
+  | word_splice
+  | word_other
+)
+
+// The word that a name is, if the module of the name has no declaration of that name.
+// The declarations of the unit start at first.
+let code_word_of : bytes -> u32 -> u32 -> code_word :=
+  | b first node -> (
+    let word := spelled_code b (spelling_name b node);
+    match word with
+      | word_other -> word_other
+      | _ -> match declares_alike b first node with
+        | true  -> word_other
+        | false -> word
+  )
+
+let spelled_code : bytes -> u32 -> code_word :=
+  | b name -> match true with
+    | _ when name = 0 -> word_other
+    | _ when spells b name (packed 101 120 112 114) 0   -> word_expr
+    | _ when spells b name (packed 113 117 111 116) 101 -> word_quote
+    | _ when spells b name (packed 115 112 108 105) (packed 99 101 0 0) -> word_splice
+    | _                                                                 -> word_other
+
+let declares_alike : bytes -> u32 -> u32 -> bool :=
+  | b declaration node -> match declaration with
+    | 0 -> false
+    | _ -> (
+      let bound := bound_pattern b declaration;
+      let same  := match node_kind b bound = tree_name with
+        | false -> false
+        | true  -> match name_module b bound = name_module b node with
+          | true  -> alike b bound (denoted_name b node)
+          | false -> false;
+      match same with
+        | true  -> true
+        | false -> declares_alike b (next_sibling b declaration) node
+    )
+
+let names_code : bytes -> u32 -> u32 -> bool :=
+  | b first node -> match node_kind b node with
+    | 1 -> match code_word_of b first node with
+      | word_other -> false
+      | _          -> true
+    | _ -> false
+
+let open_quotes : bytes -> u32 -> u32 -> u32 :=
+  | b unit last -> (
+    let first := first_child b unit;
+    match true with
+      | _ when opposite (mentions_code b first syntax_node_base last) -> 0
+      | _ -> (
+        let _ := open_quoted b first first;
+        measure_tree b unit
+      )
+  )
+
+let mentions_code : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b first node last -> match true with
+    | _ when opposite (node < last)  -> false
+    | _ when names_code b first node -> true
+    | _                              -> mentions_code b first (node + 20) last
+
+let open_quoted : bytes -> u32 -> u32 -> u32 :=
+  | b first declaration -> match declaration with
+    | 0 -> 0
+    | _ -> (
+      let _ := match stray_code b first (first_child b declaration) with
+        | true  -> 0
+        | false -> open_code b first (declaration + 12);
+      open_quoted b first (next_sibling b declaration)
+    )
+
+// Whether a word stands anywhere but in front of its one argument, in the node or in one
+// behind it.
+let stray_code : bytes -> u32 -> u32 -> bool :=
+  | b first node -> match node with
+    | 0 -> false
+    | _ -> match stray_inside b first node with
+      | true  -> true
+      | false -> stray_code b first (next_sibling b node)
+
+// The label of a field, as in p.quote and (quote := 4), is no word.
+let stray_inside : bytes -> u32 -> u32 -> bool :=
+  | b first node -> (
+    let head := first_child b node;
+    match node_kind b node with
+      | 1 -> names_code b first node
+      | 25 when node_kind b head = tree_name -> stray_code b first (next_sibling b head)
+      | 26 -> stray_inside b first head
+      | _  -> match applies_code b first node with
+        | true  -> stray_code b first (next_sibling b head)
+        | false -> stray_code b first head
+  )
+
+let applies_code : bytes -> u32 -> u32 -> bool :=
+  | b first node -> match node_kind b node with
+    | 7 when names_code b first (first_child b node) ->
+      match next_sibling b (first_child b node) with
+        | 0     -> false
+        | given -> next_sibling b given = 0
+    | _                                              -> false
+
+// Write out the words in the node that slot leads to and in those behind it, the inner
+// ones first.
+let open_code : bytes -> u32 -> u32 -> u32 :=
+  | b first slot -> (
+    let node := load_word b slot;
+    match node with
+      | 0 -> 0
+      | _ -> (
+        let _ := open_code b first (node + 12);
+        let _ := match applies_code b first node with
+          | true  -> open_word b first node (first_child b node)
+          | false -> 0;
+        open_code b first (node + 16)
+      )
+  )
+
+let open_word : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b first node name -> match tight b 4 (node_start b node) with
+    | true  -> 0
+    | false -> (
+      let given := next_sibling b name;
+      match code_word_of b first name with
+        | word_expr   -> write_code_type b node given
+        | word_quote  -> write_code b node given
+        | word_splice -> write_splice b node name given
+        | word_other  -> 0
+    )
+
+// The sign * at an offset.
+let code_unit_at : bytes -> u32 -> u32 :=
+  | b at -> (
+    let unit := new_node b tree_group 40 at at;
+    let _    := put (b, unit + 3, stage_unit);
+    unit
+  )
+
+// expr (a / e) becomes * -> a / e.
+let write_code_type : bytes -> u32 -> u32 -> u32 :=
+  | b node given -> (
+    let held  := input_place b given;
+    let right := match node_kind b held with
+      | 6 when node_detail b held = 47 -> held
+      | _                              -> given;
+    let unit := code_unit_at b (node_start b given);
+    let _    := store_word b (unit + 16) right;
+    let _    := put (b, node, tree_infix);
+    let _    := put (b, node + 1, 10);
+    hold b node unit
+  )
+
+// quote e becomes (| * -> e).
+let write_code : bytes -> u32 -> u32 -> u32 :=
+  | b node given -> (
+    let start    := node_start b node;
+    let end      := node_end   b node;
+    let input    := code_unit_at b start;
+    let patterns := new_node b tree_patterns 0 start start;
+    let clause   := new_node b tree_clause   0 start end;
+    let clauses  := new_node b tree_clauses  0 start end;
+    let _        := hold b patterns input;
+    let _        := store_word b (patterns + 16) given;
+    let _        := hold b clause  patterns;
+    let _        := hold b clauses clause;
+    let _        := put (b, node, tree_group);
+    let _        := put (b, node + 1, 40);
+    hold b node clauses
+  )
+
+// splice c becomes (c) *, where the parentheses take the node of the word.
+let write_splice : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b node name given -> (
+    let unit := code_unit_at b (node_end b node);
+    let _    := put (b, name, tree_group);
+    let _    := put (b, name + 1, 40);
+    let _    := put (b, name + 3, stage_code);
+    let _    := store_word b (name + 4) (node_start b given);
+    let _    := store_word b (name + 8) (node_end   b given);
+    let _    := store_word b (name + 16) unit;
+    hold b name given
+  )

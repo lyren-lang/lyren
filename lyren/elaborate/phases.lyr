@@ -13,7 +13,7 @@ let env.s0.mem.(bytes)
 // declaration once asks, and only in a unit that uses comptime.
 let stages_read : bytes -> bytes -> bool :=
   | e g -> match load_word g 28 with
-    | 0 -> 0 < load_word e 28
+    | 0 -> 0 < load_word e 28 + load_word e code_stage
     | _ -> false
 
 // How a binding came into scope, in its third word: as an input of a clause,
@@ -49,11 +49,19 @@ let walk_group : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e g node returned -> (
     let inner := first_child b node;
     let uses  := load_word e 28;
+    let stage := load_word e code_stage;
     match true with
       | _ when stage_mark b node = stage_value -> walk_stage b e g inner
+      | _ when node_fact b node = stage_code   -> (
+        let _ := store_word e code_stage (stage - 1);
+        let _ := walk b e g inner;
+        store_word e code_stage stage
+      )
       | _ when braced b node -> (
         let _ := store_word e 28 0;
+        let _ := store_word e code_stage 0;
         let _ := walk_children b e g inner;
+        let _ := store_word e code_stage stage;
         store_word e 28 uses
       )
       | _ -> (
@@ -61,6 +69,38 @@ let walk_group : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
         walk_children b e g inner
       )
   )
+
+// Code, chapter 40, is a clause that waits for the unit of code, see quotes.lyr. What it
+// holds runs one stage after the expression around it, and what computes the code of a
+// splice one stage before. The register counts the stages from stage_program on, and a
+// binding keeps the one that it was made in. It stays zero in a unit without code, and
+// so does the word of a binding there. The checker has other uses for both.
+let code_stage    := 108
+
+let stage_program := 1024
+
+let walk_quoted : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e g list -> (
+    let stage := load_word e code_stage;
+    let input := first_child b (first_child b (first_child b list));
+    match stage with
+      | 0 -> walk_set b e g list
+      | _ when node_fact b input = stage_unit -> (
+        let _ := store_word e code_stage (stage + 1);
+        let _ := walk_set b e g list;
+        store_word e code_stage stage
+      )
+      | _                                     -> walk_set b e g list
+  )
+
+// A binding comes with the stage of the expression that makes it.
+let keep_stage : bytes -> u32 -> u32 :=
+  | e index -> match index < binding_count e with
+    | true  -> store_word e (binding_row index + 12) (load_word e code_stage)
+    | false -> 0
+
+let bound_later : bytes -> u32 -> bool :=
+  | e index -> load_word e code_stage < load_word e (binding_row index + 12)
 
 let walk_stage : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e g expression -> (
@@ -76,7 +116,8 @@ let staged_name : bytes -> bytes -> bytes -> u32 -> u32 :=
     refer b e g node
   )
 
-// A name in comptime e that an outer input binds is unknown at build time.
+// A name that the program binds later than the code of a splice is computed has no value
+// there. A name in comptime e that an outer input binds is unknown at build time.
 // The value of an outer let or of an arm's name may be known, and that of a
 // comptime input is at each call, but no filter follows either yet. A
 // function with a comptime input that is not called, as in let g := f, would
@@ -90,8 +131,9 @@ let stage_name : bytes -> bytes -> u32 -> u32 :=
       | 0 when 0 < staged_inputs b e (find_declaration b e node) ->
         unsupported e missing_expression at
       | 0 -> 0
-      | _ when opposite (found < load_word e 24)      -> 0
       | _ when bound_as e (found - 1) = bound_as_type -> 0
+      | _ when bound_later e (found - 1)              -> reject_rule e rule_stage at
+      | _ when opposite (found < load_word e 24)      -> 0
       | _ when bound_as e (found - 1) = bound_at_run  -> reject_rule e rule_stage at
       | _ -> unsupported e missing_expression at
   )
@@ -258,9 +300,24 @@ let written_value : bytes -> u32 -> bool :=
 // which request K of the evaluator takes out of the tree that the generator
 // reads.
 let note_stages : bytes -> bytes -> u32 :=
-  | b e -> match has_stage b syntax_node_base with
-    | true  -> store_word e 28 1
-    | false -> 0
+  | b e -> (
+    let _ := match has_code b syntax_node_base with
+      | true  -> store_word e code_stage stage_program
+      | false -> 0;
+    match has_stage b syntax_node_base with
+      | true  -> store_word e 28 1
+      | false -> 0
+  )
+
+// The unit of code and the code of a splice are both parentheses.
+let has_code : bytes -> u32 -> bool :=
+  | b node -> match true with
+    | _ when opposite (node < load_word b 20) -> false
+    | _ when node_kind b node = tree_group    ->
+      match node_fact b node - stage_unit < 2 with
+        | true  -> true
+        | false -> has_code b (node + 20)
+    | _                                       -> has_code b (node + 20)
 
 let has_stage : bytes -> u32 -> bool :=
   | b node -> match true with

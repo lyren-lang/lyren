@@ -39,6 +39,39 @@ polymorphic body on an erased type.
 In particular, a program abstract over A cannot decide whether A was
 written using an alias. A syntax tool can inspect the submitted tokens.
 
+## Typed quotations
+
+`env.core.syntax` gives three words, each of which takes one argument.
+`expr t` is the type of code whose expression has the type `t`. `quote e` is
+the code of `e`, and nothing runs. `splice c` stands for the expression that
+`c` is the code of.
+
+```lyren
+let env.core.syntax.(expr, quote, splice)
+
+let power : u32 -> expr u32 -> expr u32 :=
+  | 0 _ -> quote 1
+  | n x -> quote (splice x * splice (power (n - 1) x))
+
+let cube : u32 -> u32 :=
+  | y -> splice (power 3 (quote y))
+```
+
+- `expr t` is a type of its own. Nothing but `quote` makes a value of it and
+  nothing but `splice` runs one. So a function `() -> t` is no code, and
+  `splice c` has the type `t` wherever it stands, also in another quotation.
+- Every name in a quotation means what it means where the source writes it.
+  A binding around a splice takes no name of the code that comes there, and
+  code finds no name of the place that it goes to.
+- `quote` puts its argument one stage later and `splice` one stage earlier
+  than the expression around it. A name bound at one stage has no value at an
+  earlier one, so in `| n -> splice (pick n)` it is rejected. At a later stage
+  code may hold it, under the rules of a function that captures it. Code that
+  gives an owner away may stand in one place only.
+- `expr (t / e)` is the type of code with the effects `e`. A quotation has
+  none of them, and a splice has all of them. What computes the code itself
+  comes without an effect, since a build does that.
+
 ## Expansion judgment
 
 1. Parse with [scoped syntax](03-syntax.md). Resolve a transformer and

@@ -137,6 +137,7 @@ Each of these modules is a file of [std/core](../../std/core/), as `env.core.num
 | `env.core.result` | `result`, `ok`, `err`, `inl`, `inr` |
 | `env.core.simd` | `simd`, `select_lanes` |
 | `env.core.sync` | `atomic`, `relaxed`, `acquire`, `release`, `acq_rel`, `seq_cst` |
+| `env.core.syntax` | `expr`, `quote`, `splice` |
 | `env.core.task` | `async`, `future`, `join`, `race`, `scope`, `fork` |
 | `env.core.text` | `string`, `str`, `bytes`, `char`, `template` |
 | `env.core.unit` | `unit`, `never` |
