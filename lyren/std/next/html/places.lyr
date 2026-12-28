@@ -9,15 +9,18 @@ let env.core.(
   option.(none, some),
   text.(str, string),
 )
-let env.std.(text, text.ascii, text.utf8)
+let env.std.(
+  option, text, text.ascii,
+  text.ascii.(class, lower_letter, upper_letter),
+  text.utf8,
+)
 
 // The names of elements and attributes have small letters here. That of an element that
 // ends starts with /, so no rule about an attribute fits it.
 let {pub} place := (
   // Between elements.
   | content
-  // In an element that holds no other, as title or script, with what may be the start of
-  // the tag that ends it.
+  // In an element that holds no other, as title or script, with its inside so far.
   | held      (string, string)
   // Behind <, in the name of an element, and between its attributes.
   | opened
@@ -32,6 +35,8 @@ let {pub} place := (
   | bare      string
   // Behind <! or <? with the text so far, which may start a comment.
   | declared  string
+  // Where what a browser reads depends on more than is known here, and it stays so.
+  | lost
 )
 
 // Where a text ends that begins at a place.
@@ -39,8 +44,9 @@ let {pub} behind : place -> str -> place / alloc, fail oom :=
   | at markup -> after (str.len markup) at markup
 
 let after : u32 -> place -> str -> place / alloc, fail oom :=
-  | 0 at _  -> at
-  | _ at "" -> at
+  | 0 at _   -> at
+  | _ at ""  -> at
+  | _ lost _ -> lost
   | n content markup -> (
     match text.cut "<" markup with
       | none           -> content
@@ -51,10 +57,18 @@ let after : u32 -> place -> str -> place / alloc, fail oom :=
       | none           -> valued (name, key, quote, "${so_far}${markup}")
       | some (_, rest) -> after (n - 1) (inside name) rest
   )
-  | n (held (name, read)) markup when text.equal (string.view read) "" -> (
+  | n (held (name, so_far)) markup -> (
     match text.cut "<" markup with
-      | none           -> held (name, read)
-      | some (_, rest) -> after (n - 1) (held (name, "<")) rest
+      | none -> held (name, "${so_far}${markup}")
+      | some (before, rest) -> (
+        let read := "${so_far}${before}";
+        match is_end_of (string.view name) rest with
+          | false -> after (n - 1) (held (name, "${read}<")) rest
+          | true  -> (
+            let there := behind_inside name (string.view read);
+            after (n - 1) there (behind_name rest)
+          )
+      )
   )
   | n (declared said) markup -> (
     match text.cut ">" markup with
@@ -67,17 +81,19 @@ let after : u32 -> place -> str -> place / alloc, fail oom :=
   )
 
 let step : place -> str -> place / alloc, fail oom :=
+  | at sign when is_blank sign -> next at " "
   | at sign -> (
-    let small := one_blank (ascii.lower sign);
+    let small := ascii.lower sign;
     next at (string.view small)
   )
 
-let one_blank : string -> string / alloc, fail oom :=
-  | sign -> match string.view sign with
-    | "\n" -> " "
-    | "\r" -> " "
-    | "\t" -> " "
-    | _    -> sign
+let is_blank : str -> bool :=
+  | " "     -> true
+  | "\n"    -> true
+  | "\r"    -> true
+  | "\t"    -> true
+  | "\u{c}" -> true
+  | _       -> false
 
 let next : place -> str -> place / alloc, fail oom :=
   | content _                 -> content
@@ -108,18 +124,21 @@ let next : place -> str -> place / alloc, fail oom :=
   | (bare name) " "              -> inside name
   | (bare name) ">"              -> entered name
   | (bare name) _                -> bare name
-  | (held (name, _))    "<"      -> held (name, "<")
-  | (held (name, read)) c        -> held_on name read c
   | at _ -> at
 
-// Only --> ends a comment.
+// Behind a >. In an SVG picture <![CDATA[ goes on, and elsewhere it ends here.
 let behind_end : string -> place / alloc, fail oom :=
-  | said -> (
-    let start := string.view said;
-    match text.starts "--" start ∧ ¬(text.ends "--" start) with
-      | true  -> declared "${said}>"
-      | false -> content
-  )
+  | said -> match text.drop_start "--" (string.view said) with
+    | some comment when ends_comment comment -> content
+    | some _ -> declared "${said}>"
+    | none when text.starts "[" (string.view said) -> lost
+    | none -> content
+
+// Also <!--> and <!---> are whole comments.
+let ends_comment : str -> bool :=
+  | ""      -> true
+  | "-"     -> true
+  | comment -> text.ends "--" comment ∨ text.ends "--!" comment
 
 let is_letter : str -> bool :=
   | sign -> "a" ≤ sign ∧ sign ≤ "z"
@@ -142,25 +161,40 @@ let entered : string -> place :=
     | "noembed"   -> held (name, "")
     | "noframes"  -> held (name, "")
     | "noscript"  -> held (name, "")
-    | "plaintext" -> held (name, "")
+    | "plaintext" -> lost
     | _           -> content
 
-// Only the tag that ends the element counts, as </style> or </style >.
-let held_on : string -> string -> str -> place / alloc, fail oom :=
-  | name read c -> (
-    let end  := "</${name}";
-    let more := "${read}${c}";
-    let same := text.equal (string.view read) (string.view end);
-    match text.starts (string.view more) (string.view end) with
-      | true -> held (name, more)
-      | false when same ∧ ends_name c -> in_tag "/${name}" c
-      | false -> held (name, "")
-  )
+// Whether a tag ends the element with a name, as </style> or </STYLE >. The tag starts
+// behind its < here.
+let is_end_of : str -> str -> bool :=
+  | name tag -> match text.drop_start "/" tag with
+    | none     -> false
+    | some tag -> (
+      let (said, more) := ascii.span in_name tag;
+      let (sign, _) := utf8.cut 1 more;
+      ascii.same said name ∧ ends_name sign
+    )
+
+let in_name : class -> bool :=
+  | upper_letter -> true
+  | lower_letter -> true
+  | _            -> false
 
 let ends_name : str -> bool :=
-  | " " -> true
-  | "/" -> true
-  | ">" -> true
-  | _   -> false
+  | "/"  -> true
+  | ">"  -> true
+  | sign -> is_blank sign
+
+// Behind the name in that tag. A script with <!-- in it may go on behind the tag.
+let behind_inside : string -> str -> place / alloc, fail oom :=
+  | name read when text.has "<!--" read ∧ text.equal (string.view name) "script" -> lost
+  | name _ -> inside "/${name}"
+
+let behind_name : str -> str :=
+  | tag -> (
+    let name := text.drop_start "/" tag |> option.or_value "";
+    let (_, more) := ascii.span in_name name;
+    more
+  )
 
 let env.module := env.std.html.places

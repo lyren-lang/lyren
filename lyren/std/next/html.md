@@ -89,9 +89,10 @@ What a hole can hold depends on its place, as a browser reads the page:
   `source`, `poster`, `action`, `formaction` and `cite`.
 - At every other place the page has the word `misplaced` and not the value. Such places
   are a script, a style sheet, a comment, `onclick`, `style`, the name of a tag and an
-  attribute without quotes.
+  attribute without quotes. In a `title` or a `textarea` a hole behind a `<` is one too.
 - A template that ends in a tag, a comment, a `title` or a script becomes `misplaced` as a
-  whole.
+  whole. So does one with `<![CDATA[`, with `<plaintext>` or with `<!--` in a script,
+  since a browser can read what follows in two ways.
 
 No library can refuse the fixed text of a template while it compiles yet. So a test should
 look at each page once.
