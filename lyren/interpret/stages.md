@@ -72,3 +72,23 @@ All of a unit's values together may take 1,000,000 of the 2,000,000 steps. No
 chapter gives a number. This one leaves `main` as many again and keeps the
 whole run within the native fuel. The other limits are shared with `main`,
 so a build that fills the value records leaves `main` fewer.
+
+## Owners that live on
+
+A program says nowhere where the file of `size (view (open 1))` ends. The checker finds
+the [expression](../elaborate/loans.md#owners-without-a-name) at whose end it goes, and
+the answers to request `E` have a row for it. [lasting.lyr](lasting.lyr) then changes the
+tree as if the program had a name for the file:
+
+```text
+let n := size (view (open 1));
+let n := (let t := open 1; size (view t));
+```
+
+The evaluator runs this tree, and request `K` writes it for the generator. So the scopes
+and the failures that both know do the rest. The name keeps the node of `open 1` and
+is spelled as the source from there to the end of the expression, so it hides no name of
+the program. A value that runs before the owner gets such a name too, in front of it.
+
+[next_coda](../coda/README.md) reads the tree as it was. It keeps what is made for a loan
+to the end of the scope and compiles no value whose drop prints.

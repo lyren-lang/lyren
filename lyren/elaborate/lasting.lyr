@@ -1,0 +1,348 @@
+// How long an owner without a name lives that a call borrows, chapter 26. The call
+// drops it, unless its result may keep a loan of it. Then it lives to the end of the
+// expression around the call, see lasting_ends.lyr, and only what stands inside may use
+// the loan.
+//
+// The row of such a loan has no elements, so the first two words keep the node of the
+// owner, or zero for one that no name could hold, and that expression, once somebody
+// asked: most_word before that and zero if there is none that would do.
+//
+// A use tells the later stages that the owner lives so long, as a row of the table of
+// resolutions: the node of the owner, no type and the expression plus one. The
+// addresses of nodes are multiples of four, so no declaration and no name looks like
+// that. The evaluator and the generator then read let t := owner; in front of the
+// expression, see lyren/interpret/lasting.lyr. Without a use the call drops the owner
+// as any other one.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let loan_owner : bytes -> u32 -> u32 :=
+  | e i -> load_word e (loan_row i + 8) / 4 * 4
+
+// The owner is lent through a letter, as in some (open 1), where only the call around
+// that shows that it is no value of the option. The first word is one more then. Say so
+// of the rows from i on that a call has got for the owner.
+let letter_owner : bytes -> u32 -> u32 -> u32 :=
+  | e i owner -> match i < loan_count e with
+    | false -> 0
+    | true  -> (
+      let _ := match loan_place e i = place_temporary with
+        | false -> 0
+        | true  -> match loan_owner e i = owner with
+          | true  -> store_word e (loan_row i + 8) (owner + 1)
+          | false -> 0;
+      letter_owner e (i + 1) owner
+    )
+
+let loan_ending : bytes -> u32 -> u32 :=
+  | e i -> load_word e (loan_row i + 12)
+
+// An owner that no place holds lives until the call that borrows it ends.
+// A projection lends a part of its receiver, for which project_field asks.
+let lend_temporary : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e argument lent -> (
+    let whole := lent_node b e argument;
+    let _     := lend_duty b e whole lent;
+    match type_kind e lent with
+      | _ when projects b whole              -> 0
+      | _ when node_kind b whole = tree_name -> 0
+      | 8  -> 0
+      | 9  -> 0
+      | 11 -> 0
+      | 28 -> 0
+      | _ when copies_shared e lent ->
+        add_loan e place_copied held_by_value loan_taken
+      | _ -> (
+        let owner := match plain_owner e lent with
+          | true  -> owner_node b argument whole
+          | false -> 0;
+        let part := elements (owner, most_word, whole_fields);
+        let held := hold_owner e lent;
+        held + lend_elements e place_temporary part held_by_value loan_taken
+      )
+  )
+
+let owner_node : bytes -> u32 -> u32 -> u32 :=
+  | b argument whole -> match node_kind b whole = tree_sequence with
+    | true  -> moved_node b argument
+    | false -> whole
+
+// Whether a let could hold the value and drop it where its scope ends, with no loan, no
+// duty and nothing to run then.
+let plain_owner : bytes -> u32 -> bool :=
+  | e ty -> match true with
+    | _ when opposite (loan_free e ty) -> false
+    | _ when may_owe e ty              -> false
+    | _ when has_duty e ty             -> false
+    | _ when opposite (free_of e ty a_function)     -> false
+    | _ when opposite (free_of e ty a_later_future) -> false
+    | _                                             -> free_of e ty a_bound_value
+
+// What becomes of the temporaries lent to a call. It has run and dropped them, and the
+// place says what became of each. Where its value may keep the loans, an owner may live
+// on. A call that waits for more arguments keeps its temporaries, but not one that an
+// earlier call left. For a call that borrows such an owner again it is a temporary as
+// any other.
+let owner_step := (
+  | drops_to u32
+  | leaves_owner
+  | waits_with
+  | lends_again
+)
+
+let turn_owners : bytes -> u32 -> owner_step -> u32 :=
+  | e i step -> match i < loan_count e with
+    | false -> 0
+    | true  -> (
+      let from := match step with
+        | lends_again -> place_lasting
+        | _           -> place_temporary;
+      let next := match step with
+        | drops_to place -> place
+        | lends_again    -> place_temporary
+        | leaves_owner   -> match loan_owner e i with
+          | 0 -> place_dropped
+          | _ -> place_lasting
+        | waits_with     -> match lent_again e i with
+          | true  -> place_lasting
+          | false -> place_temporary;
+      let _ := match loan_holder e i with
+        | 0 when loan_place e i = from -> store_half e (loan_row i) next
+        | _                            -> 0;
+      turn_owners e (i + 1) step
+    )
+
+// Whether the owner of row i lives on for a use, and a call borrows it again there.
+let lent_again : bytes -> u32 -> bool :=
+  | e i -> match loan_place e i with
+    | 0 -> loan_ending e i - 1 < most_word - 1
+    | _ -> false
+
+// Whether the holder has a loan from row i on whose owner is gone, or is once the
+// expression around its call has ended.
+let holds_dropped : bytes -> u32 -> u32 -> bool :=
+  | e i holder -> match i < loan_count e with
+    | false -> false
+    | true  -> match loan_holder e i = holder with
+      | false -> holds_dropped e (i + 1) holder
+      | true  -> match loan_place e i with
+        | _ when loan_place e i = place_dropped -> true
+        | _ when loan_place e i = place_lasting -> true
+        | _ when lent_again e i                 -> true
+        | _                                     -> holds_dropped e (i + 1) holder
+
+// What a use finds of the owners that a value has loans of: all of them, one that may
+// be gone, or one that is, and which.
+let owners_left := (
+  | owner_gone u32
+  | owner_doubtful
+  | owners_stay
+)
+
+// The same for a use at a node, which lets an owner live that can.
+let lost_at : bytes -> bytes -> u32 -> u32 -> u32 -> owners_left :=
+  | b e i holder node -> match i < loan_count e with
+      | false -> owners_stay
+      | true  -> match loan_holder e i = holder with
+        | false -> lost_at b e (i + 1) holder node
+        | true  -> match true with
+          | _ when loan_place e i = place_dropped -> owner_doubtful
+          | _ when lent_again e i                 -> owner_doubtful
+          | _ when opposite (loan_place e i = place_lasting) ->
+            lost_at b e (i + 1) holder node
+          | _ when lasts_at b e i node -> lost_at b e (i + 1) holder node
+          | _ when mask_has (loan_flags e i) loan_doubtful -> owner_doubtful
+          | _ when ends_before b (loan_ending e i) node -> owner_gone (loan_owner e i)
+          | _                                           -> owner_doubtful
+
+let lasts_at : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e i node -> (
+    let owner := loan_owner  e i;
+    let known := loan_ending e i;
+    let end   := match known = most_word with
+      | false -> known
+      | true  -> (
+        let found := end_around b e owner false;
+        let _     := store_word e (loan_row i + 12) found;
+        found
+      );
+    let lettered := load_word e (loan_row i + 8) % 4 = 1;
+    match true with
+      | _ when end = 0 -> false
+      | _ when opposite (stands_within b end node) -> false
+      | _ when told_row e owner 0 true             -> keep_ending b e owner end lettered
+      // What comes before the owner needs its rows first.
+      | _ when opposite (end_around b e owner true = end) -> false
+      | _ -> keep_ending b e owner end lettered
+  )
+
+// A drop that prints comes at the end of the expression around the call, also if
+// nothing uses the loan. So where a type has a destructor, an owner needs its row as
+// soon as the call has run, unless that expression is the call itself.
+let await_drops : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e i head -> match i < loan_count e with
+    | false -> 0
+    | true  -> (
+      let place := loan_place e i;
+      let ends  := match true with
+        | _ when 0 < loan_holder e i   -> false
+        | _ when place = place_dropped -> true
+        | _ when place = place_lasting -> opposite (lasts_at b e i head)
+        | _                            -> false;
+      // An owner that ends with its call, though the expression around may go on.
+      let _ := match ends with
+        | false -> 0
+        | true  -> match end_around b e head false with
+          | 0 -> loan_conflict e true (node_start b head)
+          | end when first_child b end = head -> 0
+          | _ -> loan_conflict e true (node_start b head);
+      await_drops b e (i + 1) head
+    )
+
+// Whether a node is a smaller part of an expression. One that the parse filter made may
+// have the span of the whole and stand around it.
+let stands_within : bytes -> u32 -> u32 -> bool :=
+  | b whole node -> (
+    let start := node_start b node;
+    let end   := node_end   b node;
+    match true with
+      | _ when start < node_start b whole -> false
+      | _ when node_end b whole < end     -> false
+      | _ -> end - start < node_end b whole - node_start b whole
+  )
+
+// Whether a node goes on behind an expression, or starts before it. Zero is no
+// expression.
+let ends_before : bytes -> u32 -> u32 -> bool :=
+  | b whole node -> match true with
+    | _ when whole = 0 -> false
+    | _ when node_end b whole < node_end b node -> true
+    | _ -> node_start b node < node_start b whole
+
+let refuse_brief : bytes -> bytes -> u32 -> u32 :=
+  | b e owner -> match flow_ended e with
+    | true  -> 0
+    | false -> reject_because e reason_brief 0 rule_ownership (node_start b owner)
+
+// A use of a value whose type keeps a loan of a dropped temporary. Nothing shows here
+// that the use stands where the owner may still live, so it is unsupported.
+let use_value : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e base ty at -> match true with
+    | _ when opposite (holds_dropped e base held_by_value) -> 0
+    | _ when loan_free e ty -> 0
+    | _                     -> loan_conflict e true at
+
+// A use at a node of the expression that the value is part of. at is where a verdict
+// points.
+let use_inside : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e base ty node at -> match true with
+    | _ when opposite (holds_dropped e base held_by_value) -> 0
+    | _ when loan_free e ty -> 0
+    | _ -> match lost_at b e base held_by_value node with
+      | owners_stay      -> 0
+      | owner_doubtful   -> loan_conflict e true at
+      | owner_gone owner -> refuse_brief b e owner
+
+// A match on a loan, or a pattern that opens one, reads what it lends. One on a value
+// that only holds a loan does not, see sees_dropped.
+let use_lent : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e base ty node -> match lends_value e ty with
+    | true  -> use_inside b e base ty node (node_start b node)
+    | false -> 0
+
+// A field or an element behind a loan is copied at once, so this is no use that an
+// owner has to wait for. One that can live on does all the same, and then the
+// generator, which drops what a call borrows before that copy, can read it too.
+let read_lent : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e base ty node -> (
+    let lends := match lends_value e ty with
+      | true  -> true
+      | false -> type_kind e (resolve e ty) = type_slice;
+    match lends with
+      | false -> 0
+      | true  -> match lost_at b e base held_by_value node with
+        | owners_stay -> 0
+        | _           -> 0
+  )
+
+let lends_value : bytes -> u32 -> bool :=
+  | e ty -> type_kind e (resolve e ty) - 8 < 2
+
+// The call that an argument goes to may keep it. A task or a future runs later, and
+// nothing tells what a function does with what it holds.
+let pass_value : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e base ty argument -> (
+    let at := node_start b argument;
+    match true with
+      | _ when opposite (holds_dropped e base held_by_value) -> 0
+      | _ when loan_free e ty -> 0
+      | _ when opposite (free_of e ty a_function)     -> loan_conflict e true at
+      | _ when opposite (free_of e ty a_later_future) -> loan_conflict e true at
+      | _ -> (
+        let _ := use_inside b e base ty argument at;
+        turn_owners e base lends_again
+      )
+  )
+
+// What use_stale finds added to the place in the text where such a name lost its owner.
+let lost_brief := 1073741824
+
+// Note where a name's rows start. A name whose value already lost a
+// temporary is stale from the start, and so is one that outlives the owner.
+let hold_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e index start at -> match start < loan_count e with
+      | false -> 0
+      | true  -> (
+        let _    := store_half e (binding_row index + 10) (start + 1);
+        let name := binding_name e index;
+        match lost_at b e start (index + 1) name with
+          | owners_stay    -> 0
+          | owner_doubtful -> make_stale e index loan_doubtful at
+          | owner_gone owner -> (
+            // The parse filter gives operands of a < b < c such names, which stand
+            // around the owner, see chains.lyr. No text has a let to change there.
+            let from  := node_start b name;
+            let place := node_start b owner;
+            match place - from < node_end b name - from with
+              | true  -> make_stale e index loan_doubtful at
+              | false -> make_stale e index 0 (place + lost_brief)
+          )
+      )
+
+// Bind the value whose rows start at base to a name.
+let hold_value : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e index value base -> (
+    let free := loan_free e (binding_type e index);
+    let _    := hold_function b e index value;
+    let _    := end_value e base (index + 1) (opposite free);
+    hold_from b e index base (node_start b value)
+  )
+
+// Whether what a body that runs later captured, from row i on, has a loan of an owner
+// that lives on. The body may run after that.
+let captures_lasting : bytes -> u32 -> bool :=
+  | e i -> match i < loan_count e with
+    | false -> false
+    | true  -> match loan_place e i = place_lasting with
+      | true  -> true
+      | false -> captures_lasting e (i + 1)
+
+// What a body gives has surely a loan of an owner that a call of the body borrowed.
+// Wherever that one ends, it is before the end of the body. One in front of the byte
+// start lives on.
+let leave_owners : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e i start -> match i < loan_count e with
+    | false -> 0
+    | true  -> (
+      let owner := loan_owner e i;
+      let stays := match true with
+        | _ when opposite (loan_place e i = place_lasting) -> true
+        | _ when 0 < loan_holder e i -> true
+        | _ when owner = 0           -> true
+        | _ when node_start b owner < start -> true
+        | _                                 -> mask_has (loan_flags e i) loan_doubtful;
+      match stays with
+        | true  -> leave_owners b e (i + 1) start
+        | false -> refuse_brief b e owner
+    )

@@ -378,6 +378,20 @@ from an edge of the control flow, never from the body of a callee.
   extended for a loan. The initializer of a top-level value is such a body too. The
   value itself and a [text literal](14-data.md#text-representations) live as long as the
   program.
+- **Owners without a name.** A value that owns something and has no name, as `open 1` in
+  `size (open 1)`, ends with the call that borrows it. If the type of the result may keep
+  a loan of it, as in `view (open 1)`, it lives to the end of the expression around the
+  call instead: the initializer of a `let`, the value of a write, a part of a sequence, a
+  guard, the right side of `∧` or `∨`, or the last expression of a body or an arm. The
+  innermost of these counts, so `log (name (open 1))` may show the name of that file.
+  Only the types decide this, not how the result is used. A constructor is such a call
+  too, as in `held (some (open 1))`. The subject of a match and the first state of a loop
+  are part of the expression, so the owner lasts through all arms and turns. An error is
+  what keeps the loan for longer: a name that is used later, as v after `let v := view
+  (open 1);`, the value of a body or an arm, and what `next` sends to another turn. A name
+  for the owner repairs that. Several such owners end in reverse order, and a failure in
+  the rest of the expression drops them on its way. See the
+  [cases](../tests/ownership/borrows/unnamed.lyr).
 - **Captures.** A function value [owns a place](28-computation.md) that its
   body consumes. What the body lends of that place before is then its own, so
   the value may leave the scope of the place. If the body only reads a part

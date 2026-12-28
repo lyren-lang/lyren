@@ -32,7 +32,7 @@ let coda_load_input : bytes -> bytes -> bytes -> (u32, u32) :=
         | 77   -> coda_load_for b e o target_mac
         | 73   -> coda_load_for b e o target_wasi
         | next -> (mode_program, coda_load_paged b e o next)
-      | 87 -> (mode_world, load_marked b e)
+      | 87 -> (mode_world, coda_load_marked_from b e (read 0))
       | _  -> (mode_library, coda_load_marked_from b e first)
   )
 
@@ -47,9 +47,13 @@ let coda_load_paged : bytes -> bytes -> bytes -> u32 -> u32 :=
     | 76 -> coda_load_marked_from b e 76
     | _  -> (
       let _ := store_word o out_req_pages_off next;
-      load_marked b e
+      coda_load_marked_from b e (read 0)
     )
 
+// An owner without a name may live to the end of the expression around its call, see
+// ../elaborate/lasting.lyr. lower_lent keeps it at least that long. Request K of
+// next_run writes it as a local, though, whose nodes have no types here, so such a tree
+// is refused.
 let coda_load_marked_from : bytes -> bytes -> u32 -> u32 :=
   | b e first -> (
     let header := alloc 32;
@@ -66,7 +70,8 @@ let coda_load_marked_from : bytes -> bytes -> u32 -> u32 :=
     let _     := read_image_bytes e elaborate_declaration_base (declaration_row count);
     let _     := store_word e 12 last;
     let _     := store_word e 36 count;
-    let _     := pass_bytes (load_word header 24 * 12 + load_word header 28 * 8);
+    let _     := pass_bytes (load_word header 24 * 12);
+    let owner := lasting_owner (load_word header 28) 0;
     let marks := read_image_word 0;
     let _     := match marked_arena_size < mark_base + marks with
       | true  -> write 256
@@ -74,8 +79,26 @@ let coda_load_marked_from : bytes -> bytes -> u32 -> u32 :=
     let root := load_tree b;
     match root with
       | 0 -> write 256
-      | _ -> root
+      | _ -> (
+        let _ := match true with
+          | _ when owner = 0 -> 0
+          | _ when node_kind b owner = tree_name -> unsupported e missing_expression
+            (node_start b owner)
+          | _                                    -> 0;
+        root
+      )
   )
+
+let lasting_owner : u32 -> u32 -> u32 :=
+  | count found -> match count with
+    | 0 -> found
+    | _ -> (
+      let node := read_image_word 0;
+      let word := read_image_word 0;
+      match word % 4 with
+        | 1 -> lasting_owner (count - 1) node
+        | _ -> lasting_owner (count - 1) found
+    )
 
 // Print a refusal verdict, including those that only this filter has.
 let coda_print_verdict : bytes -> u32 :=

@@ -181,9 +181,9 @@ $ printf G | cat - unit.image unit.table unit.solved | generate > program.lyr
 ```
 
 A unit whose group line ends in ` comptime` first goes through request `K` of the
-[evaluator](../interpret/stages.md), which puts the values of its `comptime` expressions
-into the image that both filters read. The collect filter refuses an image that still
-has one as an `unsupported expression`.
+[evaluator](../interpret/stages.md), which puts the values into the image that both
+filters read. Collect refuses one still there as an `unsupported expression`. `K` also
+names [owners that live on](../interpret/stages.md#owners-that-live-on) after a call.
 
 ```text
 $ printf K | cat - unit.image unit.solved | interpret > unit.staged

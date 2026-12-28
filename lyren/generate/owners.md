@@ -79,7 +79,9 @@ pattern or `p.x` names a loan of the part, which moves nowhere, and `f p.x` lend
 field of a local that owns `p`. A clause holds the value in the same way.
 
 A value made for the loan waits with that mark on its action. The caller drops it after
-the call, and if a later argument fails, before the failure goes on.
+the call, and if a later argument fails, before the failure goes on. One that has to live
+longer, as in `size (view (open 1))`, is a local by the time the generator sees it, see
+[owners that live on](../interpret/stages.md#owners-that-live-on).
 For a shared loan of a field such as `read (made ()).right x`, the argument
 starts at the field and the unwind action records its offset in the whole record.
 [RUN.UNIT.360](../.x/tests/evaluation/units/lent_parts.lyr) returns `2`. Check

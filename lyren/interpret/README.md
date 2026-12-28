@@ -122,7 +122,8 @@ these files in this order.
     test for a [feature of the processor](../elaborate/features.md) with `none`.
 33. [stages.lyr](stages.lyr) evaluates the `comptime` expressions before
     `main` and writes their values into a tree, see
-    [values at build time](stages.md).
+    [values at build time](stages.md). [lasting.lyr](lasting.lyr) writes a name for each
+    [owner that lives on](stages.md#owners-that-live-on) after its call.
 34. [extents.lyr](../compiler/layout/extents.lyr) and
     [layouts.lyr](../elaborate/layouts.lyr) compute the layout of a written
     type, and [queries.lyr](queries.lyr) answers `mem.size_of`,

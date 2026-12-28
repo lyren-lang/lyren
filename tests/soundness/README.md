@@ -224,6 +224,7 @@ attack now, and without them the checker accepts it:
 | `copyable` in [copying.lyr](../../lyren/elaborate/copying.lyr), for a text literal | `literal_copied_then_owned`, `literal_matched_then_owned` |
 | `end_calls` in [calls.lyr](../../lyren/elaborate/calls.lyr), for a function that holds a literal | `literal_held_then_owned` |
 | `lent_literal_type` in [places.lyr](../../lyren/elaborate/places.lyr) | `view_of_literal` |
+| `refuse_brief` in [lasting.lyr](../../lyren/elaborate/lasting.lyr), for an owner without a name | `loan_past_expression`, `loan_past_arm`, `loan_past_turn` and `loan_past_body` |
 | `keeps_kept` in [function_regions.lyr](../../lyren/elaborate/function_regions.lyr) | `partial_arms`, `partial_two`, `partial_field` |
 | `hand_notes` in [loanless.lyr](../../lyren/elaborate/loanless.lyr), for a type that is copied, kept or sent | `copied_box`, `state_any_loan`, `own_entry_owner` and the others with these names |
 | `keeps_neither` in [loanless.lyr](../../lyren/elaborate/loanless.lyr) | `callback_kept_function`, `callback_kept_function_value` |

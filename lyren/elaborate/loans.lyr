@@ -77,10 +77,13 @@ let loan_taken  := 1073741824
 
 let loan_inside := 2147483648
 
-// Three places that no binding names: a temporary owner that a call will
-// drop, one that a call has dropped and one that a value read out of it has
-// no loan of.
+// Four places that no binding names: a temporary owner that a call will
+// drop, one that a call has dropped, one that may live to the end of the
+// expression around that call, see lasting.lyr, and one that a value read out
+// of it has no loan of.
 let place_temporary := 0
+
+let place_lasting   := 65533
 
 let place_unused    := 65534
 
@@ -219,7 +222,7 @@ let place_lasts : bytes -> u32 -> bool :=
     | name_place n     -> n < binding_count e + 1
     | read_place n     -> n < binding_count e + 1
     | computed_place _ -> true
-    | no_place         -> place = place_dropped
+    | no_place         -> opposite (place = place_unused)
 
 // Another holder has the loan of row i too. It loses at once what the subject
 // of a match has lost.
@@ -392,46 +395,6 @@ let release_loan : bytes -> u32 -> bool -> u32 :=
       store_word e (loan_row i + 4) (with_flag (loan_flags e i) loan_doubtful)
     | false -> store_half e (loan_row i) place_unused
 
-// A call that has run dropped the temporaries lent to it. Give each of them
-// from row i on the place that says what became of it.
-let drop_temporaries : bytes -> u32 -> u32 -> u32 :=
-  | e i place -> match i < loan_count e with
-    | false -> 0
-    | true  -> (
-      let _ := match loan_place e i + loan_holder e i with
-        | 0 -> store_half e (loan_row i) place
-        | _ -> 0;
-      drop_temporaries e (i + 1) place
-    )
-
-// Whether the holder has a loan of a dropped temporary from row i on.
-let holds_dropped : bytes -> u32 -> u32 -> bool :=
-  | e i holder -> match i < loan_count e with
-    | false -> false
-    | true  -> match loan_place e i = place_dropped with
-      | false -> holds_dropped e (i + 1) holder
-      | true  -> match loan_holder e i = holder with
-        | true  -> true
-        | false -> holds_dropped e (i + 1) holder
-
-// No chapter says how long a temporary lent to a call lives, so using a
-// result of a type that keeps a loan of one is unsupported.
-let use_value : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e base ty at -> match true with
-    | _ when opposite (holds_dropped e base held_by_value) -> 0
-    | _ when loan_free e ty -> 0
-    | _                     -> loan_conflict e true at
-
-// A match on a loan, or a pattern that opens one, reads what it lends. One on a value
-// that only holds a loan does not, see sees_dropped.
-let use_lent : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e base ty at -> match lends_value e ty with
-    | true  -> use_value e base ty at
-    | false -> 0
-
-let lends_value : bytes -> u32 -> bool :=
-  | e ty -> type_kind e (resolve e ty) - 8 < 2
-
 // A loan in the way of a use, or a doubtful one. Nothing runs where a
 // failure has ended the flow.
 let loan_conflict : bytes -> bool -> u32 -> u32 :=
@@ -487,9 +450,17 @@ let use_held : bytes -> u32 -> u32 :=
   )
 
 let use_stale : bytes -> u32 -> u32 :=
-  | e index ->
-    loan_conflict e (opposite (mask_has (name_state e index) state_stale))
-      (load_word e (stale_row index))
+  | e index -> (
+    let at := load_word e (stale_row index);
+    match at < lost_brief with
+      | true  -> (
+        let doubtful := opposite (mask_has (name_state e index) state_stale);
+        loan_conflict e doubtful at
+      )
+      | false -> match flow_ended e with
+        | true  -> 0
+        | false -> reject_because e reason_brief 0 rule_ownership (at - lost_brief)
+  )
 
 // Whether dropping a value of this type may use a loan.
 let may_owe : bytes -> u32 -> bool :=
@@ -550,27 +521,6 @@ let copy_rows : bytes -> u32 -> u32 -> u32 -> u32 -> portion -> u32 :=
           | _                  -> copy_rows e (i + 1) stop from holder out
       )
 
-// Note where a name's rows start. A name whose value already lost a
-// temporary is stale from the start.
-let hold_from : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e index start at -> match start < loan_count e with
-    | false -> 0
-    | true  -> (
-      let _ := store_half e (binding_row index + 10) (start + 1);
-      match holds_dropped e start (index + 1) with
-        | true  -> make_stale e index loan_doubtful at
-        | false -> 0
-    )
-
-// Bind the value whose rows start at base to a name.
-let hold_value : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e index value base -> (
-    let free := loan_free e (binding_type e index);
-    let _    := hold_function b e index value;
-    let _    := end_value e base (index + 1) (opposite free);
-    hold_from e index base (node_start b value)
-  )
-
 // A value of type ty leaves the scope of the bindings from mark on. A loan
 // of a place among them would outlive it. One that a loan input stands for
 // lives on outside, but not the slot of that input.
@@ -601,16 +551,22 @@ let leave_from : bytes -> u32 -> u32 -> u32 -> u32 :=
       leave_from e (i + 1) mark at
     )
 
-// The value of a body leaves it, a clause's or a future's, whose names start
-// at mark. What the body computed ends there, so the value may keep no loan
-// of a temporary of it, and none of a name.
-let leave_body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e base mark ty at -> match loan_free e ty with
+// The value of a body leaves it, a clause's or a future's, whose names start at mark.
+// What the body computed ends there, so the value may keep no loan of a temporary of
+// it, and none of a name. from has the first row of its loans and two zeros. What a
+// node in a turn of a loop gives the next one may keep a loan of an owner that lives
+// around the arms of the loop. For that from has the byte where they start and the node.
+let leave_body : bytes -> bytes -> (u32, u32, u32) -> u32 -> u32 -> u32 -> u32 :=
+  | b e from mark ty at -> match loan_free e ty with
     | true  -> 0
     | false -> (
+      let (base, start, node) := from;
+      let _ := leave_owners b e base start;
       let _ := end_temporaries e base mark at;
       let _ := leave_from e base mark at;
-      use_value e base ty at
+      match node with
+        | 0 -> use_value e base ty at
+        | _ -> use_inside b e base ty node at
     )
 
 let end_temporaries : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -631,24 +587,6 @@ let end_temporaries : bytes -> u32 -> u32 -> u32 -> u32 :=
 // a function owns nothing, so it may go before what a call of it gave.
 let keeps_slot : bytes -> u32 -> bool :=
   | e place -> type_kind e (resolve e (binding_type e (place - 1))) - type_ref < 2
-
-// An owner that no place holds lives until the call that borrows it ends.
-// A projection lends a part of its receiver, for which project_field asks.
-let lend_temporary : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e argument lent -> (
-    let whole := lent_node b e argument;
-    let _     := lend_duty b e whole lent;
-    match type_kind e lent with
-      | _ when projects b whole              -> 0
-      | _ when node_kind b whole = tree_name -> 0
-      | 8  -> 0
-      | 9  -> 0
-      | 11 -> 0
-      | 28 -> 0
-      | _ when copies_shared e lent ->
-        add_loan e place_copied held_by_value loan_taken
-      | _ -> hold_owner e lent + add_loan e place_temporary held_by_value loan_taken
-  )
 
 // Keep the source offset plus one of the first number that a declaration lends
 // exclusively, or zero, see check_signature.

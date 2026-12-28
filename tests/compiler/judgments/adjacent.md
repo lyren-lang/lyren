@@ -102,7 +102,7 @@ The programs beside the scenarios of the [replay](README.md).
 | [decided_captured](cases/decided_captured.lyr) | decided_lent | A clause value keeps the loans that a decision in it takes, so moving their owner before its call is an ownership error. |
 | [decided_lent](cases/decided_lent.lyr) | decided_moves | A decision may lend a name exclusively. That ends a shared loan of it and moves nothing. |
 | [marked_owner](cases/marked_owner.lyr) | marked_temporary | The error may keep a loan of a local around the scope, which outlives the failure of `?`. |
-| [marked_temporary](cases/marked_temporary.lyr) | marked_owner | The error may keep a loan of a temporary that the call dropped, so `?` would raise it: unsupported, since no chapter says how long a temporary lives. |
+| [marked_temporary](cases/marked_temporary.lyr) | marked_owner | The error may keep a loan of a temporary that the call dropped, so `?` would raise it past the expression that ends the temporary: unsupported, since the checker does not follow such an owner into a failure. |
 | [parts_hidden](cases/parts_hidden.lyr) | given_function | The payload of a declared sum does not tell which of its parts holds which loan, so moving either owner before the last use of one part is unsupported. |
 | [given_function](cases/given_function.lyr) | parts_hidden | A function that a call gives may retain any loan that the called one retained: unsupported, since the type of a function does not tell. |
 | [decided](cases/decided.lyr) | less_equal | `decide_bool (u8 2 = 2)` is a truth value and runs to `true`. |

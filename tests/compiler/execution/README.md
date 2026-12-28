@@ -197,7 +197,7 @@ Each case changes one thing next to a row or another case.
 | [option_none](cases/option_none.lyr) | option_wide | `none`, typed by its function's result: `value none`. |
 | [loan_return](cases/loan_return.lyr) | view_subject | A function returns its `ref` input, and the loan is an argument again. Only the owner drops the handle. |
 | [loan_subject](cases/loan_subject.lyr) | loan_return | A returned loan as a match subject keeps its binder a view. |
-| [loan_temporary](cases/loan_temporary.lyr) | loan_return | A loan of a temporary outlives the callee's frame, which dropped it: `invalid 5` at the next argument. The checker reports the use unsupported. |
+| [loan_temporary](cases/loan_temporary.lyr) | loan_return | `main` drops a lent temporary at the end of the expression around the call that gives a loan of it. |
 | [loan_stored](cases/loan_stored.lyr) | loan_return | An option keeps a loan and drops nothing. |
 | [loan_cell](cases/loan_cell.lyr) | cell_view | `cell.set` writes through a returned loan of a cell. |
 | [capture_temporary](cases/capture_temporary.lyr) | capture_view | A clause value keeps a view of a lent temporary, which the callee's frame drops. |
@@ -373,7 +373,7 @@ Each case changes one thing next to a row or another case.
 | [bound_scope](cases/bound_scope.lyr) | bound_initializer | An inner `x` ends with its sequence, so the outer one is read after it: 6. |
 | [bound_failure](cases/bound_failure.lyr) | argument_failure | A failing initializer binds nothing, and `main` drops the local before it. |
 | [bound_loan](cases/bound_loan.lyr) | bound_value | A local that binds a loan views the handle, which its owner drops once. |
-| [bound_dangling](cases/bound_dangling.lyr) | bound_loan | A local that views a dropped temporary is `invalid 5` at its first use. The checker reports the use unsupported. |
+| [bound_dangling](cases/bound_dangling.lyr) | bound_loan | A local that views a dropped temporary is `invalid 5` at its first use. The checker rejects it. |
 | [stored_loan](cases/stored_loan.lyr) | bound_loan | `cell.set c (same h)` puts a loan of `h` into a local cell, so `shut h` before `look c` is rejected. |
 | [bound_opaque](cases/bound_opaque.lyr) | bound_dangling | `counter h` gives a `u32 -> u32`, whose type does not say whether it keeps `h`, so using it after `h` moved is unsupported. Run anyway, it completes. |
 | [failed_opaque](cases/failed_opaque.lyr) | bound_opaque | The payload `counter h` does not say whether it keeps `h`, which the failure drops, so it is unsupported. Run anyway, it completes. |

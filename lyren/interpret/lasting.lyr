@@ -1,0 +1,116 @@
+// The owners without a name that live to the end of the expression around the call that
+// borrows them, chapter 26. The checker writes each one among the resolutions as its
+// node and that expression plus one, see lyren/elaborate/lasting.lyr, and so each value
+// that runs before such an owner. The expression e becomes
+//
+//   (let t := owner; e)
+//
+// with the name where the owner stood, so nothing behind here knows of such owners. The
+// name keeps the node of the owner, as an answer about the place of an argument has it,
+// and e keeps its own. A name is the source from the owner to the end of e. No name of
+// the program has a space or a bracket in it, and of two such names in one scope the
+// later one is the shorter one. The pattern around it has no source, since a search for
+// the names of a pattern reads that.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The count of the rows, then the two nodes of each. A row that is done has no owner.
+let ending_rows_size := run_resolution_limit * 8 + 4
+
+let names_ending : u32 -> bool :=
+  | word -> word % 4 = 1
+
+let ending_row : u32 -> u32 :=
+  | i -> i * 8 + 4
+
+let note_ending : bytes -> u32 -> u32 -> u32 :=
+  | rows owner end -> (
+    let count := load_word rows 0;
+    let _     := store_word rows (ending_row count) owner;
+    let _     := store_word rows (ending_row count + 4) end;
+    store_word rows 0 (count + 1)
+  )
+
+let bind_owners : bytes -> bytes -> bytes -> u32 :=
+  | b v rows -> (
+    let first := first_ending b rows 0 0;
+    match first with
+      | _ when run_halted v -> 0
+      | 0 -> 0
+      | _ -> (
+        let row   := ending_row (first - 1);
+        let owner := load_word rows row;
+        let end   := load_word rows (row + 4);
+        let _     := bind_owner b v owner end (opens_ending rows end 0);
+        let _     := store_word rows row 0;
+        bind_owners b v rows
+      )
+  )
+
+// The row, counted from one, of the owner that runs first, or zero without one left.
+// One inside another runs before that.
+let first_ending : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b rows i found -> match i < load_word rows 0 with
+    | false -> found
+    | true  -> (
+      let owner := load_word rows (ending_row i);
+      let next  := match true with
+        | _ when owner = 0 -> found
+        | _ when found = 0 -> i + 1
+        | _ when ends_first b owner (load_word rows (ending_row (found - 1))) -> i + 1
+        | _                                                                   -> found;
+      first_ending b rows (i + 1) next
+    )
+
+let ends_first : bytes -> u32 -> u32 -> bool :=
+  | b left right -> match node_end b left = node_end b right with
+    | true  -> node_start b right < node_start b left
+    | false -> node_end   b left  < node_end   b right
+
+// Whether no owner that ends with the expression has a name yet.
+let opens_ending : bytes -> u32 -> u32 -> bool :=
+  | rows end i -> match i < load_word rows 0 with
+    | false -> true
+    | true  -> match load_word rows (ending_row i + 4) = end with
+      | false -> opens_ending rows end (i + 1)
+      | true  -> match load_word rows (ending_row i) with
+        | 0 -> false
+        | _ -> opens_ending rows end (i + 1)
+
+let bind_owner : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
+  | b v owner end opens -> (
+    let at   := node_start b owner;
+    let stop := node_end   b end;
+    let link := match opens with
+      | false -> link_to b end syntax_node_base
+      | true  -> (
+        let link     := link_to b end syntax_node_base;
+        let from     := node_start b end;
+        let sequence := new_record b v at tree_sequence from stop end;
+        let group    := new_record b v at (tree_group + 40 * 256) from stop sequence;
+        let _        := store_word b (group + 16) (next_sibling b end);
+        let _        := store_word b (end + 16) 0;
+        let _        := store_word b link group;
+        sequence + 12
+      );
+    let named    := tree_name + 256;
+    let past     := node_end b owner;
+    let value    := new_record b v at (load_word b owner) at past (first_child b owner);
+    let name     := new_record b v at named         at stop 0;
+    let patterns := new_record b v at tree_patterns at at   name;
+    let binding  := new_record b v at tree_binding  at past patterns;
+    let _        := store_word b (patterns + 16) value;
+    let _        := store_word b (binding  + 16) end;
+    let _        := store_word b link  binding;
+    let _        := store_word b owner named;
+    let _        := store_word b (owner + 8) stop;
+    store_word b (owner + 12) 0
+  )
+
+// The address of the word that leads to a node.
+let link_to : bytes -> u32 -> u32 -> u32 :=
+  | b node at -> match true with
+    | _ when first_child b at = node  -> at + 12
+    | _ when next_sibling b at = node -> at + 16
+    | _                               -> link_to b node (at + 20)

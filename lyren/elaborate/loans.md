@@ -1,6 +1,6 @@
 # Kept loans
 
-Eight files implement the part of
+Ten files implement the part of
 [borrow checking](../.x/spec/26-destruction.md#borrow-checking) that
 follows a loan past the call that took it. [loans.lyr](loans.lyr) keeps the
 table of loans, [uses.lyr](uses.lyr) tells which of them a use of a place
@@ -8,8 +8,10 @@ ends, [loan_types.lyr](loan_types.lyr) reads from the type of a callee which
 its result holds, [parts.lyr](parts.lyr) tells which part of a value a loan
 belongs to, [passing.lyr](passing.lyr) moves the loans of the arguments into
 the parts of a result, [stores.lyr](stores.lyr) tells which of them a call may
-put into a cell and [payloads.lyr](payloads.lyr) which its failure may carry, and
-[flow.lyr](flow.lyr) joins the states of names where paths meet.
+put into a cell and [payloads.lyr](payloads.lyr) which its failure may carry,
+[lasting.lyr](lasting.lyr) and [lasting_ends.lyr](lasting_ends.lyr) tell how long an
+[owner without a name](#owners-without-a-name) lives, and [flow.lyr](flow.lyr) joins the
+states of names where paths meet.
 [rules.md](rules.md) states the loans of one call.
 
 ## What keeps a loan
@@ -435,6 +437,49 @@ lends only what came in with `r`, so `a` may hold it. A text has no such name, s
 `text.split` gives its parts to callbacks that keep no part. They copy it, or the
 function calls `text.cut` itself.
 
+## Owners without a name
+
+In `size (view (open 1))` the file ends after `size`, and in `let v := view (open 1);`
+with that `let`, by [chapter 26](../.x/spec/26-destruction.md#borrow-checking). The later
+stages know nothing of loans, so the checker tells them which owners live on:
+
+1. A call that ends gives each owner that it borrowed the place `place_lasting`, if its
+   result may keep the loan. The row has the node of the owner.
+2. A use of the loan asks `lost_at`. `end_around` finds the expression where the owner
+   ends. If the use stands inside, the owner lives on. If it stands behind, that is the
+   error `brief`, which points at the owner. A body that gives such a loan and a turn that
+   sends one on are the same error.
+3. An owner that lives on gets a row among the resolutions of request `E`: its node, no
+   type and the expression plus one. Request `K` of the
+   [evaluator](../interpret/lasting.lyr) reads that as `let t := owner;` in front of the
+   expression, and the generator gets this tree. Coda keeps every such owner to the end
+   of its scope, which nobody can tell apart, since it takes no value whose drop prints.
+
+Without a use nobody notices when an owner ends, unless its drop prints. So in a unit with
+a destructor each such owner gets its row as soon as the call has run.
+
+The new `let` runs before the rest of the expression. So whatever stands in front of the
+owner has to run as before: a numeral, a name that does not change or what another call
+gives and a `let` can hold, which then gets a row too. `comes_before` tells. These uses
+stay unsupported:
+
+- one behind an operand for which the checker makes no name, as `xs[i]` in
+  `xs[i] + size (view (open 1))`
+- one of an owner that holds a loan or a function itself
+- one in a function, a future or a task that takes the loan with it, and one of a loan
+  that goes into a cell or a failure
+- one in an expression around which no `let` can stand, as a default or an element that
+  a proof is about
+- one inside an argument of a word that is no plain function, as in
+  `cell.set c (size (view (open 1)))`
+
+A field or an element behind the loan is copied at once, so `(view (open 1)).id` is no
+use that needs the row.
+
+Nothing that a body computed outlives it. So where a body surely gives a loan of an owner
+that ended with its call, that is rejected for ownership too, and a doubtful one is
+`unsupported region`.
+
 ## Open parts
 
 These uses are `unsupported region`, and never accepted.
@@ -448,20 +493,7 @@ These uses are `unsupported region`, and never accepted.
   loan without a region and the parameter stands for a type that may hold it, as in
   `with_handle (handle 1) view` for `with_handle : handle -> (ref handle -> b) -> b`.
   The spec refuses it.
-- How long a temporary that owns something lives once the call that borrowed
-  it has ended, as in `size (view (handle 1))`. A match on such a loan and
-  a pattern that looks through one are uses too, as in `match view (handle 1) with`. A
-  match on a value that only holds one looks at the value alone. So are the hole in
-  `"${string.view (f x)}"` and an operand of an order such as `<`, which read their
-  texts after the call has dropped the owner. Bind the owner to a name first, or let the
-  hole show it as `"${f x}"`. A number behind such a loan is copied at once, so
-  `count (made 1) + 1` works. A constructor counts
-  as such a call, as in `some (box 5)` where an `option (ref (box u32))` is expected.
-  So `take (some (box 5))` is refused too, although the box could live until `take` has
-  ended. Once a chapter says so, `end_call` in [passing.lyr](passing.lyr) can leave the
-  temporaries of a constructor to the call around it. A sure loan of a dropped temporary
-  that escapes a body cannot outlive it even then and is rejected for ownership, while
-  intra-body uses and doubtful loans stay `unsupported region`.
+- Some uses of an [owner without a name](#owners-without-a-name) after its call.
 - A call that may [store](#what-a-call-stores) a loan of a place of this
   computation in a cell of it, or one that no type tells about.
 - Some calls whose failure may [carry a loan](rules.md) of

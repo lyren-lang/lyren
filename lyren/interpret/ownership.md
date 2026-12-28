@@ -22,7 +22,9 @@ frame ends, in reverse order of acquisition, and a view never does.
   view. Any other argument moves, and the callee owns it. A temporary
   lent to such an input belongs to the callee's frame, which drops it as
   the call ends, while the input only lends it. So does the whole that a lent
-  [part of a temporary](#parts-of-temporaries) lies in. An implicit input such as
+  [part of a temporary](#parts-of-temporaries) lies in. If the result keeps the loan
+  and is used, the answers to request `E` name the expression at whose end the temporary
+  goes, and [lasting.lyr](lasting.lyr) binds it in front of that. An implicit input such as
   `{e : effect}` takes no argument and one in braces, as `{f := option}`, gives
   none, since effects and types are not values.
 - A type letter may stand for a loan. In `apply size h`, for `apply` of type

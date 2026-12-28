@@ -108,7 +108,9 @@ start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six of t
 13. [loan_types.lyr](loan_types.lyr) reads from the type of a callee which
     loans its result may keep.
 14. [loans.lyr](loans.lyr) keeps the [loans](loans.md) that values hold past
-    a call and marks the names whose loans the owner ended.
+    a call and marks the names whose loans the owner ended. [lasting.lyr](lasting.lyr)
+    lets an [owner without a name](loans.md#owners-without-a-name) live on after its call,
+    and [lasting_ends.lyr](lasting_ends.lyr) finds the expression at whose end it goes.
 15. [uses.lyr](uses.lyr) tells which loans a use of a place ends, and which a
     body that runs later captures. [usages.lyr](usages.lyr) and
     [erasure.lyr](erasure.lyr) count `x @ 0`, `x @ 1`, `x @ q` and erased inputs.
@@ -493,7 +495,8 @@ operation without its types, so with `+` the message asks for them without spell
 them. `no_dictionary` and `two_dictionaries` give the type of the dictionary that a call
 leaves out, `same_dictionary` that of a second canonical one, and `foreign_dictionary`
 that of one in a module that does not own it. `high` gives a type that stands in the
-place of a `{b : type 0}` and lives above it.
+place of a `{b : type 0}` and lives above it. `brief` is at an owner without a
+name that ends before a loan of it does, see [lasting.lyr](lasting.lyr).
 
 Two loans whose regions differ are spelled alike, so their types would say nothing.
 `apart` gives the names of the region that is wanted and of the one that was found, and

@@ -377,10 +377,9 @@ Static literals need no `rt_str_alloc` or runtime stores. A
    [closure](closures.lyr), [frame](frames.lyr), [P2](refs.lyr) and
    [instance](instances.lyr) regions, each `_pos` counts bytes from
    the start of its region. Add the region base to get an address in `f`.
-   The next region starts at the current base plus the region's byte
-   count. C0 evaluates [computed values](../.x/spec/s0/README.md#computed-values)
-   at each use. A local sum of table sizes lets the optimizer fold it
-   without following every table address back to the builder.
+   The next region starts at the current base plus the region's byte count. C0 evaluates
+   [computed values](../.x/spec/s0/README.md#computed-values) at each use. A local sum
+   of table sizes lets the optimizer fold it without following every table address.
 8. [wire2_code.lyr](wire2_code.lyr) renumbers their values and blocks in
    dominance-preserving emission order, and writes their bodies. Before that
    [wire2_unused.lyr](wire2_unused.lyr) takes out each instruction that only makes a value
@@ -397,7 +396,9 @@ Static literals need no `rt_str_alloc` or runtime stores. A
    that owns requests and moves out of an array refuses with `unsupported memory@<offset>`.
    A name that lost its value keeps its entry, since an assignment can fill the place again,
    also in one arm of a `match` only. `lower_lent` drops at the end of the scope what is
-   made for a loan. [owned_types.lyr](owned_types.lyr) finds the types that own,
+   made for a loan, also [an owner that ends
+   earlier](../elaborate/loans.md#owners-without-a-name), since no drop here prints.
+   [owned_types.lyr](owned_types.lyr) finds the types that own,
    [nodes.lyr](nodes.lyr) has the nodes of a [command](command.md#nodes) and
    [owner_cycles.lyr](owner_cycles.lyr) finds the types that hold themselves. Each
    declaration starts at most one search per module. Keep its answer in two bits. Every four
@@ -657,7 +658,7 @@ word per array](../../tests/compiler/coda/next/refusals.txt) still fails at the
 last read. [cell_snapshot_order](../../tests/compiler/coda/next/entry_array_programs.txt)
 checks which write the replacement sees through a pipe.
 
-[Suite 75](../../tests/compiler/coda/next/replay.lyr) verifies lowered modules
-with `//coda/graph:verify`, evaluates them with `//coda/graph:evaluate`, cross-checks them
-against the Lyren reference evaluator, compiles them to WebAssembly and Linux
-x86-64, optimizes them, and checks the `semantics_shift` negative control.
+[Suite 75](../../tests/compiler/coda/next/replay.lyr) verifies lowered modules with
+`//coda/graph:verify`, evaluates them with `//coda/graph:evaluate`, cross-checks them
+against the Lyren reference evaluator, compiles them to WebAssembly and Linux x86-64,
+optimizes them, and checks the `semantics_shift` negative control.
