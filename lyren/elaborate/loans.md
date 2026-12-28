@@ -415,7 +415,11 @@ These uses are `unsupported region`, and never accepted.
 - How long a temporary that owns something lives once the call that borrowed
   it has ended, as in `size (view (handle 1))`. A match on such a loan and
   a pattern that looks through one are uses too, as in `match view (handle 1) with`. A
-  match on a value that only holds one looks at the value alone. A constructor counts
+  match on a value that only holds one looks at the value alone. So are the hole in
+  `"${string.view (f x)}"` and an operand of an order such as `<`, which read their
+  texts after the call has dropped the owner. Bind the owner to a name first, or let the
+  hole show it as `"${f x}"`. A number behind such a loan is copied at once, so
+  `count (made 1) + 1` works. A constructor counts
   as such a call, as in `some (box 5)` where an `option (ref (box u32))` is expected.
   So `take (some (box 5))` is refused too, although the box could live until `take` has
   ended. Once a chapter says so, `end_call` in [passing.lyr](passing.lyr) can leave the
