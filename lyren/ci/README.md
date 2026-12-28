@@ -47,6 +47,12 @@ A log goes to standard output, and the last line with the names of the failed st
 standard error. Under `--ai` each `Run`, `Passed` and so on is a line of JSON, such as
 `{"task":"unit","passed":false,"ms":304}`.
 
+Each [child process](../cli/lanes.lyr) inherits the workspace plan and the
+memory already used by the [driver](../cli/memory.lyr). To reproduce a
+step that fails without output, start with a fresh checkout on Linux, run
+`./x boot` and then `"$(cat .work/boot-path)" ci --all --jobs 4`. Running
+the suite alone or reusing a built product can hide a memory limit.
+
 ## The history
 
 The file `lyr.ci` stands beside `.config.lyr` and belongs into the repository. A line has
