@@ -218,6 +218,11 @@ capture table to group candidates by arrow key.
 [`fn_candidates`](../tests/compiler/coda/next/closure_programs.txt) exercises
 collisions and partial applications added during the first pass.
 
+The [Coda vocabulary](../coda/graph/vocabulary.lyr) gives each instruction
+the byte offset of its operands. Endings keep their last list in the
+same table. [Suite 3](../tests/compiler/coda/graph/README.md#operand-places)
+checks both walks, including the separate reference of a `call_ref`.
+
 The [Coda passes](../coda/graph/README.md#optimize-a-module) now reuse
 dominating quotients and recognize two integer reductions. The `inputs`
 pass revisits the users of a changed value and keeps one argument from

@@ -23,7 +23,7 @@ of `coda/graph` and its seven programs.
 | [reader.lyr](reader.lyr), [parts.lyr](parts.lyr) | The text of a module into cells, and pieces that its imports take too |
 | [imports.lyr](imports.lyr), [boundary.lyr](boundary.lyr) | [Imports](imports.md) in the cells, and how they are read |
 | [types.lyr](types.lyr), [signatures.lyr](signatures.lyr) | The text of a type, and the number of each signature of a [reference](references.md) |
-| [code.lyr](code.lyr) | Steps through the cells |
+| [code.lyr](code.lyr) | Steps through the cells and [operand ranges](../../tests/compiler/coda/graph/README.md#operand-places) from the tables of vocabulary.lyr |
 | [dominators.lyr](dominators.lyr) | The block above each one, found in nearly linear time |
 | [flow.lyr](flow.lyr) | Blocks, their order and which ones dominate others. Below 64 blocks the walk records extra predecessors and back edges for each block. The general search uses the depth-first tree itself when every reachable edge starts in the subtree of its target's parent |
 | [homes.lyr](homes.lyr) | The block and the type of each value |

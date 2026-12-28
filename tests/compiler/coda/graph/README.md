@@ -216,6 +216,16 @@ case supplies a value from a sibling block and must give G1.
 what the verifier refuses, and says so before it says that a module is
 unsupported.
 
+## Operand places
+
+[operand_places.lyr](operand_places.lyr) checks both [walks](../../../../coda/graph/code.lyr)
+for every low byte and both parities of the type. It takes both ends of each
+operand range from the layout, independently of the instruction length table.
+Lists at offsets 2, 4 and 6 have one, three and four values, so their ends at
+6, 12 and 16 cannot agree by chance. A `call_ref` also reads its reference at
+offset 2. A shuffle skips sixteen bytes. Only the walk for endings should read
+their last lists.
+
 ## Runs
 
 [Suite 51](runs.lyr) reads [runs.txt](runs.txt). Each line is
