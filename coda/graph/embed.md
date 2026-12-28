@@ -86,6 +86,12 @@ and saves little time. So there the function gains only 3 for the call and 2 for
 that calls others costs 8 more, and it needs a cost of at most 8 or a product of cost and copies
 of at most 48. A function with a float or a vector among its inputs and results counts as in a loop, for
 its caller would have to write all others to memory.
+
+The module becomes WebAssembly and no lowerer sees it, so a function gets up to 128 blocks and not
+96. `move` puts whole chains of functions into one before that, and the search in the map of `cd`
+has 90 blocks then. With 96 there was no room for the 12 of the comparison of two keys, and that
+program took 6 to 9 % longer. 22 programs have 0.1 % more bytes with 128.
+
 ## Small modules
 
 `absorb` does the same with the limits for the weight, the blocks and the length of a
