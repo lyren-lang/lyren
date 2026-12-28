@@ -46,7 +46,9 @@ others there.
 A module has a literal of its own for each use. Where no instruction holds it and it takes
 two or more to make, [alike.lyr](alike.lyr) lets a later use in the same or a dominated block read the
 register of the first one. A function with a call keeps them apart, since the value would
-need a register that the function has to save. At most four literals of a function are shared.
+need a register that the function has to save. A call right in front of a `trap` does not
+count, because nothing is read after it, and so a lifted program that reports a failure
+that way still shares. At most four literals of a function are shared.
 
 A literal that a loop uses would still be made in every turn. So [early.lyr](early.lyr) first
 takes the outermost loops without a call. It moves a literal of each number to the end of the
