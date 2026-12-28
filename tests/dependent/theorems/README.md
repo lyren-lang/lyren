@@ -13,6 +13,7 @@ no translations. A comment gives the name in Lean where there is one.
 | [factors.lyr](factors.lyr) | irrational.lyr | Each number above 0 is the product of a list of primes, and any two such lists are permutations of each other |
 | [propositions.lyr](propositions.lyr) | path.lyr | A proposition is a set, and two that follow from each other are equal |
 | [excluded_middle.lyr](excluded_middle.lyr) | propositions.lyr | Proof by contradiction, with excluded middle as an input |
+| [bernstein.lyr](bernstein.lyr) | excluded_middle.lyr | With that input, two sets with a one-to-one function to each other have one that also reaches each element (Schröder and Bernstein) |
 | [small.lyr](small.lyr) | excluded_middle.lyr | With that input, each proposition of `type 1` has an equivalent one in `type 0` |
 | [quotient.lyr](quotient.lyr) | propositions.lyr | A quotient that is a set, and maps out of it that compute |
 | [trees.lyr](trees.lyr) | none | Two maps of a tree after each other are the map of both functions, where a node has a list of trees |
