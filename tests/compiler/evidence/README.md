@@ -481,6 +481,7 @@ last line:
 | `reject/rsa` | E38 at a key of RSA for any two primes, which may be the same one |
 | `reject/wilson` | E38 at the claim that each n + 1 divides n! + 1, also if it is no prime |
 | `reject/propositions` | E38 at `refl` for any two paths with the same ends |
+| `reject/yoneda` | E38 at an arrow from y to x for each transformation of the arrows into x to those into y |
 | `reject/excluded_middle` | E38 at a proof by contradiction for a type that is no proposition |
 | `reject/bernstein` | E38 at a bijection between two sets that have any functions to each other |
 | `reject/small` | E38 at the intersection of a set of sets in the universe of these sets |

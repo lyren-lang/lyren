@@ -17,6 +17,7 @@ no translations. A comment gives the name in Lean where there is one.
 | [wilson.lyr](wilson.lyr) | pigeonhole.lyr, fermat.lyr | `n + 1` is a prime if and only if it divides `n! + 1`, for `n` from 1 on (Wilson) |
 | [rsa.lyr](rsa.lyr) | chinese.lyr, fermat.lyr | For two different primes p and q, each e without a common factor with `(p - 1) * (q - 1)` has a d so that the powers e and d modulo `p * q` undo each other (RSA), and both sides of a key exchange get one key (Diffie and Hellman) |
 | [propositions.lyr](propositions.lyr) | path.lyr | A proposition is a set, and two that follow from each other are equal |
+| [yoneda.lyr](yoneda.lyr) | propositions.lyr | The transformations of the arrows into x to a presheaf f are the elements of `f x` (Yoneda). So the arrows into an object determine it, and a value is the same as a program in continuation-passing style |
 | [excluded_middle.lyr](excluded_middle.lyr) | propositions.lyr | Proof by contradiction, with excluded middle as an input |
 | [bernstein.lyr](bernstein.lyr) | excluded_middle.lyr | With that input, two sets with a one-to-one function to each other have one that also reaches each element (Schröder and Bernstein) |
 | [small.lyr](small.lyr) | excluded_middle.lyr | With that input, each proposition of `type 1` has an equivalent one in `type 0` |
@@ -48,6 +49,10 @@ puts a false claim from [reject](reject/), which must fail in its last line.
   proof `l` other than `i.1`. So lemmas of pigeonhole.lyr take the two apart.
 - **Universes.** A statement about all sets of a type lives one universe above them. Take
   a family with an index where that is enough, or excluded middle as in small.lyr.
+- **Categories.** In yoneda.lyr the arrows between two objects are a set, which holds for
+  each type of Lean. A functor to sets brings a proof of this too. The laws stand in a sum
+  with one alternative. A record of laws unfolds at each use of the category, and then the
+  proof does not fit the arena.
 - **Axioms.** There are none. A classical theorem takes `excluded_middle u` as an input,
   one for each universe that it needs.
 - **Quotients.** An alternative cannot end in a path between paths yet, see the
