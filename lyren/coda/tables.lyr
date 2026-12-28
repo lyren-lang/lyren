@@ -1,0 +1,130 @@
+// Arrays of numbers that a program lends. Their bytes are known before it runs, so they
+// stand among the texts of data.lyr, each with its length in front. A loan is an address
+// then, and nothing fills a place, see constants.lyr for all other constants.
+//
+// Only Program mode does this. A library has its texts in front of the bump heap and would
+// need one for its tables, too.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, put)
+
+// The word of a declaration in the table of places has this bit for a table, and behind it
+// the address once the first loan has put the bytes there. A place has 16 MiB at most.
+let table_bit := 2147483648
+
+// Whether the constant has a table instead of a place. Then the room for the texts grows by
+// its bytes, a word for their length and one more, which moves them to a multiple of 8. One
+// that finds no room there anymore gets a place.
+let table_gets_room : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e f index at -> match table_bytes b e f index at with
+    | 0     -> false
+    | count -> (
+      let room := fr_text_room f + data_record_size count + 4;
+      match data_pool_limit < room with
+        | true  -> false
+        | false -> (
+          let _ := store_word f fr_text_room_off room;
+          let _ := store_word f (fr_place_word index) table_bit;
+          true
+        )
+    )
+
+// The bytes of the array, or 0 if a word of it is not known or this is no array of numbers.
+let table_bytes : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f index at -> (
+    let value := unwrapped b (declaration_value e index);
+    match fr_is_prog f with
+      | false -> 0
+      | true  -> match node_kind b value = tree_array with
+        | false -> 0
+        | true  -> table_size b e (table_first b value) (table_element e index) at
+  )
+
+let table_size : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e first elem at -> match table_is_known b first with
+    | false -> 0
+    | true  -> match table_has_numbers e elem with
+      | false -> 0
+      | true  -> table_count b first 0 * coda_layout_size e elem at
+
+let table_element : bytes -> u32 -> u32 :=
+  | e index -> resolve e (type_first e (resolve e (declaration_type e index)))
+
+let table_has_numbers : bytes -> u32 -> bool :=
+  | e elem -> match coda_is_float e elem with
+    | true  -> true
+    | false -> coda_is_int e elem
+
+let table_first : bytes -> u32 -> u32 :=
+  | b value -> (
+    let inner := first_child b value;
+    match node_kind b inner = tree_tuple with
+      | true  -> first_child b inner
+      | false -> inner
+  )
+
+let table_is_known : bytes -> u32 -> bool :=
+  | b item -> match item with
+    | 0 -> true
+    | _ -> match numeral_node b item with
+      | false -> false
+      | true  -> table_is_known b (next_sibling b item)
+
+let table_count : bytes -> u32 -> u32 -> u32 :=
+  | b item count -> match item with
+    | 0 -> count
+    | _ -> table_count b (next_sibling b item) (count + 1)
+
+// The address of the first number of a table whose word this is. The bytes go behind the
+// last text, which may turn out to have the same ones.
+let table_address : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f index word at -> match word - table_bit with
+    | 0 -> (
+      let _     := table_align f;
+      let elem  := table_element e index;
+      let width := coda_layout_size e elem at;
+      let from  := data_buf_base + load_word f data_used_off + 4;
+      let item  := table_first b (unwrapped b (declaration_value e index));
+      let stop  := table_put b e f item elem width from at;
+      match elaborate_failed e with
+        | true  -> 0
+        | false -> (
+          let found := data_intern_string e f f from (stop - from) at + 4;
+          let _     := store_word f (fr_place_word index) (table_bit + found);
+          found
+        )
+    )
+    | address -> address
+
+// An empty text in front moves the numbers to a multiple of 8.
+let table_align : bytes -> u32 :=
+  | f -> (
+    let used := load_word f data_used_off;
+    match (data_base f + used) % 8 with
+      | 0 -> (
+        let _ := store_word f (data_buf_base + used) 0;
+        store_word f data_used_off (used + 4)
+      )
+      | _ -> 0
+  )
+
+let table_put :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f item elem width to at -> match item with
+    | 0 -> to
+    | _ when elaborate_failed e -> to
+    | _ -> (
+      let (low, high) := numeral_words b e f item elem at;
+      let _ := match width with
+        | 1 -> put (f, to, low % 256)
+        | 2 -> (
+          let _ := put (f, to, low % 256);
+          put (f, to + 1, low / 256 % 256)
+        )
+        | 4 -> store_word f to low
+        | _ -> (
+          let _ := store_word f to low;
+          store_word f (to + 4) high
+        );
+      table_put b e f (next_sibling b item) elem width (to + width) at
+    )
