@@ -14,7 +14,7 @@ source. The compiler and optimizer read the resulting `.cw` files directly.
 | `full.coda` | [abreast](../../tests/compiler/coda/graph/modules/abreast.coda) with 65,536 pages instead of one: `clear(-4, 8, 1)` must return 2021960035 before and after `abreast`. The first word is at the end of memory and the next seven wrap to zero. |
 
 [inputs.sha256](inputs.sha256) pins the canonical bytes from the **old** inputs.
-At `e96853f79`, run [convert](../../coda/graph/wire.md#the-way-back) on the
+At `e96853f79`, run `//coda/graph:convert` of that commit on the
 polynomial example, its `mul` → `add` mutation, the module built by
 `start_isolated_memory` and the entire `abreast` module with its memory raised
 from 1 to 65536. Keep all the functions and data, even though only `clear` runs.

@@ -3,14 +3,10 @@
 [Coda graphs](README.md) · [Binary format](../.x/spec/wire-v2-binary.md) ·
 [Records](../.x/spec/wire-v2-records.md) · [Suites 85 and 86](../../tests/compiler/coda/wire/README.md)
 
-Every tool takes a `.cw` module. A tool that reads one also takes a module of
-[Wire v1](wire-v1.md) in the same place of its input. [reader.lyr](reader.lyr) looks at the
-first byte: 0x43 begins a module of Wire v2. These files then write the cells that a text
-of Wire v1 would give, and
-[check.lyr](check.lyr) decides about both. `optimize` and `narrow` answer in the format of
-their input, and `convert` [translates](#the-way-back) from one to the other.
-[`coda_dis`](dis.md) prints a module of either format as the text of Wire v2, and
-[`coda_asm`](asm.md) makes a `.cw` module of that.
+Every tool takes a `.cw` module, and `optimize` and `narrow` [write](#the-way-back) one.
+These files write the cells of its graph, and [check.lyr](check.lyr) decides about them.
+[`coda_dis`](dis.md) prints a module as the text of Wire v2, and [`coda_asm`](asm.md) makes a
+`.cw` module of that.
 
 Reader and writer take F0, F1, P2, M2, the flat atomic forms, `spawn` with
 `join`, [`wait` and `wake`](threads.md#sleep), F5, [F2](#owned-memory) and
@@ -44,7 +40,6 @@ These files write a module, and use the numbers and orders of the reader:
 
 | File | Contents |
 | --- | --- |
-| [format.lyr](format.lyr) | The format that a graph came in |
 | [wire_writer.lyr](wire_writer.lyr) | The order of writing, the header and the directory |
 | [wire_gather.lyr](wire_gather.lyr) | What a module uses: its strings, types and constants |
 | [wire_layout.lyr](wire_layout.lyr) | The order of the blocks and the numbers of the values |
@@ -117,14 +112,11 @@ as in `n * 16 + places.blocks`. C0 copies that one, too.
 - Name n of the graph is function n of the module, with the imports first. A text numbers a
   name where it stands first. So a lowerer that goes by these numbers can order code in
   another way, such as the far jumps of an island of riscv64.
-- A type stands once in the module, so `verify` takes signatures whose text in Wire v1 would
-  be far too long. `signatures.find_weights` finds how long. A tool that prints Wire v1 asks
-  for it before it counts its work, and then says `unsupported size`.
-- Wire v2 calls a feature by the name of the processor in Lyren, `x64.avx2`. In the graph and
-  in Wire v1 the same one is `x86_64.avx2`.
-- `wait` and `wake` have no words in Wire v1. In the graph they are operations 135 and 136,
-  their numbers in Wire v2, and have the cells of an [atomic form](atomics.md#in-the-cells).
-  `convert` answers `unsupported instruction` for a module with one of them.
+- A type stands once in the module and in the graph, however often a signature names it.
+- Wire v2 calls a feature by the name of the processor in Lyren, `x64.avx2`. The
+  [request](README.md#run-a-module) of `evaluate` calls the same one `x86_64.avx2`.
+- In the graph `wait` and `wake` are operations 135 and 136, their numbers in Wire v2, and
+  have the cells of an [atomic form](atomics.md#in-the-cells).
 - The names of values and blocks have no place in the graph. The reader checks them and
   leaves them out, so [a printer](dis.md) has to keep them itself.
 - A block has to stand behind those that dominate it. The first check of a function refuses
@@ -136,9 +128,7 @@ as in `n * 16 + places.blocks`. C0 copies that one, too.
 The compilers for WebAssembly write a literal where an operand takes it. If that needs more
 bytes than a local, all literals of a function with the same type and bits share one, which
 gets its value at the start of the function. [locals.lyr](locals.lyr) counts the uses of a
-constant and not its literals. So a module takes the same number of bytes from both formats.
-Most have the same bytes, too. Only the numbers of locals differ if the writer has put the
-blocks in [another order](#the-way-back).
+constant and not its literals.
 
 [Locals](locals.lyr) and [globals](pool.lyr) use the same
 [literal length](constants.lyr), including the opcode. An integer
@@ -155,31 +145,28 @@ compares this calculation with the [encoder](binary.lyr).
 
 ## The way back
 
+`optimize` and `narrow` write the graph as a module again, and `coda_asm` writes the one that
+it has read from a text. A module has one form in Wire v2. So what comes from there and did
+not change comes back with the same bytes, but for the optional names, which the graph
+[does not keep](#the-graph-of-a-module):
+
 ```sh
-lyr build //coda/graph:convert --profile release
 lyr build //coda/graph:coda_asm --profile release
+lyr build //coda/graph:optimize --profile release
 P=.work/release/coda+graph
 "$P/coda_asm" < coda/examples/sum.coda > .work/sum.cw
-"$P/convert" < .work/sum.cw > .work/sum.json
-"$P/convert" < .work/sum.json | cmp - .work/sum.cw
+{ echo write; cat .work/sum.cw; } | "$P/optimize" | cmp - .work/sum.cw
 ```
 
-The first `convert` writes Wire v1, and the last line is silent.
+The last line is silent. A graph that a pass has changed can say more than a module, and
+these two go:
 
-`convert` verifies the module, so a refusal is the same line as that of `verify`. A module
-has one form in Wire v2. What comes from there comes back from Wire v1 with the same bytes,
-but for the optional names, which the graph [does not keep](#the-graph-of-a-module). The
-text of Wire v1 comes back with the same bytes too if it has the layout of the printer and
-these two hold:
-
-- Each literal has one use and stands right in front of it, in the order of the operands.
-  Wire v2 has no instruction for a literal, only operands. So one that nothing uses is not
-  in the module, one with three uses comes back three times, and one that stands further up
-  comes back at its use. Results, effects and traps are the same, but a run in Wire v2 has
-  fewer steps, since `const` is one in Wire v1.
-- No block stands in front of one that dominates it. Wire v1 allows it if no operand asks
-  for the other order. The writer takes the blocks in their order and puts those that
-  dominate one, and have no place yet, right in front of it.
+- Wire v2 has no instruction for a literal, only operands. So one that nothing uses is not
+  in the module, and one with three uses comes back three times. Results, effects and traps
+  are the same.
+- No block of a module stands in front of one that dominates it. The writer takes the
+  blocks of the graph in their order and puts those that dominate one, and have no place
+  yet, right in front of it.
 
 The [writer](wire_layout.lyr) numbers values in both orders together
 until it finds a block whose immediate dominator stands later. Before
@@ -191,19 +178,9 @@ the first value of each in graph order, then numbers the values in
 module order. The two counts can already differ where the walks part,
 since a literal has a number only in the graph.
 
-A module with owned memory has some more forms in the text that Wire v2 writes in one way:
-
-- The grants of a state come back in the order of their numbers, and a grant that stands
-  there twice comes back once.
-- An amount in the input of a block can name a literal, which is no value in Wire v2. It
-  comes back as the number of bytes: `["at",["val",2],8]` with a literal 3 is 24.
-- A state without a grant comes back as `["state"]`. In a block `"state"` stands for one
-  with any grants.
-
-Wire v1 has no words for [trees](roots.md), so only `coda_asm` writes them.
-
-[written.txt](../../tests/compiler/coda/wire/written.txt) says for each example in Wire v1
-whether it comes back as it was.
+A [text](asm.md#owned-memory) with owned memory has some more forms that Wire v2 writes in
+one way. The grants of a state stand in the order of their numbers, and a grant that a text
+has twice stands there once.
 
 The writer uses the graph up: it leaves the number of each literal in its cells. It has read
 the whole graph before the first byte goes out, so an answer from below stands alone. It
@@ -314,7 +291,7 @@ These lines are no verdict about a module:
 
 | Answer | Reason |
 | --- | --- |
-| `unsupported profile` | The module has a [volatile access](owned.md#shared-grants). Also a module with [F4](roots.md) for each tool but `verify`, `evaluate` and `coda_dis`, and one with F2 in which the reader has found no fault, for each tool but [`verify`](owned.md), `evaluate`, `convert` and `coda_dis` |
+| `unsupported profile` | The module has a [volatile access](owned.md#shared-grants). Also a module with [F4](roots.md) for each tool but `verify`, `evaluate` and `coda_dis`, and one with F2 in which the reader has found no fault, for each tool but [`verify`](owned.md), `evaluate` and `coda_dis` |
 | `unsupported feature` | A feature with a right name that the graph does not have |
 | `unsupported export` | An export for C. The graph has no such form |
 | `unsupported import` | A service for the environment, or a name for WebAssembly with other characters than printable ASCII without `"` and `\` |
@@ -332,21 +309,19 @@ The bits of the header have to be exact: each profile that the module needs and 
 
 The reader takes [F2](../.x/spec/types.md#31-grants-in-a-type), also in
 [imports](imports.md#owned-memory). It checks the tables, the bodies, the profiles and the
-flags, and writes the same cells as for the [text of Wire v1](owned.md). `verify`,
-`convert` and `coda_dis` then check the rules of the graph and those of ownership.
-`convert` [writes](#the-way-back) the module in the other format and `coda_dis` prints its
-[text](dis.md#owned-memory). Every other tool ends with `unsupported profile` once the
+flags, and writes the [cells](owned.md#files). `verify` and `coda_dis` then check the rules
+of the graph and those of ownership, and `coda_dis` prints its [text](dis.md#owned-memory). Every other tool ends with `unsupported profile` once the
 reader has found no fault. [owned_types.lyr](owned_types.lyr) has the form of the types and
 [owned_code.lyr](owned_code.lyr) that of the instructions and endings. The types stand at
 the end of the room for code, and `unsupported size` says that the code has reached them.
 
 The [records](../.x/spec/wire-v2-records.md#types-and-grants) say what an entry is. For
-what they leave open the reader takes the rules of Wire v1 where that has one:
+what they leave open the reader has these rules:
 
 | Rule | Reason |
 | --- | --- |
-| An input of the function has a place in results alone, and a value of a function in no entry | The same there |
-| An amount is at most 2147483647, and a scale is at least 1 | The same there |
+| An input of the function has a place in results alone, and a value of a function in no entry | No operand of the graph names the other one |
+| An amount is at most 2147483647, and a scale is at least 1 | The graph keeps both in a signed word |
 | `own` and `state` without their parts stand in no entry | Only the inputs of a block [can leave them out](../.x/spec/types.md#31-grants-in-a-type) |
 | An input of a block that spells out an owner or a state names a value in front of the block, else D8 | Any other one [stands in the table](../.x/spec/wire-v2-records.md#blocks-and-operands) |
 | A size or an alignment of 2^31 or more is `unsupported size` | As for `spend` |

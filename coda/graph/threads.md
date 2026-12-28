@@ -70,9 +70,8 @@ so it need not turn in a loop:
   thread did, as with an `ald` that acquires. A 0 does not say that the word is
   another one now, so the program looks again.
 - Neither one starts a thread, so a module with them can have `spend`.
-- [Wire v1](wire-v1.md) has no words for them, so `convert` answers
-  `unsupported instruction` for a module with one, and so do the
-  [other tools](#the-other-tools) that have no threads.
+- The [other tools](#the-other-tools) that have no threads answer
+  `unsupported instruction` for a module with one.
 
 The function `worker` in
 [waits.coda](../../tests/compiler/coda/wire/text/waits.coda) takes a lock with

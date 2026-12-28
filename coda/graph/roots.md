@@ -12,7 +12,7 @@ pointer or nothing, and owns nothing.
 `verify` reads both from a `.cw` module and decides whether it is valid, and
 [`evaluate`](#in-the-interpreter) runs it. [`coda_dis`](#in-the-text) prints it as text and
 `coda_asm` makes the module of that. Every other tool answers `unsupported profile`, which is
-no verdict. Wire v1 has no words for these forms, so `convert` is one of these.
+no verdict.
 
 | Operation | Takes | Gives |
 | --- | --- | --- |

@@ -26,8 +26,8 @@ stays the same with and without the log.
 
 No line shows what `are_plain` in [memo.lyr](../../../../coda/graph/memo.lyr) is for, which
 leaves out a function with a signature among its types. Without it an entry could come from a
-function with another type, and that showed only in the work, which in Wire v1 grew with the
-text of the types. In Wire v2 [it does not](../../../../coda/graph/signatures.lyr).
+function with another type, and that showed only in the work while that grew with the text of the
+types. It no longer does.
 
 Then every text of the suites and of the examples goes through all passes, twice and with
 one log that grows from module to module. The second time nothing may be new. At last a log

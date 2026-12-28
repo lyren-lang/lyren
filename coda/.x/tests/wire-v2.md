@@ -3,8 +3,8 @@
 Status: approved ([ADR-084](../spec/decisions.md#adr-084)).
 [Records](../spec/wire-v2-records.md) and
 [notation](../spec/wire-v2-text.md) define the expected translations.
-[Suite 85](../../../tests/compiler/coda/wire/README.md) reads them, suite 86 takes those that
-Wire v1 can say there and back, and suite 2 assembles the notation.
+[Suite 85](../../../tests/compiler/coda/wire/README.md) reads them, suite 86 takes them
+through the graph, and suite 2 assembles the notation.
 Given each source, assemble and compare every byte below. Disassemble the bytes and reassemble with names preserved.
 Require byte equality again. Offsets below are decimal from byte zero.
 

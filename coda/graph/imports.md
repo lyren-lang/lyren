@@ -63,7 +63,7 @@ behind it, as in `mcpy`.
 
 ## Owned memory
 
-An import can take and give [owned memory](owned.md). Only `verify`, `convert` and
+An import can take and give [owned memory](owned.md). Only `verify`, `evaluate` and
 `coda_dis` take such a module, and `coda_asm` writes it.
 [Section 3.4](../.x/spec/host.md#34-owned-memory-at-the-boundary) of the specification says
 what that means. These lines of a module declare `malloc` and `free` of C:

@@ -554,7 +554,7 @@ charges the module has less than 80,000 units, and with one more `absorb` is `em
 In the `w` cases `f0` has many stores of one literal and goes on with `f1`, which has as
 many. In Wire v2 each store names two constants, and 8,192 stores have as many as a
 [function can have values](../../../../coda/graph/wire.md#the-way-back). So with 4,096 in
-each function `move` makes one of both, and with 4,097 it does so only for Wire v1.
+each function `move` makes one of both, and with 4,097 it leaves both.
 
 The suite plants nineteen mistakes. The sweep catches `x - 0` giving 0. A wrong count of
 new values must leave the old code intact. The third takes inputs from functions but

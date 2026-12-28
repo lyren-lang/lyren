@@ -140,8 +140,8 @@ tail calls, and took so many million instructions for a program with a map:
 
 With the last one `given` no longer fits for `next_generate`. The first one was the limit
 until 2026-12-28, when `dead` and `move` could not stop. It left the first `embed` of
-`next_generate` room for no weight at all, where the same module in Wire v1 had room for all
-up to 5. A change of the sources moves a weight in or out in the same way, so a size can
+`next_generate` room for no weight at all, where the same module in the former JSON
+format had room for all up to 5. A change of the sources moves a weight in or out in the same way, so a size can
 jump by tens of thousands of bytes. [tool_sizes.lyr](../../.x/tool_sizes.lyr) leaves room for
 that.
 

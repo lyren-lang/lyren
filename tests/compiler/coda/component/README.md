@@ -10,8 +10,7 @@ a line, which starts with `NAME | WORLD | MODULE | EDIT`:
 - WORLD is a file of [worlds](worlds/) without its extension.
 - MODULE is a file of the [modules](../graph/modules/) of the graph suites without its
   extension. A module that is a [text of Wire v2](../../../../coda/graph/asm.md) goes through
-  `coda_asm`, and the suite works on the Wire v1 that `convert` makes of it, see
-  [texts.lyr](../texts.lyr).
+  `coda_asm`, see [texts.lyr](../texts.lyr).
   The name `limit` stands for what [limits.lyr](../graph/limits.lyr) writes for the EDIT.
 - EDIT is `-` for the module as it is, or `OLD => NEW` for a change of the file. In a text of
   Wire v2, `//` as NEW leaves a declaration out. The new text has to be valid, or `coda_asm`
@@ -27,12 +26,11 @@ a line, which starts with `NAME | WORLD | MODULE | EDIT`:
 
 ## What stays
 
-[shown.json](../graph/modules/shown.coda) has something of everything: seven exports,
+[shown.coda](../graph/modules/shown.coda) has something of everything: seven exports,
 functions that call each other and that nobody calls, imports of a host and of Linux,
 start data, a reference and an atomic form. Each world takes a part of it. The modules
 `shown_sums`, `shown_peek`, `shown_chosen` and `shown_step` were reduced by hand to what
-this part needs, so they are evidence from outside of the tool. `shown_step` is still
-Wire v1, since a line of refused.txt makes a wrong module of it.
+this part needs, so they are evidence from outside of the tool.
 
 [texts.coda](../graph/modules/texts.coda) has functions with strings and what the host calls
 around them. `texts_echo`, `texts_title` and `texts_count` were reduced by hand in the same

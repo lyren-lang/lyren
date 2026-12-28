@@ -65,7 +65,7 @@ program writes to a pipe that nobody reads.
 
 Suite 69 also gives [literals.lyr](../wire/literals.lyr) the request `s50000`
 and [wraps](../machine/wrap.lyr) the result with `1 f0 0`. The x86-64 lowerer
-used to run out of fuel while writing the program from JSON
+used to run out of fuel while writing the program
 ([#4066](https://github.com/ubugeeei-prod/lyren/issues/4066)). It now finds the
 end of each [streak](../../../../coda/arch/x64/README.md#streaks) once and counts
 values and instructions while measuring its cost. The test lets the lowerer

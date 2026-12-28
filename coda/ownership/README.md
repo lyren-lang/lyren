@@ -57,8 +57,8 @@ lyr build //coda/ownership:pair --profile release
 cat before.cw after.cw | .work/release/coda+ownership/pair
 ```
 
-A module of Wire v1 ends with its line, and one of Wire v2 with its last byte. Both can be in
-either format, and both get the answers of `verify` first. Then `F17@NAME.BLOCK.INDEX` names
+A module ends with its last byte, so the second one begins right there. Both get the answers
+of `verify` first. Then `F17@NAME.BLOCK.INDEX` names
 the first step of the second module that is not the same:
 
 - Both have the same exports and the same functions, in the same order.

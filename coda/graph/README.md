@@ -299,11 +299,6 @@ program of C0 that looks like this one. The [optimizer](#size-of-a-request) take
 it does more for each unit. A lowerer can take [several runs](../machine/README.md#several-runs),
 but each of them reads the whole module.
 
-## Wire v1
-
-The tools still read [Wire v1](wire-v1.md), a JSON form of most of what a module can say.
-It has no words for `wait`, `wake` and [trees](roots.md).
-
 ## Run a module
 
 The [reference interpreter](run.lyr) defines what each instruction does. It
@@ -312,7 +307,6 @@ module, which it verifies first. Inputs are signed decimal numbers, and an
 `i64` is written as its low and its high half. Put program input immediately
 after the last byte of a `.cw` module, as in
 [reverse](../examples/README.md#program-input).
-A module of Wire v1 needs a line break between the JSON and the program input.
 
 ```bash
 { echo '23 sum 5'; cat "$D/sum.cw"; } | "$P/evaluate"

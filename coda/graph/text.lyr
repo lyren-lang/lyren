@@ -1,8 +1,5 @@
-// Read JSON from standard input one token at a time. The format has fixed
-// field orders, integers and names of ASCII letters, so one byte of
-// lookahead is enough and the text is never stored. The position moves
-// once for each token, since a tool has a budget of instructions and every
-// access to the store takes some of it.
+// What a tool says in words and numbers, and the numbers that it can get behind a module, as
+// a lowerer gets `[TURN,STACK]`. These are read one token at a time and never stored.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(read, write)
@@ -11,17 +8,7 @@ let env.package.graph.places
 
 let env.package.graph.cells
 
-let {pub} open : bytes -> u32 :=
-  | b -> read 0 |> begin b
-
-// The same if a tool has read the first byte already, to tell the format.
-let {pub} begin : bytes -> u32 -> u32 :=
-  | b x -> match x - 33 < 223 with
-    | true  -> arrive b 0 x
-    | false -> settle b 0 x
-
-// Stand at the byte behind a module of Wire v2. It belongs to what follows, so no space
-// is left out.
+// Stand at the byte behind a module. It belongs to what follows, so no space is left out.
 let {pub} stand : bytes -> u32 :=
   | b -> (
     let x := read 0;
@@ -34,7 +21,7 @@ let {pub} peek : bytes -> u32 :=
   | b -> get4 (b, places.here)
 
 // Count the bytes of a token, then find the byte after it and its spaces.
-let {pub} next : bytes -> u32 -> u32 :=
+let next : bytes -> u32 -> u32 :=
   | b count -> (
     let x := read 0;
     match x - 33 < 223 with
@@ -58,33 +45,22 @@ let arrive : bytes -> u32 -> u32 -> u32 :=
     put4 (b, places.here, x)
   )
 
-// Every refusal of the text is one line with the offset where the reader
-// stands, and then a trap.
+// Every refusal of these numbers is one line with the offset in the input, and then a trap.
 let {pub} refuse : bytes -> u32 -> u32 :=
-  | b code -> refuse_at code (cells.load4 b places.position)
-
-// Refuse a byte inside a token.
-let {pub} refuse_after : bytes -> u32 -> u32 -> u32 :=
-  | b count code -> (
-    let _ := arrive b count 0;
-    refuse b code
-  )
-
-// Refuse what is more than a tool can keep. In Wire v1 that is a limit of the format. Those
-// of Wire v2 are higher, so there it says nothing about the module.
-let {pub} refuse_size : bytes -> u32 :=
-  | b -> match get (b, places.is_second) with
-    | 0 -> refuse b 9
-    | _ -> stop "unsupported size"
-
-let {pub} refuse_at : u32 -> u32 -> u32 :=
-  | code at -> (
+  | b code -> (
     let _ := write 80;
     let _ := decimal code;
     let _ := write 64;
-    let _ := decimal at;
+    let _ := cells.load4 b places.position |> decimal;
     let _ := write 10;
     write 256
+  )
+
+// Refuse a byte inside a token.
+let refuse_after : bytes -> u32 -> u32 -> u32 :=
+  | b count code -> (
+    let _ := arrive b count 0;
+    refuse b code
   )
 
 let {pub} decimal : u32 -> u32 :=
@@ -101,164 +77,29 @@ let {pub} take : bytes -> u32 -> u32 :=
     | _ when peek b = byte -> next b 1
     | _                    -> refuse b 1
 
-// The last bracket of a module. What follows it stays in the input.
-let {pub} close : bytes -> u32 :=
-  | b -> match peek b with
-    | 125 -> 0
-    | _   -> refuse b 1
-
-// Read that bracket and the spaces behind it.
-let {pub} pass : bytes -> u32 :=
-  | b -> next b 1
-
-// The same, and nothing else may be there.
-let {pub} finish : bytes -> u32 :=
+// A number from 0 to 2147483647.
+let {pub} amount : bytes -> u32 :=
   | b -> (
-    let _ := pass b;
-    match peek b with
-      | 256 -> 0
-      | _   -> refuse b 1
-  )
-
-// Read the line break behind it, or the end. The rest is for a program.
-let {pub} leave : bytes -> u32 :=
-  | b -> match read 0 with
-    | 10         -> 0
-    | 4294967295 -> 0
-    | _          -> refuse_after b 1 1
-
-// The rest of a list: a comma leads to another item, and the bracket ends
-// it.
-let {pub} rest := (
-  | another
-  | finished
-)
-
-let {pub} after_item : bytes -> rest :=
-  | b -> match peek b with
-    | 44 -> (
-      let _ := next b 1;
-      another
-    )
-    | _  -> (
-      let _ := take b 93;
-      finished
-    )
-
-// Read a string into places.string with a NUL after it. No name or word
-// of the format needs an escape.
-let {pub} string : bytes -> u32 :=
-  | b -> match peek b with
-    | 34 -> letters b 1 0 0 (read 0)
-    | _  -> refuse b 1
-
-// The same for the name of a feature.
-let {pub} dotted_string : bytes -> u32 :=
-  | b -> (
-    let _ := put (b, places.dotted, 1);
-    let _ := string b;
-    put (b, places.dotted, 0)
-  )
-
-// The same behind the bracket that opens a list.
-let {pub} first_string : bytes -> u32 :=
-  | b -> match peek b with
-    | 91 -> (
-      let x := read 0;
-      match x with
-        | 34 -> letters b 2 0 0 (read 0)
-        | _  -> (
-          let _ := settle b 1 x;
-          string b
-        )
-    )
-    | _  -> refuse b 1
-
-// A required field has a known spelling. Match it as it arrives, without
-// saving or hashing it. On a mismatch the ordinary string rules still
-// apply up to the closing quote, before a wrong field can be reported.
-let {pub} field : bytes -> u32 -> u32 :=
-  | b at -> match peek b with
-    | 34 -> expected b at 0 4
-    | _  -> refuse b 1
-
-// The first n letters agree with the vocabulary entry. Start at zero
-// for a field or after the two distinguishing bytes of a scalar type.
-let {pub} expected : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b at n code -> (
-    let x := read 0;
-    let y := get (b, at + n);
+    let x := peek b;
     match x with
-      | 34 when y = 0 -> next b (n + 2)
-      | 0             -> refuse_after b (n + 1) 2
-      | _ when x = y  -> expected b at (n + 1) code
-      | _             -> mismatch b n x code
+      | 48 -> (
+        let _ := next b 1;
+        0
+      )
+      | _ when x - 49 < 9 -> more_digits b 1 (x - 48)
+      | _                 -> refuse b 1
   )
 
-// Check the rest of the name for an invalid byte before reporting
-// the unknown field or type. Its spelling and hash will not be used.
-let {pub} mismatch : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b n x code -> (
-    let _ := letters b 1 n 0 x;
-    refuse b code
-  )
-
-// The first letter stands after so many bytes of the token.
-let letters : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b front n hash x -> match x with
-    | _ when is_letter x n  -> (
-      let _ := match n with
-        | 96 -> refuse_after b (front + 96) 2
-        | _  -> put (b, places.string + n, x);
-      letters b front (n + 1) (hash * 37 + x) (read 0)
-    )
-    | 46 when is_dotted b n -> (
-      let _ := put (b, places.string + n, x);
-      letters b front (n + 1) (hash * 37 + x) (read 0)
-    )
-    | 34 when 0 < n -> (
-      let _ := put (b, places.string + n, 0);
-      // The next two cells hold the length and the low half of the hash.
-      let _ := cells.store4 b places.string_size (n + 65536 * hash);
-      next b (front + n + 1)
-    )
-    | _             -> refuse_after b (front + n) 2
-
-// The name of a feature has a dot behind that of its architecture.
-let is_dotted : bytes -> u32 -> bool :=
-  | b n -> match get (b, places.dotted) with
-    | 0 -> false
-    | _ -> n - 1 < 95
-
-// The first letter of a name is one of the alphabet.
-let is_letter : u32 -> u32 -> bool :=
-  | x n -> match x with
-    | _ when x - 97 < 26 -> true
-    | _ when x - 48 < 10 -> 0 < n
-    | 95                 -> 0 < n
-    | _                  -> false
-
-// An integer without a sign, up to ten times `tenth` and `last` more. The first digit
-// stands after so many bytes of the token.
-let digits : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b tenth last count x -> match x with
-    | 48 -> (
-      let _ := next b (count + 1);
-      0
-    )
-    | _ when x - 49 < 9 -> more_digits b tenth last (count + 1) (x - 48)
-    | _                 -> refuse_after b count 1
-
-let more_digits : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b tenth last count n -> (
+let more_digits : bytes -> u32 -> u32 -> u32 :=
+  | b count n -> (
     let x     := read 0;
     let digit := x - 48;
     match digit with
       | _ when digit < 10 -> (
-        let _ := match n with
-          | _ when fits tenth last n digit -> 0
-          | _                              -> refuse_after b count 3;
-        more_digits b tenth last (count + 1) (n * 10 + digit)
+        let _ := match fits n digit with
+          | true  -> 0
+          | false -> refuse_after b count 3;
+        more_digits b (count + 1) (n * 10 + digit)
       )
       | _ -> (
         let _ := settle b count x;
@@ -266,84 +107,12 @@ let more_digits : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       )
   )
 
-let fits : u32 -> u32 -> u32 -> u32 -> bool :=
-  | tenth last n digit -> match n with
-    | _ when n < tenth -> true
-    | _ when n = tenth -> digit < last + 1
-    | _                -> false
+let fits : u32 -> u32 -> bool :=
+  | n digit -> match n with
+    | _ when n < 214748364 -> true
+    | _ when n = 214748364 -> digit < 8
+    | _                    -> false
 
-// A comma and an integer without a sign. Most texts have no space between them, and then
-// both are one token.
-let next_digits : bytes -> u32 -> u32 -> u32 :=
-  | b tenth last -> match peek b with
-    | 44 -> (
-      let x := read 0;
-      match x with
-        | _ when x - 48 < 10 -> digits b tenth last 1 x
-        | _ -> (
-          let _ := settle b 1 x;
-          peek b |> digits b tenth last 0
-        )
-    )
-    | _  -> refuse b 1
-
-// The word of a signed number from -2147483648 to 2147483647.
-let {pub} signed : bytes -> u32 :=
-  | b -> match peek b with
-    | 45 -> 0 - digits b 214748364 8 1 (read 0)
-    | _  -> amount b
-
-// A number from 0 to 2147483647.
-let {pub} amount : bytes -> u32 :=
-  | b -> peek b |> digits b 214748364 8 0 |> within_amount b
-
-let within_amount : bytes -> u32 -> u32 :=
-  | b n -> match n with
-    | 2147483648 -> refuse b 3
-    | _          -> n
-
-// Both behind a comma.
-let {pub} next_signed : bytes -> u32 :=
-  | b -> match peek b with
-    | 44 -> (
-      let x := read 0;
-      match x with
-        | 45                 -> 0 - digits b 214748364 8 2 (read 0)
-        | _ when x - 48 < 10 -> digits b 214748364 8 1 x |> within_amount b
-        | _ -> (
-          let _ := settle b 1 x;
-          signed b
-        )
-    )
-    | _  -> refuse b 1
-
-let {pub} next_amount : bytes -> u32 :=
-  | b -> next_digits b 214748364 8 |> within_amount b
-
-// A number from 0 to 4294967295.
-let {pub} address : bytes -> u32 :=
-  | b -> peek b |> digits b 429496729 5 0
-
-// A number that counts from zero. The graph checks what it names.
-let {pub} index : bytes -> u32 :=
-  | b -> (
-    let n := peek b |> digits b 214748364 8 0;
-    match n with
-      | _ when n < 65536 -> n
-      | _                -> refuse b 7
-  )
-
-// The same behind a comma.
-let {pub} next_index : bytes -> u32 :=
-  | b -> (
-    let n := next_digits b 214748364 8;
-    match n with
-      | _ when n < 65536 -> n
-      | _                -> refuse b 7
-  )
-
-// A literal takes memory each time it is evaluated, so the text of a
-// module comes from the vocabulary instead.
 let {pub} show : bytes -> u32 :=
   | part -> show_from part 0
 

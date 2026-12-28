@@ -120,7 +120,7 @@ These are no verdicts about a text:
 | --- | --- |
 | `unsupported profile` | Volatile access and what goes with a mapping |
 | `unsupported feature` | A feature in `cpu` or `!need` that the graph does not have |
-| `unsupported import`, `unsupported export` | A form that Wire v1 does not have either |
+| `unsupported import`, `unsupported export` | A form that the [graph does not have](wire.md#answers) |
 | `unsupported names` | See above |
 | `unsupported size` | A module beyond the [limits of the graph](README.md#refusals), a text of more than 10 MiB, more than 65,535 names or 1 MiB of them, 200,000 definitions with one, 1,024 bytes in one, 4,096 digits in a number, 128 KiB for the grants in one list, 4,096 places in one, or too much work in all |
 

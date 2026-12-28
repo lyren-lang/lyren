@@ -27,7 +27,7 @@ programs or save them for later. Inside a process, work on the graph directly.
 Use the [disassembler](graph/dis.md) to inspect a module or make a test case.
 
 > **Pre-alpha.** See [Wire v2 in the graph](graph/wire.md) for the profiles the
-> tools support. They also read [Wire v1](graph/README.md#wire-v1) for compatibility.
+> tools support.
 
 ## A first look
 
@@ -225,7 +225,7 @@ On the matching host, run `"$D/letters"`. It prints `ABC` without a newline.
 
 | Part | Contents |
 | --- | --- |
-| [Coda graphs](graph/README.md) | Wire v2, Wire v1 compatibility, the interpreter, the passes and the compiler to WebAssembly |
+| [Coda graphs](graph/README.md) | Wire v2, the interpreter, the passes and the compiler to WebAssembly |
 | [Execution](.x/spec/semantics.md) | What a module does, and what a pass must preserve |
 | [Programs of C0](lift/README.md) | The lifter, which makes a module of a B0 image |
 | [Machine code](machine/README.md) | The choice of registers with a witness, for every processor |
@@ -245,7 +245,7 @@ the changed file, and reads only the configuration that changed.
 
 | Package | Depends on | Programs |
 | --- | --- | --- |
-| `coda/graph` | Nothing | `verify`, `evaluate`, `compile`, `compile_wasi`, `optimize`, `narrow`, `convert`, `coda_dis`, `coda_asm` |
+| `coda/graph` | Nothing | `verify`, `evaluate`, `compile`, `compile_wasi`, `optimize`, `narrow`, `coda_dis`, `coda_asm` |
 | `coda/lift` | `graph` | `lift` |
 | `coda/component` | `graph` | `compile_component` |
 | `coda/machine`, `coda/machine/flagless` | `graph` | |

@@ -13,17 +13,16 @@ graphs.txt on give modules to the tools themselves.
 | --- | --- | --- |
 | [cases.txt](cases.txt) | `NAME \| MODULE \| EDITS \| BYTES \| ANSWER` | `framed`, which is silence, or the whole refusal |
 | [dumps.txt](dumps.txt) | The same | What the tables have, with `; ` between the lines |
-| [owned.txt](owned.txt) | `NAME \| MODULE \| EDITS \| BYTES \| VERDICT \| ANSWER` | For a module with [owned memory](../../../../coda/graph/wire.md#owned-memory) what `verify` says, and the cells of the imports, of the functions and of each type with a record. MODULE can be a `.json` file of [text](text/) |
+| [owned.txt](owned.txt) | `NAME \| MODULE \| EDITS \| BYTES \| VERDICT \| ANSWER` | For a module with [owned memory](../../../../coda/graph/wire.md#owned-memory) what `verify` says, and the cells of the imports, of the functions and of each type with a record. |
 | [numbers.txt](numbers.txt) | `KIND \| BYTES \| ANSWER` | Integers of up to 32 bits (`u`, or `t` with a copy of the bytes), signed (`s`) and of up to 64 bits (`w`) as two halves |
 | [graphs.txt](graphs.txt) | `NAME \| MODULE \| EDITS \| BYTES \| ANSWER` | What `verify` says: `valid`, which is silence, or the whole refusal |
 | [runs.txt](runs.txt) | `NAME \| MODULE \| EDITS \| REQUEST \| ANSWER` | What `evaluate` says, with a request as in [runs.txt](../graph/runs.md) of suite 51 |
 | [unchecked.txt](unchecked.txt) | `NAME \| REQUEST \| ANSWER` | What `evaluate` without the rules of ownership says about the module of that line in graphs.txt. It has to notice by itself what would [reach memory that is gone](../../../../coda/graph/roots.md#in-the-interpreter) |
-| [prints.txt](prints.txt) | `NAME \| MODULE \| EDITS \| BYTES \| TEXT \| TOOLS` | The module in Wire v1 as `convert` prints it, with `; ` between the lines. Each of the tools has to make the same from both formats |
 | [waits_runs.txt](waits_runs.txt) | `NAME \| REQUEST \| ANSWER` | What `evaluate` says about [waits.txt](waits.txt), whose text is [waits.coda](text/waits.coda), as it is and behind all passes. Its threads [sleep and wake](../../../../coda/graph/threads.md#sleep) each other |
 | [text.txt](text.txt) | `NAME \| MODULE \| EDITS \| BYTES \| REQUEST \| ANSWER` | What [coda_dis](../../../../coda/graph/dis.md) prints. REQUEST is `-` or `ascii`. ANSWER is a refusal, or `text` for the file `text/NAME.coda` |
 
 - MODULE is a text here without its extension. The head of builder.lyr has its words. In
-  text.txt and owned.txt a name with `.` is a file of [text](text/), a module of Wire v1.
+  text.txt a name with `.coda` is a file of [text](text/), which `coda_asm` reads.
 - EDITS is `-` or `OLD => NEW; OLD => NEW`, which replaces the first OLD each time before
   the module is built. So the lengths and the directory fit the change.
 - BYTES is `-`, `OFFSET BYTE` for one byte that changes afterwards, or `cut OFFSET`. The
@@ -64,8 +63,7 @@ cases about one rule differ from a valid module only in what breaks it.
 
 Last, two modules of [limits.lyr](../graph/limits.lyr) are at the
 [limit of coda_dis](../../../../coda/graph/dis.md#the-limit): the text of one has to be
-whole, and the other gets `unsupported size` alone. So does a module of Wire v1 behind
-16 MiB of spaces.
+whole, and the other gets `unsupported size` alone.
 
 The verifier only reads start data, and most other tools keep it. A module with 1,599,985
 bytes is one more than they have room for, and each of them has to say so.
@@ -75,14 +73,12 @@ bytes is one more than they have room for, and each of them has to say so.
 Suite 86 runs [written.lyr](written.lyr). It finds each text of the
 [graph suites](../graph/README.md) and of the [examples](../../../../coda/examples/README.md)
 by itself. `coda_dis` has to print the same bytes for what `coda_asm` makes of the text.
-This module goes to Wire v1 and back with `convert`. Five files of [text](text/) are in
-Wire v1 and start there, and a line says what comes back.
+This module has to be valid and the same after `write`, a request without a pass.
 
 | Table | A line | What it states |
 | --- | --- | --- |
-| [written.txt](written.txt) | `NAME \| RESULT` | What comes back for a file in Wire v1: its bytes, or `moved` |
-| [kept.txt](kept.txt) | `NAME \| MODULE \| EDITS \| WITHOUT` | A module of builder.lyr that comes back from Wire v1 with the same bytes. WITHOUT is `-` or more edits, which take out what the graph does not keep |
-| [most.txt](most.txt) | `NAME \| WRITER \| REQUEST \| RESULT` | A module at a limit: `back`, `twice` for one that `optimize` does not take yet, or the refusal of the tool that reads it, which is `coda_asm` for a text. WRITER is [limits.lyr](../graph/limits.lyr) or [literals.lyr](literals.lyr) |
+| [kept.txt](kept.txt) | `NAME \| MODULE \| EDITS \| WITHOUT` | A module of builder.lyr that comes back from the graph with the same bytes. Those with owned memory are in text.txt, since `optimize` does not take them. WITHOUT is `-` or more edits, which take out what the graph does not keep |
+| [most.txt](most.txt) | `NAME \| WRITER \| REQUEST \| RESULT` | A module at a limit: `back` as above, `text` for one with owned memory, which comes back from its text, or the refusal of `coda_asm`. WRITER is [limits.lyr](../graph/limits.lyr) or [literals.lyr](literals.lyr) |
 
 [sink.lyr](sink.lyr) starts each write of [sink.txt](sink.txt) just before
 the end of the [store](../../../../coda/graph/wire_sink.lyr). A line gives
@@ -90,11 +86,6 @@ the space left in bytes, zero and a number or an opcode and two operand
 numbers, then a bar and the expected hex bytes or `unsupported size`.
 Each width has a case that fits and one short by a byte. A byte in front
 of the write has to keep its value.
-
-A line of written.txt with a weaker result than the one that holds fails the suite. In
-`floats` and `ops` some literals stand apart from their uses, or have several.
-[moved.lyr](moved.lyr) puts the literals in front of their uses in the text alone, without
-the graph, and the result has to be the same bytes.
 
 In [moved_room](../graph/modules/moved_room.coda) the graph has 59 cells.
 The suite gives the optimizer room for 64 and resumes `move` after `prior`.
@@ -133,9 +124,7 @@ each pass one value, the default passes two. The next block starts
 right after that pair and has only a return. [most.txt](most.txt) fills all 4,096 rows of the index
 and checks the refusal of one more function.
 
-For each of these modules the bytes of Wire v2 also have to be valid, the same after
-one more round and after `write`, and all passes and `narrow` have to make the same module
-from both formats. `convert` writes the bytes of cw01.hex from the text of that module.
+`write` also gives the bytes of cw01.hex again.
 
 [mixed_order.txt](mixed_order.txt) returns nine different words. Their rows
 in the constant table are 0 through 8 for 0, −1, 1, −2, 2, −3, 3, −4 and 4.
@@ -157,13 +146,12 @@ refusal stands alone, without the request for these passes.
 
 Suite 2 runs [assembled.lyr](assembled.lyr). It gives [`coda_asm`](../../../../coda/graph/asm.md)
 each file of [text](text/) that a line of text.txt names. The result has to be the bytes of
-the module of that line, from builder.lyr or `convert`, and `coda_dis` has to print the file
+the module of that line, and `coda_dis` has to print the file
 from them again. The text of CW01 has to give the bytes of cw01.hex. The lines of
 assembled.txt from `shape_spaces` on are about [trees](../../../../coda/graph/roots.md#in-the-text).
 
-The valid modules of [suite 82](../ownership/README.md) are texts too. `coda_dis` has to print each one again,
-from the bytes of `coda_asm` and from the Wire v1 that `convert` makes of them, and that
-has to give the same bytes on its way back. Print a new one with `coda_dis`.
+The valid modules of [suite 82](../ownership/README.md) are texts too. `coda_dis` has to print each one again
+from the bytes of `coda_asm`. Print a new one with `coda_dis`.
 
 A line of [assembled.txt](assembled.txt) is `NAME | TEXT | EDITS | ANSWER`:
 

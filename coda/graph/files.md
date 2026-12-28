@@ -1,7 +1,7 @@
 # Files
 
 The [configuration](.config.lyr) lists the [modules](../../lyren/build/packages.md#modules)
-of `coda/graph` and its seven programs.
+of `coda/graph` and its programs.
 
 | Program | Target |
 | --- | --- |
@@ -11,20 +11,20 @@ of `coda/graph` and its seven programs.
 | [wasi_main.lyr](wasi_main.lyr) | `//coda/graph:compile_wasi` |
 | [optimize_main.lyr](optimize_main.lyr) | `//coda/graph:optimize` runs passes and checks each new function |
 | [halves_main.lyr](halves_main.lyr) | `//coda/graph:narrow` writes a module [without words of 64 bits](halves.md) |
-| [convert_main.lyr](convert_main.lyr) | `//coda/graph:convert` translates a module to [Wire v2](wire.md#the-way-back) or back |
+| [asm_main.lyr](asm_main.lyr), [dis_main.lyr](dis_main.lyr) | `//coda/graph:coda_asm` [reads the text](asm.md) of a module, and `//coda/graph:coda_dis` [prints it](dis.md) |
 
 | File | Contents |
 | --- | --- |
 | [places.lyr](places.lyr) | Where a tool keeps a module, and so the limits |
 | [cells.lyr](cells.lyr) | Numbers of two and four bytes |
 | [extrema.lyr](extrema.lyr) | The lesser and greater of two unsigned words |
-| [words.lyr](words.lyr), [vocabulary.lyr](vocabulary.lyr) | The words of the format and the operations, and their spellings with tables of what each one takes and gives |
-| [text.lyr](text.lyr) | JSON from standard input, and lines of output |
+| [words.lyr](words.lyr), [measures.lyr](measures.lyr) | The numbers of the operations and types in the graph, and tables of what each operation takes and gives |
+| [text.lyr](text.lyr) | Lines of output, and the numbers that a tool gets behind a module |
 | [names.lyr](names.lyr) | Functions by name |
-| [reader.lyr](reader.lyr), [parts.lyr](parts.lyr) | The text of a module into cells, and pieces that its imports take too |
-| [imports.lyr](imports.lyr), [boundary.lyr](boundary.lyr) | [Imports](imports.md) in the cells, and how they are read |
-| [types.lyr](types.lyr), [signatures.lyr](signatures.lyr) | The text of a type, and the number of each signature of a [reference](references.md) |
-| [code.lyr](code.lyr) | Steps through the cells and [operand ranges](../../tests/compiler/coda/graph/README.md#operand-places) from the tables of vocabulary.lyr |
+| [reader.lyr](reader.lyr), [parts.lyr](parts.lyr) | What a tool reads in front of and behind a [module](wire.md), and how a list of cells grows |
+| [imports.lyr](imports.lyr), [boundary.lyr](boundary.lyr) | [Imports](imports.md) in the cells, and the rules for the types of one |
+| [signatures.lyr](signatures.lyr) | The number of each signature of a [reference](references.md) |
+| [code.lyr](code.lyr) | Steps through the cells and [operand ranges](../../tests/compiler/coda/graph/README.md#operand-places) from the tables of measures.lyr |
 | [dominators.lyr](dominators.lyr) | The block above each one, found in nearly linear time |
 | [flow.lyr](flow.lyr) | Blocks, their order and which ones dominate others. Below 64 blocks the walk records extra predecessors and back edges for each block. The general search uses the depth-first tree itself when every reachable edge starts in the subtree of its target's parent |
 | [homes.lyr](homes.lyr) | The block and the type of each value |
@@ -59,7 +59,7 @@ of `coda/graph` and its seven programs.
 | [assured.lyr](assured.lyr), [limits.lyr](limits.lyr), [twice.lyr](twice.lyr), [rings.lyr](rings.lyr) | [Checks that a loop asks in front](assured.md), and the loops of a function |
 | [summary.lyr](summary.lyr), [level.lyr](level.lyr), [levels.lyr](levels.lyr), [demands.lyr](demands.lyr), [depth.lyr](depth.lyr), [questions.lyr](questions.lyr) | Whole-module function summaries: actions, traps and divergence, whether each function gives back its room, and [how much of it is left](frames.md#room-that-surely-is-there) when it starts |
 | [inline.lyr](inline.lyr), [embed.lyr](embed.lyr), [guest_marks.lyr](guest_marks.lyr), [move.lyr](move.lyr), [answers.lyr](answers.lyr), [given.lyr](given.lyr), [unread.lyr](unread.lyr), [returns.lyr](returns.lyr), [wholes.lyr](wholes.md#files), [loop.lyr](loop.lyr), [halt.lyr](halt.lyr), [uncalled.lyr](uncalled.lyr), [rank.lyr](rank.lyr) | The passes on calls |
-| [print.lyr](print.lyr), [print_types.lyr](print_types.lyr), [print_words.lyr](print_words.lyr), [passes.lyr](passes.lyr), [pass_words.lyr](pass_words.lyr), [wanted.lyr](wanted.lyr), [portion.lyr](portion.lyr), [credit.lyr](credit.lyr), [written.lyr](written.lyr) | Cells as the text of a module, the words of the passes, the line in front of a module that asks for some of them, [how far the first one goes](groups.md#a-pass-in-several-requests), what small functions [cost less](reduction.md#request-size), and whether new code [fits the reader of Wire v2](wire.md#the-way-back) |
+| [passes.lyr](passes.lyr), [pass_words.lyr](pass_words.lyr), [wanted.lyr](wanted.lyr), [portion.lyr](portion.lyr), [credit.lyr](credit.lyr), [written.lyr](written.lyr) | The words of the passes, the line in front of a module that asks for some of them, [how far the first one goes](groups.md#a-pass-in-several-requests), what small functions [cost less](reduction.md#request-size), and whether new code [fits the reader of Wire v2](wire.md#the-way-back) |
 | [memo.lyr](memo.lyr), [memo_log.lyr](memo_log.lyr), [memo_places.lyr](memo_places.lyr), [outcomes.lyr](outcomes.lyr) | [What earlier runs made](memo.md) of a function, the log with that, the tables for both, and what the optimizer says when it stops |
 | [way.lyr](way.lyr), [crew.lyr](crew.lyr), [crew.forked.lyr](crew.forked.lyr), [division.lyr](division.lyr) | The way of one function through a group of passes, and [who goes over which functions](crew.md): one process, or several that send each other what they made |
 | [halves.lyr](halves.lyr), [wide.lyr](wide.lyr), [helpers.lyr](helpers.lyr), [ink.lyr](ink.lyr) | A module [without words of 64 bits](halves.md): the walk, the operations, the functions for products and divisions, and the space for new code |

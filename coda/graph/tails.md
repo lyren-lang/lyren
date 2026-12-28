@@ -142,8 +142,7 @@ function as a whole if it takes others, and that is not in its price. So the pas
 what the [request](README.md#size-of-a-request) really costs, and spends only what is left:
 
 - Reading, checking and writing a function takes at most 52 units for each instruction, 20
-  for each unit of its work and 600 for itself. A module in JSON takes less than one in
-  [Wire v2](wire.md), but both have to get the same answer. If all instructions of a large
+  for each unit of its work and 600 for itself. If all instructions of a large
   module are `read`, the request pays less for it than it costs.
 - A function that takes others costs three quarters of that once more, both for its own code
   and for what comes to it. In a chain each function takes the next one, so all of the code
