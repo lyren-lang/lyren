@@ -31,6 +31,8 @@ let id_path : ∀ (n : nat) -> path (id n) n :=
 
 Use `let name := expression` uniformly for locals, aliases, modules, proofs, and functions (optional `: T` checks the RHS: `let step : type := u32 -> u32` is valid, `let n : u32 := u32` is a type error). Ordinary bindings evaluate once; only nullary clauses `| -> ...` delay per call. Use `:=` for updates, labeled fields, and named implicit instantiation ([ordinary application](02-language.md#positional-application) is positional; grouped imports expand to ordinary bindings).
 
+[One clause without its bar](05-bars.md#one-clause-without-its-bar) describes where an arrow starts a clause in a value.
+
 Contextual `new` in `let t := new rep` generates a fresh nominal identity at the declaration site (preserved across rechecking, imports, re-exports, aliases, and parameterized instantiations; distinct declarations never share identity even with identical representations). Representation access, constructor visibility, and unfolding are separate controls; there is no implicit cast or structural subtyping.
 
 Migrate legacy files by recorded dialect and old declaration kind (transparent -> `:=`, nominal -> `:= new`), leaving S0 and explicit dependent files intact; stop on ambiguity, contextual collisions, or missing dialect metadata, and recheck interfaces/clients before accepting edits.

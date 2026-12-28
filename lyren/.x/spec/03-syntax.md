@@ -115,7 +115,8 @@ let count :=
 
 1. The `->` in front of a body and the `:=` in front of a value open a block
    when they are the last token of their line. The arrow of a type opens
-   none. The number of spaces before the next token is the column of the
+   none. [Chapter 5](05-bars.md#one-clause-without-its-bar) tells the two arrows
+   apart where a clause has no bar. The number of spaces before the next token is the column of the
    block. A token inside a line never sets a column. If the next token is a
    bar, no block opens: clauses and arms are not steps.
 2. Compare the first token of each later line with the innermost block. At its

@@ -135,6 +135,8 @@ filter](../elaborate/README.md#recursive-groups) (e.g. `N31` for `let {friends}`
 LSP, missing `)`/`]`/`}` attach `relatedInformation` pointing back to the opener when
 client capability is enabled and document URI `<= 4,096` bytes.
 
+N7 also reports the missing bar of a clause that needs one.
+
 ### Types that a pattern leaves out
 
 [pattern_types.lyr](pattern_types.lyr) (`lsp_types`) supplies inferred hover/inlay types

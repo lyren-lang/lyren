@@ -13,7 +13,7 @@
 //       lists.lyr
 //   9   one while the step holds an open clause list, two once a bar of the
 //       list started a line
-//   10  the head that the step is in the middle of
+//   10  the head that the step is in the middle of, and the marks of lone.lyr
 //   11  the column of the line that opened a group, counted from one, and in the
 //       first entry that of the current line, both only while a source is read again
 //   12  the column of that list, counted from one
@@ -142,6 +142,10 @@ let block_token : bytes -> u32 -> u32 -> u32 -> u32 :=
       | false -> 0;
     let _ := store_word b block_armed   0;
     let _ := store_word b block_reached start;
+    let _     := match kind with
+      | 12  -> block_other b kind entry
+      | 124 -> block_other b kind entry
+      | _   -> 0;
     match kind with
       | 12  -> block_add b kind start end (block_short b entry line)
       | 124 -> block_add b kind start end (block_bar   b entry line)
@@ -311,7 +315,7 @@ let block_align : bytes -> u32 -> u32 -> block_place -> block_place :=
 let block_begin : bytes -> u32 -> u32 -> u32 -> block_place :=
   | b kind column armed -> (
     let entry := load_word b block_innermost + block_entry_size;
-    let _     := block_push b entry column;
+    let _     := block_open b entry column;
     let _     := match kind with
       | 5 -> block_draw b entry
       | _ when armed = armed_by_handler -> block_draw b entry
@@ -339,21 +343,24 @@ let block_follow : bytes -> u32 -> block_place -> u32 :=
         | true  -> 0
         | false -> block_close b syntax_node_base
       | 5   -> block_let b entry (block_before b) place
-      | 6   -> block_set_head b entry head_subject
+      | 6   -> block_subject b entry
       | 7   -> block_with b entry (block_before b)
       | 8   -> block_guard  b entry
       | 9   -> block_define b entry
       | 10  -> block_arrow  b entry
-      | 40  -> block_push b (entry + block_entry_size) 0
+      | 40  -> block_open_group b entry mark_row
       | 41  -> block_leave    b entry 40
       | 44  -> block_separate b kind  entry
-      | 58  -> binding_colon b entry
+      | 58  -> (
+        let _ := binding_colon b entry;
+        block_expect b entry mark_type
+      )
       | 59  -> block_separate b kind entry
-      | 91  -> block_push b (entry + block_entry_size) 0
+      | 91  -> block_open_group b entry mark_types
       | 93  -> block_leave b entry 91
-      | 123 -> block_push b (entry + block_entry_size) 0
+      | 123 -> block_open_group b entry mark_types
       | 125 -> block_leave b entry 123
-      | _   -> 0
+      | _   -> block_other b kind entry
   )
 
 // Only let, with and a bar need the previous token. The start of the
@@ -383,10 +390,13 @@ let block_unclosed : bytes -> u32 -> bool :=
 // does one inside a group further right than column 0, which lacks its separator.
 // Any other starts a declaration and ends everything open.
 let block_let : bytes -> u32 -> u32 -> block_place -> u32 :=
-  | b entry before place -> match place with
-    | step_inside -> block_bind b entry before
-    | step_first  -> block_set_local b entry
-    | step_lost   -> block_bind b entry before
+  | b entry before place -> (
+    let _ := match place with
+      | step_inside -> block_bind b entry before
+      | step_first  -> block_set_local b entry
+      | step_lost   -> block_bind b entry before;
+    block_expect b (load_word b block_innermost) mark_type
+  )
 
 let block_bind : bytes -> u32 -> u32 -> u32 :=
   | b entry before -> match before with
@@ -415,27 +425,19 @@ let block_within : bytes -> u32 -> bool :=
         | _ -> true
   )
 
-let block_define : bytes -> u32 -> u32 :=
-  | b entry -> (
-    let _ := end_binding_head b entry;
-    store_word b block_armed 1
-  )
-
-let block_guard : bytes -> u32 -> u32 :=
-  | b entry -> match block_head b entry with
-    | 1 -> block_set_head b entry head_guard
-    | _ -> 0
-
 // An arrow has a body behind it only at the end of a clause's head.
 let block_arrow : bytes -> u32 -> u32 :=
   | b entry -> match block_head b entry with
     | 1 -> block_open_body b entry
     | 4 -> block_open_body b entry
-    | _ -> 0
+    | _ when opposite (block_expects_row b entry) -> 0
+    | _ when block_lone b -> block_open_body b entry
+    | _                   -> block_expect b entry mark_type
 
 let block_open_body : bytes -> u32 -> u32 :=
   | b entry -> (
     let _ := block_set_head b entry head_none;
+    let _ := block_expect   b entry expect_none;
     store_word b block_armed 1
   )
 
@@ -503,6 +505,7 @@ let block_clause : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _                       -> put (b, entry + 9, 2);
     let _ := store_word b (entry + 12) column;
     let _ := block_set_head b entry head_clause;
+    let _ := block_expect   b entry mark_type;
     block_reach b entry margin line
   )
 
@@ -547,10 +550,10 @@ let block_bars : bytes -> u32 -> u32 :=
   | b entry -> load_word b (entry + 12)
 
 let block_head : bytes -> u32 -> u32 :=
-  | b entry -> get (b, entry + 10)
+  | b entry -> get (b, entry + 10) % mark_row
 
 let block_set_head : bytes -> u32 -> u32 -> u32 :=
-  | b entry head -> put (b, entry + 10, head)
+  | b entry head -> put (b, entry + 10, block_marks b entry + head)
 
 let block_leave_head : bytes -> u32 -> u32 -> u32 :=
   | b entry head -> match head with
@@ -563,7 +566,8 @@ let block_clear : bytes -> u32 -> u32 :=
     let _ := block_drop_local b entry;
     let _ := put (b, entry + 9, 0);
     let _ := store_word b (entry + 12) 0;
-    block_set_head b entry head_none
+    let _ := block_set_head b entry head_none;
+    block_start_row b entry
   )
 
 // The entry of the group around a block, or of the declarations.

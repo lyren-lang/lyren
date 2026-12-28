@@ -15,6 +15,8 @@ let id_path : ∀ (n : nat) -> path (id n) n := | n -> refl
 
 Every definition binds one expression; clauses are first-class values. Plain bindings evaluate once, while nullary clauses `| -> e` delay evaluation until each call (preserving value restriction, usage, and effect checks from [elaboration](09-types.md)). A `:` inside a binder checks that input; a `:` after the last binder checks **every** branch's result (parenthesize arrow result types). Names resolve lexically (the explicit checker requires declared binders; next dialect inserts [eligible signature binders](10-elaboration.md#which-names-can-be-omitted)).
 
+[One clause without its bar](05-bars.md#one-clause-without-its-bar) describes where an arrow starts a clause in a value.
+
 Clauses open fresh scopes with left-to-right dependent checking (`n` is in scope for `xs : array u8 n` and the result). `id_path` checks by kernel conversion (`id n` reduces to `n` in the total fragment; runtime equality provides no proof). Indent bars one level below the binding and [align related lines](02-language.md#source-and-formatting); whitespace never selects a parse ([clause boundaries](05-bars.md)).
 
 ## One application rule

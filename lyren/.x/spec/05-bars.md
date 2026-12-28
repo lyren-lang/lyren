@@ -59,6 +59,44 @@ let select :=
     | none   -> 0
 ```
 
+## One clause without its bar
+
+A list of one clause can leave out its bar:
+
+```lyren
+let env.core.(num.(u32), option.(option))
+let env.std.option.(map)
+
+let inc : u32 -> u32 := n -> n + 1
+
+let doubled : option u32 -> option u32 := x -> map (n -> n * 2) x
+
+let sum : (u32, u32) -> u32 := pair ->
+  match pair with (a, b) -> a + b
+```
+
+It is another spelling of the same list. The tree, the types and the machine code are
+those of the clause with its bar.
+
+1. The bar can go where a value stands: behind a `:=`, in parentheses and behind the
+   `with` of a list. There an arrow behind a row of patterns starts the body of a clause.
+   The row is what the head of a clause can be, `x`, `(a, b)` or `some x`, without a
+   result type and without a guard. `| -> body` has no row and keeps its bar.
+2. Everywhere else an arrow is that of a function type: behind a colon, in braces and
+   brackets, in the head of a clause, behind the arrow of a clause and in a value whose
+   signature ends in `type`. So `| a -> a -> a` still gives the type `a -> a`.
+3. In parentheses a type says what it is. Write `new (u32 -> u32 : type)`, and
+   `let step : type := u32 -> u32` for an alias.
+4. An arrow behind a quantifier or behind braces alone is that of a type in each place, as
+   in `{a : type} -> a -> a`.
+5. A second clause needs the bars of all. A bar behind a clause without one belongs to a
+   list around it, and if there is none, the first clause lacks its bar. Such a list is an
+   error and never an operator in the body.
+6. No name of a clause without a bar is that of a type that can be seen there. So
+   `let step := u32 -> u32` is an error, which shows the alias with its `: type`.
+
+A clause without its bar opens a [block](03-syntax.md#layout-of-sequences) as any other one.
+
 ## Editor contract
 
 After a trailing bar retain an incomplete sibling with a missing header.

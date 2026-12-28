@@ -1,0 +1,340 @@
+// One clause without its bar. The first bar of a list may go if the list has one clause:
+//
+//   let inc : u32 -> u32 := n -> n + 1
+//   xs |> list.map (x -> x + 1)
+//   match split 47 with (tens, ones) -> ones * 10 + tens
+//
+// So an arrow behind a row of patterns starts the body of a clause where a value stands:
+// behind a :=, in parentheses and behind the with of a list. Everywhere else it is the
+// arrow of a function type: behind a colon, in braces and brackets, in the head of a
+// clause, behind the arrow of a clause and in a value that says it is a type. An arrow
+// behind a quantifier or behind braces alone is that of a type in each place.
+//
+// The tree is the one that the bar gives, and the list has the detail lone_list. A second
+// clause needs all bars, so the bar behind a lone clause goes to a list around it.
+//
+// The first part of this file tells blocks.lyr where an arrow has a body behind it. The
+// second part reads the clause for the parser.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+// What an arrow would be at the next token of an entry, in the byte of its head. Without
+// a mark it is no body of a lone clause and says nothing of the groups inside.
+//
+//   mark_row    behind the patterns of a lone clause
+//   mark_type   in a type, up to the next := or the end of the element
+//   mark_value  in the value of this step, which is a type
+//   mark_types  in each step, since the entry stands in a type
+let mark_row   := 8
+
+let mark_type  := 16
+
+let mark_value := 32
+
+let mark_types := 64
+
+let block_marks : bytes -> u32 -> u32 :=
+  | b entry -> get (b, entry + 10) / mark_row * mark_row
+
+let block_mark : bytes -> u32 -> u32 -> u32 :=
+  | b entry marks -> put (b, entry + 10, block_head b entry + marks)
+
+// Keep what holds for the whole step and write one of the two marks for a part of it.
+let block_expect : bytes -> u32 -> u32 -> u32 :=
+  | b entry mark -> (
+    let lasting := block_marks b entry / mark_value * mark_value;
+    match mark with
+      | 8 when 0 < lasting -> block_mark b entry lasting
+      | _                  -> block_mark b entry (lasting + mark)
+  )
+
+let expect_none := 0
+
+let block_expects_row : bytes -> u32 -> bool :=
+  | b entry -> block_marks b entry / mark_row % 2 = 1
+
+let block_types : bytes -> u32 -> bool :=
+  | b entry -> mark_row < block_marks b entry
+
+// A new step or element. Only the declarations and a source that is no unit have none of
+// them in a value.
+let block_start_row : bytes -> u32 -> u32 :=
+  | b entry -> match block_marks b entry / mark_types with
+    | 0 when entry = syntax_node_base -> block_mark b entry 0
+    | 0 -> block_mark b entry mark_row
+    | _ -> block_mark b entry mark_types
+
+// The marks of an entry inside another one. Braces and brackets hold types.
+let block_inherit : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b around entry mark -> match block_types b around with
+    | true  -> block_mark b entry mark_types
+    | false -> block_mark b entry mark
+
+let block_open : bytes -> u32 -> u32 -> u32 :=
+  | b entry column -> (
+    let around := load_word b block_innermost;
+    let mark   := block_marks b around % mark_type;
+    let _      := block_push b entry column;
+    block_inherit b around entry mark
+  )
+
+let block_subject : bytes -> u32 -> u32 :=
+  | b entry -> (
+    let _ := block_set_head b entry head_subject;
+    block_expect b entry expect_none
+  )
+
+let block_open_group : bytes -> u32 -> u32 -> u32 :=
+  | b around mark -> (
+    let entry := around + block_entry_size;
+    let _     := block_push b entry 0;
+    block_inherit b around entry mark
+  )
+
+let block_define : bytes -> u32 -> u32 :=
+  | b entry -> (
+    let _ := end_binding_head b entry;
+    let _ := block_value b entry;
+    store_word b block_armed 1
+  )
+
+let block_guard : bytes -> u32 -> u32 :=
+  | b entry -> match block_head b entry with
+    | 1 -> (
+      let _ := block_set_head b entry head_guard;
+      block_expect b entry expect_none
+    )
+    | _ -> 0
+
+// The value behind a :=, which is a type if the token in front says so.
+let block_value : bytes -> u32 -> u32 :=
+  | b entry -> match says_type b (token_count b - 1) with
+    | false -> block_expect b entry mark_row
+    | true  -> (
+      let around := block_marks b entry / mark_types * mark_types;
+      block_mark b entry (around + mark_value)
+    )
+
+// Whether the signature that ends with token i ends in type, type 0 or type (u).
+let says_type : bytes -> u32 -> bool :=
+  | b i -> match token_kind b i with
+    | 1 when type_word b i -> opposite (token_kind b (i - 1) = token_let)
+    | 1  -> type_word b (i - 1)
+    | 2  -> type_word b (i - 1)
+    | 41 -> type_word b (before_group b (i - 1) 1)
+    | _  -> false
+
+let type_word : bytes -> u32 -> bool :=
+  | b i -> match token_kind b i with
+    | 1 -> match token_end b i - token_start b i with
+      | 4 -> load_word b (syntax_source_base + token_start b i) = type_letters
+      | _ -> false
+    | _ -> false
+
+// The token in front of the group around token i.
+let before_group : bytes -> u32 -> u32 -> u32 :=
+  | b i depth -> match i with
+    | 0                -> 0
+    | _ when depth = 0 -> i
+    | _                -> before_group b (i - 1) (depth_before (token_kind b i) depth)
+
+let depth_before : u32 -> u32 -> u32 :=
+  | kind depth -> match kind with
+    | 41  -> depth + 1
+    | 93  -> depth + 1
+    | 125 -> depth + 1
+    | 40  -> depth - 1
+    | 91  -> depth - 1
+    | 123 -> depth - 1
+    | _   -> depth
+
+// Whether the arrow behind token i has a body behind it, as that of a lone clause.
+let block_lone : bytes -> bool :=
+  | b -> opposite (braces_alone b (token_count b - 1))
+
+let braces_alone : bytes -> u32 -> bool :=
+  | b i -> match token_kind b i with
+    | 125 -> braces_alone b (before_group b (i - 1) 1)
+    | 9   -> true
+    | 40  -> true
+    | 44  -> true
+    | 59  -> true
+    | 7   -> true
+    | _   -> false
+
+// Follow a token that is no part of a row of patterns.
+let block_other : bytes -> u32 -> u32 -> u32 :=
+  | b kind entry -> match kind with
+    | 58 -> block_expect b entry mark_type
+    | 18 -> block_expect b entry mark_type
+    | 19 -> block_expect b entry mark_type
+    | 29 -> 0
+    | 46 -> 0
+    | _ when block_expects_row b entry -> block_expect b entry expect_none
+    | _                                -> 0
+
+// The detail of a clause list whose clause has no bar.
+let lone_list := 1
+
+// What an arrow means to the parser. This register of blocks.lyr is free by then.
+let type_place : u32 := block_armed
+
+let in_types : bytes -> bool :=
+  | b -> 0 < load_word b type_place
+
+// Read each arrow as that of a type. The answer goes back to leave_types.
+let enter_types : bytes -> u32 :=
+  | b -> (
+    let around := load_word b type_place;
+    let _      := store_word b type_place 1;
+    around
+  )
+
+let leave_types : bytes -> u32 -> u32 -> u32 :=
+  | b around node -> (
+    let _ := store_word b type_place around;
+    node
+  )
+
+// The mode of an expression that stands for a value.
+let value_mode : bytes -> u32 :=
+  | b -> match in_types b with
+    | true  -> mode_arrows
+    | false -> mode_value
+
+let reads_clauses : u32 -> bool :=
+  | mode -> mode / 16 % 2 = 1
+
+// The value of a binding, which is a type if its signature says so.
+let parse_bound_value : bytes -> u32 -> u32 :=
+  | b signature -> match states_type b signature with
+    | false -> parse_expression b (value_mode b) missing_value
+    | true  -> (
+      let around := enter_types b;
+      leave_types b around (parse_expression b mode_arrows missing_value)
+    )
+
+let states_type : bytes -> u32 -> bool :=
+  | b signature -> match signature with
+    | 0 -> false
+    | _ -> ends_in_type b (first_child b signature)
+
+// An element of parentheses that may have a type. If that is type, the element was one
+// all along, so read it again.
+let parse_element_value : bytes -> u32 :=
+  | b -> (
+    let before := parse_state b;
+    let value  := parse_expression b (value_mode b) missing_operand;
+    let again  := match cursor_kind b with
+      | _ when in_types b            -> false
+      | 58 when holds_clause b value -> type_word b (cursor b + 1)
+      | _                            -> false;
+    match again with
+      | false -> value
+      | true  -> (
+        let _      := parse_resume b before;
+        let around := enter_types b;
+        leave_types b around (parse_expression b mode_arrows missing_operand)
+      )
+  )
+
+let holds_clause : bytes -> u32 -> bool :=
+  | b value -> match node_kind b value with
+    | 8  -> true
+    | 12 -> true
+    | _  -> false
+
+// Whether an arrow at the cursor starts the body of a lone clause behind this row.
+let starts_lone : bytes -> u32 -> u32 -> bool :=
+  | b mode left -> match reads_clauses mode with
+    | false -> false
+    | true  -> match node_kind b left with
+      | 7 -> all_patterns b (first_child b left) false
+      | _ -> match is_pattern b left with
+        | true  -> opposite (in_braces b left)
+        | false -> false
+
+let all_patterns : bytes -> u32 -> bool -> bool :=
+  | b node some -> match node with
+    | 0 -> some
+    | _ when is_pattern b node -> match in_braces b node with
+      | true  -> all_patterns b (next_sibling b node) some
+      | false -> all_patterns b (next_sibling b node) true
+    | _                        -> false
+
+let in_braces : bytes -> u32 -> bool :=
+  | b node -> match node_kind b node with
+    | 8 -> node_detail b node = 123
+    | _ -> false
+
+// What parse_pattern reads: an atom, or a name behind the path of its module.
+let is_pattern : bytes -> u32 -> bool :=
+  | b node -> match node_kind b node with
+    | 1 -> node_detail b node = token_name
+    | 2 -> true
+    | 3 -> true
+    | 8 -> true
+    | _ when node_kind b node = tree_select -> path_pattern b (first_child b node)
+    | _ when node_kind b node = tree_char   -> true
+    | _                                     -> node_kind b node = tree_brackets
+
+let path_pattern : bytes -> u32 -> bool :=
+  | b node -> match node_kind b node with
+    | 1 -> true
+    | _ when node_kind b node = tree_select -> path_pattern b (first_child b node)
+    | _                                     -> false
+
+let parse_lone : bytes -> u32 -> u32 -> u32 :=
+  | b mode left -> (
+    let start := node_start b left;
+    let row   := match node_kind b left with
+      | 7 -> (
+        let _ := put (b, left, tree_patterns);
+        left
+      )
+      | _ -> adopt b (new_node b tree_patterns 0 start (node_end b left)) left;
+    lone_clause b mode start row
+  )
+
+// The clause behind a with that has no bar.
+let parse_lone_arm : bytes -> u32 -> u32 :=
+  | b mode -> match enter b (cursor_start b) with
+    | no_deeper -> 0
+    | entered   -> (
+      let start := cursor_start b;
+      let row   := parse_header b;
+      let arms  := match header_follows (cursor_kind b) with
+        | true  -> lone_clause b mode start row
+        | false -> parse_missing b missing_arms;
+      leave b arms
+    )
+
+// A guard and a result type need the bar, and so does a second clause. A bar that a list
+// around this one takes is none.
+let lone_clause : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b mode start row -> (
+    let result := parse_result b;
+    let guard  := cursor_kind b = token_when;
+    let first  := parse_clause_rest b start row result;
+    let more   := match cursor_kind b with
+      | 124 -> opposite (stops_at_bar mode)
+      | _   -> false;
+    let _ := match more with
+      | true  -> parse_more_clauses b first
+      | false -> first;
+    let child := match true with
+      | _ when more       -> lacking_bar b start first
+      | _ when guard      -> lacking_bar b start first
+      | _ when 0 < result -> lacking_bar b start first
+      | _                 -> first;
+    adopt b (new_node b tree_clauses lone_list start (cursor_after b)) child
+  )
+
+let lacking_bar : bytes -> u32 -> u32 -> u32 :=
+  | b start first -> (
+    let _    := count_repair b start;
+    let sign := new_node b tree_missing missing_bar start start;
+    let _    := link_after b sign first;
+    sign
+  )
