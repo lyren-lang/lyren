@@ -9,8 +9,9 @@
 // The access traps from i = 97 on, also where the sum of 32 bits would begin again at 0,
 // for the engine adds the offset without that.
 //
-// No action may stand between the two, since it would happen before the trap. Something
-// that only traps or computes a value may, for nobody sees that behind a trap.
+// Nothing may stand between the two that somebody could see before the trap, such as a `write`
+// or a call. What only traps or computes a value may, and so may a store: no other thread runs
+// in WebAssembly, and what the memory holds after a trap is no part of a run.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -62,22 +63,17 @@ let search : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b last v bound left at -> match left with
     | 0                -> (0, 0)
     | _ when at = last -> (0, 0)
-    | _ -> match width b at with
-      | 0     -> match is_silent b at with
-        | true  -> code.after b at |> search b last v bound (left - 1)
-        | false -> (0, 0)
-      | count -> (
-        let far := memory_last b + 2 - count - bound;
-        match checks b v far at with
+    | _ -> (
+      let count := width b at;
+      let far   := memory_last b + 2 - count - bound;
+      match count with
+        | 0 -> match is_silent b at with
+          | true  -> code.after b at |> search b last v bound (left - 1)
+          | false -> (0, 0)
+        | _ -> match checks b v far at with
           | true  -> (at, far)
-          | false -> behind_load b last v bound left at
-      )
-
-// Go on behind an access that is no store. What stands behind a store would come too late.
-let behind_load : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b last v bound left at -> match is_store b at with
-    | true  -> (0, 0)
-    | false -> code.after b at |> search b last v bound (left - 1)
+          | false -> code.after b at |> search b last v bound (left - 1)
+    )
 
 // Whether the access at a place has the address FAR behind v. It has to lie in the memory.
 let checks : bytes -> u32 -> u32 -> u32 -> bool :=
@@ -85,15 +81,28 @@ let checks : bytes -> u32 -> u32 -> u32 -> bool :=
     | true  -> false
     | false -> cells.load b (at + 2) |> is_behind b v far
 
-// Whether the word x is FAR more than v in 32 bits.
+// Whether the word x is FAR more than v in 32 bits. Both can be sums of sums.
 let is_behind : bytes -> u32 -> u32 -> u32 -> bool :=
   | b v far x -> (
-    let (from, more) := known.parts b v;
-    let (base, all)  := known.parts b x;
+    let (from, more) := root b v 0 most_sums;
+    let (base, all)  := root b x 0 most_sums;
     match from with
       | _ when from = base -> all - more = far
       | _                  -> false
   )
+
+let most_sums := 8
+
+// The word that a sum starts from, and what is added to it.
+let root : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b v sum left -> match left with
+    | 0 -> (v, sum)
+    | _ -> (
+      let (x, n) := known.parts b v;
+      match x with
+        | _ when x = v -> (v, sum)
+        | _            -> root b x (sum + n) (left - 1)
+    )
 
 let is_silent : bytes -> u32 -> bool :=
   | b at -> match code.form b at with
@@ -121,15 +130,6 @@ let {pub} width : bytes -> u32 -> u32 :=
       | words.store128 -> 16
       | _              -> 0
     | _            -> 0
-
-let is_store : bytes -> u32 -> bool :=
-  | b at -> match code.operation b at |> words.action_of with
-    | words.store8   -> true
-    | words.store16  -> true
-    | words.store32  -> true
-    | words.store64  -> true
-    | words.store128 -> true
-    | _              -> false
 
 let {pub} memory_last : bytes -> u32 :=
   | b -> cells.load4 b places.memory * 65536 - 1

@@ -175,8 +175,10 @@ has to.
 
 A `check` in front of an access says something else, as a rule: that an index is below the
 length of its array. [engine_checks.lyr](engine_checks.lyr) leaves it out if the last bytes of
-the array are the last of the memory, since both then trap for the same indices. Nothing that
-somebody could see may stand between the two.
+the array are the last of the memory, since both then trap for the same indices. The index and
+the address can be sums of sums. Nothing that somebody could see may stand between the two, such
+as a `write` or a call. A store may, since what the memory holds [after a
+trap](../.x/spec/semantics.md#joined-checks) is no part of a run.
 
 ```text
 v2 = const 97; v3 = lt_u v0 v2; check v3
@@ -363,3 +365,18 @@ programs take longer on one of the engines: `finds` 15 percent in wasmtime, and 
 percent in Node.js. The instructions of their hottest loops are those of before. For
 `finds`, the register allocator of wasmtime now keeps the index of the loop in memory. For
 `groups`, it is 2 to 7 percent, by the settings under which Node.js compiles.
+
+On the next day, beside `21a2e05c4`, the engine took over more
+[checks](#checks-that-the-engine-makes): those of sums of sums and those with a store in
+between.
+
+| Programs | Before | Now | With gzip, before | Now | Time of before |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| The same 22, lifted | 382,248 | 367,043 | 185,013 | 178,871 | 0.97 |
+
+None of them is larger, and none takes more than 2 percent longer in Node.js or in wasmtime. The
+components stay the same.
+
+A check that no access makes needless keeps its comparison. A load of one byte would be shorter,
+which brings 889 bytes more. But `permute` then takes 3 percent longer in wasmtime, and `towers`
+4 percent longer in Node.js.

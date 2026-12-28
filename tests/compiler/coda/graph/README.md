@@ -199,7 +199,7 @@ the steps of `compile`.
 | [lengths](modules/lengths.coda) | A `copy` of each length up to 136 bytes by a distance, up or down, and a number for the words at both ends and in the middle of each |
 | [brief](modules/brief.coda) | [Short forms](../../../../coda/graph/webassembly.md#shorter-instructions) for rounding, literals, branch tables, bits and shared locals. With input 2, `carried` sends 7 through a loop and `backwards` sends it to two earlier blocks in turn. Both must return 19. Stopping after two sweeps gives 11 |
 | [result_bits](modules/result_bits.coda) | A tail call forwards eight results. Either the first or the last can be 7. Both switches must test for 1 even when the call takes a recursive turn. Mistaking 7 for 1 gives 11 in place of 12 or 21 |
-| [placed](modules/placed.coda) | [Texts](../../../../coda/graph/webassembly.md#texts) of each length and [arrays at the end of the memory](../../../../coda/graph/webassembly.md#checks-that-the-engine-makes), up to the first index behind them |
+| [placed](modules/placed.coda), [items](modules/items.coda) | [Texts](../../../../coda/graph/webassembly.md#texts) of each length and [arrays at the end of the memory](../../../../coda/graph/webassembly.md#checks-that-the-engine-makes), up to the first index behind them |
 | [pooled](modules/pooled.coda), [awaited](modules/awaited.coda) | Literals of each type in many functions beside a room that is an input, and atomic forms with values that wait below them |
 | [distances](modules/distances.coda) | One `copy` of up to 3,001 bytes, up or down by 1 to 3,001 bytes, and a number for all words of the memory after it. A target may do long copies in another way than short ones, and those by a few bytes in a third one |
 | [top_long](modules/top_long.coda) | A word of 64 bits in the largest memory |
@@ -435,8 +435,8 @@ These answers were checked by hand. Three comparisons of runs look for wrong
 numbers. The first and the last use the longest order of all passes:
 
 - Each run of runs.txt, arithmetic.txt, brief.txt, actions.txt, remaining_actions.txt,
-  sends.txt, flat.txt, data.txt, floats.txt, references.txt, atomics.txt, threads.txt,
-  vectors.txt and features.txt that ends must keep its output and units.
+  sends.txt, flat.txt, rewrites.txt, data.txt, floats.txt, references.txt, atomics.txt,
+  threads.txt, vectors.txt and features.txt that ends must keep its output and units.
   So `fold` has to agree with all 532 results of numbers.json.
 - [sweep.lyr](sweep.lyr) writes a function for each operation. It compares the operation
   on a literal, which a rule can change, with the operation on an input of the same
@@ -650,7 +650,7 @@ modules](../../../../coda/graph/halves.md) to the module that it reads. A line o
 
 - [split](modules/split.coda) has an `i64` in every place where one can stand, and
   [split_halves](modules/split_halves.coda) is what has to become of it, checked by hand.
-- Runs of both pure tables, both action tables, sends.txt, flat.txt and data.txt
+- Runs of both pure tables, both action tables, sends.txt, both flat tables and data.txt
   that end must keep their output and units. All 532 results of numbers.json count.
 - 40 modules of [each kind](generated.md) run in the interpreter, and once more after
   the passes. The tame and the wild ones also run in the engine. A crowded one is more than

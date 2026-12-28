@@ -33,7 +33,9 @@ with halves, and [suite 69](../linux/README.md) starts them as programs.
 
 Use [flat.txt](flat.txt) for runs with flat memory, including [flat](modules/flat.coda)
 with `load16`, `load64`, `store16`, `store64`, `copy` and `fill`. Even a pure export
-of [use_counts](modules/use_counts.coda) belongs here. For both pure tables the
+of [use_counts](modules/use_counts.coda) belongs here. A module for one pass that writes
+its accesses in another form has its runs in [rewrites.txt](rewrites.txt), and they go the same
+ways. For both pure tables the
 [machine model](../machine/README.md) lowers every export as an entry for C,
 which cannot provide memory for a sibling export. The interpreter and the engine
 run them. Each run is also wrapped as a program for WASI. With the line `adapter` the memory of such a program can grow, so the program checks the ends of its ranges itself, and also each address that can lie behind the memory. The suite adds a page to one and builds that compiler with a limit one byte too far, and the engine has to notice it. Another compiler forgets to [give back](../../../../coda/graph/wasi_streams.lyr) the bytes that a program lends to its host. [flat.lyr](flat.lyr) holds each write to
