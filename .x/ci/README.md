@@ -6,6 +6,10 @@ The job `check` runs [`lyr ci`](../../lyren/ci/README.md), which takes the task 
 what is likely to fail, as [lyr.ci](../../lyr.ci) says. In a pull request the first
 failure ends the job. A push to main and a run again with debug logging go to the end.
 
+In a pull request, the jobs `native` and `processors` also leave out suites that
+[passed on main](../../tests/compiler/native/README.md#take-passes-from-earlier-runs) with
+the same inputs. Their log says `Reused` for each.
+
 [program.lyr](program.lyr) builds and runs one of the programs that are steps of the task,
 here the tests of the command line:
 

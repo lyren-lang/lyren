@@ -52,10 +52,13 @@ jobs:
     timeout-minutes: 8
     steps:
       - {uses: actions/checkout@v7, with: {persist-credentials: false}}
+      # The passes of earlier runs on main. A pull request takes them for suites that would
+      # get the same bytes, and only main adds to them, where every suite runs.
+      - {uses: actions/cache/restore@v5, with: {path: passes, key: 'native-passes-${{ github.run_id }}-${{ github.run_attempt }}', restore-keys: native-passes-}}
       # Here --stop does what lyr ci does without --all.
       - name: Bootstrap and replay native tools
         shell: bash
-        env: {STOP: "${{ github.event_name == 'pull_request' && runner.debug != '1' && '--stop' || '' }}"}
+        env: {MODE: "${{ github.event_name == 'pull_request' && runner.debug != '1' && '--stop --reuse' || '' }}"}
         run: |
           n=lyren/compiler/backends/native c=lyren/bootstrap/c0/core t=tests/compiler
           seed=lyren/bootstrap/b0/native/linux0.static
@@ -65,8 +68,11 @@ jobs:
           nm -u "$seed" > undefined && test ! -s undefined && size "$seed"
           bash .x/first_stage.sh . && dir=$(mktemp -d)
           bash .x/join.sh "$t/runner.lyr" | ./bind | ./link > replay
-          chmod 700 replay && ./replay "$seed" "$dir" --all "$(nproc)" $STOP
+          chmod 700 replay && ./replay "$seed" "$dir" --all "$(nproc)" --results passes $MODE
           sed '/^[[:space:]]*\/\//d' "$c"/{layout,lexer,modules,image,signatures,expressions,variants,emit,clauses}.lyr | env -i -C "$(mktemp -d)" "$dir/fast/lyr-check"
+      # The newest lines are enough. A suite that lost its line runs and gets a new one.
+      - {name: Keep the newest passes, if: "!cancelled() && github.event_name == 'push'", run: 'touch passes && tail -n 2000 passes > newest && mv newest passes'}
+      - {if: "!cancelled() && github.event_name == 'push'", uses: actions/cache/save@v5, with: {path: passes, key: 'native-passes-${{ github.run_id }}-${{ github.run_attempt }}'}}
   # Programs for processors that this machine does not have run in QEMU, as any other
   # program of this user.
   processors:
@@ -81,14 +87,18 @@ jobs:
             qemu-user-static qemu-system-arm
           qemu-aarch64-static --version
           qemu-system-arm --version
+      # As in the job native.
+      - {uses: actions/cache/restore@v5, with: {path: passes, key: 'processors-passes-${{ github.run_id }}-${{ github.run_attempt }}', restore-keys: processors-passes-}}
       - name: Run the suites of other processors
         shell: bash
-        env: {STOP: "${{ github.event_name == 'pull_request' && runner.debug != '1' && '--stop' || '' }}"}
+        env: {MODE: "${{ github.event_name == 'pull_request' && runner.debug != '1' && '--stop --reuse' || '' }}"}
         run: |
           bash .x/first_stage.sh . && dir=$(mktemp -d)
           bash .x/join.sh tests/compiler/runner.lyr | ./bind | ./link > replay
           chmod 700 replay
-          ./replay lyren/bootstrap/b0/native/linux0.static "$dir" --only "74 76 77 78 79 81 88" "$(nproc)" $STOP
+          ./replay lyren/bootstrap/b0/native/linux0.static "$dir" --only "74 76 77 78 79 81 88" "$(nproc)" --results passes $MODE
+      - {name: Keep the newest passes, if: "!cancelled() && github.event_name == 'push'", run: 'touch passes && tail -n 2000 passes > newest && mv newest passes'}
+      - {if: "!cancelled() && github.event_name == 'push'", uses: actions/cache/save@v5, with: {path: passes, key: 'processors-passes-${{ github.run_id }}-${{ github.run_attempt }}'}}
   # Keep all push gates in the same DAG. No cross-run token, polling,
   # or global concurrency group that could drop an intermediate push.
   report:
