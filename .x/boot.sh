@@ -71,7 +71,6 @@ darwin_units() {
     else
         join "$n/process.lyr" coda/targets/aarch64_macos.files > "$1/aarch64_macos.lyr"
     fi
-    join "$n/process.lyr" lyren/modules/module.files > "$1/next_module.lyr"
     join "${api[@]}" .x/old_installs.lyr > "$1/old_installs.lyr"
     display > "$1/task_display.lyr"
 }
@@ -152,9 +151,10 @@ mach() {
 # `outputs`. The one before the current one is there for somebody who goes back one step.
 #
 # What makes an install has three parts: `host` is the system, `toolchain` has the texts
-# of the programs that this script builds, and `filters` those of the programs that make
-# the filters. If the last two differ, they are built again. The packer then finds out
-# if the tools of the install are still right, see .x/reuse.lyr.
+# of the first programs, C0 up to the linker, and `filters` those of the programs that
+# make the filters, with the packer. If one of the last two differs, that part is built
+# again. The packer then finds out if the tools of the install are still right, see
+# .x/reuse.lyr. `helpers` has the texts of the programs that no tool depends on.
 previous=
 same=0
 find_previous() {
@@ -170,9 +170,10 @@ find_previous() {
     {
         # The texts of this directory have all of C0 but its entry.
         "${sum[@]}" "$seed" "$c"/{compiler.b0,b0_entry.lyr} .x/{boot,first_stage,join}.sh
-        (cd "$w" && "${sum[@]}" *.lyr) | grep -v "$filters"
+        (cd "$w" && "${sum[@]}" *.lyr) | grep -v "$filters" | grep -v "$helpers"
     } > "$w/toolchain"
     (cd "$w" && "${sum[@]}" *.lyr) | grep "$filters" > "$w/filters"
+    (cd "$w" && "${sum[@]}" *.lyr) | grep "$helpers" > "$w/helpers"
     # Each tree that a tool is built from. Imports lead out of lyren/, to tono/ too.
     local trees=(.config.lyr lyren coda tono)
     # A boot that reuses all tools stops before it links the lyre of a Mac.
@@ -194,6 +195,7 @@ find_previous() {
         fi
         if ((same < level)); then previous=$prior same=$level; fi
         ((level == 3)) && cmp -s "$w/sources" "$prior/sources" || continue
+        cmp -s "$w/helpers" "$prior/helpers" || continue
         echo 'Reusing workspace tools' >&2
         "$prior/lyr" tasks >/dev/null
         [[ $current -ef $prior ]] || name_install "$prior"
@@ -202,14 +204,35 @@ find_previous() {
     done
 }
 
-# Take the programs of the boot itself from the install that has them already, and with
-# the same texts also those that make the filters.
+# Take the first programs from the install that has them already, and with the same texts
+# also those that make the filters. On Linux an install has the first ones in `first`,
+# because Coda makes its other bind and link. The packer needs `filter` to make Coda.
 reuse_toolchain() {
     step 'Reusing native toolchain'
-    cp "$previous"/{bind,link,pack,old_installs,task_display} "$w/"
+    if [[ $host == Darwin-arm64 ]]; then
+        cp "$previous"/{bind,link} "$w/"
+    else
+        mkdir "$w/first" && ln "$previous"/first/* "$w/first/"
+        cp "$w"/first/* "$w/"
+        ((same < 3)) || rm "$w/filter"
+    fi
     if ((same == 3)) && [[ -d $previous/coda ]]; then
         mkdir "$w/coda" && ln "$previous"/coda/* "$w/coda/"
     fi
+    own_programs
+}
+
+# The packer and the helpers. Each stays if its text and the first programs do.
+own_programs() {
+    local name
+    for name in "${own[@]}"; do
+        if ((1 < same)) && cmp -s "$w/$name.lyr" "$previous/$name.lyr"; then
+            cp "$previous/$name" "$w/"
+        else
+            step "Building $name"
+            "$make" "$name" bind link
+        fi
+    done
 }
 
 darwin_make() {
@@ -233,10 +256,7 @@ darwin_tools() {
     darwin_make bind plain_bind plain_link &
     darwin_make link plain_bind plain_link
     wait "$!"
-    step 'Building workspace packer'
-    darwin_make pack bind link
-    darwin_make old_installs bind link
-    darwin_make task_display bind link
+    own_programs
 }
 
 # The display plays a lyre that these tools have just built. A trial run at
@@ -254,24 +274,25 @@ darwin_lyre() {
     echo 'Linked lyre' >&2
 }
 
-# The packer takes the last four of these itself. They are a part of the key.
+# The packer joins the last four of these itself. They are a part of the key. The raw one
+# has modules of the full dialect, and the packer looks at what becomes of them.
 linux_units() {
     first_units "$w"
     binder layout | dense > "$w/bind.lyr"
     first_linker > "$w/link.lyr"
-    join "${api[@]}" .x/{build_steps,workspace,coda_tools,tool_sizes}.lyr \
+    join "${api[@]}" .x/{build_steps,workspace,coda_tools}.lyr \
         .x/{pack,reuse,workers}.lyr > "$w/pack.lyr"
+    join "${api[@]}" .x/{build_steps,workspace,tool_sizes}.lyr > "$w/tool_sizes.lyr"
     join "${api[@]}" .x/old_installs.lyr > "$w/old_installs.lyr"
     display > "$w/task_display.lyr"
     compiler layout_wide "$c/b0_entry.lyr" > "$w/c0_wide.lyr"
     join coda/lift/lift_main.lyr > "$w/lift.lyr"
     join coda/graph/optimize_main.lyr > "$w/optimize.lyr"
     LYREN_JOIN_RAW=1 join coda/targets/x64_linux.files > "$w/x64_linux.lyr"
-    join lyren/modules/module.files > "$w/next_module.lyr"
 }
 
 linux_make() {
-    translate "$@" "$w/$1.new"
+    translate "$1" "$w/$2" "$w/$3" "$w/$1.new"
     chmod 700 "$w/$1.new"
     mv -f "$w/$1.new" "$w/$1"
 }
@@ -280,18 +301,18 @@ linux_tools() {
     step 'Compiling c0'
     first_tools "$w"
     step 'Compiling bind and link'
-    linux_make bind "$w/c0" "$w/filter" &
-    linux_make link "$w/c0" "$w/filter"
+    linux_make bind c0 filter &
+    linux_make link c0 filter
     wait "$!"
-    step 'Building workspace packer'
-    linux_make pack "$w/bind" "$w/link"
-    linux_make old_installs "$w/bind" "$w/link"
-    linux_make task_display "$w/bind" "$w/link"
+    mkdir "$w/first" && cp "$w"/{c0,lower,filter,bind,link} "$w/first/"
+    own_programs
 }
 
 # With LYREN_BOOT_DIRECT=1 no tool goes through Coda.
 way=coda
 if [[ ${LYREN_BOOT_DIRECT:-0} == 1 ]]; then way=direct; fi
+own=(pack old_installs task_display)
+helpers=' \(old_installs\|task_display\|tool_sizes\).lyr$'
 if [[ $host == Darwin-arm64 ]]; then
     step 'Locating macOS SDK'
     sdk=$(/usr/bin/xcrun --sdk macosx --show-sdk-path)
@@ -299,7 +320,8 @@ if [[ $host == Darwin-arm64 ]]; then
     sum=(/usr/bin/shasum -a 256)
     # LYREN_LD names another linker by absolute path.
     linker=${LYREN_LD:-$(/usr/bin/xcrun --find ld)}
-    filters=' \(lift\|optimize\|aarch64_macos\|next_module\).lyr$'
+    filters=' \(pack\|lift\|optimize\|aarch64_macos\).lyr$'
+    make=darwin_make
     step='Joining the first units'
     darwin_units "$w"
     find_previous
@@ -308,36 +330,49 @@ if [[ $host == Darwin-arm64 ]]; then
 else
     seed=$linux_seed
     sum=(sha256sum)
-    filters=' \(c0_wide\|lift\|optimize\|x64_linux\|next_module\).lyr$'
+    filters=' \(pack\|c0_wide\|lift\|optimize\|x64_linux\).lyr$'
+    make=linux_make
+    own+=(tool_sizes)
     step='Joining the first units'
     linux_units
     find_previous
-    # An install has no lowerer from before Coda, so a change of Coda needs all of it.
-    if ((same == 3)); then
-        reuse_toolchain
-        ln "$previous"/{c0,lower} "$previous"/{bind,link}.id "$w/"
-    else
-        linux_tools
-    fi
+    if ((1 < same)); then reuse_toolchain; else linux_tools; fi
 fi
 
-step 'Building workspace tools'
-if [[ $host == Darwin-arm64 ]]; then
-    "$w/pack" "$w" "$sdk" "$linker" "$jobs" "$way" ${previous:+"$previous"}
-    rm -r "$w/objects"
-else
-    "$w/pack" "$w" "$jobs" "$way" ${previous:+"$previous"}
-    rm -rf "$w/start" "$w/filter"
+build_tools() {
+    local status=0
+    step 'Building workspace tools'
+    if [[ $host == Darwin-arm64 ]]; then
+        "$w/pack" "$w" "$sdk" "$linker" "$jobs" "$way" ${previous:+"$previous"} || status=$?
+        rm -rf "$w/objects"
+    else
+        "$w/pack" "$w" "$jobs" "$way" ${previous:+"$previous"} || status=$?
+        rm -rf "$w/start" "$w/filter"
+    fi
+    return "$status"
+}
+
+# With status 3 the packer says that the Coda of the install before is not the one of this
+# tree, see .x/reuse.lyr. Then it makes Coda as well.
+packed=0
+build_tools || packed=$?
+if ((packed == 3)); then
+    rm -r "$w"/{coda,units,workspace-tools}
+    [[ $host == Darwin-arm64 ]] || cp "$w/first/filter" "$w/"
+    build_tools
+elif ((packed)); then
+    exit "$packed"
 fi
+[[ $host == Darwin-arm64 ]] || "$w/tool_sizes" "$w/workspace-tools"
 # A driver locks this file while it runs, and so its install stays.
 : > "$w/workspace-tools/lock"
 step 'Checking lyr tasks'
 "$w/lyr" tasks >/dev/null
 (
     cd "$w"
-    made=(bind link pack old_installs task_display lyr units/*)
+    made=("${own[@]}" bind link lyr units/*)
     made+=($(find workspace-tools -type f) *.lyr)
-    if [[ $host != Darwin-arm64 ]]; then made+=(c0 lower); fi
+    if [[ $host != Darwin-arm64 ]]; then made+=(c0 lower first/*); fi
     if [[ $way == coda ]]; then made+=(coda/*); fi
     "${sum[@]}" "${made[@]}" > outputs
 )

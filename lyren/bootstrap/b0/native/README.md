@@ -131,7 +131,7 @@ line:
 ```text
 The unit pack does not compile: E19@48211
     let _ := install_text dir;
-The boot stopped with status 1 in the step "Building workspace packer".
+The boot stopped with status 1 in the step "Building pack".
 ```
 
 The unit is the text that [join.sh](../../../../.x/join.sh) makes of the files
@@ -154,18 +154,37 @@ parts, and each one depends only on what the part before it has made.
 
 | Part | It stays if |
 | --- | --- |
-| The programs that the launcher builds: C0, the binder, the linker and the packer | the seed and their joined texts are the same |
-| Coda's programs, which make the filters | they and the part above have the same texts |
+| The first programs: C0, the lowerer, the binder and the linker | the seed, the scripts of the boot and the texts of these programs are the same |
+| Coda's programs, which make the filters | they, the packer and the part above have the same texts |
+| The packer and the helpers `old_installs`, `task_display` and, on Linux, `tool_sizes` | its text is the same, and the first programs are |
 | A tool | its complete text is the same, and the programs that make it are, byte for byte |
 
 So a new comment in Coda builds Coda again, but no tool, since its programs come out
-as before. A change in how Coda translates builds all of them. On Linux the first part
-goes along with the second one, because an install does not keep the lowerer from
-before Coda. Tools that stay are links to the previous files, which macOS has scanned
+as before. A change in how Coda translates builds all of them, and so does a new packer.
+No tool depends on a helper. A new limit in [tool_sizes.lyr](../../../../.x/tool_sizes.lyr)
+builds this helper alone.
+
+Coda has modules of the full dialect. The filters from `lsp_parse` to `next_module` turn
+them into S0, so a change in the checker of the full dialect can give Coda another text.
+The launcher compares only the sources of these modules, because it has no such filters
+yet. The packer makes the five filters first, with the Coda of the previous install, and
+then compares what they write. If Coda has another text now, it says
+`Coda is another one in S0.`, and the launcher lets it begin again and make Coda as well.
+
+On Linux Coda makes the binder and the linker that stand beside `lyr`. An install keeps
+the first ones, with C0 and the lowerer, in its directory `first`. A Coda with a mistake
+could make wrong programs, and the next boot starts without them.
+
+Tools that stay are links to the previous files, which macOS has scanned
 before. The packer regenerates auxiliary files, and on Linux all programs that call the
 system. A failed build leaves the previous marker in place. Use
 `LYREN_BOOT_REBUILD=1 ./x boot` for a clean build. Keep the checkout and its
 private .work directory under trusted control.
+
+[boots.lyr](../../../build/tests/boots.lyr) boots a clone after one edit of each kind and
+looks at what stays. Its last boot is a clean one, which has to make the same tools. The
+[times](../../../../.x/bench/workspace.md#a-boot-after-an-edit) of such boots stand with
+those of other rebuilds.
 
 ## Old installs
 

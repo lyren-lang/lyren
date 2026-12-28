@@ -424,8 +424,8 @@ an `M`, and `link` takes one that Coda refuses.
 Before the first filter, `bind` and `link` make Coda's lifter, its lowerer and `c0_wide`.
 These make all four without the passes, and then those make themselves again with
 [all passes](../../coda/arch/x64/README.md#the-tools-of-a-boot). The last ones stay in the
-directory `coda` of the install, and the next boot takes them over if C0, Coda and its
-passes have the same texts. If Coda has changed, a boot makes only these four again and
+directory `coda` of the install, and the next boot takes them over if C0, the packer, Coda
+and its passes have the same texts. If Coda has changed, a boot makes only these four again and
 [compares them](../bootstrap/b0/native/README.md#reuse) before it builds a tool.
 
 If Coda refuses a filter, the boot makes it with `bind` and `link` and says so:

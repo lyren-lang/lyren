@@ -5,7 +5,9 @@
 // Start with the native binder and process linker in the private directory
 // WORK. Coda comes first, see darwin_coda.lyr. After that up to JOBS workers take
 // the tools from a queue. A tool of the install PREVIOUS stays if it would come out the
-// same, see reuse.lyr. Only the final symlink exposes a complete package.
+// same, see reuse.lyr. If WORK has the Coda of that install, the sources of Coda are the
+// same as well. The packer ends with status 3 if it is not the Coda of this tree after
+// all. Only the final symlink exposes a complete package.
 //
 // Filters and the programs that call the system go through Coda. If it refuses one,
 // `link` takes it and the packer says so.
@@ -39,16 +41,25 @@ let job_count := darwin_unit_count + 1
 let main : u32 -> u32 :=
   | _ -> (
     let at := here 0;
-    let place (work := work, dir := dir, previous := previous, ..) := at;
-    let jobs   := jobs_of (arg 4);
-    let units  := append (under work "units\t") (under work "objects\t");
-    let _      := system_call "/bin/mkdir\t-m\t700\t" (append units dir);
-    let _      := build_writers at jobs;
-    let _      := build_coda    at jobs;
-    let _      := log (cat (literal "Parallel build x") (digits jobs) (lf 0));
-    let old    := judge previous work (makers at);
-    let _      := run_stage (writer_tools    old) writer_count jobs;
-    let _      := run_stage (workspace_tools old) job_count    jobs;
+    let place (work := work, dir := dir, way := way, previous := previous, ..) := at;
+    let jobs  := jobs_of (arg 4);
+    let units := append (under work "units\t") (under work "objects\t");
+    let _     := system_call "/bin/mkdir\t-m\t700\t" (append units dir);
+    let _     := system_call "/bin/mkdir\t-m\t700\t" (writers_dir work);
+    let kept  := file_exists (under (coda_dir work) "aarch64_macos");
+    let _     := match kept with
+      | true  -> 0
+      | false -> build_coda at jobs;
+    let _   := log (cat (literal "Parallel build x") (digits jobs) (lf 0));
+    let old := judge previous work (makers at);
+    let _   := run_stage (writer_tools old) writer_count jobs;
+    let _   := match kept with
+      | true  -> link_writers dir (writers_dir work) 0
+      | false -> 0;
+    let _ := run_stage (workspace_tools old) job_count jobs;
+    let _ := match kept with
+      | true  -> expect_same_coda previous work way "units/aarch64_macos"
+      | false -> 0;
     let _      := identify (install_texts dir);
     let helper := tool_source dir "darwin.lyr\t";
     let _      := apple_process at old digested_process "lyr-tools" helper;
@@ -103,18 +114,25 @@ let check_directory : bytes -> u32 -> u32 :=
     | _ when get (b, i) < 32 -> fail "Control byte in directory.\n"
     | _                      -> check_directory b (i + 1)
 
-// Build the five module writer filters before Coda so full-dialect modules in Coda
-// can lower during boot, or reuse them from the previous install when unchanged.
-let build_writers : place -> u32 -> u32 :=
+// Build the five module writer filters before Coda, so that Coda can have modules of the
+// full dialect. If the Coda of an earlier install is there, it makes them as tools, and
+// they are the first ones.
+let build_coda : place -> u32 -> u32 :=
   | at jobs -> (
-    let place (work := work, previous := previous, ..) := at;
-    let dest := writers_dir work;
-    let _    := system_call "/bin/mkdir\t-m\t700\t" dest;
-    match file_exists (under (coda_dir work) "aarch64_macos") with
-      | true  -> match length previous with
-        | 0 -> run_stage module_writers writer_count jobs
-        | _ -> link_writers (under previous "workspace-tools/") dest 0
-      | false -> run_stage module_writers writer_count jobs
+    let place (work := work, way := way, ..) := at;
+    let _ := run_stage module_writers writer_count jobs;
+    match way with
+      | by_link -> 0
+      | by_coda -> (
+        let _    := building "coda";
+        let made := cat (slow_dir work) (literal "\t") (plain_dir work);
+        let dirs := cat made (literal "\t") (coda_dir work);
+        let _    := system_call "/bin/mkdir\t-m\t700\t" dirs;
+        let _    := run_stage slow_coda (coda_unit_count - 1) jobs;
+        let _    := run_stage plain_coda coda_unit_count jobs;
+        let _    := run_stage fast_coda  coda_unit_count jobs;
+        linked "coda"
+      )
   )
 
 let link_writers : u32 -> u32 -> u32 -> u32 :=
@@ -122,31 +140,10 @@ let link_writers : u32 -> u32 -> u32 -> u32 :=
     | 0 -> 0
     | _ -> (
       let (name, _) := writer_spec i;
-      let pair := cat (append tools (literal name)) (literal "\t") dest;
+      let pair := cat (under tools name) (literal "\t") dest;
       let _    := system_call "/bin/ln\t" pair;
       link_writers tools dest (i + 1)
     )
-
-// A directory of programs from an earlier boot is still right, because its key has
-// the texts of C0 and Coda.
-let build_coda : place -> u32 -> u32 :=
-  | at jobs -> (
-    let place (work := work, way := way, ..) := at;
-    match way with
-      | by_link -> 0
-      | by_coda -> match file_exists (under (coda_dir work) "aarch64_macos") with
-        | true  -> 0
-        | false -> (
-          let _    := building "coda";
-          let made := cat (slow_dir work) (literal "\t") (plain_dir work);
-          let dirs := cat made (literal "\t") (coda_dir work);
-          let _    := system_call "/bin/mkdir\t-m\t700\t" dirs;
-          let _    := run_stage slow_coda (coda_unit_count - 1) jobs;
-          let _    := run_stage plain_coda coda_unit_count jobs;
-          let _    := run_stage fast_coda  coda_unit_count jobs;
-          linked "coda"
-        )
-  )
 
 let apple_process : place -> standing -> digest -> bytes -> u32 -> u32 :=
   | at old kind name unit -> (

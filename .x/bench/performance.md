@@ -135,7 +135,8 @@ lowerer, the binder and the linker before, and now only the lowerer with buffers
 packages of both revisions are the same, byte for byte.
 
 Since the revision after that a boot also takes over
-[what is in the install before it](../../lyren/bootstrap/b0/native/README.md#reuse).
+[what is in the install before it](../../lyren/bootstrap/b0/native/README.md#reuse), see
+[newer times](workspace.md#a-boot-after-an-edit).
 Each row is the median of three runs again.
 
 | State | Wall (s) | User + system (s) |

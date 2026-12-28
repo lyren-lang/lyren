@@ -340,3 +340,25 @@ artifact. Replaying the 51,269-byte input through
 allowed 5 billion instructions per invocation. The request fits the
 limit that the planner had then, 65,534 bytes.
 At 10 members the records also matched `lyr pkg list` byte for byte.
+
+## A boot after an edit
+
+Measured on 2026-12-28 on a virtual machine with four processors and Linux 6.18. Each
+number is the median of three boots in seconds, each after one more edit, and the boots of
+both revisions took turns. The edit is a line that no tool needs, so what a boot makes
+again comes from the edit alone.
+
+| Edit | `de15af2b5` | The next one, with [smaller parts](../../lyren/bootstrap/b0/native/README.md#reuse) |
+| --- | ---: | ---: |
+| None | 0.5 | 0.5 |
+| One tool, in `lyren/lint/lint.lyr` | 1.9 | 1.9 |
+| The checker of the full dialect, in `lyren/elaborate/scope.lyr` | 9.6 | 3.4 |
+| The limits of the tools, in `.x/tool_sizes.lyr` | 11.7 | 1.9 |
+| Coda, in `coda/graph/fold.lyr` | 8.8 | 6.6 |
+| The packer, in `.x/reuse.lyr` | 11.6 | 9.5 |
+| `LYREN_BOOT_REBUILD=1` | 12.0 | 11.8 |
+
+About 1.8 s of each are the texts of all units, which [join.sh](../join.sh) makes anew
+after any edit. In the 58 commits up to `530c9c714` that touch these
+sources, `next_module` had another text in 4, `optimize` in 5, and the packer had one in 6
+only because a limit was new.
