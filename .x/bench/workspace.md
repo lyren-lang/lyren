@@ -401,3 +401,27 @@ last three rows are the median of two boots.
 The edits of `inline.lyr` and `distances.lyr` change a limit, so each tool that Coda makes
 is new. After the first one the modules from `lift` stay. After the second one Coda has to
 go through its slow programs again. An install is larger now, about 55 MiB instead of 41.
+
+The next revision looks at the filters for the full dialect. After an edit of one of them
+each text with such a module waited for all of them, and each tool with an edit for Coda.
+Now a boot lowers a module once for all texts and compares it, and workers with nothing to
+do begin with [the tools that have an edit](../../lyren/bootstrap/b0/native/README.md#tools-that-come-early).
+It also reads its sources and the digests of the current install while the first units come
+together. The last five rows are the mean of two boots.
+
+| Edit | With one queue | The next one, with tools that come early |
+| --- | ---: | ---: |
+| None | 0.4 | 0.1 |
+| One tool, in `lyren/lint/lint.lyr` | 1.0 | 0.6 |
+| A filter for the full dialect, in `lyren/elaborate/scope.lyr` | 2.8 | 1.7 |
+| Only `lsp_check`, in `lyren/elaborate/unify.lyr` | 2.5 | 1.7 |
+| The limits of the tools, in `.x/tool_sizes.lyr` | 0.9 | 0.6 |
+| Coda, in `coda/graph/fold.lyr` | 1.4 | 1.0 |
+| A module of ten units, `lyren/std/text/ascii/ascii.lyr` | 1.8 | 1.2 |
+| What Coda inlines, in `coda/graph/inline.lyr` | 6.1 | 6.0 |
+| The code that Coda writes, in `coda/arch/x64/distances.lyr` | 6.7 | 6.5 |
+| The packer, in `.x/reuse.lyr` | 7.5 | 6.7 |
+| `LYREN_BOOT_REBUILD=1` | 11.3 | 11.3 |
+
+After the edits of `inline.lyr` and `distances.lyr` every tool is new, so nothing can come
+early. A clean boot has no install to begin with.
