@@ -319,7 +319,7 @@ URI over 4,096 bytes have none.
 | N19 | A missing node of a kind the editor does not name yet |
 | N20 | The parser stopped without a result |
 | N21 to N28 | A [parser limit](../syntax/README.md#limits-and-cost), numbered 20 plus its reason, at the offset where the parse failed |
-| N29 | A declaration or a use of an operator that breaks a rule of its [groups and patterns](../elaborate/notation.md#what-the-errors-say). It stands alone too |
+| N29 | A declaration or a use of an operator that breaks a rule of its [groups and patterns](../elaborate/notation.md#what-the-errors-say), or a name that hides one of these. It stands alone too |
 
 A limit publishes that error alone, since a failed parse has no tree. A
 snapshot shows at most 200 syntax errors.

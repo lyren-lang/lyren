@@ -73,7 +73,7 @@ that application before the argument that resolves the choice arrives.
 
 The full front end accepts notation at the top level of each [module](modules.md). A
 module that declares some may not bind the name of a group or of a descriptor itself, as
-`sum` or `left`, also not by an import.
+`sum` or `left`, also not by an import. Import it as `let env.sums.(total := sum)`.
 Each group names one lower and one upper bound. It can refer to a later
 group. The parser checks transitive reachability and rejects cycles.
 Two distinct groups between the same bounds have no relative order.
@@ -143,13 +143,14 @@ depends on the operators.
 | A sign that no declaration makes an operator, beside others that are | the sign |
 | A target that is no function with one input per hole | its name |
 | A group that no declaration gives | its name |
+| A binding of `sum`, `left`, `operator` or the name of a group in a module that declares operators, also by an import | the name |
 | `(_∈_to_)`, which reads as the sign and the name `_to_` | its parenthesis |
 
 [break_rule](../syntax/expressions.lyr) keeps the rule and its span while the
 unit is read. The parse filter puts them in front of the declarations of the
 tree as an error node, and [notations.lyr](../lsp/notations.lyr) has the
-messages. A unit with a module that shadows its descriptors gets the errors of a unit
-without operators.
+messages. A group with its fields in another order or without a known associativity has
+none yet, and gets the errors of a unit without operators.
 
 The checker does not take every N29 for a rejection, since some of these rules also stop
 a valid unit that the parser does not read yet. Two modules of a unit may each declare
