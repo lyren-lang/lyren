@@ -296,8 +296,8 @@ let literal_base := 65536
 
 // The functions that put the texts of the unit's literals into the machine's table, from
 // the byte from of text index on. S0 copies a literal each time it evaluates one, so main
-// calls them once, before anything runs. Each binding takes a word of a frame, so a
-// function makes 32 loads and calls the next one, whose number counts the loads before it.
+// calls them once, before anything runs. Each has one literal for as many texts as fit and
+// calls the next one.
 let emit_texts : bytes -> u32 -> u32 -> u32 -> u32 :=
   | g number index from -> match index < load_word g 116 with
     | false -> 0
@@ -305,60 +305,48 @@ let emit_texts : bytes -> u32 -> u32 -> u32 -> u32 :=
       let _ := emit_text    g "\nlet load_texts_";
       let _ := emit_decimal g number;
       let _ := emit_text    g " :=\n  | (m : bytes) : u32 -> (";
-      let (loads, next, rest) := emit_loads g index from 0 0;
+      let _ := emit_text    g "\n    let _ := load_texts m \"";
+      let (next, rest) := emit_packed g index from 0;
+      let _ := emit_text g "\" 0;";
       let _ := match next < load_word g 116 with
         | false -> emit_text g "\n    0"
-        | true  -> emit_load g (number + loads);
+        | true  -> (
+          let _ := emit_text g "\n    load_texts_";
+          let _ := emit_decimal g (number + 1);
+          emit_text g " m"
+        );
       let _ := emit_text g "\n  )\n";
-      emit_texts g (number + loads) next rest
+      emit_texts g (number + 1) next rest
     )
 
-let loads_limit := 32
-
 // A program writes four bytes of a literal with three values, and Coda takes 16,384 of
-// them in a function, see G9 in coda/graph/README.md. So a function loads at most this
-// many bytes. A text that does not fit behind others begins in the next function, and a
-// longer one goes on there.
+// them in a function, see G9 in coda/graph/README.md. So a literal has at most this many
+// bytes.
 let loaded_limit := 8192
 
-// Return how many loads there are, and where the next function goes on.
-let emit_loads : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
-  | g index from loads loaded -> (
+// Each text has one byte in front that counts its bytes. After 255 of them the text goes
+// on behind another such byte, also at the start of the next literal. Return where that
+// literal goes on.
+let emit_packed : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g index from loaded -> (
     let record := generate_text_base + index * 12;
     let left   := match index = load_word g 116 with
       | true  -> 0
       | false -> load_word g (record + 8) - from;
-    let room := loaded_limit - loaded;
-    match true with
-      | _ when loads = loads_limit     -> (loads, index, from)
-      | _ when index = load_word g 116 -> (loads, index, from)
-      | _ when room < left -> match loaded with
-        | 0 -> (
-          let _ := emit_piece g record from room;
-          (loads + 1, index, from + room)
-        )
-        | _ -> (loads, index, from)
-      | _ -> (
-        let _ := emit_piece g record from left;
-        emit_loads g (index + 1) 0 (loads + 1) (loaded + left)
-      )
-  )
-
-let emit_piece : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g record from count -> (
     let start := generate_text_bytes + load_word g (record + 4) + from;
-    let _     := match from with
-      | 0 -> emit_text g "\n    let _ := load_text m \""
-      | _ -> emit_text g "\n    let _ := extend_text m \"";
-    let _ := emit_escaped g g start (start + count);
-    emit_text g "\";"
-  )
-
-let emit_load : bytes -> u32 -> u32 :=
-  | g index -> (
-    let _ := emit_text    g "\n    load_texts_";
-    let _ := emit_decimal g index;
-    emit_text g " m"
+    match true with
+      | _ when index = load_word g 116     -> (index, from)
+      | _ when loaded_limit < loaded + 256 -> (index, from)
+      | _ when left < 255 -> (
+        let _ := emit_coded g left;
+        let _ := emit_escaped g g start (start + left);
+        emit_packed g (index + 1) 0 (loaded + 1 + left)
+      )
+      | _ -> (
+        let _ := emit_coded g 255;
+        let _ := emit_escaped g g start (start + 255);
+        emit_packed g index (from + 255) (loaded + 256)
+      )
   )
 
 // The bytes of from between i and stop, spelled as in an S0 literal: printable ASCII
@@ -368,21 +356,25 @@ let emit_escaped : bytes -> bytes -> u32 -> u32 -> u32 :=
   | g from i stop -> match i < stop with
     | false -> 0
     | true  -> (
-      let c     := get (from, i);
-      let plain := match true with
-        | _ when c < 32  -> false
-        | _ when 126 < c -> false
-        | _ when c = 34  -> false
-        | _              -> opposite (c = 92);
-      let _ := match plain with
-        | true  -> emit_byte g c
-        | false -> (
-          let _ := emit_text g "\\x";
-          let _ := emit_hex g (c / 16);
-          emit_hex g (c % 16)
-        );
+      let _ := emit_coded g (get (from, i));
       emit_escaped g from (i + 1) stop
     )
+
+let emit_coded : bytes -> u32 -> u32 :=
+  | g c -> (
+    let plain := match true with
+      | _ when c < 32  -> false
+      | _ when 126 < c -> false
+      | _ when c = 34  -> false
+      | _              -> opposite (c = 92);
+    match plain with
+      | true  -> emit_byte g c
+      | false -> (
+        let _ := emit_text g "\\x";
+        let _ := emit_hex g (c / 16);
+        emit_hex g (c % 16)
+      )
+  )
 
 let emit_hex : bytes -> u32 -> u32 :=
   | g digit -> match digit < 10 with

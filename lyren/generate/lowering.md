@@ -302,16 +302,14 @@ its value. Status 1 means it failed and already dropped what it held.
 - **Text.** A `string` is a word that names its text in the machine. It moves, and the end
   of its owner [frees](runtime.md#room-of-texts) a text that the program built. A literal
   takes no variable, since it is its place in the table of texts, counted from
-  65,536. S0 copies a literal each time it evaluates one, so `load_text m "hey"` puts
-  the text into the machine once, before `main` runs. A function loads at most 32 texts
-  and 8,192 bytes, since four bytes make three of the 16,384 values that Coda takes in
-  one. A longer text goes on in the next function with `extend_text m "..."`.
-  The text is what the collect filter
-  decoded with [fragments.lyr](../syntax/fragments.lyr): escapes read, a multiline
-  literal's framing line breaks and closing indentation gone and a raw literal's bytes
-  kept. The S0 literal spells a quote, a backslash and every byte outside printable
-  ASCII as `\xHH`, which C0 reads as that byte, so `"a\tb"` is loaded by
-  `load_text m "a\x09b"`.
+  65,536. S0 copies a literal each time it evaluates one, so `load_texts m "\x03hey" 0`
+  puts the texts into the machine once, before `main` runs, each with its length in front.
+  A text goes on behind another length after 255 bytes. A function `load_texts_N` has up to
+  8,192 bytes, since four bytes make three of the 16,384 values that Coda takes in one. The
+  text is what the collect filter decoded with [fragments.lyr](../syntax/fragments.lyr):
+  escapes read, a multiline literal's framing line breaks and closing indentation gone and a
+  raw literal's bytes kept. The S0 literal spells a quote, a backslash and every byte outside
+  printable ASCII as `\xHH`, which C0 reads as that byte, so `"a\tb"` is `\x03a\x09b` there.
 - **Octets.** `bytes "a\xff"` is two words, where its octets start in the machine and
   how many there are, see [slices](arrays.md#slices). The record of the literal holds
   the octets that it names, also those that are no UTF-8. The collect filter
