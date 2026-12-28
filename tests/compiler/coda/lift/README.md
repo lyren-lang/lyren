@@ -386,7 +386,10 @@ The suite also lifts [octets.lyr](../../files/octets.lyr), which reads its input
 Its module asks for each byte, and with an `R` in the request it has the `read` that reads
 ahead.
 
-A line of [processes.txt](processes.txt) gives [asks.lyr](programs/asks.lyr) such a table.
+[processes.txt](processes.txt) checks a 16 MiB filter without a table and the
+same image with one. Both must lift and verify before and after optimization.
+Both exceed the evaluator's room. Other rows give [asks.lyr](programs/asks.lyr)
+a table of imports.
 Two of its functions become [imports](../../../../coda/lift/README.md#processes) this way:
 one writes bytes to a stream, the other ends the program. No interpreter of B0 can run that
 image, since the bodies come from a linker. So the line states what the module does, and
