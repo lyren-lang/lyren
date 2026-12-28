@@ -25,7 +25,7 @@ the module header that gives its import path.
 | [heap.lyr](heap.lyr) | `env.std.heap`, see [the first of many](heap.md) |
 | [deque.lyr](deque.lyr) | `env.std.deque`, see [a row with two ends](deque.md) |
 | [num.lyr](num.lyr) | `env.std.num` |
-| [num/u8.lyr](num/u8.lyr) and its neighbors | `env.std.num.u8` to `u64`, also for [bits](bits.md), and `env.std.num.i8` to `i64` |
+| [num/u8.lyr](num/u8.lyr) and its neighbors | `env.std.num.u8` to `u64`, also for [bits](bits.md) and [bytes](bytes.md), and `env.std.num.i8` to `i64` |
 | [num/arithmetic.lyr](num/arithmetic.lyr) | `env.std.num.arithmetic`, see [steps that fail](#steps-that-fail) |
 | [text.lyr](text.lyr) and [five below it](text/) | `env.std.text`, and in it `ascii`, `place`, `utf8` and `utf16`, see [texts](text.md), and `builder`, see [texts that grow](builder.md) |
 | [text/diff.lyr](text/diff.lyr) | `env.std.text.diff`, see [what changes between two texts](diff.md) |

@@ -81,6 +81,7 @@ paths byte for byte in both languages.
 | Reproduce a failed request and a retry | [Browser journeys](../probe/journeys.md) |
 | Compare straight-alpha images | [Pixel differences](../probe/pixels.md) |
 | Generate native web bindings | [Web IDL](idl.md) |
+| Select a chapter with two Web IDL hooks | [Single text target](text_target.md) |
 
 From the repository root, run `bash site/build.sh` then
 `node --test site/tests/*.cjs site/tests/*.mjs`. The ordinary test path
