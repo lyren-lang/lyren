@@ -43,10 +43,11 @@ accepts says so. The [implementation](dialect.lyr) has the rules in one place.
 ```text
 $ lyr exec hello.lyr
 hello next, 5
-two\nlines
+two
+lines
 value retries 3
 $ lyr check type.lyr
-type.lyr:4:7  error[N30] Expected bool, found u32
+type.lyr:6:7  error[N30] Expected bool, found u32
   | let n : bool := f 1
   |       ^
 ```
@@ -118,7 +119,7 @@ $ lyr exec scale.lyr uses.lyr
 twice
 value 42
 $ lyr check scale.lyr misuse.lyr
-misuse.lyr:4:18  error[N30] Expected u32, found bool
+misuse.lyr:5:18  error[N30] Expected u32, found bool
   |   | () -> double true
   |                  ^
 ```
@@ -297,7 +298,7 @@ unit that the checks accept, since one without a value stops a build. With
 
 ```text
 $ lyr check stage.lyr
-stage.lyr:3:12  error[N34] comptime failed with "zero"
+stage.lyr:5:12  error[N34] comptime failed with "zero"
   |     | 0 -> fail "zero"
   |            ^
 ```
