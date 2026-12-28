@@ -18,6 +18,7 @@ What stops the [checker](README.md) with a limit, and what a check costs.
 | `candidates` | 32 clauses of a function, an overload set or a nominal type's constructors |
 | `checks` | 16,384 checks left to the settling filter, which only a crafted image exceeds |
 | `loans` | 1,024 loans held at once by the values and names in use |
+| `questions` | 1,024 open in a declaration, with those of the declarations checked within it. Each call of a generic function that may give a task what a type parameter or an effect letter stands for asks the end of the declaration whether that may cross, see [crossing.lyr](crossing.lyr) |
 
 A clause compares its input's head with every earlier candidate, and
 each selection scans the candidates, uncounted by `steps`. Without this
