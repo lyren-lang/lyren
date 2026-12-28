@@ -227,8 +227,8 @@ instant by the grammar of RFC 3339, which is stricter than Java. Their
 [transcript](../../../tests/next/instants/transcript.txt) ends with the error for a
 program that adds two instants.
 
-For the calendar Python's `datetime` gave the expected lines, and for a year that it does not know the
-same place in another cycle of 400 years.
+For the calendar Python's `datetime` gave the expected lines, and for a year that it does
+not know the same place in another cycle of 400 years.
 [days.lyr](../../../tests/next/time/days.lyr) asks about leap days, weeks that belong
 to another year and both ends of the type, [steps.lyr](../../../tests/next/time/steps.lyr)
 about months, ages and distances, and [spans.lyr](../../../tests/next/time/spans.lyr)
