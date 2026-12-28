@@ -59,7 +59,7 @@ filters. The other profiles for WebAssembly refuse such a target.
 | | |
 | --- | --- |
 | Memory | 32 MiB for a program that allocates, all from the start. One for the host has more, so `oom` comes earlier here |
-| Streams | The three of the process. `wasip2` imports only those that the program uses. A read gives one byte |
+| Streams | The three of the process. `wasip2` imports only those that the program uses. A read gives one byte, and one that fails is a trap |
 | Status | That of `main` with `wasip1`. A component of WASI 0.2 can only tell success from failure, so each status above 0 is 1 |
 | Arguments | With `wasip1`. A `wasip2` profile refuses a program that asks for them |
 | Files, connections, clocks, other programs, workers | Refused with a message, and no file is written |

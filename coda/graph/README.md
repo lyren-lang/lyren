@@ -438,7 +438,8 @@ main`, `unsupported main signature` or `unsupported memory export`, and requires
 for any `"wasm"` [import](imports.md#in-webassembly). A [component](../component/README.md)
 needs no adapter.
 
-`send` is one `fd_write` there. A stream that the host does not have gives -5, the number of
+`read` is one `fd_read` there. At the end of the input it gives -1, and an error traps.
+`send` is one `fd_write`. A stream that the host does not have gives -5, the number of
 Linux for an error of the device, and one that nobody reads -32. `stop` is `proc_exit` with
 the low byte.
 

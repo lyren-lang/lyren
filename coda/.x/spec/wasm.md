@@ -17,8 +17,7 @@ all actions but `send` and `stop` (`load8` to `load64`, `store8` to `store64`,
 blocks with `block` and `loop`, and uses multiple results and tail calls.
 `//coda/graph:compile_wasi` emits WASI Preview 1 command modules (`_start`, `memory`,
 `fd_read`, `fd_write`), wired into `lyr build` for optimized `wasip1` targets. (On
-main, `wasi_main.lyr` currently emits `_start` before `memory` and returns `-1` on
-`fd_read` errors, and `compile_main.lyr` omits the `memory` export on collision rather
+main, `wasi_main.lyr` currently emits `_start` before `memory`, and `compile_main.lyr` omits the `memory` export on collision rather
 than refusing `_start`/`__coda_trap_code` collisions; §3, §6, and §8 state the target
 alpha contract.) Both call [imports](../../graph/imports.md#in-webassembly) from `"wasm"`,
 and repeat the entry of one that the compiler adds as well. Both compile
