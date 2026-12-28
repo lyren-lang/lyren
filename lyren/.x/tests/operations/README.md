@@ -2,11 +2,11 @@
 
 These programs run rows of [operations.jsonl](../operations.jsonl)
 through the [traversal library](../../../std/iter/) and
-[fixed storage](../../../std/collections/storage.lyr). Like the
+[fixed storage](#fixed-storage). Like the
 [services programs](../services/README.md) each one is joined after
 `arithmetic.lyr`, the traversal library and
 [services/io.lyr](../services/io.lyr). The storage programs also join
-storage.lyr and [storage_io.lyr](storage_io.lyr). The
+[fixed_storage.lyr](fixed_storage.lyr) and [storage_io.lyr](storage_io.lyr). The
 [CLI suite](../../../build/tests/executable.lyr) builds each as a
 release product and requires status 0, an empty stderr and exactly the
 `.out` file of the same name.
@@ -23,9 +23,6 @@ release product and requires status 0, an empty stderr and exactly the
 | [exact.lyr](exact.lyr) | operations_filter, run-time part | `not exact` for a filter over the span of 4, while a transform stays `exactly 4` |
 | [push.lyr](push.lyr) | operations_push | `full, returned 9, region unchanged` at capacity 2 |
 | [split.lyr](split.lyr) | operations_split | `10,20,30 \| nothing` for split_at 3 of three words |
-| [deque.lyr](deque.lyr) | none: deque.pop_front | `pop_front: 2`, `3`, `4` after 4 joins the back of a full ring past its end |
-| [ordered.lyr](ordered.lyr) | none: map.get, map.insert, set.contains | `insert 20:222: replaced 200` in a full map, `110 of 110 keys agree` with an independent table |
-| [hashed.lyr](hashed.lyr) | none: map.get, map.insert with an explicit hash | `110 of 110 keys agree` under a golden-ratio hash and under hash 0 |
 | [region.lyr](region.lyr) | operations_region, run-time part | `refused other_pool` for a release through a second pool of the same type |
 | [channel.lyr](channel.lyr) | operations_channel | `send 4: failed, returned 4, receiver closed` |
 | [rc.lyr](rc.lyr) | none: rc a of chapter 21 in the book's walk of section 6.10 | `release first: payload 7 released, weak 1 left`, then `upgrade: expired` and `record freed`; `clone: owners full, strong 2, weak 0` at limit 2 |
@@ -95,43 +92,6 @@ continuation bytes collects nothing for the widths and loses é.
 adapters: reverse.lyr, skips.lyr, peek.lyr, parts.lyr, scans.lyr, flat.lyr,
 partial.lyr, cycle.lyr, compare.lyr, picks.lyr, ends.lyr, rposition.lyr and
 hint.lyr.
-
-deque.lyr joins [deque.lyr](../../../std/collections/deque.lyr) after the library and
-has no row either. In a ring of three slots, items pushed at the back
-leave the front in order, a fourth push returns its item, and after one
-pop the next push wraps to the first slot. Pushes at the front move the
-front back past slot zero, and pops at either end take the right items
-until both report empty. An 8-byte region has no slots, so both pushes
-return their items, and a 7-byte region holds no deque. A pop_front that
-does not move the front prints `pop_front: 1` three times.
-
-ordered.lyr joins [ordered.lyr](../../../std/collections/ordered.lyr) after the library
-and has no row: operations_key is a static verdict about IEEE keys. A
-map of three entries takes keys 30, 10 and 20 and returns key 40 with
-its value; replacing the value of key 20 in the full map returns 200, and
-the entries print in key order. Lookups find all three keys and miss 25,
-0 and 4294967295, and keys 0 and 4294967295 work in their own map. A
-4-byte region has no room and a 3-byte one holds no map. A set of three
-keys reports a repeated key as present and returns a fourth. The
-differential fills a map of 60 entries with keys (37 i) mod 101, so in
-scattered order, replaces 30 values, and compares every key below 110
-with a table indexed by key that the program reads and writes with its
-own three-byte layout; then key 99 finds the map full. Appending new
-keys without keeping their order agrees on 55 of the 110 keys, and
-checking for room before a resident key refuses the replacement and
-agrees on 80.
-
-hashed.lyr joins [ordered.lyr](../../../std/collections/ordered.lyr) and
-[hashed.lyr](../../../std/collections/hashed.lyr) after the library. Three slots under
-the multiplier 2654435769 take keys 30, 10 and 20, return key 40 with
-its value, replace the value of 20 in the full map, and miss 25 after
-one pass over the slots. Under the multiplier 0 every key shares slot 0,
-and 5, 6 and 7 are still found while 8 misses. A 15-byte region holds no
-slot. The differential fills 64 slots with the 60 keys and 30
-replacements of ordered.lyr's differential and agrees on all 110 probed
-keys with the same kind of independent table, under both hashes. A probe
-that never leaves the home slot refuses keys 10 and 20 of the first map
-and agrees on 89 and 51 of the 110 keys.
 
 exact.lyr joins [zip.lyr](../../../std/iter/zip.lyr) and
 [exact.lyr](../../../std/iter/exact.lyr) after the library. Its zips
@@ -214,6 +174,32 @@ items; a split that refuses an index equal to the length refuses the
 row; a push that accepts one item past capacity traps after the second
 line; a zip that drops the left item on a right skip ends the
 operations_skip case without an emission.
+
+## Fixed storage
+
+[fixed_storage.lyr](fixed_storage.lyr) keeps the vec and slice operations of
+[43-operations.md](../../spec/43-operations.md#storage-text-and-services)
+for words in a caller's region, for push.lyr and split.lyr. Nothing in it
+allocates, and no vec grows. It was the module `storage` of the S0 package
+`//std/collections` until
+[#4409](https://github.com/ubugeeei-prod/lyren/issues/4409). Programs of the
+language take [env.std.vec](../../../std/next/vec.md) and
+[env.std.slice](../../../std/next/slice.md) instead.
+
+| Operation | Contract | Result |
+| --- | --- | --- |
+| `vec_in region` | an empty vec: the length word, then size / 4 - 1 item slots | `vec_ready`, `region_too_small` below four bytes |
+| `try_push x v` | vec.try_push with fixed capacity | `pushed`, or `vec_full x` with the region unchanged |
+| `pop v` | vec.pop | `popped x`, `vec_empty` |
+| `slice_of region`, `vec_items v` | every whole word of a region, the items of a vec | `word_slice` |
+| `slice_get i s` | slice.get | `found_item x`, `index_outside` |
+| `split_at i s` | slice.split_at: the first i items and the rest, sharing the region | `split_into (prefix, suffix)`, `split_refused` past the end |
+
+A vec is its region: pushing and popping write the length word, so every copy
+of the vec sees the change, as a `mut vec` would. A slice is a start and a
+count over a region and copies nothing. S0 cannot enforce exclusive access, so
+the disjointness of a split's prefix and suffix is a property of their ranges
+only.
 
 ## Not covered
 
