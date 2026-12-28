@@ -41,7 +41,9 @@ record and along a path as `w.inner.y`. A loan of a field of a packed record
 is rejected at the argument, since the place may lie at any address, unless
 the type of the field has the alignment one. The settling filter decides
 that, and a loan of a field whose alignment is not known is
-`unsupported expression`.
+`unsupported expression`. A bit field, an integer such as a `u5` whose width is
+no multiple of eight, shares its byte and has no address, so a loan of it is
+rejected too. A `let` copies it out first.
 
 ## Layout queries
 
@@ -89,7 +91,8 @@ A name means what it means in the rest of the unit, also under the other
 name that an import gave it. Everything else is `unsupported type` rather
 than a number that could be wrong: a record without `layout`, since
 [chapter 40](../.x/spec/40-reflection.md) leaves the order of its fields to the
-layout, integers of other widths and of 128 bits, an array, a declared sum
+layout, integers of other widths outside the bit fields of a packed record, those
+of 128 bits, the offset of a bit field, an array, a declared sum
 with a payload, with type parameters or with more names, text, a slice, an
 owner of storage, a function and a type parameter. A loan has the bytes of a
 pointer whatever is in the option that it lends, so `ref (option a)` has 8,

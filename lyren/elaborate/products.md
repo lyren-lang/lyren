@@ -177,7 +177,7 @@ clause is not.
 A literal at an input `ref size` or `mut size` is unsupported, since chapter 7 asks for
 a record type and does not say whether that is what a loan input lends, while
 `f (size (w := 1, h := 2))` lends the new record. So is one at
-`layout packed size`, which the evaluator does not construct either.
+`layout packed size`, whose values a name for that type makes.
 
 No chapter says whether `p.x` reads a component behind constructor clauses, which may
 keep an invariant, or through a second type of its own, as in `let t := new r` for

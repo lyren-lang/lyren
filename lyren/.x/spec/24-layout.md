@@ -116,7 +116,10 @@ the modifier m places its fields. No conversion joins it with t or with
 another layout of t.
 
 * `layout packed t` places the fields in declaration order without padding.
-  Its alignment is one.
+  Its alignment is one. An integer field whose width is no multiple of eight,
+  as a u5 or an i7, is a bit field. Neighboring bit fields share their bytes:
+  each takes the next bits, from the lowest of the first byte upward, and may
+  cross a byte. Any other field starts at the next whole byte.
 * `layout c t` places the fields as the [native C profile](35-abi.md#native)
   does. A field whose type has no C layout there is an error where the
   layout is formed, not only at a foreign boundary. Examples are a Boolean,
@@ -135,12 +138,15 @@ plain record the order of the fields stays open, and so does the size.
 | layout packed header | 5 | 1 |
 | layout (align 16) (layout c header) | 16 | 16 |
 | layout (align 16) (layout packed header) | 16 | 16 |
+| layout packed (red : u5, green : u6, blue : u5) | 2 | 1 |
 
 A field of a packed record may lie at any address. A use of its value is
 accepted, also through a path such as w.inner.y, and relaxes alignment only.
 A reference to the field is rejected, since no operation
 [produces a misaligned reference](23-provenance.md#one-derivation-rule).
-A field whose type has the alignment one may still be lent.
+A field whose type has the alignment one may still be lent. A bit field has
+no address, so no reference is formed to it and `mem.offset_of` has no answer
+for it.
 
 ## Using proofs in Coda
 
