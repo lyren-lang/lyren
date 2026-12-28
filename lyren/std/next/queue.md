@@ -12,7 +12,7 @@ let env.std.(queue, queue.(first, nobody))
 
 let main :=
   | () -> (
-    let waiting :=
+    let waiting : queue.queue string :=
       queue.empty ()
         |> queue.push "Ada"
         |> queue.push "Leo";
