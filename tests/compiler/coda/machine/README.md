@@ -357,6 +357,14 @@ in the same block. `rotate` moves twelve words through slots on each turn, and x
 one after the other. `reload_after_other_code` also skips a load after other instructions,
 and `reload_of_another_slot` one from another register or slot. Both answers are wrong.
 
+In [trap_calls](../graph/modules/trap_calls.coda) `guard` calls itself only in front of a
+`trap`, so it takes its [frame](../../../../coda/arch/aarch64/README.md#calls-and-frames)
+right before that call. Without the check there, `late_frame_unchecked` lets the stack stay
+where it is, and `guard 20000` traps instead of finding no room. `late_frame_after_a_call`
+does the same with the call in `twice`, which then returns to itself and never ends.
+`late_frame_half` puts the frame up at the start of `guard` but not down at its end, so the
+result of `twice` is wrong.
+
 The lines of [modes.txt](modes.txt) have the same form. Each makes the instruction that reads
 or sets `fpcr` one that the model does not know. A module that
 [cannot tell its mode](../../../../coda/arch/aarch64/README.md#floats-and-vectors) still gives
