@@ -44,6 +44,7 @@ the module header that gives its import path.
 | [html.lyr](html.lyr) and [nine below it](html/) | `env.std.html`, see [pages as programs](html.md) |
 | [pin.lyr](pin.lyr) | `env.std.pin`, see [values that stay in place](pin.md) |
 | [ptr/device.lyr](ptr/device.lyr) | `env.std.ptr.device`, see [registers of a device](device.md) |
+| [ptr/code.lyr](ptr/code.lyr) | `env.std.ptr.code`, see [addresses of machine code](code.md) |
 | [channel.lyr](channel.lyr) | `env.std.channel`, see [texts between tasks](channel.md) |
 | [cmp.lyr](cmp.lyr) | `env.std.cmp` |
 | [algebra.lyr](algebra.lyr) | `env.std.algebra`, see [monoids](algebra.md) |

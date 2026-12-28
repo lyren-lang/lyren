@@ -217,6 +217,20 @@ requires a separate owning registration and checked quiescence under
 [foreign loans](23-provenance.md#three-sources). A C function taking only
 a code pointer cannot receive this pair.
 
+### Code pointers
+
+The address of code that another language calls has a type of its own. It names the
+calling convention of that code, its inputs and its result, as `code.entry sysv64 u32 u32`
+of [the library](../../std/next/code.md) does.
+
+1. Two such types agree only if all three do. So an address of one convention goes into no
+   place for another one, and nothing converts it. Whoever needs both takes the address of
+   an adapter that follows the other convention.
+2. Only an unsafe operation makes one from a number. Its caller vouches that such code is
+   there as long as the program runs.
+3. It is no data pointer, so nothing reads the code through it, and no function of the
+   program, so no call takes it.
+
 ### Names of targets
 
 A target of machine code is a processor and a system. They are two choices, and the
