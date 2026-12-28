@@ -159,20 +159,12 @@ same=0
 find_previous() {
     local current name prior level exact LC_ALL=C
     {
-        printf '%s\n' "$way"
-        if [[ $host == Darwin-arm64 ]]; then
-            printf '%s\n' "$sdk" "$linker"
-            /usr/bin/xcrun --sdk macosx --show-sdk-version
-            "${sum[@]}" "$linker"
-        fi
-    } > "$w/host"
-    {
         # The texts of this directory have all of C0 but its entry.
         "${sum[@]}" "$seed" "$c"/{compiler.b0,b0_entry.lyr} .x/{boot,first_stage,join}.sh
         (cd "$w" && "${sum[@]}" *.lyr) | grep -v "$others"
     } > "$w/toolchain"
     (cd "$w" && "${sum[@]}" *.lyr) | grep "$others" > "$w/others"
-    source_files -exec "${sum[@]}" {} + | LC_ALL=C sort > "$w/sources"
+    wait "$sources_job"
     [[ ${LYREN_BOOT_REBUILD:-0} != 1 ]] || return 0
     current=$(current_install)
     name=${current##*/}
@@ -185,7 +177,8 @@ find_previous() {
         if ((level == 2)) && cmp -s "$w/sources" "$prior/sources" &&
             cmp -s "$w/others" "$prior/others"; then exact=1; fi
         ((exact || same < level)) || continue
-        (cd "$prior" && "${sum[@]}" -c outputs >/dev/null 2>&1) || continue
+        if [[ $prior == "$checked" ]]; then wait "$check_job" || continue
+        else has_outputs "$prior" || continue; fi
         if ((same < level)); then previous=$prior same=$level; fi
         ((exact)) || continue
         echo 'Reusing workspace tools' >&2
@@ -194,6 +187,30 @@ find_previous() {
         finish "$prior"
         exit 0
     done
+}
+
+# Read what takes a while from the disk while the first units come together: the sources,
+# and the current install, which nearly every boot goes on from. `host` comes first,
+# because the end of this script looks for sources that are newer.
+read_ahead() {
+    {
+        printf '%s\n' "$way"
+        if [[ $host == Darwin-arm64 ]]; then
+            printf '%s\n' "$sdk" "$linker"
+            /usr/bin/xcrun --sdk macosx --show-sdk-version
+            "${sum[@]}" "$linker"
+        fi
+    } > "$w/host"
+    (source_files -exec "${sum[@]}" {} + | LC_ALL=C sort > "$w/sources") &
+    sources_job=$!
+    checked=$(current_install)
+    has_outputs "$checked" &
+    check_job=$!
+}
+
+# Whether an install is complete and still has the files that it was made with.
+has_outputs() {
+    [[ -f $1/outputs ]] && (cd "$1" && "${sum[@]}" -c outputs >/dev/null 2>&1)
 }
 
 # Find in each tree that a tool is built from. Imports lead out of lyren/, to tono/ too.
@@ -296,6 +313,27 @@ darwin_tools() {
     own_programs
 }
 
+# Write a digest for each file that the next boot can take over into `outputs`. One
+# program for each job takes its share of them.
+write_digests() {
+    local made part parts=() all=()
+    cd "$w"
+    made=("${own[@]}" bind link lyr units/* unit_files/*)
+    made+=($(find workspace-tools start modules -type f) *.lyr)
+    if [[ $host == Darwin-arm64 ]]; then made+=(links/*)
+    else made+=(c0 lower first/*); fi
+    if [[ $way == coda ]]; then made+=(coda/*); fi
+    mkdir shares
+    printf '%s\n' "${made[@]}" | awk -v parts="$jobs" '{ print > ("shares/" NR % parts) }'
+    for part in shares/*; do
+        # shellcheck disable=SC2046 # These names have no spaces.
+        "${sum[@]}" $(cat "$part") > "$part.sums" & all+=($!) parts+=("$part.sums")
+    done
+    await_joins "${all[@]}"
+    cat "${parts[@]}" > outputs
+    rm -r shares
+}
+
 # The display plays a lyre that these tools have just built. A trial run at
 # the end of its input shows that it works.
 darwin_lyre() {
@@ -357,6 +395,7 @@ if [[ $host == Darwin-arm64 ]]; then
     linker=${LYREN_LD:-$(/usr/bin/xcrun --find ld)}
     make=darwin_make
     step='Joining the first units'
+    read_ahead
     darwin_units "$w"
     find_previous
     if ((1 < same)); then reuse_toolchain; else darwin_tools; fi
@@ -367,6 +406,7 @@ else
     make=linux_make
     own+=(tool_sizes)
     step='Joining the first units'
+    read_ahead
     linux_units
     find_previous
     if ((1 < same)); then reuse_toolchain; else linux_tools; fi
@@ -381,20 +421,13 @@ else
     rm "$w/filter"
 fi
 rm -r "$w/slow"
-[[ $host == Darwin-arm64 ]] || "$w/tool_sizes" "$w/workspace-tools"
 # A driver locks this file while it runs, and so its install stays.
 : > "$w/workspace-tools/lock"
+write_digests & digests_job=$!
+[[ $host == Darwin-arm64 ]] || "$w/tool_sizes" "$w/workspace-tools"
 step 'Checking lyr tasks'
 "$w/lyr" tasks >/dev/null
-(
-    cd "$w"
-    made=("${own[@]}" bind link lyr units/* unit_files/*)
-    made+=($(find workspace-tools start modules -type f) *.lyr)
-    if [[ $host == Darwin-arm64 ]]; then made+=(links/*)
-    else made+=(c0 lower first/*); fi
-    if [[ $way == coda ]]; then made+=(coda/*); fi
-    "${sum[@]}" "${made[@]}" > outputs
-)
+wait "$digests_job"
 # If somebody has edited a source while the boot ran, nothing says which text a tool has.
 # So the next boot must not take this install for one of its sources.
 late=$(source_files -newer "$w/host" -exec "${sum[@]}" {} + | grep -vxFf "$w/sources" || true)
