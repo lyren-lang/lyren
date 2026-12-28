@@ -251,14 +251,27 @@ hot 514 of 6139 peek lyren/bootstrap/c0/core/signatures.lyr:5:5
 
 The machine that runs the image is one function that loops, so it counts
 once. To count a whole build of C0, give its sources to `lyr profile` both
-as the program and as its input.
+as the program and as its input. Run this in Bash from the repository root
+with `lyr` on PATH. The [join script](../../../../.x/join.sh) removes the
+individual files' imports. Put the imports of the whole program at the top
+and select S0 explicitly because the temporary file is outside the workspace.
 
 ```bash
+set -e
 c=lyren/bootstrap/c0/core work=$(mktemp -d)
-sed '/^[[:space:]]*\/\//d' "$c"/{layout,lexer,modules,image,signatures,expressions,variants,emit,clauses,b0_entry}.lyr > "$work/c0.lyr"
-lyr profile "$work/c0.lyr" "$work/c0.b0" < "$work/c0.lyr"
+cat > "$work/c0.lyr" <<'EOF'
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+let env.s0.mem.(alloc, bytes, get, get4, put, put4, size)
+EOF
+bash .x/join.sh "$c"/{layout,lexer,modules,image,signatures,expressions}.lyr \
+  "$c"/{variants,emit,clauses,b0_entry}.lyr >> "$work/c0.lyr"
+lyr profile --dialect s0 "$work/c0.lyr" "$work/c0.b0" < "$work/c0.lyr"
 cmp "$work/c0.b0" "$c/compiler.b0"
 ```
+
+The report ends with `run completed` and `cmp` prints nothing.
 
 ## Checking a fragment
 
