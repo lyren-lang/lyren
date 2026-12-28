@@ -1,0 +1,188 @@
+// A switch tests the flags of a comparison only if that stands right in front of it,
+// see subject_of in forms.lyr, and else a 0 or 1 in a register. Wire v2 puts each
+// literal right in front of what uses it, so those that a switch hands to its edges
+// come between the two. Such a comparison moves behind them here, before anything else
+// looks at the function. That is sound, since a literal computes nothing and cannot
+// trap, and the comparison reads none of those that it passes.
+//
+// Values are numbered by their places. The comparison and the literals change their
+// numbers, so every operand of the function that names one of them follows. The blocks
+// and endings stay where they are.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.homes
+
+let env.package.machine.operands
+
+let env.package.machine.tables
+
+// Two bytes for each value: one more than its new number, or 0 if it keeps its own.
+// They end before needs.lyr begins with its own tables in the same room, and on aarch64
+// within.lyr is done with it by now.
+let renamed : u32 -> u32 :=
+  | v -> tables.ways + 2 * v
+
+// Move the comparisons of the blocks that are reached.
+let {pub} adjoin : bytes -> u32 -> u32 -> u32 :=
+  | b at reached -> match blocks b reached 0 false with
+    | false -> 0
+    | true  -> code.blocks b at |> cells.load b |> rename b 0
+
+// Whether any comparison has moved. The table is only cleared for the first one, since
+// most functions have none.
+let blocks : bytes -> u32 -> u32 -> bool -> bool :=
+  | b reached k moved -> match k with
+    | _ when k = reached -> moved
+    | _ -> (
+      let n    := flow.nth b reached k;
+      let last := flow.ending b n;
+      let next := match code.finish b last with
+        | words.switch   -> switch b n last moved
+        | words.return   -> moved
+        | words.jump     -> moved
+        | words.tail     -> moved
+        | words.trap     -> moved
+        | words.tail_ref -> moved
+        | words.endless  -> moved;
+      blocks b reached (k + 1) next
+    )
+
+let switch : bytes -> u32 -> u32 -> bool -> bool :=
+  | b n last moved -> (
+    let list  := flow.start b n;
+    let first := flow.first_value b n + cells.load b list;
+    let (from, v, stop) := before b (code.after_list b list) first last 0 0;
+    match is_apart b from v stop (cells.load b (last + 2)) with
+      | false -> moved
+      | true  -> (
+        let _ := match moved with
+          | true  -> 0
+          | false -> forget b;
+        let _ := turn b from last;
+        let _ := follow b n v stop;
+        true
+      )
+  )
+
+// Whether the switch reads a comparison of two words that has literals behind it.
+let is_apart : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b from v stop subject -> match from with
+    | 0 -> false
+    | _ when v = subject -> match code.operation b from with
+      | op when op - words.first_comparison < 4 -> v + 1 < stop
+      | _                                       -> false
+    | _                  -> false
+
+// Every value keeps its number until a block says otherwise.
+let forget : bytes -> u32 :=
+  | b -> (
+    let count := cells.load b places.value_count;
+    cells.clear b (renamed 0) (renamed count)
+  )
+
+// The place of the last instruction that is no literal, or 0 if there is none, the
+// number of its value, and the number behind the values of the block.
+let before : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b at v stop from own -> match at with
+    | _ when at = stop -> (from, own, v)
+    | _ -> match code.is_literal b at with
+      | true  -> before b (code.after b at) (v + 1) stop from own
+      | false -> before b (code.after b at) (v + code.defined b at) stop at v
+
+// Put the comparison at `from`, which has three cells, behind the literals up to the
+// ending at `stop`.
+let turn : bytes -> u32 -> u32 -> u32 :=
+  | b from stop -> (
+    let op    := cells.load b from;
+    let left  := cells.load b (from + 2);
+    let right := cells.load b (from + 4);
+    let to    := cells.copy b (from + 6) stop from;
+    let _     := cells.store b to op;
+    let _     := cells.store b (to + 2) left;
+    cells.store b (to + 4) right
+  )
+
+// The comparison v of block n now comes behind the literals up to `stop`. Note the new
+// numbers, and move what is known about each value along.
+let follow : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n v stop -> (
+    let kind := homes.type b v;
+    let _    := cells.store b (renamed v) stop;
+    let _    := literals b n (v + 1) stop;
+    homes.set b (stop - 1) n kind
+  )
+
+let literals : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n v stop -> match v with
+    | _ when v = stop -> 0
+    | _ -> (
+      let _ := cells.store b (renamed v) v;
+      let _ := homes.type b v |> homes.set b (v - 1) n;
+      literals b n (v + 1) stop
+    )
+
+// Give each operand of the function the new number of its value.
+let rename : bytes -> u32 -> u32 -> u32 :=
+  | b n count -> match n with
+    | _ when n = count -> 0
+    | _ -> (
+      let _ := flow.start b n |> code.after_list b |> body b (flow.ending b n);
+      rename b (n + 1) count
+    )
+
+let body : bytes -> u32 -> u32 -> u32 :=
+  | b last at -> match at with
+    | _ when at = last -> ending b last
+    | _ -> (
+      let (from, stop) := operands.of b at;
+      let _ := all b from stop;
+      let _ := through b at;
+      code.after b at |> body b last
+    )
+
+let ending : bytes -> u32 -> u32 :=
+  | b at -> (
+    let (from, stop) := operands.at_end b at;
+    let _ := all b from stop;
+    let _ := through b at;
+    let (way, left) := code.first_edge b at;
+    edges b way left
+  )
+
+let through : bytes -> u32 -> u32 :=
+  | b at -> (
+    let (from, stop) := operands.called b at;
+    all b from stop
+  )
+
+let edges : bytes -> u32 -> u32 -> u32 :=
+  | b way left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let (following, rest) := code.next_edge b way left;
+      let _ := code.after_edge b way |> all b (way + 4);
+      edges b following rest
+    )
+
+let all : bytes -> u32 -> u32 -> u32 :=
+  | b at stop -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let v  := cells.load b at;
+      let to := cells.load b (renamed v);
+      let _  := match to with
+        | 0 -> 0
+        | _ -> cells.store b at (to - 1);
+      all b (at + 2) stop
+    )

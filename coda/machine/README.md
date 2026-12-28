@@ -33,6 +33,12 @@ can hold in itself, or that only goes to a place where a move writes it. The
 other is a comparison whose only use is the switch or the `check` right behind
 it, since the processor keeps the result in its flags.
 
+[Wire v2](../graph/wire.md) puts each literal right in front of what uses it. So the
+literals that a switch hands to its edges stand between it and its comparison. Before
+anything else looks at a function, [tests.lyr](tests.lyr) moves such a comparison of two
+words behind them. That changes the numbers of these values, so every operand that names
+one follows.
+
 ## How a spot is chosen
 
 The allocator is quick. It gives each value one spot, and no code moves it to another
@@ -424,6 +430,7 @@ of the program. The last two also import its
 | [compute.lyr](compute.lyr) | Operations, conversions and comparisons |
 | [widths.lyr](widths.lyr) | How many bytes an access takes |
 | [within.lyr](within.lyr) | Which [accesses are inside](#accesses-that-are-inside) by what stands before them |
+| [tests.lyr](tests.lyr) | Moves a comparison up to the switch that reads it, past the literals in between |
 | [actions.lyr](actions.lyr) | Memory, streams, checks and charges of a program |
 | [ranges.lyr](ranges.lyr) | The [routines](#ranges-of-the-memory) for `copy` and `fill` of riscv64, loongarch64 and ppc64le |
 | [lower.lyr](lower.lyr) | One function: its blocks, calls and edges |
