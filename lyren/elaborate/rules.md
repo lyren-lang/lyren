@@ -8,7 +8,9 @@ have the rules for [guards and patterns](guards.md) and for
 [external bindings](bindings.md).
 
 - **Scope.** A local wins over a declaration and a declaration over the
-  prelude. An unknown name and a second declaration of a name are
+  prelude, in a type as well. A local that is no type parameter has no meaning
+  there yet, so `let width := u8; let n : width := 300` is `unsupported type`,
+  also beside a declared `width`. An unknown name and a second declaration of a name are
   rejected, except that an unbound name of one letter from `a` to `z` or
   from `α` to `ω` in a type, as in `let same : a -> a := ...`, is an
   implicit type parameter by chapter 10, see
