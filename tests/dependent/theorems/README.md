@@ -11,6 +11,7 @@ no translations. A comment gives the name in Lean where there is one.
 | [primes.lyr](primes.lyr) | numbers.lyr | Above every number stands a prime |
 | [irrational.lyr](irrational.lyr) | primes.lyr | A prime that divides a product divides a factor (Euclid), so the square of a fraction is no prime and √2 is irrational |
 | [factors.lyr](factors.lyr) | irrational.lyr | Each number above 0 is the product of a list of primes, and any two such lists are permutations of each other |
+| [fermat.lyr](fermat.lyr) | irrational.lyr | A prime p divides `a ^ p - a`, and `a ^ (p - 1) - 1` if it does not divide a (Fermat), by the binomial theorem for `(a + 1) ^ n` |
 | [propositions.lyr](propositions.lyr) | path.lyr | A proposition is a set, and two that follow from each other are equal |
 | [excluded_middle.lyr](excluded_middle.lyr) | propositions.lyr | Proof by contradiction, with excluded middle as an input |
 | [bernstein.lyr](bernstein.lyr) | excluded_middle.lyr | With that input, two sets with a one-to-one function to each other have one that also reaches each element (Schröder and Bernstein) |
@@ -36,6 +37,8 @@ puts a false claim from [reject](reject/), which must fail in its last line.
   proofs of it are equal by a path, not by conversion.
 - **Irrational roots.** irrational.lyr has no real or rational numbers. It says of all `m`
   and `n` with `1 ≤ n` that `m * m` is not `p * (n * n)` for a prime `p`.
+- **Remainders.** fermat.lyr has no integers modulo `p`. It says that `a ^ p` is
+  `a + p * q` for some `q`, and that `a ^ (p - 1)` is `1 + p * q` for another one.
 - **Universes.** A statement about all sets of a type lives one universe above them. Take
   a family with an index where that is enough, or excluded middle as in small.lyr.
 - **Axioms.** There are none. A classical theorem takes `excluded_middle u` as an input,
