@@ -396,7 +396,10 @@ Static literals need no `rt_str_alloc` or runtime stores. A
    at each use. A local sum of table sizes lets the optimizer fold it
    without following every table address back to the builder.
 8. [wire2_code.lyr](wire2_code.lyr) renumbers their values and blocks in
-   dominance-preserving emission order, and writes their bodies.
+   dominance-preserving emission order, and writes their bodies. Before that
+   [wire2_unused.lyr](wire2_unused.lyr) takes out each instruction that only makes a value
+   and whose value nobody reads. The last case of a `match` over all constructors is the
+   default of its `switch`, so no block with a `trap` stands behind it.
 9. [requests.lyr](requests.lyr) implements the free-list heap of boxes and vecs
    (`rt_req_alloc`, `rt_req_free`, `rt_req_class`), blocks of a wider alignment, and
    the pages of the module.

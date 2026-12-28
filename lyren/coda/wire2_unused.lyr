@@ -1,0 +1,199 @@
+// Leave out what nobody reads, before a function goes into the module.
+//
+// Code that takes a value of flat memory reads all of its words, since it does not know
+// which of them its caller needs. A load can trap in Coda, so no pass behind this one
+// drops it. But here each address is one that next_coda made or compared before, and
+// none of its loads traps.
+//
+// An instruction reads only values of earlier ones. So one way through them from the last
+// to the first also finds what only an unused one reads. A division stays, since zero
+// traps there.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Behind this, w2_is_literal says of each instruction without a reader that it writes
+// nothing. The word of a value counts its readers until w2_number_blocks puts its number
+// there.
+let w2_drop_unused : bytes -> u32 -> u32 :=
+  | f count -> (
+    let _ := w2_no_readers f (load_word f ir_vid_count_off);
+    let _ := w2_read_blocks f 0 count;
+    w2_drop_backwards f (load_word f ir_inst_count_off)
+  )
+
+let w2_no_readers : bytes -> u32 -> u32 :=
+  | f vid -> match vid with
+    | 0 -> 0
+    | _ -> (
+      let _ := store_word f (ir_vnum_base + (vid - 1) * 4) 0;
+      w2_no_readers f (vid - 1)
+    )
+
+// What an operation of a block that the module gets has on top of its number meanwhile.
+// Other blocks may be there, and what they read does not count.
+let w2_in_module := 256
+
+let w2_read_blocks : bytes -> u32 -> u32 -> u32 :=
+  | f k count -> match k < count with
+    | false -> 0
+    | true  -> (
+      let row := load_word f (ir_emit_base + k * 4) |> ir_blk_row;
+      let _   := w2_read_insts f (load_word f (row + 12));
+      let _   := w2_read_end f row;
+      w2_read_blocks f (k + 1) count
+    )
+
+let w2_read_insts : bytes -> u32 -> u32 :=
+  | f idx -> match idx with
+    | 0 -> 0
+    | _ -> (
+      let row := ir_inst_row idx;
+      let op  := load_word f (row + 4);
+      let _   := w2_read_inst f row op 1;
+      let _   := store_word f (row + 4) (op + w2_in_module);
+      w2_read_insts f (load_word f row)
+    )
+
+let w2_read_end : bytes -> u32 -> u32 :=
+  | f row -> (
+    let x    := load_word f (row + 24);
+    let at   := load_word f (row + 28);
+    let more := load_word f (row + 32);
+    match load_word f (row + 20) with
+      | 1 -> w2_read_list f x  at   1
+      | 2 -> w2_read_list f at more 1
+      | 3 -> (
+        let _ := w2_read f x 1;
+        let _ := w2_read_cases f at more;
+        w2_read_list f (load_word f (row + 40)) (load_word f (row + 44)) 1
+      )
+      | 4 -> w2_read_list f at more 1
+      | 6 -> (
+        let _ := w2_read f x 1;
+        w2_read_list f at more 1
+      )
+      | _ -> 0
+  )
+
+let w2_read_cases : bytes -> u32 -> u32 -> u32 :=
+  | f at count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let row := ir_case_row at;
+      let _   := w2_read_list f (load_word f (row + 8)) (load_word f (row + 12)) 1;
+      w2_read_cases f (at + 1) (count - 1)
+    )
+
+// Add a step to the count of a value, 1 for a new reader or 2^32 - 1 for one that goes.
+let w2_read : bytes -> u32 -> u32 -> u32 :=
+  | f vid step -> (
+    let at := ir_vnum_base + vid * 4;
+    store_word f at (load_word f at + step)
+  )
+
+let w2_read_list : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f at count step -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := w2_read f (ir_vlist_at f at) step;
+      w2_read_list f (at + 1) (count - 1) step
+    )
+
+// The operands of an instruction, as w2_inst writes them.
+let w2_read_inst : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f row op step -> (
+    let a := load_word f (row + 8);
+    let c := load_word f (row + 12);
+    let d := load_word f (row + 16);
+    match op with
+      | _ when w2_is_literal op -> 0
+      | 23 -> w2_read_list f c d step
+      | 25 -> w2_read_list f c d step
+      | 52 -> 0
+      | 53 -> (
+        let _ := w2_read f a step;
+        w2_read_list f c d step
+      )
+      | 57 -> w2_read_list f c 3 step
+      | 58 -> 0
+      | 64 -> 0
+      | 65 -> 0
+      | 75 -> w2_read f a step
+      | 76 -> w2_read_two f a c step
+      | 78 -> 0
+      | _ when 66 < op     -> w2_read_lanes f op a c d step
+      | 54                 -> w2_read f c step
+      | _ when op - 48 < 4 -> w2_read f c step
+      | _ when op - 54 < 3 -> w2_read_two f c d step
+      | _                  -> w2_read_plain f (w2_arity op) a c d step
+  )
+
+let w2_read_two : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f v w step -> (
+    let _ := w2_read f v step;
+    w2_read f w step
+  )
+
+let w2_read_lanes : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | f op a c d step -> match op with
+    | 68 -> w2_read f c step
+    | 70 -> w2_read f c step
+    | 77 -> w2_read f c step
+    | 73 -> (
+      let _ := w2_read f a step;
+      w2_read_two f c d step
+    )
+    | _  -> w2_read_two f c d step
+
+let w2_read_plain : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | f arity a c d step -> match arity with
+    | 0 -> 0
+    | 1 -> w2_read f a step
+    | 2 -> w2_read_two f a c step
+    | _ -> (
+      let _ := w2_read f a step;
+      w2_read_two f c d step
+    )
+
+let w2_drop_backwards : bytes -> u32 -> u32 :=
+  | f idx -> match idx with
+    | 0 -> 0
+    | _ -> (
+      let row := ir_inst_row idx;
+      let op  := load_word f (row + 4);
+      let _   := match op < w2_in_module with
+        | true  -> 0
+        | false -> w2_drop_one f row (op - w2_in_module);
+      w2_drop_backwards f (idx - 1)
+    )
+
+let w2_drop_one : bytes -> u32 -> u32 -> u32 :=
+  | f row op -> (
+    let vid    := load_word f (row + 20);
+    let unused := match w2_only_value op with
+      | true  -> load_word f (ir_vnum_base + vid * 4) = 0
+      | false -> false;
+    match unused with
+      | false -> store_word f (row + 4) op
+      | true  -> (
+        let _ := w2_read_inst f row op 4294967295;
+        store_word f (row + 4) 0
+      )
+  )
+
+// Whether an operation does nothing but make its value, which is the case for a load of
+// next_coda too.
+let w2_only_value : u32 -> bool :=
+  | op -> match op with
+    | 26                -> true
+    | 27                -> true
+    | 31                -> true
+    | 52                -> true
+    | 61                -> true
+    | 75                -> true
+    | 77                -> true
+    | _ when op - 3 < 3 -> true
+    | _ when op - 10 < 13 -> true
+    | _ when op - 36 < 14 -> true
+    | _                   -> op - 67 < 7
