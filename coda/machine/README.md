@@ -495,12 +495,18 @@ that a call of the system uses and those that it changes.
 
 ## Accesses that are inside
 
-[within.lyr](within.lyr) goes through a function once, before anything has a spot, and finds
+[within.lyr](within.lyr) goes through a function before anything has a spot and finds
 accesses that need no comparison with the end of the memory. A `check` or a switch says that
 a value is below a literal, and an access that did not trap says that its address is below
 the end for its width. An access at this value and a literal more is inside if the largest
 sum still is, and if it does not start again at zero. The fact also has to hold there: its
 block dominates that of the access. At most eight facts about one value are looked at.
+
+[uppers.lyr](uppers.lyr) collects the edges into loops and the facts from comparisons.
+Both this pass and [distances on x86-64](../arch/x64/README.md#distances) use it.
+They first count incoming edges and note definitions, then collect all the ways into
+each loop before using a bound on its inputs. Each pass keeps its own use of a bound.
+Only this one learns a new fact from an access that did not trap.
 
 For a table at a fixed address, the index itself can suffice. A `load8` gives
 at most 255 and a `load16` at most 65535. A literal mask, unsigned remainder,
@@ -607,6 +613,7 @@ of the program. The last two also import its
 | [bring.lyr](bring.lyr) | Where an instruction finds its operands and leaves its result |
 | [compute.lyr](compute.lyr) | Operations, conversions and comparisons |
 | [widths.lyr](widths.lyr) | How many bytes an access takes |
+| [uppers.lyr](uppers.lyr) | Bounds on values from their parts, comparisons and incoming edges |
 | [within.lyr](within.lyr) | Which [accesses are inside](#accesses-that-are-inside) by what stands before them |
 | [tests.lyr](tests.lyr) | Moves a comparison up to the switch that reads it, past the literals in between |
 | [upward.lyr](upward.lyr) | Moves literals of loops to blocks above them |

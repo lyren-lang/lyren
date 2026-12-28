@@ -37,6 +37,12 @@ let env.package.machine.constants
 
 let env.package.machine.uppers
 
+let env.package.machine.uppers.(
+  branch, fact, is_literal, kind, known, learn, most_looks
+)
+
+let env.package.machine.uppers.(offset, offset_of, root, root_of)
+
 let env.package.arch.layout
 
 let env.package.arch.zeros
@@ -54,14 +60,6 @@ let saved_seat : u32 -> u32 :=
 let seat : u32 -> u32 :=
   | n -> tables.order + 4 * n
 
-// Every value is a sum of its root and an offset. Two bytes have the root and one more, or
-// 0 for a value that is its own, and four bytes have the offset of a sum.
-let root : u32 -> u32 :=
-  | v -> tables.newest + 2 * v
-
-let offset : u32 -> u32 :=
-  | v -> tables.lasts + 4 * v
-
 // How many accesses and sums read a sum. If anything else does, it has to be computed.
 // Uses places.visits, which is free before needs.lyr runs.
 let reads : u32 -> u32 :=
@@ -69,60 +67,23 @@ let reads : u32 -> u32 :=
 
 let held := 65535
 
-// How many ways lead into a block.
-let ways : u32 -> u32 :=
-  | n -> tables.traits + 2 * n
-
-// The newest fact about a root, or 0. A fact has the block where it holds, the value that
-// is below a limit, the fact before it, and the limit.
-let known : u32 -> u32 :=
-  | v -> tables.ways + 2 * v
-
-let fact : u32 -> u32 :=
-  | n -> tables.lists + 12 * n
-
-let fact_count := tables.lists
-
-let fact_room  := 4096
-
-// So many facts about one root are looked at, and so many places in the table.
-let most_looks := 8
-
 // Change the operands of a function: those of zeros.lyr, and then the addresses.
 let {pub} function : bytes -> u32 -> u32 -> u32 :=
   | b at reached -> (
     let count := cells.load b places.value_count;
-    let _     := constants.forget b count;
-    let _     := cells.clear b (root  0) (root  count);
-    let _     := cells.clear b (reads 0) (reads count);
     let total := code.blocks b at |> cells.load b;
-    let _     := cells.clear b (ways 0) (ways total);
-    let _     := cells.clear b (uppers.edge_into 0) (uppers.edge_into total);
-    let _     := cells.store b (ways 0) 1;
+    let _     := uppers.begin b count total;
+    let _     := cells.clear b (reads 0) (reads count);
     let sums  := look b reached 0 0;
     match sums with
       | 0 -> 0
       | _ -> (
-        let _ := cells.clear b (known 0) (known count);
-        let _ := cells.clear b (uppers.compared 0) (uppers.compared count);
         let _ := cells.clear b (seat 0) (seat 256);
-        let _ := cells.store b uppers.edges_lost 0;
-        let _ := cells.store b fact_count 1;
-        let _ := ways_into b reached 0;
+        let _ := uppers.start_facts b count reached;
         let _ := fold b reached 0;
         cells.copy b (seat 0) (seat 256) (saved_seat 0)
       )
   )
-
-let root_of : bytes -> u32 -> u32 :=
-  | b v -> match cells.load b (root v) with
-    | 0 -> v
-    | _ -> cells.load b (root v) - 1
-
-let offset_of : bytes -> u32 -> u32 :=
-  | b v -> match cells.load b (root v) with
-    | 0 -> 0
-    | _ -> cells.load4 b (offset v)
 
 // Find the sums and who reads them. Return how many accesses take one.
 let look : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -227,10 +188,6 @@ let count_read : bytes -> u32 -> u32 :=
       | _     -> cells.store b (reads v) (count + 1)
   )
 
-// The operation, and 256 or more on top of that if its operands are no i32.
-let kind : bytes -> u32 -> u32 :=
-  | b at -> code.operation b at + 256 * code.type b at
-
 // Where the operand of a sum stands that is no literal, or 0 for any other operation. A
 // difference with a literal is a sum as well.
 let term : bytes -> u32 -> u32 :=
@@ -244,9 +201,6 @@ let term : bytes -> u32 -> u32 :=
       | true  -> open b (at + 2)
       | false -> 0
     | _ -> 0
-
-let is_literal : bytes -> u32 -> bool :=
-  | b place -> cells.load b place |> constants.is_known b
 
 let open : bytes -> u32 -> u32 :=
   | b place -> match is_literal b place with
@@ -307,53 +261,11 @@ let edges : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b n way left -> match left with
     | 0 -> 0
     | _ -> (
-      let to    := cells.load b way;
-      let place := ways to;
-      let _     := cells.load b place + 1 |> cells.store b place;
-      let _     := match flow.dominates b to n with
-        | true  -> cells.store b (uppers.edge_into to) uppers.no_edge
-        | false -> 0;
+      let _ := uppers.edge b n way;
       let _ := code.after_edge b way |> hold_from b (way + 4);
       let (following, rest) := code.next_edge b way left;
       edges b n following rest
     )
-
-// Now that the first blocks of all loops are known, list the edges into them.
-let ways_into : bytes -> u32 -> u32 -> u32 :=
-  | b reached k -> match k with
-    | _ when k = reached -> 0
-    | _ -> (
-      let n := flow.nth b reached k;
-      let (way, left) := flow.ending b n |> code.first_edge b;
-      let _ := list_edges b n way left;
-      ways_into b reached (k + 1)
-    )
-
-let list_edges : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b n way left -> match left with
-    | 0 -> 0
-    | _ -> (
-      let head := cells.load b way |> uppers.edge_into;
-      let _    := match cells.load b head with
-        | 0      -> 0
-        | before -> list_edge b n way head before;
-      let (following, rest) := code.next_edge b way left;
-      list_edges b n following rest
-    )
-
-let list_edge : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b n way head before -> (
-    let i := cells.load b fact_count;
-    match i with
-      | _ when i = uppers.edge_room -> cells.store b uppers.edges_lost 1
-      | _ -> (
-        let _ := cells.store b (fact i) n;
-        let _ := cells.store  b (fact i + 2) before;
-        let _ := cells.store4 b (fact i + 4) way;
-        let _ := cells.store b head i;
-        cells.store b fact_count (i + 1)
-      )
-  )
 
 // Go through the function again with what is known at each place.
 let fold : bytes -> u32 -> u32 -> u32 :=
@@ -386,112 +298,27 @@ let fold_body : bytes -> u32 -> u32 -> u32 -> u32 :=
       fold_body b n (code.after b at) stop
     )
 
-// A comparison gives 0 or 1. Its switch says something about the way for 1 only if 0 goes
-// another way: without a case for either of them both take the last one.
-let branch : bytes -> u32 -> u32 :=
-  | b at -> (
-    let (way, left) := code.first_edge b at;
-    let yes := way_for b 1 way left;
-    let no  := way_for b 0 way left;
-    let to  := cells.load b yes;
-    match ways to |> cells.load b with
-      | _ when no = yes -> 0
-      | 1 -> (
-        let _ := learn b to (cells.load b (at + 2)) true;
-        branch_no b at no
-      )
-      | _ -> branch_no b at no
-  )
-
-let branch_no : bytes -> u32 -> u32 -> u32 :=
-  | b at no -> (
-    let to := cells.load b no;
-    match ways to |> cells.load b with
-      | 1 -> learn b to (cells.load b (at + 2)) false
-      | _ -> 0
-  )
-
-let way_for : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b n way left -> match left with
-    | 1 -> way
-    | _ when cells.load4 b (way - 4) = n -> way
-    | _ -> (
-      let (following, rest) := code.next_edge b way left;
-      way_for b n following rest
-    )
-
-// Note what follows in block n and below it if v holds, or if it does not.
-let learn : bytes -> u32 -> u32 -> bool -> u32 :=
-  | b n v holds -> match uppers.says b v holds with
-    | uppers.silent -> 0
-    | uppers.apart (x, y, gap) -> match x with
-      | _ when constants.is_known b x -> 0
-      | _ when constants.is_known b y ->
-        constants.low b y + (1 - gap) |> note_below b n x
-      | _                             -> note_pair b n x y gap
-
-// Nothing is below 0, and a limit of 2^32 says nothing.
-let note_below : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b n x limit -> match limit with
-    | 0 -> 0
-    | _ -> note b n limit x
-
-let note : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b n limit s -> (
-    let i := cells.load b fact_count;
-    match i with
-      | _ when i = fact_room -> 0
-      | _ -> (
-        let place := root_of b s |> known;
-        let _     := cells.store b (fact i) n;
-        let _     := cells.store b (fact i + 2) s;
-        let _     := cells.load b place |> cells.store b (fact i + 4);
-        let _     := cells.store4 b (fact i + 6) limit;
-        let _     := cells.store b place i;
-        cells.store b fact_count (i + 1)
-      )
-  )
-
-let note_pair : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b n x y gap -> (
-    let i := cells.load b fact_count;
-    match i with
-      | _ when i = fact_room -> 0
-      | _ -> (
-        let place := uppers.compared x;
-        let _     := cells.store b (fact i) n;
-        let _     := cells.load b place |> cells.store b (fact i + 4);
-        let _     := cells.store4 b (fact i + 6) (y + 65536 * gap);
-        let _     := cells.store b place i;
-        cells.store b fact_count (i + 1)
-      )
-  )
-
 // Let the access here take an earlier value, if nothing else needs its sum.
 let shorten : bytes -> u32 -> u32 -> u32 :=
   | b n at -> (
     let v := cells.load b (at + 2);
     match cells.load b (root v) with
       | 0 -> 0
-      | _ -> match cells.load b (reads v) with
-        | 65535 -> 0
-        | _     -> shorten_from b n at v (root_of b v) (offset_of b v)
+      | _ when cells.load b (reads v) = held -> 0
+      | _ -> (
+        let x := root_of b v;
+        let _ := known x |> cells.load b |> find b n at v most_looks;
+        match cells.load b (at + 2) = v with
+          | false -> 0
+          | true  -> (
+            let d := offset_of b v;
+            let _ := cells.store b uppers.patience uppers.most_patience;
+            match uppers.upper b n x uppers.most_depth |> is_below d with
+              | true  -> take b at v x d
+              | false -> 0
+          )
+      )
   )
-
-let shorten_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b n at v x d -> match most_of b x 4 |> is_below d with
-    | true  -> take b at v x d
-    | false -> (
-      let _ := known x |> cells.load b |> find b n at v most_looks;
-      match cells.load b (at + 2) = v with
-        | false -> 0
-        | true  -> (
-          let _ := cells.store b uppers.patience uppers.most_patience;
-          match uppers.upper b n x uppers.most_depth |> is_below d with
-            | true  -> take b at v x d
-            | false -> 0
-        )
-    )
 
 // Whether a value up to so much and d stay below 2^32 together. An instruction holds an
 // address below 2^31.
@@ -501,61 +328,6 @@ let is_below : u32 -> u32 -> bool :=
     | _ when 2147483647 - layout.memory < d -> false
     | _ when 4294967295 - d < most          -> false
     | _                                     -> true
-
-let unknown := 4294967295
-
-// The greatest number that a value can be, as far as its operations tell.
-let most_of : bytes -> u32 -> u32 -> u32 :=
-  | b v left -> (
-    let at := constants.definition b v;
-    match at with
-      | 0 -> unknown
-      | _ -> match code.operation b at with
-        | 27 -> 255
-        | 40 -> 65535
-        | 3  -> with_literal b at left
-        | 5  -> with_literal b at left
-        | 8  -> with_literal b at left
-        | 11 -> with_literal b at left
-        | 12 -> with_literal b at left
-        | _  -> unknown
-  )
-
-// The same for an operation on two words. It says something if the second one is a literal.
-let with_literal : bytes -> u32 -> u32 -> u32 :=
-  | b at left -> match is_literal b (at + 4) with
-    | false -> unknown
-    | true  -> match left with
-      | 0 -> unknown
-      | _ when code.type b at = 1 -> unknown
-      | _ -> (
-        let n := cells.load b (at + 4) |> constants.low b;
-        match code.operation b at with
-          | 3  -> most_of b (cells.load b (at + 2)) (left - 1) |> product n
-          | 11 -> most_of b (cells.load b (at + 2)) (left - 1)
-            |> product (power (n % 32) 1)
-          | 12 -> halved unknown (n % 32)
-          | 5  -> n - 1
-          | _  -> n
-      )
-
-let product : u32 -> u32 -> u32 :=
-  | n most -> match n with
-    | 0 -> 0
-    | _ when unknown / n < most -> unknown
-    | _                         -> most * n
-
-let halved : u32 -> u32 -> u32 :=
-  | n k -> match k with
-    | 0            -> n
-    | _ when 7 < k -> halved (n / 256) (k - 8)
-    | _            -> halved (n / 2)   (k - 1)
-
-let power : u32 -> u32 -> u32 :=
-  | k n -> match k with
-    | 0            -> n
-    | _ when 7 < k -> power (k - 8) (256 * n)
-    | _            -> power (k - 1) (2   * n)
 
 let find : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b n at v left i -> match i with

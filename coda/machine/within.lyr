@@ -32,23 +32,15 @@ let env.package.graph.code
 
 let env.package.graph.flow
 
-let env.package.machine.tables
-
 let env.package.machine.constants
 
 let env.package.machine.uppers
 
 let env.package.machine.uppers.(
-  compared, edge_into, edges_lost, fact, fact_count, fact_room
+  branch, fact, is_literal, kind, known, learn, most_looks
 )
 
-let env.package.machine.uppers.(
-  is_literal, kind, known, most_looks, no_edge, number, offset
-)
-
-let env.package.machine.uppers.(apart, offset_of, root, root_of, says, silent, upper)
-
-let env.package.machine.uppers.(way_to, ways)
+let env.package.machine.uppers.(note, number, offset, offset_of, root, root_of, upper)
 
 let env.package.machine.widths.(eight, end_for, four, one, sixteen, two)
 
@@ -61,17 +53,9 @@ let {pub} function : bytes -> u32 -> u32 -> u32 :=
     | _ -> (
       let count := cells.load b places.value_count;
       let total := code.blocks b at |> cells.load b;
-      let _     := constants.forget b count;
-      let _     := cells.clear b (root      0) (root      count);
-      let _     := cells.clear b (known     0) (known     count);
-      let _     := cells.clear b (ways      0) (ways      total);
-      let _     := cells.clear b (compared  0) (compared  count);
-      let _     := cells.clear b (edge_into 0) (edge_into total);
-      let _     := cells.store b edges_lost 0;
-      let _     := cells.store b (ways 0) 1;
-      let _     := cells.store b fact_count 1;
+      let _     := uppers.begin b count total;
       let _     := edges_of b reached 0;
-      let _     := ways_into b reached 0;
+      let _     := uppers.start_facts b count reached;
       blocks b reached 0
     )
 
@@ -109,52 +93,10 @@ let edges : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b n way left -> match left with
     | 0 -> 0
     | _ -> (
-      let to    := cells.load b way;
-      let place := ways to;
-      let _     := cells.load b place + 1 |> cells.store b place;
-      let _     := match flow.dominates b to n with
-        | true  -> cells.store b (edge_into to) no_edge
-        | false -> 0;
+      let _ := uppers.edge b n way;
       let (following, rest) := code.next_edge b way left;
       edges b n following rest
     )
-
-// Now that the first blocks of all loops are known, list the edges into them.
-let ways_into : bytes -> u32 -> u32 -> u32 :=
-  | b reached k -> match k with
-    | _ when k = reached -> 0
-    | _ -> (
-      let n := flow.nth b reached k;
-      let (way, left) := flow.ending b n |> code.first_edge b;
-      let _ := list_edges b n way left;
-      ways_into b reached (k + 1)
-    )
-
-let list_edges : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b n way left -> match left with
-    | 0 -> 0
-    | _ -> (
-      let head := cells.load b way |> edge_into;
-      let _    := match cells.load b head with
-        | 0      -> 0
-        | before -> list_edge b n way head before;
-      let (following, rest) := code.next_edge b way left;
-      list_edges b n following rest
-    )
-
-let list_edge : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b n way head before -> (
-    let i := cells.load b fact_count;
-    match i with
-      | _ when i = uppers.edge_room -> cells.store b edges_lost 1
-      | _ -> (
-        let _ := cells.store b (fact i) n;
-        let _ := cells.store  b (fact i + 2) before;
-        let _ := cells.store4 b (fact i + 4) way;
-        let _ := cells.store b head i;
-        cells.store b fact_count (i + 1)
-      )
-  )
 
 let blocks : bytes -> u32 -> u32 -> u32 :=
   | b reached k -> match k with
@@ -273,75 +215,3 @@ let is_below : u32 -> u32 -> u32 -> bool :=
     | _ when 4294967295 - d < limit -> false
     | _ when end < limit + d        -> false
     | _                             -> true
-
-// Note that v is below a limit in block n and below it.
-let note : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b n v limit -> (
-    let i := cells.load b fact_count;
-    match i with
-      | _ when i = fact_room -> 0
-      | _ -> (
-        let place := root_of b v |> known;
-        let _     := cells.store b (fact i) n;
-        let _     := cells.store b (fact i + 2) v;
-        let _     := cells.load b place |> cells.store b (fact i + 4);
-        let _     := cells.store4 b (fact i + 6) limit;
-        let _     := cells.store b place i;
-        cells.store b fact_count (i + 1)
-      )
-  )
-
-// Note that x is so much below y in block n and below it, or more.
-let note_pair : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b n x y gap -> (
-    let i := cells.load b fact_count;
-    match i with
-      | _ when i = fact_room -> 0
-      | _ -> (
-        let place := compared x;
-        let _     := cells.store b (fact i) n;
-        let _     := cells.load b place |> cells.store b (fact i + 4);
-        let _     := cells.store4 b (fact i + 6) (y + 65536 * gap);
-        let _     := cells.store b place i;
-        cells.store b fact_count (i + 1)
-      )
-  )
-
-// Note what follows in block n if the comparison v holds, or if it does not.
-let learn : bytes -> u32 -> u32 -> bool -> u32 :=
-  | b n v holds -> match says b v holds with
-    | silent -> 0
-    | apart (x, y, gap) -> match x with
-      | _ when constants.is_known b x -> 0
-      | _ when constants.is_known b y ->
-        constants.low b y + (1 - gap) |> note_below b n x
-      | _                             -> note_pair b n x y gap
-
-// Nothing is below 0, and a limit of 2^32 says nothing.
-let note_below : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b n x limit -> match limit with
-    | 0 -> 0
-    | _ -> note b n x limit
-
-// A comparison gives 0 or 1. Its switch says something about a way only if the other answer
-// goes another way: without a case for either of them both take the last one.
-let branch : bytes -> u32 -> u32 :=
-  | b at -> (
-    let (way, left) := code.first_edge b at;
-    let yes := way_to b 1 way left;
-    let no  := way_to b 0 way left;
-    match no with
-      | _ when no = yes -> 0
-      | _ -> (
-        let _ := learn_over b at yes true;
-        learn_over b at no false
-      )
-  )
-
-let learn_over : bytes -> u32 -> u32 -> bool -> u32 :=
-  | b at way holds -> (
-    let to := cells.load b way;
-    match ways to |> cells.load b with
-      | 1 -> learn b to (cells.load b (at + 2)) holds
-      | _ -> 0
-  )

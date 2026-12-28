@@ -301,13 +301,16 @@ is the one for `p < L`, if `L + 4` is at most 2^32. The access takes `p` then an
 [distance](distances.lyr). It may take any earlier value with such a limit, for example
 `p + 8` in place of `p + 12`. If nothing else reads the sum, it is not computed.
 
-A value can have a limit without a comparison. A byte is at most 255 and half a word at most
-65,535. A remainder, a mask, a shift to the right and a product tell the greatest number that
-they give, if their second operand is a literal. So `load32 (add (mul (load8 q) 4) 512)` needs
-no sum either. A product or a shift to the left says nothing once it can pass 2^32. When no
-direct fact applies, [uppers.lyr](../../machine/uppers.lyr) derives an upper bound from the
-parts of the address and from loop-entry comparisons, so accesses inside
-[assured](../../graph/assured.md) loops keep their offset folded too.
+A value can have a limit without a comparison. A byte is at most 255 and half a word
+at most 65,535. An unsigned quotient or remainder, a mask or a shift to the right
+can also give a bound. The bounds on two operands can limit a sum or a product.
+So `load32 (add (mul (load8 q) 4) 512)` needs no sum either. A sum, product or
+shift to the left gives no bound if it might wrap.
+When no earlier comparison gives a suitable address, the lowerer asks
+[uppers.lyr](../../machine/uppers.lyr) for a bound on the base. It can follow each
+way into a loop as well as the parts of the address. A counter that can go below zero
+may still reach a small address by wrapping. The [rounds cases](../../../tests/compiler/coda/graph/modules/rounds.coda)
+exercise both sides of that limit.
 
 A sum that something else needs stays as it is, and its accesses take it. An access with no
 such limit keeps its sum, too.
