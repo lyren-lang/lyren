@@ -12,9 +12,11 @@ the [cases](../tests/README.md). No edition number or release date is implied.
 ## Binding and identity
 
 ```lyren
-let env.core.num.(nat, u32)
-let env.core.path.(path)
-let env.core.proof.(refl)
+let env.core.(
+  num.(nat, u32),
+  path.(path),
+  proof.(refl),
+)
 
 let answer := u32 42
 
@@ -284,9 +286,11 @@ preserves its binders. Reject escaping rigid names. Respect universe levels even
 higher rank. No self-typed universe or unrestricted impredicative inference is needed.
 
 ```lyren
-let env.core.bool.(bool, true)
-let env.core.num.(u32)
-let env.core.universe.(type)
+let env.core.(
+  bool.(bool, true),
+  num.(u32),
+  universe.(type),
+)
 
 let poly := {a : type 0} -> a -> a
 

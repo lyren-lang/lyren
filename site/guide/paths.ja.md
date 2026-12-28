@@ -13,8 +13,7 @@
 [paths.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/paths.lyr) の対称律はパスの向きを逆にします．`elim` は目標の族，`refl` の場合の解，対象のパスを順に受け取ります．
 
 ```lyren
-let env.core.proof.(elim, refl)
-let env.core.universe.(level, type)
+let env.core.(proof.(elim, refl), universe.(level, type))
 
 let symm : ∀ {u : level} {a : type u} {x y : a} -> x = y -> y = x :=
   | h -> elim (
@@ -34,13 +33,14 @@ let symm : ∀ {u : level} {a : type u} {x y : a} -> x = y -> y = x :=
 ## 応答の型の間で値を輸送する {#transport}
 
 ```lyren
-let env.core.num.(nat)
-let env.core.path.(transport)
-let env.core.universe.(type)
+let env.core.(
+  num.(nat),
+  path.(transport),
+  universe.(type),
+)
 
 let relay : ∀ (reply : nat -> type 0) (n m : nat) -> n = m -> reply n -> reply m :=
-  | reply n m h x ->
-    transport (cong reply h) x
+  | reply n m h x -> transport (cong reply h) x
 ```
 
 まず `cong reply h` で `reply n = reply m` を得ます．次に `transport` が左辺の型の値を右辺の型へ運びます．この帰納法の動機は現在の型そのものを返します．始点では手元の値 `x` がすでにその型を持っています．`refl` に沿う帰納法は始点で与えた解を返すので，`relay word 3 3 refl 7` を計算すると 7 になります．

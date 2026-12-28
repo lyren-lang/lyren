@@ -5,9 +5,11 @@
 ## プログラム {#program}
 
 ```lyren
-let env.core.num.(nat, u32)
-let env.core.proof.(refl)
-let env.core.universe.(level, type)
+let env.core.(
+  num.(nat, u32),
+  proof.(refl),
+  universe.(level, type),
+)
 
 // Apply a function twice.
 let twice : ∀ {u : level} {a : type u} -> (a -> a) -> a -> a :=

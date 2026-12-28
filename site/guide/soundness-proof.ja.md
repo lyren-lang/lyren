@@ -7,9 +7,11 @@
 この[依存型チェッカーの例](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/kernel/order_never_holds_refuted.lyr)は受理を期待しています．
 
 ```lyren
-let env.core.bool.(false, true)
-let env.core.num.(nat)
-let env.core.proof.(elim)
+let env.core.(
+  bool.(false, true),
+  num.(nat),
+  proof.(elim),
+)
 
 let right : ∀ (n : nat) -> n < n -> true = false :=
   | n h -> elim (| (_h : n < n) -> true = false) h

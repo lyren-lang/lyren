@@ -5,8 +5,7 @@ The sum of the numbers from 0 to `n` is `n * (n + 1) / 2`. For 100 this is 5050.
 ## The program {#program}
 
 ```lyren
-let env.core.num.(nat)
-let env.core.proof.(elim, refl)
+let env.core.(num.(nat), proof.(elim, refl))
 
 // 0 + 1 + ... + n
 let sum : nat -> nat :=
@@ -70,8 +69,7 @@ The sums 1, 1 + 3 and 1 + 3 + 5 are 1, 4 and 9. Prove that the first `n` odd num
 The step adds `2 * k + 1`, and `k * k + 2 * k + 1` is `(k + 1) * (k + 1)`. The function `same` is the one from above.
 
 ```lyren
-let env.core.num.(nat)
-let env.core.proof.(elim, refl)
+let env.core.(num.(nat), proof.(elim, refl))
 
 // 1 + 3 + ... + (2 * n - 1), the first n odd numbers
 let odds : nat -> nat :=

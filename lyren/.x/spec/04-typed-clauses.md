@@ -110,9 +110,11 @@ hold a type of pairs, so `(x : a, y : b x) -> c` has one input and `c` does not 
 `x`. A group with a type and no comma needs an arrow or another group behind it.
 
 ```lyren
-let env.core.num.(nat)
-let env.core.proof.(refl)
-let env.core.universe.(type)
+let env.core.(
+  num.(nat),
+  proof.(refl),
+  universe.(type),
+)
 
 let apply : {a b : type 0} (f : (x : a) -> b) (x : a) -> b :=
   | f x -> f x
@@ -132,9 +134,11 @@ same way. It can be a proof about them and use their names, which are nearer tha
 a definition outside:
 
 ```lyren
-let env.core.num.(nat)
-let env.core.proof.(refl)
-let env.core.universe.(type)
+let env.core.(
+  num.(nat),
+  proof.(refl),
+  universe.(type),
+)
 
 let same : ∀ {a : type 0} {x : a} -> x = x := refl
 
@@ -380,9 +384,11 @@ change behavior when later specialized by the optimizer.
 ## Checked subset
 
 ```lyren
-let env.core.bool.(bool, false)
-let env.core.num.(u32)
-let env.core.universe.(level, type)
+let env.core.(
+  bool.(bool, false),
+  num.(u32),
+  universe.(level, type),
+)
 
 let convert :=
   | (x : u32)  : u32 -> x

@@ -7,9 +7,11 @@ A proof can end in `true = false` without breaking consistency. Read the inputs 
 The [dependent checker example](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/kernel/order_never_holds_refuted.lyr) expects acceptance.
 
 ```lyren
-let env.core.bool.(false, true)
-let env.core.num.(nat)
-let env.core.proof.(elim)
+let env.core.(
+  bool.(false, true),
+  num.(nat),
+  proof.(elim),
+)
 
 let right : ∀ (n : nat) -> n < n -> true = false :=
   | n h -> elim (| (_h : n < n) -> true = false) h

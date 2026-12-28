@@ -5,8 +5,7 @@ All proofs of an equality between two numbers are equal. Other types can have se
 ## The program {#program}
 
 ```lyren
-let env.core.proof.(elim, refl)
-let env.core.universe.(type)
+let env.core.(proof.(elim, refl), universe.(type))
 
 // A type with one point and a path from this point to itself.
 let circle : type 0 := (

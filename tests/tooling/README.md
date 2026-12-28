@@ -69,6 +69,6 @@ renderer escapes that byte before writing the source excerpt.
   printf H
   printf argument.lyr | ./packet
   ./packet < ../../tests/dependent/reject/argument.lyr
-  printf 'E37@78 Expected u32, found bool.\n' | ./packet
+  printf 'E37@144 Expected u32, found bool.\n' | ./packet
 } | ./diag | cmp - "$fixtures/argument.human"
 ```

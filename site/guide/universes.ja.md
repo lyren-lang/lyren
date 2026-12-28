@@ -50,17 +50,16 @@ let grid : square := ((1, 2), (3, 4))
 [ranks.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/ranks.lyr) では呼び出し側が選択関数を渡し，受け取った側がどの型に適用するかを決めます．
 
 ```lyren
-let env.core.bool.(bool)
-let env.core.num.(u32)
-let env.core.universe.(type)
+let env.core.(
+  bool.(bool),
+  num.(u32),
+  universe.(type),
+)
 
 let choice : type 1 := ∀ (a : type 0) -> a -> a -> a
 
 let pick : choice -> (u32, bool) -> (u32, bool) -> (u32, bool) :=
-  | choose x y -> (
-    choose u32 x.0 y.0,
-    choose bool x.1 y.1
-  )
+  | choose x y -> (choose u32 x.0 y.0, choose bool x.1 y.1)
 ```
 
 `pick` が受け取る引数の型の内側に全称量化子があります．これが高ランク多相です．`choice` のレベルが 1 になるのは，量化する変数の型が `type 0` だからです．量化子の本体 `a -> a -> a` はレベル 0 に属します．ここで引数の型の中で量化できる対象は型であり，レベルを量化することはできません．

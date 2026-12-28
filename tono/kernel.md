@@ -200,8 +200,7 @@ proof for its own type, so it cannot use a proof that leaves out one of its
 constructors:
 
 ```lyren full
-let env.core.proof.(elim, refl)
-let env.core.universe.(type)
+let env.core.(proof.(elim, refl), universe.(type))
 
 let num : type 0 := (
   | zero

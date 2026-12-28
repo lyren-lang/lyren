@@ -5,9 +5,11 @@ An empty list has no first value. In many languages a function for the first val
 ## The program {#program}
 
 ```lyren
-let env.core.num.(nat, u32)
-let env.core.proof.(elim, refl)
-let env.core.universe.(type)
+let env.core.(
+  num.(nat, u32),
+  proof.(elim, refl),
+  universe.(type),
+)
 
 let vec :=
   | (a : type 0) : (nat -> type 0) -> (

@@ -353,8 +353,7 @@ equation without a proof changes nothing.
 | Prior work | [egg][egg] for the search among equal forms |
 
 ```lyren full
-let env.core.num.(u32)
-let env.core.universe.(type)
+let env.core.(num.(u32), universe.(type))
 
 let associative :=
   | (f : u32 -> u32 -> u32) : type 0 -> ∀ (a b c : u32) -> f (f a b) c = f a (f b c)

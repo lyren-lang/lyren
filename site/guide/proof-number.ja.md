@@ -5,9 +5,11 @@
 ## プログラム {#program}
 
 ```lyren
-let env.core.num.(nat)
-let env.core.proof.(refl)
-let env.core.universe.(type)
+let env.core.(
+  num.(nat),
+  proof.(refl),
+  universe.(type),
+)
 
 // A number, its half, and a proof that the number is twice the half.
 let even : type 0 := (n : nat, (half : nat, n = 2 * half))
@@ -68,9 +70,11 @@ seven.lyr:8:29  error[E37] Argument type mismatch. Expected (7 = 6), found (7 = 
 変わるのは，3 番目の部分の主張だけです．
 
 ```lyren
-let env.core.num.(nat)
-let env.core.proof.(refl)
-let env.core.universe.(type)
+let env.core.(
+  num.(nat),
+  proof.(refl),
+  universe.(type),
+)
 
 let odd : type 0 := (n : nat, (half : nat, n = 2 * half + 1))
 

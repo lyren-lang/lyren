@@ -5,9 +5,11 @@ A list of three values has the indices 0, 1 and 2. In many languages reading ind
 ## The program {#program}
 
 ```lyren
-let env.core.num.(nat, u32)
-let env.core.proof.(elim, refl)
-let env.core.universe.(type)
+let env.core.(
+  num.(nat, u32),
+  proof.(elim, refl),
+  universe.(type),
+)
 
 let vec :=
   | (a : type 0) : (nat -> type 0) -> (

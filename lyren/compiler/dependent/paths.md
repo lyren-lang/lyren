@@ -295,9 +295,11 @@ equivalence is a map f with an inverse g and three proofs. They say that each y 
 from one x alone, which is g y.
 
 ```lyren full
-let env.core.path.(path, ua)
-let env.core.proof.(elim, refl)
-let env.core.universe.(type)
+let env.core.(
+  path.(path, ua),
+  proof.(elim, refl),
+  universe.(type),
+)
 
 let itself : ∀ (a : type 0) -> a = a :=
   | a -> (

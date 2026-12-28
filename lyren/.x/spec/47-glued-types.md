@@ -200,8 +200,7 @@ used by the program. The rule has three parts:
    r moves in its clause (E49).
 
 ```lyren
-let env.core.proof.(elim)
-let env.core.universe.(type)
+let env.core.(proof.(elim), universe.(type))
 
 let light : type 0 := (
   | on
@@ -219,8 +218,7 @@ two families over `k @ 0 : light`. It moves a function `∀ (k @ 0 : light) -> n
 the path `h k`, and that term stays. The third part is about programs such as this one:
 
 ```lyren
-let env.core.proof.(elim)
-let env.core.universe.(type)
+let env.core.(proof.(elim), universe.(type))
 
 let pick : light -> type 0 -> type 0 := elim (
   | (x : light) -> type 0 -> type 0

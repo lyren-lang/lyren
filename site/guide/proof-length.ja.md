@@ -5,9 +5,11 @@
 ## プログラム {#program}
 
 ```lyren
-let env.core.num.(nat, u32)
-let env.core.proof.(elim, refl)
-let env.core.universe.(type)
+let env.core.(
+  num.(nat, u32),
+  proof.(elim, refl),
+  universe.(type),
+)
 
 // vec a n holds exactly n values of the type a.
 let vec :=

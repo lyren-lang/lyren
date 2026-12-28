@@ -5,9 +5,11 @@ Some functions work only for even numbers. Such a function can test its input, a
 ## The program {#program}
 
 ```lyren
-let env.core.num.(nat)
-let env.core.proof.(refl)
-let env.core.universe.(type)
+let env.core.(
+  num.(nat),
+  proof.(refl),
+  universe.(type),
+)
 
 // A number, its half, and a proof that the number is twice the half.
 let even : type 0 := (n : nat, (half : nat, n = 2 * half))
@@ -68,9 +70,11 @@ Write a type for the odd numbers, and a function that makes an odd number from a
 Only the claim in the third part changes.
 
 ```lyren
-let env.core.num.(nat)
-let env.core.proof.(refl)
-let env.core.universe.(type)
+let env.core.(
+  num.(nat),
+  proof.(refl),
+  universe.(type),
+)
 
 let odd : type 0 := (n : nat, (half : nat, n = 2 * half + 1))
 

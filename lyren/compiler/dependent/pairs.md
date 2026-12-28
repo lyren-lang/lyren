@@ -86,9 +86,11 @@ A pair type with labels is a structure: its data come first, and the laws about 
 components like any other.
 
 ```lyren full
-let env.core.num.(nat)
-let env.core.proof.(refl)
-let env.core.universe.(type)
+let env.core.(
+  num.(nat),
+  proof.(refl),
+  universe.(type),
+)
 
 let monoid : type 1 := (
   carrier : type 0,

@@ -5,8 +5,7 @@
 ## 数とその証明を組にする {#section-1}
 
 ```lyren
-let env.core.num.(nat)
-let env.core.proof.(refl)
+let env.core.(num.(nat), proof.(refl))
 
 let own_double : (n : nat, 2 * n = n) := (0, refl)
  // ^?

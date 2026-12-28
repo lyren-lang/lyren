@@ -5,8 +5,7 @@ A type can refer to a value. Lyren’s separate dependent checker uses that rela
 ## A number and a proof {#section-1}
 
 ```lyren
-let env.core.num.(nat)
-let env.core.proof.(refl)
+let env.core.(num.(nat), proof.(refl))
 
 let own_double : (n : nat, 2 * n = n) := (0, refl)
  // ^?

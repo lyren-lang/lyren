@@ -5,8 +5,7 @@
 ## プログラム {#program}
 
 ```lyren
-let env.core.num.(nat)
-let env.core.proof.(elim, refl)
+let env.core.(num.(nat), proof.(elim, refl))
 
 // 0 + 1 + ... + n
 let sum : nat -> nat :=
@@ -70,8 +69,7 @@ guess.lyr:8:33  error[E38] Declared result mismatch. Expected (5050 = 5000), fou
 1 つ進むごとに `2 * k + 1` を足します．`k * k + 2 * k + 1` は `(k + 1) * (k + 1)` に等しくなります．`same` は上のプログラムと同じものです．
 
 ```lyren
-let env.core.num.(nat)
-let env.core.proof.(elim, refl)
+let env.core.(num.(nat), proof.(elim, refl))
 
 // 1 + 3 + ... + (2 * n - 1), the first n odd numbers
 let odds : nat -> nat :=

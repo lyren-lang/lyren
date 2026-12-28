@@ -95,8 +95,7 @@ line to the error output, `value ` and what the last line of a program would sho
 `main` gave `v`, and gives `v` back:
 
 ```lyren
-let env.core.effect.(log)
-let env.core.universe.(type)
+let env.core.(effect.(log), universe.(type))
 
 let {pub} debug : {a : type 0} -> a -> a / log
 ```

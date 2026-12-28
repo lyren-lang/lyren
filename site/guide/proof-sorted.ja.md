@@ -5,9 +5,11 @@
 ## プログラム {#program}
 
 ```lyren
-let env.core.num.(nat)
-let env.core.proof.(elim, refl)
-let env.core.universe.(type)
+let env.core.(
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
 
 // A sorted list whose values are all at least low.
 let sorted : nat -> type 0 := (

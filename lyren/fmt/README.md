@@ -452,8 +452,6 @@ let env.core.(
 - `let env.demo.health` names a module of `env.demo`, and a list behind `env.demo`
   names what that module declares. So such an import joins others only behind
   `env.core`, `env.std` and `env.deps`, which hold modules alone.
-- A file that imports `env.core.proof`, `env.core.universe` or `env.core.path` keeps
-  its imports apart, as long as `lyr check --dependent` reads one path in each.
 
 [gather.lyr](gather.lyr) writes the gathered source, which is parsed again and laid out.
 

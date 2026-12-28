@@ -5,8 +5,7 @@
 ## プログラム {#program}
 
 ```lyren
-let env.core.proof.(elim, refl)
-let env.core.universe.(type)
+let env.core.(proof.(elim, refl), universe.(type))
 
 let light : type 0 := (
   | red

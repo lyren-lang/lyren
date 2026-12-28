@@ -13,8 +13,7 @@ The [path rules](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler
 In [paths.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/paths.lyr), symmetry reverses a path. Read `elim` as taking a family of goals, a solution at `refl` and the path to use.
 
 ```lyren
-let env.core.proof.(elim, refl)
-let env.core.universe.(level, type)
+let env.core.(proof.(elim, refl), universe.(level, type))
 
 let symm : ∀ {u : level} {a : type u} {x y : a} -> x = y -> y = x :=
   | h -> elim (
@@ -34,13 +33,14 @@ For `f : a -> b`, `cong f h` instead gives `f x = f y`. Its initial goal is `f x
 ## Transport between reply types {#transport}
 
 ```lyren
-let env.core.num.(nat)
-let env.core.path.(transport)
-let env.core.universe.(type)
+let env.core.(
+  num.(nat),
+  path.(transport),
+  universe.(type),
+)
 
 let relay : ∀ (reply : nat -> type 0) (n m : nat) -> n = m -> reply n -> reply m :=
-  | reply n m h x ->
-    transport (cong reply h) x
+  | reply n m h x -> transport (cong reply h) x
 ```
 
 First `cong reply h` gives `reply n = reply m`. Then `transport` takes a value from the left type to the right type. Its motive returns the current type itself. At the starting type the value `x` already fits. Since induction at `refl` returns its starting solution, `relay word 3 3 refl 7` computes to 7.

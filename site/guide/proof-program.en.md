@@ -5,12 +5,14 @@ The program on this page shares twelve coins among some people. The division has
 ## The program {#program}
 
 ```lyren
-let env.core.arith.(div)
-let env.core.effect.(log)
-let env.core.io.(println)
-let env.core.num.(u32)
-let env.core.option.(none, option, some)
-let env.core.proof.(refine)
+let env.core.(
+  arith.(div),
+  effect.(log),
+  io.(println),
+  num.(u32),
+  option.(none, option, some),
+  proof.(refine),
+)
 
 // A number with a proof that it is above 0.
 let positive := refine u32 (| n -> 0 < n)

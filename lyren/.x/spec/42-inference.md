@@ -125,10 +125,12 @@ elaboration within a restricted set of solutions. It adds no equation to
 conversion and makes no claim that arbitrary functions are injective.
 
 ```lyren
-let env.core.bool.(bool)
-let env.core.num.(u8)
-let env.core.option.(option, some)
-let env.core.universe.(type)
+let env.core.(
+  bool.(bool),
+  num.(u8),
+  option.(option, some),
+  universe.(type),
+)
 
 let probe : {f : type 0 -> type 0} -> f u8 -> f bool -> (f u8, f bool) :=
   | x y -> (x, y)

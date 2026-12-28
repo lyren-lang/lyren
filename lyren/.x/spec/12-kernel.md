@@ -463,8 +463,7 @@ program should have to prove it. So conversion compares natural numbers by a nor
 form: a sum of products, each with a numeral that counts it.
 
 ```lyren
-let env.core.num.(nat)
-let env.core.proof.(refl)
+let env.core.(num.(nat), proof.(refl))
 
 let square : ∀ (m n : nat) -> (m + n) * (m + n) = m * m + 2 * m * n + n * n :=
   | m n -> refl
@@ -491,8 +490,7 @@ let square : ∀ (m n : nat) -> (m + n) * (m + n) = m * m + 2 * m * n + n * n :=
 A law that holds for all numbers but not by counting takes induction:
 
 ```lyren
-let env.core.num.(nat)
-let env.core.proof.(elim, refl)
+let env.core.(num.(nat), proof.(elim, refl))
 
 let cong := opaque
   | {x y : nat} (h : x = y) (f : nat -> nat) : f x = f y ->
@@ -601,8 +599,7 @@ that uses a law would carry the proofs of all laws below it. So a declaration ca
 close its body:
 
 ```lyren
-let env.core.num.(nat)
-let env.core.proof.(refl)
+let env.core.(num.(nat), proof.(refl))
 
 let start := opaque
   | (n : nat) : n = n -> refl

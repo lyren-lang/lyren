@@ -237,7 +237,7 @@ Expand **Lyren Goals** in the Explorer and check these, in order:
 5. Open an S0 program such as `lyren/compiler/examples/tree.lyr`. The view
    says that S0 source has no dependent goals.
 6. Back in `tests/dependent/reject/proof.lyr`, move the cursor to line 1,
-   then select the E38 item. The cursor moves to `witness` at 2:50.
+   then select the E38 item. The cursor moves to `witness` at 4:50.
 7. Choose **Copy Goal** in the view's title bar and paste. The text reads
    `p : u32 -> type 0`, `witness : p 0` and `⊢ p 1` on three lines.
 8. Edit the file, then select an item before the answer updates. Nothing

@@ -5,8 +5,7 @@ The functions `counted` and `direct` compute the double of a number in two ways.
 ## The program {#program}
 
 ```lyren
-let env.core.num.(nat)
-let env.core.proof.(elim, refl)
+let env.core.(num.(nat), proof.(elim, refl))
 
 // Doubles a number by counting.
 let counted : nat -> nat :=

@@ -5,9 +5,11 @@ A list has `m` values, and a function takes a list of `n` values. The program al
 ## The program {#program}
 
 ```lyren
-let env.core.num.(nat, u32)
-let env.core.proof.(elim, refl)
-let env.core.universe.(type)
+let env.core.(
+  num.(nat, u32),
+  proof.(elim, refl),
+  universe.(type),
+)
 
 let vec :=
   | (a : type 0) : (nat -> type 0) -> (
