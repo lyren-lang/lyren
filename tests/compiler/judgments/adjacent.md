@@ -180,7 +180,7 @@ The programs beside the scenarios of the [replay](README.md).
 | [shared_sum](cases/shared_sum.lyr) | plus_numeral | [Chapter 10](../../../lyren/.x/spec/10-elaboration.md) generalizes `let n := 5;`, so `n + 1` is an octet beside `u16 n`. The uses share one type here: unsupported and no type error. |
 | [shared_range](cases/shared_range.lyr) | shared_sum | So is the 300 of `n + 300`, which meets the octet of another use. |
 | [shared_elements](cases/shared_elements.lyr) | shared_sum | The elements of an array of numerals share their type too. |
-| [shared_declared](cases/shared_declared.lyr) | shared_sum | So do the uses of the declaration `let three := 3`. |
+| [shared_declared](cases/shared_declared.lyr) | shared_sum | The uses of the declaration `let three := 3` give it their width, as those of a local would: its one use is an octet and the run returns 3. |
 | [shared_left](cases/shared_left.lyr) | shared_sum | The earlier octet use of `x` cannot make `x + y` wrap when another use of `y` asked for a `u16`. |
 | [shared_right](cases/shared_right.lyr) | shared_left | Reversing the operands cannot select the wider sum either. |
 | [shared_bare](cases/shared_bare.lyr) | shared_sum | After two widths for `n`, the sum `n + 1` has no independent width. |
