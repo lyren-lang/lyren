@@ -195,8 +195,8 @@ A function on a type of numbers belongs into the module of that type, as
 
 | Module | Takes over | Today | Needs | Effect | Size |
 | --- | --- | --- | --- | --- | --- |
-| `time` | clocks and sleep of `time.h`, `sys/time.h`, Go `time` | Tool: [monotonic clock](../build/native_darwin.md#process-boundary). Next dialect: [instants, durations and RFC 3339](next/time.md#instants) | `services`, `integers` | clock | medium |
-| `time.calendar` | dates, `strftime` and `strptime` of `time.h`, Go `time` | Library: [dates of days](time/README.md). Next dialect: [dates, weeks, ages and spans](next/time.md) | `integers`, `fmt` and `parse` modules | none | medium |
+| `time` | clocks and sleep of `time.h`, `sys/time.h`, Go `time` | Tool: [monotonic clock](../build/native_darwin.md#process-boundary). Next dialect: [instants, durations and RFC 3339](time/README.md#instants) | `services`, `integers` | clock | medium |
+| `time.calendar` | dates, `strftime` and `strptime` of `time.h`, Go `time` | Next dialect: [dates, weeks, ages and spans](time/README.md#the-calendar) | `integers`, `fmt` and `parse` modules | none | medium |
 | `time.zone` | `tzset` of `time.h`, Go `time/tzdata` | None | `services`, `storage` | fs, or none with bundled data | medium |
 
 ### Concurrency

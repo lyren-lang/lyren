@@ -2,7 +2,7 @@
 
 A month from 31 January can end on 28 or 29 February. An hour from 23:30
 ends on the next day. [`env.std.time.period`](period.lyr) keeps the calendar
-step and the [clock duration](../time.md#instants) separate so you can say
+step and the [clock duration](README.md#instants) separate so you can say
 what should happen when a month is short.
 
 ```text
@@ -29,7 +29,7 @@ value some "2024-02-29"
 month has to hold the 29th. Then each week adds seven days and the remaining
 days follow.
 
-Choose a [short month rule](../time.md#the-calendar) explicitly.
+Choose a [short month rule](README.md#the-calendar) explicitly.
 `calendar.last_day` constrains the day to the end of the month.
 `calendar.no_date` rejects a missing day with `none`, even if adding the
 weeks or days would have reached another month. Lyren also offers
@@ -65,13 +65,13 @@ with Lyren's own date and local time ranges. The module has no duration
 parser, rounding, other calendars or zone rules.
 
 Node's Temporal supplied the examples for
-[date addition](../../../../tests/next/time/period.lyr),
-[local times](../../../../tests/next/time/period_local.lyr) and
-[differences](../../../../tests/next/time/period_between.lyr) with
-`largestUnit` set to `year`. For the [limits](../../../../tests/next/time/period_limits.lyr)
+[date addition](../../../tests/next/time/period.lyr),
+[local times](../../../tests/next/time/period_local.lyr) and
+[differences](../../../tests/next/time/period_between.lyr) with
+`largestUnit` set to `year`. For the [limits](../../../tests/next/time/period_limits.lyr)
 beyond Temporal's date range, each whole cycle of 400 years adds 146097 days.
-The [transcript](../../../../tests/next/time/transcript.txt) runs those programs
+The [transcript](../../../tests/next/time/transcript.txt) runs those programs
 in the evaluator and natively and checks that an instant cannot stand for
-a local time. A [400-year walk](../../../../tests/next/time/period_cycle.lyr)
+a local time. A [400-year walk](../../../tests/next/time/period_cycle.lyr)
 also compares a checksum of 146,097 differences with Node's result. It runs
 natively because it reaches the evaluator's step limit.

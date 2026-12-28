@@ -209,5 +209,5 @@ let told : option duration -> string :=
 A program that measures how long something takes asks `env.std.host.now`. The library has no function for the date of today yet.
 
 :::sources
-[Decimals and ratios](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/exact.md) · [Dates and times](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/time.md) · [env.std.math](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/math.md) · [Whole numbers](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/README.md)
+[Decimals and ratios](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/exact.md) · [Dates and times](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/time/README.md) · [env.std.math](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/math.md) · [Whole numbers](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/README.md)
 :::

@@ -1,6 +1,6 @@
 # Clocks that change their offset
 
-[Dates and times](../time.md) · [Library modules](../README.md)
+[Dates and times](README.md) · [Standard library](../README.md)
 
 `env.std.time.zone` takes the rules of a clock as data. An instant gives one
 reading. In the other direction a clock can show a time twice or skip it entirely.
@@ -87,7 +87,7 @@ start as the next date and length zero.
 - `zone.fixed ahead` uses one offset forever. For example, `time.of time.minutes 345`
   gives the duration for +05:45 inside `some`.
 - `zone.changing (initial, changes)` takes a
-  [list](../list.md) of transitions in increasing instant order. Each new offset
+  [list](../next/list.md) of transitions in increasing instant order. Each new offset
   applies from its instant inclusive until the next change. The initial and final
   offsets extend indefinitely on their respective sides. An empty list leaves
   the initial offset in force.
@@ -100,7 +100,7 @@ start as the next date and length zero.
   take linear time in the number of changes and allocate nothing. Constructing
   the list can fail with `oom`.
 - `err zone.unfit` means a needed instant or wall time lies outside the
-  [signed 64-bit nanosecond range](../time.md#instants). Both local midnights
+  [signed 64-bit nanosecond range](README.md#instants). Both local midnights
   and both day starts must fit for a length. There is no fallback to the other
   choice if the requested one is out of range.
 - The module uses the existing Gregorian calendar and POSIX time scale. It has
@@ -108,12 +108,12 @@ start as the next date and length zero.
 
 ## Evidence
 
-[Seasonal changes](../../../../tests/next/time/zone.lyr) compare with JavaScript
+[Seasonal changes](../../../tests/next/time/zone.lyr) compare with JavaScript
 Temporal for New York and Lord Howe Island in 2024. For each wall time the
-[transcript](../../../../tests/next/time/transcript.txt) shows the four policies
+[transcript](../../../tests/next/time/transcript.txt) shows the four policies
 in table order, with the UTC instant, offset in minutes and minutes since local
-midnight. [Boundary cases](../../../../tests/next/time/zone_edges.lyr) use
-synthetic clocks. [Rule checks](../../../../tests/next/time/zone_rules.lyr)
+midnight. [Boundary cases](../../../tests/next/time/zone_edges.lyr) use
+synthetic clocks. [Rule checks](../../../tests/next/time/zone_rules.lyr)
 include an invalid last change and times at both ends of the range.
 
 To check a row independently in a JavaScript runtime with Temporal, give the

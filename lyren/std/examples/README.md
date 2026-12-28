@@ -16,10 +16,11 @@ lyr exec lyren/std/examples/feed.lyr < /dev/null
 | [strangers](strangers.lyr) | Finds the addresses in a log that are in no allowed network | [regex](../regex/README.md), [address and block](../net/README.md#addresses) |
 | [expenses](expenses.lyr) | Adds up the rows of a CSV file by one of its columns | [csv](../encoding/README.md#tables), [digits](../num/README.md#numerals), [table](../text/README.md#tables) |
 | [notes](notes.lyr) | Turns lines of JSON into a table of Markdown and into CSV | [json](../encoding/README.md#json), [csv](../encoding/README.md#tables), [table](../text/README.md#tables) |
-| [photos](photos.lyr) | Gives files a name that starts with their date, and tells of dates that do not exist | [regex](../regex/README.md), [calendar](../time/README.md), [path](../fs/README.md) |
+| [photos](photos.lyr) | Gives files a name that starts with their date, and tells of dates that do not exist | [regex](../next/regex.md), [calendar](../time/README.md#the-calendar), [path](../next/path.md) |
 | [ignored](ignored.lyr) | Says which files a .gitignore leaves over | [pattern](../text/README.md#patterns), [split](../text/README.md#modules) |
 | [setting](setting.lyr) | Changes a line of a configuration and shows what would change | [diff](../text/README.md#differences), [split](../text/README.md#modules) |
 
+[photos](photos.lyr) is in the full dialect, so `lyr exec --dialect full` runs it.
 [transcript.txt](transcript.txt) has the output of all of them. The
 [tests of the command line](../../../.x/cli_tests.lyr) run them again and compare, so
 write the new output into it after a change.

@@ -95,7 +95,7 @@ joins before its own code.
 | [sync](sync/README.md) | Word channels and atomic orders |
 | [text](text/README.md) | UTF-8 validation, borrowed text, copying, finding and splitting, and [Unicode](text/unicode/README.md) |
 | [thread](thread/README.md) | Jobs on worker threads |
-| [time](time/README.md) | Dates of the calendar |
+| [time](time/README.md) | Durations, instants and dates of the calendar |
 | [web](web/README.md) | HTML components, routing, browser bindings and edge rendering |
 
 Only the `{pub}` names of a library reach the package that depends on

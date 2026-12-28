@@ -65,11 +65,6 @@ the module header that gives its import path.
 | [encoding/csv.lyr](encoding/csv.lyr) and [encoding/pem.lyr](encoding/pem.lyr) | `env.std.encoding.csv`, see [tables as texts](csv.md), and `env.std.encoding.pem`, see [blocks with a label](encoding.md#blocks-with-a-label) |
 | [encoding/json.lyr](encoding/json.lyr) and [json/names.lyr](encoding/json/names.lyr) | `env.std.encoding.json`, see [JSON](json.md), and `env.std.encoding.json.names` below it |
 | [encoding/binary.lyr](encoding/binary.lyr) and [encoding/percent.lyr](encoding/percent.lyr) | `env.std.encoding.binary`, see [numbers in bytes](encoding.md#numbers-in-bytes), and `env.std.encoding.percent`, see [texts inside of a URL](encoding.md#texts-inside-of-a-url) |
-| [time.lyr](time.lyr) | `env.std.time`, see [instants and durations](time.md#instants) and [tomorrow at the same time](time.md#tomorrow-at-the-same-time) |
-| [time/calendar.lyr](time/calendar.lyr) | `env.std.time.calendar`, see [dates](time.md#the-calendar) |
-| [time/clock.lyr](time/clock.lyr) | `env.std.time.clock`, see [time of day](time.md#time-of-day) |
-| [time/period.lyr](time/period.lyr) | `env.std.time.period`, see [calendar steps](time/period.md) |
-| [time/zone.lyr](time/zone.lyr) | `env.std.time.zone`, see [clocks that change their offset](time/zone.md) |
 | [size.lyr](size.lyr) | `env.std.size`, see [sizes in bytes](size.md) |
 | [color.lyr](color.lyr) | `env.std.color`, see [colors](color.md) |
 | [state.lyr](state.lyr), [reader.lyr](reader.lyr) and [writer.lyr](writer.lyr) | `env.std.state`, `env.std.reader` and `env.std.writer`, see [state, readers and writers](handlers.md) |

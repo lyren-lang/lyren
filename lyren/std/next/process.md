@@ -32,7 +32,7 @@ value (ok 0, ok 0)
 | `pipe commands` | Runs all programs of a `list` at the same time, each of which reads what the one before it writes. Gives one status | `a \| b \| c` |
 | `pipe_output commands` | The same, and also takes the output of the last one | `$(a \| b \| c)` |
 | `within time command` | As `output`, but kills the program once it took so long and gives `none` | `timeout` |
-| `sleep time` | Waits so long. A time is a `duration` of [`env.std.time`](time.md) | `sleep` |
+| `sleep time` | Waits so long. A time is a `duration` of [`env.std.time`](../time/README.md) | `sleep` |
 | `spread most count act` | Calls `act` with each number below `count`, at most `most` calls at a time, where 0 counts as 1 | `xargs -P` |
 
 Errors are those of [`env.std.host`](host.md).

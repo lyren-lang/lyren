@@ -644,7 +644,7 @@ combine (combine x y) z = combine x (combine y z)
 
 ## Time of day
 
-A [`clock.reading`](../../std/next/time.md#time-of-day) counts nanoseconds from
+A [`clock.reading`](../../std/time/README.md#time-of-day) counts nanoseconds from
 midnight in [0, 86,400,000,000,000). The count determines the order.
 `at` accepts exactly the unsigned fields below 24, 60, 60 and 1,000,000,000
 respectively. Applying it to `parts t` gives `some t`. Reading the text of
