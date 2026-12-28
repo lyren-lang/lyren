@@ -235,6 +235,10 @@ Each of these changes made the replay fail.
   40. Scanning both orders of every pair ran out of native fuel before
   the ring at `f960` on Apple silicon. Dropping the meeting charges lets
   the ten-member ring of three-input functions pass.
+- Clearing, comparing and scanning all 64 entries of each graph of eight
+  inputs ran out of native fuel on the 960 rings of two-input functions,
+  `recursion-groups exit 1`. Only the rows of the callee's kept inputs
+  are cleared and read.
 
 ## Run one program
 

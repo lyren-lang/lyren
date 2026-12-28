@@ -22,9 +22,10 @@
 // does. Every member of the group is reachable from it, so no guard of the
 // group would hold: such a use breaks productivity like an escape.
 //
-// A graph is a 28-byte record: the caller, the callee, the call it starts
+// A graph is a 76-byte record: the caller, the callee, the call it starts
 // with and 64 entries for the first eight inputs of each: 0 unknown or a
-// relation of steps.lyr.
+// relation of steps.lyr. Only the rows of the callee's kept inputs and the
+// columns of the caller's are set, see graph_entries.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
@@ -54,34 +55,43 @@ let set_entry : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let graph_count : bytes -> u32 :=
   | g -> load_word g 44
 
+// The entries in the rows of the callee's kept inputs. The later rows
+// may still hold those of an older graph, so nothing reads them.
+let graph_entries : bytes -> u32 -> u32 :=
+  | g graph -> width_of g (graph_callee g graph) * group_inputs
+
 // Start a graph in the next free record without adding it yet.
 let open_graph : bytes -> u32 -> u32 -> u32 -> u32 :=
   | g caller callee origin -> (
     let graph := graph_count g;
-    let _     := store_word g (graph_row graph) caller;
-    let _     := store_word g (graph_row graph + 4) callee;
-    let _     := store_word g (graph_row graph + 8) origin;
-    let _     := clear_words g (graph_row graph + 12)
-      (graph_row graph + group_graph_size);
+    let row   := graph_row graph;
+    let _     := store_word g row caller;
+    let _     := store_word g (row + 4) callee;
+    let _     := store_word g (row + 8) origin;
+    let _     := clear_words g (row + 12) (row + 12 + graph_entries g graph);
     graph
   )
 
-// Compare the sixteen relation bytes four at a time, skipping the origin.
-let same_entries : bytes -> u32 -> u32 -> u32 -> bool :=
-  | g left right k -> match k = group_entries with
-    | true  -> true
-    | false -> (
+// Compare the relation bytes four at a time up to stop, skipping the origin.
+let same_entries : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | g left right k stop step -> match k < stop with
+    | false -> true
+    | true  -> (
       let at := 12 + k;
       match load_word g (graph_row left + at) = load_word g (graph_row right + at) with
-        | true  -> same_entries g left right (k + 4)
+        | true  -> same_entries g left right (k + step) stop step
         | false -> false
     )
 
+// The endpoints are equal, so both graphs set the same rows and columns.
+// A step of eight skips the half of each row that a narrow caller leaves zero.
 let same_graph : bytes -> u32 -> u32 -> bool :=
   | g left right -> match true with
     | _ when opposite (graph_caller g left = graph_caller g right) -> false
     | _ when opposite (graph_callee g left = graph_callee g right) -> false
-    | _ -> same_entries g left right 0
+    | _ when width_of g (graph_caller g left) < 5 ->
+      same_entries g left right 0 (graph_entries g left) 8
+    | _ -> same_entries g left right 0 (graph_entries g left) 4
 
 // The arguments from node on. One in braces, as {a := u8}, names an
 // implicit input and takes no position.
@@ -419,7 +429,7 @@ let walk_constructed : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   )
 
 let shrinks_diagonal : bytes -> u32 -> u32 -> bool :=
-  | g graph i -> match i = group_inputs with
+  | g graph i -> match i = width_of g (graph_callee g graph) with
     | true  -> false
     | false -> match size_equal < entry g graph i i with
       | true  -> true
