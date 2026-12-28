@@ -24,12 +24,67 @@ let module_writer_tools : [u32] -> [u32] :=
     ..others
   ]
 
-// What a planned full-dialect file puts into the build: its joined source unit
-// (covering transitive full-dialect imports) for the cache key, or its written S0.
-let full_module_bytes : u32 -> module_form -> u32 :=
-  | path form -> match form with
-    | for_cache_key -> full_module_unit path |> joined_source
-    | for_s0_unit   -> write_next_module path
+let reverse_prepared :
+  [prepared_module] -> [prepared_module] -> [prepared_module] :=
+  | rows acc -> match rows with
+    | []            -> acc
+    | [one, ..rest] -> reverse_prepared rest [one, ..acc]
+
+let prepared_or_key :
+  [prepared_module] -> u32 -> u32 -> ((bytes, u32), [prepared_module]) :=
+  | prepared row path -> match prepared with
+    | [] -> (full_module_key path, [])
+    | [prepared_module (at, files, mapped), ..rest] -> match at with
+      | _ when at = row -> ((files, mapped), rest)
+      | _ when at < row -> prepared_or_key rest row path
+      | _               -> (full_module_key path, prepared)
+
+// Prepare a full-dialect module once so a build can use its joined source for the
+// cache key and reuse the same file table and joined text if a miss lowers it to S0.
+let full_module_key : u32 -> (bytes, u32) :=
+  | path -> (
+    let files := full_module_unit path;
+    (files, joined_source files)
+  )
+
+let full_spans : [full_row] -> [(u32, u32)] :=
+  | rows -> match rows with
+    | [] -> []
+    | [full_row (start, end, _, _, _, _), ..rest] -> [(start, end), ..full_spans rest]
+
+// Replace each full-dialect row in data with its lowered S0 text while keeping all S0
+// bytes verbatim, without re-reading files or re-joining full modules.
+let lowered_sources :
+  u32 -> bytes -> u32 -> [full_row] -> (u32, [(u32, u32)]) :=
+  | data b first full -> (
+    let kind := match get (b, first) with
+      | 0 -> interface_rows
+      | _ -> plain_rows;
+    let fd := io_result (host_memfd "sources\x00");
+    lower_into data b kind fd 0 (reverse_full full []) []
+  )
+
+let reverse_full : [full_row] -> [full_row] -> [full_row] :=
+  | rows acc -> match rows with
+    | []            -> acc
+    | [one, ..rest] -> reverse_full rest [one, ..acc]
+
+let lower_into :
+  u32 -> bytes -> row_kind -> u32 -> u32 -> [full_row] -> [(u32, u32)] ->
+    (u32, [(u32, u32)]) :=
+  | data b kind fd at rows written -> match rows with
+    | [] -> (
+      let _ := send_store (data + 4 + at) fd (length_only data - at);
+      (read_fd fd, written)
+    )
+    | [full_row (start, end, files, source, row_i, row_end), ..rest] -> (
+      let _       := send_store (data + 4 + at) fd (start - at);
+      let lowered := lower_next_module files source;
+      let begin   := extent fd;
+      let _       := emit_data fd (row_head b row_i row_end kind (length lowered));
+      let _       := emit_data fd lowered;
+      lower_into data b kind fd end rest [(begin, extent fd), ..written]
+    )
 
 // When an S0 single-file command imports a full-dialect module, lower it to S0,
 // unless --dialect s0 explicitly forced the whole command into S0.
@@ -51,9 +106,13 @@ let linked_source : u32 -> bytes -> u32 -> u32 -> u32 :=
 // Check one full-dialect module and write it as an S0 module with next_module.
 let write_next_module : u32 -> u32 :=
   | path -> (
-    let files  := full_module_unit path;
-    let source := joined_source files;
-    let image  := match ask "lsp_parse" "I" [source] with
+    let (files, source) := full_module_key path;
+    lower_next_module files source
+  )
+
+let lower_next_module : bytes -> u32 -> u32 :=
+  | files source -> (
+    let image := match ask "lsp_parse" "I" [source] with
       | finished tree -> tree
       | stopped line  -> refuse files (framed "f" line source) "";
     let scopes := start_tool "next_groups" "W" [image];

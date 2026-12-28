@@ -2,7 +2,7 @@
 // run, so the expected reports have an N in their place.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, get)
+let env.s0.mem.(bytes, get, size)
 
 let ci_checks : u32 -> u32 -> u32 :=
   | dir driver -> (
@@ -13,7 +13,8 @@ let ci_checks : u32 -> u32 -> u32 :=
     let _    := runs_every_step driver work;
     let _    := learns driver work;
     let _    := refuses_rows driver work;
-    starts_empty driver work
+    let _    := starts_empty driver work;
+    mixed_after_plan driver dir
   )
 
 // The failed step ends the run, with the step beside it and all that this has started.
@@ -121,4 +122,188 @@ let needs_the_task : u32 -> u32 -> u32 :=
     let said := contains (buffer (stream 2)) 0 "No task is named ci.";
     let _    := ensure (code = 1) (bytes "lyr ci ran without a task.\n");
     ensure said (bytes "lyr ci did not name the missing task.\n")
+  )
+
+// A mixed-dialect suite built by a worker after planning and running a large
+// task graph stays within the driver's memory budget, matches a standalone
+// build, invalidates on transitive full-dialect edits and keeps source places.
+let mixed_after_plan : u32 -> u32 -> u32 :=
+  | driver dir -> (
+    let work  := append dir (literal "/ci_mixed");
+    let alone := append dir (literal "/ci_mixed_alone");
+    let copy  := literal "cp\t-R\tlyren/build/tests/mixed\t";
+    let _     := command (literal ".") (append copy work);
+    let _     := command (literal ".") (append copy alone);
+    let _     := add_full_deps work;
+    let _     := add_full_deps alone;
+    let _     := save (join work (literal ".config.lyr")) (large_mixed_config 60);
+    let run   := append driver (literal "\tci\t--all\t--jobs\t4");
+    let code  := capture_in run 0 work;
+    let cold  := stream 1;
+    let _     := ensure (code = 0) (bytes "Cold mixed lyr ci failed.\n");
+    let _     := ensure (contains (buffer cold) 0 "  Passed  mixed in ")
+      (bytes "Cold mixed lyr ci missed the mixed suite.\n");
+    let _ := ensure (contains (buffer cold) 0 "2 passed\n")
+      (bytes "Cold mixed lyr ci had wrong suite output.\n");
+    let image := join work (literal ".work/dev/app/spec.b0");
+    let key   := join work (literal ".work/dev/app/spec.b0.key");
+    let first := file image;
+    let stamp := file key;
+    let one   := capture_in (append driver (literal "\ttest\t//app:spec")) 0 alone;
+    let _     := ensure (one = 0) (bytes "Standalone mixed test failed.\n");
+    let solo  := file (join alone (literal ".work/dev/app/spec.b0"));
+    let _     := ensure (same first solo)
+      (bytes "Cold lyr ci and standalone mixed products differ.\n");
+    let warm := capture_in run 0 work;
+    let out2 := stream 1;
+    let _    := ensure (warm = 0) (bytes "Warm mixed lyr ci failed.\n");
+    let _    := ensure (contains (buffer out2) 0 "  Reused  ")
+      (bytes "Warm mixed lyr ci did not reuse the product.\n");
+    let _ := match contains (buffer out2) 0 "   Built  " with
+      | false -> 0
+      | true  -> fail (bytes "Warm mixed lyr ci rebuilt the product.\n");
+    let _ := ensure (same (file image) first)
+      (bytes "Warm mixed lyr ci changed the product.\n");
+    let _ := ensure (same (file key) stamp)
+      (bytes "Warm mixed lyr ci changed the key.\n");
+    mixed_invalidation driver work run image key first stamp
+  )
+
+let mixed_invalidation : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | driver work run image key first stamp -> (
+    let digits_path := join work (literal "kit/digits.lyr");
+    let orig_digits := file digits_path;
+    let _           := replace_in digits_path orig_digits "48" "47";
+    let changed     := capture_in run 0 work;
+    let out3        := stream 1;
+    let _           := ensure (changed = 1)
+      (bytes "Edited transitive full module passed.\n");
+    let _ := ensure (contains (buffer out3) 0 "expected 72, actual 74")
+      (bytes "Transitive full-dialect edit was not observed.\n");
+    let _    := save digits_path orig_digits;
+    let back := capture_in run 0 work;
+    let _    := ensure (back = 0) (bytes "Restored mixed lyr ci failed.\n");
+    let _    := ensure (same (file image) first)
+      (bytes "Restored mixed product differs from cold build.\n");
+    let _ := ensure (same (file key) stamp)
+      (bytes "Restored mixed key differs from cold build.\n");
+    let ascii_path := join work (literal "kit/ascii.lyr");
+    let orig_ascii := file ascii_path;
+    let _          := replace_in ascii_path orig_ascii "some _ -> true" "some _ -> 1";
+    let broken     := capture_in run 0 work;
+    let out4       := stream 1;
+    let _          := ensure (broken = 1) (bytes "Broken full module passed.\n");
+    let _          := ensure (contains (buffer out4) 0 "kit/ascii.lyr:10:17")
+      (bytes "Broken full module lost its source location.\n");
+    save ascii_path orig_ascii
+  )
+
+let replace_in : u32 -> u32 -> bytes -> bytes -> u32 :=
+  | path text old new -> (
+    let b    := buffer text;
+    let at   := find_sub b 0 old;
+    let _    := ensure (at < length text) (bytes "Missing fixture text.\n");
+    let tail := slice text (at + size old) (length text);
+    save path (cat (slice text 0 at) (literal new) tail)
+  )
+
+let find_sub : bytes -> u32 -> bytes -> u32 :=
+  | b i word -> match i + size word < size b with
+    | false -> size b
+    | true  -> match starts b i word 0 with
+      | true  -> i
+      | false -> find_sub b (i + 1) word
+
+let large_mixed_config : u32 -> u32 :=
+  | count -> (
+    let head := literal
+      "let env.std.build.(b0, member, profile, run, task, test, workspace)\n\n";
+    let defs := step_defs  0 count;
+    let list := step_names 0 count;
+    let done := cat
+      (literal "let done := task (name := \"done\", after := [")
+      list
+      (literal "])\n\n");
+    let mix_a := literal "let mixed := task (name := \"mixed\", ";
+    let mix_b := literal "action := test \"//app:spec\", after := [done])\n\n";
+    let mix   := append mix_a mix_b;
+    let ci    := literal "let ci := task (name := \"ci\", after := [done, mixed])\n\n";
+    let members := cat
+      (literal "let {pub} root := workspace (\n  members := [\n")
+      (literal "    member (name := \"kit\", path := \"kit\"),\n")
+      (literal "    member (name := \"app\", path := \"app\"),\n  ],\n");
+    let foot := append
+      members
+      (literal "  profiles := [profile (name := \"dev\", backend := b0)],\n");
+    let tasks := cat
+      (literal "  tasks := [")
+      list
+      (literal ", done, mixed, ci],\n)\n");
+    cat (cat head defs done) (append mix ci) (append foot tasks)
+  )
+
+let step_defs : u32 -> u32 -> u32 :=
+  | i count -> match count - i with
+    | 0 -> literal ""
+    | _ -> (
+      let id   := append (literal "step_") (digits i);
+      let head := cat (literal "let ") id (literal " := task (name := \"");
+      let mid  := literal "\", action := run [\"/bin/sh\", \"-c\", \"exit 0\", \"";
+      let tail := cat id (literal "\"])\n\n") (step_defs (i + 1) count);
+      cat head id (append mid tail)
+    )
+
+let step_names : u32 -> u32 -> u32 :=
+  | i count -> match count - i with
+    | 0 -> literal ""
+    | 1 -> append (literal "step_") (digits i)
+    | _ -> cat (literal "step_") (digits i)
+             (append (literal ", ") (step_names (i + 1) count))
+
+// Add three full-dialect modules importing std.list so a worker building //app:spec
+// exercises unit discovery and library cutting across multiple full dependencies.
+// Without sharing full-module preparation and keeping the scheduler allocation-free,
+// this fixture exceeds the five MiB driver arena under lyr ci --all --jobs 4.
+let add_full_deps : u32 -> u32 :=
+  | dir -> (
+    let _     := save_full_dep dir 0;
+    let _     := save_full_dep dir 1;
+    let _     := save_full_dep dir 2;
+    let kit_a := literal "let env.std.build.(full, lib, package)\n\n";
+    let kit_b := literal
+      "let m0 := lib (name := \"m0\")\n\nlet m1 := lib (name := \"m1\")\n\n";
+    let kit_c := literal
+      "let m2 := lib (name := \"m2\")\n\nlet digits := lib (name := \"digits\")\n\n";
+    let kit_d := literal "let ascii := lib (name := \"ascii\", deps := [digits])\n\n";
+    let kit_e := literal
+      "let {pub} kit := package (\n  targets := [m0, m1, m2, digits, ascii],\n";
+    let kit_f := literal "  dialect := full,\n)\n";
+    let _     := save (join dir (literal "kit/.config.lyr"))
+      (cat (cat kit_a kit_b kit_c) (append kit_d kit_e) kit_f);
+    let app_a := literal
+      "let env.std.build.(binary, external, lib, package, suite)\n\n";
+    let app_b := literal
+      "let m0 := external (package := \"kit\", name := \"m0\")\n\n";
+    let app_c := literal
+      "let m1 := external (package := \"kit\", name := \"m1\")\n\n";
+    let app_d := literal
+      "let m2 := external (package := \"kit\", name := \"m2\")\n\n";
+    let app_e := literal
+      "let ascii := external (package := \"kit\", name := \"ascii\")\n\n";
+    let app_f := literal
+      "let wrap := lib (name := \"wrap\", deps := [m0, m1, m2, ascii])\n\n";
+    let app_g := literal "let run := binary (name := \"run\", deps := [wrap])\n\n";
+    let app_h := literal "let spec := suite (name := \"spec\", deps := [wrap])\n\n";
+    let app_i := literal "let {pub} app := package (targets := [wrap, run, spec])\n";
+    save (join dir (literal "app/.config.lyr"))
+      (cat (cat app_a app_b app_c) (cat app_d app_e app_f) (cat app_g app_h app_i))
+  )
+
+let save_full_dep : u32 -> u32 -> u32 :=
+  | dir n -> (
+    let name := cat (literal "kit/m") (digits n) (literal ".lyr");
+    let head := literal "let env.core.num.(u32)\nlet env.std.list.(nil, size)\n\n";
+    let sig  := cat (literal "let {pub} f") (digits n) (literal " : u32 -> u32 :=\n");
+    let body := cat (literal "  | x -> x + ") (digits n) (lf 0);
+    save (join dir name) (cat head sig body)
   )

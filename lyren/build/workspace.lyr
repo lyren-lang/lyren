@@ -211,7 +211,7 @@ let build_in_s0 : product_use -> planning -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | 0 -> use
       | _ -> its_bytes;
     match unchanged_product path planned plan b mode reach with
-      | no_product -> build_changed path planned source plan target
+      | no_product prepared   -> build_changed path planned source plan target prepared
       | product_of (n, image) -> (
         let _ := checked_wasm dir source mode image flags;
         let _ := report_build path n reused;
@@ -233,8 +233,17 @@ let checked_wasm : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | 0 -> 0
     | _ -> validate_wasm dir source mode image flags
 
-let build_changed : u32 -> planning -> u32 -> u32 -> u32 -> u32 :=
-  | path planned source plan target -> (
+// A full-dialect row already prepared while checking an existing key, kept by its
+// row offset in the plan so a cache miss does not build its unit a second time.
+let prepared_module := new (u32, bytes, u32)
+
+// A full-dialect row in the cache-key source record, with its already-built unit
+// and joined source so a miss lowers it without repeating unit discovery or cutting.
+let full_row := new (u32, u32, bytes, u32, u32, u32)
+
+let build_changed :
+  u32 -> planning -> u32 -> u32 -> u32 -> [prepared_module] -> u32 :=
+  | path planned source plan target prepared -> (
     let planning (dir := dir, ..) := planned;
     let b     := buffer plan;
     let mode  := get (b, 0);
@@ -242,7 +251,8 @@ let build_changed : u32 -> planning -> u32 -> u32 -> u32 -> u32 :=
     let first := end + 1;
     let kind  := unit_kind_of b;
     let (selector, linker, keys) := unit_tools plan b mode kind;
-    let (data, full, last) := sources b first planned selector for_cache_key;
+    let (data, full, last) :=
+      sources_prepared b first planned selector for_cache_key prepared;
     let has_full := match full with
       | []       -> false
       | [_, .._] -> true;
@@ -253,27 +263,14 @@ let build_changed : u32 -> planning -> u32 -> u32 -> u32 -> u32 :=
       | _ when is_component mode -> []
       | _ -> (
         let fixed := fixed_fields plan linker mode kind has_full;
-        product_inputs keys data last full fixed
+        product_inputs keys data last (full_spans full) fixed
       );
     let (saved, previous) := match input with
       | []       -> (0, 0)
       | [_, .._] -> kept_product path input keys;
     let (unit, old) := match saved with
-      | 0 -> (
-        let (ready, written, _) := match has_full with
-          | false -> (data, full, last)
-          | true  -> sources b first planned selector for_s0_unit;
-        let linked := match linker with
-          | 0 -> ready
-          | _ -> link_units linker ready dir b (first + 1);
-        let current := workspace_source (executable_filter mode kind) target linked;
-        let prior   := match previous with
-          | 0 -> 0
-          | _ when current = linked ->
-            consumer_hit path input previous keys current (module_rows ready written [])
-          | _                       -> 0;
-        (current, prior)
-      )
+      | 0 -> build_uncached path dir b (first, mode, kind)
+               (linker, keys, target) (data, full, input, previous)
       | _ -> (0, saved);
     let state := match old with
       | 0 -> made
@@ -301,6 +298,28 @@ let build_changed : u32 -> planning -> u32 -> u32 -> u32 -> u32 :=
       );
     let _ := report_build path (length image) state;
     image
+  )
+
+let build_uncached :
+  u32 -> u32 -> bytes -> (u32, u32, unit_kind) -> (u32, u32, u32) ->
+    (u32, [full_row], [u32], u32) -> (u32, u32) :=
+  | path dir b ctx tools state -> (
+    let (first, mode, kind)          := ctx;
+    let (linker, keys, target)       := tools;
+    let (data, full, input, previous) := state;
+    let (ready, written) := match full with
+      | []       -> (data, [])
+      | [_, .._] -> lowered_sources data b first full;
+    let linked := match linker with
+      | 0 -> ready
+      | _ -> link_units linker ready dir b (first + 1);
+    let current := workspace_source (executable_filter mode kind) target linked;
+    let prior   := match previous with
+      | 0 -> 0
+      | _ when current = linked ->
+        consumer_hit path input previous keys current (module_rows ready written [])
+      | _                       -> 0;
+    (current, prior)
   )
 
 let product_tools : u32 -> unit_kind -> bool -> [u32] :=
@@ -452,26 +471,33 @@ let second_letter : bytes -> unit_kind :=
 // The last source is the S0 consumer. Keep its length and the ranges of
 // the full-dialect rows so they can stand in separate fields of the key.
 let sources :
-  bytes -> u32 -> planning -> u32 -> module_form -> (u32, [(u32, u32)], u32) :=
-  | b first planned selector form -> (
+  bytes -> u32 -> planning -> u32 -> module_form -> (u32, [full_row], u32) :=
+  | b first planned selector form ->
+    sources_prepared b first planned selector form []
+
+let sources_prepared :
+  bytes -> u32 -> planning -> u32 -> module_form -> [prepared_module] ->
+    (u32, [full_row], u32) :=
+  | b first planned selector form prepared -> (
     let planning (dir := dir, ..) := planned;
     let fd       := io_result (host_memfd "sources\x00");
     let capacity := length dir + size b;
     let window   := alloc (chunk (capacity, 4096));
+    let ordered  := reverse_prepared prepared [];
     match get (b, first) with
       | 0 -> (
         let _ := emit_data fd selector;
-        source_rows b (first + 1) planned fd interface_rows form window [] 0
+        source_rows b (first + 1) planned fd interface_rows form window ordered [] 0
       )
-      | _ -> source_rows b first planned fd plain_rows form window [] 0
+      | _ -> source_rows b first planned fd plain_rows form window ordered [] 0
   )
 
 // A plain unit has one LF before every source. Interface units put the
 // planner's metadata row and the decimal byte length before that same LF.
 let source_rows :
-  bytes -> u32 -> planning -> u32 -> row_kind -> module_form -> bytes -> [(u32, u32)] ->
-    u32 -> (u32, [(u32, u32)], u32) :=
-  | b i planned fd kind form window full last -> match get (b, i) with
+  bytes -> u32 -> planning -> u32 -> row_kind -> module_form -> bytes ->
+    [prepared_module] -> [full_row] -> u32 -> (u32, [full_row], u32) :=
+  | b i planned fd kind form window prepared full last -> match get (b, i) with
       | 0 -> (read_fd fd, full, last)
       | _ -> (
         let planning (dir := dir, graph := graph, ..) := planned;
@@ -484,16 +510,18 @@ let source_rows :
             let _ := emit_data fd (row_head b i end kind n);
             let _ := transfer src 0 fd 0 n;
             let _ := io_result (host_close src);
-            source_rows b end planned fd kind form window full n
+            source_rows b end planned fd kind form window prepared full n
           )
           | in_full -> (
-            let _      := io_result (host_close src);
-            let mapped := full_module_bytes path form;
-            let start  := extent fd;
-            let _      := emit_data fd (row_head b i end kind (length mapped));
-            let _      := emit_data fd mapped;
-            let rows   := [(start, extent fd), ..full];
-            source_rows b end planned fd kind form window rows (length mapped)
+            let _ := io_result (host_close src);
+            let ((files, mapped), more) := match form with
+              | for_cache_key -> prepared_or_key prepared i path
+              | for_s0_unit   -> ((alloc 0, write_next_module path), prepared);
+            let start := extent fd;
+            let _     := emit_data fd (row_head b i end kind (length mapped));
+            let _     := emit_data fd mapped;
+            let rows  := [full_row (start, extent fd, files, mapped, i, end), ..full];
+            source_rows b end planned fd kind form window more rows (length mapped)
           )
       )
 

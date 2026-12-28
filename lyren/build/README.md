@@ -84,7 +84,7 @@ in graph order, so N never changes it.
 
 The first target in that order that fails ends the build with status 1. No
 other target starts after a failure, but lyr waits for those that are being
-built. After a trap, such as `lyr: Out of fuel after 30 billion steps`, lyr
+built. After a trap, such as `lyr: Out of fuel after 25 billion steps`, lyr
 adds `Stopped while building //PKG:ID`.
 
 A mistake in the text of a module is an ordinary compiler diagnostic at its

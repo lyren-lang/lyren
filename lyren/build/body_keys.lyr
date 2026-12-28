@@ -12,8 +12,9 @@ let product_use := (
 )
 
 // The bytes of a product that is as its key says, and the record with them or 0.
+// On a miss, keep any full-dialect modules prepared before the mismatch.
 let product_found := (
-  | no_product
+  | no_product [prepared_module]
   | product_of (u32, u32)
 )
 
@@ -22,30 +23,33 @@ let product_found := (
 let unchanged_product :
   u32 -> planning -> u32 -> bytes -> u32 -> product_use -> product_found :=
   | path planned plan b mode use -> match mode with
-      | 68 -> no_product
-      | _ when is_component mode -> no_product
+      | 68 -> no_product []
+      | _ when is_component mode -> no_product []
       | _ -> (
         let stamp := append path (literal ".key");
         let key   := host_open (0, 0, buffer stamp);
         match key with
-          | _ when 2147483647 < key -> no_product
+          | _ when 2147483647 < key -> no_product []
           | _ -> (
             let kind := unit_kind_of b;
             let (selector, linker, keys) := unit_tools plan b mode kind;
             let planning (dir := dir, graph := graph, ..) := planned;
             let first   := line_end b 0 + 1;
+            let window  := alloc (chunk (length_only dir + size b, 4096));
             let modular := match get (b, first) with
-              | 0 -> has_module dir b (first + 1) (alloc 32768)
-              | _ -> has_module dir b first (alloc 32768);
+              | 0 -> has_module dir b (first + 1) window
+              | _ -> has_module dir b first window;
             let split := match keys with
               | 0 -> false
               | _ -> modular;
             let fixed  := fixed_fields plan linker mode kind modular;
             let _      := host_lock (key, 1);
             let walked := (key, b, dir, graph);
-            let found  := match key_has_plan walked selector keys split fixed with
-              | false -> no_product
-              | true  -> whole_product path key use;
+            let (matched, prepared) :=
+              key_has_plan walked window selector keys split fixed;
+            let found := match matched with
+              | false -> no_product prepared
+              | true  -> whole_product path key use prepared;
             let _ := host_close key;
             found
           )
@@ -100,12 +104,13 @@ let key_walk := new (u32, bytes, u32, u32, row_kind, bytes, u32)
 // Whether a key has this very input of an S0 product, as product_inputs would write it.
 // The key has the sources in the order of the plan, so this process compares each with
 // its file while it reads both, and nothing changed costs no copy of them.
-let key_has_plan : (u32, bytes, u32, u32) -> u32 -> u32 -> bool -> [u32] -> bool :=
-  | (key, b, dir, graph) selector keys split fixed -> (
-    let first  := line_end b 0 + 1;
-    let window := alloc (chunk (length_only dir + size b, 4096));
-    let _      := position_fd key 16;
-    let total  := key_word key;
+let key_has_plan :
+  (u32, bytes, u32, u32) -> bytes -> u32 -> u32 -> bool -> [u32] ->
+    (bool, [prepared_module]) :=
+  | (key, b, dir, graph) window selector keys split fixed -> (
+    let first := line_end b 0 + 1;
+    let _     := position_fd key 16;
+    let total := key_word key;
     let (part, left) := match split with
       | false -> (total, 0)
       | true  -> (
@@ -117,25 +122,27 @@ let key_has_plan : (u32, bytes, u32, u32) -> u32 -> u32 -> bool -> [u32] -> bool
         let walk := key_walk (key, b, dir, graph, interface_rows, window, keys);
         let n    := length_only selector;
         match key_has key 0 (selector + 4) n with
-          | true  -> key_rows walk (first + 1) n part left [] fixed
-          | false -> false
+          | true  -> key_rows walk (first + 1) n part left [] [] fixed
+          | false -> (false, [])
       )
       | _ -> (
         let walk := key_walk (key, b, dir, graph, plain_rows, window, 0);
-        key_rows walk first 0 part left [] fixed
+        key_rows walk first 0 part left [] [] fixed
       )
   )
 
 // The rows from i on. seen bytes of the part of the libraries in front of them agree,
 // and left bytes follow that part. full has the modules so far, the last one first.
-let key_rows : key_walk -> u32 -> u32 -> u32 -> u32 -> [u32] -> [u32] -> bool :=
-  | walk i seen part left full fixed -> (
+let key_rows :
+  key_walk -> u32 -> u32 -> u32 -> u32 -> [u32] -> [prepared_module] -> [u32] ->
+    (bool, [prepared_module]) :=
+  | walk i seen part left full prepared fixed -> (
     let key_walk (key, b, dir, graph, kind, window, keys) := walk;
     match get (b, i) with
       | 0 when keys = 0 -> match part - seen with
-        | 0 -> key_ends key fixed
-        | _ -> false
-      | 0 -> key_ends key [keys, ..in_order full fixed]
+        | 0 -> (key_ends key fixed, prepared)
+        | _ -> (false, prepared)
+      | 0 -> (key_ends key [keys, ..in_order full fixed], prepared)
       | _ -> (
         let end  := line_end b i + 1;
         let path := workspace_path dir (column b i) window;
@@ -154,14 +161,15 @@ let key_rows : key_walk -> u32 -> u32 -> u32 -> u32 -> [u32] -> [u32] -> bool :=
               | false -> false;
             let _ := io_result (host_close src);
             match agreed with
-              | true  -> key_rows walk end (before + n) part left full fixed
-              | false -> false
+              | true  -> key_rows walk end (before + n) part left full prepared fixed
+              | false -> (false, prepared)
           )
           | in_full -> (
-            let _      := io_result (host_close src);
-            let mapped := full_module_bytes path for_cache_key;
-            let row    := append (row_head b i end kind (length_only mapped)) mapped;
-            key_module walk end row (seen, part, left) full fixed
+            let _ := io_result (host_close src);
+            let (files, mapped) := full_module_key path;
+            let saved := [prepared_module (i, files, mapped), ..prepared];
+            let row   := append (row_head b i end kind (length_only mapped)) mapped;
+            key_module walk end row (seen, part, left) full saved fixed
           )
       )
   )
@@ -179,18 +187,20 @@ let has_head : u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
 
 // Go on behind a module of the full dialect. Its row stands between the other sources,
 // or in the fixed part if there is a consumer, and then it ends a part of the libraries.
-let key_module : key_walk -> u32 -> u32 -> (u32, u32, u32) -> [u32] -> [u32] -> bool :=
-  | walk i row (seen, part, left) full fixed -> (
+let key_module :
+  key_walk -> u32 -> u32 -> (u32, u32, u32) -> [u32] -> [prepared_module] -> [u32] ->
+    (bool, [prepared_module]) :=
+  | walk i row (seen, part, left) full prepared fixed -> (
     let key_walk (key, _, _, _, _, _, keys) := walk;
     match keys with
       | 0 -> match key_has key 0 (row + 4) (length_only row) with
-        | true  -> key_rows walk i (seen + length_only row) part left full fixed
-        | false -> false
+        | true -> key_rows walk i (seen + length_only row) part left full prepared fixed
+        | false -> (false, prepared)
       | _ when seen = part -> (
         let next := key_word key;
-        key_rows walk i 0 next (left - next - 4) [row, ..full] fixed
+        key_rows walk i 0 next (left - next - 4) [row, ..full] prepared fixed
       )
-      | _                  -> false
+      | _                  -> (false, prepared)
   )
 
 let in_order : [u32] -> [u32] -> [u32] :=
@@ -252,17 +262,17 @@ let key_ends : u32 -> [u32] -> bool :=
     )
 
 // The product if the digest at the start of its key is right.
-let whole_product : u32 -> u32 -> product_use -> product_found :=
-  | path key use -> (
+let whole_product : u32 -> u32 -> product_use -> [prepared_module] -> product_found :=
+  | path key use prepared -> (
     let fd := host_open (0, 0, buffer path);
     match fd with
-      | _ when 2147483647 < fd -> no_product
+      | _ when 2147483647 < fd -> no_product prepared
       | _ -> (
         let n     := extent fd;
         let stamp := file_key fd n;
         let _     := position_fd key 0;
         let found := match key_has key 0 (stamp + 4) 16 with
-          | false -> no_product
+          | false -> no_product prepared
           | true  -> match use with
             | its_place -> product_of (n, 0)
             | its_bytes -> product_of (n, copy_fd fd);

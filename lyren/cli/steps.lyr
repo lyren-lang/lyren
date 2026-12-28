@@ -18,6 +18,46 @@ let task_action := (
   | unknown_action
 )
 
+// Compare the action verb of a plan row as integer words so scheduling loops
+// allocate nothing. Each byte literal in C0 allocates in the driver arena, which
+// every child of lyr ci inherits.
+let verb_other := 0
+
+let verb_build := 1
+
+let verb_test  := 2
+
+let verb_lint  := 3
+
+let verb_exec  := 4
+
+let verb_group := 5
+
+let row_verb : bytes -> u32 -> u32 :=
+  | b row -> (
+    let verb := stop b row + 1;
+    match stop b verb - verb with
+      | 4 -> match load_word b verb with
+        | 1667594341 -> verb_exec
+        | 1953393004 -> verb_lint
+        | 1953719668 -> verb_test
+        | _          -> verb_other
+      | 5 -> match load_word b verb with
+        | 1818850658 when get (b, verb + 4) = 100 -> verb_build
+        | 1970238055 when get (b, verb + 4) = 112 -> verb_group
+        | _                                       -> verb_other
+      | _ -> verb_other
+  )
+
+let is_group_row : bytes -> u32 -> bool :=
+  | b row -> row_verb b row = verb_group
+
+let is_exec_row : bytes -> u32 -> bool :=
+  | b row -> row_verb b row = verb_exec
+
+let is_test_row : bytes -> u32 -> bool :=
+  | b row -> row_verb b row = verb_test
+
 let action_at : u32 -> bytes -> u32 -> task_action :=
   | text b row -> (
     let verb := stop b row + 1;
@@ -26,18 +66,14 @@ let action_at : u32 -> bytes -> u32 -> task_action :=
     let (target, args) := match gap with
       | _ when gap < end -> (column b (gap + 1), slice text (gap + 1) end)
       | _                -> (0, 0);
-    match verb with
-      | _ when column_is b verb "build" ->
-        building (target, column b (stop b (gap + 1) + 1))
-      | _ when column_is b verb "test"  -> testing target
-      | _ when column_is b verb "lint"  -> linting target
-      | _ when column_is b verb "exec"  -> executing args
-      | _ when column_is b verb "group" -> grouping
-      | _                               -> unknown_action
+    match row_verb b row with
+      | 1 -> building (target, column b (stop b (gap + 1) + 1))
+      | 2 -> testing target
+      | 3 -> linting target
+      | 4 -> executing args
+      | 5 -> grouping
+      | _ -> unknown_action
   )
-
-let action_is : bytes -> u32 -> bytes -> bool :=
-  | b row op -> column_is b (stop b row + 1) op
 
 let step_count : bytes -> u32 -> u32 -> u32 :=
   | b i n -> match get (b, i) with
@@ -145,21 +181,21 @@ let run_steps : step_list -> bytes -> bytes -> lane_choice -> u32 -> u32 :=
 // The end of the steps from at on that run together.
 let stretch_end : bytes -> bytes -> u32 -> u32 :=
   | b rows at -> match at with
-    | _ when action_is b (load_word rows at) "exec" -> at + 4
-    | _                                             -> next_exec b rows at
+    | _ when is_exec_row b (load_word rows at) -> at + 4
+    | _                                        -> next_exec b rows at
 
 let next_exec : bytes -> bytes -> u32 -> u32 :=
   | b rows at -> match size rows - at with
     | 0 -> at
-    | _ when action_is b (load_word rows at) "exec" -> at
-    | _                                             -> next_exec b rows (at + 4)
+    | _ when is_exec_row b (load_word rows at) -> at
+    | _                                        -> next_exec b rows (at + 4)
 
 // How many of the steps have work. A group only has its name.
 let busy_steps : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b rows at end -> match end - at with
     | 0 -> 0
-    | _ when action_is b (load_word rows at) "group" -> busy_steps b rows (at + 4) end
-    | _ -> 1 + busy_steps b rows (at + 4) end
+    | _ when is_group_row b (load_word rows at) -> busy_steps b rows (at + 4) end
+    | _                                         -> 1 + busy_steps b rows (at + 4) end
 
 let words_of : bytes -> u32 -> u32 -> bytes :=
   | words from end -> (
@@ -221,8 +257,8 @@ let run_together : step_list -> worker_pool -> bytes -> bytes -> u32 -> u32 :=
 let tests_something : bytes -> bytes -> u32 -> bool :=
   | b rows at -> match size rows - at with
     | 0 -> false
-    | _ when action_is b (load_word rows at) "test" -> true
-    | _                                             -> tests_something b rows (at + 4)
+    | _ when is_test_row b (load_word rows at) -> true
+    | _                                        -> tests_something b rows (at + 4)
 
 // Show step i and those after it up to the first that has not ended. The name
 // of that one is written at once, so a reader sees what the report waits for.
@@ -233,7 +269,7 @@ let show_steps : step_list -> bytes -> bytes -> u32 -> u32 -> u32 :=
         let step_list (_, _, _, _, b) := list;
         let at := i * result_size;
         match load_word results at with
-          | _ when action_is b (load_word rows (i * 4)) "group" ->
+          | _ when is_group_row b (load_word rows (i * 4)) ->
             show_after list rows results count i
           | 1 -> (
             let _ := log (load_word results (at + 8));
@@ -257,9 +293,9 @@ let show_after : step_list -> bytes -> bytes -> u32 -> u32 -> u32 :=
 let held : step_list -> bytes -> bytes -> u32 -> u32 -> bool :=
   | (step_list (_, _, _, _, b)) rows results first i -> (
     let row := load_word rows (i * 4);
-    match row with
-      | _ when action_is b row "group" -> true
-      | _                              -> waits b rows results row first i
+    match is_group_row b row with
+      | true  -> true
+      | false -> waits b rows results row first i
   )
 
 // Whether the step of a row waits for step j or for one between j and i.
@@ -276,9 +312,9 @@ let holds_back : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
     let before := load_word rows (j * 4);
     match load_word results (j * result_size) with
       | 0 when keeps_waiting b before row -> true
-      | 0 when needs b row before -> match before with
-        | _ when action_is b before "group" -> waits b rows results before 0 j
-        | _                                 -> true
+      | 0 when needs b row before -> match is_group_row b before with
+        | true  -> waits b rows results before 0 j
+        | false -> true
       | _                         -> false
   )
 
@@ -306,14 +342,13 @@ let equal_names : bytes -> u32 -> u32 -> bool :=
 // reads. Two builds or two tests are independent, unless both have the same
 // product. Under lyr ci an exec step runs beside others, and only its after counts.
 let keeps_waiting : bytes -> u32 -> u32 -> bool :=
-  | b before row -> match before with
-    | _ when action_is b before "group" -> false
-    | _ when same_action b before row   -> true
-    | _ when action_is b before "exec"  -> false
-    | _ when action_is b before "lint"  -> false
-    | _ when action_is b row "lint"     -> false
-    | _ when action_is b before "build" -> action_is b row "test"
-    | _                                 -> action_is b row "build"
+  | b before row -> match row_verb b before with
+    | 5 -> false
+    | _ when same_action b before row -> true
+    | 4 -> false
+    | 3 -> false
+    | 1 -> row_verb b row = verb_test
+    | _ -> row_verb b row = verb_build
 
 let same_action : bytes -> u32 -> u32 -> bool :=
   | b x y -> (
