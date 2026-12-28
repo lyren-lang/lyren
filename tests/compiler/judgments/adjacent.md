@@ -318,6 +318,7 @@ The programs beside the scenarios of the [replay](README.md).
 | [bound_associativity](cases/bound_associativity.lyr) | scoped_associativity | A top-level pattern does the same. |
 | [scoped_group](cases/scoped_group.lyr) | scoped_associativity | `let {self} sum := top` names another group, so no group is above itself: unsupported as well. |
 | [made_precedence](cases/made_precedence.lyr) | scoped_group | `precedence` is a constructor here, so its value is no group and there is no cycle: unsupported as well. |
+| [listed_group](cases/listed_group.lyr) | made_precedence | An inner list of an import binds the name of the group, so the unit declares no operator: unsupported as well. |
 | [captured_told](cases/captured_told.lyr) | sum_failed | An attempt around two options gives `(option bool \| option u16)`. The 2 shows which one it is, so the run gives `err (inr (some 2))`. |
 | [captured_alike](cases/captured_alike.lyr) | captured_told | `none` shows neither. The run is unsupported and does not take the first one. |
 | [target_name](cases/target_name.lyr) | kind_delayed | `env.target.name` has no value outside the [arms for targets](../../../lyren/elaborate/bindings.md#arms-for-targets): unsupported. |
