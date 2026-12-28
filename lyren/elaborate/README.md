@@ -510,9 +510,9 @@ place of a `{b : type 0}` and lives above it. `brief` is at an owner without a
 name that ends before a loan of it does, see [lasting.lyr](lasting.lyr). `no_room` gives
 the name of the vec that has no free slot for sure at a `put`. `outlived` is a loan that
 a value takes out of a scope that drops its owner, see `leave_from` in
-[loans.lyr](loans.lyr). `no_case` gives
-the type of a capability of `derive` and its labels, which lack a case for the type of a
-field.
+[loans.lyr](loans.lyr). `plain` gives the type of a value that `?` meets and that is no
+result. `no_case` gives the type of a capability of `derive` and its labels, which lack a
+case for the type of a field.
 
 Two loans whose regions differ are spelled alike, so their types would say nothing.
 `apart` gives the names of the region that is wanted and of the one that was found, and
