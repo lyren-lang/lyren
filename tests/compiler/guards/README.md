@@ -76,6 +76,8 @@ Each case changes one thing next to a scenario row.
 | [ring_deep](cases/ring_deep.lyr) | sums_deep | A ring of five whose calls stand eight sums deep ends with `limit depth`. |
 | [bindings_within](cases/bindings_within.lyr) | bindings_past | 250 bindings by pattern in a row are accepted, since a run of them nests nothing. |
 | [bindings_past](cases/bindings_past.lyr) | bindings_within | 300 bind more names than the checker keeps: `limit bindings`, where it said unsupported `expression`. |
+| [questions_within](cases/questions_within.lyr) | questions_past | 1,024 calls of a generic function that waits each ask the end of `main` whether what they give may cross, and all are answered. |
+| [questions_past](cases/questions_past.lyr) | questions_within | One more call asks more than the checker keeps: `limit questions`. The 65th used to end as unsupported `sync`. |
 | [closures_within](cases/closures_within.lyr) | nesting | Three nested checks whose calls stand three clause values deep are accepted. |
 | [closures_deep](cases/closures_deep.lyr) | closures_within | With six clause values they need the second reading too. |
 | [sums_deep](cases/sums_deep.lyr) | nesting_deep | So do five whose calls stand eight sums deep. |
