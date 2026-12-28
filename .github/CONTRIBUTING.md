@@ -97,6 +97,10 @@ once for each push to main. In a pull request they test the merge of the branch
 with main, so a change on main that breaks the branch shows up before landing.
 A new push cancels the run of the push before it. Runs on main always finish.
 
+In a pull request, the first failure ends the jobs `check`, `native` and `processors`, and
+what is likely to fail [runs first](../.x/ci/README.md). The log names what did not run.
+Run the job again with debug logging to see all failures.
+
 GitHub cannot make that merge while the two conflict. A pull request with a
 conflict therefore gets no run at all, and its page may still show the results
 of an older push. Rebase it, push it again and wait for the new run. A branch

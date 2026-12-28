@@ -39,6 +39,8 @@ lyr=$(cat .work/boot-path)
   a bootstrap build, smoke and selected suites. For a CLI, parser or LSP
   regression use the bootstrap job in [checks](../../../.github/workflows/check.yml).
   For reproducibility run the check job. For compiler suites use native.
+  `"$lyr" ci --all` runs what the check job runs after its boot, and
+  [one program of it](../../../.x/ci/README.md) runs alone.
   Use the current job body with Bash and pipefail in a disposable checkout
   with an empty, private, executable RUNNER_TEMP. Native writes files in
   the checkout root. Some workspace tests require no previous build output.

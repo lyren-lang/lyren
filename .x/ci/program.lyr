@@ -1,0 +1,169 @@
+// program NAME builds one of the programs that test this checkout and runs it. The task
+// ci in .config.lyr has a step for each. They take their tools from the last ./x boot.
+//
+//     lyr exec --dialect full --native .x/ci/program.lyr -- cli
+let env.core.(
+  effect.(diverge, fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u8, u32),
+  option.(none, option, some),
+  result.(err, ok, result),
+  task.(async),
+  text.(str, string),
+)
+
+let env.std.(
+  fs,
+  host.(
+    argument, command, exit, failure, io_error, print_error, program, reason, success,
+    tool, variable, with_argument, with_environment, with_output_to, with_variable
+  ),
+  list.(cons, list, nil),
+  process, text,
+)
+
+let main :
+  () -> exit / async, fs.read, fs.write, io, process, alloc, fail oom, diverge :=
+  | () -> match (argument 0, fs.read_to_string ".work/boot-path") with
+    | (none, _)  -> refused usage
+    | (_, err _) -> refused "Run ./x boot first"
+    | (some name, ok lyr) -> match text.cut_last "/" (string.view lyr) with
+      | some (work, _) -> chosen name "${work}"
+      | none           -> refused "Run ./x boot first"
+
+let usage : string := "Expected cli, coda, wasi or probes"
+
+let refused : ref string -> exit / io :=
+  | why -> (
+    let _ := print_error "program: ${why}.\n";
+    failure 1
+  )
+
+let chosen :
+  ref string -> ref string ->
+    exit / async, fs.read, fs.write, io, process, alloc, fail oom, diverge :=
+  | name work -> (
+    let join := tool "bash"
+      |> files ".x/join.sh lyren/build/native/records.lyr .x/native_host.lyr";
+    match sources (string.view name) join with
+      | some unit -> build name work unit
+      | none      -> refused usage
+  )
+
+// The files of each unit, in the order in which they are joined.
+let sources : str -> command -> option command / diverge :=
+  | "cli" join    ->
+    join
+      |> files ".x/test_shell.lyr"
+      |> tests "check ci transcript refused_modules library_words"
+      |> files ".x/cli_tests.lyr"
+      |> some
+  | "coda" join   ->
+    join
+      |> files ".x/build_steps.lyr .x/workspace.lyr"
+      |> files ".x/darwin_sources.lyr .x/darwin_units.lyr .x/coda_tools.lyr"
+      |> tests "coda_tools coda_native"
+      |> some
+  | "wasi" join   ->
+    join
+      |> files ".x/test_shell.lyr"
+      |> tests "linker"
+      |> files ".x/lane_tests.lyr .x/wasi_tests.lyr"
+      |> some
+  | "probes" join ->
+    join
+      |> files ".x/report.lyr .x/evidence.lyr .x/corpus.lyr .x/replay.lyr"
+      |> files ".x/standalone.lyr .x/compare.lyr .x/resources.lyr .x/probes.lyr"
+      |> some
+  | _ _ -> none
+
+let files : str -> command -> command / diverge :=
+  | names start -> text.words with_file start names
+
+let with_file : command -> str -> command :=
+  | start file -> with_argument "${file}" start
+
+let tests : str -> command -> command / diverge :=
+  | names start -> text.words with_test start names
+
+let with_test : command -> str -> command :=
+  | start name -> with_argument "lyren/build/tests/${name}.lyr" start
+
+let build :
+  ref string -> ref string -> command ->
+    exit / async, fs.read, fs.write, io, process, alloc, fail oom, diverge :=
+  | name work unit -> (
+    let path := "${work}/${name}-tests";
+    match process.pipe (linked work path unit) with
+      | ok 0  -> (
+        match fs.set_permissions 448 path with
+          | ok _      -> test name work path
+          | err cause -> refused "${path}: ${reason cause}"
+      )
+      | ended -> left ended
+  )
+
+let linked : ref string -> ref string -> command -> list command / alloc, fail oom :=
+  | work path unit -> (
+    let link := program "${work}/link" |> with_output_to path;
+    nil
+      |> before link
+      |> before (program "${work}/bind")
+      |> before unit
+  )
+
+let before : command -> list command -> list command / alloc, fail oom :=
+  | start rest -> cons (start, rest)
+
+// Each program gets a directory of its own, which goes when it has ended.
+let test :
+  ref string -> ref string -> ref string ->
+    exit / async, fs.read, fs.write, io, process :=
+  | name work path -> match said (tool "mktemp" |> with_argument "-d") with
+    | ""  -> refused "There is no directory for the tests"
+    | dir -> (
+      let ended :=
+        program path
+          |> with_environment
+          |> asked (string.view name) work dir
+          |> process.run;
+      let _ := fs.remove_dir_all dir;
+      left ended
+    )
+
+let asked : str -> ref string -> ref string -> command -> command / async, process :=
+  | "probes" _ _ start    -> start |> with_argument "replay"
+  | "coda" work dir start ->
+    start
+      |> with_argument "${work}/workspace-tools"
+      |> with_argument dir
+      |> with_argument (said (tool "nproc"))
+  | "wasi" work dir start ->
+    start
+      |> on_tools work dir
+      |> with_path dir
+  | _ work dir start -> start |> on_tools work dir
+
+let on_tools : ref string -> ref string -> command -> command :=
+  | work dir start ->
+    start
+      |> with_argument "${work}/lyr"
+      |> with_argument dir
+
+// The tests of WASI put a program of their own in front of the installed ones.
+let with_path : ref string -> command -> command / process :=
+  | dir start -> match variable "PATH" with
+    | ok (some path) -> with_variable "PATH" "${dir}:${path}" start
+    | _              -> start
+
+// The line that a program writes, or an empty one if it fails.
+let said : command -> string / async, process :=
+  | start -> match process.output start with
+    | ok done when done.status = 0 -> "${text.trim (string.view done.text)}"
+    | _                            -> ""
+
+let left : result u8 io_error -> exit / io :=
+  | ok 0      -> success
+  | ok status -> failure status
+  | err cause -> refused (reason cause)

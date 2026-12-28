@@ -27,23 +27,14 @@ jobs:
       - {uses: actions/checkout@v7, with: {persist-credentials: false}}
       # What a new contributor runs. The other steps take their tools from this boot.
       - run: ./x boot
-      - run: ./x check
-      # Every binary of the workspace, also those that no suite builds.
-      - run: ./x build
-      - shell: bash
-        run: |
-          work=$(dirname "$(cat .work/boot-path)") api="lyren/build/native/records.lyr .x/native_host.lyr"
-          bash .x/join.sh $api .x/{report,evidence,corpus,replay,standalone,compare,resources,probes}.lyr | "$work/bind" | "$work/link" > "$work/probes"
-          chmod 700 "$work/probes" && "$work/probes" replay
-          bash .x/join.sh $api .x/{build_steps,workspace,darwin_sources,darwin_units,coda_tools}.lyr lyren/build/tests/coda_{tools,native}.lyr | "$work/bind" | "$work/link" > "$work/coda-tools"
-          chmod 700 "$work/coda-tools" && time "$work/coda-tools" "$work/workspace-tools" "$(mktemp -d)" "$(nproc)"
-          bash .x/join.sh $api .x/test_shell.lyr lyren/build/tests/{check,transcript,refused_modules,library_words}.lyr .x/cli_tests.lyr | "$work/bind" | "$work/link" > "$work/cli"
-          chmod 700 "$work/cli" && "$work/cli" "$work/lyr" "$(mktemp -d)"
-          bash .x/join.sh $api .x/test_shell.lyr lyren/build/tests/linker.lyr .x/{lane,wasi}_tests.lyr | "$work/bind" | "$work/link" > "$work/wasi"
-          chmod 700 "$work/wasi" && dir=$(mktemp -d)
-          PATH="$dir:$PATH" "$work/wasi" "$work/lyr" "$dir"
       # The bytes of each tool and its limit in .x/tool_sizes.lyr. A boot only names one above it.
       - run: awk '{ print } $1 > $2 { over = over " " $3 } END { if (over) { print "Above the limit:" over; exit 1 } }' "$(dirname "$(cat .work/boot-path)")/workspace-tools.sizes.tsv"
+      # The task ci of .config.lyr, see .x/ci/README.md. In a pull request the first failure
+      # ends it, so its author knows of it soon. Main runs every step, and so does a run
+      # again with debug logging.
+      - name: Run the checks
+        env: {ALL: "${{ (github.event_name != 'pull_request' || runner.debug == '1') && '--all' || '' }}"}
+        run: '"$(cat .work/boot-path)" ci $ALL'
       # The first push to main in each half hour also runs on a Mac. A key can be
       # saved only once, so of several pushes one finds its own number behind it.
       - {id: slot, if: github.event_name == 'push', run: 'echo "$GITHUB_RUN_ID" > mac-slot; echo "key=mac-slot-$(($(date +%s) / 1800))" >> "$GITHUB_OUTPUT"'}
@@ -61,8 +52,10 @@ jobs:
     timeout-minutes: 8
     steps:
       - {uses: actions/checkout@v7, with: {persist-credentials: false}}
+      # Here --stop does what lyr ci does without --all.
       - name: Bootstrap and replay native tools
         shell: bash
+        env: {STOP: "${{ github.event_name == 'pull_request' && runner.debug != '1' && '--stop' || '' }}"}
         run: |
           n=lyren/compiler/backends/native c=lyren/bootstrap/c0/core t=tests/compiler
           seed=lyren/bootstrap/b0/native/linux0.static
@@ -72,7 +65,7 @@ jobs:
           nm -u "$seed" > undefined && test ! -s undefined && size "$seed"
           bash .x/first_stage.sh . && dir=$(mktemp -d)
           bash .x/join.sh "$t/runner.lyr" | ./bind | ./link > replay
-          chmod 700 replay && ./replay "$seed" "$dir" --all "$(nproc)"
+          chmod 700 replay && ./replay "$seed" "$dir" --all "$(nproc)" $STOP
           sed '/^[[:space:]]*\/\//d' "$c"/{layout,lexer,modules,image,signatures,expressions,variants,emit,clauses}.lyr | env -i -C "$(mktemp -d)" "$dir/fast/lyr-check"
   # Programs for processors that this machine does not have run in QEMU, as any other
   # program of this user.
@@ -90,11 +83,12 @@ jobs:
           qemu-system-arm --version
       - name: Run the suites of other processors
         shell: bash
+        env: {STOP: "${{ github.event_name == 'pull_request' && runner.debug != '1' && '--stop' || '' }}"}
         run: |
           bash .x/first_stage.sh . && dir=$(mktemp -d)
           bash .x/join.sh tests/compiler/runner.lyr | ./bind | ./link > replay
           chmod 700 replay
-          ./replay lyren/bootstrap/b0/native/linux0.static "$dir" --only "74 76 77 78 79 81 88" "$(nproc)"
+          ./replay lyren/bootstrap/b0/native/linux0.static "$dir" --only "74 76 77 78 79 81 88" "$(nproc)" $STOP
   # Keep all push gates in the same DAG. No cross-run token, polling,
   # or global concurrency group that could drop an intermediate push.
   report:

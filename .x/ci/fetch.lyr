@@ -1,0 +1,134 @@
+// fetch DIR [COUNT] saves what the checks of the last COUNT runs of CI wrote, 50 of
+// them if it is missing. A log is DIR/JOB.log, so the shell lists the oldest one first.
+// gh has to be signed in. A log that DIR has is not asked for again.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(diverge, fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32, u64),
+  option.(none, option, some),
+  result.(err, ok),
+  task.(async),
+  text.(str, string),
+)
+
+let env.std.(
+  fs,
+  host.(
+    argument, command, exit, failure, print_error, program, reason, success, tool,
+    with_argument, with_output_to
+  ),
+  list.(cons, list, nil),
+  parse, process, text,
+)
+
+let main :
+  () -> exit / async, fs.read, fs.write, io, process, alloc, fail oom, diverge :=
+  | () -> match (argument 0, count (argument 1)) with
+    | (none, _) -> refused "Expected DIR [COUNT]"
+    | (_, none) -> refused "Expected a COUNT from 1 to 100"
+    | (some dir, some most) -> match fs.create_dir_all dir with
+      | err cause -> refused "${dir}: ${reason cause}"
+      | ok _      -> fetch dir most
+
+let count : option string -> option u64 :=
+  | none -> some 50
+  | some digits -> match parse.natural 100 (string.view digits) with
+    | ok n when 0 < n -> some n
+    | _               -> none
+
+let refused : string -> exit / io :=
+  | why -> (
+    let _ := print_error "fetch: ${why}\n";
+    failure 1
+  )
+
+let fetch :
+  ref string -> u64 ->
+    exit / async, fs.read, fs.write, io, process, alloc, fail oom, diverge :=
+  | dir most -> (
+    let query := "status=completed&per_page=${most}";
+    match asked "workflows/check.yml/runs?${query}" ".workflow_runs[].id" with
+      | none -> refused "GitHub does not list the runs"
+      | some runs -> match each_run dir 0 runs with
+        | 0 -> success
+        | n -> refused "${n} runs or logs are missing"
+  )
+
+// The words that a request gives, or none if it fails.
+let asked :
+  ref string -> ref string -> option (list string) / async, process, alloc, fail oom :=
+  | path filter -> (
+    let ended :=
+      request path
+        |> with_argument "--jq"
+        |> with_argument filter
+        |> process.output;
+    match ended with
+      | ok done when done.status = 0 -> some (words_of (string.view done.text))
+      | _                            -> none
+  )
+
+let words_of : str -> list string / alloc, fail oom :=
+  | said -> text.words with_word nil said
+
+let with_word : list string -> str -> list string / alloc, fail oom :=
+  | words word -> cons ("${word}", words)
+
+// gh asks for this repository, whatever the checkout calls its remotes.
+let request : ref string -> command :=
+  | path ->
+    tool "gh"
+      |> with_argument "api"
+      |> with_argument "repos/ubugeeei-prod/lyren/actions/${path}"
+
+let each_run :
+  ref string -> u32 -> list string ->
+    u32 / async, fs.read, fs.write, process, alloc, fail oom, diverge :=
+  | _ missed nil -> missed
+  | dir missed (cons (run, rest)) -> (
+    let lost := match asked "runs/${run}/jobs?per_page=100" jobs_with_times with
+      | none      -> 1
+      | some jobs -> each_job dir 0 jobs;
+    each_run dir (missed + lost) rest
+  )
+
+// These jobs say how each part went. A job that was cancelled does not.
+let jobs_with_times := ".jobs[] | ${named} | ${ended} | .id"
+
+let named := (
+  "select(.name == \"check\" or .name == \"native\" or .name == \"processors\")"
+)
+
+let ended := "select(.conclusion == \"success\" or .conclusion == \"failure\")"
+
+let each_job :
+  ref string -> u32 -> list string ->
+    u32 / async, fs.read, fs.write, process, diverge :=
+  | _ missed nil -> missed
+  | dir missed (cons (job, rest)) -> match saved dir job with
+    | true  -> each_job dir missed rest
+    | false -> each_job dir (missed + 1) rest
+
+// The log gets its name once all of it is there.
+let saved : ref string -> ref string -> bool / async, fs.read, fs.write, process :=
+  | dir job -> (
+    let path := "${dir}/${job}.log";
+    match fs.exists path with
+      | true  -> true
+      | false -> (
+        let part := "${dir}/${job}.part";
+        match
+          request "jobs/${job}/logs"
+            |> with_output_to part
+            |> process.run with
+              | ok 0 -> renamed part path
+              | _    -> false
+      )
+  )
+
+let renamed : ref string -> ref string -> bool / fs.write :=
+  | part path -> match fs.rename part path with
+    | ok _ -> true
+    | _    -> false

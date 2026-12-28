@@ -528,7 +528,8 @@ steps of its design.
 
 ## Land a change
 
-- CI runs every suite on each push of a pull request in about seven minutes.
+- CI runs every suite on each push of a pull request in about seven minutes. The first
+  failure [ends its job](../.x/ci/README.md), so more may be wrong than the log shows.
   Run the formatter and the suite that covers your change, then push. Only the
   [browser suite](../tests/compiler/browser/README.md#run) waits for the merge.
   If you change a page of the book, start it by hand. A branch without a pull
