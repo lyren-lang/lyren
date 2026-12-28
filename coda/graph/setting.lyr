@@ -107,6 +107,58 @@ let {pub} writer : bytes -> u32 :=
 let {pub} limit : bytes -> u32 :=
   | b -> cells.load4 b (flags + 8)
 
+// A byte for `send`, one for `stop` and one that says how `stop` ends. From the fifth byte
+// on stand the functions for them, and from the tenth one a byte for each of two streams.
+// A module for a page has neither action, see compile_main.lyr.
+let ends := flags + 48
+
+let {pub} has_send : bytes -> u32 :=
+  | b -> get (b, ends)
+
+let {pub} has_stop : bytes -> u32 :=
+  | b -> get (b, ends + 1)
+
+let {pub} sender : bytes -> u32 :=
+  | b -> cells.load b (ends + 4)
+
+let {pub} stopper : bytes -> u32 :=
+  | b -> cells.load b (ends + 6)
+
+let {pub} set_ends : bytes -> u32 -> u32 -> u32 :=
+  | b send_fn stop_fn -> (
+    let _ := cells.store b (ends + 4) send_fn;
+    cells.store b (ends + 6) stop_fn
+  )
+
+// Whether the host knows only a good end from a bad one. Then `stop` asks for a 0 or a 1.
+let {pub} let_stop_judge : bytes -> u32 :=
+  | b -> put (b, ends + 2, 1)
+
+let {pub} stop_judges : bytes -> bool :=
+  | b -> get (b, ends + 2) = 1
+
+// Note that a `send` can mean this stream, or both that a program has for a 0.
+let {pub} note_stream : bytes -> u32 -> u32 :=
+  | b stream -> match stream with
+    | 1 -> put (b, ends + 9,  1)
+    | 2 -> put (b, ends + 10, 1)
+    | 0 -> (
+      let _ := put (b, ends + 9, 1);
+      put (b, ends + 10, 1)
+    )
+    | _ -> 0
+
+// Whether some `send` can mean this one of the two.
+let {pub} sends_to : bytes -> u32 -> u32 :=
+  | b stream -> get (b, ends + 8 + stream)
+
+// Whether a component asks for the standard output. A `send` for a stream that nobody has
+// still needs one of the two.
+let {pub} needs_output : bytes -> bool :=
+  | b -> match sends_to b 2 with
+    | 0 -> 0 < has_write b + has_send b
+    | _ -> 0 < has_write b + sends_to b 1
+
 // Collect the constants, actions and charges. Return the number of functions.
 // Each needs a distinct name, so the size table has a row for each one.
 // Until bodies are written, use those four bytes for the function's place.
@@ -116,6 +168,7 @@ let {pub} scan : bytes -> u32 -> u32 :=
     let _     := put (b, flags + 12, 0);
     let _     := put (b, counting, 0);
     let _     := put (b, cuts,     0);
+    let _     := cells.clear b ends (ends + 12);
     let _     := be_brief b false;
     let _     := pool.start b;
     let count := imports.stop b |> scan_functions b sizes 0;
@@ -187,8 +240,8 @@ let note_action : bytes -> u32 -> u32 -> u32 :=
       | words.output    -> put (b, flags + 1, 1)
       | words.store8    -> 0
       | words.store32   -> 0
-      | words.sending   -> unsupported "instruction"
-      | words.stopping  -> unsupported "instruction"
+      | words.sending   -> put (b, ends, 1)
+      | words.stopping  -> put (b, ends + 1, 1)
       | words.load16    -> 0
       | words.load64    -> 0
       | words.load128   -> 0

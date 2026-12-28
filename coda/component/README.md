@@ -37,8 +37,10 @@ world sums {
 | --- | --- |
 | `export NAME: func(...)` | The function `NAME` of the module, with `_` for each `-`. The module has to export it |
 | `import NAME: func(...)` | The import `wasm "$root" "NAME"` of the module, with the `-` |
-| `import wasi:cli/stdin@0.2.N`, `import wasi:cli/stdout@0.2.N` | What `read` and `write` use |
-| `export wasi:cli/run@0.2.N` | `main : () -> ()` of the module. It says that all went well unless it traps |
+| `import wasi:cli/stdin@0.2.N`, `import wasi:cli/stdout@0.2.N` | What `read` and `write` use. `send` uses the second one for the stream 1 |
+| `import wasi:cli/stderr@0.2.N` | What `send` uses for the stream 2 |
+| `import wasi:cli/exit@0.2.N` | What `stop` uses |
+| `export wasi:cli/run@0.2.N` | `main : () -> ()` of the module. It says that all went well unless it traps or stops |
 
 A type is `bool`, `char`, `string`, `f32`, `f64` or an integer from `s8` to `u64`. The module
 has the type that the [Canonical ABI][abi] gives it: an `i64`, `f32`, `f64`, two words for a
@@ -100,11 +102,14 @@ import before the start. In a component these are the rules of [live.lyr](live.l
 | The [rules of a library](../graph/imports.md#in-webassembly) | A function that stays asks for room |
 | `wasi:io/streams`, `wasi:io/error` | The program reads or writes |
 | `wasi:cli/stdin` and the input stream | The program reads |
-| `wasi:cli/stdout` and the output stream | The program writes |
+| `wasi:cli/stdout` and the output stream | The program writes, or sends to a stream that is 1 or not known, or only to some that nobody has |
+| `wasi:cli/stderr` and the output stream | It sends to a stream that is 2 or not known |
+| `wasi:cli/exit` | It stops |
 
 Nobody outside of a component sees the names between its parts, so they are short. Each
 export of the module has its number as its name, the memory stands behind them, and the
-module takes `read` and `write` as `r` and `w` from `e`. The export of the component has the
+module takes `read` and `write` as `r` and `w` from `e`, the two halves of `send` as `p` and
+`f`, and `stop` as `x`. The export of the component has the
 name that the world gives it. `write` in the [glue](#streams) stores one byte, so the module
 leaves the bits above the lowest eight in the word.
 
@@ -114,7 +119,7 @@ that. The parts that stay do so as a whole: one load keeps all start data.
 
 The verifier checks every function, even one that nobody calls. Only functions
 that stay need compiler support. For example, a discarded function can use
-`send`, a Linux import or [threads](../graph/threads.md). A `spawn`, `join`, `wait` or `wake`
+a Linux import or [threads](../graph/threads.md). A `spawn`, `join`, `wait` or `wake`
 in any block of a retained function gives `unsupported instruction`.
 
 These are the bytes of whole programs, on 2026-12-28 with wasm-tools 1.264.0 and the
@@ -123,7 +128,7 @@ adapter of Wasmtime 52. The adapter always asks for eight interfaces.
 | Program | `wasi` and adapter | `compile_wasi` and adapter | `compile_component` | Interfaces |
 | --- | --- | --- | --- | --- |
 | [example](../../lyren/compiler/examples/example.lyr), which writes a line | 26,450 | 18,501 | 837 | 3 |
-| `Hello, sample!` of `lyr new --template s0` | 27,246 | 18,613 | 914 | 3 |
+| `Hello, sample!` of `lyr new --template s0` | 27,246 | 18,613 | 908 | 3 |
 | `//coda/graph:verify` | | 170,313 | 122,136 | 4 |
 
 Without the names of functions, which `wasm-tools strip -a` takes away, the first row has
@@ -143,6 +148,11 @@ text is there to read, and [glue.lyr](glue.lyr) has the bytes. The
   the host is not asked again. An error of the stream traps.
 - `write` gives each byte to the host at once, so a trap loses nothing. A program that
   writes a lot is slower for it.
+- `send` copies up to 4,096 bytes from the memory of the program to the exchange, gives them to
+  the host at once and has them flushed. Whoever calls it goes on with the rest. A stream other
+  than 1 and 2 gives -9, and one that the host closed or that fails gives -32 or -5.
+- `stop` tells the host only whether the status is 0. WASI 0.2 has no other word for it in the
+  version that every host has.
 - The exchange has a page of its own. The program cannot reach it.
 
 ## Calls
@@ -167,7 +177,7 @@ world.
 | `W6@N` | There are too many functions, inputs or letters |
 | `W7@NAME` | The module or the world of the source does not export the function |
 | `W8@NAME` | The function has other types there than in the world, or an import takes a range or a hidden length |
-| `W9@NAME` | The module imports the function, and the world does not. `read` and `write` stand for the streams |
+| `W9@NAME` | The module imports the function, and the world does not. `read`, `write`, `send` and `stop` stand for the interfaces that they use |
 | `W10@NAME` | The function has a string, and the module has no memory |
 | `P...`, `G...` | The [module](../graph/README.md) is wrong. N counts from the start of the world here too |
 | `unsupported size` | The [work](../graph/README.md#refusals) for the whole module and one unit for every 200 bytes of start data are more than 780,000, or what stays is too large for [`compile`](../graph/README.md#compile-a-module) in another way |
@@ -182,7 +192,7 @@ world.
 | [world.lyr](world.lyr) | The world, read from its text |
 | [live.lyr](live.lyr) | What stays, and whether the world has what that asks for |
 | [outer.lyr](outer.lyr) | The sections around the module |
-| [wasi.lyr](wasi.lyr), [glue.lyr](glue.lyr) | The interfaces of the streams, and the small modules in front of them |
+| [wasi.lyr](wasi.lyr), [glue.lyr](glue.lyr) | The interfaces of the streams and of the end, and the small modules in front of them |
 | [part.lyr](part.lyr) | One section, and the numbers of its things |
 
 [abi]: https://github.com/WebAssembly/component-model/blob/main/design/mvp/CanonicalABI.md

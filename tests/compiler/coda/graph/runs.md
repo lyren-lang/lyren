@@ -195,6 +195,11 @@ would save one byte and the writer omits it.
 
 [wasi.txt](wasi.txt) tests [wasi_main.lyr](../../../../coda/graph/wasi_main.lyr)
 (`//coda/graph:compile_wasi`) in the same engine: standalone WASI Preview 1 modules
-with `read`, `write`, `memory` (including out-of-bounds traps at its end `M * 65536`), `room`, `spend`, loops and preserved exports, as
-well as refusals for missing or ill-typed `main`, for `"memory"` export
-collisions and for a memory that leaves no page for the arguments of the process. The lines `wasi_host` call `fd_write` and `proc_exit` as imports of the module.
+with `read`, `write`, `send`, `stop`, `memory` (including out-of-bounds traps at its end
+`M * 65536`), `room`, `spend`, loops and preserved exports, as well as refusals for missing or
+ill-typed `main`, for `"memory"` export collisions and for a memory that leaves no page for
+the arguments of the process. The lines `wasi_host` call `fd_write` and `proc_exit` as imports
+of the module. The lines `wasi_send` send bytes from the end of the memory, from the bytes
+that the call borrows itself, and from places behind the end, where a sum of 32 bits would
+wrap. The engine has only the stream 1 and ends a run at `proc_exit` whatever the status is.
+Wasmtime has the rest in the [checks of the full dialect](../../../../.x/command_tests.lyr).

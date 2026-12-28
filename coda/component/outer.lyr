@@ -28,32 +28,30 @@ let env.package.component.wasi
 
 let {pub} write_all : bytes -> u32 :=
   | b -> (
-    let reads  := setting.has_read  b;
-    let writes := setting.has_write b;
-    let runs   := match world.has b world.run with
+    let runs := match world.has b world.run with
       | true  -> 1
       | false -> 0;
-    let _ := sections.text "\x00asm\x0d\x00\x01\x00";
-    let (streams, stdin, stdout) := match reads + writes with
-      | 0 -> (0, 0, 0)
-      | _ -> wasi.interfaces b reads writes;
-    let taken := needed b 0 (world.count b world.imported) 0;
-    let given := world.count b world.exported;
-    let types := declare b taken given runs;
-    let asked := ask b taken types;
-    let (reader, writer) := match reads + writes with
-      | 0 -> (0, 0)
-      | _ -> wasi.connect b reads writes streams stdin stdout;
+    let _       := sections.text "\x00asm\x0d\x00\x01\x00";
+    let streams := match wasi.has_streams b with
+      | 0 -> (0, 0, 0, 0)
+      | _ -> wasi.interfaces b;
+    let stopper := wasi.ending b;
+    let taken   := needed b 0 (world.count b world.imported) 0;
+    let given   := world.count b world.exported;
+    let types   := declare b taken given runs;
+    let asked   := ask b taken types;
+    let first   := match wasi.has_streams b with
+      | 0 -> 0
+      | _ -> wasi.connect b streams;
     let start := match runs with
       | 0 -> 0
       | _ -> main_from b 0 |> glue.start b;
     let code     := module b;
     let host     := lower b taken asked;
-    let instance := instantiate b reads writes reader writer taken host code runs start;
+    let instance := instantiate b first stopper taken host code runs start;
     let ends     := count_ends b 0 given 0;
     let core     := name_functions b given runs ends instance;
-    let first    := lift b given runs core (types + taken);
-    give b given runs first
+    lift b given runs core (types + taken) |> give b given runs
   )
 
 // The number of the export `main`, which live.lyr made sure of.
@@ -189,15 +187,15 @@ let lower_from : bytes -> u32 -> u32 -> u32 -> u32 :=
 // Bring the module to life with what it imports, and `run` behind it. Return the instance
 // of the module.
 let instantiate :
-  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b reads writes reader writer taken host code runs start -> (
-    let streams  := any (reads + writes);
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b first_given stopper taken host code runs start -> (
+    let streams  := any (wasi.has_streams b + setting.has_stop b);
     let root     := any taken;
     let count    := streams + root + 1 + runs;
     let first    := part.fresh b part.a_core_instance count;
     let instance := first + streams + root;
     let _        := binary.number b count part.open
-      |> stream_functions b reads writes reader writer
+      |> own_functions    b first_given stopper
       |> world_functions  b taken host
       |> binary.byte      b 0
       |> binary.number    b code
@@ -214,19 +212,25 @@ let any : u32 -> u32 :=
     | 0 -> 0
     | _ -> 1
 
-let stream_functions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b reads writes reader writer at -> match reads + writes with
-    | 0 -> at
-    | _ ->
-      binary.byte b 1 at
-        |> binary.number b (reads + writes)
-        |> maybe_function b reads  "r" reader
-        |> maybe_function b writes "w" writer
-
-let maybe_function : bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
-  | b present name n at -> match present with
-    | 0 -> at
-    | _ -> part.name b name at |> binary.byte b 0 |> binary.number b n
+// The functions for the actions of the module. Those that pass bytes stand in a row.
+let own_functions : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b first stopper at -> (
+    let reads  := setting.has_read  b;
+    let writes := setting.has_write b;
+    let sends  := setting.has_send  b;
+    let stops  := setting.has_stop  b;
+    let sent   := first + reads + writes;
+    match reads + writes + 2 * sends + stops with
+      | 0     -> at
+      | count ->
+        binary.byte b 1 at
+          |> binary.number b count
+          |> wasi.named_function b reads  "r" first
+          |> wasi.named_function b writes "w" (first + reads)
+          |> wasi.named_function b sends  "p" sent
+          |> wasi.named_function b sends  "f" (sent + 1)
+          |> wasi.named_function b stops  "x" stopper
+  )
 
 let world_functions : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b taken host at -> match taken with

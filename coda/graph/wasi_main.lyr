@@ -1,8 +1,8 @@
 // Compile a module of Wire v2 to a standalone WebAssembly WASI Preview 1
 // command module. Requires an exported `main : () -> ()`, exports `_start`
-// and `memory`, lowers `read`/`write` through `fd_read`/`fd_write`, and
-// lowers F0 `["start", ...]` services through `args_sizes_get`, `args_get`
-// and `proc_exit`.
+// and `memory`, lowers `read` through `fd_read`, `write` and `send` through
+// `fd_write`, `stop` through `proc_exit`, and lowers F0 `["start", ...]`
+// services through `args_sizes_get`, `args_get` and `proc_exit`.
 let env.memory := 8
 
 let env.core.bool.(bool, false, true)
@@ -68,7 +68,7 @@ let env.package.graph.features
 let env.package.graph.kinds
 
 // Four bytes for the length of each defined function's code (up to 4096
-// module functions plus at most two WASI I/O helpers, five start helpers
+// module functions plus at most three WASI I/O helpers, five start helpers
 // and `_start`).
 let sizes := branches.stop
 
@@ -93,10 +93,13 @@ let main : u32 -> u32 :=
     let _           := wasi_start.scan b;
     let reads       := setting.has_read  b;
     let writes      := setting.has_write b;
-    let streams     := reads + writes;
+    let sends       := setting.has_send  b;
+    let streams     := reads + nonzero (writes + sends);
     let has_scratch := wasi_start.need_scratch b;
     let imported    := host_type.number b (streams + wasi_start.wasm_imports b);
-    let _           := wasi_start.bind b streams imported count;
+    let sender      := imported + count + reads + writes;
+    let stopper     := wasi_start.bind b streams (sender + sends);
+    let _           := setting.set_ends b sender stopper;
     let pages       := cells.load4 b places.memory;
     let grows       := match has_scratch with
       | 0 -> adapts
@@ -125,7 +128,7 @@ let rest_of : bytes -> u32 -> u32 :=
 let emit_module :
   bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> u32 -> u32 :=
   | b count reads writes has_scratch grows imported main_name pages -> (
-    let streams     := reads + writes;
+    let streams     := reads + writes + setting.has_send b;
     let has_io      := nonzero streams;
     let helpers     := wasi_start.helper_count b;
     let defined     := count + streams + helpers;
@@ -167,8 +170,8 @@ let emit_module :
 let build_code : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b count reads writes scratch codes ->
     wasm.bodies b (imports.stop b) sizes codes
-      |> helper_bodies b count reads writes
-      |> wasi_start.bodies b sizes (count + reads + writes) scratch
+      |> helper_bodies b count reads writes scratch
+      |> wasi_start.bodies b sizes (count + reads + writes + setting.has_send b) scratch
 
 // Return the work for the module.
 let checked_module : bytes -> u32 -> u32 :=
@@ -239,7 +242,8 @@ let io_types : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b reads writes has_io to ->
     maybe_type b reads 0 1 to
       |> maybe_type b writes 1 0
-      |> maybe_wasi_type b has_io
+      |> maybe_words b (setting.has_send b) 3
+      |> maybe_words b has_io               4
 
 let maybe_type : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b present params results to -> match present with
@@ -254,30 +258,35 @@ let single_i32 : bytes -> u32 -> u32 -> u32 :=
     | 0 -> binary.byte b 0 to
     | _ -> binary.byte b 1 to |> binary.byte b 127
 
-// Both fd_read and fd_write have signature (i32, i32, i32, i32) -> i32.
-let maybe_wasi_type : bytes -> u32 -> u32 -> u32 :=
-  | b present to -> match present with
+// A function of so many words that gives one. The function for `send` takes three, and
+// both fd_read and fd_write take four.
+let maybe_words : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b present params to -> match present with
     | 0 -> to
     | _ ->
       binary.byte b 96 (setting.checked to)
-        |> binary.byte b 4
-        |> binary.byte b 127
-        |> binary.byte b 127
-        |> binary.byte b 127
-        |> binary.byte b 127
+        |> binary.byte b params
+        |> words       b params
         |> binary.byte b 1
         |> binary.byte b 127
+
+let words : bytes -> u32 -> u32 -> u32 :=
+  | b left to -> match left with
+    | 0 -> to
+    | _ -> binary.byte b 127 to |> words b (left - 1)
 
 // Compiler-added WASI imports stand first, followed by the module's own wasm imports.
 let import_section : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b reads writes added wasi_type start_types host_types to -> match added with
       | 0 -> to
-      | _ ->
+      | _ -> (
+        let prints := nonzero (writes + setting.has_send b);
         binary.number b added (setting.checked to)
           |> maybe_import b reads  "fd_read"  wasi_type
-          |> maybe_import b writes "fd_write" wasi_type
+          |> maybe_import b prints "fd_write" wasi_type
           |> wasi_start.entries b start_types
           |> host_type.entries b host_types
+      )
 
 let maybe_import : bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
   | b present field type_index to -> match present with
@@ -289,13 +298,16 @@ let maybe_import : bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
           |> binary.number b (wasm_types.of b type_index)
 
 let function_section : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b count reads writes start_types start_type to ->
-    binary.number b (count + reads + writes + wasi_start.helper_count b)
-      (setting.checked to)
+  | b count reads writes start_types start_type to -> (
+    let sends := setting.has_send b;
+    let all   := count + reads + writes + sends + wasi_start.helper_count b;
+    binary.number b all (setting.checked to)
       |> indices b 0 count
       |> maybe_index b reads  count
       |> maybe_index b writes (count + reads)
+      |> maybe_index b sends  (count + reads + writes)
       |> wasi_start.functions b start_types start_type
+  )
 
 let indices : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b n count to -> match n with
@@ -426,17 +438,23 @@ let copy_text : bytes -> bytes -> u32 -> u32 -> u32 :=
     | 0 -> to
     | _ -> binary.byte b (get (word, i)) to |> copy_text b word (i + 1)
 
-let helper_bodies : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b count reads writes to -> (
+let helper_bodies : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b count reads writes limit to -> (
     let next := match reads with
       | 0 -> to
       | _ -> setting.checked to |> wasi_streams.read_body b 0 |> counted b count to;
-    match writes with
+    let then := match writes with
       | 0 -> next
       | _ ->
         setting.checked next
           |> wasi_streams.write_body b reads
-          |> counted b (count + reads) next
+          |> counted b (count + reads) next;
+    match setting.has_send b with
+      | 0 -> then
+      | _ ->
+        setting.checked then
+          |> wasi_streams.send_body b reads limit
+          |> counted b (count + reads + writes) then
   )
 
 // Note the length of a function that has been written.

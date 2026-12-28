@@ -157,9 +157,10 @@ except for the word of `ld64` and `st64`. Addresses and counts are read without 
 | `ald`, `ast`, `armw`, `acas`, `fence`, `ld128`, `st128` | | The [atomic forms](atomics.md), and the accesses to [vectors](vectors.md) |
 | `spawn`, `join`, `wait`, `wake` | | The start, the end and the sleep of a [thread](threads.md) |
 
-Every [Linux](../system/README.md#linux) lowerer, [aarch64 macOS](../arch/aarch64/README.md)
-and the interpreter have `send` and `stop`. The [board](../arch/thumbv7m/README.md) lowerer
-and the compiler for WebAssembly refuse them as `unsupported instruction`. The
+Every [Linux](../system/README.md#linux) lowerer, [aarch64 macOS](../arch/aarch64/README.md),
+the interpreter and the compilers for [commands of WASI](#compile-a-module) have `send` and
+`stop`. The [board](../arch/thumbv7m/README.md) lowerer and `compile` refuse them as
+`unsupported instruction`, since a plain module has no host for them. The
 interpreter, the [compilers for WebAssembly](#compile-a-module) and
 all [lowerers](../machine/README.md#ranges-of-the-memory) have `ld16`, `ld64`,
 `st16`, `st64`, `mcpy` and `mfill`. A program for a board has no `i64`, and
@@ -420,7 +421,7 @@ verdict about the module, and the interpreter runs it.
 | Answer | Reason |
 | --- | --- |
 | `unsupported imports` | The module has an [import](imports.md) that does not come from `"wasm"` |
-| `unsupported instruction` | The module uses `send`, `stop`, `spawn` or `join` |
+| `unsupported instruction` | The module uses `spawn` or `join`, or, for `compile` alone, `send` or `stop` |
 | `unsupported loop with two entries` | A loop can be entered at two blocks, so no nesting has its shape |
 | `unsupported size` | The [work](#refusals) for the module and one unit for every 200 bytes of start data are more than 1,600,000 (`compile_wasi`: 520,000), there is more [start data](data.md) than fits, or its types, imports, table, memory, globals, exports and code take more than 1,048,576 bytes |
 
@@ -429,13 +430,17 @@ the interpreter says `inconclusive room`, an engine traps or stops at another de
 
 [wasi_main.lyr](wasi_main.lyr) (`//coda/graph:compile_wasi`) compiles a module
 with an exported `main : () -> ()` to a WASI Preview 1 command module. It
-exports `_start`, `memory` and the module's exports, imports `fd_read` and `fd_write` when
-used, and binds the F0 `start` [services](imports.md#services-of-the-process), which
+exports `_start`, `memory` and the module's exports, imports `fd_read`, `fd_write` and
+`proc_exit` when used, and binds the F0 `start` [services](imports.md#services-of-the-process), which
 [need a page](webassembly.md#what-a-host-needs-in-the-memory) of their own. With the line
 `adapter` in front of the module an adapter can add 15 pages. It refuses `unsupported missing
 main`, `unsupported main signature` or `unsupported memory export`, and requires WASI Preview 1
 for any `"wasm"` [import](imports.md#in-webassembly). A [component](../component/README.md)
 needs no adapter.
+
+`send` is one `fd_write` there. A stream that the host does not have gives -5, the number of
+Linux for an error of the device, and one that nobody reads -32. `stop` is `proc_exit` with
+the low byte.
 
 ## Optimize a module
 

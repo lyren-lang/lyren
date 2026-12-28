@@ -39,6 +39,8 @@ let env.package.graph.host_type
 
 let env.package.graph.library
 
+let env.package.graph.sending
+
 let env.package.graph.filled
 
 let env.package.graph.sections
@@ -59,7 +61,8 @@ let section_count := 8
 // one that passes texts the memory as well. Everybody else also gets the reason of a trap.
 //
 // Nobody outside of a component sees the names between its parts. So `read` and `write`
-// come from `e` as `r` and `w` there, and each export has its number as its name.
+// come from `e` as `r` and `w` there, and each export has its number as its name. `send`
+// and `stop` are for a component alone, see sending.lyr.
 let {pub} audience := (
   | host
   | component
@@ -73,37 +76,43 @@ let {pub} plan : bytes -> audience -> u32 -> u32 :=
     let _        := truths.choose b sizes count;
     let added    := library.functions b;
     let _        := setting.globals b |> pool.choose b;
-    let streams  := setting.has_read b + setting.has_write b;
+    let sends    := setting.has_send b;
+    let bytes    := setting.has_read b + setting.has_write b;
+    let streams  := bytes + 2 * sends + setting.has_stop b;
     let imported := host_type.number b streams;
+    let defined  := count + added + sends;
+    let _        := setting.set_ends b (imported + count + added) (bytes + 2 * sends);
     let types    := places.other_code;
     let _        := wasm_types.first_place types
       |> room_inputs.function_types b sizes imported count
       |> import_types b
       |> host_type.types b
-      |> table.types b (count + imported);
-    let foreign := wasm_types.section b (count + imported + signatures.number b) types;
+      |> table.types b (count + imported + sends);
+    let foreign :=
+      wasm_types.section b (count + imported + sends + signatures.number b) types;
     let functions := import_section b seen_by count foreign;
-    let memories  := binary.number b (count + added) functions
+    let memories  := binary.number b defined functions
       |> indices b 0 count
-      |> library.types b 0 imported;
+      |> library.types b 0 imported
+      |> maybe_index b sends (count + bytes + 2);
     let tables  := setting.checked memories |> table.section b;
     let exports := memory_section b tables;
     let _       := global_section b;
     let filling := export_section b seen_by (imported + count) exports;
     let codes   := setting.checked filling |> table.elements b;
     let _       := wasm.bodies b (imports.stop b) sizes codes
-      |> entry_bodies b 0 count;
-    let _       := set_bound b 0 types;
-    let _       := set_bound b 1 foreign;
-    let _       := set_bound b 2 functions;
-    let _       := set_bound b 3 memories;
-    let _       := set_bound b 4 tables;
-    let _       := set_bound b 5 exports;
-    let _       := set_bound b 6 exports;
-    let _       := set_bound b 7 filling;
-    let _       := set_bound b 8 codes;
-    let defined := count + added;
-    let _       := set_bound b 9 defined;
+      |> entry_bodies b 0 count
+      |> sender_body  b (count + added);
+    let _ := set_bound b 0 types;
+    let _ := set_bound b 1 foreign;
+    let _ := set_bound b 2 functions;
+    let _ := set_bound b 3 memories;
+    let _ := set_bound b 4 tables;
+    let _ := set_bound b 5 exports;
+    let _ := set_bound b 6 exports;
+    let _ := set_bound b 7 filling;
+    let _ := set_bound b 8 codes;
+    let _ := set_bound b 9 defined;
     total b 0 defined (binary.width defined) |> set_bound b 10
   )
 
@@ -138,6 +147,18 @@ let import_types : bytes -> u32 -> u32 :=
   | b to ->
     maybe_type b (setting.has_read b) 0 1 to
       |> maybe_type b (setting.has_write b) 1 0
+      |> maybe_plain b (setting.has_send b) sending.types
+      |> maybe_type  b (setting.has_stop b) 1 0
+
+let maybe_plain : bytes -> u32 -> bytes -> u32 -> u32 :=
+  | b present text to -> match present with
+    | 0 -> to
+    | _ -> setting.checked to |> binary.text b text
+
+let maybe_index : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b present type to -> match present with
+    | 0 -> to
+    | _ -> binary.number b (wasm_types.of b type) to
 
 let maybe_type : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b present params results to -> match present with
@@ -156,8 +177,11 @@ let import_section : bytes -> audience -> u32 -> u32 -> u32 :=
   | b seen_by count to -> (
     let reads  := setting.has_read  b;
     let writes := setting.has_write b;
-    let own    := count + reads + writes;
-    let added  := reads + writes + imports.count b;
+    let sends  := setting.has_send  b;
+    let stops  := setting.has_stop  b;
+    let sent   := count + reads + writes;
+    let ends   := sent + 3 * sends;
+    let added  := reads + writes + 2 * sends + stops + imports.count b;
     let (from, reader, writer) := match is_inside seen_by with
       | true  -> ("e", "r", "w")
       | false -> ("env", "read", "write");
@@ -167,7 +191,10 @@ let import_section : bytes -> audience -> u32 -> u32 -> u32 :=
         binary.number b added (setting.checked to)
           |> maybe_import b reads  from reader count
           |> maybe_import b writes from writer (count + reads)
-          |> host_type.entries b own
+          |> maybe_import b sends  from "p" sent
+          |> maybe_import b sends  from "f" (sent + 1)
+          |> maybe_import b stops  from "x" ends
+          |> host_type.entries b (ends + stops)
   )
 
 let is_inside : audience -> bool :=
@@ -343,6 +370,16 @@ let entry_bodies : bytes -> u32 -> u32 -> u32 -> u32 :=
       let end := library.body b k to;
       let _   := cells.store4 b (sizes + 4 * (count + k)) (end - to);
       entry_bodies b (k + 1) count end
+    )
+
+let sender_body : bytes -> u32 -> u32 -> u32 :=
+  | b slot to -> match setting.has_send b with
+    | 0 -> to
+    | _ -> (
+      let first := setting.has_read b + setting.has_write b;
+      let end   := setting.checked to |> sending.body b first;
+      let _     := cells.store4 b (sizes + 4 * slot) (end - to);
+      end
     )
 
 let total : bytes -> u32 -> u32 -> u32 -> u32 :=

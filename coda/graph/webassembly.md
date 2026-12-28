@@ -281,7 +281,9 @@ A host finds the address and the length of what it passes in the memory of the m
 for WASI Preview 1 once had a page for that behind its own memory. So each access of the program
 had to compare its address with the end of its part. Now
 [wasi_streams.lyr](wasi_streams.lyr) borrows the first sixteen bytes for each `read` and `write`
-and gives them back before anything else runs.
+and gives them back before anything else runs. `send` borrows the sixteen bytes in front of
+what it sends in the same way: the first ones, or those behind them if the bytes to send start
+there. Then it passes no more than what lies behind these.
 
 That page comes only if the program asks for its [arguments or its
 status](imports.md#services-of-the-process), or if the module is for an adapter, which needs
