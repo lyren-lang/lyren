@@ -1,7 +1,8 @@
 // Run what a Mac can check of the native tools. The arguments are the directory
-// of a boot, a fresh directory and the names of some suites, or none for all of
-// them. Start this from the root of the checkout. Each suite is a program, and
-// all of them run at the same time.
+// of a boot, a fresh directory and the names of some suites. Without a name all run but
+// the two for sources of the full dialect, and with the word `every` these do as well.
+// Start this from the root of the checkout. Each suite is a program, and all of them run
+// at the same time.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -14,20 +15,28 @@ let place := new (
   dir   : u32,
 )
 
-let suite_count := 15
+let suite_count := 17
+
+// Those from here on lower sources of the full dialect, and somebody has to ask for them.
+let sources_from := 15
 
 let main : u32 -> u32 :=
   | _ -> (
-    let _      := leave_inherited 3;
-    let _      := initialize_driver 0;
-    let _      := ensure (2 < argc 0) "Usage: replay BOOT DIRECTORY [SUITE...]\n";
-    let boot   := physical (arg 1);
-    let dir    := physical (arg 2);
-    let tools  := under dir "workspace-tools";
-    let at     := place (boot := boot, tools := tools, dir := dir);
-    let _      := known_names at 3;
-    let _      := prepare at;
-    let _      := fixtures at;
+    let _     := leave_inherited 3;
+    let _     := initialize_driver 0;
+    let _     := ensure (2 < argc 0) "Usage: replay BOOT DIRECTORY [SUITE...]\n";
+    let boot  := physical (arg 1);
+    let dir   := physical (arg 2);
+    let tools := under dir "workspace-tools";
+    let at    := place (boot := boot, tools := tools, dir := dir);
+    let _     := known_names at 3;
+    let _     := prepare at;
+    let _     := match any_wanted at sources_from suite_count with
+      | true  -> compilers at
+      | false -> 0;
+    let _ := match any_wanted at 0 sources_from with
+      | true  -> fixtures at
+      | false -> 0;
     let failed := run_suites at 0;
     let _      := ensure (failed = 0) "A suite failed.\n";
     out (literal "Darwin suites passed.\n")
@@ -55,7 +64,10 @@ let known_names : place -> u32 -> u32 :=
   | at i -> match argc 0 - i with
     | 0 -> 0
     | _ -> (
-      let _ := ensure (has_suite at (arg i) 0) "No suite has this name.\n";
+      let known := match is (arg i) "every" with
+        | true  -> true
+        | false -> has_suite at (arg i) 0;
+      let _ := ensure known "No suite has this name.\n";
       known_names at (i + 1)
     )
 
@@ -107,6 +119,8 @@ let suite_at : place -> u32 -> (bytes, u32, u32) :=
         let paths := cat tools (literal "\t") (own_directory at "boots");
         ("boots", boot_files 0, fields paths boot)
       )
+      | 15 -> source_suite at "coda_next"
+      | 16 -> source_suite at "coda_api"
       | _  -> (
         let paths := fields tools dir;
         ("loaded", darwin_files "loaded.lyr", fields paths (own_directory at "loaded"))
@@ -166,6 +180,13 @@ let thread_suite : place -> bytes -> bytes -> (bytes, u32, u32) :=
     (name, darwin_files "threads.lyr", fields (fields boot dir) own)
   )
 
+// Suites 75 and 84 of Linux. Their directory has the compilers from the start.
+let source_suite : place -> bytes -> (bytes, u32, u32) :=
+  | at name -> (
+    let files := append (darwin_file "") (append (literal name) (literal ".files"));
+    (name, files, fields (literal "none") (own_directory at name))
+  )
+
 let own_directory : place -> bytes -> u32 :=
   | at name -> (
     let place (dir := dir, ..) := at;
@@ -220,6 +241,40 @@ let native_object : place -> bytes -> u32 -> u32 :=
     let table := append path (literal ".lrp");
     let _     := save table (finished (under boot "bind") unit);
     finished (under boot "link") table
+  )
+
+// What suites 75 and 84 take from suite 0 on Linux, under the same names, and `program`,
+// which makes a program of a module of Coda. The compiler is the binder and the lowerer is
+// the linker, as in a boot. Each suite gets a copy of this directory.
+let compilers : place -> u32 :=
+  | at -> (
+    let place (boot := boot, tools := tools, dir := dir) := at;
+    let path   := under dir "compilers";
+    let _      := system_call "/bin/mkdir\t" path;
+    let bound  := native_program at "bound_unit" (darwin_files "bound_unit.lyr");
+    let binder := under boot "bind";
+    let _      := bound_name at bound binder "c0-wide";
+    let _      := bound_name at bound binder "c3";
+    let linked := under dir "root/link";
+    let _      := bound_name at linked (under boot "link") "compact";
+    bound_name at linked (under tools "aarch64_macos") "program"
+  )
+
+// Let NAME start a stand-in for a tool, which looks beside that name for the tool, the
+// helper of linked.lyr and the calls of bound_unit.lyr.
+let bound_name : place -> u32 -> u32 -> bytes -> u32 :=
+  | at stand tool name -> (
+    let place (tools := tools, dir := dir, ..) := at;
+    let path  := under (under dir "compilers") name;
+    let link  := "/bin/ln\t-s\t";
+    let _     := system_call link (fields stand path);
+    let _     := system_call link (fields tool (append path (literal ".object")));
+    let kept  := under tools "lyr-tools";
+    let _     := system_call link (fields kept (append path (literal ".helper")));
+    let calls := literal "lyren/compiler/backends/native/process.lyr";
+    let text  := system_call "/usr/bin/sed\t/^let env/d\t" calls;
+    let close := "\nlet env.module := env.deps.compiler.backends.native.process\n";
+    save (append path (literal ".calls")) (append text (literal close))
   )
 
 let stand_in : place -> u32 -> u32 -> u32 -> u32 :=
@@ -388,7 +443,7 @@ let run_suites : place -> u32 -> u32 :=
     | 0 -> 0
     | _ -> (
       let (name, files, paths) := suite_at at i;
-      match wanted name 3 with
+      match wanted i name with
         | false -> run_suites at (i + 1)
         | true  -> (
           let program := native_program at name files;
@@ -398,16 +453,38 @@ let run_suites : place -> u32 -> u32 :=
         )
     )
 
-let wanted : bytes -> u32 -> bool :=
+let any_wanted : place -> u32 -> u32 -> bool :=
+  | at i stop -> match stop - i with
+    | 0 -> false
+    | _ -> (
+      let (name, _, _) := suite_at at i;
+      match wanted i name with
+        | true  -> true
+        | false -> any_wanted at (i + 1) stop
+    )
+
+// Whether the suite with this number and name runs.
+let wanted : u32 -> bytes -> bool :=
+  | number name -> match argc 0 with
+    | 3 -> number < sources_from
+    | _ -> named name 3
+
+let named : bytes -> u32 -> bool :=
   | name i -> match argc 0 - i with
-    | 0 -> i = 3
-    | _ when is (arg i) name -> true
-    | _                      -> wanted name (i + 1)
+    | 0 -> false
+    | _ when is (arg i) name    -> true
+    | _ when is (arg i) "every" -> true
+    | _                         -> named name (i + 1)
 
 let begin_suite : place -> bytes -> u32 -> (u32, u32, u32) :=
   | at name argv -> (
     let place (tools := tools, dir := dir, ..) := at;
-    let _    := system_call "/bin/mkdir\t" (own_directory at name);
+    let own  := own_directory at name;
+    let _    := system_call "/bin/mkdir\t" own;
+    let kept := under dir "compilers/.";
+    let _    := match is_source_suite (literal name) with
+      | true  -> system_call "/bin/cp\t-R\t" (fields kept own)
+      | false -> 0;
     let null := io_result (host_open (0, 0, "/dev/null\x00"));
     let root := match true with
       | _ when is (literal name) "workers" -> under dir "root"
@@ -417,13 +494,23 @@ let begin_suite : place -> bytes -> u32 -> (u32, u32, u32) :=
     begin_child (arguments (append env argv) root) null
   )
 
+let is_source_suite : u32 -> bool :=
+  | name -> match is name "coda_next" with
+    | true  -> true
+    | false -> is name "coda_api"
+
+// Say how a suite went. Those of sources count what they did, which tells a later reader
+// what ran on a Mac.
 let end_suite : bytes -> (u32, u32, u32) -> u32 :=
   | name child -> (
     let status := end_child child;
     let shown  := append (stream 1) (stream 2);
     match status with
       | 0 -> (
-        let _ := log (cat (literal "ok      ") (literal name) (lf 0));
+        let said := match is_source_suite (literal name) with
+          | true  -> shown
+          | false -> 0;
+        let _ := log (append said (cat (literal "ok      ") (literal name) (lf 0)));
         0
       )
       | _ -> (
