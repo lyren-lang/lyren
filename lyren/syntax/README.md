@@ -637,8 +637,8 @@ lines or the raw prefix as one leaf, and a string with holes as one
 token with a child per hole. The editor's hover reads the contents of a literal, the
 scalar of a character and the origin of an escape, and the evaluator and the generator
 read its fragments. The next-dialect checker types each hole and checks
-the escapes between the holes itself. No checker has the type `char` yet, so a
-character literal stops there as `unsupported expression`. The [recursion
+the escapes between the holes itself. It gives a character the
+[type `char`](../elaborate/characters.md). The [recursion
 groups](../elaborate/recursion.md) check the result that a constructor
 states, which the checker reports as `unsupported type`. The checker reads a
 [row of effects](../elaborate/rules.md) that names at most one variable or

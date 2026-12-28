@@ -375,7 +375,10 @@ local and still use the `a`. In return each use of `lend` shows that `a` holds n
   `lend_use same (| r -> …)` for `lend_use : (ref t -> a) -> (a -> u32) -> u32` is
   `unsupported region`, since `same` gives its `ref t` back and `lend_use` could read
   it late. A type parameter of the function around may stand for `a`. The callback came
-  from an input of that function then, and whoever calls it is asked in turn.
+  from an input of that function then, and whoever calls it is asked in turn. So is it
+  for `option b` and any other type whose loans are all in type parameters. What such a
+  callback gave keeps no loan of its argument, so
+  [a loop](../../tests/soundness/ownership/callback_result_option.lyr) may call it again.
 - **A value**, as `lend` in `(id lend)`, a field or an argument, may be called where only
   its type is known. So `a` holds no loan and no function there, also as a type parameter
   of the function around, which gets a [note](loanless.lyr) for its uses.

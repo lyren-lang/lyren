@@ -23,6 +23,11 @@ region of the same control block. Both obey the family's transfer rule.
 The checker refuses an escape from a temporary arena even for a weak
 handle. Construction requires a payload free of loans and linear duties.
 
+A function may count a value of its type parameter, as in
+`let counted : t -> rc t / alloc, fail oom := | x -> rc.new x`. Then each use of it may
+let `t` stand for no type with [a loan](../../tests/soundness/ownership/counted_letter_lends.lyr)
+or [a lock](../../tests/soundness/ownership/counted_letter_locks.lyr) in it.
+
 The [evaluator](../interpret/counts.lyr) clears the payload and drops it
 when the strong count reaches zero. It releases the slot when both counts
 are zero. In [MEM.SHARE.054](../.x/tests/ownership/sharing/counts.lyr),
