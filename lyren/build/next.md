@@ -225,6 +225,12 @@ rule. The group filter [finds the words](../elaborate/modules.md#declared-words)
 `lyr expand FILE...` prints the last file with what its macros, declared operators and
 `derive` [stand for](../elaborate/expansions.md). Nothing of the unit runs, and the answer is a source with the same meaning.
 
+### What a name may become
+
+`lyr complete LINE COLUMN FILE` prints the names in scope that start with the letters in
+front of that place, as [an editor offers them](../lsp/completion.md). FILE only
+has to parse. `--steps N` bounds how many names it looks at.
+
 ### Targets
 
 A `binary` of a package in the full dialect has its root alone as `source`. Its other files

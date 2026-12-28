@@ -1,0 +1,82 @@
+// lyr complete [--steps N] LINE COLUMN FILE prints what the name in front of a place
+// may become, a line for each local and declaration in scope that starts with its
+// letters. LINE and COLUMN count as in an error message, so the place right behind na
+// in the first columns of a file is 1 3. lsp_names answers as it does for an editor,
+// see ../lsp/completion.lyr, and FILE only has to parse.
+//
+// N bounds how many names it looks at. If there are more, a line on stderr says so, and
+// that is no error: the answer only helps to write a source and says nothing about it.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, size)
+
+let complete_command : u32 -> u32 :=
+  | path -> (
+    let (most, at) := match matches path "--steps" with
+      | true  -> (option 3, 4)
+      | false -> (literal "1024", 2);
+    let _      := ensure (0 < read_count most 0 0) "Expected --steps N with N from 1.";
+    let down   := option at;
+    let across := option (at + 1);
+    let root   := option (at + 2);
+    let _      := match down * across * root with
+      | 0 -> wants "a LINE, a COLUMN and a FILE"
+      | _ -> nothing_at (at + 3);
+    let _ := match dialect_of by_place root with
+      | in_full -> 0
+      | in_s0   -> (
+        let reason := literal " is in S0. lyr complete is for the full dialect.";
+        append root reason |> fatal 0 0
+      );
+    let source := source_file root;
+    let above  := read_count down 0 0;
+    let cursor := offset_of (buffer source) above (read_count across 0 0);
+    let _    := ensure (cursor < length source + 1) "FILE has no such LINE and COLUMN.";
+    let tree := match ask "lsp_parse" "I" [source] with
+      | finished image -> image
+      | stopped rows   -> refuse (only_row root source) (framed "f" rows source) "";
+    let wanted := cat (digits cursor) (literal "\t") most;
+    match ask "lsp_names" "N" [packet wanted, tree] with
+      | finished names -> show_names names
+      | stopped _      -> fail "lsp_names stopped early."
+  )
+
+// The offset of a line and a column, both from 1 on, or one behind the end of the text.
+let offset_of : bytes -> u32 -> u32 -> u32 :=
+  | b down across -> (
+    let start := line_at b (down - 1) 0;
+    match down * across with
+      | 0 -> size b + 1
+      | _ when size b < start -> size b + 1
+      | _ -> match feed_from b start (size b) < start + across - 1 with
+        | true  -> size b + 1
+        | false -> start + across - 1
+  )
+
+let line_at : bytes -> u32 -> u32 -> u32 :=
+  | b left at -> match left with
+    | 0 -> at
+    | _ when size b < at + 1 -> size b + 1
+    | _                      -> line_at b (left - 1) (feed_from b at (size b) + 1)
+
+// The table of a unit that has just this file, see unit.lyr.
+let only_row : u32 -> u32 -> bytes :=
+  | path source -> (
+    let entry_row := alloc 24;
+    let _         := store_word entry_row 0 path;
+    let _         := store_word entry_row 4 source;
+    let _         := store_word entry_row 8 (literal "");
+    entry_row
+  )
+
+// The byte behind the names says whether they are all. There is none if no name stands
+// in front of the place, or one that introduces something.
+let show_names : u32 -> u32 :=
+  | names -> match length names with
+    | 0 -> 0
+    | n -> (
+      let _ := out (slice names 0 (n - 1));
+      match record_byte names (n - 1) with
+        | 43 -> log (literal "lyr: The steps ran out, so there may be more names.\n")
+        | _  -> 0
+    )

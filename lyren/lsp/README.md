@@ -121,8 +121,8 @@ after 40 bytes with an ellipsis. The rows are those of hover, so a
 rejected snapshot has no hints. Without the option the method is not
 found.
 
-The current server handles one request at a time. It has no indexing,
-identifier completion or rename. Frames are limited
+The current server handles one request at a time. It has no indexing and no
+rename, and it [completes the names in scope](completion.md). Frames are limited
 to 8 MiB and headers to 8 KiB. The individual Lyren tools have smaller
 source limits. The server publishes up to 200 lint findings per snapshot.
 
@@ -604,13 +604,14 @@ renderer then drops all related information.
 Operation 16 asks for an outline: a request
 byte, S for symbols, R for folding ranges, P for selection ranges, A
 for quick fixes, N for inlay hints, H for hover, D for a definition, L for highlights, U for
-references or W for these with the declaration, then the JSON-encoded
-request ID. For P
-the byte offset of each position follows the ID, and for D, H, L, U and W that
-of the cursor, each after a tab. For A the offsets of both ends of the range
-follow, and for N the first and last requested lines. For A, D, L, U and W the
-JSON-encoded URI comes last, after a tab.
-The host sends `lsp_hover` for H, `lsp_names` for D, L, U and W and
+references, W for these with the declaration or C for a completion, then the
+JSON-encoded request ID. For P
+the byte offset of each position follows the ID, and for C, D, H, L, U and W that
+of the cursor, each after a tab. For C the number of names to look at follows that,
+and for A the offsets of both ends of the range follow the ID. For N the first and last
+requested lines follow it. For A, D, L, U and W the JSON-encoded URI comes last, after a
+tab.
+The host sends `lsp_hover` for H, `lsp_names` for C, D, L, U and W and
 `lsp_syntax` for the others that
 byte, the rest as a packet and the tree image if the parse succeeded,
 and its output is the whole reply. The image is the one that the

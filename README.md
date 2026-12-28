@@ -320,6 +320,7 @@ do if a boot fails.
 | `lyr fmt --write FILE` | Format a file in place |
 | `lyr fix --write FILE` | Write the [imports](lyren/build/next.md#missing-imports) that a file lacks |
 | `lyr expand FILE` | Show what its [macros and operators](lyren/elaborate/expansions.md) stand for |
+| `lyr complete LINE COLUMN FILE` | Show the [names in scope](lyren/lsp/completion.md) that a name may become |
 | `lyr new NAME` | Start a [project](lyren/build/README.md#native-binaries-in-new-projects) |
 | `lyr editor setup` | Connect [your editor](lyren/editors/README.md) |
 

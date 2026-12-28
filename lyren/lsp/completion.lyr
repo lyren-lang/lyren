@@ -1,0 +1,309 @@
+// What the name in front of the cursor may become: each local and each declaration in
+// scope there that starts with the letters already written, and then the words of the
+// prelude. The walk of the group filter has the locals of a place in scope when it
+// meets a name, so it keeps them for the name at the cursor. A name that introduces
+// something, and the label or member of a record, becomes none of these.
+//
+// Request C of the editor holds the encoded ID, the byte offset of the cursor and a
+// number of steps, each after a tab. Request N of lyr complete has no ID. Each name
+// that is looked at takes a step. An answer that ran out of them says so, and then an
+// editor asks again behind the next letter. Nobody else reads an answer, so a source
+// means the same whether it was whole or not.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(alloc, bytes, get, size)
+
+// Behind the words of the occurrences stand the offset of the cursor, or zero if nobody
+// asks for a completion, how many locals are in scope there, whether the answer has a
+// name yet, and the names of these locals from the innermost one on.
+let completion_base : u32 := occurrence_base + occurrence_label * 4
+
+let completion_locals : u32 := completion_base + 12
+
+let completion_size : u32 := 12 + elaborate_binding_limit * 4
+
+let completion_result : bytes -> u32 -> u32 -> u32 :=
+  | b request left -> (
+    let (cursor, behind) := read_number left 0;
+    let (steps, rest)    := read_number behind 0;
+    let _     := drain rest;
+    let root  := load_tree b;
+    let e     := alloc elaborate_shared;
+    let g     := alloc (completion_base + completion_size);
+    let _     := store_word g completion_base cursor;
+    let known := match true with
+      | _ when root = 0                 -> false
+      | _ when cursor = 0               -> false
+      | _ when source_length b < cursor -> false
+      | _                               -> read_names b e g root;
+    let written := match known with
+      | true  -> name_before g cursor (cursor - 1)
+      | false -> no_name;
+    match written with
+      | no_name -> say_no_candidates request
+      | name_at start -> (
+        let _     := say_opening request;
+        let whole := offer b e g request start cursor 0 steps;
+        say_closing request whole
+      )
+  )
+
+// The name that ends at the cursor or holds it, unless it introduces something.
+let name_before : bytes -> u32 -> u32 -> found_name :=
+  | g cursor i -> (
+    let length := length_at g i;
+    match true with
+      | _ when 0 < length -> match cursor < i + length + 1 with
+        | false -> no_name
+        | true  -> match introduces g i with
+          | true  -> no_name
+          | false -> name_at i
+      | _ when i = 0 -> no_name
+      | _            -> name_before g cursor (i - 1)
+  )
+
+// Keep the locals in scope at the name in front of the cursor. The filter hangs the
+// parts of a signature below each clause, too, so a local that stands behind the name
+// is none.
+let keep_scope : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e g name -> (
+    let cursor := load_word g completion_base;
+    let start  := node_start b name;
+    match start < cursor with
+      | false -> 0
+      | true  -> match node_end b name < cursor with
+        | true  -> 0
+        | false -> (
+          let _ := store_word g (completion_base + 4) 0;
+          keep_locals b e g start (binding_count e)
+        )
+  )
+
+let keep_locals : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e g start left -> match scope_floor e < left with
+    | false -> 0
+    | true  -> (
+      let local := binding_name e (left - 1);
+      let _     := match node_start b local < start with
+        | true  -> keep_candidate g local
+        | false -> 0;
+      keep_locals b e g start (left - 1)
+    )
+
+let keep_candidate : bytes -> u32 -> u32 :=
+  | g local -> (
+    let count := load_word g (completion_base + 4);
+    let _     := store_word g (completion_locals + count * 4) local;
+    store_word g (completion_base + 4) (count + 1)
+  )
+
+// Say the names from candidate i on, with a step for each, and whether these were all.
+let offer : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e g request start cursor i steps -> (
+    let locals := load_word g (completion_base + 4);
+    let name   := candidate_name e g locals i;
+    match true with
+      | _ when i = locals + declaration_count e ->
+        offer_words b e g request start cursor 0 (core_row 0) steps
+      | _ when steps = 0 -> false
+      | _ -> (
+        let _ := match offered b e g name start cursor i with
+          | true  -> match i < locals with
+            | true  -> say_candidate b g request name candidate_local
+            | false -> say_candidate b g request name (form_of g (i - locals))
+          | false -> 0;
+        offer b e g request start cursor (i + 1) (steps - 1)
+      )
+  )
+
+let candidate_name : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e g locals i -> match i < locals with
+    | true  -> load_word g (completion_locals + i * 4)
+    | false -> declaration_name e (i - locals)
+
+// Whether a name is written in the source, starts with the letters from start to the
+// cursor and is hidden by none before it.
+let offered : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e g name start cursor i -> (
+    let from   := node_start b name;
+    let length := node_end b name - from;
+    let typed  := cursor - start;
+    match true with
+      | _ when length < typed  -> false
+      | _ when wildcard b name -> false
+      | _ when opposite (same_source b from start typed 0)     -> false
+      | _ when opposite (spells_name b from (node_end b name)) -> false
+      | _ -> opposite (hidden_before b e g (spelling b e name) i)
+  )
+
+let hidden_before : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e g row i -> match i with
+    | 0 -> false
+    | _ -> (
+      let inner := candidate_name e g (load_word g (completion_base + 4)) (i - 1);
+      match spelling b e inner = row with
+        | true  -> true
+        | false -> hidden_before b e g row (i - 1)
+    )
+
+// Say the words of the prelude. A row of core_words.lyr has the name of a module and
+// then its words, each with a space behind it, and there is no empty row.
+let offer_words :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bytes -> u32 -> bool :=
+  | b e g request start cursor module row steps -> match size row with
+    | 0 -> true
+    | _ -> (
+      let first := word_end row 0 + 1;
+      match offer_row b e g request start cursor row first steps with
+        | 0    -> false
+        | left -> (
+          let next := module + 1;
+          offer_words b e g request start cursor next (core_row next) left
+        )
+    )
+
+// The steps that are left behind a row, or zero if they ran out.
+let offer_row :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | b e g request start cursor row at steps -> match size row - at with
+    | 0                -> steps
+    | _ when steps = 0 -> 0
+    | _ -> (
+      let end := word_end row at;
+      let _   := match word_offered b e g row at (end - at) start cursor with
+        | true  -> say_word g request row at end
+        | false -> 0;
+      offer_row b e g request start cursor row (end + 1) (steps - 1)
+    )
+
+let word_end : bytes -> u32 -> u32 :=
+  | row at -> match get (row, at) with
+    | 32 -> at
+    | _  -> word_end row (at + 1)
+
+// Whether a word starts with the letters from start to the cursor, and no name in scope
+// hides it.
+let word_offered :
+  bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e g row at length start cursor -> match true with
+    | _ when length < cursor - start -> false
+    | _ when opposite (typed_part b row at start cursor) -> false
+    | _ -> (
+      let locals := load_word g (completion_base + 4);
+      opposite (hides_word b e g row at (locals + declaration_count e))
+    )
+
+let typed_part : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b row at start cursor -> match start < cursor with
+    | false -> true
+    | true  -> match get (row, at) = source_byte b start with
+      | true  -> typed_part b row (at + 1) (start + 1) cursor
+      | false -> false
+
+let hides_word : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e g row at i -> match i with
+    | 0 -> false
+    | _ -> (
+      let name := candidate_name e g (load_word g (completion_base + 4)) (i - 1);
+      match spells_part b name row at with
+        | true  -> true
+        | false -> hides_word b e g row at (i - 1)
+    )
+
+// The kind of a local, beside the forms of the declarations.
+let candidate_local : u32 := 255
+
+// The editor gets a list in the terms of LSP and lyr complete a line for each name.
+let say_no_candidates : u32 -> u32 :=
+  | request -> match request with
+    | 67 -> say_text "null" 0
+    | _  -> 0
+
+let say_opening : u32 -> u32 :=
+  | request -> match request with
+    | 67 -> say_text "{\"items\":[" 0
+    | _  -> 0
+
+// The last byte that lyr complete gets says whether the lines before it are all.
+let say_closing : u32 -> bool -> u32 :=
+  | request whole -> match request with
+    | 67 -> (
+      let _ := say_text "],\"isIncomplete\":" 0;
+      let _ := match whole with
+        | true  -> say_text "false" 0
+        | false -> say_text "true"  0;
+      write 125
+    )
+    | _  -> match whole with
+      | true  -> write 46
+      | false -> write 43
+
+let say_candidate : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b g request name kind -> (
+    let (word, code) := candidate_kind kind;
+    let _ := say_head g request;
+    let _ := say_source b (node_start b name) (node_end b name);
+    say_tail request word code
+  )
+
+let say_word : bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | g request row at end -> (
+    let _ := say_head g request;
+    let _ := say_row row at end;
+    say_tail request "word" 14
+  )
+
+let say_head : bytes -> u32 -> u32 :=
+  | g request -> match request with
+    | 67 -> (
+      let _ := match load_word g (completion_base + 8) with
+        | 0 -> store_word g (completion_base + 8) 1
+        | _ -> write 44;
+      say_text "{\"label\":\"" 0
+    )
+    | _  -> 0
+
+let say_tail : u32 -> bytes -> u32 -> u32 :=
+  | request word code -> match request with
+    | 67 -> (
+      let _ := say_text "\",\"kind\":" 0;
+      let _ := say_decimal code;
+      write 125
+    )
+    | _  -> (
+      let _ := write 32;
+      let _ := say_text word 0;
+      write 10
+    )
+
+// A name has no byte that JSON escapes.
+let say_source : bytes -> u32 -> u32 -> u32 :=
+  | b i end -> match i with
+    | _ when i = end -> 0
+    | _ -> (
+      let _ := write (source_byte b i);
+      say_source b (i + 1) end
+    )
+
+let say_row : bytes -> u32 -> u32 -> u32 :=
+  | row at end -> match at with
+    | _ when at = end -> 0
+    | _ -> (
+      let _ := write (get (row, at));
+      say_row row (at + 1) end
+    )
+
+// What a person reads, and CompletionItemKind of LSP: Variable, Function, EnumMember,
+// Reference, Class and Constant. A word of the prelude is a Keyword, 14.
+let candidate_kind : u32 -> (bytes, u32) :=
+  | kind -> match kind with
+    | 255 -> ("local", 6)
+    | 1   -> ("function", 3)
+    | 3   -> ("constructor", 20)
+    | 7   -> ("import", 18)
+    | 2   -> ("type", 7)
+    | 4   -> ("type", 7)
+    | 5   -> ("type", 7)
+    | 6   -> ("type", 7)
+    | _   -> ("value", 21)

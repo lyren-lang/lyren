@@ -125,7 +125,8 @@ across compaction and closing.
 For `lsp_names_tests`, append `client.lyr`, `documents.lyr`, `next_client.lyr` and
 [names.lyr](../../../tests/compiler/lsp/names.lyr) to another copy of the prefix. It
 asks for definitions, references and highlights of locals, declarations, operations,
-imports and signatures, and at places that have none.
+imports and signatures, and at places that have none. It completes names, too, also in a
+document that has more of them than an answer looks at.
 
 For `lsp_types_tests`, append `client.lyr`, `documents.lyr`, `next_client.lyr`,
 `next_hover.lyr` and [pattern_types.lyr](../../../tests/compiler/lsp/pattern_types.lyr) to
