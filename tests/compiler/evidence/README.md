@@ -474,6 +474,7 @@ last line:
 | `reject/group` | E38 at the law of an inverse with its factors in the same order |
 | `reject/primes` | E38 at a prime below each number |
 | `reject/irrational` | E38 at √2 without the condition that the denominator is at least 1 |
+| `reject/factors` | E38 at a permutation of any two lists with one product, whose numbers need not be prime |
 | `reject/propositions` | E38 at `refl` for any two paths with the same ends |
 | `reject/excluded_middle` | E38 at a proof by contradiction for a type that is no proposition |
 | `reject/small` | E38 at the intersection of a set of sets in the universe of these sets |

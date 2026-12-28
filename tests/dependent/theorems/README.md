@@ -10,6 +10,7 @@ no translations. A comment gives the name in Lean where there is one.
 | [group.lyr](group.lyr) | path.lyr | Laws of a group in any universe, up to `(a * b)⁻¹ = b⁻¹ * a⁻¹` |
 | [primes.lyr](primes.lyr) | numbers.lyr | Above every number stands a prime |
 | [irrational.lyr](irrational.lyr) | primes.lyr | A prime that divides a product divides a factor (Euclid), so the square of a fraction is no prime and √2 is irrational |
+| [factors.lyr](factors.lyr) | irrational.lyr | Each number above 0 is the product of a list of primes, and any two such lists are permutations of each other |
 | [propositions.lyr](propositions.lyr) | path.lyr | A proposition is a set, and two that follow from each other are equal |
 | [excluded_middle.lyr](excluded_middle.lyr) | propositions.lyr | Proof by contradiction, with excluded middle as an input |
 | [small.lyr](small.lyr) | excluded_middle.lyr | With that input, each proposition of `type 1` has an equivalent one in `type 0` |
