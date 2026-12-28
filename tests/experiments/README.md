@@ -380,6 +380,14 @@ Batch B sends all 512 triples from 0 through 7 to both replays.
 [The runner](run/replays.lyr) checks each pair of verdicts against the
 two coefficient conditions before counting. Both accept 252 steps and
 refuse 260 with `51`. Of those refused, 114 claims hold by the lemma and
-146 fail at `x = m`. Only the individual examples go to the adapter.
+146 fail at `x = m`. For each refusal the runner writes a declaration in
+`decisions.lyr`. A proof applies `sufficient` to the closed inequality.
+A refutation applies `necessary` to a hypothetical proof to derive
+`1 ≤ 0`. The dependent checker accepts all 260 together. Changing the
+proof for C242 to C252 fails E37. Changing the refutation for C252 to
+C242 fails E38.
+
+Only the individual examples go to the adapter. The generated proofs
+use the comparison lemma separately and leave both replays unchanged.
 The lemmas cover these natural comparisons. Parser correctness, scope
 handling and completeness for arbitrary certificates remain open.
