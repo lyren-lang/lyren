@@ -8,10 +8,11 @@
 // early.lyr comes first. It empties the table and puts the literals of loops there,
 // which it has moved to the end of a block in front of them.
 //
-// The other literal lives longer for that. Values over a call would need the registers that
-// a function has to save, so a function that calls or uses a stream stays as it is, and only so
-// many literals are shared in one function. A call right in front of a `trap` does not count,
-// since nothing is read after it. A lifted program reports a failure like that.
+// The other literal lives longer for that, and only so many are shared in one function. A
+// value over a call or a stream needs a register that the function has to save, which takes
+// two instructions. So a function with one first counts what each literal would save, and
+// shares only those that save more. A call right in front of a `trap` does not count, since
+// nothing is read after it. A lifted program reports a failure like that.
 //
 // The notes stand where only x86-64 has something else, see tables.lyr.
 let env.core.bool.(bool, false, true)
@@ -40,13 +41,33 @@ let shared := tables.rooms
 
 let count  := shared + 4 * most_shared
 
+// How many instructions the uses of each shared literal would save, in two bytes each,
+// behind the count of behind.lyr.
+let gains := shared + 24
+
+// What saving and restoring a register takes.
+let saving := 2
+
+// A leaf shares at once. Another walk counts and then shares what pays.
+let at_once  := 0
+
+let counting := 1
+
+let paid     := 2
+
 let {pub} function : bytes -> u32 -> u32 :=
-  | b reached -> match is_leaf b reached with
-    | true  -> (
-      let _ := cells.load b places.value_count |> constants.forget b;
-      blocks b reached 0
-    )
-    | false -> 0
+  | b reached -> (
+    let _ := cells.load b places.value_count |> constants.forget b;
+    match is_leaf b reached with
+      | true  -> blocks b reached at_once 0
+      | false -> (
+        let first := cells.load b count;
+        let _     := cells.clear b gains (gains + 2 * most_shared);
+        let _     := blocks b reached counting 0;
+        let _     := cells.store b count first;
+        blocks b reached paid 0
+      )
+  )
 
 // Forget the literals of the function before this one.
 let {pub} begin : bytes -> u32 :=
@@ -107,21 +128,21 @@ let {pub} calls_in : bytes -> u32 -> u32 -> u32 :=
       | 71 -> 1
       | _  -> calls_in b (code.after b at) stop
 
-let blocks : bytes -> u32 -> u32 -> u32 :=
-  | b reached k -> match k with
+let blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached mode k -> match k with
     | _ when k = reached -> 0
     | _ -> (
       let n    := flow.nth b reached k;
       let list := flow.start b n;
       let v    := flow.first_value b n + cells.load b list;
-      let _    := body b n (code.after_list b list) (flow.ending b n) v;
-      blocks b reached (k + 1)
+      let _    := body b n mode (code.after_list b list) (flow.ending b n) v;
+      blocks b reached mode (k + 1)
     )
 
 // A block comes behind those that dominate it, so each literal is known before its
 // uses, apart from those of early.lyr at the end of a block.
-let body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b n at stop v -> match at with
+let body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n mode at stop v -> match at with
     | _ when at = stop -> 0
     | _ -> (
       let op := code.operation b at;
@@ -132,20 +153,20 @@ let body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
           | forms.first   -> 0
           | forms.second  -> 0
           | forms.neither -> (
-            let _ := operand b n (at + 2);
-            operand b n (at + 4)
+            let _ := operand b n mode (at + 2);
+            operand b n mode (at + 4)
           );
-      body b n (code.after b at) stop (v + code.defined b at)
+      body b n mode (code.after b at) stop (v + code.defined b at)
     )
 
-let operand : bytes -> u32 -> u32 -> u32 :=
-  | b n place -> (
+let operand : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n mode place -> (
     let v := cells.load b place;
     match constants.is_known b v with
       | false -> 0
       | true  -> match is_large (constants.low b v) (constants.high b v) with
         | false -> 0
-        | true  -> find b n place v 0
+        | true  -> find b n mode place v 0
     )
 
 // Whether a literal takes more than one instruction. An i32 has 0 for its upper half,
@@ -159,8 +180,8 @@ let {pub} is_equal : bytes -> u32 -> u32 -> bool :=
     | true  -> constants.high b v = constants.high b w
     | false -> false
 
-let find : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b n place v k -> match k with
+let find : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n mode place v k -> match k with
     | _ when k = cells.load b count -> match k with
       | _ when k = most_shared -> 0
       | _                      -> keep b v n
@@ -168,9 +189,23 @@ let find : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let w    := cells.load b (shared + 4 * k);
       let from := cells.load b (shared + 4 * k + 2);
       match reads b n v w from with
-        | true  -> cells.store b place w
-        | false -> find b n place v (k + 1)
+        | true  -> share b mode place v w k
+        | false -> find b n mode place v (k + 1)
     )
+
+// The second walk keeps the same literals as the first, since it finds the same ones.
+let share : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b mode place v w k -> (
+    let gain := gains + 2 * k;
+    match mode with
+      | _ when mode = at_once  -> cells.store b place w
+      | _ when mode = counting -> (
+        let price := encoder.price (constants.low b v) (constants.high b v);
+        cells.store b gain (cells.load b gain + price)
+      )
+      | _ when saving < cells.load b gain -> cells.store b place w
+      | _                                 -> 0
+  )
 
 // Whether an operand of block n with the literal v can read w of block `from` instead.
 // One that early.lyr moved to the end of a block is not known yet while that block is
