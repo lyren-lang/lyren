@@ -473,6 +473,7 @@ last line:
 | `reject/logic` | E38 at a path between functions that agree at one input |
 | `reject/group` | E38 at the law of an inverse with its factors in the same order |
 | `reject/primes` | E38 at a prime below each number |
+| `reject/pigeonhole` | E38 at two numbers with one image under a function between sets that may have the same size |
 | `reject/irrational` | E38 at √2 without the condition that the denominator is at least 1 |
 | `reject/factors` | E38 at a permutation of any two lists with one product, whose numbers need not be prime |
 | `reject/fermat` | E38 at a ^ p = a modulo p for a p that is at least 2 but need not be prime |

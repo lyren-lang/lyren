@@ -9,6 +9,7 @@ no translations. A comment gives the name in Lean where there is one.
 | [logic.lyr](logic.lyr) | path.lyr | Functions with equal values are equal, and no map from a type reaches each of its sets (Cantor) |
 | [group.lyr](group.lyr) | path.lyr | Laws of a group in any universe, up to `(a * b)⁻¹ = b⁻¹ * a⁻¹` |
 | [primes.lyr](primes.lyr) | numbers.lyr | Above every number stands a prime |
+| [pigeonhole.lyr](pigeonhole.lyr) | primes.lyr | A function from the numbers below n to those below m takes two of them to the same one if `m < n` (pigeonhole principle), so these sets are equal only if `m = n` |
 | [irrational.lyr](irrational.lyr) | primes.lyr | A prime that divides a product divides a factor (Euclid), so the square of a fraction is no prime and √2 is irrational |
 | [factors.lyr](factors.lyr) | irrational.lyr | Each number above 0 is the product of a list of primes, and any two such lists are permutations of each other |
 | [fermat.lyr](fermat.lyr) | irrational.lyr | A prime p divides `a ^ p - a`, and `a ^ (p - 1) - 1` if it does not divide a (Fermat), by the binomial theorem for `(a + 1) ^ n` |
@@ -39,6 +40,9 @@ puts a false claim from [reject](reject/), which must fail in its last line.
   and `n` with `1 ≤ n` that `m * m` is not `p * (n * n)` for a prime `p`.
 - **Remainders.** fermat.lyr has no integers modulo `p`. It says that `a ^ p` is
   `a + p * q` for some `q`, and that `a ^ (p - 1)` is `1 + p * q` for another one.
+- **Finite sets.** `fin n` is a number with a proof that it is below `n`. Two such proofs
+  convert, but the checker does not convert an assumed `i` of `fin n` to `(i.0, l)` for a
+  proof `l` other than `i.1`. So lemmas of pigeonhole.lyr take the two apart.
 - **Universes.** A statement about all sets of a type lives one universe above them. Take
   a family with an index where that is enough, or excluded middle as in small.lyr.
 - **Axioms.** There are none. A classical theorem takes `excluded_middle u` as an input,
