@@ -1,0 +1,137 @@
+// Products and quotients with a shorter form in Coda.
+//
+// The source has no word for the upper half of the product of two u64, and writes it as
+// `u64 (u128 a * u128 b >> 64)`. Coda has one instruction, and this filter has no other use
+// for a u128, whose values take two words each.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let word_u128    := 39
+
+let high_factors := (
+  | factors (u32, u32)
+  | no_factors
+)
+
+// The two factors in an argument of `u64` that has this form.
+let find_high_factors : bytes -> bytes -> u32 -> high_factors :=
+  | b e argument -> (
+    let (product, count) := infix_operands b (unwrapped b argument) 21;
+    match product with
+      | 0 -> no_factors
+      | _ -> match is_sixty_four b count with
+        | false -> no_factors
+        | true  -> factors_of b e product
+  )
+
+let factors_of : bytes -> bytes -> u32 -> high_factors :=
+  | b e product -> (
+    let (left, right) := infix_operands b product 42;
+    match left with
+      | 0 -> no_factors
+      | _ -> (
+        let x := widened_word b e left;
+        let y := widened_word b e right;
+        match x with
+          | 0 -> no_factors
+          | _ -> match y with
+            | 0 -> no_factors
+            | _ -> factors (x, y)
+      )
+  )
+
+// Both sides of an operator, or 0 for another form.
+let infix_operands : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b node operator -> match node_kind b node = tree_infix with
+    | false -> (0, 0)
+    | true  -> match node_detail b node = operator with
+      | false -> (0, 0)
+      | true  -> (
+        let left := first_child b node;
+        (unwrapped b left, unwrapped b (next_sibling b left))
+      )
+
+let is_sixty_four : bytes -> u32 -> bool :=
+  | b node -> small_number b node = 64
+
+// The number that the source spells out here, or 0 for any other form and from 2^32 on.
+let small_number : bytes -> u32 -> u32 :=
+  | b node -> match node_kind b node = tree_number with
+    | false -> 0
+    | true  -> (
+      let (ok, low, high) := coda_parse_numeral b node;
+      match ok with
+        | false -> 0
+        | true  -> match high with
+          | 0 -> low
+          | _ -> 0
+    )
+
+// The argument of a `u128` that is a u64, or 0.
+let widened_word : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> match node_kind b node = tree_apply with
+    | false -> 0
+    | true  -> (
+      let head := first_child b node;
+      let arg  := next_sibling b head;
+      match true with
+        | _ when arg = 0                -> 0
+        | _ when 0 < next_sibling b arg -> 0
+        | _ when numeral_node b (unwrapped b arg) -> 0
+        | _ when coda_prelude_code b e head = word_u128 -> (
+          let own := coda_unloan e (coda_node_type b e arg);
+          match type_kind e own = type_u64 with
+            | true  -> arg
+            | false -> 0
+        )
+        | _                                             -> 0
+    )
+
+let lower_high_product : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f left right at -> (
+    let x := lower_scalar b e f left  at;
+    let y := lower_scalar b e f right at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> ir_vlist_one e f (emit_binary e f op_mul_high x y at) at
+  )
+
+// The k of a divisor 2^k that the source spells out, plus one, if the type has a sign. The
+// quotient of `div` is rounded down, as a shift does, and `mod` keeps the lowest bits. Any
+// other divisor gives 0. One of a type without a sign becomes a shift in Coda itself.
+let power_of_divisor : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e right ty -> match coda_int_signed e ty with
+    | false -> 0
+    | true  -> power_of_word (small_number b (unwrapped b right)) 1
+
+// Behind n - 1 halvings of a number, the count for the whole one, or 0 if it is no power.
+let power_of_word : u32 -> u32 -> u32 :=
+  | x n -> match x with
+    | 0 -> 0
+    | 1 -> n
+    | _ -> match x % 2 with
+      | 1 -> 0
+      | _ -> power_of_word (x / 2) (n + 1)
+
+// 1 is `div` here, 2 `mod`, and 3 and 4 the two that round to zero.
+let lower_floor_power :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f divides vx vy power ty at -> (
+    let wide := coda_is_wide e ty;
+    match divides with
+      | 1 -> (
+        let by := match wide with
+          | true  -> emit_const64 e f power 0 at
+          | false -> emit_const32 e f power at;
+        ir_vlist_one e f (emit_binary e f op_shr_s vx by at) at
+      )
+      | 2 -> (
+        let mask := coda_pow2 power - 1;
+        let low  := match wide with
+          | true  -> emit_const64 e f mask 0 at
+          | false -> emit_const32 e f mask at;
+        ir_vlist_one e f (emit_binary e f op_and vx low at) at
+      )
+      | _ -> lower_divide e f divides vx vy ty at
+  )
