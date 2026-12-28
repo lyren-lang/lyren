@@ -1,0 +1,166 @@
+// How a suite of Coda assembles a text, starts a tool with a request in front of a module,
+// and gives a module a `main`. modules.lyr has the modules that several suites share. The
+// suite of next_coda makes its own and does without that file.
+let env.core.bool.(false)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, size)
+
+// `wrap` reads and writes the text of a module.
+let module_as_program : bytes -> bytes -> bytes -> bytes :=
+  | dir from request -> (
+    let command := command_of request;
+    let rest    := slice command (find command 32 0) (size command);
+    let text    := append_bytes dir "plain.coda";
+    let _       := run dir (append_bytes dir "dis") from text 0;
+    let whole   := with_request dir (append_bytes "1" rest) text;
+    let program := append_bytes dir "program.coda";
+    let _       := run dir (append_bytes dir "wrap") whole program 0;
+    wire_of dir "program.cw" program
+  )
+
+// Assemble a text. `roomy` checks the module, and `loose` does not. So a wrong module gets
+// as far as the tool that has to refuse it.
+let wire_of : bytes -> bytes -> bytes -> bytes :=
+  | dir leaf text -> (
+    let module := append_bytes dir leaf;
+    let error  := append_bytes dir "stderr";
+    let pid := spawn (arg (append_bytes dir "roomy", no_args)) text module error false;
+    let _   := match wait_process pid with
+      | failed _   -> fail text
+      | signaled _ -> fail text
+      | exited n   -> match n with
+        | 0 -> 0
+        | _ -> run dir (append_bytes dir "loose") text module 0;
+    module
+  )
+
+// The tools that make a program of a run, see module_as_program.
+let build_wrap : bytes -> u32 :=
+  | dir -> (
+    let _ := build_texts dir;
+    build_wide dir "tests/compiler/coda/machine/wrap.lyr" "wrap"
+  )
+
+// The tools that turn a module from one form into another, see wire_of and with_edit.
+let build_texts : bytes -> u32 :=
+  | dir -> (
+    let _ := build_graph dir "dis";
+    let _ := build_wide dir (graph_file "roomy.lyr") "roomy";
+    build_loose dir
+  )
+
+let graph_file : bytes -> bytes :=
+  | leaf -> append_bytes "tests/compiler/coda/graph/" leaf
+
+// Only the check finds the signature behind a reference. So `loose` takes the number of
+// names in front of such a call for its results. It also writes a module that is too much
+// work for the other tools, since they have to say so themselves.
+let build_loose : bytes -> u32 :=
+  | dir -> (
+    let check  := "owned_check.module b left";
+    let _      := write_edited dir "roomy.lyr" check "left" "unchecked";
+    let most   := "most_work := 1900000";
+    let _      := write_edited dir "unchecked.lyr" most "most_work := 2600000" "ample";
+    let settle := "asm.settle b;";
+    let _      := write_edited dir "ample.lyr" settle "0;" "unsettled";
+    let known  := "signature b at |> signatures.results b |> cells.load b";
+    let unit   := write_edited dir "unsettled.lyr" known "get (b, at + 1)" "loose";
+    let _      := compile_wide dir unit "loose";
+    0
+  )
+
+// A tool of coda/graph, whose last file is LEAF_main.lyr. The interpreter is too long for
+// C0 with its own limits.
+let build_graph : bytes -> bytes -> u32 :=
+  | dir leaf -> (
+    let file := append_bytes leaf "_main.lyr";
+    build_wide dir (append_bytes "coda/graph/" file) leaf
+  )
+
+// Run all passes and return the path of the new module. A large module takes several
+// requests, and each answer but the last is the next request.
+let through_passes : bytes -> bytes -> bytes :=
+  | dir input -> (
+    let calls := "some inline inline loop given unread wholes halt spare embed ";
+    let first := "move uncalled line inputs fold share pure thread ranges loads hoist ";
+    let again := "line inputs fold share pure ranges loads hoist ahead seek assured ";
+    let last  := "dead frames fold once line checks gather dead charges uncalled rank";
+    let words := append_bytes again last |> append_bytes first |> append_bytes calls;
+    let _     := optimized dir "optimize" words input "new.cw";
+    let new   := append_bytes dir "new.cw";
+    let _     := passes_left dir new;
+    new
+  )
+
+let passes_left : bytes -> bytes -> u32 :=
+  | dir new -> match first_byte new with
+    | 67 -> 0
+    | _  -> (
+      let rest := append_bytes dir "rest";
+      let fd   := checked (open_file rest 577 384) rest;
+      let _    := source_part fd (alloc 4096) new;
+      let _    := checked (host_close fd) rest;
+      let _    := run dir (append_bytes dir "optimize") rest new 0;
+      passes_left dir new
+    )
+
+let first_byte : bytes -> u32 :=
+  | path -> (
+    let fd := checked (open_file path 0 0) path;
+    let b  := alloc 1;
+    let n  := checked (host_read (fd, 0, 1, b)) path;
+    let _  := checked (host_close fd) path;
+    let _  := require (n = 1) path;
+    get (b, 0)
+  )
+
+let optimized : bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
+  | dir tool request input leaf -> (
+    let whole := with_request dir request input;
+    run dir (append_bytes dir tool) whole (append_bytes dir leaf) 0
+  )
+
+// Write a file with the request, then the module, whose text is too long to
+// keep in this small arena, and then what the program reads. Return its path.
+let with_request : bytes -> bytes -> bytes -> bytes :=
+  | dir request input -> (
+    let path := append_bytes dir "request";
+    let line := append_bytes (command_of request) "\n";
+    let text := behind request 60;
+    let fd   := checked (open_file path 577 384) path;
+    let _    := write_part fd line 0 (size line);
+    let _    := source_part fd (alloc 4096) input;
+    let _    := write_part fd text 0 (size text);
+    let _    := checked (host_close fd) path;
+    path
+  )
+
+// The text behind a mark, up to the next mark or the end.
+let behind : bytes -> u32 -> bytes :=
+  | request mark -> (
+    let from := find request mark 0;
+    match from with
+      | _ when from = size request -> alloc 0
+      | _ -> (
+        let text := slice request (from + 2) (size request);
+        let stop := find text 62 0;
+        match stop with
+          | _ when stop = size text -> text
+          | _                       -> slice text 0 (stop - 1)
+      )
+  )
+
+// A request in a table can end with `< TEXT` for what the program reads, and
+// then with `> TEXT` for what it writes. This is the part before them.
+let command_of : bytes -> bytes :=
+  | request -> (
+    let stop := find (slice request 0 (find request 60 0)) 62 0;
+    match stop with
+      | _ when stop = size request -> request
+      | _                          -> slice request 0 (stop - 1)
+  )
+
+// Leave the module in DIR/case.wasm.
+let compiled : bytes -> bytes -> u32 :=
+  | dir input ->
+    run dir (append_bytes dir "compile") input (append_bytes dir "case.wasm") 0
