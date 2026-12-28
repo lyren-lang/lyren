@@ -95,6 +95,9 @@ these instructions.
 - Read-modify-write and compare-and-swap run constrained `lr.w.aqrl`/`sc.w.aqrl` or
   `lr.d.aqrl`/`sc.d.aqrl` loops. Subword forms (`i8` and `i16`) update their byte lane
   inside the enclosing aligned 32-bit word.
+- For `min` and `max` a branch goes over one move in the loop, which
+  [changes.lyr](../../machine/flagless/changes.lyr) writes for this target and loongarch64. A
+  narrow input goes to the upper end of its register before the loop, and the old word in it.
 - Registers borrowed for a loop are saved in the unused words of `bank.entry` before the
   loop and restored behind it, so no memory access happens between `lr` and `sc` and no
   float instruction is required.

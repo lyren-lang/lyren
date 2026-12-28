@@ -226,6 +226,9 @@ before they begin:
 
 - `count` changes ten words 20000 times in each process, one with each operation and some with
   a loop of `atomic_cas`. It writes a 1 for each word that has the right number at the end.
+- `choose` adds to four words, one of each width. Behind each sum a `min` or `max` takes the
+  word that is there, since the other one is the smallest or the largest of all. A form that
+  writes this word back without the exchange loses a sum of the other process.
 - `swap` and `trade` take a lock with `atomic_cas` or `xchg`, and count with plain accesses
   behind it.
 - `fence_turn` and `wait_turn` do so with the lock of Peterson, which reads and writes only.

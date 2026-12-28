@@ -283,6 +283,7 @@ again: ldaxr w0, [x15]
 
 - Base address goes in `x15` (no offset mode); [atomics.lyr](atomics.lyr) borrows 1–2 extra registers if needed, stashing them via `fmov` in `v30`/`v31`.
 - No other memory accesses occur inside the loop; literals materialize in `stlxr`'s status register.
+- `min` and `max` have a `cmp` and a `csel` in the loop. For a signed one `sxtb` or `sxth` extends the old word first, and `cmp` does so with the input.
 - 1-/2-byte CAS masks expected values; `tst` checks alignment after any bounds check.
 
 ## Calls and frames

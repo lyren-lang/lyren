@@ -17,9 +17,9 @@ let env.package.graph.escape
 
 let env.package.graph.slots
 
-// The form at PLACE, whose operands have locals. One result stays on the stack. If there are
-// two, they go to their homes, and the first is the one of VALUE. LIMIT is that of
-// operands.lyr.
+// The form at PLACE, whose operands have locals. One result stays on the stack, unless
+// operands.lyr says that the form sets its results. Then they go to their homes, and the
+// first is the one of VALUE. LIMIT is that of operands.lyr.
 let {pub} operation : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b place value limit at -> (
     let op    := code.operation b place;
@@ -33,9 +33,7 @@ let {pub} operation : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
           |> input  b place 1
           |> access b 23 terms
       | 67 ->
-        address b place limit at
-          |> input  b place 1
-          |> access b (change terms) terms
+        address b place limit at |> change b place value terms
       | 68 ->
         address b place limit at
           |> expected    b place terms
@@ -89,9 +87,21 @@ let access : bytes -> u32 -> u32 -> u32 -> u32 :=
 let prefixed : bytes -> u32 -> u32 -> u32 :=
   | b op at -> binary.byte b 254 at |> binary.byte b op
 
+// The address is on the stack.
+let change : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b place value terms at -> match orders.change_of terms with
+    | orders.exchanges_words    -> at_once b place terms at
+    | orders.computes_word _    -> at_once b place terms at
+    | orders.chooses_word  what -> choose b place value terms what at
+
+let at_once : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b place terms at ->
+    input b place 1 at |> access b (first_for terms) terms
+
 // The first of the seven instructions for what a read-modify-write computes. The numbers
-// are those of add, sub, and, or and xor among the operations on two words.
-let change : u32 -> u32 :=
+// are those of add, sub, and, or and xor among the operations on two words. There is none
+// for the smaller or the larger word.
+let first_for : u32 -> u32 :=
   | terms -> match orders.operation terms with
     | 0 -> 65
     | 1 -> 30
@@ -99,6 +109,52 @@ let change : u32 -> u32 :=
     | 8 -> 44
     | 9 -> 51
     | _ -> 58
+
+// Read the word, and then write the one that is wanted if the same word is still there.
+// Begin again with the word that is there if it is another one.
+let choose : bytes -> u32 -> u32 -> u32 -> orders.choice -> u32 -> u32 :=
+  | b place value terms what at ->
+    access b 16 terms at
+      |> slots.keep  b value
+      |> binary.byte b 3
+      |> binary.byte b 64
+      |> slots.fetch b value
+      |> input       b place 0
+      |> slots.fetch b value
+      |> slots.fetch b value
+      |> input       b place 1
+      |> stays       b place value terms what
+      |> binary.byte b 27
+      |> access      b 72 terms
+      |> slots.keep  b value
+      |> slots.fetch b value
+      |> binary.byte b (71 + 11 * orders.type terms)
+      |> binary.byte b 13
+      |> binary.byte b 0
+      |> binary.byte b 11
+
+// Whether the old word is the one that is wanted. Only the bits of the width count.
+let stays : bytes -> u32 -> u32 -> u32 -> orders.choice -> u32 -> u32 :=
+  | b place value terms what at -> (
+    let compares := match what with
+      | orders.smaller_s -> 72
+      | orders.smaller_u -> 73
+      | orders.larger_s  -> 74
+      | orders.larger_u  -> 75;
+    slots.fetch b value at
+      |> raised b terms
+      |> input  b place 1
+      |> raised b terms
+      |> binary.byte b (compares + 11 * orders.type terms)
+  )
+
+let raised : bytes -> u32 -> u32 -> u32 :=
+  | b terms at -> match orders.width terms with
+    | _ when 1 < orders.width terms -> at
+    | _ ->
+      binary.byte b 65 at
+        |> binary.signed b (orders.gap 32 terms) 0
+        |> binary.byte   b 116
 
 // The word that a compare-and-swap looks for. Only the bits of the width count.
 let expected : bytes -> u32 -> u32 -> u32 -> u32 :=

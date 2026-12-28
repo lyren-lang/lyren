@@ -15,7 +15,6 @@ them all, apart from these:
 | Form | Answer of the tools |
 | --- | --- |
 | `fma` | Reserved for a future extension. No encoding or text form yet |
-| `min_u`, `max_u`, `min_s` and `max_s` on flat memory | T4 in a text, D6 in a module. On owned memory they work |
 | `W` = `ptr` | T4, D6 |
 | `vld`, `vst` | `unsupported profile` |
 
@@ -150,7 +149,7 @@ and the rules for threads.
 | `mfill [a], b, n` | | n times the low byte of b | The range leaves the memory | main |
 | `ald.W.order [a]` | word | As in [section 7](#7-atomic-volatile-and-device-access) for `W` in `i8`, `i16`, `i32`, `i64` (never `ptr`), like the next three | Outside, or a is no multiple of the width | F3 |
 | `ast.W.order [a], b` | | | The same | F3 |
-| `armw.op.W.order [a], b` | old word | `xchg` `add` `sub` `and` `or` `xor`, with `min_u` `max_u` `min_s` `max_s` planned | The same | F3 |
+| `armw.op.W.order [a], b` | old word | `xchg` `add` `sub` `and` `or` `xor` `min_u` `max_u` `min_s` `max_s` | The same | F3 |
 | `acas.W.yes.no [a], b, c` | old word, `i32` | Writes c and gives 1 if the old word is b | The same | F3 |
 | `fence.order` | | All orders but `rlx` | | F3 |
 | `spawn @f(a, ...)` | `i32` | Starts a [thread](host.md#4-threads) that runs f and gives its handle, or 0 if there is no place for one | | F3 |

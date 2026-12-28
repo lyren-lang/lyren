@@ -98,6 +98,8 @@ with POWER8 (Power ISA 2.07) `l{b,h,w,d}arx`/`st{b,h,w,d}cx.`, `lwsync` and `syn
   `ldarx`/`stdcx.`).
 - Registers borrowed for a loop wait in float registers f0 and f1, where no value lives, so
   no memory access happens between load-reserved and store-conditional.
+- `min` and `max` compare in the loop and branch over the move of the input. A narrow input
+  goes to the upper end of 32 bits before the loop, and the old word in it.
 - Bounds and natural alignment are both checked before any atomic access.
 
 ## Streams and imports

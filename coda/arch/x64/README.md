@@ -185,6 +185,7 @@ Per-body scattered loads (4 loads + 8 shuffles, only half pairing) and 2–3 add
 
 Plain `mov` gives `acquire` loads and `release` stores; `lock` instructions and `xchg` provide total order ([atomics.lyr](atomics.lyr)):
 - `seq_cst` store uses `xchg`; subtraction negates and uses `lock xadd`; value-returning `and`/`or`/`xor` loop on `lock cmpxchg`.
+- `min` and `max` take the same loop, also if nobody reads the old word. The input goes to the work register, `cmp` compares `rax` with its lowest bytes, and `cmovcc` takes the old word.
 - `cmpxchg` stashes live `rax` (and `rdx` if `r11` holds the address) in fixed [layout](layout.lyr) slots.
 - Only `seq_cst` fences emit `mfence`; lowerer never reorders accesses across fences. `test` checks alignment first; out-of-bounds words fault like [any access](#memory).
 

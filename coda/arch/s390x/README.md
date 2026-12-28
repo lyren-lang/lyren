@@ -106,6 +106,8 @@ with `cs`, `csg`, single-access loads and stores, and `bcr 14, 0`.
   and subword (`i8`, `i16`) forms loop on `cs`/`csg` over their big-endian lane in the
   enclosing aligned 32-bit word. Registers borrowed for a loop wait in float registers f0
   to f5, where no value lives.
+- `min` and `max` compare in the loop and branch over the move of the input. A narrow input
+  goes to the upper end of 32 bits before the loop, and the old word in it.
 - Bounds and natural alignment are both checked before any atomic access.
 
 ## Streams and imports

@@ -86,7 +86,6 @@ Where it leaves something open, the graph does this:
 | Several grants, one of which is shared and one `w` | `share` is F12 too |
 | A state without a grant | `share` and `unshare` give one back |
 | A function lists `shared.r` and gets `shared.rw` | The caller has what the results say, so `shared.r` from then on. A list for [exclusive grants](../.x/spec/memory.md#6-lending-to-a-call) gives the caller its own mode back, and there is no such row for shared ones |
-| The operation of `atomic_rmw_at` | Also `min_u`, `max_u`, `min_s` and `max_s`, which the [flat form](atomics.md#not-yet) does not have |
 
 The access has the width of its type, and the pointer has to be known to be aligned for it
 (F8). An order that the form does not permit is G11, before any rule of ownership.

@@ -31,6 +31,8 @@ let env.package.machine.bring
 
 let env.package.machine.actions
 
+let env.package.machine.links
+
 let env.package.machine.widths.(eight, end_for, four, is_inside, one, two, width)
 
 let env.package.arch.encoder
@@ -52,9 +54,6 @@ let {pub} instruction : bytes -> u32 -> u32 -> u32 -> u32 :=
 
 let wide_of : bytes -> u32 -> u32 :=
   | b at -> code.terms b at |> orders.width
-
-let type_of : bytes -> u32 -> u32 :=
-  | b at -> code.terms b at |> orders.type
 
 let many : bytes -> u32 -> width :=
   | b at -> match wide_of b at with
@@ -167,26 +166,70 @@ let fence : bytes -> u32 -> u32 -> u32 :=
 
 let change : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at v to -> (
-    let wide  := wide_of b at;
-    let op    := code.terms b at |> orders.operation;
-    let order := code.terms b at |> orders.order_number;
+    let terms := code.terms b at;
+    let wide  := orders.width terms;
+    let order := orders.order_number terms;
     let saved := point b at to |> borrow_pair b;
     let (ry, then) := bring.operand b (at + 6) bank.other saved;
-    let start  := move_if b reg_a ry then |> before_rmw b order;
+    let start := move_if b reg_a ry then
+      |> prepare b terms reg_a
+      |> before_rmw b order;
     let loaded := encoder.load_reserved b wide reg_b pointer start;
-    let stored := match op with
-      | 0 -> encoder.store_conditional b wide reg_a pointer loaded
-      | _ -> (
-        let arith := words.arithmetic_of op;
-        encoder.operation b arith (type_of b at) bank.other reg_b reg_a loaded
+    let stored := match orders.change_of terms with
+      | orders.exchanges_words  -> encoder.store_conditional b wide reg_a pointer loaded
+      | orders.computes_word op ->
+        encoder.operation b op (orders.type terms) bank.other reg_b reg_a loaded
           |> encoder.store_conditional b wide bank.other pointer
-      );
+      | orders.chooses_word what ->
+        choose b terms what bank.other reg_b reg_a loaded
+          |> encoder.store_conditional b wide bank.other pointer;
     branches.back b (branches.jump_if encoder.different) start stored
       |> after_rmw b order
       |> encoder.move b bank.spare reg_b
       |> restore_pair b
       |> store_result b v bank.spare
   )
+
+// Only the lowest bits of the input count. So a narrow word that is compared goes to the
+// upper end of 32 bits, the input before the loop and the old word in it.
+let prepare : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b terms y to -> match orders.change_of terms with
+    | orders.exchanges_words -> to
+    | orders.computes_word _ -> to
+    | orders.chooses_word  _ -> match orders.width terms with
+      | _ when 1 < orders.width terms -> to
+      | _ -> encoder.shift_left b 0 y y (orders.gap 32 terms) to
+
+// Put the old word into d, and then the input in y, unless the old one is wanted.
+let choose :
+  bytes -> u32 -> orders.choice -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b terms what d old y to -> match orders.width terms with
+    | _ when 1 < orders.width terms ->
+      encoder.move b d old to |> wanted b (orders.type terms) what d y
+    | _ -> (
+      let gap := orders.gap 32 terms;
+      encoder.shift_left b 0 d old gap to
+        |> wanted b 0 what d y
+        |> encoder.shift_right b 0 d d gap
+    )
+
+let wanted : bytes -> u32 -> orders.choice -> u32 -> u32 -> u32 -> u32 :=
+  | b type what d y to -> (
+    let next := match what with
+      | orders.smaller_u -> encoder.compare_unsigned b type d y to
+      | orders.larger_u  -> encoder.compare_unsigned b type d y to
+      | orders.smaller_s -> encoder.compare b type d y to
+      | orders.larger_s  -> encoder.compare b type d y to;
+    links.over b (goes what |> branches.jump_if) 8 next |> encoder.move b d y
+  )
+
+// The condition for which the old word goes. For equal words both are right.
+let goes : orders.choice -> u32 :=
+  | what -> match what with
+    | orders.smaller_u -> encoder.not_less
+    | orders.larger_u  -> encoder.less
+    | orders.smaller_s -> encoder.not_less
+    | orders.larger_s  -> encoder.less
 
 let compare_and_swap : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at v to -> (

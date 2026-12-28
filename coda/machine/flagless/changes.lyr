@@ -1,0 +1,54 @@
+// What an atomic read-modify-write writes, between the load and the store that belong
+// together. All of it is in registers, and a branch only goes forward.
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.words
+
+let env.package.graph.orders
+
+let env.package.arch.encoder
+
+let env.package.arch.branches
+
+let env.package.machine.links
+
+// Get the input in y ready before the loop. A narrow word that is compared goes to the
+// upper end of the register, where the bits above the width are gone. A word of 32 bits has
+// copies of its sign above it, and so has the input, so both keep their sequence.
+let {pub} prepare : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b terms y to -> match orders.change_of terms with
+    | orders.exchanges_words -> to
+    | orders.computes_word _ -> to
+    | orders.chooses_word  _ -> match orders.width terms with
+      | _ when 1 < orders.width terms -> to
+      | _ -> encoder.shift_left b 1 y y (orders.gap 64 terms) to
+
+// The new word in d, from the old one and the input in y. A narrow old word has zeros
+// above it, and only a new one that was compared has them, too.
+let {pub} new_word : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b terms d old y to -> match orders.change_of terms with
+    | orders.exchanges_words   -> encoder.move b d y to
+    | orders.computes_word op  ->
+      encoder.operation b op (orders.type terms) d old y to
+    | orders.chooses_word what -> match orders.width terms with
+      | _ when 1 < orders.width terms ->
+        encoder.move b d old to |> choose b what d y
+      | _ -> (
+        let gap := orders.gap 64 terms;
+        encoder.shift_left b 1 d old gap to
+          |> choose b what d y
+          |> encoder.shift_right b 1 d d gap
+      )
+
+// Put y into d unless the word there is the one that is wanted.
+let choose : bytes -> orders.choice -> u32 -> u32 -> u32 -> u32 :=
+  | b what d y to ->
+    links.over b (goes what d y) 8 to |> encoder.move b d y
+
+// The branch for the case that the old word in d goes.
+let goes : orders.choice -> u32 -> u32 -> u32 :=
+  | what d y -> match what with
+    | orders.smaller_u -> branches.jump_if branches.below d y |> branches.unless
+    | orders.larger_u  -> branches.jump_if branches.below d y
+    | orders.smaller_s -> branches.jump_if branches.less d y |> branches.unless
+    | orders.larger_s  -> branches.jump_if branches.less d y

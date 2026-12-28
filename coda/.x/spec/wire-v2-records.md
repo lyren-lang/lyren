@@ -196,8 +196,8 @@ Op    = xchg add sub and or xor min_u max_u min_s max_s
 
 A0 through A3 append a state V to the corresponding 80 through 83 record.
 V2 uses 85 and 86 in place of the earlier proposed thread operation.
-Only integer widths are legal for atomics and volatile. The last four Op
-values apply only to owned operations. Apply G11 to both orders of CAS.
+Only integer widths are legal for atomics and volatile. All ten Op values
+apply to flat and to owned memory. Apply G11 to both orders of CAS.
 
 After F0 read a B subopcode in the following table (hex). L is Width
 excluding v128. Use the [lane restrictions](vectors.md#2-instructions).

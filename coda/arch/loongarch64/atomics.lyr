@@ -34,6 +34,8 @@ let env.package.machine.widths.(eight, four, one, two, width)
 
 let env.package.machine.flagless.bounds
 
+let env.package.machine.flagless.changes
+
 let env.package.arch.encoder
 
 let env.package.arch.branches
@@ -163,8 +165,10 @@ let change : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at v to -> (
     let saved := point b at to |> borrow_all b;
     let (ry, then) := bring.operand b (at + 6) bank.spare saved;
-    let ready := move_if b reg_a ry then |> encoder.full_fence b;
-    let done  := match wide_of b at with
+    let ready := move_if b reg_a ry then
+      |> changes.prepare b (code.terms b at) reg_a
+      |> encoder.full_fence b;
+    let done := match wide_of b at with
       | 0 -> change_part b at ready
       | 1 -> change_part b at ready
       | _ -> change_word b at ready;
@@ -176,29 +180,26 @@ let change : bytes -> u32 -> u32 -> u32 -> u32 :=
 
 let change_word : bytes -> u32 -> u32 -> u32 :=
   | b at start -> (
-    let t      := wide_of b at - 2;
-    let op     := code.terms b at |> orders.operation;
-    let loaded := encoder.load_linked b t reg_c pointer start;
-    let next   := match op with
-      | 0 -> encoder.move b reg_d reg_a loaded
-      | _ -> encoder.operation b (words.arithmetic_of op) t reg_d reg_c reg_a loaded;
-    encoder.store_conditional b t reg_d pointer next
+    let t := wide_of b at - 2;
+    encoder.load_linked b t reg_c pointer start
+      |> changes.new_word b (code.terms b at) reg_d reg_c reg_a
+      |> encoder.store_conditional b t reg_d pointer
       |> branches.back b (branches.jump_if branches.equal reg_d bank.zero) start
   )
 
 let change_part : bytes -> u32 -> u32 -> u32 :=
   | b at to -> (
-    let wide  := wide_of b at;
-    let op    := code.terms b at |> orders.operation;
+    let terms := code.terms b at;
+    let wide  := orders.width terms;
     let start := prepare_subword b wide to;
     let old   := encoder.load_linked b 0 reg_d pointer start
       |> encoder.operation b words.shr_u 0 reg_c reg_d shift
       |> mask_low b wide reg_c reg_c;
-    let next := match op with
-      | 0 -> mask_low b wide reg_b reg_a old
-      | _ ->
-        encoder.operation b (words.arithmetic_of op) 0 reg_b reg_c reg_a old
-          |> mask_low b wide reg_b reg_b;
+    let next := match orders.change_of terms with
+      | orders.exchanges_words -> mask_low b wide reg_b reg_a old
+      | orders.computes_word _ ->
+        changes.new_word b terms reg_b reg_c reg_a old |> mask_low b wide reg_b reg_b
+      | orders.chooses_word _  -> changes.new_word b terms reg_b reg_c reg_a old;
     encoder.operation b words.shl 1 reg_b reg_b shift next
       |> encoder.operation b words.and 1 reg_d reg_d inv_mask
       |> encoder.operation b words.or  1 reg_d reg_d reg_b

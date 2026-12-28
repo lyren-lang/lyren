@@ -47,6 +47,10 @@ With the input 7 it returns 7.
   narrow result has zeros above. The lowest byte comes first.
 - op is `xchg`, which writes b, or `add`, `sub`, `and`, `or` or `xor`. The result
   is taken modulo the width.
+- op can also be `min_u`, `max_u`, `min_s` or `max_s`, which write the smaller or the
+  larger one of the word and b. Those with `_s` take the highest bit of the width as a sign. If
+  the word that was there is the one, it is written again. So the form is always a write, with
+  what its order says about one.
 - The address is an `i32` without a sign and has to be a multiple of the bytes of W. Another
   one traps, and so does a word that leaves the memory. The address is looked at before
   anything is read or written, so a trap has changed nothing.
@@ -122,7 +126,7 @@ needs it. Each of them is `seq_cst`, whatever order the form states.
 | Form | Instruction |
 | --- | --- |
 | `ald`, `ast` | `atomic.load` and `atomic.store` of the width. A narrow load ends in `_u` |
-| `armw` | `atomic.rmw` with the same operation |
+| `armw` | `atomic.rmw` with the same operation. For `min` and `max` a loop, see below |
 | `acas` | `atomic.rmw.cmpxchg` returns the old word. An equality test gives the success flag without reading memory again |
 | `fence` | `atomic.fence` |
 
@@ -130,6 +134,11 @@ For `i8` and `i16`, `cmpxchg` wraps the expected word b to the access width befo
 comparing it and returns the old word with zeros above. The separate `i32.eq` compares
 all 32 bits, so the compiler masks b to the same width for that test. For example, if
 the byte is 255 and b is -1, the exchange succeeds and the flag must be 1.
+
+The proposal has no instruction for the smaller or the larger word. The code loads the word and
+then goes round `cmpxchg`, which writes the one that is wanted, until the word there is the one
+that was compared. A signed comparison of an `i8` or `i16` shifts both to the upper end of 32
+bits first, and the exchange takes only the bits of the width.
 
 The instruction itself traps for an address that is no multiple of the width, and for a word
 that leaves the memory. Behind the memory of `compile_wasi` lies a page for the exchange with
@@ -148,9 +157,15 @@ forms. Where a target binds imports, two processes that share the memory through
 | --- | --- | --- | --- | --- | --- | --- |
 | `ald` | `mov` | `ldr`, or `ldar` if it is not `rlx` | Plain load with `fence` (`r,rw`, and `rw,rw` in front for `sc`) | Plain load with `dbar 0` | Plain load with `lwsync` (and `sync` in front for `sc`) | Single-access load (`llgc`, `llgh`, `llgf`, `lg`) and byte-swap |
 | `ast` | `mov`, or `xchg` for `sc` | `str`, or `stlr` if it is not `rlx` | Plain store with `fence` (`rw,w`, and `rw,rw` behind for `sc`) | Plain store with `dbar 0` | Plain store with `lwsync` or `sync` in front | Byte-swap, single-access store (`stcy`, `sth`, `st`, `stg`), and `bcr 14, 0` for `sc` |
-| `armw` | `xchg` or `lock xadd`. For `and`, `or` and `xor` a loop with `lock cmpxchg`. If nobody reads the old word, the operation itself with `lock` | A loop with `ldaxr` and `stlxr` | A loop with `lr.{w,d}.aqrl` and `sc.{w,d}.aqrl` (masked 32-bit word for i8/i16) | A loop with `ll.{w,d}` and `sc.{w,d}` between `dbar 0` (masked 32-bit word for i8/i16) | A loop with `l{b,h,w,d}arx` and `st{b,h,w,d}cx.` with `lwsync`/`sync` | A loop with `cs`/`csg` and byte-swapping (masked big-endian lane for i8/i16) |
+| `armw` | `xchg` or `lock xadd`. For `and`, `or`, `xor`, `min` and `max` a loop with `lock cmpxchg`. If nobody reads the old word of the first three, the operation itself with `lock` | A loop with `ldaxr` and `stlxr` | A loop with `lr.{w,d}.aqrl` and `sc.{w,d}.aqrl` (masked 32-bit word for i8/i16) | A loop with `ll.{w,d}` and `sc.{w,d}` between `dbar 0` (masked 32-bit word for i8/i16) | A loop with `l{b,h,w,d}arx` and `st{b,h,w,d}cx.` with `lwsync`/`sync` | A loop with `cs`/`csg` and byte-swapping (masked big-endian lane for i8/i16) |
 | `acas` | `lock cmpxchg` | The same loop, which ends if the word is another one | The same loop, which ends if the word is another one | The same loop, which ends if the word is another one | The same loop, which ends if the word is another one | One `cs`/`csg` for i32/i64, or the same masked `cs` loop for i8/i16 |
 | `fence` | `mfence` for `sc`, or else nothing | `dmb ishld` for `acq`, or else `dmb ish` | `fence r, rw`, `fence rw, w` or `fence rw, rw` | `dbar 0` | `sync` for `sc`, or else `lwsync` | `bcr 14, 0` for `sc`, or else nothing |
+
+`min_u`, `max_u`, `min_s` and `max_s` take the loop of each target. No code uses the
+instructions for them of later versions (`ldumin` of aarch64, `amominu` of riscv64, `ammin` of
+loongarch64). Between the load and the store stand a comparison and a choice: `cmovcc` on
+x86-64, `csel` on aarch64, and a branch over one move on the others. A narrow word is compared
+at the upper end of a register there, so the bits above the width do not count.
 
 An address that is no multiple of the width traps before the access, as one outside of the
 memory does. An entry for C has no memory, so the [library form](../arch/aarch64/README.md#object-file)
@@ -180,9 +195,6 @@ of the words. The form is `words.atomic`, and a compare-and-swap defines two val
 
 - **Volatile access.** [Flat F3](../.x/spec/extensions.md#flat-f3) uses a declared
   device mapping and checked offsets. The tools still report `unsupported profile`.
-- **Minimum and maximum.** Flat F3 specifies `min_u`, `max_u`, `min_s` and
-  `max_s`. The flat reader still gives T4. A loop with `acas` can implement
-  these operations. [Owned memory](owned.md#shared-grants) already has them.
 - **The Cortex-M3 lowerer.** It passes on [atomicless.lyr](../machine/atomicless.lyr) and
   refuses atomic forms via `kinds.lyr`. Any future target that adds atomics has to check
   the address before the access and keep each order or a stronger one; no instruction may

@@ -165,14 +165,17 @@ let trade : bytes -> u32 -> step -> u32 -> encoder.place -> u32 -> u32 :=
 
 let change : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at v to -> (
-    let op := code.terms b at |> orders.operation;
-    let d  := values.register b v;
-    match op with
-      | 0 -> old_from b at v exchanges d to
-      | _ when values.is_unread b v -> unread b at (words.arithmetic_of op) to
-      | 1 -> old_from b at v adds d to
-      | 2 -> old_from b at v subtracts d to
-      | _ -> in_circle b at v (words.arithmetic_of op) to
+    let d     := values.register b v;
+    let terms := code.terms b at;
+    match orders.change_of terms with
+      | orders.exchanges_words  -> old_from b at v exchanges d to
+      | orders.chooses_word  _  -> in_circle b at v to
+      | orders.computes_word op -> match values.is_unread b v with
+        | true  -> unread b at op to
+        | false -> match orders.operation terms with
+          | 1 -> old_from b at v adds d to
+          | 2 -> old_from b at v subtracts d to
+          | _ -> in_circle b at v to
   )
 
 let old_from : bytes -> u32 -> u32 -> step -> u32 -> u32 -> u32 :=
@@ -219,13 +222,13 @@ let is_in_register : bytes -> u32 -> bool :=
     | true  -> false
     | false -> values.register b v < 16
 
-// No instruction gives the old word of `and`, `or` and `xor`. So compute the new one from
+// No instruction gives the old word of `and`, `or` and `xor`, and none does anything for
+// the smaller or the larger word. So compute the new one from
 // what is there, and write it if that is still the same. Otherwise rax has the word that is
 // there now. The first look at the word may see any one, since the exchange decides.
-let in_circle : bytes -> u32 -> u32 -> words.arithmetic -> u32 -> u32 :=
-  | b at v op to -> (
+let in_circle : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at v to -> (
     let terms := code.terms b at;
-    let type  := orders.type  terms;
     let wide  := orders.width terms;
     let y     := cells.load b (at + 6);
     let (found, there) := place b at to;
@@ -233,8 +236,7 @@ let in_circle : bytes -> u32 -> u32 -> words.arithmetic -> u32 -> u32 :=
     let w     := work_beside it 16;
     let ready := save b encoder.rax next |> borrow b w 16 |> write_long b y;
     let start := actions.fetch b encoder.rax (many terms) it ready;
-    let done  := values.move b w encoder.rax start
-      |> operate b op type w y
+    let done  := new_word b terms w y start
       |> encoder.exchange_if_equal b wide w it
       |> branches.back b (branches.jump_if encoder.different) start;
     let d := values.register b v;
@@ -272,6 +274,30 @@ let is_long : bytes -> u32 -> bool :=
     | true  -> match values.is_short b (constants.type b y) y with
       | true  -> false
       | false -> true
+
+// Compute the new word in w from the old one in rax.
+let new_word : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b terms w y to -> match orders.change_of terms with
+    | orders.exchanges_words   -> input b w y to
+    | orders.computes_word op  ->
+      values.move b w encoder.rax to |> operate b op (orders.type terms) w y
+    | orders.chooses_word what ->
+      input b w y to
+        |> encoder.compare_old b (orders.width terms) w
+        |> encoder.take_old_if b (orders.type  terms) w (stays what)
+
+let input : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b w y to -> match constants.is_known b y with
+    | true  -> values.literal b y w to
+    | false -> encoder.load b 1 w (saved_place b y w) to
+
+// The condition between the old word and the input for which the old word is the new one.
+let stays : orders.choice -> u32 :=
+  | what -> match what with
+    | orders.smaller_u -> encoder.below
+    | orders.larger_u  -> encoder.above
+    | orders.smaller_s -> encoder.less
+    | orders.larger_s  -> encoder.greater
 
 let operate : bytes -> words.arithmetic -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b op type w y to -> match y with

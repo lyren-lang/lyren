@@ -177,7 +177,7 @@ let change : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at v to -> (
     let saved := point b at to |> borrow_all b;
     let (ry, then) := bring.operand b (at + 6) bank.other saved;
-    let ready := move_if b reg_y ry then;
+    let ready := move_if b reg_y ry then |> prepare b (code.terms b at);
     let done  := match wide_of b at with
       | 0 -> change_part b at ready
       | 1 -> change_part b at ready
@@ -190,11 +190,11 @@ let change : bytes -> u32 -> u32 -> u32 -> u32 :=
 let change_word : bytes -> u32 -> u32 -> u32 :=
   | b at to -> (
     let t       := wide_of b at - 2;
-    let op      := code.terms b at |> orders.operation;
+    let terms   := code.terms b at;
     let initial := match t with
       | 0 -> encoder.load_half_raw b reg_raw pointer to
       | _ -> encoder.load b reg_raw pointer 0 to;
-    match op with
+    match orders.operation terms with
       | 0 -> (
         let start := encoder.turn b t reg_z reg_y initial;
         encoder.compare_and_swap b t reg_raw reg_z pointer start
@@ -204,7 +204,7 @@ let change_word : bytes -> u32 -> u32 -> u32 :=
       | _ -> (
         let start := initial;
         encoder.turn b t reg_old reg_raw start
-          |> encoder.operation b (words.arithmetic_of op) t reg_z reg_old reg_y
+          |> new_word b terms
           |> encoder.turn b t reg_z reg_z
           |> encoder.compare_and_swap b t reg_raw reg_z pointer
           |> branches.back b (branches.jump_if encoder.different) start
@@ -214,18 +214,63 @@ let change_word : bytes -> u32 -> u32 -> u32 :=
 let change_part : bytes -> u32 -> u32 -> u32 :=
   | b at to -> (
     let wide  := wide_of b at;
-    let op    := code.terms b at |> orders.operation;
     let start := prepare_subword b wide to |> encoder.load_half_raw b reg_raw pointer;
-    let old   := extract_subword b wide start;
-    let next  := match op with
-      | 0 -> encoder.move b reg_z reg_y old
-      | _ -> encoder.operation b (words.arithmetic_of op) 0 reg_z reg_old reg_y old;
-    encode_subword b wide next
+    extract_subword b wide start
+      |> new_word b (code.terms b at)
+      |> encode_subword b wide
       |> encoder.operation b words.and 0 bank.other reg_raw reg_mask
       |> encoder.operation b words.or  0 bank.other bank.other reg_z
       |> encoder.compare_and_swap b 0 reg_raw bank.other pointer
       |> branches.back b (branches.jump_if encoder.different) start
   )
+
+// Only the lowest bits of the input count. So a narrow word that is compared goes to the
+// upper end of 32 bits, the input before the loop and the old word in it.
+let prepare : bytes -> u32 -> u32 -> u32 :=
+  | b terms to -> match orders.change_of terms with
+    | orders.exchanges_words -> to
+    | orders.computes_word _ -> to
+    | orders.chooses_word  _ -> match orders.width terms with
+      | _ when 1 < orders.width terms -> to
+      | _ -> encoder.shift b words.shl 0 reg_y reg_y 0 (orders.gap 32 terms) to
+
+// The new word in reg_z, from the old one and the input in reg_y.
+let new_word : bytes -> u32 -> u32 -> u32 :=
+  | b terms to -> match orders.change_of terms with
+    | orders.exchanges_words   -> encoder.move b reg_z reg_y to
+    | orders.computes_word op  ->
+      encoder.operation b op (orders.type terms) reg_z reg_old reg_y to
+    | orders.chooses_word what -> match orders.width terms with
+      | _ when 1 < orders.width terms ->
+        encoder.move b reg_z reg_old to |> choose b (orders.type terms) what
+      | _ -> (
+        let gap := orders.gap 32 terms;
+        encoder.shift b words.shl 0 reg_z reg_old 0 gap to
+          |> choose b 0 what
+          |> encoder.shift b words.shr_u 0 reg_z reg_z 0 gap
+      )
+
+// Put the input into reg_z unless the old word there is the one that is wanted.
+let choose : bytes -> u32 -> orders.choice -> u32 -> u32 :=
+  | b type what to -> (
+    let next := match what with
+      | orders.smaller_u -> encoder.compare_unsigned b type reg_z reg_y to
+      | orders.larger_u  -> encoder.compare_unsigned b type reg_z reg_y to
+      | orders.smaller_s -> encoder.compare b type reg_z reg_y to
+      | orders.larger_s  -> encoder.compare b type reg_z reg_y to;
+    let past := branches.wait b (stays what |> branches.jump_if) 0 next;
+    let stop := encoder.move b reg_z reg_y past;
+    let _    := branches.aim b (past - 4) stop;
+    stop
+  )
+
+// The condition for which the old word is the new one. For equal words both are right.
+let stays : orders.choice -> u32 :=
+  | what -> match what with
+    | orders.smaller_u -> encoder.less
+    | orders.larger_u  -> encoder.not_less
+    | orders.smaller_s -> encoder.less
+    | orders.larger_s  -> encoder.not_less
 
 let compare_and_swap : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at v to -> (
