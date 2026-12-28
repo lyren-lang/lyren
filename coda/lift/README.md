@@ -182,6 +182,7 @@ failure comes first.
 | A word of a sum or a list in the arena | `load32` or `store32` |
 | The two bytes at address 0 that count the free bytes for frames | A room of 64,512 bytes, with `enter N` and `leave N` for a frame of N bytes, and `room` where `slack ()` reads them |
 | The first allocation of the program, behind an `E` | A literal, the end of the memory less its size |
+| A later allocation of 0 bytes, as for a text without letters | The `load32` of the place where the arena goes on |
 | The units that the records take | One `spend` for each segment, or nothing behind an `F` |
 
 No function of an image says how many words it gives back. The lifter follows
