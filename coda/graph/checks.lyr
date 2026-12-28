@@ -13,6 +13,10 @@
 //
 // Such a load cannot trap. So it goes if nobody reads its result, as for a field that a
 // program does not need, and `dead` then takes the sum that was its address.
+//
+// A load that nobody reads cannot trap either if an access on every way to it, a load or a
+// store of at least as many bytes, had the same address. The memory keeps its size, so those
+// bytes are still inside of it, whatever was written in between.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
@@ -36,6 +40,12 @@ let checked := stand.charge_stop
 // One byte for each value: 0, 1 or 2 for how many times it is read, where 2 stands for more.
 let readers := checked + 2 * places.value_room
 
+// Two bytes for each value: 1 more than the block with the last access at it as an address,
+// or 0. Behind them one byte for each value with how many bytes that access had.
+let accessed        := readers + places.value_room
+
+let accessed_widths := accessed + 2 * places.value_room
+
 // The sum of two words does not wrap if neither is above this one, and one is below it.
 let half := 2147483648
 
@@ -52,8 +62,9 @@ let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
         let _    := cells.clear b checked (checked + 2 * values);
         let _    := cells.clear b readers (readers + values + values % 2);
         let _    := cells.clear b stand.spare (stand.spare + 2 * values);
+        let _    := cells.clear b accessed (accessed + 2 * values);
         let same := again b reached 0 0;
-        blocks b reached 0 same
+        blocks b reached 0 same |> touched b reached 0
       )
 
 let find_check : bytes -> u32 -> u32 -> bool :=
@@ -66,10 +77,12 @@ let find_check : bytes -> u32 -> u32 -> bool :=
         | false -> find_check b reached (k + 1)
     )
 
+// Whether there is a check, or a load that an earlier access may show to be inside.
 let has_check : bytes -> u32 -> u32 -> bool :=
   | b at last -> match at with
     | _ when at = last                -> false
     | _ when code.operation b at = 31 -> true
+    | _ when 0 < width_of_load b at   -> true
     | _                               -> has_check b (code.after b at) last
 
 // Drop the checks that ask again, and count who reads a value.
@@ -275,6 +288,71 @@ let unread : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let _ := stand.settle b at;
         1
       )
+
+// Drop the loads that nobody reads and whose bytes an earlier access had. Return how many
+// went in all.
+let touched : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k found -> match k with
+    | _ when k = reached -> found
+    | _ -> (
+      let n    := flow.nth b reached k;
+      let list := flow.start b n;
+      let v    := flow.first_value b n + cells.load b list;
+      let more := accesses b n (code.after_list b list) (flow.ending b n) v found;
+      touched b reached (k + 1) more
+    )
+
+let accesses : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n at last v found -> match at with
+    | _ when at = last -> found
+    | _ -> (
+      let (next, w) := code.step b at v;
+      let load := width_of_load b at;
+      let gone := match load + width_of_store b at with
+        | 0 -> 0
+        | _ when stand.is_settled b at -> 0
+        | width -> access b n at width (0 < load) v;
+      accesses b n next last w (found + gone)
+    )
+
+// Let a load go, or note the access in block n. Return how many loads go.
+let access : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b n at width is_load v -> (
+    let addr := operand b (at + 2);
+    match had b n addr width with
+      | false -> (
+        let _ := cells.store b (accessed + 2 * addr) (n + 1);
+        let _ := put (b, accessed_widths + addr, width);
+        0
+      )
+      | true  -> match is_load with
+        | false -> 0
+        | true  -> match readers_of b v with
+          | 0 -> (
+            let _ := stand.settle b at;
+            1
+          )
+          | _ -> 0
+  )
+
+// Whether an access with at least so many bytes at this address ran on every way to block n.
+let had : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n addr width -> match cells.load b (accessed + 2 * addr) with
+    | 0 -> false
+    | before -> match flow.dominates b (before - 1) n with
+      | false -> false
+      | true  -> width < get (b, accessed_widths + addr) + 1
+
+let width_of_store : bytes -> u32 -> u32 :=
+  | b at -> match code.form b at with
+    | words.acting -> match code.operation b at |> words.action_of with
+      | words.store8   -> 1
+      | words.store16  -> 2
+      | words.store32  -> 4
+      | words.store64  -> 8
+      | words.store128 -> 16
+      | _              -> 0
+    | _            -> 0
 
 let width_of_load : bytes -> u32 -> u32 :=
   | b at -> match code.form b at with

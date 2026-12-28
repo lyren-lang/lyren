@@ -356,6 +356,7 @@ For the module `window`, [windows.lyr](windows.lyr) gives the edit to a generato
 | [behind](modules/behind.coda), [behind_less](modules/behind_less.coda) | A load finds an access at its address also behind seven or eight others |
 | [reread](modules/reread.coda), [reread_less](modules/reread_less.coda) | A load takes what a block above it knows if no way between them has a store or a call. In a loop with a store the first block reads again, and the next one does not. Two ways that do the same store still bring two states, and what one side read helps neither the other side nor the block behind both |
 | [rechecked](modules/rechecked.coda), [rechecked_less](modules/rechecked_less.coda) | One check asks for words side by side, also with stores, a `leave` and a division by 2 between, and for items of a list, whose addresses are products, and a check goes behind an equal one that dominates it. Beside them stand checks with something between that a run can tell or that may trap, with another base, with a lower address behind, with a comparison that somebody else reads, or with limits that a sum could pass. All of those stay |
+| [touched](modules/touched.coda), [touched_less](modules/touched_less.coda) | [A load that nobody reads](../../../../coda/graph/checks.md#a-load-that-nobody-reads) goes behind a store or a load of at least as many bytes at the same address, also with a store elsewhere between and in a block below. Beside them stand a load of fewer bytes in front, an access on only one way to it, a load that somebody reads, another address and a store behind it, and all of those stay. The runs in data.txt end at both sides of the memory, before and after the pass |
 | [unread_loads](modules/unread_loads.coda), [unread_loads_less](modules/unread_loads_less.coda) | A load that nobody reads goes if the check in front of it, or its literal address, keeps all of its bytes inside of the memory, also if somebody else reads the comparison. It stays if its last byte can be behind the end, if its address can wrap, if the check is for another value or if a call stands between |
 | [flat_loads](modules/flat_loads.coda), [flat_loads_less](modules/flat_loads_less.coda) | A `load16` or `load64` keeps what `loads` knows and goes itself never, also if nobody reads it. A `store16`, `store64`, `copy` or `fill` between two equal loads keeps both. A `load16` is below 65536 |
 | [hoisted](modules/hoisted.coda), [hoisted_after](modules/hoisted_after.coda), [hoist_actions](modules/hoist_actions.coda), [hoist_actions_after](modules/hoist_actions_after.coda) | Loop-invariant arithmetic chains, conversions, nested loops, sibling loops and diamond bodies hoist into ready preheaders; divisions, remainders, calls, actions, charges, two-entry loops and switch predecessors stay |
@@ -466,7 +467,7 @@ many. In Wire v2 each store names two constants, and 8,192 stores have as many a
 [function can have values](../../../../coda/graph/wire.md#the-way-back). So with 4,096 in
 each function `move` makes one of both, and with 4,097 it does so only for Wire v1.
 
-The suite plants nineteen mistakes. The sweep catches `x - 0` giving 0. A wrong count of
+The suite plants twenty-one mistakes. The sweep catches `x - 0` giving 0. A wrong count of
 new values must leave the old code intact. The third takes inputs from functions but
 not from their calls, and then no function may change. Two are in `thread`. One takes the
 wrong way at a switch, which a run notices. The other lets an edge pass a value that is
@@ -475,9 +476,10 @@ an `enter` in front of a question takes and one what the callers have taken, and
 notice both. One changes no function above 60 bytes, and then no other one may change. The
 passes behind it have to do then what they do without it. One is in `once`, which moves a
 question although its first block has a value that is needed behind the loop, and the
-verifier refuses that. Runs notice the last ten. In `loads` a loop starts with the memory
+verifier refuses that. Runs notice the last twelve. In `loads` a loop starts with the memory
 in front of it, or a call leaves what was known about the memory as it was. In `checks`
-one check stands for two and asks only for its own. In `ahead` a limit forgets what is
+one check stands for two and asks only for its own, and a load that nobody reads goes
+behind one of fewer bytes or behind one on only some ways to it. In `ahead` a limit forgets what is
 added to its number, in `abreast` a store may be too near behind a load, and in `across`
 the last lane has no test, and in `hoist` two products wrongly share a base across factors. In `wholes` the lower half comes twice (run), a tail call disagrees (verifier), or a full caller keeps old code while its callee returns one word (run).
 

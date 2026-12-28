@@ -178,6 +178,24 @@ r = add p 12; y = load32 r
 The lowerers leave such a load out by themselves, but they had computed its address by
 then. A load behind a call stays, since the pass does not look back over one.
 
+A load without readers also goes if an access on every way to it had the same address
+value, a load or a store of at least as many bytes. The memory keeps its size, so those
+bytes are still inside of it, whatever a store or a call wrote in between:
+
+```text
+x = load64 p                    somebody reads x
+store32 q v
+y = load64 p                    nobody reads y
+z = load16 p                    nobody reads z
+```
+
+keeps only the first two lines. Of each address the pass remembers the last access and
+asks whether its block dominates the one of the load, so it needs no fixed point. A load
+of fewer bytes in front, an access on only some ways to it or behind it, and an address
+that only equals the other one by its number keep the load. Before this, `nbody` of
+[awfy](../../.x/bench/awfy) kept each field of a body as a load of 64 bits that nobody
+read, and `bounce` each word that it had just written.
+
 ## Checks in front of a loop
 
 A loop over a list asks in each round whether the next index is inside:
@@ -244,6 +262,10 @@ The [measurements](../../.x/bench/optimizer.md#checks-that-ask-twice--2026-12-26
 times fewer instructions for 27 programs of the full dialect on x86-64, from nothing for a
 search in a text up to 1.08 times for a list, and 1.2 percent fewer bytes. A processor
 foresees each of these checks, so the time gets hardly shorter.
+
+Loads that an access in front covers take 1.55 times fewer instructions and 2.2 times fewer
+cycles for `nbody` of awfy on aarch64 with macOS, and 1.24 times fewer instructions for
+`bounce`. The other ten programs stay within 0.3 percent.
 
 ## Files
 
