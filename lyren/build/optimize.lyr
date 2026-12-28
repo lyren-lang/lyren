@@ -9,22 +9,16 @@ let env.s0.mem.(bytes)
 
 let optimized : bytes -> bytes -> u32 -> u32 -> u32 :=
   | writer fallback target image -> (
-    let program := coda_output writer target image;
+    let program := written_through writer target "" image;
     match program with
       | 0 -> execute (fallback, image)
       | _ -> program
   )
 
-let coda_output : bytes -> u32 -> u32 -> u32 :=
-  | writer target image -> written_through writer target "" image
-
 let written_through : bytes -> u32 -> bytes -> u32 -> u32 :=
   | writer target request image -> (
     let module := lifted target image request;
-    match starts (literal writer) "compile_wasi" with
-      | true  -> through_coda target writer module
-      | false ->
-        written_widely writer target module |> all_written writer target module
+    written_widely writer target module |> all_written writer target module
   )
 
 // A lowerer spends 72,000,000 on the functions of a module in one run and then has to be
@@ -45,17 +39,30 @@ let wide_turn : u32 -> u32 :=
 // The module that lift writes for a request in front of an image, after the passes.
 let lifted : u32 -> u32 -> bytes -> u32 :=
   | target image request ->
-    append (literal request) image |> through_coda target "lift" |> improved target
+    append (literal request) image
+      |> through_coda target "lift"
+      |> improved target "all\n"
+
+let wasi_output : u32 -> u32 -> u32 :=
+  | target image -> wasm_output "compile_wasi" target (literal "") image
 
 // The same for a component, see coda/component/README.md. It asks for the streams
-// itself, and only for those that the program uses, so it needs no adapter. An F in
-// front of the image leaves the units out, since a host has fuel of its own.
+// itself, and only for those that the program uses, so it needs no adapter.
 let component_output : u32 -> u32 -> u32 :=
-  | target image -> (
-    let module := lifted target image "F";
+  | target image -> wasm_output "compile_component" target (command_world 0) image
+
+// WebAssembly goes over a network, so it has to be short, and small names the passes for
+// that. An F in front of the image leaves the units out. A host has fuel of its own, and to
+// count them takes more code than the rest of most programs. An E puts the first allocation
+// behind everything else, so the addresses of the rest are short.
+let wasm_output : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | writer target world image -> (
+    let module := append (literal "FE") image
+      |> through_coda target "lift"
+      |> improved target "small\n";
     match module with
       | 0 -> 0
-      | _ -> append (command_world 0) module |> through_coda target "compile_component"
+      | _ -> append world module |> through_coda target writer
   )
 
 // Every host of Preview 2 has the interfaces of its first version.
@@ -87,10 +94,10 @@ let optimizer_tools : bytes -> bytes -> [u32] :=
 
 // All passes in one run are too much work for a very large module. Then the answer is
 // the request for the rest of them. A module starts with CODA, and no request does.
-let improved : u32 -> u32 -> u32 :=
-  | target module -> match module with
+let improved : u32 -> bytes -> u32 -> u32 :=
+  | target passes module -> match module with
     | 0 -> 0
-    | _ -> improved_widely target (append (literal "all\n") module)
+    | _ -> improved_widely target (append (literal passes) module)
 
 // The boot gives `optimize` the budget for requests behind `wide`. In a boot without Coda
 // it has less, and if that is not enough it ends without a word. Then the usual requests do

@@ -25,7 +25,7 @@ b2:  v6 = const 63; v7 = and v3 v6          local.get 1  i32.const 63  i32.and
   [branches](#branches) and [texts](#texts)
 - What the whole module shares: [room](#room), [constants, types and
   functions](#one-place-for-many-functions)
-- [A program that stays short](#a-program-that-stays-short)
+- [A program that stays short](#a-program-that-stays-short) and [what it brings](#what-it-brings)
 
 ## Where a value waits
 
@@ -227,3 +227,33 @@ passes are those of `small` in place of [`all`](README.md#optimize-a-module):
 - `given` also leaves out inputs that nobody reads.
 - The order is the result of a search over many orders. It kept a change only if the programs and
   the physics engines ran as fast as before.
+
+The [lifter](../lift/README.md) puts the first allocation of a program at the end of the
+memory, so that the [engine checks](#checks-that-the-engine-makes) its indices. It also leaves out
+the units that a program spends, which took more code than all the rest of a small one. So a
+program that does not end [runs until its host stops it](../../lyren/build/wasm.md).
+
+## What it brings
+
+On 2026-12-28, beside the compiler of `e46fd71e3`. Both leave out the units that a program
+spends. Sizes are in bytes, and a time is the geometric mean of the programs:
+
+| Programs | Before | Now | With gzip, before | Now | Time of before |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 11 of [Are We Fast Yet](../../.x/bench/awfy/README.md) | 324,235 | 129,268 | 105,317 | 62,885 | 0.74 |
+| 18 of the [library](../../.x/bench/std/README.md) | 551,376 | 225,355 | 179,867 | 109,675 | 0.87 |
+| The [verifier](README.md#refusals) of this package | 220,508 | 122,285 | 73,353 | 54,047 | 1.01 |
+| Its [disassembler](dis.md) | 284,368 | 156,713 | 91,829 | 68,612 | 1.00 |
+| Its [lowerer](README.md#compile-a-module) | 300,468 | 195,973 | 97,329 | 79,425 | 1.04 |
+| The [lifter](../lift/README.md) | 140,407 | 81,855 | 44,408 | 33,805 | 0.87 |
+| A [physics engine](../../lyren/examples/realworld/physics/README.md#speed-and-size-as-wasm) in the plane | 30,220 | 25,784 | 12,740 | 11,392 | 1.00 |
+| One in space | 61,376 | 51,896 | 24,586 | 21,680 | 0.97 |
+
+The programs of the first two rows are commands in Node.js 22.24, made from the images of their
+native builds, with a loop of `write` in the place of `send`. None of them takes more than 1.5
+percent longer than before. The tools are components in wasmtime 52. The engines gain least,
+for their code is mostly arithmetic on vectors and they allocate nothing.
+
+`compile_wasi` also takes modules with six times the [work](README.md#refusals) of before. Each
+of the tools was too large for it. In return `compile_component` takes 29 ms for the verifier in
+place of 17, and the passes 247 ms in place of 221.

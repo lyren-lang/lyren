@@ -238,17 +238,20 @@ long as in the table. The table has a copy with a product and a sum in its place
 
 | Bytes of Wasm | Built for speed | Smallest | Smallest, gzip |
 | --- | ---: | ---: | ---: |
-| Lyren, plane | 29,657 | 28,478 | 10,146 |
+| Lyren, plane | 25,784 | 26,444 | 9,776 |
 | Box2D | 215,263 | 179,230 | 80,601 |
 | `rigid`, plane | 165,853 | 79,028 | 34,626 |
-| Lyren, space | 55,624 | 55,102 | 18,712 |
+| Lyren, space | 51,896 | 54,961 | 18,932 |
 | Box3D | 543,020 | 471,024 | 211,792 |
 | `rigid`, space | 328,653 | 142,816 | 58,410 |
 
 Sizes do not compare like for like. Box2D and Box3D also hold joints, more
 shapes, continuous collision and an allocator, and `rigid` holds the runtime of
 Blood. The smallest build uses `-Oz` or `--opt z` where a compiler has it, then
-`wasm-opt -Oz`.
+`wasm-opt -Oz`. Lyren keeps its own modules
+[short](../../../../coda/graph/webassembly.md#a-program-that-stays-short), so that step makes
+them 3 and 6 percent longer. It repeats itself more, though, and gzip gets 11,392 and 21,680
+bytes without it.
 
 ## Speed as a native program
 

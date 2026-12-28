@@ -110,19 +110,21 @@ that stay need compiler support. For example, a discarded function can use
 `send`, a Linux import or [threads](../graph/threads.md). A `spawn`, `join`, `wait` or `wake`
 in any block of a retained function gives `unsupported instruction`.
 
-These are the bytes of whole programs, on 2026-12-27 with wasm-tools 1.264.0 and the
+These are the bytes of whole programs, on 2026-12-28 with wasm-tools 1.264.0 and the
 adapter of Wasmtime 52. The adapter always asks for eight interfaces.
 
 | Program | `wasi` and adapter | `compile_wasi` and adapter | `compile_component` | Interfaces |
 | --- | --- | --- | --- | --- |
-| [example](../../lyren/compiler/examples/example.lyr), which writes a line | 26,450 | 18,500 | 877 | 3 |
-| `Hello, sample!` of `lyr new --template s0` | 27,165 | | 1,003 | 3 |
-| `//coda/graph:verify` | | | 131,671 | 4 |
+| [example](../../lyren/compiler/examples/example.lyr), which writes a line | 26,450 | 18,509 | 875 | 3 |
+| `Hello, sample!` of `lyr new --template s0` | 27,246 | 18,631 | 952 | 3 |
+| `//coda/graph:verify` | | 170,391 | 122,285 | 4 |
 
 Without the names of functions, which `wasm-tools strip -a` takes away, the first row has
-16,708, 10,060 and 877 bytes. The plain lowerer does not take the last program, and for
-`compile_wasi` it is too large. It had 185,157 bytes while each value had
-[a local of its own](../graph/webassembly.md).
+16,708, 10,069 and 875 bytes. The plain lowerer does not take the last program. Without the
+passes that [keep it short](../graph/webassembly.md#a-program-that-stays-short) and the
+[shorter instructions](../graph/webassembly.md#shorter-instructions) that one has 220,508
+bytes. With an adapter each access compares its address, see
+[webassembly.md](../graph/webassembly.md#what-a-host-needs-in-the-memory).
 
 ## Streams
 

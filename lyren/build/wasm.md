@@ -16,7 +16,15 @@ profiles use the .wasm suffix. Select one by its name in .config.lyr.
 
 A `wasip1` profile with `optimize := true` lowers through Coda (`lift`,
 `optimize` and `compile_wasi`) and falls back to the plain `wasi` lowerer
-if Coda refuses the image.
+if Coda refuses the image. A module of the first kind takes about a tenth of the
+bytes, and its passes keep it [as short as they can](../../coda/graph/webassembly.md#a-program-that-stays-short)
+without making it slower. Two things differ from the plain one:
+
+- It counts no steps. A program that does not end runs until its host stops it,
+  for example with the fuel or the timeout of Wasmtime.
+- Its memory does not grow, so an adapter for components has no room in it. Use a
+  `wasip2` profile with `optimize`, which needs none, or give `compile_wasi` the line
+  `adapter` in front of the module.
 
 A `wasip2` profile with `optimize := true` needs no adapter and no task.
 [`compile_component`](../../coda/component/README.md) makes the component, which
