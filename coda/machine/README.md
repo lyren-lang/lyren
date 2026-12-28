@@ -592,7 +592,6 @@ of the program. The last two also import its
 | [compute.lyr](compute.lyr) | Operations, conversions and comparisons |
 | [widths.lyr](widths.lyr) | How many bytes an access takes |
 | [within.lyr](within.lyr) | Which [accesses are inside](#accesses-that-are-inside) by what stands before them |
-| [spans.lyr](spans.lyr) | Accesses inside by 64-bit loop-span preheader guards (`ahead`) |
 | [tests.lyr](tests.lyr) | Moves a comparison up to the switch that reads it, past the literals in between |
 | [upward.lyr](upward.lyr) | Moves literals of loops to blocks above them |
 | [actions.lyr](actions.lyr) | Memory, streams, checks and charges of a program |

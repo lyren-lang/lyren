@@ -38,8 +38,6 @@ let env.package.machine.constants
 
 let env.package.machine.uppers
 
-let env.package.machine.spans
-
 let env.package.machine.uppers.(
   compared, edge_into, edges_lost, fact, fact_count, fact_room
 )
@@ -70,7 +68,6 @@ let {pub} function : bytes -> u32 -> u32 -> u32 :=
       let _     := cells.clear b (compared  0) (compared  count);
       let _     := cells.clear b (edge_into 0) (edge_into total);
       let _     := cells.store b edges_lost 0;
-      let _     := spans.reset b;
       let _     := cells.store b (ways 0) 1;
       let _     := cells.store b fact_count 1;
       let _     := edges_of b reached 0;
@@ -102,7 +99,6 @@ let definitions : bytes -> u32 -> u32 -> u32 -> u32 :=
       let (next, w) := code.step b at v;
       let _ := match code.operation b at with
         | op when op < 18 -> constants.define b v at
-        | 19              -> constants.define b v at
         | 27              -> constants.define b v at
         | 40              -> constants.define b v at
         | _               -> 0;
@@ -170,7 +166,7 @@ let blocks : bytes -> u32 -> u32 -> u32 :=
       let last := flow.ending b n;
       let _    := body b n (code.after_list b list) last v;
       let _    := match code.finish b last with
-        | words.switch   -> branch b n last
+        | words.switch   -> branch b last
         | words.return   -> 0
         | words.jump     -> 0
         | words.tail     -> 0
@@ -226,7 +222,7 @@ let action : bytes -> u32 -> u32 -> u32 :=
   | b n at -> match code.operation b at with
     | 27 -> access b n at (end_for b one)
     | 28 -> access b n at (end_for b four)
-    | 31 -> learn b n (cells.load b (at + 2)) true 16
+    | 31 -> learn b n (cells.load b (at + 2)) true
     | 33 -> access b n at (end_for b one)
     | 34 -> access b n at (end_for b four)
     | 40 -> access b n at (end_for b two)
@@ -245,19 +241,14 @@ let access : bytes -> u32 -> u32 -> (u32, u32) -> u32 :=
       let v := cells.load b (at + 2);
       match root_of b v |> known |> cells.load b |> is_inside b n v end most_looks with
         | true  -> put (b, at + 1, 1)
-        | false -> access_upper b n at v end
+        | false -> (
+          let _ := cells.store b uppers.patience uppers.most_patience;
+          match upper b n v uppers.most_depth < end with
+            | true  -> put (b, at + 1, 1)
+            | false -> note b n v end
+        )
     )
     | _ -> 0
-
-let access_upper : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b n at v end -> (
-    let _ := cells.store b uppers.patience uppers.most_patience;
-    match upper b n v uppers.most_depth < end with
-      | true  -> put (b, at + 1, 1)
-      | false -> match spans.covers b n v end with
-        | true  -> put (b, at + 1, 1)
-        | false -> note b n v end
-  )
 
 // Whether a fact from place i of the list on says that v is below the end in block n.
 let is_inside : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
@@ -317,28 +308,7 @@ let note_pair : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   )
 
 // Note what follows in block n if the comparison v holds, or if it does not.
-let learn : bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
-  | b n v holds left -> match left with
-    | 0 -> 0
-    | _ -> match holds with
-      | true  -> learn_true b n v left
-      | false -> learn_cmp  b n v false
-
-let learn_true : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b n v left -> (
-    let at := constants.definition b v;
-    match at with
-      | 0 -> 0
-      | _ -> match kind b at with
-        | 8   -> (
-          let _ := learn b n (cells.load b (at + 2)) true (left - 1);
-          learn b n (cells.load b (at + 4)) true (left - 1)
-        )
-        | 272 -> spans.learn b n at
-        | _   -> learn_cmp b n v true
-  )
-
-let learn_cmp : bytes -> u32 -> u32 -> bool -> u32 :=
+let learn : bytes -> u32 -> u32 -> bool -> u32 :=
   | b n v holds -> match says b v holds with
     | silent -> 0
     | apart (x, y, gap) -> match x with
@@ -355,49 +325,23 @@ let note_below : bytes -> u32 -> u32 -> u32 -> u32 :=
 
 // A comparison gives 0 or 1. Its switch says something about a way only if the other answer
 // goes another way: without a case for either of them both take the last one.
-let branch : bytes -> u32 -> u32 -> u32 :=
-  | b from at -> (
+let branch : bytes -> u32 -> u32 :=
+  | b at -> (
     let (way, left) := code.first_edge b at;
     let yes := way_to b 1 way left;
     let no  := way_to b 0 way left;
     match no with
       | _ when no = yes -> 0
       | _ -> (
-        let _ := learn_over b from at yes true;
-        learn_over b from at no false
+        let _ := learn_over b at yes true;
+        learn_over b at no false
       )
   )
 
-let learn_over : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
-  | b from at way holds -> (
+let learn_over : bytes -> u32 -> u32 -> bool -> u32 :=
+  | b at way holds -> (
     let to := cells.load b way;
-    match can_learn b from to with
-      | true  -> learn b to (cells.load b (at + 2)) holds 16
-      | false -> 0
+    match ways to |> cells.load b with
+      | 1 -> learn b to (cells.load b (at + 2)) holds
+      | _ -> 0
   )
-
-// Whether every path from function entry to `to` enters via the single edge from `from`.
-let can_learn : bytes -> u32 -> u32 -> bool :=
-  | b from to -> match ways to |> cells.load b with
-    | 1 -> true
-    | _ -> match cells.load b edges_lost with
-      | 0 -> only_outside_entry b from to
-      | _ -> false
-
-let only_outside_entry : bytes -> u32 -> u32 -> bool :=
-  | b from to -> match cells.load b (edge_into to) with
-    | 0 -> false
-    | i -> only_outside b from to i 0
-
-let only_outside : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b from to i seen -> match i with
-    | _ when i = no_edge -> seen = 1
-    | _ -> (
-      let src := cells.load b (fact i);
-      let nxt := cells.load b (fact i + 2);
-      match flow.dominates b to src with
-        | true  -> only_outside b from to nxt seen
-        | false -> match src = from with
-          | true  -> only_outside b from to nxt (seen + 1)
-          | false -> false
-    )
