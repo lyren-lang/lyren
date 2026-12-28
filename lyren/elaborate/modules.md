@@ -163,6 +163,9 @@ let read : option u32 -> u32 :=
 - Request `P` counts the words of proofs too, such as `elim` and `path`, which only the
   dependent checker reads so far. This dialect takes an import of one and refuses a use
   for `scope`.
+- The parse filter writes `lazy`, `expr`, `quote`, `splice` and `derive` out, so no tree
+  has them later. `spend_word` marks the name of each, and the walk over all nodes in
+  `note_spent` finds the marks.
 
 [core_words.lyr](../.x/tests/library/modules/core_words.lyr) and
 [core_imports.lyr](../.x/tests/library/modules/core_imports.lyr) have a case for each
