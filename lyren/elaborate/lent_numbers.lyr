@@ -1,6 +1,6 @@
-// Numbers behind a loan, by chapter 26: an operator, a hole of a text and the name of a
-// type read the number that a ref u32 or a mut u32 lends. The other uses of a loan keep
-// it as it is.
+// Values behind a loan, by chapter 26: an operator, a hole of a text and the name of a
+// type read the number that a ref u32 or a mut u32 lends. An operator and a guard read a
+// truth value, a character and a text as well. The other uses of a loan keep it as it is.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -9,14 +9,16 @@ let env.s0.mem.(bytes)
 // operator reads its operands and keeps none, so n < 10 reads the number that an
 // n : ref u32 lends, by chapter 26.
 let read_number : bytes -> u32 -> u32 :=
-  | e given -> (
-    let ty := resolve e given;
-    match type_kind e ty - type_ref < 2 with
-      | false -> given
-      | true  -> match counts_number e (type_first e ty) with
-        | true  -> carrier_of e (type_first e ty)
-        | false -> given
-  )
+  | e given -> match loan_of_number e given with
+    | 0 -> given
+    | _ -> carrier_of e (type_first e (resolve e given))
+
+// The type of an operand that an operator or a guard reads. Two texts are compared where
+// they stand, so a loan of one gives the text without a copy.
+let read_shown_type : bytes -> u32 -> u32 :=
+  | e given -> match loan_of_shown e given with
+    | 0 -> given
+    | _ -> carrier_of e (type_first e (resolve e given))
 
 let counts_number : bytes -> u32 -> bool :=
   | e ty -> match integer_type e (carrier_of e ty) with
@@ -24,7 +26,7 @@ let counts_number : bytes -> u32 -> bool :=
     | false -> fraction_type e (resolve e ty)
 
 // The later operand against the type of the earlier one. A name, a part of a place and
-// the result of a call may lend their number. A text in a place stays there.
+// the result of a call may lend their value. A text in a place stays there.
 // Infer both local numerals before unifying so neither chooses the other's width.
 let later_operand : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e node ty -> (
@@ -42,7 +44,7 @@ let later_operand : bytes -> bytes -> u32 -> u32 -> u32 :=
         used_operand b e base node given
       )
       | true  -> (
-        let given := lent_operand b e node how;
+        let given := shown_operand b e node how;
         match unify e ty given with
           | true  -> ty
           | false -> match named with
@@ -58,12 +60,12 @@ let names_place : bytes -> u32 -> bool :=
 
 // What a part has tells its type, so the earlier operand adds nothing. A call is
 // checked against the type of that operand, unless the callee states that it gives a
-// loan of a number.
+// loan of a value that an operator reads.
 let may_lend : bytes -> bytes -> u32 -> bool :=
   | b e node -> match node_kind b node with
-    | 7 -> 0 < loan_of_number e (stated_result b e node)
+    | 7 -> 0 < loan_of_shown e (stated_result b e node)
     | _ when projects b node -> opposite (selects_range b node)
-    | _                      -> 0 < lent_number b e node
+    | _                      -> 0 < shown_loan_kind b e node
 
 // Read the signature before instantiation. Parentheses do not end the call's
 // choice of type arguments, but a name bound to a partial application does.
@@ -112,6 +114,12 @@ let lent_number : bytes -> bytes -> u32 -> u32 :=
     | 0 -> 0
     | _ -> loan_of_number e (binding_type e (named_local b e node - 1))
 
+// The same for a loan of any value that an operator reads.
+let shown_loan_kind : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> match named_local b e node with
+    | 0 -> 0
+    | _ -> loan_of_shown e (binding_type e (named_local b e node - 1))
+
 // The kind of a loan of a number, or zero for any other type.
 let loan_of_number : bytes -> u32 -> u32 :=
   | e given -> (
@@ -122,6 +130,38 @@ let loan_of_number : bytes -> u32 -> u32 :=
       | _ when 1 < kind - type_ref -> 0
       | _ when counts_number e (type_first e ty) -> kind
       | _                                        -> 0
+  )
+
+// The same for a loan of a number, a truth value, a character or a text.
+let loan_of_shown : bytes -> u32 -> u32 :=
+  | e given -> match loan_of_number e given with
+    | 0 when 0 < given -> (
+      let ty    := resolve e given;
+      let kind  := type_kind e ty;
+      let shown := match kind - type_ref < 2 with
+        | true  -> shows_plain e (carrier_of e (type_first e ty))
+        | false -> false;
+      match shown with
+        | true  -> kind
+        | false -> 0
+    )
+    | kind -> kind
+
+let shows_plain : bytes -> u32 -> bool :=
+  | e ty -> match type_kind e ty with
+    | 1  -> true
+    | 82 -> true
+    | _  -> is_text e ty
+
+// The operand of an operator, of either side of ∧ and ∨ and of a guard.
+let shown_operand : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node how -> (
+    let mode := match shown_loan_kind b e node = type_mut with
+      | true  -> use_shared
+      | false -> how;
+    let base := loan_count e;
+    let ty   := synth b e node mode |> used_operand b e base node;
+    read_shown_type e ty
   )
 
 // The type of the operand of an operator. An exclusive loan in a name would move, and
@@ -218,3 +258,9 @@ let lend_to_letter : bytes -> bytes -> u32 -> u32 -> bool :=
       | false -> 0;
     fits
   )
+
+// Keep the expected type for expressions whose type depends on it.
+let gives_truth : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match may_lend b e (unwrapped b node) with
+    | false -> check_against b e node (prim type_bool) use_consume
+    | true  -> meets_expected e (prim type_bool) (shown_operand b e node use_consume)
