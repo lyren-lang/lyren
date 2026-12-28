@@ -308,3 +308,42 @@ What limits the gain:
   gained little next to it, as it started about 1,300 programs, a third of them only to
   compare or link a file. Now the packer does that by itself, and the early tools get one
   processor fewer than there are.
+
+## The first reason is enough · 2026-12-28
+
+`dead` leaves out a call that does nothing, so it has to know which functions do something.
+[summary.lyr](../../coda/graph/summary.lyr) went over every block and every call for that, and
+kept three answers for each function. The passes only ask one question, and most functions do
+something in their first block. So the look at a function now ends with the first reason, and
+its blocks are only surveyed if the first one has none. `dead` also no longer starts again on
+a function in which it found nothing, unless a function that this one calls has turned out to
+do nothing since.
+
+Instructions of `optimize` as code for x86-64 Linux, in millions, for all passes over a tool
+of the boot. Before is `44ce34907`:
+
+| Tool | Module | Before | After | |
+| --- | ---: | ---: | ---: | ---: |
+| `next_generate` | 1,030,660 bytes | 7,335 | 6,864 | -6.4 % |
+| `lsp_check` | 986,684 bytes | 6,174 | 5,717 | -7.4 % |
+| `next_coda` | 578,964 bytes | 6,587 | 6,251 | -5.1 % |
+| `next_run` | 478,224 bytes | 4,722 | 4,491 | -4.9 % |
+| `next_collect` | 165,708 bytes | 1,635 | 1,555 | -4.9 % |
+| `next_groups` | 137,412 bytes | 1,311 | 1,254 | -4.3 % |
+
+A boot in which every tool is new gains less, because it also has other work. The times are
+medians in seconds on four processors, and both revisions take turns:
+
+| Boot | Runs | Before | After |
+| --- | ---: | ---: | ---: |
+| After an edit of `coda/graph/inline.lyr` | 7 | 5.59 | 5.34 |
+| After an edit of `coda/arch/x64/distances.lyr` | 5 | 6.17 | 5.97 |
+| `LYREN_BOOT_REBUILD=1` | 4 | 11.6 | 10.9 |
+
+Two other orders of the queue brought nothing on top of that: several processes for the
+optimizer that makes all others, and the small tools first while Coda is still slow. What
+they save in one place they lose in another, since all processors are busy already.
+
+How this was checked: 65 modules of the boot, 1,607 random lists of passes over these and
+20,221 over the modules of the tests gave the same bytes as before. Two and four processes
+gave those of a single one for each of the 65.
