@@ -63,10 +63,10 @@ the word, and so does a part of one, over the same octets: a printable ASCII oct
 `bytes "a\xc3\xa9"`.
 
 ```lyren full
-let env.core.(num.(u32), text.(bytes, str))
+let env.core.(num.(u32), text.(str))
 
-let title : str -> u32 -> bytes :=
-  | rule line -> """
+let title :=
+  | (rule : str) (line : u32) -> """
     rule ${rule}
       at line ${line}
     """

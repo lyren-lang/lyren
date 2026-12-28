@@ -77,9 +77,9 @@ The evaluator never fuses, which is always permitted. It gives the same bits at
 `fast f32` as at `f32`:
 
 ```lyren full
-let env.core.(arith.(fast), num.(f32, u32))
+let env.core.(arith.(fast), num.(f32))
 
-let rest : fast f32 -> fast f32 -> u32 :=
+let rest : fast f32 -> fast f32 -> fast f32 :=
   | x y -> x * x - y
 
 let main :=
