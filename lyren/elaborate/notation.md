@@ -87,6 +87,10 @@ with one input per hole in every clause, including when the operator is
 unused. Built-in signs keep their grammar. Local syntax
 declarations and imports of a group by its name remain open work.
 
+A hole of a string takes no declared operator yet, as in `"${1 ⊗ 2}"`: its tokens are read
+apart from those that the header pass knows. Bind the value to a name in front of the
+string.
+
 ## Operators of another module
 
 ```lyren
