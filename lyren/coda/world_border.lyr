@@ -1,5 +1,6 @@
 // The functions at the border of a component, see world.lyr. A function of the source with a
-// text gets one around it, and each function that is offered gets one for its end.
+// type that has another form there gets one around it, and each function that is offered
+// gets one for its end.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -10,7 +11,7 @@ let world_lift_base := 3910000
 
 let world_end_base  := 3920000
 
-// Write the functions around those with a text. Return whether there is one.
+// Write the functions around those that need one. Return whether one has a text.
 let world_lift_all :
   bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> bool -> bool :=
   | b e o f from own_mod found -> (
@@ -20,8 +21,13 @@ let world_lift_all :
       | _ when world_node_way b e o node own_mod = world_plain ->
         world_lift_all b e o f (next_sibling b node) own_mod found
       | _ -> (
-        let _ := world_index b e node |> world_lift b e o f;
-        world_lift_all b e o f (next_sibling b node) own_mod true
+        let _     := world_index b e node |> world_lift b e o f;
+        let texts := match load_word o world_result_off = world_text with
+          | true  -> true
+          | false -> match found with
+            | true  -> true
+            | false -> world_has_text o 0;
+        world_lift_all b e o f (next_sibling b node) own_mod texts
       )
   )
 
@@ -37,15 +43,16 @@ let world_lift : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
     let _      := world_push_words  e o f     0;
     let _      := world_push_result e f words result;
     let _      := ir_new_block e f 0 words 0 |> ir_enter_block f;
-    let _      := world_take_texts e o f 0 0;
+    let _      := world_take_inputs e o f 0 0;
     let list   := ir_vlist_start f;
-    let _      := world_push_values e o f 0 0 words;
+    let _      := world_push_values e o f 0;
     let count  := load_word o world_count_off;
     let given  := load_word f ir_fres_count_off;
     let value  := emit_call e f index list count given 0;
-    let answer := match result = world_text with
-      | true  -> world_call e f rt_text_answer value 1
-      | false -> value;
+    let answer := match true with
+      | _ when result = world_text   -> world_call e f rt_text_answer value 1
+      | _ when world_is_exact result -> world_give_exact e f result value
+      | _                            -> value;
     let _ := match given with
       | 0 -> ir_end_return f 0 0
       | _ -> ir_end_return f (ir_vlist_push e f answer 0) 1;
@@ -83,18 +90,55 @@ let world_word : u32 -> u32 :=
     | 119 -> coda_i64
     | 118 -> coda_f32
     | 117 -> coda_f64
-    | _   -> coda_i32
+    | _   -> match world_is_exact type with
+      | true  -> coda_f64
+      | false -> coda_i32
 
-// Turn each text of the caller into one of the program.
-let world_take_texts : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+// Note the value inside for each input. A text of the caller becomes one of the program.
+let world_take_inputs : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | e o f k word -> match k < load_word o world_count_off with
     | false -> 0
-    | true  -> match world_input o k = world_text with
-      | false -> world_take_texts e o f (k + 1) (word + 1)
+    | true  -> (
+      let type  := world_input o k;
+      let value := match true with
+        | _ when type = world_text   -> world_call e f rt_text_given word 2
+        | _ when world_is_exact type -> world_take_exact e f type word
+        | _                          -> word;
+      let _ := store_word o (world_value_base + 4 * k) value;
+      world_take_inputs e o f (k + 1) (word + world_word_count type)
+    )
+
+// The integer that a float of the caller is. Any other float traps: it is not in the range
+// of a word of 64 bits or of the type, or it has a fraction, so the float of the word is
+// another one.
+let world_take_exact : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f type float -> (
+    let signed := 65536 < type;
+    let width  := type % 65536;
+    let op     := match signed with
+      | true  -> op_to_s
+      | false -> op_to_u;
+    let whole := emit_typed_unary e f op coda_i64 float 0;
+    let again := world_give_exact e f type whole;
+    let _     := emit_check e f (emit_binary e f op_feq again float 0) 0;
+    let moved := match signed with
+      | false -> whole
       | true  -> (
-        let _ := world_call e f rt_text_given word 2;
-        world_take_texts e o f (k + 1) (word + 2)
-      )
+        let half := emit_const64 e f 0 (coda_pow2 (width - 33)) 0;
+        emit_binary e f op_add whole half 0
+      );
+    let beyond := emit_const64 e f 0 (coda_pow2 (width - 32)) 0;
+    let _      := emit_check e f (emit_binary e f op_lt_u moved beyond 0) 0;
+    whole
+  )
+
+let world_give_exact : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f type whole -> (
+    let op := match 65536 < type with
+      | true  -> op_from_s
+      | false -> op_from_u;
+    emit_typed_unary e f op coda_f64 whole 0
+  )
 
 // Call a runtime function that gives one word, with so many values from one on.
 let world_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -104,19 +148,14 @@ let world_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     emit_rt_call_n e f id list count 1 0
   )
 
-// What the function itself takes. The texts that the calls gave start at a number.
-let world_push_values : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e o f k word text -> match k < load_word o world_count_off with
+// What the function itself takes.
+let world_push_values : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | e o f k -> match k < load_word o world_count_off with
     | false -> 0
-    | true  -> match world_input o k = world_text with
-      | true  -> (
-        let _ := ir_vlist_push e f text 0;
-        world_push_values e o f (k + 1) (word + 2) (text + 1)
-      )
-      | false -> (
-        let _ := ir_vlist_push e f word 0;
-        world_push_values e o f (k + 1) (word + 1) text
-      )
+    | true  -> (
+      let _ := ir_vlist_push e f (load_word o (world_value_base + 4 * k)) 0;
+      world_push_values e o f (k + 1)
+    )
 
 // rt_str_alloc, which makes a text of a length with a word for the length in front.
 let world_need_texts : bytes -> u32 :=

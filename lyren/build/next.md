@@ -546,9 +546,9 @@ each export is the `{pub}` function of the last file with this name, `_` for `-`
 the same types:
 
 ```lyren full
-let env.core.(num.(u32), text.(string))
-
 let env.module := env.demo.greet
+
+let env.core.(num.(u32), text.(string))
 
 let {pub} greet : string -> string :=
   | name -> "Hello, ${name}!"
@@ -575,10 +575,17 @@ the only export the component has 96 bytes and no memory. No adapter, no other t
 | `bool`, `u8`, `u16`, `u32`, `u64` | The same names |
 | `i8`, `i16`, `i32`, `i64` | `s8`, `s16`, `s32`, `s64` |
 | `f32`, `f64` | The same names |
+| `u33` to `u53`, `i33` to `i53` | `f64` |
 | `string`, and `str` as an input | `string` |
 | `a -> b -> c` and `(a, b) -> c` | `func(NAME: a, NAME: b) -> c` |
 | `()` as the only input, or a constant | `func()` with a result |
 | `()` as the result | No result |
+
+A caller in JavaScript gets a `u64` or an `s64` as a `BigInt`. A `Number` holds each integer
+of up to 53 bits, so an integer whose type says that it has no more is an `f64` in the world,
+and `jco` makes a `Number` of it. Use `u53` for a count, a size or a time in milliseconds, and
+`u64` where all 64 bits matter. A float that is no value of the type, as `0.5`, `-1.0` for a
+`u53` or `9007199254740992.0`, traps.
 
 A function that writes with `log` needs `import wasi:cli/stdout@0.2.0;` in the world. The
 limits of now are these:

@@ -20,6 +20,10 @@
 // the call allocated. A caller asks for it after it has read the result. Nothing of a call
 // may live longer: a constant makes its value again at each use, so no address of an
 // earlier call is left.
+//
+// A caller in JavaScript gets a u64 as a BigInt, and a float as a Number. A Number holds
+// each integer of up to 53 bits, so one whose type has more than 32 bits and no more than
+// that is an f64 there, and the function around it changes the one into the other.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put)
@@ -39,7 +43,8 @@ let world_lifted := 2
 
 // What the function that world_way looked at last takes and gives: a number of inputs, the
 // words that they have in the Canonical ABI, the result and each input. A type has the
-// byte of the binary format of components, and 1 stands for no result.
+// byte of the binary format of components, and 1 stands for no result. The last table has
+// the value of each input inside.
 let world_count_off  := out_world_off + 4
 
 let world_words_off  := out_world_off + 8
@@ -56,13 +61,18 @@ let world_text_limit := 65536
 
 // Where the text of the world ends, and how many offered functions the world of the user
 // names. All of them count until that is known, since each one is offered.
-let world_said_off  := world_input_base + 64
+let world_value_base := world_input_base + 64
 
-let world_named_off := world_said_off + 4
+let world_said_off   := world_value_base + 64
 
-let world_text      := 115
+let world_named_off  := world_said_off + 4
 
-let world_unit      := 1
+let world_text       := 115
+
+// An integer that is a float there has its form here, see integer_form.
+let world_most_exact := 53
+
+let world_unit       := 1
 
 let world_asked : bytes -> bool :=
   | o -> 0 < load_word o out_world_off
@@ -207,11 +217,29 @@ let world_way : bytes -> bytes -> bytes -> u32 -> u32 :=
     let _ := store_word o world_result_off result;
     match result with
       | 0 -> world_hidden
-      | _ when result = world_text -> world_lifted
-      | _ -> match world_has_text o 0 with
+      | _ when world_changes result -> world_lifted
+      | _ -> match world_changes_input o 0 with
         | true  -> world_lifted
         | false -> world_plain
   )
+
+// Whether a type has another form at the border than inside.
+let world_changes : u32 -> bool :=
+  | type -> match type = world_text with
+    | true  -> true
+    | false -> world_is_exact type
+
+let world_is_exact : u32 -> bool :=
+  | type -> match 32 < type % 65536 with
+    | false -> false
+    | true  -> type % 65536 < world_most_exact + 1
+
+let world_changes_input : bytes -> u32 -> bool :=
+  | o k -> match k < load_word o world_count_off with
+    | false -> false
+    | true  -> match world_input o k |> world_changes with
+      | true  -> true
+      | false -> world_changes_input o (k + 1)
 
 // Note each input and return the type of the result, or 0 if one cannot cross. A failure
 // has no form here yet.
@@ -276,7 +304,9 @@ let world_type : bytes -> u32 -> u32 :=
       | 65552 -> 124
       | 65568 -> 122
       | 65600 -> 120
-      | _     -> 0
+      | form  -> match world_is_exact form with
+        | true  -> form
+        | false -> 0
 
 let world_result : bytes -> u32 -> u32 :=
   | e t -> match type_kind e t with
@@ -366,8 +396,8 @@ let world_type_name : u32 -> bytes :=
     | 120 -> "s64"
     | 119 -> "u64"
     | 118 -> "f32"
-    | 117 -> "f64"
-    | _   -> "string"
+    | 115 -> "string"
+    | _   -> "f64"
 
 let world_kebab : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b o i stop -> match i < stop with

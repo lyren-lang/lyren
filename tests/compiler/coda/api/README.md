@@ -49,6 +49,13 @@ word of the answers for `greet` is what stands there behind the end of the call,
 clear again.
 
 The engine knows nothing of components. The [WASI checks](../../../../.x/wasi_tests.lyr)
-validate two of these components with wasm-tools, read a world back and call the functions
-in Wasmtime. What the command says about a wrong world is in its
+validate three of these components with wasm-tools, read a world back and call functions
+of two in Wasmtime. What the command says about a wrong world is in its
 [transcript](../../../next/world/transcript.txt).
+
+## Integers that are floats
+
+[exact.lyr](sources/exact.lyr) has integers of 33 to 53 bits, which are an `f64` in the
+world. The rows `call_exact_*` give the two words of such a float, the lower one first. They
+state the ends of each type and the floats next to them, which trap like a fraction, a NaN
+and an infinity. A line of wrong.txt takes each of the two checks away.
