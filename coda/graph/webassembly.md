@@ -333,7 +333,7 @@ spends. Sizes are in bytes, and a time is the geometric mean of the programs:
 | The [verifier](README.md#refusals) of this package | 220,508 | 122,285 | 73,353 | 54,047 | 1.01 |
 | Its [disassembler](dis.md) | 284,368 | 156,713 | 91,829 | 68,612 | 1.00 |
 | Its [lowerer](README.md#compile-a-module) | 300,468 | 195,973 | 97,329 | 79,425 | 1.04 |
-| The [lifter](../lift/README.md) | 140,407 | 81,855 | 44,408 | 33,805 | 0.87 |
+| The [lifter](../lift/README.md) | 140,407 | 81,855 | 44,408 | 33,805 | 1.01 |
 | A [physics engine](../../lyren/examples/realworld/physics/README.md#speed-and-size-as-wasm) in the plane | 30,220 | 25,784 | 12,740 | 11,392 | 1.00 |
 | One in space | 61,376 | 51,896 | 24,586 | 21,680 | 0.97 |
 
@@ -345,3 +345,19 @@ for their code is mostly arithmetic on vectors and they allocate nothing.
 `compile_wasi` also takes modules with six times the [work](README.md#refusals) of before. Each
 of the tools was too large for it. In return `compile_component` takes 29 ms for the verifier in
 place of 17, and the passes 247 ms in place of 221.
+
+Later that day, beside `6eeeaf000`, came what the code of the programs themselves had to
+spare. A program has no more [checks that only a test needs](../../lyren/generate/program.md),
+no status of a [call that cannot fail](../../lyren/generate/lowering.md) and
+[no function that nothing reaches](../../lyren/coda/README.md):
+
+| Programs | Before | Now | With gzip, before | Now | Time of before |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 7 of Are We Fast Yet and 15 of the library, lifted | 417,592 | 383,907 | 194,913 | 185,222 | 0.99 |
+| 15 of both as [components](../component/README.md) | 52,073 | 48,741 | 28,806 | 27,871 | 0.96 |
+
+The first time is that of Node.js and of wasmtime, the second that of wasmtime alone. Two
+programs take longer on one of the engines: `finds` 15 percent in wasmtime, and `groups` 5
+percent in Node.js. The instructions of their hottest loops are those of before. For
+`finds`, the register allocator of wasmtime now keeps the index of the loop in memory. For
+`groups`, it is 2 to 7 percent, by the settings under which Node.js compiles.
