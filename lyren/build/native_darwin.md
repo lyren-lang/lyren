@@ -383,7 +383,7 @@ bash .x/join.sh "$core"/{layout_wide,lexer,modules,image,signatures,expressions,
 bash .x/join.sh lyren/cli/memory.lyr lyren/build/native/records.lyr \
   .x/{native_host,build_steps,workspace}.lyr \
   .x/{darwin_sources,darwin_units,coda_tools}.lyr \
-  .x/{darwin_pack,coda_queue,reuse,workers}.lyr \
+  .x/{darwin_pack,workers,coda_queue,early_tools,reuse}.lyr \
   > "$package/pack.lyr"
 "$work/bind" < "$package/bind.lyr" > "$package/bind.lrp"
 "$package/link" < "$package/bind.lrp" > "$package/bind.o"
@@ -474,12 +474,12 @@ for every unit that fits both. The Linux bootstrap checks that all other units
 fit the ordinary limits.
 
 Once the input filter is ready, workers build the other tools at the same
-time. Each takes its next tool from a queue, has its own record file and
-writes distinct outputs. `./x boot --jobs N` limits their number, from 1 to
-64. The default is the number of processors, and the files are the same for
-every N. After a failure no worker starts another tool. The builder waits for
-all of them before it builds `lyr-tools`, which embeds the digest of
-`check`. A failed worker prevents publication.
+time. Each makes one tool, has its own record file and writes distinct
+outputs. `./x boot --jobs N` limits how many run at once, from 1 to 64. The
+default is the number of processors, and the files are the same for every N.
+The worker of `check` also builds `lyr-tools`, which embeds its digest. After
+a failure no other worker starts, and the builder waits for those that run.
+A failed worker prevents publication.
 
 On a terminal, `./x boot` draws its five steps as strings, with the time of
 each step and the active tools. Several tools can be in flight at once. A

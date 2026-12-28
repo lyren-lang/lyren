@@ -1,6 +1,6 @@
 // The steps that build one native tool: run a program, compile a filter with
 // C0, or bind and link a process. workspace.lyr says which tools to build.
-let env.core.bool.(bool, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get)
 
@@ -23,18 +23,81 @@ let unit_of : u32 -> u32 -> bytes -> u32 -> u32 :=
   | work tools name paths -> file (unit_file work tools name paths)
 
 // The file with the text of a unit, WORK/units/NAME. If boot.sh has taken the text from
-// the install before, it is there. If not, the join also writes what it comes from.
+// the install before, it is there. If not, the join also writes what it comes from. A
+// boot has a directory for the modules of the full dialect, so it lowers each only once.
 let unit_file : u32 -> u32 -> bytes -> u32 -> u32 :=
   | work tools name paths -> (
     let path := under (under work "units") name;
     match file_exists path with
       | true  -> path
-      | false -> (
-        let list := under (under work "unit_files") name;
-        let join := cat (literal "bash\t.x/join.sh\t--list\t") list (literal "\t");
-        let _    := cat join (tools_flag tools) paths |> save_output path;
-        path
+      | false -> match keeps_text work tools name with
+        | true  -> path
+        | false -> (
+          let list := under (under work "unit_files") name;
+          let join := cat (literal "bash\t.x/join.sh\t--list\t") list (literal "\t");
+          let once := cat (literal "--lowered\t") (lowered_dir work) (literal "\t");
+          let rest := append (tools_flag tools) paths;
+          let _    := cat join once rest |> save_output path;
+          path
+        )
+  )
+
+let lowered_dir : u32 -> u32 :=
+  | work -> under work "lowered"
+
+// An edit of the filters that lower a module need not change what they make of it. The
+// text of the install before is still right then, if nobody has edited its files.
+// boot.sh has put such a text into WORK/slow/texts, what it comes from into
+// WORK/slow/lists, and what its modules were into WORK/slow/lowered.
+let keeps_text : u32 -> u32 -> bytes -> bool :=
+  | work tools name -> (
+    let list := under (under work "slow/lists") name;
+    match file_exists list with
+      | false -> false
+      | true  -> (
+        let lines := file list;
+        match same_modules work tools (buffer lines) 0 (length lines) with
+          | false -> false
+          | true  -> (
+            let _ := move_file list (under (under work "unit_files") name);
+            let _ := move_file (under (under work "slow/texts") name)
+              (under (under work "units") name);
+            true
+          )
       )
+  )
+
+// Go over the lines `full NAME` of such a list.
+let same_modules : u32 -> u32 -> bytes -> u32 -> u32 -> bool :=
+  | work tools lines at stop -> match at < stop with
+    | false -> true
+    | true  -> (
+      let end := line_end lines at;
+      match is_module_row lines at end with
+        | false -> same_modules work tools lines (end + 1) stop
+        | true  -> match record_bytes lines (at + 5) end |> same_module work tools with
+          | false -> false
+          | true  -> same_modules work tools lines (end + 1) stop
+    )
+
+let is_module_row : bytes -> u32 -> u32 -> bool :=
+  | lines at end -> match at + 5 < end with
+    | false -> false
+    | true  -> equal_chunk lines at "full " 0 5
+
+let same_module : u32 -> u32 -> u32 -> bool :=
+  | work tools name -> (
+    let dir := lowered_dir work;
+    let new := join dir name;
+    let _   := match file_exists new with
+      | true  -> 0
+      | false -> (
+        let into := cat dir (literal "\t") tools;
+        system_call "bash\t.x/join.sh\t--lower-once\t" (cat into (literal "\t") name)
+      );
+    match join (under work "slow/lowered") name |> optional with
+      | 0   -> false
+      | old -> same (file new) old
   )
 
 let save_output : u32 -> u32 -> u32 :=

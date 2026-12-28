@@ -61,7 +61,8 @@ darwin_units() {
     # can build every tool.
     join lyren/cli/memory.lyr "${api[@]}" \
         .x/{build_steps,workspace,darwin_sources,darwin_units}.lyr \
-        .x/{coda_tools,darwin_pack,coda_queue,reuse,workers}.lyr \
+        .x/{coda_tools,darwin_pack,workers}.lyr \
+        .x/{coda_queue,early_tools,reuse}.lyr \
         > "$1/pack.lyr" & joins+=($!)
     join "${api[@]}" .x/old_installs.lyr > "$1/old_installs.lyr" & joins+=($!)
     display > "$1/task_display.lyr" & joins+=($!)
@@ -223,32 +224,51 @@ source_files() {
 
 # Take over the texts of the units that no edit since the install before has touched. The
 # packer finds them in `units` and joins only the others. `unit_files` says which files a
-# text comes from, see .x/join.sh. Another packer can want other files. A text with a module
-# of the full dialect also comes from the programs that turn it into S0, so it stays only if
-# no edit has touched one of them either. The packer makes these without Coda.
+# text comes from, see .x/join.sh. Another packer can want other files.
+#
+# A text with a module of the full dialect also comes from the programs that turn it into
+# S0. The packer makes these without Coda. `lowered` has their results. After an edit of
+# one of them such a text has to wait in `slow`, see keeps_text in .x/build_steps.lyr.
 keep_texts() {
-    local kept LC_ALL=C
+    local rows LC_ALL=C
     cmp -s "$w/pack.lyr" "$previous/pack.lyr" || return 0
-    [[ -d $previous/unit_files ]] && same_names || return 0
-    kept=$(comm -12 "$previous/sources" "$w/sources" | cut -c 67- |
+    [[ -d $previous/unit_files && -d $previous/lowered ]] && same_names || return 0
+    rows=$(comm -12 "$previous/sources" "$w/sources" | cut -c 67- |
         (cd "$previous/unit_files" && awk '
             BEGIN { while ((getline path < "-") > 0) stands[path] = 1 }
             FNR == 1 { unit[++units] = FILENAME }
             $0 == "full" { full[FILENAME] = 1; next }
+            $1 == "full" { module[$2] = 1; next }
             !($0 in stands) { edited[FILENAME] = 1 }
             END {
                 n = split("lsp_parse next_groups lsp_check lsp_settle next_module", writer)
                 for (i = 1; i <= n; i++) if (writer[i] in edited) other = 1
-                for (i = 1; i <= units; i++)
-                    if (!(unit[i] in edited) && !(other && unit[i] in full))
-                        print unit[i]
+                for (i = 1; i <= units; i++) if (!(unit[i] in edited)) {
+                    waits = other && (unit[i] in full)
+                    print (waits ? "late" : "kept") " " unit[i]
+                }
+                for (name in module) {
+                    path = name
+                    gsub("[+]", "/", path)
+                    if (path in stands) print (other ? "old" : "same") " " name
+                }
             }' *))
-    [[ -n $kept ]] || return 0
-    mkdir "$w/units" "$w/unit_files"
-    # shellcheck disable=SC2086 # The names of the units have no spaces.
-    (cd "$previous/units" && ln $kept "$w/units/")
-    # shellcheck disable=SC2086
-    (cd "$previous/unit_files" && ln $kept "$w/unit_files/")
+    mkdir "$w"/{units,unit_files,lowered,slow} "$w"/slow/{lists,texts,lowered}
+    link_rows kept units units
+    link_rows kept unit_files unit_files
+    link_rows late units slow/texts
+    link_rows late unit_files slow/lists
+    link_rows same lowered lowered
+    link_rows old lowered slow/lowered
+}
+
+# Link the files that have a row of the kind $1 from the directory $2 of the install before
+# into $3.
+link_rows() {
+    local names
+    names=$(sed -n "s/^$1 //p" <<< "$rows")
+    # shellcheck disable=SC2086 # These names have no spaces.
+    [[ -z $names ]] || (cd "$previous/$2" && ln $names "$w/$3/")
 }
 
 # Whether both installs have sources of the same names and the same configurations. An
@@ -318,7 +338,7 @@ darwin_tools() {
 write_digests() {
     local made part parts=() all=()
     cd "$w"
-    made=("${own[@]}" bind link lyr units/* unit_files/*)
+    made=("${own[@]}" bind link lyr units/* unit_files/* lowered/*)
     made+=($(find workspace-tools start modules -type f) *.lyr)
     if [[ $host == Darwin-arm64 ]]; then made+=(links/*)
     else made+=(c0 lower first/*); fi
@@ -355,7 +375,7 @@ linux_units() {
     binder layout | dense > "$w/bind.lyr" & joins+=($!)
     first_linker > "$w/link.lyr" & joins+=($!)
     join "${api[@]}" .x/{build_steps,workspace,coda_tools}.lyr \
-        .x/{pack,coda_queue,reuse,workers}.lyr > "$w/pack.lyr" & joins+=($!)
+        .x/{pack,workers,coda_queue,early_tools,reuse}.lyr > "$w/pack.lyr" & joins+=($!)
     join "${api[@]}" .x/{build_steps,workspace,tool_sizes}.lyr \
         > "$w/tool_sizes.lyr" & joins+=($!)
     join "${api[@]}" .x/old_installs.lyr > "$w/old_installs.lyr" & joins+=($!)

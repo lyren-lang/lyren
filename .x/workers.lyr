@@ -4,15 +4,52 @@
 //     here                 the place from the arguments of the program
 //     stage                what a queue has jobs for
 //     do_job at all i      one job
+//     turn_of all i begun  what a stage does with a job that may have begun before it
+//     early_tool at i      a job that comes before its stage
 //
-// A fork inherits the record file and its seek position, so each worker opens its
-// own and reads the arguments again. None of the jobs of a stage reads what
-// another one writes.
+// Each job has a worker of its own. A fork inherits the record file and its seek
+// position, so a worker opens its own and reads the arguments again. None of the jobs of
+// a stage reads what another one writes.
+//
+// A stage can be done while a few workers have nothing to do. Then they begin with jobs
+// of a later one that need nothing from those between, and the packer has marked these
+// before.
+let env.core.bool.(bool, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
 
-// The number of a job is one byte.
-let most_jobs := 256
+// How many workers there can be at once, and a list for the early jobs. It begins with
+// the number of those that run now. Then a byte for each says how it stands. Four bytes
+// for each tell how large it is.
+let crew := new (
+  jobs  : u32,
+  early : bytes,
+  sizes : bytes,
+)
+
+let most_early := 128
+
+// How an early job stands: nobody has marked it, it waits for the first images, it can
+// begin, or it has begun.
+let unmarked  := 0
+
+let waits     := 1
+
+let can_begin := 2
+
+let has_begun := 3
+
+let new_crew : u32 -> crew :=
+  | jobs -> crew (
+    jobs  := jobs,
+    early := alloc (1 + most_early),
+    sizes := alloc (4 * most_early),
+  )
+
+let turn := (
+  | has_turn
+  | has_none
+)
 
 // How many workers the user asks for.
 let jobs_of : u32 -> u32 :=
@@ -30,70 +67,156 @@ let number : bytes -> u32 -> u32 -> u32 :=
       | _                 -> n
   )
 
-// Do so many jobs of a stage with up to as many workers, and wait for all of them.
-let run_stage : stage -> u32 -> u32 -> u32 :=
-  | all count jobs -> (
-    let queue   := job_queue count;
-    let started := start_workers all queue (chunk (jobs, count));
-    let _       := ensure (0 < started) "Cannot start a worker.\n";
-    let failed  := await_workers queue started;
-    ensure (failed = 0) "Workspace build failed.\n"
+// Do so many jobs of a stage, and wait for all of them. Early ones that have begun go on.
+let run_stage : crew -> stage -> u32 -> u32 :=
+  | it all count -> go_on it all count 0 0
+
+let go_on : crew -> stage -> u32 -> u32 -> u32 -> u32 :=
+  | it all count next running -> (
+    let crew (jobs := jobs, early := early, ..) := it;
+    let is_free := running + get (early, 0) < jobs;
+    match next with
+      | _ when next = count -> match running with
+        | 0 -> 0
+        | _ -> (
+          let _ := begin_largest it running;
+          go_on it all count next (await_one it running)
+        )
+      | _ -> match standing_of early next |> turn_of all next with
+        | has_none -> go_on it all count (next + 1) running
+        | has_turn -> match is_free with
+          | false -> go_on it all count next (await_one it running)
+          | true  -> (
+            let pid := fork_worker 0;
+            match pid with
+              | 0 -> (
+                let _ := do_job (here 0) all next;
+                process_exit 0
+              )
+              | _ -> go_on it all count (next + 1) (running + 1)
+          )
   )
 
-// The queue is a pipe with one byte for each job. It is full and closed
-// before the first worker starts, so a worker takes the next job as soon as
-// it is free and stops at the end of the pipe.
-let job_queue : u32 -> u32 :=
-  | count -> (
-    let (queue, entry) := host_pipe 0;
-    let _    := io_result queue;
-    let jobs := alloc count;
-    let _    := number_jobs jobs 0;
-    let _    := write_all entry jobs 0 count;
-    let _    := io_result (host_close entry);
-    queue
+let fork_worker : u32 -> u32 :=
+  | _ -> (
+    let pid := host_fork 0;
+    let _   := ensure (pid < 2147483648) "Cannot start a worker.\n";
+    pid
   )
 
-let number_jobs : bytes -> u32 -> u32 :=
-  | jobs i -> match size jobs - i with
-    | 0 -> 0
-    | _ -> (
-      let _ := put (jobs, i, i);
-      number_jobs jobs (i + 1)
-    )
+let standing_of : bytes -> u32 -> u32 :=
+  | early i -> match i < most_early with
+    | true  -> get (early, 1 + i)
+    | false -> unmarked
 
-// Return how many workers have started. Fewer than asked for do all jobs, too.
-let start_workers : stage -> u32 -> u32 -> u32 :=
-  | all queue count -> match count with
-    | 0 -> 0
+// Begin with an early job if a worker is free. The largest comes first, so that no long
+// one is left in the end.
+let begin_largest : crew -> u32 -> u32 :=
+  | it running -> (
+    let crew (jobs := jobs, early := early, ..) := it;
+    match running + get (early, 0) < jobs with
+      | true  -> largest it 0 none 0 |> begin_early it
+      | false -> 0
+  )
+
+let largest : crew -> u32 -> u32 -> u32 -> u32 :=
+  | it i best most -> (
+    let crew (early := early, sizes := sizes, ..) := it;
+    match i with
+      | _ when i = most_early -> best
+      | _ when standing_of early i = can_begin -> (
+        let size := 1 + load_word sizes (4 * i);
+        match most < size with
+          | true  -> largest it (i + 1) i    size
+          | false -> largest it (i + 1) best most
+      )
+      | _                                      -> largest it (i + 1) best most
+  )
+
+let none := 4294967295
+
+let begin_early : crew -> u32 -> u32 :=
+  | it i -> match i with
+    | _ when i = none -> 0
     | _ -> (
-      let pid := host_fork 0;
+      let crew (early := early, ..) := it;
+      let _   := mark it i has_begun;
+      let pid := fork_worker 0;
       match pid with
         | 0 -> (
-          let _ := work_off (here 0) all queue (alloc 1);
-          process_exit 0
+          let _ := early_tool (here 0) i;
+          process_exit early_end
         )
-        | _ when 2147483647 < pid -> 0
-        | _                       -> 1 + start_workers all queue (count - 1)
+        | _ -> put (early, 0, get (early, 0) + 1)
     )
 
-let work_off : place -> stage -> u32 -> bytes -> u32 :=
-  | at all queue next -> match io_result (host_read (queue, 0, 1, next)) with
+let mark : crew -> u32 -> u32 -> u32 :=
+  | it i state -> (
+    let crew (early := early, ..) := it;
+    put (early, 1 + i, state)
+  )
+
+// An early worker ends with this status, so that nobody takes it for one of the stage.
+let early_end := 2
+
+// Wait until a worker ends. Return how many of the stage still run.
+let await_one : crew -> u32 -> u32 :=
+  | it running -> (
+    let crew (early := early, ..) := it;
+    let status := io_result (host_wait 4294967295);
+    let others := running + get (early, 0) - 1;
+    match status with
+      | 0 -> running - 1
+      | _ when status = 256 * early_end -> (
+        let _ := put (early, 0, get (early, 0) - 1);
+        running
+      )
+      | _ -> (
+        let _ := await_rest others;
+        fail "Workspace build failed.\n"
+      )
+  )
+
+// After a failure no other job begins. The launcher can remove the private directory as
+// soon as this process ends, so wait for every worker even then.
+let await_rest : u32 -> u32 :=
+  | count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := host_wait 4294967295;
+      await_rest (count - 1)
+    )
+
+// Wait for the early workers that still run.
+let await_early : crew -> u32 :=
+  | it -> (
+    let crew (early := early, ..) := it;
+    match get (early, 0) with
       | 0 -> 0
       | _ -> (
-        let _ := do_job at all (get (next, 0));
-        work_off at all queue next
+        let _ := await_one it 0;
+        await_early it
       )
+  )
 
-// Return how many workers have failed. Empty the queue after a failure, so
-// that no worker takes another job. Wait for every worker even then. The
-// launcher can remove the private directory as soon as this process ends.
-let await_workers : u32 -> u32 -> u32 :=
-  | queue count -> match count with
-    | 0 -> 0
-    | _ -> match host_wait 4294967295 with
-      | 0 -> await_workers queue (count - 1)
-      | _ -> (
-        let _ := host_read (queue, 0, most_jobs, alloc most_jobs);
-        1 + await_workers queue (count - 1)
+// Turn each mark of one kind into another.
+let mark_all : crew -> u32 -> u32 -> u32 -> u32 :=
+  | it from to i -> (
+    let crew (early := early, ..) := it;
+    match i with
+      | _ when i = most_early -> 0
+      | _ when standing_of early i = from -> (
+        let _ := mark it i to;
+        mark_all it from to (i + 1)
       )
+      | _                                 -> mark_all it from to (i + 1)
+  )
+
+let has_mark : crew -> u32 -> u32 -> bool :=
+  | it state i -> (
+    let crew (early := early, ..) := it;
+    match i with
+      | _ when i = most_early              -> 1 = 0
+      | _ when standing_of early i = state -> true
+      | _                                  -> has_mark it state (i + 1)
+  )

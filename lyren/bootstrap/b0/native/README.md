@@ -170,10 +170,13 @@ An install keeps the text of each unit in `units`, and in `unit_files` the sourc
 lists that [join.sh](../../../../.x/join.sh) has made it from. The launcher takes over each
 text whose files have the digests of that install, and the packer joins only the others. It
 joins all of them after a change in the packer or a configuration, or as soon as a source
-comes or goes, because an import can mean another file then. A text with a module of the
-full dialect also comes from the filters from `lsp_parse` to `next_module`, so it stays
-only if they have no edit either. An edit during a boot leaves an install without digests of
-its sources, so the next boot joins every text again.
+comes or goes, because an import can mean another file then. An edit during a boot leaves
+an install without digests of its sources, so the next boot joins every text again.
+
+A text with a module of the full dialect also comes from the filters from `lsp_parse` to
+`next_module`. An install keeps what they make of each such module in `lowered`, and a
+boot lowers a module only once for all texts. After an edit of a filter it lowers these
+modules again. A text stays if all of its modules come out as before.
 
 ### Coda in a boot
 
@@ -195,6 +198,20 @@ on Linux and on a Mac:
 In between there is an optimizer that went through nine passes only. It takes two thirds of
 the time of the plain one, and it is ready long before the one with all of them. What
 `lift` writes for a tool stays in `modules`, so an edit of the optimizer starts from there.
+
+### Tools that come early
+
+After an edit of a filter it takes a while to find out that Coda stays, because Coda has
+modules of the full dialect too. In that time a packer has less to do than processors. So
+it begins with the tools that have an edit, with the Coda of the install before, and with
+the largest one first. See [early_tools.lyr](../../../../.x/early_tools.lyr).
+
+- Such a tool has only S0 in it. The text of any other waits for the filters.
+- They begin only if the first programs stay and nobody has edited the texts of Coda.
+- If the boot takes over that Coda, they are what the queue would make. If not, the packer
+  deletes them and makes them again, so no program comes from an older Coda.
+- A filter is a tool as well. Its first program and its tool begin with the same image, so
+  the images come before both.
 
 The programs of Coda are tools, too, and have to be what they make of themselves. A boot
 without an install makes them a second time and compares.

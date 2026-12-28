@@ -34,7 +34,7 @@ let package_filter_count := listed_count + 7
 
 let queue_count          := own_count + package_filter_count + process_count
 
-let last_step_count      := 2 + process_count + own_count
+let last_step_count      := 1 + process_count + own_count
 
 // Expose only the driver on PATH. Its filters stay in a private directory.
 let main : u32 -> u32 :=
@@ -43,16 +43,17 @@ let main : u32 -> u32 :=
     let place (work := work, dir := dir, way := way, previous := previous) := at;
     let jobs  := jobs_of (arg 2);
     let _     := make_places work dir;
+    let it    := new_crew jobs;
     let old   := first_compiler at;
-    let _     := run_stage (first_programs old) first_count jobs;
+    let _     := mark_tools it at old;
+    let _     := run_first it old first_count;
     let state := match way with
       | by_link -> ready old
-      | by_coda -> start_coda at old jobs;
+      | by_coda -> start_coda it at old;
     let lifter := still old previous work ["start/plain/lift"];
-    let _      := run_stage (all_tools (state, lifter)) queue_count jobs;
-    let _      := fixed_point work dir;
+    let _      := make_tools it at state lifter;
     let _      := take_over work dir;
-    let _      := run_stage (last_steps (state, lifter)) last_step_count jobs;
+    let _      := run_stage it (last_steps (state, lifter)) last_step_count;
     let link   := append (under dir "lyr\t") (under work "lyr");
     system_call "ln\t-s\t" link
   )
@@ -116,18 +117,27 @@ let other_way : place -> u32 -> front -> bytes -> u32 -> u32 :=
     | by_binder   -> 0
     | by_compiler -> (
       let place (work := work, ..) := at;
-      let image := image_of at 0 from name text;
+      let image := start_image at name text;
       run_filter (under (start_dir work) "filter") image |> save_process dir name
     )
 
 let image_of : place -> u32 -> front -> bytes -> u32 -> u32 :=
   | at _ from name text -> (
     let place (work := work, ..) := at;
-    let start := start_dir work;
-    let unit  := file text;
     match from with
-      | by_compiler -> compile_unit (literal name) (under start "c0_wide") unit
-      | by_binder   -> bind_unit start name unit
+      | by_compiler -> start_image at name text
+      | by_binder   -> bind_unit (start_dir work) name (file text)
+  )
+
+// The same image is good for both ways.
+let start_image : place -> bytes -> u32 -> u32 :=
+  | at name text -> (
+    let place (work := work, ..) := at;
+    let kept := kept_image work name;
+    match kept with
+      | 0 ->
+        compile_unit (literal name) (under (start_dir work) "c0_wide") (file text)
+      | _ -> kept
   )
 
 let identify : u32 -> u32 :=
@@ -144,12 +154,33 @@ let tool_job : place -> progress -> standing -> u32 -> u32 :=
       let text := unit_file work (start_dir work) name paths;
       match is_own at name 0 with
         | true  -> 0
-        | false -> package_tool at state lifter by_compiler name text
+        | false -> (
+          let _ := package_tool at state lifter by_compiler name text;
+          behind_tool at state lifter name
+        )
     )
     | false -> match i - package_filter_count with
       // This one has the digest of a tool in it.
       | 1    -> 0
       | rest -> package_process at state lifter rest
+
+// What only waits for one tool.
+let behind_tool : place -> progress -> standing -> bytes -> u32 :=
+  | at state lifter name -> (
+    let place (work := work, dir := dir, ..) := at;
+    let it := literal name;
+    match true with
+      | _ when is it "c0"    -> fixed_point work dir
+      | _ when is it "check" -> package_process at state lifter 1
+      | _ when is it "trim"  ->
+        install_texts work dir (start_dir work) |> write_identity
+      | _                    -> 0
+  )
+
+let early_unit : u32 -> (bytes, u32) :=
+  | i -> match i < package_filter_count with
+    | true  -> package_filter i
+    | false -> ("", 0)
 
 // The table in front of the image says where each call of the system starts. Coda and
 // the linker both read it.
@@ -190,17 +221,12 @@ let fixed_point : u32 -> u32 -> u32 :=
   )
 
 let last_step : place -> progress -> standing -> u32 -> u32 :=
-  | at state lifter i -> (
+  | at state _ i -> (
     let place (work := work, dir := dir, ..) := at;
     match i with
-      | 0 -> install_texts work dir (start_dir work) |> write_identity
-      | 1 -> install_system work dir
-      | 3 -> (
-        let _ := package_process at state lifter 1;
-        link_rest at state 1
-      )
-      | _ when i - 2 < process_count -> link_rest at state (i - 2)
-      | _                            -> own_program at (i - 2 - process_count)
+      | 0 -> install_system work dir
+      | _ when i - 1 < process_count -> link_rest at state (i - 1)
+      | _                            -> own_program at (i - 1 - process_count)
   )
 
 // Link a program that Coda has refused, or any without Coda.

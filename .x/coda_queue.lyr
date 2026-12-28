@@ -21,6 +21,8 @@
 //     identify path                     writes the digest of a program
 //     say what name                     a line for the display
 //     tool_job at state lifter i        a job of the queue behind the programs of Coda
+//     start_image at name text          what the first step to a program without Coda
+//                                       makes of a text, see early_tools.lyr
 //     last_step at state lifter i       what needs the tools of the package
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
@@ -29,12 +31,14 @@ let env.s0.mem.(bytes)
 // What a queue has jobs for, see workers.lyr. The first standing is the one of what
 // makes all programs, and the last one that of what turns a text into a module.
 let stage := (
+  | first_images   standing
   | first_programs standing
   | maker_texts
   | slow_makers
   | plain_makers
   | fast_makers
   | all_tools      (progress, standing)
+  | late_tools     (progress, standing)
   | last_steps     (progress, standing)
 )
 
@@ -59,19 +63,21 @@ let own_count := 3
 
 let make_places : u32 -> u32 -> u32 :=
   | work dir -> (
-    let texts := append (under work "units\t")       (under work "unit_files\t");
-    let made  := append (under work "modules\t")     (under work "coda\t");
-    let first := append (under work "start/plain\t") (under work "slow\t");
-    system_call "mkdir\t-p\t" (append (cat texts made first) dir)
+    let texts := append (under work "units\t")   (under work "unit_files\t");
+    let made  := append (under work "modules\t") (under work "coda\t");
+    let lower := append (lowered_dir work) (literal "\t");
+    let slow  := append (under work "slow/images\t") (under work "slow/early\t");
+    let first := append (under work "start/plain\t") slow;
+    system_call "mkdir\t-p\t" (append (cat texts made first) (append lower dir))
   )
 
 // The way to Coda without its passes. If the other programs of Coda have the texts of
 // the install before, its plain ones make the new optimizer. If not, slow ones have to
 // come first. If all are the old files in the end, the fast ones are right as well.
-let start_coda : place -> standing -> u32 -> progress :=
-  | at old jobs -> (
+let start_coda : crew -> place -> standing -> progress :=
+  | it at old -> (
     let place (work := work, previous := previous, ..) := at;
-    let _    := run_stage maker_texts maker_count jobs;
+    let _    := run_stage it maker_texts maker_count;
     let last := match file_exists (under previous "start/plain/refused") with
       | true  -> outdated
       | false -> old;
@@ -84,11 +90,11 @@ let start_coda : place -> standing -> u32 -> progress :=
         let _ := match others with
           | current  -> plain_optimizer at
           | outdated -> (
-            let _ := run_stage slow_makers (maker_count - 1) jobs;
-            run_stage plain_makers maker_count jobs
+            let _ := run_stage it slow_makers (maker_count - 1);
+            run_stage it plain_makers maker_count
           );
         match same_range last at "start/plain" 0 maker_count with
-          | outdated -> without_old at jobs
+          | outdated -> without_old it at
           | current  -> (
             let _ := say "Linked " "coda";
             take_coda at
@@ -121,13 +127,13 @@ let take_coda : place -> progress :=
 
 // A program that Coda has refused may do less than the others of its name, so no tool
 // can come from it.
-let without_old : place -> u32 -> progress :=
-  | at jobs -> (
+let without_old : crew -> place -> progress :=
+  | it at -> (
     let place (work := work, ..) := at;
     match file_exists (under (plain_dir work) "refused") with
       | false -> making
       | true  -> (
-        let _ := run_stage fast_makers own_count jobs;
+        let _ := run_stage it fast_makers own_count;
         ready outdated
       )
   )
@@ -180,13 +186,30 @@ let digest_of : bytes -> u32 :=
 // A worker joins the text of its unit itself, because it has its own record file.
 let do_job : place -> stage -> u32 -> u32 :=
   | at all i -> match all with
+    | first_images   old         -> first_image at old i
     | first_programs old         -> make_first at old i
     | maker_texts                -> maker_text at i
     | slow_makers                -> make_slowly at (i + chunk (i, 1))
     | plain_makers               -> make_plain_slowly at i
     | fast_makers                -> make_again at outdated i
     | all_tools (state, lifter)  -> make_tool at state lifter i
+    | late_tools (state, lifter) -> late_tool at state lifter (i - own_count)
     | last_steps (state, lifter) -> last_step at state lifter i
+
+// The queue leaves out the tools with which somebody has begun already. They come when
+// all of these have ended.
+let turn_of : stage -> u32 -> u32 -> turn :=
+  | all _ begun -> match all with
+    | all_tools _  -> match begun with
+      | _ when begun = has_begun -> has_none
+      | _                        -> has_turn
+    | late_tools _ -> match begun with
+      | _ when begun = has_begun -> has_turn
+      | _                        -> has_none
+    | _            -> has_turn
+
+let early_tool : place -> u32 -> u32 :=
+  | at i -> make_early at (i - own_count)
 
 let make_first : place -> standing -> u32 -> u32 :=
   | at old i -> (
@@ -339,8 +362,35 @@ let make_tool : place -> progress -> standing -> u32 -> u32 :=
       | ready _ -> 0
       | making  -> make_again at lifter ((i + 1) % own_count)
 
-// Make a tool of the package from the file with its text, or take it over.
+// Make all tools, and those that came early for a Coda that is not the right one again.
+let make_tools : crew -> place -> progress -> standing -> u32 :=
+  | it at state lifter -> (
+    let _ := mark_all it can_begin unmarked 0;
+    let _ := run_stage it (all_tools (state, lifter)) queue_count;
+    let _ := await_early it;
+    run_stage it (late_tools (state, lifter)) queue_count
+  )
+
+let late_tool : place -> progress -> standing -> u32 -> u32 :=
+  | at state lifter i -> (
+    let (name, _) := early_unit i;
+    let _ := match hold_early state lifter with
+      | current  -> 0
+      | outdated -> forget_early at name;
+    tool_job at state lifter i
+  )
+
+// Make a tool of the package from the file with its text, or take it over. An early
+// worker may have made it already.
 let package_tool : place -> progress -> standing -> front -> bytes -> u32 -> u32 :=
+  | at state lifter from name text -> (
+    let place (dir := dir, ..) := at;
+    match file_exists (under dir name) with
+      | true  -> 0
+      | false -> make_or_take at state lifter from name text
+  )
+
+let make_or_take : place -> progress -> standing -> front -> bytes -> u32 -> u32 :=
   | at state lifter from name text -> (
     let place (work := work, dir := dir, way := way, previous := previous, ..) := at;
     let (coda, old) := coda_now work state;
@@ -434,7 +484,9 @@ let with_digest : front -> bytes -> u32 -> u32 :=
 // Install what Coda makes of a text.
 let make_program : place -> standing -> front -> u32 -> bytes -> u32 -> u32 -> u32 :=
   | at old from coda name text dir -> (
-    let path := match through_coda at old from coda name text with
+    let place (work := work, ..) := at;
+    let codas := (plain_dir work, coda);
+    let path  := match through_coda at old from codas name text with
       | given code -> save_tool at dir name code
       | refused (program, why) -> (
         let _ := refusal_line name program why;
@@ -443,11 +495,10 @@ let make_program : place -> standing -> front -> u32 -> bytes -> u32 -> u32 -> u
     with_digest from name path
   )
 
-let through_coda : place -> standing -> front -> u32 -> bytes -> u32 -> step :=
-  | at old from coda name text -> (
-    let place (work := work, ..) := at;
+let through_coda : place -> standing -> front -> (u32, u32) -> bytes -> u32 -> step :=
+  | at old from (plain, coda) name text -> (
     let writer := target_name writer_target;
-    match module_from at old from (plain_dir work) name text with
+    match module_from at old from plain name text with
       | refused why  -> refused why
       | given module -> match all_passes coda wide_work name module with
         | refused why  -> refused why

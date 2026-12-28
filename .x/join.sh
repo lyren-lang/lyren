@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Join the source files of one unit in the given order, as lyr build does.
 #
-#     bash .x/join.sh [--raw] [--tools DIR] [--list TO] FILE... [-- FILE...]
+#     bash .x/join.sh [--raw] [--tools DIR] [--list TO] [--lowered DIR] FILE... [-- FILE...]
 #     bash .x/join.sh [--tools DIR] --files FILE... [-- FILE...]
 #
 # With --files it prints a line for each file of the unit instead, in their order: the
@@ -11,8 +11,13 @@
 # next_module from DIR to lower full-dialect modules to S0.
 #
 # With --list TO it also writes to the file TO what the text comes from: a line for each
-# source and each list, and the line `full` if it has lowered a module. The text stays the
-# same until one of these files changes, a configuration does, or a source comes or goes.
+# source and each list. For each module of the full dialect there is a line `full` with
+# its path, which has a + in the place of each /, and if there is any, the last line is
+# only `full`. The text stays the same until one of these files changes, a configuration
+# does, or a source comes or goes.
+#
+# With --lowered DIR it keeps the S0 of each such module in DIR under that name, and takes
+# it from there if it finds it. Without a directory of this name it does nothing else.
 #
 # Every file is a module, so a header that names the module closes each file.
 # The files behind -- form the last module together, which stays open. Run this
@@ -156,6 +161,22 @@ lower_full_file() {
     cat "$lower_work/marked" "$lower_work/tree" | "$tools/next_module"
 }
 
+# Lower the module with the name $3 into the directory $1, with the tools of $2. Several
+# joins can do so at once.
+lower_once() {
+    local new
+    [ ! -f "$1/$3" ] || return 0
+    new=$(mktemp "$1/new.XXXXXXXX")
+    (lower_full_file "$2" "${3//+//}") > "$new" || { rm "$new"; return 1; }
+    mv -f "$new" "$1/$3"
+}
+
+if [ "${1:-}" = "--lower-once" ]; then
+    shift
+    lower_once "$@"
+    exit 0
+fi
+
 if [ "${1:-}" = "--lower-file" ] || [ "${1:-}" = "--lower-full" ]; then
     shift
     lower_full_file "$@"
@@ -166,18 +187,20 @@ listing=0
 raw=0
 tools_dir=""
 list_to=""
+lowered=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --files) listing=1; shift ;;
         --raw)   raw=1; shift ;;
         --tools) tools_dir=$2; shift 2 ;;
         --list)  list_to=$2; shift 2 ;;
+        --lowered) [ ! -d "$2" ] || lowered=$2; shift 2 ;;
         *)       break ;;
     esac
 done
 
 awk -v listing="$listing" -v raw_mode="$raw" -v tools_dir="$tools_dir" \
-    -v list_to="$list_to" '
+    -v list_to="$list_to" -v lowered="$lowered" '
 # The text between the quotes behind the label in a row.
 function field(row, label) {
     if (!match(row, label " := \"[^\"]*\"")) return ""
@@ -437,14 +460,20 @@ function is_full(path) {
     return dir_dialect(dir_of(path)) == "full"
 }
 
+# The name of a file for the S0 of a module.
+function file_name(path) {
+    gsub("/", "+", path)
+    return path
+}
+
 # Write what the text of the unit comes from.
 function write_list(i, full) {
     for (i = 1; i <= lists; i++) print opened[i] > list_to
     for (i = 1; i <= units; i++) {
         print unit[i] > list_to
-        if (!raw_mode && is_full(unit[i])) full = 1
+        if (is_full(unit[i])) full = full "full " file_name(unit[i]) "\n"
     }
-    if (full) print "full" > list_to
+    if (full != "") print full "full" > list_to
     close(list_to)
 }
 
@@ -546,6 +575,12 @@ END {
     for (i = 1; i <= files; i++) {
         if (!raw_mode && is_full(name[i])) {
             cmd = "bash .x/join.sh --lower-file " sq(tools_dir) " " sq(name[i])
+            if (lowered != "") {
+                kept = lowered "/" file_name(name[i])
+                cmd = "bash .x/join.sh --lower-once " sq(lowered) " " sq(tools_dir)
+                if (!exists(kept) && system(cmd " " sq(file_name(name[i]))) != 0) exit 1
+                cmd = "cat " sq(kept)
+            }
             while ((rc = (cmd | getline row)) > 0) {
                 if (row ~ /^[ \t]*\/\//) print ""
                 else print row
