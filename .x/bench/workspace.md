@@ -358,7 +358,10 @@ again comes from the edit alone.
 | The packer, in `.x/reuse.lyr` | 11.6 | 9.5 |
 | `LYREN_BOOT_REBUILD=1` | 12.0 | 11.8 |
 
-About 1.8 s of each are the texts of all units, which [join.sh](../join.sh) makes anew
-after any edit. In the 58 commits up to `530c9c714` that touch these
+The boot after an edit of one tool shows what all of them have in common. In the packer
+the texts of the units take 0.5 s of it and the programs that call the system, which each
+boot on Linux makes again, another 0.5. The texts that the launcher joins take 0.2 s.
+
+In the 58 commits up to `530c9c714` that touch these
 sources, `next_module` had another text in 4, `optimize` in 5, and the packer had one in 6
 only because a limit was new.
