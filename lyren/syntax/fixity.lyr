@@ -1,14 +1,16 @@
 // The full dialect reserves no words for syntax descriptors. A plain unit
 // takes the original path. A fresh mathematical glyph is an error token
 // there, and a token of the grammar is no pattern, so only a repaired unit
-// with a declaration needs a second look.
+// with a declaration needs a second look. An import of an operator has the pattern of
+// one, see fixity_modules.lyr.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put, size)
 
 let fixity_syntax : bytes -> u32 -> u32 :=
   | b length -> (
-    let _       := store_word b fx_ops 0;
+    let _       := store_word b fx_ops        0;
+    let _       := store_word b fx_rows       0;
     let _       := store_word b fixity_broken 0;
     let initial := syntax_parse b length;
     match true with
@@ -22,14 +24,15 @@ let fixity_syntax : bytes -> u32 -> u32 :=
         let _    := store_word b fx_count  13;
         let _    := store_word b fx_budget 1000000;
         let _    := fx_clear b 0;
-        let _    := fx_collect  b 0 0;
-        let _    := fx_validate b 0 0;
+        let _    := fx_collect b 0 0;
+        let _    := fx_validate b 0 0 (fx_section b 0);
         let last := load_word b fx_count;
         let _    := fx_bounds b 13 last;
         let _    := fx_close b last 1 1 1;
         let _    := fx_finish b 13 last;
         let _    := fx_install b 0;
-        let _    := fx_usage   b 0;
+        let _    := fx_imports b 0 (fx_section b 0);
+        let _    := fx_usage   b 0 (fx_section b 0);
         match repairs b with
           | 0 -> (
             let _    := fx_pack b 0 0;
@@ -44,12 +47,15 @@ let fixity_syntax : bytes -> u32 -> u32 :=
 
 // Scratch after the source, before the first node. The precedence matrix
 // occupies 132000..136096. Entries hold token indices until compaction.
-// A unit can add 24 groups, 32 glyphs and up to 6 continuation words each.
+// A unit can add 24 groups, 32 glyphs and up to 6 continuation words each. A row for
+// each glyph that a module imports stands behind those of the unit, 128 rows in all.
 let fx_count  := 136096
 
 let fx_ops    := 136100
 
 let fx_budget := 136104
+
+let fx_rows   := 136128
 
 let fx_present : bytes -> u32 -> bool :=
   | b i -> match true with
@@ -83,15 +89,20 @@ let fx_clear : bytes -> u32 -> u32 :=
       fx_clear b (i + 1)
     )
 
-// Accept the single-module form only. A descriptor has literal fields
-// and ends at the next declaration. It cannot consume a following let.
+// A descriptor has literal fields and ends at the next declaration. It cannot consume a
+// following let. A header gives its path to the rows of the module that it closes.
 let fx_collect : bytes -> u32 -> u32 -> u32 :=
   | b i depth -> match true with
     | _ when 0 < repairs b         -> 0
     | _ when token_count b < i + 4 -> 0
     | _ when token_kind b i = 5 -> (
       let head := fx_head b i;
+      let path := fx_header_path b i;
       match true with
+        | _ when 0 < path -> (
+          let _ := fx_leave b path 0;
+          fx_collect b path depth
+        )
         | _ when token_count b < head + 3 -> 0
         | _ when fx_claims b head         -> fx_break b (head + 2) broken_reserved
         | _ when token_kind b head = 40 -> match depth with
@@ -161,7 +172,7 @@ let fx_header : bytes -> u32 -> u32 :=
       | _ when token_count b < end + 6             -> fx_bad b head
       | _ when opposite (fx_glyph b (head + 2))    -> fx_bad b head
       | _ when opposite (fx_word b (head + 3) "_") -> fx_break b head broken_pattern
-      | _ when 0 < fx_lookup b (head + 2) 0        -> fx_break b (head + 2) broken_again
+      | _ when 0 < fx_lookup b (head + 2) 0 0      -> fx_break b (head + 2) broken_again
       | _ when opposite (token_kind b (end + 1) = 9) -> fx_bad b end
       | _ when opposite (fx_form b head end)         -> fx_bad b (end + 2)
       | _ when opposite (token_kind b (end + 3) = 1) -> fx_bad b (end + 3)
@@ -171,8 +182,10 @@ let fx_header : bytes -> u32 -> u32 :=
       | _ -> (
         let row := fx_op n;
         let _   := store_word b row head;
-        let _   := store_word b (row + 4) end;
-        let _   := store_word b fx_ops (n + 1);
+        let _   := store_word b (row + 4)  end;
+        let _   := store_word b (row + 16) 0;
+        let _   := store_word b fx_ops  (n + 1);
+        let _   := store_word b fx_rows (n + 1);
         fx_collect b (end + 5) 0
       )
   )
@@ -212,11 +225,14 @@ let fx_symbol : bytes -> u32 -> u32 -> bool :=
       | _ when lex_scalar b at end - 8704 < 256       -> true
       | _ -> lex_scalar b at end - 10752 < 256
 
-let fx_lookup : bytes -> u32 -> u32 -> u32 :=
-  | b glyph i -> match true with
-    | _ when i = load_word b fx_ops -> 0
-    | _ when fx_same b glyph (load_word b (fx_op i) + 2) -> fx_op i
-    | _                                                  -> fx_lookup b glyph (i + 1)
+// The operator that a sign means in the module with a path.
+let fx_lookup : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b glyph path i -> match true with
+    | _ when i = load_word b fx_rows -> 0
+    | _ when opposite (load_word b (fx_op i + 16) = path) ->
+      fx_lookup b glyph path (i + 1)
+    | _ when fx_same b glyph (load_word b (fx_op i) + 2)  -> fx_op i
+    | _ -> fx_lookup b glyph path (i + 1)
 
 let fx_same : bytes -> u32 -> u32 -> bool :=
   | b i j -> (
@@ -226,8 +242,10 @@ let fx_same : bytes -> u32 -> u32 -> bool :=
       | false -> false
   )
 
+// An operator holds where its pattern starts and ends, its group, its number of inputs
+// and the path of its module.
 let fx_op : u32 -> u32 :=
-  | i -> 137024 + 16 * i
+  | i -> 137024 + 32 * i
 
 let fx_form : bytes -> u32 -> u32 -> bool :=
   | b head end -> match end = head + 4 with
@@ -246,7 +264,7 @@ let fx_descriptor : bytes -> u32 -> u32 -> u32 :=
     match true with
       | _ when g = 37                 -> fx_bad b i
       | _ when token_count b < i + 17 -> fx_bad b i
-      | _ when 0 < fx_id b i          -> fx_bad b i
+      | _ when 0 < fx_id b i 0        -> fx_bad b i
       | _ when opposite (fx_shape b i)           -> fx_bad b i
       | _ when opposite (fx_boundary b (i + 16)) -> fx_bad b i
       | _ when fx_assoc b (i + 14) = 0           -> fx_bad b i
@@ -254,23 +272,28 @@ let fx_descriptor : bytes -> u32 -> u32 -> u32 :=
         let row := fx_group g;
         let _   := store_word b row i;
         let _   := store_word b (row + 4) start;
+        let _   := store_word b (row + 8) 0;
         let _   := store_word b fx_count (g + 1);
         fx_collect b (i + 16) 0
       )
   )
 
-let fx_id : bytes -> u32 -> u32 :=
-  | b i -> match true with
+// The group that a name means in the module with a path.
+let fx_id : bytes -> u32 -> u32 -> u32 :=
+  | b i path -> match true with
     | _ when fx_word b i "sum"     -> 10
     | _ when fx_word b i "product" -> 11
-    | _                            -> fx_search b i 13
+    | _                            -> fx_search b i path 13
 
-let fx_search : bytes -> u32 -> u32 -> u32 :=
-  | b i g -> match true with
-    | _ when g = load_word b fx_count               -> 0
+let fx_search : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i path g -> match true with
+    | _ when g = load_word b fx_count -> 0
+    | _ when opposite (load_word b (fx_group g + 8) = path) ->
+      fx_search b i path (g + 1)
     | _ when fx_same b i (load_word b (fx_group g)) -> g
-    | _                                             -> fx_search b i (g + 1)
+    | _                                             -> fx_search b i path (g + 1)
 
+// A group holds its name, its let and the path of its module, see fixity_modules.lyr.
 let fx_group : u32 -> u32 :=
   | g -> 136128 + 16 * g
 
@@ -307,25 +330,29 @@ let fx_depth : u32 -> u32 -> u32 :=
     | 125              -> depth - 1
     | _                -> depth
 
-// Resolve descriptors only in a single unit, whose imports take words of env.core. A name
-// bound by user code or by such an import cannot be interpreted as a prelude descriptor.
-// Check both earlier and later declarations before erasing a header.
-let fx_validate : bytes -> u32 -> u32 -> u32 :=
-  | b i depth -> match true with
+// A name that the module of a descriptor binds itself, by a declaration or an import,
+// is no prelude descriptor there. Check both earlier and later declarations before
+// erasing a header.
+let fx_validate : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i depth path -> match true with
     | _ when 0 < repairs b         -> 0
     | _ when token_count b < i + 4 -> 0
     | _ when token_kind b i = 5 -> (
-      let head := fx_head b i;
+      let head   := fx_head b i;
+      let closed := fx_header_path b i;
       match true with
         | _ when token_count b < head + 2 -> 0
-        | _ when 0 < depth                -> fx_validate b (i + 1) depth
-        | _ when token_kind b (head + 1) = 46 ->
-          fx_behind b head (fx_import b head)
+        | _ when 0 < depth                -> fx_validate b (i + 1) depth path
+        | _ when 0 < closed -> fx_validate b closed 0 (fx_section b closed)
+        | _ when opposite (fx_declares b path 0) -> fx_validate b (i + 1) 0 path
+        | _ when fx_word b head "env" ->
+          fx_behind b head (fx_import b head path) path
+        | _ when token_kind b (head + 1) = 46 -> fx_validate b (i + 1) 0 path
         | _ when opposite (fx_binds b head)   -> fx_bad b head
-        | _ when fx_shadowed b head -> fx_bad b head
-        | _                         -> fx_validate b (i + 1) 0
+        | _ when fx_shadowed b head path      -> fx_bad b head
+        | _                                   -> fx_validate b (i + 1) 0 path
     )
-    | _ -> fx_validate b (i + 1) (fx_depth (token_kind b i) depth)
+    | _ -> fx_validate b (i + 1) (fx_depth (token_kind b i) depth) path
 
 // Whether a let binds one name or an operator. Any other pattern may bind the name of a
 // group or of a descriptor where this pass does not see it.
@@ -335,49 +362,57 @@ let fx_binds : bytes -> u32 -> bool :=
     | 40 -> fx_word b (head + 1) "_"
     | _  -> false
 
-let fx_behind : bytes -> u32 -> u32 -> u32 :=
-  | b head next -> match next with
+let fx_behind : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b head next path -> match next with
     | 0 -> fx_bad b head
-    | _ -> fx_validate b next 0
+    | _ -> fx_validate b next 0 path
 
-// The token behind an import from env.core, as env.core.num or env.core.num.(word := u32),
-// that binds no name of a descriptor. Zero for any other import and for a header.
-let fx_import : bytes -> u32 -> u32 :=
-  | b head -> match true with
-    | _ when token_count b < head + 8                -> 0
-    | _ when opposite (fx_word b head "env")         -> 0
-    | _ when opposite (fx_word b (head + 2) "core")  -> 0
-    | _ when opposite (token_kind b (head + 3) = 46) -> 0
-    | _ when opposite (token_kind b (head + 4) = 1)  -> 0
-    | _ when token_kind b (head + 5) = 46 -> match token_kind b (head + 6) with
-      | 40 -> fx_imported b (head + 7)
-      | _  -> 0
-    | _ when fx_shadowed b (head + 4)     -> 0
-    | _ when fx_boundary b (head + 5)     -> head + 5
-    | _                                   -> 0
+// The token behind an import that binds no name of a descriptor, as env.demo.text or
+// env.core.(num.(word := u32), text), or zero.
+let fx_import : bytes -> u32 -> u32 -> u32 :=
+  | b head path -> (
+    let end := fx_path_end b (head + 1);
+    match token_kind b end with
+      | 46 -> fx_imported b (end + 2) path
+      | 9  -> end + 1
+      | _ when fx_shadowed b (end - 1) path -> 0
+      | _                                   -> end
+  )
 
-let fx_imported : bytes -> u32 -> u32 :=
-  | b i -> match token_kind b i with
+let fx_imported : bytes -> u32 -> u32 -> u32 :=
+  | b i path -> match token_kind b i with
     | 41 -> i + 1
-    | 44 -> fx_imported b (i + 1)
-    | 1  -> match fx_shadowed b i with
+    | 44 -> fx_imported b (i + 1) path
+    | 40 -> match fx_tail b (i + 4) 0 with
+      | 0   -> 0
+      | end -> fx_imported b (end + 1) path
+    | 1 when token_kind b (i + 1) = 46 -> (
+      let end := fx_path_end b (i + 1);
+      match token_kind b end with
+        | 46 -> match fx_imported b (end + 2) path with
+          | 0    -> 0
+          | next -> fx_imported b next path
+        | _ when fx_shadowed b (end - 1) path -> 0
+        | _                                   -> fx_imported b end path
+    )
+    | 1 -> match fx_shadowed b i path with
       | true  -> 0
       | false -> match token_kind b (i + 1) with
-        | 9 -> fx_imported b (i + 3)
-        | _ -> fx_imported b (i + 1)
-    | _  -> 0
+        | 9 -> fx_imported b (i + 3) path
+        | _ -> fx_imported b (i + 1) path
+    | _ -> 0
 
-let fx_shadowed : bytes -> u32 -> bool :=
-  | b head -> match true with
+let fx_shadowed : bytes -> u32 -> u32 -> bool :=
+  | b head path -> match true with
     | _ when fx_word b head "operator"   -> true
     | _ when fx_word b head "mixfix"     -> true
     | _ when fx_word b head "precedence" -> true
     | _ when 0 < fx_assoc b head         -> true
-    | _ -> match fx_id b head with
+    | _ -> match fx_id b head path with
       | 0  -> false
       | 10 -> true
       | 11 -> true
-      | _  -> opposite (head = load_word b (fx_group (fx_id b head)))
+      | g  -> opposite (head = load_word b (fx_group g))
 
 let fx_bounds : bytes -> u32 -> u32 -> u32 :=
   | b g last -> match true with
@@ -385,8 +420,9 @@ let fx_bounds : bytes -> u32 -> u32 -> u32 :=
     | _ when g = last      -> fx_builtins b 2
     | _ -> (
       let i     := load_word b (fx_group g);
-      let lower := fx_id b (i + 6);
-      let upper := fx_id b (i + 10);
+      let path  := load_word b (fx_group g + 8);
+      let lower := fx_id b (i + 6)  path;
+      let upper := fx_id b (i + 10) path;
       match true with
         | _ when lower = 0 -> fx_break b (i + 6)  broken_group
         | _ when upper = 0 -> fx_break b (i + 10) broken_group
@@ -465,7 +501,7 @@ let fx_install : bytes -> u32 -> u32 :=
       let row  := fx_op i;
       let head := load_word b row;
       let end  := load_word b (row + 4);
-      let g    := fx_id b (end + 3);
+      let g    := fx_id b (end + 3) (load_word b (row + 16));
       match g with
         | _ when g < 13 -> fx_break b (end + 3) broken_group
         | _ -> (
@@ -484,14 +520,16 @@ let fx_name : bytes -> u32 -> u32 -> u32 :=
     fx_skip b (head + 3) (end + 1)
   )
 
-let fx_usage : bytes -> u32 -> u32 :=
-  | b i -> match true with
+let fx_usage : bytes -> u32 -> u32 -> u32 :=
+  | b i path -> match true with
     | _ when 0 < repairs b     -> 0
     | _ when i = token_count b -> 0
-    | _ when token_kind b i = 4 -> match fx_lookup b i 0 with
-      | 0 -> fx_unknown b i (fx_glyph b i)
-      | _ -> (
-        let row  := fx_lookup b i 0;
+    | _ when token_kind b i = 5 -> match fx_header_path b i with
+      | 0      -> fx_usage b (i + 1) path
+      | closed -> fx_usage b closed (fx_section b closed)
+    | _ when token_kind b i = 4 -> match fx_lookup b i path 0 with
+      | 0   -> fx_unknown b i (fx_glyph b i)
+      | row -> (
         let head := load_word b row;
         let end  := load_word b (row + 4);
         let _    := match fx_reference b i head end with
@@ -501,9 +539,9 @@ let fx_usage : bytes -> u32 -> u32 :=
             let _ := put (b, token_row i + 1, (end - head - 4) / 2);
             fx_mark b i (i + 1) (head + 4) end 0
           );
-        fx_usage b (i + 1)
+        fx_usage b (i + 1) path
       )
-    | _                         -> fx_usage b (i + 1)
+    | _                         -> fx_usage b (i + 1) path
 
 // Another token that the lexer refuses has an error of its own in the second parse.
 let fx_unknown : bytes -> u32 -> bool -> u32 :=

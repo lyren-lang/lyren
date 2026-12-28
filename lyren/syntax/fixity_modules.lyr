@@ -1,0 +1,249 @@
+// Operators of a unit that joins modules. A group and an operator belong to the module
+// that declares them, and let env.path.((_ ⊗ _)) takes an operator from another module.
+// Its group comes with it, so a ⊗ b + c is one tree in both.
+//
+// A header stands behind the module that it closes. So a row of fixity.lyr has the path
+// 0 until the walk meets the header, and that of the last module keeps it. A path is
+// the token of its env. The scope of a declaration does not matter here: the linker
+// reads the import as one of a plain name and rejects one that its module keeps.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The path of the header that starts at i, or zero.
+let fx_header_path : bytes -> u32 -> u32 :=
+  | b i -> match true with
+    | _ when token_count b < i + 7                 -> 0
+    | _ when opposite (fx_word b (i + 1) "env")    -> 0
+    | _ when opposite (token_kind b (i + 2) = 46)  -> 0
+    | _ when opposite (fx_word b (i + 3) "module") -> 0
+    | _ when token_kind b (i + 4) = 9              -> i + 5
+    | _                                            -> 0
+
+// The path of the module that the token at i stands in.
+let fx_section : bytes -> u32 -> u32 :=
+  | b i -> match true with
+    | _ when token_count b < i + 7         -> 0
+    | _ when opposite (token_kind b i = 5) -> fx_section b (i + 1)
+    | _ -> match fx_header_path b i with
+      | 0    -> fx_section b (i + 1)
+      | path -> path
+
+// Give the rows that have none yet this path.
+let fx_leave : bytes -> u32 -> u32 -> u32 :=
+  | b path i -> match i with
+    | 37 -> 0
+    | _  -> (
+      let _ := match i < load_word b fx_ops with
+        | true  -> fx_own b (fx_op i + 16) path
+        | false -> 0;
+      let _ := match i + 13 < load_word b fx_count with
+        | true  -> fx_own b (fx_group (i + 13) + 8) path
+        | false -> 0;
+      fx_leave b path (i + 1)
+    )
+
+let fx_own : bytes -> u32 -> u32 -> u32 :=
+  | b cell path -> match load_word b cell with
+    | 0 -> store_word b cell path
+    | _ -> 0
+
+// Whether the module with a path declares a group or an operator.
+let fx_declares : bytes -> u32 -> u32 -> bool :=
+  | b path i -> (
+    let sign  := i < load_word b fx_ops;
+    let group := i + 13 < load_word b fx_count;
+    match true with
+      | _ when i = 37 -> false
+      | _ when fx_held b (fx_op i + 16) path sign           -> true
+      | _ when fx_held b (fx_group (i + 13) + 8) path group -> true
+      | _ -> fx_declares b path (i + 1)
+  )
+
+let fx_held : bytes -> u32 -> u32 -> bool -> bool :=
+  | b cell path used -> match used with
+    | true  -> load_word b cell = path
+    | false -> false
+
+// Where a path ends whose first dot stands at i: at the dot before a list, or behind
+// the last name.
+let fx_path_end : bytes -> u32 -> u32 :=
+  | b i -> match token_kind b i with
+    | 46 -> match token_kind b (i + 1) with
+      | 40 -> i
+      | _  -> fx_path_end b (i + 2)
+    | _  -> i
+
+// Enter a row for each operator that a module imports, from the token at i on.
+let fx_imports : bytes -> u32 -> u32 -> u32 :=
+  | b i path -> match true with
+    | _ when 0 < repairs b                 -> 0
+    | _ when token_count b < i + 7         -> 0
+    | _ when opposite (token_kind b i = 5) -> fx_imports b (i + 1) path
+    | _ -> (
+      let head   := fx_head b i;
+      let end    := fx_path_end b (head + 1);
+      let closed := fx_header_path b i;
+      match true with
+        | _ when 0 < closed -> fx_imports b closed (fx_section b closed)
+        | _ when opposite (fx_word b head "env")  -> fx_imports b (i + 1) path
+        | _ when opposite (token_kind b end = 46) -> fx_imports b (i + 1) path
+        | _ -> fx_imports b (fx_listed b (end + 2) end path) path
+    )
+
+// The elements of the import list behind the dot at list, from i on. One can lead to a
+// list of its own, as in env.demo.(steps.((_ ⊗ _)), text). A pattern leaves its sign,
+// which is a plain name for every later stage.
+let fx_listed : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i list path -> match token_kind b i with
+    | 1 when token_kind b (i + 1) = 46 -> (
+      let end  := fx_path_end b (i + 1);
+      let next := match token_kind b end with
+        | 46 -> fx_listed b (end + 2) end path
+        | _  -> end;
+      fx_listed b next list path
+    )
+    | 1  -> fx_listed b (i + 1) list path
+    | 9  -> fx_listed b (i + 1) list path
+    | 44 -> fx_listed b (i + 1) list path
+    | 40 -> (
+      let end := fx_tail b (i + 4) 0;
+      match true with
+        | _ when end = 0 -> fx_break b i broken_pattern
+        | _ when opposite (fx_word b (i + 1) "_") -> fx_break b i broken_pattern
+        | _ when opposite (fx_glyph b (i + 2))    -> fx_break b i broken_pattern
+        | _ when opposite (fx_word b (i + 3) "_") -> fx_break b i broken_pattern
+        | _ -> (
+          let _ := fx_take b i end list path;
+          let _ := fx_name b i end;
+          fx_listed b (end + 1) list path
+        )
+    )
+    | _  -> i + 1
+
+// The operator comes with its group. Where the unit lacks the module, its imports are
+// unsupported behind the parse, and the group of + does until then.
+let fx_take : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b i end list path -> (
+    let n     := load_word b fx_rows;
+    let given := fx_given b i end list path 0;
+    let group := match given with
+      | 0 -> 10
+      | _ -> load_word b (given + 8);
+    let row := fx_op n;
+    match true with
+      | _ when n = 128 -> fx_bad b i
+      | _ when 0 < fx_lookup b (i + 2) path 0 -> fx_break b (i + 2) broken_again
+      | _ when fx_missing b given list path   -> fx_break b (i + 2) broken_sign
+      | _ -> (
+        let _ := store_word b row i;
+        let _ := store_word b (row + 4) end;
+        let _ := store_word b (row + 8) group;
+        let _ := store_word b (row + 12) ((end - i) / 2);
+        let _ := store_word b (row + 16) path;
+        store_word b fx_rows (n + 1)
+      )
+  )
+
+// Whether no row stands for an import from a module of the unit.
+let fx_missing : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b given list path -> match given with
+    | 0 -> fx_joined b list path 0
+    | _ -> false
+
+// The row of the operator with this pattern in the module that an import names.
+let fx_given : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b i end list path at -> match at < load_word b fx_rows with
+    | false -> 0
+    | true  -> (
+      let row  := fx_op at;
+      let from := load_word b row;
+      match true with
+        | _ when opposite (load_word b (row + 4) - from = end - i) ->
+          fx_given b i end list path (at + 1)
+        | _ when opposite (fx_alike b i from (end - i)) ->
+          fx_given b i end list path (at + 1)
+        | _ when fx_names b list path (load_word b (row + 16)) -> row
+        | _ -> fx_given b i end list path (at + 1)
+    )
+
+// Whether the unit has the module that an import names.
+let fx_joined : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b list path i -> match fx_section b i with
+    | 0 -> false
+    | next when fx_names b list path next -> true
+    | next -> fx_joined b list path next
+
+// Whether the import with the list behind the dot at list, in the module with one path,
+// names the module with another. env.package stands for the package of the importing
+// module.
+let fx_names : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b list path given -> (
+    let head := fx_import_head b list;
+    match true with
+      | _ when given = 0 -> false
+      | _ when fx_word b (head + 2) "package" -> (
+        let root := fx_owner b head path;
+        let part := fx_package b root;
+        match true with
+          | _ when part = 0 -> false
+          | _ when fx_alike b given root part ->
+            fx_leads b (head + 3) list (given + part)
+          | _                                 -> false
+      )
+      | _                                     -> fx_leads b head list given
+  )
+
+// The env of the import around the list at i.
+let fx_import_head : bytes -> u32 -> u32 :=
+  | b i -> match token_kind b i with
+    | 5 -> fx_head b i
+    | _ -> fx_import_head b (i - 1)
+
+// Whether the path of an import from i to the dot at list is the one from given on.
+let fx_leads : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b i list given -> match true with
+    | _ when i = list          -> opposite (token_kind b given = 46)
+    | _ when fx_same b i given -> fx_leads b (fx_onward b i list) list (given + 1)
+    | _                        -> false
+
+// The token of the path behind i. Behind the dot of a list it goes on in the element
+// that leads to the list at list.
+let fx_onward : bytes -> u32 -> u32 -> u32 :=
+  | b i list -> match token_kind b (i + 1) with
+    | 40 -> fx_leading b (i + 2) 0 (i + 2) list
+    | _  -> i + 1
+
+let fx_leading : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b i depth found list -> match true with
+    | _ when i = list  -> found
+    | _ when depth = 0 -> match token_kind b i with
+      | 44 -> fx_leading b (i + 1) 0 (i + 1) list
+      | _  -> fx_leading b (i + 1) (fx_depth (token_kind b i) 0) found list
+    | _ -> fx_leading b (i + 1) (fx_depth (token_kind b i) depth) found list
+
+// The path of the importing module. The last one may tell it, as in
+// let env.package := env.deps.kit.
+let fx_owner : bytes -> u32 -> u32 -> u32 :=
+  | b i path -> match true with
+    | _ when 0 < path -> path
+    | _ when i = 0    -> 0
+    | _ when 0 < fx_header_path b i           -> 0
+    | _ when opposite (fx_word b i "package") -> fx_owner b (i - 1) path
+    | _ when token_kind b (i + 1) = 9         -> i + 2
+    | _                                       -> fx_owner b (i - 1) path
+
+// How many tokens of a path name its package: env.deps.kit, env.std or env.core.
+let fx_package : bytes -> u32 -> u32 :=
+  | b path -> match true with
+    | _ when path = 0 -> 0
+    | _ when fx_word b (path + 2) "std"  -> 3
+    | _ when fx_word b (path + 2) "core" -> 3
+    | _ when fx_word b (path + 2) "deps" -> 5
+    | _                                  -> 0
+
+let fx_alike : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b left right count -> match count with
+    | 0 -> true
+    | _ when fx_same b left right -> fx_alike b (left + 1) (right + 1) (count - 1)
+    | _                           -> false

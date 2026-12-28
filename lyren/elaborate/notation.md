@@ -71,9 +71,9 @@ that application before the argument that resolves the choice arrives.
 
 ## What runs today
 
-The full front end accepts top-level notation in one unit that imports nothing but words
-of [env.core](modules.md#declared-words). No such import may bind the name of a group or
-of a descriptor, as `sum` or `left`.
+The full front end accepts notation at the top level of each [module](modules.md). A
+module that declares some may not bind the name of a group or of a descriptor itself, as
+`sum` or `left`, also not by an import.
 Each group names one lower and one upper bound. It can refer to a later
 group. The parser checks transitive reachability and rejects cycles.
 Two distinct groups between the same bounds have no relative order.
@@ -81,11 +81,45 @@ Use parentheses when that order would change the tree. A group marked
 `nonassoc` also needs parentheses for repeated uses.
 
 There is space for 24 groups and 32 fresh mathematical symbols in
-U+2200–U+22FF or U+2A00–U+2AFF. Each mixfix symbol can introduce one to
+U+2200–U+22FF or U+2A00–U+2AFF, and for 128 symbols with those that modules import. Each mixfix symbol can introduce one to
 six continuation words. The target must directly declare a function
 with one input per hole in every clause, including when the operator is
 unused. Built-in signs keep their grammar. Local syntax
-declarations and imported groups remain open work.
+declarations and imports of a group by its name remain open work.
+
+## Operators of another module
+
+```lyren
+let band := precedence (above := sum, below := product, associativity := left)
+
+let {pub} (_ ⊗ _) := operator band digits
+
+let digits : u32 -> u32 -> u32 :=
+  | x y -> x * 10 + y
+
+let env.module := env.kit
+
+let env.kit.((_ ⊗ _))
+
+let main :=
+  | () -> 3 ⊗ 2 * 2 + 1
+```
+
+The result is 35. The import writes the pattern of the operator as its declaration does,
+and other imports from `env.kit` leave the sign unknown.
+
+- **The group comes along**, so `⊗` lies between `+` and `*` here too. Its name does not.
+  A group of this module between the same bounds is another one, without an order.
+- **One sign, one meaning in a module.** A second import or declaration of the sign breaks
+  a rule. Two modules may each have a `⊗` of their own.
+- **Scopes** hold as for any name. An operator without a scope stays in its module, and
+  `let {pub} env.kit.((_ ⊗ _))` gives it on, to modules further down the unit.
+- **A module that the unit lacks** leaves the import unsupported. Until the linker says so,
+  the sign has the group of `+`.
+
+[fixity_modules.lyr](../syntax/fixity_modules.lyr) finds the rows of a module by the path
+in its header, and behind it `⊗` is a plain name that the [linker](modules.md#linking)
+reads like any other.
 
 ## What the errors say
 
@@ -110,8 +144,8 @@ depends on the operators.
 [break_rule](../syntax/expressions.lyr) keeps the rule and its span while the
 unit is read. The parse filter puts them in front of the declarations of the
 tree as an error node, and [notations.lyr](../lsp/notations.lyr) has the
-messages. A unit that shadows a descriptor or imports another module gets the
-errors of a unit without operators.
+messages. A unit with a module that shadows its descriptors gets the errors of a unit
+without operators.
 
 The checker does not take every N29 for a rejection, since some of these rules also stop
 a valid unit that the parser does not read yet. Two modules of a unit may each declare
@@ -143,6 +177,7 @@ ordinary name resolution. No user code runs to recognize a descriptor.
 The ordinary node and nesting limits also apply to expanded terms.
 
 See the executable cases for [groups](../.x/tests/inference/operators/groups.lyr),
+[imports](../.x/tests/inference/operators/imports.lyr),
 [applications](../.x/tests/inference/application/boundaries.lyr),
 [evaluation](../.x/tests/effects/staging/values.lyr) and
 [rejected terms](../.x/tests/effects/staging/phases.lyr).

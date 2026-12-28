@@ -31,7 +31,7 @@ bash .x/join.sh lyren/syntax/{memory.lyr,lexer.files,output.lyr,text.lyr} \
   "$work/c0_wide" | "$work/lower" > "$work/cases"
 bash .x/join.sh "${common[@]}" "${helpers[@]}" \
   lyren/.x/runner/{ir,graphemes,operators,storage,resources}.lyr \
-  lyren/syntax/fixity.lyr lyren/.x/runner/replay.lyr |
+  lyren/syntax/{fixity,fixity_modules}.lyr lyren/.x/runner/replay.lyr |
   "$work/c0_wide" | "$work/lower" > "$work/replay"
 bash .x/join.sh "${common[@]}" "${helpers[@]}" lyren/.x/runner/matrix.lyr |
   "$work/c0_wide" | "$work/lower" > "$work/matrix"
