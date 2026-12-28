@@ -6,7 +6,7 @@
 let env.core.(
   arith.(bits, div),
   array.(array),
-  bool.(false, true),
+  bool.(bool, false, true),
   effect.(fail),
   failure.(oom),
   mem.(alloc),
@@ -44,46 +44,88 @@ let {pub} shown : f64 -> string / alloc, fail oom :=
           let sign : str := match neg with
             | 0 -> ""
             | _ -> "-";
-          let all := "${n}";
-          placed sign (string.view all) power
+          placed sign n power
         )
   )
 
-let placed : str -> str -> i32 -> string / alloc, fail oom :=
-  | sign all power -> (
-    let point := i32 (str.len all & 31) + power;
+let placed : str -> u64 -> i32 -> string / alloc, fail oom :=
+  | sign n power -> (
+    let size  := size_of n;
+    let point := i32 (size & 31) + power;
+    let count := u32 ((0 - power) & 31);
     match point with
-      | _ when 21 < point -> raised sign all (point - 1)
-      | _ when 0 ≤ power  -> "${sign}${all}${zeros power}"
-      | _ when 0 < point  -> (
-        let p := u32 (point & 31);
-        "${sign}${between 0 p all}.${between p (str.len all) all}"
+      | _ when 21 < point -> raised sign n size (point - 1)
+      | _ when 0 ≤ power  -> (
+        let zeros := u32 (power & 31);
+        "${sign}${n}${fours zeros}${few zeros}"
       )
-      | _ when -6 < point -> "${sign}0.${zeros (0 - point)}${all}"
-      | _                 -> raised sign all (point - 1)
+      | _ when 0 < point  -> (
+        let unit := ten_to count;
+        let left := part n unit;
+        pointed sign left (n - left * unit) count
+      )
+      | _ when -6 < point -> pointed sign 0 n count
+      | _                 -> raised sign n size (point - 1)
   )
 
-let raised : str -> str -> i32 -> string / alloc, fail oom :=
-  | sign all power -> (
+// A number with so many digits behind the point.
+let pointed : str -> u64 -> u64 -> u32 -> string / alloc, fail oom :=
+  | sign left rest count -> (
+    let zeros := count - size_of rest;
+    "${sign}${left}.${fours zeros}${few zeros}${rest}"
+  )
+
+let raised : str -> u64 -> u32 -> i32 -> string / alloc, fail oom :=
+  | sign n size power -> (
     let side : str := match power < 0 with
       | true  -> "-"
       | false -> "+";
-    let size := match power < 0 with
+    let much := match power < 0 with
       | true  -> 0 - power
       | false -> power;
-    let gap : str := match str.len all with
-      | 1 -> ""
-      | _ -> ".";
-    "${sign}${between 0 1 all}${gap}${between 1 (str.len all) all}e${side}${size}"
+    let unit := ten_to (size - 1);
+    let left := part n unit;
+    let all  := match size with
+      | 1 -> "${sign}${n}"
+      | _ -> pointed sign left (n - left * unit) (size - 1);
+    "${all}e${side}${much}"
   )
 
-let zeros : i32 -> str :=
-  | n -> between 0 (u32 (n & 31)) "000000000000000000000"
+let part : u64 -> u64 -> u64 :=
+  | n unit when 0 < unit -> div n unit
+  | _ _ -> 0
 
-let between : u32 -> u32 -> str -> str :=
-  | from to all -> match str.slice from to all with
-    | ok part -> part
-    | err _   -> ""
+// How many digits a number has. That is one for 0, too.
+let size_of : u64 -> u32 :=
+  | n -> sized n 10 1
+
+let sized : u64 -> u64 -> u32 -> u32 :=
+  | n past size when past ≤ n ∧ size < 20 -> sized n (past * 10) (size + 1)
+  | _ _ size -> size
+
+let ten_to : u32 -> u64 :=
+  | n -> tens n 1
+
+let tens : u32 -> u64 -> u64 :=
+  | 0 v -> v
+  | n v -> tens (n - 1) (v * 10)
+
+// So many zeros, up to 20, are a multiple of four and what is left.
+let fours : u32 -> str :=
+  | n -> match n >> 2 with
+    | 0 -> ""
+    | 1 -> "0000"
+    | 2 -> "00000000"
+    | 3 -> "000000000000"
+    | 4 -> "0000000000000000"
+    | _ -> "00000000000000000000"
+
+let few : u32 -> str :=
+  | n -> match n & 3 with
+    | 0 -> ""
+    | 1 -> "0"
+    | 2 -> "00"
+    | _ -> "000"
 
 // A finite number above zero as n * 10^power, from its bits.
 let digits : u64 -> (u64, i32) :=
@@ -147,12 +189,11 @@ let chosen : u32 -> u64 -> u64 -> u64 -> u64 -> i32 -> (u64, i32) :=
 // them counts. Both products are 64x64->128 (mul + umulh).
 let scaled : u64 -> u64 -> u64 -> u64 :=
   | p_hi p_lo n -> (
-    let hi_prod := u128 p_hi * u128 n;
-    let lo_hi   := u64 (u128 p_lo * u128 n >> 64);
-    let hl_lo   := u64 (hi_prod & 0xffffffffffffffff);
-    let hl_hi   := u64 (hi_prod >> 64);
-    let s_lo    := hl_lo + lo_hi;
-    let carry   := match s_lo < hl_lo with
+    let lo_hi := high_of p_lo n;
+    let hl_lo := p_hi * n;
+    let hl_hi := high_of p_hi n;
+    let s_lo  := hl_lo + lo_hi;
+    let carry := match s_lo < hl_lo with
       | true  -> 1
       | false -> 0;
     let s_hi := hl_hi + carry;
@@ -172,7 +213,11 @@ let shortened : u32 -> u64 -> i32 -> (u64, i32) :=
   )
 
 let div10 : u64 -> u64 :=
-  | n -> u64 (u128 n * u128 0xcccccccccccccccd >> 64) >> 3
+  | n -> high_of n 0xcccccccccccccccd >> 3
+
+// The upper half of a product. next_coda takes just this form of it.
+let high_of : u64 -> u64 -> u64 :=
+  | a b -> u64 (u128 a * u128 b >> 64)
 
 let above_half : u64 -> u64 -> u64 :=
   | 3 _   -> 1
@@ -191,19 +236,34 @@ let power_of : i32 -> i32 -> (u64, u64) :=
     match at & 15 with
       | 0 when i < 39 -> (uppers[i], lowers[i])
       | by when i < 39 ∧ by < 16 -> (
-        let five := u128 fives[by];
-        let low  := u128 lowers[i] * five;
-        let high := u128 uppers[i] * five + (low >> 64);
+        let five := fives[by];
+        let low  := lowers[i];
+        let up   := uppers[i];
+        let hi1  := high_of low five;
+        let lo1  := low * five;
+        let lo2  := up * five + hi1;
+        let hi2  := high_of up five + carried (lo2 < hi1);
         let over := b - bits_of (n - i32 (by & 15)) - i32 (by & 15);
         let sh   := u32 (over & 63);
-        let raw  := (high << (64 - sh & 127))
-          + u128 (u64 (low & 0xffffffffffffffff) >> sh)
-          + 1
-          - u128 (spare_of at);
-        (u64 (raw >> 64), u64 (raw & 0xffffffffffffffff))
+        let hi   := hi2 << (64 - sh & 63) | lo2 >> sh;
+        let lo   := lo2 << (64 - sh & 63) | lo1 >> sh;
+        let more := 1 - spare_of at;
+        let sum  := lo + more;
+        (
+          hi + (
+            match more with
+              | 1 -> carried (sum < lo)
+              | _ -> 0 - carried (lo < sum)
+          ),
+          sum
+        )
       )
       | _                        -> (0, 0)
   )
+
+let carried : bool -> u64 :=
+  | true  -> 1
+  | false -> 0
 
 let spare_of : u32 -> u64 :=
   | at -> match at >> 5 with
