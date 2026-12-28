@@ -13,6 +13,7 @@ with one case in a line, so most new cases need no code.
 | 62 | [lift/replay.lyr](lift/replay.lyr) | Programs of C0 as images and as the modules that the lifter makes of them |
 | 64 | [machine/programs.lyr](machine/programs.lyr) | Whole programs on a model of aarch64 and macOS, and the same modules in the interpreter |
 | 69, 74, 76 to 79, 87, 88 | [linux/programs.lyr](linux/programs.lyr) | Whole programs for Linux on each processor, and the same modules in the interpreter |
+| 90, 91 | [windows/keeping.lyr](windows/keeping.lyr) | The same programs for [Windows](windows/README.md), which another job starts |
 | 75 | [next/replay.lyr](next/replay.lyr) | Next-dialect modules lowered directly to Coda by `next_coda`, compared with the evaluator, optimizer, Wasm and Linux x86-64 |
 | 80 | [graph/halves.lyr](graph/halves.lyr) | Modules before and after they lose their words of 64 bits |
 | 81 | [board/programs.lyr](board/programs.lyr) | Whole programs for a board without a system, and the same modules in the interpreter |

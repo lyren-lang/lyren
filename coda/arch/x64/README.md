@@ -1,7 +1,8 @@
 # x86-64
 
 This directory lowers a [module](../../graph/README.md) with a `main`. With the files for
-[Linux](../../system/README.md#linux) that is a static program. The choice of registers and the witness are those of
+[Linux](../../system/README.md#linux) that is a static program, and with those for
+[Windows](#windows) a program there. The choice of registers and the witness are those of
 [the machine path](../../machine/README.md).
 [Each boot](#the-tools-of-a-boot) makes the filters of `lyr` this way.
 
@@ -453,9 +454,30 @@ The code of C0 has 112 KB instead of 261 KB. About 12 % of its instructions stil
 charge units, and 6 % ask for room. Without any input it takes 0.1 ms to start and to
 end.
 
+## Windows
+
+The functions of a module are the same code for [Windows](../../system/README.md#windows) and
+for Linux. Only what stands around them differs:
+
+- The [start](windows.lyr) asks for the memory, and the two routines for the streams call
+  `ReadFile` and `WriteFile`. A system call of Linux changes no register but `rcx`, `r11` and
+  the one for the answer, and the code around a stream relies on that. A function of Windows may change
+  `rdx`, `r8` to `r10`, `xmm0` to `xmm5` and the upper half of each `ymm`, so the routines
+  put these aside. They save upper halves only if the module has a function that needs
+  [AVX2](#avx2) and the processor has it.
+- The [handler](exceptions.lyr) gets a record of the registers and changes in it where the
+  program goes on.
+- The [bridge](win64.lyr) of an import puts its first four inputs into `rcx`, `rdx`, `r8` and `r9`, or
+  into `xmm0` to `xmm3` for a float at that place. The others go to the stack above 32
+  bytes that belong to the function.
+
+[Suites 90 and 91](../../../tests/compiler/coda/windows/README.md) make such programs, and
+CI starts them on Windows.
+
 ## Files
 
-[x64_linux.files](../../targets/x64_linux.files) lists the variants for tools that join
+[x64_linux.files](../../targets/x64_linux.files) and
+[x64_windows.files](../../targets/x64_windows.files) list the variants for tools that join
 the files of the unit.
 
 | File | Contents |
@@ -493,6 +515,8 @@ the files of the unit.
 | [linux.lyr](linux.lyr) | What Linux has to know about the processor, and the handler for faults |
 | [copies.lyr](copies.lyr), [workers.lyr](workers.lyr) | The numbers of [workers](#workers), what they change for the code around them, and their routines |
 | [bridges.lyr](bridges.lyr), [services.lyr](services.lyr) | How a program calls an [import](../../system/README.md#imports), and what a service of the process does |
+| [crossing.lyr](crossing.lyr), [start_data.lyr](start_data.lyr) | What the bridges to any foreign function share, and the copy of the [start data](../../system/README.md#start-data) |
+| [windows.lyr](windows.lyr), [exceptions.lyr](exceptions.lyr), [win64.lyr](win64.lyr) | What [Windows](#windows) has to know about the processor, the handler for faults, and the call of a function there |
 | [linked.lyr](linked.lyr) | How a program that a linker completes starts, calls a [function of C](../../system/README.md#functions-of-c) and ends |
 
 [Suite 69](../../../tests/compiler/coda/linux/README.md) starts such programs and

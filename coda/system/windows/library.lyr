@@ -1,0 +1,171 @@
+// The functions of Windows that a program calls: those that each program needs, and those
+// that its module imports. The file names each one with its library, and the system writes
+// the address of the function into a *slot* before the program starts. A call takes the
+// address from there.
+//
+// The slots of one library stand side by side, with a zero behind them. Those that each
+// program needs come first, since all of them are in the first library.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, size)
+let env.package.graph.cells
+
+let env.package.graph.text
+
+let env.package.graph.imports
+
+let env.package.machine.tables
+
+let env.package.system.addresses
+
+let env.package.system.symbols
+
+let {pub} function := (
+  | add_handler
+  | exit_process
+  | file_name
+  | keep_stack
+  | last_error
+  | read_file
+  | standard_handle
+  | to_bytes
+  | virtual_alloc
+  | write_file
+)
+
+let number : function -> u32 :=
+  | it -> match it with
+    | add_handler     -> 0
+    | exit_process    -> 1
+    | file_name       -> 2
+    | keep_stack      -> 3
+    | last_error      -> 4
+    | read_file       -> 5
+    | standard_handle -> 6
+    | to_bytes        -> 7
+    | virtual_alloc   -> 8
+    | write_file      -> 9
+
+let {pub} needed := 10
+
+let {pub} name_of : u32 -> bytes :=
+  | n -> match n with
+    | 0 -> "AddVectoredExceptionHandler"
+    | 1 -> "ExitProcess"
+    | 2 -> "GetModuleFileNameW"
+    | 3 -> "SetThreadStackGuarantee"
+    | 4 -> "GetLastError"
+    | 5 -> "ReadFile"
+    | 6 -> "GetStdHandle"
+    | 7 -> "WideCharToMultiByte"
+    | 8 -> "VirtualAlloc"
+    | _ -> "WriteFile"
+
+// The libraries by their numbers, each with the functions that a module can import from it
+// and a blank behind every one. An import only says the name of a function, as for any
+// other system, so this table has to know where that is.
+let {pub} libraries := 1
+
+let {pub} title_of : u32 -> bytes :=
+  | _ -> "KERNEL32.dll"
+
+let functions_of : u32 -> bytes :=
+  | _ -> "GetLastError GetStdHandle ReadFile WriteFile "
+
+let library := (
+  | unknown
+  | known u32
+)
+
+let library_of : bytes -> u32 -> u32 -> library :=
+  | b at k -> match k with
+    | _ when k = libraries -> unknown
+    | _ -> match functions_of k |> has_function b at 0 with
+      | true  -> known k
+      | false -> library_of b at (k + 1)
+
+let has_function : bytes -> u32 -> u32 -> bytes -> bool :=
+  | b at from functions -> match from with
+    | _ when from = size functions -> false
+    | _ -> (
+      let stop := blank_from functions from;
+      match symbols.is_part b at functions from (stop - from) with
+        | true  -> true
+        | false -> has_function b at (stop + 1) functions
+    )
+
+let blank_from : bytes -> u32 -> u32 :=
+  | functions i -> match get (functions, i) with
+    | 32 -> i
+    | _  -> blank_from functions (i + 1)
+
+let {pub} must_know : bytes -> u32 -> u32 :=
+  | b at -> match library_of b at 0 with
+    | known _ -> 0
+    | unknown -> text.stop "unsupported import of an unknown function"
+
+// A row for each import has its slot and the number of its library, in four bytes each.
+let row : u32 -> u32 :=
+  | n -> tables.linkage + 8 * n
+
+let {pub} is_from : bytes -> u32 -> u32 -> bool :=
+  | b k n -> cells.load4 b (row n + 4) = k
+
+// Give each import its slot, before the first function has its code. This holds in the
+// later runs too.
+let {pub} begin : bytes -> u32 :=
+  | b -> (
+    let _ := match tables.linkage_end < row (imports.count b) with
+      | true  -> text.stop "unsupported size"
+      | false -> 0;
+    let _ := find b 0 imports.first (imports.stop b);
+    place b 0 0
+  )
+
+let find : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n at stop -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let k := match library_of b at 0 with
+        | known k -> k
+        | unknown -> libraries;
+      let _ := cells.store4 b (row n + 4) k;
+      find b (n + 1) (imports.after b at) stop
+    )
+
+// The slots of the libraries from number k on start here. Return the place behind them.
+let place : bytes -> u32 -> u32 -> u32 :=
+  | b k slot -> match k with
+    | _ when k = libraries -> slot
+    | _ -> (
+      let first := slot + needed_from k;
+      let last  := place_from b k 0 first;
+      match last - slot with
+        | 0 -> place b (k + 1) slot
+        | _ -> place b (k + 1) (last + 1)
+    )
+
+let {pub} needed_from : u32 -> u32 :=
+  | k -> match k with
+    | 0 -> needed
+    | _ -> 0
+
+let place_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k n slot -> match n with
+    | _ when n = imports.count b -> slot
+    | _ -> match is_from b k n with
+      | false -> place_from b k (n + 1) slot
+      | true  -> (
+        let _ := cells.store4 b (row n) slot;
+        place_from b k (n + 1) (slot + 1)
+      )
+
+let address : u32 -> u32 :=
+  | slot -> addresses.image + addresses.names + 8 * slot
+
+// Where the address of a function stands: of one that each program needs, and of import n.
+let {pub} slot_of : function -> u32 :=
+  | it -> number it |> address
+
+let {pub} slot_of_import : bytes -> u32 -> u32 :=
+  | b n -> cells.load4 b (row n) |> address

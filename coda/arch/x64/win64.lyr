@@ -1,0 +1,83 @@
+// The code between a call of an import and a function of Windows. That one gets its inputs
+// by their position: the first four in registers, and the others on the stack above 32
+// bytes that belong to it. It runs on the stack of the program and changes no register that
+// a function of the module has to restore.
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.words
+
+let env.package.graph.imports
+
+let env.package.machine.foreign
+
+let env.package.arch.bank
+
+let env.package.arch.encoder
+
+let env.package.arch.crossing
+
+let env.package.arch.windows
+
+let env.package.system.library
+
+// How many words of the stack a bridge takes: the place to return to and a word for each
+// input. The words below them are for the system, see capacity.lyr.
+let {pub} words_of : u32 -> u32 :=
+  | seen -> seen + 1
+
+// Call the import with number n, which stands at this place. The inputs are on the stack
+// first, the last one at the lowest word, and r11 keeps the place of that. It also stands
+// where the stack pointer comes back to, twice if the number of words would be odd.
+let {pub} bridge : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n at to -> (
+    let count := imports.inputs b at;
+    let seen  := foreign.seen b at;
+    let over  := match seen with
+      | _ when seen < in_registers -> 0
+      | _                          -> seen - in_registers;
+    let kept := crossing.open b at count to
+      |> encoder.move b 1 bank.spare encoder.stack
+      |> encoder.operation_number b words.and 1 encoder.stack (0 - 16)
+      |> encoder.push b bank.spare;
+    let even := match over % 2 with
+      | 0 -> encoder.push b bank.spare kept
+      | _ -> kept;
+    others b seen (seen - over) even
+      |> encoder.operation_number b words.sub 1 encoder.stack 32
+      |> registers b at 0 count seen 0
+      |> encoder.call_at b (library.slot_of_import b n |> encoder.fixed)
+      |> encoder.load b 1 encoder.stack (encoder.at (encoder.stack, 32 + 8 * over))
+      |> encoder.operation_number b words.add 1 encoder.stack (8 * seen)
+      |> crossing.given b (foreign.result_of b at)
+      |> encoder.return b
+  )
+
+let in_registers := 4
+
+// The inputs behind the first ones, the very last one first.
+let others : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b seen left to -> others_from b seen left seen to
+
+let others_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b seen first left to -> match left with
+    | _ when left = first -> to
+    | _ ->
+      encoder.push_from b (encoder.at (bank.spare, 8 * (seen - left))) to
+        |> others_from b seen first (left - 1)
+
+// Input k of the import is number j of those that the function gets.
+let registers : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at k count seen j to -> match k with
+    | _ when k = count        -> to
+    | _ when j = in_registers -> to
+    | _ -> (
+      let from := encoder.at (bank.spare, 8 * (seen - 1 - j));
+      match foreign.form_of b at k with
+        | foreign.hidden -> registers b at (k + 1) count seen j to
+        | foreign.floating type ->
+          encoder.load_float b type j from to
+            |> registers b at (k + 1) count seen (j + 1)
+        | _ ->
+          encoder.load b 1 (windows.input_of j) from to
+            |> registers b at (k + 1) count seen (j + 1)
+    )

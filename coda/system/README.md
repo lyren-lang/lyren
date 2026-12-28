@@ -9,6 +9,7 @@ ends, how it asks the system for something, and the file that it comes in. The
 | [board](board/) | None, the program has the [board](#a-board) for itself | [Cortex-M3](../arch/thumbv7m/README.md) | An image for the flash, in the format ELF |
 | [linux](linux/) | Linux | [aarch64](../arch/aarch64/README.md), [loongarch64](../arch/loongarch64/README.md), [ppc64le](../arch/ppc64le/README.md), [riscv64](../arch/riscv64/README.md), [s390x](../arch/s390x/README.md), [x86-64](../arch/x64/README.md) | A static program in the format ELF, or an object file for a linker if it calls [C](#functions-of-c) |
 | [macos](macos/) | macOS 13 and later | [aarch64](../arch/aarch64/README.md) | An object file in the format Mach-O, for a linker |
+| [windows](windows/) | Windows, tested on Server 2025 | [x86-64](../arch/x64/README.md#windows) | A program in the format PE |
 
 A program takes the files of one directory here and of one processor. The name of a
 target has both, the processor first. The [table](../targets/README.md) says which pairs there are.
@@ -25,14 +26,15 @@ built.
 | `start` | `exits` | Write the [ways out](#how-a-program-ends) that all functions share |
 | | `prepare` | Find what the end of the program needs to know about all functions, or say that this has to wait for the next run |
 | | `main` | Write what runs first, and return its place and the one after the code |
-| `bridges` | `must_bind` | Refuse a module with an import that the target cannot call. Linux and macOS also have `all`, which writes the code for the [imports](#imports) |
+| `bridges` | `must_bind` | Refuse a module with an import that the target cannot call. All systems but a board also have `all`, which writes the code for the [imports](#imports) |
 | `object` | `program` | Print the file |
 | `threads` | `must_fit` | Refuse a module with [threads](#threads) that the system cannot start |
 | | `spawn`, `join` | Write a call of the routine that starts a thread or waits for one |
 | | `open_streams`, `guard_streams` | What the streams of [aarch64](../arch/aarch64/README.md#memory-and-streams) need around their routines |
 
 A system asks the processor in turn. `arch/x64/linux.lyr` is what Linux has to know about
-x86-64, and `arch/aarch64/macos.lyr` is the same for macOS and aarch64.
+x86-64, `arch/x64/windows.lyr` is the same for Windows, and `arch/aarch64/macos.lyr` for macOS
+and aarch64.
 
 ## How a program ends
 
@@ -44,7 +46,8 @@ x86-64, and `arch/aarch64/macos.lyr` is the same for macOS and aarch64.
 | 1 | `NAME: Out of fuel after 5 billion steps` | The [budget](../graph/README.md#actions) has too few units left. A step is a unit, and the number is the budget |
 | 2 | `NAME: Out of stack` | The stack is full. The interpreter calls this `inconclusive room` |
 
-A program on a board leaves [a word](#a-board) instead of a status and a line.
+A program on a board leaves [a word](#a-board) instead of a status and a line. On Windows
+the name in a line is that of the file, such as `tool.exe`.
 
 The output so far is written in each case, before the line. A closed pipe is a failure
 of the output and no signal. Only a program with a `send` leaves the signal as it is, and
@@ -78,6 +81,7 @@ A program can call the [imports](../graph/imports.md) with these origins:
 | `riscv64_linux`, `loongarch64_linux` | Yes | Yes, but not beside a symbol | [Yes](#functions-of-c) |
 | `ppc64le_linux`, `s390x_linux` | Yes | Yes, but not beside a symbol | [Yes](#functions-of-c) |
 | `aarch64_macos` | No | Yes | [Yes](#functions-of-c) |
+| `x64_windows` | No | No | [Functions of Windows](#functions-of-windows) |
 
 The number of a system call is that of the target, and Coda does not look it up: `write` is 1
 on x86-64 and 64 on aarch64. `x64_linux` answers the numbers from 2048 to 2054 itself, for the
@@ -85,7 +89,7 @@ on x86-64 and 64 on aarch64. `x64_linux` answers the numbers from 2048 to 2054 i
 target, gets no program but the line `unsupported imports`.
 
 Each import gets a *bridge* behind the ways out, which the module `bridges` of
-[Linux](linux/bridges.lyr) or of [macOS](macos/bridges.lyr) writes. A function calls it like
+[Linux](linux/bridges.lyr), [macOS](macos/bridges.lyr) or [Windows](windows/bridges.lyr) writes. A function calls it like
 any other one, so no lowerer knows an import in a call. The bridge to a system call does this:
 
 1. It tests each range. The length and the end are exact numbers of 64 bits, so neither can
@@ -304,6 +308,71 @@ without `spawn` and `join` has nothing of this. [threads.lyr](macos/threads.lyr)
 `must_fit` refuses a module with [`wait` or `wake`](../graph/threads.md#sleep). A program for another
 system passes on the names of [threadless.lyr](../machine/threadless.lyr),
 whose `must_fit` refuses the module.
+
+## Windows
+
+Coda writes the whole file, so no linker, no SDK and no other library takes part. A
+program calls ten functions of `KERNEL32.dll`, and [library.lyr](windows/library.lyr) has
+their names. Windows promises these functions and no numbers of system calls. No runtime of C is
+there.
+
+```bash
+"$P+targets/x64_windows" < module > program.exe
+```
+
+The [image](windows/object.lyr) has three parts:
+
+| Part | Contents | Address |
+| --- | --- | --- |
+| `.data` | Single numbers and the buffers for input and output. All of it is zero, so none of it is in the file | `0x401000` |
+| `.rdata` | The [names](windows/names.lyr) of the functions. The system puts their addresses there | `0x440000` |
+| `.text` | The code and the [start data](#start-data) | `0x450000` |
+
+All [addresses](windows/addresses.lyr) are fixed, as on Linux, so nothing in the image can
+move. The header asks for a system from 6.0 on. Windows Server 2025 does not start this image
+if the header asks for 6.3 or more.
+
+**Memory.** The memory of the module starts at `0x7fff0000`. In front of that Windows has a page
+with its clock at `0x7ffe0000` in every process, and nobody can move it. When a program starts, it
+reserves the 4 GiB from there on without access, and then takes the pages of the module. So
+an access outside of the memory faults, and the code compares no address.
+
+**Stack.** The module runs on the stack that the system makes for the first thread. Functions of
+Windows look for the ends of that stack, so it cannot be one of Coda's own. The header says how large it
+is: what [stack.lyr](stack.lyr) chooses as for Linux, 32 KiB for the handler, 96 KiB for the
+system, and the largest [`stack`](../graph/imports.md#the-stack-of-a-function-of-c) of the
+imports. So a module can get up to 128 KiB more than it asks for. The system adds memory page by page while the program goes down. A module with a
+`room` gets all of it at the start, or does not start.
+
+**Faults.** A [handler for exceptions](../arch/x64/exceptions.lyr) gets two of them: an access
+that an instruction of the module has made, and a full stack. It sets the stack pointer back
+to the upper end and lets the program go on where it ends as a trap or with `Out of
+stack`. A fault within a function of Windows stays what it is, and the system ends the
+program.
+
+**Streams.** The numbers 0 to 2 are the streams with which the program was started. Any other number
+is a handle of Windows. The end of a pipe is the end of the input. If a stream does not take
+the bytes of a `send`, the answer is -1. Nothing turns a line feed into two bytes.
+
+### Functions of Windows
+
+An import `["c",symbol]` is a function of a library that [library.lyr](windows/library.lyr)
+knows. The table there says which library has it, since the module does not. So far a module can call
+`GetLastError`, `GetStdHandle`, `ReadFile` and `WriteFile`. The
+[bridge](../arch/x64/win64.lyr) tests the ranges and writes the output that waits
+[as for a system call](#imports). It passes the inputs as the convention of Windows wants them, and
+the rules for types are those of a [function of C](#functions-of-c). `GetLastError` right behind
+another import says why that one failed.
+
+| Line | Reason |
+| --- | --- |
+| `unsupported import of an unknown function` | The table has no function with this name |
+| `unsupported import that can call back`, `unsupported import without a bound for its stack` | As for a [function of C](#functions-of-c) |
+| `unsupported imports` | The module has an import with another origin. The [services of the process](../graph/imports.md#services-of-the-process) are not there yet |
+| `unsupported size` | The names of the functions take more than 64 KiB |
+
+Files, arguments, the environment, the clock and other processes are
+[not there yet](https://github.com/ubugeeei-prod/lyren/issues/4868).
 
 ## A board
 

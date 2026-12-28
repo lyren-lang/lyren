@@ -1,0 +1,87 @@
+// The code for x86-64 compares no address, so an access outside of the memory faults. A
+// frame without room finds the end of the stack. In both cases Windows calls a handler of
+// the program with a record of what happened and with all registers.
+//
+// The handler runs on the stack of the program and ends nothing itself. It changes where
+// the program goes on: at the upper end of the stack, on its way out.
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.machine.tables
+
+let env.package.arch.encoder
+
+let env.package.arch.branches
+
+let env.package.arch.debts
+
+let env.package.arch.layout
+
+let env.package.arch.windows
+
+let env.package.system.addresses
+
+let env.package.system.library
+
+// Where the record of the registers has some of them.
+let kept_rax := 120
+
+let kept_rsp := 152
+
+let kept_rip := 248
+
+let access   := 3221225477
+
+let full     := 3221225725
+
+// Write the handler behind the table of debts.lyr. rcx has the place of two addresses, that
+// of the exception and that of the registers. A function of the system can fault as well,
+// and may have a handler of its own for that, so everything but these two is left to others:
+// an access of the module itself, and a stack without room, wherever that was found.
+let {pub} handler : bytes -> u32 -> u32 :=
+  | b rows -> (
+    let trap   := debts.table b rows;
+    let pass   := debts.trap_at b rows trap;
+    let resume := encoder.literal b encoder.rax 0 0 pass |> encoder.return b;
+    let over   := encoder.load b 1 encoder.rax (encoder.fixed layout.outer_stack) resume
+      |> encoder.store b 1 encoder.rax (encoder.at (encoder.rdx, kept_rsp))
+      |> encoder.literal b encoder.rax 4294967295 0
+      |> encoder.return b;
+    let start := go_on b (cells.load4 b tables.crowded) over
+      |> branches.back b branches.jump resume;
+    let _ := cells.store4 b tables.fault start;
+    encoder.load b 1 encoder.rdx (encoder.at (encoder.rcx, 8)) start
+      |> encoder.load b 1 encoder.rax (encoder.at (encoder.rcx, 0))
+      |> encoder.load b 0 encoder.rax (encoder.at (encoder.rax, 0))
+      |> encoder.compare_number b 0 encoder.rax full
+      |> branches.back b (branches.jump_if encoder.equal) over
+      |> encoder.compare_number b 0 encoder.rax access
+      |> branches.back b (branches.jump_if encoder.different) pass
+      |> encoder.load b 1 encoder.rax (encoder.at (encoder.rdx, kept_rip))
+      |> encoder.move b 1 encoder.rcx encoder.rax
+      |> encoder.operation_number b words.sub 1 encoder.rcx
+        (addresses.address_of places.other_code)
+      |> encoder.compare_number b 1 encoder.rcx (rows - places.other_code)
+      |> branches.back b (branches.jump_if encoder.not_below) pass
+      |> encoder.store b 1 encoder.rax (encoder.at (encoder.rdx, kept_rax))
+      |> go_on b trap
+      |> branches.back b branches.jump resume
+  )
+
+let go_on : bytes -> u32 -> u32 -> u32 :=
+  | b at to ->
+    encoder.store_number b 1 (addresses.address_of at)
+      (encoder.at (encoder.rdx, kept_rip)) to
+
+// Tell the system about it when the program starts, as the first one of its kind.
+let {pub} watch : bytes -> u32 -> u32 -> u32 :=
+  | b refused to ->
+    windows.input b 0 1 to
+      |> windows.address b (windows.input_of 1) (cells.load4 b tables.fault)
+      |> windows.call b library.add_handler
+      |> windows.must_hold b 1 refused

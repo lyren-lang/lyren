@@ -232,20 +232,24 @@ Windows cannot walk the stack. Their form belongs to [unwinding](later.md).
 ### 4.3 Programs
 
 The system's linker can make the program. A writer without it produces this image.
+`x64_windows` has [such a writer](../../system/README.md#windows). It makes whole programs and
+no objects yet.
 
 | Part | Value |
 | --- | --- |
 | DOS header | `0x5a4d` at 0, `0x80` at `0x3c`, zeros up to `0x80` |
 | At `0x80` | `PE\0\0`, the file header with 240 for the size of what follows and flags `0x0022` (with `.reloc`) or `0x0023` (`RELOCS_STRIPPED` without `.reloc`), then the optional header |
 | Optional header | `0x20b`, subsystem 3, 16 directories |
-| Base | `0x140000000` on x86-64, `0x180000000` on arm64 |
+| Base | `0x400000` on x86-64, so an instruction holds an address in 32 bits. `0x180000000` on arm64 |
+| Oldest system | 6.0, for the system and for the subsystem. Windows Server 2025 refuses this image from 6.3 on with status `0xc000007b` |
 | Alignment | 4,096 in memory, 512 in the file |
-| `DllCharacteristics` | `0x0100` (`NX_COMPAT`) without `.reloc`, or `0x0160` (`NX_COMPAT \| DYNAMIC_BASE \| HIGH_ENTROPY_VA`) with `.reloc` |
+| `DllCharacteristics` | `0x8100` (`NX_COMPAT \| TERMINAL_SERVER_AWARE`) without `.reloc`, or `0x0160` (`NX_COMPAT \| DYNAMIC_BASE \| HIGH_ENTROPY_VA`) with `.reloc` |
 | Directories in use | 1 imports, 3 unwinding, 12 import addresses |
-| Imports | `ExitProcess` of `KERNEL32.dll`, for the start code only |
-| Sections | At most 96 |
+| Imports | Functions of `KERNEL32.dll` for the start, the streams, faults and the end, and those that the module imports |
+| Sections | At most 96. `x64_windows` has `.data` without bytes in the file, `.rdata` with the imports, and `.text` |
 
-The start code calls `main` and then `ExitProcess` with the status.
+The start code reserves the memory of the module and 4 GiB behind its start, calls `main` and
+then `ExitProcess` with the status.
 
 ## 5. Order of work
 
@@ -257,7 +261,8 @@ function link and run, in both directions with C.
    `loongarch64_linux`, `ppc64le_linux`, and `s390x_linux` (Wire v1 programs already
    run on all five).
 3. Mach-O for `x64_macos`, then programs without the system's linker.
-4. COFF for `x64_windows`, then `aarch64_windows`, then PE images.
+4. PE images for `x64_windows`, which run programs of Wire v2. Then `aarch64_windows`, and COFF
+   for both.
 
 ## 6. Open points
 

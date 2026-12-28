@@ -1,0 +1,319 @@
+// What Windows has to know about x86-64: a fact for its file, and the steps with which a
+// program starts and ends. start.lyr of coda/system/windows puts them together.
+//
+// A function of the system takes its first four inputs in registers and the others from the
+// stack, above 32 bytes that belong to it. There the stack pointer is a multiple of 16.
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.machine.tables
+
+let env.package.machine.texts
+
+let env.package.arch.bank
+
+let env.package.arch.encoder
+
+let env.package.arch.branches
+
+let env.package.machine.jumps
+
+let env.package.machine.widths.(memory_size)
+
+let env.package.arch.layout
+
+let env.package.arch.floats
+
+let env.package.arch.cpu
+
+let {pub} env.package.arch.start_data.(bring)
+
+let env.package.system.order
+
+let env.package.system.addresses
+
+let env.package.system.capacity
+
+let env.package.system.library
+
+let {pub} machine    := 34404
+
+let {pub} first_byte := order.lowest
+
+let {pub} input_of : u32 -> u32 :=
+  | k -> match k with
+    | 0 -> encoder.rcx
+    | 1 -> encoder.rdx
+    | 2 -> 8
+    | _ -> 9
+
+// Input k is this number, whose sign fills 64 bits if the stack has it.
+let {pub} input : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k n to -> match k with
+    | _ when k < 4 -> encoder.literal b (input_of k) n 0 to
+    | _            -> encoder.store_number b 1 n (encoder.at (encoder.stack, 8 * k)) to
+
+let {pub} call : bytes -> library.function -> u32 -> u32 :=
+  | b it to -> encoder.call_at b (library.slot_of it |> encoder.fixed) to
+
+// Three registers that no function of the system changes.
+let {pub} kept_of : u32 -> u32 :=
+  | k -> match k with
+    | 0 -> 3
+    | 1 -> 12
+    | _ -> 13
+
+// The register with the status where the way out begins.
+let {pub} status := encoder.rdi
+
+// Go back to the upper end of the stack. Nothing there is needed where a program ends, and
+// the functions of the system need room.
+let {pub} unwind : bytes -> u32 -> u32 :=
+  | b to -> encoder.load b 1 encoder.stack (encoder.fixed layout.outer_stack) to
+
+// The end of the process, with the lowest eight bits of the status as on other systems.
+let {pub} leave : bytes -> u32 -> u32 :=
+  | b to ->
+    unwind b to
+      |> encoder.move b 0 (input_of 0) status
+      |> encoder.operation_number b words.and 0 (input_of 0) 255
+      |> call b library.exit_process
+
+// The end if the system does not give what a program needs before it starts.
+let {pub} give_up : bytes -> u32 -> u32 :=
+  | b to -> input b 0 1 to |> call b library.exit_process
+
+// All bytes that a wrong access can touch: an address has 32 bits, and an instruction adds
+// at most 65,535 to it and reaches 32 bytes from there.
+let reach := (131072, 1)
+
+// How the system can give memory, and what a program can do with it then.
+let commit         := 4096
+
+let reserve        := 8192
+
+let no_access      := 1
+
+let read_and_write := 4
+
+// The system calls the start of a program with the place to return to on the stack. 72
+// bytes make the stack pointer a multiple of 16, with room for the inputs of any function
+// that a program needs. Then the program asks for its memory at the fixed addresses. All
+// that a wrong access can reach belongs to it first, and nobody may use it.
+let {pub} begin : bytes -> u32 -> u32 -> u32 :=
+  | b refused to -> (
+    let room := encoder.operation_number b words.sub 1 encoder.stack 72 to;
+    let next := match cells.load4 b places.memory with
+      | 0 -> room
+      | _ ->
+        take b layout.memory reach reserve no_access refused room
+          |> take b layout.memory (memory_size b) commit read_and_write refused;
+    encoder.store b 1 encoder.stack (encoder.fixed layout.outer_stack) next
+      |> encoder.store_number b 1 layout.output (encoder.fixed layout.output_next)
+      |> encoder.store_number b 0 capacity.guarantee (encoder.fixed layout.request)
+      |> input b 0 layout.request
+      |> call b library.keep_stack
+      |> must_hold b 0 refused
+      |> floats.begin b
+      |> cpu.begin b
+  )
+
+let take : bytes -> u32 -> (u32, u32) -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b from length how rights refused to -> (
+    let (low, high) := length;
+    input b 0 from to
+      |> encoder.literal b (input_of 1) low high
+      |> input b 2 how
+      |> input b 3 rights
+      |> call b library.virtual_alloc
+      |> encoder.compare_number b 1 encoder.rax from
+      |> branches.back b (branches.jump_if encoder.different) refused
+  )
+
+// An answer of zero says that the system refused.
+let {pub} must_hold : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b type refused to ->
+    encoder.compare_zero b type encoder.rax to
+      |> branches.back b (branches.jump_if encoder.equal) refused
+
+// The two routines that calls.lyr names. Each takes the number of a stream in rdi, an
+// address in rsi and a count in rdx, and gives the number of bytes in rax, or -1. Like a
+// call of Linux it changes no register but rcx and r11 beside that. The numbers from 0 to 2
+// are the streams that the program was started with, and any other one is the handle of a
+// file.
+let {pub} transfers : bytes -> u32 -> u32 :=
+  | b to -> (
+    let failed := finish b to;
+    let ended  := encoder.literal b encoder.rax 4294967295 4294967295 failed
+      |> branches.back b branches.jump to;
+    // A pipe that nobody writes to any more, and the end of some files, are failures here.
+    let reason := encoder.literal b encoder.rax 0 0 ended
+      |> branches.back b branches.jump to;
+    let reader := call b library.last_error reason
+      |> is_error b 109 ended
+      |> is_error b 38 ended
+      |> branches.back b branches.jump failed;
+    let _      := cells.store4 b tables.reader reader;
+    let writer := transfer b library.read_file reason to reader;
+    let _      := cells.store4 b tables.writer writer;
+    transfer b library.write_file failed to writer
+  )
+
+let is_error : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n target to ->
+    encoder.compare_number b 0 encoder.rax n to
+      |> branches.back b (branches.jump_if encoder.equal) target
+
+// rbx has the place of what the routine has put aside. Above the room for the inputs stand
+// the fifth one, the count that the system gives, and the floats that it may change.
+let base  := 3
+
+let fifth := 32
+
+let given := 40
+
+let kept  := 48
+
+let transfer : bytes -> library.function -> u32 -> u32 -> u32 -> u32 :=
+  | b it refused done to -> (
+    let aside := encoder.push b encoder.rdx to
+      |> encoder.push b 8
+      |> encoder.push b 9
+      |> encoder.push b 10
+      |> encoder.push b base
+      |> encoder.move b 1 base encoder.stack
+      |> encoder.operation_number b words.sub 1 encoder.stack (kept + 32 * bank.wides)
+      |> encoder.operation_number b words.and 1 encoder.stack (0 - 16)
+      |> floats_aside b
+      |> encoder.move b 0 encoder.rax encoder.rdi
+      |> encoder.compare_number b 0 encoder.rdi 3
+      |> encoder.skip_if b (encoder.opposite encoder.below);
+    let known := encoder.literal b (input_of 0) (0 - 10) 0 aside
+      |> encoder.operation b words.sub 0 (input_of 0) encoder.rdi
+      |> call b library.standard_handle
+      |> encoder.land b aside;
+    encoder.move b 1 (input_of 0) encoder.rax known
+      |> encoder.move b 1 (input_of 1) encoder.rsi
+      |> encoder.load b 1 (input_of 2) (encoder.at (base, 32))
+      |> encoder.sum_number b 1 (input_of 3) encoder.stack given
+      |> encoder.store_number b 1 0 (encoder.at (encoder.stack, given))
+      |> encoder.store_number b 1 0 (encoder.at (encoder.stack, fifth))
+      |> call b it
+      |> encoder.compare_zero b 0 encoder.rax
+      |> branches.back b (branches.jump_if encoder.equal) refused
+      |> encoder.load b 0 encoder.rax (encoder.at (encoder.stack, given))
+      |> branches.back b branches.jump done
+  )
+
+let finish : bytes -> u32 -> u32 :=
+  | b to ->
+    floats_back b to
+      |> encoder.move b 1 encoder.stack base
+      |> encoder.pop b base
+      |> encoder.pop b 10
+      |> encoder.pop b 9
+      |> encoder.pop b 8
+      |> encoder.pop b encoder.rdx
+      |> encoder.return b
+
+// `movups x, [place]` and `movups [place], x`, see ranges.lyr.
+let load_line  := 16
+
+let store_line := 17
+
+// A function of the system may change xmm0 to xmm5, and the upper halves of all registers.
+// Only a program that asks its processor for AVX2 has anything in those.
+let floats_aside : bytes -> u32 -> u32 :=
+  | b to -> (
+    let next := every b store_line 0 to;
+    match get (b, places.needy) with
+      | 0 -> next
+      | _ -> (
+        let start := if_wide b next;
+        every_wide b store_line 0 start
+          |> encoder.clear_upper b
+          |> encoder.land b start
+      )
+  )
+
+let floats_back : bytes -> u32 -> u32 :=
+  | b to -> (
+    let next := every b load_line 0 to;
+    match get (b, places.needy) with
+      | 0 -> next
+      | _ -> (
+        let start := if_wide b next;
+        every_wide b load_line 0 start |> encoder.land b start
+      )
+  )
+
+let if_wide : bytes -> u32 -> u32 :=
+  | b to ->
+    encoder.change_number b words.eq 0 (encoder.fixed layout.features) 0 to
+      |> encoder.skip_if b encoder.equal
+
+let spot : u32 -> encoder.place :=
+  | x -> encoder.at (encoder.stack, kept + 32 * x)
+
+let every : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b op x to -> match x with
+    | 6 -> to
+    | _ -> encoder.packed b op x (spot x) to |> every b op (x + 1)
+
+let every_wide : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b op x to -> match x with
+    | _ when x = bank.wides -> to
+    | _ -> encoder.across b 1 op x 0 (spot x) to |> every_wide b op (x + 1)
+
+// The number of UTF-8 among the encodings of Windows.
+let utf8 := 65001
+
+// Write the last part of the path of the program into the buffer of the output, which is
+// empty where this runs. rax has the number of its bytes then.
+//
+//   mov edx, eax / next: test edx, edx / jz end / cmp word [names - 2 + 2 * rdx], '\\'
+//   jz end / dec edx / jmp next / end:
+let {pub} own_name : bytes -> u32 -> u32 :=
+  | b to ->
+    input b 0 0 to
+      |> input b 1 layout.input
+      |> input b 2 (layout.buffer_size / 2)
+      |> call b library.file_name
+      |> texts.raw b "\x89\xc2\x85\xd2\x74\x0f\x66\x83\x3c\x55"
+      |> encoder.word b (layout.input - 2)
+      |> texts.raw b "\x5c\x74\x04\xff\xca\xeb\xed"
+      |> encoder.move b 0 (input_of 3) encoder.rax
+      |> encoder.operation b words.sub 0 (input_of 3) encoder.rdx
+      |> encoder.move b 0 (input_of 2) encoder.rdx
+      |> encoder.shift_number b encoder.left 1 (input_of 2) 1
+      |> encoder.operation_number b words.add 1 (input_of 2) layout.input
+      |> input b 0 utf8
+      |> input b 1 0
+      |> input b 4 layout.output
+      |> input b 5 (layout.buffer_size - 256)
+      |> input b 6 0
+      |> input b 7 0
+      |> call b library.to_bytes
+
+// Put the line, whose place and length are kept, behind that name. Both together are what
+// the writer gets for the second stream.
+let {pub} with_line : bytes -> u32 -> u32 :=
+  | b to ->
+    encoder.literal b encoder.rdi layout.output 0 to
+      |> encoder.operation b words.add 1 encoder.rdi encoder.rax
+      |> encoder.move b 1 encoder.rsi (kept_of 1)
+      |> encoder.move b 1 encoder.rcx (kept_of 2)
+      |> encoder.repeat_move b
+      |> encoder.move b 1 encoder.rdx encoder.rdi
+      |> encoder.operation_number b words.sub 1 encoder.rdx layout.output
+      |> encoder.literal b encoder.rsi layout.output 0
+      |> encoder.literal b encoder.rdi 2 0
+
+// Load the address of a place in the code.
+let {pub} address : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b d at to -> encoder.literal b d (addresses.address_of at) 0 to

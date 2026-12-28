@@ -1,0 +1,125 @@
+name: windows-programs
+on:
+  pull_request:
+    paths:
+      - coda/**
+      - lyren/bootstrap/c0/core/**
+      - tests/compiler/coda/**
+      - .github/workflows/windows_programs.yml
+  # The image of the runner changes without a commit here.
+  schedule: [{cron: '10 4 * * 1'}]
+  workflow_dispatch:
+permissions: {contents: read}
+concurrency:
+  group: windows-programs-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+# Coda writes programs for Windows on any system. Linux makes them here, with what each
+# has to do, and Windows starts them itself: no WSL, no linker and no SDK. See
+# tests/compiler/coda/windows/README.md.
+jobs:
+  make:
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 8
+    steps:
+      - {uses: actions/checkout@v7, with: {persist-credentials: false}}
+      - name: Make the programs
+        shell: bash
+        run: |
+          bash .x/first_stage.sh . && dir=$(mktemp -d)
+          bash .x/join.sh tests/compiler/runner.lyr | ./bind | ./link > replay
+          chmod 700 replay
+          ./replay lyren/bootstrap/b0/native/linux0.static "$dir" --only "90 91" "$(nproc)"
+          for suite in 90 91; do
+            (cd "$dir/suite-$suite" && find . -name 'run-*' -o -name 'unread-*') > "$dir/files"
+            tar -czf "programs-$suite.tgz" -C "$dir/suite-$suite" -T "$dir/files"
+          done
+          ls -l programs-*.tgz
+      - uses: actions/upload-artifact@v4
+        with: {name: programs, path: programs-*.tgz, compression-level: 0, retention-days: 3}
+  run:
+    needs: make
+    runs-on: windows-2025
+    timeout-minutes: 10
+    defaults: {run: {shell: pwsh}}
+    steps:
+      - {uses: actions/download-artifact@v4, with: {name: programs}}
+      - name: Start the programs
+        run: |
+          # The programs with vectors expect it.
+          if (-not [Runtime.Intrinsics.X86.Avx2]::IsSupported) { throw 'no AVX2 here' }
+          @'
+          @echo off
+          setlocal enabledelayedexpansion
+          for %%f in (run-*.exe) do (
+            %%f <%%~nf.in >%%~nf.wrote 2>%%~nf.said
+            >>ends.txt echo %%~nf !errorlevel!
+          )
+          '@ | Set-Content all.cmd
+          foreach ($suite in 90, 91) {
+            mkdir "suite-$suite" > $null
+            tar -xzf "programs-$suite.tgz" -C "suite-$suite"
+            Push-Location "suite-$suite"
+            $time = Measure-Command { cmd.exe /c ..\all.cmd }
+            "suite ${suite}: $((Get-Content ends.txt).Count) programs in $($time.TotalSeconds) s"
+            Pop-Location
+          }
+      - name: Compare what they did
+        run: |
+          function Bytes($path) { , [IO.File]::ReadAllBytes("$PWD/$path") }
+          function Text($bytes) { [Text.Encoding]::Latin1.GetString($bytes) }
+          function Short($text) { $text.Substring(0, [Math]::Min(80, $text.Length)) }
+          $wrong = 0
+          foreach ($suite in 90, 91) {
+            Push-Location "suite-$suite"
+            $count = 0
+            foreach ($line in Get-Content ends.txt) {
+              $run, $status = $line -split ' '
+              $want, $name = [IO.File]::ReadAllText("$PWD/$run.txt") -split ' ', 2
+              $count++
+              $faults = @()
+              if ($status -ne $want) { $faults += "status $status and not $want" }
+              $said, $full = (Text (Bytes "$run.said")), (Text (Bytes "$run.err"))
+              $same = if ($full -and -not $full.EndsWith("`n")) { $said.StartsWith($full) }
+                else { $said -ceq $full }
+              if (-not $same) { $faults += "said <$(Short $said)> and not <$full>" }
+              if (Test-Path "$run.out") {
+                $wrote, $out = (Text (Bytes "$run.wrote")), (Text (Bytes "$run.out"))
+                if ($wrote -cne $out) { $faults += "wrote <$(Short $wrote)> and not <$(Short $out)>" }
+              }
+              if ($faults) { $wrong++; "suite $suite $run, ${name}: $($faults -join '; ')" }
+            }
+            $made = (Get-ChildItem run-*.exe).Count
+            if ($count -ne $made) { $wrong++; "suite ${suite}: $count of $made programs ran" }
+            Pop-Location
+          }
+          if ($wrong) { throw "$wrong programs did something else" }
+      - name: Give programs pipes, and one that nobody reads
+        run: |
+          function Start-Piped($path) {
+            $how = [Diagnostics.ProcessStartInfo]::new((Resolve-Path $path).Path)
+            $how.RedirectStandardInput = $how.RedirectStandardOutput = $true
+            $how.RedirectStandardError = $true
+            [Diagnostics.Process]::Start($how)
+          }
+          foreach ($file in Get-ChildItem suite-90/run-*.in | Where-Object Length | Select-Object -First 60) {
+            $stem = $file.FullName -replace '\.in$'
+            $process = Start-Piped "$stem.exe"
+            $wrote = [IO.MemoryStream]::new()
+            $reading = $process.StandardOutput.BaseStream.CopyToAsync($wrote)
+            $given = [IO.File]::ReadAllBytes($file)
+            # A program can end before it has read all of its input.
+            try { $process.StandardInput.BaseStream.Write($given); $process.StandardInput.Close() } catch {}
+            $reading.Wait(); $process.WaitForExit()
+            $want = ([IO.File]::ReadAllText("$stem.txt") -split ' ')[0]
+            $out = [Convert]::ToHexString([IO.File]::ReadAllBytes("$stem.out"))
+            if ($process.ExitCode -ne $want -or [Convert]::ToHexString($wrote.ToArray()) -ne $out) {
+              throw "$stem did something else with pipes: status $($process.ExitCode)"
+            }
+          }
+          foreach ($file in Get-ChildItem suite-90/unread-*.exe) {
+            $process = Start-Piped $file
+            $process.StandardOutput.Close()
+            $said = $process.StandardError.ReadToEnd(); $process.WaitForExit()
+            "$($file.Name): status $($process.ExitCode) <$said>"
+            if ($process.ExitCode -ne 1 -or $said) { throw 'A lost pipe ends a program with 1' }
+          }

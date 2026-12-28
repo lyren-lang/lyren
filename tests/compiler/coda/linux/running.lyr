@@ -1,0 +1,176 @@
+// How the programs for Linux are started and how they end, and how a strange system would
+// do that. The file of the target says what starts a program.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, put, size)
+
+// The tables of a target stand beside those of all targets.
+let own_tables := "tests/compiler/coda/linux/"
+
+let refused_imports : bytes -> u32 :=
+  | dir -> (
+    let _ := match binds with
+      | true  -> every_line dir (fixture "unbound.txt")    refused
+      | false -> every_line dir (fixture "bridgeless.txt") refused;
+    match links with
+      | true  -> every_line dir (fixture "symbols_refused.txt") refused
+      | false -> every_line dir (fixture "linkless.txt") refused
+  )
+
+// What a program sees of Linux: the reason why a stream does not take its bytes, and the
+// answers of imports.
+let run_on_system : bytes -> u32 :=
+  | dir -> (
+    let _ := match sends with
+      | false -> 0
+      | true  -> every_line dir (fixture "streams.txt") stated;
+    match binds with
+      | false -> 0
+      | true  -> every_line dir (fixture "imports.txt") stated
+  )
+
+// An emulator leaves registers alone that a real system may change, so a program that
+// relies on one still runs there. This makes a second lowerer out of the first one. Its
+// programs put garbage into these registers themselves, as a strange system would. They
+// have to do the same as the others, and the mistakes go into this lowerer.
+let build_strange : bytes -> u32 :=
+  | dir -> (
+    let call  := "encoder.system_call b to";
+    let start := " |> bridges.keep_start b";
+    let _     := disturb dir "program.lyr" call call after_call "";
+    let round := append_bytes strange_rounding start;
+    let first := "bridges.keep_start b entry";
+    let _     := disturb dir "strange.lyr" first "entry" at_start round;
+    let _     := disturb_handler dir at_fault;
+    let _     := compile_wide dir (append_bytes dir "strange.lyr") "strange";
+    0
+  )
+
+// Only x86-64 has a handler. Its first instruction loads from the context.
+let disturb_handler : bytes -> [u32] -> u32 :=
+  | dir registers -> match registers with
+    | [] -> 0
+    | [_, .._] -> (
+      let old := "(encoder.rdx, 96)) to";
+      let new := "(encoder.rdx, 96)) (to";
+      let _   := disturb dir "strange.lyr" old new registers ")";
+      0
+    )
+
+let end_on : bytes -> bytes -> outcome :=
+  | dir input -> (
+    let status := status_of dir (code_path dir) input;
+    outcome (output_from dir, status_words status (errors_of dir), 0)
+  )
+
+// Run a program on an input and return its status.
+let status_of : bytes -> bytes -> bytes -> u32 :=
+  | dir exe input -> (
+    let error := append_bytes dir "lines";
+    let args  := starter exe |> with_arguments;
+    let pid   := spawn args input (append_bytes dir "stdout") error false;
+    match wait_process pid with
+      | failed n   -> unexpected exe " errno "  n
+      | signaled n -> unexpected exe " signal " n
+      | exited n   -> n
+  )
+
+// The end in the words of the interpreter.
+let status_words : u32 -> bytes -> bytes :=
+  | status text -> match status with
+    | 0 when size text = 0 -> "return"
+    | 1 when size text = 0 -> "trap"
+    | 1 when starts_with text "started: Out of fuel after " -> "exhausted"
+    | 2 when same text "started: Out of stack\n"            -> "inconclusive room"
+    | _ when size text = 0 -> append_bytes "stop " (digits status)
+    | _                    -> append_bytes "another end: " text
+
+let must_end : bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
+  | dir tool module request wanted -> (
+    let input  := append_bytes dir "input";
+    let _      := behind request 60 |> spread |> save input;
+    let status := launched dir tool module input;
+    let text   := output_from dir |> brief;
+    let _      := same (behind request 62) text |> demand "the program wrote " text;
+    let said   := append_bytes (digits status) (said_by dir);
+    same wanted said |> demand "the program ended with " said
+  )
+
+// Lower a module with a tool, run it on an input and return its status.
+let launched : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | dir tool module input -> (
+    let exe := append_bytes dir "started";
+    let _   := make_whole dir (append_bytes dir tool) module exe;
+    status_of dir exe input
+  )
+
+// Ask the program for a row, or for all of those that do not trap, whose number is 0. It
+// writes the number of a row that has another result.
+let row_line : bytes -> bytes -> u32 :=
+  | dir line -> (
+    let n      := number_at line 0 0;
+    let input  := input_of_row dir n;
+    let status := status_of dir (append_bytes dir "started") input;
+    let text   := output_from dir;
+    match size text with
+      | 0 -> match n with
+        | 0 -> status = 0 |> demand "the rows ended with status " (digits status)
+        | _ -> status = 1 |> demand "a trap ended with status "   (digits status)
+      | _ -> (
+        let wrong := get (text, 0) + 256 * get (text, 1);
+        false |> demand "another result in row " (digits wrong)
+      )
+  )
+
+// Nobody reads the output of this program any more. It has to end with status 1, and no
+// signal may stop it. The system ends a program that sends bytes itself.
+let closed_pipe : bytes -> u32 :=
+  | dir -> (
+    let pid := unread_run dir "filled" "1 filled 65 300000";
+    let _   := expect_exit pid 1 "a program with a closed pipe";
+    match sends with
+      | false -> 0
+      | true  -> unread_run dir "sends" "1 fills 65 1000 1000" |> must_lose_pipe
+  )
+
+let must_lose_pipe : u32 -> u32 :=
+  | pid -> match wait_process pid with
+    | exited n   -> unexpected "a sender with a closed pipe" " exited " n
+    | failed n   -> unexpected "a sender with a closed pipe" " errno "  n
+    | signaled n ->
+      n = 13 |> demand "a sender with a closed pipe got the signal " (digits n)
+
+// Start a program whose output nobody reads and return its number. A program inherits it
+// if the one before ignores the signal of a closed pipe, and some that run tests do. env
+// gives the signal its usual effect.
+let unread_run : bytes -> bytes -> bytes -> u32 :=
+  | dir name request -> (
+    let module := run_as_program dir name request;
+    let exe    := append_bytes dir "started";
+    let _      := make_program dir (append_bytes dir "program") module exe;
+    let (reader, writer) := host_pipe 0;
+    let _   := checked (host_close reader) "pipe";
+    let pid := checked (host_fork 0) "program fork";
+    match pid with
+      | 0 -> (
+        let _    := checked (redirect "/dev/null" 0 0) "/dev/null";
+        let _    := checked (host_dup (writer, 1)) "pipe";
+        let args := arg ("/usr/bin/env", arg ("--default-signal=PIPE", starter exe));
+        let n    := argv_size args 0;
+        checked (pack_argv args (alloc n) 0 |> host_exec) exe
+      )
+      | _ -> pid
+  )
+
+// What Linux says about the processor. The start of a program finds it out itself.
+let has_avx2 : bytes -> bool :=
+  | dir -> (
+    let words := arg ("-qw", arg ("avx2", arg ("/proc/cpuinfo", no_args)));
+    let args  := arg ("/usr/bin/env", arg ("grep", words));
+    let error := append_bytes dir "stderr";
+    let grep  := spawn args "/dev/null" (append_bytes dir "stdout") error false;
+    match wait_process grep with
+      | exited n   -> n = 0
+      | failed n   -> unexpected "grep" " errno "  n = 0
+      | signaled n -> unexpected "grep" " signal " n = 0
+  )

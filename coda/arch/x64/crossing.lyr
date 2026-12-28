@@ -1,0 +1,148 @@
+// What goes over a bridge between a module and foreign code, whatever the convention of
+// that is. The inputs come where a call of the module leaves them, see bridges.lyr and
+// win64.lyr for the way on.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.arch.bank
+
+let env.package.machine.tables
+
+let env.package.machine.foreign
+
+let env.package.machine.passing
+
+let env.package.arch.encoder
+
+let env.package.arch.branches
+
+let env.package.machine.jumps
+
+let env.package.arch.layout
+
+let env.package.arch.frame
+
+let env.package.arch.copies
+
+// Test all ranges, write the output that waits, and put what foreign code gets on the
+// stack, the first one deepest. The routine for the output leaves all registers alone
+// but that of the lowerer.
+let {pub} open : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at count to ->
+    must_fit b at 0 count to
+      |> jumps.to_known b branches.call tables.flush
+      |> push b at 0 count
+
+// Where input k is, if it is a word.
+let place : bytes -> u32 -> u32 -> encoder.place :=
+  | b at k -> match passing.of_input b (code.inputs b at) k with
+      | passing.in_spot   spot -> bank.register_of spot |> encoder.register
+      | passing.in_memory n    -> frame.passed n
+
+// Put a float on the stack, wherever it is.
+let push_float : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at k to -> match passing.of_input b (code.inputs b at) k with
+      | passing.in_memory n    -> encoder.push_from b (frame.passed n) to
+      | passing.in_spot   spot ->
+        encoder.float_bits b 1 bank.spare (spot - bank.first_wide) to
+          |> encoder.push b bank.spare
+
+// Trap if a range is not in the memory. The function has paid what it owes.
+let {pub} must_fit : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at k count to -> match k with
+    | _ when k = count -> to
+    | _ -> (
+      let next := match foreign.form_of b at k with
+        | foreign.range      -> inside b at (foreign.limit_of b at k) k to
+        | foreign.whole      -> to
+        | foreign.signed   _ -> to
+        | foreign.unsigned _ -> to
+        | foreign.floating _ -> to
+        | foreign.hidden     -> to;
+      must_fit b at (k + 1) count next
+    )
+
+// A pointer is an i32, so 32 bits of it are compared, and they take any number. A length
+// can be an i64. The sum has 64 bits and cannot start again at zero.
+let inside : bytes -> u32 -> foreign.limit -> u32 -> u32 -> u32 :=
+  | b at it k to -> match it with
+    | foreign.never -> jumps.to_known b branches.jump tables.trap to
+    | foreign.start last ->
+      encoder.change_number b words.eq 0 (place b at k) last to
+        |> trap_if b encoder.above
+    | foreign.scaled (length, most, scale) ->
+      at_most b (place b at length) most to
+        |> encoder.multiply_number b 1 bank.spare (place b at length) scale
+        |> encoder.operation_with b words.add 1 bank.spare (place b at k)
+        |> ends_inside b
+
+// An instruction holds a number of 32 bits with a sign, so one of 2^31 or more goes
+// through the register of the lowerer. An i32 has zeros above it.
+let at_most : bytes -> encoder.place -> u32 -> u32 -> u32 :=
+  | b it n to -> match n < 2147483648 with
+    | true  ->
+      encoder.change_number b words.eq 1 it n to |> trap_if b encoder.above
+    | false ->
+      encoder.literal b bank.spare n 0 to
+        |> encoder.operation_with b words.eq 1 bank.spare it
+        |> trap_if b encoder.below
+
+// The end of a range is in that register. The size of the memory can be 2^32 and there is
+// no register for it, so the pages that the range reaches into are compared.
+let ends_inside : bytes -> u32 -> u32 :=
+  | b to ->
+    encoder.operation_number b words.add 1 bank.spare 65535 to
+      |> encoder.shift_number b encoder.right 1 bank.spare 16
+      |> encoder.operation_number b words.eq 1 bank.spare (cells.load4 b places.memory)
+      |> trap_if b encoder.above
+
+let trap_if : bytes -> u32 -> u32 -> u32 :=
+  | b how to -> jumps.to_known b (branches.jump_if how) tables.trap to
+
+let push : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at k count to -> match k with
+    | _ when k = count -> to
+    | _ -> (
+      let next := match foreign.form_of b at k with
+        | foreign.hidden     -> to
+        | foreign.whole      -> encoder.push_from b (place b at k) to
+        | foreign.floating _ -> push_float b at k to
+        | foreign.signed   n -> narrow b (place b at k) encoder.signed_right n to
+        | foreign.unsigned n -> narrow b (place b at k) encoder.right n to
+        | foreign.range ->
+          encoder.load b 0 bank.spare (place b at k) to
+            |> encoder.operation_number b words.add 1 bank.spare layout.memory
+            |> copies.outward b bank.spare
+            |> encoder.push b bank.spare;
+      push b at (k + 1) count next
+    )
+
+// The n upper bits become zeros, or copies of the highest bit that stays.
+let narrow : bytes -> encoder.place -> u32 -> u32 -> u32 -> u32 :=
+  | b it way n to ->
+    encoder.load b 1 bank.spare it to
+      |> encoder.shift_number b encoder.left 1 bank.spare n
+      |> encoder.shift_number b way 1 bank.spare n
+      |> encoder.push b bank.spare
+
+// A float stays in xmm0, where a function of the module gives it as well.
+let {pub} given : bytes -> foreign.result -> u32 -> u32 :=
+  | b it to -> match it with
+    | foreign.complete     -> to
+    | foreign.half         -> encoder.move b 0 encoder.rax encoder.rax to
+    | foreign.with_sign  n -> shifted b encoder.signed_right n to
+    | foreign.with_zeros n -> shifted b encoder.right n to
+    | foreign.as_float   _ -> to
+
+let shifted : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b way n to ->
+    encoder.shift_number b encoder.left 0 encoder.rax n to
+      |> encoder.shift_number b way 0 encoder.rax n

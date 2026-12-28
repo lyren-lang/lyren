@@ -17,6 +17,9 @@ and for AVX2, which take about as long as all other runs.
 | 78 | [s390x_linux](s390x_linux.lyr) | [Table](s390x_linux.wrong.txt) | In the job `processors`, with QEMU |
 | 79 | [ppc64le_linux](ppc64le_linux.lyr) | [Table](ppc64le_linux.wrong.txt) | In the job `processors`, with QEMU |
 
+[running.lyr](running.lyr) knows how a program starts here and what Linux says about its end.
+[Windows](../windows/README.md) has the same programs and another such file.
+
 The file of a target also says what starts a program. For another processor that is
 QEMU from the package `qemu-user-static` of Debian or Ubuntu, with the program as its
 argument. So nothing has to tell the system about foreign programs.
@@ -34,6 +37,7 @@ Each runs these modules:
 Every module also goes through the lowerer [in turns](../machine/README.md#programs), which
 has to give the same program.
 
+[streams.txt](streams.txt) has what Linux answers to a `send` without a stream.
 [programs.txt](programs.txt) states what the interpreter does not say: the exit
 status and the line on stderr. Its lines end a budget exactly or one unit too
 early, fill the stack, and use all pages. Those with the module
