@@ -263,9 +263,13 @@ index, overlong copy or out-of-bounds destination. `exit` passes the lowest eigh
 A call of an import counts as one that writes memory, uses the streams, traps and may never
 come back, whatever its reach is. So it keeps its place and all of its inputs, no pass drops
 or shares it, and a load behind it does not get a value from in front of it. An import with
-the reach `"all"` can also call an export while the module runs. So `given` follows no number
-through the memory in a module with imports. A pass that uses the narrower reach `"args"` has
-to keep the ranges out of what it knows.
+the reach `"all"` can also call an export while the module runs. A pass that uses the narrower
+reach `"args"` has to keep the ranges out of what it knows.
+
+`given` follows a number through the memory if the only export stores it and then calls the
+one function that loads it. No call of an import may stand between the two. If an import calls
+the export once more, both do the same again. In a module that also starts
+[threads](threads.md) nothing goes this way.
 
 [Suite 52](../../tests/compiler/coda/graph/README.md#imports-behind-the-passes) puts a
 function in the place of the import behind the passes, which does all that the reach allows.
