@@ -202,8 +202,8 @@ The message of N30 comes from one of three places, and the first that has words 
    that lacks a field [names.lyr](names.lyr) names the similar one or all that the type
    has, as in `The type box has no field height. Its fields are width and depth. Use one
    of them or add height to the type`. Of a proof that a place lacks
-   [operands.lyr](operands.lyr) says what it is about, as in
-   `Nothing shows that the index n is below 4, the length of codes`.
+   [operands.lyr](operands.lyr) says what it is about, as in `Nothing shows that the index
+   n is below 4, the length of codes`, and of 1.5 there `The index 1.5 is no whole number`.
 3. The first file knows what a rule without a reason always means, as in
    `Nothing shows that the calls of count end` for the termination check. Of a literal
    rejected at the backslash of an escape, [escapes.lyr](escapes.lyr) says what the
