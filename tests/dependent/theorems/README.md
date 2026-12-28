@@ -13,6 +13,7 @@ no translations. A comment gives the name in Lean where there is one.
 | [excluded_middle.lyr](excluded_middle.lyr) | propositions.lyr | Proof by contradiction, with excluded middle as an input |
 | [small.lyr](small.lyr) | excluded_middle.lyr | With that input, each proposition of `type 1` has an equivalent one in `type 0` |
 | [quotient.lyr](quotient.lyr) | propositions.lyr | A quotient that is a set, and maps out of it that compute |
+| [trees.lyr](trees.lyr) | none | Two maps of a tree after each other are the map of both functions, where a node has a list of trees |
 
 path.lyr and numbers.lyr are those of the [proof library](../../../lyren/std/proof/). The
 checker reads one unit, so join a file with all that it follows:
@@ -38,5 +39,8 @@ puts a false claim from [reject](reject/), which must fail in its last line.
   [plan](../../../lyren/compiler/dependent/cubical.md#quotients). quotient.lyr reaches a
   set with maps of the circle. It is written for `type 0`, and it does not show that
   equal classes have related elements.
+- **Nested types.** `elim (p, q)` has a motive for the list of trees beside the one for
+  trees, as `motive_2` of Lean's `rec`. If a type depends on its element, the equation at a
+  node with an unknown list is no conversion here.
 - **Opaque proofs.** Keep the lemmas opaque. With all proofs of propositions.lyr and
   quotient.lyr open, the checker runs out of fuel.
