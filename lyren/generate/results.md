@@ -66,6 +66,10 @@ generator lowers a value before it reads its uses, so the checker hands over the
 type of such a `let`, see `ask_value` in
 [local_types.lyr](../elaborate/local_types.lyr). It stands in [told.lyr](told.lyr) under
 the name that the `let` binds, and `bind_value` expects it as it would a written one.
+A declaration of the unit without a written type hands over its type the same way, see
+`tell_unit_value`, and `unit_value` expects it. Without it a function in a generic
+record, as `empty` in `monoid (empty := | () -> 0, ...)`, would meet `() -> a` with
+nothing to fill `a`.
 
 A part that nothing settles is a `u32` here: a numeral has that type then, and no other
 value of the part is ever made. A type that has no form here tells nothing, as that of a
