@@ -195,16 +195,16 @@ again: ldaxr w0, [x15]
 ## Calls and frames
 
 The first 15 words among the inputs and results stand in x0, x1 and so on, and the first 21
-floats and vectors in v0, v1 and so on. The others go
-through words above the [frame of the entry](frame.lyr), which every function
-finds with x29. The caller fills them right before it jumps, and the function
-empties them first. So one place serves all functions, and a tail call needs no
-deeper stack. A module without such values has no such words. This convention is
-private to Coda. A tail call takes down the frame and jumps.
+floats and vectors in v0, v1 and so on. The others go through words above the [frame of the
+entry](frame.lyr), which every function finds with x29. The caller fills them right before
+it jumps, and the function empties them first. So one place serves all functions, and a
+tail call needs no deeper stack. A module without such values has no such words. This
+convention is private to Coda. A tail call takes down the frame and jumps.
 
 A [frame](frame.lyr) has the return address and the registers that the function
-restores, then the slots above them. A function that calls nothing and has all
-values in x0 to x14 has no frame. The stack pointer stays a multiple of 16.
+restores, then the slots above them. A function that calls nothing and has all values in
+x0 to x14 has no frame. The stack pointer stays a multiple of 16. One with no slot whose
+calls all go to a `trap` takes its frame and looks for room right before them.
 
 An exported function has an [entry](entry.lyr) with the type
 `uint32_t name(const uint64_t *inputs, uint64_t *results)`.
