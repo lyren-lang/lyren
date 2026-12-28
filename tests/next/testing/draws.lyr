@@ -1,0 +1,162 @@
+// What repeat and text promise: how often something happens, which rows there are, and
+// that fill puts the same items as repeat.
+let env.core.(
+  array.(slice, vec),
+  bool.(decide_bool),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u32, u64),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(
+  cmp.(ordering, words),
+  deque, sorted_set,
+  state.(get, put, run),
+  testing.(expect, it, missed, note, suite),
+  testing.sample.(draw, each, exhaustive, fill, index, repeat, seeded, text),
+  vec,
+)
+
+let main :=
+  | () -> with suite
+    with it "no run, one, two or three"
+      let ((), counts) := with run (u32 0)
+        exhaustive 4 (| () -> tell (runs 3))
+      expect "${counts}" "123"
+    with it "every row of two runs with a number each"
+      exhaustive 7 (| () -> repeat 2 (| () -> skip (index 2)))
+    with it "every count of runs comes"
+      let ((), counts) := with run (u32 0)
+        each 1000 (| () -> mark (runs 5))
+      expect "${counts}" "63"
+    with it "no run and no character"
+      each 10 (| () -> expect "${runs 0} ${text 0}" "0 ")
+    with it "at most one run is none or one"
+      let ((), counts) := with run (u32 0)
+        each 100 (| () -> mark (runs 1))
+      expect "${counts}" "3"
+    with it "every length of a text comes"
+      let ((), lengths) := with run (u32 0)
+        each 1000 (| () -> mark (characters (text 5)))
+      expect "${lengths}" "63"
+    with it "a text of characters that take one byte and more"
+      let ((), sizes) := with run (u32 0)
+        each 1000 (| () -> mark (bytes_of (text 1)))
+      expect "${sizes}" "31"
+    with it "the same items as fill"
+      expect "${total 7 filled}" "${total 7 repeated}"
+    with it "a deque and a set"
+      each 500 others
+
+let skip : u32 -> () :=
+  | _ -> ()
+
+// How often repeat runs what it is given.
+let runs : u32 -> u32 / draw, diverge :=
+  | most -> (
+    let ((), n) := with run (u32 0)
+      repeat most (
+        | () -> (
+          let so_far := get ();
+          put (so_far + 1)
+        )
+      );
+    n
+  )
+
+// Write a count behind those before it, as a digit.
+let tell : u32 -> () / get u32, put u32 :=
+  | n -> (
+    let so_far := get ();
+    put (so_far * 10 + n)
+  )
+
+// Set the bit with this number. All of those from 0 to 5 make 63.
+let mark : u32 -> () / get u32, put u32 :=
+  | n when n < 31 -> (
+    let so_far := get ();
+    put (so_far | (u32 1 << n))
+  )
+  | _             -> put 0x80000000
+
+let bytes_of : string -> u32 :=
+  | line -> str.len (string.view line)
+
+let characters : string -> u32 / diverge :=
+  | line -> starts 0 0 (str.bytes (string.view line))
+
+// A byte from 128 to 191 goes on with a character.
+let starts : u32 -> u32 -> bytes -> u32 / diverge :=
+  | i n octets when i < slice.len octets -> (
+    match u32 octets[i] >> 6 with
+      | 2 -> starts (i + 1) n octets
+      | _ -> starts (i + 1) (n + 1) octets
+  )
+  | _ n _ -> n
+
+// A number for all the items of 50 samples in their order.
+let total :
+  u64 -> (() -> u32 / (draw, alloc, fail oom, state, diverge)) ->
+    u32 / missed, note, alloc, fail oom, state, diverge :=
+  | seed body -> (
+    let ((), sum) := with run (u32 0)
+      seeded seed 50 (
+        | () -> (
+          let items  := body ();
+          let so_far := get ();
+          put (so_far * 31 + items)
+        )
+      );
+    sum
+  )
+
+let filled : () -> u32 / draw, alloc, fail oom, state, diverge :=
+  | () -> (
+    let r  := arena 10000;
+    let xs := mut (vec.empty_in r ());
+    fill 9 (| () -> index 1000) xs;
+    digest xs
+  )
+
+let repeated : () -> u32 / draw, alloc, fail oom, state, diverge :=
+  | () -> (
+    let r  := arena 10000;
+    let xs := mut (vec.empty_in r ());
+    repeat 9 (| () -> add (index 1000) xs);
+    digest xs
+  )
+
+let add : u32 -> mut (vec u32) -> () / alloc, fail oom, state :=
+  | x xs -> match vec.push x xs with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let digest : ref (vec u32) -> u32 / diverge :=
+  | xs -> vec.look (| sum (x : ref u32) -> sum * 31 + x + 1) 0 xs
+
+// Containers that fill does not know, beside a vec with the same items.
+let others : () -> () / draw, missed, alloc, fail oom, state, diverge :=
+  | () -> (
+    let r  := arena 100000;
+    let xs := mut (vec.empty_in r ());
+    let d  := mut (deque.empty_in r);
+    let s  := mut (sorted_set.empty_in r);
+    repeat 20 (
+      | () -> (
+        let x := index 8;
+        add x xs;
+        deque.push_back x d;
+        let _ := sorted_set.insert least x s;
+        ()
+      )
+    );
+    expect "${deque.size d}" "${vec.len xs}";
+    vec.sort least xs;
+    vec.dedup (| (a : ref u32) (b : ref u32) -> decide_bool (a + 0 = b + 0)) xs;
+    expect "${sorted_set.size s}" "${vec.len xs}"
+  )
+
+let least : ref u32 -> ref u32 -> ordering :=
+  | a b -> words (a + 0) (b + 0)

@@ -196,6 +196,7 @@ branches 1 of 2 (50%)
 | `sample.between` | `i64 -> i64 -> i64 / draw` | A number between two limits |
 | `sample.flag` | `() -> bool / draw` | `true` or `false` |
 | `sample.index` | `u32 -> u32 / draw` | A place in so many items |
+| `sample.text` | `u32 -> string / draw, alloc, fail oom, diverge` | A text of at most so many characters |
 
 :::sources
 [env.std.testing](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/testing.md) · [env.std.testing.sample](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/sample.md)

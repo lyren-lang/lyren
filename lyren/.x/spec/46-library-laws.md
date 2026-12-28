@@ -512,6 +512,9 @@ first difference.
 ```text
 draw most one <= most, and between first last lies between both, for first <= last
 index n < n, for n > 0
+repeat n act runs act at most n times, and each count from 0 to n comes in some sample
+text n = the characters that repeat n puts one behind another
+fill n item xs = repeat n (| () -> put (item ()) xs), from the same numbers
 each n body misses nothing if no sample of the n does
 each n body = seeded 0 n body, and each seed gives the same rows in every run
 the row that is shown misses something, and comes no later than the first one that did
@@ -519,7 +522,8 @@ a row that is shown is one that the body drew, so every value came through its d
 ```
 
 The last two hold for a body that keeps nothing from one run to the next.
-[ranges.lyr](../../../tests/next/testing/ranges.lyr) and
+[ranges.lyr](../../../tests/next/testing/ranges.lyr),
+[draws.lyr](../../../tests/next/testing/draws.lyr) and
 [smaller.lyr](../../../tests/next/testing/smaller.lyr) test them. None has a proof.
 
 For `exhaustive limit body`, take a terminating body whose draws and expectations

@@ -196,6 +196,7 @@ branches 1 of 2 (50%)
 | `sample.between` | `i64 -> i64 -> i64 / draw` | 2 つの限度の間の数 |
 | `sample.flag` | `() -> bool / draw` | `true` か `false` |
 | `sample.index` | `u32 -> u32 / draw` | 項目の数より小さい位置 |
+| `sample.text` | `u32 -> string / draw, alloc, fail oom, diverge` | 決めた文字数までのテキスト |
 
 :::sources
 [env.std.testing](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/testing.md) · [env.std.testing.sample](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/sample.md)

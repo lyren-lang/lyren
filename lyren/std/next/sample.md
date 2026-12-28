@@ -53,30 +53,35 @@ The sum has no room in 64 bits. With `a + ((b - a) >> 1)` the test passes.
 | `index count` | A place below `count`, for `xs[index (vec.len xs)]`. Without any it is 0 | 0 |
 | `flag ()` | `true` or `false` | `false` |
 | `character ()` | The number of a character of Unicode, most often a letter or another one of ASCII | 97, an `a` |
+| `text most` | A `string` of at most so many of these characters | `""` |
+| `repeat most act` | Runs `act ()` at most so many times, often about half as many | No run |
 | `fill most item xs` | Puts at most so many items behind those of a vec, each from `item ()` | None |
 
 A function that draws is a generator, so there is no type of generators to learn. It has
-`draw` in its row, and `match`, a loop and other functions work in it as anywhere else:
+`draw` in its row, and `match`, a loop and other functions work in it as anywhere else.
+`repeat` fills whatever its function puts things into, here the text of a query:
 
 ```lyren
 let env.core.(
-  bool.(false, true),
   effect.(diverge, fail, state),
   failure.(oom),
   mem.(alloc, mut),
-  num.(u32),
+  text.(string),
 )
-let env.std.(testing.sample.(draw), text.builder.(builder))
+let env.std.(testing.sample.(draw, index, repeat, text), text.builder)
 
-let word : u32 -> mut {r} builder -> () / draw, alloc, fail oom, state r, diverge :=
-  | 0 _ -> ()
-  | n b -> match flag () with
-    | false -> ()
-    | true  -> (
-      builder.add_char (character ()) b;
-      word (n - 1) b
+// Some pairs of a name and a number, as tea=3&milk=12&
+let query : mut {r} builder.builder -> () / draw, alloc, fail oom, state r, diverge :=
+  | b -> repeat 5 (
+    | () -> (
+      let pair := "${text 8}=${index 100}&";
+      builder.add (string.view pair) b
     )
+  )
 ```
+
+A program that also uses [env.std.text](text.md) imports `testing.sample` and writes
+`sample.text 8`.
 
 - **A sample is a row of numbers.** `each` keeps what it answered to `draw`. After a miss it
   runs the body again and answers from a row with some numbers left out or with one of
@@ -123,6 +128,7 @@ the [heap](heap.md) and the [deque](deque.md), and
 [ranges.lyr](../../../tests/next/testing/ranges.lyr) tests the draws.
 [smaller.lyr](../../../tests/next/testing/smaller.lyr) misses something in each case,
 and the [transcript](../../../tests/next/testing/transcript.txt) shows the smallest samples.
+[draws.lyr](../../../tests/next/testing/draws.lyr) tests `repeat` and `text`.
 
 ## Every row
 
@@ -176,6 +182,6 @@ the [failure reports](../../../tests/next/testing/transcript.txt).
 
 - The evaluator reaches a [limit](../../interpret/README.md) after some thousand samples and
   ends with N36. `lyr test` runs a native program.
-- No function draws a text, and `fill` fills vecs alone. Write a loop as `word` above
-  for another container.
+- The checker can answer N31 where `repeat` gets a function that runs another one, and that
+  one came in as an input with effects of its own. So `fill` has its own loop.
 - A miss does not stop the case, so a body that goes on after one may show several lines.
