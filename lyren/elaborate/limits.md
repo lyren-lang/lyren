@@ -14,7 +14,7 @@ What stops the [checker](README.md) with a limit, and what a check costs.
 | `solutions` | 128 rows in the calls being checked: what was found for an effect variable, or what an argument allows it |
 | `resolutions` | 256 `default` calls in a unit |
 | `references` | 65,520 slots in the [group filter](recursion.md), one per possible tree node |
-| `calls` | 512 size-change graphs and 65,536 steps of their closure per group, in the group filter, where a member asks to be total. Any other group keeps `diverge` |
+| `calls` | 512 size-change graphs and 65,536 steps of their closure per group, in the group filter, where a member asks to be total. Any other group keeps `diverge`. Graphs keep the first eight inputs of a member: a failing loop of a wider one that may shrink a later input is `unsupported recursion`, not rejected |
 | `candidates` | 32 clauses of a function, an overload set or a nominal type's constructors |
 | `checks` | 32,768 checks left to the settling filter, which only a crafted image exceeds |
 | `loans` | 1,024 loans held at once by the values and names in use |

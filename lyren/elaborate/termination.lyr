@@ -23,14 +23,14 @@
 // group would hold: such a use breaks productivity like an escape.
 //
 // A graph is a 28-byte record: the caller, the callee, the call it starts
-// with and 16 entries for the first four inputs of each: 0 unknown or a
+// with and 64 entries for the first eight inputs of each: 0 unknown or a
 // relation of steps.lyr.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
 
 let graph_row : u32 -> u32 :=
-  | graph -> group_graph_base + graph * 28
+  | graph -> group_graph_base + graph * group_graph_size
 
 let graph_caller : bytes -> u32 -> u32 :=
   | g graph -> load_word g (graph_row graph)
@@ -43,7 +43,7 @@ let graph_origin : bytes -> u32 -> u32 :=
 
 // How the callee's input j relates to the caller's input i.
 let entry_at : u32 -> u32 -> u32 -> u32 :=
-  | graph j i -> graph_row graph + (12 + (j * 4 + i))
+  | graph j i -> graph_row graph + (12 + (j * group_inputs + i))
 
 let entry : bytes -> u32 -> u32 -> u32 -> u32 :=
   | g graph j i -> get (g, entry_at graph j i)
@@ -61,13 +61,14 @@ let open_graph : bytes -> u32 -> u32 -> u32 -> u32 :=
     let _     := store_word g (graph_row graph) caller;
     let _     := store_word g (graph_row graph + 4) callee;
     let _     := store_word g (graph_row graph + 8) origin;
-    let _     := clear_words g (graph_row graph + 12) (graph_row graph + 28);
+    let _     := clear_words g (graph_row graph + 12)
+      (graph_row graph + group_graph_size);
     graph
   )
 
 // Compare the sixteen relation bytes four at a time, skipping the origin.
 let same_entries : bytes -> u32 -> u32 -> u32 -> bool :=
-  | g left right k -> match k = 16 with
+  | g left right k -> match k = group_entries with
     | true  -> true
     | false -> (
       let at := 12 + k;
@@ -105,30 +106,39 @@ let inputs_of : bytes -> bytes -> u32 -> u32 :=
     explicit_inputs b (first_child b (first_child b clause)) 0
   )
 
-// The inputs of a function member that its graphs keep, at most four. Byte
+// The inputs of a function member that its graphs keep, at most eight. Byte
 // 3 of the member's row holds them while its group's calls are read.
 let width_of : bytes -> u32 -> u32 :=
   | g index -> get (g, group_row index + 3)
 
-// Whether some member has more inputs than its graphs keep comes back: a
-// loop that no kept input shrinks may still shrink a later one.
-let set_widths : bytes -> bytes -> bytes -> u32 -> u32 -> bool -> bool :=
-  | b e g i stop wide -> match i < stop with
-    | false -> wide
+// A loop that no kept input shrinks may still shrink a later one, which
+// hidden_argument reads from the calls.
+let set_widths : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e g i stop -> match i < stop with
+    | false -> 0
     | true  -> (
       let member := group_member g i;
       let inputs := match form_of g member = form_function with
         | true  -> inputs_of b e member
         | false -> 0;
-      let kept := match 4 < inputs with
-        | true  -> 4
+      let kept := match group_inputs < inputs with
+        | true  -> group_inputs
         | false -> inputs;
-      let wider := match kept = inputs with
-        | true  -> wide
-        | false -> true;
       let _ := put (g, group_row member + 3, kept);
-      set_widths b e g (i + 1) stop wider
+      set_widths b e g (i + 1) stop
     )
+
+// Whether an argument at a later input than the graphs keep may shrink
+// it: anything but a plain pass of an input's own size could, as a part
+// of a value, or a number whose bound no input past the eighth has. Such
+// an argument makes the group unsupported, as no graph shows it.
+let hidden_argument : bytes -> bytes -> bytes -> u32 -> bool :=
+  | b e g argument -> (
+    let sized := size_at b e g argument;
+    match sized with
+      | 0 -> true
+      | _ -> opposite (size_relation sized = size_equal)
+  )
 
 // One argument's size against the caller's inputs, for the callee's kept
 // inputs. Further arguments go to the function the call returns.
@@ -137,18 +147,34 @@ let relate_arguments : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ when argument = 0 -> 0
     | _ when braced b argument ->
       relate_arguments b e g graph (next_sibling b argument) j
-    | _ when opposite (j < width_of g (graph_callee g graph)) -> 0
+    | _ when opposite (j < width_of g (graph_callee g graph)) -> (
+      let _ := match hides_input b e g graph j with
+        | true  -> match hidden_argument b e g argument with
+          | true  -> note_gap g
+          | false -> 0
+        | false -> 0;
+      relate_arguments b e g graph (next_sibling b argument) (j + 1)
+    )
     | _ -> (
       let sized := size_at b e g argument;
       let input := size_input sized;
       let _     := match true with
         | _ when sized = 0 -> relate_counted b e g graph argument j
-        | _ when 3 < input -> 0
+        | _ when opposite (input < group_inputs)   -> 0
         | _ when size_relation sized = size_middle ->
           set_entry g graph j input size_smaller
         | _ -> set_entry g graph j input (sized % 64);
       relate_arguments b e g graph (next_sibling b argument) (j + 1)
     )
+
+// Whether input j of the callee is one that its graphs do not keep.
+let hides_input : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e g graph j -> (
+    let callee := graph_callee g graph;
+    match width_of g callee = group_inputs with
+      | true  -> j < inputs_of b e callee
+      | false -> false
+  )
 
 // A call that supplies fewer arguments than the callee's inputs makes a
 // function value, which escapes like any other use. A delayed call is
@@ -393,7 +419,7 @@ let walk_constructed : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   )
 
 let shrinks_diagonal : bytes -> u32 -> u32 -> bool :=
-  | g graph i -> match i = 4 with
+  | g graph i -> match i = group_inputs with
     | true  -> false
     | false -> match size_equal < entry g graph i i with
       | true  -> true
@@ -565,8 +591,8 @@ let value_member : bytes -> bytes -> u32 -> u32 -> u32 :=
 // its size is total, and a corecursive one without unguarded loops is
 // productive, values included. Any other group retains diverge, which a
 // member that asks for a total signature, or any value, cannot. Graphs keep
-// four inputs, so a failing loop in a group with a wider member may shrink
-// an input they do not show: such a group is unsupported, not rejected.
+// eight inputs, so a failing loop whose call may shrink a later input, as
+// hidden_argument reads, is unsupported, not rejected.
 // One that asks for nothing keeps diverge once its graphs are too many.
 let check_calls : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e g root -> (
@@ -583,16 +609,14 @@ let check_calls : bytes -> bytes -> bytes -> u32 -> u32 :=
     let _       := match endless with
       | true  -> store_word g 56 1
       | false -> store_word g 56 0;
-    let wide    := set_widths b e g start stop false;
+    let _       := set_widths b e g start stop;
     let _       := store_word g fact_gap_at 0;
     let _       := read_calls b e g start stop;
     let _       := settle_bounds g (stop - start = 1) 0 0;
     let _       := close_graphs e g 0;
     let escaped := load_word g 40;
-    let unread  := match load_word g fact_gap_at with
-      | 0 -> wide
-      | _ -> true;
-    let valued := match endless with
+    let unread  := 0 < load_word g fact_gap_at;
+    let valued  := match endless with
       | true  -> 0
       | false -> value_member e g start stop;
     let (certified, broken, unknown) := match endless with
