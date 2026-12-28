@@ -30,7 +30,5 @@ suites were added or got much slower. An old one costs little: with 65 failures 
 December 2026, a file from the first half of them found those of the second half within
 half a second of one that was always fresh.
 
-The first rows of the suites come from 258 jobs of that day, whose logs had no times yet.
-They have the times of a run here, made shorter as much as CI is faster.
-Those of the tasks have the times of a run here and count the failures of the job `check`
-in the same runs.
+The first rows count the failures of 258 runs of that day, whose logs had no times yet. The
+times come from the first runs that printed them.
