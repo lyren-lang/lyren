@@ -25,7 +25,6 @@ Here are other examples of types shown without an edit.
 
 | Pattern | Shown | Why nothing offers to write it |
 | --- | --- | --- |
-| `size xs` below `(n : nat) -> array u8 n -> nat` | `xs : array u8 size` | The checker takes [no local as a length](../elaborate/indices.md#what-is-refused) in the type of an input. The type names the length as the clause does, since the `n` of the signature does not reach there |
 | `_ xs` below the same type | `xs : array u8 _` | The length has no name here |
 | `a` below `a -> a`, for the input `a` | `a : a` | The type would name the input itself |
 

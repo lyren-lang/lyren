@@ -33,7 +33,6 @@ A line such as `INF.PAT.009 observed editor y : u32, editor pass` shows each.
 
 | Case | What the editor does today | What is open |
 | --- | --- | --- |
-| [INF.PAT.016](inference/patterns/contexts.lyr) | Shows `xs : array u8 size` and offers no edit | The checker refuses `(xs : array u8 size)` as `unsupported type`, since [no local is a length](../../elaborate/indices.md#what-is-refused) in the type of an input |
 | [INF.PAT.004](inference/patterns/components.lyr) | Shows `x : u8` and how to write it | The message is a step for the reader, to change the signature, and no answer at `x`. After that step the body has an error, and the checker leaves no types for such a unit |
 | [INF.APP.016](inference/application/constraints.lyr) | Shows nothing at a call | The preview and the message are those of two later sources, the last one incomplete |
 | [EFF.FAIL.021](effects/failure/identity.lyr) | Shows nothing at `with attempt` | The message is a step for the reader, to swap two lines |
