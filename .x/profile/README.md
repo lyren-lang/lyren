@@ -70,6 +70,9 @@ calls, so their work counts for the caller.
 A run of a filter needs its input. The input of a stage is the output of the one before,
 see [the stages](../../.agents/skills/lyren-profiling/SKILL.md#profile-the-toolchain-stages).
 
+`optimize` can start other processes, and `named` gives it less memory than a boot does,
+since valgrind does not run it with that much. It has the same code otherwise.
+
 ## Two versions
 
 ```bash

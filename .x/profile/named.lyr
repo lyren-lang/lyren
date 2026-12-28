@@ -177,7 +177,7 @@ let from_source :
     | false -> false
     | true  -> match built source w with
       | false -> false
-      | true  -> names_of_bound w
+      | true  -> names_of_bound "${w.dir}/bound" w
 
 let other_tools : ref work -> bool / async, clock, fs.read, fs.write, io, process :=
   | w -> match same_tools w with
@@ -252,12 +252,13 @@ let keep_digest : ref string -> ref string -> bool / fs.write, io :=
 
 // The byte 2 tells origins that this is the input of bind.
 let names_of_bound :
-  ref work -> bool / async, fs.read, fs.write, io, process, state, alloc, fail oom :=
-  | w -> (
+  ref string -> ref work ->
+    bool / async, fs.read, fs.write, io, process, state, alloc, fail oom :=
+  | text w -> (
     let request := "${w.out}.unit";
     match done request (fs.write_text request "\u{2}") with
       | false -> false
-      | true  -> match added "${w.dir}/bound" request with
+      | true  -> match added text request with
         | false -> false
         | true  -> through "origins" request "${w.out}.names" w
   )
@@ -272,18 +273,37 @@ let added :
       | ok _      -> done to (fs.append to (vec.view data))
   )
 
-// The way of a tool: C0, the lifter, the passes as far as there is room for them, and the
-// lowerer. This is what the boot does with the unit.
+// The way of a tool: its image, the lifter, the passes as far as there is room for them, and
+// the lowerer. This is what the boot does with the unit.
 let from_unit :
   ref string -> ref work ->
     bool / async, fs.read, fs.write, io, process, state, alloc, fail oom, diverge :=
-  | unit w -> match through "c0_wide" unit "${w.out}.b0" w with
+  | unit w -> match image_of unit w with
     | false -> false
-    | true  -> match through "origins" unit "${w.out}.names" w with
+    | true  -> match through "lift" "${w.out}.b0" "${w.out}.module" w with
       | false -> false
-      | true  -> match through "lift" "${w.out}.b0" "${w.out}.module" w with
+      | true  -> improved_and_lowered w
+
+// C0 makes the image of a filter. `optimize` also has calls that start processes, and those
+// come from the binder. It gets more memory from lift, for a request that is wide. The boot
+// asks for 8,192 pages, but a program with so many does not run under valgrind.
+let image_of :
+  ref string -> ref work ->
+    bool / async, fs.read, fs.write, io, process, state, alloc, fail oom :=
+  | unit w -> match text.drop_end "/optimize" (string.view w.out) with
+    | none   ->
+      first
+        (through "c0_wide" unit "${w.out}.b0" w)
+        (| () -> through "origins" unit "${w.out}.names" w)
+    | some _ -> (
+      let image := "${w.out}.b0";
+      let bound := "${w.out}.bound";
+      match through "bind" unit bound w with
         | false -> false
-        | true  -> improved_and_lowered w
+        | true  -> match done image (fs.write_text image "RP3072\n") with
+          | false -> false
+          | true  -> first (added bound image) (| () -> names_of_bound unit w)
+    )
 
 let improved_and_lowered :
   ref work ->
