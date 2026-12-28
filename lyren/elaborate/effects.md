@@ -35,7 +35,10 @@ What the [checker](README.md) asks of effect rows, handlers and failures.
   scope error, and one that names another kind of declaration is unsupported.
   A bare `fail` stands for a failure of any type and `state` for any region, and
   both cover the entries that name one. Where a signature lists the failures, one
-  of another type is an effect error.
+  of another type is an effect error. A loan never becomes the value that it lends, so
+  `fail x` for `x : ref u32` under `/ fail u32` is one too. A numeral or a text that
+  might have taken a listed type stays unsupported, and so does a value where a loan is
+  listed, since it might have been lent. See `may_become` in [rows.lyr](rows.lyr).
   [EFF.ROW](../.x/tests/effects/rows/several.lyr) and
   [EFF.FAIL](../.x/tests/effects/failure/several.lyr) show rows of several entries,
   and [named rows](../.x/tests/effects/rows/named.lyr) the brackets and the names.
