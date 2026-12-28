@@ -20,15 +20,19 @@ let {pub} project := package (dialect := full,)
 `full` is Lyren as its [specification](../.x/spec/) describes it. `s0` is
 [the part of it](../.x/spec/s0/README.md) in which Lyren itself is written. The text of a
 source never decides. `lyr check`, `exec`, `build` and `fmt` take the first of these
-that names a dialect. So do `lyr types` and `lyr profile`, but they read S0 only. For a
-file in the full dialect they say so and name `lyr check`, or `--dialect s0` for an S0 file
-that no configuration names:
+that names a dialect:
 
 1. `--dialect full` or `--dialect s0` right behind the command.
 2. The `.config.lyr` in the directory of the file, or the next one around it, up to the
    root of the [workspace](../std/build/README.md), which has the same field.
 3. A file outside of every workspace is in the full dialect, and a workspace that says
    nothing has S0 sources.
+
+`lyr types` and `lyr profile` use the same rules for S0 files. For a loose S0 file,
+pass `--dialect s0`. Both commands also recognize the
+[dependent grammar](../compiler/dependent/README.md#selecting-a-grammar), even
+where the default is full. They refuse other files in the full dialect and
+always refuse an explicit `--dialect full`.
 
 The [language server](../lsp/README.md) takes the same steps for each document that an
 editor opens, and it [finds the modules](../lsp/README.md#imports) that the document
