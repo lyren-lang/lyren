@@ -64,7 +64,10 @@ The checker checks no layout or requested offset.
 `let ly_add : u32 -> u32 -> u32 := foreign (symbol := "ly_add", ...)` declares a
 [function of another language](../.x/spec/35-abi.md#foreign-functions). It takes the
 fields `symbol`, `target`, `convention` and `failure` in that order, by the rules
-above. A second one of the same symbol and target is a type error, and an export of
+above. `defines` may follow them, a literal for the low bits of the result that the
+function writes. Fewer than the result has are a type error at the number, so code that
+[writes one byte](../../tests/next/rules/memory/low_byte.lyr) gives no `u64`. The number is
+unsupported for a record, which no single register holds. A second one of the same symbol and target is a type error, and an export of
 that symbol must lower to the same signature.
 
 The signature is all that is known of the function. Without one the body is a type

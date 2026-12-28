@@ -125,6 +125,12 @@ literals.
    says and in that order. No implementation drops one, joins it with an equal one,
    moves it over another one or runs it while it builds, also in a guard and in a
    top-level value.
+8. No compiler puts the result of a routine in assembly into its register. So a
+   declaration may end with the number of the low bits that the routine defines, as in
+   `defines := 8` for one whose last instruction is `setb al`. A caller reads as many bits
+   as the result has, so a smaller number is a type error at the number: such a routine
+   gives a `u8` and no `u64`. A result without a value needs no bit. The author vouches for
+   the number, and without one for every bit.
 
 A row is an upper bound. So a wrapper tells its callers that it reaches the outside if
 its own signature names the effect, although its body asks nobody:

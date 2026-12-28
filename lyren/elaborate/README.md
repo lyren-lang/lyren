@@ -245,8 +245,9 @@ proofs of a unit and gives it the verdict `internal` if they are in doubt.
 5. [coverage.lyr](coverage.lyr) checks that the arms of a match cover their
    subject and that each is reachable.
 6. [external.lyr](external.lyr) checks an external binding's metadata
-   record, and [pairs.lyr](pairs.lyr) the import against the export of a
-   symbol. [target_arms.lyr](target_arms.lyr) checks a foreign function with an
+   record, [defined_bits.lyr](defined_bits.lyr) how much of its result a routine
+   writes, and [pairs.lyr](pairs.lyr) the import against the export of a symbol.
+   [target_arms.lyr](target_arms.lyr) checks a foreign function with an
    [arm for each target](bindings.md#arms-for-targets).
 7. [bounds.lyr](bounds.lyr) checks what an array may hold and that an index is
    below the length, by its type or by a proof. It decides what becomes of a place
