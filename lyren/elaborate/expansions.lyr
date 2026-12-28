@@ -1,0 +1,426 @@
+// Request E of the parse filter: what the uses of macros, declared operators and derive in
+// a unit stand for, see expansions.md. No stage behind the parse sees the unit, so nothing
+// of it runs. The answer has a row for each outermost use, in the order of the source:
+// where it starts and where it ends, each with an LF behind it, and its text with a NUL.
+//
+// A use is a node of the source that a pass changed in place. What stands in it is new,
+// up to the parts of the source that it holds. Those keep their text, but for the uses
+// in them. A new name has the span of the one that it comes from.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(bytes, get, size)
+
+// Whether the walk is outside of a use, and so writes rows, or in the text of one.
+let use_place := (
+  | in_source
+  | in_use
+)
+
+// Where the nodes of the source end, the declaration that the walk is in, the number
+// behind the inputs x and y of a derived function and the place of the walk.
+let expansion := new (u32, u32, u32, use_place)
+
+let write_expansions : bytes -> u32 -> u32 -> u32 :=
+  | b root last -> (
+    let parsed := load_word b 20;
+    let _      := link_names b root parsed;
+    let linked := load_word b 4;
+    let _      := link_fixities b root last;
+    let _      := expand_spreads b root syntax_node_base last;
+    let _      := open_derivations b root last;
+    let first  := first_child b root;
+    match true with
+      | _ when syntax_failed b -> write_failure (syntax_failure b) (load_word b 4)
+      | _ when 0 < linked      -> write_failure failed_nodes (linked - 1)
+      | _ -> write_declarations b last first (free_number b first 0) 0
+  )
+
+let write_declarations : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b last declaration number from -> match declaration with
+    | 0 -> 0
+    | _ -> (
+      let kept := expansion (last, declaration, number, in_source);
+      let end  := write_uses b kept declaration (first_child b declaration) from;
+      write_declarations b last (next_sibling b declaration) number end
+    )
+
+let write_source : bytes -> u32 -> u32 -> u32 :=
+  | b at stop -> write_span b (syntax_source_base + at) (syntax_source_base + stop)
+
+let write_span : bytes -> u32 -> u32 -> u32 :=
+  | b at stop -> match at < stop with
+    | false -> 0
+    | true  -> (
+      let _ := write (get (b, at));
+      write_span b (at + 1) stop
+    )
+
+// Write the uses in the nodes from this one on, in a text with the source between them.
+// The answer is where the last one ends, and from where the one before them does. A
+// pass may have moved a part to the front, whose uses stay as they are.
+let write_uses : bytes -> expansion -> u32 -> u32 -> u32 -> u32 :=
+  | b kept parent node from -> match node with
+    | 0 -> from
+    | _ -> (
+      let ready := match node_start b node < from with
+        | true  -> false
+        | false -> is_use b kept node;
+      let here := match ready with
+        | false -> write_inside b kept node from
+        | true  -> (
+          let _ := write_row b kept (reads_whole b parent) node from;
+          node_end b node
+        );
+      write_uses b kept parent (next_sibling b node) here
+    )
+
+let write_row : bytes -> expansion -> bool -> u32 -> u32 -> u32 :=
+  | b kept whole node from -> (
+    let expansion (last, declaration, number, place) := kept;
+    let start := node_start b node;
+    match place with
+      | in_use    -> (
+        let _ := write_source b from start;
+        write_use b kept whole node
+      )
+      | in_source -> (
+        let _ := write_decimal start;
+        let _ := write 10;
+        let _ := write_decimal (node_end b node);
+        let _ := write 10;
+        let _ := write_use b (expansion (last, declaration, number, in_use)) whole node;
+        write 0
+      )
+  )
+
+let write_inside : bytes -> expansion -> u32 -> u32 -> u32 :=
+  | b kept node from -> (
+    let expansion (last, _, _, _) := kept;
+    match node < last with
+      | true  -> write_uses b kept node (held_nodes b node) from
+      | false -> from
+  )
+
+// Whether what stands in this node ends where the node or its next sign does, so that a
+// call there needs no parentheses.
+let reads_whole : bytes -> u32 -> bool :=
+  | b parent -> match node_kind b parent with
+    | 8  -> true
+    | 9  -> true
+    | 10 -> true
+    | 13 -> true
+    | 16 -> true
+    | 17 -> true
+    | 18 -> true
+    | 22 -> true
+    | 25 -> true
+    | 29 -> true
+    | _  -> false
+
+// A pass leaves a group of new nodes where a macro or derive stood, which the
+// source does not open with a parenthesis there.
+let is_use : bytes -> expansion -> u32 -> bool :=
+  | b kept node -> (
+    let expansion (last, _, _, _) := kept;
+    match node_kind b node with
+      | _ when last < node + 1        -> false
+      | 7 when node_detail b node = 0 -> applies_sign b kept node
+      | 8 when node_detail b node = 40 ->
+        match source_byte b (node_start b node) = 40 with
+          | true  -> false
+          | false -> last < first_child b node + 1
+      | _                              -> false
+  )
+
+// Whether a call stands for an operator: its head is a sign behind the first operand.
+// The function has to be one of this module, since another one may keep its name to
+// itself, and no input may take the name.
+let applies_sign : bytes -> expansion -> u32 -> bool :=
+  | b kept call -> (
+    let expansion (_, declaration, _, _) := kept;
+    let head  := first_child b call;
+    let left  := next_sibling b head;
+    let start := node_start b head;
+    let named := denoted_name b head;
+    match true with
+      | _ when opposite (node_kind b head = tree_name)        -> false
+      | _ when opposite (fx_symbol b start (node_end b head)) -> false
+      | _ when left = 0 -> false
+      | _ when start < node_start b left -> false
+      | _ when named = head              -> false
+      | _ when opposite (name_module b head = module_beside b declaration) -> false
+      | _ -> opposite (binds_name b named (first_child b declaration))
+  )
+
+let module_beside : bytes -> u32 -> u32 :=
+  | b declaration -> (
+    let name := bound_pattern b declaration;
+    match node_kind b name with
+      | 1 -> name_module b name
+      | _ -> 0
+  )
+
+// Whether a pattern of the nodes from this one on has a name.
+let binds_name : bytes -> u32 -> u32 -> bool :=
+  | b name node -> match true with
+    | _ when node = 0 -> false
+    | _ when has_name b name (patterns_of b node)  -> true
+    | _ when binds_name b name (held_nodes b node) -> true
+    | _ -> binds_name b name (next_sibling b node)
+
+let patterns_of : bytes -> u32 -> u32 :=
+  | b node -> match node_kind b node = tree_patterns with
+    | true  -> first_child b node
+    | false -> 0
+
+let has_name : bytes -> u32 -> u32 -> bool :=
+  | b name node -> match true with
+    | _ when node = 0              -> false
+    | _ when same_name b name node -> true
+    | _ when has_name b name (held_nodes b node) -> true
+    | _ -> has_name b name (next_sibling b node)
+
+let same_name : bytes -> u32 -> u32 -> bool :=
+  | b name node -> match node_kind b node with
+    | 1 -> alike b name node
+    | _ -> false
+
+// The first number for which no declaration has a name as x_1 or y_1, where 0 stands
+// for x and y. A derived function names declarations and fields alone.
+let free_number : bytes -> u32 -> u32 -> u32 :=
+  | b first number -> match declares_number b first number with
+    | true  -> free_number b first (number + 1)
+    | false -> number
+
+let declares_number : bytes -> u32 -> u32 -> bool :=
+  | b declaration number -> match declaration with
+    | 0 -> false
+    | _ -> match has_number b (first_child b declaration) number with
+      | true  -> true
+      | false -> declares_number b (next_sibling b declaration) number
+
+// The pattern of a declaration, whose value stands beside it.
+let has_number : bytes -> u32 -> u32 -> bool :=
+  | b pattern number -> match input_number b pattern = number + 1 with
+    | true  -> true
+    | false -> inner_number b (held_nodes b pattern) number
+
+let inner_number : bytes -> u32 -> u32 -> bool :=
+  | b node number -> match node with
+    | 0 -> false
+    | _ -> match has_number b node number with
+      | true  -> true
+      | false -> inner_number b (next_sibling b node) number
+
+// One more than the number of a name like x_12, or zero for any other name.
+let input_number : bytes -> u32 -> u32 :=
+  | b node -> (
+    let start := node_start b node;
+    let end   := node_end   b node;
+    match true with
+      | _ when opposite (node_kind b node = tree_name) -> 0
+      | _ when 1 < source_byte b start - 120           -> 0
+      | _ when end = start + 1 -> 1
+      | _ when opposite (source_byte b (start + 1) = 95) -> 0
+      | _ -> digits_value b (start + 2) end 0
+  )
+
+let digits_value : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at end value -> match true with
+    | _ when at = end -> value + 1
+    | _ when source_byte b at - 48 < 10 ->
+      digits_value b (at + 1) end (value * 10 + source_byte b at - 48)
+    | _                                 -> 0
+
+let write_use : bytes -> expansion -> bool -> u32 -> u32 :=
+  | b kept whole node -> (
+    let inner := first_child b node;
+    let calls := node_kind b inner = tree_apply;
+    match node_kind b node with
+      | 7 -> match whole with
+        | true  -> write_form   b kept node
+        | false -> write_closed b kept node
+      | _ -> match whole with
+        | false -> write_form b kept node
+        | true  -> match calls with
+          | true  -> write_form b kept inner
+          | false -> write_form b kept node
+  )
+
+let write_closed : bytes -> expansion -> u32 -> u32 :=
+  | b kept node -> (
+    let _ := write_words "(";
+    let _ := write_form b kept node;
+    write_words ")"
+  )
+
+// A part of the source keeps its text, but for the uses in it.
+let write_part_of : bytes -> expansion -> u32 -> u32 :=
+  | b kept node -> (
+    let expansion (last, _, _, _) := kept;
+    match true with
+      | _ when last < node + 1    -> write_form b kept node
+      | _ when is_use b kept node -> write_use b kept true node
+      | _ -> (
+        let end := write_uses b kept node (held_nodes b node) (node_start b node);
+        write_source b end (node_end b node)
+      )
+  )
+
+// The same between parentheses, unless it needs none beside other operands.
+let write_operand : bytes -> expansion -> u32 -> u32 :=
+  | b kept node -> match true with
+    | _ when is_use b kept node  -> write_use b kept false node
+    | _ when stands_alone b node -> write_part_of b kept node
+    | _ -> (
+      let _ := write_words "(";
+      let _ := write_part_of b kept node;
+      write_words ")"
+    )
+
+let lone_operand : bytes -> u32 -> bool :=
+  | b node -> match node with
+    | 0 -> false
+    | _ -> match next_sibling b node with
+      | 0 -> stands_alone b node
+      | _ -> false
+
+let stands_alone : bytes -> u32 -> bool :=
+  | b node -> match node_kind b node with
+    | 1  -> true
+    | 2  -> true
+    | 3  -> true
+    | 8  -> true
+    | 26 -> true
+    | 29 -> true
+    | 30 -> true
+    | _  -> false
+
+// What a pass wrote. Most nodes are their parts with signs around and between them.
+let write_form : bytes -> expansion -> u32 -> u32 :=
+  | b kept node -> (
+    let first := first_child b node;
+    match node_kind b node with
+      | 1 -> write_spelled b kept node
+      | 2 -> write_source b (node_start b node) (node_end b node)
+      | 3 -> (
+        let _ := write_words "\"";
+        let _ := write_source b (node_start b node + 1) (node_end b node - 1);
+        write_words "\""
+      )
+      | 7 -> write_call b kept node first
+      | 8 when lone_operand b first -> write_operand b kept first
+      | _ -> (
+        let (before, between, after) := signs_of b node;
+        let _ := write_words before;
+        let _ := write_joined b kept first between;
+        write_words after
+      )
+  )
+
+let signs_of : bytes -> u32 -> (bytes, bytes, bytes) :=
+  | b node -> match node_kind b node with
+    | 6  -> match node_detail b node with
+      | 43 -> ("", " + ", "")
+      | 45 -> ("", " - ", "")
+      | _  -> ("", " * ", "")
+    | 8  -> ("(", "", ")")
+    | 9  -> match next_sibling b (first_child b node) with
+      | 0 -> ("", "",   ",")
+      | _ -> ("", ", ", "")
+    | 10 -> ("",   "; ",   "")
+    | 11 -> ("",   " : ",  "")
+    | 13 -> ("| ", " -> ", "")
+    | 19 -> (": ", "", " :=")
+    | 22 -> ("let ", " ",    "")
+    | 25 -> ("",     " := ", "")
+    | 26 -> ("",     ".",    "")
+    | _  -> ("",     " ",    "")
+
+let write_words : bytes -> u32 :=
+  | words -> write_span words 0 (size words)
+
+let write_joined : bytes -> expansion -> u32 -> bytes -> u32 :=
+  | b kept node sign -> match node with
+    | 0 -> 0
+    | _ -> (
+      let next := next_sibling b node;
+      let _    := write_part_of b kept node;
+      let _    := match next with
+        | 0 -> 0
+        | _ -> write_words sign;
+      write_joined b kept next sign
+    )
+
+// The operand of a pipeline is the last part of the call, and stands in front of it.
+let write_call : bytes -> expansion -> u32 -> u32 -> u32 :=
+  | b kept node head -> (
+    let operand := match node_detail b node with
+      | 1 -> last_beside b head
+      | _ -> 0;
+    let _ := match operand with
+      | 0 -> 0
+      | _ -> (
+        let _ := write_part_of b kept operand;
+        write_words " |> "
+      );
+    let _ := write_head b kept head;
+    write_until b kept (next_sibling b head) operand
+  )
+
+let last_beside : bytes -> u32 -> u32 :=
+  | b node -> match next_sibling b node with
+    | 0    -> node
+    | next -> last_beside b next
+
+let write_until : bytes -> expansion -> u32 -> u32 -> u32 :=
+  | b kept node stop -> match node = stop with
+    | true  -> 0
+    | false -> (
+      let _ := write_words " ";
+      let _ := write_operand b kept node;
+      write_until b kept (next_sibling b node) stop
+    )
+
+// The sign of an operator stands for the function that its declaration names.
+let write_head : bytes -> expansion -> u32 -> u32 :=
+  | b kept head -> (
+    let named := denoted_name b head;
+    match node_kind b head = tree_name with
+      | false -> write_operand b kept head
+      | true  -> match fx_symbol b (node_start b head) (node_end b head) with
+        | true  -> write_source b (node_start b named) (node_end b named)
+        | false -> write_spelled b kept head
+  )
+
+// The span of an input of a derived function starts at the word derive. That of x ends
+// with the record type, and that of y one byte into the list. The word ref has no span.
+let write_spelled : bytes -> expansion -> u32 -> u32 :=
+  | b kept name -> (
+    let expansion (_, _, number, _) := kept;
+    let start := node_start b name;
+    let end   := node_end   b name;
+    match true with
+      | _ when start = end -> write_words "ref"
+      | _ when source_byte b (end - 1) = 40 -> write_input 121 number
+      | _ when has_gap b start end          -> write_input 120 number
+      | _                                   -> write_source b start end
+  )
+
+let has_gap : bytes -> u32 -> u32 -> bool :=
+  | b at end -> match true with
+    | _ when at = end              -> false
+    | _ when source_byte b at < 33 -> true
+    | _                            -> has_gap b (at + 1) end
+
+let write_input : u32 -> u32 -> u32 :=
+  | letter number -> (
+    let _ := write letter;
+    match number with
+      | 0 -> 0
+      | _ -> (
+        let _ := write_words "_";
+        write_decimal number
+      )
+  )

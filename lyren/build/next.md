@@ -220,6 +220,11 @@ their imports. [tests/next/repairs](../../tests/next/repairs/transcript.txt) sho
 rule. The group filter [finds the words](../elaborate/modules.md#declared-words), and
 [cli/import_lines.lyr](../cli/import_lines.lyr) has the places.
 
+### What an expansion says
+
+`lyr expand FILE...` prints the last file with what its macros, declared operators and
+`derive` [stand for](../elaborate/expansions.md). Nothing of the unit runs, and the answer is a source with the same meaning.
+
 ### Targets
 
 A `binary` of a package in the full dialect has its root alone as `source`. Its other files

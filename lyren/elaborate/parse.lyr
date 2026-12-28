@@ -1,8 +1,7 @@
-// The parse filter of parse.files reads one request byte, then the source. Request I
-// writes the image for tree.lyr. A syntax limit prints only L<reason>@<offset> and traps.
+// The image that the parse filter writes for tree.lyr, see parse_requests.lyr.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.io.(read, write)
+let env.s0.io.(write)
 let env.s0.mem.(alloc, bytes, get, put, put4)
 
 let write_image_word : u32 -> u32 :=
@@ -540,16 +539,8 @@ let give_result : bytes -> u32 -> u32 -> u32 :=
 
 let write_image : bytes -> u32 -> u32 :=
   | b root -> (
-    let length := source_length b;
     let parsed := load_word b 20;
-    let end    := install_prelude b;
-    let _      := put (b, syntax_source_base + end, 0);
-    let _      := clear_places b 0;
-    let _      := place_words b prelude_offset 1;
-    let _      := install_operations b (end + 1);
-    let _      := write_facts b (numeral_buffer 0) syntax_node_base parsed 0;
-    let _      := link_unit b root;
-    let _      := store_word b 4 0;
+    let end    := link_names b root parsed;
     let _      := match repairs b with
       | 0 -> (
         let _ := link_fixities b root parsed;
@@ -572,6 +563,21 @@ let write_image : bytes -> u32 -> u32 :=
       | _                      -> write_failure failed_nodes (at - 1)
   )
 
+// Put the prelude behind the source and link the names of the unit. Where the prelude
+// ends.
+let link_names : bytes -> u32 -> u32 -> u32 :=
+  | b root parsed -> (
+    let end := install_prelude b;
+    let _   := put (b, syntax_source_base + end, 0);
+    let _   := clear_places b 0;
+    let _   := place_words b prelude_offset 1;
+    let _   := install_operations b (end + 1);
+    let _   := write_facts b (numeral_buffer 0) syntax_node_base parsed 0;
+    let _   := link_unit b root;
+    let _   := store_word b 4 0;
+    end
+  )
+
 let write_tree : bytes -> u32 -> u32 :=
   | b root -> (
     let length := source_length b;
@@ -584,44 +590,6 @@ let write_tree : bytes -> u32 -> u32 :=
     let _      := write_image_word last;
     let _      := write_arena_bytes b syntax_source_base (syntax_source_base + length);
     write_arena_bytes b syntax_node_base last
-  )
-
-let hold_source_byte : bytes -> u32 -> u32 -> u32 :=
-  | b i c -> match true with
-    | _ when c = 4294967295          -> i
-    | _ when syntax_source_limit < i -> i
-    | _ when i = syntax_source_limit -> i + 1
-    | _ -> (
-      let _ := put (b, syntax_source_base + i, c);
-      i + 1
-    )
-
-// Four bytes at once. Behind the end of the input each byte that comes is none, so the
-// last one of four tells whether they are all there. A source that is too long ends
-// one byte behind the limit.
-let read_parse_source : bytes -> u32 -> u32 :=
-  | b i -> (
-    let first  := read 0;
-    let second := read 0;
-    let third  := read 0;
-    let fourth := read 0;
-    let word   := first + 256 * second + 65536 * third + 16777216 * fourth;
-    let whole  := match fourth < 256 with
-      | true  -> i + 3 < syntax_source_limit
-      | false -> false;
-    match whole with
-      | true  -> (
-        let _ := put4 (b, syntax_source_base + i, word);
-        read_parse_source b (i + 4)
-      )
-      | false -> (
-        let next := hold_source_byte b (hold_source_byte b i    first) second;
-        let last := hold_source_byte b (hold_source_byte b next third) fourth;
-        match true with
-          | _ when last < i + 4               -> last
-          | _ when syntax_source_limit < last -> last
-          | _                                 -> read_parse_source b last
-      )
   )
 
 let write_decimal : u32 -> u32 :=
@@ -640,27 +608,4 @@ let write_failure : u32 -> u32 -> u32 :=
     let _ := write_decimal at;
     let _ := write 10;
     write 256
-  )
-
-let main : u32 -> u32 :=
-  | _ -> (
-    let request := read 0;
-    let b       := alloc (syntax_parse_size + syntax_source_limit + 1);
-    let root    := fixity_parse b (read_parse_source b 0);
-    let _       := number_names b (load_word b 20);
-    let _       := match repairs b with
-      | 0 when request = 73 -> (
-        let _ := place_blocks b syntax_node_base (load_word b 20);
-        let _ := name_operators b syntax_node_base (load_word b 20);
-        let _ := open_nullary b syntax_node_base (load_word b 20);
-        let _ := split_updates b syntax_node_base (load_word b 20);
-        match syntax_failed b with
-          | true  -> 0
-          | false -> expand_macros b root (load_word b 20)
-      )
-      | _                   -> 0;
-    match true with
-      | _ when syntax_failed b -> write_failure (syntax_failure b) (load_word b 4)
-      | _ when request = 73    -> write_image b root
-      | _                      -> write 256
   )
