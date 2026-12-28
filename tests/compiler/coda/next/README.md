@@ -368,6 +368,10 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    leaf for [frame planning](../../../../lyren/coda/ref_plan.lyr) but too
    wide for [lowering](../../../../lyren/coda/types.lyr). Skipping that
    check moves the diagnostic from the lambda to the declaration of `read`.
+   For [#5059](https://github.com/ubugeeei-prod/lyren/issues/5059),
+   `type_too_large_called` calls the tenth result of `grow`. Frame planning walked
+   each part of its type once for each way to it and ran out of fuel. Now
+   [scanned.lyr](../../../../lyren/coda/scanned.lyr) records what it has walked.
    In `linked_depth` of [linked_refusals.txt](linked_refusals.txt) the scan has been
    through an imported function once when a use further down takes it past its 96
    levels, so it has to go there again. In `linked_edges` five modules call the one
