@@ -244,7 +244,7 @@ is a natural linear combination and rule 3 checks every eight-bit
 assignment. Mask 14 permits all three. Mask 0 disables search.
 
 Version 2 adds propositional atoms, which are variables of sort 3, and
-command 13 with kind 9 falsity, 10 not, 11 and, 12 or or 13 implies.
+command 13 with kind 9 falsity, 10 not, 11 and, 12 or and 13 implies.
 Their operands are propositions; falsity ignores them and not reads only
 the left term.
 
