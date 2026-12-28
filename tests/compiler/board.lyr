@@ -1,0 +1,215 @@
+// What the runner knows of its suites, and which one a free lane takes.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, get4, put, put4, size)
+let env.deps.compiler.backends.native.host_process.(host_pipe)
+let env.deps.ci.history
+let env.deps.driver.native.host.(append_bytes, host_error, read_file)
+let env.package.compiler.native.checks.(checked, digits, require)
+let env.package.compiler.needs.(need_at, needs)
+
+// A row for each suite has its state and, with four bytes each, its chain, its chance,
+// its process, the supervisor of that and the lane that it has. A chain is the time in
+// milliseconds until the last suite that waits for this one can end.
+let {super} board := new (
+  rows   : bytes,
+  free   : bytes,
+  text   : bytes,
+  reader : u32,
+  writer : u32,
+  stop   : bool,
+)
+
+let row_size            := 24
+
+let {super} left_alone  := 0
+
+let {super} waits       := 1
+
+let {super} runs        := 2
+
+let {super} passed      := 3
+
+let {super} broken      := 4
+
+let {super} stopped     := 5
+
+let {super} long_lane   := 0
+
+let {super} likely_lane := 1
+
+let {super} empty_board : u32 -> bool -> board :=
+  | n stop -> (
+    let (reader, writer) := host_pipe 0;
+    let _ := checked reader "suite pipe";
+    board (
+      rows   := alloc (row_size * n),
+      free   := alloc 2,
+      text   := alloc 65536,
+      reader := reader,
+      writer := writer,
+      stop   := stop,
+    )
+  )
+
+let {super} set_state : board -> u32 -> u32 -> u32 :=
+  | b i state -> (
+    let board (rows := rows, ..) := b;
+    put (rows, row_size * i, state)
+  )
+
+let {super} state : board -> u32 -> u32 :=
+  | b i -> (
+    let board (rows := rows, ..) := b;
+    get (rows, row_size * i)
+  )
+
+let {super} chain_at      := 4
+
+let {super} chance_at     := 8
+
+let {super} pid_at        := 12
+
+let {super} supervisor_at := 16
+
+let {super} lane_at       := 20
+
+let {super} add_lanes : board -> u32 -> u32 -> u32 :=
+  | b lane n -> (
+    let board (free := free, ..) := b;
+    put (free, lane, get (free, lane) + n)
+  )
+
+// Give each chosen suite its chain and its chance from what CI has shown.
+let {super} weigh : board -> u32 :=
+  | b -> (
+    let runs := known_runs 0;
+    let _    := require (history.wrong_line runs = 0) "a line of lyr.ci is no row";
+    weigh_from b runs (suites_of b)
+  )
+
+// The text of lyr.ci. Without the file every suite counts as new.
+let known_runs : u32 -> bytes :=
+  | _ -> (
+    let region := alloc 65536;
+    let n      := read_file history.file_name region;
+    match host_error n with
+      | true  -> ""
+      | false -> first_bytes region (alloc n) 0
+  )
+
+let first_bytes : bytes -> bytes -> u32 -> bytes :=
+  | region text i -> match i = size text with
+    | true  -> text
+    | false -> (
+      let _ := put (text, i, get (region, i));
+      first_bytes region text (i + 1)
+    )
+
+let {super} suites_of : board -> u32 :=
+  | b -> (
+    let board (rows := rows, ..) := b;
+    size rows / row_size
+  )
+
+// Go from the last suite to the first, as a suite needs only those before it. By then
+// all that wait for this one have told it their chains and their chances.
+let weigh_from : board -> bytes -> u32 -> u32 :=
+  | b runs n -> match n with
+    | 0 -> 0
+    | _ when state b (n - 1) = left_alone -> weigh_from b runs (n - 1)
+    | _ -> (
+      let i := n - 1;
+      let (time, rate) := history.known runs (append_bytes "suite " (digits i));
+      let chain  := number b i chain_at + time;
+      let _      := set_number b i chain_at chain;
+      let chance := larger (number b i chance_at) (history.chance time rate);
+      let _      := set_number b i chance_at chance;
+      let _      := weigh_needs b i (needs i) 0;
+      weigh_from b runs i
+    )
+
+let {super} number : board -> u32 -> u32 -> u32 :=
+  | b i at -> (
+    let board (rows := rows, ..) := b;
+    get4 (rows, row_size * i + at)
+  )
+
+let {super} set_number : board -> u32 -> u32 -> u32 -> u32 :=
+  | b i at n -> (
+    let board (rows := rows, ..) := b;
+    put4 (rows, row_size * i + at, n)
+  )
+
+let larger : u32 -> u32 -> u32 :=
+  | a b -> match a < b with
+    | true  -> b
+    | false -> a
+
+let weigh_needs : board -> u32 -> bytes -> u32 -> u32 :=
+  | b i list at -> match at = size list with
+    | true  -> 0
+    | false -> (
+      let (need, next) := need_at list at 0;
+      let _      := require (need < i) "a suite that needs a later one";
+      let chain  := larger (number b need chain_at) (number b i chain_at);
+      let _      := set_number b need chain_at chain;
+      let chance := larger (number b need chance_at) (number b i chance_at);
+      let _      := set_number b need chance_at chance;
+      weigh_needs b i list next
+    )
+
+// The ready suite before n with the largest number, or best if none has a larger one.
+let {super} best_ready : board -> u32 -> u32 -> u32 -> u32 :=
+  | b at n best -> match n with
+    | 0 -> best
+    | _ -> (
+      let i := n - 1;
+      match is_ready b i with
+        | true  -> best_ready b at i (better b at i best)
+        | false -> best_ready b at i best
+    )
+
+let better : board -> u32 -> u32 -> u32 -> u32 :=
+  | b at i best -> match true with
+    | _ when best = suites_of b               -> i
+    | _ when number b i at < number b best at -> best
+    | _                                       -> i
+
+let is_ready : board -> u32 -> bool :=
+  | b i -> match state b i = waits with
+    | true  -> needs_passed b (needs i) 0
+    | false -> false
+
+let needs_passed : board -> bytes -> u32 -> bool :=
+  | b list at -> match at = size list with
+    | true  -> true
+    | false -> (
+      let (need, next) := need_at list at 0;
+      match state b need = passed with
+        | true  -> needs_passed b list next
+        | false -> false
+    )
+
+let {super} needs_broken : board -> bytes -> u32 -> bool :=
+  | b list at -> match at = size list with
+    | true  -> false
+    | false -> (
+      let (need, next) := need_at list at 0;
+      match state b need = broken with
+        | true  -> true
+        | false -> needs_broken b list next
+    )
+
+let {super} count_state : board -> u32 -> u32 -> u32 -> u32 :=
+  | b wanted n found -> match n with
+    | 0 -> found
+    | _ when state b (n - 1) = wanted -> count_state b wanted (n - 1) (found + 1)
+    | _                               -> count_state b wanted (n - 1) found
+
+let {super} those : board -> u32 -> u32 -> bytes :=
+  | b wanted n -> match n with
+    | 0 -> ""
+    | _ when state b (n - 1) = wanted ->
+      append_bytes " " (digits (n - 1)) |> append_bytes (those b wanted (n - 1))
+    | _                               -> those b wanted (n - 1)

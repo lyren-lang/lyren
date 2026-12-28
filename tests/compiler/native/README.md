@@ -66,9 +66,8 @@ ELF. Executing that ELF and testing LRP2 process behavior requires Linux.
 [suites.lyr](../suites.lyr) lists every native suite and
 [schedule.lyr](../schedule.lyr) the suites whose files each one reads. The
 runner builds a suite, starts it once those have passed and prints its output
-whole. The longest suites ask for a lane first. CI gives it `--all LANES`. With `--only`
-it runs the suites that you name and those that they need, here the search page and the
-playground.
+whole. CI gives it `--all LANES`. With `--only` it runs the suites that you name and
+those that they need, here the search page and the playground.
 
 ```sh
 "$BUILD/replay" "$LOWER0" "$DIR" --only "15 34" 4
@@ -79,6 +78,28 @@ a browser can follow it for [suite 61](../browser/), which runs only when you na
 Take a fresh DIR for each run. It leaves the files of suite 15 in `DIR/suite-15`, and
 suites with a name in the list use a directory of that name. It starts `./bind`, `./link`
 and `./lower`, so remove these three links from the checkout afterwards.
+
+### What runs first
+
+A free lane takes the next suite by what CI has shown of it in [lyr.ci](../../../lyr.ci),
+the time that it takes and how often it fails, as
+[`lyr ci`](../../../lyren/ci/README.md#the-history) does with the steps of a task:
+
+- **Half of the lanes**, rounded down, take the suite that holds up the end for the
+  longest time. That is its own time and that of the suites that wait for it in a row.
+- **The others** take the suite that is the most likely to fail by the second that it
+  runs. A suite that others wait for counts as much as the best of these.
+
+So the first failure shows within seconds on most runs, and a run without one still ends
+about as soon as it can. After each suite the runner prints one line that says how it
+went, such as `  Passed  suite 7 in 1677 ms`, from which `lyr ci --learn`
+[renews the file](../../../.x/ci/README.md#renew-the-history).
+
+A run goes on after a failure and leaves out only the suites that need the failed one.
+With `--stop` behind the number of lanes, the first failure ends it. The runner then stops
+the suites that still run and names them and those that did not start. The jobs of a pull
+request do so. To see all failures there, run the job again with debug logging, or run
+the suites here without `--stop`.
 
 ### Run one suite again
 

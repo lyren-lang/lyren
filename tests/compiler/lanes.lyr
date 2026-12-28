@@ -1,79 +1,7 @@
-// A bounded pool of processes. A pipe holds one byte per free lane: a
-// launch takes a byte, blocking while there is none, and the supervisor of
-// the launched process gives it back. No process shares memory, so the
-// kernel's pipe is the only synchronization.
-let env.core.bool.(bool, false, true)
+let env.core.bool.(false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, get, put, size)
-let env.deps.compiler.backends.native.host_process.(host_pipe, host_read, host_write)
-let env.deps.driver.native.host.(exited, failed, process_result, signaled, transfer)
-let env.package.compiler.native.checks.(checked, digits, require, show)
-
-let {super} create : u32 -> (u32, u32) :=
-  | count -> (
-    let (reader, writer) := host_pipe 0;
-    let _    := checked reader "lane pipe";
-    let sent := transfer false writer (alloc count) 0;
-    let _    := checked sent "lane pipe";
-    (reader, writer)
-  )
-
-let {super} take : (u32, u32) -> u32 :=
-  | pool -> (
-    let (reader, _) := pool;
-    let n := checked (host_read (reader, 0, 1, alloc 1)) "take a lane";
-    require (n = 1) "take a lane"
-  )
-
-let {super} give : (u32, u32) -> u32 :=
-  | pool -> (
-    let (_, writer) := pool;
-    let n := checked (host_write (writer, 0, 1, alloc 1)) "give a lane";
-    require (n = 1) "give a lane"
-  )
-
-// How each suite ended, told through a pipe of its own. The table keeps a
-// pipe's two descriptors in two bytes: a runner has far fewer than 256.
-let {super} endings : bytes -> u32 -> bytes :=
-  | ends at -> match at = size ends with
-    | true  -> ends
-    | false -> (
-      let (reader, writer) := host_pipe 0;
-      let _ := checked reader "ending pipe";
-      let _ := require (writer < 256) "ending pipe";
-      let _ := put (ends, at, reader);
-      let _ := put (ends, at + 1, writer);
-      endings ends (at + 2)
-    )
-
-// A byte for every suite of the table, since each may need this one: 1 if it passed.
-// With fewer bytes the last suite that waits would wait forever.
-let {super} announce : bytes -> u32 -> bool -> u32 :=
-  | ends i passed -> (
-    let suites  := size ends / 2;
-    let message := match passed with
-      | true  -> fill_ones (alloc suites) 0
-      | false -> alloc suites;
-    let sent := transfer false (get (ends, i * 2 + 1)) message 0;
-    checked sent "announce an ending"
-  )
-
-let {super} fill_ones : bytes -> u32 -> bytes :=
-  | b i -> match i = size b with
-    | true  -> b
-    | false -> (
-      let _ := put (b, i, 1);
-      fill_ones b (i + 1)
-    )
-
-// Wait until suite i has ended. Return whether it passed.
-let {super} heard : bytes -> u32 -> bool :=
-  | ends i -> (
-    let answer := alloc 1;
-    let n      := checked (host_read (get (ends, i * 2), 0, 1, answer)) "await a suite";
-    let _      := require (n = 1) "await a suite";
-    get (answer, 0) = 1
-  )
+let env.s0.mem.(bytes, get, size)
+let env.package.compiler.native.checks.(require)
 
 // A decimal count from 1 to 64, as nproc prints it.
 let {super} parse : bytes -> u32 -> u32 -> u32 :=
@@ -89,21 +17,3 @@ let {super} parse : bytes -> u32 -> u32 -> u32 :=
       let _ := require (0 < n) "lane count";
       n
     )
-
-// Whether a process passed, after saying how it failed.
-let {super} report_result : bytes -> process_result -> bool :=
-  | label result -> match result with
-    | exited n   -> match n with
-      | 0 -> true
-      | _ -> report_end label " exit " n
-    | signaled n -> report_end label " signal " n
-    | failed n   -> report_end label " errno "  n
-
-let report_end : bytes -> bytes -> u32 -> bool :=
-  | label reason value -> (
-    let _ := show label;
-    let _ := show reason;
-    let _ := value |> digits |> show;
-    let _ := show "\n";
-    false
-  )

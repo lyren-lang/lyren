@@ -1,18 +1,31 @@
-// With --all, every suite waits for the suites it needs and then for a
-// free lane, runs in its own directory and prints its output whole. With
-// --only, the named suites do so and those that they need.
+// With --all, every suite waits for the suites it needs and then for a free lane, runs
+// in its own directory and prints its output whole. With --only, the named suites do so
+// and those that they need. With --stop, the first suite that fails ends the run.
+//
+// Half of the lanes take the suite that holds up the end of the run for the longest
+// time. The others take the one that is the most likely to fail by the second that it
+// runs, as history.lyr knows it from CI. So a failure shows early, and a run without
+// one still ends about as soon as it can.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, get, put, size)
-let env.deps.compiler.backends.native.host_process.(host_dup, host_fork)
-let env.deps.compiler.backends.native.process.(argc, process_exit)
-let env.deps.driver.native.host.(append_bytes, arg, argv, no_args)
+let env.s0.mem.(alloc, bytes, get, get4, put, put4, size)
+let env.deps.compiler.backends.native.host_process.(host_dup, host_fork, host_pipe)
+let env.deps.compiler.backends.native.process.(arg_is, argc, process_exit)
+let env.deps.compiler.backends.native.report_process.(host_monotonic)
+let env.deps.driver.native.host.(append_bytes, arg, argv, host_error, no_args)
 let env.deps.driver.native.host.(exited, failed, signaled, redirect, wait_process)
-let env.package.compiler.lanes
+let env.deps.driver.native.host.(transfer)
+let env.package.compiler.board.(add_lanes, best_ready, board, empty_board, number)
+let env.package.compiler.board.(set_number, set_state, state, suites_of, those, weigh)
+let env.package.compiler.board.(count_state, needs_broken)
+let env.package.compiler.board.(broken, left_alone, passed, runs, stopped, waits)
+let env.package.compiler.board.(chain_at, chance_at, lane_at, likely_lane, long_lane)
+let env.package.compiler.board.(pid_at, supervisor_at)
 let env.package.compiler.launch
 let env.package.compiler.native.checks.(checked, fail, require, show, unexpected)
 let env.package.compiler.native.checks.(digits, expect_exit, path_arg)
 let env.package.compiler.native.units.(source_part)
+let env.package.compiler.needs.(need_at, needs)
 let env.package.compiler.suites.(compose, members)
 
 // Not every machine has a browser, or runs the programs of another processor. So --all
@@ -21,23 +34,29 @@ let left_out      := [browser_suite, 74, 76, 77, 78, 79, 81, 88, 90, 91]
 
 let browser_suite := 61
 
-// The suites that take the longest, behind the one that all others need. One that starts
-// when most others are done keeps the job waiting with a single lane in use.
-let first_ones := [0, 69, 64, 87, 81]
-
-let {super} all : u32 -> u32 :=
-  | count -> (
-    let marks := lanes.fill_ones (alloc (suite_count 0)) 0;
-    let _     := leave_out marks left_out;
-    marked_suites marks count
+let {super} all : u32 -> bool -> u32 :=
+  | count stop -> (
+    let n := suite_count 0;
+    let b := empty_board n stop;
+    let _ := choose_all b n;
+    let _ := leave_out b left_out;
+    run_chosen b count
   )
 
-let leave_out : bytes -> [u32] -> u32 :=
-  | marks suites -> match suites with
+let choose_all : board -> u32 -> u32 :=
+  | b n -> match n with
+    | 0 -> 0
+    | _ -> (
+      let _ := set_state b (n - 1) waits;
+      choose_all b (n - 1)
+    )
+
+let leave_out : board -> [u32] -> u32 :=
+  | b suites -> match suites with
     | [] -> 0
     | [i, ..rest] -> (
-      let _ := put (marks, i, 0);
-      leave_out marks rest
+      let _ := set_state b i left_alone;
+      leave_out b rest
     )
 
 // The table of suites ends at the first number without parts, so every
@@ -55,150 +74,112 @@ let is_listed : u32 -> bool :=
     0 < size parts
   )
 
-let marked_suites : bytes -> u32 -> u32 :=
-  | marks count -> (
-    let ends := lanes.endings (alloc (2 * size marks)) 0;
-    let free := lanes.create count;
-    let bad  := supervise_first ends marks free (lanes.create 1) first_ones;
+let run_chosen : board -> u32 -> u32 :=
+  | b count -> (
+    let _   := weigh b;
+    let _   := add_lanes b long_lane (count / 2);
+    let _   := add_lanes b likely_lane (count - count / 2);
+    let bad := drive b 0;
     match bad with
       | 0 -> 0
-      | _ -> unexpected "suites that did not pass: " "" bad
+      | _ -> (
+        let _ := show_unfinished b;
+        unexpected "suites that did not pass: " "" bad
+      )
   )
 
-// Start a supervisor for each marked suite, those of the list first, then collect their
-// exits. Return how many did not pass. A suite that has started loses its mark. The lanes
-// go to the suites in the order in which they ask.
-let supervise_first : bytes -> bytes -> (u32, u32) -> (u32, u32) -> [u32] -> u32 :=
-  | ends marks free print suites -> match suites with
-    | [] -> supervise_from ends marks free print 0
-    | [i, ..rest] -> match get (marks, i) with
-      | 0 -> supervise_first ends marks free print rest
-      | _ -> (
-        let _   := put (marks, i, 0);
-        let pid := checked (host_fork 0) "suite fork";
-        match pid with
-          | 0 -> supervise ends free print i
-          | _ -> (
-            let later := supervise_first ends marks free print rest;
-            later + failed_suite pid
-          )
-      )
-
-let supervise_from : bytes -> bytes -> (u32, u32) -> (u32, u32) -> u32 -> u32 :=
-  | ends marks free print i -> match size marks - i with
-      | 0 -> 0
-      | _ when get (marks, i) = 0 -> supervise_from ends marks free print (i + 1)
-      | _ -> (
-        let pid := checked (host_fork 0) "suite fork";
-        match pid with
-          | 0 -> supervise ends free print i
-          | _ -> (
-            let later := supervise_from ends marks free print (i + 1);
-            later + failed_suite pid
-          )
-      )
-
-// Run one suite once its needs have passed, tell those that need it how it
-// went and exit with 1 unless it passed.
-let supervise : bytes -> (u32, u32) -> (u32, u32) -> u32 -> u32 :=
-  | ends free print i -> (
-    let label := append_bytes "suite " (digits i);
-    match await_needs ends (needs i) 0 with
+// Start what can run, then hear how the next suite went. Return how many did not pass.
+let drive : board -> u32 -> u32 :=
+  | b bad -> (
+    let _ := match is_over b bad with
+      | true  -> 0
       | false -> (
-        let _ := show (append_bytes label " did not run: it needs a failed suite\n");
-        let _ := lanes.announce ends i false;
-        process_exit 1
-      )
-      | true  -> (
-        let _      := lanes.take free;
-        let passed := run_logged i label print;
-        let _      := lanes.give free;
-        let _      := lanes.announce ends i passed;
-        match passed with
-          | true  -> process_exit 0
-          | false -> process_exit 1
+        let _ := fill_lanes b long_lane chain_at;
+        fill_lanes b likely_lane chance_at
+      );
+    match count_state b runs (suites_of b) 0 with
+      | 0 -> bad
+      | _ -> (
+        let more := hear b (is_over b bad);
+        drive b (bad + more)
       )
   )
 
-// Wait for every needed suite. Return whether all of them passed.
-let await_needs : bytes -> bytes -> u32 -> bool :=
-  | ends list i -> match i = size list with
-    | true  -> true
-    | false -> (
-      let (need, next) := need_at list i 0;
-      match lanes.heard ends need with
-        | true  -> await_needs ends list next
-        | false -> false
-    )
+let is_over : board -> u32 -> bool :=
+  | b bad -> (
+    let board (stop := stop, ..) := b;
+    match stop with
+      | true  -> 0 < bad
+      | false -> false
+  )
 
-// The number at i and the index past the space after it.
-let need_at : bytes -> u32 -> u32 -> (u32, u32) :=
-  | list i n -> match true with
-    | _ when i = size list      -> (n, i)
-    | _ when get (list, i) = 32 -> (n, i + 1)
-    | _ -> (
-      let digit := get (list, i) - 48;
-      let _     := require (digit < 10) "suite number";
-      need_at list (i + 1) (n * 10 + digit)
-    )
+// Give each free lane of a kind to the ready suite with the largest number at this
+// place.
+let fill_lanes : board -> u32 -> u32 -> u32 :=
+  | b lane at -> (
+    let board (free := free, ..) := b;
+    let n := suites_of b;
+    let i := best_ready b at n n;
+    match i with
+      | _ when get (free, lane) = 0 -> 0
+      | _ when i = n                -> 0
+      | _ -> (
+        let _ := put (free, lane, get (free, lane) - 1);
+        let _ := start b i lane;
+        fill_lanes b lane at
+      )
+  )
 
-// The suites whose output a suite reads, in the order their files are
-// copied. Suite 0 leaves the toolchain, 4 the Wasm lowerers, 7 the linter,
-// 8 the constant folder, 10 the doc filters, 11 the Web IDL tools and 12
-// the macro filters. 14 to 31 build the book and its pages on each other.
-// An unlisted need ends as errno 2 on the missing file.
-let needs : u32 -> bytes :=
-  | i -> match i with
-    | 0  -> ""
-    | 4  -> "0"
-    | 5  -> ""
-    | 6  -> ""
-    | 13 -> "0 4 8 10 11 12"
-    | 14 -> "0 4 8 10 11 12"
-    | 15 -> "0 10 12 14"
-    | 16 -> "0 10 14"
-    | 17 -> "0 8 12"
-    | 18 -> "0 7 12 17"
-    | 19 -> "0 4 8 10 11 12 14"
-    | 22 -> "0 10 14 16"
-    | 23 -> "0 10 14 22"
-    | 24 -> "0 4 8 10 11 12 14"
-    | 25 -> "0 4 8 10 11 12 14 24"
-    | 26 -> "0 10 12 24 25"
-    | 27 -> "0 4 8 11 12 14 17 19 24 25"
-    | 28 -> "0 16"
-    | 29 -> "0 4 8 11 12 14 17 28"
-    | 30 -> "0 4 8 11 12 14 17"
-    | 31 -> "0 10 12 16 29 30"
-    | 34 -> "0 4"
-    | 37 -> "0 4"
-    | 61 -> "13 15 19 23 26 31 34"
-    | 71 -> ""
-    | 72 -> ""
-    | 73 -> "0 33"
-    | _  -> "0"
+let start : board -> u32 -> u32 -> u32 :=
+  | b i lane -> (
+    let _   := set_state b i runs;
+    let _   := set_number b i lane_at lane;
+    let pid := checked (host_fork 0) "suite fork";
+    match pid with
+      | 0 -> supervise b i
+      | _ -> set_number b i supervisor_at pid
+  )
 
-let run_logged : u32 -> bytes -> (u32, u32) -> bool :=
-  | i label print -> (
-    let leaf   := append_bytes "/" (append_bytes label ".log");
-    let log    := append_bytes (path_arg 2) leaf;
-    let pid    := host_fork 0;
+// Run one suite in a process of its own. Tell the runner its number, which a run that
+// is over needs, and then how the suite went.
+let supervise : board -> u32 -> u32 :=
+  | b i -> (
+    let from   := now 0;
+    let pid    := checked (host_fork 0) "suite fork";
     let result := match pid with
-      | 0 -> exited (logged_suite log i)
-      | _ -> wait_process pid;
-    let _      := lanes.take print;
-    let _      := source_part 2 (alloc 65536) log;
-    let passed := lanes.report_result label result;
-    let _      := lanes.give print;
-    passed
+      | 0 -> exited (logged_suite i)
+      | _ -> (
+        let _ := tell b i has_started pid 0;
+        wait_process pid
+      );
+    let spent := now 0 - from;
+    let _     := match result with
+      | exited n   -> tell b i has_exited n spent
+      | signaled n -> tell b i has_signal n spent
+      | failed n   -> tell b i has_errno  n spent;
+    process_exit 0
   )
 
-// Both streams of a suite go to its log, which its supervisor prints.
-let logged_suite : bytes -> u32 -> u32 :=
-  | log i -> (
-    let _ := checked (redirect log 1 384) log;
-    let _ := checked (host_dup (1, 2)) log;
+// Milliseconds. Only the difference of two of them says something.
+let now : u32 -> u32 :=
+  | _ -> (
+    let (seconds, ns) := host_monotonic 0;
+    seconds * 1000 + ns / 1000000
+  )
+
+// Both streams of a suite go to its log, which the runner prints.
+let logged_suite : u32 -> u32 :=
+  | i -> (
+    let log := log_path i;
+    let _   := checked (redirect log 1 384) log;
+    let _   := checked (host_dup (1, 2)) log;
     run_suite i
+  )
+
+let log_path : u32 -> bytes :=
+  | i -> (
+    let leaf := append_bytes "/suite " (append_bytes (digits i) ".log");
+    append_bytes (path_arg 2) leaf
   )
 
 let run_suite : u32 -> u32 :=
@@ -314,33 +295,198 @@ let output_of : bytes -> u32 -> argv :=
 // The path of a browser, if there is one, follows the number of lanes.
 let browser : u32 -> argv :=
   | _ -> match argc 0 with
+    | 7 when arg_is (6, "--stop") -> no_args
     | 7 -> with_arg (path_arg 6) no_args
     | _ -> no_args
 
-let failed_suite : u32 -> u32 :=
-  | pid -> match wait_process pid with
-    | exited n   -> match n with
-      | 0 -> 0
-      | _ -> 1
-    | signaled _ -> 1
-    | failed _   -> 1
+let has_started  := 0
 
-let {super} chosen : bytes -> u32 -> u32 :=
-  | list count -> (
-    let marks := alloc (suite_count 0);
-    let _     := mark marks list 0;
-    marked_suites marks count
+let has_exited   := 1
+
+let has_signal   := 2
+
+let has_errno    := 3
+
+let message_size := 16
+
+// The kernel writes so few bytes to a pipe at once, so no two messages mix.
+let tell : board -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b i event value spent -> (
+    let board (writer := writer, ..) := b;
+    let message := alloc message_size;
+    let _       := put4 (message, 0,  i);
+    let _       := put4 (message, 4,  event);
+    let _       := put4 (message, 8,  value);
+    let _       := put4 (message, 12, spent);
+    checked (transfer false writer message 0) "tell the runner"
   )
 
-// Mark every suite of a list and every one that these need. A mark is the
-// byte 1 at the number of the suite.
-let mark : bytes -> bytes -> u32 -> u32 :=
-  | marks list i -> match i = size list with
+// Take one message. Return how many suites cannot pass any more. In a run that is over,
+// a suite that says only now that it has started ends at once.
+let hear : board -> bool -> u32 :=
+  | b over -> (
+    let board (reader := reader, ..) := b;
+    let message := alloc message_size;
+    let n       := checked (transfer true reader message 0) "hear a suite";
+    let _       := require (n = message_size) "hear a suite";
+    let i       := get4 (message, 0);
+    let event   := get4 (message, 4);
+    let value   := get4 (message, 8);
+    match event with
+      | _ when event = has_started -> (
+        let _ := set_number b i pid_at value;
+        match over with
+          | true  -> end_running b
+          | false -> 0
+      )
+      | _ -> (
+        let _ := leave_lane b i;
+        ended b i event value (get4 (message, 12)) over
+      )
+  )
+
+// End the suites that still run. What a suite has started itself ends soon after it.
+let end_running : board -> u32 :=
+  | b -> (
+    let list := running_pids b (suites_of b);
+    match size list with
+      | 0 -> 0
+      | _ -> (
+        let command := append_bytes "kill -KILL" list;
+        let pid     := checked (host_fork 0) "end the other suites";
+        match pid with
+          | 0 -> no_args
+            |> with_arg command
+            |> with_arg "-c"
+            |> with_arg "/bin/bash"
+            |> launch.execute
+          | _ -> (
+            let _ := wait_process pid;
+            0
+          )
+      )
+  )
+
+// The processes of the suites before n that run, each after a space. No process is
+// named twice, since another one can have its number later.
+let running_pids : board -> u32 -> bytes :=
+  | b n -> match n with
+    | 0 -> ""
+    | _ -> (
+      let i   := n - 1;
+      let pid := number b i pid_at;
+      match state b i with
+        | _ when pid = 0 -> running_pids b i
+        | state when state = runs -> (
+          let _ := set_number b i pid_at 0;
+          append_bytes " " (digits pid) |> append_bytes (running_pids b i)
+        )
+        | _                       -> running_pids b i
+    )
+
+let leave_lane : board -> u32 -> u32 :=
+  | b i -> (
+    let _ := wait_process (number b i supervisor_at);
+    add_lanes b (number b i lane_at) 1
+  )
+
+let ended : board -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b i event value spent over -> match event with
+    | _ when event = has_exited -> match value with
+      | 0 -> (
+        let _ := show_log b i;
+        let _ := set_state b i passed;
+        let _ := show_time "  Passed  " i spent;
+        0
+      )
+      | _ -> broke b i " exit " value spent
+    | _ when event = has_errno  -> broke b i " errno " value spent
+    | _ -> match value with
+      | 9 when over -> (
+        let _ := set_state b i stopped;
+        0
+      )
+      | _           -> broke b i " signal " value spent
+
+let show_log : board -> u32 -> u32 :=
+  | b i -> (
+    let board (text := text, ..) := b;
+    source_part 2 text (log_path i)
+  )
+
+// lyr ci --learn reads this line in the log of CI.
+let show_time : bytes -> u32 -> u32 -> u32 :=
+  | verb i spent -> (
+    let time := append_bytes " in " (append_bytes (digits spent) " ms");
+    let _    := show verb;
+    show_suite i time ""
+  )
+
+let show_suite : u32 -> bytes -> bytes -> u32 :=
+  | i how value -> (
+    let line := append_bytes how (append_bytes value "\n");
+    append_bytes "suite " (append_bytes (digits i) line) |> show
+  )
+
+let broke : board -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | b i how value spent -> (
+    let board (stop := stop, ..) := b;
+    let _ := show_log b i;
+    let _ := show_suite i how (digits value);
+    let _ := show_time "  Failed  " i spent;
+    let _ := set_state b i broken;
+    let _ := match stop with
+      | true  -> end_running b
+      | false -> 0;
+    let lost := cut_off b 0;
+    lost + 1
+  )
+
+// A suite needs only those before it, so one walk finds all that cannot run any more.
+let cut_off : board -> u32 -> u32 :=
+  | b i -> match i = suites_of b with
+    | true  -> 0
+    | false -> match state b i = waits with
+      | false -> cut_off b (i + 1)
+      | true  -> match needs_broken b (needs i) 0 with
+        | false -> cut_off b (i + 1)
+        | true  -> (
+          let _    := set_state b i broken;
+          let _    := show_suite i " did not run: it needs a failed suite" "";
+          let lost := cut_off b (i + 1);
+          lost + 1
+        )
+
+// What a stopped run says nothing about.
+let show_unfinished : board -> u32 :=
+  | b -> (
+    let _ := show_those b stopped "suites that were stopped:";
+    show_those b waits "suites that did not start:"
+  )
+
+let show_those : board -> u32 -> bytes -> u32 :=
+  | b wanted title -> (
+    let list := those b wanted (suites_of b);
+    match size list with
+      | 0 -> 0
+      | _ -> append_bytes title (append_bytes list "\n") |> show
+  )
+
+let {super} chosen : bytes -> u32 -> bool -> u32 :=
+  | list count stop -> (
+    let b := empty_board (suite_count 0) stop;
+    let _ := choose b list 0;
+    run_chosen b count
+  )
+
+// Choose every suite of a list and every one that these need.
+let choose : board -> bytes -> u32 -> u32 :=
+  | b list at -> match at = size list with
     | true  -> 0
     | false -> (
-      let (suite, next) := need_at list i 0;
-      let _ := require (suite < size marks) "suite number";
-      let _ := put (marks, suite, 1);
-      let _ := mark marks (needs suite) 0;
-      mark marks list next
+      let (suite, next) := need_at list at 0;
+      let _ := require (suite < suites_of b) "suite number";
+      let _ := set_state b suite waits;
+      let _ := choose b (needs suite) 0;
+      choose b list next
     )
