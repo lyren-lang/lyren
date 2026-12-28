@@ -423,8 +423,15 @@ let checker_binding : u32 -> u32 :=
     cat pin fingerprint (literal "\"\n\n")
   )
 
-let tool_source : u32 -> bytes -> u32 :=
-  | dir query -> (
+let tool_file : u32 -> u32 -> bytes -> u32 :=
+  | work dir query -> (
+    let path := under work "units/lyr-tools";
+    let _    := save path (tool_source work dir query);
+    path
+  )
+
+let tool_source : u32 -> u32 -> bytes -> u32 :=
+  | work dir query -> (
     let binding := checker_binding dir;
     let core    := append (tool_module "argv.lyr\t") (tool_module "policy.lyr\t");
     let host    := cat core (tool_module query) (tool_module "output.lyr\t");
@@ -433,10 +440,10 @@ let tool_source : u32 -> bytes -> u32 :=
     let paths   := append (src_path "native/paths.lyr\t") (tool_module "select.lyr\t");
     let projects := cat paths (tool_module "project.lyr\t") (tool_module "lock.lyr\t");
     let helpers  := cat listing projects (tool_module "main.lyr");
-    let body     := unit_text helpers;
+    let body     := unit_of work dir "tools_body" helpers;
     let system   := system_sources 0;
     let prefix   := cat (process_sources 0) system (literal "lyren/std/text/utf8.lyr");
-    let imports  := unit_text prefix;
+    let imports  := unit_of work dir "tools_imports" prefix;
     cat imports binding body
   )
 
@@ -476,17 +483,21 @@ let bootstrap_filters : u32 -> u32 -> u32 :=
 // the unit sees only what it imports. The runtime of a generated program stays
 // open for what the generator wrote. Return the path of the prelude, whose digest
 // stands in the keys of the rows that it helps to make.
-let install_texts : u32 -> u32 :=
-  | dir -> (
-    let runtime := unit_text (literal "lyren/test/test_runtime.lyr\t--");
+let install_texts : u32 -> u32 -> u32 :=
+  | work dir -> (
+    let paths   := literal "lyren/test/test_runtime.lyr\t--";
+    let runtime := unit_of work dir "test_runtime" paths;
     let _       := save (under dir "test_runtime") runtime;
-    let open    := unit_text (literal "lyren/generate/program.files");
+    let program := literal "lyren/generate/program.files";
+    let open    := unit_of work dir "next_runtime" program;
     let trim    := under dir "trim";
     let _       := save (under dir "next_runtime") (marked_text (run_filter trim open));
-    let floats  := unit_text (literal "lyren/generate/floats.files");
-    let _    := save (under dir "next_floats") (marked_text (run_filter trim floats));
-    let away := unit_text (literal "lyren/generate/workers.files");
-    let _    := save (under dir "next_workers") (marked_text (run_filter trim away));
+    let numbers := literal "lyren/generate/floats.files";
+    let floats  := unit_of work dir "next_floats" numbers;
+    let _ := save (under dir "next_floats") (marked_text (run_filter trim floats));
+    let workers := literal "lyren/generate/workers.files";
+    let away    := unit_of work dir "next_workers" workers;
+    let _       := save (under dir "next_workers") (marked_text (run_filter trim away));
     // A program outside of this repository imports these as env.std. A command that
     // ran in there left its cache, which is no part of the library.
     let std     := under dir "std";
@@ -503,7 +514,8 @@ let install_texts : u32 -> u32 :=
     let prelude := under dir "configure.lyr";
     // A package of 200 targets fills 1 MiB, which a program gets without this line.
     let memory := literal "let env.memory := 4\n\n";
-    let _      := append memory (unit_text (append library hosts)) |> save prelude;
+    let host   := unit_of work dir "configure_host" (append library hosts);
+    let _      := append memory host |> save prelude;
     prelude
   )
 
@@ -599,12 +611,13 @@ let install_linker : u32 -> u32 -> u32 :=
 let build_tools : u32 -> driver_log -> (u32, u32) :=
   | work tools -> (
     let dir    := under work "workspace-tools";
-    let _      := system_call "mkdir\t" dir;
+    let texts  := append (under work "units\t") (under work "unit_files\t");
+    let _      := system_call "mkdir\t" (append texts dir);
     let _      := bootstrap_filters work dir;
     let _      := next_editor dir 0;
     let _      := install_filters dir 0;
     let _      := assemble_wide dir "fmt_next" (next_formatter 0);
-    let _      := write_identity (install_texts dir);
+    let _      := write_identity (install_texts work dir);
     let _      := install_linker work dir;
     let driver := install_processes work dir tools;
     (dir, driver)
@@ -623,20 +636,24 @@ let install_from : u32 -> u32 -> driver_log -> u32 -> u32 :=
   | work dir tools i -> match process_count - i with
     | 0 -> 0
     | _ -> (
-      let (name, unit) := process_unit dir tools i;
-      let _ := link_process work dir name unit |> identify_process i;
+      let (name, text) := process_unit work dir tools i;
+      let _ := link_process work dir name (file text) |> identify_process i;
       install_from work dir tools (i + 1)
     )
 
 let process_count := 4
 
-// The name and the text of a program that calls the system. The largest comes first.
-let process_unit : u32 -> driver_log -> u32 -> (bytes, u32) :=
-  | dir tools i -> match i with
-    | 0 -> ("lyr", unit_text_with dir (driver_sources tools))
-    | 1 -> ("lyr-tools", tool_source dir "query.lyr\t")
-    | 2 -> ("lsp", unit_text_with dir (append (process_sources 0) (lsp_sources 0)))
-    | _ -> ("editor", unit_text_with dir (editor_sources 0))
+// The name of a program that calls the system, and the file with its text, as unit_file
+// gives it. The largest comes first.
+let process_unit : u32 -> u32 -> driver_log -> u32 -> (bytes, u32) :=
+  | work dir tools i -> match i with
+    | 0 -> ("lyr", unit_file work dir "lyr" (driver_sources tools))
+    | 1 -> ("lyr-tools", tool_file work dir "query.lyr\t")
+    | 2 -> (
+      let paths := append (process_sources 0) (lsp_sources 0);
+      ("lsp", unit_file work dir "lsp" paths)
+    )
+    | _ -> ("editor", unit_file work dir "editor" (editor_sources 0))
 
 // lyr and its helper have digests like a filter, since they decide which filters check
 // a source.

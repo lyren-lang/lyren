@@ -157,12 +157,22 @@ parts, and each one depends only on what the part before it has made.
 | The first programs: C0, the lowerer, the binder and the linker | the seed, the scripts of the boot and the texts of these programs are the same |
 | Coda's programs, which make the filters | they, the packer and the part above have the same texts |
 | The packer and the helpers `old_installs`, `task_display` and, on Linux, `tool_sizes` | its text is the same, and the first programs are |
+| The text of a tool | no source that it comes from has an edit |
 | A tool | its complete text is the same, and the programs that make it are, byte for byte |
 
 So a new comment in Coda builds Coda again, but no tool, since its programs come out
 as before. A change in how Coda translates builds all of them, and so does a new packer.
 No tool depends on a helper. A new limit in [tool_sizes.lyr](../../../../.x/tool_sizes.lyr)
 builds this helper alone.
+
+An install keeps the text of each unit in `units`, and in `unit_files` the sources and
+lists that [join.sh](../../../../.x/join.sh) has made it from. The launcher takes over each
+text whose files have the digests of that install, and the packer joins only the others. It
+joins all of them after a change in the packer or a configuration, or as soon as a source
+comes or goes, because an import can mean another file then. A text with a module of the
+full dialect also comes from the filters in the next paragraph. It stays only if they and
+Coda have no edit either. An edit during a boot leaves an install without digests of its
+sources, so the next boot joins every text again.
 
 Coda has modules of the full dialect. The filters from `lsp_parse` to `next_module` turn
 them into S0, so a change in the checker of the full dialect can give Coda another text.
@@ -175,11 +185,10 @@ On Linux Coda makes the binder and the linker that stand beside `lyr`. An instal
 the first ones, with C0 and the lowerer, in its directory `first`. A Coda with a mistake
 could make wrong programs, and the next boot starts without them.
 
-Tools that stay are links to the previous files, which macOS has scanned
-before. The packer regenerates auxiliary files, and on Linux all programs that call the
-system. A failed build leaves the previous marker in place. Use
-`LYREN_BOOT_REBUILD=1 ./x boot` for a clean build. Keep the checkout and its
-private .work directory under trusted control.
+Tools and texts that stay are links to the previous files, and macOS has scanned such a
+tool before. The packer regenerates auxiliary files. A failed build leaves the previous
+marker in place. Use `LYREN_BOOT_REBUILD=1 ./x boot` for a clean build. Keep the checkout
+and its private .work directory under trusted control.
 
 [boots.lyr](../../../build/tests/boots.lyr) boots a clone after one edit of each kind and
 looks at what stays. Its last boot is a clean one, which has to make the same tools. The

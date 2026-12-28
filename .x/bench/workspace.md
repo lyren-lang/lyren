@@ -358,10 +358,23 @@ again comes from the edit alone.
 | The packer, in `.x/reuse.lyr` | 11.6 | 9.5 |
 | `LYREN_BOOT_REBUILD=1` | 12.0 | 11.8 |
 
-The boot after an edit of one tool shows what all of them have in common. In the packer
-the texts of the units take 0.5 s of it and the programs that call the system, which each
-boot on Linux makes again, another 0.5. The texts that the launcher joins take 0.2 s.
+In a boot after an edit of one tool the texts of the units took a third of the time, though
+only one of them was new, and so did the programs that call the system. Now an install says
+which files each text comes from, and a boot joins only the texts that an edit touches. On
+Linux it also keeps the programs that call the system. It joins its first units side by side
+and reads the digests of one install, not of two. The machine was slower in this second
+comparison, so both revisions ran again. The last two rows are the median of two boots.
 
-In the 58 commits up to `530c9c714` that touch these
-sources, `next_module` had another text in 4, `optimize` in 5, and the packer had one in 6
-only because a limit was new.
+| Edit | Smaller parts | The next one, with the texts that hold |
+| --- | ---: | ---: |
+| None | 0.5 | 0.3 |
+| One tool, in `lyren/lint/lint.lyr` | 2.3 | 0.8 |
+| A module of ten units, `lyren/std/text/ascii/ascii.lyr` | 3.0 | 1.6 |
+| The checker of the full dialect, in `lyren/elaborate/scope.lyr` | 4.0 | 3.0 |
+| The limits of the tools, in `.x/tool_sizes.lyr` | 2.2 | 0.8 |
+| Coda, in `coda/graph/fold.lyr` | 7.3 | 6.6 |
+| The packer, in `.x/reuse.lyr` | 10.6 | 10.2 |
+| `LYREN_BOOT_REBUILD=1` | 13.4 | 13.0 |
+
+In the 58 commits up to `530c9c714` that touch these sources, `next_module` had another
+text in 4, `optimize` in 5, and the packer had one in 6 only because a limit was new.

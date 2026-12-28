@@ -10,10 +10,11 @@
 // If Coda refuses a filter, the first lowerer takes it, and the packer says so. A
 // program that calls the system goes to the linker then.
 //
-// PREVIOUS is an install whose files boot.sh has checked. A filter of it stays if it
-// would come out the same, see reuse.lyr. If WORK has no `filter`, the sources of C0, the
-// lowerer and Coda are the same as well. Then WORK has the Coda of that install, too. The
-// packer ends with status 3 if that Coda is not the one of this tree after all.
+// PREVIOUS is an install whose files boot.sh has checked. A tool of it stays if it
+// would come out the same, see reuse.lyr. boot.sh has put those of its texts that still
+// hold into WORK/units. If WORK has no `filter`, the sources of C0, the lowerer and Coda
+// are the same as well. Then WORK has the Coda of that install, too. The packer ends
+// with status 3 if that Coda is not the one of this tree after all.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -33,7 +34,7 @@ let stage := (
   | fast_coda
   | writer_filters  standing
   | package_filters standing
-  | processes
+  | processes       standing
 )
 
 let writer_filter_count  := 5
@@ -46,8 +47,9 @@ let main : u32 -> u32 :=
     let at := here 0;
     let place (work := work, dir := dir, way := way, previous := previous) := at;
     let jobs  := jobs_of (arg 2);
-    let units := under work "units\t";
-    let _     := system_call "mkdir\t" (cat units (under work "start\t") dir);
+    let texts := append (under work "units\t") (under work "unit_files");
+    let _     := system_call "mkdir\t-p\t" texts;
+    let _     := system_call "mkdir\t" (append (under work "start\t") dir);
     let _     := match file_exists (under work "filter") with
       | true  -> first_programs at jobs
       | false -> old_programs work previous;
@@ -57,11 +59,11 @@ let main : u32 -> u32 :=
     let _   := match file_exists (under work "filter") with
       | true  -> 0
       | false -> expect_same_coda previous work way "units/x64_linux";
-    let _    := fixed_point dir;
+    let _    := fixed_point work dir;
     let _    := take_over work dir;
-    let _    := write_identity (install_texts dir);
+    let _    := write_identity (install_texts work dir);
     let _    := install_system work dir;
-    let _    := run_stage processes process_count jobs;
+    let _    := run_stage (processes (judge_binder at old)) process_count jobs;
     let link := append (under dir "lyr\t") (under work "lyr");
     system_call "ln\t-s\t" link
   )
@@ -90,6 +92,15 @@ let makers : lowering -> [bytes] :=
       "pack.lyr", "c0_wide.lyr", "filter.lyr", "coda/lift", "coda/optimize",
       "coda/x64_linux",
     ]
+
+// The binder and the linker of the package make the programs that call the system, too.
+let judge_binder : place -> standing -> standing :=
+  | at old -> match old with
+    | outdated -> outdated
+    | current  -> (
+      let place (work := work, previous := previous, ..) := at;
+      judge previous work ["workspace-tools/bind", "workspace-tools/link"]
+    )
 
 // The binder of the boot has the narrow limits. The wide compiler makes one that
 // takes every program of the package.
@@ -140,9 +151,9 @@ let do_job : place -> stage -> u32 -> u32 :=
       | slow_coda           -> make_slowly work (2 * i)
       | plain_coda          -> make_plain work i
       | fast_coda           -> make_again work i
-      | writer_filters old  -> make_writer at old i
-      | package_filters old -> make_filter at old i
-      | processes           -> make_process at i
+      | writer_filters old  -> make_writer  at old i
+      | package_filters old -> make_filter  at old i
+      | processes old       -> make_process at old i
   )
 
 let make_start_writer : u32 -> u32 -> u32 :=
@@ -194,16 +205,15 @@ let install_step : u32 -> u32 -> bytes -> u32 -> step -> u32 :=
 let make_writer : place -> standing -> u32 -> u32 :=
   | at old i -> (
     let (name, paths) := writer_spec i;
-    make_one_filter at old name (unit_text paths)
+    make_one_filter at old name paths
   )
 
 let make_filter : place -> standing -> u32 -> u32 :=
   | at old i -> match is_writer_filter i with
     | true  -> 0
     | false -> (
-      let place (dir := dir, ..) := at;
       let (name, paths) := package_filter i;
-      make_one_filter at old name (unit_text_with dir paths)
+      make_one_filter at old name paths
     )
 
 let is_writer_filter : u32 -> bool :=
@@ -217,16 +227,16 @@ let is_writer_filter : u32 -> bool :=
     )
 
 let make_one_filter : place -> standing -> bytes -> u32 -> u32 :=
-  | at old name unit -> (
+  | at old name paths -> (
     let place (work := work, dir := dir, way := way, previous := previous) := at;
-    let _    := save (under (under work "units") name) unit;
+    let text := unit_file work dir name paths;
     let tool := append (earlier previous name) (literal "\t");
     let both := cat tool (earlier previous name) (literal ".id\t");
     match take_tool old previous work name (append both dir) with
       | taken   -> 0
       | changed -> (
         let start := start_dir work;
-        let image := compile_unit (literal name) (under start "c0_wide") unit;
+        let image := compile_unit (literal name) (under start "c0_wide") (file text);
         match way with
           | by_link -> install_image dir name image (under start "filter")
           | by_coda -> install_through (coda_dir work) work dir name image
@@ -235,11 +245,23 @@ let make_one_filter : place -> standing -> bytes -> u32 -> u32 :=
 
 // The table in front of the image says where each call of the system starts. Coda and
 // the linker both read it.
-let make_process : place -> u32 -> u32 :=
-  | at i -> (
+let make_process : place -> standing -> u32 -> u32 :=
+  | at old i -> (
+    let place (work := work, dir := dir, previous := previous, ..) := at;
+    let (name, text) := process_unit work dir muted i;
+    let tool  := append (earlier previous name) (literal "\t");
+    let files := match i < 2 with
+      | true  -> cat tool (earlier previous name) (literal ".id\t")
+      | false -> tool;
+    match take_tool old previous work name (append files dir) with
+      | taken   -> 0
+      | changed -> translate_process at name (file text) |> identify_process i
+  )
+
+let translate_process : place -> bytes -> u32 -> u32 :=
+  | at name unit -> (
     let place (work := work, dir := dir, way := way, ..) := at;
-    let (name, unit) := process_unit dir muted i;
-    let program := match way with
+    match way with
       | by_link -> link_process work dir name unit
       | by_coda -> (
         let image := bind_unit work name unit;
@@ -249,8 +271,7 @@ let make_process : place -> u32 -> u32 :=
             let _ := refusal_line name program why;
             link_image work dir name image
           )
-      );
-    identify_process i program
+      )
   )
 
 // The largest filters come first, so that the workers end
@@ -273,9 +294,9 @@ let own_filter : u32 -> (bytes, u32) :=
 
 // The compiler of the package has to write the image in the tree for its own
 // sources, as the one that compiled it did.
-let fixed_point : u32 -> u32 :=
-  | dir -> (
-    let actual   := run_filter (under dir "c0") (unit_text (compiler_paths 0));
+let fixed_point : u32 -> u32 -> u32 :=
+  | work dir -> (
+    let actual   := run_filter (under dir "c0") (file (under work "units/c0"));
     let expected := file (core_file "compiler.b0");
     ensure (same actual expected) "Compiler fixed point failed.\n"
   )

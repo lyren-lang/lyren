@@ -44,35 +44,43 @@ display() {
 # requests run on a Mac, so lyren/build/tests/darwin_units.lyr asks for them with
 # --mac-units and compiles them on Linux.
 darwin_units() {
-    local linker
+    local linker joins=()
     linker=("$1/arm64.lyr" "$n"/{process_table,darwin_threads,darwin_files,darwin_sockets,darwin_process}.lyr)
     {
         cat "$n"/{darwin_macho,darwin_helpers,darwin_segment}.lyr
         sed '/^let main :/,$d' "$n/darwin_arm64.lyr"
         cat "$n/darwin_host.lyr"
     } > "$1/arm64.lyr"
-    binder layout | dense > "$1/plain_bind.lyr"
-    join "${linker[@]}" > "$1/plain_link.lyr"
+    binder layout | dense > "$1/plain_bind.lyr" & joins+=($!)
+    join "${linker[@]}" > "$1/plain_link.lyr" & joins+=($!)
     # The packer binds every unit with the wide limits of C0 and links the
     # longest images.
-    binder layout_wide "$n/process.lyr" | dense > "$1/bind.lyr"
-    join "$n/memory.lyr" "${linker[@]}" "$n/process.lyr" > "$1/link.lyr"
+    binder layout_wide "$n/process.lyr" | dense > "$1/bind.lyr" & joins+=($!)
+    join "$n/memory.lyr" "${linker[@]}" "$n/process.lyr" > "$1/link.lyr" & joins+=($!)
     # The first line of the packer asks for memory, as in the driver. One worker
     # can build every tool.
     join lyren/cli/memory.lyr "${api[@]}" \
         .x/{build_steps,workspace,darwin_sources,darwin_units}.lyr \
         .x/{coda_tools,darwin_coda,darwin_pack,reuse,workers}.lyr \
-        > "$1/pack.lyr"
+        > "$1/pack.lyr" & joins+=($!)
     # The packer makes its filters with these three.
-    join "$n/process.lyr" coda/lift/lift_main.lyr > "$1/lift.lyr"
-    join "$n/process.lyr" coda/graph/optimize_main.lyr > "$1/optimize.lyr"
+    join "$n/process.lyr" coda/lift/lift_main.lyr > "$1/lift.lyr" & joins+=($!)
+    join "$n/process.lyr" coda/graph/optimize_main.lyr > "$1/optimize.lyr" & joins+=($!)
     if [[ -z $units ]]; then
         LYREN_JOIN_RAW=1 join "$n/process.lyr" coda/targets/aarch64_macos.files > "$1/aarch64_macos.lyr"
     else
         join "$n/process.lyr" coda/targets/aarch64_macos.files > "$1/aarch64_macos.lyr"
     fi
-    join "${api[@]}" .x/old_installs.lyr > "$1/old_installs.lyr"
-    display > "$1/task_display.lyr"
+    join "${api[@]}" .x/old_installs.lyr > "$1/old_installs.lyr" & joins+=($!)
+    display > "$1/task_display.lyr" & joins+=($!)
+    await_joins "${joins[@]}"
+}
+
+# A join waits for the disk and for awk, so those of the first units run side by side. The
+# boot stops if one of them has failed.
+await_joins() {
+    local one
+    for one in "$@"; do wait "$one"; done
 }
 
 if [[ -n $units ]]; then
@@ -158,7 +166,7 @@ mach() {
 previous=
 same=0
 find_previous() {
-    local current name prior level LC_ALL=C
+    local current name prior level exact LC_ALL=C
     {
         printf '%s\n' "$way"
         if [[ $host == Darwin-arm64 ]]; then
@@ -174,12 +182,7 @@ find_previous() {
     } > "$w/toolchain"
     (cd "$w" && "${sum[@]}" *.lyr) | grep "$filters" > "$w/filters"
     (cd "$w" && "${sum[@]}" *.lyr) | grep "$helpers" > "$w/helpers"
-    # Each tree that a tool is built from. Imports lead out of lyren/, to tono/ too.
-    local trees=(.config.lyr lyren coda tono)
-    # A boot that reuses all tools stops before it links the lyre of a Mac.
-    [[ $host != Darwin-arm64 ]] || trees+=(.x/lyre)
-    find "${trees[@]}" -name .x -prune -o \( -name '*.lyr' -o -name '*.files' \) \
-        -exec "${sum[@]}" {} + | LC_ALL=C sort > "$w/sources"
+    source_files -exec "${sum[@]}" {} + | LC_ALL=C sort > "$w/sources"
     [[ ${LYREN_BOOT_REBUILD:-0} != 1 ]] || return 0
     current=$(current_install)
     name=${current##*/}
@@ -187,21 +190,71 @@ find_previous() {
         prior=$PWD/.work/$name
         [[ $name == boot.???????? && -x $prior/lyr ]] || continue
         cmp -s "$w/host" "$prior/host" || continue
-        (cd "$prior" && "${sum[@]}" -c outputs >/dev/null 2>&1) || continue
-        level=1
+        level=1 exact=0
         if cmp -s "$w/toolchain" "$prior/toolchain"; then
             level=2
             if cmp -s "$w/filters" "$prior/filters"; then level=3; fi
         fi
+        if ((level == 3)) && cmp -s "$w/sources" "$prior/sources" &&
+            cmp -s "$w/helpers" "$prior/helpers"; then exact=1; fi
+        ((exact || same < level)) || continue
+        (cd "$prior" && "${sum[@]}" -c outputs >/dev/null 2>&1) || continue
         if ((same < level)); then previous=$prior same=$level; fi
-        ((level == 3)) && cmp -s "$w/sources" "$prior/sources" || continue
-        cmp -s "$w/helpers" "$prior/helpers" || continue
+        ((exact)) || continue
         echo 'Reusing workspace tools' >&2
         "$prior/lyr" tasks >/dev/null
         [[ $current -ef $prior ]] || name_install "$prior"
         finish "$prior"
         exit 0
     done
+}
+
+# Find in each tree that a tool is built from. Imports lead out of lyren/, to tono/ too.
+source_files() {
+    local trees=(.config.lyr lyren coda tono)
+    # A boot that reuses all tools stops before it links the lyre of a Mac.
+    [[ $host != Darwin-arm64 ]] || trees+=(.x/lyre)
+    find "${trees[@]}" -name .x -prune -o \( -name '*.lyr' -o -name '*.files' \) "$@"
+}
+
+# Take over the texts of the units that no edit since the install before has touched. The
+# packer finds them in `units` and joins only the others. `unit_files` says which files a
+# text comes from, see .x/join.sh. Another packer can want other files. A text with a module
+# of the full dialect also comes from the programs that turn it into S0, so it stays only if
+# these do: with the same Coda, and if no edit has touched one of them either.
+keep_texts() {
+    local kept LC_ALL=C
+    cmp -s "$w/pack.lyr" "$previous/pack.lyr" || return 0
+    [[ -d $previous/unit_files ]] && same_names || return 0
+    kept=$(comm -12 "$previous/sources" "$w/sources" | cut -c 67- |
+        (cd "$previous/unit_files" && awk -v level="$same" '
+            BEGIN { while ((getline path < "-") > 0) stands[path] = 1 }
+            FNR == 1 { unit[++units] = FILENAME }
+            $0 == "full" { full[FILENAME] = 1; next }
+            !($0 in stands) { edited[FILENAME] = 1 }
+            END {
+                n = split("lsp_parse next_groups lsp_check lsp_settle next_module", writer)
+                for (i = 1; i <= n; i++) if (writer[i] in edited) level = 0
+                for (i = 1; i <= units; i++)
+                    if (!(unit[i] in edited) && (level == 3 || !(unit[i] in full)))
+                        print unit[i]
+            }' *))
+    [[ -n $kept ]] || return 0
+    mkdir "$w/units" "$w/unit_files"
+    # shellcheck disable=SC2086 # The names of the units have no spaces.
+    (cd "$previous/units" && ln $kept "$w/units/")
+    # shellcheck disable=SC2086
+    (cd "$previous/unit_files" && ln $kept "$w/unit_files/")
+}
+
+# Whether both installs have sources of the same names and the same configurations. An
+# import can mean another file as soon as one comes or goes, and a list of sources does not
+# show it. An edited file has a line on both sides here.
+same_names() {
+    comm -3 "$previous/sources" "$w/sources" | tr -d '\t' | cut -c 67- | awk '
+        /[.]config[.]lyr$/ { other = 1 }
+        { sides[$0]++ }
+        END { for (path in sides) if (sides[path] == 1) other = 1; exit other }'
 }
 
 # Take the first programs from the install that has them already, and with the same texts
@@ -219,6 +272,7 @@ reuse_toolchain() {
     if ((same == 3)) && [[ -d $previous/coda ]]; then
         mkdir "$w/coda" && ln "$previous"/coda/* "$w/coda/"
     fi
+    keep_texts
     own_programs
 }
 
@@ -277,18 +331,21 @@ darwin_lyre() {
 # The packer joins the last four of these itself. They are a part of the key. The raw one
 # has modules of the full dialect, and the packer looks at what becomes of them.
 linux_units() {
-    first_units "$w"
-    binder layout | dense > "$w/bind.lyr"
-    first_linker > "$w/link.lyr"
+    local joins=()
+    first_units "$w" & joins+=($!)
+    binder layout | dense > "$w/bind.lyr" & joins+=($!)
+    first_linker > "$w/link.lyr" & joins+=($!)
     join "${api[@]}" .x/{build_steps,workspace,coda_tools}.lyr \
-        .x/{pack,reuse,workers}.lyr > "$w/pack.lyr"
-    join "${api[@]}" .x/{build_steps,workspace,tool_sizes}.lyr > "$w/tool_sizes.lyr"
-    join "${api[@]}" .x/old_installs.lyr > "$w/old_installs.lyr"
-    display > "$w/task_display.lyr"
-    compiler layout_wide "$c/b0_entry.lyr" > "$w/c0_wide.lyr"
-    join coda/lift/lift_main.lyr > "$w/lift.lyr"
-    join coda/graph/optimize_main.lyr > "$w/optimize.lyr"
+        .x/{pack,reuse,workers}.lyr > "$w/pack.lyr" & joins+=($!)
+    join "${api[@]}" .x/{build_steps,workspace,tool_sizes}.lyr \
+        > "$w/tool_sizes.lyr" & joins+=($!)
+    join "${api[@]}" .x/old_installs.lyr > "$w/old_installs.lyr" & joins+=($!)
+    display > "$w/task_display.lyr" & joins+=($!)
+    compiler layout_wide "$c/b0_entry.lyr" > "$w/c0_wide.lyr" & joins+=($!)
+    join coda/lift/lift_main.lyr > "$w/lift.lyr" & joins+=($!)
+    join coda/graph/optimize_main.lyr > "$w/optimize.lyr" & joins+=($!)
     LYREN_JOIN_RAW=1 join coda/targets/x64_linux.files > "$w/x64_linux.lyr"
+    await_joins "${joins[@]}"
 }
 
 linux_make() {
@@ -357,7 +414,7 @@ build_tools() {
 packed=0
 build_tools || packed=$?
 if ((packed == 3)); then
-    rm -r "$w"/{coda,units,workspace-tools}
+    rm -r "$w"/{coda,units,unit_files,workspace-tools}
     [[ $host == Darwin-arm64 ]] || cp "$w/first/filter" "$w/"
     build_tools
 elif ((packed)); then
@@ -370,12 +427,16 @@ step 'Checking lyr tasks'
 "$w/lyr" tasks >/dev/null
 (
     cd "$w"
-    made=("${own[@]}" bind link lyr units/*)
+    made=("${own[@]}" bind link lyr units/* unit_files/*)
     made+=($(find workspace-tools -type f) *.lyr)
     if [[ $host != Darwin-arm64 ]]; then made+=(c0 lower first/*); fi
     if [[ $way == coda ]]; then made+=(coda/*); fi
     "${sum[@]}" "${made[@]}" > outputs
 )
+# If somebody has edited a source while the boot ran, nothing says which text a tool has.
+# So the next boot must not take this install for one of its sources.
+late=$(source_files -newer "$w/host" -exec "${sum[@]}" {} + | grep -vxFf "$w/sources" || true)
+if [[ -n $late ]]; then : > "$w/sources"; fi
 trap - EXIT
 name_install "$w"
 finish "$w"

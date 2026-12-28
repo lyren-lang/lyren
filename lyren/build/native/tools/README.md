@@ -61,7 +61,7 @@ path and the selected child bindings locally.
 The [workspace builder](../../../../.x/workspace.lyr) installs two siblings
 alongside lyr, once per package after staging C0 and the filter lowerer.
 `install_system` makes `lyr-sys` and keeps its generator in the private work area.
-`process_unit` has the source of `lyr-tools`, which `./x boot` sends
+`process_unit` names the file with the source of `lyr-tools`, which `./x boot` sends
 [through Coda](../../../../coda/lift/README.md#processes) and the tests to the
 process linker.
 

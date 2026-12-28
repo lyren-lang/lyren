@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Join the source files of one unit in the given order, as lyr build does.
 #
-#     bash .x/join.sh [--raw] [--tools DIR] FILE... [-- FILE...]
+#     bash .x/join.sh [--raw] [--tools DIR] [--list TO] FILE... [-- FILE...]
 #     bash .x/join.sh [--tools DIR] --files FILE... [-- FILE...]
 #
 # With --files it prints a line for each file of the unit instead, in their order: the
@@ -9,6 +9,10 @@
 # full-dialect modules (used when hashing unit inputs before writer tools exist).
 # With --tools DIR it takes lsp_parse, next_groups, lsp_check, lsp_settle and
 # next_module from DIR to lower full-dialect modules to S0.
+#
+# With --list TO it also writes to the file TO what the text comes from: a line for each
+# source and each list, and the line `full` if it has lowered a module. The text stays the
+# same until one of these files changes, a configuration does, or a source comes or goes.
 #
 # Every file is a module, so a header that names the module closes each file.
 # The files behind -- form the last module together, which stays open. Run this
@@ -161,16 +165,19 @@ fi
 listing=0
 raw=${LYREN_JOIN_RAW:-0}
 tools_dir=""
+list_to=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --files) listing=1; shift ;;
         --raw)   raw=1; shift ;;
         --tools) tools_dir=$2; shift 2 ;;
+        --list)  list_to=$2; shift 2 ;;
         *)       break ;;
     esac
 done
 
-awk -v listing="$listing" -v raw_mode="$raw" -v tools_dir="$tools_dir" '
+awk -v listing="$listing" -v raw_mode="$raw" -v tools_dir="$tools_dir" \
+    -v list_to="$list_to" '
 # The text between the quotes behind the label in a row.
 function field(row, label) {
     if (!match(row, label " := \"[^\"]*\"")) return ""
@@ -354,6 +361,7 @@ function expand(path, list, row, state) {
         given[++givens] = path
         return
     }
+    opened[++lists] = path
     while ((state = (getline row < path)) > 0)
         if (row != "" && row !~ /^\/\//) expand(row, path)
     close(path)
@@ -429,6 +437,17 @@ function is_full(path) {
     return dir_dialect(dir_of(path)) == "full"
 }
 
+# Write what the text of the unit comes from.
+function write_list(i, full) {
+    for (i = 1; i <= lists; i++) print opened[i] > list_to
+    for (i = 1; i <= units; i++) {
+        print unit[i] > list_to
+        if (!raw_mode && is_full(unit[i])) full = 1
+    }
+    if (full) print "full" > list_to
+    close(list_to)
+}
+
 # The configuration of the workspace names the members. The first file that
 # stays open is the one behind --. No module can come between the open files.
 BEGIN {
@@ -457,6 +476,7 @@ BEGIN {
         for (i = 1; i <= units; i++) print unit[i], locate(unit[i]), package
         exit
     }
+    if (list_to != "") write_list()
     for (i = 1; i <= units; i++) ARGV[i] = unit[i]
     ARGC = units + 1
 }
