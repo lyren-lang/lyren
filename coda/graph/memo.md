@@ -114,3 +114,8 @@ boot before it, the 8 tools that
 2.38 s of processor time in `optimize` instead of 2.78 s, on four processors about 0.1 s of
 a boot. The logs of all 58 tools have 250 MB, and a boot in which no tool had changed at all
 would still take 7.0 s in `optimize` instead of 9.3 s.
+
+A target of a workspace would gain more, since most of them are small. After an edit of one
+expression `optimize` took 33 ms instead of 70 for `//formatter:fmt` and 39 instead of 87 for
+`//compiler:check`, where the whole command takes about 120. A first build took 7 to 14 ms
+more. Several targets can be built at once, so they would need a log for each or a lock.
