@@ -1,0 +1,73 @@
+# Requests to the settling filter
+
+[The checker of the next dialect](README.md)
+
+The settling filter reads a checked image, then the tree image, and answers the letter
+in front of them:
+
+| Request | Answer |
+| --- | --- |
+| `C` | `accepted`, or the verdict and its source offset |
+| `W` | The line of `C` and, after a verdict, the [reason](README.md#reasons) for it |
+| `I` | The line of `C` and, after `accepted`, the [values of index parameters](indices.md#reading-the-index-of-a-use) |
+| `J` | The same and the [equations from call arguments](indices.md#reading-the-argument-equations), if the image has marks. With `K` it also shows [which input solved a constraint](indices.md#which-argument-fixed-the-index) |
+| `T` | The line of `C` and, after `accepted`, the type of the declaration `target`, as in `accepted : u8 -> u8 / fail u16` |
+| `E` | What the later stages read, see below |
+
+A type that holds a region, a type parameter that no binder in it makes, two effects
+without an order or anything else without a faithful spelling, see
+[spelling.lyr](spelling.lyr), leaves `accepted` alone, so a line never shows part of a
+type.
+
+## What the later stages read
+
+Request `E` writes, for a unit that `C` accepts, what the reference evaluator reads
+after the tree image and the generator after its table: `LTR9`, the number of `default`
+calls, then each call's node and the name node of the nominal declaration whose unit
+entry it runs, then the node and the type of each numeral that was checked against a
+type or got one from its uses or by default. A local name in this list reads the bound
+numeral at the indicated integer width, and the name of a declaration that
+[varies](fractions.md#declarations-that-vary) its value at that type. A zero ends the
+list. Next comes each product and each numeral that makes a value of the type
+[expected](products.md#expected-records) and the name node of the declaration of that
+type, and a zero, then the argument of each conversion of an integer and the type that
+it has there, and a zero, all as little-endian words. The type is its width, with 65,536
+more for a sign and 262,144 more for a floating one, and 262,166 for a `rational`. A
+numeral of a `fin` or of a fast type has no row.
+
+The next list marks `xs[i]` with a nonliteral index, shifts with a nonliteral count and
+divisions that needed proof. Each index or count is in bounds and each divisor is
+nonzero. It also marks conversions checked at runtime, [`fork`](tasks.lyr) when its task
+may run on a copy of memory, each `p.x` that [moves out of p](rules.md) and each local
+lent to a letter for reading or exclusively, as `x` in `id x` or `some x`. A zero ends
+the list.
+
+Then come fields and elements lent exclusively by type, as `p.y` in `| p -> p.y`
+returning `mut {r} u32`, names that pass on a loan or are lent exclusively to a letter,
+and a zero.
+
+Then comes what each use of a declaration gave its inputs `{n : nat}`, four words each,
+and a zero: where the name of the use starts and the name node of `n`, then the name
+node of an input of the declaration around the use and how often it is taken. One row
+for each such input comes first, and a row with a zero and the number to add ends each
+index.
+
+After the zero come the types that uses gave the type parameters which an [entry
+names](handlers.md#entries-with-parameters), and a zero: where the name of the use
+starts, the name node of the parameter and the type. An array literal whose elements are
+options, results, sums, tuples or of a type with arguments has such a row for their type
+under its own node. So has a `let` without a written type under the name that it binds,
+if its value is of such a type and leaves a part open or ends in arms, and so has a
+`comptime e` of such a type or of an array of them under its own node. `write_type` in
+[answers.lyr](answers.lyr) lists the three words of each part of a type.
+
+Last come the attempts around [several failures](results.md#several-failures), each by
+where it starts and the type of its error, and a zero. Any other unit makes `E` write
+nothing and trap.
+
+```text
+$ printf I | cat - lyren/.x/tests/guards/log.lyr | parse > log.image
+$ printf C | cat - log.image | elaborate > log.checked
+$ printf C | cat - log.checked log.image | settle
+rejected effect@407
+```
