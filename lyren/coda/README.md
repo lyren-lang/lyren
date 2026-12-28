@@ -55,16 +55,17 @@ vecs come from a heap behind the frames and go back to it when their owner ends,
 [requests.lyr](requests.lyr). A literal without holes is start data and takes nothing from
 a heap, so a program can read, compare, log and give it.
 Behind the `P` the input may have an `M` for a program that runs on
-[macOS](host.md#what-a-failed-write-reports), and then one byte from 1 to 64, the
-pages of the memory; without it a program with such a heap has 4096. The drop of a type
+[macOS](host.md#what-a-failed-write-reports) or an `I` for a [command of
+WASI](host.md#in-a-command-of-wasi), and then one byte from 1 to 64, the
+pages of the memory; without it a program with such a heap has 4096, and one for WASI 512.
+The drop of a type
 that holds itself, such as a list of boxes, would call itself for each link and need any
 amount of stack. So a program with such a box or vec refuses, and a library never
 frees one, see [owner_cycles.lyr](owner_cycles.lyr). A program that needs the
 bump heap, which never frees (a recursive sum, an atomic or a closure that escapes), still
 refuses with `unsupported memory@<offset>`, and so does a recursion that is no tail call
 and has a frame: how much room it may take is a question of
-[issue 3575](https://github.com/ubugeeei-prod/lyren/issues/3575). The compiler for WebAssembly has neither `send` nor `stop`, so it
-refuses a `main` that may fail or asks the host.
+[issue 3575](https://github.com/ubugeeei-prod/lyren/issues/3575).
 
 The allocator of flat memory only moves a cursor through 1 MiB and never frees. The
 program traps at the end of that memory, without a word, after 262,143 cells of one
@@ -151,9 +152,11 @@ loan of it. One without an array is a value made at the call, so `add five` is r
 
 ## Lent constants
 
-The first loan of a constant array fills its place in static memory, and a word behind the
-array says so. A loop that reads a table then costs the same for any length. These are the
-retired instructions of 2,000,000 turns with `table[n & k]` on an Apple M5 Pro, for a table of
+A program has an array of numbers as start data, if each one is written as a number.
+[tables.lyr](tables.lyr) puts its bytes among the texts, so a loan is an address and costs
+nothing. For any other constant array, and for all of a library, the first loan fills its
+place in static memory, and a word behind the array says so. A loop that reads a table then
+costs the same for any length. These are the retired instructions of 2,000,000 turns with `table[n & k]` on an Apple M5 Pro, for a table of
 `k + 1` words:
 
 | Words | A fill at each loan | One fill |
@@ -196,7 +199,8 @@ A constant of another type, as a record with an array, is made again at each loa
 | Frame memory, request heap & flat memory (`"memory"`, `"room"`) | Emitted only when needed (zero overhead for pure modules). Program-mode and bump-free modules reserve `[0..4100)` for `rt_err`, `[4160..4800)` for the 640-byte request-allocator and constant-provider header, `[4800..4800+room)` for charge-addressed frames (`enter`/`room`/`leave`, reclaimed before every `return` and `tail`), and `[round_up(4800+room, 64)..pages*65536)` for the `8 * 2^k` request heap. The places of lent constants, a multiple of 64 bytes, stand in front of the request header, which moves up by them with all behind it. In Program mode the static strings start at `4160`, and all behind them moves up by the room of the literals in the source, a multiple of 64; mixed bump-heap Library modules keep the bump heap in `[4..1 MiB)`, the 640-byte request header at `[1 MiB..1049216)`, frames above `1049216`, and the request heap behind the frames, as World mode always does; outside of Program mode static strings make one `"data"` segment from `0` with the initial cursor and the deduplicated 4-byte-aligned records |
 | `+`, `-`, `*`, `&`, `\|`, `^`, `~` | Arithmetic wraps to the declared width. Binary bitwise operations preserve zero or sign extension. `~` flips just the declared bits for unsigned types and the whole word for signed types. See the [width tests](../../tests/compiler/coda/next/README.md). |
 | `checked.{add,sub,mul}`, `overflowing.{add,sub,mul}`, `saturating.{add,sub,mul}` | Exact overflow detection across `u1..u64` and `i1..i64` returning `option t`, `bool`, or clamped `t` |
-| `div`, `mod`, `quot`, `rem` | Unsigned `div_u`/`rem_u`; signed `div_s`/`rem_s` with floor adjustment for `div`/`mod` and narrow `INT_MIN / -1` normalization |
+| `div`, `mod`, `quot`, `rem` | Unsigned `div_u`/`rem_u`; signed `div_s`/`rem_s` with floor adjustment for `div`/`mod` and narrow `INT_MIN / -1` normalization. With a written divisor 2^k, `div` and `mod` of a type with a sign are `shr_s` and `&` |
+| `u64 (u128 a * u128 b >> 64)` with two `u64` | `mul_high_u`. This is the only use of a `u128` so far |
 | `<<`, `>>` | Explicit `lt_u count width` -> `switch` -> `trap` guard on every dynamic count (`rule.md` & `semantics_shift`); literal counts `< width` skip the guard. `>>` fills with the sign bit for a signed type, `shr_s`, and with zeros for others, `shr_u` |
 | `<`, `>`, `<=`, `>=`, `=`, `decide_bool`, `!` | Signed/unsigned integer comparisons and unsigned byte-wise string comparisons (`rt_str_cmp`) in Coda (`i32` `0`/`1`) |
 | `&&`, `\|\|` | Short-circuiting `switch` and join block |
@@ -456,7 +460,8 @@ Static literals need no `rt_str_alloc` or runtime stores. A
     [lane_moves.lyr](lane_moves.lyr) loads, stores and shuffles. [features.lyr](features.lyr)
     lowers the [tests for a processor](#features-of-the-processor).
 22. [ops.lyr](ops.lyr) lowers arithmetic, bitwise, shift (with guards), division,
-    comparison, logical and checked conversion operations.
+    comparison, logical and checked conversion operations. [products.lyr](products.lyr) has
+    the upper half of a product and the division by a power of two.
 23. [bounded.lyr](bounded.lyr) lowers `checked`/`overflowing`/`saturating` arithmetic
     and plain-literal `log "..."`.
 24. [adts.lyr](adts.lyr) lowers zero fillers, options, results, sums, records

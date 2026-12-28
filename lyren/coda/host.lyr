@@ -3,10 +3,16 @@
 // them, and host.md says what they promise.
 //
 // A Linux program writes with `send`. On macOS that tells no reason for a failure, so an
-// 'M' in the request asks for calls of the library of C there, as in coda/lift.
+// 'M' in the request asks for calls of the library of C there, as in coda/lift. An 'I' asks
+// for a command of WASI, which has `send` too but only little memory, and whose host ends
+// it when `main` returns.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, size)
+
+let target_mac    := 1
+
+let target_wasi   := 2
 
 let host_rt_exit  := 19
 
@@ -167,7 +173,7 @@ let host_emit_send : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 
     )
 
 let host_on_mac : bytes -> bool :=
-  | o -> 0 < load_word o out_mac_off
+  | o -> load_word o out_target_off = target_mac
 
 // Lower the call that stands for an operation of the host, see operations.lyr of the
 // parse filter. An operation answers an error as a value, so none can fail.
@@ -215,8 +221,27 @@ let host_bit : u32 -> u32 :=
 
 // End the exported `main : () -> ()` with the status of an `exit`: `tag` is 0 for
 // `success`, and any other one is `failure code`. The service `rt_exit` writes the output
-// that waits.
-let host_emit_exit : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+// that waits. None waits in a command of WASI, and one that returns has success.
+let host_emit_exit : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e o f tag code at -> match host_on_wasi o with
+    | false -> host_emit_service_exit e f tag code at
+    | true  -> (
+      let ok_blk   := ir_new_block e f 0 0 at;
+      let fail_blk := ir_new_block e f 0 0 at;
+      let cstart   := ir_case_start f;
+      let _        := ir_push_case e f 0 ok_blk 0 0 at;
+      let _        := ir_end_switch f tag cstart 1 fail_blk 0 0;
+      let _        := ir_enter_block f fail_blk;
+      let _        := emit_stop e f code at;
+      let _        := ir_end_trap f;
+      let _        := ir_enter_block f ok_blk;
+      ir_end_return f 0 0
+    )
+
+let host_on_wasi : bytes -> bool :=
+  | o -> load_word o out_target_off = target_wasi
+
+let host_emit_service_exit : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | e f tag code at -> (
     let ok_blk   := ir_new_block e f 0 0 at;
     let fail_blk := ir_new_block e f 0 0 at;
@@ -236,4 +261,35 @@ let host_emit_exit : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let status   := ir_blk_args_vstart f end_blk;
     let _        := emit_rt_call e f host_rt_exit status at;
     ir_end_return f 0 0
+  )
+
+// rt_str_raw for WASI: send the bytes of the text. The host may take a part of them, and
+// then the rest follows. If it takes nothing, the program traps as `write` does.
+let coda_emit_rt_str_sent : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let s     := ir_begin_rt e f 1 coda_i32 0 0;
+    let zero  := emit_const32 e f 0 0;
+    let start := emit_binary e f op_add s     (emit_const32 e f 4 0) 0;
+    let stop  := emit_binary e f op_add start (emit_load32  e f s 0) 0;
+    let loop  := ir_new_i32_block e f 1;
+    let some  := ir_new_block e f 0 0 0;
+    let next  := ir_new_block e f 0 0 0;
+    let lost  := ir_new_block e f 0 0 0;
+    let done  := ir_new_block e f 0 0 0;
+    let _     := ir_end_jump f loop (ir_vlist_push e f start 0) 1;
+    let _     := ir_enter_block     f loop;
+    let addr  := ir_blk_args_vstart f loop;
+    let left  := emit_binary e f op_sub stop addr 0;
+    let _     := host_when e f left some done;
+    let _     := ir_enter_block f some;
+    let taken := emit_send e f (emit_const32 e f 1 0) addr left 0;
+    let _     := host_when e f (emit_binary e f op_lt_s zero taken 0) next lost;
+    let _     := ir_enter_block f next;
+    let rest  := emit_binary e f op_add addr taken 0;
+    let _     := ir_end_jump f loop (ir_vlist_push e f rest 0) 1;
+    let _     := ir_enter_block f lost;
+    let _     := ir_end_trap f;
+    let _     := ir_enter_block f done;
+    let _     := ir_end_return f 0 0;
+    ir_add_rt_func b e o f "rt_str_raw"
   )

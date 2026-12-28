@@ -226,6 +226,7 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
    natively, and compared with `//coda/graph:evaluate`.
 4. Every program in [entry_programs.txt](entry_programs.txt),
    [entry_array_programs.txt](entry_array_programs.txt),
+   [entry_number_programs.txt](entry_number_programs.txt),
    [entry_lane_programs.txt](entry_lane_programs.txt),
    [text_programs.txt](text_programs.txt),
    [joined_programs.txt](joined_programs.txt),
@@ -246,9 +247,17 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
    entries lowered through the F0 `["start", "exit"]` import, arrays in results and in
    failures, uncaught
    prelude/user failures (`main failed with ...\n` via `send` on stream 2 and
-   `stop 1`, which WebAssembly lacks), layouts, and frames with cells, arrays, `mut`
+   `stop 1`), layouts, and frames with cells, arrays, `mut`
    places and closures, and boxes, vecs and providers with their drops: at the end of a
    scope, by a new value, by a move in one arm only and by a failure.
+   Each source is also lowered for WASI, request `PI`, and its command writes the same in
+   the engine of the [Wasm suite](../../wasm/README.md). That one has 32 pages, knows no
+   status, takes nothing for the error output and has no vectors, so programs with those
+   end there. [host_programs.lyr](host_programs.lyr) names the two that ask for more.
+   In [entry_number_programs.txt](entry_number_programs.txt) `floor_powers` divides the
+   least and the largest numbers with a sign by powers of two and by other divisors,
+   `high_products` has the upper halves of products, and the arrays of `constant_numbers`
+   are start data in the bytes of each type.
    In [request_programs.txt](request_programs.txt) `default_order` logs the order of
    written values and defaults, and `req_default_drops` fails between two defaults.
    `req_ended_part_drops` ends a block behind boxes in tuples, records, arrays,

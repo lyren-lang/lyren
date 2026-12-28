@@ -20,21 +20,25 @@ let missing_entry := 14
 let missing_memory := 15
 
 // The first byte tells the mode: 'P' (80) enters Program mode. An 'M' (77) behind it
-// says that the program is for macOS, see host.lyr, and then a page-count byte 1..64 can
-// stand before the LCM4 header. 'W' (87) enters World mode, and any other byte begins a
-// marked image directly (Library mode).
+// says that the program is for macOS and an 'I' (73) that it is for WASI, see host.lyr, and
+// then a page-count byte 1..64 can stand before the LCM4 header. 'W' (87) enters World mode,
+// and any other byte begins a marked image directly (Library mode).
 let coda_load_input : bytes -> bytes -> bytes -> (u32, u32) :=
   | b e o -> (
     let first := read 0;
     match first with
       | 80 -> match read 0 with
-        | 77   -> (
-          let _ := store_word o out_mac_off 1;
-          (mode_program, coda_load_paged b e o (read 0))
-        )
+        | 77   -> coda_load_for b e o target_mac
+        | 73   -> coda_load_for b e o target_wasi
         | next -> (mode_program, coda_load_paged b e o next)
       | 87 -> (mode_world, load_marked b e)
       | _  -> (mode_library, coda_load_marked_from b e first)
+  )
+
+let coda_load_for : bytes -> bytes -> bytes -> u32 -> (u32, u32) :=
+  | b e o target -> (
+    let _ := store_word o out_target_off target;
+    (mode_program, coda_load_paged b e o (read 0))
   )
 
 let coda_load_paged : bytes -> bytes -> bytes -> u32 -> u32 :=
@@ -244,8 +248,8 @@ let coda_emit_program_tail :
     let _       := ir_enter_block f blk;
     let _       := fr_begin_func e f fr_prog_main_id 0 0 false at;
     let _       := match fc with
-      | 0 -> coda_emit_prog_pure b e f main_idx res_ty is_exit at
-      | _ -> coda_emit_prog_fail b e f main_idx res_ty fc is_exit at;
+      | 0 -> coda_emit_prog_pure b e o f main_idx res_ty is_exit at
+      | _ -> coda_emit_prog_fail b e o f main_idx res_ty fc is_exit at;
     let _ := match elaborate_failed e with
       | true  -> 0
       | false -> fr_finalize_func e f fr_prog_main_id at;
@@ -274,14 +278,15 @@ let coda_says_status : bytes -> bytes -> u32 -> bool :=
       | _  -> false
   )
 
-let coda_emit_prog_pure : bytes -> bytes -> bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
-  | b e f main_idx res_ty is_exit at -> (
+let coda_emit_prog_pure :
+  bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b e o f main_idx res_ty is_exit at -> (
     let rc := coda_flat_count e f res_ty at;
     let (in_s, in_c) := coda_main_inputs e f res_ty 0 at;
     let v0 := emit_call e f main_idx in_s in_c rc at;
     let vl := ir_vlist_start f;
     let _  := ir_vlist_push_seq e f v0 rc at;
-    coda_emit_prog_ok b e f res_ty vl is_exit at
+    coda_emit_prog_ok b e o f res_ty vl is_exit at
   )
 
 // What the result or a failure holds in the frame is written into room that the
@@ -296,8 +301,8 @@ let coda_main_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   )
 
 let coda_emit_prog_fail :
-  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
-  | b e f main_idx res_ty fc is_exit at -> (
+  bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b e o f main_idx res_ty fc is_exit at -> (
     let (cs, cn)   := eff_row_cols e f res_ty eff_fn_row_base fc at;
     let (in_s, in_c) := coda_main_inputs e f res_ty fc at;
     let v0     := emit_call e f main_idx in_s in_c (1 + cn) at;
@@ -311,7 +316,7 @@ let coda_emit_prog_fail :
     let _      := store_word f ir_scratch_top_off base;
     let _      := ir_enter_block f ok_blk;
     let (ok_vl, _) := eff_unpack_cols e f res_ty (v0 + 1) cs cn at;
-    coda_emit_prog_ok b e f res_ty ok_vl is_exit at
+    coda_emit_prog_ok b e o f res_ty ok_vl is_exit at
   )
 
 let coda_emit_prog_fail_arms :
@@ -332,9 +337,10 @@ let coda_emit_prog_fail_arms :
       coda_emit_prog_fail_arms b e f base (i + 1) fc col_v cs cn at
     )
 
-let coda_emit_prog_ok : bytes -> bytes -> bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
-  | b e f res_ty vl is_exit at -> match is_exit with
-      | true  -> host_emit_exit e f (ir_vlist_at f vl) (ir_vlist_at f (vl + 1)) at
+let coda_emit_prog_ok :
+  bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b e o f res_ty vl is_exit at -> match is_exit with
+      | true  -> host_emit_exit e o f (ir_vlist_at f vl) (ir_vlist_at f (vl + 1)) at
       | false -> (
         let _ := coda_print_write_text e f false "value " 0 at;
         let _ := coda_emit_print_val b e f res_ty vl false false at;

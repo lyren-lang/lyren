@@ -26,7 +26,12 @@ let run_host_program : bytes -> bytes -> u32 :=
     let _ := require (same (load err) (stated_lines source 33))
       (append_bytes "wrong error output of " name);
     let status := stated_lines source 63;
-    require (code = number_from status 0 0) (append_bytes "wrong status of " name)
+    let _      := require (code = number_from status 0 0)
+      (append_bytes "wrong status of " name);
+    // The engine takes nothing for the error output.
+    match size line - space + size (load err) with
+      | 0 -> load out |> wasi_entry dir src name
+      | _ -> 0
   )
 
 // Lower a source with next_coda, verify it, and return the path of the module. The first
@@ -46,30 +51,52 @@ let made_entry : bytes -> bytes -> bytes -> bytes -> bytes :=
 let verified : bytes -> bytes -> u32 :=
   | dir module -> observe_file dir (append_bytes dir "check") module 0 ""
 
-// Take a module through the passes to a program for this host, and to one for WASI if that
-// has all that it needs. Return the path of the first one.
+// Take a module through the passes to a program for this host, whose path is the answer. The
+// compiler for WASI takes each of these modules, too.
 let native_entry : bytes -> bytes -> bytes :=
   | dir module -> (
     let _   := optimized dir "optimize" "all" module "entry-opt.cw";
     let opt := append_bytes dir "entry-opt.cw";
     let _   := verified dir opt;
-    let _   := entry_for_wasi dir opt;
+    let _   := run dir (append_bytes dir "wasi") opt (append_bytes dir "entry.wasm") 0;
     let exe := append_bytes dir "entry-bin";
     let _   := for_host dir "coda-emit" (append_bytes dir "entry-pair") opt
       |> native_program dir exe;
     exe
   )
 
-// WebAssembly has no `send` and no `stop`, so a program that writes to the error output or
-// asks the host to write runs in native code only.
-let entry_for_wasi : bytes -> bytes -> u32 :=
-  | dir opt -> (
-    let text := text_of dir opt;
+// Lower the source for WASI and run it in the engine of the Wasm suite. It writes what the
+// native program does, in fewer and longer pieces. The engine knows no status and has 32
+// pages at most, which is what the space behind the I asks for. It has no vectors.
+let wasi_entry : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | dir src name wrote -> (
+    let module := made_entry dir src "PI " name;
+    let _      := optimized dir "optimize" "small" module "entry-small.cw";
+    let small  := append_bytes dir "entry-small.cw";
+    let _      := verified dir small;
+    let _ := run dir (append_bytes dir "wasi") small (append_bytes dir "case.wasm") 0;
+    let answer := match size wrote with
+      | 0 -> "return\n"
+      | _ -> append_bytes wrote "\nreturn\n";
     match true with
-      | _ when has_part text "\n    stop " 0 -> 0
-      | _ when has_part text " := send " 0   -> 0
-      | _ -> run dir (append_bytes dir "wasi") opt (append_bytes dir "entry.wasm") 0
+      | _ when beyond_engine name               -> 0
+      | _ when text_of dir small |> has_vectors -> 0
+      | _ -> append_bytes "the program for WASI disagrees: " name
+        |> require (same (engine_answer dir "0 _start") answer)
   )
+
+// One runs longer than the budget of the engine, and one asks for its arguments, which the
+// engine does not have.
+let beyond_engine : bytes -> bool :=
+  | name -> match same name "clause_loops" with
+    | true  -> true
+    | false -> same name "host_no_arguments"
+
+let has_vectors : bytes -> bool :=
+  | text -> match true with
+    | _ when has_part text "ld128 " 0 -> true
+    | _ when has_part text "splat." 0 -> true
+    | _                               -> has_part text "v128" 0
 
 // The words of a line from a space on, as the arguments of a program. "" is an empty one,
 // and a circumflex stands for the octet 255, which no text has.

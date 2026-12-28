@@ -69,9 +69,21 @@ that asks again takes no room, and no text of an argument ever goes back.
 | It is no UTF-8 | `An argument is not text`, status 1 |
 | The 128 pages are full | `Not completed: the text space is full`, status 3. Linux passes 6 MiB at most and macOS 1 MiB, so this does not happen there |
 
-The lowerers for the six Linux processors and for macOS have these services and `send`.
-`compile_wasi` has the services and no `send`, so it answers `unsupported instruction`. All
-others answer `unsupported imports` for arguments.
+The lowerers for the six Linux processors and for macOS have these services and `send`, and
+so has `compile_wasi`. All others answer `unsupported imports` for arguments, also
+`compile_component`.
+
+## In a command of WASI
+
+An `I` behind the `P` of the request asks for a module that becomes a [command of
+WASI](../build/wasm.md#the-full-dialect). It differs in what the host does:
+
+- Each `write` is a call of the host there, and nothing waits for more. So the text of a
+  `println` goes out with one `send`.
+- `main` returns for `success`, and `stop` ends the program for a failure. The service `exit`
+  would ask for a page of memory in Preview 1, and a component has none.
+- The memory has 512 pages in place of 4,096. A module takes them all when it starts, and
+  Node.js 22 ends without a word once it compiles a module with 1,024 or more for speed.
 
 ## The error output
 
