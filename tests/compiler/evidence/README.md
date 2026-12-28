@@ -475,6 +475,7 @@ last line:
 | `reject/primes` | E38 at a prime below each number |
 | `reject/pigeonhole` | E38 at two numbers with one image under a function between sets that may have the same size |
 | `reject/irrational` | E38 at √2 without the condition that the denominator is at least 1 |
+| `reject/chinese` | E38 at a number with two given remainders for divisors that may have a common factor |
 | `reject/factors` | E38 at a permutation of any two lists with one product, whose numbers need not be prime |
 | `reject/fermat` | E38 at a ^ p = a modulo p for a p that is at least 2 but need not be prime |
 | `reject/propositions` | E38 at `refl` for any two paths with the same ends |

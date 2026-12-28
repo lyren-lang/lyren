@@ -11,6 +11,7 @@ no translations. A comment gives the name in Lean where there is one.
 | [primes.lyr](primes.lyr) | numbers.lyr | Above every number stands a prime |
 | [pigeonhole.lyr](pigeonhole.lyr) | primes.lyr | A function from the numbers below n to those below m takes two of them to the same one if `m < n` (pigeonhole principle), so these sets are equal only if `m = n` |
 | [irrational.lyr](irrational.lyr) | primes.lyr | A prime that divides a product divides a factor (Euclid), so the square of a fraction is no prime and √2 is irrational |
+| [chinese.lyr](chinese.lyr) | irrational.lyr, pigeonhole.lyr | A one-to-one function from a finite set to itself reaches each element, so there is one number below `m * n` for any two remainders of `m` and `n` without a common factor (Chinese remainder theorem) |
 | [factors.lyr](factors.lyr) | irrational.lyr | Each number above 0 is the product of a list of primes, and any two such lists are permutations of each other |
 | [fermat.lyr](fermat.lyr) | irrational.lyr | A prime p divides `a ^ p - a`, and `a ^ (p - 1) - 1` if it does not divide a (Fermat), by the binomial theorem for `(a + 1) ^ n` |
 | [propositions.lyr](propositions.lyr) | path.lyr | A proposition is a set, and two that follow from each other are equal |
