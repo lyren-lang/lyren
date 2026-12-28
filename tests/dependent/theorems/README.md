@@ -9,6 +9,7 @@ no translations. A comment gives the name in Lean where there is one.
 | [logic.lyr](logic.lyr) | path.lyr | Functions with equal values are equal, and no map from a type reaches each of its sets (Cantor) |
 | [group.lyr](group.lyr) | path.lyr | Laws of a group in any universe, up to `(a * b)⁻¹ = b⁻¹ * a⁻¹` |
 | [primes.lyr](primes.lyr) | numbers.lyr | Above every number stands a prime |
+| [irrational.lyr](irrational.lyr) | primes.lyr | A prime that divides a product divides a factor (Euclid), so the square of a fraction is no prime and √2 is irrational |
 | [propositions.lyr](propositions.lyr) | path.lyr | A proposition is a set, and two that follow from each other are equal |
 | [excluded_middle.lyr](excluded_middle.lyr) | propositions.lyr | Proof by contradiction, with excluded middle as an input |
 | [small.lyr](small.lyr) | excluded_middle.lyr | With that input, each proposition of `type 1` has an equivalent one in `type 0` |
@@ -31,6 +32,8 @@ puts a false claim from [reject](reject/), which must fail in its last line.
 
 - **Propositions.** There is no `Prop`. A proposition is a type with `is_prop`, and two
   proofs of it are equal by a path, not by conversion.
+- **Irrational roots.** irrational.lyr has no real or rational numbers. It says of all `m`
+  and `n` with `1 ≤ n` that `m * m` is not `p * (n * n)` for a prime `p`.
 - **Universes.** A statement about all sets of a type lives one universe above them. Take
   a family with an index where that is enough, or excluded middle as in small.lyr.
 - **Axioms.** There are none. A classical theorem takes `excluded_middle u` as an input,

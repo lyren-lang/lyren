@@ -473,10 +473,12 @@ last line:
 | `reject/logic` | E38 at a path between functions that agree at one input |
 | `reject/group` | E38 at the law of an inverse with its factors in the same order |
 | `reject/primes` | E38 at a prime below each number |
+| `reject/irrational` | E38 at √2 without the condition that the denominator is at least 1 |
 | `reject/propositions` | E38 at `refl` for any two paths with the same ends |
 | `reject/excluded_middle` | E38 at a proof by contradiction for a type that is no proposition |
 | `reject/small` | E38 at the intersection of a set of sets in the universe of these sets |
 | `reject/quotient` | E38 at `refl` for the classes of two related elements |
+| `reject/trees` | E38 at `refl` for the claim that each map leaves a tree as it is |
 | `reject/lift` | E37 at the proof that the identity respects every relation |
 
 ## Scheduling a stack program
