@@ -209,7 +209,7 @@ An exported function has an [entry](entry.lyr) with the type
 
 | Answer | Meaning |
 | --- | --- |
-| 0 | The function returned, and its results are written with zeros above an i32 or an f32. A [float](#floats) is its bits |
+| 0 | The function returned, and its results are written with zeros above an i32 or an f32. A [float](#floats-and-vectors) is its bits |
 | 1 | The function reached a trap |
 | 2 | A call found no room, since the stack may grow by 256 KiB. The interpreter calls this `inconclusive room`, not a trap |
 

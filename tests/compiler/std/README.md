@@ -21,5 +21,5 @@ prints has to be the [tables](../../../lyren/std/next/text/normal/forms.lyr) of
 other modules have suites in the `.config.lyr` of their package, which
 `./x std_tests` runs.
 
-Run the suite alone as the [native replay](../native/README.md#run-one-suite)
+Run the suite alone as the [native replay](../native/README.md#run-one-suite-again)
 describes.

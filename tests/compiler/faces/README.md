@@ -5,7 +5,7 @@ of the cubical core. [replay.lyr](replay.lyr) builds the three programs below, w
 are modules of the checker's package and import `arena.lyr`, `faces.lyr` and
 `systems.lyr`. Nothing else of the checker takes part.
 
-Run the suite alone as the [native replay](../native/README.md#run-one-suite)
+Run the suite alone as the [native replay](../native/README.md#run-one-suite-again)
 describes. Its directory needs `c3` and `compact` of suite 0.
 
 ## Rows

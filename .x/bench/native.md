@@ -29,7 +29,7 @@ fractions.
 ## One NaN by the processor · 2026-12-27
 
 On aarch64 a comparison of each result with itself and a choice followed every operation,
-to give a NaN the bits of the format. A [bit of its mode](../../coda/arch/aarch64/README.md#floats)
+to give a NaN the bits of the format. A [bit of its mode](../../coda/arch/aarch64/README.md#floats-and-vectors)
 now does that, so three instructions remain of eight. The least of 5 runs, in millions of
 instructions and of cycles:
 
