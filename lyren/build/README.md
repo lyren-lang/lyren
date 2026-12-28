@@ -259,6 +259,7 @@ program ordinary local process permissions. The first step of the plan that
 fails ends it with status 1. After a failure only steps before it in the plan
 still start, so N does not change which failure is reported. lyr waits for
 those after it that already run, but they are not in the report.
+[`lyr ci`](../ci/README.md) starts the likely failures first and stops the rest.
 The fmt command prints [formatted text](../fmt/README.md) to standard output, in
 the [dialect](next.md#dialects) of the package. `--blocks` writes the sequences of S0 in [blocks](../fmt/blocks.md). With `--write` it lays files
 out in place, and `--check` fails if one would change.

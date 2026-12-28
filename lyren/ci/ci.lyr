@@ -1,0 +1,323 @@
+let env.memory := 15
+
+// The filter of lyr ci. Its first byte says what the driver asks for:
+//
+//     O    In which order do the steps of a task start? The plan of the task follows,
+//          as the filter tasks gives it for !NAME, then an empty line and the history.
+//          The answer has a line for each step: its chain, a space and its chance.
+//     L    What does a log teach? The history follows, then an empty line and the log.
+//          The answer is the new history.
+//
+// The history is the text of lyr.ci, see history.lyr. A chain is the time from the
+// start of a step until the last one that waits for it can end, in milliseconds. A
+// chance is how likely a failure is by the second that a step takes, of this step or of
+// the best one that waits for it.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+let env.s0.mem.(alloc, bytes, get, get4, put, put4, size)
+let env.std.cmp.(equal, greater, larger, less, same, texts)
+let env.std.io.input
+let env.std.io.print
+let env.std.text.copy.(slice, take)
+let env.std.text.find
+let env.std.text.scan
+let env.package.history
+
+let main : u32 -> u32 :=
+  | _ -> (
+    let region := alloc 65536;
+    match read 0 with
+      | 76 -> learn region
+      | 79 -> order region
+      | _  -> refuse "Malformed request."
+  )
+
+let refuse : bytes -> u32 :=
+  | reason -> (
+    let _ := print.text reason;
+    write 256
+  )
+
+let learn : bytes -> u32 :=
+  | region -> (
+    let rows := history_text region 0 10 |> read_rows;
+    let _    := print.text heading;
+    let _    := print.text advice;
+    show_rows (read_log region rows)
+  )
+
+let heading : bytes := (
+  "# What CI has shown: a task, its milliseconds, its failures in a million runs.\n"
+)
+
+let advice : bytes := "# Renew it with lyr ci --learn LOG...\n"
+
+// What stands in front of an empty line, or in front of the end of the input.
+let history_text : bytes -> u32 -> u32 -> bytes :=
+  | region at before -> (
+    let byte := read 0;
+    match byte with
+      | 4294967295          -> take at region
+      | 10 when before = 10 -> take at region
+      | _ when at = size region -> (
+        let _ := refuse "lyr.ci is too long.";
+        region
+      )
+      | _ -> (
+        let _ := put (region, at, byte);
+        history_text region (at + 1) byte
+      )
+  )
+
+let row := new (name : bytes, time : u32, rate : u32)
+
+let read_rows : bytes -> [row] :=
+  | text -> match history.wrong_line text with
+    | 0 -> rows_from text 0
+    | n -> (
+      let _ := print.text    "Expected NAME, MILLISECONDS and RATE with tabs in line ";
+      let _ := print.decimal n;
+      let _ := refuse ".";
+      []
+    )
+
+let rows_from : bytes -> u32 -> [row] :=
+  | text at -> match true with
+    | _ when at = size text      -> []
+    | _ when get (text, at) = 35 -> rows_from text (scan.next_line text at)
+    | _ -> (
+      let name := slice at (scan.until 9 text at) text;
+      let (time, rate) := history.known text name;
+      [row (name := name, time := time, rate := rate),
+       ..rows_from text (scan.next_line text at)]
+    )
+
+let show_rows : [row] -> u32 :=
+  | rows -> match rows with
+    | [] -> 0
+    | [first, ..rest] -> (
+      let row (name := name, time := time, rate := rate) := first;
+      let _ := print.text name;
+      let _ := write 9;
+      let _ := print.decimal time;
+      let _ := write 9;
+      let _ := print.decimal rate;
+      let _ := write 10;
+      show_rows rest
+    )
+
+let read_log : bytes -> [row] -> [row] :=
+  | region rows -> match input.next_line region with
+    | input.line n -> read_log region (taught region n rows)
+    | input.rest n -> taught region n rows
+    | input.long _ -> (
+      let _ := skip_line 0;
+      read_log region rows
+    )
+
+let skip_line : u32 -> u32 :=
+  | _ -> match read 0 with
+    | 10         -> 0
+    | 4294967295 -> 0
+    | _          -> skip_line 0
+
+// A line says "  Passed  NAME in 812 ms" or "  Failed  NAME in 25 ms". CI may put the
+// time in front of it. What stands in the region behind the line is that of an older
+// one.
+let taught : bytes -> u32 -> [row] -> [row] :=
+  | region n rows -> (
+    let at   := said_at region n;
+    let said := slice (at + size passed_mark) n region;
+    match true with
+      | _ when n < at + 10 -> rows
+      | _ when find.is_at passed_mark region at -> moved_by true  said rows
+      | _ when find.is_at failed_mark region at -> moved_by false said rows
+      | _                                       -> rows
+  )
+
+let passed_mark : bytes := "  Passed  "
+
+let failed_mark : bytes := "  Failed  "
+
+// The index behind a time such as 2026-12-28T12:00:01.0000001Z and a space, or 0.
+let said_at : bytes -> u32 -> u32 :=
+  | region n -> (
+    let zone := scan.until 90 region 0;
+    match true with
+      | _ when 40 < zone    -> 0
+      | _ when n < zone + 2 -> 0
+      | _ when get (region, zone + 1) = 32 -> match get (region, 0) - 48 < 10 with
+        | true  -> zone + 2
+        | false -> 0
+      | _                                  -> 0
+  )
+
+// A log is a text of the branch that CI ran, so a line that does not fit says nothing.
+let moved_by : bool -> bytes -> [row] -> [row] :=
+  | passed said rows -> match find.last " in " said with
+    | find.missing  -> rows
+    | find.found at -> (
+      let name := take at said;
+      let time := milliseconds said (at + 4);
+      match true with
+        | _ when time = history.number_limit -> rows
+        | _ when can_be_name name            -> moved_in rows name passed time
+        | _                                  -> rows
+    )
+
+let milliseconds : bytes -> u32 -> u32 :=
+  | said at -> (
+    let (time, end) := history.number_at said at 0;
+    match true with
+      | _ when end = at -> history.number_limit
+      | _ when find.is_slice " ms" said end (size said) -> time
+      | _                                               -> history.number_limit
+  )
+
+let can_be_name : bytes -> bool :=
+  | name -> match true with
+    | _ when size name = 0      -> false
+    | _ when get (name, 0) = 35 -> false
+    | _                         -> scan.until 9 name 0 = size name
+
+// The rows stay in the order of the names, so a change of one is a change of one line.
+let moved_in : [row] -> bytes -> bool -> u32 -> [row] :=
+  | rows name passed time -> match rows with
+    | [] -> [first_row name passed time]
+    | [one, ..rest] -> (
+      let row (name := other, ..) := one;
+      match texts name other with
+        | equal   -> [moved one passed time, ..rest]
+        | less    -> [first_row name passed time, ..rows]
+        | greater -> [one, ..moved_in rest name passed time]
+    )
+
+let first_row : bytes -> bool -> u32 -> row :=
+  | name passed time -> (
+    let start := row (name := name, time := time, rate := history.unknown_rate);
+    moved start passed time
+  )
+
+// Go a quarter of the way to the new time and a 32nd of the way to the new outcome, so
+// the last 32 runs count about as much as all before them. A task that fails ends
+// early, which says nothing about its time. No task is sure to pass: a pass counts as a
+// thousandth of a failure.
+let moved : row -> bool -> u32 -> row :=
+  | one passed time -> (
+    let row (name := name, time := old, rate := rate) := one;
+    match passed with
+      | true  -> row (
+        name := name,
+        time := (3 * old + time) / 4,
+        rate := (31 * rate + 1000) / 32,
+      )
+      | false ->
+        row (name := name, time := old, rate := (31 * rate + 1000000) / 32)
+  )
+
+// The steps from the last one to the first. A step names those that it waits for, all
+// of which stand before it.
+let step := new (name : bytes, works : bool, waits_for : [bytes])
+
+let order : bytes -> u32 :=
+  | region -> (
+    let steps   := read_steps region [];
+    let text    := history_text region 0 10;
+    let _       := read_rows text;
+    let count   := length_of steps 0;
+    let chains  := alloc (4 * count);
+    let chances := alloc (4 * count);
+    let _       := weigh text steps count chains chances;
+    show_order chains chances 0
+  )
+
+let read_steps : bytes -> [step] -> [step] :=
+  | region steps -> match input.next_line region with
+    | input.rest _ -> steps
+    | input.long _ -> (
+      let _ := refuse "A line of the plan is too long.";
+      steps
+    )
+    | input.line n -> match n with
+      | 0 -> steps
+      | _ -> with_plan_line (take n region) steps |> read_steps region
+
+let with_plan_line : bytes -> [step] -> [step] :=
+  | line steps -> match get (line, 0) with
+    | 9 -> match steps with
+      | [] -> steps
+      | [last, ..before] -> (
+        let step (name := name, works := works, waits_for := others) := last;
+        let more := [slice 1 (size line) line, ..others];
+        [step (name := name, works := works, waits_for := more), ..before]
+      )
+    | _ -> (
+      let end    := scan.until 9 line 0;
+      let action := slice (end + 1) (scan.until 9 line (end + 1)) line;
+      let works  := match same action "group" with
+        | true  -> false
+        | false -> true;
+      [step (name := take end line, works := works, waits_for := []), ..steps]
+    )
+
+let length_of : [step] -> u32 -> u32 :=
+  | steps n -> match steps with
+    | []          -> n
+    | [_, ..rest] -> length_of rest (n + 1)
+
+// By the time a step is reached, all that wait for it have told it their numbers.
+let weigh : bytes -> [step] -> u32 -> bytes -> bytes -> u32 :=
+  | text steps count chains chances -> match steps with
+    | [] -> 0
+    | [last, ..before] -> (
+      let step (name := name, works := works, waits_for := others) := last;
+      let at := 4 * (count - 1);
+      let (time, rate) := match works with
+        | true  -> history.known text name
+        | false -> (0, 0);
+      let chain  := get4 (chains, at) + time;
+      let _      := put4 (chains, at, chain);
+      let chance := larger (get4 (chances, at)) (history.chance time rate);
+      let _      := put4 (chances, at, chance);
+      let _      := tell others before (count - 1) (chains, chain) (chances, chance);
+      weigh text before (count - 1) chains chances
+    )
+
+let tell : [bytes] -> [step] -> u32 -> (bytes, u32) -> (bytes, u32) -> u32 :=
+  | others before count chain chance -> match others with
+    | [] -> 0
+    | [name, ..rest] -> (
+      let _ := match place_of name before count with
+        | 0 -> 0
+        | n -> (
+          let _ := raise chain (4 * (n - 1));
+          raise chance (4 * (n - 1))
+        );
+      tell rest before count chain chance
+    )
+
+// The number of the step with this name, from 1 on, or 0.
+let place_of : bytes -> [step] -> u32 -> u32 :=
+  | name steps count -> match steps with
+    | [] -> 0
+    | [last, ..before] -> (
+      let step (name := other, ..) := last;
+      match same name other with
+        | true  -> count
+        | false -> place_of name before (count - 1)
+    )
+
+let raise : (bytes, u32) -> u32 -> u32 :=
+  | (numbers, n) at -> put4 (numbers, at, larger (get4 (numbers, at)) n)
+
+let show_order : bytes -> bytes -> u32 -> u32 :=
+  | chains chances at -> match at = size chains with
+    | true  -> 0
+    | false -> (
+      let _ := print.decimal (get4 (chains, at));
+      let _ := write 32;
+      let _ := print.decimal (get4 (chances, at));
+      let _ := write 10;
+      show_order chains chances (at + 4)
+    )

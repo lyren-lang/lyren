@@ -51,16 +51,17 @@ let changed_suite := (
   | in_program u32
 )
 
-// What the lanes do with each target. A build needs the directory, the root
-// source and the profile of its command. The steps of lyr run (steps.lyr) wait
-// for each other. A manifest only gives its rows (module_lanes.lyr). A lint task
-// checks groups of files (lint_groups.lyr), and lyr fmt lays out groups of
-// files with one filter (command.lyr beside the formatters). A suite under
-// lyr test --mutate runs again for each change of the code (mutation.lyr).
+// What the lanes do with each target. A build needs the directory, the root source and
+// the profile of its command. The steps of lyr run (steps.lyr) wait for each other, and
+// the last word says whether both streams of a step go to one file. A manifest only
+// gives its rows (module_lanes.lyr). A lint task checks groups of files
+// (lint_groups.lyr), and lyr fmt lays out groups of files with one filter (command.lyr
+// beside the formatters). A suite under lyr test --mutate runs again for each change of
+// the code (mutation.lyr).
 let lane_work := (
   | tests     test_mode
   | builds    (planning, u32, u32)
-  | steps     (step_list, worker_pool)
+  | steps     (step_list, worker_pool, bool)
   | manifests module_queue
   | groups    file_groups
   | layouts   formatters
@@ -86,20 +87,32 @@ let lane_growth : u32 := 33554432
 // step that failed. No manifest is shown.
 let run_lanes : lane_work -> bytes -> bytes -> u32 -> u32 -> (bytes, u32) :=
   | work targets plans count lanes -> (
+    let run := open_lanes work targets plans count lanes;
+    let lane_run (_, _, _, _, results, _, _, _) := run;
+    let shown := follow_lanes run count 0 (show_ready run 0);
+    let _     := end_lanes run;
+    (results, shown)
+  )
+
+let open_lanes : lane_work -> bytes -> bytes -> u32 -> u32 -> lane_run :=
+  | work targets plans count lanes -> (
     let (reader, writer) := host_pipe 0;
     let _       := io_result reader;
     let results := alloc ((count + 1) * result_size);
     let state   := alloc (lanes * lane_size);
 
     // A child copies the records up to here, which hold all it reads.
-    let base  := extent (data_fd 0);
-    let pipe  := (reader, writer);
-    let run   := lane_run (work, targets, plans, count, results, state, pipe, base);
-    let shown := follow_lanes run count 0 (show_ready run 0);
-    let _     := io_result (host_close reader);
-    let _     := io_result (host_close writer);
-    let _     := close_lanes state 0;
-    (results, shown)
+    let base := extent (data_fd 0);
+    let pipe := (reader, writer);
+    lane_run (work, targets, plans, count, results, state, pipe, base)
+  )
+
+// No lane may run any more.
+let end_lanes : lane_run -> u32 :=
+  | (lane_run (_, _, _, _, _, state, (reader, writer), _)) -> (
+    let _ := io_result (host_close reader);
+    let _ := io_result (host_close writer);
+    close_lanes state 0
   )
 
 // Start what can start, wait for one target to end and show what has no running
@@ -108,21 +121,28 @@ let run_lanes : lane_work -> bytes -> bytes -> u32 -> u32 -> (bytes, u32) :=
 // the first failure in order is found for any number of lanes.
 let follow_lanes : lane_run -> u32 -> u32 -> u32 -> u32 :=
   | run limit running shown -> (
-    let lane_run (work, _, _, _, _, state, (reader, _), _) := run;
+    let lane_run (work, _, _, _, _, _, _, _) := run;
     let busy := fill_lanes run shown limit 0 shown running;
     match busy with
       | 0 -> shown
       | _ -> (
-        let byte   := alloc 1;
-        let _      := read_all reader byte 0 1;
-        let lane   := get (byte, 0);
-        let code   := end_lane run lane;
-        let target := load_word state (lane * lane_size + 4);
-        let later  := match code with
+        let (target, code) := next_end run;
+        let later := match code with
           | _ when goes_on work code -> limit
           | _                        -> chunk (target, limit);
         follow_lanes run later (busy - 1) (show_ready run shown)
       )
+  )
+
+// Wait for a lane whose target has ended. Return the target and how it ended.
+let next_end : lane_run -> (u32, u32) :=
+  | run -> (
+    let lane_run (_, _, _, _, _, state, (reader, _), _) := run;
+    let byte := alloc 1;
+    let _    := read_all reader byte 0 1;
+    let lane := get (byte, 0);
+    let code := end_lane run lane;
+    (load_word state (lane * lane_size + 4), code)
   )
 
 // Whether targets after one that ended with this code start. A failed build or
@@ -162,13 +182,13 @@ let is_held : lane_run -> u32 -> u32 -> bool :=
   | run from i -> (
     let lane_run (work, targets, _, _, results, _, _, _) := run;
     match work with
-      | tests _         -> false
-      | builds _        -> false
-      | manifests _     -> false
-      | groups _        -> false
-      | layouts _       -> false
-      | mutants _       -> false
-      | steps (list, _) -> held list targets results from i
+      | tests _            -> false
+      | builds _           -> false
+      | manifests _        -> false
+      | groups _           -> false
+      | layouts _          -> false
+      | mutants _          -> false
+      | steps (list, _, _) -> held list targets results from i
   )
 
 let startable : lane_run -> u32 -> u32 -> u32 -> u32 :=
@@ -270,49 +290,49 @@ let supervise : lane_run -> u32 -> u32 -> u32 :=
     process_exit code
   )
 
-// Whether both streams of a target go to one file, so that messages keep their
-// place in the report. The report of a step stays apart from its messages.
+// Whether both streams of a target go to one file, so that messages keep their place in
+// the report. Under lyr run the report of a step stays apart from its messages.
 let in_one_file : lane_work -> bool :=
   | work -> match work with
-    | tests _     -> true
-    | builds _    -> true
-    | groups _    -> true
-    | layouts _   -> false
-    | steps _     -> false
-    | manifests _ -> false
-    | mutants _   -> false
+    | tests _              -> true
+    | builds _             -> true
+    | groups _             -> true
+    | layouts _            -> false
+    | steps (_, _, joined) -> joined
+    | manifests _          -> false
+    | mutants _            -> false
 
 // Steps and what they split off share one pool.
 let start_turn : lane_work -> u32 :=
   | work -> match work with
-    | tests _         -> 0
-    | builds _        -> 0
-    | manifests _     -> 0
-    | steps (_, pool) -> take_turn pool
-    | groups files    -> take_turn (pool_of files)
-    | layouts _       -> 0
-    | mutants _       -> 0
+    | tests _            -> 0
+    | builds _           -> 0
+    | manifests _        -> 0
+    | steps (_, pool, _) -> take_turn pool
+    | groups files       -> take_turn (pool_of files)
+    | layouts _          -> 0
+    | mutants _          -> 0
 
 let end_turn : lane_work -> u32 :=
   | work -> match work with
-    | tests _         -> 0
-    | builds _        -> 0
-    | manifests _     -> 0
-    | steps (_, pool) -> give_turn pool
-    | groups files    -> give_turn (pool_of files)
-    | layouts _       -> 0
-    | mutants _       -> 0
+    | tests _            -> 0
+    | builds _           -> 0
+    | manifests _        -> 0
+    | steps (_, pool, _) -> give_turn pool
+    | groups files       -> give_turn (pool_of files)
+    | layouts _          -> 0
+    | mutants _          -> 0
 
 let run_alone : lane_work -> u32 -> u32 -> u32 :=
   | work target plan -> (
     let _ := match work with
       | tests mode -> run_target mode target plan
       | builds (planned, source, profile) -> build planned source plan target profile
-      | steps (list, pool) -> run_step list target plan (shared_turns pool)
-      | manifests queue    -> out (queued_module queue target)
-      | groups files       -> check_group files target plan
-      | layouts forms      -> lay_out_group forms 1 target plan
-      | mutants trial      -> try_change trial target;
+      | steps (list, pool, _) -> run_step list target plan (shared_turns pool)
+      | manifests queue       -> out (queued_module queue target)
+      | groups files          -> check_group files target plan
+      | layouts forms         -> lay_out_group forms 1 target plan
+      | mutants trial         -> try_change trial target;
     process_exit 0
   )
 
@@ -351,9 +371,9 @@ let show_ready : lane_run -> u32 -> u32 :=
     let lane_run (work, targets, _, count, results, _, _, _) := run;
     let code := load_word results (i * result_size);
     match work with
-      | tests _         -> show_tested run i (ending_of code)
-      | manifests _     -> i
-      | steps (list, _) -> show_steps list targets results count i
+      | tests _            -> show_tested run i (ending_of code)
+      | manifests _        -> i
+      | steps (list, _, _) -> show_steps list targets results count i
       | builds _  -> match code with
         | 1 -> show_logged run i
         | _ -> i

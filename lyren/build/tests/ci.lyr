@@ -1,0 +1,124 @@
+// Run lyr ci in a copy of the workspace ci beside this file. The times differ in each
+// run, so the expected reports have an N in their place.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+
+let ci_checks : u32 -> u32 -> u32 :=
+  | dir driver -> (
+    let work := append dir (literal "/ci");
+    let copy := literal "cp\t-R\tlyren/build/tests/ci\t";
+    let _    := command (literal ".") (append copy work);
+    let _    := stops_early driver work;
+    let _    := runs_every_step driver work;
+    let _    := learns driver work;
+    let _    := refuses_rows driver work;
+    starts_empty driver work
+  )
+
+// The failed step ends the run, with the step beside it and all that this has started.
+// That program would write a file after a second.
+let stops_early : u32 -> u32 -> u32 :=
+  | driver work -> (
+    let args := "\tci\t--jobs\t2";
+    let _    := ci_report driver work args 1 "lyren/build/tests/ci/stopped.txt";
+    let _    := command 0 (literal "sleep\t1.5");
+    let late := optional (join work (literal "late"));
+    ensure (late = 0) (bytes "A stopped step still had a program.\n")
+  )
+
+// One lane looks for failures, so the history gives the order of the steps.
+let runs_every_step : u32 -> u32 -> u32 :=
+  | driver work -> (
+    let args := "\tci\tgoes\t--all\t--jobs\t1";
+    ci_report driver work args 1 "lyren/build/tests/ci/every.txt"
+  )
+
+let ci_report : u32 -> u32 -> bytes -> u32 -> bytes -> u32 :=
+  | driver work args status path -> (
+    let code  := capture_in (append driver (literal args)) 0 work;
+    let shown := without_times (stream 1);
+    let _     := ensure (code = status) (bytes "Wrong status of lyr ci.\n");
+    match same shown (file (literal path)) with
+      | true  -> 0
+      | false -> (
+        let _ := log shown;
+        let _ := log (stream 2);
+        fail (bytes "lyr ci has another report.\n")
+      )
+  )
+
+let without_times : u32 -> u32 :=
+  | text -> untimed text (buffer text) 0 0 (literal "")
+
+let untimed : u32 -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | text b from i done -> match length text - i with
+    | 0 -> append done (slice text from i)
+    | _ when starts b i " in " 0 -> (
+      let end := digits_behind b (i + 4);
+      match starts b end " ms" 0 with
+        | false -> untimed text b from (i + 1) done
+        | true  -> (
+          let more := cat done (slice text from (i + 4)) (literal "N");
+          untimed text b end end more
+        )
+    )
+    | _                          -> untimed text b from (i + 1) done
+
+let digits_behind : bytes -> u32 -> u32 :=
+  | b i -> match get (b, i) - 48 < 10 with
+    | true  -> digits_behind b (i + 1)
+    | false -> i
+
+let learns : u32 -> u32 -> u32 :=
+  | driver work -> (
+    let args := literal "\tci\t--learn\tpushed.log\tlocal.log";
+    let said := command work (append driver args);
+    let path := join work (literal "lyr.ci");
+    let _    := ensure (same said (append path (lf 0))) (bytes "Wrong path.\n");
+    let want := file (literal "lyren/build/tests/ci/learned.txt");
+    ensure (same (file path) want) (bytes "lyr ci learned something else.\n")
+  )
+
+// A run and a lesson both name the line, and the file stays as it is.
+let refuses_rows : u32 -> u32 -> u32 :=
+  | driver work -> (
+    let path := join work (literal "lyr.ci");
+    let text := literal "quick\t5\t1000\nquick 5 1000\n";
+    let _    := save path text;
+    let _    := refuses_row driver work "\tci\tgoes";
+    let _    := refuses_row driver work "\tci\t--learn\tlocal.log";
+    ensure (same (file path) text) (bytes "lyr ci changed a wrong file.\n")
+  )
+
+let refuses_row : u32 -> u32 -> bytes -> u32 :=
+  | driver work args -> (
+    let code := capture_in (append driver (literal args)) 0 work;
+    let said := contains (buffer (stream 2)) 0 "with tabs in line 2.";
+    let _    := ensure (code = 1) (bytes "lyr ci took a wrong row.\n");
+    ensure said (bytes "lyr ci did not name the wrong row.\n")
+  )
+
+// Without a file every step counts as new, and the first log makes one.
+let starts_empty : u32 -> u32 -> u32 :=
+  | driver work -> (
+    let path := join work (literal "lyr.ci");
+    let _    := command 0 (append (literal "rm\t") path);
+    let _    := command work (append driver (literal "\tci\tfirst"));
+    let _    := command work (append driver (literal "\tci\t--learn\tpushed.log"));
+    let row  := contains (buffer (file path)) 0 "\nquick\t60\t9718\n";
+    let _    := ensure row (bytes "lyr ci made another file.\n");
+    needs_the_task driver work
+  )
+
+// Without a name it is the task ci, and a workspace may have none.
+let needs_the_task : u32 -> u32 -> u32 :=
+  | driver work -> (
+    let head := literal "let env.std.build.(workspace)\n\n";
+    let body := literal "let {pub} project := workspace (tasks := [])\n";
+    let _    := save (join work (literal ".config.lyr")) (append head body);
+    let code := capture_in (append driver (literal "\tci")) 0 work;
+    let said := contains (buffer (stream 2)) 0 "No task is named ci.";
+    let _    := ensure (code = 1) (bytes "lyr ci ran without a task.\n");
+    ensure said (bytes "lyr ci did not name the missing task.\n")
+  )

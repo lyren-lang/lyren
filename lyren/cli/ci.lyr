@@ -1,0 +1,407 @@
+// lyr ci runs the steps of a task as lyr run does, but in the order that is likely to
+// find a failure early. What CI has shown before is in the file lyr.ci of the
+// workspace, and the filter ci (lyren/ci/ci.lyr) reads it. Each step runs in a lane
+// (lanes.lyr), an exec step as well: it waits for the tasks that its after names and
+// for nothing else.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, size)
+
+// What happens after a failure: the steps that run are ended, or the others go on.
+let ci_reach := (
+  | until_failure
+  | every_step
+)
+
+// The two numbers of each step, its chain and its chance, and when it has started, in
+// milliseconds. The filter says what the numbers mean.
+let ci_board := new (numbers : bytes, starts : bytes, reach : ci_reach)
+
+// A step that waits for a failed one. This lies between the codes of target_end.
+let step_lost : u32 := 4
+
+let run_ci : step_list -> bytes -> bytes -> lane_choice -> ci_reach -> u32 :=
+  | list rows plans choice reach -> (
+    let pool := open_pool (lanes_for choice most_lanes);
+    let run  := ci_lanes list rows plans pool;
+    let _    := match reads_cases list rows with
+      | true  -> chosen_cases 0
+      | false -> 0;
+    let board := ci_board (
+      numbers := step_order list (alloc (size rows * 2)),
+      starts  := alloc (size rows),
+      reach   := reach,
+    );
+    let broken := follow_ci run board 0 0;
+    let _      := end_lanes run;
+    let _      := close_pool pool;
+    let _      := show_skipped run;
+    match broken with
+      | 0 -> 0
+      | _ -> fatal 0 0 (cat (literal "Failed: ") broken (literal "."))
+  )
+
+let ci_lanes : step_list -> bytes -> bytes -> worker_pool -> lane_run :=
+  | list rows plans pool -> (
+    let step_list (_, _, _, _, b) := list;
+    let worker_pool (most, _, _)  := pool;
+    let lanes := chunk (most, busy_steps b rows 0 (size rows));
+    open_lanes (steps (list, pool, true)) rows plans (size rows / 4) lanes
+  )
+
+let reads_cases : step_list -> bytes -> bool :=
+  | (step_list (_, _, _, _, b)) rows -> tests_something b rows 0
+
+let step_order : step_list -> bytes -> bytes :=
+  | (step_list (dir, _, _, plan, _)) numbers -> (
+    let path    := ci_file dir;
+    let known   := ci_history path;
+    let request := cat (literal "O") plan (append (lf 0) known);
+    let reply   := buffer (invoke ("ci", request, path, known));
+    read_numbers reply numbers 0 0 0
+  )
+
+let ci_file : u32 -> u32 :=
+  | dir -> join dir (literal "lyr.ci")
+
+// A workspace without the file is one that has shown nothing yet.
+let ci_history : u32 -> u32 :=
+  | path -> match found_at (buffer path) with
+    | readable fd  -> read_fd fd
+    | unopened why -> match why with
+      | missing    -> literal ""
+      | unreadable -> unread_source why path
+
+let read_numbers : bytes -> bytes -> u32 -> u32 -> u32 -> bytes :=
+  | reply numbers i at n -> match get (reply, i) - 48 with
+      | digit when digit < 10 -> read_numbers reply numbers (i + 1) at (n * 10 + digit)
+      | _ when at = size numbers -> numbers
+      | _ -> (
+        let _ := store_word numbers at n;
+        read_numbers reply numbers (i + 1) (at + 4) 0
+      )
+
+// Start what can start, wait for one step to end and show it, until no lane runs.
+// Return the names of the failed steps, or 0.
+let follow_ci : lane_run -> ci_board -> u32 -> u32 -> u32 :=
+  | run board running broken -> (
+    let busy := match stops_at board broken with
+      | true  -> running
+      | false -> fill_ci run board 0 running;
+    match busy with
+      | 0 -> broken
+      | _ -> (
+        let (step, code) := next_end run;
+        let names := ended_step run board step code broken;
+        follow_ci run board (busy - 1) names
+      )
+  )
+
+let stops_at : ci_board -> u32 -> bool :=
+  | board broken -> (
+    let ci_board (reach := reach, ..) := board;
+    match reach with
+      | every_step    -> false
+      | until_failure -> 0 < broken
+  )
+
+// One lane, and the only one if there is no other, looks for a failure. The next one
+// takes the step that the most time waits for, so that a run without a failure ends
+// early as well.
+let fill_ci : lane_run -> ci_board -> u32 -> u32 -> u32 :=
+  | run board lane running -> (
+    let lane_run (_, _, _, count, _, state, _, _) := run;
+    let ci_board (numbers := numbers, starts := starts, ..) := board;
+    match size state - lane * lane_size with
+      | 0 -> running
+      | _ when 0 < load_word state (lane * lane_size) ->
+        fill_ci run board (lane + 1) running
+      | _ -> (
+        let place := 4 - lane % 2 * 4;
+        let step  := best_step run numbers place 0 count;
+        match count - step with
+          | 0 -> running
+          | _ -> (
+            let _ := show_started run step;
+            let _ := store_word starts (step * 4) (milliseconds 0);
+            let _ := start_lane run lane step;
+            fill_ci run board (lane + 1) (running + 1)
+          )
+      )
+  )
+
+// The step from i on that can start and has the largest number at this place, or best.
+// The first one in the plan wins among equals. The count of the steps stands for none.
+let best_step : lane_run -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | run numbers place i best -> (
+    let lane_run (_, _, _, count, _, _, _, _) := run;
+    match count - i with
+      | 0 -> best
+      | _ when startable run 0 (i + 1) i = i ->
+        better_step numbers place i best count
+        |> best_step run numbers place (i + 1)
+      | _                                    -> best_step run numbers place (i + 1) best
+  )
+
+let better_step : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | numbers place i best count -> match count - best with
+      | 0 -> i
+      | _ -> (
+        let old := load_word numbers (best * 8 + place);
+        match old < load_word numbers (i * 8 + place) with
+          | true  -> i
+          | false -> best
+      )
+
+let milliseconds : u32 -> u32 :=
+  | _ -> (
+    let (seconds, ns) := host_monotonic 0;
+    seconds * 1000 + ns / 1000000
+  )
+
+// Return the failed names with that of this step if it has failed.
+let ended_step : lane_run -> ci_board -> u32 -> u32 -> u32 -> u32 :=
+  | run board step code broken -> (
+    let lane_run (_, rows, _, _, results, _, _, _) := run;
+    let ci_board (starts := starts, ..) := board;
+    let id   := step_name run step;
+    let time := milliseconds 0 - load_word starts (step * 4);
+    let text := load_word results (step * result_size + 4);
+    match ended_as board broken code with
+      | step_passed  -> (
+        let _ := show_ended id true time text 0;
+        broken
+      )
+      | step_stopped -> (
+        let _ := show_ended_early " Stopped" "stopped" id;
+        broken
+      )
+      | step_failed  -> (
+        let _ := show_ended id false time text (killed_by (ending_of code));
+        let _ := after_failure run board broken;
+        match broken with
+          | 0 -> id
+          | _ -> cat broken (literal ", ") id
+      )
+  )
+
+let step_end := (
+  | step_passed
+  | step_failed
+  | step_stopped // By lyr ci after another one had failed.
+)
+
+let ended_as : ci_board -> u32 -> u32 -> step_end :=
+  | board broken code -> match code with
+    | 1 -> step_passed
+    | _ when 0 < code - 137        -> step_failed
+    | _ when stops_at board broken -> step_stopped
+    | _                            -> step_failed
+
+let step_name : lane_run -> u32 -> u32 :=
+  | run step -> (
+    let lane_run (work, rows, _, _, _, _, _, _) := run;
+    match work with
+      | steps (step_list (_, _, _, _, b), _, _) -> column b (load_word rows (step * 4))
+      | _                                       -> 0
+  )
+
+let killed_by : target_end -> u32 :=
+  | ending -> match ending with
+    | target_killed n -> cat (literal "stopped by signal ") (digits n) (lf 0)
+    | _               -> 0
+
+// The first failure ends the other steps, or those that wait for it cannot run.
+let after_failure : lane_run -> ci_board -> u32 -> u32 :=
+  | run board broken -> (
+    let ci_board (reach := reach, ..) := board;
+    match reach with
+      | every_step    -> lose_steps run 0
+      | until_failure -> match broken with
+        | 0 -> end_steps run
+        | _ -> 0
+  )
+
+let show_started : lane_run -> u32 -> u32 :=
+  | run step -> (
+    let id := step_name run step;
+    match read_by 0 with
+      | person -> out (cat (literal "     Run  ") id (lf 0))
+      | agent  -> out (cat (literal "{\"task\":\"") id (literal "\"}\n"))
+  )
+
+// The filter learns from the line for a person, see lyren/ci/ci.lyr.
+let show_ended : u32 -> bool -> u32 -> u32 -> u32 -> u32 :=
+  | id is_well time text reason -> (
+    let (verb, state) := match is_well with
+      | true  -> ("  Passed  ", "\",\"passed\":true,\"ms\":")
+      | false -> ("  Failed  ", "\",\"passed\":false,\"ms\":");
+    let _ := match read_by 0 with
+      | person -> (
+        let line := cat (literal verb) id (literal " in ");
+        out (cat line (digits time) (literal " ms\n"))
+      )
+      | agent  -> (
+        let line := cat (literal "{\"task\":\"") id (literal state);
+        out (cat line (digits time) (literal "}\n"))
+      );
+    out (append (whole_lines text) reason)
+  )
+
+let show_ended_early : bytes -> bytes -> u32 -> u32 :=
+  | verb state id -> match read_by 0 with
+      | person -> out (cat (literal verb) (append (literal "  ") id) (lf 0))
+      | agent  -> (
+        let line := cat (literal "{\"task\":\"") id (literal "\",\"");
+        out (cat line (literal state) (literal "\":true}\n"))
+      )
+
+// Name the steps that did not start, for a person in one line.
+let show_skipped : lane_run -> u32 :=
+  | run -> (
+    let names := skipped_names run 0;
+    match length names with
+      | 0 -> 0
+      | n -> match read_by 0 with
+        | person -> out (cat (literal " Skipped  ") (slice names 2 n) (lf 0))
+        | agent  -> 0
+  )
+
+// The names of the skipped steps from i on, each behind a comma and a space. An agent
+// gets a row for each.
+let skipped_names : lane_run -> u32 -> u32 :=
+  | run i -> (
+    let lane_run (_, _, _, count, _, _, _, _) := run;
+    match count - i with
+      | 0 -> literal ""
+      | _ when is_skipped run i -> (
+        let id := step_name run i;
+        let _  := match read_by 0 with
+          | person -> 0
+          | agent  -> show_ended_early "" "skipped" id;
+        cat (literal ", ") id (skipped_names run (i + 1))
+      )
+      | _                       -> skipped_names run (i + 1)
+  )
+
+// A group is no work of its own.
+let is_skipped : lane_run -> u32 -> bool :=
+  | run i -> (
+    let lane_run (_, _, _, _, results, _, _, _) := run;
+    let at := i * result_size;
+    match load_word results at with
+      | _ when is_group run i -> false
+      | 0 -> load_word results (at + 12) = 0
+      | n -> n = step_lost
+  )
+
+let is_group : lane_run -> u32 -> bool :=
+  | run i -> (
+    let lane_run (work, rows, _, _, _, _, _, _) := run;
+    match work with
+      | steps (step_list (_, _, _, _, b), _, _) ->
+        action_is b (load_word rows (i * 4)) "group"
+      | _                                       -> false
+  )
+
+// Mark each step from i on that names a failed one. One walk is enough, since a step
+// stands behind all that it names. A marked group passes the mark on.
+let lose_steps : lane_run -> u32 -> u32 :=
+  | run i -> (
+    let lane_run (work, rows, _, count, results, _, _, _) := run;
+    let at := i * result_size;
+    match count - i with
+      | 0 -> 0
+      | _ when load_word results (at + 12) = 1 -> lose_steps run (i + 1)
+      | _ -> (
+        let _ := match work with
+          | steps (step_list (_, _, _, _, b), _, _) -> lose_step b rows results i
+          | _                                       -> 0;
+        lose_steps run (i + 1)
+      )
+  )
+
+let lose_step : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b rows results i -> match names_failed b rows results i 0 with
+    | false -> 0
+    | true  -> (
+      let at := i * result_size;
+      let _  := store_word results at step_lost;
+      store_word results (at + 12) 1
+    )
+
+let names_failed : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b rows results i j -> match i - j with
+      | 0 -> false
+      | _ when load_word results (j * result_size) < 2 ->
+        names_failed b rows results i (j + 1)
+      | _ when needs b (load_word rows (i * 4)) (load_word rows (j * 4)) -> true
+      | _ -> names_failed b rows results i (j + 1)
+
+// End what the lanes run and all that it has started, such as the programs of a test.
+// The supervisors go on, so each lane ends as it always does. No call of the driver
+// ends a process, so a shell does.
+let end_steps : lane_run -> u32 :=
+  | run -> (
+    let lane_run (_, _, _, _, _, state, _, _) := run;
+    let shell := append (system_program "sh") (literal "\x00-c\x00");
+    let args  := cat shell (end_script 0) (literal "\x00sh");
+    let pid   := io_result (host_fork 0);
+    match pid with
+      | 0 -> (
+        let _ := host_command (buffer (append args (lane_words state 0)));
+        process_exit 127
+      )
+      | _ -> io_result (host_wait pid)
+  )
+
+let lane_words : bytes -> u32 -> u32 :=
+  | state at -> match size state - at with
+    | 0 -> literal ""
+    | _ -> (
+      let rest := lane_words state (at + lane_size);
+      match load_word state at with
+        | 0   -> rest
+        | pid -> cat (literal "\x00") (digits pid) rest
+    )
+
+// End the tree below each process. A stopped process starts no other one while its
+// children are looked up. Linux lists them in /proc, and ps does on macOS.
+let end_script : u32 -> u32 :=
+  | _ -> (
+    let listed  := "exec 2> /dev/null; below() { cat /proc/$1/task/*/children || ";
+    let printed := "ps -A -o ppid= -o pid= | while read -r up down; do ";
+    let chosen  := "[ $up != $1 ] || echo $down; done; }; ";
+    let walked  := "end() ( for child in $(below $1); do kill -STOP $child; ";
+    let killed  := "end $child; kill -KILL $child; done ); ";
+    let below   := cat (literal listed) (literal printed) (literal chosen);
+    let end     := append (literal walked) (literal killed);
+    cat below end (literal "for lane; do end $lane; done")
+  )
+
+// Renew lyr.ci from the logs that the options from i on name.
+let learn_command : u32 -> u32 :=
+  | i -> (
+    let _ := match option i with
+      | 0 -> wants "a LOG after --learn"
+      | _ -> 0;
+    let (dir, _, _, _) := find_root (current_path 0) false;
+    let path  := ci_file dir;
+    let known := ci_history path;
+    let rows  := learn_logs path known i;
+    let _     := match same known rows with
+      | true  -> 0
+      | false -> save_mode path rows 420;
+    out (append path (lf 0))
+  )
+
+let learn_logs : u32 -> u32 -> u32 -> u32 :=
+  | path known i -> match option i with
+    | 0   -> known
+    | log -> (
+      let text := match found_at (buffer log) with
+        | readable fd -> read_fd fd
+        | unopened _  -> unread "Cannot read the log " log;
+      let request := cat (literal "L") known (append (lf 0) text);
+      learn_logs path (invoke ("ci", request, path, known)) (i + 1)
+    )

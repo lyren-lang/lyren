@@ -174,6 +174,9 @@ let workspace : u32 -> u32 -> u32 -> u32 :=
       )
       | _ when matches cmd "run"   ->
         tasks dir source inputs (asked_task target) flag (lanes_option offset)
+      | _ when matches cmd "ci"    ->
+        ci_task dir source inputs (asked_task target) (lanes_option offset)
+          (reach_before base)
       | _ when matches cmd "build" -> (
         let mode := match flag with
           | 0 -> literal "dev"
@@ -191,10 +194,11 @@ let workspace : u32 -> u32 -> u32 -> u32 :=
         lint_workspace dir graph whole_command (own_turns from_machine)
       | _                          -> no_command cmd;
 
-    // A dry run, an explanation and every command but run and build leave the
+    // A dry run, an explanation and every command but run, ci and build leave the
     // cache alone.
     let _ := match cmd with
       | _ when matches cmd "build" -> commit inputs
+      | _ when matches cmd "ci"    -> commit inputs
       | _ when matches cmd "run"   -> match flag with
         | _ when runs_steps flag -> commit inputs
         | _                      -> 0
@@ -216,6 +220,9 @@ let known_flag : u32 -> u32 -> u32 :=
       | _ when matches flag "--explain" -> 0
       | _ when matches flag "--dry-run" -> 0
       | _                               -> unexpected flag
+    | _ when matches cmd "ci"    -> match flag with
+      | _ when runs_steps flag -> 0
+      | _                      -> unexpected flag
     | _ when matches cmd "build" -> match flag with
       | _ when matches flag "--profile" -> 0
       | _                               -> unexpected flag
@@ -270,19 +277,40 @@ let tasks : u32 -> u32 -> planning -> u32 -> u32 -> lane_choice -> u32 :=
     let marked  := match flag with
       | _ when runs_steps flag -> append (literal "!") request
       | _                      -> request;
-    let plan  := invoke ("tasks", marked, config_path dir, source);
-    let b     := buffer plan;
-    let list  := step_list (dir, source, inputs, plan, b);
-    let rows  := step_rows b (alloc (step_count b 0 0 * 4)) 0 0;
-    let plans := plan_steps list rows;
+    let (list, rows, plans) := planned_steps dir source inputs marked;
     match flag with
       | _ when matches flag "--explain" -> (
         let query := append (literal "?") request;
         out (invoke ("tasks", query, config_path dir, source))
       )
-      | _ when matches flag "--dry-run" -> out plan
+      | _ when matches flag "--dry-run" -> out (plan_text list)
       | _                               -> run_steps list rows plans choice 0
   )
+
+let plan_text : step_list -> u32 :=
+  | (step_list (_, _, _, plan, _)) -> plan
+
+let planned_steps : u32 -> u32 -> planning -> u32 -> (step_list, bytes, bytes) :=
+  | dir source inputs request -> (
+    let plan := invoke ("tasks", request, config_path dir, source);
+    let b    := buffer plan;
+    let list := step_list (dir, source, inputs, plan, b);
+    let rows := step_rows b (alloc (step_count b 0 0 * 4)) 0 0;
+    (list, rows, plan_steps list rows)
+  )
+
+let ci_task : u32 -> u32 -> planning -> u32 -> lane_choice -> ci_reach -> u32 :=
+  | dir source inputs id choice reach -> (
+    let request := cat (literal "!") id (append (lf 0) source);
+    let (list, rows, plans) := planned_steps dir source inputs request;
+    run_ci list rows plans choice reach
+  )
+
+// The options of lyr ci start behind --all, if it is there.
+let reach_before : u32 -> ci_reach :=
+  | base -> match matches (option (base - 1)) "--all" with
+    | true  -> every_step
+    | false -> until_failure
 
 // The option --jobs N at argument i, if it is there.
 let lanes_option : u32 -> lane_choice :=
