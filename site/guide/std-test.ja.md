@@ -143,8 +143,8 @@ lyr test middle.lyr
 
 ```text
 FAIL the middle of two numbers lies between them
-  sample 1 of 1000 drew 9223372036854775808, 0
-  expected one from 9223372036854775808 to 9223372036854775808, found 0
+  sample 1 of 1000 drew 1, 18446744073709551614
+  expected one from 1 to 18446744073709551615, found 0
 0 passed, 1 failed
 lyr: Test failed.
 ```

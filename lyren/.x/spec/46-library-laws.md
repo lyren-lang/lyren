@@ -523,8 +523,10 @@ a row that is shown is one that the body drew, so every value came through its d
 
 The last two hold for a body that keeps nothing from one run to the next.
 [ranges.lyr](../../../tests/next/testing/ranges.lyr),
-[draws.lyr](../../../tests/next/testing/draws.lyr) and
-[smaller.lyr](../../../tests/next/testing/smaller.lyr) test them. None has a proof.
+[draws.lyr](../../../tests/next/testing/draws.lyr),
+[smaller.lyr](../../../tests/next/testing/smaller.lyr) and
+[pairs.lyr](../../../tests/next/testing/pairs.lyr) test them. None has a proof. The row
+that is shown need not be the first of all that miss something.
 
 For `exhaustive limit body`, take a terminating body whose draws and expectations
 depend only on the answers so far. Each `draw most one` branches on every number

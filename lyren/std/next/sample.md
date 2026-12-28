@@ -31,8 +31,8 @@ let main :=
       each 1000 between
 $ lyr test middle.lyr
 FAIL the middle of two numbers lies between them
-  sample 1 of 1000 drew 9223372036854775808, 0
-  expected one from 9223372036854775808 to 9223372036854775808, found 0
+  sample 1 of 1000 drew 1, 18446744073709551614
+  expected one from 1 to 18446744073709551615, found 0
 0 passed, 1 failed
 lyr: Test failed.
 ```
@@ -94,9 +94,9 @@ A program that also uses [env.std.text](text.md) imports `testing.sample` and wr
   two draws. The outer test still draws `1, 0, 3` and shrinks it to `1, 0, 2`.
   Only its note reaches the report.
 - **What gets smaller.** Up to eight numbers in a row go at once, and a search finds how
-  small each one can be with the others as they are. It trades nothing between two numbers.
-  So the row above stays at 2⁶³ and 0, though 1 and 2⁶⁴ - 2 miss the same thing and come
-  first in the order of rows. In [cuts.lyr](../../../tests/next/testing/cuts.lyr)
+  small each one can be with the others as they are. Where that helps no more, a number
+  gets smaller [together with a later one](#two-numbers-at-once).
+  In [cuts.lyr](../../../tests/next/testing/cuts.lyr)
   leaving out the last two draws of `0, 1, 3` misses nothing. Leaving out the
   first two gives `3` and the body stops after one draw. After 5,000 runs
   the smallest row so far stands.
@@ -129,6 +129,28 @@ the [heap](heap.md) and the [deque](deque.md), and
 [smaller.lyr](../../../tests/next/testing/smaller.lyr) misses something in each case,
 and the [transcript](../../../tests/next/testing/transcript.txt) shows the smallest samples.
 [draws.lyr](../../../tests/next/testing/draws.lyr) tests `repeat` and `text`.
+
+## Two numbers at once
+
+Two numbers may have to be equal or to give a sum. Then neither can get smaller alone:
+the test above misses something with 2⁶³ and 0, but not with 2⁶³ - 1 and 0. So the
+search makes a number smaller and tries three things with a later one:
+
+| The later number | Finds | From | To |
+| --- | --- | --- | --- |
+| Goes up as far as its draw allows | A sum that has to be large, as in the test above | 2⁶³, 0 | 1, 2⁶⁴ - 2 |
+| Goes up by as much as the first one goes down | A certain sum, here 50 | 12, 38 | 0, 50 |
+| Goes down by as much | Equal numbers, here above 9, or a certain distance | 30, 30 | 10, 10 |
+
+The later one gets as small as it can be in the next round. A row that comes first in the
+order of rows is not always the one with the smaller numbers.
+[pairs.lyr](../../../tests/next/testing/pairs.lyr) runs these bodies with `exhaustive`,
+too, and its first row that misses something is the one that `each` ends with.
+
+- The later number is one of the eight behind the first one. Equal numbers with more
+  between them stay as they are.
+- Two numbers stay, too, if one has to change faster than the other. In the same test
+  22 is twice 11, and 20 and 10 would come first.
 
 ## Every row
 

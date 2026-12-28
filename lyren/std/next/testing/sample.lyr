@@ -225,7 +225,8 @@ let keep : mut {r} choices -> () / state r :=
   )
 
 // Look for a smaller row until nothing gets smaller or the tries are used up. A round
-// first leaves numbers out and then makes each one smaller.
+// first leaves numbers out and then makes each one smaller. Only where neither helps
+// does it change two at once, since there are many more pairs than numbers.
 let shrink :
   (() -> () / (missed, note, draw, e)) -> mut {r} choices ->
     () / alloc, state r, diverge, e :=
@@ -233,6 +234,9 @@ let shrink :
     let before := c.found;
     cut false 8 (vec.len c.least) body c;
     lower 0 body c;
+    match c.found with
+      | n when n = before -> lower_pairs 0 body c
+      | _                 -> ();
     match 0 < c.tries with
       | true when c.found = before -> ()
       | true  -> shrink body c
@@ -344,35 +348,101 @@ let lower :
 let lower_one :
   u32 -> u64 -> (() -> () / (missed, note, draw, e)) -> mut {r} choices ->
     () / alloc, state r, diverge, e :=
-  | i n body c -> match put_at i 0 body c with
+  | i n body c -> match put_at i 0 alone body c with
     | true  -> ()
-    | false -> between_two i 0 n body c
+    | false -> between_two i 0 n alone body c
+
+// What a later number does while an earlier one gets smaller. Two numbers may have to
+// be equal or to give a sum, and then neither can change without the other.
+let company := (
+  | alone
+  | raised  u32
+  | against u32
+  | along   u32
+)
 
 // The first number misses nothing at this place, and the second one does.
 let between_two :
-  u32 -> u64 -> u64 -> (() -> () / (missed, note, draw, e)) -> mut {r} choices ->
-    () / alloc, state r, diverge, e :=
-  | _ _ _ _ c when c.tries = 0 -> ()
-  | i low high body c when low + 1 < high -> (
+  u32 -> u64 -> u64 -> company -> (() -> () / (missed, note, draw, e)) ->
+    mut {r} choices -> () / alloc, state r, diverge, e :=
+  | _ _ _ _ _ c when c.tries = 0 -> ()
+  | i low high other body c when low + 1 < high -> (
     let middle := low + ((high - low) >> 1);
-    match put_at i middle body c with
-      | true  -> between_two i low    middle body c
-      | false -> between_two i middle high   body c
+    match put_at i middle other body c with
+      | true  -> between_two i low    middle other body c
+      | false -> between_two i middle high   other body c
   )
-  | _ _ _ _ _ -> ()
+  | _ _ _ _ _ _ -> ()
 
 let put_at :
-  u32 -> u64 -> (() -> () / (missed, note, draw, e)) -> mut {r} choices ->
+  u32 -> u64 -> company -> (() -> () / (missed, note, draw, e)) -> mut {r} choices ->
     bool / alloc, state r, diverge, e :=
-  | i n body c -> (
+  | i n other body c -> (
+    let less_by := number_at i c.least - n;
     plan_without 0 0 c;
-    match i < vec.len c.plan with
-      | true  -> (
-        c.plan[i] := n;
-      )
-      | false -> ();
+    set i n c;
+    match other with
+      | alone     -> ()
+      | raised j  -> set j greatest c
+      | against j -> set j (raise  less_by (number_at j c.least)) c
+      | along j   -> set j (reduce less_by (number_at j c.least)) c;
     improves body c
   )
+
+let set : u32 -> u64 -> mut {r} choices -> () / state r :=
+  | i n c when i < vec.len c.plan -> (
+    c.plan[i] := n;
+  )
+  | _ _ _ -> ()
+
+// A draw answers with its own bound where the plan has more.
+let greatest : u64 := 0xffffffffffffffff
+
+let raise : u64 -> u64 -> u64 :=
+  | by n when greatest - n < by -> greatest
+  | by n -> n + by
+
+let reduce : u64 -> u64 -> u64 :=
+  | by n when n < by -> 0
+  | by n             -> n - by
+
+// Make a number smaller together with one of the eight behind it. The later one goes up
+// as far as it can, then by as much as the first one goes down, and then down with it.
+let lower_pairs :
+  u32 -> (() -> () / (missed, note, draw, e)) -> mut {r} choices ->
+    () / alloc, state r, diverge, e :=
+  | _ _ c when c.tries = 0 -> ()
+  | i body c when i < vec.len c.least -> (
+    lower_beside i 1 body c;
+    lower_pairs (i + 1) body c
+  )
+  | _ _ _ -> ()
+
+let lower_beside :
+  u32 -> u32 -> (() -> () / (missed, note, draw, e)) -> mut {r} choices ->
+    () / alloc, state r, diverge, e :=
+  | _ 9 _ _ -> ()
+  | i gap body c when i + gap < vec.len c.least -> (
+    lower_two i (raised  (i + gap)) body c;
+    lower_two i (against (i + gap)) body c;
+    lower_two i (along   (i + gap)) body c;
+    lower_beside i (gap + 1) body c
+  )
+  | _ _ _ _ -> ()
+
+// Most pairs have nothing to do with each other. So a search starts only if the number
+// can be one less.
+let lower_two :
+  u32 -> company -> (() -> () / (missed, note, draw, e)) -> mut {r} choices ->
+    () / alloc, state r, diverge, e :=
+  | i other body c -> match number_at i c.least with
+    | 0 -> ()
+    | n -> match put_at i 0 other body c with
+      | true             -> ()
+      | false when n = 1 -> ()
+      | false -> match put_at i (n - 1) other body c with
+        | true  -> between_two i 0 (n - 1) other body c
+        | false -> ()
 
 // The numbers of a row as a text, the first ones of a long row.
 let row : u32 -> slice u64 -> string -> string / diverge :=
