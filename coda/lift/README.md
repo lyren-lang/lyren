@@ -35,14 +35,18 @@ behind that array is an address behind the memory, so WebAssembly [needs no
 check](../graph/webassembly.md#checks-that-the-engine-makes) for it. `lyr build` asks for this
 in a module for WebAssembly. It stands behind the `F` and the letter of a system.
 
+An `R` says that only `read` takes the input of the program, though it has
+[imports that could](#processes). So the module reads ahead. The boot says that of
+[`optimize`](../graph/crew.md), whose processes read only their own pipes once they are
+several. It stands behind the `E`.
+
 A `P`, a number of pages and a line feed in front of the image ask for a module with that
 `memory`, instead of the pages of the image. It stands behind these letters.
 Only the field changes. The allocator still ends where the image has it, so with fewer
 pages a program can trap on memory that it was given. The changed runs of `lyr`
-[ask for 4,096](../../lyren/build/optimize.lyr) this way, and so does the boot for
-[`optimize`](../graph/groups.md#a-wide-request) and the
+[ask for 4,096](../../lyren/build/optimize.lyr) this way, and so does the boot for the
 [lowerers](../machine/README.md#a-wide-turn), since the budget of a module grows with its
-memory:
+memory. [`optimize`](../graph/groups.md#a-wide-request) gets 8,192:
 
 ```sh
 { echo P4096; cat .work/dev/coda+graph/verify.b0; } | "$P+lift/lift" > verify.cw
@@ -346,7 +350,7 @@ The process linker asks the system for each single byte. Coda keeps those that a
 writes until a call of the system, and [reads ahead](../system/README.md#imports). Another
 process or a slice would miss what has been read. So a program that reads single bytes and
 also has import 7, 9, 11, 12, 13, 17, 19, 41 or one from 34 to 37 calls a function `take`,
-which reads one byte.
+which reads one byte, unless there is an `R` in front of the image.
 [octets.lyr](../../tests/compiler/files/octets.lyr) shows that both ways agree.
 
 `io_uring` reads and writes at addresses that the program puts into its memory. The first

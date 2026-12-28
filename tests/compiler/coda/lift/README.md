@@ -183,6 +183,10 @@ request is refused:
 pages_free | turns | FP4096 | 4096
 ```
 
+The suite also lifts [octets.lyr](../../files/octets.lyr), which reads its input in several ways.
+Its module asks for each byte, and with an `R` in the request it has the `read` that reads
+ahead.
+
 A line of [processes.txt](processes.txt) gives [asks.lyr](programs/asks.lyr) such a table.
 Two of its functions become [imports](../../../../coda/lift/README.md#processes) this way:
 one writes bytes to a stream, the other ends the program. No interpreter of B0 can run that
