@@ -378,9 +378,12 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
 5. Every module in [refusals.txt](refusals.txt), in
    [partial_refusals.txt](partial_refusals.txt), which has some of partial
    applications, in [closure_refusals.txt](closure_refusals.txt), whose closures would
-   lose a write in a copy or lend that copy, and in
-   [counter_refusals.txt](counter_refusals.txt) is accepted by `lsp_settle` and refused
-   cleanly by `next_coda` with exit 1 and the expected verdict and source offset.
+   lose a write in a copy or lend that copy, in
+   [counter_refusals.txt](counter_refusals.txt) and in
+   [program_refusals.txt](program_refusals.txt), whose modules are lowered in Program
+   mode, is accepted by `lsp_settle` and refused cleanly by `next_coda` with exit 1 and
+   the expected verdict and source offset. Put new sources into these tables. The unit of
+   this suite may have 122,879 bytes and is near that.
    In `callback_width` the last input is a `u128`. It is a leaf for
    [frame planning](../../../../lyren/coda/ref_plan.lyr) but too wide for
    [lowering](../../../../lyren/coda/types.lyr). Skipping that
