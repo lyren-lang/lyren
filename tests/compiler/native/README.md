@@ -103,6 +103,34 @@ the suites that still run and names them and those that did not start. The jobs 
 request do so. To see all failures there, run the job again with debug logging, or run
 the suites here without `--stop`.
 
+### Take passes from earlier runs
+
+`--results FILE` behind the number of lanes adds a line to FILE for each pass of a suite
+that [inputs.lyr](../inputs.lyr) lists, with the SHA-256 of all that the suite can see.
+With `--reuse` as well, a suite whose line is already there does not run, and the runner
+prints `  Reused  suite 69`.
+
+```sh
+"$BUILD/replay" "$LOWER0" "$DIR" --only "2 3" 4 --results "$BUILD/passes" --reuse
+```
+
+These suites run in `DIR/tree`, a copy that has only the files that `inputs.lyr` names. One
+that opens another file fails, in every run and not only later. The key covers this copy,
+the tools of suite 0 that the suite gets, its row in `suites.lyr` and the packages of the
+system, as [reuse.lyr](../reuse.lyr) says. Of the processor it covers only whether that has
+AVX2, which some suites ask for. The runner itself has no part in it, so give `scheme` in
+`reuse.lyr` a new number when a suite starts in another way. FILE grows with each new pass.
+Above 1 MiB it does not count any more, so keep its newest lines, as CI does.
+
+Only the jobs of a pull request reuse passes, those of main. Main runs every suite. If one
+fails there whose key has a pass, the log says so: either it does not always pass or its
+key lacks something. Another line in FILE then takes back this pass until the suite passes
+again. A run again with debug logging reuses nothing.
+
+To add a suite, it must need only suite 0, and no other suite may need it. Put its number
+and the files that it reads into `inputs.lyr`. Compare what it prints with a run from
+before, since a suite that lists a directory passes with fewer files too.
+
 ### Run one suite again
 
 The directory of a suite keeps its program and every file that it reads, so you

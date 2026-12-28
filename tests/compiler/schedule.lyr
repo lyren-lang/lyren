@@ -10,7 +10,7 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, get4, put, put4, size)
 let env.deps.compiler.backends.native.host_process.(host_dup, host_fork, host_pipe)
-let env.deps.compiler.backends.native.process.(arg_is, argc, process_exit)
+let env.deps.compiler.backends.native.process.(process_exit)
 let env.deps.compiler.backends.native.report_process.(host_monotonic)
 let env.deps.driver.native.host.(append_bytes, arg, argv, host_error, no_args)
 let env.deps.driver.native.host.(exited, failed, signaled, redirect, wait_process)
@@ -20,13 +20,16 @@ let env.package.compiler.board.(set_number, set_state, state, suites_of, those, 
 let env.package.compiler.board.(count_state, needs_broken)
 let env.package.compiler.board.(broken, left_alone, passed, runs, stopped, waits)
 let env.package.compiler.board.(lane_at, likely_lane, long_lane, order_of)
-let env.package.compiler.board.(pid_at, supervisor_at)
+let env.package.compiler.board.(pid_at, supervisor_at, wishes)
+let env.package.compiler.inputs.(has_inputs, tools)
 let env.package.compiler.launch
 let env.package.compiler.native.checks.(checked, fail, require, show, unexpected)
 let env.package.compiler.native.checks.(digits, expect_exit, path_arg)
+let env.package.compiler.native.texts.(list_entry_at, no_entry, one_entry)
 let env.package.compiler.native.units.(source_part)
 let env.package.compiler.needs.(need_at, needs)
-let env.package.compiler.suites.(compose, members)
+let env.package.compiler.reuse.(keep_pass, settle, take_back, tree)
+let env.package.compiler.suites.(compose, compose_in, members)
 
 // Not every machine has a browser, or runs the programs of another processor. So --all
 // leaves these suites out and --only runs them.
@@ -34,10 +37,10 @@ let left_out      := [browser_suite, 74, 76, 77, 78, 79, 81, 88, 90, 91]
 
 let browser_suite := 61
 
-let {super} all : u32 -> bool -> u32 :=
-  | count stop -> (
+let {super} all : u32 -> wishes -> u32 :=
+  | count wishes -> (
     let n := suite_count 0;
-    let b := empty_board n stop;
+    let b := empty_board n wishes;
     let _ := choose_all b n;
     let _ := leave_out b left_out;
     run_chosen b count
@@ -107,7 +110,7 @@ let drive : board -> u32 -> u32 :=
 
 let is_over : board -> u32 -> bool :=
   | b bad -> (
-    let board (stop := stop, ..) := b;
+    let board (wishes := wishes (stop := stop, ..), ..) := b;
     match stop with
       | true  -> 0 < bad
       | false -> false
@@ -146,7 +149,7 @@ let supervise : board -> u32 -> u32 :=
     let from   := now 0;
     let pid    := checked (host_fork 0) "suite fork";
     let result := match pid with
-      | 0 -> exited (logged_suite i)
+      | 0 -> exited (logged_suite b i)
       | _ -> (
         let _ := tell b i has_started pid 0;
         wait_process pid
@@ -167,12 +170,12 @@ let now : u32 -> u32 :=
   )
 
 // Both streams of a suite go to its log, which the runner prints.
-let logged_suite : u32 -> u32 :=
-  | i -> (
+let logged_suite : board -> u32 -> u32 :=
+  | b i -> (
     let log := log_path i;
     let _   := checked (redirect log 1 384) log;
     let _   := checked (host_dup (1, 2)) log;
-    run_suite i
+    run_suite b i
   )
 
 let log_path : u32 -> bytes :=
@@ -181,15 +184,25 @@ let log_path : u32 -> bytes :=
     append_bytes (path_arg 2) leaf
   )
 
-let run_suite : u32 -> u32 :=
-  | i -> (
+let run_suite : board -> u32 -> u32 :=
+  | b i -> (
     let (_, parts) := members i;
-    let dir   := prepare i;
-    let _     := compose (append_bytes dir "/.runner-source") parts;
-    let extra := match i with
-      | _ when i = browser_suite -> browser 0
-      | _                        -> no_args;
-    launch.suite (first_lowerer i) dir extra
+    let dir  := prepare i;
+    let unit := append_bytes dir "/.runner-source";
+    match has_inputs i with
+      | true  -> (
+        let root := tree 0;
+        let seen := append_bytes "../" (leaf_of i);
+        let _    := compose_in root unit seen parts;
+        launch.suite_in root (first_lowerer i) dir seen
+      )
+      | false -> (
+        let _     := compose unit parts;
+        let extra := match i with
+          | _ when i = browser_suite -> browser b
+          | _                        -> no_args;
+        launch.suite (first_lowerer i) dir extra
+      )
   )
 
 // The LOWER0 of a suite. Suite 0 takes the seed and builds the tools from it. What
@@ -209,18 +222,22 @@ let prepare : u32 -> bytes :=
           |> with_arg dir
           |> with_arg "/usr/bin/mkdir"
           |> finish dir;
-        copy_needs dir (needs i) 0
+        copy_needs i dir (needs i) 0
       );
     dir
   )
 
 let suite_dir : u32 -> bytes :=
+  | i -> match i with
+    | 0 -> path_arg 2
+    | _ -> append_bytes (path_arg 2) (append_bytes "/" (leaf_of i))
+
+let leaf_of : u32 -> bytes :=
   | i -> (
     let (name, _) := members i;
-    match true with
-      | _ when i = 0         -> path_arg 2
-      | _ when 0 < size name -> append_bytes (path_arg 2) (append_bytes "/" name)
-      | _ -> append_bytes (path_arg 2) (append_bytes "/suite-" (digits i))
+    match size name with
+      | 0 -> append_bytes "suite-" (digits i)
+      | _ -> name
   )
 
 let with_arg : bytes -> argv -> argv :=
@@ -234,52 +251,29 @@ let finish : bytes -> argv -> u32 :=
       | _ -> expect_exit pid 0 step
   )
 
-let copy_needs : bytes -> bytes -> u32 -> u32 :=
-  | dir list i -> match i = size list with
+let copy_needs : u32 -> bytes -> bytes -> u32 -> u32 :=
+  | suite dir list i -> match i = size list with
     | true  -> 0
     | false -> (
       let (need, next) := need_at list i 0;
       let files := match need with
-        | 0 -> toolchain dir
+        | 0 -> with_tools dir (tools suite) 0
         | _ -> output_of dir need;
       let _ := files
         |> with_arg "-r"
         |> with_arg "/usr/bin/cp"
         |> finish "copy a needed suite";
-      copy_needs dir list next
+      copy_needs suite dir list next
     )
 
-// The sources, compilers and lowerers that suites read of suite 0. Its
-// directory also holds every other suite's. It has the tools of the others in
-// fast, see native/fast.lyr. Those of the seed stay beside it.
-let toolchain : bytes -> argv :=
-  | dir -> (
-    let texts := no_args
-      |> with_arg dir
-      |> tool "c0.lyr"
-      |> tool "c0.b0"
-      |> tool "check.lyr"
-      |> tool "direct.lyr"
-      |> tool "compiler.lyr";
-    let compilers := texts
-      |> tool "c1"
-      |> tool "fast/c3"
-      |> tool "fast/c0-wide"
-      |> tool "fast/lyrenc"
-      |> tool "fast/lyr-check";
-    compilers
-      |> tool "lower1"
-      |> tool "fast/lower3"
-      |> tool "fast/compact"
-      |> tool "fast/lsp_parse"
-      |> tool "fast/next_groups"
-      |> tool "fast/lsp_check"
-      |> tool "fast/lsp_settle"
-      |> tool "fast/next_module"
-  )
-
-let tool : bytes -> argv -> argv :=
-  | name rest -> with_arg (append_bytes (path_arg 2) (append_bytes "/" name)) rest
+// The directory of suite 0 also holds every other suite's, so inputs.lyr names each file.
+let with_tools : bytes -> bytes -> u32 -> argv :=
+  | dir names at -> match list_entry_at names at with
+    | no_entry -> with_arg dir no_args
+    | one_entry (name, next) -> (
+      let path := append_bytes (path_arg 2) (append_bytes "/" name);
+      with_tools dir names next |> with_arg path
+    )
 
 // A suite with a named directory keeps that name in the copy.
 let output_of : bytes -> u32 -> argv :=
@@ -291,12 +285,13 @@ let output_of : bytes -> u32 -> argv :=
     no_args |> with_arg dir |> with_arg from
   )
 
-// The path of a browser, if there is one, follows the number of lanes.
-let browser : u32 -> argv :=
-  | _ -> match argc 0 with
-    | 7 when arg_is (6, "--stop") -> no_args
-    | 7 -> with_arg (path_arg 6) no_args
-    | _ -> no_args
+let browser : board -> argv :=
+  | b -> (
+    let board (wishes := wishes (browser := path, ..), ..) := b;
+    match size path with
+      | 0 -> no_args
+      | _ -> with_arg path no_args
+  )
 
 let has_started  := 0
 
@@ -396,7 +391,9 @@ let ended : board -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
         let _ := show_log b i;
         let _ := set_state b i passed;
         let _ := show_time "  Passed  " i spent;
-        0
+        match i with
+          | 0 -> settle b
+          | _ -> keep_pass b i
       )
       | _ -> broke b i " exit " value spent
     | _ when event = has_errno  -> broke b i " errno " value spent
@@ -429,10 +426,11 @@ let show_suite : u32 -> bytes -> bytes -> u32 :=
 
 let broke : board -> u32 -> bytes -> u32 -> u32 -> u32 :=
   | b i how value spent -> (
-    let board (stop := stop, ..) := b;
+    let board (wishes := wishes (stop := stop, ..), ..) := b;
     let _ := show_log b i;
     let _ := show_suite i how (digits value);
     let _ := show_time "  Failed  " i spent;
+    let _ := take_back b i;
     let _ := set_state b i broken;
     let _ := match stop with
       | true  -> end_running b
@@ -471,9 +469,9 @@ let show_those : board -> u32 -> bytes -> u32 :=
       | _ -> append_bytes title (append_bytes list "\n") |> show
   )
 
-let {super} chosen : bytes -> u32 -> bool -> u32 :=
-  | list count stop -> (
-    let b := empty_board (suite_count 0) stop;
+let {super} chosen : bytes -> u32 -> wishes -> u32 :=
+  | list count wishes -> (
+    let b := empty_board (suite_count 0) wishes;
     let _ := choose b list 0;
     run_chosen b count
   )

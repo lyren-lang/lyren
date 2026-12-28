@@ -1,0 +1,256 @@
+// Take the pass of a suite from an earlier run that gave it the same bytes.
+//
+// The suites of inputs.lyr run in DIR/tree, which has only the files that they may
+// read. The key of a suite is the SHA-256 of what it can see: this tree, the tools of
+// suite 0, the parts of its source and the system. The file of results has a line for
+// each pass, its key and its suite. A failure leaves a line only if it takes back a pass.
+// The last line with a key counts.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, put, size)
+let env.deps.compiler.backends.native.host_process.(host_close)
+let env.deps.driver.native.host.(append_bytes, arg, argv, open_file, read_file)
+let env.deps.driver.native.host.(spawn, transfer, wait_process)
+let env.package.compiler.board.(board, known_at, number, passed, set_number, set_state)
+let env.package.compiler.board.(state, suites_of, time_at, waits, wishes)
+let env.package.compiler.inputs
+let env.package.compiler.native.checks.(checked, digits, expect_exit, path_arg)
+let env.package.compiler.native.checks.(require, save, show)
+let env.package.compiler.native.texts.(slice)
+let env.package.compiler.native.units.(path_args)
+let env.package.compiler.needs.(needs)
+let env.package.compiler.suites.(members)
+
+// The version of all this. Another one makes all keys new.
+let scheme : bytes := "lyren suites 1\n"
+
+// Call this once suite 0 has passed, since its tools are part of each key.
+let {super} settle : board -> u32 :=
+  | b -> match any_waits b 0 with
+    | false -> 0
+    | true  -> (
+      let _ := make_tree 0;
+      let board (wishes := wishes (results := results, ..), ..) := b;
+      match size results with
+        | 0 -> 0
+        | _ -> look_up b results
+    )
+
+let any_waits : board -> u32 -> bool :=
+  | b i -> match i = suites_of b with
+    | true  -> false
+    | false -> match is_asked b i with
+      | true  -> true
+      | false -> any_waits b (i + 1)
+
+let is_asked : board -> u32 -> bool :=
+  | b i -> match state b i = waits with
+    | true  -> inputs.has_inputs i
+    | false -> false
+
+let make_tree : u32 -> u32 :=
+  | _ -> (
+    let _ := step "/usr/bin/mkdir tree" "reuse.out";
+    let _ := copy (append_bytes (inputs.sources 0) "bind link lower");
+    let _ := step "/usr/bin/find tree -name *.md -delete" "reuse.out";
+    copy inputs.documents
+  )
+
+// Run a command in DIR. A space separates its words.
+let step : bytes -> bytes -> u32 :=
+  | words output -> expect_exit (start words output) 0 words
+
+let start : bytes -> bytes -> u32 :=
+  | words output -> (
+    let inside := arg ("-C", arg (path_arg 2, path_args words 0));
+    launch (arg ("/usr/bin/env", inside)) output
+  )
+
+let launch : argv -> bytes -> u32 :=
+  | args output -> (
+    let pid := spawn args "/dev/null" (below output) (below "reuse.err") false;
+    checked pid "start a program for the keys"
+  )
+
+let below : bytes -> bytes :=
+  | name -> append_bytes (path_arg 2) (append_bytes "/" name)
+
+// ./bind, ./link and ./lower can be links to files elsewhere.
+let copy : bytes -> u32 :=
+  | paths -> (
+    let into := arg ("-rLt", arg (tree 0, path_args paths 0));
+    let args := arg ("/usr/bin/cp", arg ("--parents", into));
+    expect_exit (launch args "reuse.out") 0 "copy the inputs of the suites"
+  )
+
+let {super} tree : u32 -> bytes :=
+  | _ -> below "tree"
+
+let look_up : board -> bytes -> u32 :=
+  | b results -> (
+    let sums  := "/usr/bin/sha256sum ";
+    let each  := append_bytes "/usr/bin/find tree -type f -exec " sums;
+    let _     := step (append_bytes each "{} +") "tree.files";
+    let _     := step "LC_ALL=C /usr/bin/sort tree.files" "tree.sums";
+    let files := append_bytes "tree.sums " (inputs.basic_tools 0);
+    let _     := step (append_bytes sums files) "tools.sums";
+    let _     := step (append_bytes sums (inputs.full_tools 0)) "full.sums";
+    // A system without one of these files has no line for it.
+    let pid := start (append_bytes sums (inputs.system 0)) "system.sums";
+    let _   := wait_process pid;
+    // Some suites run more of their programs on a processor with AVX2.
+    let pid   := start "/usr/bin/grep -owm1 avx2 /proc/cpuinfo" "processor";
+    let _     := wait_process pid;
+    let host  := append_bytes (text "system.sums") (text "processor");
+    let seen  := append_bytes scheme (append_bytes (text "tools.sums") host);
+    let names := key_files b seen (text "full.sums") 0;
+    let _     := step (append_bytes sums names) "keys";
+    take b (text "keys") (lines_of results) 0 0
+  )
+
+let text : bytes -> bytes :=
+  | name -> (
+    let region := alloc 65536;
+    slice region 0 (checked (read_file (below name) region) name)
+  )
+
+// Write what the key of each suite stands for to a file of its own. Return their names.
+let key_files : board -> bytes -> bytes -> u32 -> bytes :=
+  | b seen full i -> match i = suites_of b with
+    | true  -> ""
+    | false -> match is_asked b i with
+      | false -> key_files b seen full (i + 1)
+      | true  -> (
+        let _    := require (only_tools (needs i)) "a suite with inputs has needs";
+        let name := append_bytes "key." (digits i);
+        let (_, parts) := members i;
+        let known := match inputs.lowers_full i with
+          | true  -> append_bytes seen full
+          | false -> seen;
+        let _ := save (below name) (append_bytes known parts);
+        append_bytes (append_bytes name " ") (key_files b seen full (i + 1))
+      )
+
+// Another need would leave files that are in no key.
+let only_tools : bytes -> bool :=
+  | list -> match size list with
+    | 1 -> get (list, 0) = 48
+    | _ -> false
+
+// The passes so far. There are none before the first run has made the file. A file that
+// is too long fails no run, but it is of no use any more.
+let lines_of : bytes -> bytes :=
+  | results -> (
+    let region := alloc 1048576;
+    let n      := read_file results region;
+    match n with
+      | _ when n = 0 - 2  -> ""
+      | _ when n = 0 - 27 -> (
+        let _ := show results;
+        let _ := show " is longer than 1 MiB, so its passes do not count\n";
+        ""
+      )
+      | _                 -> slice region 0 (checked n results)
+  )
+
+let key_size := 64
+
+// Give each suite its key, in the order of key_files.
+let take : board -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b sums lines i at -> match i = suites_of b with
+    | true  -> 0
+    | false -> match is_asked b i with
+      | false -> take b sums lines (i + 1) at
+      | true  -> (
+        let _ := keep_key b sums at i 0;
+        let _ := match has_pass lines sums at 0 false with
+          | true  -> found b i
+          | false -> 0;
+        take b sums lines (i + 1) (next_line sums at)
+      )
+
+let keep_key : board -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b sums at i k -> match k = key_size with
+    | true  -> 0
+    | false -> (
+      let board (keys := keys, ..) := b;
+      let _ := put (keys, key_size * i + k, get (sums, at + k));
+      keep_key b sums at i (k + 1)
+    )
+
+// Whether the last line with this key is a pass. Its word behind the key is "suite" then,
+// and otherwise "failed".
+let has_pass : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
+  | lines sums at line last -> match line = size lines with
+    | true  -> last
+    | false -> (
+      let next := next_line lines line;
+      match same_key lines line sums at 0 with
+        | true  -> (
+          let is_pass := get (lines, line + key_size + 1) = 115;
+          has_pass lines sums at next is_pass
+        )
+        | false -> has_pass lines sums at next last
+    )
+
+let same_key : bytes -> u32 -> bytes -> u32 -> u32 -> bool :=
+  | lines line sums at k -> match true with
+    | _ when k = key_size          -> true
+    | _ when line + k = size lines -> false
+    | _ -> match get (lines, line + k) = get (sums, at + k) with
+      | true  -> same_key lines line sums at (k + 1)
+      | false -> false
+
+let next_line : bytes -> u32 -> u32 :=
+  | lines at -> match true with
+    | _ when at = size lines      -> at
+    | _ when get (lines, at) = 10 -> at + 1
+    | _                           -> next_line lines (at + 1)
+
+// A suite that is taken as passed gets no time, as the order of the rest depends on it.
+let found : board -> u32 -> u32 :=
+  | b i -> (
+    let board (wishes := wishes (reuse := reuse, ..), ..) := b;
+    let _ := set_number b i known_at 1;
+    match reuse with
+      | false -> 0
+      | true  -> (
+        let _ := set_state b i passed;
+        let _ := set_number b i time_at 0;
+        append_bytes "  Reused  suite " (append_bytes (digits i) "\n") |> show
+      )
+  )
+
+// Add the pass of a suite to the results, unless they have it or the run keeps none.
+let {super} keep_pass : board -> u32 -> u32 :=
+  | b i -> (
+    let board (wishes := wishes (results := results, ..), ..) := b;
+    match true with
+      | _ when size results = 0        -> 0
+      | _ when number b i known_at = 1 -> 0
+      | _ -> match inputs.has_inputs i with
+        | false -> 0
+        | true  -> add_line b i " suite "
+  )
+
+let add_line : board -> u32 -> bytes -> u32 :=
+  | b i how -> (
+    let board (keys := keys, wishes := wishes (results := path, ..), ..) := b;
+    let key  := slice keys (key_size * i) (key_size * i + key_size);
+    let line := append_bytes key (append_bytes how (append_bytes (digits i) "\n"));
+    // O_WRONLY | O_CREAT | O_APPEND
+    let fd := checked (open_file path 1089 384) path;
+    let _  := checked (transfer false fd line 0) path;
+    checked (host_close fd) path
+  )
+
+// A suite that fails with a known key takes back the pass, until it passes again.
+let {super} take_back : board -> u32 -> u32 :=
+  | b i -> match number b i known_at with
+    | 0 -> 0
+    | _ -> (
+      let _ := add_line b i " failed suite ";
+      let _ := append_bytes "suite " (digits i) |> show;
+      let _ := show " passed in an earlier run with the same inputs. Either it does ";
+      show "not always pass, or it depends on something that has no part in its key.\n"
+    )
