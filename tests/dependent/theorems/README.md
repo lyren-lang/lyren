@@ -18,6 +18,7 @@ no translations. A comment gives the name in Lean where there is one.
 | [fermat.lyr](fermat.lyr) | irrational.lyr, powers.lyr | A prime p divides `a ^ p - a`, and `a ^ (p - 1) - 1` if it does not divide a (Fermat), by the binomial theorem for `(a + 1) ^ n` |
 | [wilson.lyr](wilson.lyr) | pigeonhole.lyr, fermat.lyr | `n + 1` is a prime if and only if it divides `n! + 1`, for `n` from 1 on (Wilson) |
 | [rsa.lyr](rsa.lyr) | chinese.lyr, fermat.lyr | For two different primes p and q, each e without a common factor with `(p - 1) * (q - 1)` has a d so that the powers e and d modulo `p * q` undo each other (RSA), and both sides of a key exchange get one key (Diffie and Hellman) |
+| [lucas.lyr](lucas.lyr) | chinese.lyr, powers.lyr | `n + 1` is a prime if some power n of a is 1 modulo `n + 1`, but no power `n / q` for a prime q that divides n (Lucas). So k squarings decide for `2 ^ (k + 1) + 1` (Pépin), and 65537 is a prime |
 | [propositions.lyr](propositions.lyr) | path.lyr | A proposition is a set, and two that follow from each other are equal |
 | [yoneda.lyr](yoneda.lyr) | propositions.lyr | The transformations of the arrows into x to a presheaf f are the elements of `f x` (Yoneda). So the arrows into an object determine it, and a value is the same as a program in continuation-passing style |
 | [excluded_middle.lyr](excluded_middle.lyr) | propositions.lyr | Proof by contradiction, with excluded middle as an input |
@@ -46,6 +47,9 @@ puts a false claim from [reject](reject/), which must fail in its last line.
   and `n` with `1 ≤ n` that `m * m` is not `p * (n * n)` for a prime `p`.
 - **Remainders.** fermat.lyr has no integers modulo `p`. It says that `a ^ p` is
   `a + p * q` for some `q`, and that `a ^ (p - 1)` is `1 + p * q` for another one.
+- **Certificates.** lucas.lyr takes a number d with `q * d = n` in place of `n / q`. It
+  shows that a certificate is right, not that each prime has one. That needs a primitive
+  root. The steps for 65537 stand in a sum, so no conversion computes `3 ^ 32768`.
 - **Finite sets.** `fin n` is a number with a proof that it is below `n`. Two such proofs
   convert, but the checker does not convert an assumed `i` of `fin n` to `(i.0, l)` for a
   proof `l` other than `i.1`. So lemmas of pigeonhole.lyr take the two apart.

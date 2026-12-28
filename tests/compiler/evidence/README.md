@@ -480,6 +480,7 @@ last line:
 | `reject/factors` | E38 at a permutation of any two lists with one product, whose numbers need not be prime |
 | `reject/fermat` | E38 at a ^ p = a modulo p for a p that is at least 2 but need not be prime |
 | `reject/rsa` | E38 at a key of RSA for any two primes, which may be the same one |
+| `reject/lucas` | E38 at a prime n + 1 with one power n that is 1, without the condition about n / q |
 | `reject/wilson` | E38 at the claim that each n + 1 divides n! + 1, also if it is no prime |
 | `reject/propositions` | E38 at `refl` for any two paths with the same ends |
 | `reject/yoneda` | E38 at an arrow from y to x for each transformation of the arrows into x to those into y |
