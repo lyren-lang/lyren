@@ -164,6 +164,12 @@ g            : ∀ {x y : a} -> ∀ (w : r x y) ->
 h            : ... -> path {| j -> path {| i -> p (flat j i)} k l} m n
 ```
 
+Until then the circle can take its place. In
+[quotient.lyr](../../../tests/dependent/theorems/quotient.lyr) each map of the circle into
+the quotient has a hub, and a path leads there from every point of the map. This makes it a
+set, and a map out of it computes on a class. So `hub` and `spoke` stand where `flat` is
+above, and `elim` takes a method for each. The rules for `flat` are these:
+
 - In h, k and l are the hypotheses for x and y. Those for c and d are
   `m : path {| i -> p (c i)} k l` and `n : path {| i -> p (d i)} k l`. So a path
   between elements of the sum becomes a place where the sum may stand.

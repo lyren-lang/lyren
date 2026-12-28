@@ -1,0 +1,42 @@
+# Theorems of mathematics
+
+These proofs show how far the [dependent checker](../../../lyren/compiler/dependent/)
+gets with theorems that Lean's Mathlib has too. They are written for this checker and are
+no translations. A comment gives the name in Lean where there is one.
+
+| File | Follows | Theorems |
+| --- | --- | --- |
+| [logic.lyr](logic.lyr) | path.lyr | Functions with equal values are equal, and no map from a type reaches each of its sets (Cantor) |
+| [group.lyr](group.lyr) | path.lyr | Laws of a group in any universe, up to `(a * b)⁻¹ = b⁻¹ * a⁻¹` |
+| [primes.lyr](primes.lyr) | numbers.lyr | Above every number stands a prime |
+| [propositions.lyr](propositions.lyr) | path.lyr | A proposition is a set, and two that follow from each other are equal |
+| [excluded_middle.lyr](excluded_middle.lyr) | propositions.lyr | Proof by contradiction, with excluded middle as an input |
+| [small.lyr](small.lyr) | excluded_middle.lyr | With that input, each proposition of `type 1` has an equivalent one in `type 0` |
+| [quotient.lyr](quotient.lyr) | propositions.lyr | A quotient that is a set, and maps out of it that compute |
+
+path.lyr and numbers.lyr are those of the [proof library](../../../lyren/std/proof/). The
+checker reads one unit, so join a file with all that it follows:
+
+```sh
+cat lyren/std/proof/path.lyr tests/dependent/theorems/propositions.lyr \
+  tests/dependent/theorems/quotient.lyr > unit.lyr
+lyr check --dependent unit.lyr
+```
+
+The [native test](../../compiler/evidence/theorems.lyr) does the same. Behind each unit it
+puts a false claim from [reject](reject/), which must fail in its last line.
+
+## What differs from Lean
+
+- **Propositions.** There is no `Prop`. A proposition is a type with `is_prop`, and two
+  proofs of it are equal by a path, not by conversion.
+- **Universes.** A statement about all sets of a type lives one universe above them. Take
+  a family with an index where that is enough, or excluded middle as in small.lyr.
+- **Axioms.** There are none. A classical theorem takes `excluded_middle u` as an input,
+  one for each universe that it needs.
+- **Quotients.** An alternative cannot end in a path between paths yet, see the
+  [plan](../../../lyren/compiler/dependent/cubical.md#quotients). quotient.lyr reaches a
+  set with maps of the circle. It is written for `type 0`, and it does not show that
+  equal classes have related elements.
+- **Opaque proofs.** Keep the lemmas opaque. With all proofs of propositions.lyr and
+  quotient.lyr open, the checker runs out of fuel.

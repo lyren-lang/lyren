@@ -460,6 +460,24 @@ Four units must check. Each of the six files in
 | `reject/batch` | E38 at `refl` for two edits classified against the same old rule |
 | `reject/repeated` | E37 at the evidence for a batch that removes one witness twice |
 
+## Theorems
+
+[theorems.lyr](theorems.lyr) checks the [theorems](../../dependent/theorems/README.md), each
+in one unit with the files that it follows. A claim from
+[reject](../../dependent/theorems/reject/) then goes behind the unit and must fail in its
+last line:
+
+| Source | Observation |
+| --- | --- |
+| `reject/logic` | E38 at a path between functions that agree at one input |
+| `reject/group` | E38 at the law of an inverse with its factors in the same order |
+| `reject/primes` | E38 at a prime below each number |
+| `reject/propositions` | E38 at `refl` for any two paths with the same ends |
+| `reject/excluded_middle` | E38 at a proof by contradiction for a type that is no proposition |
+| `reject/small` | E38 at the intersection of a set of sets in the universe of these sets |
+| `reject/quotient` | E38 at `refl` for the classes of two related elements |
+| `reject/lift` | E37 at the proof that the identity respects every relation |
+
 ## Scheduling a stack program
 
 [The stack compiler](../../dependent/stack_compiler.lyr) checks on its own.
