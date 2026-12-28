@@ -215,6 +215,8 @@ the largest one first. See [early_tools.lyr](../../../../.x/early_tools.lyr).
   deletes them and makes them again, so no program comes from an older Coda.
 - A filter is a tool as well. Its first program and its tool begin with the same image, so
   the images come before both.
+- Most edits of a filter leave a single such tool, and then several processes
+  [share its passes](../../../../coda/graph/crew.md). One processor stays for the queue.
 
 The programs of Coda are tools, too, and have to be what they make of themselves. A boot
 without an install makes them a second time and compares.

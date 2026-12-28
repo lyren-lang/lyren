@@ -303,8 +303,8 @@ The largest tools of this repository took three runs, and each of them read, che
 looked through the whole module again. With a wide turn one run is enough for every tool.
 
 A lowerer has to be able to spend that. The boot lifts it as a module of
-[4,096 pages](../lift/README.md), as it does with
-[`optimize`](../graph/groups.md#a-wide-request), and so it has 1,280 billion units.
+[4,096 pages](../lift/README.md), and so it has 1,280 billion units. It does the same with
+[`optimize`](../graph/groups.md#a-wide-request), which gets twice as many.
 
 | Who | Asks for a wide turn | Budget of the lowerer |
 | --- | --- | --- |

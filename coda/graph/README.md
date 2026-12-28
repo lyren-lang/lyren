@@ -566,7 +566,7 @@ share the work for one module.
 
 ### Size of a request
 
-A request has a price, and 72,000,000 is the most, or [16 times that](groups.md#a-wide-request). To read, check and print the module
+A request has a price, and 72,000,000 is the most, or [32 times that](groups.md#a-wide-request). To read, check and print the module
 costs 31 times its [work](#refusals), and 3 for each byte of start data. Each pass costs
 6 to 40 times the work of the module at that moment, as `cost` in
 [passes.lyr](passes.lyr) says. So any single pass fits for 1,000,000 units of work, the first

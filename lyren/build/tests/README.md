@@ -184,7 +184,10 @@ floats. `check_references` does the same for [references](../../../coda/graph/re
 with [one module](../../../tests/compiler/coda/graph/modules/called.coda). On a Mac
 `check_atomics` runs [another one](../../../tests/compiler/coda/graph/modules/together.coda),
 whose two processes change the same words with
-[atomic forms](../../../coda/graph/atomics.md#on-a-processor).
+[atomic forms](../../../coda/graph/atomics.md#on-a-processor). `check_crews` asks the optimizer
+of the boot for the passes of two of its modules with one, two and four
+[processes](../../../coda/graph/crew.md), and the answers have to be the same. Without files
+for its pipes the optimizer has to give up.
 
 Then [coda_native.lyr](coda_native.lyr) compares each program of Coda with one that
 is made without it: on a Mac by the binder and the process linker, and on Linux by

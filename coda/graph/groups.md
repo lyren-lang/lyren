@@ -45,7 +45,7 @@ So `inline` and `move` in parts can write a few more functions in place of calls
 
 Each request reads, checks and prints the whole module, and the literals that `share` has
 put together come apart again. So a module of 36 requests spent more time on that than on
-its passes. The word `wide` in front of the line allows 16 times the price:
+its passes. The word `wide` in front of the line allows 32 times the price:
 
 ```text
 wide all
@@ -54,14 +54,15 @@ wide all
 An answer that is a request again comes without the word, and who asks puts it in front once
 more. `some`, `write` and `report` can stand behind it as well.
 
-In the worst case such a request takes 1,152 billion units, and a program with the 15 MiB
+In the worst case such a request takes 2,304 billion units, and a program with the 15 MiB
 that C0 can give it has 75 billion. So the boot lifts `optimize` as a module of
-[4,096 pages](../lift/README.md), for which it has 1,280 billion. Few of these pages are ever
-touched, and the others take no memory.
+[8,192 pages](../lift/README.md), for which it has 2,560 billion. Few of these pages are ever
+touched, and the others take no memory. With half of that the largest tools of a boot needed a
+second request.
 
 | Who | Asks with `wide` | Budget of the tool |
 | --- | --- | --- |
-| `./x boot`, for its own filters | Yes | 1,280 billion |
+| `./x boot`, for its own filters | Yes | 2,560 billion |
 | `lyr build`, [named.lyr](../../.x/profile/named.lyr) | Yes | The same tool |
 | `lyr build` after a [boot without Coda](../arch/x64/README.md#the-tools-of-a-boot) | Yes. Once the tool ends with `Out of fuel`, the rest goes without the word | 75 billion |
 | The [comparison of both ways](../../lyren/build/tests/README.md), whose tools Coda has not made | No | 75 billion |

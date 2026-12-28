@@ -17,7 +17,7 @@ let coda_program_count := 10
 let coda_program : u32 -> (bytes, u32) :=
   | i -> match i with
     | 0 -> ("lift",     literal "coda/lift/lift_main.lyr")
-    | 1 -> ("optimize", literal "coda/graph/optimize_main.lyr")
+    | 1 -> ("optimize", literal "coda/graph/optimize.files")
     | 2 -> writer_of x64_linux
     | 3 -> writer_of aarch64_macos
     | 4 -> writer_of aarch64_linux
@@ -72,18 +72,26 @@ let all_passes : u32 -> request_work -> bytes -> u32 -> step :=
   | coda most name module -> append (literal "all\n") module |> improved coda most name
 
 // The module as lift writes it, see coda/lift/README.md. The budget of a program grows
-// with its memory. For `optimize` and the lowerers the module gets 4,096 pages, so they have
-// 17 times as much as with their own memory and can take large modules in one run. Pages
-// that they never touch cost nothing.
+// with its memory. For the lowerers the module gets 4,096 pages, so they have 17 times as
+// much as with their own memory and can take large modules in one run. `optimize` gets
+// twice as many. Pages that they never touch cost nothing. The R says that nothing else
+// takes the input of `optimize`, though it starts other processes.
 let lifted : u32 -> bytes -> u32 -> step :=
   | coda name image -> (
     let request := match is (literal name) "optimize" with
-      | true  -> append (literal "P4096\n") image
+      | true  -> with_letters "RP8192\n" image
       | false -> match is_lowerer name target_machines with
-        | true  -> append (literal "P4096\n") image
+        | true  -> with_letters "P4096\n" image
         | false -> image;
     coda_step coda "lift" request
   )
+
+// The letter of a system stays in front of the others.
+let with_letters : bytes -> u32 -> u32 :=
+  | letters image -> match is (slice image 0 1) "M" with
+    | false -> append (literal letters) image
+    | true  ->
+      cat (literal "M") (literal letters) (slice image 1 (length image))
 
 let is_lowerer : bytes -> [target_machine] -> bool :=
   | name machines -> match machines with
@@ -93,12 +101,14 @@ let is_lowerer : bytes -> [target_machine] -> bool :=
       | false -> is_lowerer name other
 
 // How much work a run of `optimize` or of a lowerer can ask for: as much as the program can
-// do in 15 MiB of memory, or 16 times that, see coda/graph/groups.md#a-wide-request and
+// do in 15 MiB of memory, or many times that, see coda/graph/groups.md#a-wide-request and
 // coda/machine/README.md#several-runs. Only a tool that Coda has made with more pages has
-// the budget for that. Those of a test have not.
+// the budget for that. Those of a test have not. So many processes can share the wide work
+// of `optimize`, see coda/graph/crew.md.
 let request_work := (
   | usual_work
   | wide_work
+  | shared_work u32
 )
 
 // All passes in one run are too much work for a large module. Then the answer is
@@ -121,8 +131,12 @@ let improved : u32 -> request_work -> bytes -> u32 -> step :=
 
 let optimize_step : u32 -> request_work -> u32 -> step :=
   | coda most request -> match most with
-    | usual_work -> coda_step coda "optimize" request
-    | wide_work  -> append (literal "wide ") request |> coda_step coda "optimize"
+    | usual_work    -> coda_step coda "optimize" request
+    | wide_work     -> append (literal "wide ") request |> coda_step coda "optimize"
+    | shared_work n -> (
+      let line := cat (literal "wide crew ") (digits n) (literal " ");
+      append line request |> coda_step coda "optimize"
+    )
 
 // If the answer to `all` still has its first pass, this one alone was too much and none
 // has run. Merge repeated computations once, then ask for all of them again. The second
@@ -196,7 +210,7 @@ let code_of : u32 -> request_work -> bytes -> u32 -> step :=
   | coda most writer module -> (
     let turn := match most with
       | usual_work -> 0
-      | wide_work  -> literal "[1152000000]";
+      | _          -> literal "[1152000000]";
     append module turn |> coda_step coda writer |> all_code coda writer module
   )
 

@@ -70,7 +70,7 @@ In [alias_clobber](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compil
 
 ## Check the rewrite and its behavior {#evidence}
 
-For a local rewrite the [optimizer](https://github.com/ubugeeei-prod/lyren/blob/main/coda/graph/optimize_main.lyr#L389-L436) checks the new function and keeps the earlier version on refusal. A constant 11 can still have the right type. To test the meaning of the change, [suite 52](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/passes.lyr) checks expected rewrites and compares executions before and after passes, including output and units spent for terminating cases.
+For a local rewrite the [optimizer](https://github.com/ubugeeei-prod/lyren/blob/main/coda/graph/way.lyr#L214-L236) checks the new function and keeps the earlier version on refusal. A constant 11 can still have the right type. To test the meaning of the change, [suite 52](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/passes.lyr) checks expected rewrites and compares executions before and after passes, including output and units spent for terminating cases.
 
 The [operation sweep](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/README.md#L505-L509) compares an operation on a literal with the same operation on an input. It ranges over byte values with selected partners. A deliberately different input must expose a difference. This checks the comparison itself while leaving most wider operands unexplored.
 

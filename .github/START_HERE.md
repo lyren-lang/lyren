@@ -437,9 +437,10 @@ Compare final modules with and without [grouping](../coda/graph/groups.md)
 when changing a pass or the writer. `ranges`, `share` and `dead` can use
 changes before the writer sees them. Boot and `lyr build` ask for
 [`wide`](../coda/graph/groups.md#a-wide-request) and a [wide turn](../coda/machine/README.md#a-wide-turn).
-Price each pass for its worst case. For full-dialect [reuse](../coda/graph/memo.md),
-add any new dependency outside a function to its [key](../coda/graph/memo.lyr)
-and [remembered.txt](../tests/compiler/coda/graph/remembered.txt).
+Price each pass for its worst case. If it carries something from one function to the
+next, add that to [crew.md](../coda/graph/crew.md). For full-dialect
+[reuse](../coda/graph/memo.md), add any new dependency outside a function to its
+[key](../coda/graph/memo.lyr) and [remembered.txt](../tests/compiler/coda/graph/remembered.txt).
 [kept.lyr](../tests/compiler/coda/graph/kept.lyr) checks size and relocation.
 
 `ranges` and `fold` share [i32 bit facts](../coda/graph/bounds.md#bits-of-a-word).

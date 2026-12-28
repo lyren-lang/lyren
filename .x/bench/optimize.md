@@ -284,3 +284,27 @@ The verifier, the copy with new numbers, `fold`, `dead`, `ranges` and `thread` r
 of an instruction once and go past the usual kinds first. The copy asks for space once for a
 row of instructions. `cells.copy` does four loads and then four stores, which need two checks
 of bounds in place of eight. Each part that stayed saves at least 0.2 % of the first row.
+
+## Several processes for one module · 2026-12-28
+
+After an edit of the checker a boot makes one large tool, and its passes took half of the
+time on one of four processors. Now [several processes](../../coda/graph/crew.md) can go
+through the same module, each with a part of its functions. That page has the times for
+five tools. With four processes `lsp_check` takes 440 ms in place of 704, and
+`next_generate` 488 in place of 807.
+
+How this was checked:
+
+- 63 modules of a boot with two, three and four processes gave the bytes of a single one.
+- A helper that was killed at five different times left no output and no process, and the
+  status was not 0.
+- [coda_tools](../../lyren/build/tests/README.md) compares the answers for two modules in CI.
+
+What limits the gain:
+
+- **What each process repeats.** Reading, checking and the passes for the whole module take
+  about 150 ms of `lsp_check`, and no processor takes them from the others.
+- **The rest of the boot.** The queue looks at all other tools meanwhile. Four processes
+  gained little next to it, as it started about 1,300 programs, a third of them only to
+  compare or link a file. Now the packer does that by itself, and the early tools get one
+  processor fewer than there are.

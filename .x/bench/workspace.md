@@ -425,3 +425,24 @@ together. The last five rows are the mean of two boots.
 
 After the edits of `inline.lyr` and `distances.lyr` every tool is new, so nothing can come
 early. A clean boot has no install to begin with.
+
+The next revision lets several processes [share the passes](../../coda/graph/crew.md) of a
+tool that comes early, and the packer compares and links files without a program for each.
+The numbers are the median of five boots, for the last four rows of three to five.
+
+| Edit | With tools that come early | The next one, with shared passes |
+| --- | ---: | ---: |
+| None | 0.3 | 0.1 |
+| One tool, in `lyren/lint/lint.lyr` | 0.7 | 0.5 |
+| A filter for the full dialect, in `lyren/elaborate/scope.lyr` | 1.9 | 1.6 |
+| Only `lsp_check`, in `lyren/elaborate/unify.lyr` | 1.6 | 1.3 |
+| The limits of the tools, in `.x/tool_sizes.lyr` | 0.6 | 0.4 |
+| Coda, in `coda/graph/fold.lyr` | 1.0 | 0.8 |
+| A module of ten units, `lyren/std/text/ascii/ascii.lyr` | 1.3 | 1.0 |
+| What Coda inlines, in `coda/graph/inline.lyr` | 6.1 | 5.7 |
+| The code that Coda writes, in `coda/arch/x64/distances.lyr` | 6.2 | 5.7 |
+| The packer, in `.x/reuse.lyr` | 7.7 | 7.4 |
+| `LYREN_BOOT_REBUILD=1` | 12.2 | 12.1 |
+
+Only the second to fourth row and the one of `ascii.lyr` have an edited tool that can come
+early. The others gain mostly from the files.

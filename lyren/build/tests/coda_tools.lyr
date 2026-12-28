@@ -72,6 +72,7 @@ let main : u32 -> u32 :=
     let _      := check_exports    at;
     let _      := check_stack      at;
     let _      := check_atomics    at;
+    let _      := share_out crews;
     let _      := name_exceptions missing;
     out (append count (literal " runs and more of the tools of Coda did the same.\n"))
   )
@@ -178,11 +179,16 @@ let build_coda : place -> u32 -> u32 :=
       build_coda at (i + 1)
     )
 
-// A Mac does not need the lowerers for Linux.
+// A Mac does not need the lowerers for Linux. Without Coda the `optimize` of a boot makes a
+// call of the system for each byte, since it can start other processes. Nothing asks this
+// one for that, so it is the filter.
 let bind_coda : place -> u32 -> u32 :=
   | at i -> (
-    let (name, path) := coda_program i;
+    let (name, listed) := coda_program i;
     let place (tools := tools, coda := coda, ..) := at;
+    let path := match is (literal name) "optimize" with
+      | true  -> literal "coda/graph/optimize_main.lyr"
+      | false -> listed;
     match is_linux_target (literal name) with
       | true  -> 0
       | false -> bind_program at coda name (filter_text tools path)
@@ -225,6 +231,7 @@ let part := (
   | trials
   | builds
   | drawings
+  | crews
 )
 
 let share_out : part -> u32 :=
@@ -251,7 +258,8 @@ let start_workers : part -> u32 -> u32 -> u32 :=
           | objects  -> make_objects at i jobs
           | trials   -> compare_runs at (file (fixture "runs.txt")) i jobs 0 0
           | builds   -> compare_units at i jobs
-          | drawings -> compare_drawn at (first + i) last jobs;
+          | drawings -> compare_drawn at (first + i) last jobs
+          | crews    -> check_crews at i jobs;
         process_exit 0
       )
       | _ -> start_workers all (i + 1) jobs
@@ -498,6 +506,49 @@ let starts : u32 -> u32 -> bool :=
   | text start -> match length text < length start with
     | true  -> false
     | false -> same (slice text 0 (length start)) start
+
+// Several processes of the optimizer of a boot have to write the module that one alone
+// writes. The first of these modules keeps them together. In the second one a group ends
+// in another way, so each process goes over all of its functions. See coda/graph/crew.md.
+let check_crews : place -> u32 -> u32 -> u32 :=
+  | at i jobs -> (
+    let place (tools := tools, ..) := at;
+    let _ := match i with
+      | 0 -> crew_agrees tools "lsp_check"
+      | 1 -> crew_agrees tools "next_generate"
+      | 2 -> check_no_crew at
+      | _ -> 0;
+    match i < 3 with
+      | true  -> check_crews at (i + jobs) jobs
+      | false -> 0
+  )
+
+// Without files for its pipes there is no crew, and no module either.
+let check_no_crew : place -> u32 :=
+  | at -> (
+    let place (tools := tools, work := work, ..) := at;
+    let module  := module_of_boot tools "lsp_check";
+    let input   := under work "crew";
+    let _       := append (literal "wide crew 3 all\n") module |> save input;
+    let command := literal "bash\t-c\tulimit -n 12; exec \"$0\"\t";
+    let status  := capture_in (append command (under tools "optimize")) input 0;
+    let _       := ensure (status = 1) "A crew without pipes did not give up.\n";
+    ensure (is (stream 1) "no crew\n") "A crew without pipes said something else.\n"
+  )
+
+let module_of_boot : u32 -> bytes -> u32 :=
+  | tools name -> file (under (append tools (literal "/../modules")) name)
+
+let crew_agrees : u32 -> bytes -> u32 :=
+  | tools name -> (
+    let module := module_of_boot tools name;
+    let ask    := under tools "optimize";
+    let alone  := append (literal "wide all\n") module |> run_filter ask;
+    let two    := append (literal "wide crew 2 all\n") module |> run_filter ask;
+    let _      := must_be (literal name) (same two alone) "Two wrote another module.\n";
+    let four   := append (literal "wide crew 4 all\n") module |> run_filter ask;
+    must_be (literal name) (same four alone) "Four wrote another module.\n"
+  )
 
 let must_be : u32 -> bool -> bytes -> u32 :=
   | row ok message -> match ok with
