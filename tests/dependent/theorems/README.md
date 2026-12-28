@@ -14,6 +14,7 @@ no translations. A comment gives the name in Lean where there is one.
 | [chinese.lyr](chinese.lyr) | irrational.lyr, pigeonhole.lyr | A one-to-one function from a finite set to itself reaches each element, so there is one number below `m * n` for any two remainders of `m` and `n` without a common factor (Chinese remainder theorem) |
 | [factors.lyr](factors.lyr) | irrational.lyr | Each number above 0 is the product of a list of primes, and any two such lists are permutations of each other |
 | [fermat.lyr](fermat.lyr) | irrational.lyr | A prime p divides `a ^ p - a`, and `a ^ (p - 1) - 1` if it does not divide a (Fermat), by the binomial theorem for `(a + 1) ^ n` |
+| [wilson.lyr](wilson.lyr) | pigeonhole.lyr, fermat.lyr | `n + 1` is a prime if and only if it divides `n! + 1`, for `n` from 1 on (Wilson) |
 | [propositions.lyr](propositions.lyr) | path.lyr | A proposition is a set, and two that follow from each other are equal |
 | [excluded_middle.lyr](excluded_middle.lyr) | propositions.lyr | Proof by contradiction, with excluded middle as an input |
 | [bernstein.lyr](bernstein.lyr) | excluded_middle.lyr | With that input, two sets with a one-to-one function to each other have one that also reaches each element (Schröder and Bernstein) |
