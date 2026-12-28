@@ -167,7 +167,9 @@ formats permanently.
 
 1. **Fixtures**, one suite at a time. While Wire v1 is there, a suite assembles its `.coda`
    and works on what `convert` makes of it, so each tool still answers for both formats.
-   The valid modules of [suite 82](../../../tests/compiler/coda/ownership/README.md) are done.
+   The valid modules of [suite 82](../../../tests/compiler/coda/ownership/README.md) are done,
+   and eight of the graph suites that only [suite 83](../../../tests/compiler/coda/component/README.md)
+   names.
 2. **Documents**, once the files that they name have moved.
 3. **The reader and the printer**, last, with the requests and the way back in the drivers.
 

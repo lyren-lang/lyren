@@ -31,6 +31,7 @@ builds a tool from its last file, because [join.sh](../../../.x/join.sh) adds th
 modules that it imports. [outcomes.lyr](outcomes.lyr) compares how two forms of
 one program end, and [wrapped.lyr](wrapped.lyr) makes programs of runs and compares
 them with the interpreter. [stated.lyr](stated.lyr) reads the lines that state an end.
+[texts.lyr](texts.lyr) assembles the modules that are texts of Wire v2.
 
 The [scenarios](../../../coda/.x/tests/semantics.jsonl) of the
 [execution rules](../../../coda/.x/spec/semantics.md) each have a line with

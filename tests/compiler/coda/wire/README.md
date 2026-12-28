@@ -70,6 +70,9 @@ For each module of written.txt the bytes of Wire v2 also have to be valid, the s
 one more round and after `write`, and all passes and `narrow` have to make the same module
 from both formats. `convert` writes the bytes of cw01.hex from the text of that module.
 
+The result `coda` stands for a module that is a text of Wire v2, NAME.coda. Suite 86 assembles
+it and holds the Wire v1 of it to the same.
+
 The runs of the graph suites give the same answers from Wire v2, but for two kinds that the
 suite leaves out. A `const` is a step in Wire v1 only, so answers about the budget differ.
 `thread_send_store` is a race, and its threads take other turns with fewer steps.
@@ -86,8 +89,8 @@ each file of [text](text/) that a line of text.txt names. The result has to be t
 the module of that line, from builder.lyr or `convert`, and `coda_dis` has to print the file
 from them again. The text of CW01 has to give the bytes of cw01.hex.
 
-The valid modules of [suite 82](../ownership/README.md) are texts too. `coda_dis` has to print
-each one again, from the bytes of `coda_asm` and from the Wire v1 that `convert` makes of
+The valid modules of [suite 82](../ownership/README.md) are texts too, and so are those of the
+graph suites with the result `coda` in written.txt. `coda_dis` has to print each one again, from the bytes of `coda_asm` and from the Wire v1 that `convert` makes of
 them, and that has to give the same bytes on its way back. Print a new one with `coda_dis`.
 
 A line of [assembled.txt](assembled.txt) is `NAME | TEXT | EDITS | ANSWER`:

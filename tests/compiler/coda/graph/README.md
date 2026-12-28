@@ -149,9 +149,9 @@ search without a bound spends the steps of `compile`.
 | [top_long](modules/top_long.json) | A word of 64 bits in the largest memory |
 | [top_data](modules/top_data.json), [top_send](modules/top_send.json) | Start data on both sides of 2^31 and up to the last byte of the largest memory, and that byte for a stream |
 | [shown](modules/shown.json) | Exports, imports, start data, references and functions that only a part of the exports needs, for [components](../component/README.md#what-stays) |
-| [shown_sums](modules/shown_sums.json), [shown_peek](modules/shown_peek.json), [shown_chosen](modules/shown_chosen.json), [shown_step](modules/shown_step.json) | What some of these exports need of it, reduced by hand |
-| [texts](modules/texts.json) | Exports with strings and what a host calls around them, for [components](../component/README.md#what-stays) |
-| [texts_echo](modules/texts_echo.json), [texts_title](modules/texts_title.json), [texts_count](modules/texts_count.json) | What some of these exports need of it, reduced by hand |
+| [shown_sums](modules/shown_sums.coda), [shown_peek](modules/shown_peek.coda), [shown_chosen](modules/shown_chosen.coda), [shown_step](modules/shown_step.json) | What some of these exports need of it, reduced by hand |
+| [texts](modules/texts.coda) | Exports with strings and what a host calls around them, for [components](../component/README.md#what-stays) |
+| [texts_echo](modules/texts_echo.coda), [texts_title](modules/texts_title.coda), [texts_count](modules/texts_count.coda) | What some of these exports need of it, reduced by hand |
 | [frames](modules/frames.json) | Functions that give back all room that they take, over branches, loops and calls |
 | [unlike](modules/unlike.json) | A function that takes 65,535 bytes of room on one way and fewer on the other |
 | [nested](modules/nested.json) | Two calls that fill the room, tail calls in a circle, and cycles of calls whose charges show no bound |
