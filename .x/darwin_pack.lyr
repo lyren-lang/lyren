@@ -2,12 +2,12 @@
 //
 //     pack WORK SDK LINKER JOBS coda|direct [PREVIOUS]
 //
-// Start with the native binder and process linker in the private directory
-// WORK. Coda comes first, see darwin_coda.lyr. After that up to JOBS workers take
-// the tools from a queue. A tool of the install PREVIOUS stays if it would come out the
-// same, see reuse.lyr. boot.sh has put those of its texts that still hold into
-// WORK/units. If WORK has the Coda of that install, the sources of Coda are the same as
-// well. The packer ends with status 3 if it is not the Coda of this tree after all. Only
+// Start with the native binder and process linker in the private directory WORK. They
+// make the filters that turn modules of the full dialect into S0, and the first
+// programs of Coda. These are slow, because `link` lowers one instruction after the
+// other. Coda makes itself with them, and then up to JOBS workers take the tools from a
+// queue, see coda_queue.lyr. What would come out as in the install PREVIOUS stays, see
+// reuse.lyr. boot.sh has put those of its texts that still hold into WORK/units. Only
 // the final symlink exposes a complete package.
 //
 // Filters and the programs that call the system go through Coda. If it refuses one,
@@ -26,61 +26,42 @@ let place := new (
   previous : u32,
 )
 
-// What a queue has jobs for, see workers.lyr.
-let stage := (
-  | module_writers
-  | slow_coda
-  | plain_coda
-  | fast_coda
-  | writer_tools    standing
-  | workspace_tools standing
-)
+let writer_target := aarch64_macos
 
-// The first job makes two units, and the last two are bind and link.
-let job_count := darwin_unit_count + 1
+// The last one is the compiler with wide limits. Only the images of other programs come
+// from it.
+let maker_count := 4
+
+// The first job of the queue behind Coda makes two units, and the last two are bind and
+// link.
+let queue_count     := own_count + darwin_unit_count + 1
+
+let last_step_count := 2 + own_count
 
 let main : u32 -> u32 :=
   | _ -> (
     let at := here 0;
     let place (work := work, dir := dir, way := way, previous := previous, ..) := at;
     let jobs  := jobs_of (arg 4);
-    let texts := append (under work "units\t") (under work "unit_files");
-    let _     := system_call "/bin/mkdir\t-p\t-m\t700\t" texts;
-    let made  := append (under work "objects\t") dir;
-    let _     := system_call "/bin/mkdir\t-m\t700\t" made;
-    let _     := system_call "/bin/mkdir\t-m\t700\t" (writers_dir work);
-    let kept  := file_exists (under (coda_dir work) "aarch64_macos");
-    let _     := match kept with
-      | true  -> 0
-      | false -> build_coda at jobs;
-    let _   := log (cat (literal "Parallel build x") (digits jobs) (lf 0));
-    let old := judge previous work (makers at);
-    let _   := run_stage (writer_tools old) writer_count jobs;
-    let _   := match kept with
-      | true  -> link_writers dir (writers_dir work) 0
-      | false -> 0;
-    let _ := run_stage (workspace_tools old) job_count jobs;
-    let _ := match kept with
-      | true  -> expect_same_coda previous work way "units/aarch64_macos"
-      | false -> 0;
-    let _      := identify (install_texts work dir);
-    let helper := tool_file work dir "darwin.lyr\t";
-    let _      := apple_process at old digested_process "lyr-tools" helper;
+    let _     := make_places work dir;
+    let own   := append (under work "objects\t") (under work "links");
+    let _     := system_call "mkdir\t" own;
+    let _     := log (cat (literal "Parallel build x") (digits jobs) (lf 0));
+    let old   := judge previous work (base 0);
+    let _     := run_stage (first_programs old) writer_count jobs;
+    let state := match way with
+      | by_link -> ready old
+      | by_coda -> start_coda at old jobs;
+    let lift   := still old previous work ["start/plain/lift"];
+    let lifter := same_range lift at "start/plain" own_count maker_count;
+    let _      := run_stage (all_tools  (state, lifter)) queue_count     jobs;
+    let _      := run_stage (last_steps (state, lifter)) last_step_count jobs;
     let driver := under dir "lyr";
     system_call "/bin/ln\t-s\t" (cat driver (literal "\t") (under work "lyr"))
   )
 
-// The programs that make the tools, with the packer, which knows how they are called.
-let makers : place -> [bytes] :=
-  | at -> (
-    let place (way := way, ..) := at;
-    match way with
-      | by_link -> ["pack", "bind", "link"]
-      | by_coda -> [
-        "pack", "bind", "link", "coda/c0_wide", "coda/lift", "coda/optimize",
-        "coda/aarch64_macos",
-      ]
-  )
+let base : u32 -> [bytes] :=
+  | _ -> ["pack.lyr", "bind", "link"]
 
 let here : u32 -> place :=
   | _ -> (
@@ -117,124 +98,70 @@ let check_directory : bytes -> u32 -> u32 :=
     | _ when get (b, i) < 32 -> fail "Control byte in directory.\n"
     | _                      -> check_directory b (i + 1)
 
-// Build the five module writer filters before Coda, so that Coda can have modules of the
-// full dialect. If the Coda of an earlier install is there, it makes them as tools, and
-// they are the first ones.
-let build_coda : place -> u32 -> u32 :=
-  | at jobs -> (
-    let place (work := work, way := way, ..) := at;
-    let _ := run_stage module_writers writer_count jobs;
-    match way with
-      | by_link -> 0
-      | by_coda -> (
-        let _    := building "coda";
-        let made := cat (slow_dir work) (literal "\t") (plain_dir work);
-        let dirs := cat made (literal "\t") (coda_dir work);
-        let _    := system_call "/bin/mkdir\t-m\t700\t" dirs;
-        let _    := run_stage slow_coda (coda_unit_count - 1) jobs;
-        let _    := run_stage plain_coda coda_unit_count jobs;
-        let _    := run_stage fast_coda  coda_unit_count jobs;
-        linked "coda"
-      )
+let first_unit : u32 -> (bytes, u32) :=
+  | i -> (
+    let (name, paths) := writer_spec i;
+    (name, filter_paths paths)
   )
 
-let link_writers : u32 -> u32 -> u32 -> u32 :=
-  | tools dest i -> match writer_count - i with
-    | 0 -> 0
-    | _ -> (
-      let (name, _) := writer_spec i;
-      let pair := cat (under tools name) (literal "\t") dest;
-      let _    := system_call "/bin/ln\t" pair;
-      link_writers tools dest (i + 1)
-    )
-
-// TEXT is the file with the text of the unit, WORK/units/NAME.
-let apple_process : place -> standing -> digest -> bytes -> u32 -> u32 :=
-  | at old kind name text -> (
-    let place (work := work, dir := dir, ..) := at;
-    match reuse_process at old kind name with
-      | taken   -> under dir name
-      | changed -> (
-        let _      := building name;
-        let unit   := file text;
-        let object := match kind with
-          | digested         -> filter_object at name unit
-          | digested_process -> called_object at name unit
-          | undigested       -> called_object at name unit;
-        let path := link_object at dir name object;
-        let _    := linked name;
-        match kind with
-          | digested         -> identify path
-          | digested_process -> identify path
-          | undigested       -> path
-      )
+let maker_unit : u32 -> (bytes, u32) :=
+  | i -> (
+    let (name, paths) := match i with
+      | 2 -> writer_of writer_target
+      | 3 -> ("c0_wide", c0_wide_paths 0)
+      | _ -> coda_program i;
+    (name, filter_paths paths)
   )
 
-let filter_object : place -> bytes -> u32 -> u32 :=
-  | at name unit -> (
-    let place (work := work, way := way, ..) := at;
-    match way with
-      | by_link -> process_object at name unit
-      | by_coda -> match coda_object (coda_dir work) name unit with
-        | given object -> object
-        | refused (program, why) -> (
-          let _ := refusal_line name program why;
-          process_object at name unit
-        )
-    )
-
-// The same program through Coda. The table that bind puts in front of the image says
-// where each call of the system starts, and the M asks lift for the calls of macOS.
-let called_object : place -> bytes -> u32 -> u32 :=
-  | at name unit -> (
-    let place (work := work, way := way, ..) := at;
-    match way with
-      | by_link -> process_object at name unit
-      | by_coda -> (
-        let image := compile_unit (literal name) (under work "bind") unit;
-        match object_through (coda_dir work) name (append (literal "M") image) with
-          | given object -> object
-          | refused (program, why) -> (
-            let _ := refusal_line name program why;
-            run_filter (under work "link") image
-          )
-      )
-  )
-
-// The object of a program that calls the system, by way of bind and link.
-let process_object : place -> bytes -> u32 -> u32 :=
-  | at name unit -> (
+// The table that bind puts in front of an image says where each call of the system
+// starts, and the M asks lift for the calls of macOS.
+let image_of : place -> u32 -> front -> bytes -> u32 -> u32 :=
+  | at coda from name text -> (
     let place (work := work, ..) := at;
-    let table := compile_unit (literal name) (under work "bind") unit;
-    run_filter (under work "link") table
+    let unit := file text;
+    match from with
+      | by_compiler -> compile_unit (literal name) (under coda "c0_wide") unit
+      | by_binder   ->
+        append (literal "M") (compile_unit (literal name) (under work "bind") unit)
   )
 
-let reuse_process : place -> standing -> digest -> bytes -> unit_state :=
-  | at old kind name -> (
-      let place (work := work, dir := dir, previous := previous, ..) := at;
-      let source := append (earlier previous name) (literal "\t");
-      let both   := cat source (earlier previous name) (literal ".id\t");
-      let files  := match kind with
-        | digested         -> both
-        | digested_process -> both
-        | undigested       -> source;
-      let state := take_tool old previous work name (append files dir);
-      let _     := match state with
-        | taken   -> log (cat (literal "Reusing ") (literal name) (lf 0))
-        | changed -> 0;
-      state
-    )
+let other_way : place -> u32 -> front -> bytes -> u32 -> u32 :=
+  | at into _ name text -> (
+    let place (work := work, ..) := at;
+    let table := compile_unit (literal name) (under work "bind") (file text);
+    run_filter (under work "link") table |> save_tool at into name
+  )
 
-let building : bytes -> u32 :=
-  | name -> log (cat (literal "Building ") (literal name) (lf 0))
-
-// The launcher removes the objects.
-let link_object : place -> u32 -> bytes -> u32 -> u32 :=
+// A tool whose object is the one of the install before is that tool, since the linker
+// and the SDK are the same. macOS looks into each new file when it first runs, and it
+// has seen this one. `links` has the digests of the objects, which the launcher
+// removes.
+let save_tool : place -> u32 -> bytes -> u32 -> u32 :=
   | at into name object -> (
-    let place (work := work, sdk := sdk, linker := linker, ..) := at;
+    let place (work := work, dir := dir, previous := previous, ..) := at;
+    let input := append (under (under work "objects") name) (literal ".o");
+    let _     := save input object;
+    match same into dir with
+      | false -> link_object at into name input
+      | true  -> (
+        let note := under (under work     "links") name;
+        let last := under (under previous "links") name;
+        let _    := digest_row input |> save note;
+        match judge previous work ["pack.lyr"] with
+          | outdated -> link_object at into name input
+          | current  -> match unchanged last note with
+            | false -> link_object at into name input
+            | true  -> (
+              let _ := take_file at "workspace-tools" (literal name);
+              under into name
+            )
+      )
+  )
+
+let link_object : place -> u32 -> bytes -> u32 -> u32 :=
+  | at into name input -> (
+    let place (sdk := sdk, linker := linker, ..) := at;
     let path   := under into name;
-    let input  := append (under (under work "objects") name) (literal ".o");
-    let _      := save input object;
     let host   := literal "\t-arch\tarm64\t-platform_version\tmacos\t13.0\t13.0";
     let ld     := cat linker host (literal "\t-syslibroot\t");
     let flags  := append ld sdk;
@@ -243,103 +170,42 @@ let link_object : place -> u32 -> bytes -> u32 -> u32 :=
     path
   )
 
-let linked : bytes -> u32 :=
-  | name -> log (cat (literal "Linked ") (literal name) (lf 0))
-
-let identify : u32 -> u32 :=
+let digest_row : u32 -> u32 :=
   | path -> (
     let hash := literal "/usr/bin/openssl\tdgst\t-sha256";
     let row  := must_run hash path 0;
     let _    := ensure (length row = 65) "Unexpected SHA-256 format.\n";
-    let _    := save (append path (literal ".id")) (slice row 0 64);
-    path
+    slice row 0 64
   )
 
-// A worker joins the text of its unit itself, because it has its own record file.
-let do_job : place -> stage -> u32 -> u32 :=
-  | at all i -> match all with
-    | module_writers      -> make_writer at i
-    | slow_coda           -> make_slowly at (i + 1)
-    | plain_coda          -> make_plain at i
-    | fast_coda           -> make_again at i
-    | writer_tools old    -> build_unit at old (writer_darwin_index i)
-    | workspace_tools old -> build_job at old i
+let tool_job : place -> progress -> standing -> u32 -> u32 :=
+  | at state lifter i -> match i with
+    | 0 -> bootstrap_pair at state lifter
+    | _ when i = darwin_unit_count     -> boot_tool at state lifter "link"
+    | _ when i = darwin_unit_count - 1 -> boot_tool at state lifter "bind"
+    | _                                -> build_unit at state lifter (i + 1)
 
-let writer_darwin_index : u32 -> u32 :=
-  | i -> 9 + filter_count + writer_index i
-
-let make_writer : place -> u32 -> u32 :=
-  | at i -> (
-    let place (work := work, ..) := at;
-    let (name, paths) := writer_spec i;
-    let object := process_object at name (filter_text 0 paths);
-    link_object at (writers_dir work) name object
-  )
-
-// Nobody needs a slow optimize, the first unit.
-let make_slowly : place -> u32 -> u32 :=
-  | at i -> (
-    let place (work := work, ..) := at;
-    let (name, unit) := coda_unit work i;
-    process_object at name unit |> link_object at (slow_dir work) name
-  )
-
-let make_plain : place -> u32 -> u32 :=
-  | at i -> (
-    let place (work := work, ..) := at;
-    let (name, unit) := coda_unit work i;
-    let slow   := slow_dir work;
-    let image  := compile_unit (literal name) (under slow "c0_wide") unit;
-    let object := match plain_through slow (target_name aarch64_macos) name image with
-      | given object -> object
-      | refused (program, why) -> (
-        let _ := refusal_line name program why;
-        process_object at name unit
-      );
-    link_object at (plain_dir work) name object
-  )
-
-// If Coda refuses one of its own programs, the binder and the linker make it.
-let make_again : place -> u32 -> u32 :=
-  | at i -> (
-    let place (work := work, ..) := at;
-    let (name, unit) := coda_unit work i;
-    let object := match coda_object (plain_dir work) name unit with
-      | given object -> object
-      | refused (program, why) -> (
-        let _ := refusal_line name program why;
-        process_object at name unit
-      );
-    link_object at (coda_dir work) name object
-  )
-
-let build_job : place -> standing -> u32 -> u32 :=
-  | at old i -> match i with
-    | 0 -> bootstrap_pair at old
-    | _ when i = darwin_unit_count     -> package_tool at old "link"
-    | _ when i = darwin_unit_count - 1 -> package_tool at old "bind"
-    | _ when is_writer_darwin (i + 1)  -> 0
-    | _                                -> build_unit at old (i + 1)
-
-let is_writer_darwin : u32 -> bool :=
-  | i -> match i < 9 + filter_count with
-    | true  -> false
-    | false -> is_writer_index (i - (9 + filter_count)) 0
-
-let build_unit : place -> standing -> u32 -> u32 :=
-  | at old i -> (
-    let place (work := work, ..) := at;
+let build_unit : place -> progress -> standing -> u32 -> u32 :=
+  | at state lifter i -> (
+    let place (work := work, dir := dir, ..) := at;
     let (name, kind, paths) := darwin_paths i;
-    unit_file work (writers_dir work) name paths |> apple_process at old kind name
+    let text := unit_file work (start_dir work) name paths;
+    let from := match kind with
+      | digested -> by_compiler
+      | _        -> by_binder;
+    let _ := match is_own at name 0 with
+      | true  -> 0
+      | false -> package_tool at state lifter from name text;
+    under dir name
   )
 
-let bootstrap_pair : place -> standing -> u32 :=
-  | at old -> (
-    let c0       := build_unit at old 0;
+let bootstrap_pair : place -> progress -> standing -> u32 :=
+  | at state lifter -> (
+    let c0       := build_unit at state lifter 0;
     let actual   := run_filter c0 (unit_text (compiler_paths 0));
     let expected := file (literal "lyren/bootstrap/c0/core/compiler.b0");
     let _        := ensure (same actual expected) "Compiler fixed point failed.\n";
-    apple_loaders at c0 (build_unit at old 1)
+    apple_loaders at c0 (build_unit at state lifter 1)
   )
 
 // Reuse the same emitter prefix that built the process linker. One
@@ -348,29 +214,51 @@ let bootstrap_pair : place -> standing -> u32 :=
 let apple_loaders : place -> u32 -> u32 -> u32 :=
   | at c0 lower -> (
     let place (work := work, dir := dir, ..) := at;
-    let _         := building "shim";
+    let _         := say "Building " "shim";
     let image     := compile_unit (literal "shim") c0 (loader_text work);
     let object    := run_filter lower image;
-    let generator := link_object at work "shim" object;
+    let generator := save_tool at work "shim" object;
     let runner    := run_filter generator (literal "r");
-    let _         := identify (link_object at dir "lyr-run" runner);
-    link_object at dir "lyr-sys" (run_filter generator 0)
+    let _         := identify (save_tool at dir "lyr-run" runner);
+    run_filter generator 0 |> save_tool at dir "lyr-sys"
+  )
+
+let say : bytes -> bytes -> u32 :=
+  | what name -> cat (literal what) (literal name) (lf 0) |> log
+
+let identify : u32 -> u32 :=
+  | path -> (
+    let _ := digest_row path |> save (append path (literal ".id"));
+    path
   )
 
 // lyr build FILE binds and links with the same texts as the boot. The programs of the
 // boot come from the plain linker, so Coda makes faster ones here.
-let package_tool : place -> standing -> bytes -> u32 :=
-  | at old name -> (
+let boot_tool : place -> progress -> standing -> bytes -> u32 :=
+  | at state lifter name -> (
     let place (work := work, dir := dir, way := way, ..) := at;
     match way with
       | by_coda -> (
         let text := under (under work "units") name;
         let _    := save text (file (append (under work name) (literal ".lyr")));
-        apple_process at old digested name text
+        package_tool at state lifter by_compiler name text
       )
       | by_link -> (
         let made := append (under work name) (literal "\t");
         let _    := system_call "/bin/ln\t" (append made (under dir name));
         identify (under dir name)
       )
+  )
+
+let last_step : place -> progress -> standing -> u32 -> u32 :=
+  | at state lifter i -> (
+    let place (work := work, dir := dir, ..) := at;
+    let start := start_dir work;
+    match i with
+      | 0 -> install_texts work dir start |> identify
+      // This one has the digest of the checker in it.
+      | 1 ->
+        tool_file work dir start "darwin.lyr\t"
+          |> package_tool at state lifter by_binder "lyr-tools"
+      | _ -> own_program at (i - 2)
   )

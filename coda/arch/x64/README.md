@@ -27,13 +27,16 @@ streams and ends with a status. It refuses one that uses any other call of the s
 ## The tools of a boot
 
 On Linux `./x boot` makes the compiler, the checkers, the formatters and all other
-filters of the package with Coda, see [pack.lyr](../../../.x/pack.lyr). Three rounds make
-the tools of Coda, since most of this work is that of `optimize` on itself:
+filters of the package with Coda, see [pack.lyr](../../../.x/pack.lyr). It makes Coda
+three times, since most of this work is that of `optimize` on itself:
 
 1. The lowerer `filter` writes `lift` and this lowerer as slow programs.
 2. These write all three tools without a pass. Such an `optimize` gives the same answers as
    a slow one for a third of the instructions.
 3. These write all three with all passes. They stay in the directory `coda` of the install.
+
+The filters stand in the [same queue](../../../lyren/bootstrap/b0/native/README.md#coda-in-a-boot)
+as the third Coda, and those that come before it take the second one.
 
 If Coda refuses a filter, the boot takes `filter` for it and says so. Programs that call
 the system, such as `lyr` itself, have their own linker.

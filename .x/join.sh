@@ -6,7 +6,7 @@
 #
 # With --files it prints a line for each file of the unit instead, in their order: the
 # path, the name of the module and that of its package. With --raw it skips lowering
-# full-dialect modules (used when hashing unit inputs before writer tools exist).
+# full-dialect modules.
 # With --tools DIR it takes lsp_parse, next_groups, lsp_check, lsp_settle and
 # next_module from DIR to lower full-dialect modules to S0.
 #
@@ -163,7 +163,7 @@ if [ "${1:-}" = "--lower-file" ] || [ "${1:-}" = "--lower-full" ]; then
 fi
 
 listing=0
-raw=${LYREN_JOIN_RAW:-0}
+raw=0
 tools_dir=""
 list_to=""
 while [ $# -gt 0 ]; do

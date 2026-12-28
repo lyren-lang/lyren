@@ -155,52 +155,72 @@ parts, and each one depends only on what the part before it has made.
 | Part | It stays if |
 | --- | --- |
 | The first programs: C0, the lowerer, the binder and the linker | the seed, the scripts of the boot and the texts of these programs are the same |
-| Coda's programs, which make the filters | they, the packer and the part above have the same texts |
 | The packer and the helpers `old_installs`, `task_display` and, on Linux, `tool_sizes` | its text is the same, and the first programs are |
+| The filters that turn a module of the full dialect into S0 | their texts are the same, and the first programs and the packer are |
+| Coda's programs | the first programs and the packer are the same, and without its passes Coda comes out as before |
 | The text of a tool | no source that it comes from has an edit |
 | A tool | its complete text is the same, and the programs that make it are, byte for byte |
 
-So a new comment in Coda builds Coda again, but no tool, since its programs come out
-as before. A change in how Coda translates builds all of them, and so does a new packer.
-No tool depends on a helper. A new limit in [tool_sizes.lyr](../../../../.x/tool_sizes.lyr)
-builds this helper alone.
+So a new comment in Coda builds a part of Coda again, but no tool, since its programs come
+out as before. A change in how Coda translates builds all of them, and so does a new
+packer. No tool depends on a helper. A new limit in
+[tool_sizes.lyr](../../../../.x/tool_sizes.lyr) builds this helper alone.
 
 An install keeps the text of each unit in `units`, and in `unit_files` the sources and
 lists that [join.sh](../../../../.x/join.sh) has made it from. The launcher takes over each
 text whose files have the digests of that install, and the packer joins only the others. It
 joins all of them after a change in the packer or a configuration, or as soon as a source
 comes or goes, because an import can mean another file then. A text with a module of the
-full dialect also comes from the filters in the next paragraph. It stays only if they and
-Coda have no edit either. An edit during a boot leaves an install without digests of its
-sources, so the next boot joins every text again.
+full dialect also comes from the filters from `lsp_parse` to `next_module`, so it stays
+only if they have no edit either. An edit during a boot leaves an install without digests of
+its sources, so the next boot joins every text again.
 
-Coda has modules of the full dialect. The filters from `lsp_parse` to `next_module` turn
-them into S0, so a change in the checker of the full dialect can give Coda another text.
-The launcher compares only the sources of these modules, because it has no such filters
-yet. The packer makes the five filters first, with the Coda of the previous install, and
-then compares what they write. If Coda has another text now, it says
-`Coda is another one in S0.`, and the launcher lets it begin again and make Coda as well.
+### Coda in a boot
+
+A boot never lets the Coda of the install before make the new one, because a mistake in it
+could stay for good. These steps come from [coda_queue.lyr](../../../../.x/coda_queue.lyr)
+on Linux and on a Mac:
+
+1. The first programs make the filters for the full dialect, which write the texts of Coda
+   and of all tools. An install keeps them in its directory `start`.
+2. They make Coda as slow programs. These make it once more without its passes, in
+   `start/plain`. If the lifter and the lowerer have the texts of the install before, its
+   plain ones are right, and only the plain optimizer is new.
+3. If all of `start/plain` comes out as before, so would the rest. Then the boot takes over
+   Coda and each tool whose text is the same.
+4. If not, plain Coda makes the one with all passes in `coda`. It writes the same as that
+   one and takes twice as long. So the tools need not wait for it. They stand in one queue
+   behind the programs of Coda, and each takes the fastest Coda that is there.
+
+In between there is an optimizer that went through nine passes only. It takes two thirds of
+the time of the plain one, and it is ready long before the one with all of them. What
+`lift` writes for a tool stays in `modules`, so an edit of the optimizer starts from there.
+
+The programs of Coda are tools, too, and have to be what they make of themselves. A boot
+without an install makes them a second time and compares.
 
 On Linux Coda makes the binder and the linker that stand beside `lyr`. An install keeps
 the first ones, with C0 and the lowerer, in its directory `first`. A Coda with a mistake
 could make wrong programs, and the next boot starts without them.
 
 Tools and texts that stay are links to the previous files, and macOS has scanned such a
-tool before. The packer regenerates auxiliary files. A failed build leaves the previous
-marker in place. Use `LYREN_BOOT_REBUILD=1 ./x boot` for a clean build. Keep the checkout
-and its private .work directory under trusted control.
+tool before. On a Mac this also holds for a new tool with the object file of the old one:
+`links` has the digests of these files. The packer regenerates auxiliary files. A failed
+build leaves the previous marker in place. Use `LYREN_BOOT_REBUILD=1 ./x boot` for a clean
+build. Keep the checkout and its private .work directory under trusted control.
 
 [boots.lyr](../../../build/tests/boots.lyr) boots a clone after one edit of each kind and
-looks at what stays. Its last boot is a clean one, which has to make the same tools. The
+looks at what stays. Its last boot is a clean one, which has to make the same programs,
+texts and modules. The
 [times](../../../../.x/bench/workspace.md#a-boot-after-an-edit) of such boots stand with
 those of other rebuilds.
 
 ## Old installs
 
-Each boot makes a new directory `.work/boot.XXXXXXXX` of about 20 MiB. Then
+Each boot makes a new directory `.work/boot.XXXXXXXX` of about 60 MiB. Then
 [old_installs.lyr](../../../../.x/old_installs.lyr) removes the ones that nobody
 uses. If it has removed any, it says so, for example
-`Removed 3 old installs (61 MiB)`. These stay:
+`Removed 1 old install (53 MiB)`. These stay:
 
 - The install that `.work/boot-path` names and the one before it.
 - An install whose `lyr` runs. Each `lyr` command holds a shared lock on the

@@ -383,7 +383,7 @@ bash .x/join.sh "$core"/{layout_wide,lexer,modules,image,signatures,expressions,
 bash .x/join.sh lyren/cli/memory.lyr lyren/build/native/records.lyr \
   .x/{native_host,build_steps,workspace}.lyr \
   .x/{darwin_sources,darwin_units,coda_tools}.lyr \
-  .x/{darwin_coda,darwin_pack,reuse,workers}.lyr \
+  .x/{darwin_pack,coda_queue,reuse,workers}.lyr \
   > "$package/pack.lyr"
 "$work/bind" < "$package/bind.lyr" > "$package/bind.lrp"
 "$package/link" < "$package/bind.lrp" > "$package/bind.o"
@@ -421,12 +421,9 @@ passes, also for [Linux](../../coda/arch/x64/README.md#the-tools-of-a-boot). The
 driver, the editor and the language server call the host. They go through Coda behind
 an `M`, and `link` takes one that Coda refuses.
 
-Before the first filter, `bind` and `link` make Coda's lifter, its lowerer and `c0_wide`.
-These make all four without the passes, and then those make themselves again with
-[all passes](../../coda/arch/x64/README.md#the-tools-of-a-boot). The last ones stay in the
-directory `coda` of the install, and the next boot takes them over if C0, the packer, Coda
-and its passes have the same texts. If Coda has changed, a boot makes only these four again and
-[compares them](../bootstrap/b0/native/README.md#reuse) before it builds a tool.
+First `bind` and `link` make the filters that turn a module of the full dialect into S0,
+then Coda's lifter, its lowerer and `c0_wide`. These make Coda without its passes, and the
+rest goes [as on Linux](../bootstrap/b0/native/README.md#coda-in-a-boot), in one queue.
 
 If Coda refuses a filter, the boot makes it with `bind` and `link` and says so:
 

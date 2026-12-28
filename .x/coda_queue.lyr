@@ -1,0 +1,497 @@
+// How a packer comes to Coda and to the tools, on Linux and on a Mac.
+//
+// The first programs have nothing of Coda in them. They make Coda without its passes.
+// It writes the same as the Coda with them, and only takes twice as long. So the
+// workers need not wait: the tools stand in one queue behind the programs of Coda, and
+// each gets the fastest Coda that is there.
+//
+// What stays of the install before follows from the files that made it, see reuse.lyr.
+//
+// pack.lyr and darwin_pack.lyr have these words for their system:
+//
+//     here 0                            the place of the packer, with work, dir, way
+//                                       and previous
+//     base 0                            what makes each program, whichever Coda does
+//     first_unit i                      a program that comes before Coda, and its files
+//     maker_count, maker_unit i         the programs of Coda, and their files
+//     writer_target                     the system for which they write a program
+//     image_of at coda from name text   what C0 or the binder makes of a text
+//     save_tool at dir name code        a program from the code that Coda writes
+//     other_way at dir from name text   a program without Coda, or 0 to wait for it
+//     identify path                     writes the digest of a program
+//     say what name                     a line for the display
+//     tool_job at state lifter i        a job of the queue behind the programs of Coda
+//     last_step at state lifter i       what needs the tools of the package
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// What a queue has jobs for, see workers.lyr. The first standing is the one of what
+// makes all programs, and the last one that of what turns a text into a module.
+let stage := (
+  | first_programs standing
+  | maker_texts
+  | slow_makers
+  | plain_makers
+  | fast_makers
+  | all_tools      (progress, standing)
+  | last_steps     (progress, standing)
+)
+
+// The Coda of the tools. It is there from the start, and the standing says if it is the
+// one of the install before. Or the queue still has to make it.
+let progress := (
+  | ready standing
+  | making
+)
+
+// What makes the image of a text: C0, or the binder for a program that calls the
+// system.
+let front := (
+  | by_compiler
+  | by_binder
+)
+
+// The programs of Coda that are tools, too: `lift`, `optimize` and the writer of code.
+// A packer can have others behind them, which only have to be there without their
+// passes.
+let own_count := 3
+
+let make_places : u32 -> u32 -> u32 :=
+  | work dir -> (
+    let texts := append (under work "units\t")       (under work "unit_files\t");
+    let made  := append (under work "modules\t")     (under work "coda\t");
+    let first := append (under work "start/plain\t") (under work "slow\t");
+    system_call "mkdir\t-p\t" (append (cat texts made first) dir)
+  )
+
+// The way to Coda without its passes. If the other programs of Coda have the texts of
+// the install before, its plain ones make the new optimizer. If not, slow ones have to
+// come first. If all are the old files in the end, the fast ones are right as well.
+let start_coda : place -> standing -> u32 -> progress :=
+  | at old jobs -> (
+    let place (work := work, previous := previous, ..) := at;
+    let _    := run_stage maker_texts maker_count jobs;
+    let last := match file_exists (under previous "start/plain/refused") with
+      | true  -> outdated
+      | false -> old;
+    let lift   := still last previous work ["units/lift"];
+    let others := same_range lift at "units" 2 maker_count;
+    match still others previous work ["units/optimize"] with
+      | current  -> take_coda at
+      | outdated -> (
+        let _ := say "Building " "coda";
+        let _ := match others with
+          | current  -> plain_optimizer at
+          | outdated -> (
+            let _ := run_stage slow_makers (maker_count - 1) jobs;
+            run_stage plain_makers maker_count jobs
+          );
+        match same_range last at "start/plain" 0 maker_count with
+          | outdated -> without_old at jobs
+          | current  -> (
+            let _ := say "Linked " "coda";
+            take_coda at
+          )
+      )
+  )
+
+let plain_optimizer : place -> u32 :=
+  | at -> (
+    let place (work := work, ..) := at;
+    let _ := take_makers at "start/plain" 0 1;
+    let _ := take_makers at "start/plain" 2 maker_count;
+    make_plain at (plain_dir work) 1
+  )
+
+let plain_dir : u32 -> u32 :=
+  | work -> under work "start/plain"
+
+// The plain programs can be there already, as the same files.
+let take_coda : place -> progress :=
+  | at -> (
+    let place (work := work, ..) := at;
+    let _ := match file_exists (under (plain_dir work) "optimize") with
+      | true  -> 0
+      | false -> take_makers at "start/plain" 0 maker_count;
+    let _ := take_makers at "coda" 0 own_count;
+    let _ := take_digests at 0;
+    ready current
+  )
+
+// A program that Coda has refused may do less than the others of its name, so no tool
+// can come from it.
+let without_old : place -> u32 -> progress :=
+  | at jobs -> (
+    let place (work := work, ..) := at;
+    match file_exists (under (plain_dir work) "refused") with
+      | false -> making
+      | true  -> (
+        let _ := run_stage fast_makers own_count jobs;
+        ready outdated
+      )
+  )
+
+// Whether these programs of Coda, or their texts, are the same in this part of both
+// installs.
+let same_range : standing -> place -> bytes -> u32 -> u32 -> standing :=
+  | old at part i end -> match old with
+    | outdated -> outdated
+    | current  -> match i < end with
+      | false -> current
+      | true  -> (
+        let place (work := work, previous := previous, ..) := at;
+        let (name, _) := maker_unit i;
+        let one := under (under previous part) name;
+        match unchanged one (under (under work part) name) with
+          | true  -> same_range current at part (i + 1) end
+          | false -> outdated
+      )
+
+let take_makers : place -> bytes -> u32 -> u32 -> u32 :=
+  | at part i end -> match i < end with
+    | false -> 0
+    | true  -> (
+      let (name, _) := maker_unit i;
+      let _ := take_file at part (literal name);
+      take_makers at part (i + 1) end
+    )
+
+let take_digests : place -> u32 -> u32 :=
+  | at i -> match i < own_count with
+    | false -> 0
+    | true  -> (
+      let (name, _) := maker_unit i;
+      let _ := take_file at "coda" (digest_of name);
+      take_digests at (i + 1)
+    )
+
+// Link a file of this part of the install before.
+let take_file : place -> bytes -> u32 -> u32 :=
+  | at part leaf -> (
+    let place (work := work, previous := previous, ..) := at;
+    let from := join (under previous part) leaf;
+    system_call "ln\t" (cat from (literal "\t") (under work part))
+  )
+
+let digest_of : bytes -> u32 :=
+  | name -> append (literal name) (literal ".id")
+
+// A worker joins the text of its unit itself, because it has its own record file.
+let do_job : place -> stage -> u32 -> u32 :=
+  | at all i -> match all with
+    | first_programs old         -> make_first at old i
+    | maker_texts                -> maker_text at i
+    | slow_makers                -> make_slowly at (i + chunk (i, 1))
+    | plain_makers               -> make_plain_slowly at i
+    | fast_makers                -> make_again at outdated i
+    | all_tools (state, lifter)  -> make_tool at state lifter i
+    | last_steps (state, lifter) -> last_step at state lifter i
+
+let make_first : place -> standing -> u32 -> u32 :=
+  | at old i -> (
+    let place (work := work, previous := previous, ..) := at;
+    let start := start_dir work;
+    let (name, paths) := first_unit i;
+    let text := unit_file work start name paths;
+    match with_text old previous work name with
+      | current  -> take_file at "start" (literal name)
+      | outdated -> other_way at start by_compiler name text
+  )
+
+// What an install keeps of the programs before Coda.
+let start_dir : u32 -> u32 :=
+  | work -> under work "start"
+
+// The file with the text of a program of Coda.
+let maker_text : place -> u32 -> u32 :=
+  | at i -> (
+    let place (work := work, ..) := at;
+    let (name, paths) := maker_unit i;
+    unit_file work (start_dir work) name paths
+  )
+
+// Nobody needs a slow optimize, the second program.
+let make_slowly : place -> u32 -> u32 :=
+  | at i -> (
+    let place (work := work, ..) := at;
+    let (name, _) := maker_unit i;
+    other_way at (slow_dir work) by_compiler name (maker_text at i)
+  )
+
+// What it does not keep.
+let slow_dir : u32 -> u32 :=
+  | work -> under work "slow"
+
+let make_plain_slowly : place -> u32 -> u32 :=
+  | at i -> (
+    let place (work := work, ..) := at;
+    make_plain at (slow_dir work) i
+  )
+
+// Coda without its passes. Such an optimize is several times as fast as a slow one. If
+// this Coda refuses one of its programs, the slow one stands in for it.
+let make_plain : place -> u32 -> u32 -> u32 :=
+  | at coda i -> (
+    let place (work := work, ..) := at;
+    let (name, _) := maker_unit i;
+    let plain := plain_dir work;
+    let text  := maker_text at i;
+    let made  := match module_from at outdated by_compiler coda name text with
+      | refused why  -> refused why
+      | given module -> code_of coda usual_work (target_name writer_target) module;
+    match made with
+      | given code -> save_tool at plain name code
+      | refused (program, why) -> (
+        let _ := refusal_line name program why;
+        let _ := save (under plain "refused") 0;
+        other_way at plain by_compiler name text
+      )
+  )
+
+// Coda with its passes. A tool takes these programs as soon as it finds them, so they
+// are complete before they come to their place.
+let make_again : place -> standing -> u32 -> u32 :=
+  | at lifter i -> (
+    let place (work := work, previous := previous, ..) := at;
+    let (name, _) := maker_unit i;
+    let old  := with_text lifter previous work name;
+    let coda := match i with
+      | 1 -> quick_coda at
+      | _ -> plain_dir work;
+    let slow := slow_dir work;
+    let _    := make_program at old by_compiler coda name (maker_text at i) slow;
+    let from := under slow name;
+    let path := under (coda_dir work) name;
+    let _    := move_file (append from (literal ".id")) (append path (literal ".id"));
+    let _    := move_file from path;
+    settle at
+  )
+
+let coda_dir : u32 -> u32 :=
+  | work -> under work "coda"
+
+// An optimizer that has gone through a few passes takes two thirds of the time of a
+// plain one, and it is there soon. These passes leave out most calls. Go on without it
+// if they are too much for one request.
+let quick_coda : place -> u32 :=
+  | at -> (
+    let place (work := work, ..) := at;
+    let plain  := plain_dir work;
+    let passes := "inline embed uncalled inline jumps move uncalled inputs dead";
+    let line   := cat (literal "some bare ") (literal passes) (lf 0);
+    let module := file (under (under work "modules") "optimize");
+    match optimize_step plain wide_work (append line module) with
+      | refused _    -> plain
+      | given better -> match is_module better with
+        | false -> plain
+        | true  -> match code_of plain wide_work (target_name writer_target) better with
+          | refused _  -> plain
+          | given code -> save_quickly at code
+  )
+
+let save_quickly : place -> u32 -> u32 :=
+  | at code -> (
+    let place (work := work, ..) := at;
+    let quick := under (slow_dir work) "quick";
+    let plain := plain_dir work;
+    let (name, _) := maker_unit 2;
+    let made := cat (under plain "lift\t") (under plain name) (literal "\t");
+    let _    := system_call "mkdir\t" quick;
+    let _    := system_call "ln\t" (append made quick);
+    let path := save_tool at (slow_dir work) "quick_optimize" code;
+    let _    := move_file path (under quick "optimize");
+    quick
+  )
+
+// Behind the last program of Coda, find out if they are those of the install before.
+let settle : place -> u32 :=
+  | at -> (
+    let place (work := work, previous := previous, ..) := at;
+    match has_coda (coda_dir work) 0 with
+      | false -> 0
+      | true  -> (
+        let old  := judge previous work (base 0);
+        let last := same_range old at "start/plain" own_count maker_count;
+        let _    := match same_range last at "coda" 0 own_count with
+          | outdated -> 0
+          | current  -> save (under (slow_dir work) "same") 0;
+        let _ := save (under (slow_dir work) "settled") 0;
+        say "Linked " "coda"
+      )
+  )
+
+let has_coda : u32 -> u32 -> bool :=
+  | dir i -> match i < own_count with
+    | false -> true
+    | true  -> (
+      let (name, _) := maker_unit i;
+      match file_exists (under dir name) with
+        | false -> false
+        | true  -> has_coda dir (i + 1)
+    )
+
+// The optimizer comes first, since all others wait for it or take longer without it.
+let make_tool : place -> progress -> standing -> u32 -> u32 :=
+  | at state lifter i -> match i < own_count with
+    | false -> tool_job at state lifter (i - own_count)
+    | true  -> match state with
+      | ready _ -> 0
+      | making  -> make_again at lifter ((i + 1) % own_count)
+
+// Make a tool of the package from the file with its text, or take it over.
+let package_tool : place -> progress -> standing -> front -> bytes -> u32 -> u32 :=
+  | at state lifter from name text -> (
+    let place (work := work, dir := dir, way := way, previous := previous, ..) := at;
+    let (coda, old) := coda_now work state;
+    let maker := match way with
+      | by_coda -> lifter
+      | by_link -> old;
+    let same := with_text maker previous work name;
+    match both old same with
+      | current  -> take_program at from name
+      | outdated -> (
+        let _ := say "Building " name;
+        let _ := match way with
+          | by_coda -> make_program at same from coda name text dir
+          | by_link -> other_way at dir from name text |> with_digest from name;
+        say "Linked " name
+      )
+  )
+
+// Whether a tool is one of the programs that make the tools, see own_program.
+let is_own : place -> bytes -> u32 -> bool :=
+  | at name i -> (
+    let place (way := way, ..) := at;
+    match way with
+      | by_link -> false
+      | by_coda -> match i < own_count with
+        | false -> false
+        | true  -> (
+          let (own, _) := maker_unit i;
+          match same (literal own) (literal name) with
+            | true  -> true
+            | false -> is_own at name (i + 1)
+        )
+  )
+
+// The Coda that makes a tool now, and whether the one of the install before is right.
+let coda_now : u32 -> progress -> (u32, standing) :=
+  | work state -> (
+    let slow := slow_dir work;
+    let made := coda_dir work;
+    match state with
+      | ready old -> (made, old)
+      | making    -> match true with
+        | _ when file_exists (under slow "same")    -> (made, current)
+        | _ when file_exists (under slow "settled") -> (made, outdated)
+        | _ when file_exists (under slow "quick/optimize") ->
+          (under slow "quick", outdated)
+        | _                                                -> (plain_dir work, outdated)
+  )
+
+// Take over a program with its module. A program that Coda has refused has none.
+let take_program : place -> front -> bytes -> u32 :=
+  | at from name -> (
+    let _ := say "Reusing " name;
+    let _ := match has_digest from name with
+      | false -> 0
+      | true  -> take_file at "workspace-tools" (digest_of name);
+    let _ := take_known at "modules" name;
+    let _ := take_known at "links"   name;
+    take_file at "workspace-tools" (literal name)
+  )
+
+// Link what the install before may have kept of a program, unless this boot has made it
+// already. Only a Mac has `links`.
+let take_known : place -> bytes -> bytes -> u32 :=
+  | at part name -> (
+    let place (work := work, previous := previous, ..) := at;
+    match file_exists (under (under work part) name) with
+      | true  -> 0
+      | false -> match file_exists (under (under previous part) name) with
+        | true  -> take_file at part (literal name)
+        | false -> 0
+  )
+
+// lyr names some tools in the keys of its caches, and so each filter has its digest
+// beside it. So have lyr itself and its helper, since they decide which filters check a
+// source.
+let has_digest : front -> bytes -> bool :=
+  | from name -> match from with
+    | by_compiler -> true
+    | by_binder   -> match is (literal name) "lyr" with
+      | true  -> true
+      | false -> is (literal name) "lyr-tools"
+
+let with_digest : front -> bytes -> u32 -> u32 :=
+  | from name path -> match path with
+    | 0 -> 0
+    | _ -> match has_digest from name with
+      | true  -> identify path
+      | false -> path
+
+// Install what Coda makes of a text.
+let make_program : place -> standing -> front -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | at old from coda name text dir -> (
+    let path := match through_coda at old from coda name text with
+      | given code -> save_tool at dir name code
+      | refused (program, why) -> (
+        let _ := refusal_line name program why;
+        other_way at dir from name text
+      );
+    with_digest from name path
+  )
+
+let through_coda : place -> standing -> front -> u32 -> bytes -> u32 -> step :=
+  | at old from coda name text -> (
+    let place (work := work, ..) := at;
+    let writer := target_name writer_target;
+    match module_from at old from (plain_dir work) name text with
+      | refused why  -> refused why
+      | given module -> match all_passes coda wide_work name module with
+        | refused why  -> refused why
+        | given better -> code_of coda wide_work writer better
+  )
+
+// The module that `lift` of this Coda writes for a text. An install keeps it, and it
+// stays as long as the text and the plain `lift` do.
+let module_from : place -> standing -> front -> u32 -> bytes -> u32 -> step :=
+  | at old from coda name text -> (
+    let place (work := work, ..) := at;
+    let path := under (under work "modules") name;
+    let _    := match old with
+      | outdated -> 0
+      | current  -> take_known at "modules" name;
+    match file_exists path with
+      | true  -> given (file path)
+      | false -> match lifted coda name (image_of at coda from name text) with
+        | refused why  -> refused why
+        | given module -> (
+          let _ := save path module;
+          given module
+        )
+  )
+
+// The programs of Coda are tools, too. They have to be what they make of themselves. A
+// boot that takes nothing over finds out, and any other believes it.
+let own_program : place -> u32 -> u32 :=
+  | at i -> (
+    let place (work := work, dir := dir, way := way, previous := previous, ..) := at;
+    let (name, _) := maker_unit i;
+    let coda := coda_dir work;
+    let made := under coda name;
+    match way with
+      | by_link -> 0
+      | by_coda -> match length previous with
+        | 0 -> (
+          let text  := maker_text at i;
+          let _     := make_program at current by_compiler coda name text dir;
+          let equal := same (file made) (file (under dir name));
+          ensure equal "Coda makes other programs of itself.\n"
+        )
+        | _ -> (
+          let both := append (cat made (literal "\t") made) (literal ".id\t");
+          system_call "ln\t" (append both dir)
+        )
+  )
