@@ -22,12 +22,13 @@ the domain is `type u`, then `u` is the level of that type. A function type is r
 through its domain and then through its codomain, so `(f : a -> b)` fixes both. A domain
 `path x y` fixes its carrier and both endpoints. A domain `vec a n` is read against
 another call of `vec` argument by argument, so it fixes `a` and `n`, and so is `succ n`
-against `succ zero`. A level `u` in the domain of an implicit `{a : type u}` is the sort
-of `a`'s value: one above the level of a universe, zero for a primitive type, the level
-that a type variable or an applied family has, as `v` for `t : type v`, and for a
-function type the maximum of both sides, its input bound to its domain. So `small` fixes
-`a` as `type 0` and `u` as 1, and `larger` fixes `a` as `type 1` and `u` as 2. Each use
-instantiates the schema afresh.
+against `succ zero`. A component of a pair can be called too: `c.arrow x y` is read
+against another call of the same component of the same `c`. A level `u` in the domain of
+an implicit `{a : type u}` is the sort of `a`'s value: one above the level of a
+universe, zero for a primitive type, the level that a type variable or an applied family
+has, as `v` for `t : type v`, and for a function type the maximum of both sides, its
+input bound to its domain. So `small` fixes `a` as `type 0` and `u` as 1, and `larger`
+fixes `a` as `type 1` and `u` as 2. Each use instantiates the schema afresh.
 
 A filled type must inhabit its domain (E37). The argument is then checked against the
 filled domain (E37). An implicit input that no rule determines is never guessed: the
