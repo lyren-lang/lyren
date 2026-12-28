@@ -126,7 +126,10 @@ A signed number has seven bits in each byte, so 64 takes two bytes, but -64 and 
 [truths.lyr](truths.lyr) finds the values that can only be 0 or 1. A comparison is one.
 For the input of a block and the result of a call it looks at the whole module: all could be
 one at first, and each function takes that back for what gets another number, until nothing
-changes.
+changes. If 16 rounds do not settle the results, or if the decoded function bodies
+exceed 1 MiB, the writer assumes nothing about call results. It still checks local
+values. This leaves fuel for writing the Playground checker, whose definitions
+otherwise take six walks before the first function is written.
 
 A signed division by a literal other than -1 needs no code around it, for only that one is no
 division in WebAssembly.
