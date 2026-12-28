@@ -31,18 +31,24 @@ let open_lazies : bytes -> u32 -> u32 -> u32 :=
         let _ := mark_functions b first last;
         let _ := delay_locals b syntax_node_base last;
         let _ := delay_functions b first last;
-        let _ := force_names b syntax_node_base last;
+        let _ := force_names b first first;
         measure_tree b unit
       )
   )
 
-// Neither word has a code, and an import may give each another name.
+// Neither word has a code, and an import may give each another name. A module that
+// declares force has a meaning of its own for it.
 let names_lazy : bytes -> u32 -> bool :=
   | b node -> match spelling_name b node with
     | 0    -> false
     | name -> text_is b name 4 (packed 108 97 122 121) 0
 
-let names_force : bytes -> u32 -> bool :=
+let names_force : bytes -> u32 -> u32 -> bool :=
+  | b first node -> match spells_force b node with
+    | true  -> opposite (declares_alike b first node)
+    | false -> false
+
+let spells_force : bytes -> u32 -> bool :=
   | b node -> match spelling_name b node with
     | 0    -> false
     | name -> text_is b name 5 (packed 102 111 114 99) 101
@@ -139,15 +145,51 @@ let lazy_reach : bytes -> u32 -> u32 -> u32 -> u32 :=
 let delayed_reach : bytes -> u32 -> u32 -> u32 :=
   | b declaration last -> (
     let name  := bound_pattern b declaration;
-    let reach := match node_kind b name = tree_name with
-      | true  -> lazy_reach b declaration 0 0
-      | false -> 0;
+    let reach := match true with
+      | _ when opposite (node_kind b name = tree_name) -> 0
+      | _ when opposite (clauses_agree b declaration)  -> 0
+      | _                                              -> lazy_reach b declaration 0 0;
     match reach with
       | 0 -> 0
       | _ -> match count_uses b name reach syntax_node_base last 0 with
         | 1 -> reach
         | _ -> 0
   )
+
+// Whether the clauses of a function without a signature have lazy inputs in the same
+// places. Those of an overload set need not, and a call does not tell yet which it means.
+let clauses_agree : bytes -> u32 -> bool :=
+  | b declaration -> (
+    let value  := declared_value b declaration;
+    let clause := first_child b value;
+    match node_kind b value = tree_clauses with
+      | false -> true
+      | true  -> alike_behind b (clause_inputs b clause) (next_sibling b clause)
+  )
+
+let clause_inputs : bytes -> u32 -> u32 :=
+  | b clause -> first_child b (first_child b clause)
+
+let alike_behind : bytes -> u32 -> u32 -> bool :=
+  | b inputs clause -> match clause with
+    | 0 -> true
+    | _ -> match delays_alike b inputs (clause_inputs b clause) with
+      | true  -> alike_behind b inputs (next_sibling b clause)
+      | false -> false
+
+let delays_alike : bytes -> u32 -> u32 -> bool :=
+  | b input other -> match true with
+    | _ when input = 0         -> other = 0
+    | _ when in_braces b input -> delays_alike b (next_sibling b input) other
+    | _ when other = 0         -> false
+    | _ when in_braces b other -> delays_alike b input (next_sibling b other)
+    | _ -> match lazy_type b (input_type b input) with
+      | true  -> match lazy_type b (input_type b other) with
+        | true  -> delays_alike b (next_sibling b input) (next_sibling b other)
+        | false -> false
+      | false -> match lazy_type b (input_type b other) with
+        | true  -> false
+        | false -> delays_alike b (next_sibling b input) (next_sibling b other)
 
 // The names that stand for a declaration, less the calls that give it enough inputs.
 let count_uses : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -405,16 +447,54 @@ let write_arrow : bytes -> u32 -> u32 -> u32 :=
       )
   )
 
-// force x becomes x (). The names lose their marks.
+// force x becomes x (). The names lose their marks. A declaration that binds force as a
+// local keeps every use in it.
 let force_names : bytes -> u32 -> u32 -> u32 :=
-  | b node last -> match node < last with
-    | false -> 0
-    | true  -> (
-      let _ := match node_kind b node with
-        | 7 when names_force b (first_child b node) ->
-          force_name b node (next_sibling b (first_child b node))
-        | _                                         -> 0;
-      force_names b (node + 20) last
+  | b first declaration -> match declaration with
+    | 0 -> 0
+    | _ -> (
+      let _ := match binds_force b (first_child b declaration) with
+        | true  -> 0
+        | false -> force_each b first (first_child b declaration);
+      force_names b first (next_sibling b declaration)
+    )
+
+// Whether a pattern of the node or of one behind it has the name.
+let binds_force : bytes -> u32 -> bool :=
+  | b node -> match true with
+    | _ when node = 0              -> false
+    | _ when patterns_force b node -> true
+    | _ when binds_force b (held_nodes b node) -> true
+    | _                                        -> binds_force b (next_sibling b node)
+
+let patterns_force : bytes -> u32 -> bool :=
+  | b node -> match node_kind b node = tree_patterns with
+    | true  -> has_force b (first_child b node)
+    | false -> false
+
+let has_force : bytes -> u32 -> bool :=
+  | b node -> match node with
+    | 0 -> false
+    | _ when named_force b node -> true
+    | _ -> match has_force b (held_nodes b node) with
+      | true  -> true
+      | false -> has_force b (next_sibling b node)
+
+let named_force : bytes -> u32 -> bool :=
+  | b node -> match node_kind b node = tree_name with
+    | true  -> spells_force b node
+    | false -> false
+
+let force_each : bytes -> u32 -> u32 -> u32 :=
+  | b first node -> match node with
+    | 0 -> 0
+    | _ -> (
+      let _    := force_each b first (held_nodes b node);
+      let head := first_child b node;
+      let _    := match node_kind b node with
+        | 7 when names_force b first head -> force_name b node (next_sibling b head)
+        | _                               -> 0;
+      force_each b first (next_sibling b node)
     )
 
 let force_name : bytes -> u32 -> u32 -> u32 :=

@@ -175,7 +175,12 @@ The parse filter knows the callee by its name alone. So a function that an expre
 in any other way than by a call with all its lazy inputs keeps the word, which is
 `unsupported type`: a prefix such as `or_zero true`, a pipeline into the lazy input and
 the function as a value. So is `lazy` in the type of a field or of a result.
-`force` takes a name. [Programs](../../tests/next/rules/evaluation/not_demanded.lyr) and
+`force` takes a name. An overload set with `lazy` in some of its clauses keeps the word
+too, since a call does not tell the parse filter which clause it means.
+
+A program may give `force` a meaning of its own. A module that declares it has no other
+one, and a declaration that binds it as a local keeps every use in it, as
+[this attack](../../tests/soundness/types/force_of_a_local.lyr) shows. [Programs](../../tests/next/rules/evaluation/not_demanded.lyr) and
 [RUN.PROG.316–317](../.x/tests/evaluation/programs/endings.lyr) show both sides.
 
 ## What is missing
