@@ -1,0 +1,488 @@
+// A log of what the optimizer found in earlier runs. Who asks keeps it as a file and gives
+// it back behind the next module, see memo.md. The first line of the file is for who keeps
+// it. Then comes a row of segments, one for each run that added something:
+//
+//   SEGMENT  place of its first record  bytes of its records  RECORD...  sum
+//   BLOB     two times the number of its words  hash  word...
+//   ENTRY    1  setting  code  context  result  callees  effort  saving  span
+//
+// All of these are numbers of four bytes. In the region of the tool the records stand
+// together, behind four bytes that nobody uses. So no record has the place 0. The first five
+// fields of an entry behind the 1 name blobs by their place, or are 0. A blob stands in
+// front of each entry that names it, and no other blob has the same words.
+//
+// The sum of a segment goes on from that of the one in front of it. So a segment that comes
+// to stand behind another log than its run has read is no part of that one.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.text
+
+let env.package.graph.memo_places
+
+// Where the records of this run begin and where the next one goes, 1 if the log that came
+// with the request was damaged, how many records there are, and 1 once one of them found no
+// room.
+let news   := memo_places.log_numbers
+
+let end    := news + 4
+
+let is_new := news + 8
+
+let count  := news + 12
+
+let full   := news + 16
+
+// The sum of the last segment, or 0.
+let chain       := news + 20
+
+let first       := memo_places.log + 4
+
+let entry_bytes := 36
+
+// Leave a quarter of the slots free.
+let most_records := 49152
+
+// A log that takes more loses what the first request of a program did not use.
+let enough := (memo_places.log_stop - memo_places.log) / 4 * 3
+
+// An entry from another run that this one used has this in place of the 1. All of its own
+// stay anyway. A blob that stays has so much more in front.
+let used  := 3
+
+let stays := 2147483648
+
+let {pub} place : u32 -> u32 :=
+  | at -> at - memo_places.log
+
+let {pub} at : u32 -> u32 :=
+  | place -> memo_places.log + place
+
+let {pub} load : bytes -> u32 :=
+  | b -> (
+    let _    := forget b;
+    let _    := cells.store4 b is_new 0;
+    let _    := cells.store4 b full   0;
+    let _    := cells.store4 b chain  0;
+    let _    := pass_line 0;
+    let stop := segments b first;
+    let _    := cells.store4 b news stop;
+    cells.store4 b end stop
+  )
+
+let forget : bytes -> u32 :=
+  | b -> (
+    let _ := cells.store4 b count 0;
+    cells.clear b memo_places.slots memo_places.slots_end
+  )
+
+let pass_line : u32 -> u32 :=
+  | _ -> match read 0 with
+    | 10         -> 0
+    | 4294967295 -> 0
+    | _          -> pass_line 0
+
+// Read the segments and return where the records end. The sum shows a log that something has
+// damaged, and one that two runs have made longer at once.
+let segments : bytes -> u32 -> u32 :=
+  | b from -> (
+    let x := read 0;
+    match x with
+      | 4294967295 -> from
+      | _ -> (
+        let stands := word_behind x;
+        let bytes  := read 0 |> word_behind;
+        match has_place from stands bytes with
+          | false -> lose b
+          | true  -> (
+            let stop  := from + bytes;
+            let front := add (cells.load4 b chain) stands;
+            let sum   := add front bytes |> words b from stop;
+            let told  := read 0 |> word_behind;
+            match told with
+              | _ when told = sum -> (
+                let _ := index b from stop;
+                let _ := cells.store4 b chain sum;
+                segments b stop
+              )
+              | _                 -> lose b
+          )
+      )
+  )
+
+let word_behind : u32 -> u32 :=
+  | x -> (
+    let y := read 0;
+    let z := read 0;
+    let w := read 0;
+    x + 256 * y + 65536 * z + 16777216 * w
+  )
+
+let has_place : u32 -> u32 -> u32 -> bool :=
+  | from stands bytes -> match stands with
+    | _ when stands = place from -> match bytes % 4 with
+      | 0 -> bytes < memo_places.log_stop - from + 1
+      | _ -> false
+    | _                          -> false
+
+// Start with an empty log, which has to take the place of the old one.
+let lose : bytes -> u32 :=
+  | b -> (
+    let _ := forget b;
+    let _ := cells.store4 b is_new 1;
+    let _ := cells.store4 b chain  0;
+    first
+  )
+
+let add : u32 -> u32 -> u32 :=
+  | sum word -> (sum + word) * 1540483477
+
+let words : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b from stop sum -> match from with
+    | _ when from = stop -> sum
+    | _ -> (
+      let word := read 0 |> word_behind;
+      let _    := cells.store4 b from word;
+      add sum word |> words b (from + 4) stop
+    )
+
+let index : bytes -> u32 -> u32 -> u32 :=
+  | b from stop -> match from < stop with
+    | false -> 0
+    | true  -> (
+      let kind := cells.load4 b from;
+      match kind with
+        | 1 -> (
+          let _ := entry_hash b from |> slot_of |> settle b from;
+          index b (from + entry_bytes) stop
+        )
+        | _ -> (
+          let _ := cells.load4 b (from + 4) |> slot_of |> settle b from;
+          index b (from + 8 + 2 * kind) stop
+        )
+    )
+
+let entry_hash : bytes -> u32 -> u32 :=
+  | b from -> key_hash
+    (cells.load4 b (from + 4)) (cells.load4 b (from + 8)) (cells.load4 b (from + 12))
+
+let key_hash : u32 -> u32 -> u32 -> u32 :=
+  | setting code context -> add (add (add 1 setting) code) context
+
+// Only the upper half of a sum depends on all bits of each word.
+let slot_of : u32 -> u32 :=
+  | hash -> hash / 65536
+
+let slot : u32 -> u32 :=
+  | n -> memo_places.slots + 4 * (n % 65536)
+
+// Put a record into the first free slot from one on.
+let settle : bytes -> u32 -> u32 -> u32 :=
+  | b from n -> match slot n |> cells.load4 b with
+    | 0 -> (
+      let _ := cells.store4 b count (cells.load4 b count + 1);
+      cells.store4 b (slot n) from
+    )
+    | _ -> settle b from (n + 1)
+
+// The place in the log of the blob with the words from one place to another, which is new
+// if no run had it. It is 0 if the log is full.
+let {pub} blob : bytes -> u32 -> u32 -> u32 :=
+  | b from stop -> (
+    let hash := hash_of b from stop 0;
+    probe b from stop hash (slot_of hash)
+  )
+
+let hash_of : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b from stop sum -> match from with
+    | _ when from = stop -> sum
+    | _                  -> cells.load4 b from |> add sum |> hash_of b (from + 4) stop
+
+let probe : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b from stop hash n -> (
+    let record := slot n |> cells.load4 b;
+    match record with
+      | 0 -> new_blob b from stop hash n
+      | _ -> match has_words b record from stop hash with
+        | true  -> place record
+        | false -> probe b from stop hash (n + 1)
+  )
+
+let has_words : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b record from stop hash -> match cells.load4 b record with
+    | kind when kind = (stop - from) / 2 -> match cells.load4 b (record + 4) with
+      | other when other = hash -> is_equal b from stop (record + 8)
+      | _                       -> false
+    | _                                  -> false
+
+let is_equal : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b from stop other -> match from with
+    | _ when from = stop -> true
+    | _ when cells.load4 b from = cells.load4 b other ->
+      is_equal b (from + 4) stop (other + 4)
+    | _                                               -> false
+
+let new_blob : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b from stop hash n -> match room b (8 + stop - from) with
+    | 0 -> 0
+    | record -> (
+      let _ := cells.store4 b record ((stop - from) / 2);
+      let _ := cells.store4 b (record + 4) hash;
+      let _ := cells.copy b from stop (record + 8);
+      let _ := settle b record n;
+      place record
+    )
+
+// The place of a new record with so many bytes, or 0.
+let room : bytes -> u32 -> u32 :=
+  | b bytes -> (
+    let from := cells.load4 b end;
+    match memo_places.log_stop - from < bytes with
+      | true  -> cells.store4 b full 1 |> nothing
+      | false -> match cells.load4 b count < most_records with
+        | false -> cells.store4 b full 1 |> nothing
+        | true  -> (
+          let _ := cells.store4 b end (from + bytes);
+          from
+        )
+  )
+
+let nothing : u32 -> u32 :=
+  | _ -> 0
+
+// The entry for a key, or 0. From now on it counts as used.
+let {pub} entry : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b setting code context ->
+    key_hash setting code context |> slot_of |> look b setting code context
+
+let look : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b setting code context n -> (
+    let record := slot n |> cells.load4 b;
+    match record with
+      | 0 -> 0
+      | _ -> match cells.load4 b record % 2 with
+        | 0 -> look b setting code context (n + 1)
+        | _ -> match is_key b record setting code context with
+          | false -> look b setting code context (n + 1)
+          | true  -> use b record
+  )
+
+let use : bytes -> u32 -> u32 :=
+  | b record -> match record < cells.load4 b news with
+    | false -> record
+    | true  -> (
+      let _ := cells.store4 b record used;
+      record
+    )
+
+let is_key : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b record setting code context -> match cells.load4 b (record + 8) with
+    | x when x = code -> match cells.load4 b (record + 12) with
+      | y when y = context -> cells.load4 b (record + 4) = setting
+      | _                  -> false
+    | _               -> false
+
+let {pub} result : bytes -> u32 -> u32 :=
+  | b record -> cells.load4 b (record + 16)
+
+let {pub} callees : bytes -> u32 -> u32 :=
+  | b record -> cells.load4 b (record + 20)
+
+let {pub} effort : bytes -> u32 -> u32 :=
+  | b record -> cells.load4 b (record + 24)
+
+let {pub} saving : bytes -> u32 -> u32 :=
+  | b record -> cells.load4 b (record + 28)
+
+let {pub} span : bytes -> u32 -> u32 :=
+  | b record -> cells.load4 b (record + 32)
+
+// Add an entry for a key that has none, and return its place or 0.
+let {pub} new_entry : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b setting code context -> match room b entry_bytes with
+    | 0 -> 0
+    | record -> (
+      let _ := cells.store4 b record 1;
+      let _ := cells.store4 b (record + 4)  setting;
+      let _ := cells.store4 b (record + 8)  code;
+      let _ := cells.store4 b (record + 12) context;
+      let _ := key_hash setting code context |> slot_of |> settle b record;
+      record
+    )
+
+let {pub} tell : bytes -> u32 -> (u32, u32) -> (u32, u32, u32) -> u32 :=
+  | b record (result, callees) (effort, saving, span) -> (
+    let _ := cells.store4 b (record + 16) result;
+    let _ := cells.store4 b (record + 20) callees;
+    let _ := cells.store4 b (record + 24) effort;
+    let _ := cells.store4 b (record + 28) saving;
+    cells.store4 b (record + 32) span
+  )
+
+// Write what becomes of the log, in front of the answer to the request: `more` and how many
+// bytes come behind the old one, or `anew` for one that takes its place. Then come these
+// bytes. The last requests of a large program use other entries than the first one, so
+// only that one can take some away.
+let {pub} write_all : bytes -> bool -> u32 :=
+  | b is_first -> (
+    let from := cells.load4 b news;
+    let stop := cells.load4 b end;
+    match is_first with
+      | false -> write_news b from stop
+      | true  -> match is_tight b stop with
+        | false -> write_news b from stop
+        | true  -> match has_unused b first from with
+          | true  -> shrink b from stop
+          | false -> write_news b from stop
+  )
+
+let is_tight : bytes -> u32 -> bool :=
+  | b stop -> match cells.load4 b full with
+    | 0 -> enough < place stop
+    | _ -> true
+
+let has_unused : bytes -> u32 -> u32 -> bool :=
+  | b record stop -> match record with
+    | _ when record = stop -> false
+    | _ -> match cells.load4 b record with
+      | 1 -> true
+      | _ -> has_unused b (after b record) stop
+
+let write_news : bytes -> u32 -> u32 -> u32 :=
+  | b from stop -> match from with
+    | _ when from = stop -> head "more " 0
+    | _ -> (
+      let _ := match cells.load4 b is_new with
+        | 0 -> head "more " (stop - from + 12)
+        | _ -> head "anew " (stop - from + 12);
+      let sum := cells.load4 b chain |> give (place from) |> give (stop - from);
+      give_all b from stop sum |> write_word
+    )
+
+let head : bytes -> u32 -> u32 :=
+  | word bytes -> (
+    let _ := text.show    word;
+    let _ := text.decimal bytes;
+    write 10
+  )
+
+let write_word : u32 -> u32 :=
+  | n -> (
+    let _ := write (n % 256);
+    let _ := write (n / 256   % 256);
+    let _ := write (n / 65536 % 256);
+    write (n / 16777216)
+  )
+
+// Write a word and add it to the sum of those in front of it.
+let give : u32 -> u32 -> u32 :=
+  | n sum -> (
+    let _ := write_word n;
+    add sum n
+  )
+
+let give_all : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b from stop sum -> match from with
+    | _ when from = stop -> sum
+    | _                  -> give (cells.load4 b from) sum |> give_all b (from + 4) stop
+
+// Keep only what this run used or found, in one segment.
+let shrink : bytes -> u32 -> u32 -> u32 :=
+  | b from stop -> (
+    let _     := choose b first from stop;
+    let bytes := kept_bytes b first stop 0;
+    let _     := head "anew " (bytes + 12);
+    give 4 0 |> give bytes |> give_kept b first stop 4 |> write_word
+  )
+
+let after : bytes -> u32 -> u32 :=
+  | b record -> (
+    let kind := cells.load4 b record;
+    match kind % 2 with
+      | 1 -> record + entry_bytes
+      | _ -> record + 8 + 2 * (kind % stays)
+  )
+
+// Mark the blobs of each entry that stays.
+let choose : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b record from stop -> match record with
+    | _ when record = stop -> 0
+    | _ -> (
+      let next := after b record;
+      let kind := cells.load4 b record;
+      let _    := match kind % 2 with
+        | 0 -> 0
+        | _ when kind = used -> keep_blobs b (record + 4) 5
+        | _ -> match record < from with
+          | true  -> 0
+          | false -> (
+            let _ := cells.store4 b record used;
+            keep_blobs b (record + 4) 5
+          );
+      choose b next from stop
+    )
+
+let keep_blobs : bytes -> u32 -> u32 -> u32 :=
+  | b field left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := match cells.load4 b field with
+        | 0 -> 0
+        | _ -> cells.load4 b field |> at |> keep b;
+      keep_blobs b (field + 4) (left - 1)
+    )
+
+let keep : bytes -> u32 -> u32 :=
+  | b record -> match cells.load4 b record < stays with
+    | true  -> cells.store4 b record (cells.load4 b record + stays)
+    | false -> 0
+
+let is_kept : bytes -> u32 -> bool :=
+  | b record -> match cells.load4 b record with
+    | kind when kind = used -> true
+    | _                     -> stays < cells.load4 b record
+
+let kept_bytes : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b record stop sum -> match record with
+    | _ when record = stop -> sum
+    | _ -> (
+      let next := after b record;
+      match is_kept b record with
+        | true  -> kept_bytes b next stop (sum + next - record)
+        | false -> kept_bytes b next stop sum
+    )
+
+// The hash of a blob is not needed any more once it is written. Then its new place stands
+// there for the entries behind it.
+let give_kept : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b record stop to sum -> match record with
+    | _ when record = stop -> sum
+    | _ -> (
+      let next := after b record;
+      match is_kept b record with
+        | false -> give_kept b next stop to sum
+        | true  -> match cells.load4 b record with
+          | kind when kind = used -> give 1 sum
+            |> give_moved b (record + 4) 5
+            |> give_all b (record + 24) next
+            |> give_kept b next stop (to + entry_bytes)
+          | _ -> (
+            let more := give (cells.load4 b record - stays) sum
+              |> give_all b (record + 4) next;
+            let _ := cells.store4 b (record + 4) to;
+            give_kept b next stop (to + next - record) more
+          )
+    )
+
+let give_moved : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b field left sum -> match left with
+    | 0 -> sum
+    | _ -> (
+      let to := match cells.load4 b field with
+        | 0     -> 0
+        | place -> at place + 4 |> cells.load4 b;
+      give to sum |> give_moved b (field + 4) (left - 1)
+    )

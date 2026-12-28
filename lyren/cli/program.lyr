@@ -163,7 +163,8 @@ let native_program : u32 -> native_room -> bytes -> (u32, u32, product_state) :=
     let (path, old) := kept_program first input;
     match length old with
       | 0 -> (
-        let (object, state)    := native_unit files source room;
+        let log := append (parent_dir first) (literal "/optimize.log");
+        let (object, state)    := native_unit files source room log;
         let (made_at, program) := make_program path object input;
         (made_at, program, state)
       )
@@ -231,14 +232,15 @@ let asks_workers : u32 -> bool :=
     | _ -> starts text "// Generated from a full-dialect unit with floats and workers"
 
 // next_coda gives each program the same memory, so one that asks for a size goes past it.
-let native_unit : bytes -> u32 -> native_room -> (u32, product_state) :=
-  | files source (native_room (memory, stack)) -> (
+// The last argument of this one and of those below is where the log of improved.lyr is.
+let native_unit : bytes -> u32 -> native_room -> u32 -> (u32, product_state) :=
+  | files source (native_room (memory, stack)) log -> (
     let unit   := accepted_unit files source (native_aim 0);
     let plain  := valued_image files unit;
     let object := match memory with
       | asked_memory _ -> 0
       | usual_memory   -> match stack with
-        | 0 -> coda_program unit plain
+        | 0 -> coda_program unit plain log
         | _ -> 0;
     match object with
       | 0 -> (
@@ -246,7 +248,7 @@ let native_unit : bytes -> u32 -> native_room -> (u32, product_state) :=
         let input   := [memory_text memory, plain, table, solution unit];
         let text    := generated files "next_generate" "P" input;
         let bound   := assembled "bind" (append (joined_runtime text) text);
-        let program := lifted_program bound stack;
+        let program := lifted_program bound stack log;
         match program with
           | 0 when stack = 0 -> (assembled "link" bound, made)
           | 0                -> (over_stack files source stack, made)
@@ -260,25 +262,25 @@ let native_unit : bytes -> u32 -> native_room -> (u32, product_state) :=
 // refuses, and on other hosts, so that native_unit goes on with next_generate.
 // K retains each checked comptime node and appends its value. Only the
 // original node has a type mark. Both paths read the very same valued tree.
-let coda_program : accepted -> u32 -> u32 :=
-  | unit plain -> match record_byte (native_selector 0) 0 with
-      | 69 -> coda_target "x64_linux"     "P"  unit plain
-      | 77 -> coda_target "aarch64_macos" "PM" unit plain
+let coda_program : accepted -> u32 -> u32 -> u32 :=
+  | unit plain log -> match record_byte (native_selector 0) 0 with
+      | 69 -> coda_target "x64_linux"     "P"  unit plain log
+      | 77 -> coda_target "aarch64_macos" "PM" unit plain log
       | _  -> 0
 
 // The program of a bound image through the passes of Coda, which make it several times
 // as fast as link does. It is 0 for one that asks more of the system than lift can
 // write for the host, and on hosts without a Coda lowerer here.
-let lifted_program : u32 -> u32 -> u32 :=
-  | bound stack -> match record_byte (native_selector 0) 0 with
-    | 69 -> lifted_target "x64_linux"     "F"  bound stack
-    | 77 -> lifted_target "aarch64_macos" "FM" bound stack
+let lifted_program : u32 -> u32 -> u32 -> u32 :=
+  | bound stack log -> match record_byte (native_selector 0) 0 with
+    | 69 -> lifted_target "x64_linux"     "F"  bound stack log
+    | 77 -> lifted_target "aarch64_macos" "FM" bound stack log
     | _  -> 0
 
 // A request says what the module may ask of the system, see ../../coda/lift/README.md.
-let lifted_target : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | target request bound stack -> match ask "lift" request [bound] with
-    | finished module -> lowered_coda target module stack
+let lifted_target : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | target request bound stack log -> match ask "lift" request [bound] with
+    | finished module -> lowered_coda target module stack log
     | stopped verdict -> passed_over "lift" verdict
 
 // Only the direct pipeline reads the marks.
@@ -288,35 +290,35 @@ let native_aim : u32 -> unit_aim :=
     | 77 -> for_program
     | _  -> for_value
 
-let coda_target : bytes -> bytes -> accepted -> u32 -> u32 :=
-  | target request unit image -> (
+let coda_target : bytes -> bytes -> accepted -> u32 -> u32 -> u32 :=
+  | target request unit image log -> (
     let accepted (_, _, _, marks) := unit;
     let marked := coda_answer "lsp_check" (end_of marks);
     match marked with
       | 0 -> 0
-      | _ -> checked_target target request [marked, image]
+      | _ -> checked_target target request [marked, image] log
   )
 
 // The request asks next_coda for a program. An M behind it says that the program is for
 // macOS, see ../coda/README.md.
-let checked_target : bytes -> bytes -> [u32] -> u32 :=
-  | target request texts -> (
+let checked_target : bytes -> bytes -> [u32] -> u32 -> u32 :=
+  | target request texts log -> (
     let module := coda_ask "next_coda" request texts;
     match module with
       | 0 -> 0
-      | _ -> lowered_coda target module 0
+      | _ -> lowered_coda target module 0 log
   )
 
 // The program may take this many KiB of stack, or as many as it needs for 0.
-let lowered_coda : bytes -> u32 -> u32 -> u32 :=
-  | target module stack -> (
-    let ready := passes_for target |> improved_coda module;
+let lowered_coda : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | target module stack log -> (
+    let ready := passes_for target |> improved_coda log module;
     match ready with
       | 0 -> 0
       | _ -> first_code target ready stack |> all_code target ready
   )
 
-// With this turn a lowerer can have 16 times the work, as `optimize` behind `wide` below.
+// With this turn a lowerer can have 16 times the work, as `optimize` behind `wide`.
 // If it has not the budget for that, it ends without a word.
 let first_code : bytes -> u32 -> u32 -> u32 :=
   | target module stack ->
@@ -394,25 +396,6 @@ let passes_for : bytes -> bytes :=
     | false -> no_feature
 
 let no_feature : bytes := "bare lanes\n"
-
-// Behind `wide` a request can have 16 times the work. The boot gives `optimize` the budget
-// for that. In a boot without Coda it has less, and if that is not enough it ends without
-// a word. Then the usual requests do the same in more steps.
-let improved_coda : u32 -> bytes -> u32 :=
-  | module request -> match ask "optimize" "wide " [literal request, module] with
-    | finished answer -> match starts answer "CODA" with
-      | true  -> answer
-      | false -> improved_coda answer ""
-    | stopped verdict -> match length verdict with
-      | 0 -> all_coda request module
-      | _ -> passed_over "optimize" verdict
-
-let all_coda : bytes -> u32 -> u32 :=
-  | request module -> match ask "optimize" request [module] with
-    | stopped verdict -> passed_over "optimize" verdict
-    | finished answer -> match answer with
-      | _ when starts answer "CODA" -> answer
-      | _                           -> all_coda "" answer
 
 // Request K of next_run writes the image for both native paths with each
 // value as a literal. Every value exists by now, so one

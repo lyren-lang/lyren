@@ -1,0 +1,250 @@
+// Suite 89 holds the optimizer to the same answers with a log as without one, see
+// ../../../../coda/graph/memo.md. The lines of remembered.txt are
+// `NAME | MODULE | EDIT | REQUEST | MODULE | EDIT | REQUEST | LIMIT | MISTAKE`. An optimizer
+// answers the first request with an empty log, and the second one with the log that it left.
+// Both answers have to be those without a log. LIMIT is an edit of the optimizer that makes
+// one of its limits so small that these modules reach it, or -. With MISTAKE, a further
+// edit, it forgets something that the passes can see, or does not look whether it can use
+// what it found. Then one of the answers has to be another one.
+//
+// Each module of the graph suites and of the examples goes through all passes, twice and with
+// one log for all of them. A log that was cut off or changed somewhere may change no answer, and gives way to a
+// new one. So does one that goes on with what a run has added to another log.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, put, size)
+
+let main : u32 -> u32 :=
+  | _ -> (
+    let _    := select_output 2;
+    let _    := require (argc 0 = 3) "usage: coda-remembered LOWER0 DIR";
+    let dir  := append_bytes (path_arg 2) "/";
+    let _    := in_child dir "tools" built;
+    let rows := every_line dir (graph_file "remembered.txt") mistaken;
+    let _    := report rows " optimizers with a wrong key gave other answers\n";
+    let _    := empty_log dir;
+    let _    := in_child dir "every text" gathered;
+    let _    := every_line dir (append_bytes dir "texts") remembered;
+    let _    := show "every module had the same answer with one log for all of them\n";
+    let _    := in_child dir "two runs" logged;
+    let _    := every_seed dir "flip " damaged 0 200;
+    let _    := every_seed dir "cut "  damaged 1 200;
+    let _    := show "401 damaged logs were dropped and changed no answer\n";
+    let _    := in_child dir "two logs" mixed;
+    show "so was a log that goes on with what a run added to another one\n"
+  )
+
+let task := (
+  | built
+  | mistaken
+  | gathered
+  | remembered
+  | logged
+  | damaged
+  | mixed
+)
+
+let answer_line : bytes -> bytes -> task -> u32 :=
+  | dir line use -> match use with
+    | built      -> build_tools dir
+    | mistaken   -> mistaken_line dir line
+    | gathered   -> gather_texts dir
+    | remembered -> text_line dir line
+    | logged     -> two_runs dir
+    | damaged    -> damage dir line
+    | mixed      -> mix dir
+
+let build_tools : bytes -> u32 :=
+  | dir -> (
+    let _ := build_wide dir "coda/graph/optimize_main.lyr" "optimize";
+    build_texts dir
+  )
+
+let mistaken_line : bytes -> bytes -> u32 :=
+  | dir line -> (
+    let limit   := part line 7;
+    let without := match same limit "-" with
+      | true  -> "optimize"
+      | false -> (
+        let _ := build_edited dir "optimize" limit "limited";
+        "limited"
+      );
+    let _ := build_edited dir without (part line 8) "mistaken";
+    let _ := require (stays_same dir line without without) line;
+    match stays_same dir line without "mistaken" with
+      | true  -> fail (append_bytes "nobody noticed: " line)
+      | false -> 0
+  )
+
+// Edit the joined optimizer FROM.lyr, and leave the new one as the tool NAME.
+let build_edited : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | dir from edit name -> (
+    let arrow := place_of edit " => " 0;
+    let old   := slice edit 0 arrow;
+    let new   := slice edit (arrow + 4) (size edit);
+    let leaf  := append_bytes from ".lyr";
+    let unit  := write_edited dir leaf old new name;
+    let _     := compile_wide dir unit name;
+    0
+  )
+
+// Whether a tool with a log answers both requests of a line as another one without.
+let stays_same : bytes -> bytes -> bytes -> bytes -> bool :=
+  | dir line without with_log -> (
+    let _     := empty_log dir;
+    let one   := module_file dir (part line 1) (part line 2);
+    let first := agrees dir without with_log (part line 3) one;
+    let two   := module_file dir (part line 4) (part line 5);
+    match agrees dir without with_log (part line 6) two with
+      | true  -> first
+      | false -> false
+  )
+
+// The first line is for who keeps the log.
+let empty_log : bytes -> u32 :=
+  | dir -> save (append_bytes dir "log") "\n"
+
+// Give a request to one tool without a log and to another one with DIR/log. Whatever the
+// second one adds goes there.
+let agrees : bytes -> bytes -> bytes -> bytes -> bytes -> bool :=
+  | dir without with_log request input -> (
+    let plain  := append_bytes "wide " request |> asked dir without input "";
+    let wanted := answer_in dir;
+    let log    := append_bytes dir "log";
+    let status := append_bytes "wide memo " request |> asked dir with_log input log;
+    let given  := match status with
+      | 0 -> answer_in dir |> kept_log log
+      | _ -> answer_in dir;
+    match plain = status with
+      | true  -> same given wanted
+      | false -> false
+  )
+
+// Ask a tool for the answer to a line, a module and a log. Return how it ended.
+let asked : bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
+  | dir tool input log request -> (
+    let path := append_bytes dir "request";
+    let fd   := checked (open_file path 577 384) path;
+    let line := append_bytes request "\n";
+    let _    := write_part fd line 0 (size line);
+    let _    := source_part fd (alloc 4096) input;
+    let _    := match size log with
+      | 0 -> 0
+      | _ -> source_part fd (alloc 4096) log;
+    let _     := checked (host_close fd) path;
+    let exe   := append_bytes dir tool;
+    let error := append_bytes dir "stderr";
+    let pid := spawn (arg (exe, no_args)) path (append_bytes dir "answer") error false;
+    match wait_process pid with
+      | exited n   -> n
+      | failed n   -> unexpected exe " errno "  n
+      | signaled n -> unexpected exe " signal " n
+  )
+
+let answer_in : bytes -> bytes :=
+  | dir -> append_bytes dir "answer" |> load_within 262144
+
+// An answer begins with `more N` or `anew N`, a line feed and N bytes. They go behind the log
+// or take its place. Return what comes behind them.
+let kept_log : bytes -> bytes -> bytes :=
+  | log answer -> (
+    let first := find answer 10 0 + 1;
+    let bytes := number_from answer 5 0;
+    let stop  := first + bytes;
+    let flags := match is_new answer with
+      | true  -> 577
+      | false -> 1089;
+    let fd := checked (open_file log flags 384) log;
+    let _  := match is_new answer with
+      | true  -> write_part fd "\n" 0 1
+      | false -> 0;
+    let _ := write_part fd answer first stop;
+    let _ := checked (host_close fd) log;
+    slice answer stop (size answer)
+  )
+
+let is_new : bytes -> bool :=
+  | answer -> get (answer, 0) = 97
+
+// One log serves all texts. A module goes there as Wire v1 and then twice as Wire v2. The last
+// time each function is in the log.
+let text_line : bytes -> bytes -> u32 :=
+  | dir text -> (
+    let second := wire_of dir "module.cw" text;
+    let first  := append_bytes dir "module.json";
+    let _      := run dir (append_bytes dir "convert") second first 0;
+    let _      := require (answers dir first  "all lanes") text;
+    let _      := require (answers dir second "all lanes") text;
+    let _      := require (answers dir second "all lanes") text;
+    let told   := answer_in dir;
+    append_bytes "nothing was new the second time: " text |> require (adds_nothing told)
+  )
+
+let answers : bytes -> bytes -> bytes -> bool :=
+  | dir input request -> agrees dir "optimize" "optimize" request input
+
+let adds_nothing : bytes -> bool :=
+  | answer -> match size answer < 7 with
+    | true  -> false
+    | false -> same (slice answer 0 7) "more 0\n"
+
+let first_request  := "some fold share ranges dead jumps"
+
+let second_request := "some frames once dead"
+
+// Two runs leave a log with two parts. The second request finds all that it needs there.
+let two_runs : bytes -> u32 :=
+  | dir -> (
+    let input := module_path dir "remembered";
+    let log   := append_bytes dir "log";
+    let _     := empty_log dir;
+    let _     := require (answers dir input first_request)  first_request;
+    let _     := require (answers dir input second_request) second_request;
+    let _     := load_within 262144 log |> save (append_bytes dir "whole");
+    let _     := require (answers dir input second_request) second_request;
+    require (answer_in dir |> adds_nothing) "a whole log was of no use"
+  )
+
+// The line is `flip N` or `cut N`, and N of 200 parts of the log stand in front of the
+// place. A byte there gets another last bit, or the log ends there.
+let damage : bytes -> bytes -> u32 :=
+  | dir line -> (
+    let whole := append_bytes dir "whole" |> load_within 262144;
+    let first := find whole 10 0 + 1;
+    let n     := number_from line (find line 32 0 + 1) 0;
+    let at    := first + (size whole - first) * n / 201;
+    let had   := get (whole, at);
+    let new   := match had % 2 with
+      | 0 -> had + 1
+      | _ -> had - 1;
+    let _ := put (whole, at, new);
+    match get (line, 0) with
+      | 99 -> slice whole 0 at |> is_dropped dir
+      | _  -> is_dropped dir whole
+  )
+
+// The answer stays the same, and a new log takes the place of this one.
+let is_dropped : bytes -> bytes -> u32 :=
+  | dir text -> (
+    let input := module_path dir "remembered";
+    let _     := save (append_bytes dir "log") text;
+    let _     := require (answers dir input second_request) second_request;
+    require (answer_in dir |> is_new) "a damaged log was used"
+  )
+
+// Two modules differ in one number, so their logs are as long as each other. What a second
+// run adds behind the one is no part of the other.
+let mix : bytes -> u32 :=
+  | dir -> (
+    let log   := append_bytes dir "log";
+    let edit  := "in @with_three: 3:i32 => 4:i32";
+    let other := module_file dir "remembered" edit;
+    let _     := empty_log dir;
+    let _     := require (answers dir other first_request) edit;
+    let had   := load_within 262144 log |> size;
+    let _     := require (answers dir other second_request) edit;
+    let long  := load_within 262144 log;
+    let whole := append_bytes dir "whole" |> load_within 262144;
+    let _     := require (size long = size whole) "the logs differ in length";
+    slice long had (size long) |> append_bytes (slice whole 0 had) |> is_dropped dir
+  )

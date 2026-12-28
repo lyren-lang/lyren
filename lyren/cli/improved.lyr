@@ -1,0 +1,138 @@
+// The passes of Coda over a module, with what they found in earlier builds. The directory
+// of the programs has one log of that, see ../../coda/graph/memo.md. `optimize` takes from
+// it what becomes of a function that it has seen before, also in another program. The
+// module is the same with the log, without it and with a part of it.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+
+// The log is at a path, or there is none for 0. Behind `wide` a request can have 16 times
+// the work. The boot gives `optimize` the budget for that. In a boot without Coda it has
+// less, and if that is not enough it ends without a verdict. Then the usual requests do the
+// same in more steps.
+let improved_coda : u32 -> u32 -> bytes -> u32 :=
+  | path module request -> match path with
+    | 0 -> improved_alone module request
+    | _ -> (
+      let old := kept_log path;
+      let tool_run (pid, answer) :=
+        start_tool "optimize" "wide memo " [literal request, module, old];
+      let status := io_result (host_wait pid);
+      match status with
+        | 0 -> improved_further path old answer
+        | _ -> match has_verdict answer with
+          | true  -> read_fd answer |> passed_over "optimize"
+          | false -> (
+            let _ := io_result (host_close answer);
+            let _ := remove_file path;
+            improved_alone module request
+          )
+    )
+
+// The bytes for the log go out before the module is written, and can be too much for what
+// is left of the budget. So an answer that stops there is no verdict, and neither is nothing.
+let has_verdict : u32 -> bool :=
+  | answer -> (
+    let head := piece_of answer 0 (chunk (extent answer, 5));
+    match length head with
+      | 0 -> false
+      | _ when starts head "more " -> false
+      | _ when starts head "anew " -> false
+      | _                          -> true
+  )
+
+// The answer begins with a line such as `more 46120` and so many bytes for the log, which
+// can be some megabytes. They go from file to file. What is behind them is the module or
+// the request for the rest of the passes.
+let improved_further : u32 -> u32 -> u32 -> u32 :=
+  | path old answer -> (
+    let all   := extent answer;
+    let head  := piece_of answer 0 (chunk (all, 16));
+    let stop  := line_end (buffer head) 0;
+    let count := read_count (slice head 5 stop) 0 0;
+    let from  := stop + 1;
+    let past  := from + count;
+    let _     := match count with
+      | 0 -> 0
+      | _ when starts head "more " -> keep_log path old answer from count
+      // Nothing of the old log stays.
+      | _                          -> keep_log path 0 answer from count;
+    let rest := piece_of answer past (all - past);
+    let _    := io_result (host_close answer);
+    match starts rest "CODA" with
+      | true  -> rest
+      | false -> improved_coda path rest ""
+  )
+
+let piece_of : u32 -> u32 -> u32 -> u32 :=
+  | fd from count -> (
+    let part := reserve count;
+    let _    := position_fd fd from;
+    let _    := receive_store (part + 4) fd count;
+    part
+  )
+
+let improved_alone : u32 -> bytes -> u32 :=
+  | module request -> match ask "optimize" "wide " [literal request, module] with
+    | finished answer -> match starts answer "CODA" with
+      | true  -> answer
+      | false -> improved_alone answer ""
+    | stopped verdict -> match length verdict with
+      | 0 -> all_coda request module
+      | _ -> passed_over "optimize" verdict
+
+let all_coda : bytes -> u32 -> u32 :=
+  | request module -> match ask "optimize" request [module] with
+    | stopped verdict -> passed_over "optimize" verdict
+    | finished answer -> match answer with
+      | _ when starts answer "CODA" -> answer
+      | _                           -> all_coda "" answer
+
+// Only the `optimize` that has written a log can read it, so its digest is the first line.
+let log_head : u32 -> u32 :=
+  | _ -> append (tool "optimize") (lf 0)
+
+let kept_log : u32 -> u32 :=
+  | path -> (
+    let old  := optional path;
+    let head := log_head 0;
+    match old with
+      | _ when length old < length head              -> 0
+      | _ when same (slice old 0 (length head)) head -> old
+      | _                                            -> 0
+  )
+
+// Add a part of the answer to the log. Only one command at a time writes here. If another
+// one has made the log longer since this one has read it, the part does not fit behind
+// that, and the next build finds it again.
+let keep_log : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | path old answer from count -> (
+    let dir  := parent_dir path;
+    let _    := ensure_directory dir;
+    let lock := io_result (host_open (0, 0, buffer dir));
+    let _    := host_lock (lock, 2);
+    let _    := match old with
+      | 0 -> replace_log path answer from count
+      | _ -> lengthen_log path (length old) answer from count;
+    io_result (host_close lock)
+  )
+
+// A command that reads the log now goes on with the old file.
+let replace_log : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | path answer from count -> (
+    let beside := append path (literal ".new");
+    let fd     := io_result (host_open (577, 384, buffer beside));
+    let head   := log_head 0;
+    let _      := emit_data fd head;
+    let _      := transfer answer from fd (length head) count;
+    let _      := io_result (host_close fd);
+    io_ensure (replace_file beside path = 0) "Cannot replace the log of optimize.\n"
+  )
+
+let lengthen_log : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | path had answer from count -> (
+    let fd := io_result (host_open (1089, 384, buffer path));
+    let _  := match extent fd with
+      | n when n = had -> transfer answer from fd had count
+      | _              -> 0;
+    io_result (host_close fd)
+  )

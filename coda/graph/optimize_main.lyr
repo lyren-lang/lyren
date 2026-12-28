@@ -10,6 +10,9 @@
 // A pass writes every function that it changes again, and the verifier checks the new code.
 // What it refuses is dropped, and the function stays as it was. So a wrong pass can give
 // wrong numbers, which the interpreter has to find, but never an invalid module.
+//
+// With `memo` in the line a log of earlier runs comes behind the module, and what becomes of
+// the log in front of the answer. See memo.md.
 let env.memory := 15
 
 let env.core.bool.(bool, false, true)
@@ -43,6 +46,14 @@ let env.package.graph.pen
 let env.package.graph.rewrite
 
 let env.package.graph.format
+
+let env.package.graph.memo
+
+let env.package.graph.memo_log
+
+let env.package.graph.memo_places
+
+let env.package.graph.outcomes
 
 let env.package.graph.idle
 
@@ -85,40 +96,26 @@ let limit := stand.rest + 1000
 
 let span  := stand.rest + 16
 
-// The work for the function at hand after its last change.
-let effort := stand.rest + 36
-
-// A function goes back and forth between its new place and this one while several passes
-// change it.
-let scratch := shelf.extent
-
-// What the output is.
-let output := (
-  | new_module
-  | next_request
-  | changes
-)
-
 let main : u32 -> u32 :=
   | _ -> (
     let b    := alloc wanted.extent;
     let last := wanted.take b;
     let kind := match wanted.line with
-      | _ when text.is_word b wanted.line "write"  -> new_module
-      | _ when text.is_word b wanted.line "some"   -> next_request
-      | _ when text.is_word b wanted.line "report" -> changes
+      | _ when text.is_word b wanted.line "write"  -> outcomes.new_module
+      | _ when text.is_word b wanted.line "some"   -> outcomes.next_request
+      | _ when text.is_word b wanted.line "report" -> outcomes.changes
       | _                                          -> no_output 0;
     let asked := wanted.after b wanted.line;
     let first := match kind with
-      | next_request -> portion.take b asked
-      | changes      -> asked
-      | new_module   -> asked;
+      | outcomes.next_request -> portion.take b asked
+      | outcomes.changes      -> asked
+      | outcomes.new_module   -> asked;
     let _ := wanted.name_passes b first last;
     let _ := match portion.behind b with
       | 0 -> 0
       | _ -> must_stop b first last;
     let _    := segments.keep b;
-    let _    := reader.module b;
+    let _    := read_all b kind;
     let _    := segments.must_fit b;
     let stop := cells.load4 b places.code_end;
     let had  := (stop - imports.stop b) / 2;
@@ -137,27 +134,30 @@ let main : u32 -> u32 :=
           | false -> check.module b
       | _                                               -> check.module b;
     let spare := match kind with
-      | next_request -> credit.of_base b
-      | changes      -> 0
-      | new_module   -> 0;
+      | outcomes.next_request -> credit.of_base b
+      | outcomes.changes      -> 0
+      | outcomes.new_module   -> 0;
     let from := portion.behind b;
     let done := each b kind first last left spare;
     let word := match done with
       | _ when done = last -> last
       | _ -> match kind with
-        | new_module   -> too_much 0
-        | next_request -> must_go_on b first from done left
-        | changes      -> too_much 0;
+        | outcomes.new_module   -> too_much 0
+        | outcomes.next_request -> must_go_on b first from done left
+        | outcomes.changes      -> too_much 0;
     let at  := starts.first b;
     let end := starts.stop  b;
     match kind with
-      | new_module   -> format.module b at end
-      | next_request -> (
+      | outcomes.new_module   -> format.module b at end
+      | outcomes.next_request -> (
+        let _ := match wanted.has_log b with
+          | true  -> wanted.was_short b |> memo_log.write_all b
+          | false -> 0;
         let _ := format.prepare b at end;
         let _ := wanted.write_rest b (portion.behind b) word last;
         format.write_all b at end
       )
-      | changes -> (
+      | outcomes.changes -> (
         let _ := text.show    "cells ";
         let _ := text.decimal had;
         let _ := write 32;
@@ -166,19 +166,34 @@ let main : u32 -> u32 :=
       )
   )
 
+// Read the module, and behind it the log that who asks has kept from other requests.
+let read_all : bytes -> outcomes.output -> u32 :=
+  | b kind -> match wanted.has_log b with
+    | false -> (
+      let _ := reader.module b;
+      memo.leave_out b
+    )
+    | true  -> match kind with
+      | outcomes.new_module -> text.stop "malformed request"
+      | outcomes.changes    -> text.stop "malformed request"
+      | outcomes.next_request -> (
+        let _ := reader.program b;
+        memo.take_log b
+      )
+
 let too_much : u32 -> u32 :=
   | _ -> text.stop "unsupported size"
 
 // Whether the first pass fits, or a part of it that is worth a request.
-let fits : bytes -> output -> u32 -> u32 -> bool :=
+let fits : bytes -> outcomes.output -> u32 -> u32 -> bool :=
   | b kind word left -> (
     let price := wanted.named b word |> passes.cost;
     match left < price * starts.total b with
       | false -> true
       | true  -> match kind with
-        | next_request -> can_stop b word (left / price)
-        | changes      -> false
-        | new_module   -> false
+        | outcomes.next_request -> can_stop b word (left / price)
+        | outcomes.changes      -> false
+        | outcomes.new_module   -> false
   )
 
 let can_stop : bytes -> u32 -> u32 -> bool :=
@@ -193,7 +208,7 @@ let must_go_on : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b first from word left -> match word with
     | _ when first < word            -> word
     | _ when from < portion.behind b -> word
-    | _ -> match fits b next_request word left with
+    | _ -> match fits b outcomes.next_request word left with
       | false -> match wanted.was_short b with
         | true  -> word
         | false -> too_much 0
@@ -201,10 +216,10 @@ let must_go_on : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | true  -> word
         | false -> wanted.after b word
 
-let no_output : u32 -> output :=
+let no_output : u32 -> outcomes.output :=
   | _ -> (
     let _ := text.stop "malformed request";
-    changes
+    outcomes.changes
   )
 
 // Only a pass that can stop behind a function can go on there.
@@ -217,22 +232,22 @@ let must_stop : bytes -> u32 -> u32 -> u32 :=
 // The first group must fit at full price. Give back the unused part of
 // the base price just once, after that group, so it cannot change which
 // pass the driver leaves out of a module that is too large for it.
-let each : bytes -> output -> u32 -> u32 -> u32 -> u32 -> u32 :=
+let each : bytes -> outcomes.output -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b kind word last left spare -> match word with
     | _ when word = last -> word
     | _ -> (
       let (behind, cost) := together b kind word last left;
       match behind with
         | _ when behind = word -> match kind with
-          | next_request -> a_part b kind word left
-          | changes      -> word
-          | new_module   -> word
+          | outcomes.next_request -> a_part b kind word left
+          | outcomes.changes      -> word
+          | outcomes.new_module   -> word
         | _ -> (
           let _     := change b kind word behind left;
           let given := match kind with
-            | next_request -> credit.of_group b cost
-            | changes      -> 0
-            | new_module   -> 0;
+            | outcomes.next_request -> credit.of_group b cost
+            | outcomes.changes      -> 0
+            | outcomes.new_module   -> 0;
           let paid := passes.paid b (wanted.named b word) (cost - given);
           each b kind behind last (left - paid + lesser spare paid) 0
         )
@@ -240,7 +255,7 @@ let each : bytes -> output -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 // Go over as many functions as fit with a pass that can stop. The next request does the
 // others. Return the pass itself.
-let a_part : bytes -> output -> u32 -> u32 -> u32 :=
+let a_part : bytes -> outcomes.output -> u32 -> u32 -> u32 :=
   | b kind word left -> (
     let it     := wanted.named b word;
     let amount := left / (passes.cost it + passes.reserve it);
@@ -255,7 +270,7 @@ let a_part : bytes -> output -> u32 -> u32 -> u32 :=
   )
 
 // Run the passes from one word to another over the module.
-let change : bytes -> output -> u32 -> u32 -> u32 -> u32 :=
+let change : bytes -> outcomes.output -> u32 -> u32 -> u32 -> u32 :=
   | b kind word behind left -> (
     let at   := starts.first b;
     let stop := starts.stop  b;
@@ -263,12 +278,13 @@ let change : bytes -> output -> u32 -> u32 -> u32 -> u32 :=
     let most := lesser (room b) (most_growth * (stop - at));
     let _    := cells.store4 b limit (to + most);
     let _    := prepare b word behind left;
+    let _    := memo.prepare b word behind;
     let _    := credit.forget b;
     let _    := functions b kind word behind 0 to 0 0;
     let _    := starts.count b |> starts.place_names b;
     let _    := match all_hold b with
       | false -> (
-        let _ := refuse b kind word;
+        let _ := outcomes.refuse b kind word;
         go_back b at stop
       )
       | true  -> stay_right b at stop;
@@ -285,8 +301,7 @@ let stay_right : bytes -> u32 -> u32 -> u32 :=
 // The functions are those from before the passes again.
 let go_back : bytes -> u32 -> u32 -> u32 :=
   | b at stop -> (
-    let _ := idle.forget_all b;
-    let _ := shelf.forget_all b;
+    let _ := memo.go_back b;
     let _ := starts.find b at stop;
     starts.count b |> starts.place_names b
   )
@@ -302,20 +317,20 @@ let prepare : bytes -> u32 -> u32 -> u32 -> u32 :=
 // Return the word behind the passes that go over a function one after the other, and
 // what they cost. The functions are only read, checked and copied once for all of them.
 // A report has all functions of a pass together.
-let together : bytes -> output -> u32 -> u32 -> u32 -> (u32, u32) :=
+let together : bytes -> outcomes.output -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b kind word last left -> (
     let it   := wanted.named b word;
     let cost := passes.cost it * portion.rest b;
     let more := match kind with
-      | next_request -> passes.reserve it * portion.rest b
-      | changes      -> 0
-      | new_module   -> 0;
+      | outcomes.next_request -> passes.reserve it * portion.rest b
+      | outcomes.changes      -> 0
+      | outcomes.new_module   -> 0;
     match left with
       | _ when left < cost + more -> (word, 0)
       | _ -> match kind with
-        | changes      -> (wanted.after b word, cost)
-        | new_module   -> with_next b it (wanted.after b word) last left cost
-        | next_request -> with_next b it (wanted.after b word) last left cost
+        | outcomes.changes      -> (wanted.after b word, cost)
+        | outcomes.new_module   -> with_next b it (wanted.after b word) last left cost
+        | outcomes.next_request -> with_next b it (wanted.after b word) last left cost
   )
 
 let with_next : bytes -> passes.pass -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
@@ -374,7 +389,8 @@ let hold_from : bytes -> u32 -> bool :=
 // Run the passes from one word to another over function k and those behind it. The
 // functions that stay so far end at `to`, and `made` and `sum` are their number and
 // their work. A row of starts.lyr is read before it is written.
-let functions : bytes -> output -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+let functions :
+  bytes -> outcomes.output -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b kind word behind k to made sum -> match k with
     | _ when k = starts.count b -> starts.close b made to sum
     | _ -> (
@@ -385,7 +401,7 @@ let functions : bytes -> output -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32
       let _    := leave_room b (starts.stop b - next) to;
       match passes.stays b (wanted.named b word) f with
         | false -> (
-          let _ := report b kind word f changed 1;
+          let _ := outcomes.report b kind word f outcomes.changed 1;
           functions b kind word behind (k + 1) to made sum
         )
         | true  -> (
@@ -393,17 +409,27 @@ let functions : bytes -> output -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32
             | portion.has_now    -> word
             | portion.had_before -> wanted.after b word
             | portion.has_later  -> behind;
-          let (from, stop) := through b kind f own behind at next to;
+          let done := cells.load4 b span |> memo.recall b f at next to;
+          let (from, stop) := match done with
+            | 0 -> through b kind f own behind at next to |> note b f at
+            | 1 -> (at, next)
+            | _ -> (to, done);
           let end := match from with
             | _ when from = to -> stop
             | _                -> cells.copy b from stop to;
           let more := match from with
             | _ when from = at -> load
-            | _                -> cells.load4 b effort;
+            | _                -> cells.load4 b memo.effort;
           let _ := starts.set b made to more;
           functions b kind word behind (k + 1) end (made + 1) (sum + more)
         )
     )
+
+let note : bytes -> u32 -> u32 -> (u32, u32) -> (u32, u32) :=
+  | b f at (from, stop) -> (
+    let _ := memo.learn b f at from stop;
+    (from, stop)
+  )
 
 // A function may not take the room of those behind it.
 let leave_room : bytes -> u32 -> u32 -> u32 :=
@@ -412,20 +438,13 @@ let leave_room : bytes -> u32 -> u32 -> u32 :=
     lesser (end - to) places.most_code |> cells.store4 b span
   )
 
-let outcome := (
-  | unchanged
-  | changed
-  | waiting
-  | refused
-  | too_large
-)
-
 // Run the passes over function f. Return the places of its code and behind it then.
-let through : bytes -> output -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+let through :
+  bytes -> outcomes.output -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b kind f word behind at next to ->
     match passes.is_reading (wanted.named b word) with
       | false -> (at, next)
-      | true  -> run b kind f word behind at next to scratch others
+      | true  -> run b kind f word behind at next to memo_places.scratch others
 
 // Find the blocks of a function that was checked before.
 let look_at : bytes -> u32 -> u32 -> u32 :=
@@ -448,7 +467,7 @@ let tables := (
 // New code goes to one of two places in turn. Most functions have nothing to do for most
 // passes, and then nobody needs the tables either.
 let run :
-  bytes -> output -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> tables ->
+  bytes -> outcomes.output -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> tables ->
     (u32, u32) :=
   | b kind f word behind at next to spare has -> match word with
       | _ when word = behind -> (
@@ -469,30 +488,36 @@ let run :
               | _                    -> true;
             let second := wanted.named b rest;
             let (how, count, end) := function b it second joins f at next to has;
-            let _ := report b kind word f how count;
+            let _ := outcomes.report b kind word f how count;
             match how with
-              | unchanged -> (
+              | outcomes.unchanged -> (
                 let _ := note_idle b it f (wanted.number b word);
                 let _ := keep_saving b kind it at next;
                 run b kind f rest behind at next to spare its_values
               )
-              | changed   -> (
-                let _ := weigh b to end |> cells.store4 b effort;
-                let _ := idle.forget b f;
-                let _ := shelf.forget b f;
+              | outcomes.changed   -> (
+                let _ := weigh b to end |> cells.store4 b memo.effort;
+                let _ := memo.change b f (end - to);
                 run b kind f rest behind to end spare to (after_change b)
               )
-              | waiting   -> run b kind f rest behind at next to spare its_changes
-              | refused   -> (
-                let _ := passes.keep_code b it f;
+              | outcomes.waiting   ->
+                run b kind f rest behind at next to spare its_changes
+              | outcomes.refused   -> (
+                let _ := keep_code b it f;
                 run b kind f rest behind at next to spare others
               )
-              | too_large -> (
-                let _ := passes.keep_code b it f;
+              | outcomes.too_large -> (
+                let _ := keep_code b it f;
                 run b kind f rest behind at next to spare others
               )
           )
       )
+
+let keep_code : bytes -> passes.pass -> u32 -> u32 :=
+  | b it f -> (
+    let _ := memo.give_up b;
+    passes.keep_code b it f
+  )
 
 // The work for new code, right after the verifier went over it.
 let weigh : bytes -> u32 -> u32 -> u32 :=
@@ -543,16 +568,16 @@ let note_idle : bytes -> passes.pass -> u32 -> u32 -> u32 :=
     | true  -> idle.note b f n
     | false -> 0
 
-let keep_saving : bytes -> output -> passes.pass -> u32 -> u32 -> u32 :=
+let keep_saving : bytes -> outcomes.output -> passes.pass -> u32 -> u32 -> u32 :=
   | b kind it at next -> match kind with
-      | next_request -> credit.save b it at next
-      | changes      -> 0
-      | new_module   -> 0
+      | outcomes.next_request -> credit.save b it at next
+      | outcomes.changes      -> 0
+      | outcomes.new_module   -> 0
 
 // Return how a function fared, its number of changes and the place after its code.
 let function :
   bytes -> passes.pass -> passes.pass -> bool -> u32 -> u32 -> u32 -> u32 -> tables ->
-    (outcome, u32, u32) :=
+    (outcomes.fate, u32, u32) :=
   | b it second joins f at next to has -> match next - at with
       | _ when next - at < places.most_code -> (
         let more := match has with
@@ -562,20 +587,21 @@ let function :
           | its_changes -> 1;
         let count := passes.find b it at + more;
         match count with
-          | 0            -> (unchanged, 0, to)
+          | 0            -> (outcomes.unchanged, 0, to)
           | _ when joins -> write_later b it second at to count
           | _            -> attempt b at to count
       )
-      | _                                   -> (too_large, 0, to)
+      | _                                   -> (outcomes.too_large, 0, to)
 
 // If the next pass can go on with what this one found, the new code has time.
 let write_later :
-  bytes -> passes.pass -> passes.pass -> u32 -> u32 -> u32 -> (outcome, u32, u32) :=
+  bytes -> passes.pass -> passes.pass -> u32 -> u32 -> u32
+    -> (outcomes.fate, u32, u32) :=
   | b it second at to count -> match passes.can_join b it second with
       | false -> attempt b at to count
       | true  -> (
         let _ := stand.wait b;
-        (waiting, count, to)
+        (outcomes.waiting, count, to)
       )
 
 let nothing : u32 -> u32 :=
@@ -585,7 +611,7 @@ let begin : bytes -> u32 -> u32 -> u32 :=
   | b at _ -> stand.begin b at
 
 // The new code only stays if the verifier accepts it and the next tool can read it.
-let attempt : bytes -> u32 -> u32 -> u32 -> (outcome, u32, u32) :=
+let attempt : bytes -> u32 -> u32 -> u32 -> (outcomes.fate, u32, u32) :=
   | b at to count -> (
     let _   := cells.store4 b pen.stop (to + cells.load4 b span);
     let end := rewrite.function b at to;
@@ -596,66 +622,12 @@ let attempt : bytes -> u32 -> u32 -> u32 -> (outcome, u32, u32) :=
           let _ := check.examine b to;
           match check.refused b with
             | 0 -> if_written b to count end
-            | _ -> (refused, count, to)
+            | _ -> (outcomes.refused, count, to)
         )
-      | places.overflows -> (too_large, count, to)
+      | places.overflows -> (outcomes.too_large, count, to)
   )
 
-let if_written : bytes -> u32 -> u32 -> u32 -> (outcome, u32, u32) :=
+let if_written : bytes -> u32 -> u32 -> u32 -> (outcomes.fate, u32, u32) :=
   | b to count end -> match written.fits b to end with
-    | true  -> (changed,   count, end)
-    | false -> (too_large, count, to)
-
-// Only a report says what became of a function.
-let report : bytes -> output -> u32 -> u32 -> outcome -> u32 -> u32 :=
-  | b kind word f how count -> match kind with
-      | new_module   -> 0
-      | next_request -> 0
-      | changes      -> tell b word f how count
-
-let tell : bytes -> u32 -> u32 -> outcome -> u32 -> u32 :=
-  | b word f how count -> match how with
-    | unchanged -> 0
-    | changed   -> (
-      let _ := start_line b word f;
-      let _ := text.decimal count;
-      write 10
-    )
-    | waiting   -> 0
-    | refused   -> (
-      let _ := start_line b word f;
-      let _ := text.show "refused ";
-      check.print b
-    )
-    | too_large -> (
-      let _ := start_line b word f;
-      text.show "too large\n"
-    )
-
-// All changes of a pass are dropped.
-let refuse : bytes -> output -> u32 -> u32 :=
-  | b kind word -> match kind with
-    | new_module   -> 0
-    | next_request -> 0
-    | changes -> (
-      let _ := show_word b word;
-      let _ := text.show "refused ";
-      check.print b
-    )
-
-let start_line : bytes -> u32 -> u32 -> u32 :=
-  | b word f -> (
-    let _ := show_word b word;
-    let _ := names.print b f;
-    write 32
-  )
-
-// The request has the name of the pass and a space. A literal would take new
-// room for each line of the report.
-let show_word : bytes -> u32 -> u32 :=
-  | b at -> (
-    let _ := write (get (b, at));
-    match get (b, at) with
-      | 32 -> 0
-      | _  -> show_word b (at + 1)
-  )
+    | true  -> (outcomes.changed,   count, end)
+    | false -> (outcomes.too_large, count, to)

@@ -67,6 +67,9 @@ touched, and the others take no memory.
 | The [comparison of both ways](../../lyren/build/tests/README.md), whose tools Coda has not made | No | 75 billion |
 | [The site](../../site/tools/build.lyr), a program from the package `coda/graph` | No | 75 billion |
 
+In front of `all`, `bare` or `some` the word [`memo`](memo.md) can stand as well. The passes
+then take the results of earlier runs from a log.
+
 A price is far more than most modules need. But with 75 billion units the module of `optimize`
 itself does not get through `wide all`.
 

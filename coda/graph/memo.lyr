@@ -1,0 +1,569 @@
+// What passes that look at one function at a time made of it in an earlier run. The same
+// passes make the same code of the same function, whatever it is called and wherever it
+// stands. So a request can bring a log with what they did, and then nobody has to run them
+// again for a function that did not change. See memo.md for what they can see beside its
+// code, all of which belongs to the key here.
+//
+// Two functions have the same form if only their names and those of the functions that they
+// call are different:
+//
+//   form     cells of the code + 65536 * calls  place of each call in the code  code
+//   context  room that is left  each callee: what is known, results
+//   setting  passes  module
+//
+// In the code of a form, the function has the name 0 and each callee its number in the
+// order in which they come first.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.credit
+
+let env.package.graph.depth
+
+let env.package.graph.idle
+
+let env.package.graph.level
+
+let env.package.graph.memo_log
+
+let env.package.graph.memo_places
+
+let env.package.graph.names
+
+let env.package.graph.passes
+
+let env.package.graph.portion
+
+let env.package.graph.shelf
+
+let env.package.graph.signatures
+
+let env.package.graph.stand
+
+let env.package.graph.summary
+
+let env.package.graph.wanted
+
+let env.package.graph.words
+
+// The place of the setting in the log, or 0 if nobody can use it for the passes at hand.
+// Then 1 each if these ask what a call does, how much room is left, and whether each call
+// leaves as much as it found.
+let setting := memo_places.numbers
+
+let effects := setting + 4
+
+let rooms   := setting + 8
+
+let evens   := setting + 36
+
+// The key of the function at hand, and how many others it calls. The form is 0 if this run
+// has nothing to add for the function.
+let form    := setting + 12
+
+let context := setting + 16
+
+let count   := setting + 20
+
+// What the passes had saved before it, and the most bytes that its new code took.
+let saved  := setting + 24
+
+let widest := setting + 28
+
+// 1 for a request with a log.
+let is_on := setting + 32
+
+// The work for the function at hand after its last change.
+let {pub} effort := stand.rest + 36
+
+// A pass can need a little more room than its code takes in the end.
+let margin := 4096
+
+// The reader has used all of this for tables of its own.
+let {pub} leave_out : bytes -> u32 :=
+  | b -> cells.clear b setting (setting + 40)
+
+// Read the log behind the module. What a function needs of the processor would belong to
+// the key as well, so a module that has such a function gets nothing out of it.
+let {pub} take_log : bytes -> u32 :=
+  | b -> (
+    let _     := memo_log.load b;
+    let _     := leave_out b;
+    let _     := cells.clear b memo_places.positions memo_places.context;
+    let needy := get (b, places.needy);
+    match needy with
+      | 0 -> cells.store4 b is_on 1
+      | _ -> 0
+  )
+
+// The passes from one word to another come next, and all of them have looked at the module.
+let {pub} prepare : bytes -> u32 -> u32 -> u32 :=
+  | b word behind -> match cells.load4 b is_on with
+    | 0 -> 0
+    | _ -> (
+      let _     := give_up b;
+      let _     := cells.store4 b effects 0;
+      let _     := cells.store4 b rooms   0;
+      let _     := cells.store4 b evens   0;
+      let first := memo_places.context;
+      let end   := match portion.is_whole b with
+        | true  -> name_passes b word behind first
+        | false -> 0;
+      let place := match end with
+        | 0 -> 0
+        | _ -> describe b end |> memo_log.blob b first;
+      cells.store4 b setting place
+    )
+
+// Write the numbers of the passes. Return the place behind them, or 0 if one of them looks
+// at several functions.
+let name_passes : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b word behind to -> match word with
+    | _ when word = behind -> to
+    | _ -> match wanted.named b word |> passes.is_local with
+      | false -> 0
+      | true  -> (
+        let n := wanted.number b word;
+        let _ := match n with
+          | 2 -> cells.store4 b effects 1
+          | 8 -> (
+            let _ := cells.store4 b evens 1;
+            cells.store4 b rooms 1
+          )
+          | 9 -> cells.store4 b evens 1
+          | _ -> 0;
+        let _ := cells.store4 b to (n + 1);
+        name_passes b (wanted.after b word) behind (to + 4)
+      )
+
+// What the module gets if each call leaves as much room as it found.
+let all_level := 2
+
+// What the passes can see of the module as a whole. No number of a pass is so large as the
+// first one here. They see its room only as what is left for a function.
+let describe : bytes -> u32 -> u32 :=
+  | b to -> (
+    let even := match cells.load4 b evens with
+      | 0 -> 0
+      | _ -> match level.holds b with
+        | true  -> all_level
+        | false -> 0;
+    let _ := cells.store4 b to (256 + get (b, places.threads) + even);
+    let _ := cells.store4 b (to + 4) (cells.load4 b places.memory);
+    to + 8
+  )
+
+// The code of the function changes, and takes so many bytes then.
+let {pub} change : bytes -> u32 -> u32 -> u32 :=
+  | b f bytes -> (
+    let _ := idle.forget b f;
+    let _ := shelf.forget b f;
+    let _ := cells.store4 b (known f) 0;
+    match cells.load4 b widest < bytes with
+      | true  -> cells.store4 b widest bytes
+      | false -> 0
+  )
+
+// All functions have the code again that they had before the passes.
+let {pub} go_back : bytes -> u32 :=
+  | b -> (
+    let _ := idle.forget_all b;
+    let _ := shelf.forget_all b;
+    cells.clear b memo_places.known memo_places.context
+  )
+
+let known : u32 -> u32 :=
+  | f -> memo_places.known + 4 * f
+
+// A pass has new code for the function that found no room or was refused. Where the room
+// ends depends on the other functions.
+let {pub} give_up : bytes -> u32 :=
+  | b -> cells.store4 b form 0
+
+// Do with function f what the passes at hand did with it in an earlier run. Return 0 if
+// nobody knows that, 1 if it stays as it is, and else the place behind its new code, which
+// begins at `to` and has so much room.
+let {pub} recall : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b f at next to span -> match cells.load4 b setting with
+    | 0 -> 0
+    | _ -> (
+      let _ := give_up b;
+      match next - at < memo_places.most_form with
+        | false -> 0
+        | true  -> form_of b f at next |> with_form b f to span
+    )
+
+let with_form : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b f to span place -> match place with
+    | 0 -> 0
+    | _ -> match surroundings b f with
+      | 0      -> 0
+      | around -> look_up b f to span place around
+
+let look_up : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b f to span code around -> (
+    let record := memo_log.entry b (cells.load4 b setting) code around;
+    match record with
+      | 0 -> (
+        let _ := cells.store4 b form    code;
+        let _ := cells.store4 b context around;
+        let _ := cells.store4 b saved (credit.sum b);
+        cells.store4 b widest 0
+      )
+      | _ when span < memo_log.span b record + margin -> 0
+      | _ -> (
+        let _ := credit.add b (memo_log.saving b record);
+        match memo_log.result b record with
+          | 0      -> 1
+          | result -> repeat b f to record result
+      )
+  )
+
+let repeat : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b f to record result -> (
+    let _    := cells.store4 b effort (memo_log.effort b record);
+    let _    := change b f 0;
+    let _    := cells.store4 b (known f) result;
+    let from := code_of b result;
+    let end  := cells.copy b from (from + bytes_of b result) to;
+    let _    := cells.store b to f;
+    let _    := memo_log.callees b record
+      |> name_callees b (calls_of result) (number_of_calls b result) to;
+    end
+  )
+
+// Where a blob of the log has its words, the calls of a form and its code.
+let words_of : u32 -> u32 :=
+  | place -> memo_log.at place + 8
+
+let calls_of : u32 -> u32 :=
+  | place -> words_of place + 4
+
+let code_of : bytes -> u32 -> u32 :=
+  | b place -> calls_of place + (number_of_calls b place + 1) / 2 * 4
+
+let number_of_calls : bytes -> u32 -> u32 :=
+  | b place -> words_of place |> cells.load4 b |> upper
+
+let upper : u32 -> u32 :=
+  | n -> n / 65536
+
+let bytes_of : bytes -> u32 -> u32 :=
+  | b place -> 2 * cells.load b (words_of place)
+
+// Write the names of the callees over their numbers. The function that was there before the
+// passes can have called them in another order, and then a blob has the number that each of
+// them had there.
+let name_callees : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b row left to order -> match left with
+    | 0 -> 0
+    | _ -> (
+      let call := to + 2 * cells.load b row;
+      let n    := cells.load b call;
+      let old  := match order with
+        | 0 -> n
+        | _ -> words_of order + 2 * n |> cells.load b;
+      let _ := memo_places.callees + 2 * old |> cells.load b |> cells.store b call;
+      name_callees b (row + 2) (left - 1) to order
+    )
+
+// The place of the form of the function at hand, or 0 for one that the log cannot have.
+// Its callees are in their list then.
+let form_of : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b f at next -> match cells.load4 b (known f) with
+    | 0     -> (
+      let (place, callees) := new_form b f at next memo_places.callees;
+      let _ := cells.store4 b count callees;
+      place
+    )
+    | place -> (
+      let calls := number_of_calls b place;
+      let n     := list_callees b (calls_of place) calls (code_of b place) at 0;
+      let _     := cells.store4 b count n;
+      place
+    )
+
+// The numbers of the callees go up in the order in which they come first.
+let list_callees : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b row left code at n -> match left with
+    | 0 -> n
+    | _ -> (
+      let call := cells.load b row;
+      let k    := cells.load b (code + 2 * call);
+      let _    := cells.load b (at + 2 * call)
+        |> cells.store b (memo_places.callees + 2 * k);
+      let more := match k with
+        | _ when k = n -> n + 1
+        | _            -> n;
+      list_callees b (row + 2) (left - 1) code at more
+    )
+
+// Find the form of code that has none yet, and put the callees into a list. Return the
+// place and their number.
+let new_form : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b f at next callees -> (
+    let calls := memo_places.form + 4;
+    let list  := code.blocks b at;
+    let last  := match are_plain b (code.results b at) with
+      | false -> 0
+      | true  -> find_calls b at (list + 2) (cells.load b list) calls;
+    match last with
+      | 0 -> (0, 0)
+      | _ -> (
+        let number := (last - calls) / 2;
+        let start  := calls + (number + 1) / 2 * 4;
+        // The last place is a word of its own if their number is odd.
+        let _     := cells.store b last 0;
+        let end   := cells.copy b at next start;
+        let _     := cells.store b start 0;
+        let _     := cells.store b end   0;
+        let stop  := end + (end - start) % 4;
+        let _     := (next - at) / 2 + 65536 * number |> cells.store4 b (calls - 4);
+        let n     := number_callees b calls number start callees 0;
+        let _     := forget_positions b callees n;
+        let place := memo_log.blob b (calls - 4) stop;
+        let _     := cells.store4 b (known f) place;
+        (place, n)
+      )
+  )
+
+// Whether a list of types has no signature. The number of one is only good for its module.
+let are_plain : bytes -> u32 -> bool :=
+  | b list -> match signatures.has_any b with
+    | false -> true
+    | true  -> has_no_signature b (list + 2) (code.after_list b list)
+
+let has_no_signature : bytes -> u32 -> u32 -> bool :=
+  | b at stop -> match at with
+    | _ when at = stop -> true
+    | _ -> match cells.load b at |> signatures.is_one with
+      | true  -> false
+      | false -> has_no_signature b (at + 2) stop
+
+// Write where the code has each call by name, counted in cells. Return the place behind
+// them, or 0 for a function with a reference.
+let find_calls : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at block left to -> match left with
+    | 0 -> to
+    | _ -> match are_plain b block with
+      | false -> 0
+      | true  -> (
+        let (last, more) := code.after_list b block |> find_in_block b at to;
+        match more with
+          | 0 -> 0
+          | _ -> find_calls b at (code.after_ending b last) (left - 1) more
+      )
+
+let find_in_block : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b at to from -> (
+    let open := code.next_open b from;
+    let next := code.after     b open;
+    match code.operation b open with
+      | 21                 -> find_in_block b at (note_call b at to open) next
+      | 70                 -> find_in_block b at (note_call b at to open) next
+      | _ when next < open -> (open, 0)
+      | _ when open < next -> (open, 0)
+      | _ -> match code.finish b open with
+        | words.tail     -> (open, note_call b at to open)
+        | words.tail_ref -> (open, 0)
+        | words.return   -> (open, to)
+        | words.jump     -> (open, to)
+        | words.switch   -> (open, to)
+        | words.trap     -> (open, to)
+        | words.endless  -> (open, to)
+  )
+
+let note_call : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at to open -> (
+    let _ := cells.store b to ((open + 2 - at) / 2);
+    to + 2
+  )
+
+// Give each callee the next number where it comes first, and write that in the place of its
+// name.
+let number_callees : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b row left start callees n -> match left with
+    | 0 -> n
+    | _ -> (
+      let call := start + 2 * cells.load b row;
+      let name := cells.load b call;
+      let seen := position name |> cells.load b;
+      match seen with
+        | 0 -> (
+          let _ := cells.store b (position name) (n + 1);
+          let _ := cells.store b (callees + 2 * n) name;
+          let _ := cells.store b call n;
+          number_callees b (row + 2) (left - 1) start callees (n + 1)
+        )
+        | _ -> (
+          let _ := cells.store b call (seen - 1);
+          number_callees b (row + 2) (left - 1) start callees n
+        )
+    )
+
+let position : u32 -> u32 :=
+  | name -> memo_places.positions + 2 * name
+
+let forget_positions : bytes -> u32 -> u32 -> u32 :=
+  | b callees n -> match n with
+    | 0 -> 0
+    | _ -> (
+      let name := cells.load b (callees + 2 * n - 2);
+      let _    := cells.store b (position name) 0;
+      forget_positions b callees (n - 1)
+    )
+
+// What the passes can see beside the code of the function, or 0 if that is too much.
+let surroundings : bytes -> u32 -> u32 :=
+  | b f -> (
+    let left := match cells.load4 b rooms with
+      | 0 -> 0
+      | _ -> depth.answer_for b f;
+    let first   := memo_places.context;
+    let _       := cells.store4 b first left;
+    let callees := cells.load4 b count;
+    let end     := describe_callees b f memo_places.callees callees (first + 4);
+    match end with
+      | 0 -> 0
+      | _ -> (
+        let _ := cells.store b end 0;
+        end + (end - first) % 4 |> memo_log.blob b first
+      )
+  )
+
+// A call says how many operands it has, and the function that calls gives them their types.
+// So only the results of a callee matter. No pass but the verifier asks what the number of
+// a signature stands for.
+let describe_callees : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b f row left to -> match left with
+    | 0 -> to
+    | _ -> (
+      let g       := cells.load b row;
+      let results := names.code b g |> code.results b;
+      let stop    := code.after_list b results;
+      match memo_places.context_end - to < stop - results + 8 with
+        | true  -> 0
+        | false -> (
+          let _ := what_is_known b f g |> cells.store b to;
+          cells.copy b results stop (to + 2)
+            |> describe_callees b f (row + 2) (left - 1)
+        )
+    )
+
+// What a pass can know about a callee: that a call of it does nothing, that it can tell how
+// much room is left, and that it is the function at hand.
+let does_nothing := 1
+
+let can_tell     := 2
+
+let itself       := 4
+
+let what_is_known : bytes -> u32 -> u32 -> u32 :=
+  | b f g -> (
+    let own := match g with
+      | _ when g = f -> itself
+      | _            -> 0;
+    let nothing := match cells.load4 b effects with
+      | 0 -> 0
+      | _ -> match summary.is_pure_total b g with
+        | true  -> does_nothing
+        | false -> 0;
+    match cells.load4 b rooms with
+      | 0 -> own + nothing
+      | _ -> match depth.can_tell b g with
+        | true  -> own + nothing + can_tell
+        | false -> own + nothing
+  )
+
+// Tell later runs what the passes made of function f. Its code stood at `at`, and now it
+// goes from one place to another.
+let {pub} learn : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b f at from stop -> match cells.load4 b form with
+    | 0 -> 0
+    | _ -> match depth.is_right b with
+      // It counts on something that another one cannot do.
+      | false -> 0
+      | true  -> match from with
+        | _ when from = at -> add_entry b 0 0
+        | _                -> learn_code b f from stop
+
+let learn_code : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b f from stop -> (
+    let (place, n) := new_form b f from stop memo_places.new_callees;
+    match place with
+      | 0 -> 0
+      | _ -> match order_of b n with
+        | 4294967295 -> 0
+        | order      -> add_entry b place order
+  )
+
+let add_entry : bytes -> u32 -> u32 -> u32 :=
+  | b result order -> (
+    let record := memo_log.new_entry b
+      (cells.load4 b setting) (cells.load4 b form) (cells.load4 b context);
+    match record with
+      | 0 -> 0
+      | _ -> (
+        let saving := credit.sum b - cells.load4 b saved;
+        let used   := (cells.load4 b effort, saving, cells.load4 b widest);
+        memo_log.tell b record (result, order) used
+      )
+  )
+
+// Where the log has the number that each of n callees of the new code had in the old one,
+// 0 if all of them stay the same, or 2^32 - 1 if one of them is new.
+let order_of : bytes -> u32 -> u32 :=
+  | b n -> (
+    let old   := cells.load4 b count;
+    let _     := note_positions b 0 old;
+    let first := memo_places.context;
+    let kind  := compare b 0 n first true;
+    let _     := forget_positions b memo_places.callees old;
+    match kind with
+      | 1 -> (
+        let end := first + 2 * n;
+        let _   := cells.store b end 0;
+        end + (end - first) % 4 |> memo_log.blob b first |> or_none
+      )
+      | _ -> kind
+  )
+
+let or_none : u32 -> u32 :=
+  | place -> match place with
+    | 0 -> 4294967295
+    | _ -> place
+
+let note_positions : bytes -> u32 -> u32 -> u32 :=
+  | b k n -> match k with
+    | _ when k = n -> 0
+    | _ -> (
+      let name := cells.load b (memo_places.callees + 2 * k);
+      let _    := cells.store b (position name) (k + 1);
+      note_positions b (k + 1) n
+    )
+
+// Write the old number of each callee from number k on. Return 0 if all of them stay, 1 if
+// they do not, or 2^32 - 1.
+let compare : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b k n first stays -> match k with
+    | _ when k = n -> match stays with
+      | true  -> 0
+      | false -> 1
+    | _ -> (
+      let name := cells.load b (memo_places.new_callees + 2 * k);
+      let seen := position name |> cells.load b;
+      match seen with
+        | 0 -> 4294967295
+        | _ -> (
+          let _ := cells.store b (first + 2 * k) (seen - 1);
+          match seen with
+            | _ when seen = k + 1 -> compare b (k + 1) n first stays
+            | _                   -> compare b (k + 1) n first false
+        )
+    )

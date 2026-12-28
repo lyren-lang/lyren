@@ -21,6 +21,7 @@ with one case in a line, so most new cases need no code.
 | 84 | [api/replay.lyr](api/replay.lyr) | Sources in the full dialect as components of a world, with the ones of sources that have only what it needs |
 | 85 | [wire/replay.lyr](wire/replay.lyr) | What the reader of [Wire v2](wire/README.md) says about the frames and tables of modules, and what the tools do with them |
 | 86 | [wire/written.lyr](wire/written.lyr) | What the assembler, the printer and the writer of [Wire v2](wire/README.md#the-way-back) make of every module of the graph suites, and what comes back from Wire v1 |
+| 89 | [graph/remembered.lyr](graph/remembered.lyr) | Modules of the optimizer with a [log of earlier runs](graph/remembered.md) and without one |
 
 The pages of the [graph](graph/README.md), the [machine](machine/README.md), the
 [lifter](lift/README.md), [programs for Linux](linux/README.md),

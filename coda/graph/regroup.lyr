@@ -62,21 +62,27 @@ let {pub} is_form : u32 -> bool :=
   | mark -> mark - with_value < 3
 
 // What to do with a sum, once share.lyr has looked for the root.
-let {pub} plan := (
+let {pub} step := (
   | keep
-  // Root and number.
-  | onto  (u32, u32, u32)
-  // The two inputs of the root and the number. The writer may make the root.
-  | fresh (u32, u32, u32, u32)
+  // With a root and a number.
+  | onto
+  // With the two inputs of the root and a number. The writer may make the root.
+  | fresh
   // The same, but only a root that is there already will do.
-  | found (u32, u32, u32, u32)
+  | found
 )
 
-// A value as a root and a number. `made` and more stands for a root that is still to come.
-let form := (
-  | plain
-  | parts (u32, u32, u32)
-)
+// A plan is a step, its one or two values and the two halves of its number. A form is a
+// value as a root and a number, or as no root. `made` and more stands for a root that is
+// still to come. Neither takes memory, since the tool looks at very many of them and gives
+// nothing back.
+let no_root := 4294967295
+
+let no_form : u32 -> (u32, u32, u32) :=
+  | _ -> (no_root, 0, 0)
+
+let no_plan : u32 -> (step, u32, u32, u32, u32) :=
+  | _ -> (keep, 0, 0, 0, 0)
 
 // One byte for each value: how often it is read, where 2 stands for more. They are counted
 // only once a function has a sum that could be regrouped.
@@ -207,53 +213,52 @@ let apply : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
 let {pub} note_of : bytes -> u32 -> u32 :=
   | b at -> stand.note_place b at
 
-let form_of : bytes -> u32 -> form :=
+let form_of : bytes -> u32 -> (u32, u32, u32) :=
   | b v -> (
     let at := stand.definition b v;
     match at with
-      | 0 -> plain
+      | 0 -> no_form 0
       | _ -> (
         let note := note_of b at;
         match stand.mark_of b at with
-          | 8  -> parts (cells.load b (note + 8), cells.load4 b note,
-            cells.load4 b (note + 4))
-          | 9  -> parts (v + made, cells.load4 b note, cells.load4 b (note + 4))
-          | 10 -> parts (cells.load b (note + 8) + made, cells.load4 b note,
+          | 8 -> (cells.load b (note + 8), cells.load4 b note, cells.load4 b (note + 4))
+          | 9 -> (v + made, cells.load4 b note, cells.load4 b (note + 4))
+          | 10 -> (cells.load b (note + 8) + made, cells.load4 b note,
             cells.load4 b (note + 4))
           | _  -> written b at
       )
   )
 
 // A sum or difference with a literal that stands as it was written.
-let written : bytes -> u32 -> form :=
+let written : bytes -> u32 -> (u32, u32, u32) :=
   | b at -> match code.operation b at with
     | 1 -> (
       let x := cells.load b (at + 2) |> stand.carrier b;
       let y := cells.load b (at + 4) |> stand.carrier b;
       match is_literal b y with
         | true  -> match is_literal b x with
-          | true  -> plain
-          | false -> parts (x, low b y, high b y)
+          | true  -> no_form 0
+          | false -> (x, low b y, high b y)
         | false -> match is_literal b x with
-          | true  -> parts (y, low b x, high b x)
-          | false -> plain
+          | true  -> (y, low b x, high b x)
+          | false -> no_form 0
     )
     | 2 -> (
       let x := cells.load b (at + 2) |> stand.carrier b;
       let y := cells.load b (at + 4) |> stand.carrier b;
       match is_literal b y with
-        | false -> plain
+        | false -> no_form 0
         | true  -> match is_literal b x with
-          | true  -> plain
+          | true  -> no_form 0
           | false -> (
             let (bottom, top) := apply 2 (code.type b at) 0 0 (low b y) (high b y);
-            parts (x, bottom, top)
+            (x, bottom, top)
           )
     )
-    | _ -> plain
+    | _ -> no_form 0
 
 // What could become of the instruction at a place, in block n.
-let {pub} propose : bytes -> u32 -> u32 -> plan :=
+let {pub} propose : bytes -> u32 -> u32 -> (step, u32, u32, u32, u32) :=
   | b n at -> (
     let x := cells.load b (at + 2) |> stand.carrier b;
     let y := cells.load b (at + 4) |> stand.carrier b;
@@ -264,17 +269,17 @@ let {pub} propose : bytes -> u32 -> u32 -> plan :=
         | true  -> of_product b n at x y
         | false -> match is_literal b x with
           | true  -> of_product b n at y x
-          | false -> keep
+          | false -> no_plan 0
       | 11 -> match is_literal b y with
         | true  -> of_product b n at x y
-        | false -> keep
-      | _  -> keep
+        | false -> no_plan 0
+      | _  -> no_plan 0
   )
 
-let of_sum : bytes -> u32 -> u32 -> u32 -> u32 -> plan :=
+let of_sum : bytes -> u32 -> u32 -> u32 -> u32 -> (step, u32, u32, u32, u32) :=
   | b n at x y -> match is_literal b x with
     | true  -> match is_literal b y with
-      | true  -> keep
+      | true  -> no_plan 0
       | false -> beside_literal b n at x y
     | false -> match is_literal b y with
       | true  -> beside_literal b n at y x
@@ -283,18 +288,19 @@ let of_sum : bytes -> u32 -> u32 -> u32 -> u32 -> plan :=
 // The literal l and an inner sum o. Two numbers become one if one instruction can add
 // that. Else only a large one, such as the place of a memory, may join the root, and a
 // small one stays outside. So of two numbers the same one always ends up outside.
-let beside_literal : bytes -> u32 -> u32 -> u32 -> u32 -> plan :=
-  | b n at l o -> match form_of b o with
-    | plain -> keep
-    | parts (root, bottom, top) -> (
-      let type := code.type b at;
-      let (sum, carry) := apply 1 type (low b l) (high b l) bottom top;
-      match is_zero sum carry with
-        | true  -> keep
+let beside_literal : bytes -> u32 -> u32 -> u32 -> u32 -> (step, u32, u32, u32, u32) :=
+  | b n at l o -> (
+    let (root, bottom, top) := form_of b o;
+    let type := code.type b at;
+    let (sum, carry) := apply 1 type (low b l) (high b l) bottom top;
+    match root with
+      | _ when root = no_root -> no_plan 0
+      | _ -> match is_zero sum carry with
+        | true  -> no_plan 0
         | false -> match is_small type sum carry with
-          | true  -> onto (root, sum, carry)
+          | true  -> (onto, root, 0, sum, carry)
           | false -> rooted b n (is_offset b type l bottom top) l o root bottom top
-    )
+  )
 
 // Whether the literal l is large and the number of the inner sum is small.
 let is_offset : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
@@ -303,30 +309,32 @@ let is_offset : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
     | false -> is_small type bottom top
 
 // The literal l as a part of the root, if it can be one.
-let rooted : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> u32 -> u32 -> plan :=
+let rooted :
+  bytes -> u32 -> bool -> u32 -> u32 -> u32 -> u32 -> u32
+    -> (step, u32, u32, u32, u32) :=
   | b n joins l o root bottom top -> match joins with
-    | false -> keep
+    | false -> no_plan 0
     | true  -> match is_alone b n o with
-      | true  -> fresh (l, root, bottom, top)
-      | false -> found (l, root, bottom, top)
+      | true  -> (fresh, l, root, bottom, top)
+      | false -> (found, l, root, bottom, top)
 
-let of_values : bytes -> u32 -> u32 -> u32 -> u32 -> plan :=
+let of_values : bytes -> u32 -> u32 -> u32 -> u32 -> (step, u32, u32, u32, u32) :=
   | b n at x y -> (
-    let one   := form_of b x;
-    let other := form_of b y;
-    match one with
-      | plain -> match other with
-        | plain -> keep
-        | parts (root, bottom, top) -> (
+    let (first, bottom, top)  := form_of b x;
+    let (second, more, above) := form_of b y;
+    match first with
+      | _ when first = no_root -> match second with
+        | _ when second = no_root -> no_plan 0
+        | _ -> (
           let alone := is_alone b n y;
-          sums alone x root bottom top
+          sums alone x second more above
         )
-      | parts (first, bottom, top) -> match other with
-        | plain -> (
+      | _ -> match second with
+        | _ when second = no_root -> (
           let alone := is_alone b n x;
           sums alone first y bottom top
         )
-        | parts (second, more, above) -> (
+        | _ -> (
           let (sum, carry) := apply 1 (code.type b at) bottom top more above;
           let alone := match is_alone b n x with
             | true  -> is_alone b n y
@@ -345,27 +353,32 @@ let {pub} ordered : u32 -> u32 -> u32 -> (u32, u32) :=
       | 3 -> (y, x)
       | _ -> (x, y)
 
-let sums : bool -> u32 -> u32 -> u32 -> u32 -> plan :=
+let sums : bool -> u32 -> u32 -> u32 -> u32 -> (step, u32, u32, u32, u32) :=
   | alone x y bottom top -> match is_zero bottom top with
-    | true  -> keep
+    | true  -> no_plan 0
     | false -> match alone with
-      | true  -> fresh (x, y, bottom, top)
-      | false -> found (x, y, bottom, top)
+      | true  -> (fresh, x, y, bottom, top)
+      | false -> (found, x, y, bottom, top)
 
 // A difference with a literal behind an inner sum takes both numbers together.
-let of_difference : bytes -> u32 -> u32 -> u32 -> u32 -> plan :=
+let of_difference : bytes -> u32 -> u32 -> u32 -> u32 -> (step, u32, u32, u32, u32) :=
   | b n at x y -> (
     let alone := match is_literal b y with
       | true  -> is_literal b x
       | false -> true;
     match alone with
-      | true  -> keep
-      | false -> match form_of b x with
-        | plain -> keep
-        | parts (root, bottom, top) -> lessened b n at x y root bottom top
+      | true  -> no_plan 0
+      | false -> (
+        let (root, bottom, top) := form_of b x;
+        match root with
+          | _ when root = no_root -> no_plan 0
+          | _                     -> lessened b n at x y root bottom top
+      )
   )
 
-let lessened : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> plan :=
+let lessened :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32
+    -> (step, u32, u32, u32, u32) :=
   | b n at x y root bottom top -> (
     let type := code.type b at;
     let (rest, borrow) := apply 2 type bottom top (low b y) (high b y);
@@ -375,27 +388,28 @@ let lessened : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> plan :=
         | true  -> true
         | false -> is_alone b n x;
     match goes with
-      | true  -> onto (root, rest, borrow)
-      | false -> keep
+      | true  -> (onto, root, 0, rest, borrow)
+      | false -> no_plan 0
   )
 
 // A product or shift of an inner sum, where k is the literal.
-let of_product : bytes -> u32 -> u32 -> u32 -> u32 -> plan :=
-  | b n at x k -> match form_of b x with
-    | plain -> keep
-    | parts (root, bottom, top) -> (
-      let type := code.type b at;
-      let (product, above) := apply (code.operation b at) type bottom top (low b k)
-        (high b k);
-      let fits := match is_zero product above with
-        | true  -> false
-        | false -> is_small type product above;
-      match fits with
-        | false -> keep
-        | true  -> match is_alone b n x with
-          | true  -> fresh (root, k, product, above)
-          | false -> found (root, k, product, above)
-    )
+let of_product : bytes -> u32 -> u32 -> u32 -> u32 -> (step, u32, u32, u32, u32) :=
+  | b n at x k -> (
+    let (root, bottom, top) := form_of b x;
+    let type := code.type b at;
+    let (product, above) := apply (code.operation b at) type bottom top (low b k)
+      (high b k);
+    let fits := match is_zero product above with
+      | true  -> false
+      | false -> match root with
+        | _ when root = no_root -> false
+        | _                     -> is_small type product above;
+    match fits with
+      | false -> no_plan 0
+      | true  -> match is_alone b n x with
+        | true  -> (fresh, root, k, product, above)
+        | false -> (found, root, k, product, above)
+  )
 
 // Note that the instruction at a place becomes `root + number`, where the root is a value
 // or made by an earlier instruction.

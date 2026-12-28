@@ -558,11 +558,14 @@ switches it changed. The last line has the cells before and after.
 | --- | --- | --- |
 | The module or the report | 0 | |
 | `P...`, `G...` | 1 | The [refusal](#refusals) of the module |
-| `malformed request` | 1 | The line does not start with `write`, `some` or `report`, or with [`wide`](groups.md#a-wide-request) in front of one of them |
+| `malformed request` | 1 | The line does not start with `write`, `some` or `report`, or with [`wide`](groups.md#a-wide-request) or [`memo`](memo.md) in front of one of them, or it asks for `write` or `report` behind `memo` |
 | `unknown pass` | 1 | A word names no pass |
 | `unsupported size` | 1 | The request is [too much](#size-of-a-request). A report can have lines before it |
 
 This tool asks for 15 MiB of memory, since the budget of a program grows with it. The boot gives it [more](groups.md#a-wide-request).
+
+`lyr build` also hands in a log of [what earlier runs made of each function](memo.md), so
+after an edit the passes only go over what is new.
 
 ### Size of a request
 

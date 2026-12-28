@@ -2,7 +2,7 @@
 // passes in their order. `all` alone stands for `some` and the usual passes, and `bare` for
 // `some`, the pass of that name and the usual ones. Behind either, `lanes` adds the passes
 // that make vectors. `wide` in front of the line allows a larger request, see
-// optimize_main.lyr.
+// optimize_main.lyr, and `memo` says that a log comes behind the module, see memo.md.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(read, write)
@@ -23,8 +23,12 @@ let behind_bare := 10
 
 // The number of the pass whose word begins at each byte of the line, and the line itself. A
 // part of it goes out in front of the module, but not before the writer has found a place
-// for everything. So its tables end here.
-let numbers      := wire_space.stop
+// for everything. So its tables end here. memo_places.lyr has the room between them and the
+// other tables. Its size is a number of the source, as the compiler then knows of most
+// places that they are in the region. A tool can have 15 MiB with its frames and texts.
+let {pub} start  := wire_space.stop + 1800000
+
+let numbers      := start
 
 let room         := 600
 
@@ -39,6 +43,9 @@ let short := numbers
 // Whether `wide` stood in front of the line. No word has its number here, as the first one
 // is longer than this.
 let wide := numbers + 1
+
+// Whether `memo` stood there. Then a log comes behind the module, see memo.md.
+let memo := numbers + 2
 
 // Read the line and return its end.
 let {pub} take : bytes -> u32 :=
@@ -62,6 +69,9 @@ let {pub} share : bytes -> u32 :=
     | 0 -> 1
     | _ -> 16
 
+let {pub} has_log : bytes -> bool :=
+  | b -> get (b, memo) = 1
+
 // Each word has a space behind it.
 let take_from : bytes -> u32 -> u32 :=
   | b at -> (
@@ -78,47 +88,53 @@ let take_from : bytes -> u32 -> u32 :=
       | _ -> (
         let _ := put (b, at, x);
         match x with
-          | 32 when at = line + 4 -> behind_wide b |> take_from b
+          | 32 when at = line + 4 -> behind_first b |> take_from b
           | _                     -> take_from b (at + 1)
       )
   )
 
-// Where the line goes on behind its first word of four letters. `wide` leaves no trace in
-// it, so all others find the line at the same place.
-let behind_wide : bytes -> u32 :=
-  | b -> match get (b, wide) with
+// Where the line goes on behind its first word of four letters. `wide` and `memo` leave no
+// trace in it, so all others find the line at the same place.
+let behind_first : bytes -> u32 :=
+  | b -> match true with
+    | _ when text.is_word b line "wide" -> behind_mark b wide
+    | _ when text.is_word b line "memo" -> behind_mark b memo
+    | _                                 -> line + 5
+
+// Each of them can only stand there once.
+let behind_mark : bytes -> u32 -> u32 :=
+  | b mark -> match get (b, mark) with
     | 1 -> line + 5
-    | _ -> match text.is_word b line "wide" with
-      | false -> line + 5
-      | true  -> (
-        let _ := put (b, wide, 1);
-        line
-      )
+    | _ -> (
+      let _ := put (b, mark, 1);
+      line
+    )
 
 let spell_all : bytes -> u32 -> u32 :=
   | b last -> match last - line with
-    | 4 when text.is_word b line "all"         -> spell_faster b false
-    | 10 when text.is_word b line "all lanes"  -> spell_faster b true
-    | 5 when text.is_word b line "bare"        -> spell b 0 false line
-    | 11 when text.is_word b line "bare lanes" -> spell b 0 true  line
+    | 4 when text.is_word b line "all"         -> spell_faster b usual false
+    | 10 when text.is_word b line "all lanes"  -> spell_faster b usual true
+    | 5 when text.is_word b line "bare"        -> spell b usual 0 false line
+    | 11 when text.is_word b line "bare lanes" -> spell b usual 0 true  line
     | _                                        -> last
 
-let spell_faster : bytes -> bool -> u32 :=
-  | b lanes -> (
-    let _ := spell b 0 lanes line;
-    spell b behind_bare lanes (line + 5)
+// Each use of a text takes new room for all of its letters, so these hand on the first one.
+let spell_faster : bytes -> bytes -> bool -> u32 :=
+  | b order lanes -> (
+    let _ := spell b order 0 lanes line;
+    spell b order behind_bare lanes (line + 5)
   )
 
 // Write the usual passes from letter i on, where a word starts, to a place.
-let spell : bytes -> u32 -> bool -> u32 -> u32 :=
-  | b i lanes to -> match size usual - i with
+let spell : bytes -> bytes -> u32 -> bool -> u32 -> u32 :=
+  | b order i lanes to -> match size order - i with
     | 0 -> to
     | _ -> (
-      let stop := copy_word b i to;
+      let stop := copy_word b order i to;
       let next := i + stop - to;
       match is_wanted b to lanes with
-        | true  -> spell b next lanes stop
-        | false -> spell b next lanes to
+        | true  -> spell b order next lanes stop
+        | false -> spell b order next lanes to
     )
 
 let is_wanted : bytes -> u32 -> bool -> bool :=
@@ -130,13 +146,13 @@ let is_wanted : bytes -> u32 -> bool -> bool :=
       | false -> true
 
 // Copy a word with the space behind it, and return the place after that.
-let copy_word : bytes -> u32 -> u32 -> u32 :=
-  | b i to -> (
-    let x := get (usual, i);
+let copy_word : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b order i to -> (
+    let x := get (order, i);
     let _ := put (b, to, x);
     match x with
       | 32 -> to + 1
-      | _  -> copy_word b (i + 1) (to + 1)
+      | _  -> copy_word b order (i + 1) (to + 1)
   )
 
 // The place of the next word.

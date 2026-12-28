@@ -365,6 +365,12 @@ disturb each other, also those of one unit: the first one makes the program, and
 the others wait for it.
 You can delete the directory when no build runs.
 
+`optimize.log` in the same place has [what the passes of Coda made of each
+function](../../coda/graph/memo.md) in the last builds, at most 5 MB. A unit that has changed so
+takes them only over the functions that are new, and another unit finds the runtime there. The
+program is the one that a build without the log makes. lyr starts a new log if the file
+is damaged or comes from another `optimize`.
+
 `lyr exec --native FILE... [-- ARGUMENT...]` builds the unit in the same
 way and runs the program from there with these arguments. Only a native program
 reads arguments, its input and files, through the [host module](../std/next/host.md):

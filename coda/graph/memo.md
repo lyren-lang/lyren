@@ -1,0 +1,106 @@
+# Results of earlier runs
+
+After a small edit nearly all functions of a program are the ones of the last build, and two
+programs of the full dialect share their runtime. [optimize_main.lyr](optimize_main.lyr) can
+take a log with what became of each function in earlier runs. Then it only runs its passes
+over functions that nobody has seen before. The module is the same with the log, without it
+and with a part of it.
+
+```text
+wide memo all lanes
+MODULE LOG
+```
+
+The word `memo` goes with `all`, `bare` and `some`, on either side of
+[`wide`](groups.md#a-wide-request). The log stands behind the module, and may be empty. The
+answer begins with what becomes of it:
+
+| Line | The bytes behind it |
+| --- | --- |
+| `more N` | N bytes to put behind the log, also 0 |
+| `anew N` | N bytes that take the place of all but its first line |
+
+Behind them comes the usual answer: the module, or the request for the rest of the passes.
+Who asks gives that one the longer log. The first line of a log belongs to whoever keeps it,
+and `optimize` skips it.
+
+## What it remembers
+
+A [group](groups.md) of passes that look at one function at a time turns it into another
+one. An entry of the log has a key for what they could see, and what they made of it. If the
+key is there, [memo.lyr](memo.lyr) copies the new code into the module. A pass that looks at
+several functions, such as `inline` or `uncalled`, runs each time, and so does each group
+that goes over [a part of the functions](groups.md#a-pass-in-several-requests).
+
+The key has three parts:
+
+| Part | What it says | Who can see that |
+| --- | --- | --- |
+| Setting | The passes of the group | |
+| | The most [threads](threads.md) and the pages of the memory | `loads`, `checks`, `gather`, `seek`, `abreast`, `across` |
+| | Whether every function leaves as much [room](level.lyr) as it found | `frames`, `once` |
+| Form | The code, in which the function has the name 0 and each callee the number of its first call | All |
+| Context | The [room that is left](depth.lyr) when the function starts | `frames` |
+| | For each callee: the types of its results | All |
+| | Whether a call of it [does nothing](summary.lyr) | `dead` |
+| | Whether it can tell how much room is left | `frames` |
+| | Whether it is the function itself | `jumps`, which makes a loop of a tail call |
+
+The parts that only some passes see are 0 if none of them is in the group, so an edit
+elsewhere changes as few keys as possible. A pass that begins to look at something else has
+to add it here. [Suite 89](../../tests/compiler/coda/graph/remembered.md)
+has a line for each of these, with an optimizer that leaves it out and then makes a wrong
+module of two right requests.
+
+The names of the functions and their order are no part of the key. Neither are the inputs of
+a callee, since a call has its operands with it, nor the exports and the start data.
+
+An entry has the new code in the same form, and for each callee the number that it had in the
+old one. Three numbers belong to it as well: the [work](work.lyr) for the new code and what
+the passes [saved](reduction.md#request-size), which decide how far the rest of the request
+goes, and the most bytes that the code took on the way.
+
+These functions have no entry:
+
+- one with a [signature](references.md) among its results or inputs, or with a call through
+  a reference, since the number of a signature is only good for one module;
+- each function of a module in which one [needs a feature](features.md);
+- one of 64 KiB or more, or one whose callees need as much for their part of the context;
+- one whose new code found no room or was refused. That depends on the functions around it.
+
+The new code of an entry was [checked](README.md#optimize-a-module) when it was made, and is
+not checked again. The [lowerer](../machine/README.md) behind `optimize` verifies each function
+of the module anyway.
+
+If less room is left than the code took on the way and 4 KiB more, the passes run. They would
+stop in the same place without a log. A module of less than about 2 KB so never uses one.
+
+## The log
+
+[memo_log.lyr](memo_log.lyr) describes the bytes. A log is a row of segments, one from each run
+that found something new. Each piece of code stands there once, whoever names it.
+
+Each segment ends with a sum that goes on from the one in front of it. So the reader notices
+a byte that has changed, a log that was cut off and a segment that some other run wrote
+behind another log. Then it takes none of it, and says `anew`. The sum finds accidents. It
+does not protect from somebody who wants to write a wrong log, and who can write into this
+directory can also change the programs there.
+
+The tool has 5 MB for the log. A program of the full dialect takes 2 to 3 MB at first, and an
+edit of a line adds 50 to 200 KB. If more than three quarters are in use, the first
+request of a module throws away what it did not need. A module so large that all of its
+results do not fit, such as `optimize` itself, gets only a part of them from the log and
+gains 5 to 8 percent.
+
+## Who uses it
+
+[`lyr build`](../../lyren/build/next.md#native-programs) of a program in the full dialect, by
+[improved.lyr](../../lyren/cli/improved.lyr). Its file is `.work/next/.cache/optimize.log`, and
+the first line has the digest of `optimize`. Another `optimize` starts a new one.
+
+A request ends at the [budget](portion.lyr) of the tool, which is far smaller in a boot
+without Coda. The bytes for the log go out in front of the module, so such an answer can
+stop within them. lyr then drops the log and asks without one, in more and smaller requests.
+
+The boot, targets of a workspace with `optimize := true` and components ask without a log.
+So the tools never depend on what an earlier build has left.

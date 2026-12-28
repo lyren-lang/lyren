@@ -4,6 +4,38 @@ Measurements of `optimize` itself, the tool with the
 [passes of Coda](../../coda/graph/README.md#optimize-a-module). What the passes bring for
 programs stands in [optimizer.md](optimizer.md).
 
+## Results of the last build · 2026-12-28
+
+After a small edit, `lyr build` ran every pass over every function again. Now it gives
+`optimize` a [log of earlier runs](../../coda/graph/memo.md), and the passes that look at one
+function at a time only run for functions that are not in there. Each program has the same
+bytes as the one of a clean build.
+
+x86-64 with 4 processors, tools of `ff08a2a66` without and with the log. The steps follow
+each other in one directory, both ways take turns, and each number is a median of 15:
+
+| `lyr build` of | Before | After | The log then |
+| --- | ---: | ---: | ---: |
+| [owner](../../tests/next/channel/owner.lyr) in an empty directory, median of 60 | 153.9 ms | 156.4 ms | 2.64 MB |
+| owner with another text in it | 146.3 ms | 88.6 ms | 46 KB more |
+| owner with another number in it | 147.1 ms | 89.3 ms | 73 KB more |
+| owner with one more function and a call of it | 146.8 ms | 93.6 ms | 196 KB more |
+| [crew](../../tests/next/tcp/crew.lyr), another program with the same runtime | 133.0 ms | 101.9 ms | 760 KB more |
+
+- **The first build pays.** It makes a key for each function and writes the log, which costs
+  2 or 3 ms.
+- **What still runs.** Passes that look at several functions, such as `inline` and `uncalled`,
+  run each time. So do reading, checking and writing the module.
+- **Large modules gain little.** The results of a tool such as `next_generate` do not fit
+  into 5 MB. With all of them that fit, `optimize` is 5 to 8 percent faster, so the boot and
+  the targets of a workspace go without a log.
+
+Every comparison with the `optimize` of `ff08a2a66` gave the same module: 57 tools of the boot
+in four modes, 59,135 drawn requests with one log for many modules, and 75,597 requests with
+a log that was damaged on purpose. The 597 modules of the native programs in the transcripts
+of `tests/next` also went one after another through eight logs, in three orders, with
+`all lanes` and with `bare lanes`, which is the request on Apple silicon.
+
 ## The lowerer in one run · 2026-12-28
 
 `x64_linux` had the same limit as [`optimize`](#all-passes-in-one-request--2026-12-28). A run

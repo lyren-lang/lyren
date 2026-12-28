@@ -323,6 +323,11 @@ modules with and without that when a pass or the writer changes.
 The boot and `lyr build` ask with [`wide`](../coda/graph/groups.md#a-wide-request), so nearly
 every module gets all passes in one request. Keep the price of a pass at its worst case.
 The lowerers get a [wide turn](../coda/machine/README.md#a-wide-turn) in the same way.
+`lyr build` of a full-dialect program keeps [what the passes made of each
+function](../coda/graph/memo.md) for the next build. A local pass that starts to look at
+something beside the code of its function has to add that to the key in
+[memo.lyr](../coda/graph/memo.lyr), with a line in
+[remembered.txt](../tests/compiler/coda/graph/remembered.txt).
 [kept.lyr](../tests/compiler/coda/graph/kept.lyr) checks the size limit and
 restores the blocks after a function moves.
 
