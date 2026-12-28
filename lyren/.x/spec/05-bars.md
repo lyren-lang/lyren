@@ -67,12 +67,15 @@ A list of one clause can leave out its bar:
 let env.core.(num.(u32), option.(option))
 let env.std.option.(map)
 
-let inc : u32 -> u32 := n -> n + 1
+let inc : u32 -> u32 :=
+  n -> n + 1
 
-let doubled : option u32 -> option u32 := x -> map (n -> n * 2) x
+let doubled : option u32 -> option u32 :=
+  x -> map (n -> n * 2) x
 
-let sum : (u32, u32) -> u32 := pair ->
-  match pair with (a, b) -> a + b
+let sum : (u32, u32) -> u32 :=
+  pair -> match pair with
+    (a, b) -> a + b
 ```
 
 It is another spelling of the same list. The tree, the types and the machine code are
