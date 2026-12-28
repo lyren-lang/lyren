@@ -1,0 +1,370 @@
+// derive t (c, d) makes the functions of a record type t that its fields tell, chapter
+// 40. The pass writes them out, and every later stage checks and runs them as it does
+// any source:
+//
+//   let user  := (id : u64, name : string)
+//   let users := derive user (eq, hash)
+//
+//   let users := (
+//     eq   := | (x : ref user) (y : ref user) -> eq.string x.name y.name (
+//       eq.u64 x.id y.id eq.start),
+//     hash := | (x : ref user) -> hash.string x.name (hash.u64 x.id hash.start),
+//   )
+//
+// The answer has a field for each capability of the list and none for any other. A
+// capability is a declared record, as those of lyren/std/next/derive.lyr: its first
+// field gives the answer for no fields, or makes it from (), and each other label names
+// a type. A type without a label in it is an error at the type of the field. The label
+// for option u32 is option, and the checker sees whether its function takes this one.
+//
+// The names x and y are parts of the source that no name spells: derive user and derive
+// user (. The second reaches one byte into the list, also where no space stands before
+// it, since x and y with one text are one name. A use whose record or capability the
+// source does not show stays as it is, and the checker knows no derive.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, put)
+
+// The code of ref in install_prelude.
+let word_lent := 9
+
+// How far a chain of names is followed.
+let derived_depth := 8
+
+// Whether a name is derive and its module has no declaration of that name.
+let names_derive : bytes -> u32 -> u32 -> bool :=
+  | b first node -> match node_kind b node with
+    | 1 -> (
+      let name := spelling_name b node;
+      match name with
+        | 0 -> false
+        | _ -> match spells b name (packed 100 101 114 105) (packed 118 101 0 0) with
+          | true  -> opposite (declares_alike b first node)
+          | false -> false
+    )
+    | _ -> false
+
+// A declaration that binds derive as a local keeps every use in it.
+let open_derivations : bytes -> u32 -> u32 -> u32 :=
+  | b unit _ -> match open_declared b (first_child b unit) (first_child b unit) 0 with
+    | 0 -> 0
+    | _ -> measure_tree b unit
+
+// How many uses are written out, with those so far. The walks go on to a node beside
+// this one by a last call, since a sequence may have thousands of parts.
+let open_declared : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b first declaration opened -> match declaration with
+    | 0 -> opened
+    | _ -> (
+      let more := match binds_derive b first (first_child b declaration) with
+        | true  -> opened
+        | false -> open_each b first (first_child b declaration) opened;
+      open_declared b first (next_sibling b declaration) more
+    )
+
+// Whether a pattern of the node or of one behind it has the name.
+let binds_derive : bytes -> u32 -> u32 -> bool :=
+  | b first node -> match true with
+    | _ when node = 0 -> false
+    | _ when patterns_derive b first node                -> true
+    | _ when binds_derive b first (first_child b node) -> true
+    | _ -> binds_derive b first (next_sibling b node)
+
+let patterns_derive : bytes -> u32 -> u32 -> bool :=
+  | b first node -> match node_kind b node = tree_patterns with
+    | true  -> has_derive b first (first_child b node)
+    | false -> false
+
+let has_derive : bytes -> u32 -> u32 -> bool :=
+  | b first node -> match node with
+    | 0 -> false
+    | _ when names_derive b first node -> true
+    | _ -> match has_derive b first (first_child b node) with
+      | true  -> true
+      | false -> has_derive b first (next_sibling b node)
+
+let open_each : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b first node opened -> match node with
+    | 0 -> opened
+    | _ -> (
+      let inside := open_each b first (first_child b node) opened;
+      let here   := match node_kind b node = tree_apply with
+        | false -> 0
+        | true  -> match names_derive b first (first_child b node) with
+          | false -> 0
+          | true  -> open_derivation b first node;
+      open_each b first (next_sibling b node) (inside + here)
+    )
+
+let open_derivation : bytes -> u32 -> u32 -> u32 :=
+  | b first node -> (
+    let owner  := next_sibling b (first_child b node);
+    let list   := next_sibling b owner;
+    let asked  := listed b list;
+    let fields := leading_part b (record_behind b first owner);
+    match true with
+      | _ when list = 0                -> 0
+      | _ when fields = 0              -> 0
+      | _ when asked = 0               -> 0
+      | _ when 0 < next_sibling b list -> 0
+      | _ when opposite (fields_named b fields)   -> 0
+      | _ when opposite (all_known b first asked) -> 0
+      | _ when tight b (derived_nodes b fields asked) (node_start b node) -> 0
+      | _ -> (
+        let made := new_node b tree_tuple 0 (node_start b list) (node_end b list);
+        let _    := write_each b first node fields asked made 0;
+        let _    := put (b, node, tree_group);
+        let _    := put (b, node + 1, 40);
+        let _    := hold b node made;
+        1
+      )
+  )
+
+// The first capability of (c, d), or the one of (c).
+let listed : bytes -> u32 -> u32 :=
+  | b list -> match node_kind b list = tree_group with
+    | false -> 0
+    | true  -> match in_braces b list with
+      | true  -> 0
+      | false -> match node_kind b (first_child b list) = tree_tuple with
+        | true  -> first_child b (first_child b list)
+        | false -> first_child b list
+
+// What a name or a field of one stands for, or the node itself. Zero stands for a name
+// that no declaration of the unit has.
+let shown_value : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b first node depth -> match node_kind b node with
+    | _ when node = 0  -> 0
+    | _ when depth = 0 -> 0
+    | 1 -> match declaration_of b node first with
+      | 0     -> 0
+      | found -> shown_value b first (value_of b found) (depth - 1)
+    | 8 when opposite (in_braces b node) ->
+      shown_value b first (first_child b node) (depth - 1)
+    | 26 -> (
+      let record := first_child b node;
+      let held   := shown_value b first record (depth - 1);
+      let part   := labeled_part b (leading_part b held) (next_sibling b record);
+      match node_kind b held = tree_tuple with
+        | true  -> shown_value b first part (depth - 1)
+        | false -> 0
+    )
+    | _  -> node
+
+let value_of : bytes -> u32 -> u32 :=
+  | b declaration -> (
+    let value := next_sibling b (bound_pattern b declaration);
+    match node_kind b value = tree_signature with
+      | true  -> next_sibling b value
+      | false -> value
+  )
+
+let labeled_part : bytes -> u32 -> u32 -> u32 :=
+  | b part label -> match true with
+    | _ when part = 0 -> 0
+    | _ when opposite (node_kind b part = tree_assignment) ->
+      labeled_part b (next_sibling b part) label
+    | _ when alike b (first_child b part) label ->
+      next_sibling b (first_child b part)
+    | _ -> labeled_part b (next_sibling b part) label
+
+// The first part of a record, or zero for a name that no record stands behind.
+let leading_part : bytes -> u32 -> u32 :=
+  | b record -> match record with
+    | 0 -> 0
+    | _ -> first_child b record
+
+let record_behind : bytes -> u32 -> u32 -> u32 :=
+  | b first owner -> (
+    let shown := shown_value b first owner derived_depth;
+    match node_kind b owner with
+      | 1 when node_kind b shown = tree_tuple -> shown
+      | _                                     -> 0
+  )
+
+// Whether each field is a name with a type that starts with one.
+let fields_named : bytes -> u32 -> bool :=
+  | b field -> (
+    let label := first_child b field;
+    let next  := next_sibling b field;
+    match true with
+      | _ when opposite (node_kind b field = tree_ascription) -> false
+      | _ when opposite (node_kind b label = tree_name)       -> false
+      | _ when 0 < next_sibling b (next_sibling b label)      -> false
+      | _ when leading_name b (next_sibling b label) = 0      -> false
+      | _ when next = 0 -> true
+      | _               -> fields_named b next
+  )
+
+// The name of a type without its arguments, or zero.
+let leading_name : bytes -> u32 -> u32 :=
+  | b ty -> match node_kind b ty with
+    | 1 -> ty
+    | 8 when opposite (in_braces b ty) -> leading_name b (first_child b ty)
+    | 7  -> leading_name b (first_child b ty)
+    | 26 -> ty
+    | _  -> 0
+
+let all_known : bytes -> u32 -> u32 -> bool :=
+  | b first asked -> match asked with
+    | 0 -> true
+    | _ when values_taken b first asked - 1 < 2 ->
+      all_known b first (next_sibling b asked)
+    | _                                         -> false
+
+// How many values the functions of a capability compare: their inputs but the last one.
+let values_taken : bytes -> u32 -> u32 -> u32 :=
+  | b first asked -> (
+    let start := leading_part b (record_behind b first asked);
+    let part  := match start with
+      | 0 -> 0
+      | _ -> next_sibling b start;
+    match part with
+      | 0 -> 0
+      | _ -> (
+        let made  := next_sibling b (first_child b part);
+        let taken := shown_value b first made derived_depth;
+        match node_kind b taken = tree_clauses with
+          | false -> 0
+          | true  -> (
+            let patterns := first_child b (first_child b taken);
+            inputs_written b (first_child b patterns) 0 - 1
+          )
+      )
+  )
+
+// The inputs of a clause. (x y : u8) stands for two.
+let inputs_written : bytes -> u32 -> u32 -> u32 :=
+  | b pattern count -> match pattern with
+    | 0 -> count
+    | _ -> (
+      let held  := first_child b pattern;
+      let names := first_child b held;
+      let here  := match node_kind b held = tree_ascription with
+        | false -> 1
+        | true  -> match node_kind b names = tree_apply with
+          | true  -> count_siblings b (first_child b names) 0
+          | false -> 1;
+      inputs_written b (next_sibling b pattern) (count + here)
+    )
+
+let count_siblings : bytes -> u32 -> u32 -> u32 :=
+  | b node count -> match node with
+    | 0 -> count
+    | _ -> count_siblings b (next_sibling b node) (count + 1)
+
+// A field takes at most eleven nodes in each function, and a function nineteen more.
+let derived_nodes : bytes -> u32 -> u32 -> u32 :=
+  | b fields asked ->
+    count_siblings b asked 0 * (count_siblings b fields 0 * 11 + 19) + 1
+
+// The functions become the parts of a product, last leads to the one before.
+let write_each : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b first node fields asked made last -> match asked with
+    | 0 -> 0
+    | _ -> (
+      let next  := next_sibling b asked;
+      let start := node_start b asked;
+      let end   := node_end   b asked;
+      let part  := new_node b tree_assignment role_field start end;
+      let label := name_alone b asked;
+      let _     := hold b part label;
+      let _     := store_word b (label + 16) (write_function b first node fields asked);
+      let _     := match last with
+        | 0 -> hold b made part
+        | _ -> store_word b (last + 16) part;
+      write_each b first node fields next made part
+    )
+
+// The name without the module that it is selected from.
+let name_alone : bytes -> u32 -> u32 :=
+  | b name -> bare_name b (denoted_name b name)
+
+let write_function : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b first node fields asked -> (
+    let start    := node_start b node;
+    let owner    := next_sibling b (first_child b node);
+    let two      := values_taken b first asked = 2;
+    let x        := new_node b tree_name 1 start (node_end b owner);
+    let list     := next_sibling b owner;
+    let y        := new_node b tree_name 1 start (node_start b list + 1);
+    let patterns := new_node b tree_patterns 0 start start;
+    let clause   := new_node b tree_clause  0 start (node_end b node);
+    let clauses  := new_node b tree_clauses 0 start (node_end b node);
+    let answer   := write_start b first asked;
+    let body     := write_folds b asked fields x y two answer;
+    let input    := lent_input b x owner;
+    let _        := match two with
+      | true  -> store_word b (input + 16) (lent_input b y owner)
+      | false -> 0;
+    let _ := hold b patterns input;
+    let _ := store_word b (patterns + 16) body;
+    let _ := hold b clause  patterns;
+    let _ := hold b clauses clause;
+    clauses
+  )
+
+// (x : ref t)
+let lent_input : bytes -> u32 -> u32 -> u32 :=
+  | b name owner -> (
+    let start := node_start b name;
+    let group := new_node b tree_group 40 start start;
+    let typed := new_node b tree_ascription 0 start start;
+    let taken := copy_node b name;
+    let lent  := new_node b tree_apply 0 start start;
+    let word  := new_word b word_lent start;
+    let _     := store_word b (word + 16) (copy_node b owner);
+    let _     := hold b lent word;
+    let _     := store_word b (taken + 16) lent;
+    let _     := hold b typed taken;
+    hold b group typed
+  )
+
+// c.start or, for a function, c.start ().
+let write_start : bytes -> u32 -> u32 -> u32 :=
+  | b first asked -> (
+    let part  := first_child b (record_behind b first asked);
+    let label := first_child b part;
+    let shown := shown_value b first (next_sibling b label) derived_depth;
+    let taken := write_part b asked label;
+    match node_kind b shown = tree_clauses with
+      | false -> taken
+      | true  -> (
+        let at   := node_start b asked;
+        let call := new_node b tree_apply 0 at at;
+        let _    := store_word b (taken + 16) (new_node b tree_group 40 at at);
+        hold b call taken
+      )
+  )
+
+// place.label
+let write_part : bytes -> u32 -> u32 -> u32 :=
+  | b place label -> (
+    let base := copy_node b place;
+    let made := new_node b tree_select 46 (node_start b label) (node_end b label);
+    let _    := store_word b (base + 16) (name_alone b label);
+    hold b made base
+  )
+
+// Each field wraps the answer of those before it: c.type x.label y.label answer.
+let write_folds : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b asked field x y two answer -> match field with
+    | 0 -> answer
+    | _ -> (
+      let label := first_child b field;
+      let ty    := next_sibling b label;
+      let call  := new_node b tree_apply 0 (node_start b ty) (node_end b ty);
+      let head  := write_part b asked (leading_name b ty);
+      let left  := write_part b x label;
+      let _     := store_word b (head + 16) left;
+      let last  := match two with
+        | false -> left
+        | true  -> (
+          let right := write_part b y label;
+          let _     := store_word b (left + 16) right;
+          right
+        );
+      let _ := store_word b (last + 16) answer;
+      let _ := hold b call head;
+      write_folds b asked (next_sibling b field) x y two call
+    )

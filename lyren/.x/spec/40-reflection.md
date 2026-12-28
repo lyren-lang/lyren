@@ -39,6 +39,40 @@ polymorphic body on an erased type.
 In particular, a program abstract over A cannot decide whether A was
 written using an alias. A syntax tool can inspect the submitted tokens.
 
+## Derived functions
+
+`derive` of `env.core.reflect` takes a record type and a list of
+capabilities. It gives a record with one function for each of them.
+
+```lyren
+let env.core.reflect.(derive)
+let env.std.derive.(eq, hash)
+
+let user := (
+  id   : u64,
+  name : string
+)
+
+let users := derive user (eq, hash)
+
+let same : ref user -> ref user -> bool :=
+  | a b -> users.eq a b
+```
+
+- The answer has the capabilities of the list and no other one. So
+  `users.encode` is an error, as is any field that a record does not have.
+- A capability is a declared record. Its first field is the answer for a
+  value without fields, or a function that makes it from `()`. The label of
+  each other field names a type, and its function takes a field of that type
+  and the answer for the fields before it. One that compares takes the field
+  of either value first.
+- The fields come in source order. Each label is that of the type as the
+  record writes it, without its arguments. A capability that lacks one
+  is an error at the type of that field.
+- `derive` writes source, which gets every check that a written function
+  gets. It takes no evidence that `eq` and `hash` agree. A capability that
+  claims so carries that law itself.
+
 ## Typed quotations
 
 `env.core.syntax` gives three words, each of which takes one argument.

@@ -17,8 +17,9 @@ joins [clauses by pattern](declarations.md) and resolves scopes,
 `comptime`, [operations](host.md) and [handlers](handlers.md).
 It also moves [text patterns](guards.md#text-patterns) into guards, writes
 [templates](templates.md), [extractors](guards.md#extractors), chains of comparisons,
-[spreads](products.md#spreads), [lazy inputs](calls.md#lazy-inputs) and
-[typed quotations](quotes.md) out and opens the scopes of
+[spreads](products.md#spreads), [derived functions](derivations.md),
+[lazy inputs](calls.md#lazy-inputs) and [typed quotations](quotes.md) out and opens the
+scopes of
 [destructors for locals and inputs](declarations.md#destructors).
 
 The checker comes in two units, since one does not fit the wide
