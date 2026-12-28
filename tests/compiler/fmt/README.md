@@ -310,7 +310,7 @@ syntax library, then judges the first result without the layout pass:
   ASCII code in a complete layout that has them must end at column 88 or before.
 
 The checker keeps the parse arena, its input, both trees, the kept bytes
-of the source and the broken declarations in one 983,040-byte arena, so sources over 24 KiB
+of the source and the broken declarations in one 2 MiB arena, so sources over 24 KiB
 only take the second pass. It once read strings and comments with the
 scanner of [rewrite.lyr](../syntax/rewrite.lyr), which ends a string at
 its line break: the closing quotes of R215, a multiline string at the
@@ -367,7 +367,7 @@ which respace.lyr does not hold, have no variant.
 Each variant must either lay out at a fixed point that check.lyr accepts
 or be refused at the source or the layout limit. A variant keeps the
 tokens of a source that formats, so no other limit applies. The checker
-skips a variant whose path, text and layout would exceed its 80 KiB
+skips a variant whose path, text and layout would exceed its 96 KiB
 input. A tab between two tokens of a line is whitespace like a space, and
 by the layout rules a line break inside a step never changes a layout, so
 a `t` or `b` variant must also get the verdict of its source and, once
