@@ -3,7 +3,8 @@
 // match agree on a width in any order. As chapter 10 asks, a literal takes its
 // default last: a type that is still open where its declaration ends is rational
 // for a decimal, see fractions.lyr. For a whole number it is u32 in this
-// fragment, where full Lyren keeps an exact integer.
+// fragment, where full Lyren keeps an exact integer. A top-level declaration of
+// whole numerals alone keeps its type open for its uses until the unit ends.
 //
 // An open type is a record of kind type_numeral whose last word is the node of
 // its numeral. Its first word is the type that it met, or zero. close_numerals
@@ -291,6 +292,16 @@ let close_numerals : bytes -> bytes -> u32 -> u32 :=
       each_numeral b e t take_default
     )
 
+// Where a declaration of type ty ends. A call may still tell the type of an input that
+// waits, and the uses of a declaration of numerals alone give it theirs.
+let close_declared : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e ty made -> (
+    let _ := keep_for_uses e ty;
+    match load_word e untold_at with
+      | 0 -> close_numerals b e made
+      | _ -> 0
+  )
+
 // What a walk over the types of numerals does with each. The types that a local's value
 // left open are those of all its uses, so they are shared.
 let numeral_walk := (
@@ -320,7 +331,8 @@ let each_numeral : bytes -> bytes -> u32 -> numeral_walk -> u32 :=
               let _ := closed_text e next;
               place_verdict e (node_start b (type_second e next))
             )
-          | _  -> close_numeral b e next walk;
+          | _ when kept_for_uses e (root_numeral e next 0) -> 0
+          | _ -> close_numeral b e next walk;
         each_numeral b e (next + 16) walk
       )
   )
@@ -390,4 +402,124 @@ let check_closed : bytes -> bytes -> u32 -> u32 :=
             reject_rule e rule_type at
           )
       )
+  )
+
+// A declaration without a signature whose type is that of its numerals, or an array of
+// them, leaves the type open where it ends. Its uses give it one type, as those of a
+// local would, and the end of the unit checks each numeral and gives the default.
+// The last byte of the record then says that the uses of a declaration share it.
+let for_uses := 2
+
+let kept_for_uses : bytes -> u32 -> bool :=
+  | e root -> match root with
+    | 0 -> false
+    | _ -> get (e, root + in_local) = for_uses
+
+let keep_for_uses : bytes -> u32 -> u32 :=
+  | e ty -> (
+    let root := numeral_element e ty;
+    match true with
+      | _ when root = 0 -> 0
+      | _ when opposite (is_open e root) -> 0
+      | _ when open_asks e root in_local -> 0
+      | _ when 0 < fraction_asked e root -> 0
+      | _ -> (
+        let _ := ask_open e root asks_sharing;
+        put (e, root + in_local, for_uses)
+      )
+  )
+
+// A use that reads such a declaration as a constant fixes the default at once, which
+// later uses then share.
+let constant_now : bytes -> u32 -> u32 :=
+  | e ty -> (
+    let t := resolve e ty;
+    match is_open e t with
+      | false -> t
+      | true  -> (
+        let _ := store_word e (t + 4) (last_choice e t);
+        resolve e t
+      )
+  )
+
+// The type of the numerals that a value of this type is made of, or zero.
+let numeral_element : bytes -> u32 -> u32 :=
+  | e ty -> (
+    let t := resolve e ty;
+    match type_kind e t with
+      | 46 -> numeral_element e (type_first e t)
+      | _  -> root_numeral e ty 0
+  )
+
+// The last type of a numeral that ty leads to, or zero.
+let root_numeral : bytes -> u32 -> u32 -> u32 :=
+  | e ty last -> (
+    let kind := type_kind e ty;
+    let seen := match kind = type_numeral with
+      | true  -> ty
+      | false -> last;
+    match type_first e ty with
+      | _ when ty = 0 -> last
+      | 0             -> seen
+      | next when kind = type_meta    -> root_numeral e next seen
+      | next when kind = type_numeral -> root_numeral e next seen
+      | _                             -> seen
+  )
+
+let close_kept : bytes -> bytes -> u32 :=
+  | b e -> match earliest_kept e 0 0 with
+    | 0 -> 0
+    | t -> (
+      let _ := each_kept b e t check_values;
+      each_kept b e t take_default
+    )
+
+// The earliest open type that a declaration keeps, or zero. Later numerals that share
+// it stand behind it. A declaration that nothing checked holds no type yet: that of an
+// unused constructor holds the index of its sum.
+let earliest_kept : bytes -> u32 -> u32 -> u32 :=
+  | e index found -> match index < declaration_count e with
+    | false -> found
+    | true  -> (
+      let root := match declaration_state e index with
+        | 2 -> numeral_element e (declaration_type e index)
+        | _ -> 0;
+      let next := match true with
+        | _ when opposite (kept_for_uses e root) -> found
+        | _ when found = 0    -> root
+        | _ when root < found -> root
+        | _                   -> found;
+      earliest_kept e (index + 1) next
+    )
+
+let each_kept : bytes -> bytes -> u32 -> numeral_walk -> u32 :=
+  | b e t walk -> match true with
+    | _ when opposite (t < load_word e 12) -> 0
+    | _ when elaborate_failed e            -> 0
+    | _ -> (
+      let _ := match true with
+        | _ when opposite (type_kind e t = type_numeral)         -> 0
+        | _ when opposite (kept_for_uses e (root_numeral e t 0)) -> 0
+        | _ -> kept_numeral b e t walk;
+      each_kept b e (t + 16) walk
+    )
+
+// Uses that met another width shared the type, so a numeral outside the one that they
+// agree on is a type error at the numeral.
+let kept_numeral : bytes -> bytes -> u32 -> numeral_walk -> u32 :=
+  | b e t walk -> match walk with
+    | check_values -> fits_kept b e t
+    | share_types  -> 0
+    | take_default -> match type_first e t with
+      | 0 -> store_word e (t + 4) (last_choice e t)
+      | _ -> 0
+
+let fits_kept : bytes -> bytes -> u32 -> u32 :=
+  | b e t -> (
+    let numeral := type_effects e t;
+    let ty      := resolve e t;
+    match true with
+      | _ when is_open e ty                 -> check_closed b e t
+      | _ when numeral_holds b e numeral ty -> 0
+      | _ -> reject_numeral e ty (node_start b numeral)
   )

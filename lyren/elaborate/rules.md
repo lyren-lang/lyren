@@ -64,11 +64,11 @@ have the rules for [guards and patterns](guards.md) and for
   operand. For a plain unannotated local bound to a numeral, the first width
   fixes the stored value. A later consuming use checked against another fixed
   integer width checks the original digits again. So 255 can pass to both a
-  `u16` and a `u8` input, while 256 fails at the numeral. Mutable places,
-  computations and top-level declarations still share one type. An inferred use
-  such as an operand also needs one type. Mixing it with uses at different
-  widths remains unsupported, whichever use comes first.
-  [INF.NUM](../.x/tests/inference/numerals/open.lyr) shows each rule.
+  `u16` and a `u8` input, while 256 fails at the numeral. The uses of an unannotated
+  top-level declaration of numerals or an array of them fix its width in any order, or
+  it is `u32`. Mutable places, computations, such declarations and inferred uses need
+  one type or are unsupported. [INF.NUM](../.x/tests/inference/numerals/open.lyr) and
+  its [top-level cases](../.x/tests/inference/numerals/top_level.lyr) show each rule.
 - **Floating types.** The checker accepts every numeral in a floating context,
   as in `f32 1.5` or `| () : float 64 -> 1e2`. The [evaluator](../interpret/floats.md)
   rounds it. Widths 16, 32, 64 and 128 name distinct types, all different from
