@@ -25,6 +25,7 @@ b2:  v6 = const 63; v7 = and v3 v6          local.get 1  i32.const 63  i32.and
   [branches](#branches) and [texts](#texts)
 - What the whole module shares: [room](#room), [constants, types and
   functions](#one-place-for-many-functions)
+- [A module that is long](#a-module-that-is-long)
 - [A program that stays short](#a-program-that-stays-short) and [what it brings](#what-it-brings)
 
 ## Where a value waits
@@ -126,10 +127,9 @@ A signed number has seven bits in each byte, so 64 takes two bytes, but -64 and 
 [truths.lyr](truths.lyr) finds the values that can only be 0 or 1. A comparison is one.
 For the input of a block and the result of a call it looks at the whole module: all could be
 one at first, and each function takes that back for what gets another number, until nothing
-changes. If 16 rounds do not settle the results, or if the decoded function bodies
-exceed 1 MiB, the writer assumes nothing about call results. It still checks local
-values. This leaves fuel for writing the Playground checker, whose definitions
-otherwise take six walks before the first function is written.
+changes. If 16 rounds do not settle the results, or if the module [is
+long](#a-module-that-is-long), the writer assumes nothing about call results. It still checks
+local values.
 
 A signed division by a literal other than -1 needs no code around it, for only that one is no
 division in WebAssembly.
@@ -219,6 +219,23 @@ That page comes only if the program asks for its [arguments or its
 status](imports.md#services-of-the-process), or if the module is for an adapter, which needs
 pages for its own stack. The line `adapter` in front of the module says that. Then each access
 compares its address as before, unless reach.lyr shows that it stays below.
+
+## A module that is long
+
+A native tool has a [budget](README.md#refusals), and what this file is about needs twice as much
+of it for each unit of work as a plain translation. So a module with more work than below goes
+without the parts that only make it shorter and have to look at everything for that: values
+with one local, the depth of the room as an input, results that can only be 0 or 1, the numbers
+that an access adds, and texts. Its output is about a tenth longer.
+
+| Tool | All parts up to | Takes up to |
+| --- | ---: | ---: |
+| `compile` | 650,000 | 1,600,000 |
+| `compile_component` | 600,000 | 780,000 |
+| `compile_wasi` | 400,000 | 520,000 |
+
+The checker of the full dialect in the Playground has 1,250,000 and takes two thirds of the
+budget. The lowerer of this package has 344,000.
 
 ## A program that stays short
 
