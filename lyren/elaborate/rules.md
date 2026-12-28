@@ -242,18 +242,18 @@ have the rules for [guards and patterns](guards.md) and for
   arm needs a check, so the division adds the effect `fail`, if nothing in
   scope may say that it is nonzero: no guard, neither its own nor that of an
   earlier clause for the same type, no left operand of `∧` or `∨`, and no
-  match but on another such name. An arm for 0 without a guard excludes zero:
-  in the later arms the number that they name is nonzero, and so is the local
-  that the match reads, until the match ends or a loan may write to it. A
-  division by a nonzero name needs no check. A clause value may run again, so
-  once `| k -> div x n` relies on an arm for 0 around it, an exclusive loan of
-  `n` is unsupported, as after a conversion. For every other divisor the
-  [prover](../prove/README.md) looks for a proof: `div x n` after `when 0 < n` needs
-  no check, `div x (n + 1)` after `when n < 9` neither, and a divisor that is always
-  zero there, as in the arm for 0, is a type error. Without a proof either way the row
-  has to let the division [fail](effects.md#checks). The names without two operands are
-  unsupported. `/` and `%`
-  between integers are operator errors at the operator.
+  match but on another such name. An unguarded arm for 0 excludes zero: in later arms
+  the number they name is nonzero, and so is the local that the match reads, until the
+  match ends or a loan may write to it. On the inputs of a clause, the arm is 0 at one
+  place and accepts anything at the others: `| _ 0` excludes zero for the second,
+  `| 5 0` and `| _ 0 when c` do not. A clause value may run again, so once
+  `| k -> div x n` relies on an arm for 0 around it, an exclusive loan of `n` is
+  unsupported, as after a conversion. For every other divisor the
+  [prover](../prove/README.md) looks for a proof: `div x n` after `when 0 < n` needs no
+  check, `div x (n + 1)` after `when n < 9` neither, and a divisor that is always zero
+  there, as in the arm for 0, is a type error. Without a proof either way the row has to
+  let the division [fail](effects.md#checks). The names without two operands are
+  unsupported. `/` and `%` between integers are operator errors at the operator.
 - **Other operators.** `%` of other numbers and `**` are unsupported.
 - **Bounded results.** `checked.add x y`, `overflowing.add x y` and
   `saturating.add x y` take two integers by the rule of `+`.

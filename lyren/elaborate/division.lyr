@@ -174,8 +174,10 @@ let spoken_state : u32 -> u32 :=
 // names a part of the subject, which is open if the subject is, or the whole
 // of an integer, which is nonzero if the subject is. In a clause value it names
 // what a captured subject holds at that run, of which nothing is known here.
-// Return what leave_arms restores.
-let enter_arms : bytes -> bytes -> u32 -> u32 -> (u32, u32, u32, u32) :=
+// A product of locals keeps the state of each, which its arms may change, see
+// pass_arm. Return what leave_arms restores.
+let enter_arms :
+  bytes -> bytes -> u32 -> u32 -> (u32, u32, u32, u32, u32, u32) :=
   | b e node subject -> (
     let found := named_local b e node;
     let whole := integer_type e (resolve e subject);
@@ -202,21 +204,70 @@ let enter_arms : bytes -> bytes -> u32 -> u32 -> (u32, u32, u32, u32) :=
     let arms  := load_word e elaborate_arms;
     let outer := load_word e elaborate_subject;
     let known := get (e, elaborate_open + found);
+    let saved := part_states b e (tuple_parts b node) 0 0;
     let _     := store_word e elaborate_arms    named;
-    let _     := store_word e elaborate_subject found;
+    let _     := store_word e elaborate_subject node;
     let _     := note_zero e found (spoken_state (noted_zero e found));
-    (floor, arms, outer, known)
+    (floor, arms, outer, found, known, saved)
   )
 
-let leave_arms : bytes -> (u32, u32, u32, u32) -> u32 :=
-  | e state -> (
-    let (floor, arms, outer, known) := state;
-    let found := load_word e elaborate_subject;
-    let _     := store_word e elaborate_floor   floor;
-    let _     := store_word e elaborate_arms    arms;
-    let _     := store_word e elaborate_subject outer;
+let leave_arms : bytes -> bytes -> (u32, u32, u32, u32, u32, u32) -> u32 :=
+  | b e state -> (
+    let (floor, arms, outer, found, known, saved) := state;
+    let node := load_word e elaborate_subject;
+    let _    := restore_parts b e (tuple_parts b node) 0 saved;
+    let _    := store_word e elaborate_floor   floor;
+    let _    := store_word e elaborate_arms    arms;
+    let _    := store_word e elaborate_subject outer;
     put (e, elaborate_open + found, known)
   )
+
+// The components of a subject or a pattern that is a product without labels, or zero.
+let tuple_parts : bytes -> u32 -> u32 :=
+  | b node -> (
+    let inner := unwrapped b node;
+    match node_kind b inner = tree_tuple with
+      | false -> 0
+      | true  -> match has_labels b (first_child b inner) with
+        | true  -> 0
+        | false -> first_child b inner
+  )
+
+let has_labels : bytes -> u32 -> bool :=
+  | b part -> match part with
+    | 0 -> false
+    | _ when 0 < field_name b part -> true
+    | _                            -> has_labels b (next_sibling b part)
+
+// A word keeps two bits of state for each of the first parts_limit components.
+let parts_limit := 16
+
+let part_states : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e part position saved -> match true with
+    | _ when part = 0               -> saved
+    | _ when position = parts_limit -> saved
+    | _ -> (
+      let state := noted_zero e (named_local b e part);
+      part_states b e (next_sibling b part) (position + 1)
+        (saved + state * bit_at (position * 2))
+    )
+
+let bit_at : u32 -> u32 :=
+  | position -> match position with
+    | 0 -> 1
+    | _ -> 2 * bit_at (position - 1)
+
+let restore_parts : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e part position saved -> match true with
+    | _ when part = 0               -> 0
+    | _ when position = parts_limit -> 0
+    | _ -> (
+      let found := named_local b e part;
+      let _     := match found with
+        | 0 -> 0
+        | _ -> note_zero e found (saved / bit_at (position * 2) % 4);
+      restore_parts b e (next_sibling b part) (position + 1) saved
+    )
 
 // What an arm names, from index on, has the state that the match gives it.
 let name_arm : bytes -> u32 -> u32 -> u32 :=
@@ -232,22 +283,118 @@ let close_arms : bytes -> u32 :=
 
 // What the arms after one know, since that one did not run. Its guard may have
 // spoken of every local before the arm and of what they name. An arm for 0
-// without a guard leaves any other number.
+// without a guard leaves any other number. On a product of locals it does so
+// for the local of the one component that it writes 0 for, if each other one
+// takes any value, so | 5 0 -> leaves 0 possible.
 let pass_arm : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e pattern slot mark -> (
     let (node, _) := pattern_parts b pattern;
+    let subject := load_word e elaborate_subject;
+    let parts   := tuple_parts b subject;
     match true with
-      | _ when node_kind b slot = tree_guard  -> (
+      | _ when node_kind b slot = tree_guard -> (
         let _ := close_below e mark;
         close_arms e
       )
-      | _ when opposite (numeral_node b node) -> 0
-      | _ when 0 < number_size b (unsigned_number b node) -> 0
+      | _ when 0 < parts -> pass_product b e parts (tuple_parts b node)
+      | _ when opposite (zero_numeral b node) -> 0
       | _ -> (
-        let found := load_word e elaborate_subject;
+        let found := named_local b e subject;
         let _     := store_word e elaborate_arms 2;
         match found with
           | 0 -> 0
           | _ -> note_zero e found 2
       )
   )
+
+let zero_numeral : bytes -> u32 -> bool :=
+  | b node -> match numeral_node b node with
+    | false -> false
+    | true  -> number_size b (unsigned_number b node) = 0
+
+let pass_product : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e parts patterns -> match zero_position b e patterns 1 0 with
+    | 0 -> 0
+    | position -> match chosen_part b parts position with
+      | 0    -> 0
+      | part -> match named_local b e part with
+        | 0     -> 0
+        | found -> note_zero e found 2
+
+// The position of the one component, counted from one, that a pattern writes 0 for
+// while each other one takes any value, or zero.
+let zero_position : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e pattern position found -> match true with
+    | _ when pattern = 0            -> found
+    | _ when parts_limit < position -> 0
+    | _ when matches_any b e pattern ->
+      zero_position b e (next_sibling b pattern) (position + 1) found
+    | _ when 0 < found -> 0
+    | _ when zero_numeral b (unwrapped b pattern) ->
+      zero_position b e (next_sibling b pattern) (position + 1) position
+    | _                                           -> 0
+
+// _ or a name that binds, which no constructor or word of the prelude is.
+let matches_any : bytes -> bytes -> u32 -> bool :=
+  | b e pattern -> (
+    let node := unwrapped b pattern;
+    match true with
+      | _ when opposite (node_kind b node = tree_name) -> false
+      | _ when wildcard b node           -> true
+      | _ when 0 < pattern_word b node 0 -> false
+      | _                                -> constructor_named b e node = 0
+  )
+
+let chosen_part : bytes -> u32 -> u32 -> u32 :=
+  | b part position -> match true with
+    | _ when part = 0     -> 0
+    | _ when position = 1 -> part
+    | _                   -> chosen_part b (next_sibling b part) (position - 1)
+
+// Which components of a product subject, from the first, are locals of an integer
+// type known to be nonzero, one bit each. A name that an arm binds hides them, so
+// this is read before its pattern.
+let nonzero_parts : bytes -> bytes -> u32 :=
+  | b e -> nonzero_from b e (tuple_parts b (load_word e elaborate_subject)) 0 0
+
+let nonzero_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e part position bits -> match true with
+    | _ when part = 0               -> bits
+    | _ when position = parts_limit -> bits
+    | _ -> (
+      let found := named_local b e part;
+      let known := match found with
+        | 0 -> false
+        | _ when found - 1 < capture_floor e       -> false
+        | _ when opposite (zero_state e found = 2) -> false
+        | _ -> integer_type e (resolve e (binding_type e (found - 1)));
+      let bit := match known with
+        | true  -> bit_at position
+        | false -> 0;
+      nonzero_from b e (next_sibling b part) (position + 1) (bits + bit)
+    )
+
+// A name that an arm on a product binds to a whole component is nonzero where the
+// local of that component was before the arm, as parts says.
+let name_nonzero : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e patterns mark parts -> match parts with
+    | 0 -> 0
+    | _ -> (
+      let (node, _) := pattern_parts b patterns;
+      name_each b e (tuple_parts b node) mark 0 parts
+    )
+
+let name_each : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e pattern mark position parts -> match true with
+    | _ when pattern = 0            -> 0
+    | _ when position = parts_limit -> 0
+    | _ -> (
+      let node  := unwrapped b pattern;
+      let found := match parts / bit_at position % 2 with
+        | 1 when matches_any b e pattern -> find_local b e node
+        | _                              -> 0;
+      let _ := match mark < found with
+        | true  -> note_zero e found 2
+        | false -> 0;
+      name_each b e (next_sibling b pattern) mark (position + 1) parts
+    )
