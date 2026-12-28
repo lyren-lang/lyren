@@ -31,6 +31,8 @@ value "[width: 88][title: 1 + 1 = 2]"
 | `equal x` | Whether the text has the same bytes as `x` |
 | `canonical_equal x` | Whether a reader sees the same letters as in `x`, however they are [spelled](#canonical-equivalence) |
 | `is_nfc` | Whether each letter has its accents in one character where there is one |
+| `nfc` | The text [in that spelling](#one-spelling-for-each-text), as a `normalized` |
+| `as_str` | The text of a `normalized` |
 | `starts x`, `ends x`, `has x` | Whether `x` stands at the start, at the end or anywhere |
 | `matches pattern` | Whether all of the text follows a pattern such as `*.lyr` |
 | `find x`, `find_last x` | The first or the last offset of `x`, or `none` |
@@ -46,7 +48,7 @@ value "[width: 88][title: 1 + 1 = 2]"
 | `repeat n` | The text `n` times |
 | `replace x y` | The text with `y` in the place of each `x` |
 
-- All but the last four copy nothing. What they give is a part of the text that they
+- All but `nfc` and the last four copy nothing. What they give is a part of the text that they
   read, so it may not outlive that text. A function that makes a text and gives
   `text.trim` of it is an ownership error.
 - `equal` compares bytes and nothing else. A zero and a U+FEFF count, `が` differs from
@@ -91,6 +93,8 @@ one from 9 to 13.
 | text.byte_len | str | u32 |
 | text.equal, canonical_equal, starts, ends, has, matches | str, str | bool |
 | text.is_nfc | str | bool |
+| text.nfc | str | normalized |
+| text.as_str | ref normalized | str |
 | text.find, find_last | str, str | option u32 |
 | text.count | str, str | u32 |
 | text.cut, cut_last | str, str | option (str, str) |
@@ -103,8 +107,9 @@ one from 9 to 13.
 | text.repeat | u32, str | string |
 | text.replace | str, str, str | string |
 
-A str in a result is a part of the last input. Find gives the least offset at which
-its first input stands in the last one, and find_last the greatest. Trim_start leaves
+A str in a result is a part of the last input, and that of as_str ends with its
+normalized. Find gives the least offset at which its first input stands in the last
+one, and find_last the greatest. Trim_start leaves
 out the longest prefix of blanks and trim_end the longest suffix. Split calls its step
 once for each part, from left to right, and lines once for each line, which ends at a
 line feed and leaves out one carriage return before it.
@@ -114,6 +119,8 @@ byte_len (x + t) = byte_len x + byte_len t
 equal x t if and only if x and t have the same length and the same byte at each offset
 starts x t if and only if find x t = some 0
 ends x (t + x) and starts x (x + t)
+is_nfc (as_str (nfc t)), and as_str (nfc t) = t if and only if is_nfc t
+canonical_equal x y if and only if as_str (nfc x) = as_str (nfc y)
 matches p t if and only if p = t, if p has no *
 matches (p + "*" + q) t if and only if t = a + b, matches p a and ends q b,
   if q has no *
@@ -137,7 +144,7 @@ repeat (n + 1) t = t + repeat n t
 
 A [program](../../../tests/next/text/text_laws.lyr) tries the laws on nine gaps and
 fourteen texts, and [another](../../../tests/next/text/join.lyr) those of `join` and
-`parts`.
+`parts`. Those of `nfc` have [programs](#one-spelling-for-each-text) of their own.
 
 ## ASCII
 
@@ -285,14 +292,61 @@ value ()
 - A text of ASCII is decided without a look at a table, in one pass over its bytes. A
   character of Japanese or Korean takes about 50 ns in a native program on an Apple M5.
   `canonical_equal` looks only at the letters around a difference.
-- The [tables](text/normal/forms.lyr) have 20,858 bytes, and a native program with both
-  functions grows by 16 KB. One that uses neither has the same code as before.
+- The [tables](text/normal/forms.lyr) have 20,858 bytes. On Linux x86-64 a native program
+  with both functions grows by 93 KB, and by 10 KB more with `nfc`. One that uses none of
+  the three has nothing of them.
 
 The tables come from those of the [S0 package](../text/unicode/README.md#make-a-table-again),
-which has the `nfc` and `nfd` of a text too. The
+which has the `nfd` of a text too. The
 [programs](../../../tests/next/text/normal/) try rows of the official test, every scalar
-and every pair that can join. The numbers in their
+and every pair that can join. For these two functions, the numbers in their
 [transcript](../../../tests/next/text/normal/transcript.txt) are what that package gives.
+
+### One spelling for each text
+
+`nfc` gives the spelling with one character where there is one. A program that keeps its
+names in NFC can compare them as bytes, so they fit as the keys of a [map](map.md).
+
+```text
+$ cat keys.lyr
+let env.core.effect.(log)
+let env.std.text.(as_str, equal, nfc)
+
+let main :=
+  | () -> (
+    let typed := nfc "が";
+    let named := nfc "か\u{3099}";
+    log "${as_str named} ${equal (as_str typed) (as_str named)}"
+  )
+$ lyr exec keys.lyr
+が true
+value ()
+```
+
+- A text that is in NFC comes back as it is. `nfc` then reads it once, asks for no memory
+  and gives a loan of it. Any other text becomes a new one, and `nfc` fails with `oom` if
+  there is no room for it.
+- `as_str` lends the text of either. That loan ends with the `normalized`, so a function
+  that makes one and gives `as_str` of it is an ownership error.
+- `nfc` copies what stands in front of the first change and takes the rest apart. Its time
+  grows with the length of the text, also for a letter with many thousands of marks. On
+  Linux x86-64 a native program needs 100 to 200 ns for each character of a text in NFD.
+- The new text can be longer. U+0958 has no place in NFC, so two characters stand for it.
+- `text.normal` has the two constructors. `unchanged text` says that the text was in NFC and
+  `rewritten text` has the new one. The checker does not hide the constructors of a public
+  type yet, so a program can write `unchanged` around any text. Take a `normalized` from `nfc`
+  alone, or ask `is_nfc` again where a wrong one would do harm.
+- The `nfc_in` of [chapter 14](../../.x/spec/14-data.md#text-operations), which takes its
+  memory from a provider of the caller, is not here yet.
+
+The [numbers](../../../tests/next/text/normal/nfc.lyr) of twenty short texts and the
+[NFC of every scalar](../../../tests/next/text/normal/made.lyr), alone and between two
+characters, come from UAX 15 and the data files of Unicode 17.0.0, not from this module.
+[rows.lyr](../../../tests/next/text/normal/rows.lyr) tries the laws above on each pair of
+its rows. nfc.lyr also has the texts of [INF.TEXT.049 to
+054](../../.x/tests/operations/unicode/domains.lyr). These cases stay pending. They
+compare the type that the checker infers, and its [verdict](../../.x/tests/README.md) does
+not spell a type that another module declares, such as `normalized`.
 
 ## Places
 

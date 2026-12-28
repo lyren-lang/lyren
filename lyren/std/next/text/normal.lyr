@@ -2,9 +2,9 @@
 //
 // A letter with an accent has two spellings, one character or a letter and a mark. NFC
 // is the form with one where there is one, and with the marks in the order of their
-// classes. Both functions read the text where it stands and make nothing. They find
-// what a character is in the sorted tables of normal/forms.lyr, and no ASCII character
-// needs a look.
+// classes. Only nfc makes a text, and only of one that is not in NFC. All others read
+// the text where it stands. They find what a character is in the sorted tables of
+// normal/forms.lyr, and no ASCII character needs a look.
 //
 // A mark here is a character with a combining class above 0, and all others are
 // letters. The class is a number from 1 to 55 in the order of the classes of Unicode.
@@ -14,16 +14,52 @@
 // would carry the tables.
 let env.core.(
   arith.(div, mod),
-  array.(slice),
-  bool.(bool, false, true),
-  num.(u32, u64),
-  text.(bytes, str),
+  array.(slice, vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u8, u32, u64),
+  result.(err, ok),
+  text.(bytes, str, string),
 )
 let env.std.(text.normal.forms, text.utf8)
 
+// A text in NFC: the one that was given or a new one. Only nfc should make one, since a
+// constructor cannot check its text.
+let {pub} normalized := (
+  | unchanged str
+  | rewritten string
+)
+
+// The text of a normalized one, as a loan of it.
+let {pub} as_str : ref normalized -> str :=
+  | unchanged text -> text
+  | rewritten text -> string.view text
+
+// The NFC of a text. One that is in NFC comes back as it is, without a request.
+let {pub} nfc : str -> normalized / alloc, fail oom :=
+  | text -> (
+    let data := str.bytes text;
+    match first_change (slice.len data) 0 0 0 data with
+      | start when start < slice.len data -> (
+        let room  := arena 4294967295;
+        let page  := mut (vec.empty_in room ());
+        let marks := mut (vec.empty_in room ());
+        put data[0..start] page;
+        let (letter, behind) := next_piece (outside_run start 0) data;
+        compose (u64 (slice.len data) * 2) letter 0 behind data page marks;
+        rewritten (text_of page)
+      )
+      | _                                 -> unchanged text
+  )
+
 // Whether a text is in NFC already.
 let {pub} is_nfc : str -> bool :=
-  | text -> composed (str.len text) 0 0 0 (str.bytes text)
+  | text -> (
+    let start := first_change (str.len text) 0 0 0 (str.bytes text);
+    decide_bool (start = str.len text)
+  )
 
 // Whether two texts are canonically equivalent, which is what a reader cannot tell
 // apart. Both are taken apart to letters and marks, and the marks behind a letter are
@@ -34,27 +70,28 @@ let {pub} canonical_equal : str -> str -> bool :=
     alike left (outside_run 0 0) (outside_run 0 0) (str.bytes x) (str.bytes y)
   )
 
-// Go over the characters from at on. A letter that stays starts a part at start, and
-// last is the class of the mark in front of at, or 0 for a letter there. left counts
-// bytes and shows that the loop ends.
-let composed : u32 -> u32 -> u32 -> u32 -> bytes -> bool :=
-  | 0 _ _ _ _ -> true
+// The start of the first part that NFC changes, or the end. A letter that stays starts
+// a part at start, and nothing behind a part changes it. This goes over the characters
+// from at on. last is the class of the mark in front of at, or 0 for a letter there.
+// left counts bytes and shows that the loop ends.
+let first_change : u32 -> u32 -> u32 -> u32 -> bytes -> u32 :=
+  | 0 _ _ _ data -> slice.len data
   | left start last at data when at < slice.len data -> (
     match data[at] with
       | first when first < 128 -> (
         let end := plain_blocks left (at + 1) data;
-        composed (left - 1) (end - 1) 0 end data
+        first_change (left - 1) (end - 1) 0 end data
       )
       | first -> (
         let next := at + utf8.width first;
         match class_beside (utf8.code first at data) start last at data with
-          | 0 -> composed (left - 1) at 0 next data
-          | class when class = never_nfc -> false
-          | class when class < last      -> false
-          | class -> composed (left - 1) start class next data
+          | 0 -> first_change (left - 1) at 0 next data
+          | class when class = never_nfc -> start
+          | class when class < last      -> start
+          | class -> first_change (left - 1) start class next data
       )
   )
-  | _ _ _ _ _ -> true
+  | _ _ _ _ data -> slice.len data
 
 // The first offset from at on that has no ASCII character, or the end.
 let plain_blocks : u32 -> u32 -> bytes -> u32 :=
@@ -97,9 +134,9 @@ let class_beside : u32 -> u32 -> u32 -> u32 -> bytes -> u32 :=
         let mark := match fact < 256 with
           | true  -> scalar
           | false -> first_of 4 scalar;
-        match joins_in_nfc base mark with
-          | true  -> never_nfc
-          | false -> class
+        match joined base mark with
+          | 1114112 -> class
+          | _       -> never_nfc
       )
       | _                                               -> class
   )
@@ -121,6 +158,68 @@ let outside_run : u32 -> u32 -> mark_reader :=
 
 // This stands for the end of a text. It is no character.
 let no_scalar : u32 := 1114112
+
+// Put a text behind the page in NFC, from a letter or from a mark in front of all
+// letters. marks has those that stay behind it. Their last class is last, or 0, and
+// what comes next joins the letter only if its class is above that. left counts pieces,
+// as in alike.
+let compose :
+  u64 -> u32 -> u32 -> mark_reader -> bytes -> mut {r} (vec u8) -> mut {s} (vec u8) ->
+    () / alloc, fail oom, state r, state s :=
+  | 0 _ _ _ _ _ _       -> ()
+  | _ 1114112 _ _ _ _ _ -> ()
+  | left letter last behind data page marks -> (
+    let (scalar, on) := next_piece behind data;
+    let whole := match last with
+      | class when 0 < class ∧ on.class ≤ class -> no_scalar
+      | _                                       -> joined letter scalar;
+    match (whole, on.class) with
+      | (1114112, 0)     -> (
+        put_char letter page;
+        put (vec.view marks) page;
+        vec.truncate 0 marks;
+        compose (left - 1) scalar 0 on data page marks
+      )
+      | (1114112, class) -> (
+        put_char scalar marks;
+        compose (left - 1) letter class on data page marks
+      )
+      | _                -> compose (left - 1) whole last on data page marks
+  )
+
+let put_char : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | c page when c < 128     -> (
+    let one := [u8 c];
+    put one[0..1] page
+  )
+  | c page when c < 2048    -> (
+    let two := [u8 (192 + (c >> 6)), low c];
+    put two[0..2] page
+  )
+  | c page when c < 65536   -> (
+    let three := [u8 (224 + (c >> 12)), low (c >> 6), low c];
+    put three[0..3] page
+  )
+  | c page when c < 1114112 -> (
+    let four := [u8 (240 + (c >> 18)), low (c >> 12), low (c >> 6), low c];
+    put four[0..4] page
+  )
+  | _ _ -> ()
+
+// The byte with the last six bits of a number, which continues a character.
+let low : u32 -> u8 :=
+  | c -> u8 (128 + (c & 63))
+
+let put : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | part page -> match vec.append part page with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+// Whole characters went in, so the bytes are a text.
+let text_of : ref (vec u8) -> string :=
+  | page -> match str.from_utf8 (vec.view page) with
+    | ok made -> "${made}"
+    | err _   -> ""
 
 // Compare what comes next in two texts. Between two characters and outside of a run,
 // both go on at the last shared letter unless the remaining bytes agree in full.
@@ -363,28 +462,52 @@ let halves_at : u32 -> (u32, u32) :=
     (first, four_digits ((back & 127) * 4) (str.bytes forms.second_rows))
   )
 
-// Whether there is a character for two others that NFC has in their place.
-let joins_in_nfc : u32 -> u32 -> bool :=
-  | first second when second - 4449 < 21 ∧ first - 4352  < 19    -> true
+// The character that NFC has in the place of two others, or no_scalar. None of them has
+// a second one below U+0300.
+let joined : u32 -> u32 -> u32 :=
+  | _ second when second < 768 -> no_scalar
+  | first second when second - 4449 < 21 ∧ first - 4352 < 19     ->
+    44032 + (first - 4352) * 588 + (second - 4449) * 28
   | first second when second - 4520 < 27 ∧ first - 44032 < 11172 -> (
     match mod (first - 44032) 28 with
-      | 0 -> true
-      | _ -> false
+      | 0 -> first + (second - 4519)
+      | _ -> no_scalar
   )
   | first second ->
-    has_pair 11 0 forms.pair_count first second (str.bytes forms.pair_rows)
+    pair_of 11 0 forms.pair_count first second (str.bytes forms.pair_rows)
 
 // The pairs stand in the order of their first characters and then of their second ones.
-let has_pair : u32 -> u32 -> u32 -> u32 -> u32 -> bytes -> bool :=
-  | 0 _ _ _ _ _ -> false
-  | _ low high _ _ _ when high ≤ low -> false
+let pair_of : u32 -> u32 -> u32 -> u32 -> u32 -> bytes -> u32 :=
+  | 0 _ _ _ _ _ -> no_scalar
+  | _ low high _ _ _ when high ≤ low -> no_scalar
   | left low high first second data  -> (
     let middle := halfway low high;
-    match halves_at (two_digits (middle * 2) data) with
-      | (one, two) when (one = first) ∧ (two = second) -> true
+    let row    := two_digits (middle * 2) data;
+    match halves_at row with
+      | (one, two) when (one = first) ∧ (two = second) -> mapped_scalar row
       | (one, two) when one < first ∨ ((one = first) ∧ two < second) ->
-        has_pair (left - 1) (middle + 1) high first second data
-      | _ -> has_pair (left - 1) low middle first second data
+        pair_of (left - 1) (middle + 1) high first second data
+      | _ -> pair_of (left - 1) low middle first second data
+  )
+
+// The character that stands for the two in a row of the mappings. The row has its low
+// byte, and the page is the last one that does not start behind the row.
+let mapped_scalar : u32 -> u32 :=
+  | row -> (
+    let rows := str.bytes forms.page_rows;
+    let page := page_of 6 0 forms.page_count row rows;
+    let low  := four_digits (row * 6) (str.bytes forms.mapping_rows) >> 16;
+    (four_digits (page * 5) rows >> 6) * 256 + low
+  )
+
+let page_of : u32 -> u32 -> u32 -> u32 -> bytes -> u32 :=
+  | 0 low _ _ _ -> low
+  | _ low high _ _ when high ≤ low + 1 -> low
+  | left low high row data -> (
+    let middle := halfway low high;
+    match (four_digits (middle * 5 + 1) data & 4095) ≤ row with
+      | true  -> page_of (left - 1) middle high   row data
+      | false -> page_of (left - 1) low    middle row data
   )
 
 // What a character is: its class, then 64 for No or 128 for Maybe of the quick check,
