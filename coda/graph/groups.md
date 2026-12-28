@@ -68,7 +68,8 @@ touched, and the others take no memory.
 | [The site](../../site/tools/build.lyr), a program from the package `coda/graph` | No | 75 billion |
 
 In front of `all`, `bare` or `some` the word [`memo`](memo.md) can stand as well. The passes
-then take the results of earlier runs from a log.
+then take the results of earlier runs from a log. With [`crew`](crew.md) and a number several
+processes share the work.
 
 A price is far more than most modules need. But with 75 billion units the module of `optimize`
 itself does not get through `wide all`.

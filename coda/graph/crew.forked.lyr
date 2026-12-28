@@ -1,0 +1,247 @@
+// Several processes go over the functions of a module. The first one starts the others as
+// soon as there is work for them. From then on each has the module and goes through all
+// passes. They share only the functions of a group, and division.lyr says how. So they have
+// the same module after each group, and the first one alone writes it.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.deps.compiler.backends.native.host_process.(host_close, host_dup, host_fork)
+let env.deps.compiler.backends.native.host_process.(host_open, host_pipe, host_read)
+let env.deps.compiler.backends.native.host_process.(host_wait, host_write)
+let env.deps.compiler.backends.native.process.(process_exit)
+let env.package.graph.cells
+
+let env.package.graph.text
+
+let env.package.graph.starts
+
+let env.package.graph.division
+
+let env.package.graph.wanted
+
+// Four bytes for each process: where this one reads what that one says, where it writes
+// what that one reads, and for the first one the number that the system gave it.
+let sources := division.numbers_end
+
+let targets := sources + 4 * division.most
+
+let others  := targets + 4 * division.most
+
+// Eight bytes for each pair of processes, until each has its own ends.
+let pipes := division.outbox
+
+// With less code than this, the messages take longer than the functions.
+let least_code := 131072
+
+// What a pipe gives at once at most.
+let pipe_room := 65536
+
+// How many processes go over the functions of the group at hand.
+let {pub} members : bytes -> u32 :=
+  | b -> match division.count b with
+    | 0 -> match starts.stop b - starts.first b < least_code with
+      | true  -> 1
+      | false -> start_all b (wanted.members b)
+    | n -> n
+
+let start_all : bytes -> u32 -> u32 :=
+  | b wish -> match wish with
+    | 0 -> 1
+    | 1 -> 1
+    | _ -> (
+      let n := match division.most < wish with
+        | true  -> division.most
+        | false -> wish;
+      let _  := open_pipes b (n * n) 0;
+      let me := start_others b n 1;
+      let _  := keep_own b n me 0;
+      let _  := division.begin b n me;
+      n
+    )
+
+let is_error : u32 -> bool :=
+  | answer -> 2147483647 < answer
+
+let fail : u32 -> u32 :=
+  | _ -> text.stop "no crew"
+
+// Pipe `n * i + k` goes from process i to process k. One to itself stays without use.
+let open_pipes : bytes -> u32 -> u32 -> u32 :=
+  | b end i -> match i with
+    | _ when i = end -> 0
+    | _ -> (
+      let (source, target) := host_pipe 0;
+      let _ := match is_error source with
+        | true  -> fail 0
+        | false -> 0;
+      let _ := cells.store4 b (pipes + 8 * i) source;
+      let _ := cells.store4 b (pipes + 8 * i + 4) target;
+      open_pipes b end (i + 1)
+    )
+
+// Return the number of this process, which is 0 for the first one.
+let start_others : bytes -> u32 -> u32 -> u32 :=
+  | b n i -> match i with
+    | _ when i = n -> 0
+    | _ -> (
+      let pid := host_fork 0;
+      let _   := match is_error pid with
+        | true  -> fail 0
+        | false -> 0;
+      match pid with
+        | 0 -> (
+          let _ := be_quiet 0;
+          i
+        )
+        | _ -> (
+          let _ := cells.store4 b (others + 4 * i) pid;
+          start_others b n (i + 1)
+        )
+    )
+
+// Only the first one has something to say to who asked.
+let be_quiet : u32 -> u32 :=
+  | _ -> (
+    let nowhere := host_open (1, 0, "/dev/null\x00");
+    let _       := host_dup (nowhere, 1);
+    host_close nowhere
+  )
+
+// Close the ends that belong to others. So whoever waits for a process that has ended
+// reads the end of its pipe.
+let keep_own : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n me i -> match i / n with
+    | from when from = n -> 0
+    | from -> (
+      let to     := i % n;
+      let source := cells.load4 b (pipes + 8 * i);
+      let target := cells.load4 b (pipes + 8 * i + 4);
+      let _      := match to with
+        | _ when to = me -> cells.store4 b (sources + 4 * from) source
+        | _              -> host_close source;
+      let _ := match from with
+        | _ when from = me -> cells.store4 b (targets + 4 * to) target
+        | _                -> host_close target;
+      keep_own b n me (i + 1)
+    )
+
+let {pub} divide : bytes -> u32 -> (u32, u32) :=
+  | b store -> division.divide b store
+
+let {pub} note_change : bytes -> u32 -> bool -> u32 :=
+  | b k is_new -> match division.count b with
+    | 0 -> 0
+    | _ -> division.note_change b k is_new
+
+// What came of a group: the end and the work of all functions, or nothing.
+let {pub} fared := (
+  | done (u32, u32)
+  | again
+)
+
+// Tell the others about the own part and hear about theirs. The group writes from a place
+// on, and its own part is between two others now. All come to the same answer.
+let {pub} gather : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> fared :=
+  | b to start end sum store -> (
+    let free := division.tell b start end sum store;
+    let _    := talk b (division.count b) (division.own b) 0 free;
+    match division.hold b to store with
+      | true  -> done (division.join b to start end store)
+      | false -> (
+        let _ := division.undo b store;
+        again
+      )
+  )
+
+// In a round those two talk whose numbers have the same sum. The lower one writes first,
+// while the other one reads. So nobody waits for a pipe that is full.
+let talk : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n me round free -> match round with
+    | _ when round = n -> 0
+    | _ -> (
+      let other := (n + round - me) % n;
+      let next  := match other with
+        | _ when other = me -> free
+        | _ when me < other -> (
+          let _ := send b other;
+          hear b other free
+        )
+        | _ -> (
+          let end := hear b other free;
+          let _   := send b other;
+          end
+        );
+      talk b n me (round + 1) next
+    )
+
+let send : bytes -> u32 -> u32 :=
+  | b other -> (
+    let target := cells.load4 b (targets + 4 * other);
+    send_from b target division.outbox (division.message_size b division.outbox)
+  )
+
+let send_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b target at left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let n := host_write (target, at, left, b);
+      match n - 1 < left with
+        | true  -> send_from b target (at + n) (left - n)
+        | false -> fail 0
+    )
+
+// Put a message at a free place, and return the next one. The other process sends no
+// second message before it has read the one from here.
+let hear : bytes -> u32 -> u32 -> u32 :=
+  | b other at -> (
+    let source := cells.load4 b (sources + 4 * other);
+    let _      := division.set_message b other at;
+    let _      := must_fit (at + pipe_room);
+    let had    := read_head b source at 0;
+    let left   := division.message_size b at - had;
+    let _      := must_fit (at + had + left);
+    let _      := read_rest b source (at + had) left;
+    division.behind b at
+  )
+
+let must_fit : u32 -> u32 :=
+  | end -> match division.outbox_end < end with
+    | true  -> fail 0
+    | false -> 0
+
+let read_head : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b source at had -> match had < division.head_size with
+    | false -> had
+    | true  -> (
+      let n := host_read (source, at + had, pipe_room - had, b);
+      match n - 1 < pipe_room with
+        | true  -> read_head b source at (had + n)
+        | false -> fail 0
+    )
+
+let read_rest : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b source at left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let n := host_read (source, at, left, b);
+      match n - 1 < left with
+        | true  -> read_rest b source (at + n) (left - n)
+        | false -> fail 0
+    )
+
+// Behind the last group only the first process goes on. It waits for the others, so none
+// of them is left when it ends.
+let {pub} finish : bytes -> u32 :=
+  | b -> match division.count b with
+    | 0 -> 0
+    | n -> match division.own b with
+      | 0 -> await_others b n 1
+      | _ -> process_exit 0
+
+let await_others : bytes -> u32 -> u32 -> u32 :=
+  | b n i -> match i with
+    | _ when i = n -> 0
+    | _ -> (
+      let _ := cells.load4 b (others + 4 * i) |> host_wait;
+      await_others b n (i + 1)
+    )

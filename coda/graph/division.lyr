@@ -1,0 +1,382 @@
+// What several processes do with the functions of a module when they share them, see
+// crew.forked.lyr. Each has the whole module and goes over one part of its functions. Then
+// it tells the others in a message what became of that part, and all of them put the same
+// module together. One process alone has to come to that module as well. Where the parts
+// cannot say so, none of them counts, and each process goes over all functions itself.
+//
+// A message has a head, a note for each function of the part, and the code of those that
+// changed.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, get4, put, put4)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.starts
+
+let env.package.graph.depth
+
+let env.package.graph.idle
+
+let env.package.graph.shelf
+
+let env.package.graph.credit
+
+let env.package.graph.written
+
+let env.package.graph.memo_places
+
+let env.package.graph.wanted
+
+// How many processes there can be.
+let {pub} most := 8
+
+// How many there are, or 0 before anybody has asked, and the number of this one.
+let members := wanted.crew + 4
+
+let number  := members + 4
+
+// The first function of each part, and behind the last one the number of all.
+let bounds := number + 4
+
+// Where the message about each part is.
+let messages := bounds + 4 * most + 4
+
+// What the group had for all functions together, see passes.store_of.
+let store_before      := messages + 4 * most
+
+let {pub} numbers_end := store_before + 4
+
+// The table of starts.lyr before the group. There is no log, so the forms of memo.lyr and
+// all that is behind its numbers have no use.
+let rows_before := memo_places.form
+
+// The own message starts here, and those of the others follow.
+let {pub} outbox     := memo_places.slots
+
+let {pub} outbox_end := memo_places.log_stop
+
+// Each number in the head takes four bytes. The first is the size of the message.
+let start_at        := 4
+
+let code_size       := 8
+
+let effort_sum      := 12
+
+let least_room      := 16
+
+let room_kept       := 20
+
+let store_taken     := 24
+
+let credit_sum      := 28
+
+let is_wrong        := 32
+
+let {pub} head_size := 36
+
+// A note has the row of idle.lyr, whether the function changed, and the size and the work
+// of its code now.
+let changed_at      := 20
+
+let size_at         := 24
+
+let effort_at       := 28
+
+let {pub} note_size := 32
+
+let {pub} begin : bytes -> u32 -> u32 -> u32 :=
+  | b n me -> (
+    let _ := cells.store4 b members n;
+    let _ := cells.store4 b number  me;
+    cells.store4 b (messages + 4 * me) outbox
+  )
+
+let {pub} count : bytes -> u32 :=
+  | b -> cells.load4 b members
+
+let {pub} own : bytes -> u32 :=
+  | b -> cells.load4 b number
+
+let bound : bytes -> u32 -> u32 :=
+  | b i -> cells.load4 b (bounds + 4 * i)
+
+let {pub} message : bytes -> u32 -> u32 :=
+  | b i -> cells.load4 b (messages + 4 * i)
+
+let {pub} set_message : bytes -> u32 -> u32 -> u32 :=
+  | b i at -> cells.store4 b (messages + 4 * i) at
+
+let {pub} message_size : bytes -> u32 -> u32 :=
+  | b at -> cells.load4 b at
+
+let head : bytes -> u32 -> u32 -> u32 :=
+  | b i field -> cells.load4 b (message b i + field)
+
+// The note of function k, which is in part i.
+let note_of : bytes -> u32 -> u32 -> u32 :=
+  | b i k -> message b i + head_size + note_size * (k - bound b i)
+
+let is_changed : bytes -> u32 -> bool :=
+  | b note -> cells.load4 b (note + changed_at) = 1
+
+// Give each part about as much work as the others. Return the first function of the own
+// part and the one behind it.
+let {pub} divide : bytes -> u32 -> (u32, u32) :=
+  | b store -> (
+    let _ := starts.keep b rows_before;
+    let _ := cells.store4 b bounds 0;
+    let _ := spread b (starts.total b / count b) 1 0 0;
+    let _ := match store with
+      | 0 -> 0
+      | _ -> cells.load4 b store |> cells.store4 b store_before;
+    let me := own b;
+    (bound b me, bound b (me + 1))
+  )
+
+let spread : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b share i k sum -> match i with
+    | _ when i = count b -> cells.store4 b (bounds + 4 * i) (starts.count b)
+    | _ -> match sum < share * i with
+      | true  -> spread b share i (k + 1) (sum + starts.effort b k)
+      | false -> (
+        let _ := cells.store4 b (bounds + 4 * i) k;
+        spread b share (i + 1) k sum
+      )
+
+// Function k has new code, or the one that it had. A process that goes over all functions
+// itself has no notes for those of the others.
+let {pub} note_change : bytes -> u32 -> bool -> u32 :=
+  | b k is_new -> (
+    let me    := own b;
+    let first := bound b me;
+    let mark  := match is_new with
+      | true  -> 1
+      | false -> 0;
+    match k - first < bound b (me + 1) - first with
+      | false -> 0
+      | true  -> cells.store4 b (note_of b me k + changed_at) mark
+  )
+
+// Write the own message. The code of the part is between two places now. Return the place
+// for the next message.
+let {pub} tell : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b start end sum store -> (
+    let me    := own b;
+    let first := bound b me;
+    let last  := bound b (me + 1);
+    let _     := note_all b me first last end;
+    let stop  := pack b me first last start (note_of b me last);
+    let taken := match store with
+      | 0 -> 0
+      | _ -> cells.load4 b store_before - cells.load4 b store;
+    let wrong := match depth.is_right b with
+      | true  -> 0
+      | false -> 1;
+    let _ := cells.store4 b outbox (stop - outbox);
+    let _ := cells.store4 b (outbox + start_at) start;
+    let _ := cells.store4 b (outbox + code_size) (end - start);
+    let _ := cells.store4 b (outbox + effort_sum) sum;
+    let _ := cells.store4 b (outbox + least_room) (written.least b);
+    let _ := cells.store4 b (outbox + room_kept)  (written.kept  b);
+    let _ := cells.store4 b (outbox + store_taken) taken;
+    let _ := cells.store4 b (outbox + credit_sum) (credit.sum b);
+    let _ := cells.store4 b (outbox + is_wrong) wrong;
+    behind b outbox
+  )
+
+let {pub} behind : bytes -> u32 -> u32 :=
+  | b at -> (
+    let end := at + message_size b at;
+    end + 3 - (end + 3) % 4
+  )
+
+// Note the functions from the last one on, since each ends where the next one starts.
+let note_all : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b me first k end -> match k with
+    | _ when k = first -> 0
+    | _ -> (
+      let at   := starts.at b (k - 1);
+      let note := note_of b me (k - 1);
+      let _    := idle.pack b (cells.load b at) note;
+      let _    := cells.store4 b (note + size_at) (end - at);
+      let _    := cells.store4 b (note + effort_at) (starts.effort b (k - 1));
+      note_all b me first (k - 1) at
+    )
+
+let pack : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b me k last at to -> match k with
+    | _ when k = last -> to
+    | _ -> (
+      let note := note_of b me k;
+      let next := at + cells.load4 b (note + size_at);
+      let end  := match is_changed b note with
+        | true  -> cells.copy b at next to
+        | false -> to;
+      pack b me (k + 1) last next end
+    )
+
+// Whether one process alone comes to the same parts. It writes a part right behind those
+// before it, where it can have less room. No function sees that while there is more than
+// it can fill in any case. It also takes all that the group has from one store. If nobody
+// has emptied it at the end, no function was turned away for what others took.
+let {pub} hold : bytes -> u32 -> u32 -> bool :=
+  | b to store -> hold_from b store 0 to 0 0
+
+let hold_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b store i to kept taken -> match i with
+    | _ when i = count b -> true
+    | _ -> (
+      let least := head b i least_room;
+      let all   := taken + head b i store_taken;
+      match true with
+        | _ when least < places.most_code -> false
+        | _ when least + head b i start_at < to + kept + places.most_code -> false
+        | _ when has_too_little b store taken all -> false
+        | _ -> (
+          let next := to + head b i code_size;
+          hold_from b store (i + 1) next (kept + head b i room_kept) all
+        )
+    )
+
+// A part has seen the store as it was if those before it took nothing.
+let has_too_little : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b store taken all -> match store with
+    | 0 -> false
+    | _ -> match taken with
+      | 0 -> false
+      | _ -> cells.load4 b store_before < all
+
+// Everything is as it was before the group.
+let {pub} undo : bytes -> u32 -> u32 :=
+  | b store -> (
+    let me := own b;
+    let _  := forget_changed b me (bound b me) (bound b (me + 1));
+    let _  := starts.put_back b rows_before;
+    let _  := depth.forget b;
+    let _  := credit.forget b;
+    let _  := written.start_over b;
+    match store with
+      | 0 -> 0
+      | _ -> cells.load4 b store_before |> cells.store4 b store
+  )
+
+let forget_changed : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b me k last -> match k with
+    | _ when k = last -> 0
+    | _ -> (
+      let f := place_before b k |> cells.load b;
+      let _ := match note_of b me k |> is_changed b with
+        | false -> 0
+        | true  -> (
+          let _ := idle.forget b f;
+          shelf.forget b f
+        );
+      forget_changed b me (k + 1) last
+    )
+
+// Where function k was before the group. Behind the last one the table has the end of all.
+let place_before : bytes -> u32 -> u32 :=
+  | b k -> starts.kept_place b rows_before k
+
+// Put the parts together from a place on. The code of the own part is between two others.
+// Return the end and the work of all functions.
+let {pub} join : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b to start end store -> (
+    let me    := own b;
+    let place := own_place b me 0 to;
+    let _     := move b start end place;
+    let _     := shift b (bound b me) (bound b (me + 1)) (place - start);
+    join_from b store me 0 to 0
+  )
+
+let own_place : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b me i to -> match i with
+    | _ when i = me -> to
+    | _             -> own_place b me (i + 1) (to + head b i code_size)
+
+// The two places can have bytes in common.
+let move : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b from stop to -> match from < to with
+    | true  -> move_up b from stop (to + stop - from)
+    | false -> cells.copy b from stop to
+
+let move_up : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b from stop end -> match stop - from with
+    | 0 -> end
+    | _ when 15 < stop - from -> (
+      let first  := get4 (b, stop - 16);
+      let second := get4 (b, stop - 12);
+      let third  := get4 (b, stop - 8);
+      let fourth := get4 (b, stop - 4);
+      let _      := put4 (b, end - 16, first);
+      let _      := put4 (b, end - 12, second);
+      let _      := put4 (b, end - 8,  third);
+      let _      := put4 (b, end - 4,  fourth);
+      move_up b from (stop - 16) (end - 16)
+    )
+    | _ -> (
+      let _ := put (b, end - 1, get (b, stop - 1));
+      move_up b from (stop - 1) (end - 1)
+    )
+
+let shift : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k last more -> match k with
+    | _ when k = last -> 0
+    | _ -> (
+      let _ := starts.effort b k |> starts.set b k (starts.at b k + more);
+      shift b (k + 1) last more
+    )
+
+let join_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b store me i to sum -> match i with
+    | _ when i = count b -> (to, sum)
+    | _ -> (
+      let _ := match i with
+        | _ when i = me -> 0
+        | _ -> (
+          let first := bound b i;
+          let last  := bound b (i + 1);
+          let _     := take_code b i first last (note_of b i last) to;
+          reckon b i store
+        );
+      let next := to + head b i code_size;
+      join_from b store me (i + 1) next (sum + head b i effort_sum)
+    )
+
+// The code of a function that did not change is here already, in the other space.
+let take_code : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b i k last from to -> match k with
+    | _ when k = last -> 0
+    | _ -> (
+      let note := note_of b i k;
+      let _    := cells.load4 b (note + effort_at) |> starts.set b k to;
+      match is_changed b note with
+        | true  -> (
+          let next := from + cells.load4 b (note + size_at);
+          let end  := cells.copy b from next to;
+          let f    := cells.load b to;
+          let _    := idle.unpack b f note;
+          let _    := shelf.forget b f;
+          take_code b i (k + 1) last next end
+        )
+        | false -> (
+          let end := cells.copy b (place_before b k) (place_before b (k + 1)) to;
+          let _   := idle.unpack b (cells.load b to) note;
+          take_code b i (k + 1) last from end
+        )
+    )
+
+// Add what another part took and saved to the numbers of the own one.
+let reckon : bytes -> u32 -> u32 -> u32 :=
+  | b i store -> (
+    let _ := head b i credit_sum |> credit.add   b;
+    let _ := head b i room_kept  |> written.keep b;
+    let _ := match head b i is_wrong with
+      | 0 -> 0
+      | _ -> depth.refuse b;
+    match store with
+      | 0 -> 0
+      | _ -> cells.load4 b store - head b i store_taken |> cells.store4 b store
+  )

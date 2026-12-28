@@ -561,7 +561,8 @@ switches it changed. The last line has the cells before and after.
 This tool asks for 15 MiB of memory, since the budget of a program grows with it. The boot gives it [more](groups.md#a-wide-request).
 
 `lyr build` also hands in a log of [what earlier runs made of each function](memo.md), so
-after an edit the passes only go over what is new.
+after an edit the passes only go over what is new. In a boot [several processes](crew.md) can
+share the work for one module.
 
 ### Size of a request
 

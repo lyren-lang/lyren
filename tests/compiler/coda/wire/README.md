@@ -41,7 +41,8 @@ to be in the copy too.
 [places.lyr](places.lyr) has no table. It says how each
 [place of a table](../../../../coda/graph/wire.md#places-in-a-boot) in coda/graph follows
 from the ones in front of it, and prints the name of a literal that is wrong with the number
-that it should have and the one that it has.
+that it should have and the one that it has. It also looks whether the messages of
+[several processes](../../../../coda/graph/crew.md) have room for all functions.
 
 In a dump a constant is its type and its two halves. A function has the eight fields of its
 row in the directory. The tables of constants do not outlive the names of values.
