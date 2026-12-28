@@ -93,7 +93,7 @@ let copy_label : bytes -> bytes -> u32 -> u32 -> u32 :=
 // literal_base, which lies above every built text of a test. The program copies the
 // texts of all literals into the machine in this order before main runs, so a literal
 // in a loop takes no more room. The generator's limit 12 keeps a full table out of
-// reach, and a full table would be a fault.
+// reach, so only a test looks for one.
 let literal_base := 65536
 
 let text_entry : u32 -> u32 :=
@@ -249,7 +249,7 @@ let part_put : bytes -> u32 -> u32 -> u32 :=
   | m start length -> (
     let used := word_at m 28;
     match built_capacity m < used + length with
-      | true  -> machine_full m "text space"
+      | true  -> built_full m
       | false -> (
         let _ := copy_octets m start (machine_built_bytes + used) length;
         set_word m 28 (used + length)
@@ -376,41 +376,40 @@ let put_decimal : bytes -> u32 -> u32 :=
       | false -> put_decimal m (n / 10);
     let used := word_at m 28;
     match built_capacity m < used + 1 with
-      | true  -> machine_full m "text space"
+      | true  -> built_full m
       | false -> (
         let _ := put (m, machine_built_bytes + used, 48 + n % 10);
         set_word m 28 (used + 1)
       )
   )
 
+// Word 12 is the number behind all that are in use. The entry adds the heap and then the
+// declared providers in the order of their numbers.
 let provider_add : bytes -> u32 -> bytes -> u32 -> u32 :=
   | m provider label capacity -> (
     let record := provider_record provider;
-    match true with
-      | _ when machine_provider_limit < provider + 1 ->
-        machine_full m "provider table"
-      | _ -> (
-        let _ := set_word m record capacity;
-        let _ := put (m, record + 31, 0);
-        let _ := match word_at m 12 < provider + 1 with
-          | true  -> set_word m 12 (provider + 1)
-          | false -> 0;
-        name_provider m record label
-      )
+    let _      := set_word m record capacity;
+    let _      := set_word m 12 (provider + 1);
+    name_provider m record label
   )
 
 let generation_record : u32 -> u32 :=
   | provider -> machine_generation_base + provider * 4
 
-// The number of the provider that a handle names. A handle from an
-// earlier generation of that number outlived its provider.
+// The provider of a handle. A handle of an earlier generation outlived its provider, which
+// a test looks for, or a worker may not ask that one for room, see away_providers.
 let provider_number : bytes -> u32 -> u32 :=
   | m handle -> (
-    let provider   := handle % machine_provider_limit;
-    let generation := handle / machine_provider_limit;
-    match generation = word_at m (generation_record provider) with
-      | true  -> provider
-      | false -> machine_fault m "a provider handle outlived its provider"
+    let provider := handle % machine_provider_limit;
+    let place    := generation_record provider;
+    let asks     := match machine_checks with
+      | true  -> 1
+      | false -> machine_shares;
+    match asks with
+      | 0 -> provider
+      | _ -> match word_at m place = handle / machine_provider_limit with
+        | true  -> provider
+        | false -> machine_fault m "a provider handle outlived its provider"
   )
 
 // A local provider gets the lowest free number with that number's next
@@ -422,7 +421,14 @@ let provider_open : bytes -> bytes -> u32 -> u32 :=
     let all        := 4294967295 / machine_provider_limit + 1;
     let generation := (word_at m (generation_record provider) + 1) % all;
     let _          := set_word m (generation_record provider) generation;
-    let _          := provider_add m provider label capacity;
+    let count      := word_at m 12;
+    let _          := match provider < machine_provider_limit with
+      | true  -> provider_add m provider label capacity
+      | false -> machine_full m "provider table";
+    let _ := put (m, provider_record provider + 31, 0);
+    let _ := match provider < count with
+      | true  -> set_word m 12 count
+      | false -> 0;
     provider + generation * machine_provider_limit
   )
 
@@ -453,8 +459,11 @@ let provider_close : bytes -> u32 -> u32 :=
 // The entry asks for the memory itself, see entry.lyr.
 let machine_begin : bytes -> u32 :=
   | m -> (
-    let _ := slots_ready m;
-    provider_add m 0 "heap" heap_capacity
+    let _     := slots_ready m;
+    let label := match machine_checks with
+      | true  -> "heap"
+      | false -> "";
+    provider_add m 0 label heap_capacity
   )
 
 // Select the provider for later requests and return the previous one.

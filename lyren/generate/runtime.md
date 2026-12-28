@@ -98,10 +98,12 @@ the program. The scopes of one task nest, but a task that [waits](turns.md) keep
 provider while another one closes an older one. So any number may become free before
 those behind it. Each number counts its generations, and a
 provider's handle is its number plus `machine_provider_limit` times its
-generation, so a handle that outlived its provider faults instead of reaching
+generation, so in a test a handle that outlived its provider faults instead of reaching
 the one that took its number. The generations of a number start over once a word
-has no room for the next one, after 16,777,215 in a program. So the check misses
-a handle that is used after exactly 16,777,216 more openings of its number. The
+has no room for the next one, so the check misses a handle that is used after exactly as
+many more openings of its number. The program of a user only checks if its tasks run on
+[other workers](turns.md#tasks-on-other-workers): there every declared provider has a new
+generation, so a task that asks one for room ends and starts again at home. The
 generator refuses a local provider that leaves its scope before that. A loop that opens one arena per step therefore
 runs as long as it likes, while at most 15 providers, declared and
 local, are open at once. A reserved slot is filled once or returned,

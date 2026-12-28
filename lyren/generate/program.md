@@ -65,8 +65,18 @@ Its status says how it ended, as that of `lyr run --interpret` does:
 | 1 | `The output could not be written` | lost its output |
 | 1 | `A task ended on its worker without a result`, behind the line about its fuel | lost a [worker](turns.md#tasks-on-other-workers) |
 | 1 | `An argument is not text` | asked for an argument that is no UTF-8 |
-| 1 | `Broken rule: use of a cell that is not live` | broke a rule of the machine, which only a mistake of the generator does |
+| 1 | `Broken rule: a guard crossed a fork` | broke a rule of the machine, which only a mistake of the generator does |
 | 3 | `Not completed: the text space is full` | reached a limit |
+
+Only a [test](runtime.md) looks for each broken rule. `machine_checks` is false here, so a
+program has no code for a slot, a cell, a count or a provider that ended before its last
+use, for a text that is read behind its end, or for more literals than
+[limit 12](limits.md) lets through. The names of the declared providers are empty, since
+only the events of a test show them. `machine_shares` is 1 only if tasks of the program run
+on other workers. Without them no count and no mutex asks whether another worker has it, and
+no request asks whether its provider may serve it here.
+What the program itself can run into stays: a full table, a failure of `main` and an output
+that is gone.
 
 Output waits in 64 KiB. Each log entry and each print sends it out, so a program
 that stops later has shown them, and so does its end.

@@ -484,8 +484,8 @@ The [generator](../../generate/README.md) writes an S0 program for the
 same image, the table of its declarations, which the generator's
 collect filter writes, and what request `E` solved, with request `V`,
 again only once the checker accepts the unit. C0 compiles it after the
-generator's runtime, the native lowerer links it, and it runs on
-the recorded run of the case, or on no input.
+generator's runtime, [with room for more tokens](../../bootstrap/c0/core/README.md#units-with-more-tokens).
+The native lowerer links it, and it runs on the recorded run of the case, or on no input.
 Its lines, joined by spaces, are the fourth line, as in
 `native heap 0 success value 3, native pass` for RUN.UNIT.001. As in the evaluator,
 [a value `target`](../../generate/README.md#values) runs in a unit without `main`, as

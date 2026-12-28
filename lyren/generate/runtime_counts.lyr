@@ -104,6 +104,13 @@ let mutex_recovery := 1073741824
 
 let mutex_shared   := 2147483648
 
+// The generator writes machine_shares: whether other workers can have a mutex or a count
+// as well.
+let mutex_local : u32 -> bool :=
+  | header -> match machine_shares with
+    | 0 -> true
+    | _ -> header < mutex_shared
+
 // ok guard, err busy, err reentrant, or err (poisoned recovery).
 // Requests 0 and 1 are exclusive, 2 and 3 shared. Odd requests wait.
 // With no other worker, any lock already held is a reentry.
@@ -111,7 +118,7 @@ let mutex_enter : bytes -> u32 -> u32 -> (u32, u32, u32) :=
   | m block request -> (
     let header := block_word m block 0;
     match header % 4 with
-      | 0 when header < mutex_shared -> (
+      | 0 when mutex_local header -> (
         let _ := block_put m block 0 (header + 1);
         (0, block, 0)
       )
@@ -142,7 +149,7 @@ let guard_drop : bytes -> u32 -> u32 :=
       | _ when recovery = 1 -> 3
       | 2 when 0 < word_at m machine_unwinding -> 3
       | _                                      -> 0;
-    match header < mutex_shared with
+    match mutex_local header with
       | true  -> block_put m block 0 (header / 4 * 4 + state)
       | false -> (
         let _  := block_put m block 0 header;
@@ -159,9 +166,9 @@ let mutex_repair : bytes -> u32 -> u32 -> u32 :=
   | m block valid -> (
     let header := block_word m block 0;
     let _      := match header / mutex_recovery % 2 with
-      | 0                -> machine_fault m "repair without recovery"
-      | _ when valid = 1 -> block_put m block 0 (header - mutex_recovery)
-      | _                -> 0;
+      | 0 when machine_checks -> machine_fault m "repair without recovery"
+      | _ when valid = 1      -> block_put m block 0 (header - mutex_recovery)
+      | _                     -> 0;
     guard_drop m block
   )
 
@@ -194,7 +201,9 @@ let count_upgrade : bytes -> u32 -> (u32, u32) :=
 let shared_layout := 249
 
 let shared_count : bytes -> u32 -> bool :=
-  | m handle -> slot_tag m (handle % strong_bit) - shared_layout < 6
+  | m handle -> match machine_shares with
+    | 0 -> false
+    | _ -> slot_tag m (handle % strong_bit) - shared_layout < 6
 
 let count_retain : bytes -> u32 -> u32 -> (u32, u32) :=
   | m handle success -> match shared_count m handle with
@@ -237,7 +246,7 @@ let local_release : bytes -> u32 -> u32 :=
     let slot := handle % strong_bit;
     let n    := word_at m at;
     match n with
-      | 0 -> machine_fault m "release of an exhausted count"
+      | 0 when machine_checks -> machine_fault m "release of an exhausted count"
       | 1 -> (
         let _ := set_word m at 0;
         match true with

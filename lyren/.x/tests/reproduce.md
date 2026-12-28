@@ -105,14 +105,9 @@ while read -r leaf <&3; do
         if head -n 1 "$work/program" | grep -q 'with host$'; then
           runtime+=(lyren/interpret/record.lyr "$g/test_host.lyr")
         fi
-        # The suite compiles with the limits of C0. A long program loses its comments and
-        # needless blanks first, as in generated.lyr.
+        # C0 has too little room for a long program and its runtime, see generated.lyr.
         cat "${runtime[@]}" "$work/program" > "$work/whole"
-        if test "$(wc -c < "$work/whole")" -gt 122879; then
-          "$t/trim" < "$work/whole" > "$work/trimmed"
-          mv "$work/trimmed" "$work/whole"
-        fi
-        if ! "$work/c0" < "$work/whole" > "$work/compiled"; then
+        if ! "$work/c0_wide" < "$work/whole" > "$work/compiled"; then
           head -n 1 "$work/compiled" | sed 's/^/compile /; s/@/ at byte /' >> "$work/lines"
         else
           "$work/lower" < "$work/compiled" > "$work/native"
