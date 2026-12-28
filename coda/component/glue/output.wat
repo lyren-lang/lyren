@@ -8,7 +8,7 @@
   (import "x" "m" (memory 1))
   (import "x" "o" (func $open (result i32)))
   (import "x" "w" (func $flush (param i32 i32 i32 i32)))
-  (func (export "write") (param $byte i32)
+  (func (export "w") (param $byte i32)
     (if (i32.eqz (i32.load offset=28 (i32.const 0)))
       (then (i32.store offset=28 (i32.const 0) (call $open))))
     (i32.store8 offset=32 (i32.const 0) (local.get $byte))

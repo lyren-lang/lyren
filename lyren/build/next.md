@@ -561,13 +561,13 @@ let {pub} notice : string := "A text for people who call notice."
 
 ```text
 $ lyr build --world greet.wit greet.lyr --out greet.wasm
-   Built  greet.wasm  792 bytes through Coda
+   Built  greet.wasm  696 bytes through Coda
 $ wasmtime run --invoke 'greet("WIT")' greet.wasm
 "Hello, WIT!"
 ```
 
 The world decides what stays. `notice` and its text are not in this file, and with `add` as
-the only export the component has 100 bytes and no memory. No adapter, no other tool and no
+the only export the component has 96 bytes and no memory. No adapter, no other tool and no
 `main` is needed. Without `--out` the file is `.work/next/greet.wasm`.
 
 | Lyren | WIT |

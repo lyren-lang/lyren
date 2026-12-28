@@ -12,7 +12,7 @@ extensions.
 | --- | --- | --- |
 | [kept.txt](kept.txt) | A second source | It has only what the world needs. Both components have the same bytes, before and after all passes |
 | [offers.txt](offers.txt) | Nothing | `next_coda` says that the source offers what [offers](offers/) has under its name |
-| [calls.txt](calls.txt) | A request and an answer | What the engine of the [Wasm suite](../../wasm/README.md) says to a call of the module inside of the component |
+| [calls.txt](calls.txt) | A request and an answer | What the engine of the [Wasm suite](../../wasm/README.md) says to a call of the module inside of the component. The number of an export stands for its name |
 | [rounds.txt](rounds.txt) | A caller, a request and an answer | A function of [callers](callers/) joins the module and calls it as a host does: it asks for room, writes a text, calls, reads the result and calls the end |
 | [refused.txt](refused.txt) | An edit of the world, and a line | `compile_component` prints that line and no component |
 | [wrong.txt](wrong.txt) | A tool, a table, its line and an edit of the tool | With that mistake the line fails |
@@ -33,12 +33,12 @@ These are the bytes of the components of shelf.lyr that `lyr build --world` make
 
 | World | What it exports of shelf.lyr | Bytes |
 | --- | --- | --- |
-| [add](worlds/add.wit) | A sum of two numbers | 102 |
-| [turned](worlds/turned.wit) | A choice of closures | 367 |
-| [length](worlds/length.wit) | The length of a string | 412 |
-| [greet](worlds/greet.wit) | A string in a string | 736 |
-| [say](worlds/say.wit) | The same on the standard output | 1,619 |
-| [shelf](worlds/shelf.wit) | All of these and more | 3,565 |
+| [add](worlds/add.wit) | A sum of two numbers | 96 |
+| [turned](worlds/turned.wit) | A choice of closures | 276 |
+| [length](worlds/length.wit) | The length of a string | 328 |
+| [greet](worlds/greet.wit) | A string in a string | 627 |
+| [say](worlds/say.wit) | The same on the standard output | 1,406 |
+| [shelf](worlds/shelf.wit) | All of these and more | 2,749 |
 
 ## Calls with strings
 

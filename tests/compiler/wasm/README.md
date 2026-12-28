@@ -147,7 +147,8 @@ before trapping on division or remainder by zero.
 The engine is [engine.lyr](engine/engine.lyr) with the modules beside it. It
 shares no code with the emitters and knows nothing about B0 or Coda. It decodes
 MVP modules with code for all four types, one table, one memory, mutable globals and
-the env or WASI Preview 1 byte imports, then calls the `run` or `_start`
+the env or WASI Preview 1 byte imports, also as the module of
+[a component](../../../coda/component/README.md) names them, then calls the `run` or `_start`
 export. `proc_exit` ends a run like a return. The module `host` is for tests of imports:
 `same`, `wide`, `single` and `double` give back their `i32`, `i64`, `f32` or `f64`, and `back`
 calls the export `back`, which

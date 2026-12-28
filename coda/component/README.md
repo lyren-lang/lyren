@@ -101,6 +101,12 @@ import before the start. In a component these are the rules of [live.lyr](live.l
 | `wasi:cli/stdin` and the input stream | The program reads |
 | `wasi:cli/stdout` and the output stream | The program writes |
 
+Nobody outside of a component sees the names between its parts, so they are short. Each
+export of the module has its number as its name, the memory stands behind them, and the
+module takes `read` and `write` as `r` and `w` from `e`. The export of the component has the
+name that the world gives it. `write` in the [glue](#streams) stores one byte, so the module
+leaves the bits above the lowest eight in the word.
+
 So a component with functions that nobody reaches has the same bytes as one of a module
 without them. The [suite](../../tests/compiler/coda/component/README.md) holds the tool to
 that. The parts that stay do so as a whole: one load keeps all start data.
@@ -115,12 +121,12 @@ adapter of Wasmtime 52. The adapter always asks for eight interfaces.
 
 | Program | `wasi` and adapter | `compile_wasi` and adapter | `compile_component` | Interfaces |
 | --- | --- | --- | --- | --- |
-| [example](../../lyren/compiler/examples/example.lyr), which writes a line | 26,450 | 18,509 | 875 | 3 |
-| `Hello, sample!` of `lyr new --template s0` | 27,246 | 18,631 | 952 | 3 |
-| `//coda/graph:verify` | | 170,391 | 122,285 | 4 |
+| [example](../../lyren/compiler/examples/example.lyr), which writes a line | 26,450 | 18,501 | 837 | 3 |
+| `Hello, sample!` of `lyr new --template s0` | 27,246 | 18,613 | 914 | 3 |
+| `//coda/graph:verify` | | 170,313 | 122,136 | 4 |
 
 Without the names of functions, which `wasm-tools strip -a` takes away, the first row has
-16,708, 10,069 and 875 bytes. The plain lowerer does not take the last program. Without the
+16,708, 10,061 and 837 bytes. The plain lowerer does not take the last program. Without the
 passes that [keep it short](../graph/webassembly.md#a-program-that-stays-short) and the
 [shorter instructions](../graph/webassembly.md#shorter-instructions) that one has 220,508
 bytes. With an adapter each access compares its address, see

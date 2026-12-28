@@ -407,7 +407,8 @@ Actions and charges add only the WebAssembly sections that a module needs:
 - `read` and `write` import `env.read: () -> i32` and `env.write: (i32) -> ()`
   only when used, shifting every defined function index in calls, tail calls
   and exports by the number of imports. `write` masks its operand to its low
-  byte before calling `env.write`.
+  byte before calling `env.write`. For a WASI Preview 1 command and a component the
+  function behind it stores one byte, so there the operand goes to it as it is.
 - [Imports](imports.md#in-webassembly) from `"wasm"` stand behind these two. The exports of
   such a module keep the rules of a library.
 - What is left of the room is [an input of the functions](webassembly.md#room) that ask

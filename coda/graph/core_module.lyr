@@ -1,7 +1,7 @@
 // A module of Wire v1 as a WebAssembly module: its sections and how they go to the output.
 // `plan` writes all of them into the store but the start data, so a tool knows the size
 // before the first byte goes out. Nothing refuses the module any more after that.
-let env.core.bool.(false, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(bytes, get, size)
@@ -57,6 +57,9 @@ let section_count := 8
 
 // What the outside sees of a module. A component sees only the exports of the text, and
 // one that passes texts the memory as well. Everybody else also gets the reason of a trap.
+//
+// Nobody outside of a component sees the names between its parts. So `read` and `write`
+// come from `e` as `r` and `w` there, and each export has its number as its name.
 let {pub} audience := (
   | host
   | component
@@ -79,7 +82,7 @@ let {pub} plan : bytes -> audience -> u32 -> u32 :=
       |> host_type.types b
       |> table.types b (count + imported);
     let foreign := wasm_types.section b (count + imported + signatures.number b) types;
-    let functions := import_section b count foreign;
+    let functions := import_section b seen_by count foreign;
     let memories  := binary.number b (count + added) functions
       |> indices b 0 count
       |> library.types b 0 imported;
@@ -149,26 +152,35 @@ let single_i32 : bytes -> u32 -> u32 -> u32 :=
     | 0 -> binary.byte b 0 to
     | _ -> binary.byte b 1 to |> binary.byte b 127
 
-let import_section : bytes -> u32 -> u32 -> u32 :=
-  | b count to -> (
+let import_section : bytes -> audience -> u32 -> u32 -> u32 :=
+  | b seen_by count to -> (
     let reads  := setting.has_read  b;
     let writes := setting.has_write b;
     let own    := count + reads + writes;
     let added  := reads + writes + imports.count b;
+    let (from, reader, writer) := match is_inside seen_by with
+      | true  -> ("e", "r", "w")
+      | false -> ("env", "read", "write");
     match added with
       | 0 -> to
       | _ ->
         binary.number b added (setting.checked to)
-          |> maybe_import b reads  "read"  count
-          |> maybe_import b writes "write" (count + reads)
+          |> maybe_import b reads  from reader count
+          |> maybe_import b writes from writer (count + reads)
           |> host_type.entries b own
   )
 
-let maybe_import : bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
-  | b present field type_index to -> match present with
+let is_inside : audience -> bool :=
+  | seen_by -> match seen_by with
+    | host                 -> false
+    | component            -> true
+    | component_with_texts -> true
+
+let maybe_import : bytes -> u32 -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b present from field type_index to -> match present with
       | 0 -> to
       | _ ->
-        name_bytes b "env" to
+        name_bytes b from to
           |> name_bytes b field
           |> binary.byte   b 0
           |> binary.number b (wasm_types.of b type_index)
@@ -247,21 +259,29 @@ let export_section : bytes -> audience -> u32 -> u32 -> u32 :=
       | host                 -> setting.has_spend b
       | component            -> 0
       | component_with_texts -> 0;
-    let entries := shown + has_mem + has_spend;
-    binary.number b entries (setting.checked to)
-      |> export_names b added 0 shown
-      |> maybe_export b has_mem   (memory_name seen_by) 2 0
-      |> maybe_export b has_spend "__coda_trap_code"    3 (setting.has_room b + 1)
+    let entries   := shown + has_mem + has_spend;
+    let functions :=
+      binary.number b entries (setting.checked to)
+        |> export_names b (is_inside seen_by) added 0 shown;
+    match has_mem with
+      | 1 when is_inside seen_by ->
+        setting.checked functions
+          |> short_name    b shown
+          |> binary.byte   b 2
+          |> binary.number b 0
+      | _ ->
+        maybe_export b has_mem "memory" 2 0 functions
+          |> maybe_export b has_spend "__coda_trap_code" 3 (setting.has_room b + 1)
   )
 
-// No function of a component has a capital letter, so this one is free there.
-let {pub} component_memory := "Memory"
-
-let memory_name : audience -> bytes :=
-  | seen_by -> match seen_by with
-    | host                 -> "memory"
-    | component            -> component_memory
-    | component_with_texts -> component_memory
+// The name of export k of a module in a component. The memory stands behind the others.
+let {pub} short_name : bytes -> u32 -> u32 -> u32 :=
+  | b k to -> match k < 64 with
+    | true  -> binary.byte b 1 to |> binary.byte b (k + 48)
+    | false ->
+      binary.byte b 2 to
+        |> binary.byte b (k / 64 + 48)
+        |> binary.byte b (k % 64 + 48)
 
 let maybe_export : bytes -> u32 -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b present name kind index to -> match present with
@@ -289,21 +309,26 @@ let copy_text : bytes -> bytes -> u32 -> u32 -> u32 :=
     | 0 -> to
     | _ -> binary.byte b (get (text, i)) to |> copy_text b text (i + 1)
 
-let export_names : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b added k count to -> match k with
+let export_names : bytes -> bool -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b inside added k count to -> match k with
     | _ when k = count -> to
     | _ -> (
       let n     := names.exported b k;
-      let from  := names.spelling b n;
-      let stop  := text_end b from;
-      let name  := binary.number b (stop - from) (setting.checked to);
+      let name  := setting.checked to |> export_name b inside k (names.spelling b n);
       let index := match library.functions b with
         | 0 -> names.mark b n
         | _ -> added + k;
-      cells.copy b from stop name
-        |> binary.byte   b 0
+      binary.byte b 0 name
         |> binary.number b index
-        |> export_names b added (k + 1) count
+        |> export_names b inside added (k + 1) count
+    )
+
+let export_name : bytes -> bool -> u32 -> u32 -> u32 -> u32 :=
+  | b inside k from to -> match inside with
+    | true  -> short_name b k to
+    | false -> (
+      let stop := text_end b from;
+      binary.number b (stop - from) to |> cells.copy b from stop
     )
 
 let text_end : bytes -> u32 -> u32 :=

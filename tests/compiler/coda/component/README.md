@@ -21,7 +21,7 @@ a line, which starts with `NAME | WORLD | MODULE | EDIT`:
 | --- | --- | --- |
 | [kept.txt](kept.txt) | A second module and its edit | That module has only what has to stay. Both components have the same bytes |
 | [asks.txt](asks.txt) | Names, or `-` | The component imports these and nothing else |
-| [calls.txt](calls.txt) | A request and an answer, as in [host.txt](../graph/README.md) | What the engine of the [Wasm suite](../../wasm/README.md) says to calls of the module inside of the component |
+| [calls.txt](calls.txt) | A request and an answer, as in [host.txt](../graph/README.md) | What the engine of the [Wasm suite](../../wasm/README.md) says to calls of the module inside of the component. The [number](../../../../coda/component/README.md#what-stays) of an export stands for its name |
 | [refused.txt](refused.txt) | An edit of the world, and a line | The tool prints that line and no component |
 | [wrong.txt](wrong.txt) | An edit of the tool | With that mistake the tool fails a line above |
 

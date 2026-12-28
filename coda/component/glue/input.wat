@@ -9,7 +9,7 @@
   (import "x" "m" (memory 1))
   (import "x" "i" (func $open (result i32)))
   (import "x" "r" (func $fill (param i32 i64 i32)))
-  (func (export "read") (result i32)
+  (func (export "r") (result i32)
     (local $at i32)
     (loop $again
       (if (i32.eqz (i32.load offset=20 (i32.const 0)))
