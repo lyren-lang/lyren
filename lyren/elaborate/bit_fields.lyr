@@ -1,0 +1,227 @@
+// Fields that share their bytes, chapter 24. An integer of no whole number of bytes in
+// a packed record takes the next bits after the one before it. A write of such a field
+// reads and writes each byte that has a bit of it. So one computation tells it from its
+// neighbors, and two tasks do not where they share a byte.
+//
+// In a record with such a field each bit has numbers of its own in the table of loans,
+// see spans.lyr, and any other field has those of one byte. Then the bytes of a field
+// follow from its numbers, also for a loan that came with a name. A loan that a task
+// takes grows to them, and what meets it from then on meets the bytes.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let byte_bits := 8
+
+// The numbers of one of the given parts of a type: the first, how many it has and how many
+// all parts have together. The part has to come from these very parts, since a type with
+// an argument makes new ones each time that labeled_parts gives them.
+let part_share : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | e held parts part -> (
+    let tight := shares_bytes e held parts;
+    let first := numbers_before e tight parts part 0;
+    let count := numbers_before e tight parts 0    0;
+    (first, part_width e tight part, count)
+  )
+
+let shares_bytes : bytes -> u32 -> u32 -> bool :=
+  | e held parts -> match placing_code e held = layout_packed with
+    | false -> false
+    | true  -> has_bit_field e parts
+
+let has_bit_field : bytes -> u32 -> bool :=
+  | e part -> match part with
+    | 0 -> false
+    | _ when opposite (elaborate_step e 0) -> true
+    | _ when 0 < tight_width e part        -> true
+    | _                                    -> has_bit_field e (labeled_next e part)
+
+// The bits of a part that shares its bytes, or zero. Whole bytes in the middle of a
+// wide one touch no other field, so one stands for all of them. That keeps the numbers
+// of a record few.
+let tight_width : bytes -> u32 -> u32 :=
+  | e part -> (
+    let width := integer_bits e (resolve e (part_type e part));
+    match width % byte_bits with
+      | 0 -> 0
+      | _ when width < 2 * byte_bits -> width
+      | rest -> byte_bits + rest
+  )
+
+// The width of an integer, also of one that a type of its own or a refinement holds.
+let integer_bits : bytes -> u32 -> u32 :=
+  | e t -> match type_kind e t with
+    | _ when opposite (elaborate_step e 0) -> 0
+    | 6  -> integer_bits e (resolve e (type_second e t))
+    | 66 -> integer_bits e (resolve e (type_first  e t))
+    | _  -> integer_form e t % integer_signed
+
+let part_width : bytes -> bool -> u32 -> u32 :=
+  | e tight part -> match tight with
+    | false -> 1
+    | true  -> match tight_width e part with
+      | 0    -> byte_bits
+      | bits -> bits
+
+// The first number of a part after those that count parts before it have. Only a bit
+// field starts within a byte.
+let part_start : bytes -> bool -> u32 -> u32 -> u32 :=
+  | e tight part count -> match tight with
+    | false -> count
+    | true  -> match part with
+      | 0 -> up_to_byte count
+      | _ -> match tight_width e part with
+        | 0 -> up_to_byte count
+        | _ -> count
+
+let up_to_byte : u32 -> u32 :=
+  | bits -> (bits + byte_bits - 1) / byte_bits * byte_bits
+
+// The first number of the given part, or how many all parts have for zero.
+let numbers_before : bytes -> bool -> u32 -> u32 -> u32 -> u32 :=
+  | e tight from part count -> (
+    let first := part_start e tight from count;
+    match true with
+      | _ when from = part -> first
+      | _ when from = 0    -> first
+      | _ when opposite (elaborate_step e 0) -> first
+      | _ -> numbers_before e tight (labeled_next e from) part
+        (first + part_width e tight from)
+  )
+
+// What a task takes of a place of type ty that a loan has a part of. That is each byte
+// with a bit of the part if it is a bit field, and the part itself otherwise. The walk
+// goes the way of span_of: before the first index the numbers of the elements tell
+// parts apart, and behind it those of the fields.
+let covering_span : bytes -> u32 -> elements -> elements :=
+  | e ty part -> (
+    let elements (first, last, fields) := part;
+    let (found, low, high) := covering_range e ty 0 most_word first last;
+    match has_elements e found with
+      | false -> elements (low, high, fields)
+      | true  -> (
+        let (_, from, to) := covering_range e (type_first e found) 0 65535
+          (fields % 65536) (fields / 65536);
+        elements (first, last, from + to * 65536)
+      )
+  )
+
+let has_elements : bytes -> u32 -> bool :=
+  | e t -> match type_kind e t with
+    | 28 -> true
+    | 30 -> true
+    | 46 -> true
+    | _  -> false
+
+// The same for the numbers from first up to last of a type that has those from low up
+// to high, and the type of the innermost part around them.
+let covering_range : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | e ty low high first last -> (
+    let held  := lent_type e ty;
+    let parts := labeled_parts e held;
+    let tight := shares_bytes e held parts;
+    let each  := match numbers_before e tight parts 0 0 with
+      | 0     -> 0
+      | count -> (high - low) / count;
+    let (part, start) := match each with
+      | 0 -> (0, 0)
+      | _ -> numbered_part e tight parts 0 ((first - low) / each);
+    let end   := start + part_width e tight part;
+    let whole := match tight with
+      | true  -> tight_width e part = 0
+      | false -> true;
+    let inner := low + start * each;
+    let outer := low + end   * each;
+    match true with
+      | _ when part = 0     -> (held, first, last)
+      | _ when outer < last -> (held, first, last)
+      | _ when opposite (elaborate_step e 0) -> (held, first, last)
+      | _ when whole ->
+        covering_range e (part_type e part) inner outer first last
+      | _ -> (
+        let from := start / byte_bits * byte_bits;
+        (held, low + from * each, low + up_to_byte end * each)
+      )
+  )
+
+// The part that has a number, and its first one.
+let numbered_part : bytes -> bool -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e tight part count number -> match part with
+    | 0 -> (0, 0)
+    | _ when opposite (elaborate_step e 0) -> (0, 0)
+    | _ -> (
+      let first := part_start e tight part count;
+      let next  := first + part_width e tight part;
+      match number < next with
+        | true  -> (part, first)
+        | false -> numbered_part e tight (labeled_next e part) next number
+    )
+
+// A future goes to a task, which may run beside anything that comes until its end. The
+// rows of its loans start at base. Each one of a bit field grows to whole bytes and
+// meets the loans before the future as a use of these would.
+let give_to_task : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e base i at -> match i < loan_count e with
+    | false -> 0
+    | true  -> (
+      let _ := match loan_holder e i with
+        | 0 -> give_bit_field e base i at
+        | _ -> 0;
+      give_to_task e base (i + 1) at
+    )
+
+let give_bit_field : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e base i at -> (
+    let name := lent_name (loan_place e i);
+    let part := loan_elements e i;
+    match name - 1 < binding_count e with
+      | false -> 0
+      | true  -> (
+        let wide := covering_span e (binding_type e (name - 1)) part;
+        match same_elements part wide with
+          | true  -> 0
+          | false -> (
+            let _   := store_elements e i wide;
+            let use := match mask_has (loan_flags e i) loan_exclusive with
+              | true  -> claiming
+              | false -> reading;
+            match mask_has (loan_flags e i) loan_doubtful with
+              | false -> meet_loans e base name wide use at
+              | true  -> doubt_loans e base name wide use at
+          )
+      )
+  )
+
+let store_elements : bytes -> u32 -> elements -> u32 :=
+  | e i part -> (
+    let elements (first, last, fields) := part;
+    let row := loan_row i;
+    let _   := store_word e (row + 8)  first;
+    let _   := store_word e (row + 12) last;
+    store_word e (elaborate_fields_base + i * 4) fields
+  )
+
+let same_elements : elements -> elements -> bool :=
+  | left right -> (
+    let elements (first, last, fields) := left;
+    let elements (low, high, others)   := right;
+    match true with
+      | _ when opposite (first = low) -> false
+      | _ when opposite (last = high) -> false
+      | _                             -> fields = others
+  )
+
+// The future only perhaps has the loan. So a loan before it perhaps ends.
+let doubt_loans : bytes -> u32 -> u32 -> elements -> place_use -> u32 -> u32 :=
+  | e i place part use at -> match i with
+      | 0 -> 0
+      | _ when opposite (elaborate_step e at) -> 0
+      | _ -> (
+        let row  := i - 1;
+        let lost := match lent_name (loan_place e row) = place with
+          | true  -> conflicts e row part use
+          | false -> false;
+        match lost with
+          | true  -> loan_conflict e true at
+          | false -> doubt_loans e row place part use at
+      )

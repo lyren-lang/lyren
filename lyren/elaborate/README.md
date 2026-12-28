@@ -207,7 +207,8 @@ start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six of t
     [together.lyr](together.lyr), and [empty_places.lyr](empty_places.lyr) the places
     [without a first value](updates.md#places-without-a-first-value). It writes `(..p, y := e)` out too, see
     [spreads](products.md#spreads). [spans.lyr](spans.lyr) tells the parts of a place
-    apart, for these and for loans of a field.
+    apart, for these and for loans of a field, and [bit_fields.lyr](bit_fields.lyr)
+    those that [share a byte](loans.md#fields-of-one-byte).
 45. [regions.lyr](regions.lyr), [storage.lyr](storage.lyr),
     [writes.lyr](writes.lyr), [arenas.lyr](arenas.lyr), [owners.lyr](owners.lyr),
     [product_regions.lyr](product_regions.lyr)

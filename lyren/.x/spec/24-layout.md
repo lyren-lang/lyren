@@ -148,6 +148,13 @@ A field whose type has the alignment one may still be lent. A bit field has
 no address, so no reference is formed to it and `mem.offset_of` has no answer
 for it.
 
+A read of a bit field reads each byte that has a bit of it, and a write reads and
+writes these bytes. So between two [tasks](29-concurrency.md#workers) fields that share
+a byte are one place: if one task writes to such a field while the other one may use
+another, they [race](22-memory.md#executions), and the program is an error. For one
+task, and for the futures of a `join` or a `race`, neighboring bit fields are places of
+their own.
+
 ## Using proofs in Coda
 
 Keep stored layout separate from register representation. A loop may

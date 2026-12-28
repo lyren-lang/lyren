@@ -258,6 +258,34 @@ for none. A field behind an index is that field of these elements, so `xs[i].x` 
 from the first one and keeps its loan too. See [slices](slices.md). The loans
 that the elements themselves hold are one [part](#parts).
 
+### Fields of one byte
+
+A [bit field](../.x/spec/24-layout.md#explicit-layouts) of a packed record may share a
+byte with its neighbors, and a write of it reads and writes the whole byte. For one
+computation they are still places of their own: after `let f := | () -> (w[0].red := 9);`
+a write of `w[0].green` leaves `f` as it is. A task runs beside others, so what `fork`
+takes of a bit field grows to the bytes with a bit of it:
+
+```lyren
+let x := fork (future (w[0].red   := 9; u32 1))
+
+let y := fork (future (w[0].green := 9; u32 2))
+```
+
+- For `(red : u5, green : u6, blue : u5)` the second write is an ownership error, since
+  `green` starts in the byte of `red`. With `blue` in place of `green` it is none.
+- The scope runs beside its tasks. So before `x.await` a read or a write of
+  `w[0].green` in the scope is an ownership error too. Two reads never meet.
+- A loan from before the fork meets these bytes too, as that of a function that writes
+  `w[0].green` and is called while the task may run.
+- It does not matter how the future came to the loan: from its own body, from a
+  function that it calls or from a future with a name of its own.
+- The futures of a `join` or a `race` run on [one worker](../.x/spec/29-concurrency.md#workers),
+  so there the fields stay apart.
+
+In a record with a bit field each bit has numbers of its own in the table of loans, so
+the bytes follow from the numbers of the loan. See [bit_fields.lyr](bit_fields.lyr).
+
 ## Parts
 
 The components of a product, the fields of a record and what `ok` and `err`
