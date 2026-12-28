@@ -212,7 +212,7 @@ The message of N30 comes from one of three places, and the first that has words 
    itself`, and the error covers the escape as written, `\u{d800}` from its backslash
    to its brace. Behind any other character a backslash mostly stands for one in the
    text, as in a path or a pattern, so `\q` says `No such escape exists. Double the
-   backslash, or write raw before the string`.
+   backslash, or write raw before the string`. An escape of a char has another repair.
 
 Before all three [uneven.lyr](uneven.lyr) looks for a clause around the verdict that has
 another number of inputs than the written type or the clause beside it, since what the
