@@ -161,22 +161,20 @@ not drop the division: `keep 5 0` traps, and without the division it would retur
 
 ### 4.2 Answer
 
-A tool is silent for a valid module. Else it prints one line and stops at the
-first fault, as [main][refusals] defines it: `P3@131` counts bytes of the text, and
-`G2@sum.3.1` names function, block and instruction. A new reason uses the second form.
-The same module always gives the same line. A failure of the tool itself must not look
-like a refusal.
+A tool is silent for a valid module. Else it prints one line and stops at the first fault,
+as the [graph][refusals] defines it: `D3@19` counts bytes of the module, `T5@58` bytes of
+a text, and `G2@sum.3.1` names function, block and instruction. The same module always
+gives the same line. A failure of the tool itself must not look like a refusal.
 
 ### 4.3 Order
 
 The order decides which fault is reported if there are several. Steps 1 to 3 are those
-of main. Steps 4 and 5 and the literals of step 3 are a proposal, and nothing of
-them exists.
+of the graph, and steps 4 and 5 those of [owned memory](../../graph/owned.md).
 
 | Step | Checks | Scope |
 | --- | --- | --- |
-| 1 | Text, words, numbers, lists and limits (P1 to P4, P6 to P9), names used twice (P5) | In the order of the text |
-| 2 | Names without a function (P5) | At the end of the text |
+| 1 | The bytes: header, sections, numbers, tables and limits (D1 to D10). For a text words, numbers, names and lists (T1 to T14) | In the order of the bytes |
+| 2 | Names of functions that a text defines further on (T8) | At the end of the text |
 | 3 | Targets of all edges (G4). Then for each instruction: number of inputs, missing `memory` or `room`, operands from left to right with value and type, cases of a `switch`. Then its literals: order, width, alignment | Function after function, blocks and instructions in order |
 | 4 | Each `state` and `own` exactly once | Once for each function, when all its instructions have types |
 | 5 | Claims about owned memory, in the order of [section 4.4](#44-claims-about-owned-memory) | The same function, blocks and instructions in order |
@@ -399,42 +397,43 @@ correctly needs [evidence of its own](overview.md#6-evidence)
 ## 9. The old codes
 
 The old registry had the codes V100 to V819. None of them is used any more. Each one
-stands in one of the tables below. Ranges have no gaps. P and G are the answers
-of main. Those for forms that main does not have are what its rules suggest.
+stands in one of the tables below. Ranges have no gaps. T is the answer for a
+[text](../../graph/asm.md#answers), D the one for a [module](../../graph/wire.md#answers),
+and G the one for the [graph][refusals] of both.
 
-### 9.1 Covered by a code of main
+### 9.1 Covered by a code of the tools
 
 | Old codes | Subject | Now |
 | --- | --- | --- |
-| V100, V107, V108 | No module, text that ends early or goes on | P1 |
-| V400, V403, V404, V418, V501 | No block, no ending or two, no last edge, another number of operands in a form of fixed length | P1 |
-| V301, V305 | Malformed type | P1, or P8 for an unknown word |
-| V109, V200, V201 | Bytes, characters or length of a name | P2 |
-| V505 | A literal outside its type | P3 |
-| V813 | A number too large | P3. P7 for the number of a value or block |
-| V101, V102 | Another version | P4 |
-| V814 | Unknown extension | P4 for a field, P8 for a form |
-| V202, V203, V205, V207, V208, V211, V213, V511, V519 | A name used twice, without a declaration or of the wrong kind | P5 |
-| V807 to V809 | Too many inputs or results | P6 |
-| V116, V300, V314, V315, V500, V504, V507 | Unknown feature, type, convention, instruction, attribute or predicate | P8 |
-| V212 | Malformed import | P1 or P8, once imports exist |
-| V310, V609, V629 | `state`, `own` or another type that memory cannot hold | P8, since `W` does not list it |
-| V506, V617 | Conversion that does not exist | P8 for an unknown form, G2 for a wrong operand |
-| V117, V801, V803 to V805, V817 | Too large | P9 |
-| V806 | Too many instructions | P9 for cells, G9 for values |
+| V100, V107, V108 | No module, text that ends early or goes on | T3, D1 |
+| V400, V403, V404, V418, V501 | No block, no ending or two, no last edge, another number of operands in a form of fixed length | T3. A module without blocks is D7, and an unknown ending D6 |
+| V301, V305 | Malformed type | T3, or T4 for an unknown word. D8 |
+| V109, V200, V201 | Bytes, characters or length of a name | T3 or T4, D8 |
+| V505 | A literal outside its type | T5 |
+| V813 | A number too large | T5. D3 for its bytes, and D7 for a count |
+| V101, V102 | Another version | T5, D1 |
+| V814 | Unknown extension | T4. D4 for a section, D6 for an operation |
+| V202, V203, V205, V207, V208, V211, V213, V511, V519 | A name used twice, without a declaration or of the wrong kind | T7, T8 or T13. D8, or D10 for an export |
+| V807 to V809 | Too many inputs or results | T14, D7 |
+| V116, V300, V314, V315, V500, V504, V507 | Unknown feature, type, convention, instruction, attribute or predicate | T4, D6 or D8. A feature with a right name is `unsupported feature` |
+| V212 | Malformed import | T4, T5 or T13, D10 |
+| V310, V609, V629 | `state`, `own` or another type that memory cannot hold | T4, D6, since `W` does not list it |
+| V506, V617 | Conversion that does not exist | T4 or D6 for an unknown form, G2 for a wrong operand |
+| V117, V801, V803 to V805, V817 | Too large | D7, or `unsupported size` for a limit of the tool |
+| V806 | Too many instructions | G9, or `unsupported size` |
 | V407, V409 to V411 | Operand without a visible definition | G1 |
 | V413, V415, V416, V502, V508, V509, V513, V515, V602 | Wrong type | G2 |
 | V412, V512 | Wrong number at an edge or a call, also of outcomes | G3 |
 | V419 | Wrong return | G3 for the number, G2 for a type |
-| V600, V601 | A missing `state`, or one too many | P1 in a form of fixed length, else G3 |
+| V600, V601 | A missing `state`, or one too many | T3 in a form of fixed length, else G3 |
 | V402, V406 | Edge to block 0 or to no block | G4 |
-| V417 | Case used twice | G5 |
+| V417 | Case used twice | T10. G5 in a graph that a pass has made |
 | V514 | Tail call with other results | G6 |
 
 ### 9.2 New reasons
 
 These are the reasons of [instructions](instructions.md#9-what-is-refused), which also has
-the codes for owned memory. The others get theirs from upstream.
+the codes for owned memory.
 
 | Old codes | Reason |
 | --- | --- |
@@ -449,7 +448,7 @@ the codes for owned memory. The others get theirs from upstream.
 | V618 | Volatile access outside of a mapping, or of another width |
 | V317, V619 to V621 | An order, type or operation that atomics do not have |
 | V643, V725, V732 | A function that [needs a feature](vectors.md#4-processor-features) is named without its test, or exported |
-| V645 (P14 in main) | A lane or a byte number of a [vector](vectors.md) is too large |
+| V645 (T5, D6) | A lane or a byte number of a [vector](vectors.md) is too large |
 
 ### 9.3 Decided by the lowering
 
@@ -473,7 +472,7 @@ The rules are in [machine](machine.md) and [Wasm](wasm.md).
 | V206, V209, V210, V518, V802, V816 | Globals, their linkage and constant data | No form. Data lives in flat memory |
 | V214, V215, V302 to V304, V309, V313, V516, V517, V810 to V812 | Structs, enums and arrays | One value for each field. The [layout](types.md) belongs to the lowering |
 | V306, V307, V607, V707 | Address spaces | One kind of pointer |
-| V311, V312, V318, V401, V405, V408, V414, V503, V510 | `multi`, `unit`, `never`, trap codes, entry marks, labels, names of values, second list of inputs, result types, `select` | The JSON cannot express the fault, or the form is gone |
+| V311, V312, V318, V401, V405, V408, V414, V503, V510 | `multi`, `unit`, `never`, trap codes, entry marks, labels, names of values, second list of inputs, result types, `select` | The format cannot express the fault, or the form is gone |
 | V616 | Size of a request overflows | A request that is too large takes the second edge of `alloc` |
 | V622 | Certificate for a split | `split` needs none |
 | V316, V624 to V626, V628 | Declared effects, memory profile, `trace` | No effect list. Signature, grants and the [summary](optimization.md) of a function say what it does |

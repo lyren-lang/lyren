@@ -7,25 +7,35 @@ Status: proposed. This page has every instruction that Coda needs for Lyren.
 It replaces chapters 05 to 08, 10 and 36. The forms of step F5 are in
 [vectors](vectors.md).
 
-The column **In** says where a form exists. `main` is [upstream Wire v1][graph], whose text
-decides. F0 to F3 and P2 are steps of the [order of work](overview.md#7-order-of-work). The
-graph package reads the [floats](../../graph/floats.md) without `fma` and `fmuladd` and the
-[references](../../graph/references.md) of P2 and the [atomic forms](../../graph/atomics.md)
-of F3 on flat memory without `min` and `max`. It also reads `spawn` and `join` for
-[threads](../../graph/threads.md), which only the interpreter and programs for macOS on aarch64
-run, in the place of `thread` below. The interpreter runs the others too, and the compilers
-for WebAssembly and WASI and the lowerers for x86-64 and aarch64 translate them. No tool reads the other forms yet and
-upstream answers P8.
+The forms are those of the [Wire v2 text](wire-v2-text.md#7-instructions-and-terminators).
+The column **In** names the step of the [order of work](overview.md#7-order-of-work) that
+brought a form, and `main` stands for those before F0. The [graph package][graph] reads
+them all, apart from these:
+
+| Form | Answer of the tools |
+| --- | --- |
+| `fma` and `fmuladd` | None. Neither the text nor the module has a word for them |
+| `min_u`, `max_u`, `min_s` and `max_s` on flat memory | T4 in a text, D6 in a module. On owned memory they work |
+| `W` = `ptr` | T4, D6 |
+| `vld`, `vst` | `unsupported profile` |
+
+[#5418](https://github.com/ubugeeei-prod/lyren/issues/5418) asks what becomes of them.
+
+What the interpreter, the compilers and the lowerers do with a form stands on its page:
+[floats](../../graph/floats.md), [references](../../graph/references.md),
+[atomic forms](../../graph/atomics.md), [threads](../../graph/threads.md) and
+[owned memory](../../graph/owned.md).
 
 ## 1. Rules for all of them
 
-1. An operand is the number of an earlier value that dominates its use.
-2. The table gives all inputs. Another type is G2. Another number of them is P1, and G3
-   for the inputs of a function or a block.
+1. An operand is an earlier value that dominates its use, or a literal.
+2. The table gives all inputs. Another type is G2. Another number of them is T3 in a
+   text, and G3 for the inputs of a function or a block. In a module the bytes behind an
+   operation are its operands, so a missing one shows as the fault of what follows.
 3. Each input has exactly one answer: the results, or a trap where the table names
    one. A trap comes before any effect of its instruction.
-4. All integers are words without a sign. The suffix `_u` or `_s` says how an
-   operation reads them.
+4. All integers are words without a sign. A `u` or `s` at the end of its name says
+   how an operation reads them.
 5. A value of type `state` or `own` is linear: each path uses it exactly once.
 6. Instructions of sections 2 and 3 can move freely if they cannot trap. Actions of
    section 5 keep their order, and so do calls.
@@ -38,19 +48,19 @@ one type.
 
 | Form | Result | Meaning | Trap | In |
 | --- | --- | --- | --- | --- |
-| `["const","i32",n]` | `i32` | The word n, −2^31 to 2^31 − 1 | | main |
-| `["const","i64",low,high]` | `i64` | The word of two halves | | main |
-| `["add",a,b]` `sub` `mul` | `T` | Modulo the width | | main |
-| `["mul_high_u",a,b]` | `i64` | The upper half of the whole product without a sign | | main |
-| `["div_u",a,b]` `rem_u` | `T` | Quotient and remainder | b is 0 | main |
-| `["div_s",a,b]` `rem_s` | `T` | Toward zero. Minimum by −1 gives the minimum, remainder 0 | b is 0 | main |
-| `["and",a,b]` `or` `xor` | `T` | Each bit | | main |
-| `["shl",a,b]` `shr_u` `shr_s` | `T` | Count b modulo the width. `shr_s` copies the sign | | main |
-| `["eq",a,b]` `ne` `lt_u` `lt_s` | `i32` | 1 or 0 | | main |
-| `["wrap",a]` | `i32` | Low half of an `i64` | | main |
-| `["extend_u",a]` `extend_s` | `i64` | The number of an `i32` | | main |
+| `n:i32` | `i32` | The word n, −2^31 to 2^31 − 1. An operand and no instruction | | main |
+| `n:i64` | `i64` | The word n, −2^63 to 2^63 − 1. An operand too | | main |
+| `a + b` `-` `×` | `T` | Modulo the width | | main |
+| `a mul_high_u b` | `i64` | The upper half of the whole product without a sign | | main |
+| `a ÷u b` `remu` | `T` | Quotient and remainder | b is 0 | main |
+| `a ÷s b` `rems` | `T` | Toward zero. Minimum by −1 gives the minimum, remainder 0 | b is 0 | main |
+| `a & b` `\|` `⊕` | `T` | Each bit | | main |
+| `a ≪ b` `≫u` `≫s` | `T` | Count b modulo the width. `≫s` copies the sign | | main |
+| `a = b` `≠` `<u` `<s` | `i32` | 1 or 0 | | main |
+| `wrap a` | `i32` | Low half of an `i64` | | main |
+| `zext a` `sext a` | `i64` | The number of an `i32` | | main |
 
-Lyren `quot` and `rem` map directly to `div_s` and `rem_s`, while floored `div` and
+Lyren `quot` and `rem` map directly to `÷s` and `rems`, while floored `div` and
 `mod` add the opposite-sign remainder adjustment of [chapter 16](../../../lyren/.x/spec/16-division.md).
 Lyren fails with typed failures (`zero_divisor`, `invalid_shift`, `bounds`,
 `out_of_range`, `oom`) rather than trapping; the lowering
@@ -61,16 +71,16 @@ Lyren program reaches a trap or shift modulo.
 
 | Form | Result | Meaning | Trap | In |
 | --- | --- | --- | --- | --- |
-| `["const","f32",bits]`, `["const","f64",low,high]` | `F` | The float with these 32-bit halves (signed JSON literals −2^31..2^31−1 with the same bit pattern as unsigned `u32`, per P3) | | F1 |
-| `["fadd",a,b]` `fsub` `fmul` `fdiv` | `F` | Exact result rounded once | | F1 |
-| `["fsqrt",a]` | `F` | The same. −0 stays −0 | | F1 |
-| `["fma",a,b,c]` | `F` | a · b + c rounded once | | F1 |
-| `["fmuladd",a,b,c]` | `F` | One or two roundings, chosen by the target (build records the decision). Only for `fast` scopes | | F1 |
-| `["feq",a,b]` `flt` `fle` | `i32` | 1 or 0. 0 if a or b is a NaN. −0 equals 0 | | F1 |
-| `["bits",a]`, `["from_bits",a]` | `T`, `F` | The same bits. 32 with 32, 64 with 64 | | F1 |
-| `["from_u",F,a]` `from_s` | `F` | The nearest float of a word | | F1 |
-| `["widen",a]`, `["narrow",a]` | `f64`, `f32` | Exact, and the nearest float | | F1 |
-| `["to_u",T,a]` `to_s` | `T` | Toward zero | Nonfinite input or rounded integer outside the range of `T` | F1 |
+| `1.5:f32`, `f64#0x7ff8000000000000` | `F` | The float, or the one with these bits. An operand and no instruction | | F1 |
+| `a +. b` `-.` `×.` `÷.` | `F` | Exact result rounded once | | F1 |
+| `√ a` | `F` | The same. −0 stays −0 | | F1 |
+| `fma` of a, b, c | `F` | a · b + c rounded once | | No tool |
+| `fmuladd` of a, b, c | `F` | One or two roundings, chosen by the target (build records the decision). Only for `fast` scopes | | No tool |
+| `a =. b` `<.` `≤.` | `i32` | 1 or 0. 0 if a or b is a NaN. −0 equals 0 | | F1 |
+| `bits a`, `fbits a` | `T`, `F` | The same bits. 32 with 32, 64 with 64 | | F1 |
+| `u2f.F a` `s2f.F a` | `F` | The nearest float of a word | | F1 |
+| `widen a`, `narrow a` | `f64`, `f32` | Exact, and the nearest float | | F1 |
+| `f2u.T a` `f2s.T a` | `T` | Toward zero | Nonfinite input or rounded integer outside the range of `T` | F1 |
 
 Except for [conversion to an integer](extensions.md#f1), rounding is to
 nearest, ties to even. A NaN that an operation produces is the
@@ -84,25 +94,25 @@ end with comparisons or library routines.
 
 | Form | Result | Meaning | Refused | In |
 | --- | --- | --- | --- | --- |
-| `["call","f",a...]` | Results of f | Calls a function of the module or of the import list | Unknown name P5, a function with outcomes G3 | main |
-| `["ref","f"]` | `["fn",[in],[out]]` | A reference to f, never null | Unknown name P5, an import G10 | P2 |
-| `["call_ref",r,a...]` | Results of the type | Calls it | r is no reference G2 | P2 |
+| `@f(a, ...)` | Results of f | Calls a function of the module or of the import list | Nothing has the name (T8, D8), another number of names in front (T12), a function with outcomes G3 | main |
+| `&@f` | `fn(in...) → out` | A reference to f, never null | Nothing has the name (T8, D8), an import G10 | P2 |
+| `(r)(a, ...)` | Results of the type | Calls it | r is no reference G2 | P2 |
 
-A reference comes only from `ref`, so its signature is always right and the call
+A reference comes only from `&@f`, so its signature is always right and the call
 adds no trap of its own. Nothing turns a word into a reference.
 
 A call can [lend a part](memory.md#6-lending-to-a-call) of its `state`.
 
 ### Outcomes
 
-A function can end in several ways with other results. Its `results` are then
-`["or",[type...],[type...]...]`, with two outcomes at least. They count from 0.
+A function can end in several ways with other results. Its results are then
+`(t, ...) | (u, ...)`, with two outcomes at least. They count from 0.
 
-- Every return of it is a `return_as`, which names the outcome.
+- Every return of it names the outcome, as in `← #0 a`.
 - A call of it is the ending [`invoke`](#8-endings). It has one edge for each outcome.
   The edge gives its own operands first and then the results of this outcome, like
   `alloc`.
-- `tail` to it needs the same outcomes in the same order.
+- `⇒` to it needs the same outcomes in the same order.
 
 So `box x` returns a pointer and its `own`, or only the `state` for `fail oom`. No edge
 has to bring an object that does not exist. Failures without an object can stay a tag
@@ -111,61 +121,66 @@ among the results.
 ## 5. Flat memory and other actions
 
 Addresses are `i32` without a sign. All bytes have a value from the start. A module
-without the field `memory` or `room` that one of these needs is G7. A length n is an
-`i32` without a sign. `copy` and `fill` compare the whole range first, so a trap has
+without the line `memory` or `room` that one of these needs is G7. A length n is an
+`i32` without a sign. `mcpy` and `mfill` compare the whole range first, so a trap has
 written nothing. A length of 0 is fine up to the end of the memory and traps behind it.
 The word of an atomic form is an `i32` for `i8`, `i16` and `i32`, and an `i64` for
-`i64`. An `f32` or `f64` goes through `bits` and `from_bits`. `wait` can also give 0
+`i64`. An `f32` or `f64` goes through `bits` and `fbits`. `wait` can also give 0
 without a wake, so the program compares again. [Host](host.md) has start data, imports
 and the rules for threads.
 
 | Form | Result | Meaning | Trap | In |
 | --- | --- | --- | --- | --- |
-| `["load8",a]` `load32` | `i32` | The byte, or four bytes, lowest first | Outside the memory | main |
-| `["store8",a,b]` `store32` | | Writes them | Outside the memory | main |
-| `["load16",a]`, `["load64",a]` | `i32`, `i64` | Two bytes with zeros above, eight bytes | Outside the memory | main |
-| `["store16",a,b]` `store64` | | The low two bytes of an `i32`, an `i64` | Outside the memory | main |
-| `["copy",to,from,n]` | | n bytes as through a buffer | A range leaves the memory | main |
-| `["fill",a,b,n]` | | n times the low byte of b | The range leaves the memory | main |
-| `["atomic_load",W,order,a]` | word | As in [section 7](#7-atomic-volatile-and-device-access) for `W` in `i8`, `i16`, `i32`, `i64` (never `ptr`), like the next three | Outside, or a is no multiple of the width | F3 |
-| `["atomic_store",W,order,a,b]` | | | The same | F3 |
-| `["atomic_rmw",op,W,order,a,b]` | old word | | The same | F3 |
-| `["atomic_cas",W,yes,no,a,b,c]` | old word, `i32` | Writes c and gives 1 if the old word is b | The same | F3 |
-| `["fence",order]` | | All orders but `relaxed` | | F3 |
-| `["thread","f",a]` | `i32` | 1 if a [thread](host.md#4-threads) runs f with `i32` a, 0 if the system refused | | F3 |
-| `["wait",a,b,t]` | `i32` | Atomic load of `i32` at a; sleeps while equal to `i32` b, up to `i64` t nanoseconds (without end if t < 0). 0 after a wake, 1 if `*a != b`, 2 after timeout | Outside, or a is no multiple of 4 | F3 |
-| `["wake",a,n]` | `i32` | Wakes up to unsigned `i32` n threads waiting at a, and gives their number | The same | F3 |
-| `["read"]` | `i32` | Next byte of the input, −1 at its end | | main |
-| `["write",a]` | | Low byte of a to the output | | main |
-| `["check",a]` | | Nothing if a is not 0 | a is 0 | main |
-| `["spend",n]` | | Takes n units of the budget. If they are missing the run is *exhausted*, which is no trap | | main |
-| `["enter",n]`, `["leave",n]` | | Takes and gives back n bytes of the room for frames | Fewer are left | main |
-| `["room"]` | `i32` | Bytes that are left | | main |
+| `ld8 [a]` `ld32` | `i32` | The byte, or four bytes, lowest first | Outside the memory | main |
+| `st8 [a], b` `st32` | | Writes them | Outside the memory | main |
+| `ld16 [a]`, `ld64 [a]` | `i32`, `i64` | Two bytes with zeros above, eight bytes | Outside the memory | main |
+| `st16 [a], b` `st64` | | The low two bytes of an `i32`, an `i64` | Outside the memory | main |
+| `mcpy [to], [from], n` | | n bytes as through a buffer | A range leaves the memory | main |
+| `mfill [a], b, n` | | n times the low byte of b | The range leaves the memory | main |
+| `ald.W.order [a]` | word | As in [section 7](#7-atomic-volatile-and-device-access) for `W` in `i8`, `i16`, `i32`, `i64` (never `ptr`), like the next three | Outside, or a is no multiple of the width | F3 |
+| `ast.W.order [a], b` | | | The same | F3 |
+| `armw.op.W.order [a], b` | old word | op is `xchg` `add` `sub` `and` `or` `xor` | The same | F3 |
+| `acas.W.yes.no [a], b, c` | old word, `i32` | Writes c and gives 1 if the old word is b | The same | F3 |
+| `fence.order` | | All orders but `rlx` | | F3 |
+| `spawn @f(a, ...)` | `i32` | Starts a [thread](host.md#4-threads) that runs f and gives its handle, or 0 if there is no place for one | | F3 |
+| `join h` | | Waits until the thread of the handle h has ended | h is no handle, or was joined before | F3 |
+| `wait [a], b, t` | `i32` | Atomic load of `i32` at a; sleeps while equal to `i32` b, up to `i64` t nanoseconds (without end if t < 0). 0 after a wake, 1 if `*a != b`, 2 after timeout | Outside, or a is no multiple of 4 | F3 |
+| `wake [a], n` | `i32` | Wakes up to unsigned `i32` n threads waiting at a, and gives their number | The same | F3 |
+| `read` | `i32` | Next byte of the input, −1 at its end | | main |
+| `write a` | | Low byte of a to the output | | main |
+| `chk a` | | Nothing if a is not 0 | a is 0 | main |
+| `spend n` | | Takes n units of the budget. If they are missing the run is *exhausted*, which is no trap | | main |
+| `enter n`, `leave n` | | Takes and gives back n bytes of the room for frames | Fewer are left | main |
+| `room` | `i32` | Bytes that are left | | main |
+
+[`send` and `stop`](../../graph/README.md#actions) are not in this table, since the
+[imports](host.md#3-imports-and-exports) can say the same.
 
 ## 6. Owned memory
 
 A separate space of objects. [Memory](memory.md) explains it.
-Nothing here traps except the flat side of `copy_in` and `copy_out`: whatever is not
+Nothing here traps except the flat side of `cpy_in` and `cpy_out`: whatever is not
 proved is refused, and data without a proof lives in flat memory.
 
 | Form | Result | Meaning | Needs from s | In |
 | --- | --- | --- | --- | --- |
-| `["slot",size,align,s]` | `ptr` `own` `state` | An object in the frame, bytes without a value | | F2 |
-| `["free",p,o,s]` | `state` | Ends the object of o. p is the pointer that came with o | All grants of the object | F2 |
-| `["offset",p,n]` | `ptr` | p plus `i64` n modulo the target pointer width (2^64 native, 2^32 Wasm/board), same object, no check | | F2 |
-| `["address",p]` | `i64` | The address. Nothing leads back | | F2 |
-| `["load_at",W,align,p,s]` | word, `state` | Reads. `i8` and `i16` give an `i32` with zeros above | `r`, bytes with values | F2 |
-| `["store_at",W,align,p,a,s]` | `state` | Writes the low bits of a (`i32` for `i8`/`i16`/`i32`). The bytes have values now | `w` | F2 |
-| `["copy_at",to,from,n,s]` | `state` | `i64` n bytes as through a buffer, so an overlap is harmless | `r` and `w` | F2 |
-| `["fill_at",p,a,n,s]` | `state` | `i64` n times the low byte of `i32` a | `w` | F2 |
-| `["copy_in",a,p,n,s]` | `state` | `i64` n bytes from p to flat `i32` a; checks `(u64)a + n <= flat_bytes` | `r`, bytes with values | F2 |
-| `["copy_out",p,a,n,s]` | `state` | `i64` n bytes from flat `i32` a to p; checks `(u64)a + n <= flat_bytes` | `w` | F2 |
-| `["split",s,p,n]` | `state` `state` | The grants for `i64` n bytes from p on, and the rest | Those bytes | F2 |
-| `["merge",s,t]` | `state` | The union | No overlap | F2 |
+| `slot size@align, s` | `ptr` `own` `state` | An object in the frame, bytes without a value | | F2 |
+| `free p, o, s` | `state` | Ends the object of o. p is the pointer that came with o | All grants of the object | F2 |
+| `off p, n` | `ptr` | p plus `i64` n modulo the target pointer width (2^64 native, 2^32 Wasm/board), same object, no check | | F2 |
+| `addr p` | `i64` | The address. Nothing leads back | | F2 |
+| `ld.W@align [p], s` | word, `state` | Reads. `i8` and `i16` give an `i32` with zeros above | `r`, bytes with values | F2 |
+| `st.W@align [p], a, s` | `state` | Writes the low bits of a (`i32` for `i8`/`i16`/`i32`). The bytes have values now | `w` | F2 |
+| `cpy_at [to], [from], n, s` | `state` | `i64` n bytes as through a buffer, so an overlap is harmless | `r` and `w` | F2 |
+| `fill_at [p], a, n, s` | `state` | `i64` n times the low byte of `i32` a | `w` | F2 |
+| `cpy_in [a], [p], n, s` | `state` | `i64` n bytes from p to flat `i32` a; checks `(u64)a + n <= flat_bytes` | `r`, bytes with values | F2 |
+| `cpy_out [p], [a], n, s` | `state` | `i64` n bytes from flat `i32` a to p; checks `(u64)a + n <= flat_bytes` | `w` | F2 |
+| `split s, p, n` | `state` `state` | The grants for `i64` n bytes from p on, and the rest | Those bytes | F2 |
+| `merge s, t` | `state` | The union | No overlap | F2 |
 
 `W` in step F2 is `i8`, `i16`, `i32`, `i64`, `f32`, or `f64`, and with the vectors of F5
-also `v128` (`W = "ptr"` waits for step F4 shapes so pointer provenance and target-dependent pointer width are verified
-soundly; see [memory](memory.md#9-pointers-in-memory)). `size` and `align` are
+also `v128`. `W` = `ptr` waits for step F4 shapes, so that pointer provenance and a pointer
+width that depends on the target are verified soundly, see
+[memory](memory.md#9-pointers-in-memory). `size` and `align` are
 literals, and `align` is a power of two. The `own` of a `slot` stays in its function.
 `free` refuses an object that an import has to end.
 `alloc` can fail and is therefore an [ending](#8-endings).
@@ -178,21 +193,21 @@ bound are in [memory](memory.md#how-a-bound-is-shown).
 
 | Form | Result | Meaning | Orders | In |
 | --- | --- | --- | --- | --- |
-| `["atomic_load_at",W,order,p,s]` | word, `state` | | `relaxed` `acquire` `seq_cst` | F3 |
-| `["atomic_store_at",W,order,p,a,s]` | `state` | | `relaxed` `release` `seq_cst` | F3 |
-| `["atomic_rmw_at",op,W,order,p,a,s]` | old word, `state` | op is `xchg` `add` `sub` `and` `or` `xor` `min_u` `max_u` `min_s` `max_s` | all five | F3 |
-| `["atomic_cas_at",W,yes,no,p,a,b,s]` | old word, `i32`, `state` | Writes b and gives 1 if the old word is a. Else only reads and gives 0 | Pairs below | F3 |
-| `["share",s]`, `["unshare",s]` | `state` | Makes the grants of s shared, and exclusive again | | F3 |
-| `["volatile_load",W,p,s]` | word, `state` | Observable, in order, never joined or dropped | none | F3 |
-| `["volatile_store",W,p,a,s]` | `state` | The same | none | F3 |
+| `ald_at.W.order [p], s` | word, `state` | | `rlx` `acq` `sc` | F3 |
+| `ast_at.W.order [p], a, s` | `state` | | `rlx` `rel` `sc` | F3 |
+| `armw_at.op.W.order [p], a, s` | old word, `state` | op is `xchg` `add` `sub` `and` `or` `xor` `min_u` `max_u` `min_s` `max_s` | all five | F3 |
+| `acas_at.W.yes.no [p], a, b, s` | old word, `i32`, `state` | Writes b and gives 1 if the old word is a. Else only reads and gives 0 | Pairs below | F3 |
+| `share s`, `unshare s` | `state` | Makes the grants of s shared, and exclusive again | | F3 |
+| `vld.W [p], s` | word, `state` | Observable, in order, never joined or dropped | none | No tool |
+| `vst.W [p], a, s` | `state` | The same | none | No tool |
 
-- The five orders are `relaxed`, `acquire`, `release`, `acq_rel` and `seq_cst`. What
-  they mean is the [memory model of Lyren][l22].
-- An atomic `W` is `i8`, `i16`, `i32`, or `i64` (aligned to its size); `W = "ptr"` on
-  owned atomics waits for step F4 shapes alongside `load_at`/`store_at` (and is never
+- The five orders are `rlx`, `acq`, `rel`, `ar` and `sc`: relaxed, acquire, release, both
+  of them, and one order for all threads. What they mean is the [memory model of Lyren][l22].
+- An atomic `W` is `i8`, `i16`, `i32`, or `i64` (aligned to its size); `W` = `ptr` on
+  owned atomics waits for step F4 shapes alongside `ld`/`st` (and is never
   allowed on flat-memory atomics). A narrow result has zeros above.
-- `no` is the order after a failure: `relaxed` always, `acquire` if `yes` is
-  `acquire`, `acq_rel` or `seq_cst`, and `seq_cst` only with `seq_cst`.
+- `no` is the order after a failure: `rlx` always, `acq` if `yes` is `acq`, `ar` or
+  `sc`, and `sc` only with `sc`.
 - A compare-and-swap never fails for equal words. It does not notice a word that was
   changed and changed back. For `i8` and `i16` only the low bits of a and b count.
 - `fence` is an action and needs no `state`. No access to either memory moves across it.
@@ -206,26 +221,34 @@ bound are in [memory](memory.md#how-a-bound-is-shown).
 
 | Form | Meaning | Refused | In |
 | --- | --- | --- | --- |
-| `["return",a...]` | Leaves with the results | | main |
-| `["return_as",k,a...]` | Leaves with outcome k | No such outcome, or a function without outcomes, G3 | F2 |
-| `["jump",[block,a...]]` | Continues there. All operands are read before an input is set | No such block, or block 0, G4 | main |
-| `["switch",a,[[n,block,a...]...],[block,a...]]` | The edge whose n is the `i32` a, else the last | Cases do not ascend G5 | main |
-| `["tail","f",a...]` | Calls f in the same frame, always | Other results G6 | main |
-| `["tail_ref",r,a...]` | The same through a reference | Other results G6 | P2 |
-| `["alloc",n,align,s,[ok,a...],[none,a...]]` | Asks for n bytes. The first edge adds `ptr`, `own`, `state` behind its operands, the second `state`. An object of 0 bytes is allowed. A request above 2^63 − 1 bytes takes the second edge | | F2 |
-| `["invoke","f",[a...],[block,a...]...]` | Calls f and continues at the edge of its [outcome](#outcomes) | Another number of edges, or f has no outcomes, G3 | F2 |
-| `["invoke_ref",r,[a...],[block,a...]...]` | The same through a reference | The same | F2 |
-| `["trap"]` | Stops the run | | main |
+| `← a, ...` | Leaves with the results | Another number of them G3 | main |
+| `← #k a, ...` | Leaves with outcome k | No such outcome, or a function without outcomes, G3 | F2 |
+| `→ ^block(a, ...)` | Continues there. All operands are read before an input is set | No such block (T8, G4), or block 0, G4 | main |
+| `? a { n ↦ ^block(a, ...), ..., _ ↦ ^block(a, ...) }` | The edge whose n is the `i32` a, else the last | Cases do not ascend: T10. A module has the steps between them, so D5 if one leads past 2^31 − 1. G5 in a graph that a pass has made | main |
+| `⇒ @f(a, ...)` | Calls f in the same frame, always | Other results or an import G6 | main |
+| `⇒ (r)(a, ...)` | The same through a reference | Other results G6 | P2 |
+| `alloc n@align, s { ok ↦ ^block(a, ...), err ↦ ^block(a, ...) }` | Asks for n bytes. The first edge adds `ptr`, `own`, `state` behind its operands, the second `state`. An object of 0 bytes is allowed. A request above 2^63 − 1 bytes takes the second edge | | F2 |
+| `invoke @f(a, ...) { 0 ↦ ^block(a, ...), ... }` | Calls f and continues at the edge of its [outcome](#outcomes) | Another number of edges, or f has no outcomes, G3 | F2 |
+| `invoke (r)(a, ...) { ... }` | The same through a reference | The same | F2 |
+| `⊥` | Stops the run | | main |
 
-A branch is a `switch` with one case. Different edges are different paths, so
-each of them passes the `state` on.
+A branch is a `?` with one case. The tables below call it `switch`. Different edges are
+different paths, so each of them passes the `state` on.
 
 ## 9. What is refused
 
-The codes P1 to P9 and G1 to G7 and G9 (`G8` is unused) are [upstream's][refusals]. The new
-forms need these reasons besides. Those of owned memory have the codes of the
-[verifier](../../graph/owned.md#rules-of-ownership), in both formats and with the same
-place, as in `F12@get.0.1`. The last column is the number of the old registry.
+A tool answers with one line. The first letter says who found the fault:
+
+| Code | Fault of | Table |
+| --- | --- | --- |
+| T1 to T14, as `T5@58` | The text, at a byte of it | [Assembler](../../graph/asm.md#answers) |
+| D1 to D10, as `D3@19` | The bytes of a module, at one of them | [Reader](../../graph/wire.md#answers) |
+| G1 to G7 and G9 to G16, as `G2@sum.3.1` | The graph, at a function, a block and an instruction | [Graph][refusals] |
+| F3 to F16, as `F12@get.0.1` | Owned memory, at the same kind of place | [Verifier](../../graph/owned.md#rules-of-ownership) |
+
+A text and a module get the same G and F codes, since the assembler asks the verifier
+before it writes. Lines that begin with `unsupported` are no verdict about the module.
+These are the reasons for owned memory. The last column is the number of the old registry.
 
 | Reason | Code | Old code |
 | --- | --- | --- |
@@ -242,11 +265,13 @@ place, as in `F12@get.0.1`. The last column is the number of the old registry.
 | to a living object | F13 | V613 |
 | `free`, or a call of an import with an `own`, without grants to write the whole object. `free` with a pointer that is not the one of its `own`, or for an object of an import | F15 | V615 |
 | The `own` of a `slot` leaves its function | F16 | |
-| Volatile access outside of a declared mapping, or of another width | | V618 |
-| An order, type or operation that section 7 does not list | | V619, V620, V621 |
+| Volatile access outside of a declared mapping, or of another width | None yet. Every volatile access is `unsupported profile` | V618 |
+| An order that section 7 does not list for the form | G11 | V619 |
+| A type or an operation that it does not list | T4, D6 | V620, V621 |
 
-A place in a list that is no pointer or no word is G2, and one that does not exist or is
-not allowed there is G1. A second `free` needs no reason of its own, since `own` is linear.
+A place in a list that is no pointer or no word is G2. One that does not exist is T8 in a
+text and D8 or G1 in a module. A second `free` needs no reason of its own, since `own` is
+linear.
 
 ## 10. What has no instruction
 
@@ -256,31 +281,31 @@ have been compared with the definition in the upstream interpreter.
 
 | Old instruction | Written as |
 | --- | --- |
-| `udiv` `urem` `sdiv` `srem`, `lshr` `ashr` | `div_u` `rem_u` `div_s` `rem_s`, `shr_u` `shr_s` |
-| `icmp` with `eq` `ne` `ult` `slt` | `eq` `ne` `lt_u` `lt_s`. Pointers are compared by `address` |
+| `udiv` `urem` `sdiv` `srem`, `lshr` `ashr` | `÷u` `remu` `÷s` `rems`, `≫u` `≫s` |
+| `icmp` with `eq` `ne` `ult` `slt` | `=` `≠` `<u` `<s`. Pointers are compared by `addr` |
 | `not`, `icmp` with `ule` `sle` `ugt` `uge` `sgt` `sge` | Recipes |
 | `select`, `umin` `umax` `smin` `smax` | A `switch` with both edges to one block |
 | `rotl` `rotr`, `bswap` | Recipes |
 | `uadd_with_overflow` `usub_with_overflow` `umul_with_overflow` `sadd_with_overflow` `ssub_with_overflow` `smul_with_overflow` | The operation and a recipe |
 | `ctlz` `cttz` `ctpop` `bitreverse` | Shifts and masks. See [open points](#12-open-points) |
-| `trunc` `zext` `sext`, `bitcast` | `wrap`, `extend_u`, `extend_s`, masks. `bits` and `from_bits` |
-| `fneg` `fabs` `copysign` | `xor`, `and`, `or` on the bits |
-| `fcmp`, 14 predicates | `feq`, `flt`, `fle` with operands swapped or the result inverted |
+| `trunc` `zext` `sext`, `bitcast` | `wrap`, `zext`, `sext`, masks. `bits` and `fbits` |
+| `fneg` `fabs` `copysign` | `⊕`, `&`, `\|` on the bits |
+| `fcmp`, 14 predicates | `=.`, `<.`, `≤.` with operands swapped or the result inverted |
 | `frem` `fceil` `ffloor` `ftrunc` `froundeven` | Library code |
-| `fptrunc` `fpext` `fptoui` `fptosi` `uitofp` `sitofp` | `narrow` `widen` `to_u` `to_s` `from_u` `from_s` |
+| `fptrunc` `fpext` `fptoui` `fptosi` `uitofp` `sitofp` | `narrow` `widen` `f2u` `f2s` `u2f` `s2f` |
 | `struct_make` `struct_extract` `struct_insert`, `array_make` `array_extract` `array_insert` | One value for each field |
 | `enum_make` `enum_tag` `enum_payload` | A tag and the payload words. A `switch` on the tag |
-| `addr_of` | `ref` for a function. An address in flat memory for data |
-| `ptr_add` `ptr_sub`, `ptr_diff`, `ptrtoint` | `offset`, `address` and `sub` |
+| `addr_of` | `&@f` for a function. An address in flat memory for data |
+| `ptr_add` `ptr_sub`, `ptr_diff`, `ptrtoint` | `off`, `addr` and `-` |
 | `inttoptr`, `addrspacecast` | Nothing. There is one kind of pointer and no way from a word to it |
 | `alloc` of kind heap, stack, arena | `alloc`, `slot`, library code over one large object |
-| `load` `store` `copy` `fill` `cmpxchg` | `load_at` `store_at` `copy_at` `fill_at` `atomic_cas_at`, or the forms for flat memory |
+| `load` `store` `copy` `fill` `cmpxchg` | `ld` `st` `cpy_at` `fill_at` `acas_at`, or the forms for flat memory |
 | `cert_disjoint` `state_split` `state_merge` | `split`, `merge` |
 | `state_split_sync` | `share`, with a declared [protocol](memory.md#protocols) |
 | `trace` | `write`, or a foreign call |
-| `call_indirect` `tailcall` `tailcall_indirect` | `call_ref` `tail` `tail_ref` |
-| `br` `jmp` | `switch` `jump` |
-| `unreachable`, `diverge` | `trap`, a block that jumps to itself |
+| `call_indirect` `tailcall` `tailcall_indirect` | `(r)(a)` `⇒ @f(a)` `⇒ (r)(a)` |
+| `br` `jmp` | `?` `→` |
+| `unreachable`, `diverge` | `⊥`, a block that jumps to itself |
 
 ### Recipes
 
@@ -312,7 +337,7 @@ Instructions 102 to 229 of the old registry belong to
 | `handler_*`, `perform`, `resume`, `abort` | Direct calls, references, state machines |
 | `fail`, `try` | A tag in the results and a `switch`, or an outcome |
 | `region_*` | `split` and `merge` |
-| `feature_test` | [`feature`](vectors.md#4-processor-features) and a `switch` |
+| `feature_test` | [`cpu`](vectors.md#4-processor-features) and a `switch` |
 | `v_*`, `mask_*` | [Vectors](vectors.md) |
 | `dynamic_*` | Later: dynamic linking |
 | `gc_*`; `throw`, `try_exc`, `landingpad`, `exception_tag` `exception_payload`, `resume_unwind` | Not used |
@@ -320,16 +345,17 @@ Instructions 102 to 229 of the old registry belong to
 ## 11. Traps
 
 A run has one kind of trap. Its reason is a diagnostic that no program can read.
-All sources are in the tables above:
+All sources are in the tables above. The numbers in this section are those of the old
+registry, not codes of the assembler:
 
 | Source | Old code |
 | --- | --- |
 | Division by zero | T1 |
-| Flat access, `copy`, `fill`, `copy_in`/`copy_out`, `flat` import range, or `wait`/`wake` outside memory; atomic or `wait`/`wake` at an unaligned address; `args_copy`/`environment_copy` with wrong size | T4 |
-| `to_u`, `to_s` | T13 |
+| Flat access, `mcpy`, `mfill`, `cpy_in`/`cpy_out`, `flat` import range, or `wait`/`wake` outside memory; atomic or `wait`/`wake` at an unaligned address; `args_copy`/`environment_copy` with wrong size | T4 |
+| `f2u`, `f2s` | T13 |
 | Fault of a device | T16 |
 | `enter` with too little room | T19 |
-| `check` of 0, and the ending `trap` | T0, T22 |
+| `chk` of 0, and the ending `⊥` | T0, T22 |
 | A trap in a foreign function | T17 |
 
 The other old codes have no place any more.

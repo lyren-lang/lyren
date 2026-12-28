@@ -6,18 +6,21 @@
 Status: proposed. This page says what a module can hold besides its instructions. It
 replaces chapters 02, 03, 04 and 17 and section 12 of the registry.
 
-The column **In** is that of the [instructions](instructions.md): `main` is
-[upstream Wire v1][graph], whose text decides, and F0 to F3 and P2 are steps of the
-[order of work](overview.md). No tool reads anything here that is not in `main`.
+The column **In** is that of the [instructions](instructions.md): `main` stands for what was
+there before F0, and F0 to F5 and P2 are steps of the [order of work](overview.md). The
+[graph package][graph] reads all of it but the [device mappings](#22-device-mappings), and
+the signature of C behind an export.
 
 ## 1. Rules for all of them
 
-1. The format is the JSON of main ([ADR-069](decisions.md#adr-069)). An addition is a
-   type, an instruction, an ending or a module field of that JSON.
-2. A reader that does not know a form refuses the module. In main an unknown field is
-   P4, and an unknown type, instruction or ending is P8.
-3. A type is written out wherever it is used. There are no type names. Two types are
-   equal if they have the same form with equal parts. There is no subtype and no
+1. A module is [Wire v2](wire-v2-binary.md), and the pages show its
+   [text](wire-v2-text.md). An addition is a type, an instruction, an ending or a section.
+2. A reader that does not know a form refuses the module. An unknown word is T4 in a text.
+   In a module an unknown operation is D6, an unknown type D8, an unknown section D4 and an
+   unknown bit of the profile D1. For a form that the format has and a tool does not, the
+   answer begins with `unsupported`.
+3. A type has no name of its own. A module writes each one once and uses its number, as a
+   text can with `#k`. Two types are equal if they have the same form with equal parts. There is no subtype and no
    silent conversion.
 4. The verifier sees words, floats, pointers, tokens and references. Records, sums,
    arrays and strings are the business of the front end, which writes their fields as
@@ -25,23 +28,24 @@ The column **In** is that of the [instructions](instructions.md): `main` is
 5. A module says nothing about its target, its features, its name or its debug
    information. A lowering gets the target beside the module.
 
-## 2. Fields of a module
+## 2. Parts of a module
 
-| Field | Contents | In |
+| Part | Contents | In |
 | --- | --- | --- |
-| `version` | 1. Upstream gives out the numbers | main |
+| `coda 2` | The version. A module of bytes has it in its [header](wire-v2-binary.md) | main |
 | `memory` | Pages of flat memory. Only for a module that loads or stores | main |
 | `room` | Bytes for frames. Only with `enter`, `leave` or `room` | main |
-| `exports` | Names of functions of the module | main |
-| `functions` | Functions with `name`, `results` and `blocks` | main |
-| `args`, `body`, `end` of a block | Types of its inputs, instructions, ending | main |
-| `data`, `imports`, the C signature of an export | [Host](host.md) | F0 |
-| `needs` of a function | [Features of the processor](vectors.md#4-processor-features) | F5 |
-| Device mappings | [Section 2.2](#22-device-mappings) | F3 |
+| `export` | Names of functions of the module | main |
+| `@name(inputs) → results { ... }` | A function with its blocks | main |
+| `^id(inputs):` | A block: its inputs, then instructions and one ending | main |
+| `data`, `imp`, the C signature of an export | [Host](host.md) | F0 |
+| `!need(...)` of a function | [Features of the processor](vectors.md#4-processor-features) | F5 |
+| `shape` | [Trees](wire-v2-records.md#shapes) | F4 |
+| `map`, `proto` | Device mappings of [section 2.2](#22-device-mappings), and [protocols](memory.md#protocols) | F3 |
 
-The [form in main][form] fixes the order of the fields and the rule for names. The
-JSON of device mappings is open. A module without a form that needs a field leaves it
-out, as it does with `memory` and `room`.
+The [notation](wire-v2-text.md#5-module-declarations) fixes the order of the lines and the
+rule for names. A module without a form that needs a line leaves it out, as with `memory`
+and `room`.
 
 ### 2.1 Imports and exports
 
@@ -58,11 +62,12 @@ With step F2 a boundary can also have `ptr`, `own` and `state`, see
 
 A mapping gives a range of device registers to the volatile accesses. It has a fixed
 address, a size and the widths that an access may have. An access outside of a mapping
-or of another width is refused.
+or of another width is refused. The [records](wire-v2-records.md#other-sections) have a form
+for mappings. No tool reads it, and a text with `map` or `proto` is `unsupported profile`.
 
-### 2.3 What is no field
+### 2.3 What has no form
 
-These declarations of the old chapters have no field.
+These declarations of the old chapters have no form.
 
 | Old declaration | Now |
 | --- | --- |
@@ -71,7 +76,7 @@ These declarations of the old chapters have no field.
 | Memory profile | Each atomic instruction has its order, each grant says if it is shared, and a mapping admits volatile access |
 | Address spaces | Flat memory and owned memory. Only `copy_in` and `copy_out` move bytes between them |
 | Type alias | The type itself |
-| Global, constant expression | Bytes of flat memory at an address that the producer chose. The field [`data`](host.md#12-data) has the start values |
+| Global, constant expression | Bytes of flat memory at an address that the producer chose. [`data`](host.md#12-data) has the start values |
 | Constant global | The same. No form makes flat memory read-only |
 | Linkage, visibility | A function is private unless it is exported. No form makes a symbol weak or hidden |
 | Sync declaration | A declared protocol, see [memory](memory.md) |
@@ -85,23 +90,23 @@ These declarations of the old chapters have no field.
 
 | Type | Values | Linear | At run time | In |
 | --- | --- | --- | --- | --- |
-| `"i32"`, `"i64"` | All words of 32 or 64 bits, without a sign | No | The word | main |
-| `"f32"`, `"f64"` | All bit patterns of binary32 and binary64, every NaN included | No | The float | F1 |
-| `"v128"` | 128 bits, read as [lanes](vectors.md) | No | A vector register | main |
-| `["fn",[in...],[out...]]` | References to functions with these inputs and results. Never null | No | A code address | P2 |
-| `"ptr"`, `["ptr",align]` | An address and the object that it came from. The address is a multiple of `align`, which is 1 if it is not written | No | The address, 64 bits on a 64-bit target | F2 |
-| `"own"`, `["own",p,size,by]` | The duty to end one object | Yes | Nothing | F2 |
-| `"state"`, `["state",grant...]` | A set of grants | Yes | Nothing | F2 |
+| `i32`, `i64` | All words of 32 or 64 bits, without a sign | No | The word | main |
+| `f32`, `f64` | All bit patterns of binary32 and binary64, every NaN included | No | The float | F1 |
+| `v128` | 128 bits, read as [lanes](vectors.md) | No | A vector register | main |
+| `fn(in, ...) → out` | References to functions with these inputs and results. Never null | No | A code address | P2 |
+| `ptr`, `ptr(align)` | An address and the object that it came from. The address is a multiple of `align`, which is 1 if it is not written | No | The address, 64 bits on a 64-bit target | F2 |
+| `own`, `own(p, size, by)` | The duty to end one object | Yes | Nothing | F2 |
+| `state`, `state[grant, ...]` | A set of grants | Yes | Nothing | F2 |
 
 - Each type can stand in every list of types: inputs and results of functions, inputs of
   blocks and the two lists of `fn`. A list can be empty.
 - In place of one list of results a function, an import or a `fn` can have several
-  [outcomes](instructions.md#outcomes): `["or",[type...],[type...]...]`.
-- `const` makes only words and floats. A reference comes from `ref`, a pointer and its
+  [outcomes](instructions.md#outcomes): `(t, ...) | (u, ...)`.
+- A literal makes only words, floats and vectors. A reference comes from `&@f`, a pointer and its
   `own` from `alloc` or `slot`. A `state` comes from the caller or from an instruction
   that returns one.
 - `ptr` gives no permission. It has no null and says nothing about the type of the data.
-  Pointers are compared through `address`.
+  Pointers are compared through `addr`.
 - A reference is not a word. It cannot be compared or computed with.
 - `own` and `state` are never stored, neither in flat nor in owned memory.
 - A function can have several inputs and results of type `state`, at any place. The old
@@ -111,32 +116,31 @@ These declarations of the old chapters have no field.
 
 ### 3.1 Grants in a type
 
-A grant in a type is `[p,from,to,mode]`. It speaks about the bytes from `p` + `from` up
+A grant in a type is `p: from..to mode`. It speaks about the bytes from `p` + `from` up
 to `p` + `to`, without the last one.
 
 | Part | Is |
 | --- | --- |
 | `p` | The place of a pointer |
-| `from`, `to` | Amounts of bytes. A literal from 0 to 2147483647, or `["at",place,s]`: the word at that place, without a sign, times the literal s. The product is exact, and s is at least 1 |
-| `mode` | `"r"` to read, `"rw"` to read and write, both on bytes with values. `"w"` to write bytes that have no value yet. `"shared.r"` and `"shared.rw"` for [atomic access](memory.md#7-sharing-and-atomic-access) alone |
+| `from`, `to` | Amounts of bytes. A literal from 0 to 2147483647, or `place × s`: the word at that place, without a sign, times the literal s. The product is exact, and s is at least 1 |
+| `mode` | `r` to read, `rw` to read and write, both on bytes with values. `w` to write bytes that have no value yet. `shared.r` and `shared.rw` for [atomic access](memory.md#7-sharing-and-atomic-access) alone |
 
 | Place | Is | Allowed in |
 | --- | --- | --- |
-| `k` | Number k of the same list, from 0 on | Every list |
-| `["in",k]` | Input k of the function | Its results |
-| `["val",v]` | Value v of the function, which has to be visible in the block without being its input | Inputs of a block other than 0 |
+| `%k` in a signature | Number k of the same list, from 0 on | Every list |
+| `in(%k)` | Input k of the function | Its results |
+| `%v` in the inputs of a block | One of these inputs, or a value v of the function, which has to be visible in the block | Inputs of a block other than 0 |
 
 These inputs are a pointer to words of 8 bytes, their number, and the right to read and
-write all of them. The result gives the right back for the pointer that came in. In
-[Wire v2 text](wire-v2-text.md#6-types) `["in",k]` is `in(%k)`:
+write all of them. The result gives the right back for the pointer that came in:
 
 ```text
 (%0: ptr(8), %1: i64, %2: state[%0: 0..%1 × 8 rw]) → state[in(%0): 0..in(%1) × 8 rw]
 ```
 
 An `own` has `p` and `size` with the same meaning. The object begins at `p` and has
-`size` bytes. `by` says what ends it: `"alloc"` stands for `free`, and the name of an
-import for a call of that import. Inputs of blocks also know `"slot"`.
+`size` bytes. `by` says what ends it: `alloc` stands for `free`, and the name of an
+import for a call of that import. Inputs of blocks also know `slot`.
 
 - Whoever passes a value of such a type has to show what the type says: `from` is at
   most `to`, `to` is at most 2^63 − 1, and the address is aligned. Whoever receives it
@@ -144,7 +148,7 @@ import for a call of that import. Inputs of blocks also know `"slot"`.
 - In a function type an `own` always has its three parts. A `state` without a list
   names no grants. As an input of another block a plain `own` or `state` is what the
   edges bring, provided at least one edge reaches the block; every incoming edge for a
-  plain `own` must agree on `by` (`"slot"`, `"alloc"`, or the same import name), pointer
+  plain `own` must agree on `by` (`slot`, `alloc`, or the same import name), pointer
   correspondence, and `size`.
 
 What a grant permits and how it changes is written in [memory](memory.md).
@@ -163,8 +167,8 @@ What a grant permits and how it changes is written in [memory](memory.md).
 | `slice`, `span` and their `mut` forms | An address and a length. The grant says if it may be written |
 | `owned_span`, `vec` | An address, a length, a capacity and an `own` |
 | `unit` | No value |
-| `never` | No value. The path ends in `trap`, or never ends |
-| `multi` | The list `results`. It was never a type |
+| `never` | No value. The path ends in `⊥`, or never ends |
+| `multi` | The list of results. It was never a type |
 | `cert`, `region` | The forms `split` and `merge` |
 | `fn` with convention and effects | `fn` with inputs and results only |
 | `vector`, `mask` | [`v128`](vectors.md) |
@@ -193,7 +197,7 @@ tables agree with it and fill in what it leaves open. A C layout follows
 | `ptr`, function reference | Width of the target's pointers | The same |
 | Address in flat memory | 4 | 4 |
 
-- Wire v1 flat memory is little-endian (lowest byte first) on every target. Native
+- Flat memory is little-endian (lowest byte first) on every target. Native
   targets are little-endian except `s390x_linux`, which is big-endian; see
   [machine](machine.md#12-targets) and [open points](#9-open-points) for byte order of
   native C-ABI and owned memory on big-endian targets.
@@ -254,13 +258,13 @@ flat memory has none, so `option (ref a)` keeps a tag there. That is a [gap][g7]
 | Two alternatives without payload | 1 | 1 | Tag only |
 | `option (fin 254)` | 1 | 1 | 0 to 253, none is 254 |
 
-A match on a tag is a `switch`. If the producer knows that no other code can occur, the
-last edge is still there and leads to a `trap`.
+A match on a tag is a `?`. If the producer knows that no other code can occur, the
+last edge is still there and leads to a `⊥`.
 
 ### 4.4 Padding and overflow
 
 - Padding has no meaning. No program reads it, compares it or keeps a tag in it.
-- In owned memory padding has no value until something writes it, and `copy_at` reads
+- In owned memory padding has no value until something writes it, and `cpy_at` reads
   all of its bytes. So a producer copies a record field by field, or fills the object
   before it stores the fields.
 - Before bytes leave the program as data, padding is set to 0.
@@ -310,13 +314,13 @@ A value of type `own` or `state` is linear. Each path uses it exactly once.
 | --- | --- |
 | What is a use? | Being an operand of an instruction, a call, an edge or another ending |
 | What is none? | Being defined, or being named in a grant |
-| Can both edges of a `switch` pass it? | Yes, and both have to, or use it further on. A run takes one of them |
+| Can both edges of a `?` pass it? | Yes, and both have to, or use it further on. A run takes one of them |
 | Can two operands of one form be the same token? | No |
 | Can a later block use it without an input? | Yes, if it is visible there and no path has used it before |
 | And in a loop? | A token from outside the loop has to go in as an input of the loop, since a second turn would use it again |
 | And in a block that no path reaches? | The same rule holds |
 
-A path that ends in `trap` owes no use. Nothing runs behind it. What several edges have
+A path that ends in `⊥` owes no use. Nothing runs behind it. What several edges have
 to bring is written in [memory](memory.md#5-splitting-merging-and-joins).
 
 ## 6. Limits
@@ -328,7 +332,7 @@ changes the input.
 The old chapters planned for larger modules. Their numbers have no force. They show
 what upstream may have to raise when a program reaches a limit.
 
-| Limit | main | Old number |
+| Limit | Tools | Old number |
 | --- | ---: | ---: |
 | Functions of a module | 4,096 | 65,536 |
 | Blocks of a function | 4,096 | 65,536 |
@@ -343,10 +347,10 @@ The new forms need these besides.
 
 | Limit | Value |
 | --- | --- |
-| Depth of `fn` types inside each other | 64. A type without parts has depth 1 |
-| `size` of `slot` | 2147483647, since main refuses a larger number (P3) |
+| Depth of `fn` types inside each other | 64 in the format. The tools stop at 16 with `unsupported size`. A type without parts has depth 1 |
+| `size` of `slot` | 2147483647. A larger number is T5 in a text |
 | `align` | The largest alignment of the target, as in [section 4.1](#41-single-values). The lowering refuses more |
-| Imports | 65,536 in the old chapters. The 4,096 names of main come first |
+| Imports | 65,536 in the format. With the functions, 4,096 for the tools |
 
 ## 7. Resource bounds
 
@@ -375,32 +379,25 @@ is absent is no bound.
 
 ## 8. Other encodings
 
-Tools exchange the JSON and nothing else. An `i64` and the bits of an `f64` are two
-halves of 32 bits, so a reader that keeps numbers as doubles changes nothing. A tool
-that reads a module and writes it again gives a module with the same functions, blocks,
-instructions, order and bits.
+Tools exchange [`.cw`](wire-v2-binary.md) and nothing else. Its
+[text](wire-v2-text.md) is for people and for tests. A tool that reads a module and writes
+it again gives a module with the same functions, blocks, instructions, order and bits. Each
+module has exactly one sequence of bytes, and a reader refuses any other one for it.
 
 The text syntax with `module @name` was a notation of the old chapters. No tool reads it
-and no page uses it any more. A binary form is on hold until an artifact needs one. It
-then has to
-
-- give the same module as the JSON, and exactly one sequence of bytes for each module,
-- keep every bit of a float,
-- check each length and count before it takes memory for it, and
-- refuse what it does not know and what stands behind the end.
+and no page uses it any more.
 
 ## 9. Open points
 
 | Question | State |
 | --- | --- |
-| JSON of device mappings | Only their contents are settled |
 | How code gets a `ptr` and a `state` for a device mapping | No form yet |
 | How the verifier learns the width of `ptr` | An access to a `ptr` has 4 or 8 bytes, but a module names no target |
-| Function references in memory | No access has the type `fn`. A closure in a data structure has to keep a number, and a `switch` picks the function |
-| `ref` of an import | Refused with G10. The type `fn` has no convention. A function of the module that only calls the import does the same |
+| Function references in memory | No access has the type `fn`. A closure in a data structure has to keep a number, and a `?` picks the function |
+| `&@f` of an import | Refused with G10. The type `fn` has no convention. A function of the module that only calls the import does the same |
 | A pointer that may be absent, as one word | No null exists. Until then a tag stands beside the pointer. For a result two [outcomes](instructions.md#outcomes) do it |
 | Where resource bounds are written | Beside the module. Its form belongs to the artifact |
-| Byte order on big-endian `s390x_linux` | Wire v1 flat memory stays little-endian; and so do `load128` and `store128`. Byte order for F2 owned memory and F3 atomics/futex on `s390x_linux` needs a decision |
+| Byte order on big-endian `s390x_linux` | Flat memory stays little-endian, and so do `ld128` and `st128`. Byte order for F2 owned memory and F3 atomics/futex on `s390x_linux` needs a decision |
 
 [g7]: overview.md#10-what-is-missing-for-all-of-lyren
 [graph]: ../../graph/README.md

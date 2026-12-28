@@ -6,7 +6,7 @@
 Status: approved ([ADR-084](decisions.md#adr-084)). The tools
 [read and write a part](../../graph/wire.md) of it.
 
-Wire v2 replaces the JSON exchange format of [Wire v1](../../graph/README.md) with a
+Wire v2 is the exchange format of the [tools](../../graph/README.md): a
 canonical, self-framed binary module (`.cw`) and a lossless 1:1
 [text notation](wire-v2-text.md) (`.coda`). All fixed-width integers are little-endian.
 
@@ -14,7 +14,7 @@ The [record grammar](wire-v2-records.md) completes the layouts below.
 [Examples and mutations](../tests/wire-v2.md) give expected bytes. One version
 covers F0 through F5, P2 and M2. P3 producers preserve loans and owners through
 F2 grants and F4 shapes. A reader answers `unsupported` for a profile that it
-does not implement. Wire v1 and its JSON readers keep their contracts.
+does not implement. It replaced Wire v1, whose modules were JSON.
 
 ## 1. Goals and boundaries
 
@@ -22,7 +22,7 @@ does not implement. Wire v1 and its JSON readers keep their contracts.
    `optimize`, `compile`, `compile_wasi`, `compile_component`, and the native lowerers
    are separate standalone programs exchanging modules over pipes (combining stages into
    one in-process graph is an independent architectural change that does not require a
-   new format). `.cw` replaces JSON at those pipe boundaries, in content-addressed build
+   new format). `.cw` stands at those pipe boundaries, in content-addressed build
    caches (LYRA Kind 4), and for external front ends; see the
    [measurements and migration roadmap](roadmap.md). `.coda` is a human-readable dump and
    test notation with no second verifier; `coda_dis` dumps `.cw` as `.coda`, and
@@ -295,12 +295,12 @@ that the framing reaches exactly EOF.
 | Module size | 256 MiB | Matches LYRA 1.0 section cap |
 | Functions + imports | 65,536 | Smaller S0 tools answer `unsupported size` |
 | Blocks / SSA values per function | 65,536 / 1,000,000 | Checked before allocation |
-| Items per type/arg list / `switch` cases | 128 / 1,024 | Inherited from Wire v1 |
+| Items per type/arg list / `switch` cases | 128 / 1,024 | Those of the first format |
 | `TYPETAB` entries / `fn` nesting depth | 2,048 / 64 | Count nested function types |
 | `CONSTPOOL` entries / `STRTAB` bytes | 65,536 / 1 MiB | Checked before allocation |
 | `memory_pages` / `DATA` bytes | 65,536 (4 GiB) / 16 MiB | Inherited from F0 |
 
-- **Work budget.** V2 limits here override v1 G9 sizes. Smaller tools may cap
+- **Work budget.** Smaller tools may cap
   functions and blocks at 4,096 each, values at 16,384 and nesting at 16.
   Report unsupported size within the wire limits and D7 beyond them.
   Charge work linearly for `STRTAB`, `TYPETAB`, `CONSTPOOL`,
@@ -311,7 +311,7 @@ that the framing reaches exactly EOF.
   unknown/misordered/duplicate/non-zero-pad section, `D5` `switch` wrap/empty cases, `D6`
   unknown/reserved opcode, `D7` limit exceeded, `D8` table canonical/UTF-8/Bidi fault,
   `D9` `TRAILER` mismatch, `D10` `IMPORTS`/`EXPORTS` form fault) and graph verification
-  (`G1..G7`, `G9..G12` from Wire v1 including thread restrictions, `G13`
+  (`G1..G7`, `G9..G12` of the first profiles including thread restrictions, `G13`
   exported vector, `G14` F5 unguarded `needs` call or `ref`, `G15` function flags, `G16` shape fault).
   Owned memory (F2) keeps the codes `F3` to `F16` of the
   [verifier](../../graph/owned.md#rules-of-ownership).
@@ -330,21 +330,18 @@ that the framing reaches exactly EOF.
     `(type, raw_bits)` constant values rather than raw `CONSTPOOL` IDs and must never
     merge functions whose addresses are observable
     ([36-freestanding.md](../../../lyren/.x/spec/36-freestanding.md#L121)).
-  - A lowerer gets the [loader's cells](#constants-in-a-graph) as it gets the `const`
-    of a v1 module. Hoisting constants remains an optimization with its own check.
+  - A lowerer gets the [loader's cells](#constants-in-a-graph) as `const` instructions. Hoisting constants remains an optimization with its own check.
 
 ### Constants in a graph
 
-Wire v2 has no `const` instruction, while the graph of `coda/graph` has one, which costs
-a unit of fuel in a Wire v1 module ([execution](semantics.md#fuel)). A v2 loader may put
-a `const` cell into the graph for a constant operand.
+Wire v2 has no `const` instruction, while the graph of `coda/graph` has one. A loader
+may put a `const` cell into the graph for a constant operand.
 
 - A cell stands in the block that uses it, ahead of its user. For an operand of an ending
   it stands at the end of the body. One cell in block 0 would not do, since a block that
   no path reaches sees only its own values.
-- The graph records the version once for the module, not for each cell. In a graph of a
-  v2 module no `const` costs fuel or takes the turn of a thread, also one that a pass
-  has made. A pass keeps this mark. The `.cw` writer turns each `const` back into a pool
+- No `const` costs [fuel](semantics.md#fuel) or takes the turn of a thread, also one that
+  a pass has made. The `.cw` writer turns each `const` back into a pool
   operand, so writing a module and reading it again does not change the fuel of a run.
 - Cells count against a tool's limits on values of a function, instructions of a block,
   cells and work. A tool answers `unsupported size` for a module that they push over.
@@ -352,13 +349,13 @@ a `const` cell into the graph for a constant operand.
   only what the `.cw` module has, without these cells.
 - No [grant](wire-v2-records.md#types-and-grants) names a cell, since `.cw` has no
   definition for it. A pass skips a fold or substitution that would make one do so. A
-  writer that meets such a grant, as from a Wire v1 module, answers `unsupported`.
+  writer that meets such a grant answers `unsupported`.
 
 ## 11. Open points
 
 | Question | State |
 | --- | --- |
-| Byte order for F2 owned memory, F3 atomics, and F5 `v128` on big-endian `s390x_linux` | Same open point as [types.md](types.md#9-open-points); Wire v1 flat memory stays little-endian |
+| Byte order for F2 owned memory, F3 atomics, and F5 `v128` on big-endian `s390x_linux` | Same open point as [types.md](types.md#9-open-points); flat memory stays little-endian |
 | Form for obtaining a `ptr` and `state` for a `MAPPINGS` entry | Same open point as [types.md](types.md#9-open-points) |
 | Coda-native certificate codec for LYRA Kind 3 (optimization plan Decision C) | Deferred until a checked certificate consumer exists |
 | Exact `ASSUMPTIONS` (`0x0B`) record schema for `unsafe` contracts | Deferred to Q10 of [order.md](../../optimizations/order.md#questions) |

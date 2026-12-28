@@ -10,9 +10,9 @@ a [first part](../../component/README.md) of it.
 
 ## 1. What main does
 
-The [compiler of main][compile] (`//coda/graph:compile`) verifies a Wire v1 module and
+The [compiler of main][compile] (`//coda/graph:compile`) verifies a module and
 writes a WebAssembly 3 core module with the same exports, flat memory (when declared),
-all Wire v1 actions but `send` and `stop` (`load8` to `load64`, `store8` to `store64`,
+all actions but `send` and `stop` (`load8` to `load64`, `store8` to `store64`,
 `copy`, `fill`, `read`, `write`, `check`), and charges (`spend`, `enter`, `leave`, `room`). It gives each value a local, nests the
 blocks with `block` and `loop`, and uses multiple results and tail calls.
 `//coda/graph:compile_wasi` emits WASI Preview 1 command modules (`_start`, `memory`,
@@ -44,7 +44,7 @@ and the rest of F3 (`_at` forms, `min`/`max`, `threads`).
   proposal, which the build has to permit.
 - Memory with 64-bit addresses and the garbage collector of WebAssembly are not used.
 - The compiler adds only the imports needed by the module (`read`/`write`, `proc_exit`
-  when WASI `main` returns `i32`, and `args_*`/`environ_*` for `["start", ...]`),
+  when WASI `main` returns `i32`, and `args_*`/`environ_*` for `start` imports),
   deduplicating any import that the module also declares explicitly. Every other import
   comes from the import list of the module.
 
@@ -78,7 +78,7 @@ refused, if the compiler adds the same name.
 | `i32`, `i64`, `f32`, `f64` | The same type |
 | `v128` | The same type |
 | `ptr` | `i32`, an offset in the memory |
-| `["fn",...]` | `i32`, an index in the table |
+| `fn(...) → ...` | `i32`, an index in the table |
 | `state`, `own` | Nothing: no local, input or result |
 
 What a run changes besides values and memory lives in globals.
@@ -116,7 +116,7 @@ In every other module a flat access could reach the parts behind. So the compile
 compares first:
 - For `n >= 1` pages and a fixed-width access of `w` bytes (including `load128`,
   `store128`, and flat `atomic_*`/`wait`/`wake`), trap if unsigned `a > 65536 * n - w`.
-- For variable-length ranges (`copy`, `fill`, `copy_in`, `copy_out`, and `["flat", ...]`
+- For variable-length ranges (`copy`, `fill`, `copy_in`, `copy_out`, and `flat`
   imports), trap if `i64.gt_u(i64.add(i64.extend_i32_u(a), len_u64), flat_bytes_u64)`
   (with overflow-checked `arg * s` for `flat` imports).
 It leaves the test out for an address that is known to be in range.
@@ -290,7 +290,7 @@ the `loop`. Block 0 is the first.
 
 An import has a name and a signature in the [import
 list](host.md#3-imports-and-exports). Its Wasm type follows from section 4, and
-`["wasm",module,name]` gives its two names. The services of `["start",...]` use
+`wasm "module" "name"` gives its two names. The services of `start` use
 `args_get` and `environ_get` in WASI and are refused in Core. The build has to grant
 each one, and the host gets no other request ([Lyren's boundary rules][l35]).
 

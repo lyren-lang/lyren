@@ -1,12 +1,12 @@
 # Coda execution and validation
 
-[Wire v1](../../graph/README.md) · [Scenarios](../tests/semantics.jsonl)
+[Coda graphs](../../graph/README.md) · [Scenarios](../tests/semantics.jsonl)
 [Extension contracts](extensions.md) · [Pending scenarios](../tests/extensions.md)
 
 This contract is independent of a source language. The
 [form](../../graph/README.md) of a module says which ones are valid. The rules
-for [owned memory](#memory) are requirements for a later version. No reader
-accepts them yet.
+for [owned memory](#memory) are the requirements that the
+[package](../../graph/owned.md) checks.
 
 ## Execution
 
@@ -209,8 +209,8 @@ A check goes if a check of the same value dominates it.
 
 See [owned state edges and verifier obligations](ownership.md) for F2.
 
-The memory of a module is one row of bytes that every function can reach. A
-later version knows who owns which bytes. This section lists what it requires.
+Flat memory is one row of bytes that every function can reach. For owned memory
+the module says who owns which bytes. This section lists what that requires.
 
 State consists of frames, live allocation generations with initialized
 byte ranges and access authority, thread events and an external trace.

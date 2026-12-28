@@ -4,7 +4,7 @@
 
 [Flat memory and calls](https://github.com/ubugeeei-prod/lyren/issues/3092)
 and [numeric, worker and stack profiles](https://github.com/ubugeeei-prod/lyren/issues/3093)
-extend version 1 additively. These are requirements for future readers.
+extend the base additively. These are requirements for each reader.
 Base modules keep their grammar and observations. Infer required support
 from the complete graph before execution. Reject unknown fields and
 operations even in dead code. Report a target limitation separately
@@ -61,22 +61,22 @@ All operands here are i32. Check all ranges before the first write.
 A bounds trap changes no byte. This grants no cross-thread atomicity.
 
 An optional nonempty imports list declares unique function names in the
-ordinary function namespace. Fields in order are name, from, args,
+ordinary function namespace. Its parts in order are name, origin, inputs,
 results, reach and an optional stack. Use exact boundary types and at most one scalar result.
-Resolve all imports before starting. Bind ["linux",n] to the selected
+Resolve all imports before starting. Bind `linux n` to the selected
 Linux syscall ABI with up to six integer inputs and a signed i64 result,
-["c",symbol] to a declared target C symbol, ["wasm",module,name] to a
-typed Wasm import including WASI Preview 1, and ["start",service] to
+`c "symbol"` to a declared target C symbol, `wasm "module" "name"` to a
+typed Wasm import including WASI Preview 1, and `start service` to
 an explicitly provided process service. Darwin uses declared platform
-stubs or C symbols. Never introduce implicit libc linkage. "args" permits
+stubs or C symbols. Never introduce implicit libc linkage. `!args` permits
 only declared argument ranges during the call with no callback. Require
-"memory" for any other access and for retention: it permits all of the flat
-memory, during the call and after it, with no callback. Require "all" for
+`!memory` for any other access and for retention: it permits all of the flat
+memory, during the call and after it, with no callback. Require `!all` for
 possible callbacks or unknown reach. A stack of 1 to 2147483647 bytes is a
 promise of a C symbol alone: it and all that it calls take no more of the
 stack on which it runs. A target with a checked stack refuses a C symbol
 without it, and a program that cannot get the largest one stops before its
-first call. With "args" an unannotated integer
+first call. With `!args` an unannotated integer
 grants no range. Audit these promises at the boundary.
 
 A process receives a fresh instance. Start services expose argc, indexed
@@ -90,8 +90,8 @@ the instance and precludes further entry.
 
 ## P2
 
-["fn",[inputs],[results]] is a non-null internal function signature.
-["ref",name] names a resolved function. call_ref takes that reference
+`fn(inputs) → results` is a non-null internal function signature.
+`&@name` names a resolved function. `(r)(a)` takes that reference
 and matching inputs, tail_ref also requires the caller's result list.
 Validate signature equality before lowering. No integer casts or unchecked
 table slots. Keep the environment a separate argument. Use typed Wasm
@@ -171,7 +171,7 @@ the lowerer for the Cortex-M3 refuses them. The interpreter runs [spawn and
 join](../../graph/threads.md) with several threads. The verifier checks both forms,
 all passes keep them and every compiler and lowerer refuses them. The same holds for
 [`wait` and `wake`](../../graph/threads.md#sleep), which only Wire v2 has.
-A handle is an `i32` that the run checks, since Wire v1 has no value that can
+A handle is an `i32` that the run checks, since the format has no value that can
 be used up. Volatile access is not read, and neither are a minimum and a maximum, which this
 list does not have.
 

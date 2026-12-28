@@ -49,10 +49,10 @@ another program than the one that was written.
 
 **A refusal and a trap are different things.** Main.
 
-A refusal comes before the run, has a code and leaves no trace of a run. The codes are
-P1 to P9 for the text and G1 to G9 for the graph. Upstream gives the new forms their
-codes. A trap belongs to a run, and its reason is only a diagnostic (ADR-071). The V and
-T numbers of this proposal are old names that help to find a rule.
+A refusal comes before the run, has a code and leaves no trace of a run. The codes are T1
+to T14 for a text, D1 to D10 for the bytes of a module, G1 to G16 for the graph and F3 to
+F16 for owned memory. A trap belongs to a run, and its reason is only a diagnostic
+(ADR-071). The V and T numbers of this proposal are old names that help to find a rule.
 Rejected: one list of codes for both. A test could not tell whether the program had
 started.
 
@@ -68,24 +68,20 @@ invalid on another.
 
 ### ADR-069
 
-**The extensions are forms of upstream Wire v1, and JSON is the exchange format.**
-Partly.
+**The extensions are forms of one exchange format.** Main.
 
-Main has the base. This proposal adds types, instructions, endings and module fields to
-it, step by step. The text syntax of the old chapters is only a notation, and the
-canonical binary form is Wire v2 ([ADR-084](#adr-084)). Upstream has a reader, a
-verifier, an interpreter and passes, and the closed format refuses a new form until a
-tool knows it.
-Rejected: two formats that stay. Each rule would exist twice, so JSON ends with ADR-084.
+Types, instructions, endings and parts of a module came step by step, and the closed
+format refuses a new form until a tool knows it. Until December 2026 that format was
+the JSON of Wire v1. [ADR-084](#adr-084) put Wire v2 in its place.
+Rejected: two formats that stay. Each rule would exist twice, so JSON ended with ADR-084.
 
 ### ADR-084
 
 **Wire v2 replaces JSON on pipes and in artifacts with canonical `.cw` and `.coda` dumps.**
 Approved, main has it in part: maintainer wogikaze [approved it](https://github.com/ubugeeei-prod/lyren/pull/3725#issuecomment-8118319031)
-at `6c2b085f7`, and ubugeeei, the owner, has recorded no approval. From
-[roadmap](roadmap.md) phase 5 on it supersedes what [ADR-069](#adr-069) says about JSON as
-the exchange format and a second format. Until then ADR-069 and the
-[extension contracts](extensions.md) hold for Wire v1. It ends the hold on
+at `6c2b085f7`, and ubugeeei, the owner, has recorded no approval. No tool reads or writes
+Wire v1 since [phase 5](roadmap.md#4-phased-migration-plan). The
+[extension contracts](extensions.md) hold for Wire v2. It ended the hold on
 [ADR-037](decisions-old.md#adr-037). `.coda` has no second verifier, and a loader's
 [`const` cells](wire-v2-binary.md#constants-in-a-graph) cost no fuel. [Vectors](../tests/wire-v2.md).
 
@@ -138,7 +134,7 @@ graph that does not nest.
 
 **Types are equal if their structure is equal.** Proposed.
 
-This matters for `["fn",[in],[out]]`: two function types are the same if their lists are
+This matters for `fn(in) → out`: two function types are the same if their lists are
 the same. A module has no named types and no aliases, so the rules for alias cycles have
 no subject.
 Rejected: named types that differ. Names are a matter of the source language, and calls
@@ -570,7 +566,7 @@ code would break with each change.
 
 **Wasm is a target and not the IR.** Partly.
 
-Main compiles Wire v1 modules (including flat memory, actions, charges and WASI Preview
+Main compiles modules (including flat memory, actions, charges and WASI Preview
 1 via `compile_wasi`) to Wasm. F0 to F5 forms follow next. WASI Preview 1 uses only
 imports that the module declares, and the component model comes later. Wasm has no jump
 to any place and does not know owned memory.

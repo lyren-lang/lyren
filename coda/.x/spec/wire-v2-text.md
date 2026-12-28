@@ -265,9 +265,12 @@ coda 2 {
 }
 ```
 
-## 9. Wire v1 to Wire v2 mnemonic crosswalk and open points
+## 9. Names of operations and open points
 
-| Wire v1 | Wire v2 `.coda` | Wire v1 | Wire v2 `.coda` |
+The [table of operations](wire-v2-binary.md) and pages about passes name some operations
+otherwise than the text:
+
+| Operation | Text | Operation | Text |
 | --- | --- | --- | --- |
 | `extend_u` / `extend_s` | `zext` / `sext` | `check` | `chk` |
 | `from_bits` | `fbits` | `copy` / `fill` | `mcpy` / `mfill` |

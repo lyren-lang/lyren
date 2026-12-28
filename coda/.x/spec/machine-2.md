@@ -103,7 +103,7 @@ For the other Linux ELF64 targets on main:
   C code must emit double-float ELF `e_flags` (`EF_RISCV_FLOAT_ABI_DOUBLE = 0x4` and
   `EF_LOONGARCH_OBJABI_V1 | EF_LOONGARCH_ABI_DOUBLE_FLOAT = 0x43`); `riscv64` external
   calls use `R_RISCV_CALL_PLT` (`auipc+jalr`).
-- `ppc64le_linux`: `["linux", n]` syscalls must negate `r3` when `CR0.SO` is set to
+- `ppc64le_linux`: `linux n` syscalls must negate `r3` when `CR0.SO` is set to
   match the `-4095..-1` error convention of `host.md`.
 - `s390x_linux`: `clone` swaps `stack` and `flags` (args 1 and 2) and `mmap` (#90) takes
   a pointer to an argument struct; see `types.md` §9 for big-endian byte-order rules.
@@ -258,7 +258,7 @@ function link and run, in both directions with C.
 
 1. Floats and atomics for `aarch64_macos` (M3).
 2. F0/F1/F3 ELF64 objects and imports for `aarch64_linux`, then `riscv64_linux`,
-   `loongarch64_linux`, `ppc64le_linux`, and `s390x_linux` (Wire v1 programs already
+   `loongarch64_linux`, `ppc64le_linux`, and `s390x_linux` (programs already
    run on all five).
 3. Mach-O for `x64_macos`, then programs without the system's linker.
 4. PE images for `x64_windows`, which run programs of Wire v2. Then `aarch64_windows`, and COFF

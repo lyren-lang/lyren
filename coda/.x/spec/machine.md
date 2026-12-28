@@ -7,7 +7,7 @@ Status: proposed. This page says how a verified module becomes a program or an o
 for `x64_linux` (Linux on x86-64). With its [second part](machine-2.md) it replaces
 chapters 18, 19, 22, 23 and the native parts of chapter 20.
 
-Main already has a shared [machine path][machine] (`coda/machine`) and seven Wire v1
+Main already has a shared [machine path][machine] (`coda/machine`) and seven
 [targets][targets] across `coda/arch/` and `coda/system/`, including [`x64_linux`][x86]
 and `aarch64_macos`. Its choice of registers, witness and moves are shared. This page
 adds what `x64_linux` needs for Coda Wire alpha (F0–F5). "Main" in a table marks a rule
@@ -55,19 +55,19 @@ matching [`coda/targets`][targets].
 
 | Target | Format | Byte order | C convention | Largest alignment | Needed feature | State |
 | --- | --- | --- | --- | ---: | --- | --- |
-| `x64_linux` | ELF64 | little | `sysv64` | 64 | `sse2` | Main (Wire v1); first condition for alpha ([ADR-077](decisions.md#adr-077)) |
-| `aarch64_macos` | Mach-O | little | `aapcs64` | 16 | `neon` | Main (Wire v1); alpha in [second part](machine-2.md) |
-| `aarch64_linux` | ELF64 | little | `aapcs64` | 16 | `neon` | Main (Wire v1 programs); alpha in [second part](machine-2.md) |
-| `riscv64_linux` | ELF64 | little | `lp64d` | 16 | `rv64gc` | Main (Wire v1 programs); alpha in [second part](machine-2.md) |
-| `loongarch64_linux` | ELF64 | little | `lp64d` | 16 | `lp64d` | Main (Wire v1 programs); alpha in [second part](machine-2.md) |
-| `ppc64le_linux` | ELF64 | little | `elfv2` | 16 | `altivec` | Main (Wire v1 programs); alpha in [second part](machine-2.md) |
-| `s390x_linux` | ELF64 | big | `s390x` | 16 | `z13` | Main (Wire v1 programs); alpha in [second part](machine-2.md) |
+| `x64_linux` | ELF64 | little | `sysv64` | 64 | `sse2` | Main; first condition for alpha ([ADR-077](decisions.md#adr-077)) |
+| `aarch64_macos` | Mach-O | little | `aapcs64` | 16 | `neon` | Main; alpha in [second part](machine-2.md) |
+| `aarch64_linux` | ELF64 | little | `aapcs64` | 16 | `neon` | Main; alpha in [second part](machine-2.md) |
+| `riscv64_linux` | ELF64 | little | `lp64d` | 16 | `rv64gc` | Main; alpha in [second part](machine-2.md) |
+| `loongarch64_linux` | ELF64 | little | `lp64d` | 16 | `lp64d` | Main; alpha in [second part](machine-2.md) |
+| `ppc64le_linux` | ELF64 | little | `elfv2` | 16 | `altivec` | Main; alpha in [second part](machine-2.md) |
+| `s390x_linux` | ELF64 | big | `s390x` | 16 | `z13` | Main; alpha in [second part](machine-2.md) |
 | `x64_macos` | Mach-O | little | `sysv64` | 64 | `sse2` | [Later step](machine-2.md) |
 | `x64_windows` | PE, later COFF | little | `win64` | 64 | `sse2` | Main (programs), see the [second part](machine-2.md#43-programs) |
 | `aarch64_windows` | COFF | little | `win64` | 16 | `neon` | [Later step](machine-2.md) |
 
 All have 64-bit pointers and a stack aligned to 16 bytes (8 bytes on `s390x_linux` per
-ABI). All are little-endian except `s390x_linux`, which is big-endian; Wire v1 flat
+ABI). All are little-endian except `s390x_linux`, which is big-endian; flat
 memory keeps little-endian byte order on every target. Wasm has
 [its own page](wasm.md). [Boards](later.md#35-boards-board) and
 [targets without an operating system](later.md#36-targets-without-an-operating-system)

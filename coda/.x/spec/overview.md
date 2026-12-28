@@ -18,8 +18,8 @@ need. Coda checks the rest again, transforms it, and writes machine code or Wasm
 
 | Property | Rule |
 | --- | --- |
-| Base | [Wire v1 of main][graph]. Its rules for values, blocks, words, flat memory, charges and traps hold as they are |
-| Additions | Forms of the same JSON: a type, an instruction, an ending or a module field. A reader that does not know a form refuses it |
+| Base | The [graph package of main][graph]. Its rules for values, blocks, words, flat memory, charges and traps hold as they are |
+| Additions | Forms of the same format: a type, an instruction, an ending or a section. A reader that does not know a form refuses it |
 | Outcomes | One result or one trap for every input. Nothing is undefined, and nothing is promised without a check |
 | Failures | A failure of a Lyren operation is an edge and a value, never a trap |
 | Checks | The verifier runs before a module is executed, optimized or published. What Lyren's checker has decided is checked again or not used |
@@ -45,7 +45,7 @@ C0 compiles today.
 | --- | --- | --- |
 | Format, verifier, interpreter | Words, calls, flat memory, input and output, charges (`coda/graph`) | [Floats](../../graph/floats.md), [references](../../graph/references.md) and [atomic forms](../../graph/atomics.md) are read, interpreted and compiled for WebAssembly and all Linux and macOS targets. [Threads](../../graph/threads.md) are read and interpreted. [Vectors](../../graph/vectors.md) are read, interpreted and compiled for WebAssembly. Owned memory, the lowering of threads and vectors for processors, tests for features |
 | Passes | Twenty-two (`fold`, `ranges`, `dead`, `share`, `pure`/`summary`, `inputs`, `line`, `thread`, `charges`, `frames`, `once`, `loads`, `checks`, `hoist`, `given`, `inline`, `embed`, `move`, `jumps`, `loop`, `uncalled`, `halt`) | Passes that use tokens, loops/vectors, with [checks](verification.md) |
-| Wasm | Flat memory, non-threaded Wire v1 actions and charges (`compile`), start data, `"wasm"` imports, [floats](../../graph/floats.md#in-webassembly), [references](../../graph/references.md#in-webassembly), WASI Preview 1 commands and F0 `"start"` services (`compile_wasi`, wired into `lyr build` `wasip1`), [components](../../component/README.md) for worlds of numbers and WASI 0.2 streams (`compile_component`, wired into `wasip2`), [vectors](../../graph/vectors.md#in-webassembly) | [Atomics, owned memory](wasm.md) |
+| Wasm | Flat memory, non-threaded actions and charges (`compile`), start data, `"wasm"` imports, [floats](../../graph/floats.md#in-webassembly), [references](../../graph/references.md#in-webassembly), WASI Preview 1 commands and F0 `"start"` services (`compile_wasi`, wired into `lyr build` `wasip1`), [components](../../component/README.md) for worlds of numbers and WASI 0.2 streams (`compile_component`, wired into `wasip2`), [vectors](../../graph/vectors.md#in-webassembly) | [Atomics, owned memory](wasm.md) |
 | Native | Seven targets (`x64_linux`, `aarch64_macos`, `aarch64_linux`, `riscv64_linux`, `loongarch64_linux`, `ppc64le_linux`, `s390x_linux`) across `coda/{machine,system,arch,targets}`, plus `thumbv7m` instruction encoder/branches | [F0–F5 forms, C ABI, stack charges, and further targets](machine.md) |
 | Producer | Both the B0 [lifter][lift] and [`next_coda`][next_coda] lowering checked next-dialect terms (scalars, ADTs, unions, flat-memory cells/boxes/arrays/vectors/strings, `fail`/`attempt`, closed closures) | Open function references (P2), host/float/thread lowering, owned tokens (P3) |
 
@@ -125,7 +125,7 @@ behind it can notice a mistake here, so these are rules.
 | Evaluation | The callee and strict arguments once, in the order of the source. The first failure wins |
 | Choice of memory | By the type and the interface, never by whether a proof was found. Otherwise a stronger analysis would change signatures and sizes. The first lowering takes flat memory for all |
 | Safe code | Reaches no trap ([chapter 30][l30]). A comparison with a failure edge stands in front, or there is evidence |
-| Impossible edges | Where Lyren has a proof that the verifier cannot repeat, the comparison stays and its other edge ends in `["trap"]` |
+| Impossible edges | Where Lyren has a proof that the verifier cannot repeat, the comparison stays and its other edge ends in `⊥` |
 | Cleanup | On every exit in reverse order of acquisition, each once. A moved field is not cleaned up. A partly built value has no destructor of the whole. A trap runs no cleanup |
 | Allocation | A request stays where the source has it, since [providers can observe it](optimization.md) |
 | Tail calls | `tail` between functions of Coda always reuses the frame ([ADR-072](decisions.md#adr-072)). A call with cleanup behind it is no tail call |
@@ -164,13 +164,13 @@ track.
 
 | Track | Step | Done when |
 | --- | --- | --- |
-| **Producer** | P1. Lower checked terms of the next dialect to Wire v1 as it is: words, sums, failures as tags, flat memory, `room` | Done for the Wire v1 fragment in [`next_coda`][next_coda]; remaining generator cases need F0/F1/F3 or flat-memory deallocation in Program mode |
+| **Producer** | P1. Lower checked terms of the next dialect to the format as it is: words, sums, failures as tags, flat memory, `room` | Done for this fragment in [`next_coda`][next_coda]; remaining generator cases need F0/F1/F3 or flat-memory deallocation in Program mode |
 | | P2. Function references | Closures and open dictionaries run without a `switch` over all candidates |
 | | P3. Owners and loans as tokens | The same programs, with owned memory for the types that were chosen for it |
-| **Machine** | M1. Native targets on the shared register choice and witness | Done for Wire v1 across seven targets in [`coda/targets`][targets]; F0 (`data`, imports, `ref`) follows next |
+| **Machine** | M1. Native targets on the shared register choice and witness | Done across seven targets in [`coda/targets`][targets]; F0 (`data`, imports, `ref`) follows next |
 | | M2. Stack from [charges](memory.md) | A recursion to the last admitted frame does not touch the guard page. Done [for Linux and macOS](../../machine/README.md#the-bound-of-the-stack). A board [checks its stack](../../machine/README.md#the-size-of-the-stack) while it runs. Open for functions for C |
 | | M3. Floats, then atomics and volatile, on `x64_linux` and `aarch64_macos` (then other targets) | Results agree bit by bit. Forbidden outcomes are absent in the model |
-| | M4. Wasm with memory, actions and WASI Preview 1 | Done for Wire v1 (`compile` and `compile_wasi`); F0/F1/F3/F5 forms follow as each format step lands |
+| | M4. Wasm with memory, actions and WASI Preview 1 | Done (`compile` and `compile_wasi`); F0/F1/F3/F5 forms follow as each format step lands |
 | **Format** | F0. Flat memory with [data, all widths, `copy`, imports](host.md), arguments and status | A program reads a file, sorts its lines and writes them. A C program calls a library twice, and the second call sees what the first one stored |
 | | F1. `f32` and `f64` in reader, verifier and interpreter | The numeric cases of Lyren |
 | | F2. `slot`, `alloc`, accesses, `split`, `merge`, lending to calls, outcomes | Each claim of the verifier has a module that is refused without it. The interpreter tracks objects and never contradicts the verifier |
@@ -229,7 +229,7 @@ is refused.
 | `own` | A linear value: the duty to end an object |
 | Linear | Used exactly once on every path |
 | Charge | Bytes of the room for frames that a call takes |
-| Coda Wire alpha | The working name of this proposal. Older text says “Wire v1” for it |
+| Coda Wire alpha | The working name of this proposal. The format of the tools is [Wire v2](wire-v2-binary.md) |
 | Plectra | The old name of Coda. It appears only in old issues and commits |
 
 ## 10. What is missing for all of Lyren
@@ -244,17 +244,17 @@ own objects, lend them to calls and return them. These things are left.
 | 2 | A function in a data structure without a `switch` over all candidates | No access has the type `fn` | A number of a reference, and a checked way back |
 | 3 | Units that are compiled apart | An import never has the internal convention, and two units choose the same flat addresses | That convention inside of one build, and flat data with a movable base |
 | 4 | An index into owned memory that Lyren has proved and the [rules for bounds](memory.md#how-a-bound-is-shown) do not show, without a comparison. Lyren [demands that][l30p] | A module carries no proof | Certificates (decision C). A length that is needed for the proof is kept |
-| 5 | A thread that gets a `state`, and two threads with a grant for the same bytes | `thread` passes a word | A thread that takes a list of grants as a call does, and gives them back at its join |
+| 5 | A thread that gets a `state`, and two threads with a grant for the same bytes | `spawn` takes no `state` | A thread that takes a list of grants as a call does, and gives them back at its join |
 | 6 | An owned object in a tree, a list or a sum that stays a value | A `state` is never stored | [Shapes](memory.md#9-pointers-in-memory), step F4. The [verifier](../../graph/roots.md) has them |
 | 7 | `option (ref a)` in one word, which [Lyren promises][l24] on native targets | `ptr` has no null, and an address in flat memory has 4 bytes | A pointer that may be absent, with an ending that asks. It comes with F4 |
 | 8 | In owned memory: an empty vector without a request, two providers of storage (`with alloc r`), bulk arena reset, a leak that Lyren permits, C-layout records passed by value in `imports`/`exports`, and stored `has f` evidence passed to open callees | No form | One small form or rule for each |
 
 Flat memory is a way around 4 to 6 and parts of 8.
 
-[`["mul_high_u",a,b]`](instructions.md) for 64 bits was no gap in what can be written, but
+[`mul_high_u`](instructions.md#2-words) for 64 bits was no gap in what can be written, but
 wide integers cost a dozen words without it. Wire has it since a hash showed that cost. Its
 sibling with a sign still waits for a program. The other direction: `next_coda` on main
-currently emits `check` for Wire v1 array and flat-memory bounds guards, while the
+currently emits `chk` for array and flat-memory bounds guards, while the
 final panic-free Lyren lowering replaces safe checks with failure edges and emits no
 `spend`. `fmuladd` is kept only for explicit `fast` scopes where build evidence records
 the contraction decision (`15-numeric.md`). Atomic access to a `ptr` waits for F4 shapes

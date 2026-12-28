@@ -7,10 +7,11 @@ Status: proposed. This page has the rules for memory, its order between threads,
 stack and budgets. It replaces chapters 09, 11 and 12, and sections 5 to 8 of chapter 43
 where they are about memory.
 
-Flat memory, `enter`, `leave`, `room` and `spend` exist in [upstream Wire v1][graph]
+Flat memory, `enter`, `leave`, `room` and `spend` exist in the [graph package][graph]
 today. The [verifier](../../graph/owned.md) and the interpreter of the graph have sections 2
-to 7. The verifier also has the shapes of section 9, and no other tool reads them yet. None
-reads the forms of section 8. F1 to F4, M2 and M3 are steps of the [order of work](overview.md). What each form does stands in the
+to 7 and the shapes of [section 9](#9-pointers-in-memory), and so do `coda_asm` and
+`coda_dis`. No tool reads the forms of section 8. F1 to F4, M2 and M3 are steps of the
+[order of work](overview.md). What each form does stands in the
 [instruction tables](instructions.md#6-owned-memory).
 
 ## 1. Two memories
@@ -26,7 +27,7 @@ reads the forms of section 8. F1 to F4, M2 and M3 are steps of the [order of wor
 | Cost of an access | A bounds check | Nothing beyond comparisons that the module itself has |
 
 The two are different spaces. An owned pointer is no flat address, and a flat access
-cannot reach an owned object. The number that `address` gives is of no use to `load32`.
+cannot reach an owned object. The number that `addr` gives is of no use to `ld32`.
 
 A first lowering should use flat memory. With the forms of step F0 and F3 it can hold
 all data of a Lyren program, also what [threads and C code](host.md) share. The
@@ -62,10 +63,10 @@ ends. No function has to be split for this.
 | --- | --- |
 | A `ptr` is an address and the object that it came from. It can be copied | |
 | It gives no permission by itself. The permission is in the `state` | Two copies of a pointer would be two permissions |
-| `offset` keeps the object and never checks. The address can lie outside of it. Only an access needs a proof | The end of an array is a useful pointer, and a bound is checked once |
+| `off` keeps the object and never checks. The address can lie outside of it. Only an access needs a proof | The end of an array is a useful pointer, and a bound is checked once |
 | There is no null pointer | `alloc` has a second edge, and `option` has a tag |
-| Pointers are compared by `address`. Equal numbers do not mean the same object | An address is used again after `free` |
-| `address` gives a word, and no instruction goes back | A word has no object, so nobody could check its use |
+| Pointers are compared by `addr`. Equal numbers do not mean the same object | An address is used again after `free` |
+| `addr` gives a word, and no instruction goes back | A word has no object, so nobody could check its use |
 
 `with_address p a` of [Lyren][l23] picks an address in the object of p. It is
 `offset p (a - address p)` behind a comparison of a with the bounds. If a foreign
@@ -157,10 +158,10 @@ the module is refused.
 - An access to 0 bytes touches nothing. So it is correct at run time also if the object has
   ended. The verifier cannot always see that: a caller that keeps the bytes from m to 8
   does not know that m is 8, and that who got the rest could end the object.
-- `copy_at` needs values in all bytes that it reads, also in the padding between fields.
+- `cpy_at` needs values in all bytes that it reads, also in the padding between fields.
   A producer writes the padding first or copies the fields.
 - Every pattern of bits is a value of each scalar word or float access type. A tag or a
-  `bool` with an impossible number is a matter of the `switch` that reads it. Reading a
+  `bool` with an impossible number is a matter of the `?` that reads it. Reading a
   `ptr` from memory requires pointer provenance tracking (step F4 shapes); raw integer
   bits never become a `ptr`.
 
@@ -171,9 +172,9 @@ same answer.
 
 | Step | Rule |
 | --- | --- |
-| Sums | It writes a word as c + k₁·v₁ + k₂·v₂ and so on, with literals c and k. `const`, `add`, `sub`, `extend_u`, and `mul` and `shl` by a constant give such a sum, but only if it can show that the exact number fits the width. Every other word is an unknown v of its own. A pointer is an object and a sum |
+| Sums | It writes a word as c + k₁·v₁ + k₂·v₂ and so on, with literals c and k. Literals, `+`, `-`, `zext`, and `×` and `≪` by a constant give such a sum, but only if it can show that the exact number fits the width. Every other word is an unknown v of its own. A pointer is an object and a sum |
 | Facts | They have the form x ≤ y + c, for two unknowns or one and 0. A relation between k·x and k·y (for k > 0) is divided by k, rounded to the safe side |
-| Where facts come from | The width of an `i32`. An edge of a `switch` on `lt_u`, `eq`, or `ne` (`ne == 0` gives `x == y`; `ne == 1` against 0 gives `1 <= x`). A grant that the function, the block or a call received: `from` ≤ `to` ≤ 2^63 − 1. The first edge of `alloc`: the size is at most 2^63 − 1 |
+| Where facts come from | The width of an `i32`. An edge of a `?` on `<u`, `=`, or `≠` (the edge 0 of `x ≠ y` gives x = y, and the edge 1 of `x ≠ 0` gives 1 ≤ x). A grant that the function, the block or a call received: `from` ≤ `to` ≤ 2^63 − 1. The first edge of `alloc`: the size is at most 2^63 − 1 |
 | Chains | x ≤ y + a and y ≤ z + b give x ≤ z + a + b, computed with exact/checked integer arithmetic (no wrap); negative cycles (contradictory facts on an unreachable edge) stop propagation cleanly |
 | A question A ≤ B | It writes B − A in canonical order by value ID, greedily pairs the first positive and first negative terms of equal k (deterministic across verifiers), and puts the best fact in place of each pair. What is left is compared with 0 |
 | Ranges | Two ranges of one mode that touch become one; an empty range carries no bytes but does not erase object liveness. An access, a `split` or a call may reach over several ranges that touch, if the mode of each is enough |
@@ -189,7 +190,7 @@ product cannot wrap, because the grant says that 8n is at most 2^63 − 1.
 
 Lyren asks for the comparison at `xs[i]` anyway, and its other edge is `fail bounds`.
 Lyren can have a proof that the verifier cannot repeat. Then the comparison stays, and
-its other edge ends in `["trap"]`. That is no lowered failure, because the edge is
+its other edge ends in `⊥`. That is no lowered failure, because the edge is
 proved impossible and only Coda does not know it.
 
 The interpreter keeps track of objects, grants and values of bytes and reports a
@@ -327,7 +328,7 @@ bytes is only safe where nobody can rely on that.
 
 | List | May two of its ranges share a byte |
 | --- | --- |
-| Inputs of a function | If both read. So one text can be both inputs of a comparison. Each of them has to come back whole and under its own name, `["in",k]` |
+| Inputs of a function | If both read. So one text can be both inputs of a comparison. Each of them has to come back whole and under its own name, `in(%k)` |
 | Results of a function, inputs of a block | Never, even if both read |
 
 - If one of two names did not come back, the callee could have ended the object by it or
@@ -380,7 +381,7 @@ A function that picks one of two inputs returns them as two outcomes.
 | --- | --- |
 | Exchange two accesses | Both read, or their ranges have no common byte. Neither is atomic, a fence or volatile |
 | Use an earlier load again | The same bytes and type, and no write to them between the two on the chain |
-| Drop a `load_at` that nobody reads | Always. It cannot trap |
+| Drop a `ld` that nobody reads | Always. It cannot trap |
 | Drop a store | The bytes are written again or their object ends before anything reads them |
 | Move an access past a call | The call does not list its bytes, or lists them as `r`, gives them back, and the access reads |
 | Keep a loaded word over a call | The same. No byte changes that the call does not list as `rw` or `w` |
@@ -397,15 +398,16 @@ before another and what a data race is. Coda uses it without a change. There is 
 model for all modules, and no field selects another. The forms and the permitted orders
 are in the [instruction table](instructions.md#7-atomic-volatile-and-device-access).
 
-The form [`thread`](host.md#4-threads) starts a thread, and the library joins it. A form
-that also hands a `state` to the new thread and takes it back is missing.
+The forms [`spawn` and `join`](host.md#4-threads) start a thread and wait for it. A module
+that has them beside owned memory is `unsupported profile`, so a form that also
+hands a `state` to the new thread and takes it back is missing.
 
 | Rule | |
 | --- | --- |
 | Exclusive | `r`, `w` and `rw` grants are held by one state. Another thread cannot touch these bytes |
 | `share` | Each grant of the state is `r` or `rw` and becomes `shared.r` or `shared.rw`. The bytes need values first, so a `w` cannot be shared (F10). To share a part, `split` it off first |
 | `unshare` | Each grant of the state is shared and becomes `r` or `rw` again |
-| Shared grant | One state holds it, like any other grant, and `split` and `merge` divide it by bytes. `atomic_load_at` needs `shared.r` or `shared.rw`, and the other atomic forms need `shared.rw` |
+| Shared grant | One state holds it, like any other grant, and `split` and `merge` divide it by bytes. `ald_at` needs `shared.r` or `shared.rw`, and the other atomic forms need `shared.rw` |
 | Wrong mode | F12, for an atomic access through an exclusive grant, any other access through a shared one, `share` of a shared grant and `unshare` of an exclusive one. A `free` needs exclusive grants (F15) |
 | In a list | A function that lists `shared.r` gets it from `shared.r` or `shared.rw`, and one that lists `shared.rw` only from that. The caller has to `share` first. A shared range overlaps no other one |
 | Same bytes | Two atomic accesses to one place use the same width at the same address |
@@ -420,9 +422,9 @@ So a valid module has no data race inside of owned memory. For flat memory
 
 | Subject | Rule |
 | --- | --- |
-| `atomic_rmw_at` | Arithmetic is modulo the width of `W` |
+| `armw_at` | Arithmetic is modulo the width of `W` |
 | `ptr` | `xchg`, load and cas give the old pointer with its object, but no grant for it |
-| `compare_exchange_weak` of Lyren | May become `atomic_cas_at` or `atomic_cas`, which has only runs that Lyren permits. A recorded run with a failure for equal words cannot be repeated with it |
+| `compare_exchange_weak` of Lyren | May become `acas_at` or `acas`, which has only runs that Lyren permits. A recorded run with a failure for equal words cannot be repeated with it |
 | Target without a lock-free form | The build says unsupported. It never puts a lock there silently |
 | Critical section as a replacement | It is selected separately, never by default. It has to exclude all cores and interrupts, undo itself on every exit and order the compiler and the devices. It is not lock-free |
 | Loops that try again | They promise no bound on the time |
@@ -455,14 +457,14 @@ permission to assume anything else.
 ## 8. Volatile and device access
 
 A module declares a mapping with its address, its size and the permitted widths. Only
-`volatile_load` and `volatile_store` reach it.
+`vld` and `vst` reach it. No tool has these forms yet.
 
 | Rule | |
 | --- | --- |
 | Each access runs once, at its width | It is never dropped, joined, divided, repeated or moved past another observable event, also if nobody reads the result |
 | No permission from a number | An owned pointer with the same address does not replace the mapping |
 | No atomic access | A register is never treated as an atomic object |
-| No plain access | `load_at` and `store_at` on a mapping are refused |
+| No plain access | `ld` and `st` on a mapping are refused |
 | Order | Volatile accesses keep their order. They order nothing between threads |
 | Fault of the device | A trap |
 | Direct access of a device to memory (DMA) | Needs a contract that says who holds the bytes when, and who cleans the cache |
@@ -472,8 +474,8 @@ care for the cache. Coda trusts it like a foreign declaration.
 
 ## 9. Pointers in memory
 
-A list or a tree keeps the pointer to a node inside another node. `store_at "ptr"`
-writes it. After `load_at "ptr"` the verifier knows the address but no grant. The duty
+A list or a tree keeps the pointer to a node inside another node. A store of a `ptr`
+writes it. After a load of one the verifier knows the address but no grant. The duty
 to free the node must have been somewhere in between, and an `own` cannot be in memory.
 Three rules for that are possible.
 
@@ -492,10 +494,10 @@ the data declarations of Lyren have the same form. They are step F4, and the
 form a node changes hands as a whole. `pack` takes all of it and the trees below it, and
 `unpack` gives them back, so no access reads or writes a link.
 
-A form in which `load_at` or `store_at` reaches a pointer has to keep these rules:
+A form in which `ld` or `st` reaches a pointer has to keep these rules:
 
-- A pointer is read only from a place where `store_at "ptr"` wrote it, or where one
-  `copy_at` put all bytes of it. A pointer that was written in parts, filled or stored
+- A pointer is read only from a place where a store of a `ptr` wrote it, or where one
+  `cpy_at` put all bytes of it. A pointer that was written in parts, filled or stored
   as a word is not one. Otherwise memory would turn a word into a pointer.
 - A copy of the bytes copies the pointer and never the duty to free.
 
@@ -581,10 +583,10 @@ Bounds on work, allocations or bytes are no part of a module. A build can
 
 | Question | State |
 | --- | --- |
-| Two threads that read the same bytes | A call can lend them twice, but `thread` passes one word and no `state`. The same gap as for [shared grants](instructions.md#12-open-points) |
-| Bounds that these rules do not show | A product of two unknowns, such as row · width + column, and an index behind `rem_u` or `and`. The comparison stays, or a [certificate](optimization.md#7-decisions-that-are-needed) replaces it |
+| Two threads that read the same bytes | A call can lend them twice, but `spawn` cannot take a `state`. The same gap as for [shared grants](instructions.md#12-open-points) |
+| Bounds that these rules do not show | A product of two unknowns, such as row · width + column, and an index behind `remu` or `&`. The comparison stays, or a [certificate](optimization.md#7-decisions-that-are-needed) replaces it |
 | Order of inputs that point into one object | The callee takes two pointers for two objects. It cannot join neighbouring ranges of them. The caller can |
-| Protocols and mappings | They have no JSON form. It is also open where the direction, the order and the care for the cache of a device are written |
+| Protocols and mappings | The [records](wire-v2-records.md#other-sections) have a form, and no tool reads it: `unsupported profile`. It is also open where the direction, the order and the care for the cache of a device are written |
 
 [graph]: ../../graph/README.md
 [actions]: semantics.md#actions

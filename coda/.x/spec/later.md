@@ -16,7 +16,7 @@ settled before.
 
 1. A feature returns for a measurement or for a program that the present forms cannot
    express. Being in the old design is no reason.
-2. It comes as new forms of the JSON. An old reader refuses them with P8, so a module
+2. It comes as new forms of the format. An old reader refuses them, so a module
    has no list of features ([ADR-069](decisions.md#adr-069)).
 3. It brings its rule in the verifier, its meaning in the interpreter, its duties for
    each pass and one refused module for each reason.
@@ -437,21 +437,21 @@ container, codec of a section, target, ABI, library, compiler, edition of the so
 
 ## 8. Refused modules
 
-[refusals.jsonl](../tests/refusals.jsonl) has one module for each reason, one object in
-a line.
+[refusals.jsonl](../tests/refusals.jsonl) has one module for each reason, one object in a
+line. It is a record of the first design: each `module` is a text of Wire v1, which no
+tool reads any more, and each `code` is what its verifier answered. The refusals of today
+are in the [suites](../../../tests/compiler/coda/graph/README.md), and the
+[tables](instructions.md#9-what-is-refused) have their codes.
+[#5418](https://github.com/ubugeeei-prod/lyren/issues/5418) asks whether these cases move
+to a suite.
 
 | Field | Content |
 | --- | --- |
 | `id` | Name of the case |
-| `module` | The text of the module, exactly as a tool gets it |
+| `module` | The text of the module in Wire v1 |
 | `refused` | The reason |
-| `status` | `main`: upstream refuses it for this reason. `proposed`: the reason belongs to a new form |
-| `code` | Only for `main`: the answer of the main Wire v1 verifier |
-
-For a proposed case upstream answers P8 at the first new form. When a step of the
-[order of work](overview.md#7-order-of-work) adds the form, the case gets its code. Each
-module has one fault. The rest of it follows the rules, so a reader that accepts too
-much is found.
+| `status` | `main`: the verifier refused it for this reason. `proposed`: the reason belonged to a new form |
+| `code` | Only for `main`: the answer of the verifier of Wire v1 |
 
 ## 9. Open points
 
@@ -460,7 +460,7 @@ the container holds ([ADR-046](decisions.md#adr-046), [ADR-084](decisions.md#adr
 
 | Question | State |
 | --- | --- |
-| Do the sessions of upstream come back for Wire v1? | Unknown. Nothing on this page needs them |
+| Do the sessions of upstream come back? | Unknown. Nothing on this page needs them |
 | When is a feature of section 2 dropped for good? | No rule. Suggestion: when the lowering is complete and its measurement shows no loss |
 
 [old]: https://github.com/ubugeeei-prod/lyren/tree/683260f6e/coda/.x/spec

@@ -4,16 +4,17 @@
 [Wasm](wasm.md)
 
 Status: sections 1 and 2 are in main. The [graph package](../../graph/vectors.md) reads,
-verifies, runs and optimizes these forms and compiles them for WebAssembly, and the lowerers
-for [x86-64](../../arch/x64/README.md#floats-and-vectors) and
-[aarch64](../../arch/aarch64/README.md#floats-and-vectors) have them. Section 5 is a plan for
-the others. Section 3 holds for [`next_coda`][next_coda]. Section 4 is proposed, and
-no tool reads `feature` or `needs`. Lyren has [vectors][l43] and asks for a
-[checked test][l35] in front of code that needs more than the target promises.
+verifies, runs and optimizes these forms and compiles them for WebAssembly, and the
+lowerers for [x86-64](../../arch/x64/README.md#floats-and-vectors) and
+[aarch64](../../arch/aarch64/README.md#floats-and-vectors) have them. Section 5 is a plan
+for the others. Section 3 holds for [`next_coda`][next_coda]. Of section 4 the package has
+the [forms and rules](../../graph/features.md) with one feature, `x64.avx2`. Lyren has
+[vectors][l43] and asks for a [checked test][l35] in front of code that needs more than
+the target promises.
 
 ## 1. The type
 
-`"v128"` has 128 bits. x86-64, arm64 and Wasm all have registers of this size. The
+`v128` has 128 bits. x86-64, arm64 and Wasm all have registers of this size. The
 instruction says how it reads them.
 
 | Shape `L` | Lanes | A lane as one value |
@@ -31,23 +32,23 @@ whose lanes have only ones or only zeros. It has no type of its own.
 
 | Form | Result | Meaning | L |
 | --- | --- | --- | --- |
-| `["const","v128",a,b,c,d]` | `v128` | Four 32-bit halves (signed JSON literals −2^31..2^31−1 with the same bit pattern as unsigned `u32`, per P3), lowest first | |
-| `["splat",L,a]` | `v128` | a in every lane | all |
-| `["lane",L,k,v]` | value | Lane k, a literal | all |
-| `["set_lane",L,k,v,a]` | `v128` | v with a in lane k | all |
-| `["shuffle",[k...],v,w]` | `v128` | 16 literals from 0 to 31. Byte i is byte k of v and w behind each other | |
-| `["vadd",L,v,w]` `vsub` `vmul` | `v128` | In each lane as `add` or `fadd` and so on | all |
-| `["vdiv",L,v,w]`, `["vsqrt",L,v]` | `v128` | In each lane as `fdiv`, `fsqrt` | floats |
-| `["vfmin",L,v,w]` `vfmax` | `v128` | In each lane that of w if it is less (greater), else that of v. So a NaN in one of them gives that of v | floats |
-| `["vand",v,w]` `vor` `vxor` | `v128` | Each bit | |
-| `["vshl",L,v,b]` `vshr_u` `vshr_s` | `v128` | All lanes by the `i32` b, modulo the width of a lane | integers |
-| `["veq",L,v,w]` `vlt_u` `vlt_s` | mask | In each lane | integers |
-| `["vfeq",L,v,w]` `vflt` `vfle` | mask | In each lane. A NaN gives zeros | floats |
-| `["vselect",m,v,w]` | `v128` | Each bit from v where m has 1, else from w | |
-| `["vbits",L,v]` | `i32` | Bit i is the highest bit of lane i; all bits above the lane count are 0 | all |
-| `["load128",a]`, `["store128",a,v]` | `v128`, none | 16 bytes of flat memory, at any address | |
+| `v128(a, b, c, d)` | `v128` | Four numbers of 32 bits without a sign, lowest first. An operand and no instruction | |
+| `splat.L a` | `v128` | a in every lane | all |
+| `lane.L v[k]` | value | Lane k, a literal | all |
+| `set_lane.L v[k], a` | `v128` | v with a in lane k | all |
+| `shuffle [k, ...], v, w` | `v128` | 16 literals from 0 to 31. Byte i is byte k of v and w behind each other | |
+| `vadd.L v, w` `vsub` `vmul` | `v128` | In each lane as `+` or `+.` and so on | all |
+| `vdiv.L v, w`, `vsqrt.L v` | `v128` | In each lane as `÷.`, `√` | floats |
+| `vfmin.L v, w` `vfmax` | `v128` | In each lane that of w if it is less (greater), else that of v. So a NaN in one of them gives that of v | floats |
+| `vand v, w` `vor` `vxor` | `v128` | Each bit | |
+| `vshl.L v, b` `vshr_u` `vshr_s` | `v128` | All lanes by the `i32` b, modulo the width of a lane | integers |
+| `veq.L v, w` `vlt_u` `vlt_s` | mask | In each lane | integers |
+| `vfeq.L v, w` `vflt` `vfle` | mask | In each lane. A NaN gives zeros | floats |
+| `vselect m, v, w` | `v128` | Each bit from v where m has 1, else from w | |
+| `vbits.L v` | `i32` | Bit i is the highest bit of lane i; all bits above the lane count are 0 | all |
+| `ld128 [a]`, `st128 [a], v` | `v128`, none | 16 bytes of flat memory, at any address | |
 
-- `load_at` and `store_at` take `"v128"` as their `W` when step F2 exists.
+- `ld` and `st` of [owned memory](instructions.md#6-owned-memory) take `v128` as their `W` too.
 - The two memory forms are actions. All others move freely.
 - Each lane has the result of the scalar form, bit for bit, with the one pattern of a
   [NaN](instructions.md#3-floats). So every target gives the same answer.
@@ -99,31 +100,32 @@ coda 2 {
 ## 4. Processor features
 
 A **feature** is a group of instructions that a processor has or lacks, such as
-`"x86_64.avx2"`. The list stands with each [target](machine.md#13-features-of-the-processor).
+`x64.avx2`. The list stands with each [target](machine.md#13-features-of-the-processor).
 The answer is the same during a whole run.
 
 | Form | Meaning |
 | --- | --- |
-| `["feature","x86_64.avx2"]` | `i32`, 1 if the processor has it and the system saves its registers. A name of another architecture gives 0. It is no action |
-| Field `needs` of a function, behind `name` | A list of features. The lowerer may use their instructions in this function |
+| `cpu(x64.avx2)` | `i32`, 1 if the processor has it and the system saves its registers. A name of another architecture gives 0. It is no action |
+| `!need(x64.avx2, ...)` behind the results of a function | A list of features. The lowerer may use their instructions in this function |
 
-[Coda has both](../../graph/features.md), with `"x86_64.avx2"` as the only feature so far. What
+[Coda has both](../../graph/features.md), with `x64.avx2` as the only feature so far. Any
+other name of this form is `unsupported feature`, also one of another architecture. What
 follows is the whole plan.
 
 A function that needs something is **guarded**:
 
-1. A `call`, `tail`, `invoke`, `ref` or `thread` names it only in a reachable block
-   where every required feature is known. Known features are the `needs` of the
+1. A call, `⇒`, `invoke`, `&@f` or `spawn` names it only in a reachable block
+   where every required feature is known. Known features are the needs of the
    enclosing function (closed under the target's feature-implication DAG, e.g., `avx2`
-   implies `avx`, `sse4.2`, `sse4.1`, `ssse3`, `sse3`, `sse2`), plus each `feature`
-   whose **1-edge** strictly dominates the block (either an explicit case `[1, target]`
-   with no other edge entering `target`, or the default edge of `[[0, b_no]]`). Unreachable
+   implies `avx`, `sse4.2`, `sse4.1`, `ssse3`, `sse3`, `sse2`), plus each `cpu`
+   whose **1-edge** strictly dominates the block (either an explicit case `1 ↦ ^b`
+   with no other edge entering `^b`, or the edge `_` beside the only case 0). Unreachable
    blocks do not inherit vacuous dominance.
 2. It is no export, since nobody has tested for it there.
-3. A pass copies its body only into a function with the same or more `needs`, never
-   merges functions with differing `needs` (`I8`), never hoists `["ref", f]` above its
-   dominating `feature` edge, and never devirtualizes `call_ref` into a direct call to
-   a guarded function unless the call site satisfies its `needs`.
+3. A pass copies its body only into a function with the same or more needs, never
+   merges functions with differing needs (`I8`), never hoists `&@f` above its
+   dominating `cpu` edge, and never devirtualizes `(r)(a)` into a direct call to
+   a guarded function unless the call site satisfies its needs.
 
 A reference may be kept and called later, since the answer does not change. So a program
 chooses once and not in every turn of a loop.
@@ -153,12 +155,12 @@ coda 2 {
 
 | Who | Does what |
 | --- | --- |
-| Verifier | Checks the first two rules as [G14](../../graph/features.md#guarded-functions). The third is one for the passes. An unknown name is P8 |
-| Lowering | Writes 1 for a feature that the target promises, folds foreign-arch `feature` to 0, and drops unreachable blocks before symbol emission so foreign-arch functions are omitted cleanly |
-| Start code | Asks `cpuid` and `xgetbv` on x86-64 once, and the system on aarch64. `ET_REL` libraries run this via `.init_array` or lazy probe on first `feature` test. A Wasm module has no runtime test; its features are those of the build |
+| Verifier | Checks the first two rules as [G14](../../graph/features.md#guarded-functions). The third is one for the passes |
+| Lowering | Writes 1 for a feature that the target promises, folds foreign-arch `cpu` to 0, and drops unreachable blocks before symbol emission so foreign-arch functions are omitted cleanly |
+| Start code | Asks `cpuid` and `xgetbv` on x86-64 once, and the system on aarch64. `ET_REL` libraries run this via `.init_array` or lazy probe on first `cpu` test. A Wasm module has no runtime test; its features are those of the build |
 | Interpreter | Answers 0, or 1 for the features that its caller names. Both runs have to agree in the result |
 
-The baseline is always there: the edge for 0 leads to code without `needs`.
+The baseline is always there: the edge for 0 leads to code without needs.
 
 ### 4.1 Lowering Lyren's `has f` evidence
 
@@ -167,25 +169,25 @@ In Lyren ([chapter 35][l35f]), `cpu.find f` returns `option (has f)`, and
 `has f` takes zero storage, may be passed into other functions, and may be kept in a
 record or closure.
 
-Because Coda checks `needs` by CFG edge dominance and function headers rather than
+Because Coda checks `!need` by CFG edge dominance and function headers rather than
 tracking zero-size evidence tokens, the lowering handles `has f` as follows:
 
 1. **Direct calls (`has f` passed as an argument)**: erase the zero-size `has f`
-   parameter and attach the corresponding feature name to the callee's `needs` list
+   parameter and attach the corresponding feature name to the callee's `!need` list
    (respecting the target's feature-implication hierarchy). Any caller inside the `some`
-   branch of `cpu.find f` or with the same or stronger `needs` satisfies rule 1 directly.
-2. **Closed SSA / known-consumer captures**: inside the `1` branch (where `feature`
-   dominates), the lowering may take a `ref` to a guarded specialization and keep it in
+   branch of `cpu.find f` or with the same or stronger needs satisfies rule 1 directly.
+2. **Closed SSA / known-consumer captures**: inside the `1` branch (where `cpu`
+   dominates), the lowering may take a reference to a guarded specialization and keep it in
    an SSA value (not in memory, since `W` has no `fn`; see
    [gap #2](overview.md#10-what-is-missing-for-all-of-lyren)).
 3. **Stored or escaped `has f` in memory / open callees**: because `fn` references
    cannot be stored in memory and an arbitrary later consumer may not be known at the
    `cpu.find f` site, storing a zero-size `has f` in memory currently requires
-   re-testing `["feature", ...]` at the unguarded call site (cheap cached load) until a
+   re-testing `cpu(...)` at the unguarded call site (cheap cached load) until a
    verified zero-size feature-evidence mechanism is added ([gap #8](overview.md#10-what-is-missing-for-all-of-lyren)).
 4. **Target-guaranteed features**: when the build profile guarantees `f`, both
    `env.target.find f` and `cpu.find f` lower to the `some` branch and the lowerer
-   folds `["feature", ...]` to `1`.
+   folds `cpu(...)` to `1`.
 
 ## 5. Lowering
 
@@ -211,17 +213,21 @@ x86-64 [joins two equal operations](../../arch/x64/README.md#avx2) into one of 2
 
 | Reason | Code |
 | --- | --- |
-| A shape that the form does not have, an unknown feature | P8 |
-| A lane or a byte number that is too large | P14 |
+| A shape that the form does not have | T4 in a text, D6 in a module |
+| A lane or a byte number that is too large | T5, D6 |
+| A feature whose name has not the form `x64.avx2` | T4, D8 |
+| A feature that the tools do not know | `unsupported feature` |
+| The same feature twice in one list | T7, D8 |
 | An operand of another type | G2 |
 | An export with a `v128` among its inputs or results | G13 |
+| An import with a `v128` | T4, D10 |
 | A guarded function named where a feature is not known, or exported | G14 |
 
 ## 7. Open points
 
 | Question | State |
 | --- | --- |
-| Feature name prefix table | Examples use `x86_64.avx2`, while targets use `x64_linux`, `aarch64_macos`, etc. A canonical `<arch>.<feature>` registry across all seven architectures is needed |
+| Feature name prefix table | The names are those of [Lyren](../../../lyren/.x/spec/35-abi.md#names-of-targets), such as `x64.avx2`. A list of the features of all seven architectures is needed |
 | Vectors of 256 and 512 bits as a type | A `simd f32 8` is two `v128`. With AVX2 [most pairs of operations](../../arch/x64/README.md#avx2) become one of 256 bits, so that needs no type. The 512 bits of `avx512f` would need groups of four |
 | Pairs across a loop | A pair begins and ends in one block. A sum of eight lanes that goes around a loop stays two vectors |
 | `fma`, conversions, sums with saturation | They work lane by lane. A form follows once Lyren [names the operation][l43] |

@@ -4,15 +4,15 @@
 [Scenarios](../tests/README.md)
 
 Coda is the program form between a checked source language and a machine. It exists in
-main as the JSON format [Wire v1][graph]. These pages describe what it needs for all of
-Lyren.
+main as [Wire v2](wire-v2-binary.md), which the [graph package][graph] reads and writes.
+These pages describe what it needs for all of Lyren.
 
 ## Status
 
 | Part | Status |
 | --- | --- |
-| [Execution](semantics.md) | The Wire v1 rules. Its owned memory rules are for a later version |
-| [Extension contracts](extensions.md): F0, P2, F1, Flat F3, M2 | Settled. Requirements for future readers ([#3092][i3092], [#3093][i3093]) |
+| [Execution](semantics.md) | The rules of a run, also for [owned memory](../../graph/owned.md) |
+| [Extension contracts](extensions.md): F0, P2, F1, Flat F3, M2 | Settled. Requirements for each reader ([#3092][i3092], [#3093][i3093]) |
 | [Wire v2](wire-v2-binary.md) ([ADR-084](decisions.md#adr-084)) | Approved by a maintainer. The tools [read and write a part](../../graph/wire.md) |
 | Everything else that the other pages propose | Proposed. It awaits review and is not approved |
 
@@ -45,9 +45,9 @@ Start with the [overview](overview.md). Then read what your work needs.
 | [Wire v2 binary](wire-v2-binary.md) | Canonical binary exchange format (`.cw`), [implemented in part](../../graph/wire.md) |
 | [Wire v2 records](wire-v2-records.md) | How are instructions, shared types and recursive shapes encoded? See [vectors](../tests/wire-v2.md) |
 | [Wire v2 text](wire-v2-text.md) | 1:1 Unicode-first text notation (`.coda`), printed by `coda_dis` and read by `coda_asm` |
-| [Wire v2 roadmap](roadmap.md) | Measurements, first user (`next_coda`), and Wire v1-to-v2 migration plan |
+| [Wire v2 roadmap](roadmap.md) | Measurements, first user (`next_coda`), and how Wire v2 took the place of Wire v1 |
 | [Later](later.md) | What about components, boards, caches and the rest? |
-| [Execution](semantics.md) | The Wire v1 execution rules and pass obligations |
+| [Execution](semantics.md) | The execution rules and pass obligations |
 
 Each fact has one place. A table row is the rule, and text beside it explains only what
 a table cannot. The column **In** separates what main has from what is proposed. Open

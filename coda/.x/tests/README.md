@@ -27,10 +27,10 @@ and pass rows also describe target requirements. Use the
 
 ## Refused modules
 
-[refusals.jsonl](refusals.jsonl) has one module for each reason of a refusal. The
-[fields](../spec/later.md#8-refused-modules) are explained in the specification. A case
-with the status `main` has the answer of the upstream verifier. A `proposed` one belongs
-to a form that no reader has yet.
+[refusals.jsonl](refusals.jsonl) is a record of the first design, with one module of Wire v1
+for each reason of a refusal. No tool reads these modules any more. The
+[fields](../spec/later.md#8-refused-modules) are explained in the specification, and the
+[tables](../spec/instructions.md#9-what-is-refused) have the codes of today.
 
 `memory_too_large` asks for one page beyond the [Wire limit](../spec/semantics.md#actions).
 In [suite 3](../../../tests/compiler/coda/graph/cases.txt), `memory_most` accepts

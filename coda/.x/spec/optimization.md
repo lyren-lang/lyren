@@ -41,14 +41,14 @@ follows.
 
 | Form | Here |
 | --- | --- |
-| Type | Words have no range in their type. `fin n` arrives as a plain word. The types that say more are `["fn",...]`, `ptr`, `own` and `state` |
+| Type | Words have no range in their type. `fin n` arrives as a plain word. The types that say more are `fn(...) → ...`, `ptr`, `own` and `state` |
 | Branch | A comparison on a dominating edge. The verifier uses it for the range of an access, `ranges` of main for words |
 | Token | The grants of a `state`. `split` makes two disjoint parts without a certificate |
 | Summary | Not in the module. It is computed from the body and the functions it calls. For a foreign function the grants in its signature are the limit of what it touches |
 | Certificate | No format and no checker yet, see [decision C](#7-decisions-that-are-needed) |
 
 Where Lyren has a proof that the module cannot show, the comparison stays and its other
-edge ends in `["trap"]`. That is the check that a certificate removes later.
+edge ends in `⊥`. That is the check that a certificate removes later.
 
 A fact ends where a write, a call, a suspension or a synchronization can change a place
 that it reads. A join keeps only the facts that hold on all of its edges. A copied block
@@ -212,18 +212,17 @@ it follows. The old contract stopped at both, which would make F2 useless.
 This example reads p twice, with a write to q between. Values 0 to 3 are p, q, a word
 and a state that grants four bytes at each pointer.
 
-```json
-[["const","i64",4,0],
- ["split",3,0,4],
- ["load_at","i32",4,0,5],
- ["store_at","i32",4,1,2,6],
- ["load_at","i32",4,0,8],
- ["merge",11,9]]
+```text
+%4, %5 := split %3, %0, 4:i64
+%6, %7 := ld.i32@4 [%0], %4
+%8 := st.i32@4 [%1], %2, %5
+%9, %10 := ld.i32@4 [%0], %7
+%11 := merge %10, %8
 ```
 
-`split` gives state 5 for the bytes of p and state 6 for the rest. The store uses 6, so
-it cannot change what 5 grants. `load-elimination` puts 7 in the place of 10 and state 8
-in the place of 11. If q pointed into the bytes of p, the store would have no grant and
+`split` gives state 4 for the bytes of p and state 5 for the rest. The store uses 5, so
+it cannot change what 4 grants. `load-elimination` puts 6 in the place of 9 and state 7
+in the place of 10. If q pointed into the bytes of p, the store would have no grant and
 the module would be refused.
 
 ### 5.3 Loops and vectors
@@ -281,8 +280,8 @@ in this proposal. Steps P, M and F are those of the [order of work](overview.md)
 | --- | --- |
 | 1 to 3. Driver, clean-up, control flow | Nothing for K5 (`charges`, `frames`), C5 (`thread`) and K6. Decision A for S13 |
 | 4. Summaries | The persistent summary record of section 3 (in-module `summary.lyr` already exists on main) |
-| 5. A real producer | Done for Wire v1 (`next_coda`); F0/F1/F3 lowering and P2 (`I10`) follow |
-| 6. Machine path | Done for Wire v1 across seven targets; F0 objects/imports and step M2 for the stack follow |
+| 5. A real producer | Done (`next_coda`); F0/F1/F3 lowering and P2 (`I10`) follow |
+| 6. Machine path | Done across seven targets; F0 objects/imports and step M2 for the stack follow |
 | 7. More types | Step F1 for floats. Sums, products and ranges need no type here, since they arrive as words |
 | 8. Memory | Step F2 and decision B (flat-memory `loads` M6 already exists). Allocations also Q9 |
 | 9. Loops | `loop-opt` (pure `hoist` L2 already exists). L8 also evidence that a loop ends |

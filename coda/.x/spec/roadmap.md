@@ -4,18 +4,18 @@
 [Records](wire-v2-records.md) · [Text notation](wire-v2-text.md) ·
 [Decisions](decisions.md#adr-084)
 
-Status: approved. Phases 1 and 2 are on `main`, and phases 3 to 6 have begun, see
-[section 4](#4-phased-migration-plan). This page supplies the measurements, first user, and
-Wire v1-to-v2 migration plan of [ADR-084](decisions.md#adr-084). Maintainer wogikaze
+Status: approved. Phases 1 to 5 of [section 4](#4-phased-migration-plan) are on `main`,
+apart from the parts that wait there, and Wire v2 is the only format. Phase 6 has begun.
+This page has the measurements, the first user and the migration plan of
+[ADR-084](decisions.md#adr-084). Maintainer wogikaze
 [approved](https://github.com/ubugeeei-prod/lyren/pull/3725#issuecomment-8118319031)
 them at `6c2b085f7`. ubugeeei, the owner, has recorded no approval. The gates of section 4
 were settled after that commit.
-Wire v1 and its [extension contracts](extensions.md) remain in effect on `main` until the
-phases below replace them.
 
 ## 1. Measurements
 
-All numbers below were collected on Linux x86-64 using the workspace's bootstrapped
+All numbers below are from before the migration, when the tools read JSON. They were
+collected on Linux x86-64 using the workspace's bootstrapped
 native tools (`lsp_parse`, `lsp_check`, `lsp_settle`, `next_coda`, `c0`, `c0_wide`,
 `lift`, `optimize`, `x64_linux`) and release `//coda/graph:verify` on this revision.
 Canonical `.cw` sizes (without `0x80 NAMES`, matching Wire v1's unnamed values/blocks)
@@ -86,6 +86,8 @@ those turns.
 
 ### 1.3 Reproducing the timing checks
 
+This needs a revision that still has the JSON reader, such as `6c2b085f7`.
+
 ```sh
 lyr=$(cat .work/boot-path)
 tools=$(dirname "$lyr")/workspace-tools
@@ -122,60 +124,48 @@ it." The first user is the full-dialect lowering path **`lyren` → `next_coda`*
    lowerers are proven across [Suite 75](../../../tests/compiler/coda/next/README.md) and
    [Suite 84](../../../tests/compiler/coda/api/README.md).
 
-## 3. Inventory of Wire v1 on `main`
+## 3. What is left of Wire v1
 
-### 3.1 Code surface
+Nothing that a tool reads or writes. The JSON reader and its printer, the tool `convert`
+and the JSON modules under `tests/` and `coda/examples/` went in
+[phase 5](#4-phased-migration-plan). A module that begins with `{` is `D1@0`.
 
-| Layer | Files / tools | Role |
-| --- | --- | --- |
-| Shared reader & printer | `coda/graph/{reader,parts,text,types,imports,boundary,print}.lyr` | Single parser/printer shared by **17 binaries**: 6 in `coda/graph` (`verify`, `evaluate`, `compile`, `compile_wasi`, `optimize`, `narrow`), 1 in `coda/component` (`compile_component`), and 10 in `coda/targets` (8 targets + `exports` + `spots`) |
-| Producers | None since December 2026: `lyren/coda` (`next_coda`) and `coda/lift` (`lift`) write Wire v2 and nothing else | |
-| Build/CLI glue | None: `lyren/build/optimize.lyr` and `lyren/cli/{program,world}.lyr` know a module by its first byte, `C` | |
+| Rest | Why |
+| --- | --- |
+| `P1` and `P3` of a [lowerer](../../machine/README.md) | They are about the numbers that a caller writes behind the module, not about the module |
+| [refusals.jsonl](../tests/refusals.jsonl) | A [record](later.md#8-refused-modules) of the first design. No tool and no suite reads it |
+| The measurements of section 1 | They were the reason for the change |
 
-### 3.2 Tracked files containing `"version":1` (275 files)
-
-| Area | Count | Migration action |
-| --- | ---: | --- |
-| `tests/compiler/coda/` | 255 | Keep on v1 through Phases 1–4; convert to `.coda`/`.cw` in Phase 5 |
-| `coda/graph/*.md` | 7 | Update format docs when v1 retires in Phase 5 |
-| `coda/.x/spec/` | 6 | Update status as phases land |
-| `coda/examples/*.json` | 4 | Add `.coda` equivalents in Phase 1; replace `.json` in Phase 5 |
-| `site/guide/coda.{en,ja}.md` | 2 | Update user guide examples in Phase 5 |
-| `lyren/build/tests/` | 1 | Switch driver smoke checks alongside Phase 2/3 |
+Files with the ending `.json` below `tests/compiler/coda/` are tables of numbers.
 
 ## 4. Phased migration plan
 
-Because 17 downstream tools share `coda/graph`, adding a Wire v2 reader there unlocks the
-entire consumer side in one place. Following
+17 downstream tools share `coda/graph`, so one reader of Wire v2 there served all of them.
+Following
 [breaking changes during pre-alpha](../../../.github/CONTRIBUTING.md#breaking-changes-during-pre-alpha),
-Wire v1 and Wire v2 coexist only during phases 1 to 5 below, and Wire v1 is
-removed once all in-tree producers and suites cut over—preserving
-[ADR-069](decisions.md#adr-069)'s invariant that the repository does not maintain two
-formats permanently.
+Wire v1 and Wire v2 stood side by side only during phases 1 to 5. The repository does not
+maintain two formats ([ADR-069](decisions.md#adr-069)).
 
 | Phase | Owner / entry point | Concrete deliverable | Exit gate |
 | --- | --- | --- | --- |
 | **0. Decision** (done) | Maintainer (`wogikaze`) | Review decision on [ADR-084](decisions.md#adr-084) | [Approval](https://github.com/ubugeeei-prod/lyren/pull/3725#issuecomment-8118319031) of `6c2b085f7` recorded on PR #3725; `ubugeeei` has recorded none |
 | **1. Core reader + tools** (done) | `coda/graph` | Add `.cw` reader (format-detected on byte 0: `0x43` `"CODA\r\n\x1a\n"` vs `0x7B` `"{"`) and `.cw` writer in `coda/graph`, plus `coda_asm` and `coda_dis`, for the profiles that `coda/graph` has, with [constants in the graph](wire-v2-binary.md#constants-in-a-graph). F2, F3 owned sync, F4, F5, `wait` and `wake` answered `unsupported` in this phase. All 17 downstream tools inherit `.cw` input automatically | [CW01, CW03, CW05–CW12, CW15–CW19 and CW21](../tests/wire-v2.md) pass; `coda_asm`/`coda_dis` round-trip byte-identical; all existing Wire v1 suites stay green |
-| **2. First user (`next_coda`)** (done) | `lyren/coda`, `lyren/build/optimize.lyr`, `lyren/cli/{program,world}.lyr` | Switch `next_coda` to emit `.cw`; update driver turn detection (`0x43` vs `"["`/`"some"`), still taking JSON from `lift`. Up to 0.3 ms more for a small program is accepted | Suite 75, Suite 84, and `coda_native` pass on Linux and Apple silicon (`mac.yml`) over `.cw` |
+| **2. First user (`next_coda`)** (done) | `lyren/coda`, `lyren/build/optimize.lyr`, `lyren/cli/{program,world}.lyr` | Switch `next_coda` to emit `.cw`; update driver turn detection (`0x43` vs `"["`/`"some"`), still taking JSON from `lift`. Up to 0.3 ms more for a small program is accepted | Suite 75, Suite 84, and `coda_native` pass on Linux and Apple silicon over `.cw`. `mac.yml` has [no run](#the-order-of-phase-5) of suites 75 and 84 |
 | **3. Bootstrap producer (`lift`)** (done) | `coda/lift` | Emit `.cw` from `lift`, which writes [nothing else](../../lift/README.md#wire-v2) | Bit-identical or differentially verified native/Wasm outputs across all compiler filters and drawn programs |
-| **4. F2/F4 & LYRA Kind 4** | `coda/graph`, `coda/ownership`, `lyren/std/artifact` | Fold F2 owned-memory verification into the single `coda/graph` Wire v2 verifier, with F3 owned sync and F4; a stripped `.cw` in LYRA Kind 4 and `.work/next/.cache/` [waits](#when-is-a-module-kept) | CW14 and CW20 pass; `coda/ownership` standalone reader retired. F2 and owned F3 are [done](../../graph/owned.md), so CW20 passes and that reader is gone. `verify`, the interpreter, `coda_dis` and `coda_asm` also have [F4](../../graph/roots.md), so CW14 passes. Wire v1 has no words for it, so `convert` refuses it |
-| **5. Retire Wire v1** | `coda/graph`, `tests/compiler/coda/`, docs | Convert the 255 test fixtures and 4 examples to `.coda`/`.cw` via `coda_dis`/`coda_asm`; update remaining 18 doc/guide files; delete Wire v1 JSON reader/printer from `coda/graph` | Zero `"version":1` producers or readers remain in-tree; full CI (`check.yml` + `mac.yml`) passes with one verifier and one exchange format |
+| **4. F2/F4 & LYRA Kind 4** | `coda/graph`, `coda/ownership`, `lyren/std/artifact` | Fold F2 owned-memory verification into the single `coda/graph` Wire v2 verifier, with F3 owned sync and F4; a stripped `.cw` in LYRA Kind 4 and `.work/next/.cache/` [waits](#when-is-a-module-kept) | CW14 and CW20 pass; `coda/ownership` standalone reader retired. F2 and owned F3 are [done](../../graph/owned.md), so CW20 passes and that reader is gone. `verify`, the interpreter, `coda_dis` and `coda_asm` also have [F4](../../graph/roots.md), so CW14 passes. |
+| **5. Retire Wire v1** (done) | `coda/graph`, `tests/compiler/coda/`, docs | The fixtures and examples are `.coda` and `.cw`, the documents show Wire v2, and the JSON reader, its printer and `convert` are gone | One verifier and one exchange format in `check.yml` and `mac.yml`. `mac.yml` runs the [Darwin suites](../../../tests/compiler/darwin/README.md) and compares the tools of Coda. It does not run suites 75 and 84, so nothing repeats those on a Mac |
 | **6. F5, `wait` and `wake`** | `coda/graph` | The F5 forms are done, and so are [`wait` and `wake`](../../graph/threads.md#sleep), which Wire v1 lacks. Programs for macOS on aarch64 [start threads](../../system/README.md#threads), without `wait` and `wake`. No other compiler or lowerer has threads yet | [CW22 to CW25](../tests/wire-v2.md#cw22-vectors-beside-the-other-flat-profiles) pass. `verify` answers CW02, CW04 and CW13 as stated. `evaluate` runs CW02. To go through its text, the other tools need F4 from phase 4 |
 
 ### The order of phase 5
 
-1. **Fixtures**, one suite at a time. The suites give their tools modules of
-   [Wire v2 alone](../../../tests/compiler/coda/README.md#one-format) and compare no formats.
-   Left are the examples, the programs that write JSON for `convert`, and the wrong modules.
-2. **Documents**, once the files that they name have moved.
-3. **The reader and the printer**, last, with the words of Wire v1 and `convert`.
+The steps were the fixtures, one suite at a time, then the documents, and last
+[the reader and the printer](https://github.com/ubugeeei-prod/lyren/pull/5411). A rule
+that only a JSON case covered got a case of Wire v2 before the JSON one went.
+[#3819](https://github.com/ubugeeei-prod/lyren/issues/3819) has the list of each step.
 
-`lift` and `next_coda` write no JSON any more, and no driver asks for it.
-
-A fixture waits if its suite needs the text of Wire v1 or if the module is wrong: every
-tool that writes Wire v2 verifies first. [#3819](https://github.com/ubugeeei-prod/lyren/issues/3819)
-has the list of what is left and what holds it up.
+The gate of phase 2 names suites 75 and 84 on Apple silicon, but `mac.yml` does not run
+them. On Linux suite 75 only lowers its host programs for macOS. So whoever changes
+`next_coda` or the lowerer for macOS has to run both on a Mac by hand until a job does.
 
 ### When is a module kept?
 
@@ -190,9 +180,3 @@ measured 3 ms saved per program, and only after a change of `optimize` or a lowe
 that changes code widely changes the tools in the key too, so then nothing hits. The
 implementation is on the branch
 [feat/kept-coda-modules](https://github.com/ubugeeei-prod/lyren/tree/feat/kept-coda-modules).
-
-### When does Wire v1 end?
-
-Wire v1 ends at the completion of **Phase 5**, immediately after Phases 2–4 have passed
-Linux and Apple silicon CI cleanly with both `next_coda` and `lift` emitting `.cw`. There
-is no permanent dual-format support period.
