@@ -55,9 +55,10 @@ puts a false claim from [reject](reject/), which must fail in its last line.
   `n / q`. The first shows that a certificate is right, and the second that each prime has
   one. Together they are longer than a unit can be, so no theorem states both. The steps
   for 65537 stand in a sum, so no conversion computes `3 ^ 32768`.
-- **Polynomials.** roots.lyr has no type for them. It takes a function for the
-  coefficients and the degree, and a law without differences for the quotient by `x - r`.
-  Its theorem about roots is only for the numbers from 1 on.
+- **Polynomials.** roots.lyr has no type for them. It takes the degree k and a
+  function for the coefficients below the leading one, which is 1, and a law without
+  differences for the quotient by `x - r`. Its theorem about roots is for a prime above k
+  and says that one of the numbers from 1 to `k + 1` is no root.
 - **Finite sets.** `fin n` is a number with a proof that it is below `n`. Two such proofs
   convert, but the checker does not convert an assumed `i` of `fin n` to `(i.0, l)` for a
   proof `l` other than `i.1`. So lemmas of pigeonhole.lyr take the two apart.
