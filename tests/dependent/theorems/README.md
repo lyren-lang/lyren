@@ -29,6 +29,7 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [residues.lyr](residues.lyr) | fermat.lyr | Numbers with the same remainder by their difference, and the inverse modulo a prime. The next files share this |
 | [polynomials.lyr](polynomials.lyr) | residues.lyr | Polynomials modulo a prime: the quotient by a root, and one with given values (Lagrange interpolation). The next two files share this |
 | [shamir.lyr](shamir.lyr) | polynomials.lyr | Modulo a prime there is exactly one polynomial with k coefficients for any k values at different points (Lagrange interpolation). So k shares restore a secret, but if the polynomial has one coefficient more, then they fit each secret equally well (Shamir's secret sharing) |
+| [reed_solomon.lyr](reed_solomon.lyr) | polynomials.lyr | If the values of a polynomial with k coefficients are sent for m points, then up to e errors leave only one message if `k + 2 * e ≤ m`. If `k + 2 * e` is more than m, then some word comes from two messages with up to e errors each (code of Reed and Solomon) |
 | [schnorr.lyr](schnorr.lyr) | orders.lyr, residues.lyr | Who answers two challenges to one first message knows the secret exponent, and the messages of a proof tell nothing about it (zero knowledge proof of Schnorr). Who opens a commitment to two messages knows such an exponent too, and the commitment fits each message equally well (Pedersen) |
 | [propositions.lyr](propositions.lyr) | path.lyr | A proposition is a set, and two that follow from each other are equal |
 | [categories.lyr](categories.lyr) | propositions.lyr | What a category and a set are, and that functions to a set form one. The next two files share this |
@@ -72,6 +73,10 @@ puts a false claim from [reject](reject/), which must fail in its last line.
   the shares for each secret. If the dealer draws the other coefficients at random, then
   all secrets are equally likely for who has only these shares. Two polynomials are the
   same if their coefficients are the same modulo the prime.
+- **Codes.** reed_solomon.lyr says that a word determines its message, but not how to
+  find it fast. The numbers are those modulo a prime, where QR codes and storage use a
+  field with 256 elements. A value that is known to be lost counts as a whole error,
+  although it costs only half as much as a wrong one.
 - **Proofs of knowledge.** schnorr.lyr has no probabilities and no running time either. That
   somebody knows an exponent means that `extract` gives it from two of their answers, by
   sums, products and a power. An honest proof and one made up without the secret have the
