@@ -410,8 +410,9 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
    `clause_loops` stay out. [command_programs.txt](command_programs.txt) has what only a
    command can do: nodes of a sum whose blocks come back, also where the walk needs no
    stack, input that a program reads, its error output, and the status of a failure. In
-   `frames_in_a_cycle` 200 calls of a function wait with an array each, which Program mode
-   refuses for a processor.
+   `lists_in_places` a list grows through the place in its last node, and 128 KiB are too
+   few if one of the 92 lists stays. In `frames_in_a_cycle` 200 calls of a function wait
+   with an array each, which Program mode refuses for a processor.
    [entry_refusals.lyr](entry_refusals.lyr) holds
    what Program mode refuses. Missing or non-unit `main` entries and non-printable
    results or failure payloads refuse with `unsupported entry@<offset>`, bare `fail`

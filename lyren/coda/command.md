@@ -85,8 +85,8 @@ processor:
   [partials.lyr](partials.lyr).
 - `div` and `rem` of `i128`, and the checked operations of `u128` and `i128`.
   [long_ints.lyr](long_ints.lyr) has the other ones.
-- `tail := element (n, empty)`, where `tail` is a `mut` of a sum with nodes, and a name with
-  `mut` in an arm of a sum. In `some (n : mut u32)` it is fine.
+- A name with `mut` in an arm of a sum without nodes. In `some (n : mut u32)` it is fine, and
+  so is `element (_, (later : mut list))`.
 - An assignment that fills a place of an owner while a part of it may have
   [moved out](parts.lyr).
 - A [part](parts.lyr) that moves out of a record with more than 31 parts that own something.

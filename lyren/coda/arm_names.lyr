@@ -60,7 +60,10 @@ let coda_lend_part :
         let _     := ir_bind_node f head (ir_vlist_push e f place at) 1;
         fr_set_bflag f head fr_flag_mut_param
       )
-      | _ when held = 0 -> 0
+      | _ when held = 0 -> match type_kind e t = type_product with
+        | true  -> coda_lend_parts b e f base off t (bare_layout 0 1)
+          (coda_first_part b head)
+        | false -> 0
       | _ when opposite (coda_lends_name b e held) -> 0
       | _ when type_kind e t = type_option -> (
         let inner := resolve e (type_first e t);
@@ -71,8 +74,30 @@ let coda_lend_part :
           | explicit_tag -> coda_layout_align e inner at;
         coda_lend_part b e f base (off + start) inner held
       )
-      | _                                  -> 0
+      | _ when coda_is_heap_sum e t -> (
+        let payload := coda_ctor_payload e (coda_declared_ctor b e head - 1) t at;
+        let node    := emit_load32 e f (heap_addr_at e f base off at) at;
+        coda_lend_part b e f node (node_offset e f t payload at) payload held
+      )
+      | _                           -> 0
   )
+
+// The same for each part of a tuple without labels.
+let coda_lend_parts :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> layout -> u32 -> u32 :=
+  | b e f base off comp placed pat -> match pat with
+    | 0               -> 0
+    | _ when comp = 0 -> 0
+    | _ when 0 < component_label e comp -> 0
+    | _ -> (
+      let at := node_start b pat;
+      let ty := type_first e comp;
+      let (part, _) := coda_type_layout e ty at;
+      let from := off + field_start placed part false;
+      let _    := coda_lend_part b e f base from ty pat;
+      coda_lend_parts b e f base off (type_second e comp)
+        (coda_add_field e placed part false at) (next_sibling b pat)
+    )
 
 // Whether a pattern is a name with `mut` in front of its type.
 let coda_names_place : bytes -> bytes -> u32 -> bool :=
@@ -91,11 +116,18 @@ let coda_names_place : bytes -> bytes -> u32 -> bool :=
 
 let coda_lends_name : bytes -> bytes -> u32 -> bool :=
   | b e pat -> (
-    let (_, held) := pattern_parts b pat;
+    let (head, held) := pattern_parts b pat;
     match held with
-      | 0 -> coda_names_place b e pat
-      | _ -> coda_lends_name  b e held
+      | 0 when coda_names_place b e pat -> true
+      | 0 -> coda_lends_some b e (coda_first_part b head)
+      | _ -> coda_lends_name b e held
   )
+
+let coda_lends_some : bytes -> bytes -> u32 -> bool :=
+  | b e pat -> match pat with
+    | 0 -> false
+    | _ when coda_lends_name b e pat -> true
+    | _                              -> coda_lends_some b e (next_sibling b pat)
 
 let coda_first_part : bytes -> u32 -> u32 :=
   | b node -> match node_kind b node = tree_tuple with
