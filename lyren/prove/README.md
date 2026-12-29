@@ -62,6 +62,8 @@ A step has a number and names earlier steps alone.
   nothing is known of the number of a match that has one.
 - **Questions.** Whether a number is below another one, fits a type or is not zero, and
   whether a statement holds: by what is known there, or by another statement alone.
+  A number is not zero if it is above zero or, of a signed type, below zero, or if the
+  facts leave only these two ways, as `¬(y = 0)` does.
 
 A value that the reader does not understand is some number of its type. Of a component of
 a product it may know nothing at all, not even a step. That is `unknown`, a case of its
