@@ -451,11 +451,11 @@ Static literals need no `rt_str_alloc` or runtime stores. A
     [command.lyr](command.lyr) has the output of a command.
 19. [numerals.lyr](numerals.lyr) parses 64-bit integer literals and dispatches float literals.
 20. [floats.lyr](floats.lyr) lowers strict `f32`/`f64` literals (rounding once via [literals.lyr](../interpret/literals.lyr)), arithmetic, ordering, `ieee.equal`/`bits.equal`, `bits.*`, and conversions to F1 instructions.
-    The [rounding members](../syntax/rounding_members.lyr) select the same
-    integer conversion as a bare cast. The checker permits a wider input
-    for `round`. Convert directly to the requested precision, since a step
-    through `f64` can turn an integer above a tie into the tie itself.
-    See [float_round](../../tests/compiler/coda/next/float_programs.txt).
+    The [rounding members](../syntax/rounding_members.lyr) select the same integer
+    conversion as a bare cast. The checker permits a wider input for `round`. Convert
+    directly to the requested precision, since a step through `f64` can turn an integer
+    above a tie into the tie itself. See
+    [float_round](../../tests/compiler/coda/next/float_programs.txt).
 21. [lane_ops.lyr](lane_ops.lyr) holds the vector forms as rows of the builder,
     [lanes.lyr](lanes.lyr) lowers operations on [vectors and masks](#vectors-of-lanes), and
     [lane_moves.lyr](lane_moves.lyr) loads, stores and shuffles. [features.lyr](features.lyr)
@@ -480,14 +480,12 @@ Static literals need no `rt_str_alloc` or runtime stores. A
 28. [matches.lyr](matches.lyr) lowers patterns and `match` expressions.
     [arm_names.lyr](arm_names.lyr) lets the name of a clause mean an input that lends.
     [match_cases.lyr](match_cases.lyr) merges the two halves of a switch
-    in signed word order. Each half keeps the first arm of each key. On a
-    tie across halves the earlier arm is on the left. Adjacent halves
-    already in strict order need no copying. Each ordering of n rows
-    takes O(n log n) work and at most ten splits along a path for
-    1,024 keys. If a switch or the stack of nested switches fills up,
-    compact duplicate keys before checking room for the next arm.
-    Merges use at most 8 KiB of the value number table. The writer
-    assigns those numbers only after lowering the function.
+    in signed word order. Each half keeps the first arm of each key. On a tie across halves
+    the earlier arm is on the left. Adjacent halves already in strict order need no copying.
+    Each ordering of n rows takes O(n log n) work and at most ten splits along a path for
+    1,024 keys. If a switch or the stack of nested switches fills up, compact duplicate keys
+    before checking room for the next arm. Merges use at most 8 KiB of the value number
+    table. The writer assigns those numbers only after lowering the function.
 29. [closures.lyr](closures.lyr) collects captures and lowers lambdas, first-class
     function references, partial/over-applications, and closure dispatch calls.
     [captures.lyr](captures.lyr) marks the sole clause and all its descendants
