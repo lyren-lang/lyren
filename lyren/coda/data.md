@@ -58,6 +58,11 @@ joins no text keeps no such drops.
 
 - A `ref string`, a `str` and the octets of `str.bytes` count as loans of the text. A call
   in tail position that gets one is an ordinary call if the text ends in this function.
+- A text that starts with a hole naming a local grows in place when that hole is the last
+  use of the local, as `grow (n - 1) "${made}ab"` does, see
+  [grown_texts.lyr](grown_texts.lyr). Its block keeps the bytes while the new length fits
+  the class of the block, so a loop that adds to the end copies each byte a few times
+  only. A literal, a text behind the heap or one that changes its class is copied once.
 - A constant without a place, as `"a ${u32 1}"` with a name, is a new text at each use, so
   each use ends its own. The text of a constant with a place stays.
 - A text has at most 2^26 - 4 bytes, as the greatest block of the heap holds it. A program

@@ -1,0 +1,191 @@
+// A literal that starts with the text of a local which nothing reads behind it. The
+// new text goes on in the block of that one, as Growth in lyren/generate/runtime.md
+// does, so a loop that adds to the end of a text does not copy all of it each time.
+//
+// A block has the class of its length and the word in front of it, see
+// joined_texts.lyr, so a text that stays in its class needs no new one. Only the owner
+// may grow its text: the local has a live entry of its own and no other name of it
+// stands in its clauses.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Behind the parts of joined_texts.lyr.
+let rt_text_grow := 53
+
+// The binder of the local whose text the first hole of a literal takes, or zero.
+let grown_owner : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f node first -> (
+    let expr := first_child b first;
+    let name := unwrapped b expr;
+    match true with
+      | _ when opposite (texts_go_back f)                 -> 0
+      | _ when node_start b first - node_start b node = 1 -> grown_local b e f expr name
+      | _                                                 -> 0
+  )
+
+let grown_local : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f expr name -> match true with
+    | _ when opposite (node_kind b name = tree_name) -> 0
+    | _ when opposite (grown_is_text b e expr)       -> 0
+    | _ -> match marked_meaning e name with
+      | means_local binder -> match grown_entry f binder with
+        | false -> 0
+        | true  -> match grown_named_once b e binder name with
+          | true  -> binder
+          | false -> 0
+      | _                  -> 0
+
+let grown_is_text : bytes -> bytes -> u32 -> bool :=
+  | b e expr -> type_kind e (resolve e (coda_node_type b e expr)) = type_string
+
+// Whether the local owns its text in one value. A frame flag may tell that it does, and
+// it does where a name of it stands.
+let grown_entry : bytes -> u32 -> bool :=
+  | f binder -> match dr_find_binder f binder (load_word f dr_count_off) with
+    | 0     -> false
+    | found -> (
+      let row := dr_entry_row (found - 1);
+      match load_word f row = dr_kind_val with
+        | false -> false
+        | true  -> match load_word f (row + 20) - 1 < 2 with
+          | false -> false
+          | true  -> load_word f (row + 16) = 1
+    )
+
+// The first list of clauses behind the binder that holds it holds its scope. Each node
+// there follows all that it holds unless a rewrite of clauses made it, and those come
+// behind all others. A name of the binder may stand only in another clause of a list on
+// the way to the hole, which goes another way.
+let grown_named_once : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e binder name -> match grown_holder b binder (binder + 20) (load_word b 20) with
+    | 0     -> false
+    | scope -> grown_walk b e binder name scope 0 = grown_on_way
+
+// The first list of clauses from a node on that holds the start of another one, or 0.
+let grown_holder : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b held node last -> match node < last with
+    | false -> 0
+    | true  -> match node_kind b node = tree_clauses with
+      | false -> grown_holder b held (node + 20) last
+      | true  -> match node_start b held - node_start b node <
+        node_end b node - node_start b node with
+        | true  -> node
+        | false -> grown_holder b held (node + 20) last
+
+let grown_none   := 0
+
+let grown_named  := 1
+
+let grown_on_way := 2
+
+let grown_spoilt := 3
+
+let grown_walk : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e binder name node depth -> match true with
+    | _ when node = name   -> grown_on_way
+    | _ when node = binder -> grown_none
+    | _ when 96 < depth    -> grown_spoilt
+    | _ when node_kind b node = tree_name -> match marked_meaning e node with
+      | means_local lb -> match lb = binder with
+        | true  -> grown_named
+        | false -> grown_none
+      | _              -> grown_none
+    | _ -> grown_kids b e binder name (first_child b node)
+      (node_kind b node = tree_clauses) (depth + 1) grown_none
+
+// In a list of clauses, a name beside the clause on the way does not count.
+let grown_kids :
+  bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | b e binder name kid apart depth seen -> match kid with
+    | 0 -> seen
+    | _ -> (
+      let one  := grown_walk b e binder name kid depth;
+      let both := match true with
+        | _ when one = grown_spoilt  -> grown_spoilt
+        | _ when seen = grown_spoilt -> grown_spoilt
+        | _ when one + seen = 3 -> match apart with
+          | true  -> grown_on_way
+          | false -> grown_spoilt
+        | _ when seen < one     -> one
+        | _                     -> seen;
+      match both = grown_spoilt with
+        | true  -> grown_spoilt
+        | false -> grown_kids b e binder name (next_sibling b kid) apart depth both
+    )
+
+// The text of the first hole goes on with the rest of the literal. Its owner gives it
+// up.
+let lower_grown_text :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bytes -> u32 -> u32 ->
+    (u32, u32) :=
+  | b e f node first binder hs hc out slen at -> (
+    let start := node_start b node;
+    let stop  := node_end   b node;
+    let held  := ir_vlist_at f (hs + 1);
+    let text  := emit_binary e f op_sub (ir_vlist_at f hs) (emit_const32 e f 4 at) at;
+    let more  := coda_interp_total_len e f hs 1 hc (emit_const32 e f slen at) at;
+    let vl    := ir_vlist_push e f text at;
+    let _     := ir_vlist_push e f more at;
+    let _     := text_take_room f at;
+    let _     := text_need      f req_bit_free;
+    let _     := text_need      f 512;
+    let made  := emit_rt_call_n e f rt_text_grow vl 2 1 at;
+    let _     := dr_mark_moved e f binder at;
+    let past  := emit_binary e f op_add made (emit_const32 e f 4 at) at;
+    let cur   := emit_binary e f op_add past held at;
+    let _     := coda_interp_fill b e f out start stop (node_end b first)
+      (next_sibling b first) hs 1 cur at;
+    ir_vlist_one e f made at
+  )
+
+// rt_text_grow(text: i32, more: i32) -> i32: the text with room for more bytes behind
+// it, whose length counts them. A block of the heap keeps its place in its class, and
+// another one goes back once its bytes have moved. A text outside of the heap stays.
+let text_emit_rt_grow : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let text   := ir_begin_words e f 2 1;
+    let more   := text + 1;
+    let fits   := ir_new_block e f 0 0 0;
+    let joined := ir_new_block e f 0 0 0;
+    let same   := ir_new_block e f 0 0 0;
+    let moves  := ir_new_block e f 0 0 0;
+    let stays  := ir_new_block e f 0 0 0;
+    let full   := ir_new_block e f 0 0 0;
+    let old    := emit_load32 e f text 0;
+    let len    := emit_binary e f op_add old more 0;
+    let most   := emit_const32 e f (req_max_bytes - 3) 0;
+    let _      := host_when e f (emit_binary e f op_lt_u len most 0) fits full;
+    let _      := ir_enter_block f fits;
+    let from   := load_word o out_hstart_off;
+    let behind := emit_binary e f op_sub text (emit_const32 e f from 0) 0;
+    let long   := emit_const32 e f (load_word o out_hend_off - from) 0;
+    let _      := host_when e f (emit_binary e f op_lt_u behind long 0) joined stays;
+    let _      := ir_enter_block f joined;
+    let was    := text_emit_class e f old;
+    let _      := host_when e f (emit_binary e f op_eq was (text_emit_class e f len) 0)
+      same moves;
+    let _     := ir_enter_block f same;
+    let _     := emit_store32 e f text len 0;
+    let _     := host_return e f text;
+    let _     := ir_enter_block f moves;
+    let moved := grown_copy e f text old len;
+    let vl    := ir_vlist_push e f text 0;
+    let _     := ir_vlist_push e f was  0;
+    let _     := emit_rt_call_n e f req_rt_free vl 2 0 0;
+    let _     := host_return e f moved;
+    let _     := ir_enter_block f stays;
+    let _     := host_return e f (grown_copy e f text old len);
+    let _     := ir_enter_block f full;
+    let _     := host_stop e f "Not completed: the text space is full" 3;
+    host_print b e o f rt_text_grow
+  )
+
+let grown_copy : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f text old len -> (
+    let made := emit_rt_call_n e f 10 (ir_vlist_push e f len 0) 1 1 0;
+    let onto := emit_binary e f op_add made (emit_const32 e f 4 0) 0;
+    let from := emit_binary e f op_add text (emit_const32 e f 4 0) 0;
+    let _    := emit_copy e f onto from old 0;
+    made
+  )

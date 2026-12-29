@@ -281,7 +281,8 @@ of [gpu_roots.txt](gpu_roots.txt). A public function and `main` stay out.
    [The order check](pairs.lyr) compares `joined_order` with `boxed_order`.
    In a test build, lengths 1 through 4 give the allocation letters A through D
    and the corresponding lowercase letters on release. The trace `ABaCDdcb`
-   puts the replacement B before the release of A. The two locals D and C end
+   puts the replacement B before the release of A. D starts with a literal, so it
+   does not grow in the block of C. The two locals D and C end
    on failure in reverse order, then B after its last read in the caller. This
    leaves three live blocks at the peak and zero at exit. Each release clears
    the payload. The evaluator destroys the corresponding boxes in order
