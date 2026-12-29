@@ -650,7 +650,7 @@ Entry programs live in [targets](../../targets/README.md#programs).
 
 | File(s) | Contents |
 | --- | --- |
-| [bank.lyr](bank.lyr), [frame.lyr](frame.lyr), [steps.lyr](steps.lyr) | Register bank, stack frames, and value moves (reuse a register or move its value across words that preserve both the register and its slot) |
+| [bank.lyr](bank.lyr), [frame.lyr](frame.lyr), [steps.lyr](steps.lyr) | Register bank, stack frames, and value moves (reuse a register or move its value across words that preserve both the register and its slot; a just-stored slot is not loaded) |
 | [encoder.lyr](encoder.lyr), [branches.lyr](branches.lyr), [lower.lyr](lower.lyr) | Instruction/branch encoding and [shared lowerer](../../machine/README.md#registers-only) hooks |
 | [forms.lyr](forms.lyr), [patterns.lyr](patterns.lyr), [operations.lyr](operations.lyr), [quotients.lyr](quotients.lyr) | Immediates, flag switches, bitmask runs, integer ops, magic division |
 | [zeros.lyr](zeros.lyr), [scales.lyr](scales.lyr) | `extend_u` elision, shifted ops, signed comparisons, [carries](../../../tests/compiler/coda/graph/modules/carry_words.coda), [rotations](../../machine/rotations.lyr) |
