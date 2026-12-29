@@ -155,7 +155,7 @@ A local whose type has a destructor, or a `defer`, keeps the rest of its
 sequence in an attempt. A `next` at the end of that rest is not compiled
 yet. The generator refuses the handler that keeps it, at the `let` of the
 local or at `defer`, and the evaluator runs it. See
-[MEM.PLACE.331–337](../.x/tests/ownership/places/iteration_cleanups.lyr) and #6802.
+[MEM.PLACE.337–343](../.x/tests/ownership/places/iteration_cleanups.lyr) and #6802.
 
 ## Names of a step
 
