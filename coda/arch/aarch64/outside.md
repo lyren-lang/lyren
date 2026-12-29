@@ -19,6 +19,14 @@ and the routines are, and whether the address is less than 4 GiB and 16 MiB behi
 of the memory. After one no, it gives the signal its usual action and returns. The instruction
 faults once more, and the system ends the program as it would without a handler.
 
+- A `check` of `s < L` needs no code if an access at s behind it leads outside of the memory
+  for every s from L on. For four bytes at the distance D that is so if `L + D + 4` is more
+  than the size of the memory. [covers.lyr](covers.lyr) gives the sum of s and D 64 bits then,
+  and its accesses take all of the register: `ldr w0, [x28, x1]`. D is less than 16 MiB, so
+  the address stays in the reserve. The access has to stand in the same block, and only an
+  access, a check or another literal may stand between, which nobody else sees run. The
+  [lifter](../../lift/README.md) puts the array of a program of the full dialect at the end of
+  the memory, so there a check of its size is such a check.
 - A load whose result nobody reads still has to happen, since only the fault makes its trap.
   It loads into register 31, which keeps nothing.
 - A module that counts units still compares. The code can [owe some](debts.lyr) at an access

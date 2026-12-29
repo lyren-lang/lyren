@@ -532,7 +532,7 @@ Entry programs live in [targets](../../targets/README.md#programs).
 | [alike.lyr](alike.lyr), [behind.lyr](behind.lyr), [early.lyr](early.lyr) | Literal reuse, post-function 64-bit pools, loop literal hoisting |
 | [modes.lyr](modes.lyr), [wides.lyr](wides.lyr), [packed.lyr](packed.lyr), [floats.lyr](floats.lyr), [vectors.lyr](vectors.lyr), [shuffles.lyr](shuffles.lyr) | `fpcr` detection, float/vector moves, SIMD and shuffle lowering |
 | [atomics.lyr](atomics.lyr), [references.lyr](references.lyr) | [Atomic forms](#atomic-forms), function addresses, indirect calls/tail calls |
-| [access.lyr](access.lyr), [outside.lyr](outside.lyr), [faults.lyr](faults.lyr), [ranges.lyr](ranges.lyr) | Loads/stores, [out-of-bounds](outside.md) faults, `copy`/`fill` routines |
+| [access.lyr](access.lyr), [outside.lyr](outside.lyr), [faults.lyr](faults.lyr), [covers.lyr](covers.lyr), [ranges.lyr](ranges.lyr) | Loads/stores, [out-of-bounds](outside.md) faults, checks that a later access covers, `copy`/`fill` routines |
 | [charges.lyr](charges.lyr), [debts.lyr](debts.lyr) | Units/room, deferred debt payments, and trap exit |
 | [streams.lyr](streams.lyr), [start_data.lyr](start_data.lyr) | I/O stream buffers and [start data](../../system/README.md#start-data) copy loop |
 | [macos.lyr](macos.lyr), [entry.lyr](entry.lyr), [exports.lyr](exports.lyr) | macOS Mach-O info, exported C entries/exits, C library codegen |

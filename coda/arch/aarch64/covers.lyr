@@ -1,0 +1,316 @@
+// A check that the access behind it makes as well, if the system finds an access outside
+// of the memory, see outside.lyr.
+//
+//   check (lt_u s L)
+//   a := s + D            or no sum, and D is 0
+//   load32 a
+//
+// If s is L or more and L + D + 4 is more than the size of the memory, the load leads
+// outside of it. Nothing is there, so it faults, and that is a trap as well. So the check
+// can go, if the sum has 64 bits and does not begin again at 0. It gets the type of i64
+// then, and its accesses take all of the register, see access.lyr. That changes nothing
+// for an s below L if L + D is not more than 2^32. The reserve behind the memory has room
+// for each D below `outside.beyond`.
+//
+// Only accesses may read such a sum, and it stands behind the check, so the check comes
+// first wherever the sum does. What stands between the check and the access then runs
+// before the trap. It can be another access or a trap, since no byte of the memory counts
+// after a trap. It can be nothing that another program sees, that pays or that calls.
+//
+// Such a check gets the literal as its operand, which is not 0. So it needs no code. If
+// nothing else reads the comparison, that one compares s with itself, and nothing reads
+// the literal any more. So it needs no register.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, put)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.machine.tables
+
+let env.package.machine.constants
+
+let env.package.machine.widths
+
+let env.package.arch.outside
+
+// So far a check looks for its access. An instruction takes four steps and a literal one.
+let most_steps := 48
+
+// Whether an access takes all 64 bits of its address: one that this file widened.
+// The address of an access is an i32 everywhere else.
+let {pub} is_wide : bytes -> u32 -> bool :=
+  | b v -> match constants.definition b v with
+    | 0  -> false
+    | at -> match code.operation b at with
+      | 1 -> code.type b at = 1
+      | _ -> false
+
+// Return how many checks are gone.
+let {pub} function : bytes -> u32 -> u32 :=
+  | b reached -> match cells.load4 b places.memory with
+    | 0 -> 0
+    | _ -> (
+      let _ := cells.load b places.value_count |> others |> cells.clear b (others 0);
+      let _ := count b reached 0;
+      blocks b reached 0 0
+    )
+
+// How often a value is read other than as the address of an access, up to 3. Nobody
+// needs the wishes before the spots.
+let others : u32 -> u32 :=
+  | v -> tables.wishes + 2 * v
+
+// Count the readers, and note where each value is defined.
+let count : bytes -> u32 -> u32 -> u32 :=
+  | b reached k -> match k with
+    | _ when k = reached -> 0
+    | _ -> (
+      let n    := flow.nth b reached k;
+      let list := flow.start  b n;
+      let last := flow.ending b n;
+      let v    := flow.first_value b n + cells.load b list;
+      let _    := count_body b (code.after_list b list) last v;
+      let (one, from, stop) := code.last_operands b last;
+      let _ := read_all b one from stop;
+      let (way, left) := code.first_edge b last;
+      let _ := count_edges b way left;
+      count b reached (k + 1)
+    )
+
+let count_body : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop v -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let (next, w) := code.step b at v;
+      let _ := match w - v with
+        | 1 -> constants.define b v at
+        | _ -> 0;
+      let (one, from, end) := code.operands b at;
+      let first := match is_access b at with
+        | true  -> from + 2
+        | false -> from;
+      let _ := read_all b one first end;
+      count_body b next stop w
+    )
+
+let count_edges : bytes -> u32 -> u32 -> u32 :=
+  | b way left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := code.after_edge b way |> read_from b (way + 4);
+      let (following, rest) := code.next_edge b way left;
+      count_edges b following rest
+    )
+
+let read_all : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b one at stop -> (
+    let _ := match one with
+      | 0 -> 0
+      | _ -> read_at b one;
+    read_from b at stop
+  )
+
+let read_from : bytes -> u32 -> u32 -> u32 :=
+  | b at stop -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := read_at b at;
+      read_from b (at + 2) stop
+    )
+
+let read_at : bytes -> u32 -> u32 :=
+  | b at -> (
+    let place := cells.load b at |> others;
+    match cells.load b place with
+      | 3 -> 0
+      | n -> cells.store b place (n + 1)
+  )
+
+let blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k gone -> match k with
+    | _ when k = reached -> gone
+    | _ -> (
+      let n    := flow.nth b reached k;
+      let more := body b (flow.start b n |> code.after_list b) (flow.ending b n) 0;
+      blocks b reached (k + 1) (gone + more)
+    )
+
+let body : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop gone -> match at with
+    | _ when at = stop -> gone
+    | _ -> (
+      let next := code.after b at;
+      let more := match code.operation b at with
+        | 31 -> check b at next stop
+        | _  -> 0;
+      body b next stop (gone + more)
+    )
+
+let check : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at next stop -> (
+    let c    := cells.load b (at + 2);
+    let from := constants.definition b c;
+    match has_limit b from with
+      | false -> 0
+      | true  -> (
+        let limit := cells.load b (from + 4);
+        let s     := cells.load b (from + 2);
+        let n     := constants.low b limit;
+        match is_covered b at next stop s n most_steps with
+          | true  -> (
+            let _ := cells.store b (at + 2) limit;
+            let _ := match others c |> cells.load b with
+              | 1 -> cells.store b (from + 4) s
+              | _ -> 0;
+            1
+          )
+          | false -> 0
+      )
+  )
+
+// Whether an instruction compares an i32 with a literal above 0. The code of `lt_u` is 16.
+let has_limit : bytes -> u32 -> bool :=
+  | b at -> match at with
+    | 0 -> false
+    | _ -> match code.operation b at + 256 * code.type b at with
+      | 16 -> cells.load b (at + 4) |> is_positive b
+      | _  -> false
+
+let is_positive : bytes -> u32 -> bool :=
+  | b v -> match constants.is_known b v with
+    | false -> false
+    | true  -> 0 < constants.low b v
+
+let sooner : u32 -> u32 :=
+  | left -> match left < 4 with
+    | true  -> 0
+    | false -> left - 4
+
+// Whether an access from here on faults if s is n or more. The check stands at `from`.
+let is_covered : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b from at stop s n left -> match left with
+    | 0                -> false
+    | _ when at = stop -> false
+    | _ -> match code.form b at with
+      | words.literal   -> is_covered b from (code.after b at) stop s n (left - 1)
+      | words.pair      -> is_covered b from (code.after b at) stop s n (sooner left)
+      | words.single    -> is_covered b from (code.after b at) stop s n (sooner left)
+      | words.testing   -> is_covered b from (code.after b at) stop s n (sooner left)
+      | words.on_floats -> is_covered b from (code.after b at) stop s n (sooner left)
+      | words.acting     -> match code.operation b at |> words.action_of with
+        | words.load8     -> accessed b from at stop s n left widths.one
+        | words.store8    -> accessed b from at stop s n left widths.one
+        | words.load16    -> accessed b from at stop s n left widths.two
+        | words.store16   -> accessed b from at stop s n left widths.two
+        | words.load32    -> accessed b from at stop s n left widths.four
+        | words.store32   -> accessed b from at stop s n left widths.four
+        | words.load64    -> accessed b from at stop s n left widths.eight
+        | words.store64   -> accessed b from at stop s n left widths.eight
+        | words.check     -> is_covered b from (code.after b at) stop s n (sooner left)
+        | words.room_left -> is_covered b from (code.after b at) stop s n (sooner left)
+        | words.load128   -> false
+        | words.store128  -> false
+        | words.input     -> false
+        | words.output    -> false
+        | words.sending   -> false
+        | words.stopping  -> false
+        | words.copying   -> false
+        | words.filling   -> false
+      | words.charging   -> false
+      | words.referring  -> false
+      | words.calling    -> false
+      | words.on_vectors -> false
+      | words.calling_ref -> false
+      | words.atomic      -> false
+      | words.spawning    -> false
+      | words.joining     -> false
+      | words.formless    -> false
+
+let accessed :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> widths.width -> bool :=
+  | b from at stop s n left many -> match faults b from at s n many with
+    | true  -> true
+    | false -> is_covered b from (code.after b at) stop s n (sooner left)
+
+// Whether the access at `at` leads outside of the memory if s is n or more.
+let faults : bytes -> u32 -> u32 -> u32 -> u32 -> widths.width -> bool :=
+  | b from at s n many -> (
+    let a := cells.load b (at + 2);
+    match a = s with
+      | true  -> is_outside b n 0 many
+      | false -> match constants.definition b a with
+        | sum when from < sum -> match sum < at with
+          | true  -> widened b sum a s n many
+          | false -> false
+        | _                   -> false
+  )
+
+// A sum of s and a literal that stands behind the check gets 64 bits if it does.
+let widened : bytes -> u32 -> u32 -> u32 -> u32 -> widths.width -> bool :=
+  | b at a s n many -> match is_offset b at s with
+    | 0 -> false
+    | d -> match fits b n d many with
+      | false -> false
+      | true  -> widen b at a
+
+// Whether the sum stays in the reserve and an access there faults if s is n or more.
+let fits : bytes -> u32 -> u32 -> widths.width -> bool :=
+  | b n d many -> match d < outside.beyond - 16 with
+    | false -> false
+    | true  -> match is_outside b n d many with
+      | false -> false
+      | true  -> d - 1 < 0 - n
+
+let widen : bytes -> u32 -> u32 -> bool :=
+  | b at a -> match others a |> cells.load b with
+    | 0 -> (
+      let _ := put (b, at + 1, 1);
+      true
+    )
+    | _ -> false
+
+// The literal that an i32 sum adds to s, or 0.
+let is_offset : bytes -> u32 -> u32 -> u32 :=
+  | b at s -> match code.operation b at + 256 * code.type b at with
+    | 1 -> (
+      let x := cells.load b (at + 2);
+      let y := cells.load b (at + 4);
+      match x = s with
+        | true  -> literal_of b y
+        | false -> match y = s with
+          | true  -> literal_of b x
+          | false -> 0
+    )
+    | _ -> 0
+
+let literal_of : bytes -> u32 -> u32 :=
+  | b v -> match constants.is_known b v with
+    | false -> 0
+    | true  -> constants.low b v
+
+// Whether an access at n and the distance d, and so one at any place above, is outside.
+let is_outside : bytes -> u32 -> u32 -> widths.width -> bool :=
+  | b n d many -> (
+    let (end, high) := widths.end_for b many;
+    match high with
+      | 0 -> match d < end with
+        | true  -> end - d - 1 < n
+        | false -> true
+      | _ -> false
+  )
+
+let is_access : bytes -> u32 -> bool :=
+  | b at -> match code.operation b at with
+    | 27 -> true
+    | 28 -> true
+    | 33 -> true
+    | 34 -> true
+    | op -> op - 40 < 4

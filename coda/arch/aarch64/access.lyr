@@ -23,6 +23,8 @@ let env.package.arch.debts
 
 let env.package.arch.outside
 
+let env.package.arch.covers
+
 let env.package.machine.bring
 
 let env.package.machine.within
@@ -31,10 +33,12 @@ let env.package.machine.widths.(beyond, eight, four, one, sixteen, two, width)
 
 let env.package.machine.widths.(end_for, is_inside)
 
-// Use a base and a displacement or the sum of x28 and a register.
+// Use a base and a displacement or the sum of x28 and a register. All 64 bits of an
+// extended one count, see covers.lyr.
 let {pub} place := (
   | relative (u32, u32)
   | register u32
+  | extended u32
 )
 
 let number : u32 -> place :=
@@ -45,18 +49,28 @@ let {pub} load : bytes -> u32 -> width -> place -> u32 -> u32 :=
       | one     -> match from with
         | relative (base, n) -> encoder.load_byte b d base n to
         | register x         -> encoder.load_byte_at b d bank.memory x to
+        | extended x ->
+          encoder.load_byte_at b d bank.memory x to |> encoder.whole_offset b
       | two     -> match from with
         | relative (base, n) -> encoder.load_quarter b d base (n / 2) to
         | register x         -> encoder.load_quarter_at b d bank.memory x to
+        | extended x ->
+          encoder.load_quarter_at b d bank.memory x to |> encoder.whole_offset b
       | four    -> match from with
         | relative (base, n) -> encoder.load_half b d base (n / 4) to
         | register x         -> encoder.load_half_at b d bank.memory x to
+        | extended x ->
+          encoder.load_half_at b d bank.memory x to |> encoder.whole_offset b
       | eight   -> match from with
         | relative (base, n) -> encoder.load b d base (n / 8) to
         | register x         -> encoder.load_at b d bank.memory x to
+        | extended x ->
+          encoder.load_at b d bank.memory x to |> encoder.whole_offset b
       | sixteen -> match from with
         | relative (base, n) -> packed.load b d base (n / 16) to
         | register x         -> packed.load_at b d bank.memory x to
+        | extended x ->
+          packed.load_at b d bank.memory x to |> encoder.whole_offset b
 
 // If the system finds the accesses outside of the memory, a load has to happen for that,
 // even if nobody reads its result. Register 31 keeps nothing, and the one for a float is
@@ -66,6 +80,7 @@ let {pub} unread : bytes -> width -> place -> u32 -> u32 :=
     | outside.the_code   -> to
     | outside.the_system -> match from with
       | register _ -> load b 31 many from to
+      | extended _ -> load b 31 many from to
       | relative (base, _) -> match base with
         | _ when base = bank.memory -> to
         | _                         -> load b 31 many from to
@@ -75,18 +90,28 @@ let {pub} store : bytes -> u32 -> width -> place -> u32 -> u32 :=
       | one     -> match target with
         | relative (base, n) -> encoder.store_byte b x base n to
         | register y         -> encoder.store_byte_at b x bank.memory y to
+        | extended y ->
+          encoder.store_byte_at b x bank.memory y to |> encoder.whole_offset b
       | two     -> match target with
         | relative (base, n) -> encoder.store_quarter b x base (n / 2) to
         | register y         -> encoder.store_quarter_at b x bank.memory y to
+        | extended y ->
+          encoder.store_quarter_at b x bank.memory y to |> encoder.whole_offset b
       | four    -> match target with
         | relative (base, n) -> encoder.store_half b x base (n / 4) to
         | register y         -> encoder.store_half_at b x bank.memory y to
+        | extended y ->
+          encoder.store_half_at b x bank.memory y to |> encoder.whole_offset b
       | eight   -> match target with
         | relative (base, n) -> encoder.store b x base (n / 8) to
         | register y         -> encoder.store_at b x bank.memory y to
+        | extended y ->
+          encoder.store_at b x bank.memory y to |> encoder.whole_offset b
       | sixteen -> match target with
         | relative (base, n) -> packed.store b x base (n / 16) to
         | register y         -> packed.store_at b x bank.memory y to
+        | extended y ->
+          packed.store_at b x bank.memory y to |> encoder.whole_offset b
 
 // The same for a word of 4 or 8 bytes that is the bits of a float, so d and x are
 // registers for floats, see carried.lyr of the machine.
@@ -95,18 +120,26 @@ let {pub} load_float : bytes -> u32 -> width -> place -> u32 -> u32 :=
       | four -> match from with
         | relative (base, n) -> encoder.load_single b d base (n / 4) to
         | register x         -> encoder.load_single_at b d bank.memory x to
+        | extended x ->
+          encoder.load_single_at b d bank.memory x to |> encoder.whole_offset b
       | _    -> match from with
         | relative (base, n) -> encoder.load_double b d base (n / 8) to
         | register x         -> encoder.load_double_at b d bank.memory x to
+        | extended x ->
+          encoder.load_double_at b d bank.memory x to |> encoder.whole_offset b
 
 let {pub} store_float : bytes -> u32 -> width -> place -> u32 -> u32 :=
   | b x many target to -> match many with
       | four -> match target with
         | relative (base, n) -> encoder.store_single b x base (n / 4) to
         | register y         -> encoder.store_single_at b x bank.memory y to
+        | extended y ->
+          encoder.store_single_at b x bank.memory y to |> encoder.whole_offset b
       | _    -> match target with
         | relative (base, n) -> encoder.store_double b x base (n / 8) to
         | register y         -> encoder.store_double_at b x bank.memory y to
+        | extended y ->
+          encoder.store_double_at b x bank.memory y to |> encoder.whole_offset b
 
 // In a store register 31 is a zero.
 let {pub} stored : bytes -> u32 -> u32 -> (u32, u32) :=
@@ -161,7 +194,7 @@ let wide : bytes -> u32 -> u32 -> u32 -> (place, u32) :=
 
 let loop_load : bytes -> u32 -> width -> u32 -> (place, u32) :=
   | b v many to -> match constants.is_known b v with
-    | false -> checked b v many to
+    | false -> whole b v many to
     | true  -> match constants.low b v with
       | n when 16383 < n          -> fixed b n many to
       | n when 0 < n % 4          -> fixed b n many to
@@ -170,13 +203,21 @@ let loop_load : bytes -> u32 -> width -> u32 -> (place, u32) :=
 
 let ordinary : bytes -> u32 -> u32 -> width -> u32 -> (place, u32) :=
   | b at v many to -> match within.is_known b at with
-    | false -> checked b v many to
+    | false -> whole b v many to
     | true  -> match v with
       | _ when constants.is_known b v -> fixed b (constants.low b v) many to
       | _ -> (
         let (x, next) := bring.value b v bank.spare to;
         (register x, next)
       )
+
+let whole : bytes -> u32 -> width -> u32 -> (place, u32) :=
+  | b v many to -> match covers.is_wide b v with
+    | false -> checked b v many to
+    | true  -> (
+      let (x, next) := bring.value b v bank.spare to;
+      (extended x, next)
+    )
 
 let {pub} checked : bytes -> u32 -> width -> u32 -> (place, u32) :=
   | b v many to -> match v with
