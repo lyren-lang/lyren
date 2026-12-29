@@ -15,9 +15,12 @@ let drawn_binds  := 2
 let drawn_inline := 3
 
 // Add a token of the source. A ; may be none that separates, and a let inside the line of
-// its arrow opens a block there.
+// its arrow opens a block there. A declaration that lacks its let gets one of no width.
 let block_read : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b kind start end -> (
+    let _ := match kind with
+      | 1 when block_lacks_let b start end -> block_read b token_let start start
+      | _                                  -> 0;
     let _ := block_handler b kind start;
     match kind with
       | 59 when block_loosens b start -> block_add b token_loose start end 0
@@ -68,6 +71,71 @@ let earlier_open : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
           | false -> earlier_open b inner outer opening (left - 1)
       | _                                                            -> inner
   )
+
+// A name at column 0 of a unit that a : or := follows on its line starts a declaration,
+// unless a group or the head of a let, a clause or a match is open. The parser reports
+// the let that it lacks.
+let block_lacks_let : bytes -> u32 -> u32 -> bool :=
+  | b start end -> (
+    let entry := load_word b block_innermost;
+    match true with
+      | _ when token_count b = 0 -> false
+      | _ when opposite (token_kind b 0 = token_let)             -> false
+      | _ when opposite (block_line b start start 0 = 1)         -> false
+      | _ when opposite (block_group b entry = syntax_node_base) -> false
+      | _ when opposite (block_ends_head b entry)                -> false
+      | _ -> source_byte b (block_blank_end b end) = 58
+  )
+
+// Behind the let of a selection, which takes no :=, a name ends the declaration. Behind
+// the let, its scope or a dot the name of the let stands.
+let block_ends_head : bytes -> u32 -> bool :=
+  | b entry -> match block_head b entry with
+    | 0 -> true
+    | 2 -> match token_kind b (token_count b - 1) with
+      | 5   -> false
+      | 46  -> false
+      | 125 -> false
+      | _   -> true
+    | _ -> false
+
+// Skip the let of a declaration and give its token.
+let skip_let : bytes -> u32 :=
+  | b -> (
+    let at := cursor b;
+    let _  := cursor_skip b;
+    at
+  )
+
+// A let of no width says that the declaration lacks it, and so does an error of no width
+// as the last node of the declaration.
+let lacks_let : bytes -> u32 -> u32 -> u32 :=
+  | b at last -> match hidden b at with
+    | false -> 0
+    | true  -> (
+      let start := token_start b at;
+      let _     := count_repair b start;
+      attach b last (new_node b tree_error token_let start start)
+    )
+
+let block_blank_end : bytes -> u32 -> u32 :=
+  | b i -> match source_byte b i with
+    | 9  -> block_blank_end b (i + 1)
+    | 32 -> block_blank_end b (i + 1)
+    | _  -> i
+
+// The type of a let, from its colon to its :=.
+let head_typed := 6
+
+let block_type : bytes -> u32 -> u32 :=
+  | b entry -> match block_head b entry with
+    | 2 -> block_set_head b entry head_typed
+    | _ -> 0
+
+let block_leave_let : bytes -> u32 -> u32 :=
+  | b entry -> match block_head b entry with
+    | 6 -> block_set_head   b entry head_none
+    | _ -> block_leave_head b entry head_binding
 
 // Whether a ; stands in no parentheses, or ends a let in a block, whose value would lack
 // the steps behind it. The blocks inside that let end.

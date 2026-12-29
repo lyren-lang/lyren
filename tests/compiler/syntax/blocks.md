@@ -37,6 +37,11 @@ A fifth run reads [scopes.txt](scopes.txt), whose handlers have their
 The sources marked `broken` have a handler with no deeper line below it. Each keeps
 `(missing body)` behind the handler, and the next line is a step of its own.
 
+A sixth run reads [unlet.txt](unlet.txt), whose declarations at column 0
+[lack their `let`](../../../lyren/syntax/unlet.md). Each keeps an `(error )` of no width
+as its last node, and the declarations around it keep their trees. The last case is a
+control: lines at column 0 that no `:` follows on their line go on as before.
+
 The `b` mode of [drawn.lyr](drawn.lyr) draws 120 programs and writes each twice
 from the same draws, once with signs and once with columns, comments and line
 breaks at random places. A bar, a pipe and a body start no line further left

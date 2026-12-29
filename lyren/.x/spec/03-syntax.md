@@ -122,7 +122,10 @@ let count :=
    column the next step begins, as after a semicolon. Further right the line
    continues the step. Further left the block ends, and the line has to stand
    at the column of a block around it or, for the `let` of the next
-   declaration, at column 0.
+   declaration, at column 0. Outside a group and the head of a declaration, a
+   clause or a match, a name at column 0 that a `:` or `:=` follows on its line
+   is a declaration without its `let`. It ends the declaration above, and the
+   missing `let` is an error at the name.
 3. A line that starts with `|`, `|>` or a closing sign always continues. A bar
    goes to the list that [chapter 5](05-bars.md#parsing) gives it to and ends
    the blocks that opened in the arm before it. So an inner match keeps its

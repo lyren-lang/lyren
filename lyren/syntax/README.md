@@ -418,9 +418,9 @@ parsed
   last byte before its span, and the error node in its fact. A located tree
   prints it as in `(|> a (error |> #5 b))`.
 - A hole of a string stays on one line and has no blocks.
-- A group that lacks its closing sign ends at a line that
-  [leaves it](unclosed.md). `token_unclosed` marks the place.
+- A group without its closing sign ends at a line that [leaves it](unclosed.md).
 - A `;` in no parentheses [ends no block](ungrouped.md). It is a `token_loose`.
+- A name at column 0 that a `:` follows on its line [lacks its `let`](unlet.md).
 
 `hidden` tells such a sign from a token of the source. Several tokens can start
 at one offset, where `token_at` gives the last one, which is the one of the
