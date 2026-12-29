@@ -260,6 +260,7 @@ of [gpu_roots.txt](gpu_roots.txt). A public function and `main` stay out.
    [place_programs.txt](place_programs.txt),
    [partial_programs.txt](partial_programs.txt),
    [long_programs.txt](long_programs.txt),
+   [grown_programs.txt](grown_programs.txt),
    [clause_programs.txt](clause_programs.txt) and
    [exchange_programs.txt](exchange_programs.txt) runs through
    `next_coda` Program mode (`P`), `//coda/graph:verify`, `//coda/graph:optimize` (`all`),
@@ -281,12 +282,11 @@ of [gpu_roots.txt](gpu_roots.txt). A public function and `main` stay out.
    [The order check](pairs.lyr) compares `joined_order` with `boxed_order`.
    In a test build, lengths 1 through 4 give the allocation letters A through D
    and the corresponding lowercase letters on release. The trace `ABaCDdcb`
-   puts the replacement B before the release of A. D starts with a literal, so it
-   does not grow in the block of C. The two locals D and C end
-   on failure in reverse order, then B after its last read in the caller. This
-   leaves three live blocks at the peak and zero at exit. Each release clears
-   the payload. The evaluator destroys the corresponding boxes in order
-   `held, fourth, third, held`.
+   puts the replacement B before the release of A. D starts with a literal, so it does
+   not grow in the block of C. The two locals D and C end on failure in reverse order,
+   then B after its last read in the caller. This leaves three live blocks at the peak
+   and zero at exit. Each release clears the payload. The evaluator destroys the
+   corresponding boxes in order `held, fourth, third, held`.
    In `joined_unfinished`, the second hole fails after making C. The trace
    `ABCcba` ends C in the callee and B from the first hole on the way to the
    handler. The outer text never gets a block. A lives through the handler.
@@ -317,11 +317,17 @@ of [gpu_roots.txt](gpu_roots.txt). A public function and `main` stay out.
    The two paths give `ABCDcadbABCcab`. In [across_mask_words](place_programs.txt)
    the replacement covers leaves 26 through 33 after either end moves.
    [part_of_many](counter_refusals.txt) refuses the 65th owner.
-   In `copied_slice` the copy of a slice holds a multibyte character and
-   a zero byte after its original dies. Three copies per turn, without any
-   interpolation, have to fit in one page over 100,000 turns. In
-   [prov_copy](provider_programs.txt) the first copy uses the only arena
-   slot. The second fails with `oom` and the third uses the heap.
+   In `copied_slice` the copy of a slice holds a multibyte character and a zero byte
+   after its original dies. Three copies per turn, without any interpolation, have to
+   fit in one page over 100,000 turns. In [prov_copy](provider_programs.txt) the first
+   copy uses the only arena slot. The second fails with `oom` and the third uses the
+   heap. In [joined_grown](grown_programs.txt) a call joins bytes behind its own text,
+   which [grows in its block](../../../../lyren/coda/grown_texts.lyr). Texts still read
+   later, a literal start and a name in another arm must keep their bytes. Without the
+   check for a later read, the score of a turn changes. In `joined_room` twelve bytes
+   joined one by one behind a text of one byte trace `AEdMlm`. Only lengths 5 and 13
+   need a larger class, so the text takes three blocks rather than one per byte. Both
+   also run 100,000 turns in one page.
    In [entry_number_programs.txt](entry_number_programs.txt) `floor_powers` divides the
    least and the largest numbers with a sign by powers of two and by other divisors,
    `high_products` has the upper halves of products, and the arrays of `constant_numbers`
