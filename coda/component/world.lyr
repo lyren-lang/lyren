@@ -11,6 +11,8 @@
 //     import wasi:cli/stderr@0.2.N;
 //     import wasi:cli/exit@0.2.N;
 //     import wasi:cli/environment@0.2.N;
+//     import wasi:clocks/monotonic-clock@0.2.N;
+//     import wasi:random/random@0.2.N;
 //     export wasi:cli/run@0.2.N;
 //   }
 //
@@ -140,6 +142,8 @@ let {pub} interface := (
   | environment
   | files
   | folders
+  | clock
+  | random
 )
 
 let flag : interface -> u32 :=
@@ -152,6 +156,8 @@ let flag : interface -> u32 :=
     | environment -> room.others + 3
     | files       -> room.others + 4
     | folders     -> room.others + 5
+    | clock       -> room.others + 6
+    | random      -> room.others + 7
 
 let {pub} has : bytes -> interface -> bool :=
   | b which -> get (b, flag which) = 1
@@ -297,12 +303,7 @@ let item : bytes -> side -> u32 -> u32 :=
       | 47 -> (
         let _ := scan.known b first "wasi" start;
         let _ := scan.step b;
-        match names.spells b next "filesystem" 0 with
-          | true  -> file_interface b from start |> versioned b start first
-          | false -> (
-            let _ := scan.known b next "cli" start;
-            interface_of b from start |> versioned b start first
-          )
+        package_of b from next start |> versioned b start first
       )
       | _  -> (
         let waits := match names.spells b next "async" 0 with
@@ -326,6 +327,33 @@ let waiting : bytes -> side -> u32 -> u32 -> u32 :=
       let _ := scan.word b;
       1
     )
+
+let package_of : bytes -> side -> u32 -> u32 -> u32 :=
+  | b from it start -> match names.spells b it "cli" 0 with
+    | true  -> interface_of b from start
+    | false -> match from with
+      | exported -> scan.refuse_at 5 start
+      | offered  -> scan.refuse_at 5 start
+      | imported -> further_package b it start
+
+// Those that a program can only ask for.
+let further_package : bytes -> u32 -> u32 -> u32 :=
+  | b it start -> match names.spells b it "filesystem" 0 with
+    | true  -> file_interface b start
+    | false -> match names.spells b it "clocks" 0 with
+      | true  -> single b "monotonic-clock" clock start
+      | false -> (
+        let _ := scan.known b it "random" start;
+        single b "random" random start
+      )
+
+// The only interface of its package that a world can name.
+let single : bytes -> bytes -> interface -> u32 -> u32 :=
+  | b name which start -> (
+    let at := scan.word b;
+    let _  := scan.known b at name start;
+    flag which
+  )
 
 let interface_of : bytes -> side -> u32 -> u32 :=
   | b from start -> (
@@ -352,18 +380,15 @@ let end_of : bytes -> u32 -> u32 -> u32 :=
         | true  -> flag environment
         | false -> scan.refuse_at 5 start
 
-let file_interface : bytes -> side -> u32 -> u32 :=
-  | b from start -> (
+let file_interface : bytes -> u32 -> u32 :=
+  | b start -> (
     let at := scan.word b;
-    match from with
-      | exported -> scan.refuse_at 5 start
-      | offered  -> scan.refuse_at 5 start
-      | imported -> match names.spells b at "types" 0 with
-        | true  -> flag files
-        | false -> (
-          let _ := scan.known b at "preopens" start;
-          flag folders
-        )
+    match names.spells b at "types" 0 with
+      | true  -> flag files
+      | false -> (
+        let _ := scan.known b at "preopens" start;
+        flag folders
+      )
   )
 
 // All interfaces have one version, 0.2 or 0.3 with a last number. The first of them states it.
@@ -383,7 +408,7 @@ let versioned : bytes -> u32 -> u32 -> u32 -> u32 :=
     let _ := release b (get (b, at));
     let _ := release b 46;
     let _ := match get (b, at) with
-      | 50 when flag files - 1 < found -> scan.refuse_at 5 start
+      | 50 when found - flag files < 2 -> scan.refuse_at 5 start
       | _                              -> digits b (at + 2) 0;
     let _ := match get (b, room.version) with
       | 0 -> cells.copy b at (at + 12) room.version

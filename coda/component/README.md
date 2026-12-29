@@ -43,6 +43,8 @@ world sums {
 | `import wasi:cli/exit@0.2.N` | What `stop` and the service `start exit` use |
 | `import wasi:cli/environment@0.2.N` | What the other [services of the start](#arguments) use |
 | `import wasi:filesystem/types@0.3.N`, `import wasi:filesystem/preopens@0.3.N` | What the module takes from `wasi_filesystem` for its [files](#files-of-wasi-03) |
+| `import wasi:clocks/monotonic-clock@0.2.N` | What the module takes from `wasi_clocks`, see [time and random bits](#time-and-random-bits) |
+| `import wasi:random/random@0.2.N` | What it takes from `wasi_random` |
 | `export wasi:cli/run@0.2.N` | `main : () -> ()` of the module. It says that all went well unless it traps or stops |
 
 The interfaces can have `0.3.N` in the place of `0.2.N`, and then all of them do. Those for
@@ -117,6 +119,8 @@ import before the start. In a component these are the rules of [live.lyr](live.l
 | `wasi:cli/environment` and the memory for the arguments | It calls a service for its arguments |
 | `wasi:filesystem/types`, with the functions and types that it needs of it | It calls one of `wasi_filesystem` |
 | `wasi:filesystem/preopens` | It asks for the folders of the host |
+| `wasi:clocks/monotonic-clock` | It asks for the time |
+| `wasi:random/random` | It asks for random bits |
 
 Nobody outside of a component sees the names between its parts, so they are short. Each
 export of the module has its number as its name, the memory stands behind them, and the
@@ -203,8 +207,8 @@ and the host. With WASI 0.2 that has these functions:
 - `send` gives up to 4,096 bytes from where they lie to the host and has them flushed. A
   failure of any kind is -1.
 - `fd_read` of WASI Preview 1 is the only import that the module can have beside the
-  [services of the start](#arguments) and, with WASI 0.3, its [files](#files-of-wasi-03). It
-  gives the number of bytes that the host has put
+  [services of the start](#arguments), the [time and random bits](#time-and-random-bits) and,
+  with WASI 0.3, its [files](#files-of-wasi-03). It gives the number of bytes that the host has put
   into the first range of its list. The end of the input is 0 bytes, and a failure is 1.
 
 The memory is a small module of its own, since the host has to know it before the program
@@ -246,6 +250,21 @@ and lists, takes 3,737 bytes, and
 [folders.coda](../../tests/compiler/coda/graph/modules/folders.coda), which only makes a folder,
 takes 1,370.
 
+## Time and random bits
+
+A program behind the word `front` can import two more functions, `() -> i64` each. No other
+tool knows their modules.
+
+| Import | Function of the host |
+| --- | --- |
+| `wasi_clocks`, `monotonic_clock_now` | `now` of `wasi:clocks/monotonic-clock`, the nanoseconds of a clock that never goes back |
+| `wasi_random`, `get_random_u64` | `get-random-u64` of `wasi:random/random`, 64 bits that nobody can guess |
+
+Both versions of WASI have them with the same types. A number needs no memory, so the module
+gets each function as the host has it, and [figures.lyr](figures.lyr) is all that they take.
+[figures.coda](../../tests/compiler/coda/graph/modules/figures.coda), which calls both and
+copies its input, takes 1,369 bytes with WASI 0.2 and 1,593 with 0.3.
+
 ## Arguments
 
 A module asks for its arguments with the [services of the
@@ -284,7 +303,7 @@ world.
 | `W6@N` | There are too many functions, inputs or letters |
 | `W7@NAME` | The module or the world of the source does not export the function |
 | `W8@NAME` | The function has other types there than in the world, or an import takes a range or a hidden length |
-| `W9@NAME` | The module imports the function, and the world does not. `read`, `write`, `send`, `stop` and `arguments` stand for the interfaces that they use. A function of `wasi_filesystem` has its own name, also if that module has none like it |
+| `W9@NAME` | The module imports the function, and the world does not. `read`, `write`, `send`, `stop` and `arguments` stand for the interfaces that they use. A function of `wasi_filesystem`, `wasi_clocks` or `wasi_random` has its own name, also if that module has none like it |
 | `W10@NAME` | The function has a string, and the module has no memory |
 | `W11@NAME` | The function reaches a stream of WASI 0.3, and the world does not say `async func` |
 | `P...`, `G...` | The [module](../graph/README.md) is wrong. N counts from the start of the world here too |
@@ -304,6 +323,7 @@ world.
 | [wasi.lyr](wasi.lyr), [glue.lyr](glue.lyr) | The interfaces of the streams and of the end, and the small modules in front of them |
 | [flows.lyr](flows.lyr) | The streams of WASI 0.3 and their modules |
 | [files.lyr](files.lyr), [file_calls.lyr](file_calls.lyr), [file_types.lyr](file_types.lyr) | The files of WASI 0.3: what stands between the module and the host, the functions that a module can import, and the types of the interface |
+| [figures.lyr](figures.lyr) | The interfaces of the time and of random bits |
 | [inner.lyr](inner.lyr) | The module of a program that shares its memory with the host |
 | [environment.lyr](environment.lyr) | The interface of the arguments, and the modules that keep and find them |
 | [part.lyr](part.lyr) | One section, and the numbers of its things |

@@ -2,17 +2,18 @@
 
 [The lifter](README.md) · [Coda graphs](../graph/README.md) · [Components](../component/README.md)
 
-Behind an `I` in front of an image the module imports nothing but the [services of the
-process](../graph/imports.md#services-of-the-process). The [compilers for
+Behind an `I` in front of an image the module imports the [services of the
+process](../graph/imports.md#services-of-the-process) and nothing of Linux. The [compilers for
 WebAssembly](../graph/README.md#compile-a-module) know what the actions of a module are for
-WASI. So a program can end, use its three streams and read its arguments there. The lifter
-refuses one with any other import, with `unsupported import N`.
+WASI. So a program can end, use its three streams, read its arguments and ask for the time
+there. The lifter refuses one with any other import, with `unsupported import N`.
 
 | Import | In the module |
 | --- | --- |
 | 4, `process_exit` | `stop`, as for Linux |
 | 7, `host_read` | One `read`. So the program gets a byte or the end, and never waits for a second byte while it has one. [standard_input.lyr](standard_input.lyr) has it |
 | 8, `host_write` | `send`, as for Linux |
+| 15, `host_monotonic` | A call of `clock_time_get` of Preview 1 for the clock that never goes back, a `check` of the 0, and one division for the seconds and the nanoseconds |
 | Those of the arguments | The services, as for Linux |
 
 Preview 1 and Preview 2 take a slice in different ways, and a module has `read` in both. A
@@ -25,11 +26,12 @@ path begins at one of them. Its errors, its records and its rights are not those
 either. All this is the work of the program: the generator puts
 [program_wasi.lyr](../../lyren/generate/program_wasi.lyr) in the place of the imports for
 files, and that calls the functions of Preview 1 as they are. The table of such a program is
-LRPF. It has the length of LRPC and other names in the places 6 to 9 and 21 to 32:
+LRPF. It has the length of LRPC and other names in the places 6 to 9 and 20 to 32:
 
 | Import | Function of `wasi_snapshot_preview1` |
 | --- | --- |
 | 6 to 9, `wasi_open`, `wasi_read`, `wasi_write` and `wasi_close` | `path_open`, `fd_read`, `fd_write` and `fd_close` |
+| 20, `wasi_random` | `random_get` |
 | 21, `wasi_make_folder` | `path_create_directory` |
 | 22 and 29, `wasi_folder` and `wasi_folder_name` | `fd_prestat_get` and `fd_prestat_dir_name` |
 | 23 and 24, `wasi_remove_file` and `wasi_remove_folder` | `path_unlink_file` and `path_remove_directory` |
@@ -49,19 +51,37 @@ Every other import is as above, so a program that reads its input through `wasi_
 only as long as the host does. For another system than WASI the table is a
 `malformed image`.
 
+### Components
+
+A program for a component has the table LRPG, with four more places behind those of LRPF.
+Its module leaves the first 12 bytes of the memory to the host, and only
+[`compile_component`](../component/README.md) knows what it imports. The generator has two
+texts for such a program:
+
+- [program_streams.lyr](../../lyren/generate/program_streams.lyr) is for both versions of
+  WASI and has only the three streams. A program that needs another file reaches `host_fork`
+  there, which the lifter refuses.
+- [program_wasi3.lyr](../../lyren/generate/program_wasi3.lyr) has the files of WASI 0.3, where
+  a file is a handle and its bytes go through streams.
+
+`lyr build` takes the second one only for a program that the lifter refuses with the first.
+Else each program that writes a line would also have what writes to a file.
+
+| Import | Function |
+| --- | --- |
+| 7, `wasi_read` | `fd_read` of Preview 1 for the standard input, as above |
+| 8, `wasi3_print` | None. It is a `send` as `host_write`, and gives the word |
+| 15, `host_monotonic` | `monotonic_clock_now` of [`wasi_clocks`](../component/README.md#time-and-random-bits), and the same division as above |
+| 20, `wasi3_random` | `get_random_u64` of `wasi_random`. Its two halves are what the import gives |
+
 ### Files with WASI 0.3
 
-There a file is a handle, and its bytes go through streams.
-[program_wasi3.lyr](../../lyren/generate/program_wasi3.lyr) knows that, and its table is LRPG.
-It has four more places behind those of LRPF. The module imports what it calls from
-`wasi_filesystem`, and only [`compile_component`](../component/README.md#files-of-wasi-03) knows
-that module:
+The module imports what it calls from
+[`wasi_filesystem`](../component/README.md#files-of-wasi-03):
 
 | Import | Function of `wasi_filesystem` |
 | --- | --- |
 | 6, 9, `wasi3_open` and `wasi3_close` | `descriptor_open_at` and `descriptor_drop` |
-| 7, `wasi_read` | `fd_read` of Preview 1 for the standard input, as above |
-| 8, `wasi3_print` | None. It is a `send` as `host_write`, and gives the word |
 | 21, `wasi3_make_folder` | `descriptor_create_directory_at` |
 | 22, `wasi3_folders` | `get_directories` |
 | 23 and 24, `wasi3_remove_file` and `wasi3_remove_folder` | `descriptor_unlink_file_at` and `descriptor_remove_directory_at` |

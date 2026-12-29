@@ -32,7 +32,7 @@ has it, the program prints no value. The entry ends with
 
 Join [program.lyr](program.lyr), [program_machine.lyr](program_machine.lyr),
 [program_vecs.lyr](program_vecs.lyr),
-[program_host.lyr](program_host.lyr),
+[program_host.lyr](program_host.lyr), [program_random.lyr](program_random.lyr),
 [program_loop.lyr](program_loop.lyr), [program_ring.lyr](program_ring.lyr),
 [program_net.lyr](program_net.lyr),
 [program_files.lyr](program_files.lyr), [program_tree.lyr](program_tree.lyr),
@@ -140,7 +140,8 @@ vec can take them in some seconds.
 [operations of the host](../elaborate/host.md). For a command of WASI
 [program_wasi.lyr](program_wasi.lyr) or [program_wasi3.lyr](program_wasi3.lyr) stands below the
 last two, with functions that take and give what the imports for files do on Linux. Both find
-the folder of a path with [program_paths.lyr](program_paths.lyr). A text that it reads goes straight
+the folder of a path with [program_paths.lyr](program_paths.lyr). A component without files
+has [program_streams.lyr](program_streams.lyr) there, for the three streams alone. A text that it reads goes straight
 behind the built texts, and the program gets a record of it.
 What it writes is written from there without a copy, so `cat` moves each byte once.
 The room of a text comes [back](runtime.md#room-of-texts) with the end of its owner.
@@ -166,7 +167,9 @@ A copy and the removal of a tree go through the free end of the built texts.
 A program is started as `host_run` does it: a child process gets the streams and
 calls `host_exec`, or `host_command` to pass the environment on. A pipe between the two
 closes when that succeeds and carries the error if not, so an error is no status. An input for the program lies in a
-`host_memfd` before the program starts. Random bytes come from `/dev/urandom`.
+`host_memfd` before the program starts. Random bytes come from `/dev/urandom`, see
+[program_random.lyr](program_random.lyr), and from the host in a command of WASI. A component
+gets eight at a time, see [wasi3_random.lyr](wasi3_random.lyr).
 
 ## Packaged tools
 
@@ -179,12 +182,13 @@ to `lyr`, in `workspace-tools`:
 | `next_collect`, `next_generate` | the collect filter and the generator |
 | `next_runtime` | the files that such a program joins, in front of what the generator wrote |
 | `next_wasi` | the same with [program_wasi.lyr](program_wasi.lyr) for the files of a [command of WASI](../build/wasm.md#files), from [wasi.files](wasi.files) |
+| `next_streams` | the same with [program_streams.lyr](program_streams.lyr) for a component of WASI without files, from [streams.files](streams.files) |
 | `next_wasi3` | the same with [program_wasi3.lyr](program_wasi3.lyr) for WASI 0.3, from [wasi3.files](wasi3.files) |
 | `next_floats` | the runtime of floating numbers, between the two if the program asks for it |
 | `next_workers` | what a program needs for [other workers](turns.md#tasks-on-other-workers), behind that one if the program asks for it |
 | `bind`, `link` | the [binder](../compiler/backends/native/process_entry.lyr) with the [wide limits](../bootstrap/c0/core/README.md#units-with-more-tokens) and the process linker |
 
-The five runtime texts have no comments and a mark in front of each declaration, so the
+The six runtime texts have no comments and a mark in front of each declaration, so the
 binder reads on only in [those that the program
 uses](../build/native/README.md#a-library-in-front-of-a-unit). Nothing may stand in front
 of them or between them.

@@ -65,7 +65,8 @@ filters. The other profiles for WebAssembly refuse such a target.
 | Status | That of `main` with `wasip1` and `wasip3`. A component of WASI 0.2 can only tell success from failure, so each status above 0 is 1 |
 | Arguments | Those that the host passes, up to 64 MiB of them in a component |
 | [Files](#files) | With `wasip1` and `wasip3`. `wasip2` refuses a program that uses them |
-| Connections, clocks, other programs, workers | Refused with a message, and no file is written |
+| Time and random bytes | `now` of [`env.std.host`](../std/next/host.md) reads a clock of the host that never goes back, and `random_bytes_into` gives bytes that nobody can guess. All three profiles have them |
+| Connections, timers, other programs, workers | Refused with a message, and no file is written |
 | A program that does not end | Runs until its host stops it |
 
 A numbered scope that sends tasks to workers needs the host. An unnumbered
@@ -111,7 +112,8 @@ read note.txt -: hello
   follows a link that it was told not to follow. Another program that puts a link there
   between the two calls is safe only from a host that keeps to that.
 
-A program without files stays as short as before. One that writes a file and reads it again
+A program without files stays as short as before, also if it asks for the time or for random
+bytes. One that writes a file and reads it again
 has about 6 KB for `wasip1` and 11 KB for `wasip3`, whose component says each type of the
 interface that it uses.
 

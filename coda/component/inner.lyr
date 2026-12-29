@@ -8,7 +8,8 @@
 // `run` asks for each stream before it calls `main` and keeps it in a global. The module
 // takes all of this from `e`: the memory `m`, a function for each stream, `o`, `e` or `i`,
 // then `w` to write, `r` to read, `x` to stop and what the services of the start need. The
-// functions for files are capital letters there, see file_calls.lyr.
+// functions for files are capital letters there, see file_calls.lyr, and `t` and `u` give the
+// time and random bits, see figures.lyr.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -53,6 +54,8 @@ let env.package.graph.core_module
 let env.package.component.world
 
 let env.package.component.file_calls
+
+let env.package.component.figures
 
 // Note for `setting.sends_to` which of the two outputs the program uses, since `run` asks
 // for them. A stream that no literal names can be both, and with `front` it is no other.
@@ -122,13 +125,15 @@ let literal : bytes -> u32 -> u32 :=
 // becomes a function of the module here, and else 0.
 //
 // In WASI 0.3 each `send` has a stream of its own, and the module takes `send`, `fd_read` and
-// the functions for files themselves, see flows.lyr and files.lyr. MADE is 0 then and else 1,
-// and TAKEN is how many functions of the host the module imports.
+// the functions for files themselves, see flows.lyr and files.lyr. MADE is 0 then and else 1.
+// TAKEN is how many functions of the host the module imports. In WASI 0.2 the one that reads
+// stands in the place of `fd_read`, which is PLACE functions behind the first.
 let {pub} plan : bytes -> u32 -> u32 -> u32 :=
   | b reads count -> (
-    let (made, taken) := match world.is_async b with
-      | true  -> (0, host_type.count b)
-      | false -> (1, reads);
+    let made := match world.is_async b with
+      | true  -> 0
+      | false -> 1;
+    let taken    := host_type.count b;
     let _        := services.scan b;
     let _        := room_inputs.choose b core_module.sizes count;
     let _        := truths.choose b core_module.sizes count;
@@ -149,7 +154,10 @@ let {pub} plan : bytes -> u32 -> u32 -> u32 :=
     let serves   := imported + slot + asked;
     let run      := serves + services.own b;
     let _        := setting.set_ends b sender stopper;
-    let _        := host_type.number b reader;
+    let _        := host_type.number b (streams + sends);
+    let place    := match asked with
+      | 0 -> 0
+      | _ -> number_input b imports.first reader;
     let _        := services.number b asks serves;
     let types    := places.other_code;
     let to_write := count + 1;
@@ -177,14 +185,14 @@ let {pub} plan : bytes -> u32 -> u32 -> u32 :=
       |> core_module.maybe_import b errs  "e" "e" count
       |> core_module.maybe_import b asked "e" "i" count
       |> core_module.maybe_import b sends "e" "w" to_write
-      |> taken_imports b imports.first to_fill
+      |> taken_imports b imports.first to_read (made * to_fill)
       |> core_module.maybe_import b stops "e" "x" to_stop
       |> core_module.service_imports b "e" to_ask;
     let defined  := run - imported + 1;
     let memories := binary.number b defined functions
       |> core_module.indices b 0 count
       |> core_module.maybe_index b (made * sends) to_send
-      |> core_module.maybe_index b asked to_read
+      |> core_module.maybe_index b asked (to_read + place)
       |> core_module.indices b to_serve kinds
       |> core_module.maybe_index b 1 count;
     let exports := setting.checked memories |> table.section b;
@@ -194,10 +202,9 @@ let {pub} plan : bytes -> u32 -> u32 -> u32 :=
       |> binary.byte   b 0
       |> binary.number b run;
     let codes := setting.checked filling |> table.elements b;
-    let write := streams;
     let _     := wasm.bodies b (imports.stop b) core_module.sizes codes
-      |> sender_body b (made * sends) count handles (outs + errs) write
-      |> reader_body b asked slot (handles + outs + errs) (write + sends)
+      |> sender_body b (made * sends) count handles (outs + errs) streams
+      |> reader_body b asked slot (handles + outs + errs) (streams + sends + place)
       |> core_module.service_bodies b 0 (slot + asked) asks
       |> run_body b (defined - 1) handles streams;
     // The memory comes from outside, so there is no section for it.
@@ -205,21 +212,47 @@ let {pub} plan : bytes -> u32 -> u32 -> u32 :=
       defined
   )
 
-// What the module imports itself. In WASI 0.2 that is only `fd_read`, and `r` has its type.
-let taken_imports : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b at type to -> match at with
+// Give `fd_read` the number of the function that the module has for it. Return how many other
+// imports stand before it.
+let number_input : bytes -> u32 -> u32 -> u32 :=
+  | b at n -> match at with
+    | _ when at = imports.stop b -> 0
+    | _ when cells.load b (imports.origin b at) = words.start ->
+      number_input b (imports.after b at) n
+    | _ when letter_of b at = 114 -> (
+      let _ := names.set_values b (cells.load b at) n;
+      0
+    )
+    | _                           -> 1 + number_input b (imports.after b at) n
+
+// The name of an import in `e`.
+let letter_of : bytes -> u32 -> u32 :=
+  | b at -> match file_calls.is_file_call b at with
+    | true  -> file_calls.number_of b at |> file_calls.letter
+    | false -> (
+      let k := figures.number_of b at;
+      match k < figures.count with
+        | true  -> figures.letter k
+        | false -> 114
+    )
+
+// What the module imports itself, from this type on. FILL is 0 or the type of `r`, which is
+// not that of `fd_read` in WASI 0.2.
+let taken_imports : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at type fill to -> match at with
     | _ when at = imports.stop b -> to
     | _ when cells.load b (imports.origin b at) = words.start ->
-      taken_imports b (imports.after b at) type to
+      taken_imports b (imports.after b at) type fill to
     | _ -> (
-      let letter := match file_calls.is_file_call b at with
-        | false -> 114
-        | true  -> file_calls.number_of b at |> file_calls.letter;
+      let letter := letter_of b at;
+      let own    := match letter with
+        | 114 when 0 < fill -> fill
+        | _                 -> type;
       binary.text b "\x01e\x01" (setting.checked to)
         |> binary.byte   b letter
         |> binary.byte   b 0
-        |> binary.number b (wasm_types.of b type)
-        |> taken_imports b (imports.after b at) (type + 1)
+        |> binary.number b (wasm_types.of b own)
+        |> taken_imports b (imports.after b at) (type + 1) fill
     )
 
 let memory_import : bytes -> u32 -> u32 :=

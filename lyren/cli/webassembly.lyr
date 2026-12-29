@@ -73,13 +73,15 @@ let wasm_input : wasm_form -> u32 -> [u32] :=
     let checks := ["lsp_parse", "next_groups", "lsp_check", "lsp_settle", "next_run"];
     let makers := ["next_collect", "next_generate", "bind"];
     let coda   := ["next_coda", "lift", "optimize", wasm_writer form];
-    let shared := [program_runtime 0, floats_runtime 0, workers_runtime 0];
+    let floats := floats_runtime 0;
     // The world is the only difference between the inputs of two components.
     let runtime := match form with
-      | command_module     -> [wasi_runtime 0, ..shared]
-      | preview2_component -> [command_world 50, ..shared]
-      | preview3_component -> [wasi3_runtime 0, command_world 51, ..shared]
-      | other_system       -> shared;
+      | command_module     -> [program_runtime 0, wasi_runtime 0, floats]
+      | preview2_component ->
+        [streams_runtime 0, wasi3_runtime 0, command_world 50, floats]
+      | preview3_component ->
+        [streams_runtime 0, wasi3_runtime 0, command_world 51, floats]
+      | other_system -> [floats];
     let texts := own_tools [source, ..runtime];
     named_tools coda (named_tools makers (named_tools checks texts))
   )
@@ -115,23 +117,34 @@ let generated_wasm : wasm_form -> u32 -> bytes -> accepted -> u32 -> u32 :=
     let table := generated files "next_collect" "" [plain];
     let input := [memory_text wasm_memory, plain, table, solution unit];
     let text  := generated files "next_generate" "P" input;
-    match module_of (joined_runtime text) text with
-      // The runtimes with files cannot supply workers either.
-      | 0 when asks_workers text -> fatal 0 0 (append target (literal no_system))
-      | 0      -> wasm_with_files form target text
-      | module -> last_wasm form "" module
+    match asks_workers text with
+      | true  -> fatal 0 0 (append target (literal no_system))
+      | false -> match form with
+        | command_module -> command_of target text |> last_wasm form ""
+        | _ -> component_of form target text |> last_wasm form (wasm_line form)
   )
 
-// The files of a program ask for more of the host than the streams and the arguments do, so
-// only one that needs them gets this runtime. That of WASI 0.3 leaves the first bytes of the
-// memory to the host, as a module of next_coda does.
-let wasm_with_files : wasm_form -> u32 -> u32 -> u32 :=
-  | form target text -> match form with
-    | command_module     -> module_with_files target (wasi_runtime 0) text
-      |> last_wasm form ""
-    | preview3_component -> module_with_files target (wasi3_runtime 0) text
-      |> last_wasm form (wasm_line form)
-    | _                  -> fatal 0 0 (append target (literal no_files))
+// The files and the random bytes of a program ask for more of Preview 1 than the streams, the
+// arguments and the time do, so only one that needs them gets the runtime with files.
+let command_of : u32 -> u32 -> u32 :=
+  | target text -> match module_of (joined_runtime text) text with
+    | 0      -> module_with_files target (wasi_runtime 0) text
+    | module -> module
+
+// The streams, the times and the random bytes are the same for both versions of a component.
+// Only a program that needs files as well gets the other runtime, and WASI 0.2 has none.
+let component_of : wasm_form -> u32 -> u32 -> u32 :=
+  | form target text -> match streams_module text with
+    | 0 -> (
+      let module := module_with_files target (wasi3_runtime 0) text;
+      match form with
+        | preview2_component -> fatal 0 0 (append target (literal no_files))
+        | _                  -> module
+    )
+    | module -> module
+
+let streams_module : u32 -> u32 :=
+  | text -> module_of (joined_behind (streams_runtime 0) text) text
 
 let module_with_files : u32 -> u32 -> u32 -> u32 :=
   | target runtime text -> match module_of (joined_behind runtime text) text with
@@ -148,10 +161,10 @@ let module_of : u32 -> u32 -> u32 :=
         | true  -> 0
 
 let no_files : bytes :=
-  " needs more than its streams, as files, which wasip1 and wasip3 have. wasip2 has none yet."
+  " needs files, which wasip1 and wasip3 have. wasip2 has none yet."
 
 let no_system : bytes :=
-  " needs connections, a clock, other programs or workers. WebAssembly has none of them yet."
+  " needs connections, timers, other programs or workers. WebAssembly has none yet."
 
 // 0 for no module, and for one that a tool of Coda refuses.
 let short_wasm : wasm_form -> u32 -> u32 :=
