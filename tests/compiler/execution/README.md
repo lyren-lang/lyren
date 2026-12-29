@@ -494,6 +494,7 @@ Each case changes one thing next to a row or another case.
 | [foreign_arms](cases/foreign_arms.lyr) | foreign_call | `twice` has `foreign` in an [arm for a target](../../../lyren/elaborate/bindings.md#arms-for-targets): `unsupported 2` at the call too. |
 | [ptr_live_input](cases/ptr_live_input.lyr) | sequence_complete | The pointer is read while the input `n` lives. |
 | [ptr_ended_input](cases/ptr_ended_input.lyr) | ptr_live_input | `n` ends with the call, and the read stops: `invalid 8`. |
+| [ptr_ended_beside](cases/ptr_ended_beside.lyr) | ptr_ended_input | Another function lends a local for writing, and the pointer ends all the same: `invalid 8`. |
 | [ptr_new_input](cases/ptr_new_input.lyr) | ptr_ended_input | A later place does not revive the pointer, though it holds the same number: `invalid 8`. |
 | [ptr_ended_write](cases/ptr_ended_write.lyr) | ptr_ended_input | A write after the end: `invalid 8`, the after_free of R092. |
 | [ptr_lent_temporary](cases/ptr_lent_temporary.lyr) | ptr_ended_input | A temporary ends with the call it is lent to: `invalid 8`. |
