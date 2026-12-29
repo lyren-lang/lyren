@@ -349,7 +349,7 @@ A frame has 16 bytes and 8 for each value of its function. A tail call
 reuses the frame, so it can repeat without end.
 
 This tool asks for 15 MiB, and so it has 15 times the budget of a tool with one
-and takes modules of up to 600,000 units of [work](#refusals). It counts what its
+and takes modules of up to 800,000 units of [work](#refusals). It counts what its
 own work costs in steps and stops with `inconclusive fuel` before that budget is
 spent. A run has 3,000,000 steps less two for each unit of work for the module.
 
