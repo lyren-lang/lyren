@@ -480,8 +480,12 @@ so no move goes back with a type, see
 parse filter joins such a clause whose patterns choose into a match, as it does for an
 argument (join_arguments in [arms.lyr](arms.lyr)), so `(| some n -> n | none -> 0) x`
 covers both cases, `(| 0 -> 1 | n -> n) x` tests the number that `x` tells, and a
-record pattern takes the record apart. A tuple of names chooses nothing, so it stays an
-input and takes the told type apart as a written one, as `(a, b)` in
+record pattern takes the record apart. A field of a record under a signature joins its
+clauses the same way (join_fields in [parse.lyr](parse.lyr)), so the spec's
+`(run := (| (ticket n) -> n),)` runs, see
+[INF.DICT.063–066](../.x/tests/inference/evidence/selection.lyr).
+A tuple of names chooses nothing, so it stays an input and takes the told type apart
+as a written one, as `(a, b)` in
 `(| (a, b) -> a + b) (u32 1, u32 2)` does. The parts tell their types as they
 would on their own. In `(| (xs, n) -> xs[0] + n) ([u8 1], u8 2)` the first part
 tells an array of one byte. See
