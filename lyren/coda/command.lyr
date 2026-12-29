@@ -37,14 +37,18 @@ let command_begin : bytes -> bytes -> u32 :=
       store_word f fr_text_room_off (data_record_size 9)
     )
 
-// The bytes that the records of a literal need. Each piece between two holes has one of
-// its own.
+// The bytes that the records of a literal need. In a command, each piece between two holes
+// has one of its own, and it may be spelled.
 let command_text_room : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b f node count -> match is_command f with
     | false -> data_record_size count
-    | true  -> match first_child b node with
-      | 0 -> data_record_size count
-      | _ -> data_record_size (2 * count)
+    | true  -> (
+      let pieces := match first_child b node with
+        | 0 -> count
+        | _ -> 2 * count;
+      data_record_size
+        (spelled_room b (node_start b node) (node_end b node) pieces)
+    )
 
 let is_command : bytes -> bool :=
   | f -> 0 < load_word f fr_command_off
@@ -69,7 +73,7 @@ let command_turn : bytes -> bytes -> bool -> u32 -> u32 :=
     )
 
 // Lower `log e`, `print e` or `println e`. A text that is known stands in the module as the
-// program writes it, with the end of the line.
+// program writes it: spelled by `log`, and with the end of the line.
 let command_written : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e f word arg at -> (
     let inner := unwrapped b arg;
@@ -77,38 +81,23 @@ let command_written : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32)
     match true with
       | _ when opposite (node_kind b inner = tree_text) ->
         lower_written_text b e f word arg at
-      | _ when first = 0 -> command_known b e f word arg inner at
-      | _ when word = 12 -> lower_written_text b e f word arg at
+      | _ when first = 0 -> command_known b e f word inner at
       | _                -> command_pieces b e f word inner first at
   )
 
-let command_known :
-  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b e f word arg inner at -> (
+let command_known : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f word inner at -> (
     let start := node_start b inner;
     let stop  := node_end   b inner;
     let out   := alloc (stop - start + 16);
     let len   := coda_decode_frag b e out start stop start stop at;
-    match true with
-      | _ when elaborate_failed e -> (0, 0)
-      | _ when word = 12 -> match spelled_as_is out 0 len with
-        | true  -> command_line e f word out len at
-        | false -> lower_written_text b e f word arg at
-      | _                -> command_line e f word out len at
+    match elaborate_failed e with
+      | true  -> (0, 0)
+      | false -> (
+        let (shown, count) := written_bytes word out len;
+        command_line e f word shown count at
+      )
   )
-
-// Whether `log` shows these characters as they are.
-let spelled_as_is : bytes -> u32 -> u32 -> bool :=
-  | out i len -> match i < len with
-    | false -> true
-    | true  -> match get (out, 8 + i) with
-      | 34            -> false
-      | 36            -> false
-      | 92            -> false
-      | 127           -> false
-      | c when c < 32 -> false
-      | _ when opposite (reordering_at out (8 + i) (8 + len) = 0) -> false
-      | _ -> spelled_as_is out (i + 1) len
 
 // The quotes of a literal have more room than the end of the line.
 let command_line : bytes -> bytes -> u32 -> bytes -> u32 -> u32 -> (u32, u32) :=
@@ -179,15 +168,16 @@ let command_end_line : bytes -> bytes -> u32 -> u32 :=
   )
 
 // A text with holes needs no room of its own. First comes the value of each hole and then
-// the output. If a hole shows a number, the pieces go through the buffer.
+// the output. If a hole shows a number or a text that `log` spells, the pieces go through
+// the buffer.
 let command_pieces :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e f word node first at -> (
     let start := node_start b node;
     let stop  := node_end   b node;
     let out   := alloc (stop - start + 16);
-    let waits := opposite (all_texts b e first);
-    let (vs, _) := command_holes b e f first 0 0 at;
+    let waits := opposite (all_texts b e word first);
+    let (vs, _) := command_holes b e f word first 0 0 at;
     match ir_goes_on e f with
       | false -> (0, 0)
       | true  -> (
@@ -206,19 +196,24 @@ let command_end : bytes -> bytes -> u32 -> u32 :=
     | false -> 0
     | true  -> emit_rt_call_n e f 21 0 0 0 at
 
-let all_texts : bytes -> bytes -> u32 -> bool :=
-  | b e hole -> match hole with
+let all_texts : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e word hole -> match hole with
     | 0 -> true
-    | _ -> match hole_way b e hole with
-      | 0 -> all_texts b e (next_sibling b hole)
+    | _ -> match hole_way b e word hole with
+      | 0 -> all_texts b e word (next_sibling b hole)
       | _ -> false
 
+let rt_spelled := 6
+
 // The helper that shows the value of a hole, or 0 for a text and for all that
-// lower_one_hole makes a text of or refuses.
-let hole_way : bytes -> bytes -> u32 -> u32 :=
-  | b e hole -> (
+// lower_one_hole makes a text of or refuses. For `log` a helper spells the text.
+let hole_way : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e word hole -> (
     let ty := coda_unloan e (coda_node_type b e (first_child b hole));
     match true with
+      | _ when is_text e ty -> match word with
+        | 12 -> rt_spelled
+        | _  -> 0
       | _ when type_kind e ty = type_bool -> 1
       | _ when exact_type e ty            -> 0
       | _ when coda_is_int e ty           -> coda_int_rt_id e ty
@@ -227,27 +222,28 @@ let hole_way : bytes -> bytes -> u32 -> u32 :=
 
 // Two values for each hole, a text or a word and the word again.
 let command_holes :
-  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b e f hole from count at -> match true with
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f word hole from count at -> match true with
     | _ when hole = 0 -> (from, count)
     | _ when opposite (ir_goes_on e f) -> (0, 0)
     | _ -> (
-      let (v, w) := command_hole b e f hole at;
+      let (v, w) := command_hole b e f word hole at;
       let s := ir_vlist_start f;
       let _ := ir_vlist_push_range e f from (count * 2) at;
       let _ := ir_vlist_push e f v at;
       let _ := ir_vlist_push e f w at;
-      command_holes b e f (next_sibling b hole) s (count + 1) at
+      command_holes b e f word (next_sibling b hole) s (count + 1) at
     )
 
-let command_hole : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
-  | b e f hole at -> (
+let command_hole : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f word hole at -> (
     let expr := first_child b hole;
-    match hole_way b e hole with
+    match hole_way b e word hole with
       | 0 -> lower_one_hole b e f hole at
+      | way when way = rt_spelled -> lower_one_hole b e f hole at
       | _ -> (
-        let word := lower_scalar b e f expr (node_start b expr);
-        (word, word)
+        let value := lower_scalar b e f expr (node_start b expr);
+        (value, value)
       )
   )
 
@@ -260,23 +256,27 @@ let command_give :
     let until := match hole with
       | 0 -> stop
       | _ -> node_start b hole;
-    let len   := coda_decode_frag b e out start stop from until at;
+    let len := coda_decode_frag b e out start stop from until at;
+    let (shown, count) := match elaborate_failed e with
+      | true  -> (out, 0)
+      | false -> written_bytes word out len;
     let whole := match hole with
-      | 0 -> command_close word out len
-      | _ -> len;
+      | 0 -> command_close word shown count
+      | _ -> count;
     let _ := match true with
       | _ when elaborate_failed e -> 0
       | _ when whole = 0          -> 0
-      | _                         -> command_piece e f out whole waits at;
+      | _                         -> command_piece e f shown whole waits at;
     match hole with
       | 0 -> 0
       | _ -> (
         let v    := ir_vlist_at f vs;
         let text := (v, ir_vlist_at f (vs + 1));
-        let _    := match hole_way b e hole with
+        let _    := match hole_way b e word hole with
           | 0 when waits -> emit_text_call e f rt_put     text at
           | 0            -> emit_text_call e f rt_str_raw text at
-          | way          -> emit_rt_call   e f way        v    at;
+          | way when way = rt_spelled -> emit_text_call e f way        text at
+          | way -> emit_rt_call   e f way        v    at;
         command_give b e f word part (node_end b hole) (next_sibling b hole) (vs + 2) at
       )
   )

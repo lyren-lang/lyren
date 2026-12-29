@@ -205,7 +205,7 @@ A constant of another type, as a record with an array, is made again at each loa
 | `<`, `>`, `<=`, `>=`, `=`, `decide_bool`, `!` | Signed/unsigned integer comparisons and unsigned byte-wise string comparisons (`rt_str_cmp`) in Coda (`i32` `0`/`1`) |
 | `&&`, `\|\|` | Short-circuiting `switch` and join block |
 | `match` | Sorted `switch` for unguarded `bool`/`i32` literals and `option`/`result`/sum tags with plain payloads; sequential tests for guards, `i64`/`u64` literals, tuples/records, and nested patterns |
-| `log e` | Plain string literals (single-line, multiline, raw) emit direct `write` actions without flat memory; interpolated and dynamic `string` values call `rt_str_log`, matching `next_observe` (`print_spelled`) + `\n` |
+| `log e` | Plain string literals (single-line, multiline, raw) emit direct `write` actions without flat memory, [spelled](spelled.lyr) by the compiler; interpolated and dynamic `string` values call `rt_str_log`, matching `next_observe` (`print_spelled`) + `\n` |
 | `print e`, `println e` | As `log e`, with the bytes as they are: direct `write` actions or `rt_str_raw`, then `\n` for `println`. `debug e` writes to the [error output](host.md#the-error-output) in Program mode and refuses with `unsupported expression@<offset>` elsewhere |
 | Direct calls, pipelines (`\|>`), tail calls | `call` and `tail` (preserving constant stack for self and mutual recursion, including fallible functions sharing the same failure row in the same order) |
 | Catchable `fail e`, prelude failures (`zero_divisor`, `invalid_shift`, `bounds`, `out_of_range`, `oom`), multi-failure rows, `with attempt (e)`, `with (attempt E) (e)`, `let _ := with attempt;`, `x?` | Explicit tagged return values `(i32 tag, <shared columns>)` (`0` = `ok`, `1..K` = failures in canonical order, up to 16), with as many `i32`, `i64`, `f32`, `f64` and function-reference columns as the payload with the most of each needs; `with attempt` builds right-nested anonymous sums for multi-failure rows; `result B E` as data keeps `1` = `ok`, `0` = `err`; what a payload holds in the frame, as an array, a `cell` or the header of a `vec`, is copied into the room of the caller before the frame is left, and the result and the failures share that room; `check`/`trap` stays only where the checker discharged a proof outside the failure row |
@@ -465,7 +465,7 @@ Static literals need no `rt_str_alloc` or runtime stores. A
     the upper half of a product and the division by a power of two, and
     [long_ints.lyr](long_ints.lyr) has `u128` and `i128`.
 23. [bounded.lyr](bounded.lyr) lowers `checked`/`overflowing`/`saturating` arithmetic
-    and plain-literal `log "..."`.
+    and plain-literal `log "..."`, whose text [spelled.lyr](spelled.lyr) spells.
 24. [adts.lyr](adts.lyr) lowers zero fillers, options, results, sums, records
     and patterns. Defaults reuse earlier scalar bindings until the first changes.
     Projections count fixed scalar words directly after the first depth check.

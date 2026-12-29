@@ -287,6 +287,7 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
    The default of a field in `text_default` is the only text there. Beside it
    `text_default_tight` has a literal without room to spare and `text_default_slack` one
    with escapes. A count of literals that misses defaults takes only the last of the three.
+   `logged_pieces` logs known texts between holes, some of which need escapes.
    `texts_from_octets` reads characters of four bytes behind a function with many blocks.
    One of its blocks had the number of a value, and the program was refused.
    `text_places` has texts in the other places outside of a body.
