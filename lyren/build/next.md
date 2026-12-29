@@ -276,15 +276,15 @@ $ lyr check described.lyr
 described.lyr:6:12  error[N42] Missing import let env.core.num.(u32)
   | let half : u32 -> option u32 :=
   |            ^
-  = help: lyr fix --write FILE adds it.
+  = help: lyr fix --dialect full --write FILE adds it.
 described.lyr:6:19  error[N42] Missing import let env.core.option.(none, option, some)
   | let half : u32 -> option u32 :=
   |                   ^
-  = help: lyr fix --write FILE adds it.
+  = help: lyr fix --dialect full --write FILE adds it.
 described.lyr:7:12  error[N42] Missing import let env.core.arith.(div, mod)
   |   | n when mod n 2 = 0 -> some (div n 2)
   |            ^
-  = help: lyr fix --write FILE adds it.
+  = help: lyr fix --dialect full --write FILE adds it.
 ```
 
 It names each module once, at the first use of one of its words.
