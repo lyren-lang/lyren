@@ -414,6 +414,15 @@ The module reads data on either side of a page, writes each width at the
 last place of a page and reads an unaligned word, which keeps the old
 form. The wrong lowerers leave out the pages, take one page too few or
 scale the uneven displacement.
+
+A comparison with a literal may read the room register itself when it
+stands right behind `room_left` and nothing else reads the value, see
+[room.lyr](../../../../coda/machine/room.lyr).
+[Room comparisons](../graph/modules/room_compared.coda) take the room
+either way round and before a switch. The controls read the value again
+in the block or in a later one, compare after an `enter`, or compare a
+sum. Each mistake drops one of these guards, and the run traps.
+
 The first line for the model names its way and the size of the file.
 
 | Way | What happens |

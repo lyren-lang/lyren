@@ -633,7 +633,7 @@ of the program. The last two also import its
 | [order.lyr](order.lyr) | The order of moves that happen at once |
 | [moves.lyr](moves.lyr) | These moves as steps between registers and slots |
 | [bring.lyr](bring.lyr) | Where an instruction finds its operands and leaves its result |
-| [compute.lyr](compute.lyr) | Operations, conversions and comparisons |
+| [compute.lyr](compute.lyr), [room.lyr](room.lyr) | Operations, conversions and comparisons, and those that read the room that is left themselves |
 | [widths.lyr](widths.lyr) | How many bytes an access takes |
 | [uppers.lyr](uppers.lyr) | Bounds on values from their parts, comparisons and incoming edges |
 | [spans.lyr](spans.lyr) | How the guard of a loop bounds an address at each turn |
