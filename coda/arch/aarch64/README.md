@@ -372,13 +372,13 @@ cc -isysroot "$sdk" "$P/pairs.o" -o "$P/pairs" && "$P/pairs"
 
 ### Units and room
 
-The room is in x26. Each `enter` takes room and each `leave` gives it back.
-The remaining units are x27 less the debt that [debts.lyr](debts.lyr)
-knows at that instruction. A `spend` adds to that debt. The code pays when
-the sum reaches 65,535, before a call, return or explicit trap, and before
-streams, range operations and atomic forms. Only a jump or switch whose
-destinations are all forward and each have a single incoming edge can
-carry debt. Even a loop with no further charges must pay before repeating.
+The room is in x26. Each `enter` takes room and each `leave` gives it back. A comparison
+with a literal right behind `room` reads x26 itself. The remaining units are x27 less
+the debt that [debts.lyr](debts.lyr) knows at that instruction. A `spend` adds to that
+debt. The code pays when the sum reaches 65,535, before a call, return or explicit trap,
+and before streams, range operations and atomic forms. Only a jump or switch whose
+destinations are all forward and each have a single incoming edge can carry debt. Even a
+loop with no further charges must pay before repeating.
 
 A failing check, access, division, conversion or `enter` with debt goes to
 a few instructions that put the debt in w16 and jump to a common exit.

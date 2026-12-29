@@ -130,7 +130,7 @@ the steps of `compile`.
 | [constants](modules/constants.coda) | Constants with many uses: from one literal and from several, two that differ only in their upper halves, an `f32` with the bits of an `i32`, a NaN, some in a loop and one that nothing takes. A float in front of a loop also has the bits of a word in it, for both widths |
 | [memory](modules/memory.coda) | Loads and stores on both sides of the end of the memory |
 | [effects](modules/effects.coda) | Input, output, units and nested calls |
-| [room](modules/room.coda) | What is left of the room for frames |
+| [room](modules/room.coda), [room_compared](modules/room_compared.coda) | What is left of the room for frames. In `room_compared` a comparison with a literal stands right behind it, also behind an `enter` and in front of a switch in a function that calls itself until the room is too small |
 | [shared_room](modules/shared_room.coda) | A tail call and a direct call carry the [remaining room](../../../../coda/graph/webassembly.md#room) through two functions that never read it. The leaf needs 16 of the 80, 16 or 15 bytes left by the caller |
 | [sends](modules/sends.coda) | Bytes for a stream from each end of the memory, behind waiting output and in the middle of units, and a run that ends with a status |
 | [flat](modules/flat.coda) | Accesses of two and eight bytes, `copy` and `fill` at each end of the memory, over each other and between other actions |

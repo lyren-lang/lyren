@@ -65,10 +65,12 @@ lives across a call stays a word, which can have a register that calls leave alo
 input of a block can still be carried, and so can what an edge brings to a carried input,
 as a sum that goes round a loop with a call in it.
 
-Two kinds of values may have no spot. One is a literal that every instruction
-can hold in itself, or that only goes to a place where a move writes it. The
-other is a comparison whose only use is the switch or the `check` right behind
-it, since the processor keeps the result in its flags.
+Three kinds of values may have no spot. One is a literal that every instruction can hold
+in itself, or that only goes to a place where a move writes it. Another is a comparison
+whose only use is the switch or the `check` right behind it, since the processor keeps
+the result in its flags. On aarch64 the last is the room, if a comparison with a literal
+stands right behind `room` with only literals between. That comparison reads the
+register that keeps the room, and [witness.lyr](witness.lyr) accepts it there.
 
 [Wire v2](../graph/wire.md) puts each literal right in front of what uses it. So the
 literals that a switch hands to its edges stand between it and its comparison. Before
@@ -190,7 +192,7 @@ A wrong choice is refused as `W<rule>@<function>.<block>.<instruction>`.
 
 | Code | What is wrong |
 | --- | --- |
-| W1 | An operand is not in its spot, or it has none and is no literal |
+| W1 | An operand is not in its spot, or it has none and is no literal or room that a comparison reads |
 | W2 | Two values that are defined at once share a spot |
 | W3 | The register is not for values, the frame does not know that it is used, or a slot stands behind one that nothing uses, so outside of the frame |
 | W4 | An edge leads to a block without a value that the block expects |

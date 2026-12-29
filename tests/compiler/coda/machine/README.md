@@ -60,6 +60,12 @@ the system, hide one from the frame, and lose a need, a use or a wish.
 `semantics_spill` is a row of the
 [execution scenarios](../../../../coda/.x/tests/semantics.jsonl).
 
+In [room_compared](../graph/modules/room_compared.coda), a comparison right
+behind `room` reads x26, so the room gets no spot. In `entered` an `enter` stands
+between them. If `room_beside_a_charge` lets that comparison read x26 too, the
+witness refuses the room without a spot. The lowerer `room_behind_a_charge` in
+[wrong.txt](wrong.txt) does the same in both, and `entered` answers 1.
+
 In [hash](../graph/modules/hash.coda), the two inputs of `rotate` occupy
 `x0` and `x1`. The first constant takes `x14`, the last free register.
 `last_free_unmarked` records its use at index zero in the frame table. The
