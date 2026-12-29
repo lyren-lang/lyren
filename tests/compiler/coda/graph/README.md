@@ -149,6 +149,7 @@ the steps of `compile`.
 | [weights_reset](modules/weights_reset.coda) | Two functions keep eight words across a call. A different word is returned twice in each function. |
 | [exit_weight](modules/exit_weight.coda) | One word more than AArch64 has registers for. An early-return exit between the loop header and its back-edge reads one word four times, while the loop body reads the rest twice; only the exit-only word goes to a slot |
 | [retested](modules/retested.coda), [retested_floats](modules/retested_floats.coda) | Loops where a lowerer may [repeat the test](../../../../coda/machine/README.md) on a way back. They test a word or a float, take two ways back, swap values, make eight or nine moves or repair nine NaNs on exit. A square made at each turn must stay in place |
+| [settled](modules/settled.coda) | A way back that gives the input of the [repeated test](../../../../coda/machine/README.md) as a literal, so that the test is decided there. A loop that tests a value from above has no such input |
 | [lightest](modules/lightest.coda) | One word more than AArch64 has registers for, which has fewer uses than each of the others. So it is the one that goes to a slot |
 | [restored](modules/restored.coda) | One to seven values that live across a call which can trap, and a recursion that keeps one |
 | [bits_carried](modules/bits_carried.coda), [bits_words](modules/bits_words.coda) | [Words that hold floats](../../../../coda/machine/README.md#words-that-are-bits-of-floats) at the ends of memory, in slots, on edges that swap them and with a NaN repaired after a loop. In `later` a word must survive a [call in a different block](../linux/README.md#mistakes) |
@@ -496,11 +497,10 @@ the masks between 6 and 19. In `across`, 3 and the first two unsigned
 words with the sign bit set survive. Keep the checks that establish
 these bounds and the reachable defaults in `missing` and `unknown`.
 
-[Single keys](modules/single_keys.coda) leave one value in a wide
-interval. In `later`, 1024 is the third label and the only possible
-one. In `shared` the chosen edge passes the original input. Compare
-`alone` and `either`. Both keys are below 1024 after the check, but
-the extra low bit in `either` can still take the default and trap.
+[Single keys](modules/single_keys.coda) leave one value in a wide interval. In `later`,
+1024 is the third label and the only possible one. In `shared` the chosen edge passes the
+original input. Compare `alone` and `either`. Both keys are below 1024 after the check,
+but the extra low bit in `either` can still take the default and trap.
 
 [Masked bounds](modules/masked_bounds.coda) round the ends of an interval.
 In `lookup`, keep the early return and the load. Only 0 and 1 can

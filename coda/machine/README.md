@@ -481,7 +481,8 @@ incoming edge's moves. Each turn of the loop then ends with the conditional bran
 to the body and avoids the unconditional jump to the header. The moves of the way out
 stand behind each copy, so a header whose way out needs more than eight keeps its place.
 On [x86-64](../arch/x64/README.md) each NaN repair also counts against those eight.
-The code stays linear in the size of the module.
+The code stays linear in the size of the module. If the edge gives a literal to the
+input that the header tests, the jump follows the way that the literal picks, untested.
 
 ## Without flags
 

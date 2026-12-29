@@ -17,6 +17,8 @@ let env.package.arch.bank
 
 let env.package.machine.tables
 
+let env.package.machine.constants
+
 let env.package.machine.tests
 
 let env.package.arch.forms
@@ -75,8 +77,9 @@ let header := (
   | on_value (u32, bool, u32, u32)
 )
 
-let {pub} repeat_head : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b from follower n to -> match head_of b follower n with
+// The jump takes the edge `way`, or 0 if it has no inputs to look at.
+let {pub} repeat_head : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b from follower way n to -> match head_of b follower n with
     | keep_jump -> jumps.to_block b branches.jump n to
     | on_test (last, invert, taken, rest)  -> (
       let (w, next) := compute.goes b (last - 6) to;
@@ -85,16 +88,47 @@ let {pub} repeat_head : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | true  -> branches.unless w;
       case_edge b from branch taken next |> plain_last_edge b follower rest
     )
-    | on_value (last, invert, taken, rest) -> (
-      let v := cells.load b (last + 2);
-      let (x, loaded) := bring.value b v bank.spare to;
-      let (way, _)    := code.first_edge b last;
-      let (w, next)   := operations.is_number b x (cells.load4 b (way - 4)) loaded;
-      let branch := match invert with
-        | false -> w
-        | true  -> branches.unless w;
-      case_edge b from branch taken next |> plain_last_edge b follower rest
-    )
+    | on_value (last, invert, taken, rest) -> match settled b way n last with
+      | 0    -> test_value b from follower last invert taken rest to
+      | goes -> plain_last_edge b follower goes to
+
+let test_value : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> u32 -> u32 :=
+  | b from follower last invert taken rest to -> (
+    let v := cells.load b (last + 2);
+    let (x, loaded) := bring.value b v bank.spare to;
+    let (way, _)    := code.first_edge b last;
+    let (w, next)   := operations.is_number b x (cells.load4 b (way - 4)) loaded;
+    let branch := match invert with
+      | false -> w
+      | true  -> branches.unless w;
+    case_edge b from branch taken next |> plain_last_edge b follower rest
+  )
+
+// The test of a pure header reads an input of n, a value from above or a literal that
+// it defines. If the edge `way` gives that input a literal, the test has its answer
+// here, and this returns the edge that it takes. Otherwise it returns 0.
+let settled : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b way n last -> (
+    let i := cells.load b (last + 2) - flow.first_value b n;
+    match way with
+      | 0 -> 0
+      | _ when i < cells.load b (way + 2) -> (
+        let given := cells.load b (way + 4 + 2 * i);
+        match constants.is_known b given with
+          | false -> 0
+          | true  -> constants.low b given |> answer b last
+      )
+      | _                                 -> 0
+  )
+
+// The first edge of a two-way switch has its number, and the other one takes the rest.
+let answer : bytes -> u32 -> u32 -> u32 :=
+  | b last k -> (
+    let (way, _) := code.first_edge b last;
+    match k = cells.load4 b (way - 4) with
+      | true  -> way
+      | false -> code.after_edge b way
+  )
 
 let head_of : bytes -> u32 -> u32 -> header :=
   | b follower n -> match jumps.block_place b n with
