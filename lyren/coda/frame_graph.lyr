@@ -56,7 +56,9 @@ let fr_finalize_func : bytes -> bytes -> u32 -> u32 -> u32 :=
     let need  := match raw_t with
       | 0 -> match load_word f fr_force_off with
         | 0 -> 0
-        | _ -> 64
+        | _ -> match fr_is_prog f with
+          | true  -> 8
+          | false -> 64
       | _ -> larger 64 (round_up raw_t 8);
     let _ := match true with
       | _ when 0 < need  -> (
@@ -227,7 +229,7 @@ let fr_compute_frame_room : bytes -> bytes -> bytes -> bool -> u32 :=
       | true  -> 0
       | false -> (
         let raw_r    := fr_max_req_room f 0 n 0;
-        let with_rec := match is_command f with
+        let with_rec := match prog with
           | true  -> fr_command_room f raw_r has_nt
           | false -> fr_with_rec_room raw_r has_nt;
         let room := larger 64 (round_up with_rec 8);
@@ -363,15 +365,13 @@ let fr_close_scc : bytes -> bytes -> u32 -> u32 -> bool -> fr_graph -> (bool, u3
   | e f root sp has_nt graph -> (
     let base  := fr_mark_scc f root sp;
     let nt_in := fr_scc_has_nontail f base sp;
-    let grows := match is_command f with
-      | false -> nt_in
-      | true  -> match graph with
-        | fr_decl_graph   -> nt_in
-        | fr_wire_graph _ -> fr_scc_grows f base sp;
+    let grows := match graph with
+      | fr_decl_graph   -> nt_in
+      | fr_wire_graph _ -> fr_scc_grows f base sp;
     let _ := match graph with
       | fr_decl_graph -> fr_finish_decls f base sp nt_in
       | fr_wire_graph prog -> (
-        let _ := match nt_in with
+        let _ := match grows with
           | false -> 0
           | true  -> match prog with
             | true  -> unsupported e missing_memory (load_word f (fr_fn_row root + 12))
@@ -380,7 +380,9 @@ let fr_close_scc : bytes -> bytes -> u32 -> u32 -> bool -> fr_graph -> (bool, u3
       );
     let nt_ok := match has_nt with
       | true  -> true
-      | false -> grows;
+      | false -> match is_command f with
+        | true  -> grows
+        | false -> nt_in;
     (nt_ok, base)
   )
 
@@ -416,16 +418,18 @@ let fr_scc_has_nontail : bytes -> u32 -> u32 -> bool :=
         | false -> fr_scc_has_nontail f (i + 1) sp
     )
 
-// Whether a turn of the cycle takes room. Only a function that waits for the next one keeps
-// its frame.
+// Whether a turn of the cycle takes a frame of its own. Only a function with a
+// genuine frame (at least 64 bytes) that waits for the next call grows the frame area;
+// an 8-byte synthetic charge on a frameless cycle in Program mode only bounds the native
+// call stack.
 let fr_scc_grows : bytes -> u32 -> u32 -> bool :=
   | f i sp -> match i < sp with
     | false -> false
     | true  -> (
       let row := fr_fn_row (fr_dfs_get f i 12);
-      match load_word f (row + 4) with
-        | 0 -> fr_scc_grows f (i + 1) sp
-        | _ -> match fr_edges_have_intra_nt f (load_word f (row + 16)) with
+      match 63 < load_word f (row + 4) with
+        | false -> fr_scc_grows f (i + 1) sp
+        | true  -> match fr_edges_have_intra_nt f (load_word f (row + 16)) with
           | true  -> true
           | false -> fr_scc_grows f (i + 1) sp
     )
