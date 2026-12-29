@@ -17,11 +17,12 @@ export async function run({ wasm, wait = delay, readFile, imports = {}, signal }
     },
   })
   const { poll } = instance.exports
+  const suspend = pollSuspender(signal)
   try {
     signal?.throwIfAborted()
     let ticket = poll(0)
     while (ticket > 0) {
-      await interruptible(pending(), signal)
+      await suspend(pending())
       signal?.throwIfAborted()
       ticket = poll(ticket)
     }

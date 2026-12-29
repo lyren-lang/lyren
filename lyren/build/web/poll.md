@@ -213,8 +213,14 @@ clock advances to that deadline on acknowledgment. Time spent computing
 or extra time in a late callback does not advance it. A Promise represents
 one host wait. Several futures can become ready together.
 
-Long computations can occupy the calling thread until the next wait or
-completion. For programs with host operations see the
+An already resolved Promise can resume the guest before the event loop
+handles a timer or input. The [generated host](poll_common.js) gives the
+event loop a turn every 16 suspensions per run, including on a Worker
+group's parent. This does not call your `wait` hook or advance the guest
+clock. A custom host chooses when to yield between calls to `poll`.
+
+Neither host can interrupt a synchronous call to `poll`. For programs with
+host operations see the
 [Promise ABI](promises.md#supply-a-host). Built-in commands, file writes
 and sockets remain unsupported.
 

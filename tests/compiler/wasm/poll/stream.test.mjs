@@ -39,12 +39,31 @@ function bytes(...parts) {
 
 const { textChunks, read } = await build('stream')
 const raw = await build('binary', binary)
+const parallel = await build('binaryWorker', binary, true)
+
+for (const [mode, host] of [['single', raw], ['workers', parallel]]) {
+  test(mode + ' lets a timer abort immediately ready reads before EOF', async t => {
+    const stop = new AbortController()
+    const reason = new Error('cancelled by timer')
+    const chunk = new Uint8Array(4096)
+    let calls = 0, timer, lifetime
+    t.after(() => clearTimeout(timer))
+    const result = host.read(async options => {
+      lifetime = options.lifetime
+      if (++calls === 1) timer = setTimeout(() => stop.abort(reason), 0)
+      return calls <= 256 ? chunk : new Uint8Array()
+    }, stop.signal, assert.fail)
+    await assert.rejects(result, error => error === reason)
+    assert.ok(calls <= 256)
+    assert.ok(lifetime.aborted)
+    assert.equal(getEventListeners(stop.signal, 'abort').length, 0)
+  })
+}
 
 test('binary streams preserve every byte and reuse a bounded guest vector', async () => {
   const input = Buffer.alloc(100003)
   for (let i = 0; i < input.length; i++) input[i] = i % 256
   assert.equal(await raw.read(() => input), 'value err 27\n')
-  const parallel = await build('binaryWorker', binary, true)
   for (const host of [raw, parallel]) {
     const next = host.byteChunks(() => bytes(
       Buffer.alloc(0), input.subarray(0, 4000), Buffer.alloc(0), input.subarray(4000),

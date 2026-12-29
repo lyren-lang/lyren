@@ -19,19 +19,39 @@ function interruptible(task, signal) {
     .finally(() => signal.removeEventListener('abort', abort))
 }
 
+// Ready Promises can keep poll in the microtask queue indefinitely. Give
+// timers, input and worker messages a turn without advancing the guest clock.
+function pollSuspender(signal) {
+  let resumes = 0
+  return task => {
+    const ready = interruptible(task, signal)
+    if (++resumes < 16) return ready
+    resumes = 0
+    return Promise.resolve(ready).then(() => {
+      if (typeof setImmediate === 'function') return new Promise(r => setImmediate(r))
+      return timeout(0, signal)
+    })
+  }
+}
+
+function timeout(ms, signal) {
+  if (signal?.aborted) return
+  return new Promise(resolve => {
+    const timer = setTimeout(finish, ms)
+    function finish() {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', finish)
+      resolve()
+    }
+    signal?.addEventListener('abort', finish)
+  })
+}
+
 async function delay(seconds, nanos, signal) {
   let ms = seconds * 1000 + Math.ceil(nanos / 1_000_000)
   while (ms > 0 && !signal?.aborted) {
     const chunk = Math.min(ms, 0x7fff_ffff)
-    await new Promise(resolve => {
-      const timer = setTimeout(finish, chunk)
-      function finish() {
-        clearTimeout(timer)
-        signal?.removeEventListener('abort', finish)
-        resolve()
-      }
-      signal?.addEventListener('abort', finish)
-    })
+    await timeout(chunk, signal)
     ms -= chunk
   }
 }

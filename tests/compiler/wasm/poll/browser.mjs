@@ -1,4 +1,4 @@
-// Optional Playwright test. Only serve the generated modules and fixtures.
+// Only serve the generated modules and fixtures.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
@@ -82,6 +82,15 @@ for (const engine of [chromium, firefox, webkit]) {
       const read_chunk = from('/bytes', open =>
         bytes.byteChunks(open, { coalesce: true }))
       const raw = await bytes.run({ imports: { read_chunk } })
+      // Even without a signal, let the page run a task during a stream of
+      // already-resolved replies. Bound the stream so starvation fails at EOF.
+      let ready = false, reads = 0
+      const chunk = new Uint8Array(4096)
+      await bytes.run({ imports: { async read_chunk() {
+        if (++reads === 1) setTimeout(() => { ready = true }, 0)
+        return ready || reads > 256 ? new Uint8Array() : chunk
+      } } })
+      if (!ready || reads > 256) throw new Error('Reached EOF before the page timer ran')
       const copy = await import('/write.js')
       let size = 0, writes = 0, closed = false
       const output = new WritableStream({
