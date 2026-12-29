@@ -1,0 +1,272 @@
+// MEM.BORROW - chapter 26, Borrow checking, with the scopes of chapter 29. A task that
+// nobody awaits runs at any time until its scope ends, so what it reads or changes stays
+// lent to the scope: a number too, and what a mut input lends. Each source is a whole
+// unit.
+
+// The task may read w before the write or after it.
+let number_written := (
+  id := "MEM.BORROW.421",
+  source := raw """
+    let main :=
+      | () -> (
+        let w := mut (u32 1);
+        let n := with scope
+          let _ := spawn (future (w + 1))
+          w := 3
+          5;
+        (w, n)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 6, text := "w := 3"),
+    message := "The task that _ drops may still read w.",
+  ),
+)
+
+// Both only read w, and the scope has ended before the write.
+let number_read := (
+  id := "MEM.BORROW.422",
+  source := raw """
+    let main :=
+      | () -> (
+        let w := mut (u32 1);
+        let n := with scope
+          let _ := spawn (future (w + 1))
+          w + 5;
+        w := 3;
+        (w, n)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(3, 6)", native := pass),
+)
+
+// The task leaves w with a copy. So w may end before the scope, and v is another place.
+let number_ends := (
+  id := "MEM.BORROW.423",
+  source := raw """
+    let main :=
+      | () -> with scope
+        let n := (
+          let w := mut (u32 1);
+          let _ := spawn (future (w + 1));
+          w
+        )
+        let v := mut (u32 5)
+        v := 6
+        n + v
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "7", native := pass),
+)
+
+// The write takes the element that the task reads.
+let element_written := (
+  id := "MEM.BORROW.424",
+  source := raw """
+    let main :=
+      | () -> (
+        let w := mut [u32 1, 2];
+        let n := with scope
+          let _ := spawn (future (w[0] + 1))
+          w[0] := 3
+          5;
+        (w[0], n)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 6, text := "w[0] := 3"),
+    message := "The task that _ drops may still read w[0].",
+  ),
+)
+
+// The write takes another element than the task.
+let other_element := (
+  id := "MEM.BORROW.425",
+  source := raw """
+    let main :=
+      | () -> (
+        let w := mut [u32 1, 2];
+        let n := with scope
+          let _ := spawn (future (w[0] + 1))
+          w[1] := 3
+          5;
+        (w[1], n)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(3, 5)", native := pass),
+)
+
+// The second turn writes to w while the task of the first one may still read it.
+let read_by_last_turn := (
+  id := "MEM.BORROW.426",
+  source := raw """
+    let main :=
+      | () -> (
+        let w := mut (u32 1);
+        let n := with scope
+          loop (u32 0) with
+            | i when i < 3 -> (
+              w := i;
+              let _ := spawn (future (w + 1));
+              next (i + 1)
+            )
+            | i -> i;
+        (w, n)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 7, text := "w := i"),
+    message := "The task of the last turn may still read w.",
+  ),
+)
+
+// Each turn has a w of its own, which no other turn writes.
+let read_by_own_turn := (
+  id := "MEM.BORROW.427",
+  source := raw """
+    let main :=
+      | () -> with scope
+        loop (u32 0) with
+          | i when i < 3 -> (
+            let w := mut i;
+            w := w + 1;
+            let _ := spawn (future (w + 1));
+            next w
+          )
+          | i -> i
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "3"),
+)
+
+// The part that the task reads belongs to v, which the call takes.
+let owner_moved := (
+  id := "MEM.BORROW.428",
+  source := raw """
+    let owner := new u32
+
+    let pair  := (
+      count : u32,
+      rest  : owner
+    )
+
+    let close : pair -> u32 :=
+      | (count := n, rest := owner k) -> n + k
+
+    let main :=
+      | () -> (
+        let v := pair (count := 1, rest := owner 2);
+        with scope
+          let _ := spawn (future (v.count + 1))
+          close v
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 16, text := "v"),
+    message := "The task that _ drops may still read v.count.",
+  ),
+)
+
+// Both tasks change what w lends.
+let input_lent_twice := (
+  id := "MEM.BORROW.429",
+  source := raw """
+    let twice : mut u32 -> u32 / state, async :=
+      | w -> with scope
+        let _ := spawn (
+          future (
+            w := 7;
+            u32 1
+          )
+        )
+        let _ := spawn (
+          future (
+            w := 8;
+            u32 1
+          )
+        )
+        2
+
+    let main :=
+      | () -> (
+        let w := mut (u32 1);
+        let n := twice w;
+        (w, n)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 11, text := "w := 8"),
+    message := "The first task may still change what w lends.",
+  ),
+)
+
+// The scope has run the task by its end, so w is free again.
+let input_lent_once := (
+  id := "MEM.BORROW.430",
+  source := raw """
+    let once : mut u32 -> u32 / state, async :=
+      | w -> (
+        let n := with scope
+          let _ := spawn (
+            future (
+              w := w + 1;
+              u32 1
+            )
+          )
+          2;
+        w := w + 5;
+        n
+      )
+
+    let main :=
+      | () -> (
+        let w := mut (u32 1);
+        let n := once w;
+        (w, n)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(7, 2)", native := pass),
+)

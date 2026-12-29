@@ -233,11 +233,16 @@ let main :=
 
 - `_`, a step, a pattern and the end of a name on a path that does not await it
   drop a task. A loan of a name of the scope's body is an ownership error there.
+- A task that only reads a number, or another part that copies, has a loan of that place
+  as well. After `let _ := spawn (future (w + 1));` a write of `w` in the scope is an
+  ownership error, since the task may run before it or after it. The task leaves `w` with
+  a copy, so `w` may be a name of the body and end before the scope.
 - A failure in an `attempt` inside the scope drops the tasks made in it, while
   the scope goes on. A call that may fail is such a place too. A failure that
   leaves the scope cancels its tasks.
 - A place around the scope stays lent until the scope ends, so moving that place
-  or writing to it in the scope is an ownership error. A task that one arm drops
+  or writing to it in the scope is an ownership error. The same holds for what a `mut`
+  input lends, so two such tasks may not both change it. A task that one arm drops
   matters after the match and not in the other arms. After a failure that an
   `attempt` in the scope handles, or beside an arm that fails, such a use is
   unsupported.
@@ -541,7 +546,8 @@ their bodies [hold](../.x/tests/ownership/borrows/held.lyr) at once, what a
 [pattern](../.x/tests/ownership/borrows/shown.lyr) lends, who may use a
 function that [changes](../.x/tests/ownership/borrows/alone.lyr) something, the
 loans of [tasks](../.x/tests/ownership/borrows/tasks.lyr), also those that
-nobody [awaits](../.x/tests/ownership/borrows/drops.lyr), the parts that a call
+nobody [awaits](../.x/tests/ownership/borrows/drops.lyr) and what these [read or
+change](../.x/tests/ownership/borrows/left_tasks.lyr), the parts that a call
 [passes on](../.x/tests/ownership/borrows/passed.lyr), what may leave their
 [bodies](../.x/tests/ownership/borrows/bodies.lyr), and the loans of
 [slices](../.x/tests/ownership/borrows/slices.lyr), of [parts of
