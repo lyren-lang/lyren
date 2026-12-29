@@ -120,7 +120,7 @@ let main :=
   unsupported or an effect error anywhere else. See [proofs](#proofs-about-a-length). An
   index that is no integer, or a negative one, is a type error, and so is `vec.len xs` or
   `vec.capacity xs` as an index of the same `xs`, since no element stands
-  there. The same applies to every index of a local made by `vec.empty_in`
+  there. The same applies to every index of a local made by `vec.empty_in` or `fixed`
   while it is known to be empty. Check that fact before the access itself
   borrows the vec, including for a write or an exclusive loan. An earlier
   exclusive loan, a capture or a guard can end that knowledge. See
@@ -378,6 +378,12 @@ or `unit` (also written `()`). The extent is part of the type. A fixed owner sup
 `push`, `append`, `pour` and `reserve`. These calls take a named owner whose
 elements can copy without keeping a loan or another owner.
 
+`xs[i]` reads, writes and lends an [element](../.x/tests/operations/storage/elements.lyr)
+of a fixed owner by the rules of a growable one. A guard on `vec.len xs` proves the
+index, and the length never passes the extent, so `xs[3]` with three slots is
+a type error. A free slot below the extent holds no element. Without a proof the index
+requests `fail bounds`, as [here](../../tests/next/vecs/storage/beyond.lyr).
+
 `spare` gives a guard that holds the exclusive loan until cleanup or
 `finish`. A checked `write` can return the element. A `put` asks the
 [settling filter](vec_room.lyr) to prove there is a free slot. It follows
@@ -396,7 +402,7 @@ then `let rest := mut held`. A direct `mut tail` would reborrow the mutable
 place under [chapter 21](../.x/spec/21-resources.md).
 
 Each possible insertion or private write spends one slot, even if its
-result is ignored. A `pop`, `view` or `reserve` and the members other than
+result is ignored. A `pop`, `view` or `reserve`, an element and the members other than
 `vec.push`, `vec.append` and `vec.pour` spend none. An input in front of the owner
 runs first, so one that finishes the guard or uses the owner loses the bound.
 The guard starts with the owner's bound. Only `finish`
@@ -427,8 +433,10 @@ is unsupported. No
 chapter lists the alternatives of `alloc_error` or says whether it copies, so
 nothing but a name or `_` matches one, and a second use of it is unsupported.
 
-On a fixed owner `xs[i]` and elements that own something are unsupported. A
-`vec.pour` out of one is a type error, although chapter 43 allows it.
+On a fixed owner a range such as `xs[a..b]` and elements that own something are
+unsupported. `vec.view xs` lends all elements. A `vec.pour` out of a fixed owner is a
+type error, although chapter 43 allows it. After a `try_push` or a tail a guard from
+before proves no index any more, on either owner.
 
 Some indexes request `fail` although the scope refutes them. The length that a
 `let` names, as in `let n := vec.len xs; xs[n]`, is not compared with that of
