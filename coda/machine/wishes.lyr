@@ -67,6 +67,7 @@ let {pub} function : bytes -> u32 -> u32 -> u32 :=
     let count := cells.load b places.value_count;
     let _     := tables.forget b count;
     let _     := cells.store b tables.calls 0;
+    let _     := cells.store b tables.stops 0;
     let list  := code.inputs b at;
     let _     := arrivals b 0 (cells.load b list) passing.nothing;
     let _     := look b reached 0;
@@ -209,7 +210,7 @@ let body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let (following, next) := code.step b at v;
       let _ := define b at v (next - v);
       let _ := match code.form b at with
-        | words.calling    -> call b here at v next
+        | words.calling    -> call b here at v next (stops b following stop)
         | words.acting     -> acting b at
         | words.charging   -> 0
         | words.on_vectors -> (
@@ -228,36 +229,51 @@ let body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | words.testing    -> 0
         | words.calling_ref -> (
           let _ := need b (at + 2);
-          call b here at v next
+          call b here at v next false
         )
         | words.atomic   -> (
           let (from, end) := operands.of b at;
           moved b from end
         )
-        | words.spawning -> call b here at v next
-        | words.joining  -> call b here at v next
+        | words.spawning -> call b here at v next false
+        | words.joining  -> call b here at v next false
         | _              -> 0;
       body b following stop next here
     )
 
-let call : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b here at v next -> (
+// Whether a call stands right in front of a trap, so that it never comes back.
+let stops : bytes -> u32 -> u32 -> bool :=
+  | b following stop -> match following = stop with
+    | true  -> code.operation b stop = 26
+    | false -> false
+
+let call : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b here at v next last -> (
     let _ := arrivals b v next passing.nothing;
     let (from, end) := operands.of b at;
-    let _ := remember b here end v next;
+    let _ := remember b here end v next last;
     passed b from end passing.nothing
   )
 
 // Resume just behind the first call. The two value numbers delimit its
 // results, including the empty range. Both fit in a cell (places.value_room).
-let remember : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b here end v next -> match cells.load4 b here with
+// Where bank.bare_stops holds, a call that never comes back counts apart. Nothing
+// is read behind it, so no value crosses it and the return address can go.
+let remember : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b here end v next last -> match cells.load4 b here with
     | 0 -> (
-      let _ := cells.store b tables.calls 1;
+      let _ := count b last;
       let _ := cells.store4 b here end;
       cells.store4 b (here + 4) (v + 65536 * next)
     )
     | _ -> 0
+
+let count : bytes -> bool -> u32 :=
+  | b last -> match last with
+    | false -> cells.store b tables.calls 1
+    | true  -> match bank.bare_stops with
+      | true  -> cells.store b tables.stops 1
+      | false -> cells.store b tables.calls 1
 
 // Two values with the same bits need no move if they have the same spot. A word and
 // a float never have, and a wish for that would take the place of a better one, as

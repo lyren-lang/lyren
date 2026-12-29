@@ -357,6 +357,17 @@ in the same block. `rotate` moves twelve words through slots on each turn, and x
 one after the other. `reload_after_other_code` also skips a load after other instructions,
 and `reload_of_another_slot` one from another register or slot. Both answers are wrong.
 
+On aarch64 a call right in front of a `trap` keeps
+[no return address](../../../../coda/machine/wishes.lyr). In
+[stops](../graph/modules/stops.coda), `guarded` calls `note` only before a trap and
+has no frame. `mixed` has such a call and another one, which still needs x30 and
+keeps its input across it. If `stops_beside_calls` counts the other call as one in
+front of a trap too, the witness refuses the input. If `stops_before_return` takes
+the call in `last` for one, x30 is lost and the run never ends. `sink` has 20
+inputs and so a frame, but no call that comes back. It calls itself 20,000 times
+and must find no room. `stops_without_room` skips that check, and the stack grows
+too deep.
+
 The lines of [modes.txt](modes.txt) have the same form. Each makes the instruction that reads
 or sets `fpcr` one that the model does not know. A module that
 [cannot tell its mode](../../../../coda/arch/aarch64/README.md#floats-and-vectors) still gives
