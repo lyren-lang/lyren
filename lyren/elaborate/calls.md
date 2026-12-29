@@ -32,7 +32,13 @@ Three things limit a function:
 An input without a written type counts as one of a type parameter as long as nothing
 tells its type, so `let later := | x -> (| () -> x)` has the same limit, see
 [the inputs that nothing tells](awaited.md). [MEM.OWN.371 and
-372](../.x/tests/ownership/owners/repeats.lyr) show both sides.
+372](../.x/tests/ownership/owners/repeats.lyr) show both sides. Such an input that a call
+takes before anything tells its type holds what the call site gives for it, and not
+what the input of the callee would allow. So `let twice := | f -> compose f f` for
+`compose := | f g -> (| x -> g (f x))` gives a function that may run again for one that
+does, and a function that runs once is still refused as its argument, see
+[untold_once_composed_twice](../../tests/soundness/ownership/untold_once_composed_twice.lyr)
+and its twin.
 
 So does what a pattern takes out of an input that
 [only its constructors tell](declarations.md), as `x` in `| none -> () | some x -> ...`.
