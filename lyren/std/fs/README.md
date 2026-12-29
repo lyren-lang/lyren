@@ -48,7 +48,7 @@ backup: absent.txt: there is no such file
 | `rename from to` | `fs.write` | Moves a file or a directory on the same disk. A file at `to` is lost |
 | `remove_file path` | `fs.write` | Removes a file or a link |
 | `create_dir path` | `fs.write` | Makes a directory |
-| `create_dir_all path` | both | Makes it and what is missing above it, and is content with one that is there |
+| `create_dir_all path` | both | Makes it and what is missing above it, and is content with one that is there. The system resolves each `..`, after a link as for `create_dir` |
 | `remove_dir path` | `fs.write` | Removes an empty directory |
 | `remove_dir_all path` | both | Removes a directory and all that is in it. It goes along no link, also if [another program](#another-program-in-the-same-tree) puts one there meanwhile |
 | `read_dir path` | `fs.read` | The names in a directory, for `entries` |
