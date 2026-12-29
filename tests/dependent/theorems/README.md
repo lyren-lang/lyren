@@ -35,8 +35,9 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [propositions.lyr](propositions.lyr) | path.lyr | A proposition is a set, and two that follow from each other are equal |
 | [categories.lyr](categories.lyr) | propositions.lyr | What a category and a set are, and that functions to a set form one. The next files share this |
 | [yoneda.lyr](yoneda.lyr) | categories.lyr | The transformations of the arrows into x to a presheaf f are the elements of `f x` (Yoneda). So the arrows into an object determine it, and a value is the same as a program in continuation-passing style |
-| [adjoints.lyr](adjoints.lyr) | categories.lyr | What functors, left adjoints and monads are. A functor with a left adjoint gives a monad |
+| [adjoints.lyr](adjoints.lyr) | categories.lyr | What functors, left adjoints and monads are. A functor with a left adjoint gives a monad. The next two files share this |
 | [monads.lyr](monads.lyr) | adjoints.lyr | Each monad comes from a functor with a left adjoint, the one from its programs (Kleisli). So currying gives the monad of programs with a state, whose laws need no proof of their own |
+| [lists.lyr](lists.lyr) | adjoints.lyr | Lists are the free monoid, so a sum or another such function gives the same result for each way to cut the list into parts (map-reduce). Each function that a loop from the right and a loop from the left can compute works on parts too (third homomorphism theorem) |
 | [excluded_middle.lyr](excluded_middle.lyr) | propositions.lyr | Proof by contradiction, with excluded middle as an input |
 | [bernstein.lyr](bernstein.lyr) | excluded_middle.lyr | With that input, two sets with a one-to-one function to each other have one that also reaches each element (Schröder and Bernstein) |
 | [small.lyr](small.lyr) | excluded_middle.lyr | With that input, each proposition of `type 1` has an equivalent one in `type 0` |
@@ -112,6 +113,11 @@ puts a false claim from [reject](reject/), which must fail in its last line.
   functor are explicit. If each use has to find them, the checker compares whole
   categories. A lemma about a left adjoint then takes 19,000 records for this alone, and
   2,000 with written levels.
+- **Parallel loops.** The third homomorphism theorem in lists.lyr takes one more input:
+  a function that gives some list for each result, so that the loop has this result for
+  the list again. Classical logic with choice always has one. The operation that joins
+  two results runs the loop on both of these lists, so it need not be fast, and the
+  statement says nothing about the number of steps. No counterpart in Mathlib was found.
 - **Axioms.** There are none. A classical theorem takes `excluded_middle u` as an input,
   one for each universe that it needs.
 - **Quotients.** An alternative cannot end in a path between paths yet, see the
