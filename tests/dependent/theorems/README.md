@@ -27,7 +27,8 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [roots.lyr](roots.lyr) | fermat.lyr, orders.lyr | For each prime `n + 1` there is an a as lucas.lyr asks for (primitive root), since a polynomial has no more roots modulo a prime than its degree says |
 | [shamir.lyr](shamir.lyr) | fermat.lyr | Modulo a prime there is exactly one polynomial with k coefficients for any k values at different points (Lagrange interpolation). So k shares restore a secret, but if the polynomial has one coefficient more, then they fit each secret equally well (Shamir's secret sharing) |
 | [propositions.lyr](propositions.lyr) | path.lyr | A proposition is a set, and two that follow from each other are equal |
-| [yoneda.lyr](yoneda.lyr) | propositions.lyr | The transformations of the arrows into x to a presheaf f are the elements of `f x` (Yoneda). So the arrows into an object determine it, and a value is the same as a program in continuation-passing style |
+| [categories.lyr](categories.lyr) | propositions.lyr | What a category and a set are, and that functions to a set form one. The next two files share this |
+| [yoneda.lyr](yoneda.lyr) | categories.lyr | The transformations of the arrows into x to a presheaf f are the elements of `f x` (Yoneda). So the arrows into an object determine it, and a value is the same as a program in continuation-passing style |
 | [excluded_middle.lyr](excluded_middle.lyr) | propositions.lyr | Proof by contradiction, with excluded middle as an input |
 | [bernstein.lyr](bernstein.lyr) | excluded_middle.lyr | With that input, two sets with a one-to-one function to each other have one that also reaches each element (Schröder and Bernstein) |
 | [small.lyr](small.lyr) | excluded_middle.lyr | With that input, each proposition of `type 1` has an equivalent one in `type 0` |
@@ -77,10 +78,10 @@ puts a false claim from [reject](reject/), which must fail in its last line.
   least set may have members of both. No counterpart in Mathlib was found.
 - **Universes.** A statement about all sets of a type lives one universe above them. Take
   a family with an index where that is enough, or excluded middle as in small.lyr.
-- **Categories.** In yoneda.lyr the arrows between two objects are a set, which holds for
-  each type of Lean. A functor to sets brings a proof of this too. The laws stand in a sum
-  with one alternative. A record of laws unfolds at each use of the category, and then the
-  proof does not fit the arena.
+- **Categories.** In categories.lyr the arrows between two objects are a set, which
+  holds for each type of Lean. A functor to sets brings a proof of this too. The laws
+  stand in a sum with one alternative. A record of laws unfolds at each use of the
+  category, and then the proof does not fit the arena.
 - **Axioms.** There are none. A classical theorem takes `excluded_middle u` as an input,
   one for each universe that it needs.
 - **Quotients.** An alternative cannot end in a path between paths yet, see the
