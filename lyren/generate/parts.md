@@ -151,6 +151,12 @@ must keep its word count and the same set of region providers. A
 resumes or is cancelled. See the
 [state cases](../.x/tests/ownership/places/iteration_states.lyr).
 
+A local whose type has a destructor, or a `defer`, keeps the rest of its
+sequence in an attempt. A `next` at the end of that rest is not compiled
+yet. The generator refuses the handler that keeps it, at the `let` of the
+local or at `defer`, and the evaluator runs it. See
+[MEM.PLACE.331–337](../.x/tests/ownership/places/iteration_cleanups.lyr) and #6802.
+
 ## Names of a step
 
 C0 counts every name that a `let` binds, `_` as well. So a call whose value has no second
