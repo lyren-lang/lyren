@@ -44,7 +44,7 @@ backup: absent.txt: there is no such file
 | `write path data`, `write_text path text` | `fs.write` | The bytes or the text become the whole file |
 | `append path data`, `append_text path text` | `fs.write` | They go to the end of the file, which is new if there is none |
 | `create_new path data`, `create_new_text path text` | `fs.write` | They become a new file, or `taken` if something stands there |
-| `copy from to` | both | Copies a file and its permissions. If `to` leads to the same file, by the same path, a link or a hard link, it fails with `failed` and leaves the file as it is, subject to the [limits of WASI](../../build/wasm.md#files) |
+| `copy from to` | both | Copies a regular file or a link target and its permissions. A directory gives `directory`, a pipe or device `failed`. If `to` leads to the same file, by the same path, a link or a hard link, it fails with `failed` and leaves the file as it is, subject to the [limits of WASI](../../build/wasm.md#files) |
 | `rename from to` | `fs.write` | Moves a file or a directory on the same disk. A file at `to` is lost |
 | `remove_file path` | `fs.write` | Removes a file or a link |
 | `create_dir path` | `fs.write` | Makes a directory |
@@ -84,7 +84,8 @@ let counted : u32 -> fs.file_type -> str -> u32 :=
 [tree.lyr](../../../tests/next/fs/tree.lyr) calls all of them on a small tree, and its
 [transcript](../../../tests/next/fs/transcript.txt) is the same on Linux and on macOS.
 [quiet.lyr](../../../tests/next/fs/quiet.lyr) makes a directory in a function that says
-it only reads, which is an effect error.
+it only reads, which is an effect error. [sources.lyr](../../../tests/next/fs/sources.lyr)
+copies from a link, a directory, a pipe and devices.
 
 ## Matching names
 
@@ -189,6 +190,10 @@ at once.
   for a file, so it can copy one of any size. It refuses to copy a file onto itself when
   the [host can identify it](../../build/wasm.md#files).
 - Neither system locks a tree. Another program can change it between two calls.
+- `copy` checks the source before opening it. A pipe can wait for a writer and a
+  device can produce bytes forever. The check cannot detect a replacement between
+  the lookup and the open. The error for a special file is `failed` because
+  `io_error` has no equivalent of Rust's `InvalidInput`.
 
 ## Another program in the same tree
 
