@@ -218,7 +218,9 @@ or in an arm before, and where a function begins or ends, since its body
 may run again after the vec changed. A call that takes another vec or record, as
 `cut ys`, keeps the length of `xs`: no two exclusive loans that are in use are of one
 place. A length that an argument asked ends with a call that takes a vec or a record
-in this way, since the callee runs behind the arguments. The index may be a name that
+in this way, since the callee runs behind the arguments. The input of a pipeline runs
+before its stage, so what [it asks or changes](../../tests/soundness/numbers/length_behind_pipe.lyr)
+counts for every argument of the stage. The index may be a name that
 `some`, `ok` or `err` binds, as in `some i when i < vec.len xs -> xs[i]`: an option
 and each side of a result hold some value of the type of the payload, see
 `some_outcome` in [matched.lyr](matched.lyr). The
@@ -408,7 +410,8 @@ place under [chapter 21](../.x/spec/21-resources.md).
 Each possible insertion or private write spends one slot, even if its
 result is ignored. A `pop`, `view` or `reserve`, an element and the members other than
 `vec.push`, `vec.append` and `vec.pour` spend none. An input in front of the owner
-runs first, so one that finishes the guard or uses the owner loses the bound.
+runs first, so one that finishes the guard or uses the owner loses the bound. The input
+of a pipeline runs before a [`put` in its stage](../../tests/soundness/numbers/room_behind_pipe.lyr).
 The guard starts with the owner's bound. Only `finish`
 transfers the remaining bound back. An unfinished guard leaves the owner
 unchanged. See [both exits](../../tests/next/vecs/storage/remaining.lyr).
