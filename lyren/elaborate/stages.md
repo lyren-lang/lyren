@@ -60,9 +60,14 @@ it.
   last of them may wait, as in `let quadruple := scale 4`. Any other use of
   such a function, as its bare name, is `unsupported expression`, since its
   type does not say what it asks of a call.
-- A comptime input anywhere but in the one clause of a declared function
-  without a signature is `unsupported binder`. So is a part of a product,
-  which has no argument of its own.
+- A comptime input belongs to the clauses of a declared function. One clause
+  may write `(x : comptime t)`, or the signature `comptime t`, as `scale`
+  does in [these cases](../.x/tests/effects/staging/signatures.lyr).
+  Anywhere else it is `unsupported binder`. So is an input that writes its
+  type without `comptime` where the signature has it, a `comptime t` past
+  the inputs of the clause, and a part of a product, which has no argument
+  of its own. A `comptime t` inside another type, as in
+  `(comptime u32 -> u32) -> u32`, is `unsupported type`.
 - [Braces](declarations.md#higher-kinds) of a call hold types and fill no
   input, so `scale {a := u8} 4 x` gives `n` the 4. A type parameter is no value
   of the program, and `comptime e` may name it. A `comptime` inside braces is

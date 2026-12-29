@@ -176,21 +176,69 @@ let staged_inputs : bytes -> bytes -> u32 -> u32 :=
       | _                              -> first
   )
 
-// A comptime input belongs to the one clause of a declared function without
-// a signature, so that a name of the function tells its calls what they
-// need. The other places wait for function types that say so.
+// A comptime input belongs to the one clause of a declared function, which
+// the clauses under a signature become, so that a name of the function tells
+// its calls what they need. The clause or the signature may say so. The
+// other places wait for function types that do.
 let place_stage : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e g list clause -> (
-    let staged   := staged_from b (first_child b (first_child b clause));
+    let inputs   := first_child b (first_child b clause);
+    let staged   := staged_from b inputs;
     let index    := load_word g 16;
     let declared := match true with
-      | _ when opposite (list = declaration_value e index)            -> false
-      | _ when 0 < declaration_signature b (declaration_name e index) -> false
-      | _ -> 0 < only_clause b list;
-    match staged with
-      | 0               -> 0
-      | _ when declared -> 0
-      | _               -> unsupported e missing_binder_type (node_start b staged)
+      | _ when opposite (list = declaration_value e index) -> false
+      | _                                                  -> 0 < only_clause b list;
+    let loose := match true with
+      | _ when load_word e 28 = 0 -> 0
+      | _ when declared           -> loose_input b e inputs index
+      | _                         -> 0;
+    match true with
+      | _ when 0 < loose  -> unsupported e missing_binder_type (node_start b loose)
+      | _ when staged = 0 -> 0
+      | _ when declared   -> 0
+      | _                 -> unsupported e missing_binder_type (node_start b staged)
+  )
+
+// The first input that writes a type of its own where the signature writes
+// comptime t, or such a t past the inputs, or zero. Calls read the clause,
+// which would lose the stage.
+let loose_input : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e inputs index -> match declaration_signature b (declaration_name e index) with
+    | 0         -> 0
+    | signature -> loose_domain b inputs (first_child b signature)
+
+let loose_domain : bytes -> u32 -> u32 -> u32 :=
+  | b pattern ty -> (
+    let arrow  := signature_arrow b ty;
+    let domain := first_child b arrow;
+    let next   := next_sibling b pattern;
+    let staged := 0 < stage_mark b domain;
+    match true with
+      | _ when arrow = 0   -> 0
+      | _ when pattern = 0 -> match staged with
+        | true  -> domain
+        | false -> loose_domain b 0 (next_sibling b domain)
+      | _ when braced b pattern -> loose_domain b next ty
+      | _ when opposite staged  ->
+        loose_domain b next (next_sibling b domain)
+      | _ when 0 < stage_mark b (input_type b pattern) ->
+        loose_domain b next (next_sibling b domain)
+      | _                                              -> pattern
+  )
+
+// explicit_arrow of arms.lyr, which this filter lacks.
+let signature_arrow : bytes -> u32 -> u32 :=
+  | b ty -> (
+    let inner := first_child b ty;
+    match node_kind b ty with
+      | _ when ty = 0                -> 0
+      | 6 when node_detail b ty = 47 -> signature_arrow b inner
+      | 6 when node_detail b ty = 10 -> match braced b inner with
+        | true  -> signature_arrow b (next_sibling b inner)
+        | false -> ty
+      | 8 when braced b ty -> 0
+      | 8 -> signature_arrow b inner
+      | _ -> 0
   )
 
 // A call gives every comptime input its argument. The inputs after the last
