@@ -48,8 +48,12 @@ entries 0 body - drops main,main,main,main destroys second,box,first,box value 3
   serves, which only the limit on resources bounds.
 - **Loans.** A scope lends the place that its body names where an argument
   or a receiver does: `look (with (alloc p) (b)) + take b` lends `b` and
-  then moves it, as `look b + take b` does. `attempt` consumes what its
-  body gives, since its result is a new value.
+  then moves it, as `look b + take b` does. So does `with h (b)` where `h`
+  is a provider, which only its type tells, so the checker
+  [marks such a scope](../elaborate/requests.md#what-the-later-stages-read).
+  A function `h` consumes `b`, see
+  [scoped.lyr](../.x/tests/ownership/places/scoped.lyr). `attempt` consumes
+  what its body gives, since its result is a new value.
 - **Exhaustion.** A request to a full arena raises the failure `oom`. It
   never falls back to the heap. `attempt` catches it, and at main's caller
   the run ends as `failed oom@315` in case box_full. The slot of a dropped
