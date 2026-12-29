@@ -34,6 +34,7 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [shamir.lyr](shamir.lyr) | polynomials.lyr | Modulo a prime there is exactly one polynomial with k coefficients for any k values at different points (Lagrange interpolation). So k shares restore a secret, but if the polynomial has one coefficient more, then they fit each secret equally well (Shamir's secret sharing) |
 | [reed_solomon.lyr](reed_solomon.lyr) | polynomials.lyr | If the values of a polynomial with k coefficients are sent for m points, then up to e errors leave only one message if `k + 2 * e ≤ m`. If `k + 2 * e` is more than m, then some word comes from two messages with up to e errors each (code of Reed and Solomon) |
 | [schnorr.lyr](schnorr.lyr) | orders.lyr, residues.lyr | Who answers two challenges to one first message knows the secret exponent, and the messages of a proof tell nothing about it (zero knowledge proof of Schnorr). Who opens a commitment to two messages knows such an exponent too, and the commitment fits each message equally well (Pedersen) |
+| [merkle.lyr](merkle.lyr) | cases.lyr | One hash stands for a whole tree (Merkle). A short proof for an entry that is not there, or a second tree with the same hash, gives two inputs with one hash. An accepted proof also gives the hash of the tree after a change of its entry. The last hash of a history or a long message is as safe (Merkle and Damgård) |
 | [propositions.lyr](propositions.lyr) | path.lyr | A proposition is a set, and two that follow from each other are equal |
 | [categories.lyr](categories.lyr) | propositions.lyr | What a category and a set are, and that functions to a set form one. The next files share this |
 | [yoneda.lyr](yoneda.lyr) | categories.lyr | The transformations of the arrows into x to a presheaf f are the elements of `f x` (Yoneda). So the arrows into an object determine it, and a value is the same as a program in continuation-passing style |
@@ -89,6 +90,13 @@ puts a false claim from [reject](reject/), which must fail in its last line.
   challenge does not depend on the first message. That exponents are hard to find is an
   assumption and no part of the statements. A verifier must also check that the power
   `n + 1` of y is 1.
+- **Hash trees.** merkle.lyr has no probabilities either. It makes a collision, which is
+  two inputs with one hash, out of each false proof. That collisions are hard to find is
+  an assumption and no part of the statements. A hash of an entry that is also the hash
+  of a pair counts as a collision, so in practice the two need a different first byte.
+  `confused` has two trees with one hash where they do not. With this byte the length of
+  a proof need not be known. Entries and hashes are numbers of any size. No counterpart
+  in Mathlib was found.
 - **Finite sets.** `fin n` is a number with a proof that it is below `n`. Two such proofs
   convert, and an assumed `i` of `fin n` converts to `(i.0, l)` for any proof `l` of
   `i.0 < n`. Lemmas of pigeonhole.lyr still take the two apart explicitly.

@@ -493,6 +493,7 @@ last line:
 | `reject/reed_solomon` | E38 at one message for a word with one error more than the code corrects |
 | `reject/shamir` | E38 at one polynomial for fewer shares than it has coefficients |
 | `reject/schnorr` | E38 at the exponent of the other base for who opens a commitment to two messages |
+| `reject/merkle` | E38 at one tree for each root, although the hash of an entry may be the hash of a pair |
 | `reject/wilson` | E38 at the claim that each n + 1 divides n! + 1, also if it is no prime |
 | `reject/propositions` | E38 at `refl` for any two paths with the same ends |
 | `reject/yoneda` | E38 at an arrow from y to x for each transformation of the arrows into x to those into y |

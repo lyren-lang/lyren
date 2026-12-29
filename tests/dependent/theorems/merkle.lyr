@@ -1,0 +1,445 @@
+let env.core.(
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+
+// One hash stands for a whole tree or a whole history (Merkle). Whoever knows only this
+// number can check a short proof for one entry. Here an accepted proof for a wrong
+// entry gives two inputs with one hash. So trees and chains are as safe as the hash
+// itself, and a false proof is as hard to find as such a collision.
+//
+// The function g hashes an entry, and h hashes a pair of hashes. In practice both are
+// one hash function with a different first byte. If an entry has the hash of a pair,
+// then this is a collision too. With the same first byte it would be none, and somebody
+// could pass off a pair as an entry.
+let hashes : type 0 := (
+  g : nat -> nat,
+  h : nat -> nat -> nat,
+)
+
+let pair_collision : (nat -> nat -> nat) -> type 0 :=
+  | h -> (a : nat, b : nat, c : nat, d : nat, h a b = h c d, (a = c, b = d) -> void)
+
+let collision :=
+  | (k : hashes) : type 0 -> (
+    | two_entries    (x : nat, y : nat, k.g x = k.g y, x = y -> void)
+    | two_pairs      (pair_collision k.h)
+    | entry_and_pair (x : nat, a : nat, b : nat, k.g x = k.h a b)
+  )
+
+let tree : type 0 := (
+  | leaf nat
+  | fork (tree, tree)
+)
+
+let root : hashes -> tree -> nat :=
+  | k t ->
+    elim (| (t : tree) -> nat) k.g (| (p : (tree, tree)) (l r : nat) -> k.h l r) t
+
+// The way from the root to an entry, with the hash of the other side at each fork.
+let route : type 0 := (
+  | here
+  | to_left  (route, nat)
+  | to_right (route, nat)
+)
+
+let by_way :
+  ∀ (c : route -> type 0) ->
+    c here -> (∀ (q : (route, nat)) -> c (to_left q)) ->
+    (∀ (q : (route, nat)) -> c (to_right q)) -> ∀ (p : route) -> c p := opaque
+      | c a l r ->
+        elim c a (| (q : (route, nat)) (u : c q.0) -> l q) (
+          | (q : (route, nat)) (u : c q.0) -> r q
+        )
+
+// The hash of the root as this way says it, where v is the hash of the entry.
+let climbed : hashes -> route -> nat -> nat :=
+  | k p v ->
+    elim (| (p : route) -> nat) v (| (q : (route, nat)) (u : nat) -> k.h u q.1) (
+      | (q : (route, nat)) (u : nat) -> k.h q.1 u
+    ) p
+
+// Whoever knows only the root v accepts the entry x with this proof.
+let accepts : hashes -> nat -> route -> nat -> type 0 :=
+  | k v p x -> climbed k p (k.g x) = v
+
+// The entry of t at the end of the way p is x. The hashes on the way do not matter.
+let holds : tree -> route -> nat -> type 0 :=
+  | t p x ->
+    elim (| (t : tree) -> route -> type 0) (
+      | (y : nat) (p : route) ->
+        elim (| (p : route) -> type 0) (x = y) (
+          | (q : (route, nat)) (u : type 0) -> void
+        ) (| (q : (route, nat)) (u : type 0) -> void) p
+    ) (
+      | (s : (tree, tree)) (l r : route -> type 0) (p : route) ->
+        elim (| (p : route) -> type 0) void (
+          | (q : (route, nat)) (u : type 0) -> l q.0
+        ) (| (q : (route, nat)) (u : type 0) -> r q.0) p
+    ) t p
+
+// The tree t with the entry y at the end of p.
+let put : nat -> tree -> route -> tree :=
+  | y ->
+    elim (| (t : tree) -> route -> tree) (| (x : nat) (p : route) -> leaf y) (
+      | (s : (tree, tree)) (l r : route -> tree) (p : route) ->
+        elim (| (p : route) -> tree) (leaf y) (
+          | (q : (route, nat)) (u : tree) -> fork (l q.0, s.1)
+        ) (| (q : (route, nat)) (u : tree) -> fork (s.0, r q.0)) p
+    )
+
+let pair :
+  ∀ (h : nat -> nat -> nat) {a b c d : nat} -> a = c -> b = d -> h a b = h c d := opaque
+    | h e f -> (| i -> h (e i) (f i))
+
+// Two pairs with one hash are the same or a collision.
+let same_pair :
+  ∀ (h : nat -> nat -> nat) (p q : type 0) (a b c d : nat) ->
+    (pair_collision h -> q) -> h a b = h c d -> (a = c -> b = d -> or p q) -> or p q :=
+  opaque
+    | h p q a b c d w e f -> by_cases (or p q) (same_or_not a c) (
+      | x -> by_cases (or p q) (same_or_not b d) (| y -> f x y) (
+        | u -> right (
+          w (
+            a,
+            b,
+            c,
+            d,
+            e,
+            | z -> u z.1
+          )
+        )
+      )
+    ) (
+      | u -> right (
+        w (
+          a,
+          b,
+          c,
+          d,
+          e,
+          | z -> u z.0
+        )
+      )
+    )
+
+// What an accepted proof tells about the tree. The entry is x, and with the hash of any
+// other entry y the same proof gives the root of the tree with y in this place.
+let right_about : hashes -> tree -> route -> nat -> type 0 :=
+  | k t p x -> (holds t p x, ∀ (y : nat) -> climbed k p (k.g y) = root k (put y t p))
+
+let sound : hashes -> tree -> route -> nat -> type 0 :=
+  | k t p x -> accepts k (root k t) p x -> or (right_about k t p x) (collision k)
+
+let at_leaf : ∀ (k : hashes) (y : nat) (p : route) (x : nat) -> sound k (leaf y) p x :=
+  opaque
+    | k y p x -> by_way (| p -> sound k (leaf y) p x) (
+      | e ->
+        by_cases (or (right_about k (leaf y) here x) (collision k)) (same_or_not x y) (
+          | q -> left (
+            q,
+            | z -> refl
+          )
+        ) (| u -> right (two_entries (x, y, e, u)))
+    ) (| q e -> right (entry_and_pair (y, climbed k q.0 (k.g x), q.1, back e))) (
+      | q e -> right (entry_and_pair (y, q.1, climbed k q.0 (k.g x), back e))
+    ) p
+
+let below :
+  ∀ (k : hashes) (s : (tree, tree)) ->
+    (∀ (p : route) (x : nat) -> sound k s.0 p x) ->
+    (∀ (p : route) (x : nat) -> sound k s.1 p x) ->
+    ∀ (p : route) (x : nat) -> sound k (fork s) p x := opaque
+      | k s l r p x ->
+        by_way (| p -> sound k (fork s) p x) (
+          | e -> right (entry_and_pair (x, root k s.0, root k s.1, e))
+        ) (
+          | q e ->
+            same_pair k.h (
+              right_about k (fork s) (to_left q) x
+            ) (collision k) (
+              climbed k q.0 (k.g x)
+            ) q.1 (root k s.0) (root k s.1) (| z -> two_pairs z) e (
+              | a b ->
+                by_cases (
+                  or (right_about k (fork s) (to_left q) x) (collision k)
+                ) (l q.0 x a) (
+                  | w -> left (
+                    w.0,
+                    | y -> pair k.h (w.1 y) b
+                  )
+                ) (| z -> right z)
+            )
+        ) (
+          | q e ->
+            same_pair k.h (
+              right_about k (fork s) (to_right q) x
+            ) (collision k) q.1 (
+              climbed k q.0 (k.g x)
+            ) (root k s.0) (root k s.1) (| z -> two_pairs z) e (
+              | a b ->
+                by_cases (
+                  or (right_about k (fork s) (to_right q) x) (collision k)
+                ) (r q.0 x b) (
+                  | w -> left (
+                    w.0,
+                    | y -> pair k.h a (w.1 y)
+                  )
+                ) (| z -> right z)
+            )
+        ) p
+
+// An accepted proof is right about the tree, or it gives a collision.
+let accepted_is_right :
+  ∀ (k : hashes) (t : tree) (p : route) (x : nat) ->
+    accepts k (root k t) p x -> or (right_about k t p x) (collision k) := opaque
+      | k ->
+        elim (
+          | (t : tree) -> ∀ (p : route) (x : nat) -> sound k t p x
+        ) (at_leaf k) (below k)
+
+// The way p with the hashes that the owner of the tree puts on it.
+let proof_of : hashes -> tree -> route -> route :=
+  | k ->
+    elim (| (t : tree) -> route -> route) (| (y : nat) (p : route) -> p) (
+      | (s : (tree, tree)) (l r : route -> route) (p : route) ->
+        elim (| (p : route) -> route) here (
+          | (q : (route, nat)) (u : route) -> to_left (l q.0, root k s.1)
+        ) (| (q : (route, nat)) (u : route) -> to_right (r q.0, root k s.0)) p
+    )
+
+let complete : hashes -> tree -> route -> nat -> type 0 :=
+  | k t p x -> holds t p x -> accepts k (root k t) (proof_of k t p) x
+
+let honest_below :
+  ∀ (k : hashes) (s : (tree, tree)) ->
+    (∀ (p : route) (x : nat) -> complete k s.0 p x) ->
+    (∀ (p : route) (x : nat) -> complete k s.1 p x) ->
+    ∀ (p : route) (x : nat) -> complete k (fork s) p x := opaque
+      | k s l r p x ->
+        by_way (| p -> complete k (fork s) p x) (
+          | e -> absurd (accepts k (root k (fork s)) here x) e
+        ) (| q e -> (| i -> k.h (l q.0 x e i) (root k s.1))) (
+          | q e -> (| i -> k.h (root k s.0) (r q.0 x e i))
+        ) p
+
+// The proof that the owner makes for an entry is accepted.
+let right_is_accepted :
+  ∀ (k : hashes) (t : tree) (p : route) (x : nat) ->
+    holds t p x -> accepts k (root k t) (proof_of k t p) x := opaque
+      | k ->
+        elim (| (t : tree) -> ∀ (p : route) (x : nat) -> complete k t p x) (
+          | y p x ->
+            by_way (| p -> complete k (leaf y) p x) (| e -> (| i -> k.g (e i))) (
+              | q e -> absurd (accepts k (root k (leaf y)) (to_left q) x) e
+            ) (| q e -> absurd (accepts k (root k (leaf y)) (to_right q) x) e) p
+        ) (honest_below k)
+
+let by_shape :
+  ∀ (c : tree -> type 0) ->
+    (∀ (x : nat) -> c (leaf x)) -> (∀ (s : (tree, tree)) -> c (fork s)) ->
+    ∀ (t : tree) -> c t := opaque
+      | c a f -> elim c a (| (s : (tree, tree)) (l : c s.0) (r : c s.1) -> f s)
+
+let one_root : hashes -> tree -> tree -> type 0 :=
+  | k t u -> root k t = root k u -> or (t = u) (collision k)
+
+let one_leaf : ∀ (k : hashes) (x : nat) (u : tree) -> one_root k (leaf x) u := opaque
+  | k x ->
+    by_shape (one_root k (leaf x)) (
+      | y e ->
+        by_cases (
+          or (leaf x = leaf y) (collision k)
+        ) (same_or_not x y) (| q -> left (| i -> leaf (q i))) (
+          | w -> right (two_entries (x, y, e, w))
+        )
+    ) (| s e -> right (entry_and_pair (x, root k s.0, root k s.1, e)))
+
+let one_fork :
+  ∀ (k : hashes) (s : (tree, tree)) ->
+    (∀ (u : tree) -> one_root k s.0 u) -> (∀ (u : tree) -> one_root k s.1 u) ->
+    ∀ (u : tree) -> one_root k (fork s) u := opaque
+      | k s l r ->
+        by_shape (one_root k (fork s)) (
+          | y e -> right (entry_and_pair (y, root k s.0, root k s.1, back e))
+        ) (
+          | q e ->
+            same_pair k.h (
+              fork s = fork q
+            ) (collision k) (root k s.0) (root k s.1) (root k q.0) (root k q.1) (
+              | z -> two_pairs z
+            ) e (
+              | a b ->
+                by_cases (or (fork s = fork q) (collision k)) (l q.0 a) (
+                  | m ->
+                    by_cases (or (fork s = fork q) (collision k)) (r q.1 b) (
+                      | n -> left (| i -> fork (m i, n i))
+                    ) (| z -> right z)
+                ) (| z -> right z)
+            )
+        )
+
+// The root says which tree it is, even which shape it has.
+let one_tree :
+  ∀ (k : hashes) (t u : tree) -> root k t = root k u -> or (t = u) (collision k) :=
+  opaque
+    | k ->
+      elim (| (t : tree) -> ∀ (u : tree) -> one_root k t u) (one_leaf k) (one_fork k)
+
+let is_leaf : tree -> type 0 := elim (| (t : tree) -> type 0) (| (x : nat) -> 0 ≤ 0) (
+  | (s : (tree, tree)) (l r : type 0) -> void
+)
+
+// Here an entry is its own hash, and h can be any function, also one without a
+// collision. Still a tree of one entry has the root of a tree of two.
+let unmarked : (nat -> nat -> nat) -> hashes :=
+  | h -> (
+    | x -> x,
+    h
+  )
+
+let confused :
+  ∀ (h : nat -> nat -> nat) (a b : nat) ->
+    (
+      root (unmarked h) (leaf (h a b)) = root (unmarked h) (fork (leaf a, leaf b)),
+      leaf (h a b) = fork (leaf a, leaf b) -> void
+    ) :=
+  opaque
+    | h a b -> (
+      refl,
+      | e -> elim (| (t : tree) (q : leaf (h a b) = t) -> is_leaf t) refl e
+    )
+
+// Both ways turn to the same side at each fork.
+let same_way : route -> route -> type 0 := elim (| (p : route) -> route -> type 0) (
+  elim (| (q : route) -> type 0) (0 ≤ 0) (| (r : (route, nat)) (u : type 0) -> void) (
+    | (r : (route, nat)) (u : type 0) -> void
+  )
+) (
+  | (r : (route, nat)) (c : route -> type 0) ->
+    elim (| (q : route) -> type 0) void (
+      | (q : (route, nat)) (u : type 0) -> c q.0
+    ) (| (q : (route, nat)) (u : type 0) -> void)
+) (
+  | (r : (route, nat)) (c : route -> type 0) ->
+    elim (| (q : route) -> type 0) void (| (q : (route, nat)) (u : type 0) -> void) (
+      | (q : (route, nat)) (u : type 0) -> c q.0
+    )
+)
+
+let one_place : hashes -> nat -> nat -> route -> route -> type 0 :=
+  | k x y p q ->
+    accepts k (climbed k q (k.g y)) p x -> same_way p q -> or (x = y) (collision k)
+
+let same_place : ∀ (k : hashes) (x y : nat) (p q : route) -> one_place k x y p q :=
+  opaque
+    | k x y ->
+      elim (| (p : route) -> ∀ (q : route) -> one_place k x y p q) (
+        by_way (one_place k x y here) (
+          | e w ->
+            by_cases (or (x = y) (collision k)) (same_or_not x y) (| z -> left z) (
+              | u -> right (two_entries (x, y, e, u))
+            )
+        ) (| q e w -> absurd (or (x = y) (collision k)) w) (
+          | q e w -> absurd (or (x = y) (collision k)) w
+        )
+      ) (
+        | (p : (route, nat)) (c : ∀ (q : route) -> one_place k x y p.0 q) ->
+          by_way (one_place k x y (to_left p)) (
+            | e w -> absurd (or (x = y) (collision k)) w
+          ) (
+            | q e w ->
+              same_pair k.h (x = y) (collision k) (climbed k p.0 (k.g x)) p.1 (
+                climbed k q.0 (k.g y)
+              ) q.1 (| z -> two_pairs z) e (| a b -> c q.0 a w)
+          ) (| q e w -> absurd (or (x = y) (collision k)) w)
+      ) (
+        | (p : (route, nat)) (c : ∀ (q : route) -> one_place k x y p.0 q) ->
+          by_way (one_place k x y (to_right p)) (
+            | e w -> absurd (or (x = y) (collision k)) w
+          ) (| q e w -> absurd (or (x = y) (collision k)) w) (
+            | q e w ->
+              same_pair k.h (x = y) (collision k) p.1 (climbed k p.0 (k.g x)) q.1 (
+                climbed k q.0 (k.g y)
+              ) (| z -> two_pairs z) e (| a b -> c q.0 b w)
+          )
+      )
+
+// Two proofs for one place under one root have the same entry. The root need not come
+// from any tree, so this holds for a number from somebody who cheats.
+let one_entry :
+  ∀ (k : hashes) (v x y : nat) (p q : route) ->
+    accepts k v p x -> accepts k v q y -> same_way p q -> or (x = y) (collision k) :=
+  opaque
+    | k v x y p q e f -> same_place k x y p q (agreed e f)
+
+// A history, or a long message in blocks. Each step hashes the last hash and one more
+// block. The hash v is there at the start.
+let history : type 0 := (
+  | start
+  | after (history, nat)
+)
+
+let steps : history -> nat :=
+  | s -> elim (| (s : history) -> nat) 0 (| (p : (history, nat)) (n : nat) -> n + 1) s
+
+let chain : (nat -> nat -> nat) -> nat -> history -> nat :=
+  | h v s ->
+    elim (| (s : history) -> nat) v (| (p : (history, nat)) (u : nat) -> h u p.1) s
+
+// The construction of Merkle and Damgard hashes the number of the blocks at the end. If
+// h v b is v for some b, then without this number b could be added at the start.
+let sealed : (nat -> nat -> nat) -> nat -> history -> nat :=
+  | h v s -> h (chain h v s) (steps s)
+
+let by_last :
+  ∀ (c : history -> type 0) ->
+    c start -> (∀ (p : (history, nat)) -> c (after p)) -> ∀ (s : history) -> c s :=
+  opaque
+    | c a l -> elim c a (| (p : (history, nat)) (u : c p.0) -> l p)
+
+let one_chain : (nat -> nat -> nat) -> nat -> history -> history -> type 0 :=
+  | h v s t ->
+    chain h v s = chain h v t -> steps s = steps t -> or (s = t) (pair_collision h)
+
+let same_steps :
+  ∀ (h : nat -> nat -> nat) (v : nat) (s t : history) ->
+    chain h v s = chain h v t -> steps s = steps t -> or (s = t) (pair_collision h) :=
+  opaque
+    | h v ->
+      elim (| (s : history) -> ∀ (t : history) -> one_chain h v s t) (
+        by_last (one_chain h v start) (| e n -> left refl) (
+          | q e n -> absurd (or (start = after q) (pair_collision h)) (at_least n)
+        )
+      ) (
+        | (p : (history, nat)) (c : ∀ (t : history) -> one_chain h v p.0 t) ->
+          by_last (one_chain h v (after p)) (
+            | e n -> absurd (or (after p = start) (pair_collision h)) (at_most n)
+          ) (
+            | q e n ->
+              same_pair h (
+                after p = after q
+              ) (
+                pair_collision h
+              ) (chain h v p.0) p.1 (chain h v q.0) q.1 (| z -> z) e (
+                | a b ->
+                  by_cases (or (after p = after q) (pair_collision h)) (
+                    c q.0 a (
+                      same_number (steps p.0) (steps q.0) (at_most n) (at_least n)
+                    )
+                  ) (| m -> left (| i -> after (m i, b i))) (| z -> right z)
+              )
+          )
+      )
+
+// So the last hash says what the whole history or message is, of any length.
+let one_history :
+  ∀ (h : nat -> nat -> nat) (v : nat) (s t : history) ->
+    sealed h v s = sealed h v t -> or (s = t) (pair_collision h) := opaque
+      | h v s t e ->
+        same_pair h (s = t) (
+          pair_collision h
+        ) (chain h v s) (steps s) (chain h v t) (steps t) (| z -> z) e (
+          same_steps h v s t
+        )
