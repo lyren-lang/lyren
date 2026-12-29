@@ -220,7 +220,7 @@ Accepted units evaluate [`comptime`](../elaborate/stages.md) expressions (failur
 | Exit | Meaning | Codes |
 | ---: | --- | --- |
 | `0` | Accepted / completed | `N44`, a [warning](../elaborate/effects.md#race-arms-that-never-start) of `lyr check` |
-| `1` | Rejected, uncaught `main` failure, or `comptime` failure | `N1`–`N20`, `N30`, `N33`, `N34`, `N37`, `N40`–`N42` |
+| `1` | Rejected, uncaught `main` failure, or `comptime` failure | `N1`–`N20`, `N29`, `N30`, `N33`, `N34`, `N37`, `N40`–`N42` |
 | `2` | Unsupported by checker, evaluator, or generator | `N31`, `N35`, `N38` |
 | `3` | Parser, checker, evaluator, or generator limit | `N21`–`N28`, `N32`, `N36`, `N39`, `N43` (`> 126` closed modules) |
 
