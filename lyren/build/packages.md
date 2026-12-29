@@ -215,6 +215,14 @@ from a build:
 An error stands at its place in the file that it is about, which can be one of
 the imported files. `lyr types` prints the names of the given file alone.
 
+A report names each file by a path that opens in the shell where the command ran.
+The file that the command names keeps the path given there, and so do the files
+beside it outside of every package. The root of a target and each file of a package
+that an import leads to start at the current directory. From `app/` an error in
+`kit` is at `../kit/words.lyr`. A file that shares no directory with the current one
+keeps its whole path. The [transcripts](../../tests/report_paths/transcript.txt)
+show each case.
+
 ## Scopes
 
 Write the scope of a top-level function, value, sum or `new` type after `let`,
