@@ -29,6 +29,7 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [propositions.lyr](propositions.lyr) | path.lyr | A proposition is a set, and two that follow from each other are equal |
 | [categories.lyr](categories.lyr) | propositions.lyr | What a category and a set are, and that functions to a set form one. The next two files share this |
 | [yoneda.lyr](yoneda.lyr) | categories.lyr | The transformations of the arrows into x to a presheaf f are the elements of `f x` (Yoneda). So the arrows into an object determine it, and a value is the same as a program in continuation-passing style |
+| [monads.lyr](monads.lyr) | categories.lyr | A functor with a left adjoint gives a monad, and each monad comes from such a functor, the one from its programs (Kleisli). So currying gives the monad of programs with a state, whose laws need no proof of their own |
 | [excluded_middle.lyr](excluded_middle.lyr) | propositions.lyr | Proof by contradiction, with excluded middle as an input |
 | [bernstein.lyr](bernstein.lyr) | excluded_middle.lyr | With that input, two sets with a one-to-one function to each other have one that also reaches each element (Schröder and Bernstein) |
 | [small.lyr](small.lyr) | excluded_middle.lyr | With that input, each proposition of `type 1` has an equivalent one in `type 0` |
@@ -82,6 +83,11 @@ puts a false claim from [reject](reject/), which must fail in its last line.
   holds for each type of Lean. A functor to sets brings a proof of this too. The laws
   stand in a sum with one alternative. A record of laws unfolds at each use of the
   category, and then the proof does not fit the arena.
+- **Monads.** monads.lyr describes a left adjoint by its unit and a monad by the `bind`
+  of programs in place of a `join`. The monad of the programs is the given one by a
+  path, where Lean has an isomorphism of functors. The levels of a functor are explicit.
+  If each use has to find them, the checker compares whole categories. A lemma about a
+  left adjoint then takes 19,000 records for this alone, and 2,000 with written levels.
 - **Axioms.** There are none. A classical theorem takes `excluded_middle u` as an input,
   one for each universe that it needs.
 - **Quotients.** An alternative cannot end in a path between paths yet, see the
