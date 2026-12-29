@@ -1,0 +1,153 @@
+// The services of the start in the core module of a component, see imports.md: `argc`,
+// `arg_size`, `arg_copy` and `exit`. The host puts the arguments into a memory of their
+// own, which ../component/environment.lyr makes, and three functions look at it: `n` says
+// how many there are, `s` how long one is, and `b` gives a byte of one. The first two are
+// services as they are. For `arg_copy` this module has a function that takes a byte after
+// another, and for `exit` one that ends as `stop` does.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.places
+
+let env.package.graph.text
+
+let env.package.graph.names
+
+let env.package.graph.imports
+
+let env.package.graph.binary
+
+let env.package.graph.setting
+
+// A byte for each service. In compile_wasi, which makes no component, wasi_start.lyr has
+// this place.
+let asks := places.own + 172064
+
+let asks_for : bytes -> u32 -> u32 :=
+  | b k -> get (b, asks + k)
+
+// Whether the module needs each of `n`, `s` and `b`. That for `arg_copy` needs both of the
+// last ones.
+let {pub} has_count : bytes -> u32 :=
+  | b -> asks_for b 0
+
+let {pub} has_size : bytes -> u32 :=
+  | b -> match asks_for b 1 + asks_for b 2 with
+    | 0 -> 0
+    | _ -> 1
+
+let {pub} has_copy : bytes -> u32 :=
+  | b -> asks_for b 2
+
+let has_exit : bytes -> u32 :=
+  | b -> asks_for b 3
+
+// How many functions the module takes for its arguments, and how many it has for services.
+let {pub} taken : bytes -> u32 :=
+  | b -> has_count b + has_size b + has_copy b
+
+let {pub} own : bytes -> u32 :=
+  | b -> has_copy b + has_exit b
+
+// Note the services that a module imports. End the tool for an import that is neither one
+// of them nor from `wasm`.
+let {pub} scan : bytes -> u32 :=
+  | b -> (
+    let _ := cells.clear b asks (asks + 4);
+    let _ := scan_from b imports.first;
+    match has_exit b with
+      | 0 -> 0
+      | _ -> setting.let_stop b
+  )
+
+let scan_from : bytes -> u32 -> u32 :=
+  | b at -> match at with
+    | _ when at = imports.stop b -> 0
+    | _ -> (
+      let origin := imports.origin b at;
+      let kind   := cells.load b origin;
+      let _      := match kind with
+        | _ when kind = words.wasm  -> 0
+        | _ when kind = words.start -> put (b, asks + service b origin, 1)
+        | _                         -> text.stop "unsupported imports";
+      imports.after b at |> scan_from b
+    )
+
+let service : bytes -> u32 -> u32 :=
+  | b origin -> (
+    let word := cells.load b (origin + 2);
+    match word with
+      | _ when word = words.argc     -> 0
+      | _ when word = words.arg_size -> 1
+      | _ when word = words.arg_copy -> 2
+      | _                            -> 3
+  )
+
+// Give the imports the numbers of their functions. FIRST is that of the first one that the
+// module takes, and DEFINED that of the first one that it has.
+let {pub} number : bytes -> u32 -> u32 -> u32 :=
+  | b first defined -> number_from b imports.first first defined
+
+let number_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at first defined -> match at with
+    | _ when at = imports.stop b -> 0
+    | _ -> (
+      let origin := imports.origin b at;
+      let _      := match cells.load b origin = words.start with
+        | false -> 0
+        | true  -> (
+          let n := match service b origin with
+            | 0 -> first
+            | 1 -> first + has_count b
+            | 2 -> defined
+            | _ -> defined + has_copy b;
+          names.set_values b (cells.load b at) n
+        );
+      number_from b (imports.after b at) first defined
+    )
+
+// The types of `n`, `s` and `b`, and then those of the functions for services.
+let {pub} types : bytes -> u32 -> u32 :=
+  | b to ->
+    maybe_text b (has_count b) "\x60\x00\x01\x7f" to
+      |> maybe_text b (has_size b) "\x60\x01\x7f\x01\x7f"
+      |> maybe_text b (has_copy b) "\x60\x02\x7f\x7f\x01\x7f"
+      |> maybe_text b (has_copy b) "\x60\x03\x7f\x7f\x7f\x00"
+      |> maybe_text b (has_exit b) "\x60\x01\x7f\x00"
+
+let maybe_text : bytes -> u32 -> bytes -> u32 -> u32 :=
+  | b present it to -> match present with
+    | 0 -> to
+    | _ -> binary.text b it to
+
+// The code for the function at this place among those that the module has. FIRST is as
+// above.
+let {pub} body : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k first to -> match k + 1 - has_copy b with
+    | 0 -> copier b (first + has_count b) to
+    | _ -> leaver b to
+
+// The locals are the argument, the address, the count and how many bytes are there. The
+// call has made sure that the range is in the memory. SIZE is the number of `s`, which traps
+// for an argument that is not there, and `b` is the next one.
+let copier : bytes -> u32 -> u32 -> u32 :=
+  | b size_of to ->
+    binary.text b "\x01\x01\x7f\x20\x00\x10" to
+      |> binary.number b size_of
+      |> binary.text   b "\x20\x02\x49\x04\x40\x00\x0b"
+      |> binary.text   b "\x03\x40\x20\x03\x20\x02\x49\x04\x40"
+      |> binary.text   b "\x20\x01\x20\x03\x6a\x20\x00\x20\x03\x10"
+      |> binary.number b (size_of + 1)
+      |> binary.text   b "\x3a\x00\x00"
+      |> binary.text   b "\x20\x03\x41\x01\x6a\x21\x03\x0c\x01\x0b\x0b\x0b"
+
+// The host knows only a good end from a bad one, and the lowest eight bits say which.
+let leaver : bytes -> u32 -> u32 :=
+  | b to ->
+    binary.text b "\x00\x20\x00\x41\xff\x01\x71\x41\x00\x47\x10" to
+      |> binary.number b (setting.stopper b)
+      |> binary.text   b "\x00\x0b"

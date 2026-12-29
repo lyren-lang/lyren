@@ -1,4 +1,5 @@
 // Coda fixtures and vectors in Wasmtime for the driver in wasi_tests.lyr.
+let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put)
 
@@ -198,3 +199,102 @@ let decimal : u32 -> u32 :=
     let _     := put (digit, 0, n % 10 + 48);
     append prefix (literal digit)
   )
+
+// Compile and run the services of the start (`argc`, `arg_size`, `arg_copy` and `exit`) in
+// a module and in a component. Both write the same and trap at the same places.
+let start_services_suite : u32 -> u32 :=
+  | dir -> (
+    let writer := "build\t//coda/graph:compile_wasi\t--profile\trelease";
+    let _      := command dir (lyr writer);
+    let joiner := "build\t//coda/component:compile_component\t--profile\trelease";
+    let _      := command dir (lyr joiner);
+    let input  := graph_module dir "wasi_start";
+    let _      := compile_wasi_module dir input (literal "start.wasm");
+    let _      := start_runs dir "start.wasm" 7;
+    let code   := compiled dir "streams" "wasi_start" "start.part.wasm" |> file;
+    let _      := glued dir (buffer code) "shelf";
+    let _      := glued dir (buffer code) "arguments";
+    let _      := start_runs dir "start.part.wasm" 1;
+    start_isolated_memory dir
+  )
+
+// FAILURE is what the host shows for the status 7. A component has only one bad end.
+let start_runs : u32 -> bytes -> u32 -> u32 :=
+  | dir leaf failure -> (
+    let _ := start_ok dir leaf "c" 0 "5";
+    let _ := start_ok dir leaf "s" 0 "0,3,6";
+    let _ := start_ok dir leaf "k" 0 "ab.abc\xc3\xa9 two|abc";
+    let _ := start_trap dir leaf "b" "A";
+    let _ := start_trap dir leaf "n" "";
+    let _ := start_trap dir leaf "i" "";
+    let _ := start_trap dir leaf "l" "";
+    let _ := start_trap dir leaf "o" "";
+    let _ := start_trap dir leaf "p" "";
+    let _ := start_trap dir leaf "w" "";
+    let _ := start_ok dir leaf "z" 0       "A";
+    let _ := start_ok dir leaf "e" failure "A";
+    let _ := start_ok dir leaf "x" 1       "A";
+    let _ := start_ok dir leaf "q" 0       "A";
+    start_large_arg dir leaf
+  )
+
+// An argument that needs more than one page makes the memory for it grow.
+let start_large_arg : u32 -> bytes -> u32 :=
+  | dir leaf -> (
+    let start  := append (literal "bash\t-c\twasmtime run -C cache=n ") (literal leaf);
+    let words  := literal " g \"WXYZ$(printf '%065536d' 0)\"";
+    let status := capture_in (append start words) 0 dir;
+    let output := stream 1;
+    let error  := stream 2;
+    let _      := match status with
+      | 0 -> 0
+      | _ -> log error;
+    let _ := ensure (status = 0) "Large start argument failed.\n";
+    ensure (is output "65540:WXYZ") "Wrong large start argument output.\n"
+  )
+
+// With start argument services and no read/write, user memory is still bounded
+// before the private scratch page.
+let start_isolated_memory : u32 -> u32 :=
+  | dir -> (
+    let path   := join dir (literal "isolated.cw");
+    let _      := compile_wasi_module dir path (literal "isolated.wasm");
+    let cmd    := literal "wasmtime\trun\t-C\tcache=n\tisolated.wasm";
+    let status := capture_in cmd 0 dir;
+    let error  := stream 2;
+    let _      := ensure (0 < status) "Isolated start memory did not trap.\n";
+    ensure (contains (buffer error) 0 "unreachable") "Expected isolated memory trap.\n"
+  )
+
+let start_ok : u32 -> bytes -> bytes -> u32 -> bytes -> u32 :=
+  | dir leaf mode want_code want_out -> (
+    let status := capture_in (start_line leaf mode) 0 dir;
+    let output := stream 1;
+    let error  := stream 2;
+    let _      := match status = want_code with
+      | true  -> 0
+      | false -> log error;
+    let _ := ensure (status = want_code) "Wrong WASI start service exit status.\n";
+    ensure (is output want_out) "Wrong WASI start service output.\n"
+  )
+
+let start_trap : u32 -> bytes -> bytes -> bytes -> u32 :=
+  | dir leaf mode want_out -> (
+    let status := capture_in (start_line leaf mode) 0 dir;
+    let output := stream 1;
+    let error  := stream 2;
+    let _      := ensure (0 < status) "Expected WASI start service trap.\n";
+    let _      := ensure (is output want_out) "Wrong output before start trap.\n";
+    ensure (contains (buffer error) 0 "unreachable") "Expected Wasm unreachable trap.\n"
+  )
+
+// The first argument is the mode, and the program looks at the three behind it.
+let start_line : bytes -> bytes -> u32 :=
+  | leaf mode -> (
+    let start := append (literal "wasmtime\trun\t-C\tcache=n\t") (literal leaf);
+    cat start (literal "\t") (literal mode)
+      |> append_text "\t\tabc\t\xc3\xa9 two"
+  )
+
+let append_text : bytes -> u32 -> u32 :=
+  | text start -> append start (literal text)

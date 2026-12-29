@@ -39,7 +39,8 @@ world sums {
 | `import NAME: func(...)` | The import `wasm "$root" "NAME"` of the module, with the `-` |
 | `import wasi:cli/stdin@0.2.N`, `import wasi:cli/stdout@0.2.N` | What `read` and `write` use. `send` uses the second one for the stream 1 |
 | `import wasi:cli/stderr@0.2.N` | What `send` uses for the stream 2 |
-| `import wasi:cli/exit@0.2.N` | What `stop` uses |
+| `import wasi:cli/exit@0.2.N` | What `stop` and the service `start exit` use |
+| `import wasi:cli/environment@0.2.N` | What the other [services of the start](#arguments) use |
 | `export wasi:cli/run@0.2.N` | `main : () -> ()` of the module. It says that all went well unless it traps or stops |
 
 A type is `bool`, `char`, `string`, `f32`, `f64` or an integer from `s8` to `u64`. The module
@@ -108,11 +109,13 @@ import before the start. In a component these are the rules of [live.lyr](live.l
 | `wasi:cli/stdout` and the output stream | The program writes, or sends to a stream that is 1 or not known, or only to some that nobody has |
 | `wasi:cli/stderr` and the output stream | It sends to a stream that is 2 or not known |
 | `wasi:cli/exit` | It stops |
+| `wasi:cli/environment` and the memory for the arguments | It calls a service for its arguments |
 
 Nobody outside of a component sees the names between its parts, so they are short. Each
 export of the module has its number as its name, the memory stands behind them, and the
 module takes `read` and `write` as `r` and `w` from `e`, the two halves of `send` as `p` and
-`f`, and `stop` as `x`. The export of the component has the
+`f`, `stop` as `x`, and what it needs for its arguments as `n`, `s` and `b`. The export of the
+component has the
 name that the world gives it. `write` in the [glue](#streams) stores one byte, so the module
 leaves the bits above the lowest eight in the word.
 
@@ -170,14 +173,29 @@ and the host:
   stream that no literal names can be both outputs. Then it calls `main`.
 - `send` gives up to 4,096 bytes from where they lie to the host and has them flushed. A
   failure of any kind is -1.
-- `fd_read` of WASI Preview 1 is the only import that the module can have. It gives the
-  number of bytes that the host has put into the first range of its list. The end of the input
-  is 0 bytes, and a failure is 1.
+- `fd_read` of WASI Preview 1 is the only import that the module can have beside the
+  [services of the start](#arguments). It gives the number of bytes that the host has put
+  into the first range of its list. The end of the input is 0 bytes, and a failure is 1.
 
 The memory is a small module of its own, since the host has to know it before the program
 can take `send` from it. Any other module goes through the exchange even with that word.
 The six bytes of [front.coda](../../tests/compiler/coda/graph/modules/front.coda) take a
 component of 734 bytes this way and one of 1,028 without the word.
+
+## Arguments
+
+A module asks for its arguments with the [services of the
+start](../graph/imports.md#services-of-the-process) `argc`, `arg_size` and `arg_copy`, as it
+does on every other system, and with the same traps. The host has them as a list of texts:
+
+- At the first question the host puts all of them into a memory of their own, the
+  [shelf](glue/shelf.wat). It grows as far as they need, up to 64 MiB, and more than that is
+  a trap. The program cannot reach it, and its own memory stays as large as it says.
+- [arguments.wat](glue/arguments.wat) says how many there are, how long one is and which byte
+  stands at a place of it. `arg_copy` is a loop in the module over these bytes, see
+  [services.lyr](../graph/services.lyr). It asks for the length first, so it traps before it
+  writes.
+- `start exit` takes the lowest eight bits of its input and ends as `stop` does.
 
 ## Calls
 
@@ -201,7 +219,7 @@ world.
 | `W6@N` | There are too many functions, inputs or letters |
 | `W7@NAME` | The module or the world of the source does not export the function |
 | `W8@NAME` | The function has other types there than in the world, or an import takes a range or a hidden length |
-| `W9@NAME` | The module imports the function, and the world does not. `read`, `write`, `send` and `stop` stand for the interfaces that they use |
+| `W9@NAME` | The module imports the function, and the world does not. `read`, `write`, `send`, `stop` and `arguments` stand for the interfaces that they use |
 | `W10@NAME` | The function has a string, and the module has no memory |
 | `P...`, `G...` | The [module](../graph/README.md) is wrong. N counts from the start of the world here too |
 | `unsupported size` | The [work](../graph/README.md#refusals) for the whole module and one unit for every 200 bytes of start data are more than 780,000, or what stays is too large for [`compile`](../graph/README.md#compile-a-module) in another way |
@@ -218,6 +236,7 @@ world.
 | [outer.lyr](outer.lyr) | The sections around the module |
 | [wasi.lyr](wasi.lyr), [glue.lyr](glue.lyr) | The interfaces of the streams and of the end, and the small modules in front of them |
 | [inner.lyr](inner.lyr) | The module of a program that shares its memory with the host |
+| [environment.lyr](environment.lyr) | The interface of the arguments, and the modules that keep and find them |
 | [part.lyr](part.lyr) | One section, and the numbers of its things |
 
 [abi]: https://github.com/WebAssembly/component-model/blob/main/design/mvp/CanonicalABI.md

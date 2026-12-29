@@ -57,7 +57,8 @@ That engine knows nothing of components. The [WASI checks](../../../../.x/wasi_t
 validate components with wasm-tools, read their world back and run them in Wasmtime. The world
 `front` has a program that [shares its memory](../../../../coda/component/README.md#a-memory-for-both)
 with the host. The engine takes no memory from outside, so calls.txt has no line with that
-world, and the WASI checks run [front_input.coda](../graph/modules/front_input.coda).
+world, and the WASI checks run [front_input.coda](../graph/modules/front_input.coda) and
+[front_start.coda](../graph/modules/front_start.coda).
 
 ## Change a refusal
 

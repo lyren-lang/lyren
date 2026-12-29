@@ -41,6 +41,8 @@ let env.package.graph.library
 
 let env.package.graph.sending
 
+let env.package.graph.services
+
 let env.package.graph.filled
 
 let env.package.graph.sections
@@ -72,6 +74,7 @@ let {pub} audience := (
 // Lay out a module that was checked and whose actions setting.scan has found.
 let {pub} plan : bytes -> audience -> u32 -> u32 :=
   | b seen_by count -> (
+    let _        := services.scan b;
     let _        := room_inputs.choose b sizes count;
     let _        := truths.choose b sizes count;
     let added    := library.functions b;
@@ -79,22 +82,28 @@ let {pub} plan : bytes -> audience -> u32 -> u32 :=
     let sends    := setting.has_send b;
     let bytes    := setting.has_read b + setting.has_write b;
     let streams  := bytes + 2 * sends + setting.has_stop b;
-    let imported := host_type.number b streams;
-    let defined  := count + added + sends;
+    let taken    := services.taken b;
+    let imported := host_type.number b (streams + taken);
+    let own      := sends + services.own b;
+    let serves   := count + added + sends;
+    let _        := services.number b streams (imported + serves);
+    let defined  := count + added + own;
     let _        := setting.set_ends b (imported + count + added) (bytes + 2 * sends);
     let types    := places.other_code;
     let _        := wasm_types.first_place types
       |> room_inputs.function_types b sizes imported count
       |> import_types b
       |> host_type.types b
-      |> table.types b (count + imported + sends);
+      |> table.types b (count + imported + own);
     let foreign :=
-      wasm_types.section b (count + imported + sends + signatures.number b) types;
+      wasm_types.section b (count + imported + own + signatures.number b) types;
     let functions := import_section b seen_by count foreign;
+    let serving   := count + streams + sends + taken;
     let memories  := binary.number b defined functions
       |> indices b 0 count
       |> library.types b 0 imported
-      |> maybe_index b sends (count + bytes + 2);
+      |> maybe_index b sends (count + bytes + 2)
+      |> indices b serving (serving + services.own b);
     let tables  := setting.checked memories |> table.section b;
     let exports := memory_section b tables;
     let _       := global_section b;
@@ -102,7 +111,8 @@ let {pub} plan : bytes -> audience -> u32 -> u32 :=
     let codes   := setting.checked filling |> table.elements b;
     let _       := wasm.bodies b (imports.stop b) sizes codes
       |> entry_bodies b 0 count
-      |> sender_body  b (count + added);
+      |> sender_body  b (count + added)
+      |> service_bodies b 0 serves streams;
     lay b types foreign functions memories tables exports filling codes defined
   )
 
@@ -157,6 +167,7 @@ let import_types : bytes -> u32 -> u32 :=
       |> maybe_type b (setting.has_write b) 1 0
       |> maybe_plain b (setting.has_send b) sending.types
       |> maybe_type  b (setting.has_stop b) 1 0
+      |> services.types b
 
 let {pub} maybe_plain : bytes -> u32 -> bytes -> u32 -> u32 :=
   | b present text to -> match present with
@@ -181,6 +192,16 @@ let single_i32 : bytes -> u32 -> u32 -> u32 :=
     | 0 -> binary.byte b 0 to
     | _ -> binary.byte b 1 to |> binary.byte b 127
 
+// What the services take, from this type on.
+let {pub} service_imports : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b from first to -> (
+    let counts := services.has_count b;
+    let sizes  := services.has_size  b;
+    maybe_import b counts from "n" first to
+      |> maybe_import b sizes from "s" (first + counts)
+      |> maybe_import b (services.has_copy b) from "b" (first + counts + sizes)
+  )
+
 let import_section : bytes -> audience -> u32 -> u32 -> u32 :=
   | b seen_by count to -> (
     let reads  := setting.has_read  b;
@@ -189,7 +210,10 @@ let import_section : bytes -> audience -> u32 -> u32 -> u32 :=
     let stops  := setting.has_stop  b;
     let sent   := count + reads + writes;
     let ends   := sent + 3 * sends;
-    let added  := reads + writes + 2 * sends + stops + imports.count b;
+    let asks   := ends + stops;
+    let taken  := services.taken b;
+    let wanted := host_type.count b;
+    let added  := reads + writes + 2 * sends + stops + taken + wanted;
     let (from, reader, writer) := match is_inside seen_by with
       | true  -> ("e", "r", "w")
       | false -> ("env", "read", "write");
@@ -202,7 +226,8 @@ let import_section : bytes -> audience -> u32 -> u32 -> u32 :=
           |> maybe_import b sends  from "p" sent
           |> maybe_import b sends  from "f" (sent + 1)
           |> maybe_import b stops  from "x" ends
-          |> host_type.entries b (ends + stops)
+          |> service_imports b from asks
+          |> host_type.entries b (asks + taken + services.own b)
   )
 
 let is_inside : audience -> bool :=
@@ -390,6 +415,17 @@ let sender_body : bytes -> u32 -> u32 -> u32 :=
     | _ -> (
       let first := setting.has_read b + setting.has_write b;
       setting.checked to |> sending.body b first |> counted b slot to
+    )
+
+// The functions for services have numbers from `serves` on.
+let {pub} service_bodies : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b k serves first to -> match services.own b - k with
+    | 0 -> to
+    | _ -> (
+      let end := setting.checked to
+        |> services.body b k first
+        |> counted b (serves + k) to;
+      service_bodies b (k + 1) serves first end
     )
 
 let total : bytes -> u32 -> u32 -> u32 -> u32 :=

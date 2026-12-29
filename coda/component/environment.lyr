@@ -1,0 +1,86 @@
+// The arguments of a program from `wasi:cli/environment`. The host gives them as a list of
+// texts, which stands in the memory of `glue/shelf.wat`. The module `glue/arguments.wat`
+// finds an argument there. A program that asks for none gets nothing of this file.
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.binary
+
+let env.package.graph.services
+
+let env.package.component.part
+
+let env.package.component.glue
+
+let env.package.component.wasi
+
+let get_name := "get-arguments"
+
+// Return the first of the core functions `n`, `s` and `b`, as many as the module asks for.
+let {pub} connect : bytes -> u32 :=
+  | b -> match services.taken b with
+    | 0 -> 0
+    | _ -> interface b |> with_shelf b
+
+// The functions from the first one on, in an instance for the module.
+let {pub} named : bytes -> u32 -> u32 -> u32 :=
+  | b first at -> (
+    let counts := services.has_count b;
+    let sizes  := services.has_size  b;
+    wasi.named_function b counts "n" first at
+      |> wasi.named_function b sizes "s" (first + counts)
+      |> wasi.named_function b (services.has_copy b) "b" (first + counts + sizes)
+  )
+
+// Ask for the interface. Its first type is a list of texts, and the second one is that of a
+// function without an input that gives such a list. Return the instance.
+let interface : bytes -> u32 :=
+  | b ->
+    wasi.types_of b 3
+      |> part.text b "\x01\x70\x73\x01\x40\x00\x00\x00"
+      |> wasi.exported b get_name
+      |> wasi.function b 1
+      |> wasi.asked b "wasi:cli/environment@0.2."
+
+// A host function that gives a list needs a memory and room in it before anything can call
+// it, so both are in a module of their own.
+let with_shelf : bytes -> u32 -> u32 :=
+  | b given -> (
+    let shelf  := glue.shelf     b;
+    let finder := glue.arguments b;
+    let _      := part.text b "\x01\x00" part.open
+      |> binary.number b shelf
+      |> binary.byte   b 0
+      |> part.close b part.core_instance;
+    let shared := part.fresh b part.a_core_instance 1;
+    let _      := binary.byte b 3 part.open
+      |> wasi.core_export   b 2 shared "m"
+      |> wasi.core_export   b 0 shared "a"
+      |> wasi.function_from b given get_name
+      |> part.close b part.alias;
+    let memory := part.fresh b part.a_core_memory   1;
+    let room   := part.fresh b part.a_core_function 1;
+    let get    := part.fresh b part.a_function      1;
+    let _      := part.text b "\x01\x01\x00" part.open
+      |> binary.number b get
+      |> part.text     b "\x02\x03"
+      |> binary.number b memory
+      |> binary.byte   b 4
+      |> binary.number b room
+      |> part.close b part.canon;
+    let host := part.fresh b part.a_core_function 1;
+    let _    := part.text b "\x02\x01\x02" part.open
+      |> part.name           b "m"
+      |> binary.byte         b 2
+      |> binary.number       b memory
+      |> wasi.named_function b 1 "g" host
+      |> wasi.instantiated   b 1 finder (shared + 1)
+      |> part.close b part.core_instance;
+    let both  := part.fresh b part.a_core_instance 2;
+    let count := services.taken b;
+    let _     := binary.number b count part.open
+      |> wasi.maybe_core_function b (services.has_count b) (both + 1) "n"
+      |> wasi.maybe_core_function b (services.has_size  b) (both + 1) "s"
+      |> wasi.maybe_core_function b (services.has_copy  b) (both + 1) "b"
+      |> part.close b part.alias;
+    part.fresh b part.a_core_function count
+  )

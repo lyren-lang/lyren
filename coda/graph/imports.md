@@ -216,7 +216,7 @@ the [codes of the reader](wire.md#answers) in place of the T codes, D10 for most
 | `x64_windows` | Calls each `c` import that is a [function of Windows](../system/README.md#functions-of-windows) in its table. Another symbol is an `unsupported import of an unknown function`, and any other origin an `unsupported imports` |
 | `compile` | [Calls them](#in-webassembly) if all come from `wasm`, and answers `unsupported imports` otherwise |
 | `compile_wasi` | [Calls](#in-webassembly) the functions of WASI Preview 1 from `wasm` and binds each `start` import, and answers `unsupported imports` otherwise |
-| `compile_component` | [Leaves out](../component/README.md#what-stays) each one that nothing in its world reaches, whatever its origin. It calls the others if they come from `wasm` and the module `$root` |
+| `compile_component` | [Leaves out](../component/README.md#what-stays) each one that nothing in its world reaches, whatever its origin. It calls the others if they come from `wasm` and the module `$root`, and binds each `start` import |
 | `narrow` and every other lowerer for a processor | `unsupported imports` |
 
 The [work](README.md#refusals) for an import is that of its cells and sixteen more. It has
@@ -283,7 +283,8 @@ private scratch page behind user memory (refusing 65,536 pages with `unsupported
 grow linear memory behind that page when argument vectors exceed it while keeping user
 accesses bounded to the declared memory, and trap before writing any byte on an out-of-range
 index, overlong copy or out-of-bounds destination. `exit` passes the lowest eight bits to
-`proc_exit` and never resumes.
+`proc_exit` and never resumes. `compile_component` binds the same four to
+[WASI 0.2](../component/README.md#arguments).
 
 ## What a pass may assume
 

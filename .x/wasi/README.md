@@ -13,6 +13,10 @@ source. The compiler and optimizer read the resulting `.cw` files directly.
 | [isolated.coda](isolated.coda) | With the argument service present, a store at 65536 must still trap just beyond the one user page. |
 | `full.coda` | [abreast](../../tests/compiler/coda/graph/modules/abreast.coda) with 65,536 pages instead of one: `clear(-4, 8, 1)` must return 2021960035 before and after `abreast`. The first word is at the end of memory and the next seven wrap to zero. |
 
+[lane_tests.lyr](../lane_tests.lyr) also runs the [services of the
+start](../../tests/compiler/coda/graph/modules/wasi_start.coda) in a command of Preview 1 and
+in a component. Both have to read the same arguments and trap at the same places.
+
 [command_tests.lyr](../command_tests.lyr) builds the programs of
 [tests/next/commands](../../tests/next/commands) for Preview 1, as components and for the
 host, and compares what they write and how they end. One of them does what
