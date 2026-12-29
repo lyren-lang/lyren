@@ -63,7 +63,7 @@ Shown for aarch64 (`s0` = slot; unspotted literals `1` and `5` are omitted; `%1`
 
 ## Branches
 
-Blocks emit in [flow.lyr](../graph/flow.lyr) order to maximize fall-through. [jumps.lyr](jumps.lyr) chains unresolved forward branches until the target address is known. For targets with short conditional/forward branches, [nearby.lyr](nearby.lyr) lowers each function twice: pass 1 uses long branches to record conservative block positions, and pass 2 narrows branches whose targets fit (shrinking cannot invalidate reach). Targets without short branches emit once.
+Blocks emit in [flow.lyr](../graph/flow.lyr) order to maximize fall-through; a rare arm comes last, see [rare.lyr](rare.lyr). [jumps.lyr](jumps.lyr) chains unresolved forward branches until the target address is known. For targets with short conditional/forward branches, [nearby.lyr](nearby.lyr) lowers each function twice: pass 1 uses long branches to record conservative block positions, and pass 2 narrows branches whose targets fit (shrinking cannot invalidate reach). Targets without short branches emit once.
 
 ## Moves
 

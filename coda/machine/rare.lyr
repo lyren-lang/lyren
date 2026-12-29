@@ -1,0 +1,204 @@
+// Rare arms out of line. In the order of flow.lyr a block follows the one that
+// dominates it, so a switch falls into its first arm and the common way jumps over
+// it. An arm of a two-way switch that is probably rare is written behind all other
+// blocks of its function instead. Its blocks leave only to the other way of the
+// switch, and it either traps or stores where the comparison of the switch is
+// unlikely, as in the heuristics of Ball and Larus. Only the writing changes: the
+// choice of spots and all passes before it still see the order of flow.lyr.
+//
+// A place in the writing order is the number of a block in the order of flow.lyr,
+// plus 65536 times the end of the rare arm that it belongs to, or 0 for a common block.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.words
+
+let env.package.machine.constants
+
+let {pub} first := 0
+
+let {pub} done  := 65535
+
+// The longest arm that moves, in blocks.
+let longest  := 32
+
+let no_block := 65535
+
+let {pub} block : bytes -> u32 -> u32 -> u32 :=
+  | b reached at -> flow.nth b reached (at % 65536)
+
+// The place that is written after this one, or `done`.
+let {pub} next : bytes -> u32 -> u32 -> u32 :=
+  | b reached at -> (
+    let k    := at % 65536 + 1;
+    let stop := at / 65536;
+    match stop with
+      | 0               -> common b reached k
+      | _ when k < stop -> k + 65536 * stop
+      | _               -> rare b reached k
+  )
+
+let common : bytes -> u32 -> u32 -> u32 :=
+  | b reached k -> match k with
+    | _ when k = reached -> rare b reached 1
+    | _ -> match length b reached k with
+      | 0    -> k
+      | size -> common b reached (k + size)
+
+let rare : bytes -> u32 -> u32 -> u32 :=
+  | b reached k -> match k with
+    | _ when reached < k + 1 -> done
+    | _ -> match length b reached k with
+      | 0    -> rare b reached (k + 1)
+      | size -> k + 65536 * (k + size)
+
+// How many blocks the rare arm at block k of the order has, or 0 if none starts
+// there.
+let length : bytes -> u32 -> u32 -> u32 :=
+  | b reached k -> match k with
+    | 0 -> 0
+    | _ -> (
+      let over := flow.nth b reached (k - 1);
+      let n    := flow.nth b reached k;
+      match flow.parent b n = over with
+        | false -> 0
+        | true  -> (
+          let c := other_way b (flow.ending b over) n;
+          match c with
+            | _ when c = no_block -> 0
+            | _ ->
+              flow.ending b over |> unlikely b n |> arm b reached k n c
+        )
+    )
+
+// The target of the other edge of a two-way switch with an edge to n.
+let other_way : bytes -> u32 -> u32 -> u32 :=
+  | b last n -> match code.finish b last with
+    | words.switch -> (
+      let (way, left) := code.first_edge b last;
+      let (following, _) := code.next_edge b way left;
+      let yes := cells.load b way;
+      let no  := cells.load b following;
+      match left with
+        | 2 when yes = n -> match no = n with
+          | true  -> no_block
+          | false -> no
+        | 2 when no = n  -> yes
+        | _              -> no_block
+    )
+    | _            -> no_block
+
+// Whether the switch that ends here probably does not take its edge to n. As in the
+// opcode heuristic of Ball and Larus, a signed comparison or an equality with a
+// literal is rarely true, and an inequality with one rarely false.
+let unlikely : bytes -> u32 -> u32 -> bool :=
+  | b n last -> (
+    let at  := cells.load b (last + 2) |> constants.definition b;
+    let way := match at with
+      | 0 -> no_block
+      | _ -> code.operation b at |> truth b last;
+    match way with
+      | _ when way = no_block   -> false
+      | _ when has_literal b at -> cells.load b way = n
+      | _                       -> false
+  )
+
+// The edge that is rarely taken after a comparison op, or no_block.
+let truth : bytes -> u32 -> u32 -> u32 :=
+  | b last op -> (
+    let (way, left) := code.first_edge b last;
+    let (following, _) := code.next_edge b way left;
+    let (yes, no) := match cells.load4 b (way - 4) with
+      | 1 -> (way, following)
+      | _ -> (following, way);
+    match op with
+      | 14 -> yes
+      | 15 -> no
+      | 17 -> yes
+      | _  -> no_block
+  )
+
+let has_literal : bytes -> u32 -> bool :=
+  | b at -> match cells.load b (at + 2) |> constants.is_known b with
+    | true  -> true
+    | false -> cells.load b (at + 4) |> constants.is_known b
+
+let arm : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b reached k n c rare -> (
+    let stop := extent b reached n (k + 1) (k + longest);
+    match stop with
+      | 0 -> 0
+      | _ -> match exits b reached n c k stop 1 with
+        | 2 -> stop - k
+        | 1 when rare -> match stores b n with
+          | true  -> stop - k
+          | false -> 0
+        | _           -> 0
+  )
+
+// The end of the blocks that n dominates, which follow it in the order, or 0 if they
+// are more than `longest`.
+let extent : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached n i last -> match i with
+    | _ when i = reached -> i
+    | _ -> match flow.nth b reached i |> flow.dominates b n with
+      | false -> i
+      | true  -> match i with
+        | _ when i = last -> 0
+        | _               -> extent b reached n (i + 1) last
+
+// Whether the blocks from k to stop end in a jump, a switch or a trap and leave only to
+// c or to one of themselves: 0 if not, else 1, or 2 if one of them traps.
+let exits : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached n c k stop found -> match k with
+    | _ when k = stop -> found
+    | _ -> (
+      let last := flow.nth b reached k |> flow.ending b;
+      let (way, left) := code.first_edge b last;
+      match code.finish b last with
+        | words.trap   -> exits b reached n c (k + 1) stop 2
+        | words.jump   -> match stays b n c way left with
+          | true  -> exits b reached n c (k + 1) stop found
+          | false -> 0
+        | words.switch -> match stays b n c way left with
+          | true  -> exits b reached n c (k + 1) stop found
+          | false -> 0
+        | _            -> 0
+    )
+
+let stays : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b n c way left -> match left with
+    | 0 -> true
+    | _ -> (
+      let t := cells.load b way;
+      let (following, rest) := code.next_edge b way left;
+      match t with
+        | _ when t = c                -> stays b n c following rest
+        | _ when flow.dominates b n t -> stays b n c following rest
+        | _                           -> false
+    )
+
+let stores : bytes -> u32 -> bool :=
+  | b n -> flow.start b n |> code.after_list b |> stores_from b (flow.ending b n)
+
+let stores_from : bytes -> u32 -> u32 -> bool :=
+  | b last at -> match at with
+    | _ when at = last -> false
+    | _ -> match code.operation b at |> is_store with
+      | true  -> true
+      | false -> stores_from b last (code.after b at)
+
+let is_store : u32 -> bool :=
+  | op -> match op with
+    | 33 -> true
+    | 34 -> true
+    | 42 -> true
+    | 43 -> true
+    | 99 -> true
+    | _  -> false
