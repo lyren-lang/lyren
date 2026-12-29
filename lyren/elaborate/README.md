@@ -251,7 +251,8 @@ proofs of a unit and gives it the verdict `internal` if they are in doubt.
 [declared.lyr](declared.lyr) reads the name of a constant for it.
 [measured.lyr](measured.lyr) follows the lengths of slices, vecs and texts,
 [sized.lyr](sized.lyr) that of a vec which may change,
-[field_lengths.lyr](field_lengths.lyr) those that a field holds and
+[field_lengths.lyr](field_lengths.lyr) those that a field holds, and the numbers of a
+field that stays, and
 [field_writes.lyr](field_writes.lyr) which of them a write can change,
 [predicates.lyr](predicates.lyr) what a refinement tells of a value,
 [cases.lyr](cases.lyr) what its clauses say of a state with a payload,

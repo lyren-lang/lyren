@@ -44,7 +44,11 @@ below the length. A numeral or a `fin m` settles that: `xs[3]` of an
 `array u8 3` is a type error, also where the program never reads it. For any
 other integer the [prover](../prove/README.md) looks for a proof in what the program
 computes and compares around it: `xs[n]` after `when n < 4`, `xs[i & 3]`,
-`xs[i + 1]` after `i < 3`, and `xs[i]` after `i < j ∧ j ≤ 4`. A numeral under its
+`xs[i + 1]` after `i < 3`, and `xs[i]` after `i < j ∧ j ≤ 4`. A field such as `p.node`
+or `p.a.b` is one number there if `p` is a local that no `mut` made, or a `ref` input,
+and no `mut` loan lies on the path: nobody writes it while the clause reads it, as
+[field_lengths.lyr](field_lengths.lyr) says. So `xs[p.node]` after `when p.node < 4`
+needs no check. A numeral under its
 type, as `u32 3`, is that number there. A signed `n` also needs
 `n ≥ 0`. If the prover shows that every value which comes to the place is past the
 end, as in the arm for `false` of `match n < 4`, the index is a type error. Without a
