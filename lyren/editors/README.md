@@ -42,6 +42,9 @@ when they were not found.
   Elsewhere they use `$XDG_CONFIG_HOME/sublime-text` and
   `$XDG_CONFIG_HOME/JetBrains`.
 
+To debug a program, point an editor at [`lyr dap`](../cli/dap.md#connect-an-editor)
+yourself. Setup does not register it yet.
+
 ## What works after setup
 
 The Vim and Neovim packages contain `ftdetect/lyren.vim`,

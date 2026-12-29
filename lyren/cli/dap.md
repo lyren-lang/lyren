@@ -1,0 +1,109 @@
+# Debugging a program
+
+`lyr dap` serves the [Debug Adapter Protocol](https://microsoft.github.io/debug-adapter-protocol/)
+over stdin and stdout for one program of the full dialect. An editor starts it, sets
+breakpoints on lines, steps through the program and reads its call stack and locals.
+The program runs in the [reference evaluator](../interpret/README.md), as with
+`lyr run --interpret`, and never as native code.
+
+`lyr dap` runs what it is asked to launch. `lyr lsp` never runs a program, so the two
+are separate commands.
+
+## Connect an editor
+
+`lyr editor setup` does not register the debugger yet. An editor needs the command
+`lyr dap` and a launch request with the path in `program`. For Neovim with nvim-dap,
+that is:
+
+```lua
+local dap = require("dap")
+dap.adapters.lyren = { type = "executable", command = "lyr", args = { "dap" } }
+dap.configurations.lyren = {
+  { type = "lyren", request = "launch", name = "Debug file", program = "${file}" },
+}
+```
+
+No editor has been tried so far. The [recorded sessions](../../tests/next/debugger/README.md)
+speak the protocol to `lyr dap` directly.
+
+| Argument of `launch` | Meaning |
+| --- | --- |
+| `program` | The file with `main`. A relative path starts in the working directory of `lyr dap`. |
+| `host` | A [record of the host](../interpret/record.md), as after `--host`. Without one an operation of the host ends the program with N35. |
+| `stopOnEntry` | `true` stops before the first step of `main`. |
+| `noDebug` | `true` runs the program without a stop. |
+
+## What it answers
+
+| Request | Answer |
+| --- | --- |
+| `initialize` | The capabilities. Lines and columns count from 1 unless the client says otherwise. `pathFormat` must be `path`. |
+| `launch` | Checks the program and sends `initialized`. A finding goes to the client as output, and its first line is the message of the refusal. |
+| `setBreakpoints` | For each line whether it has a step, and in which column. Before `launch` there is no such line. |
+| `configurationDone` | Starts the program. |
+| `continue`, `next`, `stepIn`, `stepOut` | Goes on, and a `stopped` event says where it ends unless the program does. |
+| `threads`, `stackTrace`, `scopes`, `variables` | One thread, its calls from the innermost out, and one scope of locals for each call. |
+| `terminate`, `disconnect` | Ends the program, and the session as well. |
+| `pause`, `setExceptionBreakpoints` | Accepted without effect. A program stands still or has ended whenever a request arrives. |
+
+Any other request is refused by name. At the end the client gets the output, the exit
+status and `terminated`. Main's value, a failure and a limit read as in
+[`lyr run --interpret`](../interpret/README.md#reports-for-lyr), with the same status.
+
+## Steps
+
+A step is the body of a clause or an arm, an element of a sequence or the body of a
+`future`. A stop comes before it runs.
+
+- A breakpoint stops at each step that begins on its line, so a line with two elements
+  stops twice. A line on which none begins is not verified.
+- A call in last position [takes over the frame](../interpret/calls.md#calls-in-last-position)
+  of its caller. `next` and `stepIn` then both stop in the callee, and the caller is no
+  longer in the stack.
+- `let _ := with defer (e);` is a step where it stands, and `e` is one after the rest
+  of the sequence.
+- `stepIn` enters the standard library and shows its source.
+- Values at build time exist before the program starts, and a top-level value has no
+  step.
+
+A name that a later one hides is not among the locals. A function, a future, a task or
+a pointer shows as unavailable with that reason, and so does a place that gave its value
+away. A value longer than 4,096 bytes ends in `...`.
+
+## How a stop works
+
+A unit and its [record](../interpret/record.md) determine a run completely, so `lyr dap`
+keeps no process waiting. It asks the evaluator for a run that passes a number of steps
+and stops at the next one that qualifies, and then reports what the program wrote since
+the last stop. [stops.md](../interpret/stops.md) has the requests,
+[stops.lyr](../interpret/stops.lyr) defines the steps,
+[watch.lyr](../interpret/watch.lyr) stops the run and
+[stopped.lyr](../interpret/stopped.lyr) prints its frames.
+
+Each message has a process of its own, since the driver frees no memory before it ends.
+[dap_state.lyr](dap_state.lyr) keeps the unit, the breakpoints and the last stop in
+files in memory. [dap_messages.lyr](dap_messages.lyr) reads and writes messages,
+[dap_unit.lyr](dap_unit.lyr) loads the program and finds its lines,
+[dap_run.lyr](dap_run.lyr) runs it and [dap.lyr](dap.lyr) answers the requests.
+The filter [json_rows](../build/json_rows.lyr) reads the JSON of a request.
+
+## Limits
+
+- A program in S0 is refused.
+- The [limits of the evaluator](../interpret/README.md#limits-and-cost) hold: 2,000,000
+  steps and 120 levels. A debugged run takes no
+  [countdown](../interpret/calls.md#counting-down-in-one-frame) at once, so a program
+  close to the limit on steps can reach it, or reach it in another place.
+- A message has at most 65,535 bytes. A header without a length ends the session with
+  status 1.
+- Paths compare as they are written after `.` and `..` are gone. A symbolic link to a
+  file is another file.
+
+## Not yet
+
+- Registration by `lyr editor setup`, and an extension for the editors of the VS Code
+  family, which start a debugger only from one.
+- Conditions, hit counts and log points on breakpoints, and `evaluate`.
+- `stepBack`. The runs already repeat exactly, so it needs an earlier step to stop at.
+- Fields and elements as variables of their own.
+- Native programs, which carry no line numbers.

@@ -1,0 +1,107 @@
+let env.memory := 2
+
+// Write the values of a JSON text as rows, since the driver reads no JSON. The input has
+// up to 65,535 bytes. A row is the JSON Pointer of a value that holds no other ones, a
+// NUL, the value and a NUL:
+//
+//     {"seq":3,"arguments":{"lines":[7,true]}}
+//
+// gives /seq 3, /arguments/lines/0 7 and /arguments/lines/1 true. A string is what it
+// means, and every other value stands as in the text. What follows a NUL in a string is
+// left out. A text that is no JSON has no answer, and the filter stops.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(alloc, bytes, get, put, size)
+let env.std.encoding.json
+let env.std.io.input.(all, fill, more)
+let env.std.io.print
+let env.std.text.copy.(take)
+
+let main : u32 -> u32 :=
+  | _ -> (
+    let region := alloc 65535;
+    match fill region with
+      | more _ -> write 256
+      | all n  -> match take n region |> json.parse with
+        | json.wrong  _   -> write 256
+        | json.parsed doc -> write_rows doc json.root (alloc (2 * n)) 0
+  )
+
+// A path takes two bytes for each byte of the text at most: an item has a / and its
+// index for a bracket or a comma, and a name has quotes for the / in front of it.
+let write_rows : json.document -> u32 -> bytes -> u32 -> u32 :=
+  | doc value path end -> (
+    let (first, stop) := json.inside doc value;
+    match json.kind_of doc value with
+      | json.object -> write_members doc first stop path end
+      | json.array  -> write_items doc (first, 0) stop path end
+      | _ -> (
+        let _ := print.part path 0 end;
+        let _ := write 0;
+        let _ := write_text (json.text_of doc value) 0;
+        write 0
+      )
+  )
+
+let write_members : json.document -> u32 -> u32 -> bytes -> u32 -> u32 :=
+  | doc name stop path end -> match name = stop with
+    | true  -> 0
+    | false -> (
+      let words := json.text_of doc name;
+      let _     := put (path, end, 47);
+      let after := put_name path words 0 (end + 1);
+      let _     := write_rows doc (json.value_of name) path after;
+      write_members doc (json.after doc name) stop path end
+    )
+
+let write_items : json.document -> (u32, u32) -> u32 -> bytes -> u32 -> u32 :=
+  | doc (item, index) stop path end -> match item = stop with
+    | true  -> 0
+    | false -> (
+      let _ := put (path, end, 47);
+      let _ := write_rows doc item path (put_index path index (end + 1));
+      write_items doc (json.after doc item, index + 1) stop path end
+    )
+
+// A pointer has ~0 for a ~ and ~1 for a / in a name.
+let put_name : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | path words i at -> match i = size words with
+    | true  -> at
+    | false -> (
+      let byte := get (words, i);
+      let next := match byte with
+        | 126 -> put_escape path 48 at
+        | 47  -> put_escape path 49 at
+        | _   -> (
+          let _ := put (path, at, byte);
+          at + 1
+        );
+      put_name path words (i + 1) next
+    )
+
+let put_escape : bytes -> u32 -> u32 -> u32 :=
+  | path digit at -> (
+    let _ := put (path, at, 126);
+    let _ := put (path, at + 1, digit);
+    at + 2
+  )
+
+let put_index : bytes -> u32 -> u32 -> u32 :=
+  | path index at -> (
+    let last := match index with
+      | _ when index < 10 -> at
+      | _                 -> put_index path (index / 10) at;
+    let _ := put (path, last, 48 + index % 10);
+    last + 1
+  )
+
+let write_text : bytes -> u32 -> u32 :=
+  | words i -> match i = size words with
+    | true  -> 0
+    | false -> match get (words, i) with
+      | 0    -> 0
+      | byte -> (
+        let _ := write byte;
+        write_text words (i + 1)
+      )

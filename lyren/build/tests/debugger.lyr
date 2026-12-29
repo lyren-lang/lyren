@@ -1,0 +1,109 @@
+// Hold a session with lyr dap for each program of tests/next/debugger. The text beside
+// a program has the whole session, and its README says how to read one.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+
+let debug_sessions : u32 -> u32 -> u32 :=
+  | dir driver -> (
+    let said := command (literal "tests/next/debugger") (literal "pwd");
+    let here := slice said 0 (length said - 1);
+    let _    := debug_session dir driver here "steps";
+    let _    := debug_session dir driver here "entry";
+    let _    := debug_session dir driver here "imports";
+    let _    := debug_session dir driver here "effects";
+    let _    := debug_session dir driver here "stages";
+    let _    := debug_session dir driver here "failures";
+    let _    := debug_session dir driver here "refusals";
+    debug_session dir driver here "broken"
+  )
+
+// The adapter answers each request before it reads the next one, so all of them can
+// wait in a file.
+let debug_session : u32 -> u32 -> u32 -> bytes -> u32 :=
+  | dir driver here name -> (
+    let text := file (cat (literal "tests/next/debugger/") (literal name)
+      (literal ".txt"));
+    let lines := buffer text;
+    let input := join dir (literal "debugger_requests");
+    let _     := save input (sent_requests text lines 0);
+    let code  := capture_in (append driver (literal "\tdap")) input here;
+    let bare  := stream 1;
+    let told  := told_messages bare (buffer bare) here 0;
+    let ended := cat (literal "[") (digits code) (literal "]\n");
+    let seen  := cat told (stream 2) ended;
+    match same seen (expected_messages text lines 0) with
+      | true  -> 0
+      | false -> (
+        let _ := log seen;
+        fail (bytes "lyr dap held another session.\n")
+      )
+  )
+
+// A line > JSON goes out as a message, and ! TEXT as a header alone.
+let sent_requests : u32 -> bytes -> u32 -> u32 :=
+  | text b i -> (
+    let end := line_end b i;
+    match get (b, i) with
+      | 0  -> 0
+      | 62 -> (
+        let count := digits (end - i - 2);
+        let head  := cat (literal "Content-Length: ") count (literal "\r\n\r\n");
+        let rest  := sent_requests text b (end + 1);
+        cat head (slice text (i + 2) end) rest
+      )
+      | 33 -> (
+        let rest := sent_requests text b (end + 1);
+        cat (slice text (i + 2) end) (literal "\r\n\r\n") rest
+      )
+      | _  -> sent_requests text b (end + 1)
+  )
+
+// All lines but the requests and the notes.
+let expected_messages : u32 -> bytes -> u32 -> u32 :=
+  | text b i -> (
+    let end := line_end b i;
+    match get (b, i) with
+      | 0  -> 0
+      | 62 -> expected_messages text b (end + 1)
+      | 33 -> expected_messages text b (end + 1)
+      | 47 -> expected_messages text b (end + 1)
+      | _  -> append (slice text i (end + 1)) (expected_messages text b (end + 1))
+  )
+
+// Each message on a line of its own. DIR stands for the directory of the programs.
+let told_messages : u32 -> bytes -> u32 -> u32 -> u32 :=
+  | text b here i -> match length text - i with
+    | 0 -> 0
+    | _ -> (
+      let headed := starts b i "Content-Length: " 0;
+      let _      := ensure headed "lyr dap sent another header.\n";
+      let past   := digits_behind b (i + 16);
+      let _      := ensure (starts b past "\r\n\r\n" 0) "A header goes on.\n";
+      let from   := past + 4;
+      let end    := from + (counted_bytes b (i + 16) past 0);
+      let _      := ensure (end < length text + 1) "The last message is short.\n";
+      let shown  := without_folder text b (buffer here) (length here) from from end;
+      cat shown (lf 0) (told_messages text b here end)
+    )
+
+let counted_bytes : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i end n -> match i = end with
+    | true  -> n
+    | false -> counted_bytes b (i + 1) end (n * 10 + get (b, i) - 48)
+
+let without_folder : u32 -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | text b here size from i end -> match true with
+    | _ when end < i + size -> slice text from end
+    | _ when spells_folder b here size i 0 -> (
+      let past := i + size;
+      let rest := without_folder text b here size past past end;
+      cat (slice text from i) (literal "DIR") rest
+    )
+    | _ -> without_folder text b here size from (i + 1) end
+
+let spells_folder : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b here size i j -> match true with
+    | _ when j = size -> true
+    | _ when get (b, i + j) = get (here, j) -> spells_folder b here size i (j + 1)
+    | _                                     -> false

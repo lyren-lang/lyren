@@ -341,6 +341,7 @@ do if a boot fails.
 | `lyr reparse OLD NEW` | Show which declarations an [edit leaves alone](lyren/syntax/reread.md) |
 | `lyr new NAME` | Start a [project](lyren/build/README.md#native-binaries-in-new-projects) |
 | `lyr editor setup` | Connect [your editor](lyren/editors/README.md) |
+| `lyr dap` | Let an editor [debug a full-dialect program](lyren/cli/dap.md) |
 
 ## What works today
 

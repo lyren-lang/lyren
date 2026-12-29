@@ -1,0 +1,246 @@
+// The program of a debugging session: what its checks leave for a run, where its files
+// stand in the source of the unit, and which of its lines have a point to stop at.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get)
+
+// Load the program with this path and keep it in the slots. Whoever finds something
+// ends its process, so another one looks. The answer is what that wrote.
+let load_program : debugger -> u32 -> u32 -> filter_end :=
+  | debugged path record -> (
+    let errors := scratch_file 0;
+    let status := match fork_aside errors with
+      | 0   -> process_exit (keep_program debugged path record)
+      | pid -> io_result (host_wait pid);
+    match status with
+      | 0 -> finished (read_fd errors)
+      | _ -> stopped (read_fd errors)
+  )
+
+// Fork a process whose error output is a file, since a client reads messages alone. The
+// answer is that of a fork.
+let fork_aside : u32 -> u32 :=
+  | errors -> (
+    let pid := io_result (host_fork 0);
+    let _   := match pid with
+      | 0 -> io_result (host_dup (errors, 2))
+      | _ -> 0;
+    pid
+  )
+
+let keep_program : debugger -> u32 -> u32 -> u32 :=
+  | debugged path record -> (
+    let paths := alloc 4;
+    let _     := store_word paths 0 path;
+    let files := match dialect_of by_place path with
+      | in_full -> unit_from paths 0
+      | in_s0   -> (
+        let _ := source_file path;
+        let _ := fatal 0 0 (append path (literal " is in S0, which has no debugger."));
+        ""
+      );
+    let source := joined_source files;
+    let unit   := accepted_unit files source for_value;
+    let accepted (image, _, _, _) := unit;
+    let points := match ask "next_observe" "W" [image] with
+      | finished rows -> rows
+      | stopped _     -> fail "The observer found no points in the program.";
+    let given := match length record with
+      | 0 -> record
+      | _ -> append (literal "H") (source_file record);
+    let _     := keep_part debugged slot_image image;
+    let _     := keep_part debugged slot_solution (solution unit);
+    let _     := keep_part debugged slot_source source;
+    let _     := keep_part debugged slot_points points;
+    let _     := keep_part debugged slot_record given;
+    let table := file_table files (joined_parts files) 0 0 (literal "");
+    keep_part debugged slot_files table
+  )
+
+// A row for each file: where its text starts in the unit and where what closes it ends,
+// both as a word, then the length of its path and the path. The root has its row last,
+// which can stand behind one with its path and nothing but a header.
+let file_table : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | files parts at start rows -> match load_word files at with
+    | 0 -> rows
+    | _ -> (
+      let end  := part_end files parts at start;
+      let path := whole_path (load_word files at);
+      let head := alloc 12;
+      let _    := store_word head 0 start;
+      let _    := store_word head 4 end;
+      let _    := store_word head 8 (length path);
+      let row  := append (literal head) path;
+      file_table files parts (at + 12) (end + 1) (append rows row)
+    )
+
+let no_row : u32 := 4294967295
+
+// The row of a file with this path, the last one if there are more.
+let file_named : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | table path row best -> match row + 1 = size table with
+    | true  -> best
+    | false -> match same (file_path table row) path with
+      | true  -> file_named table path (next_file table row) row
+      | false -> file_named table path (next_file table row) best
+
+// The row of the file that has a place of the unit.
+let file_around : bytes -> u32 -> u32 -> u32 :=
+  | table place row -> match load_word table (row + 4) < place with
+    | true  -> file_around table place (next_file table row)
+    | false -> row
+
+let next_file : bytes -> u32 -> u32 :=
+  | table row -> row + 12 + load_word table (row + 8)
+
+let file_path : bytes -> u32 -> u32 :=
+  | table row -> record_bytes table (row + 12) (next_file table row)
+
+// A line with a point stops the program at each one that no other point of the line
+// has around it. The others have nothing to stop at, and the client says so. A mark is
+// two words, the row of the file and the place. The marks of other files stay.
+let set_breakpoints : debugger -> debug_request -> u32 :=
+  | debugged request -> (
+    let table := kept_part debugged slot_files |> buffer;
+    let path  := whole_path (argument_text request "/arguments/source/path");
+    let row   := file_named table path 0 no_row;
+    let marks := kept_part debugged slot_marks |> buffer;
+    let kept  := scratch_file 0;
+    let _     := keep_others kept marks 0 row;
+    let shown := scratch_file 0;
+    let unit  := kept_part debugged slot_source |> buffer;
+    let found := kept_part debugged slot_points |> buffer;
+    let debug_request (rows, _, _) := request;
+    let _ := set_each debugged rows (marked_file (table, row, unit, found))
+      (shown, kept) (literal "") 0;
+    let _    := keep_part debugged slot_marks (read_fd kept);
+    let body := cat (literal "{\"breakpoints\":[") (read_fd shown) (literal "]}");
+    respond debugged request body
+  )
+
+// The table of the files with the row of one, the source of the unit and its points.
+let marked_file := new (bytes, u32, bytes, bytes)
+
+let keep_others : u32 -> bytes -> u32 -> u32 -> u32 :=
+  | kept marks i row -> match i + 1 = size marks with
+    | true  -> 0
+    | false -> (
+      let _ := match load_word marks i = row with
+        | true  -> 0
+        | false -> write_all kept marks i 8;
+      keep_others kept marks (i + 8) row
+    )
+
+// Write the answer for each breakpoint of a message, in their order, and their marks. The
+// members of one stand together, and each has a line.
+let set_each :
+  debugger -> bytes -> marked_file -> (u32, u32) -> u32 -> u32 -> u32 :=
+  | debugged rows part (shown, kept) comma i -> match i + 1 = size rows with
+    | true  -> 0
+    | false -> (
+      let gap   := row_part rows i;
+      let end   := row_part rows (gap + 1);
+      let after := match is_line rows i gap with
+        | false -> comma
+        | true  -> (
+          let given := read_count (record_bytes rows (gap + 1) end) 0 0;
+          let _     := emit_data shown comma;
+          let _     := emit_data shown (set_one debugged part given kept);
+          literal ","
+        );
+      set_each debugged rows part (shown, kept) after (end + 1)
+    )
+
+let is_line : bytes -> u32 -> u32 -> bool :=
+  | rows i gap -> (
+    let front := "/arguments/breakpoints/";
+    match gap - i < size front + 6 with
+      | true  -> false
+      | false -> match equal_chunk rows i front 0 (size front) with
+        | false -> false
+        | true  -> equal_chunk rows (gap - 5) "/line" 0 5
+  )
+
+let set_one : debugger -> marked_file -> u32 -> u32 -> u32 :=
+  | debugged part given kept -> (
+    let marked_file (table, row, unit, points) := part;
+    let (from, to) := match row = no_row with
+      | true  -> (0, 0)
+      | false -> line_range table row unit (given + debug_word debugged lines_from);
+    let first := mark_points points 0 (from, to) row kept no_place;
+    let line  := append (literal ",\"line\":") (digits given);
+    let start := match first = no_place with
+      | true  -> literal "{\"verified\":false"
+      | false -> literal "{\"verified\":true";
+    let rest := match true with
+      | _ when row = no_row -> unset "The program has no such file."
+      | _ when first = no_place -> unset "Nothing on this line is a step of the program."
+      | _ -> (
+        let column := column_at unit from first - debug_word debugged columns_from;
+        cat (literal ",\"column\":") (digits column) (literal "}")
+      );
+    cat start line rest
+  )
+
+let unset : bytes -> u32 :=
+  | why -> cat (literal ",\"message\":\"") (literal why) (literal "\"}")
+
+// Where a line of a file starts and ends in the unit. One behind the file is empty.
+let line_range : bytes -> u32 -> bytes -> u32 -> (u32, u32) :=
+  | table row unit line -> (
+    let end  := load_word table (row + 4);
+    let from := match line with
+      | 0 -> end
+      | _ -> line_at unit (line - 1) (load_word table row);
+    match from < end with
+      | false -> (0, 0)
+      | true  -> (from, chunk (line_at unit 1 from, end))
+  )
+
+let no_place : u32 := 4294967295
+
+// Mark the points of a line that none of them holds, and give the first. The observer
+// writes a point before those inside it, so go on behind each one.
+let mark_points : bytes -> u32 -> (u32, u32) -> u32 -> u32 -> u32 -> u32 :=
+  | points i (from, to) row kept first -> match get (points, i) with
+    | 0 -> first
+    | _ -> (
+      let (start, gap) := decimal_from points i 0;
+      let (end, feed)  := decimal_from points (gap + 1) 0;
+      match true with
+        | _ when start < from -> mark_points points (feed + 1) (from, to) row kept first
+        | _ when start < to   -> (
+          let mark := alloc 8;
+          let _    := store_word mark 0 row;
+          let _    := store_word mark 4 start;
+          let _    := write_all kept mark 0 8;
+          mark_points points (feed + 1) (end, to) row kept (chunk (first, start))
+        )
+        | _                   -> mark_points points (feed + 1) (from, to) row kept first
+    )
+
+// The number at i and where it ends.
+let decimal_from : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b i n -> (
+    let digit := get (b, i) - 48;
+    match digit < 10 with
+      | true  -> decimal_from b (i + 1) (n * 10 + digit)
+      | false -> (n, i)
+  )
+
+// The column of a place in the line that starts at i, from 1 on. A client counts the
+// units of UTF-16, where a character of four bytes has two.
+let column_at : bytes -> u32 -> u32 -> u32 :=
+  | b i place -> columns_to b i place 1
+
+let columns_to : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i place n -> match i < place with
+    | false -> n
+    | true  -> (
+      let units := match get (b, i) with
+        | x when x < 128 -> 1
+        | x when x < 192 -> 0
+        | x when x < 240 -> 1
+        | _              -> 2;
+      columns_to b (i + 1) place (n + units)
+    )

@@ -1,0 +1,133 @@
+// What a debugging session keeps from one message to the next. Each slot is a file in
+// memory with the length of its record in front. The process of a message has them from
+// the fork, as every other one does, and writes what it changes.
+let env.core.bool.(bool)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes)
+
+// The slots and the words of slot_words, which stay in the arena while a message is
+// answered.
+let debugger   := new (bytes, bytes)
+
+let slot_words := 0
+
+// The tree image of the unit, what the checker solved for it, its source and, from
+// dap_unit.lyr, its files and points.
+let slot_image    := 1
+
+let slot_solution := 2
+
+let slot_source   := 3
+
+let slot_files    := 4
+
+let slot_points   := 5
+
+// The H and the record of the host, or nothing.
+let slot_record := 6
+
+// The breakpoints, see set_breakpoints.
+let slot_marks := 7
+
+// The rows of the last stop, see ../interpret/stopped.lyr.
+let slot_rows  := 8
+
+let slot_count := 9
+
+let open_slots : bytes -> u32 -> bytes :=
+  | slots i -> match slot_count - i with
+    | 0 -> slots
+    | _ -> (
+      let fd := io_result (host_memfd "debugger\x00");
+      let _  := store_word slots (4 * i) fd;
+      let _  := keep_slot slots i (literal "");
+      open_slots slots (i + 1)
+    )
+
+let keep_slot : bytes -> u32 -> u32 -> u32 :=
+  | slots i record -> (
+    let fd := load_word slots (4 * i);
+    let b  := scratch 0;
+    let n  := length_only record;
+    let _  := store_word b 12 n;
+    let _  := position_fd fd 0;
+    let _  := write_all fd b 12 4;
+    send_store (record + 4) fd n
+  )
+
+let kept_slot : bytes -> u32 -> u32 :=
+  | slots i -> (
+    let fd := load_word slots (4 * i);
+    let b  := scratch 0;
+    let _  := position_fd fd 0;
+    let _  := read_all fd b 12 4;
+    let n  := load_word b 12;
+    let h  := reserve n;
+    let _  := position_fd fd 4;
+    let _  := receive_store (h + 4) fd n;
+    h
+  )
+
+let keep_part : debugger -> u32 -> u32 -> u32 :=
+  | (debugger (slots, _)) i record -> keep_slot slots i record
+
+let kept_part : debugger -> u32 -> u32 :=
+  | (debugger (slots, _)) i -> kept_slot slots i
+
+// The words of slot_words, all zero at first: the number of the last message that went
+// out, the state of the program, the points that ran before its stop, the calls that ran
+// there and how much of its output the client has.
+let message_number := 0
+
+let run_phase      := 4
+
+let phase_loaded   := 1
+
+let phase_stopped  := 2
+
+let phase_ended    := 3
+
+let stop_points    := 8
+
+let stop_calls     := 12
+
+let output_shown   := 16
+
+// 1 if the client counts lines or columns from 0, and what it asked for at the launch.
+let lines_from   := 20
+
+let columns_from := 24
+
+let stops_first  := 28
+
+let stops_never  := 32
+
+let words_size   := 36
+
+let debug_word : debugger -> u32 -> u32 :=
+  | (debugger (_, words)) at -> load_word words at
+
+let set_debug_word : debugger -> u32 -> u32 -> u32 :=
+  | (debugger (_, words)) at n -> store_word words at n
+
+let keep_words : debugger -> u32 :=
+  | (debugger (slots, words)) -> keep_slot slots slot_words (literal words)
+
+let kept_debugger : bytes -> debugger :=
+  | slots -> (
+    let words := alloc words_size;
+    let _     := read_store (kept_slot slots slot_words + 4) words 0 words_size;
+    debugger (slots, words)
+  )
+
+// Go on with a record file that ends with this process. The one before belongs to the
+// process that reads the messages, too, and would grow with each of them.
+let own_records : u32 -> u32 :=
+  | _ -> (
+    let b  := scratch 0;
+    let fd := io_result (host_memfd "records\x00");
+    let _  := store_word b 12 0;
+    let _  := position_fd fd (file_start b);
+    let _  := write_all fd b 12 4;
+    use_records fd
+  )

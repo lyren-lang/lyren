@@ -1,0 +1,163 @@
+// lyr dap serves the Debug Adapter Protocol over stdin and stdout for one program of
+// the full dialect, which the reference evaluator runs. dap.md says what it answers and
+// ../interpret/stops.lyr how a run stops.
+//
+// Each message has a process of its own, since the driver frees no memory before it
+// ends. What a later message needs stands in the slots of dap_state.lyr. The answer to a
+// message goes out before the next one is read, and the evaluator bounds every run, so
+// nothing has to interrupt one.
+let env.core.bool.(bool)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes)
+
+let dap_command : u32 -> u32 :=
+  | _ -> (
+    let _     := nothing_at 2;
+    let slots := open_slots (alloc (4 * slot_count)) 0;
+    let _     := keep_words (debugger (slots, alloc words_size));
+    serve_debugger slots
+  )
+
+// How the process of a message ends that is the last one.
+let session_over := 64
+
+let serve_debugger : bytes -> u32 :=
+  | slots -> (
+    let pid    := io_result (host_fork 0);
+    let status := match pid with
+      | 0 -> process_exit (answer_next slots)
+      | _ -> io_result (host_wait pid);
+    match status with
+      | 0 -> serve_debugger slots
+      | _ when status = session_over * 256 -> 0
+      | _                                  -> process_exit 1
+  )
+
+let answer_next : bytes -> u32 :=
+  | slots -> (
+    let b := alloc message_limit;
+    let n := message_length b 4294967295;
+    let _ := match n with
+      | 4294967295 -> process_exit session_over
+      | _          -> read_rest b 0 n;
+    let _        := own_records 0;
+    let debugged := kept_debugger slots;
+    let request  := request_of b n;
+    let status   := answer_request debugged request;
+    let _        := keep_words debugged;
+    status
+  )
+
+let answer_request : debugger -> debug_request -> u32 :=
+  | debugged request -> (
+    let debug_request (_, _, command) := request;
+    match command with
+      | _ when is command "initialize"        -> begin_session debugged request
+      | _ when is command "launch"            -> launch_program debugged request
+      | _ when is command "setBreakpoints"    -> set_breakpoints debugged request
+      | _ when is command "configurationDone" -> begin_run debugged request
+      | _ when is command "threads"    ->
+        respond debugged request (literal one_thread)
+      | _ when is command "stackTrace" -> show_stopped debugged request the_stack
+      | _ when is command "scopes"     -> show_stopped debugged request the_scope
+      | _ when is command "variables"  -> show_stopped debugged request the_locals
+      | _ when is command "continue"   -> go_on debugged request until_mark
+      | _ when is command "next"    -> go_on debugged request over_calls
+      | _ when is command "stepIn"  -> go_on debugged request into_calls
+      | _ when is command "stepOut" -> go_on debugged request out_of_call
+      // A message comes between two runs, so the program stands still or has ended.
+      | _ when is command "pause"   -> respond debugged request (literal "{}")
+      | _ when is command "setExceptionBreakpoints" ->
+        respond debugged request (literal "{}")
+      | _ when is command "terminate"  -> (
+        let _ := respond debugged request (literal "{}");
+        end_program debugged
+      )
+      | _ when is command "disconnect" -> (
+        let _ := respond debugged request (literal "{}");
+        session_over
+      )
+      | _ -> refuse_request debugged request
+        (cat (literal "lyr dap has no request ") command (literal "."))
+  )
+
+let one_thread : bytes := "{\"threads\":[{\"id\":1,\"name\":\"main\"}]}"
+
+let capabilities : bytes :=
+  "{\"supportsConfigurationDoneRequest\":true,\"supportsTerminateRequest\":true}"
+
+// A client counts lines and columns from 1 unless it says that it does not.
+let begin_session : debugger -> debug_request -> u32 :=
+  | debugged request -> (
+    let _ := match argument_is request "/arguments/linesStartAt1" "false" with
+      | true  -> set_debug_word debugged lines_from 1
+      | false -> 0;
+    let _ := match argument_is request "/arguments/columnsStartAt1" "false" with
+      | true  -> set_debug_word debugged columns_from 1
+      | false -> 0;
+    match argument_is request "/arguments/pathFormat" "uri" with
+      | true  ->
+        refuse_request debugged request (literal "lyr dap takes paths, not URIs.")
+      | false -> respond debugged request (literal capabilities)
+  )
+
+let launch_program : debugger -> debug_request -> u32 :=
+  | debugged request -> (
+    let path   := argument_text request "/arguments/program";
+    let record := argument_text request "/arguments/host";
+    match length path with
+      | _ when 0 < debug_word debugged run_phase ->
+        refuse_request debugged request (literal "A program was launched already.")
+      | 0 ->
+        refuse_request debugged request (literal "launch needs the path in program.")
+      | _ -> match load_program debugged path record with
+        | finished _  -> (
+          let _ := match argument_is request "/arguments/stopOnEntry" "true" with
+            | true  -> set_debug_word debugged stops_first 1
+            | false -> 0;
+          let _ := match argument_is request "/arguments/noDebug" "true" with
+            | true  -> set_debug_word debugged stops_never 1
+            | false -> 0;
+          let _ := set_debug_word debugged run_phase phase_loaded;
+          let _ := respond debugged request (literal "{}");
+          tell debugged "initialized" (literal "{}")
+        )
+        | stopped why -> (
+          let _ := tell_output debugged "stderr" why;
+          refuse_request debugged request (first_line why)
+        )
+  )
+
+// The first run begins once the client has set its breakpoints.
+let begin_run : debugger -> debug_request -> u32 :=
+  | debugged request -> match debug_word debugged run_phase = phase_loaded with
+    | false -> refuse_request debugged request (literal "No program waits to run.")
+    | true  -> (
+      let _ := respond debugged request (literal "{}");
+      match debug_word debugged stops_first with
+        | 0 -> run_on debugged 0 "breakpoint"
+        | _ -> run_on debugged 4294967295 "entry"
+    )
+
+// Where a program goes on to.
+let advance := (
+  | until_mark
+  | over_calls
+  | into_calls
+  | out_of_call
+)
+
+// A call in last position takes over the frame of its caller, so a step over it ends in
+// the function that it calls. Nothing of the caller is left to come back to.
+let go_on : debugger -> debug_request -> advance -> u32 :=
+  | debugged request step -> match debug_word debugged run_phase = phase_stopped with
+    | false -> refuse_request debugged request (literal "The program is not stopped.")
+    | true  -> (
+      let calls := debug_word debugged stop_calls;
+      let _     := respond debugged request (literal "{\"allThreadsContinued\":true}");
+      match step with
+        | until_mark  -> run_on debugged 0     "breakpoint"
+        | over_calls  -> run_on debugged calls "step"
+        | into_calls  -> run_on debugged 4294967295 "step"
+        | out_of_call -> run_on debugged (calls - 1) "step"
+    )

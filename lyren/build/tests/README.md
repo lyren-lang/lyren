@@ -471,6 +471,9 @@ its command order. The parent waits for both groups and reports the first
 failure in the original order. typed.lyr reads its transcript with the
 same functions.
 
+[debugger.lyr](debugger.lyr) holds the [sessions](../../../tests/next/debugger/README.md)
+with `lyr dap`. A text has the requests and each message that answers them.
+
 The CLI driver compares [cleanup.lyr](../../../tests/next/exits/cleanup.lyr)
 with a [two-file model](../../../tests/next/exits/model.lyr). The caller can use
 file 1 until it transfers it. The callee acquires file 2. On return or typed
