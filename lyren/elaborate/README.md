@@ -512,7 +512,9 @@ the name of the vec that has no free slot for sure at a `put`. `outlived` is a l
 a value takes out of a scope that drops its owner, see `leave_from` in
 [loans.lyr](loans.lyr). `no_case` gives
 the type of a capability of `derive` and its labels, which lack a case for the type of a
-field.
+field. `fixed_call` gives the two types of `expects` and the call that a local without a
+written type holds. Such a local is not generalized, so an earlier use fixed the input,
+see `tell_fixed_call` in [local_types.lyr](local_types.lyr).
 
 Two loans whose regions differ are spelled alike, so their types would say nothing.
 `apart` gives the names of the region that is wanted and of the one that was found, and
