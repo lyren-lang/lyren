@@ -267,7 +267,7 @@ imports, and a linker makes the program.
 
 The program maps its memory with `mmap` and leaves a 16 KiB page below the stack without
 access, so no address is known before the start. If the module counts no units, the mapping
-goes on for 4 GiB and one page behind the start of the memory. It has no access there either,
+goes on for 4 GiB and 16 MiB behind the start of the memory. It has no access there either,
 so [no address is compared](../arch/aarch64/outside.md). Such
 pages take no memory, but a limit for the addresses of a process counts them.
 [stack.lyr](stack.lyr) chooses the size of the stack as for Linux, in multiples of 16 KiB: a
