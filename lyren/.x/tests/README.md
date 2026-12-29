@@ -27,7 +27,7 @@ as covered. Cases from tests/cases keep their IDs and observations as
 | Family | Owner | Inputs |
 | --- | --- | --- |
 | INF.DICT | [Implicit bindings](../spec/18-interfaces.md#implicit-bindings) | [Selection](inference/evidence/selection.lyr), [calls](inference/evidence/calls.lyr), [blocks](inference/evidence/blocks.lyr), [owners](inference/evidence/owners.lyr) |
-| INF.GROUP | [Precedence](../spec/02-language.md#declaring-operator-groups) | [Group scopes](inference/operators/group_scopes.lyr), [Groups](inference/operators/groups.lyr), [imports](inference/operators/imports.lyr) |
+| INF.GROUP | [Precedence](../spec/02-language.md#declaring-operator-groups) | [Group scopes](inference/operators/group_scopes.lyr), [Groups](inference/operators/groups.lyr), [imports](inference/operators/imports.lyr), [own uses](inference/operators/own_uses.lyr) |
 | TYP.INDIRECT | [Layout](../spec/25-placement.md#finite-representation-and-costs) | [Function edges](types/layout/functions.lyr), [mutual sums](types/layout/mutual.lyr) |
 | LIB.DERIVE | [Derived operations](../spec/46-library-laws.md) | [Utilities](library/derived.lyr) |
 | PRF.UTIL | [Function laws](../spec/46-library-laws.md#function-proof-coverage) | [Proofs](evidence/functions/utilities.lyr) |
