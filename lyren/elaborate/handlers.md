@@ -261,6 +261,10 @@ A row names `get u32` by a record of the types: the operation and its parameters
 of `get` has an unknown there, as for any type parameter, and `meet_around` of
 [entries.lyr](entries.lyr) gives it the parameter from the row around the call as soon
 as the call adds its effects. Where two rows meet, `meet_entries` does the same.
+The function that answers a request has no row of its own, and what it requests goes
+to the computation around the handler. So `clause_entries` keeps the row of the
+handler for it, and `get ()` in a clause takes the `u32` of `/ (get u32, put u32, e)`,
+as in [EFF.HANDLE.853](../.x/tests/effects/handlers/requests.lyr).
 
 The evaluator finds the handler of a request by the operation alone. So `get u32` and
 `get string` never stand in one row that somebody answers, and no letter hides one of
