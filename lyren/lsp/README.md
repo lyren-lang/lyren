@@ -246,8 +246,8 @@ place. For a hole of a text N31 also names what the hole holds, and a function t
 which never has a text, needs no other words:
 
 ```text
-Not checked yet: unsupported expression. A text shows numbers, texts and bool, and this is a value of type ()
-A text shows numbers, texts and bool, and this is a function, u32 -> u32. An input may be missing
+Not checked yet: unsupported expression. A text shows integers, texts and bool, and this is a value of type ()
+A text shows integers, texts and bool, and this is a function, u32 -> u32. An input may be missing
 ```
 
 The core has the names `option`, `result`, `slice`, `vec` and `str`, but not all functions of
