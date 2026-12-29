@@ -401,7 +401,7 @@ cc -isysroot "$sdk" "$P/pairs.o" -o "$P/pairs" && "$P/pairs"
 
 ### Units and room
 
-`x26` holds `room` (`enter`/`leave` update it). Remaining units equal `x27` minus deferred debt tracked by [debts.lyr](debts.lyr). Debt accumulates on `spend` and pays at 65,535, before calls, returns, explicit traps, streams, ranges, atomics, and back-edges; debt only crosses forward edges whose targets have a single incoming edge. Trapping ops with debt jump to a stub loading debt into `w16` and branching to a shared exit where exhaustion beats traps (up to 64 distinct debts cached per function). Modules with imports of [reach](../../graph/imports.md#what-a-module-promises) `memory` or `all` pay eagerly; modules without `spend` emit neither plan nor exit.
+`x26` holds `room` (`enter`/`leave` update it). Remaining units equal `x27` minus deferred debt tracked by [debts.lyr](debts.lyr). Debt accumulates on `spend` and pays at 65,535, before calls, returns, explicit traps, streams, ranges, atomics, and back-edges; debt only crosses forward edges whose targets have a single incoming edge. Trapping ops with debt jump to a stub loading debt into `w16` and branching to a shared exit where exhaustion beats traps (up to 64 distinct debts cached per function). Modules with imports of [reach](../../graph/imports.md#what-a-module-promises) `memory` or `all` pay eagerly; modules without `spend` emit neither plan nor exit. x27 holds a [page](pages.lyr) of its memory in a module without `spend`.
 
 ### Measuring deferred charges
 

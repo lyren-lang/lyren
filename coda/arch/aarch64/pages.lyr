@@ -1,0 +1,89 @@
+// A module that spends no units has no budget, so x27 is free. It holds the place of a
+// page of the memory then, and an access to a fixed address in that page takes no other
+// instruction, see access.lyr. That is the page that most literals of the module fall
+// in. One below 4096 needs no page, and one from 16 MiB on has none.
+//
+// Before the first function the table of definitions is free. It counts the literals of
+// each page until the choice.
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.imports
+
+let env.package.machine.tables
+
+let pages := 4096
+
+let count : u32 -> u32 :=
+  | page -> tables.definitions + 4 * page
+
+let {pub} choose : bytes -> u32 :=
+  | b -> match get (b, places.spends) with
+    | 0 when 0 < cells.load4 b places.memory -> (
+      let _    := cells.clear b (count 0) (count pages);
+      let _    := functions b (imports.stop b);
+      let page := most b 1 0 0;
+      let _    := cells.clear b (count 0) (count pages);
+      cells.store b tables.held_page page
+    )
+    | _                                      -> forget b
+
+// An entry for C keeps x27 for its caller.
+let {pub} forget : bytes -> u32 :=
+  | b -> cells.store b tables.held_page 0
+
+// The page that x27 holds, or 0 if the module keeps its budget there.
+let {pub} held : bytes -> u32 :=
+  | b -> cells.load b tables.held_page
+
+let functions : bytes -> u32 -> u32 :=
+  | b at -> match at with
+    | _ when at = cells.load4 b places.code_end -> 0
+    | _ -> (
+      let list := code.blocks b at;
+      blocks b (list + 2) (cells.load b list) |> functions b
+    )
+
+let blocks : bytes -> u32 -> u32 -> u32 :=
+  | b at left -> match left with
+    | 0 -> at
+    | _ -> (
+      let last := code.after_list b at |> body b;
+      blocks b (code.after_ending b last) (left - 1)
+    )
+
+// Return the place of the ending.
+let body : bytes -> u32 -> u32 :=
+  | b at -> (
+    let next := code.after b at;
+    match next with
+      | _ when next = at -> at
+      | _ -> (
+        let _ := match code.operation b at with
+          | 0 when code.high b at = 0 -> cells.load4 b (at + 2) |> tally b
+          | _                         -> 0;
+        body b next
+      )
+  )
+
+// A literal at the start of a page is mostly a distance, as the 64 KiB that a checked
+// access of Lyren adds to its offset, and no address.
+let tally : bytes -> u32 -> u32 :=
+  | b n -> match n / 4096 with
+    | 0 -> 0
+    | _ when n % 4096 = 0    -> 0
+    | page when page < pages ->
+      cells.store4 b (count page) (cells.load4 b (count page) + 1)
+    | _                      -> 0
+
+let most : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b page best times -> match page with
+    | _ when page = pages -> best
+    | _ -> match cells.load4 b (count page) with
+      | n when times < n -> most b (page + 1) page n
+      | _                -> most b (page + 1) best times
