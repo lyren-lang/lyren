@@ -92,8 +92,13 @@ let assoc :=
   `true`, `false`, a local, a conversion, a field of a local, a full call of a function
   without type parameters, whose callee is typed before its arguments run, or a tuple of
   these, as `(two (), 3)`, tells the parameter that its written type is, and `some` of
-  one, as `some "x"`, the `v` of a written `option v`. So does a full call of a generic
-  function whose arguments show sure types, as `same (u32 2)` in
+  one, as `some "x"`, the `v` of a written `option v`. A written product or record that
+  names a parameter takes that type part by part, so a string `a` tells the `k` of
+  `node (tree k, (k, u32))` in `node (leaf, (a, 4))`, and so does a local pair of one.
+  `entry (key := a, n := 4)` and `(key := a, n := 4)` tell the `k` of a field
+  `entry k` in the same way, where their values show a type for each parameter of
+  `entry` ([named_arguments.lyr](named_arguments.lyr) `fills_product`). So does a full
+  call of a generic function whose arguments show sure types, as `same (u32 2)` in
   `node (leaf, (same (u32 2), 3), leaf)` for `same := | x -> x`: the row of the call
   takes those types, and the instance that they choose is typed before the call runs
   ([uses.lyr](uses.lyr) `template_domain`). The call still runs once, where it stands,
