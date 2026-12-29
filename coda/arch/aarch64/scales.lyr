@@ -39,7 +39,7 @@ let env.package.machine.rotations
 
 let env.package.arch.forms
 
-let env.package.arch.outside
+let env.package.arch.runs
 
 // Two bytes for each value: how many read it, up to 3. Nobody has a wish yet. needs.lyr
 // takes the same room next, and wishes.lyr clears it before the first wish.
@@ -163,12 +163,12 @@ let combine : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let _ := access_run b at stop;
         combine b start (at + 6) stop busy
       )
-      | 41 -> wide_run b at stop |> combine b start (at + 4) stop
+      | 41 -> runs.wide_run b at stop |> combine b start (at + 4) stop
       | 42 -> (
         let _ := narrow b start (at + 4) 65536;
         combine b start (at + 6) stop busy
       )
-      | 43 -> wide_run b at stop |> combine b start (at + 6) stop
+      | 43 -> runs.wide_run b at stop |> combine b start (at + 6) stop
       | 16 when code.type b at = 0 -> (
         let _ := compare b start at;
         combine b start (at + 6) stop busy
@@ -237,122 +237,11 @@ let join_carry : bytes -> u32 -> u32 -> u32 -> u32 :=
       1
     )
 
-// The first access must be in memory before the next is reached. Leave its
-// fault in place. If the memory is short of 4 GiB by at least one page,
-// adding up to 253 to that address cannot wrap. Where the code itself
-// checks bounds, require an existing proof on every access in the run.
+// Group byte accesses and word loads. runs.lyr decides where a run may start.
 let access_run : bytes -> u32 -> u32 -> u32 :=
-  | b at stop -> match may_run b at stop with
+  | b at stop -> match runs.may_run b at stop with
     | true  -> group b at stop
     | false -> 0
-
-let may_run : bytes -> u32 -> u32 -> bool :=
-  | b at stop -> match code.type b at with
-    | k when 1 < k          -> false
-    | _ when stop - at < 24 -> false
-    | _ when cells.load4 b places.memory = 65536 -> false
-    | _ when is_literal b (at + 2)               -> false
-    | 0 -> match outside.found_by b with
-      | outside.the_code   -> false
-      | outside.the_system -> true
-    | _ -> true
-
-// Loads and stores of eight bytes form a run as well and may mix. Floats,
-// sums and other accesses can stand between them, since none of them
-// changes x15. A later access can reuse a sum or the base itself. The
-// marker is 2 for the first and 3 plus the distance in words for the
-// others. Return the place after the last one.
-let wide_run : bytes -> u32 -> u32 -> u32 :=
-  | b at stop -> match may_run b at stop with
-    | false -> 0
-    | true  -> (
-      let base := cells.load b (at + 2);
-      let next := code.after b at;
-      let (found, _) := wide_follow b at base next stop false 0 0;
-      match found with
-        | _ when found < 2 -> 0
-        | _ -> (
-          let (_, last) := wide_follow b at base next stop true 0 0;
-          let _ := put (b, at + 1, 2);
-          last
-        )
-    )
-
-// Count the accesses that may make a sum unread, and mark all of them.
-let wide_follow :
-  bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> (u32, u32) :=
-  | b first base at stop marking found last -> match at with
-    | _ when at = stop -> (found, last)
-    | _ -> match wide_offset b first base at with
-      | 0 when between b at ->
-        wide_follow b first base (code.after b at) stop marking found last
-      | 0 -> (found, last)
-      | k -> (
-        let _ := match marking with
-          | true  -> (
-            let _ := put (b, at + 1, 2 + k);
-            cells.store b (at + 2) base
-          )
-          | false -> 0;
-        let more := match k with
-          | 1 -> found
-          | _ -> found + 1;
-        let next := code.after b at;
-        wide_follow b first base next stop marking more next
-      )
-
-// One more than the distance in words from the base, or zero. The sum
-// has to stand after the first access, which proves that it cannot wrap.
-let wide_offset : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b first base at -> match code.operation b at with
-    | 41 -> wide_member b first base at
-    | 43 -> wide_member b first base at
-    | _  -> 0
-
-let wide_member : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b first base at -> match code.type b at with
-    | k when k = code.type b first -> (
-      let v := cells.load b (at + 2);
-      match constants.definition b v with
-        | _ when v = base     -> 1
-        | from when from < at -> match first < from with
-          | true  -> wide_sum b base from
-          | false -> 0
-        | _                   -> 0
-    )
-    | _                            -> 0
-
-let wide_sum : bytes -> u32 -> u32 -> u32 :=
-  | b base from -> match cells.load b from with
-    | 1 when cells.load b (from + 2) = base -> match is_literal b (from + 4) with
-      | true  -> cells.load b (from + 4) |> constants.low b |> in_words
-      | false -> 0
-    | _                                     -> 0
-
-let in_words : u32 -> u32 :=
-  | n -> match n with
-    | n when n < 249 -> match n % 8 with
-      | 0 -> 1 + n / 8
-      | _ -> 0
-    | _              -> 0
-
-// None of these uses x15. A literal of a float comes through x16 or v30,
-// an operation on vectors takes x16 and x17 and an access that starts no
-// run brings its address into x16. Leave out a remainder and a call.
-let between : bytes -> u32 -> bool :=
-  | b at -> match code.operation b at with
-    | _ when plain b at -> true
-    | 0                 -> true
-    | 1                 -> true
-    | 2                 -> true
-    | op when op - 46 < 5        -> true
-    | op when op - 54 < 2        -> true
-    | op when op - 72 < 26       -> true
-    | 28 when code.type b at = 2 -> true
-    | op when op - 27 < 2        -> code.type b at < 2
-    | op when op - 33 < 2        -> code.type b at < 2
-    | op when op - 40 < 4        -> code.type b at < 2
-    | _                          -> false
 
 // Leave 2 on load32 for early.lyr. The first access has displacement
 // zero. Subsequent ones add the distance in bytes to the same marker.
@@ -382,9 +271,9 @@ let group : bytes -> u32 -> u32 -> u32 :=
 // a plain i32 addition, never an unmatched load.
 let follow : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b cell base at stop found -> match at with
-    | _ when at = stop      -> 0
-    | _ when plain b at     -> follow b cell base (code.after b at) stop found
-    | _ when stop - at < 10 -> 0
+    | _ when at = stop       -> 0
+    | _ when runs.plain b at -> follow b cell base (code.after b at) stop found
+    | _ when stop - at < 10  -> 0
     | _ when cells.load b at = 1 ->
       match displacement b cell base at with
         | 0 when cell % 256 = 28 -> follow b cell base (at + 6) stop found
@@ -398,21 +287,6 @@ let follow : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
             follow b cell base (code.after b (at + 6)) stop 2
           )
     | _                          -> 0
-
-// Word literals, products, bitwise AND and OR and left shifts spare x15.
-// A remainder can use it for the quotient. Follow the actual immediate
-// form here: even a divisor of one, a power of two, has no mask.
-let plain : bytes -> u32 -> bool :=
-  | b at -> match cells.load b at with
-    | 0  -> true
-    | 3  -> true
-    | 8  -> true
-    | 9  -> true
-    | 11 -> true
-    | 5  -> match forms.of b at (at + 4) with
-      | forms.lowest _ -> true
-      | _              -> false
-    | _  -> false
 
 // The word instruction encodes the distance in words. The base itself
 // need not be aligned.

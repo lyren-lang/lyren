@@ -13,7 +13,7 @@ The [shared code](../../machine/README.md) assigns locations and checks them.
 | x19 to x25 | Values that live across a call. A function restores those that it uses |
 | Slots | Values that found no register |
 | v0 to v7, v16 to v28 | [Floats and vectors](#floats-and-vectors), and the inputs and results of calls among them in this order. A call may change them all |
-| x15 to x17, v29 to v31 | Scratch registers. x15 can hold the base of a [run of byte accesses, word loads or wide accesses](scales.lyr) |
+| x15 to x17, v29 to v31 | Scratch registers. x15 can hold the base of a [run of byte accesses, word loads or wide accesses](runs.lyr) |
 | x26 to x28 | The room, the units and the memory of a [program](#programs) |
 | x18 | The system owns it |
 | x29, x30, sp | Frames and return addresses |
