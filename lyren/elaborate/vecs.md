@@ -383,7 +383,9 @@ then `let rest := mut held`. A direct `mut tail` would reborrow the mutable
 place under [chapter 21](../.x/spec/21-resources.md).
 
 Each possible insertion or private write spends one slot, even if its
-result is ignored. The guard starts with the owner's bound. Only `finish`
+result is ignored. An input in front of the owner runs first, so one that
+finishes the guard or uses the owner loses the bound.
+The guard starts with the owner's bound. Only `finish`
 transfers the remaining bound back. An unfinished guard leaves the owner
 unchanged. See [both exits](../../tests/next/vecs/storage/remaining.lyr).
 
