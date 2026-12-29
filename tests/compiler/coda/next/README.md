@@ -238,6 +238,7 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
    [payload_programs.txt](payload_programs.txt),
    [payload_path_programs.txt](payload_path_programs.txt),
    [vec_programs.txt](vec_programs.txt),
+   [place_programs.txt](place_programs.txt),
    [partial_programs.txt](partial_programs.txt),
    [long_programs.txt](long_programs.txt),
    [clause_programs.txt](clause_programs.txt) and
@@ -343,6 +344,10 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
    box or a vec. Its 20,000 turns in one page notice an item that is not dropped,
    and one that is dropped though it stays. `handed_vecs` hands a vec on in 1,000 tail
    calls of three functions.
+   [place_programs.txt](place_programs.txt) moves parts out of a record with a `mut` place.
+   In `placed_parts` two of three vecs go and one stays, and in `placed_parts_on_ways` each
+   arm of a match takes another part, one of them in a record in the record. A command has
+   two pages here and does not end if a part stays behind.
    [partial_programs.txt](partial_programs.txt) hands on functions that can fail and have
    only their first inputs, numbers or a text. A handler catches the failure in
    `failing_partials`, and in `failing_partials_end` it ends the program.

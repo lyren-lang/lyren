@@ -23,6 +23,7 @@ let lower_taken_part : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> (u32, u3
         | _ when opposite (ir_goes_on e f) -> (0, 0)
         | _ when part_take e f vs vc (load_word f dr_count_off) at ->
           finish_tail e f (vs, vc) tail
+        | _ when part_take_placed b e f node vc at -> finish_tail e f (vs, vc) tail
         | _ -> (unsupported e missing_memory at, 0)
     )
 
@@ -53,6 +54,60 @@ let part_take : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
         )
     )
 
+// The same for a `mut` local, whose entry has the address of its place. A part that is an
+// address stays there, so nobody may assign to the place behind this, see part_is_open.
+let part_take_placed : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e f node count at -> match part_entry b e f node with
+    | 0    -> false
+    | slot -> (
+      let row    := dr_entry_row (slot - 1);
+      let from   := part_words b e f node at;
+      let leaves := part_fill e f (load_word f (row + 4)) at;
+      let mask   := part_mask f from (from + count) 0 leaves;
+      match true with
+        | _ when opposite (load_word f row = dr_kind_place) -> false
+        | _ when load_word f (row + 20) = 0                 -> false
+        | _ when mask = 0 -> false
+        | _ -> (
+          let _ := part_leave e f row mask (part_full leaves) at;
+          true
+        )
+    )
+
+// The entry of the local that a field, or a field of a field, is in, or 0.
+let part_entry : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e f node -> match node_kind b node with
+    | 1  -> dr_place_slot b e f node
+    | 26 -> part_entry b e f (first_child b node)
+    | _  -> 0
+
+// How many words of the local are in front of the field.
+let part_words : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f node at -> match node_kind b node = tree_select with
+    | false -> 0
+    | true  -> (
+      let base   := first_child b node;
+      let label  := next_sibling b base;
+      let before := part_words b e f base at;
+      let ty     := coda_labeled_type e (coda_unloan e (coda_node_type b e base));
+      let (from, _) := match coda_fields_of e ty with
+        | 0      -> coda_project_comp  b e f ty     label before 0 at
+        | fields -> coda_project_field b e f fields label before 0 at;
+      from
+    )
+
+// Whether a part of the local that a target is in has moved out, or may have.
+let part_is_open : bytes -> bytes -> bytes -> u32 -> bool :=
+  | b e f target -> match part_entry b e f target with
+    | 0    -> false
+    | slot -> (
+      let row := dr_entry_row (slot - 1);
+      match load_word f (row + 20) with
+        | 2 -> 0 < load_word f (row + 28)
+        | 3 -> true
+        | _ -> false
+    )
+
 let part_leave : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f row mask whole at -> match load_word f (row + 20) with
     | 2     -> (
@@ -77,23 +132,34 @@ let part_leave : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let part_begin : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | e f row at -> match load_word f (row + 20) with
     | 0     -> (0, 0)
-    | state -> match load_word f row = dr_kind_val with
-      | false -> (1, 0)
-      | true  -> (
-        let whole := part_full (part_fill e f (load_word f (row + 4)) at);
-        match state with
-          | 1 -> (whole, 0)
-          | _ -> (
-            let left := load_word f (row + 24);
-            (left, part_without whole left)
-          )
-      )
+    | state -> (
+      let whole := part_whole e f row at;
+      match state with
+        | 1 -> (whole, 0)
+        | _ -> (
+          let left := load_word f (row + 24);
+          (left, part_without whole left)
+        )
+    )
+
+// The mask of an entry that has all that it stands for.
+let part_whole : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f row at -> match load_word f row < dr_kind_place + 1 with
+    | false -> 1
+    | true  -> part_full (part_fill e f (load_word f (row + 4)) at)
 
 // Drop the leaves that are left of an entry. The flag is 0 if the mask is known.
 let part_drop : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f row flag mask at -> (
-    let leaves := part_fill e f (load_word f (row + 4)) at;
-    part_drop_from e f (load_word f (row + 12)) flag mask leaves at
+    let ty := load_word f (row + 4);
+    let vs := match load_word f row = dr_kind_place with
+      | false -> load_word f (row + 12)
+      | true  -> (
+        let (held, _) := coda_layout_load e f ty (load_word f (row + 12)) 0 false at;
+        held
+      );
+    let leaves := part_fill e f ty at;
+    part_drop_from e f vs flag mask leaves at
   )
 
 // The last leaf goes first. With a flag the mask has the leaves that a branch may have taken.
