@@ -1,0 +1,251 @@
+// MEM.PLACE - Chapters 02 and 26. Cleanups of a loop turn. #6802.
+//
+// A local whose type has a destructor, or a defer, keeps the rest of its
+// sequence. A next at the end of that rest still ends the turn, after the
+// cleanup. Both execution paths observe the same order.
+
+// A destructor runs before each next turn.
+let owned_local := (
+  id := "MEM.PLACE.337",
+  source := raw """
+    let env.core.(effect.(log), num.(u32))
+
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let main :=
+      | () -> loop (u32 3) with
+        | 0 -> 0
+        | k -> (
+          let t := token k;
+          next (k - 1)
+        )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("closed 3", "closed 2", "closed 1"),
+    native := pass,
+  ),
+)
+
+// An inner loop closes its locals before the outer turn ends.
+let nested_owned := (
+  id := "MEM.PLACE.338",
+  source := raw """
+    let env.core.(effect.(log), num.(u32))
+
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let main :=
+      | () -> loop (u32 2) with
+        | 0 -> 0
+        | k -> (
+          let outer := token (k * 10);
+          let inner := loop (u32 2) with
+            | 0 -> 0
+            | j -> (
+              let t := token (k * 10 + j);
+              next (j - 1)
+            );
+          next (k - 1 + inner)
+        )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := (
+      "closed 22", "closed 21", "closed 20", "closed 12", "closed 11", "closed 10",
+    ),
+    native := pass,
+  ),
+)
+
+// A next inside a match arm closes the arm and then the body.
+let arm_depth := (
+  id := "MEM.PLACE.339",
+  source := raw """
+    let env.core.(effect.(log), num.(u32))
+
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let main :=
+      | () -> loop (u32 3) with
+        | 0 -> 0
+        | k -> (
+          let t := token k;
+          match k with
+            | 2 -> (
+              let u := token (k * 100);
+              next (k - 1)
+            )
+            | _ -> next (k - 1)
+        )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("closed 3", "closed 200", "closed 2", "closed 1"),
+    native := pass,
+  ),
+)
+
+// Two locals close in reverse order before the next turn.
+let two_owned := (
+  id := "MEM.PLACE.340",
+  source := raw """
+    let env.core.(effect.(log), num.(u32))
+
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let main :=
+      | () -> loop (u32 2) with
+        | 0 -> 0
+        | k -> (
+          let a := token k;
+          let b := token (k * 10);
+          log "turn ${k}";
+          next (k - 1)
+        )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("turn 2", "closed 20", "closed 2", "turn 1", "closed 10", "closed 1"),
+    native := pass,
+  ),
+)
+
+// A written defer runs before the next turn.
+let written_defer := (
+  id := "MEM.PLACE.341",
+  source := raw """
+    let env.core.(effect.(log), num.(u32))
+
+    let main :=
+      | () -> loop (u32 2) with
+        | 0 -> 0
+        | k -> (
+          let _ := with defer
+            log "end ${k}";
+          next (k - 1)
+        )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("end 2", "end 1"),
+    native := pass,
+  ),
+)
+
+// The state may not carry a loan of a local that closes with the turn.
+let lent_local := (
+  id := "MEM.PLACE.342",
+  source := raw """
+    let env.core.(
+      effect.(log),
+      mem.(ref),
+      num.(u32),
+    )
+
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let same : ref {s} token -> ref {s} token :=
+      | t -> t
+
+    let peek : ref token -> u32 :=
+      | (token n) -> n + 0
+
+    let main :=
+      | () -> (
+        let first := token 9;
+        loop (same first, u32 2) with
+          | (r, 0) -> peek r
+          | (r, k) -> (
+            let t := token k;
+            next (same t, k - 1)
+          )
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 24, text := "t"),
+    message := "The loan of t cannot enter the next iteration.",
+  ),
+)
+
+// A turn whose cleanup does not reach a next still compiles.
+let no_next := (
+  id := "MEM.PLACE.343",
+  source := raw """
+    let env.core.(effect.(log), num.(u32))
+
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let main :=
+      | () -> loop (u32 3) with
+        | 1 -> (
+          let t := token 1;
+          log "last";
+          u32 7
+        )
+        | k -> (
+          let n := (
+            let t := token k;
+            k
+          );
+          next (n - 1)
+        )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("closed 3", "closed 2", "last", "closed 1"),
+    native := pass,
+  ),
+)
