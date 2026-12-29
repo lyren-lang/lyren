@@ -536,11 +536,11 @@ take and [how fast they are](../generate/program.md#speed).
 
 ## Core Wasm libraries
 
-`lyr build --wasm-core [--types] FILE... [--out NAME.wasm]` exports the
-`{pub}` functions of the last file and a fixed memory. No `main` is needed.
-Use this target for synchronous calls from a host loop. The [frame
-example](web/core.md) calls two functions on the same instance, reads
-a slice from host storage and shows the optional TypeScript declarations.
+`lyr build --wasm-core [--host-buffer BYTES] [--types] FILE... [--out NAME.wasm]`
+exports the last file's `{pub}` functions, a fixed `memory` and `host_buffer()`.
+No `main` is needed. The host can call the functions synchronously and
+reuse its buffer (1 MiB by default). The [examples](web/core.md) show
+how to get the offset and length, pass a slice and use the declarations.
 In an S0 workspace put `--dialect full` before `--wasm-core`.
 
 ## Asynchronous Wasm

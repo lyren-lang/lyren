@@ -7,7 +7,7 @@
 // other way for a unit that next_coda refuses, since the S0 generator makes programs only.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, get)
+let env.s0.mem.(alloc, bytes, get, put)
 
 let build_world : dialect_choice -> native_room -> u32 -> u32 :=
   | choice (native_room (memory, stack)) at -> (
@@ -89,11 +89,8 @@ let build_core : dialect_choice -> native_room -> u32 -> u32 :=
     let _ := match memory with
       | usual_memory   -> 0
       | asked_memory _ -> fail "--wasm-core has fixed memory. Omit --memory.";
-    let _     := ensure (stack = 0) "--wasm-core uses the host stack. Omit --stack.";
-    let typed := matches (option at) "--types";
-    let first := match typed with
-      | true  -> at + 1
-      | false -> at;
+    let _ := ensure (stack = 0) "--wasm-core uses the host stack. Omit --stack.";
+    let (first, typed, count) := core_options at false 0;
     let _ := match unit_dialect choice first with
       | in_full -> 0
       | in_s0   -> s0_unit first " is in S0. --wasm-core needs the full dialect.";
@@ -107,7 +104,7 @@ let build_core : dialect_choice -> native_room -> u32 -> u32 :=
         let _    := check_place path files;
         path
       );
-    let (declarations, wasm) := wasm_library files core_exports;
+    let (declarations, wasm) := wasm_library files (core_exports count);
     let _ := match types with
       | 0 -> 0
       | _ -> publish_binding types declarations;
@@ -117,15 +114,15 @@ let build_core : dialect_choice -> native_room -> u32 -> u32 :=
 // Both library requests prefix the Wire module with the binding information
 // for the driver and a zero. Pass only the module to the core writer.
 let library_kind := (
-  | core_exports
+  | core_exports u32
   | jspi_entry
 )
 
 let wasm_library : bytes -> library_kind -> (u32, u32) :=
   | files kind -> (
     let (parser, request) := match kind with
-      | core_exports -> ("I", "B")
-      | jspi_entry   -> ("J", "J");
+      | core_exports count -> ("I", core_request count)
+      | jspi_entry         -> ("J", "J");
     let unit := accepted_image files (joined_source files) for_program parser;
     let accepted (_, _, _, marks) := unit;
     let marked := for_wasm files "lsp_check" (end_of marks);
@@ -133,8 +130,8 @@ let wasm_library : bytes -> library_kind -> (u32, u32) :=
     let answer := match ask "next_coda" request [marked, image] with
       | finished output -> output
       | stopped verdict -> match kind with
-        | jspi_entry   -> jspi_refusal files verdict
-        | core_exports -> for_wasm files "next_coda" (stopped verdict);
+        | jspi_entry     -> jspi_refusal files verdict
+        | core_exports _ -> for_wasm files "next_coda" (stopped verdict);
     let start  := byte_after (buffer answer) 0 0;
     let module := slice answer start (length answer);
     let wasm   := match ask "compile_core" "" [improved_or_plain module] with
@@ -142,6 +139,43 @@ let wasm_library : bytes -> library_kind -> (u32, u32) :=
       | stopped verdict -> verdict_line "compile_core" verdict |> fatal 0 0;
     (slice answer 0 (start - 1), wasm)
   )
+
+let core_options : u32 -> bool -> u32 -> (u32, bool, u32) :=
+  | at typed count -> match option at with
+    | flag when matches flag "--types" -> (
+      let _ := match typed with
+        | true  -> fail "Give --types only once."
+        | false -> 0;
+      core_options (at + 1) true count
+    )
+    | flag when matches flag "--host-buffer" -> (
+      let _ := ensure (count = 0) "Give --host-buffer only once.";
+      let n := core_length (option (at + 1)) 0 0;
+      let _ := ensure (0 < n) "Expected --host-buffer BYTES from 1 to 4294967295.";
+      core_options (at + 2) typed n
+    )
+    | _                                      -> (at, typed, count)
+
+// The byte length must fit one unsigned Wasm word. Check before multiplying.
+let core_length : u32 -> u32 -> u32 -> u32 :=
+  | word i n -> match true with
+    | _ when word = 0        -> 0
+    | _ when i = length word -> n
+    | _ -> match record_byte word i - 48 with
+      | d when 9 < d -> 0
+      | d when (4294967295 - d) / 10 < n -> 0
+      | d -> core_length word (i + 1) (10 * n + d)
+
+let core_request : u32 -> bytes :=
+  | count -> match count with
+    | 0 -> "B"
+    | _ -> (
+      let b := alloc 6;
+      let _ := put (b, 0, 66);
+      let _ := put (b, 1, 43);
+      let _ := store_word b 2 count;
+      b
+    )
 
 let publish_wasm : u32 -> u32 -> u32 :=
   | place wasm -> (
