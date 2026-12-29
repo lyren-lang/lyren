@@ -123,7 +123,7 @@ settings that it chose for each compiler. The first three are those of
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | [hello](../../tests/next/commands/hello.lyr), a line of text | 198 | 780 | 985 | 3,426 | 5,939 | 9,313 | 31,421 | 37,429 |
 | [pi](../../tests/next/commands/pi.lyr), a sum of 1,000,000 floats and its text | 4,678 | 5,420 | 5,641 | 7,587 | 18,861 | 23,593 | 36,087 | 56,811 |
-| [gunzip](../../tests/next/commands/gunzip.lyr), from the input to the output | 8,878 | 9,943 | 10,179 | 26,106 | 36,316 | | 47,393 | 91,141 |
+| [gunzip](../../tests/next/commands/gunzip.lyr), from the input to the output | 8,766 | 9,831 | 10,067 | 26,106 | 36,316 | | 47,393 | 91,141 |
 
 Its page says that Wado makes components of Preview 3, and that the C, Zig, Rust and MoonBit
 programs are modules for Preview 1. So `wasip3` stands beside the first and `wasip1` beside

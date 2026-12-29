@@ -16,19 +16,19 @@ function that prints one character, which only a page or a script can give.
 | --- | ---: | ---: | ---: | ---: | ---: |
 | [hello](../../tests/next/commands/hello.lyr) | 198 | 780 | 3,172 | 368 | 3,426 |
 | [pi](../../tests/next/commands/pi.lyr) | 4,678 | 5,420 | 12,607 | 11,188 | 7,541 |
-| [gunzip](../../tests/next/commands/gunzip.lyr) | 8,878 | 9,943 | | | 30,233 |
-| [`bounce`](awfy/README.md) | 2,269 | | 6,905 | 4,756 | |
-| `cd` | 17,177 | | 32,723 | 27,719 | |
-| `havlak` | 13,229 | | 16,931 | 15,669 | |
-| `json` | 8,233 | | 13,721 | 10,885 | |
-| `list` | 2,127 | | 7,021 | 4,480 | |
-| `mandelbrot` | 1,747 | | 6,488 | 4,780 | |
-| `nbody` | 3,127 | | 9,092 | 13,236 | |
-| `permute` | 1,724 | | 6,642 | 4,364 | |
-| `queens` | 2,008 | | 6,998 | 4,521 | |
-| `sieve` | 1,982 | | 6,231 | 4,127 | |
-| `storage` | 2,529 | | 6,693 | 4,292 | |
-| `towers` | 2,671 | | 7,182 | 4,858 | |
+| [gunzip](../../tests/next/commands/gunzip.lyr) | 8,766 | 9,831 | | | 30,233 |
+| [`bounce`](awfy/README.md) | 1,347 | | 6,905 | 4,756 | |
+| `cd` | 15,853 | | 32,723 | 27,719 | |
+| `havlak` | 12,233 | | 16,931 | 15,669 | |
+| `json` | 7,284 | | 13,721 | 10,885 | |
+| `list` | 1,303 | | 7,021 | 4,480 | |
+| `mandelbrot` | 856 | | 6,488 | 4,780 | |
+| `nbody` | 2,615 | | 9,092 | 13,236 | |
+| `permute` | 695 | | 6,642 | 4,364 | |
+| `queens` | 938 | | 6,998 | 4,521 | |
+| `sieve` | 1,060 | | 6,231 | 4,127 | |
+| `storage` | 1,749 | | 6,693 | 4,292 | |
+| `towers` | 1,682 | | 7,182 | 4,858 | |
 
 - `pi` shows a number of 64 bits in as few digits as possible. The tables of powers for that are
   most of the module.
