@@ -96,6 +96,8 @@ An error says what a program can act on, and the number of the system stays insi
 the library:
 
 ```lyren
+let env.core.num.(u64)
+
 let io_error := (
   | missing
   | denied
@@ -106,8 +108,8 @@ let io_error := (
 )
 
 let progress_error := (
-  | ended   index
-  | stopped (index, io_error)
+  | ended   u64
+  | stopped (u64, io_error)
 )
 ```
 

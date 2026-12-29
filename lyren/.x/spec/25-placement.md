@@ -35,7 +35,7 @@ slots and a provider that permits repeated use, the following constructs
 two leaves in `r` with the previous provider restored between calls.
 
 ```lyren
-let env.s0.mem.(alloc)
+let env.core.mem.(alloc)
 
 let local := alloc r
 

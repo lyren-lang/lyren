@@ -263,7 +263,7 @@ has its own one-shot continuation. Reject a handler that outlives a loan
 in its environment, even if it has never been installed.
 
 ```lyren full
-let env.s0.mem.(alloc)
+let env.core.mem.(alloc)
 
 let local := alloc r
 
