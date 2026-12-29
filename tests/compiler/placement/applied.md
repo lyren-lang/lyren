@@ -19,6 +19,10 @@ what the checker and the evaluator say of them.
 | applied_mark | A sum holds a mark of itself, which has no room for one. | `value (2, 7, 1)` |
 | applied_pair | A pair from an input, a variable, a call and a match gives both fields of a constructor. The last `node` fails and drops them from the right. | Eight slots of `r`, then `s+7 s+8 s!N s-8 s-7`, heap 0, `fail oom` |
 | applied_pair_other | A pair whose second part has another type. | unsupported instance at `p` |
+| applied_part_owner | A pair of a string and a word tells the `k` of `node (tree k, (k, u32))` before the leaf in front of it, from a local and in line. | `value ("a 4", "b 5")` |
+| applied_part_tree | A search tree keeps a string and a word in a pair between its branches, and a loan totals it. | `value 12` |
+| applied_part_record | A record `entry k` there, built in line and in a local. | `value ("a 4", "b 5")` |
+| applied_part_word, applied_part_plain, applied_part_whole | The same pair at a word, in a sum without a parameter and as the whole parameter. | `value 74`, `value "a 4"`, `value "a=2;"` |
 | applied_three | Three parameters. | `value (one true, two (7, "b"), 3, 2, 5000000000)` |
 | applied_argument | `left true` for an `either u32 bool`. | rejected type at `true` |
 | applied_other | A call gives an `either bool u32` for one. | rejected type at the call |
