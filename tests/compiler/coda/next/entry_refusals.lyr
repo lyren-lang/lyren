@@ -2,105 +2,21 @@ let env.core.bool.(false)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, size)
 
-// Verify Program mode refuses missing main, non-unit input, non-printable output or
-// failure payload, bare `fail`, an unsupported host effect or operation, and flat memory.
+// The lengths of more than 62 texts may add up to more than a word holds. The other
+// programs that Program mode refuses are the rows of program_refusals.txt.
 let run_entry_refusals : bytes -> u32 :=
   | dir -> (
-    let m := "let main : () -> ";
-    let _ := expect_entry_refusal dir "no_main"
-      "let {pub} f : u32 -> u32 :=\n  | x -> x + 1\n" "unsupported entry@0\n";
-    let _ := expect_entry_refusal dir "arg_main"
-      "let main : u32 -> u32 :=\n  | x -> x\n" "unsupported entry@4\n";
-    let _ := bad_main dir "fn_main"     "(u32 -> u32) :=\n  | () -> (| x -> x)\n";
-    let _ := bad_main dir "cell_main"   "cell u32 :=\n  | () -> cell (u32 1)\n";
-    let _ := bad_main dir "atomic_main" "atomic u32 :=\n  | () -> atomic.new (u32 1)\n";
-    let bl := "let bl := ( | bn | bc (box bl) )\nlet main : () -> bl :=\n";
-    let _  := expect_entry_refusal dir "boxed_main"
-      (append_bytes bl "  | () -> bn\n") "unsupported entry@37\n";
-    let sum := "let exit := (\n  | success\n  | failure u8\n)\n\n";
-    let e48 := "unsupported effects@48\n";
-    let _   := expect_entry_refusal dir "exit_clock"
-      (append_bytes sum "let main : () -> exit / clock :=\n  | () -> success\n") e48;
-    let _ := unknown_requests dir;
-    let _ := bad_main dir "fn_fail" "u32 / fail (u32 -> u32) :=\n  | () -> 1\n";
-    let _ := expect_entry_refusal dir "bare_fail"
-      (append_bytes m "u32 / fail :=\n  | () -> fail 7\n") "unsupported effects@4\n";
-    let list := "let nums := (\n  | nil\n  | cons (u32, nums)\n)\n\n";
-    let _    := kept_mem dir "kept_rec_sum"
-      (append_bytes (append_bytes list m)
-        "u32 / alloc, fail oom :=\n  | () -> (\n    let _ := ")
-      "cons (1, nil);\n    1\n  )\n";
-    let self := "let nums := (\n  | nil\n  | cons (u32, box nums)\n)\n\n";
-    let _    := kept_mem dir "kept_self_box"
-      (append_bytes (append_bytes self m)
-        "u32 / alloc, fail oom :=\n  | () -> (\n    let _ := cons (1, ")
-      "box nil);\n    1\n  )\n";
-    // Searching outer visits nums. A later search from nums must visit it again.
-    let outer := "let outer := (\n  | empty\n  | more (box nums)\n)\n\n";
-    let entry := "u32 / alloc, fail oom :=\n  | () -> (\n    let _ := empty;\n";
-    let head  := append_bytes (append_bytes self outer) (append_bytes m entry);
-    let _     := kept_mem dir "kept_inner_box" (append_bytes head "    let _ := ")
-      "box nil;\n    1\n  )\n";
-    let _ := kept_rec_frame dir;
-    let _ := kept_mem dir "kept_atomic"
-      (append_bytes m "u32 / sync :=\n  | () -> (\n    let c := ")
-      "atomic.new (u32 10);\n    atomic.load c acquire\n  )\n";
-    kept_holes dir m
-  )
-
-// io lets a program ask for more than next_coda lowers, as for the input. That refuses where
-// the operation is declared, and debug at a value that has no line.
-let unknown_requests : bytes -> u32 :=
-  | dir -> (
-    let pour := "let pour_input : u32 -> mut (vec u8) -> result u32 u32";
-    let row  := " / alloc, io, state\n\nlet main : () -> u32 / alloc, io, state :=\n";
-    let make := "  | () -> (\n    let p := arena 8;\n    let xs := mut (vec.empty_in p";
-    let use  := " ());\n    match pour_input 1 xs with\n      | ok n  -> n\n";
-    let head := append_bytes (append_bytes pour row) (append_bytes make use);
-    let _    := expect_entry_refusal dir "asks_input"
-      (append_bytes head "      | err n -> n\n  )\n") "unsupported expression@4\n";
-    let words := "let env.core.io.(debug)\n\nlet main : () -> u32 / log, state :=\n";
-    let shown := "  | () -> (\n    let _ := debug (cell (u32 1));\n    1\n  )\n";
-    expect_entry_refusal dir "debug_cell"
-      (append_bytes words shown) "unsupported expression@87\n"
-  )
-
-// The lengths of more than 62 texts may add up to more than a word holds.
-let kept_holes : bytes -> bytes -> u32 :=
-  | dir m -> (
-    let head := "string :=\n  | () -> (\n    let n := u32 1;\n    ";
+    let head := "let main : () -> string :=\n  | () -> (\n    let n := u32 1;\n    ";
     let text := append_bytes "\"" (append_bytes (twice "${n}" 6) "\"\n  )\n");
-    kept_mem dir "kept_holes" (append_bytes m head) text
+    let at   := append_bytes (digits (size head)) "\n";
+    expect_entry_refusal dir "kept_holes" (append_bytes head text)
+      (append_bytes "unsupported memory@" at)
   )
 
 let twice : bytes -> u32 -> bytes :=
   | s times -> match times with
     | 0 -> s
     | _ -> twice (append_bytes s s) (times - 1)
-
-// How much room a recursion may take waits for issue 3575.
-let kept_rec_frame : bytes -> u32 :=
-  | dir -> (
-    let p0     := "let rec_cell : u32 -> u32 / state, diverge :=\n";
-    let p1     := "  | n -> match n with\n    | 0 -> 0\n    | _ -> (\n";
-    let p2     := "      let c := cell n;\n      cell.get c + rec_cell (n - 1)\n";
-    let p3     := "    )\n\nlet main : () -> u32 / state, diverge :=\n";
-    let p4     := "  | () -> rec_cell 5\n";
-    let head   := append_bytes (append_bytes p0 p1) p2;
-    let source := append_bytes head (append_bytes p3 p4);
-    expect_entry_refusal dir "kept_rec_frame" source "unsupported memory@4\n"
-  )
-
-let bad_main : bytes -> bytes -> bytes -> u32 :=
-  | dir name rest -> expect_entry_refusal dir name
-    (append_bytes "let main : () -> " rest) "unsupported entry@4\n"
-
-// Library mode takes the bump heap, but Program mode refuses it because it never frees
-// and ends without a word.
-let kept_mem : bytes -> bytes -> bytes -> bytes -> u32 :=
-  | dir name head tail -> expect_entry_refusal dir name
-    (append_bytes head tail)
-    (append_bytes "unsupported memory@" (append_bytes (digits (size head)) "\n"))
 
 let expect_entry_refusal : bytes -> bytes -> bytes -> bytes -> u32 :=
   | dir name source expected -> (
