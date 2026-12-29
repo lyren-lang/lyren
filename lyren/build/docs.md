@@ -71,7 +71,8 @@ let checked_add : (u32, u32) -> checked_u32 :=
   )
 ```
 
-This entry shows `let checked_add` and `  | (a : u32, b : u32) : checked_u32`.
+This entry shows `let checked_add : (u32, u32) -> checked_u32`. Its head
+`| (a, b)` has no types, so the page leaves it out.
 Only lines that start with `|` at the indentation of the first clause begin
 a head. Deeper lines, such as the arms of a `match`, belong to a body. The
 page never shows a definition body.
