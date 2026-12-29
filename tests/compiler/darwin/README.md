@@ -282,6 +282,7 @@ end as its line says. In `bound_without_thread` the thread gets the stack of `ma
 frames overrun even the spare part. None of them compares with the end of the stack, see
 [frame.lyr](../../../coda/arch/aarch64/frame.lyr), so a frame reaches the guard page. The
 system has no room for the signal there and ends the program with SIGILL, status 132.
+The shell reports that signal with process numbers, so only the status is compared.
 Their programs get the locks of [spoiling.c](spoiling.c), which change every register that
 they may, since those of macOS leave floats and vectors alone. `hum` and
 `summed` of [crews](../coda/graph/modules/crews.coda) run with these locks too: they hold a float
