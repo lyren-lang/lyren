@@ -266,7 +266,9 @@ through stores and matches. After masks.lyr come these.
 5. [coverage.lyr](coverage.lyr) checks that the arms of a match cover their
    subject and that each is reachable.
 6. [external.lyr](external.lyr) checks an external binding's metadata
-   record, [defined_bits.lyr](defined_bits.lyr) how much of its result a routine
+   record, [profiles.lyr](profiles.lyr) the fields that a
+   [shared profile](bindings.md#shared-profiles) gives it,
+   [defined_bits.lyr](defined_bits.lyr) how much of its result a routine
    writes, [closed.lyr](closed.lyr) that its type leaves nothing open to a caller,
    and [pairs.lyr](pairs.lyr) the import against the export of a symbol.
    [target_arms.lyr](target_arms.lyr) checks a foreign function with an

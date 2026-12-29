@@ -18,9 +18,10 @@ states the types of these fields.
 
 The checker reads each word from a single-line text literal. It compares
 decoded values, so an escape can spell the same symbol as a plain letter.
-A raw literal keeps its backslashes. Multiline literals, holes and names
-remain unsupported. Any other value is a type error, as is a word that the field
-does not admit: a direction other than `export`, a symbol that
+A raw literal keeps its backslashes. A field of a
+[shared profile](#shared-profiles) reads the literal of the profile. Multiline
+literals, holes and names remain unsupported. Any other value is a type error,
+as is a word that the field does not admit: a direction other than `export`, a symbol that
 is no nonempty ASCII C identifier, a target other than `x86_64-linux-none`
 or `thumbv7m-none-eabi`, a convention other than the one of its target,
 `sysv64` or `aapcs32-base`, and a failure policy other than `infallible`,
@@ -117,6 +118,34 @@ Anywhere but as the whole body of a declaration `foreign` names nothing, a scope
 error, unless the unit declares that name itself.
 
 [ABI.CALL](../.x/tests/abi/calls/foreign.lyr) shows each rule.
+
+### Shared profiles
+
+A spread of a record that the unit declares gives a binding its fields, see
+[chapter 35](../.x/spec/35-abi.md#sharing-a-binding-profile):
+
+```lyren
+let env.core.num.(u32)
+
+let sysv := (
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible",
+)
+
+let add : u32 -> u32 -> u32 := foreign (symbol := "ly_add", ..sysv)
+```
+
+The parse filter writes `..sysv` out as `target := sysv.target` and so on, and an
+override behind it replaces its slot, see [spreads.lyr](spreads.lyr).
+[profiles.lyr](profiles.lyr) reads `sysv.target` as the literal that the record gives
+`target`, also through another profile and when the path is written by hand. So the
+rules above hold as if the binding wrote that literal, and an error points at it. A
+path into any other value is unsupported. A label that stands twice in a foreign body
+is a type error at the second one, as in a product, also where a spread gives it. The
+order and presence of the fields are checked as for written ones, so a profile with
+another order or without a field leaves the binding unsupported.
+[ABI.LINK](../.x/tests/abi/link/profiles.lyr) shows these rules.
 
 ### Arms for targets
 

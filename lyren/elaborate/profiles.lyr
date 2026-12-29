@@ -1,0 +1,85 @@
+// Shared binding profiles, chapter 35. A profile is a record that the unit declares,
+// and a spread of it in a binding writes p.x for each of its fields x, see spreads.lyr.
+// So the value of p.x is the one that the record gives x, as if the binding wrote it.
+// The checks of external.lyr read that value and report there what is wrong with it.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// How many profiles a value may pass through, so that one that names itself ends.
+let profile_depth := 8
+
+// The value of an element of a binding, without the groups around it.
+let bound_value : bytes -> bytes -> u32 -> u32 :=
+  | b e element ->
+    profile_value b e (unwrapped b (field_initializer b element)) profile_depth
+
+// The value that a path p.x stands for, or the node itself if it is no such path. A
+// path that stays reads a value that the checker does not know, see quoted.
+let profile_value : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node depth -> (
+    let receiver := first_child b node;
+    let found    := match true with
+      | _ when depth = 0 -> 0
+      | _ when opposite (node_kind b node = tree_select)   -> 0
+      | _ when opposite (node_kind b receiver = tree_name) -> 0
+      | _ -> profile_field b e receiver (next_sibling b receiver);
+    match found with
+      | 0 -> node
+      | _ -> profile_value b e (unwrapped b (field_initializer b found)) (depth - 1)
+  )
+
+// The element of the record that the unit declares under a name that gives member a
+// value, or zero.
+let profile_field : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e receiver member -> (
+    let named := declaration_named b e (denoted_name b receiver) (declaration_count e);
+    match named with
+      | 0 -> 0
+      | _ -> field_named b (record_elements b (declaration_value e (named - 1))) member
+  )
+
+// The element that initializes a field spelled as member, from element on, or zero.
+let field_named : bytes -> u32 -> u32 -> u32 :=
+  | b element member -> match element with
+    | 0 -> 0
+    | _ when names_field b element member -> element
+    | _ -> field_named b (next_sibling b element) member
+
+let names_field : bytes -> u32 -> u32 -> bool :=
+  | b element member -> (
+    let name := field_name b element;
+    match true with
+      | _ when name = 0 -> false
+      | _ when field_initializer b element = 0 -> false
+      | _                                      -> same_name b name member
+  )
+
+// Chapter 02 gives a field once. An override after a spread has replaced its slot
+// before this filter runs, see spreads.lyr, so a label that stands twice in metadata is
+// a field written twice or one that a spread gives where another stands already. The
+// checks of a product reject both, but no product type is made of metadata.
+let labels_once : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e first element -> match element with
+    | 0 -> true
+    | _ when given_before b first element (field_name b element) ->
+      0 = refuse_twice b e element
+    | _ -> labels_once b e first (next_sibling b element)
+
+let given_before : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b element last name -> match true with
+    | _ when name = 0       -> false
+    | _ when element = last -> false
+    | _ when names_field b element name -> true
+    | _ -> given_before b (next_sibling b element) last name
+
+// A spread writes its fields where its dots start, and they keep the label of the
+// profile. Then the message names it.
+let refuse_twice : bytes -> bytes -> u32 -> u32 :=
+  | b e element -> (
+    let name := field_name b element;
+    let at   := node_start b element;
+    match node_start b name = at with
+      | true  -> reject_because e reason_taken 0 rule_type at
+      | false -> reject_because e reason_spread_twice name rule_type at
+  )
