@@ -162,7 +162,9 @@ early](../.x/tests/ownership/places/empty_uses.lyr) and [other places for
 ## Loop headers
 
 In [`loop initial with`](../.x/spec/02-language.md#control-as-application)
-the initial expression runs once. Each arm matches the state. A final
+the initial expression runs once. It is everything between `loop` and
+`with`, so `loop start 0 with` starts from `start 0`
+([syntax/loops.lyr](../syntax/loops.lyr)). Each arm matches the state. A final
 `next state` transfers a new value of that type to the same loop. It may
 also end a sequence or an arm of a final match. A value leaves the loop.
 Local and declared functions named `loop` or `next` keep their meaning.

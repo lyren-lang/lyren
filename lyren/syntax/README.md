@@ -29,7 +29,7 @@ Join sources in this order with [join.sh](../../.x/join.sh). Append
 9. [groups.lyr](groups.lyr) reads groups, projections and effect rows,
    and holds the node builders, the repair count and the loop budget,
    which only a parser needs.
-10. [clauses.lyr](clauses.lyr) reads clause lists, matches and declarations.
+10. [clauses.lyr](clauses.lyr), [loops.lyr](loops.lyr): clauses, matches, loops, declarations.
 11. [output.lyr](output.lyr) holds the output buffer for trees and layouts.
 12. [observe.lyr](observe.lyr) prints a tree as an S-expression.
 13. [layout.lyr](layout.lyr) decides where each token of a source goes.
