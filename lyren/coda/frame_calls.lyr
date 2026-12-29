@@ -220,7 +220,7 @@ let fr_args_borrow_frame : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
     )
 
 let fr_arg_borrows_one : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e f arg dom -> match fr_ty_carries_borrow e f dom 0 with
+  | b e f arg dom -> match fr_ty_carries_borrow e f dom with
       | false -> false
       | true  -> (
         let inner := unwrapped b arg;
@@ -242,114 +242,32 @@ let fr_name_borrows_local : bytes -> bytes -> u32 -> bool :=
     | means_prelude -> false
     | means_nothing -> true
 
-// Whether a value of type `ty` can carry a loan, slice, or closure address. The view of a
-// text is a loan where the text goes back.
-let fr_ty_carries_borrow : bytes -> bytes -> u32 -> u32 -> bool :=
-  | e f ty depth -> (
-    let t := resolve e ty;
-    match true with
-      | _ when t = 0                 -> false
-      | _ when 12 < walk_depth depth -> true
-      | _ -> match type_kind e t with
-        | 6 when 0 < fields_of e t ->
-          fr_fields_carry_borrow e f (fields_of e t) (depth + 1)
-        | 6  -> fr_ty_carries_borrow e f (type_second e t) (depth + 1)
-        | 7  -> fr_ty_carries_borrow e f (type_first  e t) (depth + 1)
-        | 8  -> true
-        | 9  -> true
-        | 10 -> true
-        | 15 -> fr_ty_carries_borrow e f (type_first e t) (depth + 1)
-        | 18 -> texts_go_back f
-        | 27 -> fr_fields_carry_borrow e f (coda_fields_of e t) (depth + 1)
-        | 28 -> true
-        | 29 -> fr_ty_carries_borrow  e f (type_first e t) (depth + 1)
-        | 30 -> fr_vec_carries_borrow e f (type_first e t) (depth + 1)
-        | 31 -> true
-        | 33 -> fr_pair_carries_borrow e f t (depth + 1)
-        | 34 -> true
-        | 35 -> true
-        | 43 -> fr_sum_carries_borrow  e f t (depth + 1)
-        | 44 -> fr_pair_carries_borrow e f t (depth + 1)
-        | 46 -> fr_ty_carries_borrow e f (type_first e t) (depth + 1)
-        | _  -> false
-  )
-
-let fr_pair_carries_borrow : bytes -> bytes -> u32 -> u32 -> bool :=
-  | e f t depth -> match fr_ty_carries_borrow e f (type_first e t) depth with
-      | true  -> true
-      | false -> fr_ty_carries_borrow e f (type_second e t) depth
-
-let fr_fields_carry_borrow : bytes -> bytes -> u32 -> u32 -> bool :=
-  | e f field depth -> match field with
-    | 0 -> false
-    | _ -> match fr_ty_carries_borrow e f (field_type e field) depth with
-      | true  -> true
-      | false -> fr_fields_carry_borrow e f (next_field e field) depth
-
-let fr_sum_carries_borrow : bytes -> bytes -> u32 -> u32 -> bool :=
-  | e f t depth -> (
-    let index := type_second e t;
-    let deep  := walk_within depth index;
-    match true with
-      | _ when walks_again depth index -> false
-      | _ when family_record e index   ->
-        fr_fields_carry_borrow e f (fields_of e t) deep
-      | _ -> fr_ctors_carry_borrow e f t (first_constructor e index) deep
-  )
-
-let fr_ctors_carry_borrow : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | e f t ctor depth -> match ctor with
-    | 0 -> false
-    | _ -> (
-      let pty := coda_ctor_payload e ctor t 0;
-      match fr_ty_carries_borrow e f pty depth with
-        | true  -> true
-        | false -> fr_ctors_carry_borrow e f t
-          (later_constructor e (type_second e t) ctor) depth
-    )
-
 // Whether a function's parameters/return/failures allow a created closure to
 // escape its frame.
 let fr_fn_may_escape_cl : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
   | e f fn_ty pat_count res_ty -> match true with
-    | _ when fr_ty_has_arrow e res_ty 0 -> true
+    | _ when fr_ty_has_arrow e f res_ty -> true
     | _ when fr_fail_row_has_arrow e f 0 (load_word f eff_fn_meta_base) -> true
-    | _ -> fr_params_mut_arrow e fn_ty pat_count
+    | _ -> fr_params_mut_arrow e f fn_ty pat_count
 
 let fr_fail_row_has_arrow : bytes -> bytes -> u32 -> u32 -> bool :=
   | e f i fc -> match i < fc with
     | false -> false
-    | true  -> match fr_ty_has_arrow e (load_word f (eff_fn_row_base + i * 4)) 0 with
+    | true  -> match fr_ty_has_arrow e f (load_word f (eff_fn_row_base + i * 4)) with
       | true  -> true
       | false -> fr_fail_row_has_arrow e f (i + 1) fc
 
-let fr_params_mut_arrow : bytes -> u32 -> u32 -> bool :=
-  | e ty k -> match k with
+let fr_params_mut_arrow : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e f ty k -> match k with
     | 0 -> false
     | _ -> (
       let arrow := resolve e ty;
       match type_kind e arrow = type_arrow with
         | false -> false
-        | true  -> match fr_ty_has_mut_arrow e (type_first e arrow) 0 with
+        | true  -> match fr_ty_keeps_arrow e f (type_first e arrow) with
           | true  -> true
-          | false -> fr_params_mut_arrow e (type_second e arrow) (k - 1)
+          | false -> fr_params_mut_arrow e f (type_second e arrow) (k - 1)
     )
-
-let fr_ty_has_mut_arrow : bytes -> u32 -> u32 -> bool :=
-  | e ty depth -> (
-    let t := resolve e ty;
-    match true with
-      | _ when t = 0      -> false
-      | _ when 10 < depth -> true
-      | _ -> match type_kind e t with
-        | 1  -> false
-        | 3  -> false
-        | 4  -> false
-        | 10 -> false
-        | 18 -> false
-        | _ when coda_is_int e t -> false
-        | _                      -> fr_ty_has_arrow e t 0
-  )
 
 // Whether a captured loan or container lets the body store a closure that outlives it.
 let fr_caps_hold_arrow : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
@@ -357,70 +275,9 @@ let fr_caps_hold_arrow : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
     | false -> false
     | true  -> (
       let ty := load_word f (cl_cap_row (cs + i) + 4);
-      match fr_ty_has_mut_arrow e ty 0 with
+      match fr_ty_keeps_arrow e f ty with
         | true  -> true
         | false -> fr_caps_hold_arrow e f cs (i + 1) cc
-    )
-
-// Whether a type contains `type_arrow` anywhere (used to detect escaping closures).
-let fr_ty_has_arrow : bytes -> u32 -> u32 -> bool :=
-  | e ty depth -> (
-    let t := resolve e ty;
-    match true with
-      | _ when t = 0                 -> false
-      | _ when 12 < walk_depth depth -> true
-      | _ -> match type_kind e t with
-        | 6 when 0 < fields_of e t ->
-          fr_fields_have_arrow e (fields_of e t) (depth + 1)
-        | 6  -> fr_ty_has_arrow e (type_second e t) (depth + 1)
-        | 7  -> fr_ty_has_arrow e (type_first  e t) (depth + 1)
-        | 8  -> fr_ty_has_arrow e (type_first  e t) (depth + 1)
-        | 9  -> fr_ty_has_arrow e (type_first  e t) (depth + 1)
-        | 10 -> true
-        | 15 -> fr_ty_has_arrow      e (type_first     e t) (depth + 1)
-        | 27 -> fr_fields_have_arrow e (coda_fields_of e t) (depth + 1)
-        | 28 -> fr_ty_has_arrow      e (type_first     e t) (depth + 1)
-        | 29 -> fr_ty_has_arrow      e (type_first     e t) (depth + 1)
-        | 30 -> fr_ty_has_arrow      e (type_first     e t) (depth + 1)
-        | 33 -> fr_pair_has_arrow e t (depth + 1)
-        | 43 -> fr_sum_has_arrow  e t (depth + 1)
-        | 44 -> fr_pair_has_arrow e t (depth + 1)
-        | 46 -> fr_ty_has_arrow e (type_first e t) (depth + 1)
-        | _  -> false
-  )
-
-let fr_pair_has_arrow : bytes -> u32 -> u32 -> bool :=
-  | e t depth -> match fr_ty_has_arrow e (type_first e t) depth with
-      | true  -> true
-      | false -> fr_ty_has_arrow e (type_second e t) depth
-
-let fr_fields_have_arrow : bytes -> u32 -> u32 -> bool :=
-  | e field depth -> match field with
-    | 0 -> false
-    | _ -> match fr_ty_has_arrow e (field_type e field) depth with
-      | true  -> true
-      | false -> fr_fields_have_arrow e (next_field e field) depth
-
-let fr_sum_has_arrow : bytes -> u32 -> u32 -> bool :=
-  | e t depth -> (
-    let index := type_second e t;
-    let deep  := walk_within depth index;
-    match true with
-      | _ when walks_again depth index -> false
-      | _ when family_record e index   ->
-        fr_fields_have_arrow e (fields_of e t) deep
-      | _ -> fr_ctors_have_arrow e t (first_constructor e index) deep
-  )
-
-let fr_ctors_have_arrow : bytes -> u32 -> u32 -> u32 -> bool :=
-  | e t ctor depth -> match ctor with
-    | 0 -> false
-    | _ -> (
-      let pty := coda_ctor_payload e ctor t 0;
-      match fr_ty_has_arrow e pty depth with
-        | true  -> true
-        | false -> fr_ctors_have_arrow e t
-          (later_constructor e (type_second e t) ctor) depth
     )
 
 // Lower call arguments, evaluating the last argument first if call_piped.

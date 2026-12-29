@@ -490,7 +490,8 @@ Static literals need no `rt_str_alloc` or runtime stores. A
     table. The writer assigns those numbers only after lowering the function.
 29. [closures.lyr](closures.lyr) collects captures and lowers lambdas, first-class
     function references, partial/over-applications, and closure dispatch calls.
-    [partials.lyr](partials.lyr) has the known partial applications that can fail.
+    [partials.lyr](partials.lyr) has the known partial applications that can fail, and
+    [type_walks.lyr](type_walks.lyr) finds the types that can hold a closure or a loan.
     [captures.lyr](captures.lyr) marks the sole clause and all its descendants
     on the first local reference. Every further membership test in this scan
     takes two halfword reads. The [P2 plan](ref_plan.lyr) clears the clause

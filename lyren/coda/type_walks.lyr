@@ -1,0 +1,127 @@
+// What a value of a type can hold: a closure that may outlive the frame, or any address of
+// something in the frame. A walk goes through all parts of the type. The sums that it has
+// met lie on the scratch stack, so it ends where it comes back to one with the same
+// arguments, whose parts it looks at already.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let fr_walk_sum_limit := 32
+
+let fr_walk_limit     := 48
+
+// Whether an input or a capture keeps a closure. A function itself keeps no other.
+let fr_ty_keeps_arrow : bytes -> bytes -> u32 -> bool :=
+  | e f ty -> match type_kind e (resolve e ty) = type_arrow with
+    | true  -> false
+    | false -> fr_ty_has_arrow e f ty
+
+// Whether a type contains `type_arrow` anywhere (used to detect escaping closures).
+let fr_ty_has_arrow : bytes -> bytes -> u32 -> bool :=
+  | e f ty -> fr_walk_type e f ty false
+
+// Whether a value of type `ty` can carry a loan, slice, or closure address. The view of a
+// text is a loan where the text goes back.
+let fr_ty_carries_borrow : bytes -> bytes -> u32 -> bool :=
+  | e f ty -> fr_walk_type e f ty true
+
+let fr_walk_type : bytes -> bytes -> u32 -> bool -> bool :=
+  | e f ty loans -> (
+    let base  := load_word f ir_scratch_top_off;
+    let found := fr_type_holds e f ty loans base 0;
+    let _     := store_word f ir_scratch_top_off base;
+    found
+  )
+
+// A walk that takes too long says that it found something, which is always safe.
+let fr_type_holds : bytes -> bytes -> u32 -> bool -> u32 -> u32 -> bool :=
+  | e f ty loans base depth -> (
+    let t    := resolve e ty;
+    let deep := depth + 1;
+    match true with
+      | _ when t = 0                 -> false
+      | _ when fr_walk_limit < depth -> true
+      | _ -> match type_kind e t with
+        | 6 when 0 < fields_of e t ->
+          fr_fields_hold e f (fields_of e t) loans base deep
+        | 6  -> fr_type_holds e f (type_second e t) loans base deep
+        | 7  -> fr_type_holds e f (type_first  e t) loans base deep
+        | 8  -> fr_loan_holds e f (type_first  e t) loans base deep
+        | 9  -> fr_loan_holds e f (type_first  e t) loans base deep
+        | 10 -> true
+        | 15 -> fr_type_holds e f (type_first e t) loans base deep
+        | 18 -> match loans with
+          | true  -> texts_go_back f
+          | false -> false
+        | 27 -> fr_fields_hold e f (coda_fields_of e t) loans base deep
+        | 28 -> fr_loan_holds  e f (type_first     e t) loans base deep
+        | 29 -> fr_type_holds  e f (type_first     e t) loans base deep
+        // A vec has the address of its provider, whose counter is in the frame only if
+        // the function made an arena.
+        | 30 -> match load_word f fr_own_arena_off with
+          | 0 -> fr_type_holds e f (type_first e t) loans base deep
+          | _ -> fr_loan_holds e f (type_first e t) loans base deep
+        | 31 -> loans
+        | 33 -> fr_both_hold e f t loans base deep
+        | 34 -> loans
+        | 35 -> loans
+        | 43 -> fr_sum_holds e f t loans base deep
+        | 44 -> fr_both_hold e f t loans base deep
+        | 46 -> fr_type_holds e f (type_first e t) loans base deep
+        | _  -> false
+  )
+
+let fr_loan_holds : bytes -> bytes -> u32 -> bool -> u32 -> u32 -> bool :=
+  | e f ty loans base depth -> match loans with
+    | true  -> true
+    | false -> fr_type_holds e f ty loans base depth
+
+let fr_both_hold : bytes -> bytes -> u32 -> bool -> u32 -> u32 -> bool :=
+  | e f t loans base depth ->
+    match fr_type_holds e f (type_first e t) loans base depth with
+      | true  -> true
+      | false -> fr_type_holds e f (type_second e t) loans base depth
+
+let fr_fields_hold : bytes -> bytes -> u32 -> bool -> u32 -> u32 -> bool :=
+  | e f field loans base depth -> match field with
+    | 0 -> false
+    | _ -> match fr_type_holds e f (field_type e field) loans base depth with
+      | true  -> true
+      | false -> fr_fields_hold e f (next_field e field) loans base depth
+
+let fr_sum_holds : bytes -> bytes -> u32 -> bool -> u32 -> u32 -> bool :=
+  | e f t loans base depth -> (
+    let top := load_word f ir_scratch_top_off;
+    match true with
+      | _ when fr_walk_met e f t base top         -> false
+      | _ when fr_walk_sum_limit < top - base + 1 -> true
+      | _ -> (
+        let index := type_second e t;
+        let _     := store_word f (fr_walk_row top) t;
+        let _     := store_word f ir_scratch_top_off (top + 1);
+        match family_record e index with
+          | true  -> fr_fields_hold e f (fields_of e t) loans base depth
+          | false -> fr_ctors_hold e f t (first_constructor e index) loans base depth
+      )
+  )
+
+let fr_ctors_hold : bytes -> bytes -> u32 -> u32 -> bool -> u32 -> u32 -> bool :=
+  | e f t ctor loans base depth -> match ctor with
+    | 0 -> false
+    | _ -> (
+      let payload := coda_ctor_payload e ctor t 0;
+      match fr_type_holds e f payload loans base depth with
+        | true  -> true
+        | false -> fr_ctors_hold e f t (later_constructor e (type_second e t) ctor)
+          loans base depth
+    )
+
+let fr_walk_met : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | e f t from to -> match from < to with
+    | false -> false
+    | true  -> match inst_same_type e (load_word f (fr_walk_row from)) t with
+      | true  -> true
+      | false -> fr_walk_met e f t (from + 1) to
+
+let fr_walk_row : u32 -> u32 :=
+  | i -> ir_scratch_base + i * 8
