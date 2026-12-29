@@ -63,6 +63,9 @@ The caller evaluates the initial state once. The part takes the outer
 words its arms use, followed by the state. A value returns to the caller.
 `next` evaluates the new state, drops what the arm still owns and calls
 the same part in tail position. It passes the outer words unchanged.
+That call is the last word of the arm. An arena that the arm opened is
+closed before it and [not once more](../.x/tests/ownership/places/iteration_arenas.lyr)
+where its scope ends.
 A nested loop has its own part and its own boundary for drops.
 
 An outer mutable place keeps its cell even when the arm moves its box.
