@@ -4,8 +4,6 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, put)
 
-let fr_fn_limit   := 4096
-
 let fr_edge_limit := 16384
 
 // Initialize module-level frame and call-graph tables. Row 0 of the functions is
@@ -29,6 +27,7 @@ let fr_reset_module : bytes -> u32 -> u32 :=
     let _ := store_word f fr_files_off       0;
     let _ := fr_zero_words f fr_place_room_off 0 (1 + elaborate_declaration_limit);
     let _ := store_word f fr_scope_off 0;
+    let _ := fr_zero_words f fd_cur_off 0 2;
     let _ := fr_zero_words f (fr_fn_row 0) 0 6;
     store_word f (fr_fn_row 0) fr_any_ref_id
   )
@@ -151,6 +150,7 @@ let fr_record_func : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | false -> exhausted e limit_steps at
       | true  -> (
         let row := fr_fn_row idx;
+        let _   := fd_take_measure f idx;
         let _   := store_word f row fn_id;
         let _   := store_word f (row + 4)  frame_size;
         let _   := store_word f (row + 8)  stage;
@@ -170,7 +170,8 @@ let fr_scan_ir_blocks : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       let brow := ir_blk_row blk;
       let _    := fr_scan_ir_insts e f src_idx (load_word f (brow + 12));
       let _    := match load_word f (brow + 20) with
-        | 4 -> fr_add_cg_edge e f src_idx (load_word f (brow + 24)) 1
+        | 4 -> fr_add_cg_edge e f src_idx (load_word f (brow + 24))
+          (fd_edge_word f src_idx (load_word f (brow + 28)) (load_word f (brow + 32)) 1)
         | 6 -> fr_add_cg_edge e f src_idx fr_any_ref_id 1
         | _ -> 0;
       fr_scan_ir_blocks e f src_idx (k + 1) count
@@ -183,7 +184,8 @@ let fr_scan_ir_insts : bytes -> bytes -> u32 -> u32 -> u32 :=
       let row  := ir_inst_row idx;
       let next := load_word f row;
       let _    := match load_word f (row + 4) with
-        | 23 -> fr_add_cg_edge e f src_idx (load_word f (row + 8)) 0
+        | 23 -> fr_add_cg_edge e f src_idx (load_word f (row + 8))
+          (fd_edge_word f src_idx (load_word f (row + 12)) (load_word f (row + 16)) 0)
         | 52 -> fr_add_cg_edge e f 0 (load_word f (row + 8)) 1
         | 53 -> fr_add_cg_edge e f src_idx fr_any_ref_id 0
         | _  -> 0;
@@ -209,7 +211,7 @@ let fr_add_cg_edge : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   )
 
 // Compute module `"room"`, `"memory"` pages, and request heap bounds from the
-// call graph. In Program mode, refuses non-tail recursive cycles cleanly.
+// call graph. A cycle without a static bound can request a checked retry.
 let fr_compute_room : bytes -> bytes -> bytes -> bool -> u32 :=
   | e o f prog -> (
     let _ := match load_word f fr_any_frame_off with
@@ -383,12 +385,17 @@ let fr_close_scc : bytes -> bytes -> u32 -> u32 -> bool -> fr_graph -> (bool, u3
     let _ := match graph with
       | fr_decl_graph -> fr_finish_decls f base sp nt_in
       | fr_wire_graph refuse -> (
-        let _ := match grows with
-          | false -> 0
-          | true  -> match refuse with
-            | true  -> fr_refuse_cycle e f (load_word f (fr_fn_row root + 12))
-            | false -> 0;
-        fr_finish_scc e f base sp (fr_scc_room f base sp 0)
+        let alone := fr_scc_room f base sp 0;
+        let deep  := match true with
+          | _ when opposite grows -> 0
+          | _ when fd_enabled f   -> fd_scc_room f base sp alone
+          | _                     -> 0;
+        let _ := match true with
+          | _ when opposite grows  -> 0
+          | _ when opposite refuse -> 0
+          | _ when 0 < deep        -> 0
+          | _ -> fr_refuse_cycle e f (load_word f (fr_fn_row root + 12));
+        fr_finish_scc e f base sp (larger alone deep)
       );
     let nt_ok := match has_nt with
       | true  -> true
@@ -454,7 +461,7 @@ let fr_edges_have_intra_nt : bytes -> u32 -> bool :=
     )
 
 let fr_edge_is_intra_nt : bytes -> u32 -> bool :=
-  | f erow -> match load_word f (erow + 8) with
+  | f erow -> match load_word f (erow + 8) % 2 with
     | 0 -> (
       let v := load_word f (erow + 4);
       match v < fr_fn_limit with
@@ -494,7 +501,7 @@ let fr_edge_room_need : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when fr_dfs_get f v 8 = 2 -> best
       | _ -> (
         let vr := load_word f (fr_fn_row v + 20);
-        match load_word f (erow + 8) with
+        match load_word f (erow + 8) % 2 with
           | 0 -> larger best (nf + vr)
           | _ -> larger best vr
       )

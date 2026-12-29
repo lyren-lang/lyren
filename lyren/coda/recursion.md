@@ -9,7 +9,8 @@ run. This page says what a [program](README.md) does then. The code is in
 | --- | --- | --- |
 | No frame anywhere | A module without a room | [`Out of stack`](../../coda/system/README.md#how-a-program-ends), status 2 |
 | Frames, and only tail calls in cycles | A module whose room is known | Cannot happen |
-| Frames, and a cycle with a call that waits | `unsupported recursion@<offset>`. With an `R` behind the request it gets a module | `Not completed: the call stack is full`, status 3 |
+| Frames, and all waiting cycles have a [fixed bound](depth.md) | A native module with a fixed reservation | No retry needed |
+| Frames, and an unbounded or unrecognized waiting cycle | `unsupported recursion@<offset>`. With an `R` behind the request it gets a module | `Not completed: the call stack is full`, status 3 |
 
 Only the graph of all calls shows whether a unit has frames and such a cycle, and then all
 functions are written. By default `lyr build` asks a second time, with the `R`. A unit that `P`
@@ -118,6 +119,6 @@ that asks, and what is left must have no cycle with a call that waits. Otherwise
 
 The language wants more than this. A growth without a bound has to be
 [`fail stack_full` in the row](../.x/spec/31-cost.md#depth-and-effects), which a caller can
-handle, and a proved bound needs no question. No checker finds either one yet, so the program
-ends here, as with the other two ways. Issue
+handle, and a proved bound needs no question. The lowering recognizes [some fixed bounds](depth.md). A checked retry still
+ends the program on exhaustion. Issue
 [#3575](https://github.com/lyren-lang/lyren/issues/3575) has the decision.
