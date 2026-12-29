@@ -41,3 +41,20 @@ instructions and of cycles:
 
 Few cycles go with them, since the processor did both beside the next operation. What an
 operation waits for are the moves between the integer registers and the others.
+
+## Recursions with a bound · 2026-12-29
+
+`permute`, `queens` and `towers` call themselves in a program with frames, which
+[next_coda](../../lyren/coda/README.md) refused, so the generator compiled them. Their
+proofs now bound the calls that nest, and `towers` got one for its disks. One run on
+x86-64 under WSL2, in millions of instructions, and the median time of 50 runs of the whole
+process in milliseconds:
+
+| Program | Before | After | | Before | After |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `permute` | 678.8 | 344.9 | −49 % | 75.1 | 32.0 |
+| `queens` | 370.0 | 161.3 | −56 % | 44.8 | 23.5 |
+| `towers` | 530.5 | 330.0 | −38 % | 57.8 | 27.9 |
+
+Each call of the cycle still asks for its 64 bytes of room, which the bound makes
+certain. Without the question a call would take three instructions less.
