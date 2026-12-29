@@ -1,0 +1,252 @@
+// What a debugger sees of a unit and of a run that request B stopped. Request W reads a
+// tree alone and prints where each point in it starts and ends, one a line, so a debugger
+// can tell which lines have one. Request B prints what the program wrote so far as P does,
+// a NUL, and then these rows, whose parts stand apart by a TAB:
+//
+//   stop COUNT CALLS   the points that ran and the calls around the last of them
+//   frame PLACE NAME   for each call from the innermost out, its point and the
+//                      declaration with that place, or ? for none
+//   local NAME VALUE   for each name that the frame above it sees, a capture first
+//
+// A name that a later one hides has no row. A value that no output shows is unavailable,
+// with a reason if there is one. A run that ended before it stopped prints what P does.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+let env.s0.mem.(bytes)
+
+let request_points := 87
+
+// The walk is that of the run: a body or an element runs through reach in watch.lyr. A
+// point comes before those inside it. A future runs what it is given as a body, unless
+// the name is a local's, and so does a unit without a main the value of its target.
+let print_points : bytes -> u32 -> u32 :=
+  | b node -> (
+    let first := first_child b node;
+    let parts := match node_kind b node with
+      | 7 when word_code b first = word_future -> point_at (next_sibling b first)
+      | 10 -> point_each node
+      | 13 -> point_at (clause_body b node)
+      | 18 when target_name b first -> point_at (last_part   b first)
+      | _                           -> point_none;
+    print_parts b first parts
+  )
+
+let last_part : bytes -> u32 -> u32 :=
+  | b part -> match next_sibling b part with
+    | 0     -> part
+    | later -> last_part b later
+
+// Which of the parts of a node are points: the elements of this sequence, this body or
+// none.
+let point_parts := (
+  | point_each u32
+  | point_at   u32
+  | point_none
+)
+
+let print_parts : bytes -> u32 -> point_parts -> u32 :=
+  | b part parts -> match part with
+    | 0 -> 0
+    | _ -> (
+      let _ := match parts with
+        | point_each sequence -> match counts b sequence part with
+          | true  -> print_point b part
+          | false -> 0
+        | point_at body -> match part = body with
+          | true  -> print_point b part
+          | false -> 0
+        | point_none    -> 0;
+      let _ := print_points b part;
+      print_parts b (next_sibling b part) parts
+    )
+
+let print_point : bytes -> u32 -> u32 :=
+  | b node -> match point_in b node with
+    | 0     -> 0
+    | point -> (
+      let _ := print_decimal (node_start b point);
+      let _ := write 32;
+      let _ := print_decimal (node_end b point);
+      write 10
+    )
+
+// The bindings end the trace of request B. The registers before them give their count.
+let read_bindings : bytes -> bool :=
+  | v -> match run_binding_limit < run_binding_count v with
+    | true  -> false
+    | false -> (
+      let (start, stop) := binding_region v;
+      match short_region v start stop with
+        | true  -> false
+        | false -> read 0 = 4294967295
+    )
+
+// The part of the observer's work that the frames take. What the program wrote has the
+// same room at each stop and at its end, so a debugger can show the rest alone.
+let frames_work := 1500000
+
+let print_stopped : bytes -> bytes -> bytes -> u32 :=
+  | b v out -> (
+    let table   := load_word v run_stop;
+    let _       := store_word v 24 (load_word v 24 + frames_work);
+    let stopped := match table with
+      | 0 -> false
+      | _ -> load_word v (table + stop_told) = 1;
+    match stopped with
+      | false -> print_program b v out
+      | true  -> (
+        let _     := print_logs b v out 0;
+        let _     := write 0;
+        let _     := store_word v 24 (load_word v 24 - frames_work);
+        let calls := load_word v (table + stop_calls);
+        let _     := print_text "stop\t" 0;
+        let _     := print_decimal (load_word v (table + stop_count));
+        let _     := write 9;
+        let _     := print_decimal calls;
+        let _     := write 10;
+        let place := load_word v (table + stop_place);
+        let count := run_binding_count v;
+        print_frames b v out table calls place (load_word v 20) count (load_word v 64)
+      )
+  )
+
+// The frame of a call has the bindings from first up to end. Row 0 is no call: it has
+// what stood before main.
+let print_frames :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v out table call place first end captures -> match call with
+      | 0 -> 0
+      | _ -> (
+        let _   := print_text "frame\t" 0;
+        let _   := print_decimal place;
+        let _   := write 9;
+        let _   := print_owner b v place 0 0;
+        let _   := write 10;
+        let _   := print_captures b v out captures captures first end;
+        let _   := print_locals b v out first first end;
+        let row := stop_row table ((call - 1) % stop_limit);
+        print_frames b v out table (call - 1)
+          (load_word v (row + 8))
+          (load_word v row)
+          first
+          (load_word v (row + 4))
+      )
+
+// The name of the last declaration that starts before a place.
+let print_owner : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v place i best -> match i = run_declaration_count v with
+    | true  -> match best with
+      | 0 -> write 63
+      | _ -> print_node b v best
+    | false -> (
+      let name  := run_declaration_name v i;
+      let start := node_start b name;
+      let later := match true with
+        | _ when place < start -> false
+        | _ when best = 0      -> true
+        | _                    -> node_start b best < start;
+      match later with
+        | true  -> print_owner b v place (i + 1) name
+        | false -> print_owner b v place (i + 1) best
+    )
+
+let print_locals : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v out first i end -> match i < end with
+    | false -> 0
+    | true  -> (
+      let name := run_binding_name v i;
+      let _    := match shown_name b v name (i + 1) end with
+        | false -> 0
+        | true  -> match run_binding_state v i with
+          | 3 -> print_local b v out name 0
+          | _ -> print_local b v out name (run_binding_value v i);
+      print_locals b v out first (i + 1) end
+    )
+
+// The newest capture comes first in the chain. It hides an older one of its name.
+let print_captures : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v out newest capture first end -> match capture with
+    | 0 -> 0
+    | _ -> (
+      let name := value_first v capture;
+      let _    := match shown_name b v name first end with
+        | false -> 0
+        | true  -> match captured_later b v name newest capture with
+          | true  -> 0
+          | false -> print_local b v out name (value_second v capture);
+      print_captures b v out newest (value_third v capture) first end
+    )
+
+let captured_later : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b v name i capture -> match true with
+    | _ when i = capture -> false
+    | _ when spelled_same b name (value_first v i) -> true
+    | _ -> captured_later b v name (value_third v i) capture
+
+// Whether a binding has a written name that none of those from i on hides.
+let shown_name : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b v name i end -> match true with
+    | _ when name = 0 -> false
+    | _ when opposite (node_kind b name = tree_name) -> false
+    | _ when wildcard b name -> false
+    | _ when spans_source b (node_start b name) (node_end b name) -> false
+    | _ -> hidden_from b v name i end |> opposite
+
+// A name that the parse filter made for an input or a cleanup, or lasting.lyr for an
+// owner, holds a space, a line break or a bracket of its source, as no written one does.
+let spans_source : bytes -> u32 -> u32 -> bool :=
+  | b i end -> match i < end with
+    | false -> false
+    | true  -> match source_byte b i with
+      | c when c < 33 -> true
+      | 40            -> true
+      | _             -> spans_source b (i + 1) end
+
+let hidden_from : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b v name i end -> match i < end with
+    | false -> false
+    | true  -> (
+      let other := run_binding_name v i;
+      let same  := match other with
+        | 0 -> false
+        | _ -> spelled_same b name other;
+      match same with
+        | true  -> true
+        | false -> hidden_from b v name (i + 1) end
+    )
+
+// A place that gave its value away has none.
+let print_local : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v out name value -> (
+    let _ := print_text "local\t" 0;
+    let _ := print_node b v name;
+    let _ := write 9;
+    let _ := match value with
+      | 0 -> print_text "unavailable: moved or empty" 0
+      | _ -> print_held b v out value;
+    write 10
+  )
+
+let print_held : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b v out value -> match value_kind v value with
+    | 19 -> print_held b v out (value_first v value)
+    | 8  -> print_text "unavailable: a function" 0
+    | 9  -> print_text "unavailable: a function" 0
+    | 10 -> print_text "unavailable: a function" 0
+    | 11 -> print_text "unavailable: a function" 0
+    | 12 -> print_text "unavailable: a future"   0
+    | 13 -> (
+      let _ := print_text "cell " 0;
+      print_payload b v out (value_first v value)
+    )
+    | 17 -> print_text "unavailable: a function" 0
+    | 35 -> (
+      let _ := print_text "vec [" 0;
+      let _ := print_elements b v out (value_first v value) 0;
+      write 93
+    )
+    | 37 -> print_text "unavailable: a task"         0
+    | 48 -> print_text "unavailable: a pointer"      0
+    | 68 -> print_text "unavailable: moved or empty" 0
+    | _  -> print_result b v out value

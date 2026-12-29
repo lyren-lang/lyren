@@ -132,8 +132,9 @@ filter, then join these files in this order.
     decode a literal, and [texts.lyr](texts.lyr) and [octet_texts.lyr](octet_texts.lyr)
     run the operations of `str` and `string.view` on the
     [bytes](texts.md#how-a-program-reads-a-text).
-36. [run.lyr](run.lyr) calls `main` and checks that nothing leaked.
-37. [main.lyr](main.lyr) is the run filter.
+36. [run.lyr](run.lyr) calls `main` and checks that nothing leaked. [watch.lyr](watch.lyr)
+    stops the run for a [debugger](stops.md).
+37. [main.lyr](main.lyr) is the run filter and [written.lyr](written.lyr) its output.
 
 For the observer, join [text.lyr](../syntax/text.lyr) and
 [fragments.lyr](../syntax/fragments.lyr) of lyren/syntax, which decode a
@@ -170,9 +171,8 @@ the run and the length of the source, four bytes each with the low one first, an
 byte for each place of the source. It is 1 if the body of a clause starts there and ran.
 The observer does not take these.
 
-A trace that ends early, goes on or counts more records than
-their tables hold prints nothing, as an unknown request does in either
-filter.
+A trace that ends early, goes on or counts more records than their tables hold prints
+nothing, as an unknown request does in either filter.
 
 ```text
 $ printf I | cat - lyren/.x/tests/guards/fallback.lyr | parse > fallback.image

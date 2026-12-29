@@ -1,0 +1,165 @@
+// Stop a run for a debugger, see stops.lyr. The run writes its trace where it stops, so
+// the observer finds every frame as it is then. Then it unwinds as at a limit, and
+// nobody sees what that drops.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(read)
+let env.s0.mem.(alloc, bytes, get, get4, put, put4, size)
+
+// Read what request B asks for in front of the tree: the first two words of the table,
+// the number of marks and the place of each, which stay in memory of their own until
+// the run starts. No unit has more points than nodes.
+let read_stop : bytes -> u32 -> (u32, u32, bytes) :=
+  | v request -> match request = request_stop with
+    | false -> (0, 0, "")
+    | true  -> (
+      let passed := read_image_word 0;
+      let depth  := read_image_word 0;
+      let count  := read_image_word 0;
+      let marks  := match syntax_node_limit < count with
+        | true  -> alloc 0
+        | false -> alloc (4 * count);
+      let _ := read_marks marks 0;
+      (passed, depth, marks)
+    )
+
+let read_marks : bytes -> u32 -> u32 :=
+  | marks i -> match i = size marks with
+    | true  -> 0
+    | false -> (
+      let _ := put4 (marks, i, read_image_word 0);
+      read_marks marks (i + 4)
+    )
+
+// A mark is a 1 in the byte that begin_body writes for a place in any other run. What
+// ran at build time wrote there too.
+let clear_marks : bytes -> u32 -> u32 :=
+  | v left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := put (v, run_begun_base + left - 1, 0);
+      clear_marks v (left - 1)
+    )
+
+let set_marks : bytes -> bytes -> u32 -> u32 :=
+  | v marks i -> match i = size marks with
+    | true  -> 0
+    | false -> (
+      let place := get4 (marks, i);
+      let _     := match place < syntax_source_limit with
+        | true  -> put (v, run_begun_base + place, 1)
+        | false -> 0;
+      set_marks v marks (i + 4)
+    )
+
+// The values at build time come before the first point. The table takes the place of
+// records of values, which the trace holds.
+let watch_run : bytes -> bytes -> u32 -> (u32, u32, bytes) -> u32 -> u32 :=
+  | b v root (passed, depth, marks) request -> match request = request_stop with
+    | false -> 0
+    | true  -> (
+      let table := load_word v 12;
+      match load_word v run_last_place + 16 < table + stop_size with
+        | true  -> exceeded v exceeded_values 0
+        | false -> (
+          let _ := clear_marks v (source_length b + 1);
+          let _ := set_marks v marks 0;
+          let _ := store_word v 12 (table + stop_size);
+          let _ := store_word v (table + stop_passed) passed;
+          let _ := store_word v (table + stop_depth)  depth;
+          let _ := store_word v (table + stop_root)   root;
+          store_word v run_stop table
+        )
+    )
+
+// Keep the frame that calls for a stop, before swap_frame. Return 1 if the run may
+// stop. A call asks for this in enter_scope_call and ends in leave_scope_call. Its body
+// then says where it stands.
+let push_call : bytes -> u32 :=
+  | v -> match load_word v run_stop with
+    | 0     -> 0
+    | table -> (
+      let calls := load_word v (table + stop_calls);
+      let row   := stop_row table (calls % stop_limit);
+      let _     := store_word v row (load_word v 20);
+      let _     := store_word v (row + 4) (load_word v 64);
+      let _     := store_word v (row + 8) (load_word v (table + stop_place));
+      let _     := store_word v (table + stop_calls) (calls + 1);
+      1
+    )
+
+let pop_call : bytes -> u32 :=
+  | v -> match load_word v run_stop with
+    | 0     -> 0
+    | table -> (
+      let calls := load_word v (table + stop_calls) - 1;
+      let row   := stop_row table (calls % stop_limit);
+      let _     := store_word v (table + stop_calls) calls;
+      store_word v (table + stop_place) (load_word v (row + 8))
+    )
+
+let stand_at : bytes -> u32 -> u32 :=
+  | v at -> match load_word v run_stop with
+    | 0     -> 0
+    | table -> store_word v (table + stop_place) at
+
+// The frame of a guard, a constant or a field, which has no body.
+let open_call : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | v floor running captures at -> (
+    let _ := push_call v;
+    let _ := stand_at v at;
+    swap_frame v floor running captures
+  )
+
+let close_call : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | v floor running captures -> (
+    let _ := pop_call v;
+    swap_frame v floor running captures
+  )
+
+// A body or an element of a sequence runs next.
+let reach : bytes -> bytes -> u32 -> u32 :=
+  | b v node -> match load_word v run_stop with
+    | 0 -> 0
+    | _ when run_halted v -> 0
+    | table -> match point_in b node with
+      | 0     -> store_word v (table + stop_place) (node_start b node)
+      | point -> (
+        let place := node_start b point;
+        let count := load_word v (table + stop_count) + 1;
+        let _     := store_word v (table + stop_count) count;
+        let _     := store_word v (table + stop_place) place;
+        match stops_here v table count place with
+          | false -> 0
+          | true  -> (
+            let _ := store_word v (table + stop_told) 1;
+            let _ := write_run b v (load_word v (table + stop_root)) request_stop;
+            exceeded v exceeded_steps place
+          )
+      )
+
+// The same for an element of a sequence. Whether the run ended before it.
+let stops_before : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b v sequence element -> match load_word v run_stop with
+    | 0 -> false
+    | _ -> (
+      let _ := match counts b sequence element with
+        | true  -> reach b v element
+        | false -> 0;
+      run_halted v
+    )
+
+let stops_here : bytes -> u32 -> u32 -> u32 -> bool :=
+  | v table count place -> match true with
+    | _ when count < load_word v (table + stop_passed) + 1 -> false
+    | _ when get (v, run_begun_base + place) = 1           -> true
+    | _ -> (
+      let calls := load_word v (table + stop_calls);
+      load_word v (table + stop_depth) < calls |> opposite
+    )
+
+// Whether the run wrote its trace already.
+let told_stop : bytes -> bool :=
+  | v -> match load_word v run_stop with
+    | 0     -> false
+    | table -> load_word v (table + stop_told) = 1
