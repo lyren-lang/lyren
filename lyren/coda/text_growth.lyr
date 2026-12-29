@@ -1,0 +1,306 @@
+// A text that starts with the last use of another one, as "${made}, ${name}". The old text
+// ends here, so its block can hold the new one. A loop that adds to a text then copies each
+// byte a few times and not once for each turn.
+//
+// The block of a text has a power of two bytes, and its length tells how many. A longer text
+// stays in the block while the length asks for one of the same size. Otherwise it gets a
+// new block of at least twice the size.
+//
+// Writing behind the old bytes is right only if nobody reads the old text later. Two things
+// say so. The entry on the stack of drops.lyr says that this function owns the text, since
+// no loan of a text moves with it. And no other use of the name can run before or behind
+// this one, so no loan was made since. text_uses looks for one in the function.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The last bit of the mask that starts with the parts of exact_ints.lyr.
+let rt_text_grow := 162
+
+// The kind of a hole of a literal, which is tree_hole in the parser.
+let text_hole := 35
+
+// How a node uses a local. text_reads is a use that leaves no loan, as the length of the
+// text. text_ends is the use in question, and text_shares that use beside another one.
+let text_unused    := 0
+
+let text_reads     := 1
+
+let text_lends     := 2
+
+let text_ends_here := 3
+
+let text_shares    := 4
+
+// Note the clause whose body follows. A body without one has no text that grows.
+let text_within : bytes -> u32 -> u32 :=
+  | f clause -> store_word f dr_clause_off clause
+
+// The entry + 1 of the text that a literal starts with, if the new text may take its
+// block, or 0. `count` tells the bytes of the literal in front of the first hole.
+let text_growing : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f hole count -> (
+    let name := unwrapped b (first_child b hole);
+    match true with
+      | _ when opposite (texts_go_back f) -> 0
+      // The steps of a function that waits may lie in more than one body.
+      | _ when st_on f   -> 0
+      | _ when 0 < count -> 0
+      | _ when load_word f dr_clause_off = 0           -> 0
+      | _ when opposite (node_kind b name = tree_name) -> 0
+      | _ -> match marked_meaning e name with
+        | means_local binder -> (
+          let slot  := dr_place_slot_of f binder;
+          let owned := text_owned_whole e f slot;
+          let whole := load_word f dr_clause_off;
+          match owned with
+            | false -> 0
+            // The body of a function value does not show what lent the text before.
+            | true  -> match text_holds_node b whole binder with
+              | false -> 0
+              | true  -> match text_uses b e whole name binder 0 = text_ends_here with
+                | true  -> slot
+                | false -> 0
+        )
+        | means_declared _   -> 0
+        | means_prelude -> 0
+        | means_nothing -> 0
+  )
+
+// Whether an entry is that of a text which this function has as a value. The text in a
+// `mut` place stays with its place.
+let text_owned_whole : bytes -> bytes -> u32 -> bool :=
+  | e f slot -> match slot with
+    | 0 -> false
+    | _ -> (
+      let row := dr_entry_row (slot - 1);
+      match true with
+        | _ when opposite (load_word f row = dr_kind_val) -> false
+        | _ when load_word f (row + 20) = 0               -> false
+        | _ -> type_kind e (resolve e (load_word f (row + 4))) = type_string
+    )
+
+// Give the block of an entry to a text of `whole` bytes, the first of which are the old ones.
+let text_emit_growth : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f slot whole at -> (
+    let row := dr_entry_row (slot - 1);
+    let old := ir_vlist_at f (load_word f (row + 12));
+    let vl  := ir_vlist_push e f old   at;
+    let _   := ir_vlist_push e f whole at;
+    let _   := text_take_room f at;
+    let _   := text_grow_needs f;
+    // The place behind the old bytes is the value after this one.
+    let made := emit_rt_call_n e f rt_text_grow vl 2 2 at;
+    let _    := dr_mark_moved e f (load_word f (row + 8)) at;
+    made
+  )
+
+// The parts that rt_text_grow calls. A part does not ask for others itself.
+let text_grow_needs : bytes -> u32 :=
+  | f -> (
+    let _ := text_need f (coda_pow2 (rt_str_alloc - 1));
+    let _ := text_need f 1024;
+    let _ := text_need f req_bit_free;
+    host_needs_part f rt_text_back
+  )
+
+// How `node` uses the local of `binder`, where `name` is the use in question. Whatever this
+// cannot order counts as if it ran at the same time.
+let text_uses : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e node name binder depth -> match true with
+    | _ when node = name -> text_ends_here
+    | _ when 96 < depth  -> text_shares
+    | _ when text_only_reads b e node name binder -> text_reads
+    | _ -> (
+      let first := first_child b node;
+      match node_kind b node with
+        | 1  -> match text_names e node binder with
+          | true  -> text_lends
+          | false -> text_unused
+        | 10 -> text_uses_steps b e first name binder depth text_unused
+        | 12 -> text_uses_function b e node  name binder depth
+        | 17 -> text_uses_match    b e first name binder depth
+        | _  -> text_uses_parts b e first name binder depth text_unused
+    )
+
+let text_names : bytes -> u32 -> u32 -> bool :=
+  | e node binder -> match marked_meaning e node with
+    | means_local found -> found = binder
+    | means_declared _  -> false
+    | means_prelude     -> false
+    | means_nothing     -> false
+
+let text_uses_parts : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e part name binder depth found -> match part with
+    | 0 -> found
+    | _ -> (
+      let more := text_uses b e part name binder (depth + 1) |> text_beside found;
+      text_uses_parts b e (next_sibling b part) name binder depth more
+    )
+
+// The steps of a block run one after the other.
+let text_uses_steps : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e step name binder depth found -> match step with
+    | 0 -> found
+    | _ -> (
+      let more := text_uses b e step name binder (depth + 1) |> text_behind_use found;
+      text_uses_steps b e (next_sibling b step) name binder depth more
+    )
+
+// A function can run more than once, so a use in it is the last one only for a text of
+// its own.
+let text_uses_function : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e node name binder depth -> (
+    let first := first_child b node;
+    let found := text_uses_parts b e first name binder depth text_unused;
+    match found = text_ends_here with
+      | false -> found
+      | true  -> match text_holds_node b node binder with
+        | true  -> text_ends_here
+        | false -> text_shares
+  )
+
+let text_holds_node : bytes -> u32 -> u32 -> bool :=
+  | b node wanted -> match true with
+    | _ when node = 0      -> false
+    | _ when node = wanted -> true
+    | _ when text_holds_node b (first_child b node) wanted -> true
+    | _ -> text_holds_node b (next_sibling b node) wanted
+
+// One arm runs, behind the subject and the guards up to its own. A guard with the use in
+// question shares the subject with the arms after it.
+let text_uses_match : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e subject name binder depth -> (
+    let arms  := first_child b (next_sibling b subject);
+    let asked := text_uses b e subject name binder (depth + 1);
+    text_uses_arms b e arms name binder depth asked text_unused
+  )
+
+// `asked` is what ran before the body of this arm, and `found` the most of all arms.
+let text_uses_arms :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e arm name binder depth asked found -> match arm with
+    | 0 -> larger asked found
+    | _ -> (
+      let guard := match coda_arm_guard b arm with
+        | 0    -> text_unused
+        | slot -> text_uses b e slot name binder (depth + 1);
+      let test := match guard = text_ends_here with
+        | true  -> text_shares
+        | false -> text_behind_use asked guard;
+      let body  := text_uses b e (clause_body b arm) name binder (depth + 1);
+      let whole := text_behind_use test body;
+      match body = text_ends_here with
+        | true  -> whole
+        | false -> text_uses_arms b e (next_sibling b arm) name binder depth test
+          (larger found whole)
+    )
+
+// Two uses of which either may run first, and two in their order.
+let text_beside : u32 -> u32 -> u32 :=
+  | found more -> match true with
+    | _ when found = text_unused -> more
+    | _ when more = text_unused  -> found
+    | _ when text_lends < found  -> text_shares
+    | _ when text_lends < more   -> text_shares
+    | _                          -> larger found more
+
+let text_behind_use : u32 -> u32 -> u32 :=
+  | found more -> match found = text_reads with
+    | true  -> larger found more
+    | false -> text_beside found more
+
+// `str.len (string.view made)` for a local, whose number keeps nothing of the text, and a
+// hole that copies it, as `${made}` or `${string.view made}`.
+let text_only_reads : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e node name binder -> match node_kind b node = text_hole with
+    | true  -> (
+      let given := unwrapped b (first_child b node);
+      match true with
+        | _ when given = name -> false
+        | _ when text_names_at b e given binder -> true
+        | _                                     -> text_views b e given binder
+    )
+    | false -> match text_member_called b e node with
+      | counts_bytes -> text_views b e
+        (unwrapped b (next_sibling b (first_child b node))) binder
+      | _            -> false
+
+// `string.view made` for a local.
+let text_views : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node binder -> match text_member_called b e node with
+    | lends_text -> text_names_at b e
+      (unwrapped b (next_sibling b (first_child b node))) binder
+    | _          -> false
+
+let text_names_at : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node binder -> match node_kind b node = tree_name with
+    | true  -> text_names e node binder
+    | false -> false
+
+// The operation on texts that a node calls.
+let text_member_called : bytes -> bytes -> u32 -> text_member :=
+  | b e node -> (
+    let head := first_child b node;
+    match true with
+      | _ when opposite (node_kind b node = tree_apply)  -> no_operation
+      | _ when opposite (node_kind b head = tree_select) -> no_operation
+      | _ -> (
+        let family := first_child b head;
+        match coda_prelude_code b e family with
+          | 7  -> text_member_of b family
+          | 27 -> text_member_of b family
+          | _  -> no_operation
+      )
+  )
+
+// rt_text_grow(text: i32, whole: i32) -> (i32, i32): a text of `whole` bytes that starts
+// with those of `text`, and the place behind them. The block of `text` holds it or is free
+// afterwards. A literal and an argument keep theirs, see rt_text_back.
+//
+// The size of a block grows at 8, 16, 32 and so on, so two lengths ask for the same one if
+// their highest bits, with 3 for the length word and at least 7, are in the same place.
+// Then the bits that differ are less than those that both have.
+let text_emit_rt_grow : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let text   := ir_begin_words e f 2 2;
+    let whole  := text + 1;
+    let joined := ir_new_block e f 0 0 0;
+    let stays  := ir_new_block e f 0 0 0;
+    let moves  := ir_new_block e f 0 0 0;
+    let four   := emit_const32 e f 4    0;
+    let count  := emit_load32  e f text 0;
+    let _      := text_when_joined e o f text joined moves;
+    let _      := ir_enter_block f joined;
+    let old    := text_room_bits e f count;
+    let new    := text_room_bits e f whole;
+    let differ := emit_binary e f op_xor old new 0;
+    let share  := emit_binary e f op_and old new 0;
+    let _      := host_when e f (emit_binary e f op_lt_u differ share 0) stays moves;
+    let _      := ir_enter_block f stays;
+    let _      := emit_store32 e f text whole 0;
+    let start  := emit_binary e f op_add text four 0;
+    let _      := text_return_two e f text (emit_binary e f op_add start count 0);
+    let _      := ir_enter_block f moves;
+    let made   := emit_rt_call_n e f rt_str_alloc (ir_vlist_push e f whole 0) 1 1 0;
+    let vl     := ir_vlist_push e f (emit_binary e f op_add made four 0) 0;
+    let _      := ir_vlist_push e f (emit_binary e f op_add text four 0) 0;
+    let _      := ir_vlist_push e f count 0;
+    let behind := emit_rt_call_n e f 11 vl 3 1 0;
+    let _      := text_emit_drop  e f text 0;
+    let _      := text_return_two e f made behind;
+    exact_add b e o f rt_text_grow
+  )
+
+let text_room_bits : bytes -> bytes -> u32 -> u32 :=
+  | e f count -> (
+    let whole := emit_binary e f op_add count (emit_const32 e f 3 0) 0;
+    emit_binary e f op_or whole (emit_const32 e f 7 0) 0
+  )
+
+let text_return_two : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f first second -> (
+    let pair := ir_vlist_push e f first  0;
+    let _    := ir_vlist_push e f second 0;
+    ir_end_return f pair 2
+  )
