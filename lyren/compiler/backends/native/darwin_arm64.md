@@ -76,7 +76,9 @@ dispatch loop. The backend needs no external code generator.
   trap on insufficient fuel. Halt, Jump and register Zero only test carry. Blocking I/O has
   no timeout.
 * Read and Write use single-byte file descriptor operations. EOF pushes
-  0xffffffff. SIGPIPE is ignored so a broken pipe takes the I/O trap.
+  0xffffffff. SIGPIPE is ignored so a broken pipe takes the I/O trap. `host_exec`
+  restores its default action for the new program and ignores it again if `execve`
+  fails.
 * Halt returns 0. Traps return 1. Only exhausted fuel has a diagnostic, one
   line on stderr such as `demo: Out of fuel after 5 billion steps` with the
   name of the process from `getprogname`. x22 holds the fuel, and only a failed charge makes it

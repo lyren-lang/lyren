@@ -99,9 +99,11 @@ waits in a read on it. If the file is a pipe, that read ends with 0 on macOS. On
 Linux it goes on with the old file until there is a byte or the end.
 
 The runtime for macOS ignores SIGPIPE, so a write to a pipe without a reader
-returns EPIPE. A program on Linux inherits from its parent what this signal does.
-By default it ends the process with its workers. If the parent ignores it, the
-write returns EPIPE too.
+returns EPIPE. It gives the signal its default action again just before `execve`,
+as Rust and Python do, so the signal ends a program that it starts. A program on
+Linux inherits from its parent what this signal does, and so does each program
+that it starts. By default it ends the process with its workers. If the parent
+ignores it, the write returns EPIPE too.
 
 ## Programs of Coda
 
