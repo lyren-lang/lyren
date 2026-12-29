@@ -1,0 +1,327 @@
+// How many calls of a recursion can nest, for the room of a program. See depth.md for
+// the supported subset of chapter 31 and the fallback for unproved cycles.
+//
+// The measure of a function is its first input of type u32 that an input in braces
+// bounds from above by a numeral, as n in {h @ 0 : n < 8}. A call inside a component
+// passes the measure of its caller as the measure of the function it calls: less a
+// numeral, or in every call that changes it more a numeral, or as it is. The checker
+// has proved the bound at each call, so no subtraction wraps and the measures along
+// the calls that nest never turn back. A tail call may pass it on as it is, since it
+// keeps no frame. Any other call may do so only into a function all of whose calls
+// inside the component change it, so each number below the largest bound has at most
+// two frames, and one where no such call exists.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+
+// The measure of the function that is being lowered, then one word per row of the graph
+// of calls: 0 without a measure, or 128 times its bound plus one more than the place of
+// its word among the words of the inputs.
+let fd_table := fd_cur_off + 4
+
+// The largest bound that counts, the largest numeral in a step, and the room that the
+// frames of one component may take together.
+let fd_bound_limit := 1048576
+
+let fd_step_limit  := 65535
+
+let fd_room_limit  := 1048576
+
+// How an argument stands to the measure of the caller.
+let fd_less := 1
+
+let fd_more := 2
+
+let fd_same := 3
+
+// Which way the calls of a component change the measure: fd_less, fd_more or, if they
+// differ or one shows nothing, fd_mixed. fd_twice more for a call that keeps a frame and
+// the measure.
+let fd_mixed := 3
+
+let fd_twice := 4
+
+// Find the measure of this function among the patterns of its clause.
+let fd_note_measure : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f index ty clause at -> match true with
+    | _ when elaborate_failed e      -> 0
+    | _ when opposite (fd_enabled f) -> 0
+    | _ when st_stops f              -> 0
+    | _ when load_word f fr_mod_frame_off + load_word f fr_any_frame_off = 0 -> 0
+    | _ -> fd_marked b e f (inst_decl_of_fn f index) ty clause at
+
+let fd_marked : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f decl ty clause at -> match true with
+    | _ when opposite (decl < elaborate_declaration_limit) -> 0
+    | _ when get (f, fr_ast_cycle_base + decl) = 0         -> 0
+    | _ -> (
+      let first := first_child b (first_child b clause);
+      let m     := fd_measure_from b e f ty first (coda_explicit_from b first) 0 at;
+      let _     := store_word f fd_cur_off m;
+      match m with
+        | 0 -> 0
+        | _ -> store_word f fr_force_off 1
+    )
+
+let fd_measure_from :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f ty first cur words at -> (
+    let arrow := resolve e ty;
+    match true with
+      | _ when cur = 0     -> 0
+      | _ when 126 < words -> 0
+      | _ when opposite (type_kind e arrow = type_arrow) -> 0
+      | _ -> (
+        let dom    := resolve e (type_first e arrow);
+        let binder := coda_param_binder b e cur;
+        let bound  := match true with
+          | _ when binder = 0 -> 0
+          | _ when opposite (dom = prim type_u32) -> 0
+          | _                                     -> fd_bound_of b e first binder;
+        match bound with
+          | 0 -> (
+            let own := match fd_one_word b e binder with
+              | true  -> 1
+              | false -> coda_flat_count e f dom at;
+            fd_measure_from b e f (type_second e arrow) first
+              (coda_next_explicit b cur) (words + own) at
+          )
+          | _ -> bound * 128 + words + 1
+      )
+  )
+
+// An input whose value the instance knows is one word, whatever its type.
+let fd_one_word : bytes -> bytes -> u32 -> bool :=
+  | b e binder -> match binder with
+    | 0 -> false
+    | _ -> 0 < coda_subst_lookup_known e binder
+
+// The numeral of the first proof among these patterns that bounds the binder from above.
+let fd_bound_of : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e pattern binder -> match pattern with
+    | 0 -> 0
+    | _ -> match fd_claim_bound b e (proof_claim b pattern) binder with
+      | 0     -> fd_bound_of b e (next_sibling b pattern) binder
+      | bound -> bound
+
+let fd_claim_bound : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e written binder -> match written with
+    | 0 -> 0
+    | _ -> (
+      let claim := claim_node b written;
+      let left  := first_child b claim;
+      match true with
+        | _ when opposite (node_kind b claim = 6)    -> 0
+        | _ when opposite (node_detail b claim = 60) -> 0
+        | _ when opposite (fd_names b e left binder) -> 0
+        | _ -> fd_numeral b (next_sibling b left)
+    )
+
+let fd_names : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e name binder -> match node_kind b name = tree_name with
+    | false -> false
+    | true  -> match marked_meaning e name with
+      | means_local found -> found = binder
+      | means_declared _  -> false
+      | means_prelude     -> false
+      | means_nothing     -> false
+
+let fd_numeral : bytes -> u32 -> u32 :=
+  | b node -> match node with
+    | 0 -> 0
+    | _ when opposite (node_kind b node = tree_number) -> 0
+    | _ -> (
+      let (ok, low, high) := coda_parse_unsigned b node;
+      match true with
+        | _ when opposite ok          -> 0
+        | _ when 0 < high             -> 0
+        | _ when fd_bound_limit < low -> 0
+        | _                           -> low
+    )
+
+// Restrict fixed bounds to the first native program request. In particular
+// R and F still ask at run time, even in a module with mixed recursion.
+let fd_enabled : bytes -> bool :=
+  | f -> match true with
+    | _ when opposite (fr_is_prog f) -> false
+    | _ when is_command f            -> false
+    | _ when sep_is_object f         -> false
+    | _                              -> load_word f fr_deep_off = 0
+
+// Give the measure to the row of the function, and forget it for the next one.
+let fd_take_measure : bytes -> u32 -> u32 :=
+  | f idx -> (
+    let _ := store_word f (fd_table + idx * 4) (load_word f fd_cur_off);
+    store_word f fd_cur_off 0
+  )
+
+// The third word of an edge: 1 for a tail call, and above that bit, for the first two
+// arguments that come from the measure of the caller, nine bits each, how it stands to
+// it and above that one more than the place of its word.
+let fd_edge_word : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | f src_idx astart acount tail -> match fd_measure f src_idx with
+    | 0 -> tail
+    | m -> (
+      let entry := load_word f ir_emit_base;
+      let own   := ir_blk_args_vstart f entry + m % 128 - 1;
+      tail + 2 * fd_slots f own astart 0 (fd_smaller acount 127) 0
+    )
+
+let fd_measure : bytes -> u32 -> u32 :=
+  | f idx -> load_word f (fd_table + idx * 4)
+
+let fd_smaller : u32 -> u32 -> u32 :=
+  | a b -> match a < b with
+    | true  -> a
+    | false -> b
+
+let fd_slots : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | f own astart j count found -> match j < count with
+    | false -> found
+    | true  -> match fd_argument f own (ir_vlist_at f (astart + j)) with
+      | 0    -> fd_slots f own astart (j + 1) count found
+      | kind -> match found with
+        | 0 -> fd_slots f own astart (j + 1) count (kind + 4 * (j + 1))
+        | _ -> found + 512 * (kind + 4 * (j + 1))
+
+// How the value of an argument stands to the measure of the caller, or 0.
+let fd_argument : bytes -> u32 -> u32 -> u32 :=
+  | f own vid -> match vid = own with
+    | true  -> fd_same
+    | false -> (
+      let row := fd_defined f vid 1 (load_word f ir_inst_count_off);
+      match row with
+        | 0 -> 0
+        | _ -> (
+          let a := load_word f (row + 8);
+          let c := load_word f (row + 12);
+          match load_word f (row + 4) with
+            | 4 when a = own -> fd_if_step f c fd_less
+            | 3 when a = own -> fd_if_step f c fd_more
+            | 3 when c = own -> fd_if_step f a fd_more
+            | _              -> 0
+        )
+    )
+
+let fd_if_step : bytes -> u32 -> u32 -> u32 :=
+  | f vid kind -> (
+    let row := fd_defined f vid 1 (load_word f ir_inst_count_off);
+    match row with
+      | 0 -> 0
+      | _ when opposite (load_word f (row + 4) = op_const32) -> 0
+      | _ when load_word f (row + 8) = 0             -> 0
+      | _ when fd_step_limit < load_word f (row + 8) -> 0
+      | _                                            -> kind
+  )
+
+// The row of the instruction that gives this value, or 0 for an input of a block.
+let fd_defined : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f vid i count -> match count < i with
+    | true  -> 0
+    | false -> (
+      let row   := ir_inst_row i;
+      let first := load_word f (row + 20);
+      match true with
+        | _ when vid < first -> fd_defined f vid (i + 1) count
+        | _ when vid < first + load_word f (row + 24) -> row
+        | _                                           -> fd_defined f vid (i + 1) count
+    )
+
+// The room of a component of a program with a call that is no tail call: that of one
+// of its frames with all it calls outside, and for each other frame that can nest the
+// largest frame. 0 if nothing shows how many nest, or if they take too much.
+let fd_scc_room : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f base sp alone -> fd_scc_walk f base sp alone 0 0 0
+
+let fd_scc_walk : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | f i sp alone bound frame way -> match i < sp with
+    | false -> fd_scc_sum alone (bound * (1 + way / fd_twice)) frame (way % fd_twice)
+    | true  -> (
+      let u    := fr_dfs_get f i 12;
+      let frow := fr_fn_row u;
+      let m    := fd_measure f u;
+      let own  := load_word f (frow + 4) + load_word f (frow + 8);
+      match m with
+        | 0 -> 0
+        | _ -> fd_scc_walk f (i + 1) sp alone (larger bound (m / 128))
+          (larger frame own) (fd_edge_ways f (load_word f (frow + 16)) way)
+    )
+
+let fd_scc_sum : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | alone frames frame way -> match true with
+    | _ when way = 0               -> 0
+    | _ when way = fd_mixed        -> 0
+    | _ when frame = 0             -> 0
+    | _ when fd_room_limit < alone -> 0
+    | _ -> match (fd_room_limit - alone) / frame < frames - 1 with
+      | true  -> 0
+      | false -> alone + (frames - 1) * frame
+
+let fd_edge_ways : bytes -> u32 -> u32 -> u32 :=
+  | f edge way -> match edge with
+    | 0 -> way
+    | _ -> (
+      let erow := fr_edge_row (edge - 1);
+      let next := match fd_inside f erow with
+        | true  -> fd_join way (fd_edge_way f erow)
+        | false -> way;
+      fd_edge_ways f (load_word f erow) next
+    )
+
+// Whether the edge ends in the component that is being closed.
+let fd_inside : bytes -> u32 -> bool :=
+  | f erow -> (
+    let v := load_word f (erow + 4);
+    match v < fr_fn_limit with
+      | false -> false
+      | true  -> fr_dfs_get f v 8 = 2
+    )
+
+let fd_edge_way : bytes -> u32 -> u32 :=
+  | f erow -> match fd_edge_kind f erow with
+    | 0    -> fd_mixed
+    | 3    -> match load_word f (erow + 8) % 2 with
+      | 1 -> 0
+      | _ -> (
+        let v := load_word f (erow + 4);
+        match fd_all_change f (load_word f (fr_fn_row v + 16)) with
+          | true  -> fd_twice
+          | false -> fd_mixed
+      )
+    | kind -> kind
+
+// How the edge changes the measure, as that of the function it calls sees it.
+let fd_edge_kind : bytes -> u32 -> u32 :=
+  | f erow -> (
+    let place := fd_measure f (load_word f (erow + 4)) % 128;
+    let slots := load_word f (erow + 8) / 2;
+    match true with
+      | _ when place = 0                 -> 0
+      | _ when (slots % 512) / 4 = place -> slots % 4
+      | _ when slots / 2048 = place      -> (slots / 512) % 4
+      | _                                -> 0
+  )
+
+let fd_all_change : bytes -> u32 -> bool :=
+  | f edge -> match edge with
+    | 0 -> true
+    | _ -> (
+      let erow := fr_edge_row (edge - 1);
+      match true with
+        | _ when opposite (fd_inside f erow)   -> fd_all_change f (load_word f erow)
+        | _ when fd_edge_kind f erow = fd_less -> fd_all_change f (load_word f erow)
+        | _ when fd_edge_kind f erow = fd_more -> fd_all_change f (load_word f erow)
+        | _                                    -> false
+    )
+
+let fd_join : u32 -> u32 -> u32 :=
+  | way next -> (
+    let a := way % fd_twice;
+    let c := next % fd_twice;
+    let d := match true with
+      | _ when c = 0 -> a
+      | _ when a = 0 -> c
+      | _ when a = c -> a
+      | _            -> fd_mixed;
+    d + fd_twice * larger (way / fd_twice) (next / fd_twice)
+  )

@@ -24,6 +24,10 @@ With leading `'P'` (Program mode), `next_coda` requires a root `main : () -> T`,
 
 Missing/non-unit entry or non-printable result/failure refuses with `unsupported entry@<offset>`; bare `fail` or unsupported effect families refuse with `unsupported effects@<offset>`. Frame-only cells/arrays/slices/`mut`/closures run directly via `enter`/`room`/`leave`; boxes/vecs use a free-list heap behind frames ([requests.lyr](requests.lyr)); literals without holes go in start data. After `P`, an optional target tag (`E` = Linux x86-64, `M` = [macOS](host.md#what-a-failed-write-reports), `I`/`J` = [WASI command](command.md)) and 1-byte page count (`1..64`; defaults: 4,096 for native heap, 1,023 for WASI, 1,007 for a core library before its host buffer) select host support (`E`/`M` enable [file/stdin reads](files.md#a-program-for-a-processor)). Programs drop recursive sums/boxes/vecs in [one loop](programs.md#drops-without-recursion) without stack (libraries never free them), have no bump heap: what would need one, such as a function that makes functions and calls itself ([`made_by_recursion`](../../tests/compiler/coda/next/program_refusals.txt)), is refused with `unsupported memory@<offset>`. They also refuse non-tail recursion beside frames (`unsupported recursion@<offset>`, retried with `R` after the target tag; [recursion.md](recursion.md)). Commands allow bump storage and retry only for cycles that retain frame bytes.
 
+Native programs have one exception to the recursion refusal. When a
+[proved depth bound](depth.md) fits the frame budget, the first request
+reserves that space without a retry.
+
 The flat 1 MiB bump heap traps silently after 262,143 one-word cells regardless of liveness; Program mode requires owner-end reclamation and [typed refusal](../.x/spec/25-placement.md#backing-storage), with only [host entry](../.x/spec/30-execution.md#program-entry) mapping failure to exit. Design docs: [programs.md](programs.md) (storage/failures/instances), [suspension.md](suspension.md) (futures/handlers/workers), [hosts.md](hosts.md) (addresses/C/targets), [coverage.md](coverage.md).
 
 ## Native calls
