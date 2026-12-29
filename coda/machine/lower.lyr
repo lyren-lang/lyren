@@ -76,6 +76,8 @@ let env.package.machine.heads
 
 let env.package.machine.framing
 
+let env.package.machine.late
+
 let env.package.system.threads
 
 // Nothing has to be decided before the first function, and all ways out are those
@@ -113,29 +115,40 @@ let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
     let count := code.blocks b at |> cells.load b;
     let room  := sizes.plan b;
     let _     := sizes.note b (cells.load b at) (room / bank.word);
+    let head  := late.head b room count reached;
     match branches.short_reach with
-      | 0 -> write_at b at room count reached to
+      | 0 -> write_at b at room head count reached to
       | _ -> (
         let _ := nearby.begin b;
-        let _ := write_at b at room count reached to;
+        let _ := write_at b at room head count reached to;
         let _ := nearby.finish b count;
-        write_at b at room count reached to
+        write_at b at room head count reached to
       )
   )
 
-let write_at : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b at room count reached to -> (
+let write_at : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at room head count reached to -> (
     let _     := charges.plan b reached;
     let list  := code.inputs b at;
     let later := framing.plan b at reached room;
     let first := match later with
       | true  -> 0
       | false -> room;
+    // Opening the whole frame later already delays every save. Only use
+    // the separate save point if the frame opens on entry.
+    let saves := match later with
+      | true  -> late.no_head
+      | false -> head;
     jumps.start_function b (cells.load b at) count to
-      |> frame.enter b first
+      |> enter b first saves
       |> arrive b 0 (cells.load b list)
-      |> blocks b room later reached 0 0
+      |> blocks b room saves later reached 0 0
   )
+
+let enter : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b room head to -> match head with
+    | _ when head = late.no_head -> frame.enter b room to
+    | _                          -> frame.enter_late b room to
 
 // Take values that a call or a return passes. Those without a register come
 // last, since their spots can be registers that others leave first.
@@ -214,8 +227,8 @@ let pass_one : bytes -> u32 -> u32 -> u32 -> u32 :=
 // A latch written early leaves one hole in the original order. Skip
 // it when choosing the next *physical* block, including at the end.
 // Both passes of a target with short branches visit the same order.
-let blocks : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b room later reached k skip to -> match k with
+let blocks : bytes -> u32 -> u32 -> bool -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b room head later reached k skip to -> match k with
     | _ when k = reached -> to
     | _ -> (
       let n := flow.nth b reached k;
@@ -230,15 +243,15 @@ let blocks : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | 0 when 0 < latch -> (
           let end   := reached - flow.order b latch;
           let after := successor b reached (end + 1);
-          tests_first b room later reached k end after to
-            |> blocks b room later reached (end + 1) 0
+          tests_first b room head later reached k end after to
+            |> blocks b room head later reached (end + 1) 0
         )
         | 0 ->
-          block b room later n follower to |> blocks b room later reached next hole
+          block b room head later n follower to |> blocks b room head later reached next hole
         | _ ->
-          block b room later n early to
-            |> block b room later early follower
-            |> blocks b room later reached next (reached - flow.order b early)
+          block b room head later n early to
+            |> block b room head later early follower
+            |> blocks b room head later reached next (reached - flow.order b early)
     )
 
 let successor : bytes -> u32 -> u32 -> u32 :=
@@ -249,34 +262,34 @@ let successor : bytes -> u32 -> u32 -> u32 :=
 // Emit the tests and latch first. Unwind each skipped interval in
 // reverse order of the tests, preserving order inside each interval.
 // The follower of the latch is the first block of the last update.
-let tests_first : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b room later reached k end after to -> (
+let tests_first : bytes -> u32 -> u32 -> bool -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b room head later reached k end after to -> (
     let n := flow.nth b reached k;
     match k with
-      | _ when k = end -> block b room later n after to
+      | _ when k = end -> block b room head later n after to
       | _ -> (
         let target := cells.load b (flow.ending b n + 10);
         let cut    := reached - flow.order b target;
         let arm    := flow.nth b reached (k + 1);
-        block b room later n target to
-          |> tests_first b room later reached cut end arm
-          |> update b room later reached (k + 1) cut after
+        block b room head later n target to
+          |> tests_first b room head later reached cut end arm
+          |> update b room head later reached (k + 1) cut after
       )
   )
 
-let update : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b room later reached k cut after to -> (
+let update : bytes -> u32 -> u32 -> bool -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b room head later reached k cut after to -> (
     let n := flow.nth b reached k;
     match k + 1 = cut with
-      | true  -> block b room later n after to
-      | false -> block b room later n (flow.nth b reached (k + 1)) to
-        |> update b room later reached (k + 1) cut after
+      | true  -> block b room head later n after to
+      | false -> block b room head later n (flow.nth b reached (k + 1)) to
+        |> update b room head later reached (k + 1) cut after
   )
 
 let no_block := 65535
 
-let block : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> u32 :=
-  | b room later n follower to -> (
+let block : bytes -> u32 -> u32 -> bool -> u32 -> u32 -> u32 -> u32 :=
+  | b room head later n follower to -> (
     let list := flow.start b n;
     let v    := flow.first_value b n + cells.load b list;
     let last := flow.ending b n;
@@ -284,10 +297,16 @@ let block : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> u32 :=
     let _ := charges.start_block b n;
     jumps.start_block b n to
       |> frame.enter b opens
+      |> save b room head n
       |> body b n (code.after_list b list) last v 0
       |> charges.finish_block b last
-      |> ending b own n last follower
+      |> ending b own (late.bare b head n) n last follower
   )
+
+let save : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b room head n to -> match n = head with
+    | true  -> frame.save b room to
+    | false -> to
 
 // What frame a block opens and what frame it leaves, see framing.lyr.
 let frame_of : bytes -> u32 -> bool -> u32 -> (u32, u32) :=
@@ -364,9 +383,9 @@ let to_function : bytes -> u32 -> u32 -> u32 -> u32 :=
 
 // The block that the code of the next one follows is known, so a jump to
 // it needs no instruction.
-let ending : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b room n at follower to -> match code.finish b at with
-    | words.return   -> pass b (at + 2) to |> frame.return b room
+let ending : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b room bare n at follower to -> match code.finish b at with
+    | words.return   -> pass b (at + 2) to |> return b room bare
     | words.jump     -> last_edge b n follower (at + 2) to
     | words.switch   -> match witness.subject_of b at with
       | forms.flags -> on_flags b n follower at to
@@ -383,13 +402,13 @@ let ending : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       )
     | words.tail     ->
       pass b (at + 4) to
-        |> frame.leave b room
+        |> leave b room bare
         |> to_function b branches.jump (cells.load b (at + 2))
     | words.trap     -> jumps.to_known b branches.jump tables.trap to
     | words.tail_ref ->
       references.hold b (at + 2) to
         |> pass b (at + 6)
-        |> frame.leave b room
+        |> leave b room bare
         |> references.jump b
     | words.endless  -> to
 
@@ -402,6 +421,17 @@ let test_one : bytes -> u32 -> u32 -> u32 -> bool :=
       | _ when cells.load b way = cells.load b (code.after_edge b way) -> false
       | at -> words.tells (code.operation b at)
     | _                                  -> false
+
+// A path that does not reach the head of late.lyr has nothing to restore.
+let return : bytes -> u32 -> bool -> u32 -> u32 :=
+  | b room bare to -> match bare with
+    | false -> frame.return b room to
+    | true  -> frame.return_late b room to
+
+let leave : bytes -> u32 -> bool -> u32 -> u32 :=
+  | b room bare to -> match bare with
+    | false -> frame.leave b room to
+    | true  -> frame.leave_late b room to
 
 let last_edge : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b from follower way to -> (

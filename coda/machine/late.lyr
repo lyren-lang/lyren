@@ -1,0 +1,199 @@
+// A function saves the registers that it has to restore when it starts. If some paths to a
+// return need none of them, the saves can wait for the head that every other path goes
+// through. Those paths are cheap then, as the leaf of a recursion often is.
+//
+// The head dominates each block that changes such a register, so it is the common
+// dominator of them. It is not the entry, and no edge comes back to it or leaves what it
+// dominates. A block that it does not dominate is light: it calls nothing, none of its
+// values has such a register and its ending does not restore them. A block that ends in a
+// trap needs nothing, since the trap skips the ends of the functions that it leaves. The
+// moves of the edge to the head come before its saves, so its inputs are light too.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.arch.bank
+
+let env.package.arch.frame
+
+let env.package.machine.tables
+
+let {pub} no_head := 65535
+
+// The head where the saves wait, or no_head.
+let {pub} head : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b room count reached -> match frame.late with
+    | false -> no_head
+    | true  -> match room with
+      | 0 -> no_head
+      | _ -> heavy b count reached 0 no_head |> chosen b count reached
+
+let chosen : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b count reached h -> match h with
+    | _ when h = no_head              -> no_head
+    | _ when h = flow.nth b reached 0 -> no_head
+    | _ -> match fits b count reached h 0 false with
+      | true  -> h
+      | false -> no_head
+
+// Whether the ending of block n restores nothing.
+let {pub} bare : bytes -> u32 -> u32 -> bool :=
+  | b h n -> match h with
+    | _ when h = no_head -> false
+    | _ -> match flow.dominates b h n with
+      | true  -> false
+      | false -> true
+
+let heavy : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b count reached k common -> match k with
+    | _ when k = reached -> common
+    | _ -> (
+      let n    := flow.nth b reached k;
+      let next := match needs_saves b count n with
+        | false -> common
+        | true  -> meet b common n;
+      heavy b count reached (k + 1) next
+    )
+
+let meet : bytes -> u32 -> u32 -> u32 :=
+  | b common n -> match common with
+    | _ when common = no_head -> n
+    | _                       -> flow.common b common n
+
+let needs_saves : bytes -> u32 -> u32 -> bool :=
+  | b count n -> match code.finish b (flow.ending b n) with
+    | words.trap -> false
+    | _ -> match light b count n with
+      | true  -> false
+      | false -> true
+
+// Each block passes, and some block that the head does not dominate returns.
+let fits : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> bool :=
+  | b count reached h k returns -> match k with
+    | _ when k = reached -> returns
+    | _ -> (
+      let n    := flow.nth b reached k;
+      let last := flow.ending b n;
+      match flow.dominates b h n with
+        | true  -> match inside b h n last with
+          | true  -> fits b count reached h (k + 1) returns
+          | false -> false
+        | false -> match code.finish b last with
+          | words.trap     -> fits b count reached h (k + 1) returns
+          | words.return   -> fits b count reached h (k + 1) true
+          | words.tail     -> fits b count reached h (k + 1) true
+          | words.tail_ref -> fits b count reached h (k + 1) true
+          | words.jump     -> fits b count reached h (k + 1) returns
+          | words.switch   -> fits b count reached h (k + 1) returns
+          | words.endless  -> fits b count reached h (k + 1) returns
+    )
+
+// A block of the region leaves no edge out of it, and the inputs of the head
+// stay out of the kept registers.
+let inside : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b h n last -> match edges_stay b h last with
+    | false -> false
+    | true  -> match n = h with
+      | false -> true
+      | true  -> match kept_from b (flow.first_value b n) (inputs b n) with
+        | true  -> false
+        | false -> true
+
+let inputs : bytes -> u32 -> u32 :=
+  | b n -> flow.start b n |> cells.load b
+
+// Every edge goes to a block that the head dominates, other than the head.
+let edges_stay : bytes -> u32 -> u32 -> bool :=
+  | b h last -> (
+    let (way, left) := code.first_edge b last;
+    stays b h way left
+  )
+
+let stays : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b h way left -> match left with
+    | 0 -> true
+    | _ -> (
+      let to := cells.load b way;
+      match to with
+        | _ when to = h -> false
+        | _ when flow.dominates b h to -> (
+          let (following, rest) := code.next_edge b way left;
+          stays b h following rest
+        )
+        | _                            -> false
+    )
+
+let light : bytes -> u32 -> u32 -> bool :=
+  | b count n -> (
+    let list  := flow.start b n;
+    let first := flow.first_value b n;
+    match kept_from b first (flow.after_values b n count - first) with
+      | true  -> false
+      | false -> quiet b (code.after_list b list) (flow.ending b n)
+  )
+
+// Whether one of so many values from v on has a register of the caller.
+let kept_from : bytes -> u32 -> u32 -> bool :=
+  | b v left -> match left with
+    | 0 -> false
+    | _ -> (
+      let spot := tables.spot b v;
+      match spot with
+        | _ when spot < bank.first_kept -> kept_from b (v + 1) (left - 1)
+        | _ when bank.last_kept < spot  -> kept_from b (v + 1) (left - 1)
+        | _                             -> true
+    )
+
+// Nothing between the two places changes the return address, see wishes.lyr.
+let quiet : bytes -> u32 -> u32 -> bool :=
+  | b at stop -> match at with
+    | _ when at = stop -> true
+    | _ -> match calls b at with
+      | true  -> false
+      | false -> quiet b (code.after b at) stop
+
+let calls : bytes -> u32 -> bool :=
+  | b at -> match code.form b at with
+    | words.calling     -> true
+    | words.calling_ref -> true
+    | words.spawning    -> true
+    | words.joining     -> true
+    | words.acting      -> code.operation b at |> words.action_of |> routine
+    | words.literal     -> false
+    | words.pair        -> false
+    | words.single      -> false
+    | words.charging    -> false
+    | words.on_floats   -> false
+    | words.referring   -> false
+    | words.atomic      -> false
+    | words.testing     -> false
+    | words.on_vectors  -> false
+    | words.formless    -> false
+
+let routine : words.action -> bool :=
+  | a -> match a with
+    | words.input     -> true
+    | words.output    -> true
+    | words.sending   -> true
+    | words.stopping  -> true
+    | words.copying   -> true
+    | words.filling   -> true
+    | words.load8     -> false
+    | words.load32    -> false
+    | words.room_left -> false
+    | words.check     -> false
+    | words.store8    -> false
+    | words.store32   -> false
+    | words.load16    -> false
+    | words.load64    -> false
+    | words.store16   -> false
+    | words.store64   -> false
+    | words.load128   -> false
+    | words.store128  -> false

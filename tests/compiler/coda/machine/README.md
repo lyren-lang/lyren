@@ -184,6 +184,7 @@ bitwise use and an immediate add. `minus` folds a shift by 33. The
 - [trap_calls.coda](../graph/modules/trap_calls.coda): [late frames](../../../../coda/arch/aarch64/README.md#calls-and-frames) before `trap` (`guard 20000` with `late_frame_unchecked`, `twice` with `late_frame_after_a_call`/`late_frame_half`, `pair` at depth 10,000 in 256 KiB / 16-byte frames with `late_frame_per_call`).
 - [framing.coda](../graph/modules/framing.coda): a self-calling function opens its frame only in blocks that [need it](../../../../coda/machine/framing.lyr) (`both` joins two light blocks, `into` passes a kept value, `hop` ends its light path with a tail call; `plain` and `back` keep the frame from the start; `kept_forgotten`, `call_forgotten`).
 - [modes.txt](modes.txt) & [entries.txt](entries.txt): corrupt `fpcr` instructions ([floats-and-vectors](../../../../coda/arch/aarch64/README.md#floats-and-vectors)) and `x19`–`x28` save/restore pairs to verify only needed registers/modes are emitted.
+- [moves.coda](../graph/modules/moves.coda): `down` stores x30 only in the block with the call, see [late.lyr](../../../../coda/machine/late.lyr); `restored_unsaved` makes the early return load x30 from a slot nobody wrote.
 
 ## Programs
 
