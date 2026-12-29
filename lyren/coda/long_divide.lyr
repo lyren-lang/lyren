@@ -1,0 +1,253 @@
+// The division of a `u128`, its numerals, and a pattern that is one. A value is two i64
+// words, see long_ints.lyr.
+//
+// The division of an `i128` is refused.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let rt_long_divide := 59
+
+// Lower a division of u128, where `divides` is that of lower_division.
+let lower_long_division :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node divides left at -> (
+    let right := next_sibling b left;
+    let known := match right with
+      | 0 -> false
+      | _ -> opposite (long_is_signed e (coda_node_type b e node));
+    match known with
+      | false -> (unsupported e missing_expression at, 0)
+      | true  -> (
+        let (first, second) := match node_detail b node = call_piped with
+          | false -> lower_long_pair b e f left right at
+          | true  -> (
+            let (divisor, dividend) := lower_long_pair b e f right left at;
+            (dividend, divisor)
+          );
+        match ir_goes_on e f with
+          | false -> (0, 0)
+          | true  -> long_divided e f divides first second at
+      )
+  )
+
+let long_divided :
+  bytes -> bytes -> u32 -> (u32, u32) -> (u32, u32) -> u32 -> (u32, u32) :=
+  | e f divides first second at -> (
+    let (a, b) := first;
+    let (c, d) := second;
+    let _ := match eff_has_handler e f (fixed_failure failure_zero_divisor) with
+      | false -> 0
+      | true  -> (
+        let some := emit_binary e f op_or c d at;
+        let good := emit_binary e f op_ne some (emit_const64 e f 0 0 at) at;
+        eff_guard_failure e f good (fixed_failure failure_zero_divisor) at
+      );
+    let args := command_pair e f a b;
+    let _    := ir_vlist_push e f c at;
+    let _    := ir_vlist_push e f d at;
+    let both := emit_rt_call_n e f rt_long_divide args 4 4 at;
+    match divides % 2 with
+      | 1 -> coda_two_i32 e f both (both + 1) at
+      | _ -> coda_two_i32 e f (both + 2) (both + 3) at
+  )
+
+let long_emit_parts : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> match host_is_needed o rt_long_divide with
+    | true  -> long_emit_divide b e o f
+    | false -> 0
+
+// rt_long_divide(dividend, divisor) -> (quotient, rest), two words each. Numbers of 64 bits
+// have an instruction. Else the divisor doubles until it is as large as the dividend, and
+// each turn back gives one bit of the quotient.
+let long_emit_divide : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let _     := ir_reset f;
+    let _     := long_push_types e f 8;
+    let _     := store_word f ir_fres_start_off 4;
+    let _     := store_word f ir_fres_count_off 4;
+    let entry := ir_new_block e f 0 4 0;
+    let _     := ir_enter_block     f entry;
+    let x     := ir_blk_args_vstart f entry;
+    let zero  := emit_const64 e f 0 0 0;
+    let small := ir_new_block e f 0 0 0;
+    let large := ir_new_block e f 0 0 0;
+    let high  := emit_binary e f op_or (x + 1) (x + 3) 0;
+    let _     := host_when e f (emit_binary e f op_eq high zero 0) small large;
+    let _     := ir_enter_block f small;
+    let one   := emit_binary e f op_div_u x (x + 2) 0;
+    let rest  := emit_binary e f op_rem_u x (x + 2) 0;
+    let _     := ir_end_return f (long_four e f (one, zero) (rest, zero)) 4;
+    let _     := ir_enter_block f large;
+    let down  := long_emit_raise e f (x, x + 1) (x + 2, x + 3) zero;
+    let _     := long_emit_lower e f down;
+    host_print b e o f rt_long_divide
+  )
+
+let long_push_types : bytes -> bytes -> u32 -> u32 :=
+  | e f n -> match n with
+    | 0 -> 0
+    | _ -> (
+      let _ := ir_push_atype e f coda_i64 0;
+      long_push_types e f (n - 1)
+    )
+
+let long_four : bytes -> bytes -> (u32, u32) -> (u32, u32) -> u32 :=
+  | e f first second -> (
+    let (a, b) := first;
+    let (c, d) := second;
+    let start := command_pair e f a b;
+    let _     := command_pair e f c d;
+    start
+  )
+
+// Double the divisor while it is below the dividend and has room for one more bit. The
+// block that this answers has the dividend, the divisor, the quotient and the number of
+// doublings.
+let long_emit_raise : bytes -> bytes -> (u32, u32) -> (u32, u32) -> u32 -> u32 :=
+  | e f dividend divisor zero -> (
+    let (c, d) := divisor;
+    let raise := long_new_block e f 3;
+    let twice := ir_new_block e f 0 0 0;
+    let down  := long_new_block e f 7;
+    let start := command_pair e f c d;
+    let _     := ir_vlist_push e f zero 0;
+    let _     := ir_end_jump f raise start 3;
+    let _     := ir_enter_block     f raise;
+    let y     := ir_blk_args_vstart f raise;
+    let below := long_is_less e f (y, y + 1) dividend false 0;
+    let least := emit_const64 e f 4294967295 4294967295 0;
+    let open  := emit_binary e f op_lt_s least (y + 1) 0;
+    let goes  := emit_binary e f op_and below open 0;
+    let args  := long_four e f dividend (y, y + 1);
+    let _     := long_four e f (zero, zero) (y + 2, y + 2);
+    let _     := ir_end_test e f goes twice 0 0 down args 7;
+    let _     := ir_enter_block f twice;
+    let (low, high) := long_doubled e f (y, y + 1);
+    let next := command_pair e f low high;
+    let more := emit_binary e f op_add (y + 2) (emit_const64 e f 1 0 0) 0;
+    let _    := ir_vlist_push e f more 0;
+    let _    := ir_end_jump f raise next 3;
+    down
+  )
+
+let long_new_block : bytes -> bytes -> u32 -> u32 :=
+  | e f n -> (
+    let types := load_word f ir_atype_count_off;
+    let _     := long_push_types e f n;
+    ir_new_block e f types n 0
+  )
+
+let long_doubled : bytes -> bytes -> (u32, u32) -> (u32, u32) :=
+  | e f value -> (
+    let (low, high) := value;
+    let one  := emit_const64 e f 1 0 0;
+    let top  := emit_binary e f op_shr_u low (emit_const64 e f 63 0 0) 0;
+    let left := emit_binary e f op_shl high one 0;
+    (emit_binary e f op_shl low one 0, emit_binary e f op_or left top 0)
+  )
+
+// Take the divisor from the rest where it fits, which is one more bit of the quotient.
+let long_emit_lower : bytes -> bytes -> u32 -> u32 :=
+  | e f down -> (
+    let _     := ir_enter_block     f down;
+    let r     := ir_blk_args_vstart f down;
+    let below := long_is_less e f (r, r + 1) (r + 2, r + 3) false 0;
+    let bit   := emit_unary e f op_extend_u (emit_bool_not e f below 0) 0;
+    let mask  := emit_binary e f op_sub (emit_const64 e f 0 0 0) bit 0;
+    let low   := emit_binary e f op_and (r + 2) mask 0;
+    let high  := emit_binary e f op_and (r + 3) mask 0;
+    let rest  := long_rest e f (r, r + 1) (low, high) 0;
+    let (even, above) := long_doubled e f (r + 4, r + 5);
+    let found := (emit_binary e f op_or even bit 0, above);
+    let next  := ir_new_block e f 0 0 0;
+    let done  := ir_new_block e f 0 0 0;
+    let zero  := emit_const64 e f 0 0 0;
+    let _     := host_when e f (emit_binary e f op_eq (r + 6) zero 0) done next;
+    let _     := ir_enter_block f next;
+    let half  := long_halved e f (r + 2, r + 3);
+    let less  := emit_binary e f op_sub (r + 6) (emit_const64 e f 1 0 0) 0;
+    let args  := long_four e f rest half;
+    let _     := long_four e f found (less, less);
+    let _     := ir_end_jump f down args 7;
+    let _     := ir_enter_block f done;
+    ir_end_return f (long_four e f found rest) 4
+  )
+
+let long_halved : bytes -> bytes -> (u32, u32) -> (u32, u32) :=
+  | e f value -> (
+    let (low, high) := value;
+    let one   := emit_const64 e f 1 0 0;
+    let sign  := emit_binary e f op_shl high (emit_const64 e f 63 0 0) 0;
+    let right := emit_binary e f op_shr_u low one 0;
+    (emit_binary e f op_or right sign 0, emit_binary e f op_shr_u high one 0)
+  )
+
+// Whether the two words from vstart on are those of the numeral.
+let long_test_numeral :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node ty vstart at -> (
+    let (vs, _) := lower_number b e f node ty at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let given := (ir_vlist_at f vstart, ir_vlist_at f (vstart + 1));
+        let known := (ir_vlist_at f vs,     ir_vlist_at f (vs     + 1));
+        let (low, high) := long_halves e f op_eq given known at;
+        (emit_binary e f op_and low high at, 2)
+      )
+  )
+
+// The four words of a numeral, the lowest one first.
+let long_numeral : bytes -> u32 -> (bool, (u32, u32, u32, u32)) :=
+  | b node -> (
+    let (ok, words) := long_parse b (unsigned_number b node);
+    let (w0, w1, w2, w3) := words;
+    let turned := match node_kind b node = tree_prefix with
+      | false -> words
+      | true  -> (
+        let (n0, n1) := coda_negate64 w0 w1;
+        let (n2, n3) := match w0 with
+          | 0 when w1 = 0 -> coda_negate64 w2 w3
+          | _             -> (4294967295 - w2, 4294967295 - w3);
+        (n0, n1, n2, n3)
+      );
+    (ok, turned)
+  )
+
+let long_parse : bytes -> u32 -> (bool, (u32, u32, u32, u32)) :=
+  | b number -> (
+    let start := node_start b number;
+    let stop  := node_end   b number;
+    let none  := (0, 0, 0, 0);
+    match 128 < number_size b number with
+      | true  -> (false, none)
+      | false -> match numeral_base b start stop with
+        | 10   -> long_number b start stop 10 none
+        | base -> long_number b (start + 2) stop base none
+  )
+
+let long_number :
+  bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) -> (bool, (u32, u32, u32, u32)) :=
+  | b i stop base words -> match i < stop with
+    | false -> (true, words)
+    | true  -> match source_byte b i with
+      | 95 -> long_number b (i + 1) stop base words
+      | c  -> match coda_digit_in_base c base with
+        | 255   -> (false, words)
+        | digit -> (
+          let (w0, w1, w2, w3) := words;
+          let (n0, c0) := long_step w0 base digit;
+          let (n1, c1) := long_step w1 base c0;
+          let (n2, c2) := long_step w2 base c1;
+          let (n3, _)  := long_step w3 base c2;
+          long_number b (i + 1) stop base (n0, n1, n2, n3)
+        )
+
+// A word times the base plus a carry, and the next carry.
+let long_step : u32 -> u32 -> u32 -> (u32, u32) :=
+  | word base carry -> (
+    let low  := word % 65536 * base + carry;
+    let high := word / 65536 * base + low / 65536;
+    (low % 65536 + high % 65536 * 65536, high / 65536)
+  )

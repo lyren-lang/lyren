@@ -238,6 +238,7 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
    [payload_programs.txt](payload_programs.txt),
    [payload_path_programs.txt](payload_path_programs.txt),
    [vec_programs.txt](vec_programs.txt),
+   [long_programs.txt](long_programs.txt),
    [clause_programs.txt](clause_programs.txt) and
    [exchange_programs.txt](exchange_programs.txt) runs through
    `next_coda` Program mode (`P`), `//coda/graph:verify`, `//coda/graph:optimize` (`all`),
@@ -340,6 +341,9 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
    also behind a pipe, and fails in one. `parts_turns` cuts vecs whose items own a
    box or a vec. Its 20,000 turns in one page notice an item that is not dropped,
    and one that is dropped though it stays.
+   [long_programs.txt](long_programs.txt) divides numbers of 128 bits. `long_quotients`
+   has divisors of one word and of two on both sides of a number, and `long_numbers`
+   numerals and patterns that take more than 64 bits.
    [clause_programs.txt](clause_programs.txt) has functions with several clauses whose
    inputs are loans. A guard makes the first of these the subject of a match. Clauses
    write through the place in `clause_places`, `clause_literals` and `clause_uses`, and

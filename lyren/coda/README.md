@@ -177,6 +177,7 @@ A constant of another type, as a record with an array, is made again at each loa
 | `i1`..`i32` | `i32`, sign-extended in high bits |
 | `u33`..`u64` | `i64`, zero-extended in high bits |
 | `i33`..`i64` | `i64`, sign-extended in high bits |
+| `u128`, `i128` | Two `i64`, the low half first. The division of an `i128` and the checked operations of both refuse |
 | `f32`, `f64` (strict `float 32`, `float 64`; literals, `+`, `-`, `*`, `/`, `<`, `>`, `<=`, `>=`, `f32.round` and `f64.round` on supported integers, `ieee.equal`, `bits.equal`, `bits.{u32,u64,f32,f64}`) | Coda [F1](../../coda/graph/floats.md) `f32` and `f64` (`const`, `fadd`/`fsub`/`fmul`/`fdiv`, `feq`/`flt`/`fle`, `from_u`/`from_s`, `bits`/`from_bits`); flat-memory loads/stores round-trip through `bits`/`from_bits`; Program mode formats finite, subnormal, `-0`, `inf`, `-inf`, and `nan` values matching `lyr exec`. `float 16`, `float 128`, `fast f32`/`fast f64`, and `fma` refuse cleanly |
 | `simd t n` for the integers of 8 to 64 bits, `f32` and `f64`, masks, all operations but `simd.count_true` | As many `v128` as the lanes fill, with the [vector forms](../../coda/graph/vectors.md) of Coda, see [below](#vectors-of-lanes) |
 | Flat tuples and labeled products `(a, b)`, `(x := a, y := b)` | Concatenated words (multiple inputs/results) |
@@ -462,8 +463,9 @@ Static literals need no `rt_str_alloc` or runtime stores. A
     lowers the [tests for a processor](#features-of-the-processor).
 22. [ops.lyr](ops.lyr) lowers arithmetic, bitwise, shift (with guards), division,
     comparison, logical and checked conversion operations. [products.lyr](products.lyr) has
-    the upper half of a product and the division by a power of two, and
-    [long_ints.lyr](long_ints.lyr) has `u128` and `i128`.
+    the upper half of a product and the division by a power of two,
+    [long_ints.lyr](long_ints.lyr) `u128` and `i128`, and [long_divide.lyr](long_divide.lyr)
+    the division of a `u128`.
 23. [bounded.lyr](bounded.lyr) lowers `checked`/`overflowing`/`saturating` arithmetic
     and plain-literal `log "..."`, whose text [spelled.lyr](spelled.lyr) spells.
 24. [adts.lyr](adts.lyr) lowers zero fillers, options, results, sums, records
