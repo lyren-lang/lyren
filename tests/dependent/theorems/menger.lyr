@@ -1,0 +1,577 @@
+let env.core.(
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+
+// The theorem of Menger: the greatest number of walks from a to b that share no number
+// is the size of a least set that meets each walk from a to b. An edge of r has one
+// direction. Whoever gets both can check that no set is smaller and that there are no
+// more walks. konig.lyr has the graphs with two sides, and sets.lyr the counts.
+//
+// The proof gives each number a place on both sides. A greatest matching of them leads
+// from number to number, so it is a set of walks. A least cover becomes the set.
+//
+// A walk of l steps along numbers below n, where row i of r has those next to i.
+let walk : rows -> nat -> nat -> (nat -> nat) -> type 0 :=
+  | r n l p -> (
+    ∀ (t : nat) -> t ≤ l -> p t < n,
+    ∀ (t : nat) -> t < l -> is_on (r (p t) (p (t + 1))),
+  )
+
+// Each walk from a to b meets c.
+let separates :
+  rows -> nat -> (nat -> flag) -> (nat -> flag) -> (nat -> flag) -> type 0 :=
+  | r n a b c ->
+    ∀ (
+      p : nat -> nat
+    ) (
+      l : nat
+    ) -> walk r n l p -> is_on (
+      a (p 0)
+    ) -> is_on (b (p l)) -> (t : nat, t ≤ l, is_on (c (p t)))
+
+// Each i of s below m has a walk p i of l i steps from a to b. No number is on two of
+// them, or twice on one.
+let linked :
+  rows -> nat -> nat -> (nat -> flag) -> (nat -> flag) -> (nat -> flag) ->
+    (nat -> nat -> nat) -> (nat -> nat) -> type 0 :=
+  | r m n a b s p l -> (
+    ∀ (
+      i : nat
+    ) -> i < m -> is_on (
+      s i
+    ) -> (walk r n (l i) (p i), is_on (a (p i 0)), is_on (b (p i (l i)))),
+    ∀ (
+      i j t u : nat
+    ) -> i < m -> j < m -> is_on (
+      s i
+    ) -> is_on (s j) -> t ≤ l i -> u ≤ l j -> p i t = p j u -> (i = j, t = u),
+  )
+
+// A function that gives each member of s below m what it has.
+let choice : nat -> (nat -> flag) -> (nat -> nat -> type 0) -> type 0 :=
+  | m s q -> (g : nat -> nat, ∀ (i : nat) -> i < m -> is_on (s i) -> q i (g i))
+
+let choose_by :
+  ∀ (m : nat) (s : nat -> flag) (q : nat -> nat -> type 0) ->
+    (∀ (i : nat) -> (t : nat, i < m -> is_on (s i) -> q i t)) -> choice m s q := opaque
+      | m s q g -> (
+        | i -> (g i).0,
+        | i -> (g i).1
+      )
+
+let choose :
+  ∀ (m : nat) (s : nat -> flag) (q : nat -> nat -> type 0) ->
+    (∀ (i : nat) -> i < m -> is_on (s i) -> (t : nat, q i t)) -> choice m s q := opaque
+      | m s q h -> choose_by m s q (
+        | i -> by_cases (t : nat, i < m -> is_on (s i) -> q i t) (decided (s i)) (
+          | y ->
+            elim (| (c : compared m i) -> (t : nat, i < m -> is_on (s i) -> q i t)) (
+              | (l : m ≤ i) -> (
+                0,
+                | g z -> absurd (q i 0) (l + g)
+              )
+            ) (
+              | (l : i < m) -> (
+                (h i l y).0,
+                | g z -> (h i l y).1
+              )
+            ) (compare m i)
+        ) (
+          | u -> (
+            0,
+            | g z -> absurd (q i 0) (u z)
+          )
+        )
+      )
+
+// Each walk needs a number of c for itself, so c is no smaller.
+let crossed_at :
+  ∀ (r : rows) (m n : nat) (a b s : nat -> flag) (p : nat -> nat -> nat)
+      (l : nat -> nat) (c : nat -> flag) ->
+    linked r m n a b s p l -> choice m s (| i t -> (t ≤ l i, is_on (c (p i t)))) ->
+    count m s ≤ count n c := opaque
+      | r m n a b s p l c w h -> hits_count n s (| i -> p i (h.0 i)) nobody m c (
+        | i g x -> ((w.0 i g x).0.0 (h.0 i) (h.1 i g x).0, (h.1 i g x).1),
+        | i j k g x y e ->
+          at_least (
+            w.1 i j (h.0 i) (h.0 j) (k + g) g x y (h.1 i (k + g) x).0 (h.1 j g y).0 e
+          ).0 + k
+      ) + count_nobody m
+
+let crossed :
+  ∀ (r : rows) (m n : nat) (a b s : nat -> flag) (p : nat -> nat -> nat)
+      (l : nat -> nat) (c : nat -> flag) ->
+    linked r m n a b s p l -> separates r n a b c -> count m s ≤ count n c := opaque
+      | r m n a b s p l c w h ->
+        crossed_at r m n a b s p l c w (
+          choose m s (| i t -> (t ≤ l i, is_on (c (p i t)))) (
+            | i g x -> h (p i) (l i) (w.0 i g x).0 (w.0 i g x).1.0 (w.0 i g x).1.1
+          )
+        )
+
+let opposite : flag -> flag := elim (| (b : flag) -> flag) on off
+
+let opposed : ∀ (b : flag) -> weight (opposite b) + weight b = 1 := opaque (
+  elim (| (b : flag) -> weight (opposite b) + weight b = 1) refl refl
+)
+
+let turned_on : ∀ (b : flag) -> (is_on b -> void) -> is_on (opposite b) := opaque
+  | b u -> otherwise 1 (weight (opposite b)) (| g -> u (at_least (opposed b) + g))
+
+// Each number stands on both sides here. An edge goes from i on the left to the next
+// ones and to i itself on the right. No edge leaves b or enters a.
+let sides : rows -> (nat -> flag) -> (nat -> flag) -> rows :=
+  | r a b i j -> both (opposite (b i)) (both (opposite (a j)) (changed i on (r i) j))
+
+let edge : rows -> (nat -> flag) -> (nat -> flag) -> nat -> nat -> type 0 :=
+  | r a b i j -> (
+    is_on (b i) -> void,
+    is_on (a j) -> void,
+    (i = j -> void) -> is_on (r i j),
+  )
+
+let sides_edge :
+  ∀ (r : rows) (a b : nat -> flag) (i j : nat) ->
+    is_on (sides r a b i j) -> edge r a b i j := opaque
+      | r a b i j ->
+        both_cases (edge r a b i j) (opposite (b i)) (
+          both (opposite (a j)) (changed i on (r i) j)
+        ) (
+          | x -> both_cases (edge r a b i j) (opposite (a j)) (changed i on (r i) j) (
+            | y z -> (
+              | w -> x + w + at_most (opposed (b i)),
+              | w -> y + w + at_most (opposed (a j)),
+              | u ->
+                changed_at (
+                  | (c : flag) -> is_on c -> is_on (r i j)
+                ) i on (r i) j (| e k -> absurd (is_on (r i j)) (u e)) (| v k -> k) z
+            )
+          )
+        )
+
+// A matching of the two sides leads from each number of s to the next one.
+let leads :
+  rows -> nat -> (nat -> flag) -> (nat -> flag) -> (nat -> flag) -> (nat -> nat) ->
+    type 0 :=
+  | r n a b s f -> (
+    ∀ (i : nat) -> i < n -> is_on (s i) -> (f i < n, edge r a b i (f i)),
+    ∀ (i j : nat) -> i < n -> j < n -> is_on (s i) -> is_on (s j) -> f i = f j -> i = j,
+  )
+
+let paired :
+  ∀ (r : rows) (n : nat) (a b s : nat -> flag) (f : nat -> nat) ->
+    pairing (sides r a b) n n s f -> leads r n a b s f := opaque
+      | r n a b s f p -> (
+        | i l x -> ((p.0 i l x).0, sides_edge r a b i (f i) (p.0 i l x).1),
+        | i j l h x y e ->
+          same (
+            otherwise i j (| g -> p.1 j i g l y x (back e))
+          ) (otherwise j i (| g -> p.1 i j g h x y e))
+      )
+
+// The number t steps behind i.
+let along : (nat -> nat) -> nat -> nat -> nat :=
+  | f i -> elim (| (t : nat) -> nat) i (| (t x : nat) -> f x)
+
+// The walk from i goes on for t steps if all numbers before are in s.
+let goes : (nat -> flag) -> (nat -> nat) -> nat -> nat -> type 0 :=
+  | s f i t -> ∀ (u : nat) -> u < t -> is_on (s (along f i u))
+
+let within :
+  ∀ (r : rows) (n : nat) (a b s : nat -> flag) (f : nat -> nat) ->
+    leads r n a b s f ->
+    ∀ (i : nat) -> i < n -> ∀ (t : nat) -> goes s f i t -> along f i t < n := opaque
+      | r n a b s f w i l ->
+        elim (
+          | (t : nat) -> goes s f i t -> along f i t < n
+        ) (| (g : goes s f i 0) -> l) (
+          | (t : nat) (h : goes s f i t -> along f i t < n) (g : goes s f i (t + 1)) ->
+            (w.0 (along f i t) (h (| u k -> g u k)) (g t refl)).0
+        )
+
+let within_next :
+  ∀ (r : rows) (n : nat) (a b s : nat -> flag) (f : nat -> nat) ->
+    leads r n a b s f ->
+    ∀ (i t : nat) -> i < n -> goes s f i (t + 1) -> along f i t < n := opaque
+      | r n a b s f w i t l g -> within r n a b s f w i l t (| v q -> g v q)
+
+// If two walks meet after a step, then they met before it.
+let one_source :
+  ∀ (r : rows) (n : nat) (a b s : nat -> flag) (f : nat -> nat) ->
+    leads r n a b s f ->
+    ∀ (i j t u : nat) ->
+    i < n -> j < n -> goes s f i (t + 1) -> goes s f j (u + 1) ->
+    along f i (t + 1) = along f j (u + 1) -> along f i t = along f j u := opaque
+      | r n a b s f w i j t u l h g k ->
+        w.1 (along f i t) (along f j u) (within_next r n a b s f w i t l g) (
+          within_next r n a b s f w j u h k
+        ) (g t refl) (k u refl)
+
+// No walk comes back to a.
+let no_return :
+  ∀ (r : rows) (n : nat) (a b s : nat -> flag) (f : nat -> nat) ->
+    leads r n a b s f ->
+    ∀ (i j : nat) ->
+    j < n -> is_on (a i) ->
+    ∀ (u : nat) -> goes s f j (u + 1) -> i = along f j (u + 1) -> void := opaque
+      | r n a b s f w i j h x u g e ->
+        (w.0 (along f j u) (within_next r n a b s f w j u h g) (g u refl)).1.1.0 (
+          elim (| (z : nat) (q : i = z) -> is_on (a z)) x e
+        )
+
+// The walks from i and j meet after t and u steps only if both are the same.
+let meet_once : (nat -> flag) -> (nat -> nat) -> nat -> nat -> nat -> nat -> type 0 :=
+  | s f i j t u ->
+    goes s f i t -> goes s f j u -> along f i t = along f j u -> (i = j, t = u)
+
+let next_place : ∀ (i j t u : nat) -> (i = j, t = u) -> (i = j, t + 1 = u + 1) := opaque
+  | i j t u w -> (w.0, succeeding w.1)
+
+let apart :
+  ∀ (r : rows) (n : nat) (a b s : nat -> flag) (f : nat -> nat) ->
+    leads r n a b s f ->
+    ∀ (i j : nat) -> i < n -> j < n -> is_on (a i) -> is_on (a j) ->
+      ∀ (t u : nat) -> meet_once s f i j t u := opaque
+      | r n a b s f w i j l h x y ->
+        elim (| (t : nat) -> ∀ (u : nat) -> meet_once s f i j t u) (
+          elim (| (u : nat) -> meet_once s f i j 0 u) (| g k e -> (e, refl)) (
+            | (u : nat) (z : meet_once s f i j 0 u) ->
+              | g k e ->
+                absurd (i = j, 0 = u + 1) (no_return r n a b s f w i j h x u k e)
+          )
+        ) (
+          | (t : nat) (o : ∀ (u : nat) -> meet_once s f i j t u) ->
+            elim (| (u : nat) -> meet_once s f i j (t + 1) u) (
+              | g k e ->
+                absurd (i = j, t + 1 = 0) (no_return r n a b s f w j i l y t g (back e))
+            ) (
+              | (u : nat) (z : meet_once s f i j (t + 1) u) ->
+                | g k e ->
+                  next_place i j t u (
+                    o u (| v q -> g v q) (| v q -> k v q) (
+                      one_source r n a b s f w i j t u l h g k e
+                    )
+                  )
+            )
+        )
+
+// The walk from i ends after t steps, at a number that is not in s.
+let ends : (nat -> flag) -> (nat -> nat) -> nat -> nat -> type 0 :=
+  | s f i t -> (goes s f i t, is_on (s (along f i t)) -> void)
+
+let everybody : nat -> flag :=
+  | i -> on
+
+let count_everybody : ∀ (n : nat) -> count n everybody = n := opaque (
+  elim (| (n : nat) -> count n everybody = n) refl (
+    | (n : nat) (h : count n everybody = n) -> succeeding h
+  )
+)
+
+// No walk goes on for n + 1 steps, since they would start at n + 1 numbers below n.
+let never :
+  ∀ (r : rows) (n : nat) (a b s : nat -> flag) (f : nat -> nat) ->
+    leads r n a b s f ->
+    ∀ (i : nat) -> i < n -> is_on (a i) -> goes s f i (n + 1) -> void := opaque
+      | r n a b s f w i l x g ->
+        hits_count n everybody (along f i) nobody (n + 1) everybody (
+          | t h y -> (within r n a b s f w i l t (| u k -> g u (k + h)), refl),
+          | t u h k y z e ->
+            at_least (
+              apart r n a b s f w i i l l x x t u (
+                | v q -> g v (q + h + k)
+              ) (| v q -> g v (q + k)) e
+            ).1 + h
+        ) + count_nobody (
+          n + 1
+        ) + at_least (count_everybody (n + 1)) + at_most (count_everybody n)
+
+let goes_on :
+  ∀ (s : nat -> flag) (f : nat -> nat) (i t : nat) ->
+    goes s f i t -> is_on (s (along f i t)) -> goes s f i (t + 1) := opaque
+      | s f i t g y u h ->
+        by_cases (is_on (s (along f i u))) (same_or_not u t) (
+          | e -> elim (| (z : nat) (q : t = z) -> is_on (s (along f i z))) y (back e)
+        ) (| v -> g u (below u t h v))
+
+let ended :
+  ∀ (r : rows) (n : nat) (a b s : nat -> flag) (f : nat -> nat) ->
+    leads r n a b s f ->
+    ∀ (i : nat) -> i < n -> is_on (a i) -> (t : nat, ends s f i t) := opaque
+      | r n a b s f w i l x ->
+        by_cases (t : nat, ends s f i t) (
+          climb (t : nat, ends s f i t) (goes s f i) (n + 1) (
+            | u k -> absurd (is_on (s (along f i u))) k
+          ) (
+            | t k g ->
+              by_cases (
+                or (t : nat, ends s f i t) (goes s f i (t + 1))
+              ) (decided (s (along f i t))) (
+                | y -> right (goes_on s f i t g y)
+              ) (| v -> left (t, g, v))
+          )
+        ) (| e -> e) (
+          | g -> absurd (t : nat, ends s f i t) (never r n a b s f w i l x g)
+        )
+
+// The members of a whose walk ends in b.
+let arrived :
+  (nat -> flag) -> (nat -> flag) -> (nat -> nat) -> (nat -> nat) -> nat -> flag :=
+  | a b f l i -> both (a i) (b (along f i (l i)))
+
+let lengths :
+  rows -> nat -> (nat -> flag) -> (nat -> flag) -> (nat -> nat) -> (nat -> nat) ->
+    type 0 :=
+  | r n a s f l -> ∀ (i : nat) -> i < n -> is_on (a i) -> ends s f i (l i)
+
+let walked :
+  ∀ (r : rows) (n : nat) (a b s : nat -> flag) (f : nat -> nat) ->
+    leads r n a b s f ->
+    ∀ (i t : nat) -> i < n -> is_on (a i) -> goes s f i t -> walk r n t (along f i) :=
+  opaque
+    | r n a b s f w i t l x g -> (
+      | u h -> within r n a b s f w i l u (| v q -> g v (q + h)),
+      | u h ->
+        (
+          w.0 (along f i u) (within r n a b s f w i l u (| v q -> g v (q + h))) (g u h)
+        ).1.1.1 (
+          | e ->
+            at_least (
+              apart r n a b s f w i i l l x x u (u + 1) (| v q -> g v (q + h)) (
+                | v q -> g v (q + h)
+              ) e
+            ).1
+        )
+    )
+
+let comes :
+  ∀ (a b : nat -> flag) (f l : nat -> nat) (i : nat) ->
+    is_on (arrived a b f l i) -> is_on (a i) := opaque
+      | a b f l i -> both_cases (is_on (a i)) (a i) (b (along f i (l i))) (| x y -> x)
+
+let arrived_linked :
+  ∀ (r : rows) (n : nat) (a b s : nat -> flag) (f l : nat -> nat) ->
+    leads r n a b s f -> lengths r n a s f l ->
+    linked r n n a b (arrived a b f l) (along f) l := opaque
+      | r n a b s f l w h -> (
+        | i k ->
+          both_cases (
+            walk r n (l i) (along f i),
+            is_on (a i),
+            is_on (b (along f i (l i)))
+          ) (a i) (b (along f i (l i))) (
+            | x y -> (walked r n a b s f w i (l i) k x (h i k x).0, x, y)
+          ),
+        | i j t u k g x y q v ->
+          apart r n a b s f w i j k g (comes a b f l i x) (comes a b f l j y) t u (
+            | c d -> (h i k (comes a b f l i x)).0 c (d + q)
+          ) (| c d -> (h j g (comes a b f l j y)).0 c (d + v))
+      )
+
+// The numbers outside of a set.
+let rest : (nat -> flag) -> nat -> flag :=
+  | s i -> opposite (s i)
+
+let count_rest : ∀ (s : nat -> flag) (n : nat) -> count n (rest s) + count n s = n :=
+  opaque
+    | s ->
+      elim (| (n : nat) -> count n (rest s) + count n s = n) refl (
+        | (n : nat) (h : count n (rest s) + count n s = n) -> joined h (opposed (s n))
+      )
+
+let arrives :
+  ∀ (x y z : flag) ->
+    is_on x -> (is_on z -> void) -> is_on (either (both x y) (opposite (either y z))) :=
+  opaque
+    | x y z g u ->
+      elim (
+        | (y : flag) -> is_on (either (both x y) (opposite (either y z)))
+      ) (
+        turned_on z u + either_second (both x off) (opposite z)
+      ) (g + both_least x on + either_first (both x on) off) y
+
+// Each number of a starts a walk that arrives or ends outside of b and s.
+let arrivals :
+  ∀ (r : rows) (n : nat) (a b s : nat -> flag) (f l : nat -> nat) ->
+    leads r n a b s f -> lengths r n a s f l ->
+    count n a + count n b + count n s ≤ count n (arrived a b f l) + n := opaque
+      | r n a b s f l w h ->
+        hits_count n a (| i -> along f i (l i)) (arrived a b f l) n (rest (union b s)) (
+          | i k x -> (
+            within r n a b s f w i k (l i) (h i k x).0,
+            arrives (a i) (b (along f i (l i))) (s (along f i (l i))) x (h i k x).1
+          ),
+          | i j k g x y e ->
+            at_least (
+              apart r n a b s f w i j (
+                k + g
+              ) g x y (l i) (l j) (h i (k + g) x).0 (h j g y).0 e
+            ).0 + k
+        ) + at_most (
+          count_rest (union b s) n
+        ) + at_least (
+          count_two b s n
+        ) + count_le (common b s) nobody n (
+          | j k -> both_cases void (b j) (s j) (| y x -> (w.0 j k x).1.0 y)
+        ) + count_nobody n
+
+// A cover of the two sides has one side of each number, or both. The numbers with both
+// separate a from b, where the ends of the graph count as covered.
+let gates :
+  (nat -> flag) -> (nat -> flag) -> (nat -> flag) -> (nat -> flag) -> nat -> flag :=
+  | a b u v -> common (union b u) (union a v)
+
+let one_side :
+  ∀ (a b u v x : flag) ->
+    is_on x ->
+    (is_on (both (opposite b) (both (opposite a) x)) -> is_on (either u v)) ->
+    is_on (either (either b u) (either a v)) := opaque
+      | a b u v x g ->
+        elim (
+          | (b : flag) ->
+            (
+              is_on (both (opposite b) (both (opposite a) x)) -> is_on (either u v)
+            ) -> is_on (either (either b u) (either a v))
+        ) (
+          elim (
+            | (a : flag) ->
+              (
+                is_on (both (opposite a) x) -> is_on (either u v)
+              ) -> is_on (either u (either a v))
+          ) (| (h : is_on x -> is_on (either u v)) -> h g) (
+            | (h : void -> is_on (either u v)) -> either_second u on
+          ) a
+        ) (| (h : void -> is_on (either u v)) -> refl) b
+
+let covered :
+  ∀ (r : rows) (n : nat) (a b u v : nat -> flag) ->
+    cover (sides r a b) n n u v ->
+    cover (| i -> changed i on (r i)) n n (union b u) (union a v) := opaque
+      | r n a b u v c i j l h x ->
+        one_side (a j) (b i) (u i) (v j) (changed i on (r i) j) x (c i j l h)
+
+let gates_separate :
+  ∀ (r : rows) (n : nat) (a b u v : nat -> flag) ->
+    cover (sides r a b) n n u v -> separates r n a b (gates a b u v) := opaque
+      | r n a b u v c p l w x y ->
+        by_cases (t : nat, t ≤ l, is_on (gates a b u v (p t))) (
+          climb (
+            t : nat,
+            t ≤ l,
+            is_on (gates a b u v (p t))
+          ) (| t -> is_on (union a v (p t))) l (x + either_first (a (p 0)) (v (p 0))) (
+            | t k z ->
+              either_cases (
+                or (
+                  t : nat,
+                  t ≤ l,
+                  is_on (gates a b u v (p t))
+                ) (is_on (union a v (p (t + 1))))
+              ) (union b u (p t)) (union a v (p (t + 1))) (
+                | o ->
+                  left (t, k, o + z + both_least (union b u (p t)) (union a v (p t)))
+              ) (| o -> right o) (
+                covered r n a b u v c (p t) (p (t + 1)) (w.0 t k) (w.0 (t + 1) k) (
+                  changed_at is_on (p t) on (r (p t)) (p (t + 1)) (| e -> refl) (
+                    | e -> w.1 t k
+                  )
+                )
+              )
+          )
+        ) (| z -> z) (
+          | z -> (
+            l,
+            refl,
+            y
+              + z
+              + either_first (b (p l)) (u (p l))
+              + both_least (union b u (p l)) (union a v (p l))
+          )
+        )
+
+let gates_count :
+  ∀ (r : rows) (n : nat) (a b u v : nat -> flag) ->
+    cover (sides r a b) n n u v ->
+    count n (gates a b u v) + n ≤ count n a + count n b + size n n u v := opaque
+      | r n a b u v c ->
+        count_le everybody (union (union b u) (union a v)) n (
+          | j l x ->
+            covered r n a b u v c j j l l (
+              changed_at is_on j on (r j) j (| e -> refl) (
+                | e -> absurd (is_on (r j j)) (e refl)
+              )
+            )
+        )
+          + at_least (count_everybody n)
+          + at_most (count_two (union b u) (union a v) n)
+          + at_most (count_two b u n)
+          + at_most (count_two a v n)
+
+// k is the greatest number of walks without a common number.
+let most_walks : rows -> nat -> (nat -> flag) -> (nat -> flag) -> nat -> type 0 :=
+  | r n a b k -> (
+    (
+      s : nat -> flag,
+      p : nat -> nat -> nat,
+      l : nat -> nat,
+      linked r n n a b s p l,
+      count n s = k,
+    ),
+    ∀ (m : nat) (s : nat -> flag) (
+      p : nat -> nat -> nat
+    ) (l : nat -> nat) -> linked r m n a b s p l -> count m s ≤ k,
+  )
+
+// k is the size of a least set that separates a from b.
+let least_cut : rows -> nat -> (nat -> flag) -> (nat -> flag) -> nat -> type 0 :=
+  | r n a b k -> (
+    (c : nat -> flag, separates r n a b c, count n c = k),
+    ∀ (c : nat -> flag) -> separates r n a b c -> k ≤ count n c,
+  )
+
+let equal_ends :
+  ∀ (r : rows) (n : nat) (a b s : nat -> flag) (p : nat -> nat -> nat) (l : nat -> nat)
+      (c : nat -> flag) ->
+    linked r n n a b s p l -> separates r n a b c -> count n c ≤ count n s ->
+    (k : nat, most_walks r n a b k, least_cut r n a b k) := opaque
+      | r n a b s p l c w h g -> (
+        count n s,
+        (
+          (s, p, l, w, refl),
+          | m t q d z -> crossed r m n a b t q d c z h + g
+        ),
+        (
+          (c, h, same g (crossed r n n a b s p l c w h)),
+          | d z -> crossed r n n a b s p l d w z
+        )
+      )
+
+let menger_by :
+  ∀ (r : rows) (n : nat) (a b s : nat -> flag) (f : nat -> nat) (u v : nat -> flag) ->
+    leads r n a b s f -> cover (sides r a b) n n u v -> size n n u v ≤ count n s ->
+    choice n a (ends s f) -> (k : nat, most_walks r n a b k, least_cut r n a b k) :=
+  opaque
+    | r n a b s f u v w c h d ->
+      equal_ends r n a b (arrived a b f d.0) (along f) d.0 (gates a b u v) (
+        arrived_linked r n a b s f d.0 w d.1
+      ) (gates_separate r n a b u v c) (
+        gates_count r n a b u v c + h + arrivals r n a b s f d.0 w d.1
+      )
+
+// The theorem of Menger. The proof is a program that finds the walks and the set.
+let menger :
+  ∀ (r : rows) (n : nat) (a b : nat -> flag) ->
+    (k : nat, most_walks r n a b k, least_cut r n a b k) := opaque
+      | r n a b ->
+        open_tight (sides r a b) n n (
+          k : nat,
+          most_walks r n a b k,
+          least_cut r n a b k
+        ) (
+          | s f u v p c h ->
+            menger_by r n a b s f u v (paired r n a b s f p) c h (
+              choose n a (ends s f) (ended r n a b s f (paired r n a b s f p))
+            )
+        ) (tight_all n n (sides r a b))

@@ -479,6 +479,7 @@ last line:
 | `reject/irrational` | E38 at √2 without the condition that the denominator is at least 1 |
 | `reject/hall` | E38 at a matching if all rows together have enough neighbors, but not each set of them |
 | `reject/konig` | E38 at a least cover with members on one side only |
+| `reject/menger` | E38 at a least set between a and b without a member of a |
 | `reject/chinese` | E38 at a number with two given remainders for divisors that may have a common factor |
 | `reject/factors` | E38 at a permutation of any two lists with one product, whose numbers need not be prime |
 | `reject/fermat` | E38 at a ^ p = a modulo p for a p that is at least 2 but need not be prime |

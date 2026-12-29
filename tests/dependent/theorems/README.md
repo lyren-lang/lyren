@@ -1,8 +1,8 @@
 # Theorems of mathematics
 
 These proofs show how far the [dependent checker](../../../lyren/compiler/dependent/)
-gets with theorems that Lean's Mathlib has too. They are written for this checker and are
-no translations. A comment gives the name in Lean where there is one.
+gets with theorems. Lean's Mathlib has most of them too. They are written for this
+checker and are no translations. A comment gives the name in Lean where there is one.
 
 | File | Follows | Theorems |
 | --- | --- | --- |
@@ -11,9 +11,10 @@ no translations. A comment gives the name in Lean where there is one.
 | [cases.lyr](cases.lyr) | numbers.lyr | What proofs by cases need, as `or`, and that two numbers are the same or not. All other files about numbers share this |
 | [primes.lyr](primes.lyr) | cases.lyr | Above every number stands a prime |
 | [pigeonhole.lyr](pigeonhole.lyr) | primes.lyr | A function from the numbers below n to those below m takes two of them to the same one if `m < n` (pigeonhole principle), so these sets are equal only if `m = n` |
-| [sets.lyr](sets.lyr) | cases.lyr | Sets of numbers as functions to `off` and `on`, with the counts of a union and of what two sets have in common. The next two files share this |
+| [sets.lyr](sets.lyr) | cases.lyr | Sets of numbers as functions to `off` and `on`, with the counts of a union and of what two sets have in common. The next three files share this |
 | [hall.lyr](hall.lyr) | sets.lyr | Each of m workers can get one of n jobs of their own that they accept, if and only if each set of workers accepts together at least as many jobs as it has members (Hall's marriage theorem) |
 | [konig.lyr](konig.lyr) | sets.lyr | A greatest matching has as many pairs as a least cover has members, where a cover has the worker or the job of each edge (Kőnig's theorem). So a cover shows that no assignment is larger |
+| [menger.lyr](menger.lyr) | konig.lyr | The greatest number of walks from a to b that share no vertex is the size of a least set of vertices that meets each walk from a to b (Menger's theorem). So such a set shows that a network has no more independent routes, and the walks show that no fewer failures cut it |
 | [irrational.lyr](irrational.lyr) | primes.lyr | A prime that divides a product divides a factor (Euclid), so the square of a fraction is no prime and √2 is irrational |
 | [chinese.lyr](chinese.lyr) | irrational.lyr, pigeonhole.lyr | A one-to-one function from a finite set to itself reaches each element, so there is one number below `m * n` for any two remainders of `m` and `n` without a common factor (Chinese remainder theorem) |
 | [factors.lyr](factors.lyr) | irrational.lyr | Each number above 0 is the product of a list of primes, and any two such lists are permutations of each other |
@@ -66,6 +67,9 @@ puts a false claim from [reject](reject/), which must fail in its last line.
 - **Matchings.** sets.lyr describes who accepts what by a function to `off` and `on`, so
   each question has an answer and the proof needs no excluded middle. A set is such a
   function too, and `count n s` says how many numbers below `n` are in it.
+- **Walks.** menger.lyr has directed graphs on the numbers below `n`, and `a` and `b` are
+  sets of vertices that may overlap. Then a common vertex is a walk of no steps, and the
+  least set may have members of both. No counterpart in Mathlib was found.
 - **Universes.** A statement about all sets of a type lives one universe above them. Take
   a family with an index where that is enough, or excluded middle as in small.lyr.
 - **Categories.** In yoneda.lyr the arrows between two objects are a set, which holds for
