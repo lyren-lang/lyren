@@ -264,6 +264,10 @@ the generated code:
 | `driver_finish` | Gives the answer of a request that is complete |
 | `driver_cancel` | Gives up a request, and does not wait for it |
 
+A time has no answer, and nobody has to hear that a task gave it up. So the loop calls the
+last two only in a program that waits for something else too, and the program of a `sleep`
+has nothing of files, connections or other programs.
+
 A request keeps in one word what the driver still waits for, and zero once it is
 complete. The word is a descriptor or says that the
 driver itself takes note of the answer. It knows nothing of programs or files. So a request of another
@@ -274,6 +278,7 @@ The drivers choose when to advance the clock.
 | Driver | Where | How it waits |
 | --- | --- | --- |
 | [program_loop.lyr](program_loop.lyr) | A program of a user | It sleeps in the system until a descriptor is ready or the monotonic clock reaches the deadline: in `epoll_wait` on Linux, see [queue_process.lyr](../compiler/backends/native/queue_process.lyr), and elsewhere in `poll`, see [poll_process.lyr](../compiler/backends/native/poll_process.lyr) |
+| [wasi_loop.lyr](wasi_loop.lyr) | A [command of WASI](../build/wasm.md#timers) | It sleeps in the host until the monotonic clock reaches the deadline. A file is always ready there, so no task waits for anything else |
 | [runtime_trace.lyr](runtime_trace.lyr) | A test, as in the evaluator | Its clock is a number, which moves to the deadline at once. A program or a file has the answer of the recorded run when it is submitted |
 | [runtime_rest.lyr](runtime_rest.lyr) | [Wasm poll](../build/web/poll.md) | The program [rests](#a-program-that-rests) until the host calls it again |
 | [runtime_poll.lyr](runtime_poll.lyr) | Wasm poll with workers, or for a unit that Coda refuses | It returns a ticket to the host and advances to the next deadline when the host resumes it |

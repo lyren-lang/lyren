@@ -1,11 +1,17 @@
-// The numbers that a command asks its host for: the time of a clock that never goes back, in
-// nanoseconds, and 64 bits that nobody can guess. The module imports them as
+// What a command asks its host for with a number alone: the time of a clock that never goes
+// back, in nanoseconds, 64 bits that nobody can guess, and to go on when the clock shows a
+// time. The module imports them as
 //
-//   wasi_clocks monotonic_clock_now     `now` of `wasi:clocks/monotonic-clock`
-//   wasi_random get_random_u64          `get-random-u64` of `wasi:random/random`
+//   wasi_clocks monotonic_clock_now          `now` of `wasi:clocks/monotonic-clock`
+//   wasi_random get_random_u64               `get-random-u64` of `wasi:random/random`
+//   wasi_clocks monotonic_clock_wait_until   `wait-until` of the same clock in WASI 0.3
 //
-// Each takes nothing and gives an i64. So the function of the host needs no memory, and the
-// module gets it as it is, with WASI 0.2 as with WASI 0.3.
+// The first two take nothing and give an i64, and the last one takes an i64 and gives
+// nothing. So no function of the host needs the memory, and the module gets it as it is.
+//
+// The clock of WASI 0.2 does not wait. It gives an event for a time, the `pollable` of
+// `subscribe-instant`, and `wasi:io/poll` waits for that. A module of glue.lyr does both and
+// gives the event back.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
@@ -29,25 +35,29 @@ let env.package.component.world
 
 let env.package.component.part
 
+let env.package.component.glue
+
 let env.package.component.wasi
 
-let {pub} count := 2
+let {pub} count := 3
 
-// The module and the name of an import, and the interface and its function.
-let row : u32 -> (bytes, bytes, bytes, bytes) :=
+let wait_name   := "wait-until"
+
+let event_name  := "subscribe-instant"
+
+let block_name  := "[method]pollable.block"
+
+// The module and the name of an import.
+let row : u32 -> (bytes, bytes) :=
   | k -> match k with
-    | 0 -> (
-      "wasi_clocks",
-      "monotonic_clock_now",
-      "wasi:clocks/monotonic-clock@0.",
-      "now"
-    )
-    | _ -> ("wasi_random", "get_random_u64", "wasi:random/random@0.", "get-random-u64")
+    | 0 -> ("wasi_clocks", "monotonic_clock_now")
+    | 1 -> ("wasi_random", "get_random_u64")
+    | _ -> ("wasi_clocks", "monotonic_clock_wait_until")
 
 let {pub} interface_of : u32 -> world.interface :=
   | k -> match k with
-    | 0 -> world.clock
-    | _ -> world.random
+    | 1 -> world.random
+    | _ -> world.clock
 
 let {pub} is_figure : bytes -> u32 -> bool :=
   | b at -> (
@@ -59,7 +69,7 @@ let {pub} is_figure : bytes -> u32 -> bool :=
 
 let is_from : bytes -> u32 -> u32 -> bool :=
   | b module k -> (
-    let (from, _, _, _) := row k;
+    let (from, _) := row k;
     preview1.is_word b module from 0
   )
 
@@ -69,20 +79,22 @@ let {pub} number_of : bytes -> u32 -> u32 :=
 
 let number_from : bytes -> u32 -> u32 -> u32 :=
   | b module k -> match k with
-    | 2 -> k
+    | _ when k = count -> k
     | _ -> (
-      let (_, name, _, _) := row k;
+      let (_, name) := row k;
       match is_from b module k with
         | false -> number_from b module (k + 1)
         | true  -> match preview1.is_word b (code.after_list b module) name 0 with
           | true  -> k
-          | false -> 2
+          | false -> number_from b module (k + 1)
     )
 
-let {pub} has_types : bytes -> u32 -> bool :=
-  | b at -> match imports.inputs b at with
-    | 0 -> imports.result b at = words.i64
-    | _ -> false
+let {pub} has_types : bytes -> u32 -> u32 -> bool :=
+  | b at k -> match k with
+    | 2 -> preview1.has_types b at "8" false
+    | _ -> match imports.inputs b at with
+      | 0 -> imports.result b at = words.i64
+      | _ -> false
 
 let {pub} note : bytes -> u32 -> u32 :=
   | b k -> put (b, room.figures + k, 1)
@@ -92,39 +104,113 @@ let calls : bytes -> u32 -> u32 :=
   | b k -> get (b, room.figures + k)
 
 let {pub} taken : bytes -> u32 :=
-  | b -> calls b 0 + calls b 1
+  | b -> calls b 0 + calls b 1 + calls b 2
 
 // The module of inner.lyr knows a function by one letter.
 let {pub} letter : u32 -> u32 :=
   | k -> 116 + k
 
-// Return the first of the core functions.
+// Return the first of the core functions. The one that waits is the last of all.
 let {pub} connect : bytes -> u32 :=
   | b -> (
     let first := part.made b part.a_core_function;
-    let _     := connect_from b 0;
+    let waits := calls b 2;
+    let (events, event) := match world.is_async b with
+      | true  -> (0, 0)
+      | false -> event_of b waits;
+    let clock := match calls b 0 + waits with
+      | 0 -> 0
+      | _ -> ask_clock b waits event;
+    let _ := match calls b 0 with
+      | 0 -> 0
+      | _ -> lowered b clock "now";
+    let _ := match calls b 1 with
+      | 0 -> 0
+      | _ -> (
+        let random := wasi.types_of b 2
+          |> number b "get-random-u64" 0
+          |> wasi.asked b "wasi:random/random@0.";
+        lowered b random "get-random-u64"
+      );
+    let _ := match waits with
+      | 0 -> 0
+      | _ when world.is_async b -> lowered b clock wait_name
+      | _                       -> rest b clock events event;
     first
   )
 
-let connect_from : bytes -> u32 -> u32 :=
-  | b k -> match k with
-    | 2 -> 0
+// A function without an input that gives a u64: its type, which has this number, and its
+// name.
+let number : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b name type at ->
+    part.text b "\x01\x40\x00\x00\x77" at
+      |> wasi.exported b name
+      |> wasi.function b type
+
+// What waits for an event of WASI 0.2: the instance of that interface and the type of an
+// event.
+let event_of : bytes -> u32 -> (u32, u32) :=
+  | b waits -> match waits with
+    | 0 -> (0, 0)
     | _ -> (
-      let _ := match calls b k with
-        | 0 -> 0
-        | _ -> ask_for b k;
-      connect_from b (k + 1)
+      let events := wasi.types_of b 4
+        |> wasi.exported b "pollable"
+        |> wasi.resource b
+        |> part.text     b "\x01\x68\x00\x01\x40\x01"
+        |> part.name     b "self"
+        |> part.text     b "\x01\x01\x00"
+        |> wasi.exported b block_name
+        |> wasi.function b 2
+        |> wasi.asked    b "wasi:io/poll@0.";
+      (events, wasi.type_from b events "pollable")
     )
 
-// The only type of the interface is that of a function without an input that gives a u64.
-let ask_for : bytes -> u32 -> u32 :=
-  | b k -> (
-    let (_, _, interface, name) := row k;
-    let instance := wasi.types_of b 2
-      |> part.text b "\x01\x40\x00\x00\x77"
-      |> wasi.exported b name
-      |> wasi.function b 0
-      |> wasi.asked    b interface;
+// The interface of the clock with what the module calls of it.
+let ask_clock : bytes -> u32 -> u32 -> u32 :=
+  | b waits event -> (
+    let tells := calls b 0;
+    let (types, stop) := match waits with
+      | 0 -> (0, wasi.types_of b 2)
+      | _ -> waiting b (2 * tells) event;
+    let end := match tells with
+      | 0 -> stop
+      | _ -> number b "now" types stop;
+    wasi.asked b "wasi:clocks/monotonic-clock@0." end
+  )
+
+// The function that waits, or the one that gives an event for that, with so many MORE
+// declarations behind it. Return how many types stand here and where this ends.
+let waiting : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b more event -> match world.is_async b with
+    | true  -> (
+      let stop := wasi.types_of b (2 + more)
+        |> until         b "\x01\x43\x01" "\x01\x00"
+        |> wasi.exported b wait_name
+        |> wasi.function b 0;
+      (1, stop)
+    )
+    | false -> (
+      let stop := wasi.types_of b (5 + more)
+        |> wasi.outer_type b event
+        |> wasi.exported   b "pollable"
+        |> wasi.same_as    b 0
+        |> part.text       b "\x01\x69\x01"
+        |> until           b "\x01\x40\x01" "\x00\x02"
+        |> wasi.exported   b event_name
+        |> wasi.function   b 3;
+      (4, stop)
+    )
+
+// The type of a function that takes a time, with how it starts and what it gives.
+let until : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b sign gives at ->
+    part.text b sign at
+      |> part.name b "when"
+      |> part.text b "\x77"
+      |> part.text b gives
+
+let lowered : bytes -> u32 -> bytes -> u32 :=
+  | b instance name -> (
     let _ := binary.byte b 1 part.open
       |> wasi.function_from b instance name
       |> part.close b part.alias;
@@ -135,8 +221,34 @@ let ask_for : bytes -> u32 -> u32 :=
     part.fresh b part.a_core_function 1
   )
 
+// The module of glue.lyr that waits for an event and gives it back.
+let rest : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b clock events event -> (
+    let starts := lowered b clock  event_name;
+    let blocks := lowered b events block_name;
+    let _      := part.text b "\x01\x03" part.open
+      |> binary.number b event
+      |> part.close b part.canon;
+    let drops  := part.fresh b part.a_core_function 1;
+    let module := glue.rest b;
+    let host   := part.fresh b part.a_core_instance 2;
+    let _      := part.text b "\x02\x01\x03" part.open
+      |> wasi.named_function b 1 "s" starts
+      |> wasi.named_function b 1 "b" blocks
+      |> wasi.named_function b 1 "d" drops
+      |> wasi.instantiated   b 1 module host
+      |> part.close b part.core_instance;
+    let _ := binary.byte b 1 part.open
+      |> wasi.core_export b 0 (host + 1) "v"
+      |> part.close b part.alias;
+    part.fresh b part.a_core_function 1
+  )
+
 // The functions from the first one on, in an instance for the module.
 let {pub} named : bytes -> u32 -> u32 -> u32 :=
-  | b first at ->
+  | b first at -> (
+    let last := part.made b part.a_core_function - 1;
     wasi.named_function b (calls b 0) "t" first at
       |> wasi.named_function b (calls b 1) "u" (first + calls b 0)
+      |> wasi.named_function b (calls b 2) "v" last
+  )

@@ -186,7 +186,7 @@ to `lyr`, in `workspace-tools`:
 | `next_run` | the evaluator, whose request `K` writes the [values at build time](../interpret/stages.md) into the image. It also names each [owner that lives on](../interpret/stages.md#owners-that-live-on) after its call. A unit without either needs no such step |
 | `next_collect`, `next_generate` | the collect filter and the generator |
 | `next_runtime` | the files that such a program joins, in front of what the generator wrote |
-| `next_wasi` | the same with [program_wasi.lyr](program_wasi.lyr) for the files of a [command of WASI](../build/wasm.md#files), from [wasi.files](wasi.files) |
+| `next_wasi` | the same with [program_wasi.lyr](program_wasi.lyr) for the files of a [command of WASI](../build/wasm.md#files), from [wasi.files](wasi.files). It and the next two have [wasi_loop.lyr](wasi_loop.lyr) in the place of program_loop.lyr, program_ring.lyr and program_net.lyr |
 | `next_streams` | the same with [program_streams.lyr](program_streams.lyr) for a component of WASI without files, from [streams.files](streams.files) |
 | `next_wasi3` | the same with [program_wasi3.lyr](program_wasi3.lyr) for WASI 0.3, from [wasi3.files](wasi3.files) |
 | `next_floats` | the runtime of floating numbers, between the two if the program asks for it |

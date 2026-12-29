@@ -26,7 +26,7 @@ path begins at one of them. Its errors, its records and its rights are not those
 either. All this is the work of the program: the generator puts
 [program_wasi.lyr](../../lyren/generate/program_wasi.lyr) in the place of the imports for
 files, and that calls the functions of Preview 1 as they are. The table of such a program is
-LRPF. It has the length of LRPC and other names in the places 6 to 9 and 20 to 32:
+LRPF. It has the length of LRPC and other names in the places 6 to 9, 20 to 32 and 34:
 
 | Import | Function of `wasi_snapshot_preview1` |
 | --- | --- |
@@ -40,12 +40,19 @@ LRPF. It has the length of LRPC and other names in the places 6 to 9 and 20 to 3
 | 30, `wasi_readlink` | `path_readlink` |
 | 31, `wasi_entries` | `fd_readdir` |
 | 32, `wasi_desk` | None. It keeps bytes as `host_scratch` does, at other addresses |
+| 34, `wasi_wait` | `poll_oneoff`, with one subscription: the clock of `host_monotonic` and the time that it has to show |
 
 Each one is an import from `wasm` and one call. [wasi_files.lyr](wasi_files.lyr) has a row for
 each that says how the inputs become those of the function, and which words the program gets
 behind the error. A range is checked as for every other import. `fd_read` and `fd_write` take
 a list of ranges, which has one entry at address 24. Answers of up to eight bytes go to
-address 16 and the 64 bytes on a file to address 64, all in the room of the frames.
+address 16 and the 64 bytes on a file to address 64. The subscription of `poll_oneoff` stands
+at address 128 and its event at 176. All this is in the room of the frames.
+
+`wasi_wait` takes the seconds and the nanoseconds that `host_monotonic` gives at that time. A
+time that is over does not wait. Its answer is the error of the host, or 0. The [event
+loop](../../lyren/generate/turns.md#tasks-that-wait-for-the-host) of a program with files needs
+no more, for WASI has every file at once and no descriptor for which a task could wait.
 
 Every other import is as above, so a program that reads its input through `wasi_read` waits
 only as long as the host does. For another system than WASI the table is a
@@ -73,6 +80,7 @@ Else each program that writes a line would also have what writes to a file.
 | 8, `wasi3_print` | None. It is a `send` as `host_write`, and gives the word |
 | 15, `host_monotonic` | `monotonic_clock_now` of [`wasi_clocks`](../component/README.md#time-and-random-bits), and the same division as above |
 | 20, `wasi3_random` | `get_random_u64` of `wasi_random`. Its two halves are what the import gives |
+| 34, `wasi_wait` | `monotonic_clock_wait_until` of `wasi_clocks`, with the time as nanoseconds. It gives 0 |
 
 ### Files with WASI 0.3
 

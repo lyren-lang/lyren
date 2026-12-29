@@ -119,7 +119,8 @@ import before the start. In a component these are the rules of [live.lyr](live.l
 | `wasi:cli/environment` and the memory for the arguments | It calls a service for its arguments |
 | `wasi:filesystem/types`, with the functions and types that it needs of it | It calls one of `wasi_filesystem` |
 | `wasi:filesystem/preopens` | It asks for the folders of the host |
-| `wasi:clocks/monotonic-clock` | It asks for the time |
+| `wasi:clocks/monotonic-clock` | It asks for the time or waits for one |
+| `wasi:io/poll` with WASI 0.2 | It waits for a time |
 | `wasi:random/random` | It asks for random bits |
 
 Nobody outside of a component sees the names between its parts, so they are short. Each
@@ -252,18 +253,28 @@ takes 1,370.
 
 ## Time and random bits
 
-A program behind the word `front` can import two more functions, `() -> i64` each. No other
-tool knows their modules.
+A program behind the word `front` can import three more functions. No other tool knows their
+modules.
 
-| Import | Function of the host |
-| --- | --- |
-| `wasi_clocks`, `monotonic_clock_now` | `now` of `wasi:clocks/monotonic-clock`, the nanoseconds of a clock that never goes back |
-| `wasi_random`, `get_random_u64` | `get-random-u64` of `wasi:random/random`, 64 bits that nobody can guess |
+| Import | Type | Function of the host |
+| --- | --- | --- |
+| `wasi_clocks`, `monotonic_clock_now` | `() -> i64` | `now` of `wasi:clocks/monotonic-clock`, the nanoseconds of a clock that never goes back |
+| `wasi_random`, `get_random_u64` | `() -> i64` | `get-random-u64` of `wasi:random/random`, 64 bits that nobody can guess |
+| `wasi_clocks`, `monotonic_clock_wait_until` | `(i64) -> ()` | Sleep until that clock shows so many nanoseconds. A time that is over does not wait |
 
-Both versions of WASI have them with the same types. A number needs no memory, so the module
-gets each function as the host has it, and [figures.lyr](figures.lyr) is all that they take.
-[figures.coda](../../tests/compiler/coda/graph/modules/figures.coda), which calls both and
-copies its input, takes 1,369 bytes with WASI 0.2 and 1,593 with 0.3.
+A number needs no memory, so [figures.lyr](figures.lyr) is nearly all that they take. Both
+versions of WASI have the first two with the same types, and the module gets them as the host
+has them. The wait is not the same:
+
+- WASI 0.3 has `wait-until` in the same interface. It is an `async func`, and the component
+  calls it as one that returns when it is done.
+- WASI 0.2 gives a `pollable` for the time with `subscribe-instant`, and `wasi:io/poll` waits
+  for that. [rest.wat](glue/rest.wat) calls both and gives the `pollable` back.
+
+[figures.coda](../../tests/compiler/coda/graph/modules/figures.coda), which calls all three
+and copies its input, takes 1,743 bytes with WASI 0.2 and 1,679 with 0.3.
+[wait.coda](../../tests/compiler/coda/graph/modules/wait.coda) has no stream and takes 697 and
+568.
 
 ## Arguments
 
@@ -323,7 +334,7 @@ world.
 | [wasi.lyr](wasi.lyr), [glue.lyr](glue.lyr) | The interfaces of the streams and of the end, and the small modules in front of them |
 | [flows.lyr](flows.lyr) | The streams of WASI 0.3 and their modules |
 | [files.lyr](files.lyr), [file_calls.lyr](file_calls.lyr), [file_types.lyr](file_types.lyr) | The files of WASI 0.3: what stands between the module and the host, the functions that a module can import, and the types of the interface |
-| [figures.lyr](figures.lyr) | The interfaces of the time and of random bits |
+| [figures.lyr](figures.lyr) | The interfaces of the time, of a wait and of random bits |
 | [inner.lyr](inner.lyr) | The module of a program that shares its memory with the host |
 | [environment.lyr](environment.lyr) | The interface of the arguments, and the modules that keep and find them |
 | [part.lyr](part.lyr) | One section, and the numbers of its things |

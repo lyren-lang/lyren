@@ -66,7 +66,8 @@ filters. The other profiles for WebAssembly refuse such a target.
 | Arguments | Those that the host passes, up to 64 MiB of them in a component |
 | [Files](#files) | With `wasip1` and `wasip3`. `wasip2` refuses a program that uses them |
 | Time and random bytes | `now` of [`env.std.host`](../std/next/host.md) reads a clock of the host that never goes back, and `random_bytes_into` gives bytes that nobody can guess. All three profiles have them |
-| Connections, timers, other programs, workers | Refused with a message, and no file is written |
+| [Timers](#timers) | `sleep`, `join`, `race` and `spread` with all three profiles |
+| Connections, other programs, workers | Refused with a message, and no file is written |
 | A program that does not end | Runs until its host stops it |
 
 A numbered scope that sends tasks to workers needs the host. An unnumbered
@@ -116,6 +117,31 @@ A program without files stays as short as before, also if it asks for the time o
 bytes. One that writes a file and reads it again
 has about 6 KB for `wasip1` and 11 KB for `wasip3`, whose component says each type of the
 interface that it uses.
+
+#### Timers
+
+A task that calls [`sleep`](../std/next/process.md) lets the others go on. Once all of them
+wait, the program sleeps in the host until the first time is over, and takes nothing of the
+processor. [timers.lyr](../../tests/next/commands/timers.lyr) joins two tasks, gives up one
+that would wait for ten minutes and has three of six at once:
+
+```text
+$ lyr build //app:timers --profile wasip2
+$ wasmtime run .work/wasip2/app/timers.wasm
+first
+second
+won
+0
+...
+```
+
+- **The clock never goes back.** It is the one of `now`, so a change of the date moves no
+  deadline.
+- **No task waits for a file.** One that asks for a file as a task on Linux does, as
+  [beside.lyr](../../tests/next/commands/beside.lyr), reads all of it when it goes on, and no
+  other task runs meanwhile.
+- A program with a single [`sleep`](../../tests/next/commands/rest.lyr) has 6.0 KB for `wasip1`
+  and 6.5 KB for both kinds of component.
 
 #### Sizes
 
