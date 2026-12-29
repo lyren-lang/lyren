@@ -364,9 +364,11 @@ from `env.std.vec` in [chapter 43](../.x/spec/43-operations.md#collection-storag
 `fixed` takes an element type, a literal extent up to 65535 and `()`. The
 element may be an 8, 16, 32 or 64 bit integer, `bool`, `char`, `f32`, `f64`
 or `unit` (also written `()`). The extent is part of the type. A fixed owner supports
-`try_push`, `pop`, `view` and `spare`. Only a growable vec supports `push` and
-`reserve`. These calls take a named owner whose elements can copy without
-keeping a loan or another owner.
+`try_push`, `pop`, `view` and `spare`, and the
+[members](../.x/tests/operations/storage/members.lyr) `vec.len`, `vec.capacity`,
+`vec.view`, `vec.pop`, `vec.truncate` and `vec.turn`. Only a growable vec supports
+`push`, `append`, `pour` and `reserve`. These calls take a named owner whose
+elements can copy without keeping a loan or another owner.
 
 `spare` gives a guard that holds the exclusive loan until cleanup or
 `finish`. A checked `write` can return the element. A `put` asks the
@@ -383,8 +385,9 @@ then `let rest := mut held`. A direct `mut tail` would reborrow the mutable
 place under [chapter 21](../.x/spec/21-resources.md).
 
 Each possible insertion or private write spends one slot, even if its
-result is ignored. An input in front of the owner runs first, so one that
-finishes the guard or uses the owner loses the bound.
+result is ignored. A `pop`, `view` or `reserve` and the members other than
+`vec.push`, `vec.append` and `vec.pour` spend none. An input in front of the owner
+runs first, so one that finishes the guard or uses the owner loses the bound.
 The guard starts with the owner's bound. Only `finish`
 transfers the remaining bound back. An unfinished guard leaves the owner
 unchanged. See [both exits](../../tests/next/vecs/storage/remaining.lyr).
@@ -412,6 +415,9 @@ or explicit folds. A primitive member with fewer arguments or as a value
 is unsupported. No
 chapter lists the alternatives of `alloc_error` or says whether it copies, so
 nothing but a name or `_` matches one, and a second use of it is unsupported.
+
+On a fixed owner `xs[i]` and elements that own something are unsupported. A
+`vec.pour` out of one is a type error, although chapter 43 allows it.
 
 Some indexes request `fail` although the scope refutes them. The length that a
 `let` names, as in `let n := vec.len xs; xs[n]`, is not compared with that of

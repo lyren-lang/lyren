@@ -208,6 +208,9 @@ let lesser_room : u32 -> u32 -> u32 :=
     | true  -> a
     | false -> b
 
+let most_room : u32 -> u32 -> u32 :=
+  | a b -> a + b - lesser_room a b
+
 // A propagated reservation is a lower bound on all remaining slots.
 // A checked insertion can spend a slot even when its result is ignored.
 let room_effect : bytes -> bytes -> u32 -> u32 ->
@@ -222,24 +225,19 @@ let room_effect : bytes -> bytes -> u32 -> u32 ->
       | false -> 0;
     let use := storage_name b e arg;
     match true with
-      | _ when use = owner -> match storage_word b e head with
-        | 111 -> (free, 0, 0)
-        | 112 -> (free, 0, 0)
-        | 114 -> (
-          let count := next_sibling b head;
-          let slots := match true with
-            | _ when opposite (node_kind b node = 31)           -> 0
-            | _ when opposite (node_kind b count = tree_number) -> 0
-            | _ when word_numeral b count -> word_value b count
-            | _                           -> 0;
-          match true with
-            | _ when free < slots -> (slots, 0, 0)
-            | _ when touches_storage b e owner guard count -> (0,     0, 0)
-            | _                                            -> (free,  0, 0)
-        )
-        | 110 -> spend_owner b e (owner, guard) head free
-        | 113 -> spend_owner b e (owner, guard) head free
-        | _   -> (0, 0, 0)
+      | _ when use = owner ->
+        match inputs_touch b e (owner, guard) (next_sibling b head) with
+          | true  -> (0, 0, 0)
+          | false -> (
+            let count := next_sibling b head;
+            let asked := match true with
+              | _ when call = node -> 0
+              | _ when opposite (storage_word b e head = word_reserve) -> 0
+              | _ when opposite (node_kind b count = tree_number)      -> 0
+              | _ when word_numeral b count -> word_value b count
+              | _                           -> 0;
+            (kept_slots b e head (most_room free asked), 0, 0)
+          )
       | _ when touches_guard guard use -> match storage_word b e head with
         | 118 -> (left, 0, 0)
         | code when code - word_write < 2 ->
@@ -251,13 +249,34 @@ let room_effect : bytes -> bytes -> u32 -> u32 ->
       | _                                           -> (free, guard, left)
   )
 
-// The inserted value runs first. One that finishes the guard publishes its writes,
-// so it loses the bound as one that reaches the owner does.
-let spend_owner : bytes -> bytes -> (u32, u32) -> u32 -> u32 -> (u32, u32, u32) :=
-  | b e (owner, guard) head free ->
-    match touches_storage b e owner guard (next_sibling b head) with
-      | true  -> (0, 0, 0)
-      | false -> (spend_slot free, 0, 0)
+// The slots that stay free for sure where a call takes the owner. Reading or
+// shortening the vec leaves them all.
+let kept_slots : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e head free -> match storage_word b e head with
+    | 110 -> spend_slot free
+    | 111 -> free
+    | 112 -> free
+    | 113 -> spend_slot free
+    | 114 -> free
+    | 0   -> match vec_member_of b e head with
+      | pushes         -> spend_slot free
+      | gives_length   -> free
+      | gives_capacity -> free
+      | gives_view     -> free
+      | pops           -> free
+      | cuts           -> free
+      | trades_parts   -> free
+      | _              -> 0
+    | _   -> 0
+
+// The inputs before the owner run first. One that finishes the guard publishes
+// its writes, so it loses the bound as one that reaches the owner does.
+let inputs_touch : bytes -> bytes -> (u32, u32) -> u32 -> bool :=
+  | b e (owner, guard) input -> match next_sibling b input with
+    | 0    -> false
+    | rest -> match touches_storage b e owner guard input with
+      | true  -> true
+      | false -> inputs_touch b e (owner, guard) rest
 
 let spend_slot : u32 -> u32 :=
   | free -> match free with

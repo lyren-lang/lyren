@@ -293,7 +293,8 @@ The last word of either header is 7. Word 3 is zero for a fixed owner and
 the owner handle for a tail. Dropping the tail releases only its header,
 also on a [failed write](../../tests/next/vecs/storage/rollback.lyr).
 The non-growing insertions check room before using the stores of a push.
-Their elements must copy and fit the buffer without a separate block.
+Their elements must copy and fit the buffer without a separate block, so a
+[truncate](../../tests/next/vecs/storage/members.lyr) of a fixed owner ends none.
 
 `reserve` uses the growth transaction of `vec.append` with a known element
 size. It checks the [slot and byte limits](../../tests/next/vecs/storage/limits.lyr)
