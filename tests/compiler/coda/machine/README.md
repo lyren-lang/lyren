@@ -408,6 +408,12 @@ word or runs one byte past it in the two boundary cases. The next
 distance of 256 would wrap the marker to the one for the base, so
 that load keeps its addition.
 
+[Fixed addresses](../graph/modules/paged_places.coda) from 65536 put
+their pages into x16 and the rest into the displacement of the access.
+The module reads data on either side of a page, writes each width at the
+last place of a page and reads an unaligned word, which keeps the old
+form. The wrong lowerers leave out the pages, take one page too few or
+scale the uneven displacement.
 The first line for the model names its way and the size of the file.
 
 | Way | What happens |
