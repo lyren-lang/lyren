@@ -44,7 +44,7 @@ backup: absent.txt: there is no such file
 | `write path data`, `write_text path text` | `fs.write` | The bytes or the text become the whole file |
 | `append path data`, `append_text path text` | `fs.write` | They go to the end of the file, which is new if there is none |
 | `create_new path data`, `create_new_text path text` | `fs.write` | They become a new file, or `taken` if something stands there |
-| `copy from to` | both | Copies a file and its permissions |
+| `copy from to` | both | Copies a file and its permissions. If `to` is the same file, by the same path, a link or a hard link, it fails with `failed` and leaves the file as it is |
 | `rename from to` | `fs.write` | Moves a file or a directory on the same disk. A file at `to` is lost |
 | `remove_file path` | `fs.write` | Removes a file or a link |
 | `create_dir path` | `fs.write` | Makes a directory |
