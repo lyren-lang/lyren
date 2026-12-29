@@ -389,7 +389,7 @@ branches so only a branch to a known address can need the long form.
 An import with [reach](../../graph/imports.md#what-a-module-promises)
 `memory` or `all` could see a store after the units had run out. The
 whole module then pays at each charge. A module without `spend` needs
-neither the plan nor the extra exit.
+neither the plan nor the extra exit. x27 holds a [page](pages.lyr) of its memory.
 
 ### Measuring deferred charges
 
