@@ -62,23 +62,55 @@ filters. The other profiles for WebAssembly refuse such a target.
 | Streams | The three of the process. `wasip2` imports only those that the program uses. A read gives one byte, and one that fails is a trap |
 | Status | That of `main` with `wasip1`. A component of WASI 0.2 can only tell success from failure, so each status above 0 is 1 |
 | Arguments | With `wasip1`. A `wasip2` profile refuses a program that asks for them |
-| Files, connections, clocks, other programs, workers | Refused with a message, and no file is written |
+| [Files](#files) | With `wasip1`. A `wasip2` profile refuses a program that uses them |
+| Connections, clocks, other programs, workers | Refused with a message, and no file is written |
 | A program that does not end | Runs until its host stops it |
 
 The texts that a program writes go to the host as a whole, and not byte by byte.
+
+#### Files
+
+All of [`env.std.fs`](../std/fs/README.md) but `set_permissions` works in a command of
+Preview 1. The [program](../../tests/next/commands/files.lyr) of the WASI checks does the same
+things with files there and on the host, and gets the [same
+answers](../../tests/next/commands/files.txt).
+
+```text
+$ lyr build //app:files --profile wasip1
+$ wasmtime run --dir . .work/wasip1/app/files.wasm write note.txt hello read note.txt -
+write note.txt hello: ok
+read note.txt -: hello
+```
+
+- **The host opens the folders.** Wasmtime does it for each `--dir`, and `--dir notes::/data`
+  gives the folder `notes` the name `/data`. A path belongs to the longest name that it starts
+  with. If it starts with none, there is no such file. Nothing leads out of a folder, neither
+  `..` nor a link, and the program hears that the system does not allow it.
+- **There is no running folder.** A relative path starts at the root, so `current_dir` is `/`,
+  and with `--dir .` the paths `note.txt`, `./note.txt` and `/note.txt` are one file.
+- **There are no permissions.** Preview 1 has none, so `permissions` is 0, `copy` copies only
+  the bytes, and `set_permissions` fails with `failed`.
+- **Names are text.** Wasmtime gives no name that is no UTF-8, so a folder with one cannot be
+  read or removed there.
+- `remove_dir_all` asks what a path stands for before it opens it, since the WASI of Node.js
+  follows a link that it was told not to follow. Another program that puts a link there
+  between the two calls is safe only from a host that keeps to that.
+
+A program without files stays as short as before. One that writes a file and reads it again
+has about 8 KB.
 
 #### Sizes
 
 [Wado compares](https://github.com/wado-lang/wado/tree/main/wasm-size) the sizes of the same
 programs from several compilers. The last columns are its table of 2026-12-24, with the
 settings that it chose for each compiler. The first two are those of
-[tests/next/commands](../../tests/next/commands) here on 2026-12-28. Sizes are in bytes.
+[tests/next/commands](../../tests/next/commands) here on 2026-12-29. Sizes are in bytes.
 
 | Program | `wasip1` | `wasip2` | Wado | C | MoonBit | Zig | Rust |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | [hello](../../tests/next/commands/hello.lyr), a line of text | 230 | 879 | 3,426 | 5,939 | 9,313 | 31,421 | 37,429 |
 | [pi](../../tests/next/commands/pi.lyr), a sum of 1,000,000 floats and its text | 5,066 | 6,008 | 7,587 | 18,861 | 23,593 | 36,087 | 56,811 |
-| [gunzip](../../tests/next/commands/gunzip.lyr), from the input to the output | 18,297 | 19,618 | 26,106 | 36,316 | | 47,393 | 91,141 |
+| [gunzip](../../tests/next/commands/gunzip.lyr), from the input to the output | 18,207 | 19,528 | 26,106 | 36,316 | | 47,393 | 91,141 |
 
 Its page says that Wado makes components of Preview 3, and that the C, Zig, Rust and MoonBit
 programs are modules for Preview 1. So `wasip2` stands beside the first and `wasip1` beside

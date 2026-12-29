@@ -197,5 +197,7 @@ directory to which others can write, as a cleaner of `/tmp` does.
 - The names take none of the memory of the program.
 
 Linux on x86-64 and macOS on arm64 have `openat` and `unlinkat` for it, see
-[tree_process.lyr](../../compiler/backends/native/tree_process.lyr). No other target runs
-programs that use files yet.
+[tree_process.lyr](../../compiler/backends/native/tree_process.lyr). A `wasip1` profile builds these
+programs, too, and [wasm.md](../../build/wasm.md#files) says what is different there: a path
+starts with the name of a folder that the host opened, and `set_permissions` fails. No other
+target runs programs that use files yet.

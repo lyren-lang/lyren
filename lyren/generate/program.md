@@ -136,7 +136,9 @@ vec can take them in some seconds.
 
 [program_host.lyr](program_host.lyr), [program_files.lyr](program_files.lyr) and
 [program_tree.lyr](program_tree.lyr) answer the
-[operations of the host](../elaborate/host.md). A text that it reads goes straight
+[operations of the host](../elaborate/host.md). For a command of WASI
+[program_wasi.lyr](program_wasi.lyr) stands below the last two, with functions that take and
+give what the imports for files do on Linux. A text that it reads goes straight
 behind the built texts, and the program gets a record of it.
 What it writes is written from there without a copy, so `cat` moves each byte once.
 The room of a text comes [back](runtime.md#room-of-texts) with the end of its owner.
@@ -166,11 +168,12 @@ to `lyr`, in `workspace-tools`:
 | `next_run` | the evaluator, whose request `K` writes the [values at build time](../interpret/stages.md) into the image. A unit without `comptime` needs no such step |
 | `next_collect`, `next_generate` | the collect filter and the generator |
 | `next_runtime` | the files that such a program joins, in front of what the generator wrote |
+| `next_wasi` | the same with [program_wasi.lyr](program_wasi.lyr) for the files of a [command of WASI](../build/wasm.md#files), from [wasi.files](wasi.files) |
 | `next_floats` | the runtime of floating numbers, between the two if the program asks for it |
 | `next_workers` | what a program needs for [other workers](turns.md#tasks-on-other-workers), behind that one if the program asks for it |
 | `bind`, `link` | the [binder](../compiler/backends/native/process_entry.lyr) with the [wide limits](../bootstrap/c0/core/README.md#units-with-more-tokens) and the process linker |
 
-The three runtime texts have no comments and a mark in front of each declaration, so the
+The four runtime texts have no comments and a mark in front of each declaration, so the
 binder reads on only in [those that the program
 uses](../build/native/README.md#a-library-in-front-of-a-unit). Nothing may stand in front
 of them or between them.

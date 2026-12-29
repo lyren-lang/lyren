@@ -1,0 +1,134 @@
+// The functions of WASI Preview 1 that a program with files calls, see
+// lyren/generate/wasi_calls.lyr. Each of these imports is one call. The program knows what
+// to ask for and what an answer means, and this only puts the inputs in their form.
+//
+// Three places in the room of the frames, where nothing of a module lies but the end of its
+// memory, are for what the host reads or writes beside the ranges of the program: 16 for
+// answers of up to eight bytes, 24 for the address and the count of a range, and 64 for the
+// 64 bytes on a file.
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, size)
+let env.package.lift.names
+
+let env.package.lift.codes
+
+let env.package.lift.out
+
+let env.package.lift.calls
+
+// The name, a letter for each thing that the program gives or that this adds, the inputs
+// in the letters of origins.lyr, and the places of the words that the program gets behind
+// the error.
+//
+//   i   a word
+//   l   a word as an i64
+//   w   an i64 as two words, the low one first
+//   b   bytes: where they start in a range, how many they are, and the range. The host
+//       gets their address and their count
+//   v   the same, as the only entry of a list
+//   o   the place for an answer
+//   f   the place for the bytes on a file
+let {pub} row_of : u32 -> (u32, bytes, bytes, bytes) :=
+  | k -> match k with
+    | 6  -> (names.path_open, "iibillio", "ii3iilliw", "\x10")
+    | 7  -> (names.fd_read,   "ivo",      "imiw",      "\x10")
+    | 8  -> (names.fd_write,  "ivo",      "imiw",      "\x10")
+    | 9  -> (names.fd_close,  "i",        "i",         "")
+    | 21 -> (names.path_create_directory, "ib", "i2i", "")
+    | 22 -> (names.fd_prestat_get,        "io", "iv",  "\x14")
+    | 23 -> (names.path_unlink_file,      "ib", "i2i", "")
+    | 24 -> (names.path_remove_directory, "ib", "i2i", "")
+    | 25 -> (names.path_rename,       "ibib",  "i2ii5i",  "")
+    | 26 -> (names.path_link,         "iibib", "ii3ii6i", "")
+    | 27 -> (names.path_symlink,      "bib",   "1ii4i",   "")
+    | 28 -> (names.path_filestat_get, "iibf",  "ii3if",   "\x50\x60\x64\x70\x74")
+    | 29 -> (names.fd_prestat_dir_name, "ib", "iqi", "")
+    | 30 -> (names.path_readlink, "ibbo", "i2ixiw", "\x10")
+    | _  -> (names.fd_readdir, "ibwo", "iqilw", "\x10")
+
+// How far the function reaches: 2 is for all of the memory, since a list of ranges says
+// where they are, and 0 for no more than its inputs say.
+let {pub} reach : bytes -> u32 -> u32 :=
+  | given i -> match size given - i with
+    | 0 -> 0
+    | _ -> match get (given, i) with
+      | 118 -> 2
+      | _   -> reach given (i + 1)
+
+let {pub} call_host : bytes -> u32 -> u32 :=
+  | b k -> (
+    let (name, given, _, places) := row_of k;
+    let inputs := gathered b given 0 0;
+    let _      := out.call b name (count_of inputs);
+    let _      := all_values b inputs;
+    let error  := calls.input b;
+    let words  := loaded b places 0;
+    let _      := out.give b (1 + size places);
+    let _      := out.value b error;
+    all_values b words
+  )
+
+// The values for the letters from i on, whose first input of the import is x.
+let gathered : bytes -> bytes -> u32 -> u32 -> [u32] :=
+  | b given i x -> match size given - i with
+    | 0 -> []
+    | _ -> match get (given, i) with
+      | 105 -> [x, ..gathered b given (i + 1) (x + 1)]
+      | 108 -> (
+        let wide := calls.one b codes.extend_u x;
+        [wide, ..gathered b given (i + 1) (x + 1)]
+      )
+      | 119 -> (
+        let wide := joined b x (x + 1);
+        [wide, ..gathered b given (i + 1) (x + 2)]
+      )
+      | 98  -> (
+        let from := calls.inside b (x, x + 1) (x + 2, x + 3);
+        [from, x + 1, ..gathered b given (i + 1) (x + 4)]
+      )
+      | 118 -> (
+        let from := calls.inside b (x, x + 1) (x + 2, x + 3);
+        let list := out.literal b 24;
+        let _    := out.pair b codes.store32 list from;
+        let next := out.literal b 28;
+        let _    := out.pair b codes.store32 next (x + 1);
+        let one  := out.literal b 1;
+        [list, one, ..gathered b given (i + 1) (x + 4)]
+      )
+      | 111 -> (
+        let place := out.literal b 16;
+        [place, ..gathered b given (i + 1) x]
+      )
+      | _   -> (
+        let place := out.literal b 64;
+        [place, ..gathered b given (i + 1) x]
+      )
+
+let joined : bytes -> u32 -> u32 -> u32 :=
+  | b low high -> (
+    let lower := calls.one b codes.extend_u low;
+    let upper := calls.one b codes.extend_u high;
+    let bits  := out.long_literal b 32;
+    calls.two b codes.shl upper bits |> calls.two b codes.or lower
+  )
+
+let loaded : bytes -> bytes -> u32 -> [u32] :=
+  | b places i -> match size places - i with
+    | 0 -> []
+    | _ -> (
+      let word := get (places, i) |> out.literal b |> calls.one b codes.load32;
+      [word, ..loaded b places (i + 1)]
+    )
+
+let count_of : [u32] -> u32 :=
+  | numbers -> match numbers with
+    | []          -> 0
+    | [_, ..rest] -> 1 + count_of rest
+
+let all_values : bytes -> [u32] -> u32 :=
+  | b numbers -> match numbers with
+    | [] -> 0
+    | [first, ..rest] -> (
+      let _ := out.value b first;
+      all_values b rest
+    )

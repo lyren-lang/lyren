@@ -534,6 +534,37 @@ refuses one with any other import, with `unsupported import N`.
 Preview 1 and Preview 2 take a slice in different ways, and a module has `read` in both. A
 stream other than 0 gives -9 for a read.
 
+#### Files in a command of WASI
+
+Preview 1 opens no path by itself. Its host opens some folders before the start, and every
+path begins at one of them. Its errors, its records and its rights are not those of Linux
+either. All this is the work of the program: the generator puts
+[program_wasi.lyr](../../lyren/generate/program_wasi.lyr) in the place of the imports for
+files, and that calls the functions of Preview 1 as they are. The table of such a program is
+LRPF. It has the length of LRPC and other names in the places 6 to 9 and 21 to 32:
+
+| Import | Function of `wasi_snapshot_preview1` |
+| --- | --- |
+| 6 to 9, `wasi_open`, `wasi_read`, `wasi_write` and `wasi_close` | `path_open`, `fd_read`, `fd_write` and `fd_close` |
+| 21, `wasi_make_folder` | `path_create_directory` |
+| 22 and 29, `wasi_folder` and `wasi_folder_name` | `fd_prestat_get` and `fd_prestat_dir_name` |
+| 23 and 24, `wasi_remove_file` and `wasi_remove_folder` | `path_unlink_file` and `path_remove_directory` |
+| 25 to 27, `wasi_rename`, `wasi_link` and `wasi_symlink` | `path_rename`, `path_link` and `path_symlink` |
+| 28, `wasi_stat` | `path_filestat_get` |
+| 30, `wasi_readlink` | `path_readlink` |
+| 31, `wasi_entries` | `fd_readdir` |
+| 32, `wasi_desk` | None. It keeps bytes as `host_scratch` does, at other addresses |
+
+Each one is an import from `wasm` and one call. [wasi_files.lyr](wasi_files.lyr) has a row for
+each that says how the inputs become those of the function, and which words the program gets
+behind the error. A range is checked as for every other import. `fd_read` and `fd_write` take
+a list of ranges, which has one entry at address 24. Answers of up to eight bytes go to
+address 16 and the 64 bytes on a file to address 64, all in the room of the frames.
+
+Every other import is as above, so a program that reads its input through `wasi_read` waits
+only as long as the host does. For another system than WASI the table is a
+`malformed image`.
+
 ## What stays the same
 
 A program that halts writes the same as a module, and spends the same units. If
@@ -583,6 +614,7 @@ stands before it.
 | [reasons.lyr](reasons.lyr) | What the blocks for [macOS](#on-macos) do with a failure |
 | [windows.lyr](windows.lyr) | How a program reads and writes on [Windows](#on-windows), and the reasons for a failure |
 | [waits.lyr](waits.lyr), [sockets.lyr](sockets.lyr) | The imports that wait, and the one for sockets |
+| [wasi_files.lyr](wasi_files.lyr) | The functions of WASI Preview 1 for [files](#files-in-a-command-of-wasi) |
 | [workers.lyr](workers.lyr) | Those of [workers](#workers), and the tests in front of the others |
 | [runtime.lyr](runtime.lyr) | The 246 records of C0 and what a call of each routine costs |
 | [functions.lyr](functions.lyr) | Finds the functions, their inputs and their results |

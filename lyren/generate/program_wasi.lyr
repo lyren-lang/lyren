@@ -1,0 +1,414 @@
+// The files of a program as a command of WASI Preview 1. Each function here does what the
+// import of its name does on Linux, see host_process.lyr, file_process.lyr and
+// tree_process.lyr of lyren/compiler/backends/native, so what calls it is the same on
+// both, and so are the numbers of the errors.
+//
+// A command has no root and no running folder. Its host opens some folders before the
+// start and gives each one a name. A path starts with one of these names, and the rest of
+// it is what the host gets. A `/` or `./` in front of a path or of a name counts for
+// nothing, so a relative path starts where an absolute one does, and `--dir .` of Wasmtime
+// has every path. The longest name wins, and the last one of two that are the same.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, put, size)
+
+// The machine gives a file its access, so the program says nothing about that.
+let host_keeps_modes := false
+
+// The region of wasi_desk: a word for nothing, the name of a folder, and for each file with
+// a number below most_listed the eight bytes that say where its next record is.
+let desk_name    := 4
+
+let longest_name := 4096
+
+let desk_records := 4104
+
+let most_listed  := 1024
+
+let desk_of_host : u32 -> bytes :=
+  | _ -> (
+    let held := wasi_desk "";
+    match size held with
+      | 0 -> desk_records + 8 * most_listed |> alloc |> wasi_desk
+      | _ -> held
+  )
+
+// The number that Linux has for an error, or EIO for one that no call for files gives.
+let linux_error : u32 -> u32 :=
+  | error -> match error with
+    | 2  -> 13
+    | 8  -> 9
+    | 10 -> 16
+    | 19 -> 122
+    | 20 -> 17
+    | 22 -> 27
+    | 25 -> 84
+    | 28 -> 22
+    | 31 -> 21
+    | 32 -> 40
+    | 33 -> 24
+    | 34 -> 31
+    | 37 -> 36
+    | 41 -> 23
+    | 44 -> 2
+    | 48 -> 12
+    | 51 -> 28
+    | 52 -> 38
+    | 54 -> 20
+    | 55 -> 39
+    | 58 -> 95
+    | 63 -> 1
+    | 64 -> 32
+    | 69 -> 30
+    | 74 -> 26
+    | 75 -> 18
+    | 76 -> 1
+    | _  -> 5
+
+let answer_of : u32 -> u32 -> u32 :=
+  | error value -> match error with
+    | 0 -> value
+    | _ -> 0 - linux_error error
+
+// The same for a path. A path outside of all folders goes to the file 0 - 1, which is
+// EBADF, and nothing else with a path gives that. For the program there is no such file.
+let path_answer : u32 -> u32 -> u32 :=
+  | error value -> match error with
+    | 8 -> 0 - 2
+    | _ -> answer_of error value
+
+// Where a path goes on behind what leads nowhere: slashes and single dots.
+let behind_root : bytes -> u32 -> u32 :=
+  | path i -> match get (path, i) with
+    | 47 -> behind_root path (i + 1)
+    | 46 -> match get (path, i + 1) with
+      | 47 -> behind_root path (i + 2)
+      | 0  -> i + 1
+      | _  -> i
+    | _  -> i
+
+let without_slashes : bytes -> u32 -> u32 -> u32 :=
+  | name from stop -> match from < stop with
+    | false -> stop
+    | true  -> match get (name, stop - 1) with
+      | 47 -> without_slashes name from (stop - 1)
+      | _  -> stop
+
+// One more than the place where a path goes on behind the name of a folder, or 0 if it
+// does not start with that. Both may write a slash in more than one way.
+let behind_name : bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | path i name from stop -> match from = stop with
+    | true  -> match get (path, i) with
+      | 0  -> i + 1
+      | 47 -> i + 1
+      | _  -> 0
+    | false -> match get (path, i) = get (name, from) with
+      | false -> 0
+      | true  -> match get (name, from) with
+        | 47 -> (
+          let next := behind_root name from;
+          behind_name path (behind_root path i) name next stop
+        )
+        | _  -> behind_name path (i + 1) name (from + 1) stop
+
+// The folder for a path from start on, with one more than the place where that goes on
+// behind its name. The folders have the numbers from 3 on, and the first one that is none
+// ends them.
+let folder_for : bytes -> u32 -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | path start desk folder found most -> (
+    let (error, length) := wasi_folder folder;
+    match error with
+      | 0 when length < longest_name -> (
+        let _    := wasi_folder_name (folder, desk_name, length, desk);
+        let _    := put (desk, desk_name + length, 0);
+        let from := behind_root desk desk_name;
+        let stop := without_slashes desk from (desk_name + length);
+        let next := match from = stop with
+          | true  -> start + 1
+          | false -> behind_name path start desk from stop;
+        match next < most with
+          | true  -> folder_for path start desk (folder + 1) found  most
+          | false -> folder_for path start desk (folder + 1) folder next
+      )
+      | 0 -> folder_for path start desk (folder + 1) found most
+      | _ -> (found, most)
+  )
+
+// What the host gets for the path that starts at a place and ends with a NUL: a folder,
+// and the bytes of the rest as their place, their number and their region. The folder
+// itself is a dot. An empty path is in no folder, as on Linux.
+let placed_path : bytes -> u32 -> (u32, u32, u32, bytes) :=
+  | path at -> (
+    let desk := desk_of_host 0;
+    let (folder, most) := match get (path, at) with
+      | 0 -> (0 - 1, at + 1)
+      | _ -> (
+        let start := behind_root path at;
+        folder_for path start desk 3 (0 - 1) (start + 1)
+      );
+    let from := behind_root path (most - 1);
+    match get (path, from) with
+      | 0 -> (
+        let _ := put (desk, 0, 46);
+        (folder, 0, 1, desk)
+      )
+      | _ -> (folder, from, path_end path from - from, path)
+  )
+
+let path_end : bytes -> u32 -> u32 :=
+  | path i -> match get (path, i) with
+    | 0 -> i
+    | _ -> path_end path (i + 1)
+
+// The rights of an open file, which some hosts hold it to.
+let right_to_read  := 2
+
+let right_to_write := 64
+
+let right_to_list  := 16384
+
+// What the names in a folder may be asked for: opening, facts and both ways of removing.
+let rights_below := 100933632
+
+// 0 opens a file or a folder to read it. The other flags are those of program_host.lyr and
+// program_files.lyr: 577 creates a file or empties it, 1089 creates it or writes behind
+// its end, and 193 takes only a new one, for which a link is no place either.
+let host_open : (u32, u32, bytes) -> u32 :=
+  | (flags, _, path) -> match flags with
+    | 0    -> open_as path 1 0 (right_to_read + right_to_list) 0
+    | 577  -> open_as path 1 9 right_to_write 0
+    | 1089 -> open_as path 1 1 right_to_write 1
+    | 193  -> open_as path 0 5 right_to_write 0
+    | _    -> 0 - 22
+
+let open_as : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | path follow how rights behind -> (
+    let (folder, at, count, region) := placed_path path 0;
+    let (error, file) :=
+      wasi_open (folder, follow, at, count, region, how, rights, 0, behind);
+    begin_records (path_answer error file)
+  )
+
+// A file starts with its first record. The host may give a number again.
+let begin_records : u32 -> u32 :=
+  | file -> match file < most_listed with
+    | false -> file
+    | true  -> (
+      let desk := desk_of_host 0;
+      let _    := set_word desk (desk_records + 8 * file) 0;
+      let _    := set_word desk (desk_records + 8 * file + 4) 0;
+      file
+    )
+
+// A folder opens to be read and gives no bytes, which is EISDIR on Linux. Here it is EBADF,
+// or ENOTCAPABLE from a host that gives a folder no right to be read. A program does not
+// read what it opened to write.
+let host_read : (u32, u32, u32, bytes) -> u32 :=
+  | (file, at, count, region) -> (
+    let (error, length) := wasi_read (file, at, count, region);
+    match error with
+      | 8 when 2 < file  -> 0 - 21
+      | 76 when 2 < file -> 0 - 21
+      | _                -> answer_of error length
+  )
+
+let host_write : (u32, u32, u32, bytes) -> u32 :=
+  | (file, at, count, region) -> (
+    let (error, length) := wasi_write (file, at, count, region);
+    answer_of error length
+  )
+
+let host_close : u32 -> u32 :=
+  | file -> answer_of (wasi_close file) 0
+
+let host_make_folder : (u32, bytes) -> u32 :=
+  | (_, path) -> path_answer (wasi_make_folder (placed_path path 0)) 0
+
+// EOPNOTSUPP: Preview 1 has no word for who may do what with a file.
+let host_set_mode : (u32, bytes) -> u32 :=
+  | _ -> 0 - 95
+
+let host_remove_file : bytes -> u32 :=
+  | path -> path_answer (wasi_remove_file (placed_path path 0)) 0
+
+let host_remove_folder : bytes -> u32 :=
+  | path -> path_answer (wasi_remove_folder (placed_path path 0)) 0
+
+let host_rename : (u32, bytes) -> u32 :=
+  | (second, paths) -> (
+    let (folder, at, count, region)    := placed_path paths 0;
+    let (other, place, length, around) := placed_path paths second;
+    let error :=
+      wasi_rename (folder, at, count, region, other, place, length, around);
+    path_answer error 0
+  )
+
+let host_link : (u32, bytes) -> u32 :=
+  | (second, paths) -> (
+    let (folder, at, count, region)    := placed_path paths 0;
+    let (other, place, length, around) := placed_path paths second;
+    let error :=
+      wasi_link (folder, 0, at, count, region, other, place, length, around);
+    path_answer error 0
+  )
+
+// The text of a link is no path yet, so it goes as it is.
+let host_symlink : (u32, bytes) -> u32 :=
+  | (second, paths) -> (
+    let (folder, at, count, region) := placed_path paths second;
+    let error := wasi_symlink (0, second - 1, paths, folder, at, count, region);
+    path_answer error 0
+  )
+
+let host_stat : (u32, bytes) -> u32 :=
+  | (second, path) -> facts_at 1 second path
+
+let host_lstat : (u32, bytes) -> u32 :=
+  | (second, path) -> facts_at 0 second path
+
+// The parts of the record of Linux that host_facts reads, and 24 as its first byte.
+let facts_at : u32 -> u32 -> bytes -> u32 :=
+  | follow second path -> (
+    let (folder, at, count, region) := placed_path path 0;
+    let (error, kind, low, high, nanos, more) :=
+      wasi_stat (folder, follow, at, count, region);
+    let ((seconds, above), (rest, _)) := wide_divided nanos more 1000000000 0;
+    let _ := put (path, second, 24);
+    let _ := set_word path (second + 24) (mode_of (kind % 256));
+    let _ := set_word path (second + 48) low;
+    let _ := set_word path (second + 52) high;
+    let _ := set_word path (second + 88) seconds;
+    let _ := set_word path (second + 92) above;
+    let _ := set_word path (second + 96) rest;
+    path_answer error 0
+  )
+
+// The kind of a file as Linux has it in the mode, without anybody's rights.
+let mode_of : u32 -> u32 :=
+  | kind -> match kind with
+    | 1 -> 24576
+    | 2 -> 8192
+    | 3 -> 16384
+    | 4 -> 32768
+    | 5 -> 49152
+    | 6 -> 49152
+    | 7 -> 40960
+    | _ -> 0
+
+let host_readlink : (u32, bytes) -> u32 :=
+  | (second, path) -> (
+    let (folder, at, count, region) := placed_path path 0;
+    let left := size path - second;
+    let (error, length) :=
+      wasi_readlink (folder, at, count, region, second, left, path);
+    path_answer error length
+  )
+
+// The records of Preview 1 become those of Linux, which are shorter. The last one may be
+// cut off, so the next call starts there. A file that opened to be read is no folder.
+let host_entries : (u32, u32, u32, bytes) -> u32 :=
+  | (folder, at, count, region) -> match folder < most_listed with
+    | false -> 0 - 24
+    | true  -> (
+      let desk  := desk_of_host 0;
+      let place := desk_records + 8 * folder;
+      let low   := word_at desk place;
+      let high  := word_at desk (place + 4);
+      let (error, used) := wasi_entries (folder, at, count, region, low, high);
+      match error with
+        | 0  -> (
+          let stop := turned_records region desk place at (at + used) at;
+          let _    := match stop = at with
+            | true  -> 0
+            | false -> put (region, at, 19);
+          stop - at
+        )
+        | 8  -> 0 - 20
+        | 76 -> 0 - 20
+        | _  -> answer_of error 0
+    )
+
+// A record of Preview 1 has the number of the next one in 8 bytes, 8 that nobody reads
+// here, the length of the name in 4, the kind and 3 for nothing, and then the name.
+let turned_records : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | region desk place from stop to -> match stop - from < 24 with
+    | true  -> to
+    | false -> (
+      let length := word_at region (from + 16);
+      match stop - from - 24 < length with
+        | true  -> to
+        | false -> (
+          let _     := set_word desk place (word_at region from);
+          let _     := set_word desk (place + 4) (word_at region (from + 4));
+          let kind  := kind_of (get (region, from + 20));
+          let whole := 20 + length;
+          let _     := put (region, to + 16, whole % 256);
+          let _     := put (region, to + 17, whole / 256);
+          let _     := put (region, to + 18, kind);
+          let _     := moved_down region (from + 24) (to + 19) length;
+          let _     := put (region, to + 19 + length, 0);
+          let next  := from + 24 + length;
+          turned_records region desk place next stop (to + whole)
+        )
+    )
+
+let moved_down : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | region from to count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := put (region, to, get (region, from));
+      moved_down region (from + 1) (to + 1) (count - 1)
+    )
+
+// The kind of a file as Linux has it in a record.
+let kind_of : u32 -> u32 :=
+  | kind -> match kind with
+    | 0 -> 0
+    | 3 -> 4
+    | 4 -> 8
+    | 7 -> 10
+    | _ -> 12
+
+// A relative path starts at the root, so that is where the program runs.
+let host_folder : bytes -> u32 :=
+  | path -> (
+    let _ := put (path, 0, 47);
+    let _ := put (path, 1, 0);
+    2
+  )
+
+// A folder that is open, with a name in it whose last byte is a NUL, or the path of
+// program_tree.lyr, which starts in no folder.
+let named_below : u32 -> u32 -> u32 -> bytes -> (u32, u32, u32, bytes) :=
+  | folder at count region -> match folder with
+    | 4294967196 -> placed_path region at
+    | _          -> (folder, at, count - 1, region)
+
+// Everything in such a folder goes, so a link must not open. The WASI of Node.js follows
+// one whatever this asks for, so what the name stands for is looked at first.
+let host_open_below : (u32, u32, u32, bytes) -> u32 :=
+  | (above, b, length, place) -> (
+    let (folder, at, count, region) := named_below above b length place;
+    let (missing, kind, _, _, _, _) := wasi_stat (folder, 0, at, count, region);
+    match missing with
+      | 0 -> match kind % 256 with
+        | 3 -> open_folder folder at count region
+        | _ -> 0 - 20
+      | _ -> path_answer missing 0
+  )
+
+let open_folder : u32 -> u32 -> u32 -> bytes -> u32 :=
+  | folder at count region -> (
+    let rights := right_to_list + rights_below;
+    let (error, file) :=
+      wasi_open (folder, 0, at, count, region, 2, rights, rights, 0);
+    begin_records (path_answer error file)
+  )
+
+let host_remove_below : (u32, u32, u32, bytes) -> u32 :=
+  | (above, b, length, place) ->
+    path_answer (wasi_remove_file (named_below above b length place)) 0
+
+let host_remove_folder_below : (u32, u32, u32, bytes) -> u32 :=
+  | (above, b, length, place) ->
+    path_answer (wasi_remove_folder (named_below above b length place)) 0

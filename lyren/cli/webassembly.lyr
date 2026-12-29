@@ -70,8 +70,11 @@ let wasm_input : wasm_form -> u32 -> [u32] :=
     let checks  := ["lsp_parse", "next_groups", "lsp_check", "lsp_settle", "next_run"];
     let makers  := ["next_collect", "next_generate", "bind"];
     let coda    := ["next_coda", "lift", "optimize", wasm_writer form];
-    let runtime := [program_runtime 0, floats_runtime 0, workers_runtime 0];
-    let texts   := own_tools [source, ..runtime];
+    let shared  := [program_runtime 0, floats_runtime 0, workers_runtime 0];
+    let runtime := match form with
+      | command_module -> [wasi_runtime 0, ..shared]
+      | _              -> shared;
+    let texts := own_tools [source, ..runtime];
     named_tools coda (named_tools makers (named_tools checks texts))
   )
 
@@ -81,7 +84,10 @@ let wasm_unit : wasm_form -> u32 -> bytes -> u32 -> (u32, product_state) :=
     let plain  := valued_image files unit;
     let direct := direct_module unit plain |> short_wasm form;
     match direct with
-      | 0 -> (generated_module target files unit plain |> last_wasm form target, made)
+      | 0 -> (
+        let module := generated_module form target files unit plain;
+        (last_wasm form target module, made)
+      )
       | _ -> (direct, made_through_coda)
   )
 
@@ -98,22 +104,39 @@ let direct_module : accepted -> u32 -> u32 :=
 // A module takes its whole memory when it starts, so it has 32 MiB, as that of next_coda.
 let wasm_memory := asked_memory 25
 
-let generated_module : u32 -> bytes -> accepted -> u32 -> u32 :=
-  | target files unit plain -> (
+let generated_module : wasm_form -> u32 -> bytes -> accepted -> u32 -> u32 :=
+  | form target files unit plain -> (
     let table := generated files "next_collect" "" [plain];
     let input := [memory_text wasm_memory, plain, table, solution unit];
     let text  := generated files "next_generate" "P" input;
-    let bound := assembled "bind" (append (joined_runtime text) text);
-    match ask "lift" "FIE" [bound] with
+    match module_of (joined_runtime text) text with
+      | 0 -> match form with
+        | command_module -> module_with_files target text
+        | _              -> fatal 0 0 (append target (literal no_files))
+      | module -> module
+  )
+
+// The files of a program ask for more of the host than the streams and the arguments do, so
+// only one that needs them gets this runtime.
+let module_with_files : u32 -> u32 -> u32 :=
+  | target text -> match module_of (joined_behind (wasi_runtime 0) text) text with
+    | 0      -> fatal 0 0 (append target (literal no_system))
+    | module -> module
+
+// Return 0 for a program that asks for an operation of the host that a module does not
+// have, see ../../coda/lift/imports.lyr.
+let module_of : u32 -> u32 -> u32 :=
+  | runtime text -> match ask "lift" "FIE" [assembled "bind" (append runtime text)] with
       | finished module -> module
       | stopped verdict -> match is_refusal verdict with
         | false -> broken_wasm "lift" verdict
-        | true  -> fatal 0 0 (append target (literal no_system))
-  )
+        | true  -> 0
 
-// What lift refuses there is an operation of the host, see ../../coda/lift/imports.lyr.
+let no_files : bytes :=
+  " needs more than its streams, as files. backend := wasip1 has files, and wasip2 not yet."
+
 let no_system : bytes :=
-  " needs files, connections, other programs or workers. WebAssembly has none of them yet."
+  " needs connections, a clock, other programs or workers. WebAssembly has none of them yet."
 
 // 0 for no module, and for one that a tool of Coda refuses.
 let short_wasm : wasm_form -> u32 -> u32 :=

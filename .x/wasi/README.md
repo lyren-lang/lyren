@@ -15,7 +15,9 @@ source. The compiler and optimizer read the resulting `.cw` files directly.
 
 [command_tests.lyr](../command_tests.lyr) builds the programs of
 [tests/next/commands](../../tests/next/commands) for Preview 1, as components and for the
-host, and compares what they write and how they end. It also bounds the sizes that
+host, and compares what they write and how they end. One of them does what
+[files.txt](../../tests/next/commands/files.txt) lists with files, for the host and for
+Preview 1. It also bounds the sizes that
 [wasm.md](../../lyren/build/wasm.md#sizes) states. The
 [program](../../tests/compiler/coda/linux/bound/streams.lyr) that asks for slices of its
 streams does there what [bound.txt](../../tests/compiler/coda/linux/bound.txt) says for Linux

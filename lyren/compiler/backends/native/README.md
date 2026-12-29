@@ -242,6 +242,12 @@ group, put a wrong check into the generator, to see that the suite finds it.
 [guide for macOS](../../../build/native_darwin.md#files-and-folders) says what both
 systems have in common.
 
+A unit that has `wasi_open` gets the table LRPF of 39 entries instead of LRPC. It has the
+[functions of WASI](../../../generate/wasi_calls.lyr) in the places of the five imports for
+open files but `host_arg` and of those that name a file. Only the
+[lifter](../../../../coda/lift/README.md#files-in-a-command-of-wasi) reads it, and the
+process linkers refuse it.
+
 ## Worker threads on Linux x86-64
 
 [linux_threads.lyr](linux_threads.lyr) keeps the [rules for workers](workers.md)

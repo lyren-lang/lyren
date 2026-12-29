@@ -1,8 +1,131 @@
-// WebAssembly has no files yet, so no profile for WASI builds this.
-let env.core.bool.(false, true)
-let env.std.(fs, host.(exit, failure, success))
+// files NAME PATH PATH NAME PATH PATH ... does one thing with files after another, and says
+// what came of each. files.txt has a list of them with the answers.
+let env.core.(
+  array.(vec),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u8, u32),
+  option.(none, some),
+  result.(err, ok, result),
+  text.(str, string),
+)
+let env.std.(
+  checksum.crc32, fs,
+  host.(argument, exit, failure, io_error, print, reason, success),
+  num, text, vec,
+)
 
-let main : () -> exit / fs.read :=
-  | () -> match fs.is_dir "nothing" with
-    | true  -> success
-    | false -> failure 1
+let main : () -> exit / alloc, fail oom, state, diverge, fs.read, fs.write, io :=
+  | () -> each_from 0
+
+let each_from : u32 -> exit / alloc, fail oom, state, diverge, fs.read, fs.write, io :=
+  | k -> match (argument k, argument (k + 1), argument (k + 2)) with
+    | (some name, some first, some second) -> (
+      let answer := done_with (string.view name) first second;
+      let _      := print "${name} ${first} ${second}: ${answer}\n";
+      each_from (k + 3)
+    )
+    | (none, _, _) -> success
+    | _            -> failure 2
+
+let done_with :
+  str -> ref string -> ref string ->
+    string / alloc, fail oom, state, diverge, fs.read, fs.write :=
+  | name first second -> match name with
+    | "write"    -> told (fs.write_text      first second)
+    | "append"   -> told (fs.append_text     first second)
+    | "new"      -> told (fs.create_new_text first second)
+    | "fill"     -> told (fs.write_text first (text.repeat 30000 (string.view second)))
+    | "many"     -> told (made_in first 800)
+    | "read"     -> said (fs.read_to_string first)
+    | "sum"      -> number (fs.open first summed)
+    | "names"    -> number (weighed (fs.read_dir first))
+    | "copy"     -> told (fs.copy       first second)
+    | "rename"   -> told (fs.rename     first second)
+    | "link"     -> told (fs.hard_link  first second)
+    | "symlink"  -> told (fs.symlink_to first second)
+    | "readlink" -> said (fs.read_link first)
+    | "remove"   -> told (fs.remove_file    first)
+    | "mkdir"    -> told (fs.create_dir     first)
+    | "mkdirs"   -> told (fs.create_dir_all first)
+    | "rmdir"    -> told (fs.remove_dir     first)
+    | "rmtree"   -> told (fs.remove_dir_all first)
+    | "canon"    -> said (fs.canonicalize first)
+    | "here"     -> said (fs.current_dir ())
+    | "stat"     -> kind_of (fs.metadata first)
+    | "lstat"    -> kind_of (fs.symlink_metadata first)
+    | "when"     -> time_of (fs.metadata first)
+    | _          -> "unknown"
+
+let told : result () io_error -> string :=
+  | ok _      -> "ok"
+  | err cause -> "${reason cause}"
+
+let said : result string io_error -> string :=
+  | ok text   -> text
+  | err cause -> "${reason cause}"
+
+let number : result u32 io_error -> string :=
+  | ok n      -> "${n}"
+  | err cause -> "${reason cause}"
+
+// The size of a folder is that of the disk.
+let kind_of : result fs.facts io_error -> string :=
+  | err cause -> "${reason cause}"
+  | ok found  -> match found.kind with
+    | fs.file      -> "file of ${found.size}"
+    | fs.directory -> "directory"
+    | fs.symlink   -> "link of ${found.size}"
+    | fs.other     -> "other"
+
+let time_of : result fs.facts io_error -> string :=
+  | err cause -> "${reason cause}"
+  | ok found  -> (
+    let (seconds, nanos) := found.modified;
+    "${seconds} ${nanos}"
+  )
+
+// So many files take more than one answer of the system.
+let made_in : ref string -> u32 -> result () io_error / fs.write :=
+  | folder n -> match n with
+    | 0 -> ok ()
+    | _ -> match fs.write_text "${folder}/a_name_that_is_rather_long_${n}" "" with
+      | err cause -> err cause
+      | ok _      -> made_in folder (n - 1)
+
+// A number for the names and the kinds that does not depend on the order.
+let weighed : result fs.listing io_error -> result u32 io_error :=
+  | err cause -> err cause
+  | ok found  -> ok (fs.entries weighed_with 0 found)
+
+let weighed_with : u32 -> fs.file_type -> str -> u32 :=
+  | n kind name -> (
+    let part := num.mod (crc32.of (str.bytes name)) 1000 + 1;
+    match kind with
+      | fs.file      -> n + part
+      | fs.symlink   -> n + part * 1009
+      | fs.directory -> n + part * 100003
+      | fs.other     -> n + part * 10007
+  )
+
+// The checksum of a file, a part after another.
+let summed :
+  ref fs.handle -> result u32 io_error / alloc, fail oom, fs.read, state, diverge :=
+  | file -> (
+    let desk := arena 65536;
+    let data := mut (vec.empty_in desk ());
+    each_part crc32.start file data
+  )
+
+let each_part :
+  u32 -> ref fs.handle -> mut (vec u8) ->
+    result u32 io_error / alloc, fail oom, fs.read, state, diverge :=
+  | sum file data -> match fs.read_from file 4000 data with
+    | err cause -> err cause
+    | ok 0      -> ok sum
+    | ok _ -> (
+      let next := crc32.add (vec.view data) sum;
+      vec.truncate 0 data;
+      each_part next file data
+    )
