@@ -3,21 +3,45 @@
 let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.io.(read, write)
-let env.s0.mem.(bytes, get, put, put4, size)
+let env.s0.mem.(bytes, get, get4, put, put4, size)
 
 let direct_read := 4294967295
 
 let host_end : bytes -> u32 :=
   | _ -> 0
 
-// No application code runs during submission. The host copies every
-// argument before it starts the Promise outside the synchronous import.
+// Command 253 sends the length once. Each following Write appends a byte
+// with control(15, byte, 0) before the host starts the Promise.
 let send_bytes : bytes -> u32 -> u32 -> u32 :=
-  | m start end -> match start = end with
-    | true  -> 0
-    | false -> (
-      let _ := host_call 15 (get (m, start)) 0;
-      send_bytes m (start + 1) end
+  | m start length -> match length with
+    | 0 -> 0
+    | _ -> (
+      let _ := read 0;
+      let _ := write 253;
+      let _ := timer_word length;
+      let _ := timer_word 0;
+      send_part m start (start + length)
+    )
+
+// Moving four little-endian words per iteration in both directions lets
+// the stream test copy 8 MiB within the poll budget. Views can start unaligned.
+let send_part : bytes -> u32 -> u32 -> u32 :=
+  | m at end -> match true with
+    | _ when 15 < end - at -> (
+      let _ := timer_word (get4 (m, at));
+      let _ := timer_word (get4 (m, at + 4));
+      let _ := timer_word (get4 (m, at + 8));
+      let _ := timer_word (get4 (m, at + 12));
+      send_part m (at + 16) end
+    )
+    | _ when 3 < end - at  -> (
+      let _ := timer_word (get4 (m, at));
+      send_part m (at + 4) end
+    )
+    | _ when at = end -> 0
+    | _ -> (
+      let _ := write (get (m, at));
+      send_part m (at + 1) end
     )
 
 let promise_open : u32 -> bytes -> u32 -> u32 :=
@@ -38,14 +62,14 @@ let promise_input : bytes -> u32 -> u32 -> u32 :=
   | m kind value -> match kind with
     | 3 -> (
       let (start, length) := text_span m value;
-      let _ := send_bytes m start (start + length);
+      let _ := send_bytes m start length;
       host_call 22 0 0
     )
     | _ -> host_call 23 value kind
 
 let promise_bytes : bytes -> u32 -> u32 -> u32 :=
   | m start length -> (
-    let _ := send_bytes m start (start + length);
+    let _ := send_bytes m start length;
     host_call 25 0 0
   )
 
@@ -210,18 +234,26 @@ let copy_reply : bytes -> u32 -> u32 -> u32 -> u32 :=
       reply_bytes m start (start + length)
     )
 
+let reply_word : u32 -> u32 :=
+  | _ -> read 0 + read 0 * 256 + read 0 * 65536 + read 0 * 16777216
+
 let reply_bytes : bytes -> u32 -> u32 -> u32 :=
   | m at end -> match true with
-    | _ when end = at     -> 0
-    | _ when end - at < 4 -> (
+    | _ when 15 < end - at -> (
+      let _ := put4 (m, at, reply_word 0);
+      let _ := put4 (m, at + 4,  reply_word 0);
+      let _ := put4 (m, at + 8,  reply_word 0);
+      let _ := put4 (m, at + 12, reply_word 0);
+      reply_bytes m (at + 16) end
+    )
+    | _ when 3 < end - at  -> (
+      let _ := put4 (m, at, reply_word 0);
+      reply_bytes m (at + 4) end
+    )
+    | _ when at = end -> 0
+    | _ -> (
       let _ := put (m, at, read 0);
       reply_bytes m (at + 1) end
-    )
-    | _ -> (
-      let low  := read 0 + read 0 * 256;
-      let high := read 0 + read 0 * 256;
-      let _    := put4 (m, at, low + high * 65536);
-      reply_bytes m (at + 4) end
     )
 
 // A completed import wakes its task without advancing the logical clock.

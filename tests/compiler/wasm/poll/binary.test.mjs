@@ -133,7 +133,7 @@ test('a manual host sees raw bytes and no guest destination pointer', async () =
     control(op, a, b) {
       switch (op) {
         case 14: id = a; assert.equal(b, 2); break
-        case 15: bytes.push(a); break
+        case 15: assert.equal(b, 0); bytes.push(a); break
         case 21:
           assert.equal(Buffer.from(bytes.splice(0)).toString(), 'exchange')
           break

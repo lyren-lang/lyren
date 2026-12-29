@@ -65,12 +65,22 @@ imports](../../../build/web/promises.md) and no workers, the CLI prefixes the
 B0 image with `I` for `wasm_worker`. This selects the same control import
 and exports only `poll`. The prefix stays outside the Wasm module.
 
+For each nonempty import name, text or byte argument,
+[send_bytes](../../../generate/poll_promises.lyr) sends private command 253
+with the length and a zero word. The next B0 Writes each call
+`env.control(15, byte, 0)` until that count reaches zero. Ordinary output
+then goes to `env.write` again. An empty argument needs only its terminator.
+
 For a nonempty byte or text reply, [copy_reply](../../../generate/poll_promises.lyr)
 sends private command 254 with the request ID and byte count once. Each
 following B0 Read asks `env.control(19, id, index)` for one byte. The
 [emitter](worker.lyr) checks the byte and advances the index. The final
 Read restores the normal command protocol. Empty replies skip this step.
-The host sees the same sequence of calls for a file or a stream.
+
+Both loops move four little-endian words at a time, then whole words and
+any trailing bytes. Each B0 Read or Write still costs fuel. The
+[stream copy test](../../../../tests/compiler/wasm/poll/write.test.mjs)
+checks all eight MiB within one poll run using 4096-byte chunks.
 
 ## WASI Preview 1 command
 

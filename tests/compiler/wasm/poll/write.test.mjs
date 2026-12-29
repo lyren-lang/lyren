@@ -29,10 +29,11 @@ async function build(name, source = program, flags = []) {
 
 const host = await build('write')
 
-test('a reusable guest vector copies arbitrary bytes to the sink', async () => {
-  for (const size of [0, 70001]) {
+test('a reusable guest vector copies eight MiB within the poll budget', async () => {
+  for (const size of [0, 3, 4, 5, 15, 16, 17, 70001, 8 * 1024 * 1024]) {
     const data = Buffer.alloc(size)
-    for (let i = 0; i < size; i++) data[i] = i % 256
+    // Cover every byte value and distinguish adjacent 4096-byte chunks.
+    for (let i = 0; i < size; i++) data[i] = (i + Math.floor(i / 4096)) % 256
     const read_chunk = host.byteChunks(() => new Response(data).body)
     const parts = []
     let closed = false
