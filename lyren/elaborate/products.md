@@ -57,6 +57,12 @@ and a type with constructor clauses takes no literal, both a type error, as
 what such a literal makes, so request `E` names the declaration for the evaluator and
 the generator, see [the table](README.md).
 
+`settings e` takes a literal, or a product with a name or a path. Behind a `match` or a
+block the product is a value of its own that owns its components already, and the record
+would own them once more. So `settings (match n with …)` is an unsupported expression, and
+each arm makes its own record, see
+[made_elsewhere.lyr](../.x/tests/types/products/made_elsewhere.lyr).
+
 ## Expected numbers
 
 Where the type expected is a type that `new` makes of a number type, a numeral is the
