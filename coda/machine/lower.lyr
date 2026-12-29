@@ -7,7 +7,7 @@
 // go through words that all functions share, see passing.lyr.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, get)
+let env.s0.mem.(bytes)
 let env.package.graph.places
 
 let env.package.graph.cells
@@ -69,6 +69,8 @@ let env.package.arch.atomics
 let env.package.machine.compute
 
 let env.package.machine.actions
+
+let env.package.machine.heads
 
 let env.package.system.threads
 
@@ -311,181 +313,14 @@ let ending : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         |> references.jump b
     | words.endless  -> to
 
-// The moves of an edge happen before its jump.
-let collect : bytes -> u32 -> u32 :=
-  | b way -> (
-    let _ := order.begin b;
-    cells.load b way
-      |> flow.first_value b
-      |> collect_from b (way + 4) (code.after_edge b way)
-  )
-
-let collect_from : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b at stop v -> match at with
-    | _ when at = stop -> 0
-    | _ -> (
-      let from := cells.load b at;
-      let _    := order.add b (tables.spot b from) from (tables.spot b v);
-      collect_from b (at + 2) stop (v + 1)
-    )
-
 let last_edge : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b from follower way to -> (
-    let _    := collect b way;
+    let _    := heads.collect b way;
     let n    := cells.load b way;
     let next := moves.settle b to;
     match n with
       | _ when n = follower -> next
-      | _                   -> repeat_head b from follower n next
-  )
-
-let plain_last_edge : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b follower way to -> (
-    let _    := collect b way;
-    let n    := cells.load b way;
-    let next := moves.settle b to;
-    match n with
-      | _ when n = follower -> next
-      | _                   -> jumps.to_block b branches.jump n next
-  )
-
-// How a backward jump to a pure two-way switch header can repeat its test here instead
-// of jumping back to it.
-let header := (
-  | keep_jump
-  | on_test  (u32, bool, u32, u32)
-  | on_value (u32, bool, u32, u32)
-)
-
-let repeat_head : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b from follower n to -> match head_of b follower n with
-    | keep_jump -> jumps.to_block b branches.jump n to
-    | on_test (last, invert, taken, rest)  -> (
-      let (w, next) := compute.goes b (last - 6) to;
-      let branch := match invert with
-        | false -> w
-        | true  -> branches.unless w;
-      case_edge b from branch taken next |> plain_last_edge b follower rest
-    )
-    | on_value (last, invert, taken, rest) -> (
-      let v := cells.load b (last + 2);
-      let (x, loaded) := bring.value b v bank.spare to;
-      let (way, _)    := code.first_edge b last;
-      let (w, next)   := operations.is_number b x (cells.load4 b (way - 4)) loaded;
-      let branch := match invert with
-        | false -> w
-        | true  -> branches.unless w;
-      case_edge b from branch taken next |> plain_last_edge b follower rest
-    )
-
-let head_of : bytes -> u32 -> u32 -> header :=
-  | b follower n -> match jumps.block_place b n with
-    | 0 -> keep_jump
-    | _ when 0 < get (b, places.spends) -> keep_jump
-    | _ -> (
-      let last := flow.ending b n;
-      match code.finish b last with
-        | words.switch   -> (
-          let (way, left) := code.first_edge b last;
-          match left with
-            | 2 -> head_switch b follower n last way
-            | _ -> keep_jump
-        )
-        | words.return   -> keep_jump
-        | words.jump     -> keep_jump
-        | words.tail     -> keep_jump
-        | words.trap     -> keep_jump
-        | words.tail_ref -> keep_jump
-        | words.endless  -> keep_jump
-    )
-
-let head_switch : bytes -> u32 -> u32 -> u32 -> u32 -> header :=
-  | b follower n last way -> (
-    let list  := flow.start b n;
-    let first := code.after_list b list;
-    let v     := flow.first_value b n + cells.load b list;
-    match witness.subject_of b last with
-      | forms.flags -> match first < last with
-        | false -> keep_jump
-        | true  -> match tests.free_literals b first (last - 6) v with
-          | false -> keep_jump
-          | true  -> (
-            let yes := way_for b 1 way 2;
-            let no  := way_for b 0 way 2;
-            choose_head b follower true last yes no
-          )
-      | forms.value -> match tests.free_literals b first last v with
-        | false -> keep_jump
-        | true  -> (
-          let (following, _) := code.next_edge b way 2;
-          choose_head b follower false last way following
-        )
-  )
-
-let choose_head : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> header :=
-  | b follower flags last yes no -> match follower with
-    | _ when cells.load b yes = follower -> match back_direct b no with
-      | true  -> make_head b flags last true no yes
-      | false -> keep_jump
-    | _ when cells.load b no = follower  -> match back_direct b yes with
-      | true  -> make_head b flags last false yes no
-      | false -> keep_jump
-    | _ when back_direct b yes -> make_head b flags last false yes no
-    | _ when back_direct b no  -> make_head b flags last true  no  yes
-    | _                        -> keep_jump
-
-// Each copy of the test has the moves of the edge `rest` behind it, so there may be a few.
-let make_head : bytes -> bool -> u32 -> bool -> u32 -> u32 -> header :=
-  | b flags last invert taken rest -> match has_moves b 8 rest with
-    | true  -> keep_jump
-    | false -> match flags with
-      | true  -> on_test  (last, invert, taken, rest)
-      | false -> on_value (last, invert, taken, rest)
-
-// Whether more than `few` inputs of the target get their value from another spot.
-let has_moves : bytes -> u32 -> u32 -> bool :=
-  | b few way -> (
-    let first := cells.load b way |> flow.first_value b;
-    has_more b few (way + 4) (code.after_edge b way) first
-  )
-
-let has_more : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b few at stop v -> match at with
-    | _ when at = stop    -> false
-    | _ when stays b at v -> has_more b few (at + 2) stop (v + 1)
-    | _ -> match few with
-      | 0 -> true
-      | _ -> has_more b (few - 1) (at + 2) stop (v + 1)
-
-// Nobody reads an input without a spot.
-let stays : bytes -> u32 -> u32 -> bool :=
-  | b at v -> match tables.spot b v with
-    | 0  -> true
-    | to -> to = (cells.load b at |> tables.spot b)
-
-let back_direct : bytes -> u32 -> bool :=
-  | b way -> match cells.load b way |> jumps.block_place b with
-    | 0 -> false
-    | _ -> match has_moves b 0 way with
-      | true  -> false
-      | false -> true
-
-// Take an edge out of block `from` if the branch w goes. An edge with moves has them right
-// here, and the opposite branch goes around them.
-let case_edge : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b from w way to -> (
-    let _     := collect b way;
-    let n     := cells.load b way;
-    let count := order.count b;
-    match count with
-      | 0 -> jumps.to_block b (nearby.between b from n w) n to
-      | _ -> (
-        let past  := branches.unless w |> nearby.around count;
-        let start := branches.wait b past 0 to;
-        let next  := moves.settle b start |> jumps.to_block b branches.jump n;
-        let _     := branches.aim b (start - 4) next;
-        next
-      )
+      | _                   -> heads.repeat_head b from follower n next
   )
 
 // Take the first edge if the branch w goes, or else the second one.
@@ -493,8 +328,9 @@ let two_ways : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b from follower w yes no to -> match try_choose b from follower w yes no to with
     | 0   -> match follower with
       | _ when cells.load b yes = follower ->
-        case_edge b from (branches.unless w) no to |> last_edge b from follower yes
-      | _ -> case_edge b from w yes to |> last_edge b from follower no
+        heads.case_edge b from (branches.unless w) no to
+          |> last_edge b from follower yes
+      | _ -> heads.case_edge b from w yes to |> last_edge b from follower no
     | end -> end
 
 // When both edges jump to the same block and differ in one word input, choose the value
@@ -527,7 +363,7 @@ let choose_at : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let next := steps.choose b d x y w t2 |> bring.keep b v d;
         match target = follower with
           | true  -> next
-          | false -> repeat_head b from follower target next
+          | false -> heads.repeat_head b from follower target next
       )
   )
 
@@ -579,7 +415,8 @@ let cases : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let (following, rest) := code.next_edge b way left;
       match rest with
         | 1 -> two_ways b from follower w way following next
-        | _ -> case_edge b from w way next |> cases b from follower x following rest
+        | _ -> heads.case_edge b from w way next
+          |> cases b from follower x following rest
     )
 
 // A switch on the comparison in front of it, which gives 1 or 0.
@@ -587,16 +424,7 @@ let on_flags : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b from follower at to -> (
     let (w, next)   := compute.goes b (at - 6) to;
     let (way, left) := code.first_edge b at;
-    let yes := way_for b 1 way left;
-    let no  := way_for b 0 way left;
+    let yes := heads.way_for b 1 way left;
+    let no  := heads.way_for b 0 way left;
     two_ways b from follower w yes no next
   )
-
-let way_for : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b n way left -> match left with
-    | 1 -> way
-    | _ when cells.load4 b (way - 4) = n -> way
-    | _ -> (
-      let (following, rest) := code.next_edge b way left;
-      way_for b n following rest
-    )

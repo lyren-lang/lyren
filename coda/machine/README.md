@@ -476,11 +476,11 @@ instructions. So it has a lowerer of its own.
 
 When a backward edge jumps to a block that only runs a two-way `switch` (at most a fused
 comparison and eight unspotted literals, with no fuel charges), and one edge goes back
-into the loop without edge moves, `lower.lyr` repeats that test after the incoming edge's
-moves. Each turn of the loop then ends with the conditional branch back to the body and
-avoids the unconditional jump to the header. The moves of the way out stand behind each
-copy, so a header whose way out needs more than eight keeps its place. On
-[x86-64](../arch/x64/README.md) each NaN repair also counts against those eight.
+into the loop without edge moves, [heads.lyr](heads.lyr) repeats that test after the
+incoming edge's moves. Each turn of the loop then ends with the conditional branch back
+to the body and avoids the unconditional jump to the header. The moves of the way out
+stand behind each copy, so a header whose way out needs more than eight keeps its place.
+On [x86-64](../arch/x64/README.md) each NaN repair also counts against those eight.
 The code stays linear in the size of the module.
 
 ## Without flags
@@ -641,7 +641,7 @@ of the program. The last two also import its
 | [upward.lyr](upward.lyr) | Moves literals of loops to blocks above them |
 | [actions.lyr](actions.lyr) | Memory, streams, checks and charges of a program |
 | [ranges.lyr](ranges.lyr) | The [routines](#ranges-of-the-memory) for `copy` and `fill` of riscv64, loongarch64 and ppc64le |
-| [lower.lyr](lower.lyr) | One function: its blocks, calls and edges |
+| [lower.lyr](lower.lyr), [heads.lyr](heads.lyr) | One function: its blocks, calls and edges, and the tests of loop heads that a backward jump repeats |
 | [turns.lyr](turns.lyr) | The functions of a module, as many as a run can pay for |
 | [prices.lyr](prices.lyr), [allowance.lyr](allowance.lyr) | What the work costs, and what a run still has |
 | [rest.lyr](rest.lyr) | What one run hands to the next one |
