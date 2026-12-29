@@ -52,14 +52,17 @@ let {pub} project := package (dialect := full,)
 source never decides. `lyr check`, `run`, `build` and `fmt` take the first of these
 that names a dialect:
 
-1. `--dialect full` or `--dialect s0` right behind the command.
+1. `--dialect full` or `--dialect s0`, once, right behind the command, or for `exec`,
+   `run` and `build` behind the mode and all of its options, such as `--memory`,
+   `--stack`, `--js` and `--workers`, but not between two of them.
 2. The `.config.lyr` in the directory of the file, or the next one around it, up to the
    root of the [workspace](../std/build/README.md), which has the same field.
 3. A file outside of every workspace is in the full dialect, and a workspace that says
    nothing has S0 sources.
 
 For a full-dialect file, write the dialect before the mode, as in
-`lyr run --dialect full --interpret hello.lyr`. For an S0 file, `lyr run`
+`lyr run --dialect full --interpret hello.lyr`, or behind it, as in
+`lyr run --interpret --dialect full hello.lyr`. For an S0 file, `lyr run`
 keeps the S0 compiler and reads standard input. The file options `--interpret`,
 `--host`, `--native`, `--memory` and `--stack` require the full dialect.
 
