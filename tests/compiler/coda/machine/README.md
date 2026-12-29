@@ -129,6 +129,7 @@ bitwise use and an immediate add. `minus` folds a shift by 33. The
 - [reloads.coda](../graph/modules/reloads.coda): [steps.lyr](../../../../coda/arch/aarch64/steps.lyr) skips redundant store-reload (`chain` `x16`, `rotate` 12 words/`x17`; `reload_after_other_code`, `reload_of_another_slot`).
 - [trap_calls.coda](../graph/modules/trap_calls.coda): [late frames](../../../../coda/arch/aarch64/README.md#calls-and-frames) before `trap` (`guard 20000` with `late_frame_unchecked`, `twice` with `late_frame_after_a_call`/`late_frame_half`, `pair` at depth 10,000 in 256 KiB / 16-byte frames with `late_frame_per_call`).
 - [modes.txt](modes.txt) & [entries.txt](entries.txt): corrupt `fpcr` instructions ([floats-and-vectors](../../../../coda/arch/aarch64/README.md#floats-and-vectors)) and `x19`–`x28` save/restore pairs to verify only needed registers/modes are emitted.
+- [moves.coda](../graph/modules/moves.coda): `down` stores x30 only in the block with the call, see [late.lyr](../../../../coda/machine/late.lyr); `restored_unsaved` makes the early return load x30 from a slot nobody wrote.
 
 ## Programs
 
