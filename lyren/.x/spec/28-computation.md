@@ -37,6 +37,9 @@ Infer the weakest invocation permission that suffices.
 | Update and restore retained places | Exclusive environment for each call |
 | Consume a retained owner without restoring it | Environment by value at most once |
 
+A call that takes its environment by value owns it. What the body leaves
+there ends with the call, after the arguments and in the order above.
+
 Owning a capture does not by itself imply one-shot use. Mutable access
 does not imply unbounded repetition. A linear obligation requires exactly
 one discharge on every path, including zero-call paths. Bound invocation

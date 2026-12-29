@@ -13,12 +13,13 @@ the caller's scope, then runs the clause in a frame of its own. As
   so the element waits as a loan, or as a copy of everything in it if the stage may
   write it. A place with a resource needs no copy, as the checker lets no stage use it
   before the call takes it.
-- A clause called where it is made, as in `(| () -> drop h) ()`, has no
-  local to drop its captures. The call drops its remaining arguments
-  first, then its remaining captures. This also holds when an argument
-  fails before the body runs. A pause keeps the captures until the call
-  finishes or is cancelled. See
-  [MEM.OWN.358–366](../.x/tests/ownership/owners/temporary_calls.lyr).
+- A call takes the owners that its callee captured, also where a local holds
+  the callee, as in `let f := | () -> drop h; f ()`. The call drops its
+  remaining arguments first, then its remaining captures. This also holds
+  when an argument fails before the body runs. A pause keeps the captures
+  until the call finishes or is cancelled. See the cases of a
+  [clause](../.x/tests/ownership/owners/temporary_calls.lyr) called where it is
+  made and of a [named function](../.x/tests/ownership/owners/called_rests.lyr).
 - Too few arguments make a partial application. The call does not start,
   and the partial application keeps the function or clause value and the
   values supplied so far. A later call binds those first, then its own

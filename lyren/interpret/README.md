@@ -95,7 +95,7 @@ the observer. The run filter also uses these files in order.
     of a pipeline waits for it as a hidden local. `drop x` is one, and
     `linear x`, which is `x`. Its [pattern](guards.lyr) moves the whole
     subject to the new name. [retained.lyr](retained.lyr) drops the captures
-    left by a future or a [clause called where it is made](calls.md).
+    left by a future or a [call of a function that owns them](calls.md).
 25. [sums.lyr](sums.lyr) constructs values of declared sums and gives a
     payload the widths that its declaration writes.
 26. [results.lyr](results.lyr) makes the values `ok v` and `err x`, `inl v`
