@@ -19,6 +19,7 @@
 | 13 | 512 arms and 256 distinct heads of a match on a bool, an option, a result or a sum, whose patterns look at 128 places |
 | 14 | 512 instances of functions and sums and calls choosing one, with 11 type parameters and functions each, 256 type constructors, 512 kinds of function values, 512 functions in places and 2,048 words for the types of tuples and records |
 | 15 | 96 types of options, results, [arrays and `fin`s](arrays.md#limits) that a `none` and literals are checked against |
+| 16 | 40 words per tuple or record value |
 
 The 96 slots of limit 15 are the indices 160 through 255 in a byte.
 [Record literals](conversions.lyr) keep their declaration in the tuple node's

@@ -247,7 +247,7 @@ All declarations support [modules](../elaborate/modules.md) and visibility scope
   `arc t`, `mutex t`, `guard t`, declared sums, `()` (0 words), `ref t`/`ref {r} t`, and
   `mut t` (except cells). `u64`/`i64`/`f64` take 2 words; integers take ceil(bits/32);
   other single inputs take 1. Max 14 owners in function inputs (owning
-  option/result/inline sum or provider counts as 1); max 40 words per value; [57 word
+  option/result/inline sum or provider counts as 1); max 40 words per value (limit 16 for a tuple or record); [57 word
   names](limits.md) per function (`box` takes 1 name until opened). See
   [arrays.md](arrays.md), [results.md](results.md), [vecs.md](vecs.md).
 - **Tuples, records, loans.** Parts/fields accept numbers, `bool`, `()`, `str`,
