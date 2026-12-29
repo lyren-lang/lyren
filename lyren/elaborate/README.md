@@ -495,7 +495,8 @@ rules in [atomics.lyr](atomics.lyr) themselves, so the text cannot part from the
 
 In a clause of a handler, `resumed` is at the second use of the rest. `dropped` is at a
 path that never calls the rest, `hole_rest` at a `_` written for it and `lost_rest` at a
-name for the rest of an operation that never comes back. [handlers.lyr](handlers.lyr)
+name for the rest of an operation that never comes back. `few` is at a call of
+the rest that leaves out an input of the handler. [handlers.lyr](handlers.lyr)
 tells them apart by the detail of the word that it leaves. `spends` gives the type and
 the name of what a clause uses up from outside, though each request runs it again.
 `leaves` gives the failures of a clause, or else the operation that never comes back,
