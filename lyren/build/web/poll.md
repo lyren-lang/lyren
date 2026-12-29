@@ -242,35 +242,19 @@ test](../../generate/runtime_poll.lyr) instead. Such a module takes 60 KB and mo
 ## Check the examples
 
 After running both builds, the `--types` variant and both [worker
-examples](workers.md), compare the binaries and run the host tests. With TypeScript 6 on PATH, also check the generated types.
+examples](workers.md), compare the binaries and run the host tests.
+The last command needs TypeScript 6 on PATH. It generates fresh declarations
+for both hosts and checks the [TypeScript example](../../../tests/compiler/wasm/poll/join_host.mts)
+and [expected type errors](../../../tests/compiler/wasm/poll/types.mts).
+For the pinned tools and browser checks, see [the CI recipe](promises.md#test-browser-io).
 
 ```bash
 cmp "$out/app.wasm" "$out/bare.wasm"
 cmp "$out/app.wasm" "$out/raw.wasm"
 cmp "$out/parallel.wasm" "$out/manual.wasm"
 cmp "$out/parallel.wasm" "$out/typed.wasm"
-input=tests/compiler/wasm/poll/read.lyr
-"$lyr" build --dialect full --wasm-poll --js "$input" --out "$out/read.wasm"
-"$lyr" build --dialect full --wasm-poll --types "$input" --out "$out/files.wasm"
-cmp "$out/read.wasm" "$out/files.wasm"
-input=tests/compiler/wasm/poll/binary.lyr
-"$lyr" build --dialect full --wasm-poll --js "$input" --out "$out/binary.wasm"
-input=tests/compiler/wasm/poll/write.lyr
-"$lyr" build --dialect full --wasm-poll --js "$input" --out "$out/write.wasm"
-input=tests/compiler/wasm/poll/imports.lyr
-"$lyr" build --dialect full --wasm-poll --js "$input" --out "$out/named.wasm"
-"$lyr" build --dialect full --wasm-poll --types "$input" --out "$out/bareImports.wasm"
-cmp "$out/named.wasm" "$out/bareImports.wasm"
-input=tests/compiler/wasm/poll/stream.lyr
-"$lyr" build --dialect full --wasm-poll --js "$input" --out "$out/stream.wasm"
-input=tests/compiler/wasm/poll/byte_stream.lyr
-"$lyr" build --dialect full --wasm-poll --js "$input" --out "$out/byteStream.wasm"
-"$lyr" build --dialect full --wasm-poll --types "$input" --out "$out/byteOnly.wasm"
-cmp "$out/byteStream.wasm" "$out/byteOnly.wasm"
 node --test --test-concurrency=1 tests/compiler/wasm/poll/*.test.mjs
-cp tests/compiler/wasm/poll/{types,join_host}.mts "$out/"
-tsc --strict --noEmit --module nodenext --target es2022 \
-  "$out/types.mts" "$out/join_host.mts"
+node --test tests/compiler/wasm/poll/types.mjs
 ```
 
 Expect all tests to pass and no type diagnostics. If a build fails, check its

@@ -29,7 +29,7 @@ the other leaves 31 of them idle. So the long ones do several things at a time:
 | `bootstrap` | The groups of [workspace.lyr](../../lyren/build/tests/workspace.lyr), each in a checkout of its own, and in `documents` eight [shards](../../tests/compiler/document/README.md) |
 | `native`, `processors` | The suites, and in the longest ones several [lanes](../../tests/compiler/coda/README.md#lanes) of rows |
 | `check` | The tasks of `ci`, including two for the command line, and the [inline cache replay](../../lyren/build/tests/cache_inline.md) in its own directory |
-| `components` | The watcher in its own checkout, and the Wasm poll tests beside the site build |
+| `components` | Browser installation beside the build, the watcher in its own checkout and Wasm poll tests beside the site build |
 | `report`, `coverage` | The [measurements](../../.github/workflows/resources.yml), only on main. Those of time have a machine for themselves |
 
 On 29 December the median of 14 runs was 43 to 44 seconds for `programs`
@@ -76,6 +76,25 @@ the median time for `components` was 48.5 seconds, including 14 for the
 [poll tests](../../tests/compiler/wasm/poll/). The site builds its tools
 in a private directory. Poll uses the boot and runs one file at a time.
 Wait for both results before testing the site.
+
+## Check the Wasm poll hosts
+
+The [host checks](../../lyren/build/web/promises.md#test-browser-io) use
+Node.js 24 and Corepack. The job installs test tools in the runner's temporary
+directory. The compiler, generated modules and releases do not depend on them.
+
+The poll maintainers update the [manifest](../../tests/compiler/wasm/poll/package.json)
+and [lockfile](../../tests/compiler/wasm/poll/pnpm-lock.yaml) together. From npm,
+pnpm 12.23.0 (MIT) installs Microsoft's TypeScript 6.0.3 to check the declarations
+and Playwright 1.65.2 to drive the browsers. Both are Apache-2.0. The sole
+transitive package is `playwright-core` 1.65.2, also Apache-2.0. Its browser
+revisions select the Chromium headless shell, Firefox, WebKit and FFmpeg from
+Playwright's downloads. Ubuntu supplies the system libraries.
+
+On an update, check both the positive and negative type examples and all three
+engines. To replace these tools, change the three poll setup, type and browser
+steps in [checks](../../.github/workflows/check.yml), the manifest, lockfile
+and local recipe together. The Node tests can run independently.
 
 ## Renew the history
 

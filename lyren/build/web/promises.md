@@ -435,18 +435,26 @@ call named by operation 20. Never reenter `poll` from an import.
 
 ## Test browser I/O
 
-The optional [Playwright test](../../../tests/compiler/wasm/poll/browser.mjs)
-serves the generated modules on loopback. It checks 80,000 bytes of UTF-8,
+The `components` job checks the generated declarations and runs the
+[Playwright test](../../../tests/compiler/wasm/poll/browser.mjs) on loopback
+in Chromium, Firefox and WebKit. It checks 80,000 bytes of UTF-8,
 70,001 raw bytes copied to a writable stream, a worker alongside a read,
-a 404 and cancellation in
-Chromium, Firefox and WebKit. After `./x boot`, run these commands from the repository
-root. Skip the browser installation if the engines are already present.
+a 404, cancellation and a page timer during a stream of immediate replies.
 
-```sh
+After `./x boot`, run from the repository root in Bash with Node.js 24
+and Corepack. The tools stay in a private directory. On Linux, CI adds
+`--with-deps` to the browser install to get system libraries. Skip that
+install if the matching engines are already present.
+
+```bash
+set -euo pipefail
 web=$(mktemp -d .work/poll-browser.XXXXXXXX)
-printf '{"private":true,"type":"module"}\n' > "$web/package.json"
-pnpm --dir "$web" add --ignore-scripts playwright
-pnpm --dir "$web" exec playwright install chromium firefox webkit
-cp tests/compiler/wasm/poll/browser.mjs "$web/"
+cp tests/compiler/wasm/poll/{browser.mjs,package.json,pnpm-lock.yaml} "$web/"
+(cd "$web" && corepack pnpm@12.23.0 install --frozen-lockfile --ignore-scripts)
+PATH="$PWD/$web/node_modules/.bin:$PATH" node --test tests/compiler/wasm/poll/types.mjs
+"$web/node_modules/.bin/playwright" install --only-shell chromium firefox webkit
 node --test "$web/browser.mjs"
 ```
+
+Expect one passing type check and three passing browser tests. If an
+engine is missing, rerun the install with the Playwright binary in `$web`.
