@@ -1,0 +1,112 @@
+// A stream of WASI 0.3 can stop the function that the host has called, and the host lets
+// only one that says `async` do that. A function that has no such word in the world must
+// not reach a stream, neither itself nor through what it calls.
+//
+// The marks stay from one export to the next: what an earlier one reaches has no stream, or
+// this would have ended there. So each function is read once at most.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.names
+
+let env.package.graph.code
+
+let env.package.graph.stand
+
+let env.package.graph.uncalled
+
+let env.package.component.world
+
+let {pub} must_be_async : bytes -> u32 :=
+  | b -> (
+    let _ := cells.load4 b places.name_count |> uncalled.clear b 0;
+    from_export b 0 (world.count b world.exported)
+  )
+
+let from_export : bytes -> u32 -> u32 -> u32 :=
+  | b k count -> match k with
+    | _ when k = count -> 0
+    | _ -> (
+      let row := world.entry world.exported k;
+      let _   := match world.may_wait b row with
+        | true  -> 0
+        | false -> names.exported b k |> uncalled.reach b 0 |> follow b row;
+      from_export b (k + 1) count
+    )
+
+// The list of uncalled.lyr has the functions that nobody has read yet.
+let follow : bytes -> u32 -> u32 -> u32 :=
+  | b row waiting -> match waiting with
+    | 0 -> 0
+    | _ -> (
+      let f    := cells.load b (stand.spare + 2 * (waiting - 1));
+      let list := names.code b f |> code.blocks b;
+      blocks b row (list + 2) (cells.load b list) (waiting - 1) |> follow b row
+    )
+
+let blocks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b row at left waiting -> match left with
+    | 0 -> waiting
+    | _ -> (
+      let (last, more) := instructions b row (code.after_list b at) waiting;
+      let all := match code.finish b last with
+        | words.tail     -> called b last more
+        | words.tail_ref -> more
+        | words.return   -> more
+        | words.jump     -> more
+        | words.switch   -> more
+        | words.trap     -> more
+        | words.endless  -> more;
+      blocks b row (code.after_ending b last) (left - 1) all
+    )
+
+let instructions : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b row at waiting -> (
+    let next := code.after b at;
+    match next with
+      | _ when next = at -> (at, waiting)
+      | _ -> (
+        let more := match code.form b at with
+          | words.calling   -> called b at waiting
+          | words.referring -> called b at waiting
+          | words.acting    -> (
+            let _ := code.operation b at |> must_not_wait b row;
+            waiting
+          )
+          | words.calling_ref -> waiting
+          | words.spawning    -> waiting
+          | words.joining     -> waiting
+          | words.atomic      -> waiting
+          | words.literal     -> waiting
+          | words.pair        -> waiting
+          | words.single      -> waiting
+          | words.charging    -> waiting
+          | words.testing     -> waiting
+          | words.on_vectors  -> waiting
+          | words.on_floats   -> waiting
+          | words.formless    -> waiting;
+        instructions b row next more
+      )
+  )
+
+let called : bytes -> u32 -> u32 -> u32 :=
+  | b at waiting -> cells.load b (at + 2) |> uncalled.reach b waiting
+
+let must_not_wait : bytes -> u32 -> u32 -> u32 :=
+  | b row op -> match is_stream op with
+    | false -> 0
+    | true  -> world.name b row |> world.refuse_name b 11
+
+// `read`, `write` and `send`, see words.action_of.
+let is_stream : u32 -> bool :=
+  | op -> match op with
+    | 29 -> true
+    | 32 -> true
+    | 38 -> true
+    | _  -> false

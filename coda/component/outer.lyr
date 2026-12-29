@@ -28,6 +28,8 @@ let env.package.component.glue
 
 let env.package.component.wasi
 
+let env.package.component.flows
+
 let env.package.component.environment
 
 let {pub} write_all : bytes -> u32 :=
@@ -38,7 +40,7 @@ let {pub} write_all : bytes -> u32 :=
     let _       := sections.text "\x00asm\x0d\x00\x01\x00";
     let streams := match wasi.has_streams b with
       | 0 -> (0, 0, 0, 0)
-      | _ -> setting.has_read b |> wasi.interfaces b;
+      | _ -> setting.has_read b |> open_streams b;
     let stopper := wasi.ending b;
     let taken   := needed b 0 (world.count b world.imported) 0;
     let given   := world.count b world.exported;
@@ -46,7 +48,9 @@ let {pub} write_all : bytes -> u32 :=
     let asked   := ask b taken types;
     let first   := match wasi.has_streams b with
       | 0 -> 0
-      | _ -> wasi.connect b streams;
+      | _ -> match world.is_async b with
+        | true  -> flows.connect b streams
+        | false -> wasi.connect b streams;
     let asks  := environment.connect b;
     let start := match runs with
       | 0 -> 0
@@ -60,20 +64,30 @@ let {pub} write_all : bytes -> u32 :=
   )
 
 // The same for the module of inner.lyr, which has a memory outside of it and only `run` as
-// an export. READS is 1 if the program reads.
+// an export. READS is 1 if the program reads. With WASI 0.3 the memory gives no room to the
+// host, which does not ask for any.
 let {pub} write_command : bytes -> u32 -> u32 :=
   | b reads -> (
     let _       := sections.text "\x00asm\x0d\x00\x01\x00";
-    let streams := wasi.interfaces b reads;
+    let streams := open_streams b reads;
     let stopper := wasi.ending b;
     let types   := declare b 0 0 1;
-    let page    := glue.shared b (cells.load4 b places.memory) reads;
-    let (_, host) := wasi.reached b page reads streams;
+    let waits   := world.is_async b;
+    let rooms   := match waits with
+      | true  -> 0
+      | false -> reads;
+    let page := glue.shared b (cells.load4 b places.memory) rooms;
+    let host := match waits with
+      | true  -> flows.reached b page reads streams
+      | false -> (
+        let (_, first) := wasi.reached b page reads streams;
+        first
+      );
     let asks     := environment.connect b;
     let code     := module b;
     let instance := part.fresh b part.a_core_instance 2 + 1;
     let _        := binary.byte b 2 part.open
-      |> wasi.shared_functions b reads host stopper (services.taken b)
+      |> shared_functions b reads host stopper
       |> environment.named b asks
       |> binary.byte   b 0
       |> binary.number b code
@@ -86,6 +100,19 @@ let {pub} write_command : bytes -> u32 -> u32 :=
     let run := part.fresh b part.a_core_function 1;
     lift b 0 1 run types |> give b 0 1
   )
+
+let shared_functions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reads host stopper at -> (
+    let more := services.taken b;
+    match world.is_async b with
+      | true  -> flows.shared_functions b reads host stopper more at
+      | false -> wasi.shared_functions b reads host stopper more at
+  )
+
+let open_streams : bytes -> u32 -> (u32, u32, u32, u32) :=
+  | b reads -> match world.is_async b with
+    | true  -> flows.interfaces b reads
+    | false -> wasi.interfaces b reads
 
 // The number of the export `main`, which live.lyr made sure of.
 let main_from : bytes -> u32 -> u32 :=
@@ -140,13 +167,19 @@ let given_types : bytes -> u32 -> u32 -> u32 -> u32 :=
 let function_type : bytes -> u32 -> u32 -> u32 :=
   | b row at -> (
     let inputs := world.inputs b row;
-    let named  := binary.byte b 64 at
+    let named  := binary.byte b (world.may_wait b row |> function_sign) at
       |> binary.byte b inputs
       |> input_types b row 0 (world.name b row |> world.after b);
     match world.result b row with
       | 0 -> part.text b "\x01\x00" named
       | _ -> binary.byte b 0 named |> binary.byte b (world.result b row)
   )
+
+// The first byte of the type of a function, which says whether a call may wait.
+let function_sign : bool -> u32 :=
+  | waits -> match waits with
+    | true  -> 67
+    | false -> 64
 
 let input_types : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b row k label at -> match world.inputs b row - k with
@@ -162,7 +195,8 @@ let type_of_run : bytes -> u32 -> u32 -> u32 -> u32 :=
     | 0 -> at
     | _ ->
       part.text b "\x6a\x00\x00" at
-        |> part.text     b "\x40\x00\x00"
+        |> binary.byte   b (world.is_async b |> function_sign)
+        |> part.text     b "\x00\x00"
         |> binary.signed b result 0
 
 // Import the functions. Return the number of the first.
@@ -447,7 +481,7 @@ let give_run : bytes -> u32 -> u32 -> u32 -> u32 :=
     | 0 -> at
     | _ ->
       binary.byte b 0 at
-        |> part.versioned b "wasi:cli/run@0.2."
+        |> part.versioned b "wasi:cli/run@0."
         |> binary.byte    b 5
         |> binary.number  b interface
         |> binary.byte    b 0

@@ -5,6 +5,7 @@
 //   world NAME {
 //     import NAME: func(NAME: TYPE, ...) -> TYPE;
 //     export NAME: func(NAME: TYPE, ...) -> TYPE;
+//     export NAME: async func(NAME: TYPE, ...) -> TYPE;
 //     import wasi:cli/stdin@0.2.N;
 //     import wasi:cli/stdout@0.2.N;
 //     import wasi:cli/stderr@0.2.N;
@@ -12,6 +13,8 @@
 //     import wasi:cli/environment@0.2.N;
 //     export wasi:cli/run@0.2.N;
 //   }
+//
+// The interfaces can have 0.3 in the place of 0.2, but then all of them do.
 //
 // A type is a number, a truth value, a character or, for an export, a text. Each other
 // thing of WIT is refused, so no world means less than it says.
@@ -58,8 +61,8 @@ let {pub} count : bytes -> side -> u32 :=
 
 // A row has the place of the name in four bytes, the number of inputs, the type of the
 // result or 0, whether the component needs it, whether the module has something to do
-// after a call, and how many inputs are texts. A type for each input stands behind the
-// first half. The names of the inputs follow that of the function.
+// after a call, how many inputs are texts, and whether a call may wait. A type for each input
+// stands behind the first half. The names of the inputs follow that of the function.
 let {pub} entry : side -> u32 -> u32 :=
   | from k -> room.rows + room.row_size * (room.most * number_of from + k)
 
@@ -89,6 +92,9 @@ let {pub} note_end : bytes -> u32 -> u32 :=
 
 let {pub} texts : bytes -> u32 -> u32 :=
   | b row -> get (b, row + 8)
+
+let {pub} may_wait : bytes -> u32 -> bool :=
+  | b row -> get (b, row + 9) = 1
 
 let {pub} has_text : bytes -> u32 -> bool :=
   | b row -> match texts b row with
@@ -139,6 +145,10 @@ let flag : interface -> u32 :=
 
 let {pub} has : bytes -> interface -> bool :=
   | b which -> get (b, flag which) = 1
+
+// Whether the interfaces are those of WASI 0.3, whose streams belong to the Component Model.
+let {pub} is_async : bytes -> bool :=
+  | b -> get (b, room.version) = 51
 
 let {pub} has_source : bytes -> bool :=
   | b -> get (b, room.streams + 3) = 1
@@ -195,7 +205,7 @@ let offers : bytes -> u32 :=
       let first := word b;
       let _     := take b 58;
       let _     := keyword b "func";
-      let _     := function b offered first start;
+      let _     := function b offered first start 0;
       offers b
     )
 
@@ -410,12 +420,27 @@ let item : bytes -> side -> u32 -> u32 :=
         interface_of b from start |> versioned b start first
       )
       | _  -> (
+        let waits := match names.spells b next "async" 0 with
+          | false -> 0
+          | true  -> waiting b from next there;
         let _ := match names.spells b next "func" 0 with
           | true  -> forget b next
           | false -> refuse_at 3 there;
-        function b from first start
+        function b from first start waits
       )
   )
+
+// Only a function that goes out can wait. The word behind `async` takes its place.
+let waiting : bytes -> side -> u32 -> u32 -> u32 :=
+  | b from at there -> match from with
+    | imported -> refuse_at 3 there
+    | offered  -> refuse_at 3 there
+    | exported -> (
+      let _ := forget b at;
+      let _ := peek b;
+      let _ := word b;
+      1
+    )
 
 let known : bytes -> u32 -> bytes -> u32 -> u32 :=
   | b at expected start -> match names.spells b at expected 0 with
@@ -447,7 +472,7 @@ let end_of : bytes -> u32 -> u32 -> u32 :=
         | true  -> flag environment
         | false -> refuse_at 5 start
 
-// All interfaces have one version, 0.2 with a last number. The first of them states it.
+// All interfaces have one version, 0.2 or 0.3 with a last number. The first of them states it.
 let versioned : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b start first found -> (
     let _ := match get (b, found) with
@@ -456,11 +481,15 @@ let versioned : bytes -> u32 -> u32 -> u32 -> u32 :=
     let _  := take b 64;
     let _  := release b 48;
     let _  := release b 46;
-    let _  := release b 50;
-    let _  := release b 46;
     let at := cells.load4 b room.texts_end;
-    let _  := digits b at 0;
-    let _  := match get (b, room.version) with
+    let _  := match cells.load4 b places.here with
+      | 51 -> put (b, at, 51)
+      | _  -> put (b, at, 50);
+    let _ := put (b, at + 1, 46);
+    let _ := release b (get (b, at));
+    let _ := release b 46;
+    let _ := digits b (at + 2) 0;
+    let _ := match get (b, room.version) with
       | 0 -> cells.copy b at (at + 12) room.version
       | _ -> match cells.is_same b at room.version with
         | true  -> 0
@@ -489,8 +518,8 @@ let digits : bytes -> u32 -> u32 -> u32 :=
       | _            -> put (b, at + n, 0)
   )
 
-let function : bytes -> side -> u32 -> u32 -> u32 :=
-  | b from own start -> (
+let function : bytes -> side -> u32 -> u32 -> u32 -> u32 :=
+  | b from own start waits -> (
     let k  := count b from;
     let to := entry from k;
     let _  := match k with
@@ -498,6 +527,7 @@ let function : bytes -> side -> u32 -> u32 -> u32 :=
       | _                    -> must_be_new b from own 0 k start;
     let _ := must_be_free b from own start;
     let _ := cells.store4 b to own;
+    let _ := put (b, to + 9, waits);
     let _ := take b 40;
     let _ := match peek b with
       | 41 -> step b

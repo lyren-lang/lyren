@@ -9,6 +9,8 @@ let env.package.graph.binary
 
 let env.package.graph.setting
 
+let env.package.component.world
+
 let env.package.component.part
 
 let env.package.component.glue
@@ -17,20 +19,20 @@ let read_name  := "[method]input-stream.blocking-read"
 
 let write_name := "[method]output-stream.blocking-write-and-flush"
 
-let least_one : u32 -> u32 :=
+let {pub} least_one : u32 -> u32 :=
   | n -> match n with
     | 0 -> 0
     | _ -> 1
 
-let has_errors : bytes -> u32 :=
+let {pub} has_errors : bytes -> u32 :=
   | b -> setting.sends_to b 2
 
-let has_output : bytes -> u32 :=
+let {pub} has_output : bytes -> u32 :=
   | b -> match setting.needs_output b with
     | false -> 0
     | true  -> 1
 
-let prints : bytes -> u32 :=
+let {pub} prints : bytes -> u32 :=
   | b -> least_one (setting.has_write b + setting.has_send b)
 
 let {pub} has_streams : bytes -> u32 :=
@@ -45,7 +47,7 @@ let {pub} interfaces : bytes -> u32 -> (u32, u32, u32, u32) :=
     let errors := types_of b 1
       |> exported b "error"
       |> resource b
-      |> asked b "wasi:io/error@0.2.";
+      |> asked b "wasi:io/error@0.";
     let error   := type_from b errors "error";
     let streams := 5 + 6 * (reads + writes)
       |> types_of b
@@ -55,42 +57,54 @@ let {pub} interfaces : bytes -> u32 -> (u32, u32, u32, u32) :=
       |> stream_error b
       |> input_stream  b reads
       |> output_stream b writes (5 + 5 * reads)
-      |> asked b "wasi:io/streams@0.2.";
+      |> asked b "wasi:io/streams@0.";
     let stdin := match reads with
       | 0 -> 0
       | _ ->
         type_from b streams "input-stream"
           |> getter b "input-stream" "get-stdin"
-          |> asked b "wasi:cli/stdin@0.2.";
+          |> asked b "wasi:cli/stdin@0.";
     let sink := match writes with
       | 0 -> 0
       | _ -> type_from b streams "output-stream";
     let stdout := match has_output b with
       | 0 -> 0
       | _ ->
-        getter b "output-stream" "get-stdout" sink |> asked b "wasi:cli/stdout@0.2.";
+        getter b "output-stream" "get-stdout" sink |> asked b "wasi:cli/stdout@0.";
     let stderr := match has_errors b with
       | 0 -> 0
       | _ ->
-        getter b "output-stream" "get-stderr" sink |> asked b "wasi:cli/stderr@0.2.";
+        getter b "output-stream" "get-stderr" sink |> asked b "wasi:cli/stderr@0.";
     (streams, stdin, stdout, stderr)
   )
 
-// Ask for the interface that ends a command, which takes a `result` without anything in it.
-// Return the core function for `stop`.
+// Ask for the interface that ends a command. In WASI 0.2 it takes a `result` without anything
+// in it, and in 0.3 the status. Return the core function for `stop`.
 let {pub} ending : bytes -> u32 :=
   | b -> match setting.has_stop b with
     | 0 -> 0
     | _ -> (
-      let exit := types_of b 3
-        |> part.text b "\x01\x6a\x00\x00\x01\x40\x01"
-        |> part.name b "status"
-        |> part.text b "\x00\x01\x00"
-        |> exported  b "exit"
-        |> function  b 1
-        |> asked b "wasi:cli/exit@0.2.";
-      let _ := binary.byte b 1 part.open
-        |> function_from b exit "exit"
+      let name := match world.is_async b with
+        | true  -> "exit-with-code"
+        | false -> "exit";
+      let exit := match world.is_async b with
+        | true  ->
+          types_of b 2
+            |> part.text b "\x01\x40\x01"
+            |> part.name b "status-code"
+            |> part.text b "\x7d\x01\x00"
+            |> exported  b name
+            |> function  b 0
+        | false ->
+          types_of b 3
+            |> part.text b "\x01\x6a\x00\x00\x01\x40\x01"
+            |> part.name b "status"
+            |> part.text b "\x00\x01\x00"
+            |> exported  b name
+            |> function  b 1;
+      let instance := asked b "wasi:cli/exit@0." exit;
+      let _        := binary.byte b 1 part.open
+        |> function_from b instance name
         |> part.close b part.alias;
       let given := part.fresh b part.a_function 1;
       let _     := binary.byte b 1 part.open
@@ -110,14 +124,14 @@ let {pub} exported : bytes -> bytes -> u32 -> u32 :=
 let resource : bytes -> u32 -> u32 :=
   | b at -> part.text b "\x03\x01" at
 
-let same_as : bytes -> u32 -> u32 -> u32 :=
+let {pub} same_as : bytes -> u32 -> u32 -> u32 :=
   | b type at -> part.text b "\x03\x00" at |> binary.number b type
 
 let {pub} function : bytes -> u32 -> u32 -> u32 :=
   | b type at -> binary.byte b 1 at |> binary.number b type
 
 // The type of the component with this number.
-let outer_type : bytes -> u32 -> u32 -> u32 :=
+let {pub} outer_type : bytes -> u32 -> u32 -> u32 :=
   | b type at -> part.text b "\x02\x03\x02\x01" at |> binary.number b type
 
 // The types 2 to 4 of the streams: the error as a handle, and why a stream gives nothing.
@@ -198,7 +212,7 @@ let {pub} asked : bytes -> bytes -> u32 -> u32 :=
     part.fresh b part.an_instance 1
   )
 
-let type_from : bytes -> u32 -> bytes -> u32 :=
+let {pub} type_from : bytes -> u32 -> bytes -> u32 :=
   | b instance name -> (
     let _ := part.text b "\x01\x03\x00" part.open
       |> binary.number b instance
@@ -342,7 +356,7 @@ let reading_names : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         |> function_from b stdin   "get-stdin"
         |> function_from b streams read_name
 
-let maybe_function : bytes -> u32 -> u32 -> bytes -> u32 -> u32 :=
+let {pub} maybe_function : bytes -> u32 -> u32 -> bytes -> u32 -> u32 :=
   | b present instance name at -> match present with
       | 0 -> at
       | _ -> function_from b instance name at
@@ -358,7 +372,7 @@ let lower_read : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         |> part.text     b "\x02\x03\x00\x04"
         |> binary.number b room
 
-let lower_getters : bytes -> u32 -> u32 -> u32 -> u32 :=
+let {pub} lower_getters : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b first count at -> match count with
     | 0 -> at
     | _ -> lower_plain b first at |> lower_getters b (first + 1) (count - 1)

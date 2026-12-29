@@ -605,8 +605,9 @@ and `jco` makes a `Number` of it. Use `u53` for a count, a size or a time in mil
 `u64` where all 64 bits matter. A float that is no value of the type, as `0.5`, `-1.0` for a
 `u53` or `9007199254740992.0`, traps.
 
-A function that writes with `log` needs `import wasi:cli/stdout@0.2.0;` in the world. The
-limits of now are these:
+A function that writes with `log` needs `import wasi:cli/stdout@0.2.0;` in the world. With
+`@0.3.0` it also has to be an `async func` there, since a stream of WASI 0.3 lets it wait.
+The limits of now are these:
 
 - Options, results, records, lists and resources cannot cross, and neither can a function
   that may fail. The world cannot import functions.
@@ -631,4 +632,4 @@ types.wit:4:10  error[N40] The source has other types for add
 [component compiler](../../coda/component/README.md) has more about worlds.
 
 A program with a `main` becomes a command for WASI in a workspace, with a
-[`wasip1` or a `wasip2` profile](wasm.md#the-full-dialect).
+[`wasip1`, `wasip2` or `wasip3` profile](wasm.md#the-full-dialect).

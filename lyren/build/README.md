@@ -459,7 +459,7 @@ The `s0` template also supports other backends.
 | `wasm1`, `wasip1`, `wasip2`, `wasip3` | `main.wasm` with the selected profile |
 
 See [WebAssembly profiles](wasm.md#webassembly-profiles) for adapter selection.
-`optimize := true` in a profile for Linux, macOS, WASI Preview 1 or 2 or the host
+`optimize := true` in a profile for Linux, macOS, WASI Preview 1 to 3 or the host
 [makes faster programs](../std/build/README.md#backends).
 
 `native` supports Darwin arm64 and Linux x86-64. Other hosts

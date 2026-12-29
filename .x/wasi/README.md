@@ -15,7 +15,8 @@ source. The compiler and optimizer read the resulting `.cw` files directly.
 
 [lane_tests.lyr](../lane_tests.lyr) also runs the [services of the
 start](../../tests/compiler/coda/graph/modules/wasi_start.coda) in a command of Preview 1 and
-in a component. Both have to read the same arguments and trap at the same places.
+in components of WASI 0.2 and 0.3. All have to read the same arguments and trap at the same
+places.
 
 [command_tests.lyr](../command_tests.lyr) builds the programs of
 [tests/next/commands](../../tests/next/commands) for Preview 1, as components and for the
@@ -25,7 +26,7 @@ Preview 1. It also bounds the sizes that
 [wasm.md](../../lyren/build/wasm.md#sizes) states. The
 [program](../../tests/compiler/coda/linux/bound/streams.lyr) that asks for slices of its
 streams does there what [bound.txt](../../tests/compiler/coda/linux/bound.txt) says for Linux
-and Windows, apart from the status of a component and one number of an error.
+and Windows, apart from the status of a component of WASI 0.2 and one number of an error.
 
 [inputs.sha256](inputs.sha256) pins the canonical bytes from the **old** inputs.
 At `e96853f79`, run `//coda/graph:convert` of that commit on the

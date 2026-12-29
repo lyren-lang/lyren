@@ -37,11 +37,14 @@ world sums {
 | --- | --- |
 | `export NAME: func(...)` | The function `NAME` of the module, with `_` for each `-`. The module has to export it |
 | `import NAME: func(...)` | The import `wasm "$root" "NAME"` of the module, with the `-` |
+| `export NAME: async func(...)` | The same, and a call may [wait](#streams-of-wasi-03). A function that reaches a stream of WASI 0.3 needs it |
 | `import wasi:cli/stdin@0.2.N`, `import wasi:cli/stdout@0.2.N` | What `read` and `write` use. `send` uses the second one for the stream 1 |
 | `import wasi:cli/stderr@0.2.N` | What `send` uses for the stream 2 |
 | `import wasi:cli/exit@0.2.N` | What `stop` and the service `start exit` use |
 | `import wasi:cli/environment@0.2.N` | What the other [services of the start](#arguments) use |
 | `export wasi:cli/run@0.2.N` | `main : () -> ()` of the module. It says that all went well unless it traps or stops |
+
+The interfaces can have `0.3.N` in the place of `0.2.N`, and then all of them do.
 
 A type is `bool`, `char`, `string`, `f32`, `f64` or an integer from `s8` to `u64`. The module
 has the type that the [Canonical ABI][abi] gives it: an `i64`, `f32`, `f64`, two words for a
@@ -104,7 +107,7 @@ import before the start. In a component these are the rules of [live.lyr](live.l
 | The memory and all [start data](../graph/data.md) | A function that stays loads, stores, copies or fills, also by an atomic form |
 | The table and the signatures of [references](../graph/references.md) | A function that stays makes or calls one |
 | The [rules of a library](../graph/imports.md#in-webassembly) | A function that stays asks for room |
-| `wasi:io/streams`, `wasi:io/error` | The program reads or writes |
+| `wasi:io/streams`, `wasi:io/error`, or `wasi:cli/types` with WASI 0.3 | The program reads or writes |
 | `wasi:cli/stdin` and the input stream | The program reads |
 | `wasi:cli/stdout` and the output stream | The program writes, or sends to a stream that is 1 or not known, or only to some that nobody has |
 | `wasi:cli/stderr` and the output stream | It sends to a stream that is 2 or not known |
@@ -146,9 +149,10 @@ bytes. With an adapter each access compares its address, see
 
 ## Streams
 
-The modules in [glue](glue) stand between the program and the streams of WASI 0.2. Their
+The modules in [glue](glue) stand between the program and the streams of the host. Their
 text is there to read, and [glue.lyr](glue.lyr) has the bytes. The
 [WASI checks](../../.x/wasi_tests.lyr) assemble the text and look for it in a component.
+With WASI 0.2 they do this:
 
 - `read` asks the host for up to 4,096 bytes and gives them one by one. The end is -1, and
   the host is not asked again. An error of the stream traps.
@@ -161,13 +165,34 @@ text is there to read, and [glue.lyr](glue.lyr) has the bytes. The
   version that every host has.
 - The exchange has a page of its own. The program cannot reach it.
 
+### Streams of WASI 0.3
+
+There a stream is a type of the Component Model, and a future says how it ended. The program
+sees the same `read`, `write` and `send` as above, with the same answers. Behind them is this:
+
+- The host answers an operation on a stream at once or with an event later, and
+  [settle.wat](glue/settle.wat) waits for that. The component does nothing else in the
+  meantime, so no host has to keep more than one call of it.
+- The input is one stream from the first `read` to the end.
+  [pour.wat](glue/pour.wat) asks its future only then, so a failure comes behind the bytes
+  that were there before it, and traps in `read`.
+- Each `send` has a stream of its own, see [sink.wat](glue/sink.wat). Only the future says
+  that the bytes have arrived and why they have not, and it comes when the stream has ended.
+- `stop` has `exit-with-code`, so the host gets the lowest eight bits of the status.
+- `run` is `async` in WASI. A function of a world without that word may not wait, so
+  [waits.lyr](waits.lyr) refuses one that reaches `read`, `write` or `send`. The other
+  functions of the same world do not need the word.
+
+A function is lifted without a callback. With one the host could run two calls of an
+instance at a time, but the memory of a program is made for one.
+
 ## A memory for both
 
 A program behind the word `front` keeps nothing of its own in its first 12 bytes, and
 `next_coda` gives it buffers of its own. So the host can write and read there at once, and no
 byte has to go through an exchange. If the program has `run` as its only export and neither
 `read` nor `write`, [inner.lyr](inner.lyr) makes one module of it and what stands between it
-and the host:
+and the host. With WASI 0.2 that has these functions:
 
 - `run` asks for each output that a `send` names, and for the input if the program reads. A
   stream that no literal names can be both outputs. Then it calls `main`.
@@ -182,6 +207,10 @@ can take `send` from it. Any other module goes through the exchange even with th
 The six bytes of [front.coda](../../tests/compiler/coda/graph/modules/front.coda) take a
 component of 734 bytes this way and one of 1,028 without the word.
 
+With WASI 0.3 the module takes `send` and `fd_read` from the modules of
+[above](#streams-of-wasi-03), which use the same first 12 bytes. Then these six bytes take a
+component of 938 bytes.
+
 ## Arguments
 
 A module asks for its arguments with the [services of the
@@ -195,7 +224,8 @@ does on every other system, and with the same traps. The host has them as a list
   stands at a place of it. `arg_copy` is a loop in the module over these bytes, see
   [services.lyr](../graph/services.lyr). It asks for the length first, so it traps before it
   writes.
-- `start exit` takes the lowest eight bits of its input and ends as `stop` does.
+- `start exit` takes the lowest eight bits of its input and ends as `stop` does. With WASI 0.3
+  the host gets all eight.
 
 ## Calls
 
@@ -215,12 +245,13 @@ world.
 | `W2@N` | A name is no list of words with `-` between them, each with a small letter in front, or has more than 96 letters |
 | `W3@N` | The type is none of those above |
 | `W4@N` | The name or the interface is there already, or an export starts with `cabi-` |
-| `W5@N` | The package has no version, or the interface or its version is unknown. All interfaces have the same version |
+| `W5@N` | The package has no version, or the interface or its version is unknown. All interfaces have the same version of WASI 0.2 or 0.3 |
 | `W6@N` | There are too many functions, inputs or letters |
 | `W7@NAME` | The module or the world of the source does not export the function |
 | `W8@NAME` | The function has other types there than in the world, or an import takes a range or a hidden length |
 | `W9@NAME` | The module imports the function, and the world does not. `read`, `write`, `send`, `stop` and `arguments` stand for the interfaces that they use |
 | `W10@NAME` | The function has a string, and the module has no memory |
+| `W11@NAME` | The function reaches a stream of WASI 0.3, and the world does not say `async func` |
 | `P...`, `G...` | The [module](../graph/README.md) is wrong. N counts from the start of the world here too |
 | `unsupported size` | The [work](../graph/README.md#refusals) for the whole module and one unit for every 200 bytes of start data are more than 780,000, or what stays is too large for [`compile`](../graph/README.md#compile-a-module) in another way |
 | Other `unsupported ...` | As for [`compile`](../graph/README.md#compile-a-module), for what stays |
@@ -233,8 +264,10 @@ world.
 | [room.lyr](room.lyr) | Where it keeps the world |
 | [world.lyr](world.lyr) | The world, read from its text |
 | [live.lyr](live.lyr) | What stays, and whether the world has what that asks for |
+| [waits.lyr](waits.lyr) | Whether a function that reaches a stream of WASI 0.3 may wait |
 | [outer.lyr](outer.lyr) | The sections around the module |
 | [wasi.lyr](wasi.lyr), [glue.lyr](glue.lyr) | The interfaces of the streams and of the end, and the small modules in front of them |
+| [flows.lyr](flows.lyr) | The streams of WASI 0.3 and their modules |
 | [inner.lyr](inner.lyr) | The module of a program that shares its memory with the host |
 | [environment.lyr](environment.lyr) | The interface of the arguments, and the modules that keep and find them |
 | [part.lyr](part.lyr) | One section, and the numbers of its things |

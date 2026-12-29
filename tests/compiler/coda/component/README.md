@@ -60,6 +60,10 @@ with the host. The engine takes no memory from outside, so calls.txt has no line
 world, and the WASI checks run [front_input.coda](../graph/modules/front_input.coda) and
 [front_start.coda](../graph/modules/front_start.coda).
 
+The worlds `command_3`, `streams_3`, `front_3`, `waits` and `some_waits` have the interfaces of
+WASI 0.3. The WASI checks run them too and hold their exact status. The engine here does not know how a component waits, so calls.txt has the module of
+one alone, with `read` and `write` from outside.
+
 ## Change a refusal
 
 A place in refused.txt counts bytes from the start of the world. After a change of a file

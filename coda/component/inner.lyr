@@ -49,6 +49,8 @@ let env.package.graph.services
 
 let env.package.graph.core_module
 
+let env.package.component.world
+
 // Note for `setting.sends_to` which of the two outputs the program uses, since `run` asks
 // for them. A stream that no literal names can be both, and with `front` it is no other.
 let {pub} note_streams : bytes -> u32 :=
@@ -115,42 +117,52 @@ let literal : bytes -> u32 -> u32 :=
 
 // Lay out the module like core_module.lyr. READS is 1 if it imports `fd_read`, which
 // becomes a function of the module here, and else 0.
+//
+// In WASI 0.3 each `send` has a stream of its own, and the module takes `send` and `fd_read`
+// themselves as `w` and `r`, see flows.lyr. MADE is 0 then and else 1.
 let {pub} plan : bytes -> u32 -> u32 -> u32 :=
   | b reads count -> (
+    let made := match world.is_async b with
+      | true  -> 0
+      | false -> 1;
     let _        := services.scan b;
     let _        := room_inputs.choose b core_module.sizes count;
     let _        := truths.choose b core_module.sizes count;
-    let outs     := setting.sends_to b 1;
-    let errs     := setting.sends_to b 2;
+    let outs     := made * setting.sends_to b 1;
+    let errs     := made * setting.sends_to b 2;
+    let asked    := made * reads;
     let sends    := setting.has_send b;
     let stops    := setting.has_stop b;
-    let streams  := outs + errs + reads;
+    let streams  := outs + errs + asked;
     let handles  := setting.globals b;
     let _        := pool.choose b (handles + streams);
     let stopper  := streams + sends + reads;
     let asks     := stopper + stops;
     let imported := asks + services.taken b;
-    let sender   := imported + count;
+    let sender   := made * (imported + count);
     let reader   := sender + sends;
-    let serves   := reader + reads;
+    let slot     := count + made * sends;
+    let serves   := imported + slot + asked;
     let run      := serves + services.own b;
     let _        := setting.set_ends b sender stopper;
     let _        := host_type.number b reader;
     let _        := services.number b asks serves;
     let types    := places.other_code;
     let to_write := count + 1;
-    let to_read  := to_write + 2 * sends;
-    let to_stop  := to_read  + 2 * reads;
+    let to_send  := to_write + made * sends;
+    let to_fill  := to_send + sends;
+    let to_read  := to_fill + asked;
+    let to_stop  := to_read + reads;
     let to_ask   := to_stop + stops;
     let to_serve := to_ask   + services.taken b;
     let kinds    := to_serve + services.own   b;
     let _        := wasm_types.first_place types
       |> room_inputs.function_types b core_module.sizes imported count
       |> binary.text b "\x60\x00\x01\x7f"
-      |> core_module.maybe_plain b sends
-        "\x60\x04\x7f\x7f\x7f\x7f\x00\x60\x03\x7f\x7f\x7f\x01\x7f"
-      |> core_module.maybe_plain b reads
-        "\x60\x03\x7f\x7e\x7f\x00\x60\x04\x7f\x7f\x7f\x7f\x01\x7f"
+      |> core_module.maybe_plain b (made * sends) "\x60\x04\x7f\x7f\x7f\x7f\x00"
+      |> core_module.maybe_plain b sends          "\x60\x03\x7f\x7f\x7f\x01\x7f"
+      |> core_module.maybe_plain b asked          "\x60\x03\x7f\x7e\x7f\x00"
+      |> core_module.maybe_plain b reads          "\x60\x04\x7f\x7f\x7f\x7f\x01\x7f"
       |> core_module.maybe_plain b stops "\x60\x01\x7f\x00"
       |> services.types b
       |> table.types b kinds;
@@ -159,16 +171,16 @@ let {pub} plan : bytes -> u32 -> u32 -> u32 :=
       |> memory_import b
       |> core_module.maybe_import b outs  "e" "o" count
       |> core_module.maybe_import b errs  "e" "e" count
-      |> core_module.maybe_import b reads "e" "i" count
+      |> core_module.maybe_import b asked "e" "i" count
       |> core_module.maybe_import b sends "e" "w" to_write
-      |> core_module.maybe_import b reads "e" "r" to_read
+      |> core_module.maybe_import b reads "e" "r" to_fill
       |> core_module.maybe_import b stops "e" "x" to_stop
       |> core_module.service_imports b "e" to_ask;
     let defined  := run - imported + 1;
     let memories := binary.number b defined functions
       |> core_module.indices b 0 count
-      |> core_module.maybe_index b sends (to_write + 1)
-      |> core_module.maybe_index b reads (to_read + 1)
+      |> core_module.maybe_index b (made * sends) to_send
+      |> core_module.maybe_index b asked to_read
       |> core_module.indices b to_serve kinds
       |> core_module.maybe_index b 1 count;
     let exports := setting.checked memories |> table.section b;
@@ -178,12 +190,11 @@ let {pub} plan : bytes -> u32 -> u32 -> u32 :=
       |> binary.byte   b 0
       |> binary.number b run;
     let codes := setting.checked filling |> table.elements b;
-    let slot  := count + sends;
     let write := streams;
     let _     := wasm.bodies b (imports.stop b) core_module.sizes codes
-      |> sender_body b sends count handles (outs + errs) write
-      |> reader_body b reads slot (handles + outs + errs) (write + sends)
-      |> core_module.service_bodies b 0 (slot + reads) asks
+      |> sender_body b (made * sends) count handles (outs + errs) write
+      |> reader_body b asked slot (handles + outs + errs) (write + sends)
+      |> core_module.service_bodies b 0 (slot + asked) asks
       |> run_body b (defined - 1) handles streams;
     // The memory comes from outside, so there is no section for it.
     core_module.lay b types foreign functions memories exports exports filling codes

@@ -1,0 +1,282 @@
+// The standard streams of WASI 0.3 as `read`, `write` and `send` of a program. There a stream
+// is a type of the Component Model, and so is the future that says how it ended. The host
+// answers each operation on them at once or with an event later, for which the program waits.
+// That may stop the function that the host has called, so it has to be `async`.
+//
+// As in wasi.lyr, each of these numbers is 1 for what the program needs and else 0, and the
+// component names only that. The modules of glue.lyr stand in this order between the host and
+// a program with a memory of its own:
+//
+//   settle   waits for the end of an operation
+//   pour     `fd_read`, and source, which gives its bytes one by one
+//   sink     `send` from any place of the page, and pass, which puts the bytes there
+//
+// A program that shares its memory takes `fd_read` and `send` as pour and sink have them.
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.binary
+
+let env.package.graph.setting
+
+let env.package.component.part
+
+let env.package.component.glue
+
+let env.package.component.wasi
+
+let read_name  := "read-via-stream"
+
+let write_name := "write-via-stream"
+
+// Ask for the interfaces of the streams. Return the type for the reason of a failure, and the
+// instances of the standard input, of the standard output and of the error output, where a
+// number without a meaning is 0. READS is 1 for a program that reads.
+let {pub} interfaces : bytes -> u32 -> (u32, u32, u32, u32) :=
+  | b reads -> (
+    let types := wasi.types_of b 2
+      |> part.text b "\x01\x6d\x03"
+      |> part.name b "io"
+      |> part.name b "illegal-byte-sequence"
+      |> part.name b "pipe"
+      |> wasi.exported b "error-code"
+      |> wasi.same_as  b 0
+      |> wasi.asked b "wasi:cli/types@0.";
+    let reason := wasi.type_from b types "error-code";
+    let stdin  := match reads with
+      | 0 -> 0
+      | _ ->
+        types_from b reason 8
+          |> part.text     b "\x01\x6f\x02\x02\x04\x01\x40\x00\x00\x05"
+          |> wasi.exported b read_name
+          |> wasi.function b 6
+          |> wasi.asked b "wasi:cli/stdin@0.";
+    let stdout := match wasi.has_output b with
+      | 0 -> 0
+      | _ -> output b reason |> wasi.asked b "wasi:cli/stdout@0.";
+    let stderr := match wasi.has_errors b with
+      | 0 -> 0
+      | _ -> output b reason |> wasi.asked b "wasi:cli/stderr@0.";
+    (reason, stdin, stdout, stderr)
+  )
+
+// Start an interface with so many declarations. Its types 2 to 4 are a stream of bytes, what
+// says whether that ended well, and the future of this.
+let types_from : bytes -> u32 -> u32 -> u32 :=
+  | b reason count ->
+    wasi.types_of b count
+      |> wasi.outer_type b reason
+      |> wasi.exported   b "error-code"
+      |> wasi.same_as    b 0
+      |> part.text b "\x01\x66\x01\x7d\x01\x6a\x00\x01\x01\x01\x65\x01\x03"
+
+// An interface with a function that takes a stream and gives a future.
+let output : bytes -> u32 -> u32 :=
+  | b reason ->
+    types_from b reason 7
+      |> part.text     b "\x01\x40\x01"
+      |> part.name     b "data"
+      |> part.text     b "\x02\x00\x04"
+      |> wasi.exported b write_name
+      |> wasi.function b 5
+
+// Connect these instances with a program that has a memory of its own. Return the first of
+// the core functions `read`, `write` and the two for `send`, as many as there are.
+let {pub} connect : bytes -> (u32, u32, u32, u32) -> u32 :=
+  | b instances -> (
+    let reads  := setting.has_read  b;
+    let writes := setting.has_write b;
+    let sends  := setting.has_send  b;
+    let prints := wasi.prints b;
+    let page   := glue.page b;
+    let source := match reads with
+      | 0 -> 0
+      | _ -> glue.source b;
+    let pass := match prints with
+      | 0 -> 0
+      | _ -> glue.pass b;
+    let host := bridge b page reads instances;
+    let pour := host + 2;
+    let _    := binary.number b (reads + prints) part.open
+      |> behind b reads  source host pour
+      |> behind b prints pass   host (pour + reads)
+      |> part.close b part.core_instance;
+    let last  := part.fresh b part.a_core_instance (reads + prints);
+    let given := last + reads;
+    let count := reads + writes + 2 * sends;
+    let _     := binary.number b count part.open
+      |> wasi.maybe_core_function b reads  last  "r"
+      |> wasi.maybe_core_function b writes given "w"
+      |> wasi.maybe_core_function b sends  given "p"
+      |> wasi.maybe_core_function b sends  given "f"
+      |> part.close b part.alias;
+    part.fresh b part.a_core_function count
+  )
+
+// The same for a program that shares its memory, which PAGE makes. Return the first of the
+// core functions `send` and `fd_read`, as many as there are.
+let {pub} reached : bytes -> u32 -> u32 -> (u32, u32, u32, u32) -> u32 :=
+  | b page reads instances -> (
+    let sends := setting.has_send b;
+    let pour  := bridge b page reads instances + 2;
+    let _     := binary.number b (sends + reads) part.open
+      |> wasi.maybe_core_function b sends (pour + reads) "f"
+      |> wasi.maybe_core_function b reads pour "r"
+      |> part.close b part.alias;
+    part.fresh b part.a_core_function (sends + reads)
+  )
+
+// An instance with the memory and all that the module of inner.lyr takes, by its names. So
+// many MORE functions follow.
+let {pub} shared_functions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reads host stopper more at -> (
+    let sends := setting.has_send b;
+    let stops := setting.has_stop b;
+    binary.byte b 1 at
+      |> binary.number b (1 + sends + reads + stops + more)
+      |> part.name     b "m"
+      |> part.text     b "\x02\x00"
+      |> wasi.named_function b sends "w" host
+      |> wasi.named_function b reads "r" (host + sends)
+      |> wasi.named_function b stops "x" stopper
+  )
+
+// Make the instance with the memory, lower what the host has for the streams, and make
+// those that wait, read and write. Return the instance of all that they share, which stands
+// in front of them.
+let bridge : bytes -> u32 -> u32 -> (u32, u32, u32, u32) -> u32 :=
+  | b page reads (reason, stdin, stdout, stderr) -> (
+    let prints := wasi.prints     b;
+    let out    := wasi.has_output b;
+    let err    := wasi.has_errors b;
+    let settle := glue.settle b;
+    let pour   := match reads with
+      | 0 -> 0
+      | _ -> glue.pour b;
+    let sink := match prints with
+      | 0 -> 0
+      | _ -> glue.sink b;
+    let types := own_types b reason;
+    let _     := part.text b "\x01\x00" part.open
+      |> binary.number b page
+      |> binary.byte   b 0
+      |> part.close b part.core_instance;
+    let shared := part.fresh b part.a_core_instance 1;
+    let count  := reads + out + err;
+    let _      := binary.number b (1 + count) part.open
+      |> wasi.core_export b 2 shared "m"
+      |> wasi.maybe_function b reads stdin  read_name
+      |> wasi.maybe_function b out   stdout write_name
+      |> wasi.maybe_function b err   stderr write_name
+      |> part.close b part.alias;
+    let memory := part.fresh b part.a_core_memory 1;
+    let given  := part.fresh b part.a_function    count;
+    let own    := 4 + reads + 4 * prints;
+    let _      := binary.number b (own + count) part.open
+      |> waiting b types memory
+      |> reading b reads types memory given
+      |> wasi.lower_getters b (given + reads) (out + err)
+      |> writing b prints types memory
+      |> part.close b part.canon;
+    let first := part.fresh b part.a_core_function (own + count);
+    let host  := part.fresh b part.a_core_instance (2 + reads + prints);
+    let _     := binary.number b (2 + reads + prints) part.open
+      |> with_host b reads memory first
+      |> wasi.instantiated b 1 settle host
+      |> behind b reads  pour host (host + 1)
+      |> behind b prints sink host (host + 1)
+      |> part.close b part.core_instance;
+    host
+  )
+
+// The same three types for the component itself. Return the first.
+let own_types : bytes -> u32 -> u32 :=
+  | b reason -> (
+    let first := part.fresh b part.a_type 3;
+    let _     := part.text b "\x03\x66\x01\x7d\x6a\x00\x01" part.open
+      |> binary.signed b reason 0
+      |> part.text     b "\x65\x01"
+      |> binary.signed b (first + 1) 0
+      |> part.close b part.type;
+    first
+  )
+
+// What every program with a stream needs: a set to wait for, a member of it, the wait itself
+// and the end of a future.
+let waiting : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b types memory at ->
+    part.text b "\x1f\x23\x20\x00" at
+      |> binary.number b memory
+      |> copying b 22 (types + 2) memory
+
+// An operation that answers later and has its bytes in the memory.
+let copying : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b which type memory at ->
+    binary.byte b which at
+      |> binary.number b type
+      |> part.text     b "\x02\x06\x03"
+      |> binary.number b memory
+
+// The function that opens the input writes two numbers into the memory.
+let reading : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b present types memory given at -> match present with
+    | 0 -> at
+    | _ ->
+      part.text b "\x01\x00" at
+        |> binary.number b given
+        |> part.text     b "\x01\x03"
+        |> binary.number b memory
+        |> copying b 15 types memory
+
+// A new stream, a write to it, its end, and that of the future.
+let writing : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b present types memory at -> match present with
+    | 0 -> at
+    | _ ->
+      binary.byte b 14 at
+        |> binary.number b types
+        |> copying b 16 types memory
+        |> binary.byte   b 20
+        |> binary.number b types
+        |> binary.byte   b 26
+        |> binary.number b (types + 2)
+
+// The instance `x` of the modules: the memory and the functions in the order of above.
+let with_host : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reads memory host at -> (
+    let prints := wasi.prints b;
+    let output := host + 4 + 2 * reads;
+    let errors := output + wasi.has_output b + wasi.has_errors b;
+    binary.byte b 1 at
+      |> binary.number b (5 + 2 * reads + 6 * prints)
+      |> part.name     b "m"
+      |> binary.byte   b 2
+      |> binary.number b memory
+      |> wasi.named_function b 1 "a" host
+      |> wasi.named_function b 1 "j" (host + 1)
+      |> wasi.named_function b 1 "b" (host + 2)
+      |> wasi.named_function b 1 "g" (host + 3)
+      |> wasi.named_function b reads  "i" (host + 4)
+      |> wasi.named_function b reads  "r" (host + 5)
+      |> wasi.named_function b prints "o" output
+      // The error output stands behind the other one, or alone.
+      |> wasi.named_function b prints "e" (errors - 1)
+      |> wasi.named_function b prints "n" errors
+      |> wasi.named_function b prints "w" (errors + 1)
+      |> wasi.named_function b prints "c" (errors + 2)
+      |> wasi.named_function b prints "d" (errors + 3)
+  )
+
+// A module with that instance as `x` and the one whose function it calls as `y`.
+let behind : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b present module host other at -> match present with
+    | 0 -> at
+    | _ ->
+      binary.byte b 0 at
+        |> binary.number b module
+        |> binary.byte   b 2
+        |> part.name     b "x"
+        |> binary.byte   b 18
+        |> binary.number b host
+        |> part.name     b "y"
+        |> binary.byte   b 18
+        |> binary.number b other

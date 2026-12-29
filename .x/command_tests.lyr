@@ -1,5 +1,6 @@
 // Programs of the full dialect as commands of WASI, for the driver in wasi_tests.lyr. Each
-// one does in a module of Preview 1 and in a component what it does on the host.
+// one does in a module of Preview 1 and in the components of 0.2 and 0.3 what it does on the
+// host.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get)
@@ -9,10 +10,10 @@ let env.s0.mem.(bytes, get)
 let command_suite : u32 -> u32 :=
   | dir -> (
     let home := command_workspace dir;
-    let _    := short_command home "hello"  240  800;
-    let _    := short_command home "pi"     4864 5632;
-    let _    := short_command home "gunzip" 9216 10240;
-    let _    := short_command home "fails"  512  1088;
+    let _    := short_command home "hello"  240  (800,   1024);
+    let _    := short_command home "pi"     4864 (5632,  5888);
+    let _    := short_command home "gunzip" 9216 (10240, 10496);
+    let _    := short_command home "fails"  512  (1088,  1312);
     let _    := every_way home "hello" 0 (0, 0) (literal "Hello, World!\n") "";
     let _    := every_way home "pi" 0 (0, 0) (literal "pi = 3.1415916535897743\n") "";
     let _    := every_way home "fails" 0 (3, 1) (literal "out\n") "said\n";
@@ -40,20 +41,26 @@ let command_workspace : u32 -> u32 :=
     home
   )
 
-// Build a program in all three ways, and hold both forms of WebAssembly to their sizes.
-let short_command : u32 -> bytes -> u32 -> u32 -> u32 :=
-  | home name module part -> (
+// Build a program in all four ways, and hold the forms of WebAssembly to their sizes.
+let short_command : u32 -> bytes -> u32 -> (u32, u32) -> u32 :=
+  | home name module (second, third) -> (
     let _     := command home (command_line name "host");
     let _     := command home (command_line name "one");
     let _     := command home (command_line name "two");
+    let _     := command home (command_line name "three");
     let core  := command_path "one" name ".wasm";
     let valid := literal "wasm-tools\tvalidate\t";
     let plain := append valid (literal "--features=-simd,-relaxed-simd,-threads\t");
     let _     := command home (append plain core);
-    let whole := command_path "two" name ".wasm";
-    let _     := command home (append valid whole);
     let _     := within home core module;
-    within home whole part
+    let _     := valid_within home (command_path "two" name ".wasm") second;
+    valid_within home (command_path "three" name ".wasm") third
+  )
+
+let valid_within : u32 -> u32 -> u32 -> u32 :=
+  | home path most -> (
+    let _ := append (literal "wasm-tools\tvalidate\t") path |> command home;
+    within home path most
   )
 
 let command_line : bytes -> bytes -> u32 :=
@@ -80,13 +87,15 @@ let fail_with : u32 -> bytes -> u32 :=
     fail what
   )
 
-// The first status is that of the host and of Preview 1. A component of WASI 0.2 has only
-// one for a failure.
+// The first status is that of the host, of Preview 1 and of WASI 0.3. A component of WASI
+// 0.2 has only one for a failure.
 let every_way : u32 -> bytes -> u32 -> (u32, u32) -> u32 -> bytes -> u32 :=
   | home name input (status, failed) text error -> (
     let native := append (literal "./") (command_path "host" name "");
     let _      := ends_with_texts home native input status text error;
     let _      := wasm_command "one" name
+      |> ends_with_texts_of home input status text error;
+    let _ := wasm_command "three" name
       |> ends_with_texts_of home input status text error;
     wasm_command "two" name |> ends_with_texts_of home input failed text error
   )
@@ -141,16 +150,18 @@ let unreadable_input : u32 -> u32 :=
   | home ->
     every_way home "gunzip" home (1, 1) (literal "") "gunzip: the input cannot be read\n"
 
-// A command gets arguments as a program of the host does. A component tells its host only
-// that it failed.
+// A command gets arguments as a program of the host does. A component of WASI 0.2 tells its
+// host only that it failed.
 let command_arguments : u32 -> u32 :=
   | home -> (
     let _      := command home (command_line "ends" "host");
     let _      := command home (command_line "ends" "one");
     let _      := command home (command_line "ends" "two");
+    let _      := command home (command_line "ends" "three");
     let native := append (literal "./") (command_path "host" "ends" "");
     let _      := three_ends home native (3, 41);
-    let _      := three_ends home (wasm_command "one" "ends") (3, 41);
+    let _      := three_ends home (wasm_command "one"   "ends") (3, 41);
+    let _      := three_ends home (wasm_command "three" "ends") (3, 41);
     three_ends home (wasm_command "two" "ends") (1, 1)
   )
 
@@ -254,10 +265,12 @@ let refused_commands : u32 -> u32 :=
       ".work/one/app/clock.wasm";
     let _ := reject home "build\t//app:files\t--profile\ttwo" "wasip1 has files"
       ".work/two/app/files.wasm";
+    let _ := reject home "build\t//app:files\t--profile\tthree" "wasip1 has files"
+      ".work/three/app/files.wasm";
     let _ := reject home "build\t//app:hello\t--profile\tbare" "Declare validate_wasm"
       ".work/bare/app/hello.wasm";
-    reject home "build\t//app:hello\t--profile\tthree" "wasip1 or wasip2"
-      ".work/three/app/hello.wasm"
+    reject home "build\t//app:hello\t--profile\tcore" "wasip1, wasip2 or wasip3"
+      ".work/core/app/hello.wasm"
   )
 
 // A program of C0 that asks its host for slices of the streams goes over the lifter. Its
@@ -270,14 +283,22 @@ let stream_table : u32 -> u32 :=
       |> passed_through dir "lift"
       |> append (literal "small\n")
       |> passed_through dir "optimize";
-    let core  := passed_through dir "compile_wasi" module;
-    let _     := save (join dir (literal "asks.wasm")) core;
-    let world := file (literal "tests/compiler/coda/component/worlds/streams.wit");
-    let part  := append world module |> passed_through dir "compile_component";
-    let _     := save (join dir (literal "asks.part.wasm")) part;
-    let _     := glued dir (buffer part) "send";
+    let core := passed_through dir "compile_wasi" module;
+    let _    := save (join dir (literal "asks.wasm")) core;
+    let part := stream_part dir "streams" module;
+    let _    := save (join dir (literal "asks.part.wasm")) part;
+    let _    := glued dir (buffer part) "send";
+    let _    := stream_part dir "streams_3" module
+      |> save (join dir (literal "asks.flow.wasm"));
     let table := file (literal "tests/compiler/coda/linux/bound.txt");
     stream_rows dir table (buffer table) 0
+  )
+
+let stream_part : u32 -> bytes -> u32 -> u32 :=
+  | dir world module -> (
+    let start := literal "tests/compiler/coda/component/worlds/";
+    let wit   := cat start (literal world) (literal ".wit") |> file;
+    append wit module |> passed_through dir "compile_component"
   )
 
 let passed_through : u32 -> bytes -> u32 -> u32 :=
@@ -313,6 +334,7 @@ let stream_rows : u32 -> u32 -> bytes -> u32 -> u32 :=
       let output   := in_single_bytes name other;
       let first    := first_preview name output;
       let _        := stream_run dir "asks.wasm" first wanted trapping name;
+      let _        := stream_run dir "asks.flow.wasm" output wanted trapping name;
       let failed   := one_failure wanted;
       let _        := stream_run dir "asks.part.wasm" output failed trapping name;
       stream_rows dir table b end
