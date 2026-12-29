@@ -1,0 +1,149 @@
+// The bytes and the words of a world of WIT. A byte is read from the input once it is needed,
+// so the module can stand right behind the last one of the world.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+let env.s0.mem.(bytes, put)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.text
+
+let env.package.graph.names
+
+let env.package.component.room
+
+// The first byte that is not read yet stands where text.lyr has it, so an answer about
+// the module counts from the start of the world as well.
+let {pub} look : bytes -> u32 -> u32 :=
+  | b passed -> (
+    let _ := cells.store4 b places.position (cells.load4 b places.position + passed);
+    let _ := cells.store4 b places.here (read 0);
+    0
+  )
+
+let {pub} step : bytes -> u32 :=
+  | b -> look b 1
+
+// Skip spaces and comments up to the end of a line.
+let {pub} peek : bytes -> u32 :=
+  | b -> match cells.load4 b places.here with
+    | 32 -> skip b
+    | 10 -> skip b
+    | 13 -> skip b
+    | 9  -> skip b
+    | 47 -> (
+      let _ := step b;
+      let _ := exact b 47;
+      let _ := line b;
+      peek b
+    )
+    | _  -> cells.load4 b places.here
+
+let skip : bytes -> u32 :=
+  | b -> (
+    let _ := step b;
+    peek b
+  )
+
+let line : bytes -> u32 :=
+  | b -> match cells.load4 b places.here with
+    | 10         -> 0
+    | 4294967295 -> 0
+    | _ -> (
+      let _ := step b;
+      line b
+    )
+
+let {pub} take : bytes -> u32 -> u32 :=
+  | b byte -> (
+    let _ := peek b;
+    exact b byte
+  )
+
+let {pub} exact : bytes -> u32 -> u32 :=
+  | b byte -> match cells.load4 b places.here with
+    | _ when cells.load4 b places.here = byte -> step b
+    | _                                       -> refuse b 1
+
+// An answer about the text is a line with a code and the offset.
+let {pub} refuse : bytes -> u32 -> u32 :=
+  | b code -> cells.load4 b places.position |> refuse_at code
+
+let {pub} refuse_at : u32 -> u32 -> u32 :=
+  | code at -> (
+    let _ := begin code;
+    let _ := text.decimal at;
+    let _ := write 10;
+    write 256
+  )
+
+let {pub} begin : u32 -> u32 :=
+  | code -> (
+    let _ := write 87;
+    let _ := text.decimal code;
+    write 64
+  )
+
+// Read a name into the texts and return its place. It has words with `-` between them. A
+// word starts with a small letter and has digits and small letters behind it, since the
+// functions of a module have no other ones.
+let {pub} word : bytes -> u32 :=
+  | b -> (
+    let _ := match peek b with
+      | 37 -> step b
+      | _  -> 0;
+    let at := cells.load4 b room.texts_end;
+    let _  := match room.buffer < at + longest + 1 with
+      | true  -> refuse b 6
+      | false -> 0;
+    let stop := letters b at at 0;
+    let _    := put (b, stop, 0);
+    let _    := cells.store4 b room.texts_end (stop + 1);
+    at
+  )
+
+// The format of modules has no longer names either.
+let longest := 96
+
+// `inside` is 0 where another word has to start.
+let letters : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b from at inside -> (
+    let x    := cells.load4 b places.here;
+    let kind := match x with
+      | _ when x - 97 < 26 -> 1
+      | _ when x - 48 < 10 -> inside
+      | 45                 -> 2 * inside
+      | _                  -> 0;
+    match kind with
+      | 0 when inside = 1    -> at
+      | 0 when at     = from -> refuse b 1
+      | 0 -> refuse b 2
+      | _ when at - from = longest -> refuse b 2
+      | _ -> (
+        let _ := put (b, at, x);
+        let _ := step b;
+        letters b from (at + 1) (2 - kind)
+      )
+  )
+
+// Give back the room of a text that nobody needs any more.
+let {pub} forget : bytes -> u32 -> u32 :=
+  | b at -> cells.store4 b room.texts_end at
+
+let {pub} keyword : bytes -> bytes -> u32 :=
+  | b expected -> (
+    let _    := peek b;
+    let from := cells.load4 b places.position;
+    let at   := word b;
+    let _    := match names.spells b at expected 0 with
+      | true  -> 0
+      | false -> refuse_at 1 from;
+    forget b at
+  )
+
+let {pub} known : bytes -> u32 -> bytes -> u32 -> u32 :=
+  | b at expected start -> match names.spells b at expected 0 with
+      | true  -> 0
+      | false -> refuse_at 5 start

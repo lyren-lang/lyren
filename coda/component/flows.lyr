@@ -11,7 +11,8 @@
 //   pour     `fd_read`, and source, which gives its bytes one by one
 //   sink     `send` from any place of the page, and pass, which puts the bytes there
 //
-// A program that shares its memory takes `fd_read` and `send` as pour and sink have them.
+// A program that shares its memory takes `fd_read` and `send` as pour and sink have them. Its
+// files come through other streams, which files.lyr opens. They need settle as well.
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.graph.binary
@@ -113,16 +114,21 @@ let {pub} connect : bytes -> (u32, u32, u32, u32) -> u32 :=
   )
 
 // The same for a program that shares its memory, which PAGE makes. Return the first of the
-// core functions `send` and `fd_read`, as many as there are.
-let {pub} reached : bytes -> u32 -> u32 -> (u32, u32, u32, u32) -> u32 :=
+// core functions `send` and `fd_read`, as many as there are, and the instance of what all
+// modules share. That of settle stands behind it.
+let {pub} reached : bytes -> u32 -> u32 -> (u32, u32, u32, u32) -> (u32, u32) :=
   | b page reads instances -> (
     let sends := setting.has_send b;
-    let pour  := bridge b page reads instances + 2;
-    let _     := binary.number b (sends + reads) part.open
-      |> wasi.maybe_core_function b sends (pour + reads) "f"
-      |> wasi.maybe_core_function b reads pour "r"
-      |> part.close b part.alias;
-    part.fresh b part.a_core_function (sends + reads)
+    let host  := bridge b page reads instances;
+    let pour  := host + 2;
+    let _     := match sends + reads with
+      | 0     -> 0
+      | count ->
+        binary.number b count part.open
+          |> wasi.maybe_core_function b sends (pour + reads) "f"
+          |> wasi.maybe_core_function b reads pour "r"
+          |> part.close b part.alias;
+    (part.fresh b part.a_core_function (sends + reads), host)
   )
 
 // An instance with the memory and all that the module of inner.lyr takes, by its names. So
@@ -155,8 +161,11 @@ let bridge : bytes -> u32 -> u32 -> (u32, u32, u32, u32) -> u32 :=
     let sink := match prints with
       | 0 -> 0
       | _ -> glue.sink b;
-    let types := own_types b reason;
-    let _     := part.text b "\x01\x00" part.open
+    let streams := wasi.least_one (reads + prints);
+    let types   := match streams with
+      | 0 -> 0
+      | _ -> own_types b reason;
+    let _ := part.text b "\x01\x00" part.open
       |> binary.number b page
       |> binary.byte   b 0
       |> part.close b part.core_instance;
@@ -170,9 +179,10 @@ let bridge : bytes -> u32 -> u32 -> (u32, u32, u32, u32) -> u32 :=
       |> part.close b part.alias;
     let memory := part.fresh b part.a_core_memory 1;
     let given  := part.fresh b part.a_function    count;
-    let own    := 4 + reads + 4 * prints;
+    let own    := 3 + streams + reads + 4 * prints;
     let _      := binary.number b (own + count) part.open
-      |> waiting b types memory
+      |> waiting b memory
+      |> ending  b streams types memory
       |> reading b reads types memory given
       |> wasi.lower_getters b (given + reads) (out + err)
       |> writing b prints types memory
@@ -189,7 +199,7 @@ let bridge : bytes -> u32 -> u32 -> (u32, u32, u32, u32) -> u32 :=
   )
 
 // The same three types for the component itself. Return the first.
-let own_types : bytes -> u32 -> u32 :=
+let {pub} own_types : bytes -> u32 -> u32 :=
   | b reason -> (
     let first := part.fresh b part.a_type 3;
     let _     := part.text b "\x03\x66\x01\x7d\x6a\x00\x01" part.open
@@ -200,16 +210,18 @@ let own_types : bytes -> u32 -> u32 :=
     first
   )
 
-// What every program with a stream needs: a set to wait for, a member of it, the wait itself
-// and the end of a future.
-let waiting : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b types memory at ->
-    part.text b "\x1f\x23\x20\x00" at
-      |> binary.number b memory
-      |> copying b 22 (types + 2) memory
+// What every program with a stream needs: a set to wait for, a member of it and the wait
+// itself.
+let waiting : bytes -> u32 -> u32 -> u32 :=
+  | b memory at -> part.text b "\x1f\x23\x20\x00" at |> binary.number b memory
+
+let ending : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b present types memory at -> match present with
+    | 0 -> at
+    | _ -> copying b 22 (types + 2) memory at
 
 // An operation that answers later and has its bytes in the memory.
-let copying : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+let {pub} copying : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b which type memory at ->
     binary.byte b which at
       |> binary.number b type
@@ -243,18 +255,19 @@ let writing : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // The instance `x` of the modules: the memory and the functions in the order of above.
 let with_host : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b reads memory host at -> (
-    let prints := wasi.prints b;
-    let output := host + 4 + 2 * reads;
-    let errors := output + wasi.has_output b + wasi.has_errors b;
+    let prints  := wasi.prints b;
+    let streams := wasi.least_one (reads + prints);
+    let output  := host + 4 + 2 * reads;
+    let errors  := output + wasi.has_output b + wasi.has_errors b;
     binary.byte b 1 at
-      |> binary.number b (5 + 2 * reads + 6 * prints)
+      |> binary.number b (4 + streams + 2 * reads + 6 * prints)
       |> part.name     b "m"
       |> binary.byte   b 2
       |> binary.number b memory
       |> wasi.named_function b 1 "a" host
       |> wasi.named_function b 1 "j" (host + 1)
       |> wasi.named_function b 1 "b" (host + 2)
-      |> wasi.named_function b 1 "g" (host + 3)
+      |> wasi.named_function b streams "g" (host + 3)
       |> wasi.named_function b reads  "i" (host + 4)
       |> wasi.named_function b reads  "r" (host + 5)
       |> wasi.named_function b prints "o" output
@@ -267,7 +280,7 @@ let with_host : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   )
 
 // A module with that instance as `x` and the one whose function it calls as `y`.
-let behind : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+let {pub} behind : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b present module host other at -> match present with
     | 0 -> at
     | _ ->

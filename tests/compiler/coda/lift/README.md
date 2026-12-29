@@ -18,9 +18,9 @@ the pages of a request and with the imports of a process. Four programs of
 [looks.lyr](../../darwin/looks.lyr), [only.lyr](../../darwin/only.lyr) and the programs of
 [alone](../../darwin/alone) those for macOS. [streams.lyr](../linux/bound/streams.lyr) has
 those for Windows and for WASI, and one with other imports is refused for both. With the
-last letter of the [table for files of
-WASI](../../../../coda/lift/README.md#files-in-a-command-of-wasi) that one is refused for
-Linux. The [WASI checks](../../../../.x/command_tests.lyr) run that table. A refusal has to
+last letter of either [table for files of
+WASI](../../../../coda/lift/wasi.md#files) that one is refused for
+Linux. The [WASI checks](../../../../.x/command_tests.lyr) run both tables. A refusal has to
 stand alone, with no part of a module before it. Copies of the first function of
 [turns.lyr](programs/turns.lyr) fill the table. The module with 4,080 functions
 in its image must verify. One more function must give `unsupported size`.

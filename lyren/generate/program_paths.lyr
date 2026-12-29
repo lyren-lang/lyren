@@ -1,0 +1,114 @@
+// The paths of a program with files on WASI, whose version decides only how the names of the
+// folders come from the host, see program_wasi.lyr and program_wasi3.lyr.
+//
+// A command has no root and no running folder. Its host opens some folders before the
+// start and gives each one a name. A path starts with one of these names, and the rest of
+// it is what the host gets. A `/` or `./` in front of a path or of a name counts for
+// nothing, so a relative path starts where an absolute one does, and `--dir .` of Wasmtime
+// has every path. The longest name wins, and the last one of two that are the same.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+// The machine gives a file its access, so the program says nothing about that.
+let host_keeps_modes := false
+
+let longest_name     := 4096
+
+// Where a path goes on behind what leads nowhere: slashes and single dots.
+let behind_root : bytes -> u32 -> u32 :=
+  | path i -> match get (path, i) with
+    | 47 -> behind_root path (i + 1)
+    | 46 -> match get (path, i + 1) with
+      | 47 -> behind_root path (i + 2)
+      | 0  -> i + 1
+      | _  -> i
+    | _  -> i
+
+let without_slashes : bytes -> u32 -> u32 -> u32 :=
+  | name from stop -> match from < stop with
+    | false -> stop
+    | true  -> match get (name, stop - 1) with
+      | 47 -> without_slashes name from (stop - 1)
+      | _  -> stop
+
+// One more than the place where a path goes on behind the name of a folder, or 0 if it
+// does not start with that. Both may write a slash in more than one way.
+let behind_name : bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | path i name from stop -> match from = stop with
+    | true  -> match get (path, i) with
+      | 0  -> i + 1
+      | 47 -> i + 1
+      | _  -> 0
+    | false -> match get (path, i) = get (name, from) with
+      | false -> 0
+      | true  -> match get (name, from) with
+        | 47 -> (
+          let next := behind_root name from;
+          behind_name path (behind_root path i) name next stop
+        )
+        | _  -> behind_name path (i + 1) name (from + 1) stop
+
+// The folder for a path from start on, with one more than the place where that goes on
+// behind its name. `folder_name` gives 1 for each one that the host has, and where its name
+// stands in the desk. The first 0 ends them.
+let folder_for : bytes -> u32 -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | path start desk folder found most -> (
+    let (is_there, at, length) := folder_name desk folder;
+    match is_there with
+      | 0 -> (found, most)
+      | _ when length < longest_name -> (
+        let from := behind_root desk at;
+        let stop := without_slashes desk from (at + length);
+        let next := match from = stop with
+          | true  -> start + 1
+          | false -> behind_name path start desk from stop;
+        match next < most with
+          | true  -> folder_for path start desk (folder + 1) found  most
+          | false -> folder_for path start desk (folder + 1) folder next
+      )
+      | _ -> folder_for path start desk (folder + 1) found most
+  )
+
+// What the host gets for the path that starts at a place and ends with a NUL: a folder,
+// and the bytes of the rest as their place, their number and their region. The folder
+// itself is a dot. An empty path is in no folder, as on Linux, and one outside of all
+// folders has the number 0 - 1.
+let placed_path : bytes -> u32 -> (u32, u32, u32, bytes) :=
+  | path at -> (
+    let desk := desk_of_host 0;
+    let (folder, most) := match get (path, at) with
+      | 0 -> (0 - 1, at + 1)
+      | _ -> (
+        let start := behind_root path at;
+        folder_for path start desk first_folder (0 - 1) (start + 1)
+      );
+    let from  := behind_root path (most - 1);
+    let above := folder_number desk folder;
+    match get (path, from) with
+      | 0 -> (
+        let _ := put (desk, 0, 46);
+        (above, 0, 1, desk)
+      )
+      | _ -> (above, from, path_end path from - from, path)
+  )
+
+let path_end : bytes -> u32 -> u32 :=
+  | path i -> match get (path, i) with
+    | 0 -> i
+    | _ -> path_end path (i + 1)
+
+// A relative path starts at the root, so that is where the program runs.
+let host_folder : bytes -> u32 :=
+  | path -> (
+    let _ := put (path, 0, 47);
+    let _ := put (path, 1, 0);
+    2
+  )
+
+// A folder that is open, with a name in it whose last byte is a NUL, or the path of
+// program_tree.lyr, which starts in no folder.
+let named_below : u32 -> u32 -> u32 -> bytes -> (u32, u32, u32, bytes) :=
+  | folder at count region -> match folder with
+    | 4294967196 -> placed_path region at
+    | _          -> (handle_of folder, at, count - 1, region)

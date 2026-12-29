@@ -5,16 +5,30 @@ let env.s0.mem.(alloc, bytes, get, put, size)
 // Resolve the native imports while C0 still has types and symbols. Tokens
 // are dead after analyze. Use their space to look up each name as in lib.
 let import_symbol : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b name i start -> match i = size name with
+  | b name i start -> named_symbol b name i start start
+
+// The name goes from i up to a space or the end of the text.
+let named_symbol : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b text i to start -> match ends text i with
     | true  -> (
-      let stop := put (b, start + i, 0);
-      let id   := identifier b start start 1;
+      let _  := put (b, to, 0);
+      let id := identifier b start start 1;
       declaring b id id
     )
     | false -> (
-      let x := put (b, start + i, get (name, i));
-      import_symbol b name (i + 1) start
+      let _ := put (b, to, get (text, i));
+      named_symbol b text (i + 1) (to + 1) start
     )
+
+let ends : bytes -> u32 -> bool :=
+  | text i -> match i < size text with
+    | true  -> get (text, i) = 32
+    | false -> true
+
+let behind_word : bytes -> u32 -> u32 :=
+  | text i -> match ends text i with
+    | true  -> i + 1
+    | false -> behind_word text (i + 1)
 
 // The row that declares a name. In a closed module that is a row of its own,
 // which follows the name's without a free one between them, see modules.lyr.
@@ -37,9 +51,9 @@ let declares : bytes -> u32 -> u32 -> bool :=
       same b (word b row) (word b name) (word b (name + 4))
     | _                                           -> false
 
-let bind_import : bytes -> bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
-  | b roots slot name input result -> (
-    let id    := import_symbol b name 0 token_rows;
+let bind_import : bytes -> bytes -> u32 -> (bytes, u32) -> u32 -> u32 -> u32 :=
+  | b roots slot (rows, i) input result -> (
+    let id    := import_symbol b rows i token_rows;
     let start := word b (id + 16);
     match true with
       | _ when start < word b at_runtime_end -> reject 26 slot
@@ -49,74 +63,73 @@ let bind_import : bytes -> bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
       | _                              -> reject 11 (word b id)
   )
 
-// host_arg opts the unit into the complete LRP2 signature set. Products
-// are right associated. Compare interned types, including field order.
-// A unit for WASI has other functions in the place of those for files.
-let bind_host : bytes -> bytes -> bool -> u32 :=
-  | b roots wasi -> (
-    let arg := bind_import b roots 6 (bytes "host_arg") (pair (b, 1, 2)) 1;
-    let _   := match wasi with
-      | true  -> bind_wasi b roots
-      | false -> bind_host_streams b roots;
-    let pipe := bind_import b roots 11 (bytes "host_pipe") 1 (pair (b, 1, 1));
-    let fork := bind_import b roots 12 (bytes "host_fork") 1 1;
-    let dup  := bind_import b roots 13 (bytes "host_dup") (pair (b, 1, 1)) 1;
-    let exec := bind_import b roots 14 (bytes "host_exec") 2 1;
-    bind_import b roots 15 (bytes "host_wait") 1 1
+// The imports of a text from a slot on. Behind each name stand its inputs and its results,
+// a digit for the type of each. Products are right associated. Compare interned types,
+// including field order.
+let bind_from : bytes -> bytes -> u32 -> bytes -> u32 :=
+  | b roots slot rows -> bind_next b roots slot rows 0
+
+let bind_next : bytes -> bytes -> u32 -> bytes -> u32 -> u32 :=
+  | b roots slot rows i -> match i < size rows with
+    | false -> 0
+    | true  -> (
+      let inputs  := behind_word rows i;
+      let results := behind_word rows inputs;
+      let given   := typed b rows inputs;
+      let _       := bind_import b roots slot (rows, i) given (typed b rows results);
+      bind_next b roots (slot + 1) rows (behind_word rows results)
+    )
+
+// A product of numbers and of bytes, a digit for the type of each.
+let typed : bytes -> bytes -> u32 -> u32 :=
+  | b digits i -> (
+    let type := get (digits, i) - 48;
+    match ends digits (i + 1) with
+      | true  -> type
+      | false -> pair (b, type, typed b digits (i + 1))
   )
 
-let bind_host_streams : bytes -> bytes -> u32 :=
-  | b roots -> (
-    let file  := pair (b, 1, pair (b, 1, 2));
-    let slice := pair (b, 1, file);
-    let _     := bind_import b roots 7 (bytes "host_open")  file  1;
-    let _     := bind_import b roots 8 (bytes "host_read")  slice 1;
-    let _     := bind_import b roots 9 (bytes "host_write") slice 1;
-    bind_import b roots 10 (bytes "host_close") 1 1
+// host_arg opts the unit into the complete LRP2 signature set. A unit for WASI has other
+// functions in the place of those for files.
+let bind_host : bytes -> bytes -> guest -> u32 :=
+  | b roots wasi -> (
+    let _ := bind_from b roots 6 "host_arg 12 1";
+    let _ := match wasi with
+      | of_wasi  -> bind_wasi  b roots
+      | of_wasi3 -> bind_wasi3 b roots
+      | of_none  ->
+        bind_from b roots 7
+          "host_open 112 1 host_read 1112 1 host_write 1112 1 host_close 1 1";
+    let _ := bind_from b roots 11 "host_pipe 1 11 host_fork 1 1 host_dup 11 1";
+    bind_from b roots 14 "host_exec 2 1 host_wait 1 1"
   )
 
 // Private report processes use files for data larger than the S0 arena.
 // The explicit marker selects the complete set of signatures.
 let bind_report : bytes -> bytes -> u32 :=
   | b roots -> (
-    let double := pair (b, 1, 1);
-    let triple := pair (b, 1, double);
-    let _      := bind_import b roots 17 "host_memfd"   2      1;
-    let _      := bind_import b roots 18 "host_seek"    triple 1;
-    let _      := bind_import b roots 19 "host_scratch" 2      2;
-    let _      := bind_import b roots 20 "host_command" 2      1;
-    bind_import b roots 21 "host_lock" double 1
+    let _ := bind_from b roots 17 "host_memfd 2 1 host_seek 111 1 host_scratch 2 2";
+    bind_from b roots 20 "host_command 2 1 host_lock 11 1"
   )
 
 // Worker threads extend the report bindings, or those with the sockets. The marker
 // host_spawn selects all four signatures.
 let bind_threads : bytes -> bytes -> u32 -> u32 :=
   | b roots at -> (
-    let join := pair (b, 1, 2);
-    let _    := bind_import b roots at "host_spawn" 1 1;
-    let _    := bind_import b roots (at + 1) "host_join" join (pair (b, 1, 1));
-    let _    := bind_import b roots (at + 2) "host_finish" 2 1;
-    bind_import b roots (at + 3) "host_thread" 1 1
+    let _ := bind_from b roots at "host_spawn 1 1 host_join 12 11";
+    bind_from b roots (at + 2) "host_finish 2 1 host_thread 1 1"
   )
 
 // Names of files extend the clock or the report bindings. The marker
 // host_make_folder selects all twelve signatures, the last ones of the table.
 let bind_files : bytes -> bytes -> u32 -> u32 :=
   | b roots at -> (
-    let named := pair (b, 1, 2);
-    let slice := pair (b, 1, pair (b, 1, named));
-    let _     := bind_import b roots at "host_make_folder" named 1;
-    let _     := bind_import b roots (at + 1) "host_set_mode"      named 1;
-    let _     := bind_import b roots (at + 2) "host_remove_file"   2     1;
-    let _     := bind_import b roots (at + 3) "host_remove_folder" 2     1;
-    let _     := bind_import b roots (at + 4) "host_rename"        named 1;
-    let _     := bind_import b roots (at + 5)  "host_link"     named 1;
-    let _     := bind_import b roots (at + 6)  "host_symlink"  named 1;
-    let _     := bind_import b roots (at + 7)  "host_stat"     named 1;
-    let _     := bind_import b roots (at + 8)  "host_lstat"    named 1;
-    let _     := bind_import b roots (at + 9)  "host_readlink" named 1;
-    let _     := bind_import b roots (at + 10) "host_entries"  slice 1;
-    bind_import b roots (at + 11) "host_folder" 2 1
+    let _ := bind_from b roots at "host_make_folder 12 1 host_set_mode 12 1";
+    let _ := bind_from b roots (at + 2) "host_remove_file 2 1 host_remove_folder 2 1";
+    let _ := bind_from b roots (at + 4) "host_rename 12 1 host_link 12 1";
+    let _ := bind_from b roots (at + 6) "host_symlink 12 1 host_stat 12 1";
+    let _ := bind_from b roots (at + 8) "host_lstat 12 1 host_readlink 12 1";
+    bind_from b roots (at + 10) "host_entries 1112 1 host_folder 2 1"
   )
 
 // The functions of WASI Preview 1 have the places of the files of the process and of
@@ -124,44 +137,39 @@ let bind_files : bytes -> bytes -> u32 -> u32 :=
 // lyren/generate/wasi_calls.lyr. The table is LRPF then, which only the lifter reads.
 let bind_wasi : bytes -> bytes -> u32 :=
   | b roots -> (
-    let named := typed b "1112" 0;
-    let two   := typed b "11"   0;
-    let _     := bind_import b roots 7 "wasi_open" (typed b "111121111" 0) two;
-    let _     := bind_import b roots 8  "wasi_read"        named two;
-    let _     := bind_import b roots 9  "wasi_write"       named two;
-    let _     := bind_import b roots 10 "wasi_close"       1     1;
-    let _     := bind_import b roots 22 "wasi_make_folder" named 1;
-    let _     := bind_import b roots 23 "wasi_folder"      1     two;
-    let _     := bind_import b roots 24 "wasi_remove_file" named 1;
-    let _     := bind_import b roots 25 "wasi_remove_folder" named 1;
-    let _     := bind_import b roots 26 "wasi_rename"  (typed b "11121112"  0) 1;
-    let _     := bind_import b roots 27 "wasi_link"    (typed b "111121112" 0) 1;
-    let _     := bind_import b roots 28 "wasi_symlink" (typed b "1121112"   0) 1;
-    let facts := typed b "111111" 0;
-    let _     := bind_import b roots 29 "wasi_stat" (typed b "11112" 0) facts;
-    let _     := bind_import b roots 30 "wasi_folder_name" named 1;
-    let _     := bind_import b roots 31 "wasi_readlink" (typed b "1112112" 0) two;
-    let _     := bind_import b roots 32 "wasi_entries"  (typed b "111211"  0) two;
-    bind_import b roots 33 "wasi_desk" 2 2
+    let _ := bind_from b roots 7  "wasi_open 111121111 11 wasi_read 1112 11";
+    let _ := bind_from b roots 9  "wasi_write 1112 11 wasi_close 1 1";
+    let _ := bind_from b roots 22 "wasi_make_folder 1112 1 wasi_folder 1 11";
+    let _ := bind_from b roots 24 "wasi_remove_file 1112 1 wasi_remove_folder 1112 1";
+    let _ := bind_from b roots 26 "wasi_rename 11121112 1 wasi_link 111121112 1";
+    let _ := bind_from b roots 28 "wasi_symlink 1121112 1 wasi_stat 11112 111111";
+    let _ := bind_from b roots 30 "wasi_folder_name 1112 1 wasi_readlink 1112112 11";
+    bind_from b roots 32 "wasi_entries 111211 11 wasi_desk 2 2"
   )
 
-// A product of numbers and of bytes, a digit for the type of each.
-let typed : bytes -> bytes -> u32 -> u32 :=
-  | b digits i -> (
-    let type := get (digits, i) - 48;
-    match size digits - i with
-      | 1 -> type
-      | _ -> pair (b, type, typed b digits (i + 1))
+// The same for WASI 0.3. The marker wasi3_open selects all twenty, see
+// lyren/generate/wasi3_calls.lyr. The last four stand behind the sockets, and the table is
+// LRPG.
+let bind_wasi3 : bytes -> bytes -> u32 :=
+  | b roots -> (
+    let _ := bind_from b roots 7  "wasi3_open 1111211 1 wasi_read 1112 11";
+    let _ := bind_from b roots 9  "wasi3_print 1112 1 wasi3_close 1 1";
+    let _ := bind_from b roots 22 "wasi3_make_folder 1112 1 wasi3_folders 1 1";
+    let _ := bind_from b roots 24 "wasi3_remove_file 1112 1 wasi3_remove_folder 1112 1";
+    let _ := bind_from b roots 26 "wasi3_rename 11121112 1 wasi3_link 111121112 1";
+    let _ := bind_from b roots 28 "wasi3_symlink 1112112 1 wasi3_stat 11112 1";
+    let _ := bind_from b roots 30 "wasi3_entries 1 1 wasi3_readlink 1112 1";
+    let _ := bind_from b roots 32 "wasi3_next 1 1 wasi3_desk 2 2";
+    let _ := bind_from b roots 39 "wasi3_read 111112 1 wasi3_write 111112 1";
+    bind_from b roots 41 "wasi3_end 11 1 wasi3_page 1 2"
   )
 
 // The calls below an open folder extend those with the sockets. The marker
 // host_open_below selects all three, which have one type.
 let bind_trees : bytes -> bytes -> u32 -> u32 :=
   | b roots at -> (
-    let slice := pair (b, 1, pair (b, 1, pair (b, 1, 2)));
-    let _     := bind_import b roots at "host_open_below" slice 1;
-    let _     := bind_import b roots (at + 1) "host_remove_below" slice 1;
-    bind_import b roots (at + 2) "host_remove_folder_below" slice 1
+    let _ := bind_from b roots at "host_open_below 1112 1 host_remove_below 1112 1";
+    bind_from b roots (at + 2) "host_remove_folder_below 1112 1"
   )
 
 // Root table bytes once host_arg selects LRP2. Each later extension needs
@@ -409,20 +417,47 @@ let move_down : bytes -> u32 -> u32 -> u32 -> u32 :=
       move_down b (from + 1) (to + 1) (n - 1)
     )
 
+// Whose functions the unit has for files: those of WASI Preview 1, those of WASI 0.3 or
+// none of these.
+let guest := (
+  | of_none
+  | of_wasi
+  | of_wasi3
+)
+
+let guest_of : bytes -> guest :=
+  | b -> match declared b 13 "wasi_open" with
+    | true  -> of_wasi
+    | false -> match declared b 14 "wasi3_open" with
+      | true  -> of_wasi3
+      | false -> of_none
+
 // A unit for WASI has functions with these names, which are no imports there.
-let has_files : bytes -> bool -> bool :=
+let has_files : bytes -> guest -> bool :=
   | b wasi -> match wasi with
-    | true  -> true
-    | false -> declared b 5 "host_make_folder"
+    | of_none -> declared b 5 "host_make_folder"
+    | _       -> true
 
-let has_trees : bytes -> bool -> bool :=
+let has_trees : bytes -> guest -> bool :=
   | b wasi -> match wasi with
-    | true  -> false
-    | false -> declared b 12 "host_open_below"
+    | of_none -> declared b 12 "host_open_below"
+    | _       -> false
 
-let table_of_files : bool -> bytes :=
-  | true  -> "LRPF"
-  | false -> "LRPC"
+let has_names : bool -> guest -> bool :=
+  | files wasi -> match wasi with
+    | of_none -> files
+    | _       -> false
+
+// Four functions of WASI 0.3 stand behind the sockets.
+let more_roots : guest -> u32 :=
+  | wasi -> match wasi with
+    | of_wasi3 -> 16
+    | _        -> 0
+
+let table_of_files : guest -> bytes :=
+  | wasi -> match wasi with
+    | of_none -> "LRPC"
+    | _       -> "LRPF"
 
 // Prefix a normal executable image with the relocated import indices.
 // Root zero is main and already has a call in the C0 runtime.
@@ -432,11 +467,11 @@ let main : u32 -> u32 :=
     // The source is all read then, so analyze finds nothing more to read.
     let _       := drop_unused b (ingest b 0);
     let count   := analyze b true;
-    let host    := declared b 1  "host_arg";
-    let timing  := declared b 2  "host_monotonic";
-    let report  := declared b 3  "host_memfd";
-    let threads := declared b 4  "host_spawn";
-    let wasi    := declared b 13 "wasi_open";
+    let host    := declared b 1 "host_arg";
+    let timing  := declared b 2 "host_monotonic";
+    let report  := declared b 3 "host_memfd";
+    let threads := declared b 4 "host_spawn";
+    let wasi    := guest_of b;
     let files   := has_files b wasi;
     let signals := declared b 6  "host_signal";
     let polls   := declared b 7  "host_poll";
@@ -446,17 +481,15 @@ let main : u32 -> u32 :=
     let wide    := declared b 11 "host_memory";
     let trees   := has_trees b wasi;
     let waits   := one_root polls + one_root queues + one_root rings;
-    let last    := one_root signals + waits + one_root sockets + tree_roots trees;
+    let below   := tree_roots trees + more_roots wasi;
+    let last    := one_root signals + waits + one_root sockets + below;
     let roots   := match host with
       | true  -> alloc (host_roots timing report threads files + last)
       | false -> alloc 24;
     let slots := size roots / 4;
     let entry := save roots 0 (word b (entry_point b + 16));
-    let args  := bind_import b roots 1 (bytes "argc") 1 1;
-    let test  := bind_import b roots 2 (bytes "arg_is") (pair (b, 1, 2)) 3;
-    let open  := bind_import b roots 3 (bytes "open_arg")      1 1;
-    let dest  := bind_import b roots 4 (bytes "select_output") 1 1;
-    let stop  := bind_import b roots 5 (bytes "process_exit")  1 1;
+    let _     := bind_from b roots 1 "argc 1 1 arg_is 12 3 open_arg 1 1";
+    let _     := bind_from b roots 4 "select_output 1 1 process_exit 1 1";
     let extra := match host with
       | true  -> bind_host b roots wasi
       | false -> 0;
@@ -464,7 +497,7 @@ let main : u32 -> u32 :=
       | false -> 0
       | true  -> match host with
         | false -> reject 26 16
-        | true  -> bind_import b roots 16 "host_monotonic" 1 (pair (b, 1, 1));
+        | true  -> bind_from b roots 16 "host_monotonic 1 11";
     let _ := match report with
       | false -> 0
       | true  -> match size roots < 88 with
@@ -476,10 +509,7 @@ let main : u32 -> u32 :=
         | 26 -> bind_threads b roots 22
         | 46 -> bind_threads b roots 42
         | _  -> reject 26 22;
-    let names := match wasi with
-      | true  -> false
-      | false -> files;
-    let _ := match names with
+    let _ := match has_names files wasi with
       | false -> 0
       | true  -> match slots with
         | 29                -> bind_files b roots 17
@@ -488,37 +518,27 @@ let main : u32 -> u32 :=
     let _ := match signals with
       | false -> 0
       | true  -> match 34 < slots with
-        | true  -> bind_import b roots 34 "host_signal" (pair (b, 1, 1)) 1
+        | true  -> bind_from b roots 34 "host_signal 11 1"
         | false -> reject 26 34;
     let _ := match polls with
       | false -> 0
       | true  -> match 35 < slots with
-        | true  -> bind_import b roots 35 "host_poll" (pair (b, 1, 2)) 1
+        | true  -> bind_from b roots 35 "host_poll 12 1"
         | false -> reject 26 35;
     let _ := match queues with
       | false -> 0
       | true  -> match 36 < slots with
-        | true  -> (
-          let words := pair (b, 1, pair (b, 1, pair (b, 1, 2)));
-          bind_import b roots 36 "host_queue" words 1
-        )
+        | true  -> bind_from b roots 36 "host_queue 1112 1"
         | false -> reject 26 36;
     let _ := match rings with
       | false -> 0
       | true  -> match 37 < slots with
-        | true  -> (
-          let words := pair (b, 1, pair (b, 1, pair (b, 1, 2)));
-          bind_import b roots 37 "host_ring" words 1
-        )
+        | true  -> bind_from b roots 37 "host_ring 1112 1"
         | false -> reject 26 37;
     let _ := match sockets with
       | false -> 0
       | true  -> match 38 < slots with
-        | true  -> (
-          let three := pair (b, 1, pair (b, 1, pair (b, 1, 2)));
-          let words := pair (b, 1, three);
-          bind_import b roots 38 "host_socket" words 1
-        )
+        | true  -> bind_from b roots 38 "host_socket 11112 1"
         | false -> reject 26 38;
     let _ := match trees with
       | false -> 0
@@ -531,6 +551,7 @@ let main : u32 -> u32 :=
     let n   := shake b count roots slots;
     let tag := match slots with
       | 46 -> "LRPE"
+      | 43 -> "LRPG"
       | 42 -> "LRPD"
       | 39 -> table_of_files wasi
       | 38 -> "LRPB"

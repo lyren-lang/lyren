@@ -48,6 +48,8 @@ let env.package.component.world
 
 let env.package.component.part
 
+let env.package.component.file_calls
+
 // No name has this number.
 let none := places.name_room
 
@@ -450,28 +452,59 @@ let {pub} must_be_given : bytes -> u32 :=
     given_from b imports.first
   )
 
-// How the module of a command works with the host at once: 0 if it does not, 1 if it writes
-// and 2 if it reads as well. It has `run` alone and passes no single bytes, and beside the
-// services of the start its only import can be `fd_read` of WASI Preview 1.
+// How the module of a command works with the host at once: 0 if it does not, 1 if it only
+// writes or has files, and 2 if it reads as well. It has `run` alone and passes no single
+// bytes, and beside the services of the start its imports can be `fd_read` of WASI Preview 1
+// and the functions of file_calls.lyr.
 let {pub} command : bytes -> u32 :=
   | b -> match has_nothing_else b with
     | false -> 0
-    | true  -> match host_type.count b with
-      | 0 -> setting.has_send b
-      | 1 -> match foreign_from b imports.first |> is_input b with
-        | false -> 0
-        | true  -> (
-          let _ := preview1.must_have_all b;
-          let _ := must_have b 1 world.stdin "fd_read";
-          2
-        )
-      | _ -> 0
+    | true  -> match foreign_from b imports.first 1 with
+      | 0     -> 0
+      | known -> match setting.has_send b + host_type.count b with
+        | 0 -> 0
+        | _ -> known
 
-// The first import that is no service.
-let foreign_from : bytes -> u32 -> u32 :=
-  | b at -> match cells.load b (imports.origin b at) = words.start with
-    | true  -> imports.after b at |> foreign_from b
-    | false -> at
+// Look at the imports that are no services. The answer is 0 if there is another one, 2 with
+// `fd_read` and else 1. The functions for files get their notes.
+let foreign_from : bytes -> u32 -> u32 -> u32 :=
+  | b at known -> match at with
+    | _ when at = imports.stop b -> known
+    | _ when cells.load b (imports.origin b at) = words.start ->
+      foreign_from b (imports.after b at) known
+    | _ when file_calls.is_file_call b at -> (
+      let _ := note_file_call b at (file_calls.number_of b at);
+      foreign_from b (imports.after b at) known
+    )
+    | _ when is_input b at -> (
+      let _ := match preview1.has_types b at "4444" true with
+        | true  -> 0
+        | false -> setting.unsupported "WASI signature";
+      let _ := must_have b 1 world.stdin "fd_read";
+      foreign_from b (imports.after b at) 2
+    )
+    | _                    -> 0
+
+// Only the first interface has methods, and the other one the folders. A name that is none
+// of the known ones is one that no world gives.
+let note_file_call : bytes -> u32 -> u32 -> u32 :=
+  | b at k -> (
+    let module := host_type.module_name b at;
+    let name   := copied b (code.after_list b module) room.buffer;
+    let known  := match k with
+      | 16 -> false
+      | 15 -> match world.has b world.folders with
+        | true  -> world.has b world.files
+        | false -> false
+      | _  -> world.has b world.files;
+    let _ := match known with
+      | true  -> 0
+      | false -> world.refuse_name b 9 name;
+    let _ := match file_calls.has_types b at k with
+      | true  -> 0
+      | false -> world.refuse_name b 8 name;
+    file_calls.note b k
+  )
 
 let has_nothing_else : bytes -> bool :=
   | b -> match world.has_front b with

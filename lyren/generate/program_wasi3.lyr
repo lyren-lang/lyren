@@ -1,0 +1,454 @@
+// The files of a program as a command of WASI 0.3. Each function here does what the import
+// of its name does on Linux, as those of program_wasi.lyr do for Preview 1.
+//
+// The host has no place in a file: it reads and writes from the place that a call says. So
+// each open file has a record here. The number of a file is that of its handle and 2 more,
+// since the standard streams have those from 0 to 2.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(alloc, bytes, get, put, size)
+
+// The region of wasi3_desk: a word for nothing, how many folders the host has opened, a
+// record for each file with a number below most_listed, and three words for each folder:
+// its handle, and where its name starts and how long it is. The names stand behind them.
+//
+// The first word of the record of a file says what the two behind it are:
+//
+//   0   nothing, since the file is closed
+//   1   the place where the program reads next, the low word first
+//   2   the same for writing
+//   3   nothing, since each byte goes behind the end
+//   4   a stream of what is in the folder, and what says how it ended
+//   5   the same, but the stream has nothing more
+//   6   nothing, since all of the folder has been read
+let desk_records := 8
+
+let most_listed  := 1024
+
+let desk_folders := 12296
+
+let desk_of_host : u32 -> bytes :=
+  | _ -> (
+    let held := wasi3_desk "";
+    match size held with
+      | 0 -> desk_with_folders (wasi3_folders 0)
+      | _ -> held
+  )
+
+// The program and the host write the addresses of the page in one way. It starts at 1024.
+let in_page : u32 -> u32 :=
+  | address -> address - 1024
+
+let desk_with_folders : u32 -> bytes :=
+  | _ -> (
+    let page  := wasi3_page 0;
+    let count := word_at page 4;
+    let from  := in_page (word_at page 0);
+    let names := desk_folders + 12 * count;
+    let room  := names + names_size page from count;
+    let desk  := wasi3_desk (alloc room);
+    let _     := set_word desk 4 count;
+    let _     := keep_folders desk page from desk_folders names count;
+    desk
+  )
+
+let names_size : bytes -> u32 -> u32 -> u32 :=
+  | page from count -> match count with
+    | 0 -> 0
+    | _ -> word_at page (from + 8) + 1 + names_size page (from + 12) (count - 1)
+
+let keep_folders : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | desk page from to name count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let length := word_at page (from + 8);
+      let _      := set_word desk to (word_at page from);
+      let _      := set_word desk (to + 4) name;
+      let _      := set_word desk (to + 8) length;
+      let _      := from_page page (word_at page (from + 4)) desk name length;
+      let _      := put (desk, name + length, 0);
+      let next   := name + length + 1;
+      keep_folders desk page (from + 12) (to + 12) next (count - 1)
+    )
+
+// Bring bytes that the host left at an address into a region.
+let from_page : bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | page address region to count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := put (region, to, get (page, in_page address));
+      from_page page (address + 1) region (to + 1) (count - 1)
+    )
+
+let handle_of : u32 -> u32 :=
+  | file -> file - 2
+
+let first_folder := 0
+
+let folder_number : bytes -> u32 -> u32 :=
+  | desk folder -> match folder with
+    | 4294967295 -> folder
+    | _          -> word_at desk (desk_folders + 12 * folder)
+
+let folder_name : bytes -> u32 -> (u32, u32, u32) :=
+  | desk folder -> match folder < word_at desk 4 with
+    | false -> (0, 0, 0)
+    | true  -> (
+      let row := desk_folders + 12 * folder;
+      (1, word_at desk (row + 4), word_at desk (row + 8))
+    )
+
+// The number that Linux has for each reason of a failure, in the order of the host. The last
+// one is any other reason, which is EIO.
+let linux_errors : bytes :=
+  "\x0d\x72\x09\x10\x23\x7a\x11\x1b\x54\x73\x04\x16\x05\x15\x28\x1f\x5a\x24\x13\x02\x25\x0c\x1c\x14\x27\x83\x5f\x19\x06\x4b\x01\x20\x1e\x1d\x1a\x12\x05"
+
+let failed_at : u32 -> u32 :=
+  | at -> 0 - get (linux_errors, get (wasi3_page 0, at))
+
+let answer_of : u32 -> u32 :=
+  | failed -> match failed with
+    | 0 -> 0
+    | _ -> failed_at 4
+
+// A path outside of all folders has no folder to ask, and for the program there is no such
+// file.
+let no_entry := 4294967294
+
+let record_of : u32 -> u32 :=
+  | file -> desk_records + 12 * file
+
+let set_record : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | file kind first second -> (
+    let desk := desk_of_host 0;
+    let at   := record_of file;
+    let _    := set_word desk at kind;
+    let _    := set_word desk (at + 4) first;
+    set_word desk (at + 8) second
+  )
+
+// How the host opens a file: 1 creates it, 2 takes only a folder, 4 only a new file, and 8
+// empties it. What for: 1 to read, 2 to write, and 32 to change what is in a folder.
+//
+// 0 opens a file or a folder to read it. The other flags are those of program_host.lyr and
+// program_files.lyr: 577 creates a file or empties it, 1089 creates it or writes behind
+// its end, and 193 takes only a new one, for which a link is no place either.
+let host_open : (u32, u32, bytes) -> u32 :=
+  | (flags, _, path) -> match flags with
+    | 0    -> open_as path 1 0 1 1
+    | 577  -> open_as path 1 9 2 2
+    | 1089 -> open_as path 1 1 2 3
+    | 193  -> open_as path 0 5 2 2
+    | _    -> 0 - 22
+
+let open_as : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | path follow how access kind -> open_in (placed_path path 0) follow how access kind
+
+let open_in : (u32, u32, u32, bytes) -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | (folder, at, count, region) follow how access kind -> match folder with
+    | 4294967295 -> no_entry
+    | _ -> match wasi3_open (folder, follow, at, count, region, how, access) with
+      | 0 -> listed_file (word_at (wasi3_page 0) 4) kind
+      | _ -> failed_at 4
+
+// EMFILE for a file without a record.
+let listed_file : u32 -> u32 -> u32 :=
+  | handle kind -> match handle + 2 < most_listed with
+    | true  -> (
+      let _ := set_record (handle + 2) kind 0 0;
+      handle + 2
+    )
+    | false -> (
+      let _ := wasi3_close handle;
+      0 - 24
+    )
+
+let host_read : (u32, u32, u32, bytes) -> u32 :=
+  | (file, at, count, region) -> match file with
+    | 0 -> (
+      let (error, length) := wasi_read (0, at, count, region);
+      match error with
+        | 0 -> length
+        | _ -> 0 - 5
+    )
+    | _ when count = 0 -> 0
+    | _ -> (
+      let desk := desk_of_host 0;
+      let from := record_of file;
+      match opened_as desk file with
+        | 1 -> (
+          let low  := word_at desk (from + 4);
+          let high := word_at desk (from + 8);
+          let came := wasi3_read (handle_of file, low, high, at, count, region);
+          moved_on desk from came
+        )
+        | _ -> 0 - 9
+    )
+
+// What the record of a file says, which is 0 for the standard streams.
+let opened_as : bytes -> u32 -> u32 :=
+  | desk file -> match file - 3 < most_listed - 3 with
+    | true  -> word_at desk (record_of file)
+    | false -> 0
+
+// Go on in a file behind so many bytes. If there are none, the page says why.
+let moved_on : bytes -> u32 -> u32 -> u32 :=
+  | desk from count -> match count with
+    | 0 -> answer_of (get (wasi3_page 0, 0))
+    | _ -> (
+      let old := word_at desk (from + 4);
+      let _   := set_word desk (from + 4) (old + count);
+      let _   := match old + count < old with
+        | false -> 0
+        | true  -> set_word desk (from + 8) (word_at desk (from + 8) + 1);
+      count
+    )
+
+let host_write : (u32, u32, u32, bytes) -> u32 :=
+  | (file, at, count, region) -> match file with
+    | _ when file < 3  -> wasi3_print (file, at, count, region)
+    | _ when count = 0 -> 0
+    | _ -> (
+      let desk := desk_of_host 0;
+      let from := record_of file;
+      match opened_as desk file with
+        | 2 -> (
+          let low  := word_at desk (from + 4);
+          let high := word_at desk (from + 8);
+          let went := wasi3_write (handle_of file, low, high, at, count, region);
+          moved_on desk from went |> written
+        )
+        | 3 -> (
+          let all := 0 - 1;
+          match wasi3_write (handle_of file, all, all, at, count, region) with
+            | 0    -> answer_of (get (wasi3_page 0, 0)) |> written
+            | went -> went
+        )
+        | _ -> 0 - 9
+    )
+
+// A caller goes on with the bytes that did not go. If none went and nothing failed, it would
+// do so without an end, so that is EIO.
+let written : u32 -> u32 :=
+  | count -> match count with
+    | 0 -> 0 - 5
+    | _ -> count
+
+// Nobody can close the standard streams, and nothing asks whether that went well.
+let host_close : u32 -> u32 :=
+  | file -> match file < 3 with
+    | true  -> 0
+    | false -> (
+      let desk := desk_of_host 0;
+      match opened_as desk file with
+        | 0    -> 0 - 9
+        | kind -> (
+          let _ := match kind with
+            | 4 -> end_of_folder desk file
+            | 5 -> end_of_folder desk file
+            | _ -> 0;
+          let _ := set_record file 0 0 0;
+          wasi3_close (handle_of file)
+        )
+    )
+
+let end_of_folder : bytes -> u32 -> u32 :=
+  | desk file -> (
+    let at := record_of file;
+    wasi3_end (word_at desk (at + 4), word_at desk (at + 8))
+  )
+
+let host_make_folder : (u32, bytes) -> u32 :=
+  | (_, path) -> make_folder_at (placed_path path 0)
+
+let make_folder_at : (u32, u32, u32, bytes) -> u32 :=
+  | (folder, at, count, region) -> match folder with
+    | 4294967295 -> no_entry
+    | _          -> answer_of (wasi3_make_folder (folder, at, count, region))
+
+// EOPNOTSUPP: WASI has no word for who may do what with a file.
+let host_set_mode : (u32, bytes) -> u32 :=
+  | _ -> 0 - 95
+
+let host_remove_file : bytes -> u32 :=
+  | path -> remove_file_at (placed_path path 0)
+
+let remove_file_at : (u32, u32, u32, bytes) -> u32 :=
+  | (folder, at, count, region) -> match folder with
+    | 4294967295 -> no_entry
+    | _          -> answer_of (wasi3_remove_file (folder, at, count, region))
+
+let host_remove_folder : bytes -> u32 :=
+  | path -> remove_folder_at (placed_path path 0)
+
+let remove_folder_at : (u32, u32, u32, bytes) -> u32 :=
+  | (folder, at, count, region) -> match folder with
+    | 4294967295 -> no_entry
+    | _          -> answer_of (wasi3_remove_folder (folder, at, count, region))
+
+let host_rename : (u32, bytes) -> u32 :=
+  | (second, paths) -> (
+    let (folder, at, count, region)    := placed_path paths 0;
+    let (other, place, length, around) := placed_path paths second;
+    match in_folders folder other with
+      | false -> no_entry
+      | true  -> answer_of
+        (wasi3_rename (folder, at, count, region, other, place, length, around))
+  )
+
+let in_folders : u32 -> u32 -> bool :=
+  | folder other -> match folder with
+    | 4294967295 -> false
+    | _          -> other < 4294967295
+
+let host_link : (u32, bytes) -> u32 :=
+  | (second, paths) -> (
+    let (folder, at, count, region)    := placed_path paths 0;
+    let (other, place, length, around) := placed_path paths second;
+    match in_folders folder other with
+      | false -> no_entry
+      | true  -> answer_of
+        (wasi3_link (folder, 0, at, count, region, other, place, length, around))
+  )
+
+// The text of a link is no path yet, so it goes as it is.
+let host_symlink : (u32, bytes) -> u32 :=
+  | (second, paths) -> (
+    let (folder, at, count, region) := placed_path paths second;
+    match folder with
+      | 4294967295 -> no_entry
+      | _ -> answer_of
+        (wasi3_symlink (folder, 0, second - 1, paths, at, count, region))
+  )
+
+let host_stat : (u32, bytes) -> u32 :=
+  | (second, path) -> facts_at 1 second path
+
+let host_lstat : (u32, bytes) -> u32 :=
+  | (second, path) -> facts_at 0 second path
+
+// The parts of the record of Linux that host_facts reads, and 24 as its first byte.
+let facts_at : u32 -> u32 -> bytes -> u32 :=
+  | follow second path -> (
+    let (folder, at, count, region) := placed_path path 0;
+    match folder with
+      | 4294967295 -> no_entry
+      | _ -> match wasi3_stat (folder, follow, at, count, region) with
+        | 0 -> keep_facts (wasi3_page 0) path second
+        | _ -> failed_at 8
+  )
+
+let keep_facts : bytes -> bytes -> u32 -> u32 :=
+  | page path second -> (
+    // A time that the host does not know is 0.
+    let known := get (page, 64);
+    let mode  := 4096 * get (linux_kinds, get (page, 8));
+    let _     := put (path, second, 24);
+    let _     := set_word path (second + 24) mode;
+    let _     := set_word path (second + 48) (word_at page 32);
+    let _     := set_word path (second + 52) (word_at page 36);
+    let _     := set_word path (second + 88) (known * word_at page 72);
+    let _     := set_word path (second + 92) (known * word_at page 76);
+    let _     := set_word path (second + 96) (known * word_at page 80);
+    0
+  )
+
+// The kind of a file as Linux has it in a record of a folder, in the order of the host: a
+// block device, a character device, a folder, a pipe, a link, a file, a socket and any
+// other. The mode has the same number in its highest bits.
+let linux_kinds : bytes := "\x06\x02\x04\x01\x0a\x08\x0c\x00"
+
+let host_readlink : (u32, bytes) -> u32 :=
+  | (second, path) -> (
+    let (folder, at, count, region) := placed_path path 0;
+    match folder with
+      | 4294967295 -> no_entry
+      | _ -> match wasi3_readlink (folder, at, count, region) with
+        | 0 -> (
+          let page   := wasi3_page 0;
+          let left   := size path - second;
+          let length := word_at page 8;
+          let used   := match length < left with
+            | true  -> length
+            | false -> left;
+          let _ := from_page page (word_at page 4) path second used;
+          used
+        )
+        | _ -> failed_at 4
+  )
+
+// The host gives one name after the other, and a record of Linux is made of each. No system
+// has a name of more than 1,024 bytes, so with room for that no name gets lost.
+let entry_room := 1044
+
+let host_entries : (u32, u32, u32, bytes) -> u32 :=
+  | (file, at, count, region) -> (
+    let desk := desk_of_host 0;
+    match opened_as desk file with
+      | _ when count < entry_room -> 0 - 22
+      | 1 -> (
+        let _    := wasi3_entries (handle_of file);
+        let page := wasi3_page 0;
+        let _    := set_record file 4 (word_at page 0) (word_at page 4);
+        entries_from desk file region at (at + count) at
+      )
+      | 4 -> entries_from desk file region at (at + count) at
+      | 5 -> last_of_folder desk file
+      | 6 -> 0
+      | _ -> 0 - 9
+  )
+
+let entries_from : bytes -> u32 -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | desk file region from stop to -> match stop - to < entry_room with
+    | true  -> to - from
+    | false -> (
+      let came := wasi3_next (word_at desk (record_of file + 4));
+      let next := match came < 16 with
+        | true  -> to
+        | false -> to + put_entry (wasi3_page 0) region to;
+      match came % 16 with
+        | 0 -> entries_from desk file region from stop next
+        | _ -> (
+          let _ := set_word desk (record_of file) 5;
+          match next = from with
+            | true  -> last_of_folder desk file
+            | false -> next - from
+        )
+    )
+
+// What is no folder gives no name and has a reason for that.
+let last_of_folder : bytes -> u32 -> u32 :=
+  | desk file -> (
+    let failed := end_of_folder desk file;
+    let _      := set_record file 6 0 0;
+    answer_of failed
+  )
+
+// The first byte says where the name stands. The answer is the size of the record.
+let put_entry : bytes -> bytes -> u32 -> u32 :=
+  | page region to -> (
+    let length := word_at page 20;
+    let _      := match 1024 < length with
+      | true  -> write 256
+      | false -> 0;
+    let whole := 20 + length;
+    let _     := put (region, to, 19);
+    let _     := put (region, to + 16, whole % 256);
+    let _     := put (region, to + 17, whole / 256);
+    let _     := put (region, to + 18, get (linux_kinds, get (page, 0)));
+    let _     := from_page page (word_at page 16) region (to + 19) length;
+    let _     := put (region, to + 19 + length, 0);
+    whole
+  )
+
+// Everything in such a folder goes, so a link must not open.
+let host_open_below : (u32, u32, u32, bytes) -> u32 :=
+  | (above, b, length, place) ->
+    open_in (named_below above b length place) 0 2 33 1
+
+let host_remove_below : (u32, u32, u32, bytes) -> u32 :=
+  | (above, b, length, place) -> remove_file_at (named_below above b length place)
+
+let host_remove_folder_below : (u32, u32, u32, bytes) -> u32 :=
+  | (above, b, length, place) -> remove_folder_at (named_below above b length place)

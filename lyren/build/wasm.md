@@ -64,7 +64,7 @@ filters. The other profiles for WebAssembly refuse such a target.
 | Streams | The three of the process. A component imports only those that the program uses. A read that fails is a failure of the program, as on the host |
 | Status | That of `main` with `wasip1` and `wasip3`. A component of WASI 0.2 can only tell success from failure, so each status above 0 is 1 |
 | Arguments | Those that the host passes, up to 64 MiB of them in a component |
-| [Files](#files) | With `wasip1`. The other profiles refuse a program that uses them |
+| [Files](#files) | With `wasip1` and `wasip3`. `wasip2` refuses a program that uses them |
 | Connections, clocks, other programs, workers | Refused with a message, and no file is written |
 | A program that does not end | Runs until its host stops it |
 
@@ -83,13 +83,13 @@ Hello, World!
 #### Files
 
 All of [`env.std.fs`](../std/fs/README.md) but `set_permissions` works in a command of
-Preview 1. The [program](../../tests/next/commands/files.lyr) of the WASI checks does the same
-things with files there and on the host, and gets the [same
+Preview 1 and of WASI 0.3. The [program](../../tests/next/commands/files.lyr) of the WASI
+checks does the same things with files in both and on the host, and gets the [same
 answers](../../tests/next/commands/files.txt).
 
 ```text
-$ lyr build //app:files --profile wasip1
-$ wasmtime run --dir . .work/wasip1/app/files.wasm write note.txt hello read note.txt -
+$ lyr build //app:files --profile wasip3
+$ wasmtime run --dir . .work/wasip3/app/files.wasm write note.txt hello read note.txt -
 write note.txt hello: ok
 read note.txt -: hello
 ```
@@ -100,7 +100,7 @@ read note.txt -: hello
   `..` nor a link, and the program hears that the system does not allow it.
 - **There is no running folder.** A relative path starts at the root, so `current_dir` is `/`,
   and with `--dir .` the paths `note.txt`, `./note.txt` and `/note.txt` are one file.
-- **There are no permissions.** Preview 1 has none, so `permissions` is 0, `copy` copies only
+- **There are no permissions.** WASI has none, so `permissions` is 0, `copy` copies only
   the bytes, and `set_permissions` fails with `failed`.
 - **Names are text.** Wasmtime gives no name that is no UTF-8, so a folder with one cannot be
   read or removed there.
@@ -109,7 +109,8 @@ read note.txt -: hello
   between the two calls is safe only from a host that keeps to that.
 
 A program without files stays as short as before. One that writes a file and reads it again
-has about 8 KB.
+has about 6 KB for `wasip1` and 11 KB for `wasip3`, whose component says each type of the
+interface that it uses.
 
 #### Sizes
 

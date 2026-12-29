@@ -78,7 +78,7 @@ let wasm_input : wasm_form -> u32 -> [u32] :=
     let runtime := match form with
       | command_module     -> [wasi_runtime 0, ..shared]
       | preview2_component -> [command_world 50, ..shared]
-      | preview3_component -> [command_world 51, ..shared]
+      | preview3_component -> [wasi3_runtime 0, command_world 51, ..shared]
       | other_system       -> shared;
     let texts := own_tools [source, ..runtime];
     named_tools coda (named_tools makers (named_tools checks texts))
@@ -91,8 +91,8 @@ let wasm_unit : wasm_form -> u32 -> bytes -> u32 -> (u32, product_state) :=
     let direct := direct_module unit plain |> short_wasm form;
     match direct with
       | 0 -> (
-        let module := generated_module form target files unit plain;
-        (last_wasm form module, made)
+        let wasm := generated_wasm form target files unit plain;
+        (wasm, made)
       )
       | _ -> (direct, made_through_coda)
   )
@@ -110,22 +110,29 @@ let direct_module : accepted -> u32 -> u32 :=
 // A module takes its whole memory when it starts, so it has 32 MiB, as that of next_coda.
 let wasm_memory := asked_memory 25
 
-let generated_module : wasm_form -> u32 -> bytes -> accepted -> u32 -> u32 :=
+let generated_wasm : wasm_form -> u32 -> bytes -> accepted -> u32 -> u32 :=
   | form target files unit plain -> (
     let table := generated files "next_collect" "" [plain];
     let input := [memory_text wasm_memory, plain, table, solution unit];
     let text  := generated files "next_generate" "P" input;
     match module_of (joined_runtime text) text with
-      | 0 -> match form with
-        | command_module -> module_with_files target text
-        | _              -> fatal 0 0 (append target (literal no_files))
-      | module -> module
+      | 0      -> wasm_with_files form target text
+      | module -> last_wasm form "" module
   )
 
 // The files of a program ask for more of the host than the streams and the arguments do, so
-// only one that needs them gets this runtime.
-let module_with_files : u32 -> u32 -> u32 :=
-  | target text -> match module_of (joined_behind (wasi_runtime 0) text) text with
+// only one that needs them gets this runtime. That of WASI 0.3 leaves the first bytes of the
+// memory to the host, as a module of next_coda does.
+let wasm_with_files : wasm_form -> u32 -> u32 -> u32 :=
+  | form target text -> match form with
+    | command_module     -> module_with_files target (wasi_runtime 0) text
+      |> last_wasm form ""
+    | preview3_component -> module_with_files target (wasi3_runtime 0) text
+      |> last_wasm form (wasm_line form)
+    | _                  -> fatal 0 0 (append target (literal no_files))
+
+let module_with_files : u32 -> u32 -> u32 -> u32 :=
+  | target runtime text -> match module_of (joined_behind runtime text) text with
     | 0      -> fatal 0 0 (append target (literal no_system))
     | module -> module
 
@@ -139,7 +146,7 @@ let module_of : u32 -> u32 -> u32 :=
         | true  -> 0
 
 let no_files : bytes :=
-  " needs more than its streams, as files. So far only backend := wasip1 has files."
+  " needs more than its streams, as files, which wasip1 and wasip3 have. wasip2 has none yet."
 
 let no_system : bytes :=
   " needs connections, a clock, other programs or workers. WebAssembly has none of them yet."
@@ -165,10 +172,10 @@ let wasm_texts : wasm_form -> u32 -> [u32] :=
     | preview3_component -> [command_world 51, module]
     | _                  -> [module]
 
-let last_wasm : wasm_form -> u32 -> u32 :=
-  | form module -> match improved_coda 0 module "small\n" with
+let last_wasm : wasm_form -> bytes -> u32 -> u32 :=
+  | form line module -> match improved_coda 0 module "small\n" with
     | 0     -> broken_wasm "optimize" (literal "no answer")
-    | ready -> match ask (wasm_writer form) "" (wasm_texts form ready) with
+    | ready -> match ask (wasm_writer form) line (wasm_texts form ready) with
       | finished wasm   -> wasm
       | stopped verdict -> broken_wasm (wasm_writer form) verdict
 

@@ -1,0 +1,398 @@
+// The files of a command of WASI 0.3. The module imports the functions of file_calls.lyr, and
+// here the host gets behind each of them. As with the streams, the component names only what
+// the module calls.
+//
+// Most of them are methods of the resource `descriptor`. The host has their bytes and names in
+// the memory of the program and asks `a` of glue/rooms.wat for the place of a name that it
+// gives. A function that takes long stops the program until it is done. The others open a
+// stream, or use one, so a module of glue.lyr stands between:
+//
+//   fetch   reads from a place of a file on
+//   store   writes from a place on or behind the end
+//   list    gives what is in a folder, name by name
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.cells
+
+let env.package.graph.binary
+
+let env.package.component.room
+
+let env.package.component.part
+
+let env.package.component.glue
+
+let env.package.component.wasi
+
+let env.package.component.flows
+
+let env.package.component.file_calls
+
+let env.package.component.file_types
+
+// The methods. The first ones have the numbers of file_calls.lyr, and the last three are for
+// the modules between the program and the host. A method has a borrowed descriptor in front of
+// its inputs.
+let read_stream := 10
+
+let name : u32 -> bytes :=
+  | k -> match k with
+    | 0  -> "[method]descriptor.open-at"
+    | 1  -> "[method]descriptor.create-directory-at"
+    | 2  -> "[method]descriptor.unlink-file-at"
+    | 3  -> "[method]descriptor.remove-directory-at"
+    | 4  -> "[method]descriptor.rename-at"
+    | 5  -> "[method]descriptor.link-at"
+    | 6  -> "[method]descriptor.symlink-at"
+    | 7  -> "[method]descriptor.stat-at"
+    | 8  -> "[method]descriptor.readlink-at"
+    | 9  -> "[method]descriptor.read-directory"
+    | 10 -> "[method]descriptor.read-via-stream"
+    | 11 -> "[method]descriptor.write-via-stream"
+    | _  -> "[method]descriptor.append-via-stream"
+
+let inputs : u32 -> bytes :=
+  | k -> match k with
+    | 0  -> "self=B,path-flags=F,path=S,open-flags=O,flags=D"
+    | 1  -> "self=B,path=S"
+    | 2  -> "self=B,path=S"
+    | 3  -> "self=B,path=S"
+    | 4  -> "self=B,old-path=S,new-descriptor=B,new-path=S"
+    | 5  -> "self=B,old-path-flags=F,old-path=S,new-descriptor=B,new-path=S"
+    | 6  -> "self=B,old-path=S,new-path=S"
+    | 7  -> "self=B,path-flags=F,path=S"
+    | 8  -> "self=B,path=S"
+    | 9  -> "self=B"
+    | 10 -> "self=B,offset=N"
+    | 11 -> "self=B,data=U,offset=N"
+    | _  -> "self=B,data=U"
+
+let result : u32 -> bytes :=
+  | k -> match k with
+    | 0  -> "H"
+    | 7  -> "T"
+    | 8  -> "L"
+    | 9  -> "Q"
+    | 10 -> "P"
+    | 11 -> "W"
+    | 12 -> "W"
+    | _  -> "R"
+
+// Those that give a stream or a future are done at once, and the others may wait.
+let sign : u32 -> u32 :=
+  | k -> match k < 9 with
+    | true  -> 67
+    | false -> 64
+
+// 1 if the component needs a method and else 0.
+let needs : bytes -> u32 -> u32 :=
+  | b k -> match k with
+    | 12 -> file_calls.calls b file_calls.writing
+    | _  -> file_calls.calls b k
+
+let count_needs : bytes -> u32 -> u32 :=
+  | b k -> match k with
+    | 13 -> 0
+    | _  -> needs b k + count_needs b (k + 1)
+
+// Ask for the interfaces. Return their instances and three types of the first one: the
+// descriptor, the reason for a failure and what is in a folder. A number without a meaning
+// is 0.
+let {pub} interfaces : bytes -> (u32, u32, u32, u32, u32) :=
+  | b -> match file_calls.taken b with
+    | 0 -> (0, 0, 0, 0, 0)
+    | _ -> (
+      let lists := lists_names b;
+      let types := file_types.begin b
+        |> file_types.wanted b "C" 0
+        |> maybe_wanted b (flows_through b) "E"
+        |> maybe_wanted b lists "Y"
+        |> all_methods b 0
+        |> file_types.finish b
+        |> wasi.asked b "wasi:filesystem/types@0.";
+      let descriptor := wasi.type_from b types "descriptor";
+      let reason     := match flows_through b with
+        | 0 -> 0
+        | _ -> wasi.type_from b types "error-code";
+      let entry := match lists with
+        | 0 -> 0
+        | _ -> wasi.type_from b types "directory-entry";
+      let folders := match file_calls.calls b file_calls.get_directories with
+        | 0 -> 0
+        | _ -> folders_of b descriptor;
+      (types, folders, descriptor, reason, entry)
+    )
+
+// Whether a module of glue.lyr uses a stream of files, and whether one of names.
+let flows_through : bytes -> u32 :=
+  | b -> file_calls.calls_any b file_calls.reading file_calls.end
+
+let lists_names : bytes -> u32 :=
+  | b -> file_calls.calls_any b file_calls.next file_calls.end
+
+let maybe_wanted : bytes -> u32 -> bytes -> u32 -> u32 :=
+  | b present letters at -> match present with
+    | 0 -> at
+    | _ -> file_types.wanted b letters 0 at
+
+let all_methods : bytes -> u32 -> u32 -> u32 :=
+  | b k at -> match k with
+    | 13 -> at
+    | _  -> method b k (needs b k) at |> all_methods b (k + 1)
+
+let method : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k present at -> match present with
+    | 0 -> at
+    | _ -> file_types.function b (name k) (sign k) (inputs k) (result k) at
+
+let folders_name := "get-directories"
+
+let folders_of : bytes -> u32 -> u32 :=
+  | b descriptor ->
+    wasi.types_of b 7
+      |> wasi.outer_type b descriptor
+      |> wasi.exported   b "descriptor"
+      |> wasi.same_as    b 0
+      |> part.text b "\x01\x69\x01\x01\x6f\x02\x02\x73\x01\x70\x03\x01\x40\x00\x00\x04"
+      |> wasi.exported   b folders_name
+      |> wasi.function   b 5
+      |> wasi.asked b "wasi:filesystem/preopens@0."
+
+// The number of each core function that the program or a module of glue.lyr calls. The slots
+// up to 15 are the numbers of file_calls.lyr, and those behind them have a letter for the
+// modules. None of them is the first core function of the component, so 0 is none.
+let private := 16
+
+let letters : bytes := "ovprqnwctlgd"
+
+let number_in : bytes -> u32 -> u32 :=
+  | b slot -> cells.load4 b (room.file_numbers + 4 * slot)
+
+// The next core function belongs into this slot.
+let into : bytes -> u32 -> u32 -> u32 :=
+  | b slot at -> (
+    let n := part.fresh b part.a_core_function 1;
+    let _ := cells.store4 b (room.file_numbers + 4 * slot) n;
+    at
+  )
+
+// Put a core function behind each import of the module, after `interfaces`. MEMORY is that of
+// the program, SHARED the instance that has it, and SETTLE the one of glue/settle.wat.
+let {pub} connect :
+  bytes -> (u32, u32, u32, u32, u32) -> (u32, u32, u32) -> u32 :=
+  | b asked (memory, shared, settle) -> match file_calls.taken b with
+    | 0 -> 0
+    | _ -> (
+      let (types, folders, descriptor, reason, entry) := asked;
+      let opens := file_calls.calls b file_calls.get_directories;
+      let count := count_needs b 0 + opens;
+      let _     := binary.number b (1 + opens + count) part.open
+        |> wasi.core_export b 0 shared "a"
+        |> wasi.maybe_core_function b opens shared "l"
+        |> method_names b types 0
+        |> wasi.maybe_function b opens folders folders_name
+        |> part.close b part.alias;
+      let place   := part.fresh b part.a_core_function (1 + opens);
+      let first   := part.fresh b part.a_function count;
+      let own     := own_types b reason entry;
+      let through := flows_through b;
+      let reads   := file_calls.calls b file_calls.reading;
+      let writes  := file_calls.calls b file_calls.writing;
+      let lists   := lists_names b;
+      let drops   := file_calls.calls b file_calls.drop;
+      let more    := drops + 2 * reads + 3 * writes + 2 * lists + 2 * through;
+      let _       := binary.number b (count + more) part.open
+        |> lower_methods b 0 first (memory, place)
+        |> lower_folders b opens (first + count - 1) (memory, place + 1)
+        |> dropping      b drops   descriptor
+        |> fetching      b reads   own memory
+        |> storing       b writes  own memory
+        |> listing       b lists   (own + 3) (memory, place)
+        |> ending        b through (own + 2) (memory, place)
+        |> part.close b part.canon;
+      match through with
+        | 0 -> 0
+        | _ -> modules b memory settle (reads, writes, lists)
+    )
+
+let method_names : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b types k at -> match k with
+    | 13 -> at
+    | _  ->
+      wasi.maybe_function b (needs b k) types (name k) at
+        |> method_names b types (k + 1)
+
+// A stream of bytes, whether it ended well, the future of that, and a stream of names.
+let own_types : bytes -> u32 -> u32 -> u32 :=
+  | b reason entry -> match reason with
+    | 0 -> 0
+    | _ -> (
+      let first := flows.own_types b reason;
+      let _     := match entry with
+        | 0 -> 0
+        | _ -> (
+          let _ := part.fresh b part.a_type 1;
+          part.text b "\x01\x66\x01" part.open
+            |> binary.signed b entry 0
+            |> part.close b part.type
+        );
+      first
+    )
+
+// F is the next function of the component.
+let lower_methods : bytes -> u32 -> u32 -> (u32, u32) -> u32 -> u32 :=
+  | b k f rooms at -> match k with
+    | 13 -> at
+    | _  -> match needs b k with
+      | 0 -> lower_methods b (k + 1) f rooms at
+      | _ -> (
+        let slot := match k < read_stream with
+          | true  -> k
+          | false -> k - read_stream + private;
+        lowered b f rooms at |> into b slot |> lower_methods b (k + 1) (f + 1) rooms
+      )
+
+let lower_folders : bytes -> u32 -> u32 -> (u32, u32) -> u32 -> u32 :=
+  | b present f rooms at -> match present with
+    | 0 -> at
+    | _ -> lowered b f rooms at |> into b file_calls.get_directories
+
+let lowered : bytes -> u32 -> (u32, u32) -> u32 -> u32 :=
+  | b f (memory, place) at ->
+    part.text b "\x01\x00" at
+      |> binary.number b f
+      |> part.text     b "\x02\x03"
+      |> binary.number b memory
+      |> binary.byte   b 4
+      |> binary.number b place
+
+let dropping : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b present descriptor at -> match present with
+    | 0 -> at
+    | _ -> on_type b 3 descriptor at |> into b file_calls.drop
+
+let on_type : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b which type at -> binary.byte b which at |> binary.number b type
+
+let fetching : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b present stream memory at -> match present with
+    | 0 -> at
+    | _ ->
+      flows.copying b 15 stream memory at
+        |> into    b 19
+        |> on_type b 19 stream
+        |> into    b 20
+
+let storing : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b present stream memory at -> match present with
+    | 0 -> at
+    | _ ->
+      on_type b 14 stream at
+        |> into b 21
+        |> flows.copying b 16 stream memory
+        |> into    b 22
+        |> on_type b 20 stream
+        |> into    b 23
+
+let listing : bytes -> u32 -> u32 -> (u32, u32) -> u32 -> u32 :=
+  | b present stream rooms at -> match present with
+    | 0 -> at
+    | _ ->
+      with_place b 15 stream rooms at
+        |> into    b 24
+        |> on_type b 19 stream
+        |> into    b 25
+
+let ending : bytes -> u32 -> u32 -> (u32, u32) -> u32 -> u32 :=
+  | b present future rooms at -> match present with
+    | 0 -> at
+    | _ ->
+      with_place b 22 future rooms at
+        |> into    b 26
+        |> on_type b 26 future
+        |> into    b 27
+
+// An operation that answers later and gives something with a name.
+let with_place : bytes -> u32 -> u32 -> (u32, u32) -> u32 -> u32 :=
+  | b which type (memory, place) at ->
+    on_type b which type at
+      |> part.text     b "\x03\x06\x03"
+      |> binary.number b memory
+      |> binary.byte   b 4
+      |> binary.number b place
+
+// The modules with the functions of the host as `x`, and what the program gets of them.
+let modules : bytes -> u32 -> u32 -> (u32, u32, u32) -> u32 :=
+  | b memory settle (reads, writes, lists) -> (
+    let fetch := match reads with
+      | 0 -> 0
+      | _ -> glue.fetch b;
+    let store := match writes with
+      | 0 -> 0
+      | _ -> glue.store b;
+    let list := match lists with
+      | 0 -> 0
+      | _ -> glue.list b;
+    let count := 1 + reads + writes + lists;
+    let host  := part.fresh b part.a_core_instance count;
+    let _     := binary.number b count part.open
+      |> binary.byte   b 1
+      |> binary.number b (1 + count_slots b private)
+      |> part.name     b "m"
+      |> binary.byte   b 2
+      |> binary.number b memory
+      |> with_slots b private
+      |> flows.behind b reads  fetch host settle
+      |> flows.behind b writes store host settle
+      |> flows.behind b lists  list  host settle
+      |> part.close b part.core_instance;
+    let nexts  := file_calls.calls b file_calls.next;
+    let ends   := file_calls.calls b file_calls.end;
+    let lister := host + 1 + reads + writes;
+    binary.number b (reads + writes + nexts + ends) part.open
+      |> given b reads  (host + 1)         "r" file_calls.reading
+      |> given b writes (host + 1 + reads) "w" file_calls.writing
+      |> given b nexts  lister "n" file_calls.next
+      |> given b ends   lister "e" file_calls.end
+      |> part.close b part.alias
+  )
+
+let given : bytes -> u32 -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | b present instance name slot at -> match present with
+    | 0 -> at
+    | _ -> wasi.core_export b 0 instance name at |> into b slot
+
+let count_slots : bytes -> u32 -> u32 :=
+  | b slot -> match slot with
+    | 28 -> 0
+    | _  -> match number_in b slot with
+      | 0 -> count_slots b (slot + 1)
+      | _ -> 1 + count_slots b (slot + 1)
+
+let with_slots : bytes -> u32 -> u32 -> u32 :=
+  | b slot at -> match slot with
+    | 28 -> at
+    | _  ->
+      named_slot b (get (letters, slot - private)) (number_in b slot) at
+        |> with_slots b (slot + 1)
+
+let named_slot : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b letter n at -> match n with
+    | 0 -> at
+    | _ ->
+      binary.byte b 1 at
+        |> binary.byte   b letter
+        |> binary.byte   b 0
+        |> binary.number b n
+
+// The functions for the module of inner.lyr, which has them by their letters. They are as
+// many as `file_calls.taken` says.
+let {pub} named : bytes -> u32 -> u32 :=
+  | b at -> named_from b 0 at
+
+let named_from : bytes -> u32 -> u32 -> u32 :=
+  | b k at -> match k with
+    | 16 -> at
+    | _  ->
+      named_slot b (file_calls.letter k) (number_in b k) at |> named_from b (k + 1)

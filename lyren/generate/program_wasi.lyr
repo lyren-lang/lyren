@@ -2,24 +2,13 @@
 // import of its name does on Linux, see host_process.lyr, file_process.lyr and
 // tree_process.lyr of lyren/compiler/backends/native, so what calls it is the same on
 // both, and so are the numbers of the errors.
-//
-// A command has no root and no running folder. Its host opens some folders before the
-// start and gives each one a name. A path starts with one of these names, and the rest of
-// it is what the host gets. A `/` or `./` in front of a path or of a name counts for
-// nothing, so a relative path starts where an absolute one does, and `--dir .` of Wasmtime
-// has every path. The longest name wins, and the last one of two that are the same.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
 
-// The machine gives a file its access, so the program says nothing about that.
-let host_keeps_modes := false
-
 // The region of wasi_desk: a word for nothing, the name of a folder, and for each file with
 // a number below most_listed the eight bytes that say where its next record is.
 let desk_name    := 4
-
-let longest_name := 4096
 
 let desk_records := 4104
 
@@ -31,6 +20,30 @@ let desk_of_host : u32 -> bytes :=
     match size held with
       | 0 -> desk_records + 8 * most_listed |> alloc |> wasi_desk
       | _ -> held
+  )
+
+// The number of a file is the one that the host has for it, and so is that of a folder. The
+// folders of the host have the numbers from 3 on.
+let handle_of : u32 -> u32 :=
+  | file -> file
+
+let first_folder := 3
+
+let folder_number : bytes -> u32 -> u32 :=
+  | _ folder -> folder
+
+// The host puts the name of a folder into the desk, with a NUL behind it.
+let folder_name : bytes -> u32 -> (u32, u32, u32) :=
+  | desk folder -> (
+    let (error, length) := wasi_folder folder;
+    match error with
+      | 0 when length < longest_name -> (
+        let _ := wasi_folder_name (folder, desk_name, length, desk);
+        let _ := put (desk, desk_name + length, 0);
+        (1, desk_name, length)
+      )
+      | 0 -> (1, desk_name, length)
+      | _ -> (0, 0, 0)
   )
 
 // The number that Linux has for an error, or EIO for one that no call for files gives.
@@ -76,89 +89,6 @@ let path_answer : u32 -> u32 -> u32 :=
   | error value -> match error with
     | 8 -> 0 - 2
     | _ -> answer_of error value
-
-// Where a path goes on behind what leads nowhere: slashes and single dots.
-let behind_root : bytes -> u32 -> u32 :=
-  | path i -> match get (path, i) with
-    | 47 -> behind_root path (i + 1)
-    | 46 -> match get (path, i + 1) with
-      | 47 -> behind_root path (i + 2)
-      | 0  -> i + 1
-      | _  -> i
-    | _  -> i
-
-let without_slashes : bytes -> u32 -> u32 -> u32 :=
-  | name from stop -> match from < stop with
-    | false -> stop
-    | true  -> match get (name, stop - 1) with
-      | 47 -> without_slashes name from (stop - 1)
-      | _  -> stop
-
-// One more than the place where a path goes on behind the name of a folder, or 0 if it
-// does not start with that. Both may write a slash in more than one way.
-let behind_name : bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
-  | path i name from stop -> match from = stop with
-    | true  -> match get (path, i) with
-      | 0  -> i + 1
-      | 47 -> i + 1
-      | _  -> 0
-    | false -> match get (path, i) = get (name, from) with
-      | false -> 0
-      | true  -> match get (name, from) with
-        | 47 -> (
-          let next := behind_root name from;
-          behind_name path (behind_root path i) name next stop
-        )
-        | _  -> behind_name path (i + 1) name (from + 1) stop
-
-// The folder for a path from start on, with one more than the place where that goes on
-// behind its name. The folders have the numbers from 3 on, and the first one that is none
-// ends them.
-let folder_for : bytes -> u32 -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | path start desk folder found most -> (
-    let (error, length) := wasi_folder folder;
-    match error with
-      | 0 when length < longest_name -> (
-        let _    := wasi_folder_name (folder, desk_name, length, desk);
-        let _    := put (desk, desk_name + length, 0);
-        let from := behind_root desk desk_name;
-        let stop := without_slashes desk from (desk_name + length);
-        let next := match from = stop with
-          | true  -> start + 1
-          | false -> behind_name path start desk from stop;
-        match next < most with
-          | true  -> folder_for path start desk (folder + 1) found  most
-          | false -> folder_for path start desk (folder + 1) folder next
-      )
-      | 0 -> folder_for path start desk (folder + 1) found most
-      | _ -> (found, most)
-  )
-
-// What the host gets for the path that starts at a place and ends with a NUL: a folder,
-// and the bytes of the rest as their place, their number and their region. The folder
-// itself is a dot. An empty path is in no folder, as on Linux.
-let placed_path : bytes -> u32 -> (u32, u32, u32, bytes) :=
-  | path at -> (
-    let desk := desk_of_host 0;
-    let (folder, most) := match get (path, at) with
-      | 0 -> (0 - 1, at + 1)
-      | _ -> (
-        let start := behind_root path at;
-        folder_for path start desk 3 (0 - 1) (start + 1)
-      );
-    let from := behind_root path (most - 1);
-    match get (path, from) with
-      | 0 -> (
-        let _ := put (desk, 0, 46);
-        (folder, 0, 1, desk)
-      )
-      | _ -> (folder, from, path_end path from - from, path)
-  )
-
-let path_end : bytes -> u32 -> u32 :=
-  | path i -> match get (path, i) with
-    | 0 -> i
-    | _ -> path_end path (i + 1)
 
 // The rights of an open file, which some hosts hold it to.
 let right_to_read  := 2
@@ -368,21 +298,6 @@ let kind_of : u32 -> u32 :=
     | 4 -> 8
     | 7 -> 10
     | _ -> 12
-
-// A relative path starts at the root, so that is where the program runs.
-let host_folder : bytes -> u32 :=
-  | path -> (
-    let _ := put (path, 0, 47);
-    let _ := put (path, 1, 0);
-    2
-  )
-
-// A folder that is open, with a name in it whose last byte is a NUL, or the path of
-// program_tree.lyr, which starts in no folder.
-let named_below : u32 -> u32 -> u32 -> bytes -> (u32, u32, u32, bytes) :=
-  | folder at count region -> match folder with
-    | 4294967196 -> placed_path region at
-    | _          -> (folder, at, count - 1, region)
 
 // Everything in such a folder goes, so a link must not open. The WASI of Node.js follows
 // one whatever this asks for, so what the name stands for is looked at first.

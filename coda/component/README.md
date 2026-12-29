@@ -42,9 +42,11 @@ world sums {
 | `import wasi:cli/stderr@0.2.N` | What `send` uses for the stream 2 |
 | `import wasi:cli/exit@0.2.N` | What `stop` and the service `start exit` use |
 | `import wasi:cli/environment@0.2.N` | What the other [services of the start](#arguments) use |
+| `import wasi:filesystem/types@0.3.N`, `import wasi:filesystem/preopens@0.3.N` | What the module takes from `wasi_filesystem` for its [files](#files-of-wasi-03) |
 | `export wasi:cli/run@0.2.N` | `main : () -> ()` of the module. It says that all went well unless it traps or stops |
 
-The interfaces can have `0.3.N` in the place of `0.2.N`, and then all of them do.
+The interfaces can have `0.3.N` in the place of `0.2.N`, and then all of them do. Those for
+files are there with 0.3 only.
 
 A type is `bool`, `char`, `string`, `f32`, `f64` or an integer from `s8` to `u64`. The module
 has the type that the [Canonical ABI][abi] gives it: an `i64`, `f32`, `f64`, two words for a
@@ -113,6 +115,8 @@ import before the start. In a component these are the rules of [live.lyr](live.l
 | `wasi:cli/stderr` and the output stream | It sends to a stream that is 2 or not known |
 | `wasi:cli/exit` | It stops |
 | `wasi:cli/environment` and the memory for the arguments | It calls a service for its arguments |
+| `wasi:filesystem/types`, with the functions and types that it needs of it | It calls one of `wasi_filesystem` |
+| `wasi:filesystem/preopens` | It asks for the folders of the host |
 
 Nobody outside of a component sees the names between its parts, so they are short. Each
 export of the module has its number as its name, the memory stands behind them, and the
@@ -199,7 +203,8 @@ and the host. With WASI 0.2 that has these functions:
 - `send` gives up to 4,096 bytes from where they lie to the host and has them flushed. A
   failure of any kind is -1.
 - `fd_read` of WASI Preview 1 is the only import that the module can have beside the
-  [services of the start](#arguments). It gives the number of bytes that the host has put
+  [services of the start](#arguments) and, with WASI 0.3, its [files](#files-of-wasi-03). It
+  gives the number of bytes that the host has put
   into the first range of its list. The end of the input is 0 bytes, and a failure is 1.
 
 The memory is a small module of its own, since the host has to know it before the program
@@ -210,6 +215,36 @@ component of 734 bytes this way and one of 1,028 without the word.
 With WASI 0.3 the module takes `send` and `fd_read` from the modules of
 [above](#streams-of-wasi-03), which use the same first 12 bytes. Then these six bytes take a
 component of 938 bytes.
+
+## Files of WASI 0.3
+
+A program behind the word `front` can use files. It imports functions of the module
+`wasi_filesystem`, which stands for both interfaces, and [file_calls.lyr](file_calls.lyr) has
+their names and inputs. No other tool knows them, so a module with files runs only in a
+component.
+
+- `get_directories`, `descriptor_open_at`, `descriptor_stat_at` and eight more are those of WASI
+  as the Canonical ABI lowers them. A path is an address and a length in the memory of the
+  program, and the last input is the address for the answer. The program stops until the host
+  is done.
+- `descriptor_read` and `descriptor_write` take a handle, a place in the file as an `i64`, an
+  address and a length, and give how many bytes went. A write below 0 goes behind the end of
+  the file. If the number is 0, the byte at 1,024 says whether that was a failure, and the word
+  at 1,028 which one. Each call has a stream of its own, see
+  [fetch.wat](glue/fetch.wat) and [store.wat](glue/store.wat).
+- `descriptor_next` puts one more entry of a folder at 1,024, and `descriptor_end` says how that
+  stream ended, see [list.wat](glue/list.wat).
+- `descriptor_drop` gives a handle back.
+- The names that the host gives go around in the bytes from 2,048 to 65,535, see
+  [rooms.wat](glue/rooms.wat), and one that is longer is a trap. Those of the open folders stay
+  there. So a program with files leaves the first page from 1,024 on to the host, beside the
+  first 12 bytes.
+
+The component names only the functions that the module calls and the types that these need.
+[files.coda](../../tests/compiler/coda/graph/modules/files.coda), which writes, appends, reads
+and lists, takes 3,737 bytes, and
+[folders.coda](../../tests/compiler/coda/graph/modules/folders.coda), which only makes a folder,
+takes 1,370.
 
 ## Arguments
 
@@ -245,11 +280,11 @@ world.
 | `W2@N` | A name is no list of words with `-` between them, each with a small letter in front, or has more than 96 letters |
 | `W3@N` | The type is none of those above |
 | `W4@N` | The name or the interface is there already, or an export starts with `cabi-` |
-| `W5@N` | The package has no version, or the interface or its version is unknown. All interfaces have the same version of WASI 0.2 or 0.3 |
+| `W5@N` | The package has no version, or the interface or its version is unknown. All interfaces have the same version of WASI 0.2 or 0.3, and those for files have 0.3 |
 | `W6@N` | There are too many functions, inputs or letters |
 | `W7@NAME` | The module or the world of the source does not export the function |
 | `W8@NAME` | The function has other types there than in the world, or an import takes a range or a hidden length |
-| `W9@NAME` | The module imports the function, and the world does not. `read`, `write`, `send`, `stop` and `arguments` stand for the interfaces that they use |
+| `W9@NAME` | The module imports the function, and the world does not. `read`, `write`, `send`, `stop` and `arguments` stand for the interfaces that they use. A function of `wasi_filesystem` has its own name, also if that module has none like it |
 | `W10@NAME` | The function has a string, and the module has no memory |
 | `W11@NAME` | The function reaches a stream of WASI 0.3, and the world does not say `async func` |
 | `P...`, `G...` | The [module](../graph/README.md) is wrong. N counts from the start of the world here too |
@@ -262,12 +297,13 @@ world.
 | --- | --- |
 | [component_main.lyr](component_main.lyr) | The program |
 | [room.lyr](room.lyr) | Where it keeps the world |
-| [world.lyr](world.lyr) | The world, read from its text |
+| [world.lyr](world.lyr), [scan.lyr](scan.lyr) | The world, read from its text, and the bytes and words of that |
 | [live.lyr](live.lyr) | What stays, and whether the world has what that asks for |
 | [waits.lyr](waits.lyr) | Whether a function that reaches a stream of WASI 0.3 may wait |
 | [outer.lyr](outer.lyr) | The sections around the module |
 | [wasi.lyr](wasi.lyr), [glue.lyr](glue.lyr) | The interfaces of the streams and of the end, and the small modules in front of them |
 | [flows.lyr](flows.lyr) | The streams of WASI 0.3 and their modules |
+| [files.lyr](files.lyr), [file_calls.lyr](file_calls.lyr), [file_types.lyr](file_types.lyr) | The files of WASI 0.3: what stands between the module and the host, the functions that a module can import, and the types of the interface |
 | [inner.lyr](inner.lyr) | The module of a program that shares its memory with the host |
 | [environment.lyr](environment.lyr) | The interface of the arguments, and the modules that keep and find them |
 | [part.lyr](part.lyr) | One section, and the numbers of its things |
