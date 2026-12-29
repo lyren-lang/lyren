@@ -243,6 +243,14 @@ The guest has a 1 MiB bump heap for temporary values (joined text, recursive lis
 
 [core_library.lyr](../../coda/core_library.lyr) checks types: results/failure payloads must be scalars, unit, or tuples/options/results thereof; inputs may also be `str` or slices of those types; calls with `log` or `unsafe` retain storage (a host callback could re-export and keep a result). Other exports (e.g., returning/failing with `string`) can exhaust the heap across calls—reinstantiate when discarding results. Single calls can still exhaust the heap, traps skip cleanup, and `--host-buffer` does not grow the heap.
 
+Boxes and vec buffers come from a separate heap behind the frames. In a
+module that uses it, Lyren's storage takes at least 1,007 pages. The default
+host buffer then brings the module to 1,023 pages (64 MiB). Node.js 22 fails
+on 1,024 or more. An `arena n` counts slots, not bytes, so it never
+grows this heap. A request that the heap or the arena cannot serve
+returns `oom`. The [arena test](../../../tests/compiler/wasm/core/js.test.mjs)
+grows a vec to four million elements and exceeds a small arena.
+
 ## TypeScript
 
 `--types` emits `CoreExports` for flattened Wasm signatures (keep private to an adapter):

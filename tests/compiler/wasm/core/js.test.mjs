@@ -324,6 +324,21 @@ core.sample(0, 1)
     '--target', 'es2022', host], { stdio: 'inherit' })
 })
 
+test('a vec in an arena grows past the old 256 KiB request heap', async () => {
+  const api = await library('arena', fixtures + 'arena.lyr')
+  const oom = { ok: false, error: { type: 'oom' } }
+  for (const n of [65536, 200000, 4000000]) {
+    assert.deepEqual(api.grow_large(n), { ok: true, value: n })
+  }
+  assert.deepEqual(api.grow_large(20000000), oom)
+  assert.deepEqual(api.grow_small(32), { ok: true, value: 32 })
+  assert.deepEqual(api.grow_small(33), oom)
+  const module = new WebAssembly.Module(readFileSync(dir + '/arena.wasm'))
+  const { exports } = new WebAssembly.Instance(module, {})
+  // Node.js 22 crashes on a module with 1,024 or more pages.
+  assert.equal(exports.memory.buffer.byteLength, 1023 * 65536)
+})
+
 test('unsupported shapes and collisions preserve previous outputs', () => {
   const src = fixtures + 'step.lyr'
   const stem = dir + '/old'
