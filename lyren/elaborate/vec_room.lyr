@@ -51,7 +51,7 @@ let spare_owner : bytes -> bytes -> u32 -> u32 :=
         | false -> 0
     )
 
-// Nodes follow their children. Find the outermost sequence enclosing
+// Nodes follow their children. Find the outermost sequence or match enclosing
 // this use before a loop or a function boundary. Plain match arms run
 // once and inherit their input, unlike the clauses of a call.
 let room_scope : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -63,6 +63,8 @@ let room_scope : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ when opposite (node_start b use < node_end b node) ->
       room_scope b e use (node + 20) found
     | _ when node_kind b node = tree_sequence ->
+      room_scope b e use (node + 20) node
+    | _ when node_kind b node = tree_match    ->
       room_scope b e use (node + 20) node
     | _ when node_kind b node = tree_clauses  -> (
       let outer := node + 20;
@@ -163,44 +165,54 @@ let room_match : bytes -> bytes -> (u32, u32) -> u32 ->
     let until   := match node < stop with
       | true  -> most_word
       | false -> stop;
+    let asked := asked_slots b e owner (unwrapped b subject);
     match subject < stop with
       | false -> start
-      | true  -> room_arms b e (owner, until) first start (0, most_word, 0)
+      | true  -> room_arms b e (owner, until, asked) first start (0, most_word, 0)
   )
 
 // Only one arm body runs. At a put inside the match take only its
 // own arm. At a later put use the least remaining room over all arms.
-// A guard expression may run even if its arm does not.
-let room_arms : bytes -> bytes -> (u32, u32) -> u32 ->
+// A guard expression may run even if its arm does not. Where the match is on a
+// reservation, asked is what its ok arm has at least, until such an expression
+// may have used it. An arm that only fails reaches no later put.
+let room_arms : bytes -> bytes -> (u32, u32, u32) -> u32 ->
   (u32, u32, u32) -> (u32, u32, u32) -> (u32, u32, u32) :=
-  | b e (owner, stop) arm state best -> match true with
+  | b e (owner, stop, asked) arm state best -> match true with
     | _ when arm = 0 -> best
     | _ when opposite (elaborate_step e 0) -> (0, 0, 0)
     | _ -> (
       let (_, guard, _) := state;
-      let test  := clause_guard b arm;
-      let start := match touches_storage b e owner guard test with
-        | true  -> (0, 0, 0)
-        | false -> state;
+      let test := clause_guard b arm;
+      let (still, start) := match touches_storage b e owner guard test with
+        | true  -> (0, (0, 0, 0))
+        | false -> (asked, state);
       let body := clause_body b arm;
       let rest := next_sibling b arm;
+      let (free, tail, private) := start;
+      let input := match result_arm b e arm word_ok with
+        | true  -> (most_room free still, tail, private)
+        | false -> start;
       match true with
         | _ when stop = most_word -> (
-          let after := room_step b e (owner, stop) body start;
-          room_arms b e (owner, stop) rest start (join_room best after)
+          let after := match fails_directly b e (unwrapped b body) with
+            | true  -> (0, most_word, 0)
+            | false -> room_step b e (owner, stop) body input;
+          room_arms b e (owner, stop, still) rest start (join_room best after)
         )
-        | _ when arm < stop  -> room_arms b e (owner, stop) rest start best
+        | _ when arm < stop  -> room_arms b e (owner, stop, still) rest start best
         | _ when stop < test -> (0, 0, 0)
-        | _                  -> room_step b e (owner, stop) body start
+        | _                  -> room_step b e (owner, stop) body input
     )
 
 let join_room : (u32, u32, u32) -> (u32, u32, u32) -> (u32, u32, u32) :=
   | (a, first, x) (b, second, y) -> (
     let free := lesser_room a b;
     match true with
-      | _ when first = most_word -> (b, second, y)
-      | _ when first = second    -> (free, first, lesser_room x y)
-      | _                        -> (free, 0, 0)
+      | _ when first = most_word  -> (b, second, y)
+      | _ when second = most_word -> (a, first, x)
+      | _ when first = second     -> (free, first, lesser_room x y)
+      | _                         -> (free, 0, 0)
   )
 
 let lesser_room : u32 -> u32 -> u32 :=
@@ -210,6 +222,22 @@ let lesser_room : u32 -> u32 -> u32 :=
 
 let most_room : u32 -> u32 -> u32 :=
   | a b -> a + b - lesser_room a b
+
+// The slots that a direct reservation of the owner asks for, or zero. Only a
+// literal count tells how many.
+let asked_slots : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e owner call -> match node_kind b call = tree_apply with
+    | false -> 0
+    | true  -> (
+      let head  := first_child b call;
+      let count := next_sibling b head;
+      match true with
+        | _ when opposite (storage_word b e head = word_reserve)           -> 0
+        | _ when opposite (storage_name b e (last_sibling b head) = owner) -> 0
+        | _ when opposite (node_kind b count = tree_number)                -> 0
+        | _ when word_numeral b count -> word_value b count
+        | _                           -> 0
+    )
 
 // A propagated reservation is a lower bound on all remaining slots.
 // A checked insertion can spend a slot even when its result is ignored.
@@ -229,13 +257,9 @@ let room_effect : bytes -> bytes -> u32 -> u32 ->
         match inputs_touch b e (owner, guard) (next_sibling b head) with
           | true  -> (0, 0, 0)
           | false -> (
-            let count := next_sibling b head;
-            let asked := match true with
-              | _ when call = node -> 0
-              | _ when opposite (storage_word b e head = word_reserve) -> 0
-              | _ when opposite (node_kind b count = tree_number)      -> 0
-              | _ when word_numeral b count -> word_value b count
-              | _                           -> 0;
+            let asked := match call = node with
+              | true  -> 0
+              | false -> asked_slots b e owner call;
             (kept_slots b e head (most_room free asked), 0, 0)
           )
       | _ when touches_guard guard use -> match storage_word b e head with

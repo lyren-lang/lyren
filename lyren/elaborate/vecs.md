@@ -376,8 +376,11 @@ elements can copy without keeping a loan or another owner.
 the guard back to the owner and checks the steps leading up to the `put`.
 A fresh fixed owner starts with its extent free. On a growable owner,
 propagating `(reserve k xs)?` with a literal count guarantees at least
-`k` free slots. A smaller reservation preserves the larger guarantee.
-Ignoring the result of `reserve` establishes no new room.
+`k` free slots. So does the `ok` arm of a `match` on such a reservation, and what
+follows the `match` where each other arm is a `fail`, see
+[matched reservations](../.x/tests/operations/storage/granted.lyr). A smaller
+reservation preserves the larger guarantee. Ignoring the result of `reserve`
+establishes no new room.
 
 Direct [moves](../.x/tests/operations/storage/moves.lyr) carry the loan and
 the remaining slots. To move a mutable guard, write `let held := tail` and
