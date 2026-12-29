@@ -99,7 +99,7 @@ arm](../syntax/ungrouped.md#arms-of-several-steps)) to the outermost node at the
 3. [reasons.lyr](reasons.lyr) + [value_words.lyr](value_words.lyr),
    [imported.lyr](imported.lyr) (missing imports / module vs type name),
    [names.lyr](names.lyr) (missing fields), [operands.lyr](operands.lyr) (missing proofs
-   / `=` -> `decide_bool`).
+   / `=` -> `decide_bool`, or a note that `=` binds loosest beside `∧`/`∨`).
 4. Default rule wording + [escapes.lyr](escapes.lyr) (surrogates, out-of-range scalars,
    `\xHH`, unknown `\q`). [next_step.lyr](next_step.lyr) appends `;` guidance for
    aligned call arguments; text-hole `N31` names the hole's type.
