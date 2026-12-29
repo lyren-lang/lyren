@@ -249,9 +249,9 @@ uses. If it has removed any, it says so, for example
   file `workspace-tools/lock` until it ends, and `lyr lsp` leaves it to the
   language server. A boot removes only what it can lock for itself at once. A
   server that somebody starts as `workspace-tools/lsp` holds no lock.
-- An install that an editor starts. `lyr editor setup` lists the files that
-  name its driver in `workspace-tools/editors`. The install stays as long as
-  one of them does so.
+- An install that an editor starts, as a language server or as a debugger. `lyr
+  editor setup` lists the files that name its driver in `workspace-tools/editors`. The
+  install stays as long as one of them does so.
 - An unfinished install, for a day. By then its boot has ended without success.
 - A directory without the file `history` that a boot writes, for example an
   install of an earlier version, or one that got another name.

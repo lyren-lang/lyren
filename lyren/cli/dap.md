@@ -11,20 +11,14 @@ are separate commands.
 
 ## Connect an editor
 
-`lyr editor setup` does not register the debugger yet. An editor needs the command
-`lyr dap` and a launch request with the path in `program`. For Neovim with nvim-dap,
-that is:
+`lyr editor setup` [registers the debugger](../editors/README.md#debugging) in Neovim,
+Helix, Emacs, VS Code and the editors made from it. Any other client needs the command
+`lyr dap` and a launch request with the path in `program`.
 
-```lua
-local dap = require("dap")
-dap.adapters.lyren = { type = "executable", command = "lyr", args = { "dap" } }
-dap.configurations.lyren = {
-  { type = "lyren", request = "launch", name = "Debug file", program = "${file}" },
-}
-```
-
-No editor has been tried so far. The [recorded sessions](../../tests/next/debugger/README.md)
-speak the protocol to `lyr dap` directly.
+These have stopped at a breakpoint, stepped, shown the locals and run to the end on
+Linux: Neovim 0.13 with nvim-dap 0.10, Helix 25.07.1, Emacs 29.3 with dape 0.28 and
+VS Code 1.151. The [recorded sessions](../../tests/next/debugger/README.md) speak the
+protocol to `lyr dap` directly.
 
 | Argument of `launch` | Meaning |
 | --- | --- |
@@ -101,8 +95,6 @@ The filter [json_rows](../build/json_rows.lyr) reads the JSON of a request.
 
 ## Not yet
 
-- Registration by `lyr editor setup`, and an extension for the editors of the VS Code
-  family, which start a debugger only from one.
 - Conditions, hit counts and log points on breakpoints, and `evaluate`.
 - `stepBack`. The runs already repeat exactly, so it needs an earlier step to stop at.
 - Fields and elements as variables of their own.

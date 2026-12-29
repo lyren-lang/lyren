@@ -1,6 +1,7 @@
 # Editor setup
 
-`lyr editor` lists the editors that it can connect to [lyr lsp](../lsp/README.md).
+`lyr editor` lists the editors that it can connect to [lyr lsp](../lsp/README.md) and
+[lyr dap](../cli/dap.md).
 `lyr editor setup` installs the files that each editor needs.
 
 ```sh
@@ -41,9 +42,6 @@ when they were not found.
   Sublime Text uses `Sublime Text` and JetBrains IDEs `JetBrains` there.
   Elsewhere they use `$XDG_CONFIG_HOME/sublime-text` and
   `$XDG_CONFIG_HOME/JetBrains`.
-
-To debug a program, point an editor at [`lyr dap`](../cli/dap.md#connect-an-editor)
-yourself. Setup does not register it yet.
 
 ## What works after setup
 
@@ -92,7 +90,8 @@ comments. A character literal ends at its next quote or at the end of its
 line, as the lexer ends it, so the quote of `'"'` opens no string. These editors
 start a language server only from extension code, and this repository
 ships no JavaScript, so **the extension does not start `lyr lsp`**. There
-is no hover, completion or formatting in these editors yet. Other Lyren
+is no hover, completion or formatting in these editors yet. A debugger needs no
+such code, so the extension [starts `lyr dap`](#debugging). Other Lyren
 extensions, such as a proof view, should depend on `lyren.lyren` instead
 of contributing the language again.
 
@@ -124,7 +123,9 @@ because the editor has not run yet, when it already lists another
 `lyren.lyren`, or when it is not a JSON array. To remove the extension, use
 the editor's own Extensions view, which deletes the folder and the entry.
 Close the editor before running setup, so it does not rewrite the registry
-at the same time.
+at the same time. When a file of the extension changes, setup also writes the
+registry again with the same bytes. Without a new time on that file, VS Code keeps
+what it has read from the extension before.
 
 Sublime Text loads `Packages/Lyren` with a TextMate grammar
 `Lyren.tmLanguage` for the same words, numerals, strings, character
@@ -139,12 +140,38 @@ register a bundle only in their settings. Setup writes the same three files
 as the VS Code extension to
 `$XDG_DATA_HOME/lyren/textmate/lyren.lyren-0.1.0`. Add that folder once in
 Settings, Editor, TextMate Bundles. Later runs update it in place. The
-bundle gives highlighting and brackets, not `lyr lsp`.
+bundle gives highlighting and brackets, but neither `lyr lsp` nor `lyr dap`.
 
 Zed is not supported. Zed adds a language only through an extension with a
 tree-sitter grammar and compiled WebAssembly code, which Zed builds from a
 grammar repository. Setup supports no other editor. `lyr editor` lists
 exactly the editors above.
+
+## Debugging
+
+Setup registers [`lyr dap`](../cli/dap.md) under the name `lyren` where an editor can
+start it. It runs a program of the full dialect in the evaluator.
+
+| Editor | What you need | How to start |
+| --- | --- | --- |
+| Neovim | [nvim-dap](https://github.com/mfussenegger/nvim-dap) | `:lua require('dap').continue()` |
+| Helix | Nothing else | `:debug-start file PATH`, or `Space G l`, Enter and the path |
+| Emacs 29 or later | [dape](https://elpa.gnu.org/packages/dape.html) | `M-x dape`, then `lyren` |
+| VS Code and its forks | A `launch.json` | F5 |
+
+- **Neovim.** The plugin looks for nvim-dap whenever a buffer gets the `lyren` filetype,
+  which also loads one that waits to be required. If you have set `dap.adapters.lyren` or
+  `dap.configurations.lyren` before, yours stays.
+- **Helix.** Helix calls its debugger experimental. In 25.07.1 the first stop selects no
+  thread, so steps and variables are refused until you press `Space G s t`. Later stops
+  need nothing. The sources of Helix after that release select it.
+- **Emacs.** The entry in `dape-configs` debugs the file of the current buffer.
+- **VS Code and its forks.** Choose *create a launch.json file* in the Run view with a
+  Lyren file open. That writes a configuration for the current file. Without that file F5
+  does nothing. Only VS Code itself has been tried.
+
+Vim, Sublime Text and JetBrains IDEs get no debugger. They have none built in that takes
+a command from a file.
 
 ## How setup protects your files
 
@@ -182,13 +209,14 @@ exactly the editors above.
   `XDG_DATA_HOME` from procfs, or on a Mac with `/usr/bin/printenv`. It checks for editor
   directories and follows links. It never reads the working directory or a
   workspace manifest. It neither starts an editor nor downloads anything.
-- **Pinned server.** Every generated server command is the absolute path of
-  the packaged `lyr` beside this tool. Neither `PATH` nor a project can
+- **Pinned driver.** Every generated command for the server or the debugger is the
+  absolute path of the packaged `lyr` beside this tool. Neither `PATH` nor a project can
   substitute another program. Run setup again after moving the package.
   `./x boot` does not
   [remove an install](../bootstrap/b0/native/README.md#old-installs) that an
   editor starts.
-  `lyr lsp` itself never runs tasks, tests or user programs.
+  `lyr lsp` itself never runs tasks, tests or user programs. `lyr dap` runs the
+  program that you ask the editor to debug.
 
 Keep your own entries outside the blocks. In `languages.toml`, a key below
 the block would belong to the block's last table, so add new tables above
@@ -263,10 +291,11 @@ the files on disk. It covers detection, dry runs, creation, a second run,
 an edited generated file, a user's file, a symbolic link, XDG directories,
 missing and relative `HOME`, a broken manifest in the working directory,
 `--ai`, a Helix block appended to and replaced inside a user's file, an
-incomplete block, a user's own Lyren server, Emacs with `~/.emacs` and
+incomplete block, a user's own Lyren server, the commands for `lyr dap`, Emacs with `~/.emacs` and
 with only `$XDG_CONFIG_HOME/emacs`, and VS Code and Cursor registries with
 and without entries, a missing registry, another `lyren.lyren`, a
-registry that is not an array, Sublime Text with both directory layouts,
+registry that is not an array, one written again after a changed manifest,
+Sublime Text with both directory layouts,
 the JetBrains bundle, and removal: a dry run, byte-identical user files
 afterwards, pruned directories, a second run, a kept user file and an
 incomplete block. [editor_matcher.lyr](../build/tests/editor_matcher.lyr)
