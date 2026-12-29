@@ -65,6 +65,10 @@ The worlds `figures` and `figures_3` have the interfaces for
 checks run [figures.coda](../graph/modules/figures.coda) in both, since the engine has neither,
 and [wait.coda](../graph/modules/wait.coda), which waits for a time and uses no memory.
 
+The world `talks` has the interface for
+[connections](../../../../coda/component/README.md#connections-of-wasi-03). The WASI checks run
+[talk.coda](../graph/modules/talk.coda), which opens a port and calls it itself.
+
 The worlds `command_3`, `streams_3`, `front_3`, `waits` and `some_waits` have the interfaces of
 WASI 0.3. The WASI checks run them too and hold their exact status. The engine here does not know how a component waits, so calls.txt has the module of
 one alone, with `read` and `write` from outside.

@@ -1,4 +1,5 @@
-// The types of `wasi:filesystem/types` that the functions of a program need, each by a letter:
+// The types of an interface that the functions of a program need, each by a letter. Those of
+// `wasi:filesystem/types` are
 //
 //   C  resource descriptor       B  borrow<descriptor>          V  own<descriptor>
 //   E  error-code                R  result<_, E>                H  result<V, E>
@@ -9,6 +10,15 @@
 //   W  future<R>                 P  tuple<U, W>                 Q  tuple<X, W>
 //   Z  option<string>            S  string                      N  u64
 //   M  s64                       G  u32
+//
+// and those of `wasi:sockets/types`, where S, G, U, R and W stand for the same,
+//
+//   C  resource tcp-socket       B  borrow<tcp-socket>          V  own<tcp-socket>
+//   E  error-code                H  result<V, E>                F  ip-address-family
+//   X  ipv4-address              Y  ipv6-address                I  ipv4-socket-address
+//   J  ipv6-socket-address       A  ip-socket-address           T  result<A, E>
+//   L  stream<V>                 Q  result<L, E>                P  tuple<U, W>
+//   Z  option<string>            D  u16
 //
 // The interface has the number of its declarations in front of them, and a type stands behind
 // those that it names. So the first use of a letter writes its type and all that this needs,
@@ -24,11 +34,16 @@ let env.package.component.part
 
 let env.package.component.wasi
 
-// Start the interface. Its count goes to the place behind the first two bytes.
-let {pub} begin : bytes -> u32 :=
-  | b -> (
-    let _ := put (b, room.file_counts, 0);
-    let _ := put (b, room.file_counts + 1, 0);
+let {pub} files   := 0
+
+let {pub} sockets := 1
+
+// Start one of these two. Its count goes to the place behind the first two bytes.
+let {pub} begin : bytes -> u32 -> u32 :=
+  | b which -> (
+    let _ := put (b, room.type_counts, 0);
+    let _ := put (b, room.type_counts + 1, 0);
+    let _ := put (b, room.type_counts + 2, which);
     let _ := no_types b 0;
     wasi.types_of b 0
   )
@@ -37,14 +52,14 @@ let no_types : bytes -> u32 -> u32 :=
   | b n -> match n with
     | 32 -> 0
     | _  -> (
-      let _ := put (b, room.file_types + n, 0);
+      let _ := put (b, room.types + n, 0);
       no_types b (n + 1)
     )
 
 // The count has one byte. All functions with all types come to 56.
 let {pub} finish : bytes -> u32 -> u32 :=
   | b stop -> (
-    let _ := put (b, part.open + 2, get (b, room.file_counts + 1));
+    let _ := put (b, part.open + 2, get (b, room.type_counts + 1));
     stop
   )
 
@@ -74,19 +89,22 @@ let {pub} wanted : bytes -> bytes -> u32 -> u32 -> u32 :=
       | true  -> ready b (get (text, i)) at |> wanted b text (i + 1)
 
 let place_of : u32 -> u32 :=
-  | letter -> room.file_types + letter - 65
+  | letter -> room.types + letter - 65
 
 let ready : bytes -> u32 -> u32 -> u32 :=
-  | b letter at -> match primitive letter + get (b, place_of letter) with
+  | b letter at -> match primitive b letter + get (b, place_of letter) with
     | 0 -> (
-      let next := define b letter at;
-      let _    := put (b, place_of letter, get (b, room.file_counts));
+      let next := match get (b, room.type_counts + 2) with
+        | 0 -> define b letter at
+        | _ -> define_socket b letter at;
+      let _ := put (b, place_of letter, get (b, room.type_counts));
       next
     )
     | _ -> at
 
-let primitive : u32 -> u32 :=
-  | letter -> match letter with
+let primitive : bytes -> u32 -> u32 :=
+  | b letter -> match letter with
+    | 68 when get (b, room.type_counts + 2) = sockets -> 123
     | 71 -> 121
     | 77 -> 120
     | 78 -> 119
@@ -96,14 +114,14 @@ let primitive : u32 -> u32 :=
 // Count so many more types, each of which is a declaration, and return the last one.
 let declared : bytes -> u32 -> u32 :=
   | b more -> (
-    let types := get (b, room.file_counts) + more;
-    let _     := put (b, room.file_counts, types);
-    let _     := put (b, room.file_counts + 1, get (b, room.file_counts + 1) + more);
+    let types := get (b, room.type_counts) + more;
+    let _     := put (b, room.type_counts, types);
+    let _     := put (b, room.type_counts + 1, get (b, room.type_counts + 1) + more);
     types - 1
   )
 
 let item : bytes -> u32 :=
-  | b -> put (b, room.file_counts + 1, get (b, room.file_counts + 1) + 1)
+  | b -> put (b, room.type_counts + 1, get (b, room.type_counts + 1) + 1)
 
 let define : bytes -> u32 -> u32 -> u32 :=
   | b letter at -> match letter with
@@ -113,7 +131,7 @@ let define : bytes -> u32 -> u32 -> u32 :=
         |> fields b "data-modification-timestamp=J,status-change-timestamp=J" with_type
         |> named b "descriptor-stat"
     | 66 -> plain b "\x68C" at
-    | 67 -> resource b at
+    | 67 -> resource b "descriptor" at
     | 68 ->
       opened b "" 110 6 at
         |> fields b "read,write,file-integrity-sync,data-integrity-sync" alone
@@ -163,6 +181,52 @@ let define : bytes -> u32 -> u32 -> u32 :=
         |> named b "directory-entry"
     | _  -> plain b "\x6bS" at
 
+let define_socket : bytes -> u32 -> u32 -> u32 :=
+  | b letter at -> match letter with
+    | 65 ->
+      opened b "IJ" 113 2 at
+        |> fields b "ipv4=I,ipv6=J" with_case
+        |> named b "ip-socket-address"
+    | 66 -> plain b "\x68C" at
+    | 67 -> resource b "tcp-socket" at
+    | 69 ->
+      opened b "Z" 113 15 at
+        |> fields b "access-denied,not-supported,invalid-argument" with_case
+        |> fields b "out-of-memory,timeout,invalid-state" with_case
+        |> fields b "address-not-bindable,address-in-use" with_case
+        |> fields b "remote-unreachable,connection-refused" with_case
+        |> fields b "connection-broken,connection-reset" with_case
+        |> fields b "connection-aborted,datagram-too-large,other=Z" with_case
+        |> named b "error-code"
+    | 70 ->
+      opened b "" 109 2 at |> fields b "ipv4,ipv6" alone |> named b "ip-address-family"
+    | 72 -> plain b "\x6a\x01V\x01E" at
+    | 73 ->
+      opened b "X" 114 2 at
+        |> fields b "port=D,address=X" with_type
+        |> named b "ipv4-socket-address"
+    | 74 ->
+      opened b "Y" 114 4 at
+        |> fields b "port=D,flow-info=G,address=Y,scope-id=G" with_type
+        |> named b "ipv6-socket-address"
+    | 76 -> plain b "\x66\x01V"      at
+    | 80 -> plain b "\x6f\x02UW"     at
+    | 81 -> plain b "\x6a\x01L\x01E" at
+    | 82 -> plain b "\x6a\x00\x01E"  at
+    | 84 -> plain b "\x6a\x01A\x01E" at
+    | 85 -> plain b "\x66\x01\x7d"   at
+    | 86 -> plain b "\x69C"     at
+    | 87 -> plain b "\x65\x01R" at
+    | 88 ->
+      opened b "" 111 4 at
+        |> part.text b "\x7d\x7d\x7d\x7d"
+        |> named b "ipv4-address"
+    | 89 ->
+      opened b "" 111 8 at
+        |> part.text b "\x7b\x7b\x7b\x7b\x7b\x7b\x7b\x7b"
+        |> named b "ipv6-address"
+    | _  -> plain b "\x6bS" at
+
 // A type in the binary format, with a letter in the place of each type that it names.
 let plain : bytes -> bytes -> u32 -> u32 :=
   | b text at -> (
@@ -180,14 +244,14 @@ let letters : bytes -> bytes -> u32 -> u32 -> u32 :=
 
 // A type that a type names is a signed number or the negative one of a primitive.
 let type_of : bytes -> u32 -> u32 -> u32 :=
-  | b letter at -> match primitive letter with
+  | b letter at -> match primitive b letter with
     | 0    -> binary.signed b (get (b, place_of letter) - 1) 0 at
     | byte -> binary.byte b byte at
 
-let resource : bytes -> u32 -> u32 :=
-  | b at -> (
+let resource : bytes -> bytes -> u32 -> u32 :=
+  | b name at -> (
     let _ := declared b 1;
-    wasi.exported b "descriptor" at |> part.text b "\x03\x01"
+    wasi.exported b name at |> part.text b "\x03\x01"
   )
 
 let field := (

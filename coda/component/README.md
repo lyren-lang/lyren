@@ -43,12 +43,13 @@ world sums {
 | `import wasi:cli/exit@0.2.N` | What `stop` and the service `start exit` use |
 | `import wasi:cli/environment@0.2.N` | What the other [services of the start](#arguments) use |
 | `import wasi:filesystem/types@0.3.N`, `import wasi:filesystem/preopens@0.3.N` | What the module takes from `wasi_filesystem` for its [files](#files-of-wasi-03) |
+| `import wasi:sockets/types@0.3.N` | What the module takes from `wasi_sockets` for its [connections](#connections-of-wasi-03). They need the clock as well |
 | `import wasi:clocks/monotonic-clock@0.2.N` | What the module takes from `wasi_clocks`, see [time and random bits](#time-and-random-bits) |
 | `import wasi:random/random@0.2.N` | What it takes from `wasi_random` |
 | `export wasi:cli/run@0.2.N` | `main : () -> ()` of the module. It says that all went well unless it traps or stops |
 
 The interfaces can have `0.3.N` in the place of `0.2.N`, and then all of them do. Those for
-files are there with 0.3 only.
+files and for connections are there with 0.3 only.
 
 A type is `bool`, `char`, `string`, `f32`, `f64` or an integer from `s8` to `u64`. The module
 has the type that the [Canonical ABI][abi] gives it: an `i64`, `f32`, `f64`, two words for a
@@ -209,8 +210,9 @@ and the host. With WASI 0.2 that has these functions:
   failure of any kind is -1.
 - `fd_read` of WASI Preview 1 is the only import that the module can have beside the
   [services of the start](#arguments), the [time and random bits](#time-and-random-bits) and,
-  with WASI 0.3, its [files](#files-of-wasi-03). It gives the number of bytes that the host has put
-  into the first range of its list. The end of the input is 0 bytes, and a failure is 1.
+  with WASI 0.3, its [files](#files-of-wasi-03) and [connections](#connections-of-wasi-03). It
+  gives the number of bytes that the host has put into the first range of its list. The end of
+  the input is 0 bytes, and a failure is 1.
 
 The memory is a small module of its own, since the host has to know it before the program
 can take `send` from it. Any other module goes through the exchange even with that word.
@@ -250,6 +252,41 @@ The component names only the functions that the module calls and the types that 
 and lists, takes 3,737 bytes, and
 [folders.coda](../../tests/compiler/coda/graph/modules/folders.coda), which only makes a folder,
 takes 1,370.
+
+## Connections of WASI 0.3
+
+A program behind the word `front` can have connections over TCP. WASI has a stream for the
+callers of a port and two more for the bytes of a connection, and a call that is not done yet
+tells later that it is. The program sees nothing of that. It imports functions of the module
+`wasi_sockets` that take numbers and say at once what there is, and one that waits:
+
+| Import | Type | What it does |
+| --- | --- | --- |
+| `tcp_listen` | `(PORT, HOST) -> N` | Open a port. HOST is an address of IPv4 with its first number in the lowest byte, and the port 0 is one that is free |
+| `tcp_port` | `(N) -> i32` | The number of the port |
+| `tcp_accept` | `(N) -> i32` | The next connection of the port |
+| `tcp_connect` | `(PORT, HOST) -> N` | A connection that the host makes from now on |
+| `tcp_connected` | `(N) -> i32` | N again once it stands. An error closes it |
+| `tcp_receive`, `tcp_send` | `(N, PLACE, COUNT) -> i32` | How many bytes came or went, and 0 for the end of what the other side sends |
+| `tcp_close` | `(N) -> ()` | The host forgets the port or the connection |
+| `tcp_wait` | `(N, WHICH) -> i32` | The number of an event, or 0 if it is worth to ask again at once. WHICH is 0 for a caller or for bytes that come, 1 for room to send and 2 for the connection itself |
+| `tcp_forget` | `(N, WHICH) -> ()` | Nobody waits for that any more. A connection that does not stand yet is gone with it |
+| `tcp_next` | `(i64) -> i32` | Wait for the next of these events, or 0 when the [clock](#time-and-random-bits) shows this time. The time 0 only looks |
+
+A result below 0 is the number of Linux for the reason, and -11 says that there is nothing yet.
+So one program can wait for many connections and for a time together, as with `poll`. After an
+event it asks for the same thing again, and there may still be nothing.
+
+[talk.wat](glue/talk.wat) makes all of this from the calls of WASI, and
+[sockets.lyr](sockets.lyr) puts it between the module and the host. It keeps what it knows of a
+connection in a memory of its own, see [notes.wat](glue/notes.wat), so the program gives
+nothing of its memory for that. The bytes themselves go from the program to the host without a
+stop there. A component has all of it as soon as the module calls one of these functions:
+[talk.coda](../../tests/compiler/coda/graph/modules/talk.coda), which calls each of them and
+talks to itself, takes 4,360 bytes.
+
+The host has to give the program a network. In Wasmtime `-S inherit-network` does, and without
+that `tcp_listen` and `tcp_connected` give -13.
 
 ## Time and random bits
 
@@ -310,11 +347,11 @@ world.
 | `W2@N` | A name is no list of words with `-` between them, each with a small letter in front, or has more than 96 letters |
 | `W3@N` | The type is none of those above |
 | `W4@N` | The name or the interface is there already, or an export starts with `cabi-` |
-| `W5@N` | The package has no version, or the interface or its version is unknown. All interfaces have the same version of WASI 0.2 or 0.3, and those for files have 0.3 |
+| `W5@N` | The package has no version, or the interface or its version is unknown. All interfaces have the same version of WASI 0.2 or 0.3, and those for files and connections have 0.3 |
 | `W6@N` | There are too many functions, inputs or letters |
 | `W7@NAME` | The module or the world of the source does not export the function |
 | `W8@NAME` | The function has other types there than in the world, or an import takes a range or a hidden length |
-| `W9@NAME` | The module imports the function, and the world does not. `read`, `write`, `send`, `stop` and `arguments` stand for the interfaces that they use. A function of `wasi_filesystem`, `wasi_clocks` or `wasi_random` has its own name, also if that module has none like it |
+| `W9@NAME` | The module imports the function, and the world does not. `read`, `write`, `send`, `stop` and `arguments` stand for the interfaces that they use. A function of `wasi_filesystem`, `wasi_sockets`, `wasi_clocks` or `wasi_random` has its own name, also if that module has none like it |
 | `W10@NAME` | The function has a string, and the module has no memory |
 | `W11@NAME` | The function reaches a stream of WASI 0.3, and the world does not say `async func` |
 | `P...`, `G...` | The [module](../graph/README.md) is wrong. N counts from the start of the world here too |
@@ -333,7 +370,9 @@ world.
 | [outer.lyr](outer.lyr) | The sections around the module |
 | [wasi.lyr](wasi.lyr), [glue.lyr](glue.lyr) | The interfaces of the streams and of the end, and the small modules in front of them |
 | [flows.lyr](flows.lyr) | The streams of WASI 0.3 and their modules |
-| [files.lyr](files.lyr), [file_calls.lyr](file_calls.lyr), [file_types.lyr](file_types.lyr) | The files of WASI 0.3: what stands between the module and the host, the functions that a module can import, and the types of the interface |
+| [files.lyr](files.lyr), [file_calls.lyr](file_calls.lyr) | The files of WASI 0.3: what stands between the module and the host, and the functions that a module can import |
+| [sockets.lyr](sockets.lyr) | The connections of WASI 0.3, both of these things |
+| [interface_types.lyr](interface_types.lyr) | The types of the interfaces for files and for connections |
 | [figures.lyr](figures.lyr) | The interfaces of the time, of a wait and of random bits |
 | [inner.lyr](inner.lyr) | The module of a program that shares its memory with the host |
 | [environment.lyr](environment.lyr) | The interface of the arguments, and the modules that keep and find them |
