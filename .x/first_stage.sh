@@ -49,7 +49,8 @@ first_image() {
 }
 
 # A compiler answers a wrong unit with a code and an offset, such as E19@512, where
-# somebody expected an image. Ask $2 once more and show the line of the file $1.
+# somebody expected an image. Ask $2 once more and show the line of the file $1, with
+# the spaces that `dense` takes out of a line without a string.
 refused() {
     local answer line name=${1##*/}
     name=${name%.lyr}
@@ -57,7 +58,8 @@ refused() {
     if [[ -n $answer ]]; then
         line=$(head -c "${answer#*@}" "$1" | wc -l)
         echo "The unit $name does not compile: $answer" >&2
-        head -n "$((line + 1))" "$1" | tail -n 1 >&2
+        head -n "$((line + 1))" "$1" | tail -n 1 |
+            sed '/"/!{s/ *:= */ := /g; s/ *-> */ -> /g; s/ $//;}' >&2
     else
         echo "The unit $name compiles, but no program came out of it." >&2
     fi
@@ -112,11 +114,13 @@ binder() { compiler "$1" "$n/process_entry.lyr" "${@:2}"; }
 # each line goes, and so do lines that hold nothing. A block of steps ends by its column.
 # Half of the space keeps the order of all columns, none would not. No string of the
 # source goes over a line. The space that aligns a := or an arrow goes as well, if no
-# string stands in front of it.
+# string stands in front of it, and in a line without any no space stays around one.
 dense() {
     sed 's/^\( *\)\1/\1/; /^[[:space:]]*$/d
         s/^\([^"]*[^" ]\)   *:= /\1 := /
-        s/^\([^"]*[^" ]\)   *-> /\1 -> /'
+        s/^\([^"]*[^" ]\)   *-> /\1 -> /
+        /"/!s/ := /:=/g
+        /"/!s/ -> /->/g'
 }
 
 first_linker() {
