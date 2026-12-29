@@ -9,22 +9,23 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [logic.lyr](logic.lyr) | path.lyr | Functions with equal values are equal, and no map from a type reaches each of its sets (Cantor) |
 | [group.lyr](group.lyr) | path.lyr | Laws of a group in any universe, up to `(a * b)⁻¹ = b⁻¹ * a⁻¹` |
 | [cases.lyr](cases.lyr) | numbers.lyr | What proofs by cases need, as `or`, and that two numbers are the same or not. All other files about numbers share this |
-| [primes.lyr](primes.lyr) | cases.lyr | Above every number stands a prime |
-| [pigeonhole.lyr](pigeonhole.lyr) | primes.lyr | A function from the numbers below n to those below m takes two of them to the same one if `m < n` (pigeonhole principle), so these sets are equal only if `m = n` |
+| [divisors.lyr](divisors.lyr) | cases.lyr | What divides a number and what a prime is. A prime that divides a product divides a factor (Euclid). All other files about divisors share this |
+| [primes.lyr](primes.lyr) | divisors.lyr | Above every number stands a prime |
+| [pigeonhole.lyr](pigeonhole.lyr) | divisors.lyr | A function from the numbers below n to those below m takes two of them to the same one if `m < n` (pigeonhole principle), so these sets are equal only if `m = n` |
 | [sets.lyr](sets.lyr) | cases.lyr | Sets of numbers as functions to `off` and `on`, with the counts of a union and of what two sets have in common. The next three files share this |
 | [hall.lyr](hall.lyr) | sets.lyr | Each of m workers can get one of n jobs of their own that they accept, if and only if each set of workers accepts together at least as many jobs as it has members (Hall's marriage theorem) |
 | [konig.lyr](konig.lyr) | sets.lyr | A greatest matching has as many pairs as a least cover has members, where a cover has the worker or the job of each edge (Kőnig's theorem). So a cover shows that no assignment is larger |
 | [menger.lyr](menger.lyr) | konig.lyr | The greatest number of walks from a to b that share no vertex is the size of a least set of vertices that meets each walk from a to b (Menger's theorem). So such a set shows that a network has no more independent routes, and the walks show that no fewer failures cut it |
-| [irrational.lyr](irrational.lyr) | primes.lyr | A prime that divides a product divides a factor (Euclid), so the square of a fraction is no prime and √2 is irrational |
-| [chinese.lyr](chinese.lyr) | irrational.lyr, pigeonhole.lyr | A one-to-one function from a finite set to itself reaches each element, so there is one number below `m * n` for any two remainders of `m` and `n` without a common factor (Chinese remainder theorem) |
-| [factors.lyr](factors.lyr) | irrational.lyr | Each number above 0 is the product of a list of primes, and any two such lists are permutations of each other |
-| [powers.lyr](powers.lyr) | primes.lyr | Laws of powers and of numbers with the same remainder, which the next files share |
-| [fermat.lyr](fermat.lyr) | irrational.lyr, powers.lyr | A prime p divides `a ^ p - a`, and `a ^ (p - 1) - 1` if it does not divide a (Fermat), by the binomial theorem for `(a + 1) ^ n` |
-| [wilson.lyr](wilson.lyr) | pigeonhole.lyr, fermat.lyr | `n + 1` is a prime if and only if it divides `n! + 1`, for `n` from 1 on (Wilson) |
+| [irrational.lyr](irrational.lyr) | divisors.lyr | The square of a fraction is no prime, so √2 is irrational |
+| [chinese.lyr](chinese.lyr) | pigeonhole.lyr | A one-to-one function from a finite set to itself reaches each element, so there is one number below `m * n` for any two remainders of `m` and `n` without a common factor (Chinese remainder theorem) |
+| [factors.lyr](factors.lyr) | primes.lyr | Each number above 0 is the product of a list of primes, and any two such lists are permutations of each other |
+| [powers.lyr](powers.lyr) | divisors.lyr | Laws of powers and of numbers with the same remainder, which the next files share |
+| [fermat.lyr](fermat.lyr) | powers.lyr | A prime p divides `a ^ p - a`, and `a ^ (p - 1) - 1` if it does not divide a (Fermat), by the binomial theorem for `(a + 1) ^ n` |
+| [wilson.lyr](wilson.lyr) | primes.lyr, pigeonhole.lyr, fermat.lyr | `n + 1` is a prime if and only if it divides `n! + 1`, for `n` from 1 on (Wilson) |
 | [rsa.lyr](rsa.lyr) | chinese.lyr, fermat.lyr | For two different primes p and q, each e without a common factor with `(p - 1) * (q - 1)` has a d so that the powers e and d modulo `p * q` undo each other (RSA), and both sides of a key exchange get one key (Diffie and Hellman) |
-| [orders.lyr](orders.lyr) | irrational.lyr, powers.lyr | If two powers of a number are 1 modulo p, then so is one for a common divisor of both. lucas.lyr, roots.lyr and schnorr.lyr share this |
-| [lucas.lyr](lucas.lyr) | chinese.lyr, orders.lyr | `n + 1` is a prime if some power n of a is 1 modulo `n + 1`, but no power `n / q` for a prime q that divides n (Lucas). So k squarings decide for `2 ^ (k + 1) + 1` (Pépin), and 65537 is a prime |
-| [roots.lyr](roots.lyr) | fermat.lyr, orders.lyr | For each prime `n + 1` there is an a as lucas.lyr asks for (primitive root), since a polynomial has no more roots modulo a prime than its degree says |
+| [orders.lyr](orders.lyr) | powers.lyr | If two powers of a number are 1 modulo p, then so is one for a common divisor of both. lucas.lyr, roots.lyr and schnorr.lyr share this |
+| [lucas.lyr](lucas.lyr) | primes.lyr, chinese.lyr, orders.lyr | `n + 1` is a prime if some power n of a is 1 modulo `n + 1`, but no power `n / q` for a prime q that divides n (Lucas). So k squarings decide for `2 ^ (k + 1) + 1` (Pépin), and 65537 is a prime |
+| [roots.lyr](roots.lyr) | primes.lyr, fermat.lyr, orders.lyr | For each prime `n + 1` there is an a as lucas.lyr asks for (primitive root), since a polynomial has no more roots modulo a prime than its degree says |
 | [residues.lyr](residues.lyr) | fermat.lyr | Numbers with the same remainder by their difference, and the inverse modulo a prime. The next two files share this |
 | [shamir.lyr](shamir.lyr) | residues.lyr | Modulo a prime there is exactly one polynomial with k coefficients for any k values at different points (Lagrange interpolation). So k shares restore a secret, but if the polynomial has one coefficient more, then they fit each secret equally well (Shamir's secret sharing) |
 | [schnorr.lyr](schnorr.lyr) | orders.lyr, residues.lyr | Who answers two challenges to one first message knows the secret exponent, and the messages of a proof tell nothing about it (zero knowledge proof of Schnorr). Who opens a commitment to two messages knows such an exponent too, and the commitment fits each message equally well (Pedersen) |
