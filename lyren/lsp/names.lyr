@@ -54,7 +54,7 @@ let field_text :
     let _ := put_text out " has no field " 0;
     let _ := put_source out b offset stop;
     match names_fields text fields with
-      | false -> put_similar out b offset stop
+      | false -> put_similar out b offset stop false
       | true  -> (
         let node := similar_field b text syntax_node_base place fields;
         match node with
@@ -172,23 +172,26 @@ let more_fields : bytes -> bytes -> u32 -> u32 -> u32 :=
       more_fields out text stop end
     )
 
-// A name of the unit that one letter more, less, other or two that changed their places
-// turn into this one. A shorter name than one of three letters is like too many.
-let put_similar : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | out b offset stop -> match name_length b offset stop < 3 with
+// A name that one letter more, less, other or two that changed their places turn into
+// this one. A shorter name than one of three letters is like too many. For a field it
+// may be any name of the unit, else only one in scope where the name stands.
+let put_similar : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
+  | out b offset stop scoped -> match name_length b offset stop < 3 with
     | true  -> 0
-    | false -> (
-      let node := similar_name b syntax_node_base offset stop;
-      match node with
-        | 0 -> 0
-        | _ -> put_alike out b node
-    )
+    | false -> put_alike out b (match scoped with
+      | true  -> (
+        let module := module_around b syntax_node_base offset (0, 4294967295);
+        declared_alike b syntax_node_base module offset stop
+      )
+      | false -> similar_name b syntax_node_base offset stop)
 
 let put_alike : bytes -> bytes -> u32 -> u32 :=
-  | out b node -> (
-    let _ := put_text out ". A similar name is " 0;
-    put_source out b (node_start b node) (node_end b node)
-  )
+  | out b node -> match node with
+    | 0 -> 0
+    | _ -> (
+      let _ := put_text out ". A similar name is " 0;
+      put_source out b (node_start b node) (node_end b node)
+    )
 
 let similar_name : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b node offset stop -> match tree_record b node with
@@ -196,6 +199,132 @@ let similar_name : bytes -> u32 -> u32 -> u32 -> u32 :=
     | true  -> match node_kind b node with
       | 1 when resembles b node offset stop -> node
       | _                                   -> similar_name b (node + 20) offset stop
+
+// The source of the module that holds offset, between the header in front of it and the
+// one behind it. The records of headers stay, see import_from in imported.lyr.
+let module_around : bytes -> u32 -> u32 -> (u32, u32) -> (u32, u32) :=
+  | b node offset module -> (
+    let (low, high) := module;
+    let start  := node_start b node;
+    let header := match node_kind b node with
+      | 18 -> 0 < module_named b node
+      | _  -> false;
+    match true with
+      | _ when opposite (tree_record b node) -> module
+      | _ when opposite header -> module_around b (node + 20) offset module
+      | _ when start < offset  ->
+        module_around b (node + 20) offset (node_end b node, high)
+      | _ when start < high    -> module_around b (node + 20) offset (low, start)
+      | _                      -> module_around b (node + 20) offset module
+  )
+
+// A name that a declaration of the module binds or imports, or a local in scope at
+// offset. A name that only refers to one is none of them.
+let declared_alike : bytes -> u32 -> (u32, u32) -> u32 -> u32 -> u32 :=
+  | b node module offset stop -> (
+    let (low, high) := module;
+    let start := node_start b node;
+    let found := match node_kind b node with
+      | 18 when start - low < high - low -> declaration_alike b node offset stop
+      | _                                -> 0;
+    match true with
+      | _ when opposite (tree_record b node) -> 0
+      | _ when 0 < found -> found
+      | _                -> declared_alike b (node + 20) module offset stop
+  )
+
+let declaration_alike : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b declaration offset stop -> (
+    let head  := first_child b declaration;
+    let bound := match node_kind b head with
+      | 8 -> next_sibling b head
+      | _ -> head;
+    let value := declared_value b (next_sibling b bound);
+    let found := match node_kind b bound with
+      | 1 when resembles b bound offset stop -> bound
+      | 1  -> constructor_alike b (first_constructor b value) offset stop
+      | 26 -> imported_alike b (next_sibling b (first_child b bound)) offset stop
+      | _  -> 0;
+    match true with
+      | _ when 0 < found -> found
+      | _ when offset < node_start b declaration -> 0
+      | _ when offset < node_end b declaration -> local_alike b declaration offset stop
+      | _                                      -> 0
+  )
+
+let constructor_alike : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b alternative offset stop -> (
+    let name := first_child b (first_child b alternative);
+    match true with
+      | _ when alternative = 0              -> 0
+      | _ when resembles b name offset stop -> name
+      | _ -> constructor_alike b (next_sibling b alternative) offset stop
+  )
+
+// The last name of a path names a module, and a list its names, perhaps renamed.
+let imported_alike : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b last offset stop -> (
+    let inner := first_child b last;
+    match node_kind b last with
+      | 1 when resembles b last offset stop -> last
+      | 8 when node_kind b inner = 9 -> alike_among b (first_child b inner) offset stop
+      | 8 -> bound_alike b inner offset stop
+      | _ -> 0
+  )
+
+// A name that the patterns of a clause around offset bind, or a local let before it.
+let local_alike : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b node offset stop -> (
+    let (inner, _) := holding b (inner_parts b node offset) offset 0;
+    let found := match node_kind b node with
+      | 13 -> bound_alike b (first_child b node) offset stop
+      | 10 -> earlier_alike b (first_child b node) offset stop
+      | _  -> 0;
+    match true with
+      | _ when 0 < found -> found
+      | _ when inner = 0 -> 0
+      | _                -> local_alike b inner offset stop
+  )
+
+let earlier_alike : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b step offset stop -> (
+    let found := match node_kind b step with
+      | 22 -> bound_alike b (first_child b step) offset stop
+      | _  -> 0;
+    match true with
+      | _ when step = 0                 -> 0
+      | _ when offset < node_end b step -> 0
+      | _ when 0 < found                -> found
+      | _ -> earlier_alike b (next_sibling b step) offset stop
+  )
+
+// A name that a pattern binds. The head of a constructor and a type bind none. Of
+// field := x the second name binds, and of local := name in an import the first.
+let bound_alike : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b pattern offset stop -> (
+    let first := first_child b pattern;
+    match node_kind b pattern with
+      | _ when pattern = 0 -> 0
+      | 1 when resembles b pattern offset stop -> pattern
+      | 7  -> alike_among b (next_sibling b first) offset stop
+      | 9  -> alike_among b first offset stop
+      | 14 -> alike_among b first offset stop
+      | 8  -> bound_alike b first offset stop
+      | 11 -> bound_alike b first offset stop
+      | 21 -> bound_alike b first offset stop
+      | 25 when node_detail b pattern = 3 -> bound_alike b first offset stop
+      | 25 -> bound_alike b (next_sibling b first) offset stop
+      | _  -> 0
+  )
+
+let alike_among : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b node offset stop -> (
+    let found := bound_alike b node offset stop;
+    match true with
+      | _ when node = 0  -> 0
+      | _ when 0 < found -> found
+      | _                -> alike_among b (next_sibling b node) offset stop
+  )
 
 let resembles : bytes -> u32 -> u32 -> u32 -> bool :=
   | b node offset stop -> (
