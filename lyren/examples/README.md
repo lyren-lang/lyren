@@ -63,6 +63,14 @@ Keep a report correct while the evidence behind it changes.
 Remove one of two witnesses and see the same report. Then remove a pair
 together and compare it with the sum of both single changes.
 
+## [raytrace](raytrace/README.md)
+
+Trace rays from a camera to balls on a checkered floor and write the picture.
+
+Render a PPM image, or preview it in the terminal with colour half blocks. Set the
+mirror bounces to zero and see the large ball turn flat. Then follow one pixel from
+`shoot` through `trace` to the three bytes it writes.
+
 ## [physics](realworld/physics/README.md)
 
 Stack boxes in the plane and in space with the solver design of Box2D v3 and
