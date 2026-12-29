@@ -1,0 +1,116 @@
+// The names that stand for a function that can fail.
+//
+// No value is such a function here, since a reference has one list of results. An input
+// with that type makes an instance for each callee, see inst_collect_known_args, and what
+// is passed is the environment. The rows of those inputs come with the instance. A name of
+// a `let` for a lambda, a partial application or a declared function is another name for
+// the callee in the rest of its function, and has a row here. A lambda that captures it
+// is refused, because its body has its rows from the instance alone.
+//
+// Where a lambda with a name cannot fail, the name is a value. The place that wants a
+// function that can fail takes the lambda itself instead, with an environment of its own.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Behind the inputs of subst.lyr, with the same rows: the binder, the number of the
+// function, 1 for an environment, the type, how many inputs it takes and its effects. A
+// name for a lambda that cannot fail has known_value on it, and the lambda in the row.
+let known_count := coda_subst_kbase + coda_subst_klimit * 24
+
+let known_rows  := known_count + 4
+
+let known_limit := 128
+
+let known_value := 2147483648
+
+// The row of a name for a known callee, or 0.
+let coda_subst_lookup_known : bytes -> u32 -> u32 :=
+  | e binder -> match coda_subst_active e with
+    | false -> known_among e binder known_rows (load_word e known_count)
+    | true  -> match known_among e binder coda_subst_kbase
+      (load_word e coda_subst_kcnt_off) with
+      | 0   -> known_among e binder known_rows (load_word e known_count)
+      | row -> row
+
+let known_among : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e binder row count -> match count with
+    | 0 -> 0
+    | _ -> match load_word e row = binder with
+      | true  -> row
+      | false -> known_among e binder (row + 24) (count - 1)
+
+let start_source_function : bytes -> bytes -> u32 :=
+  | e f -> (
+    let _ := ir_reset f;
+    let _ := eff_reset f;
+    store_word e known_count 0
+  )
+
+// Whether a `let` gives a name to a function that can fail. A lambda that cannot is kept
+// in mind, for a call that wants one that can.
+let names_callee : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e pattern value ty -> match next_sibling b pattern with
+    | 0 when coda_binds_name b e pattern -> match inst_arrow_has_fail e ty with
+      | true  -> true
+      | false -> (
+        let _ := match node_kind b (unwrapped b value) = tree_clauses with
+          | true  -> known_note_lambda e pattern (unwrapped b value)
+          | false -> 0;
+        false
+      )
+    | _                                  -> false
+
+let known_note_lambda : bytes -> u32 -> u32 -> u32 :=
+  | e name lambda -> (
+    let count := load_word e known_count;
+    match count < known_limit with
+      | false -> 0
+      | true  -> (
+        let place := known_rows + count * 24;
+        let _     := store_word e place (known_value + name);
+        let _     := store_word e (place + 4) lambda;
+        store_word e known_count (count + 1)
+      )
+  )
+
+// The lambda that stands behind an argument: itself, or what its name was given.
+let known_lambda : bytes -> bytes -> u32 -> u32 :=
+  | b e arg -> (
+    let inner := unwrapped b arg;
+    match node_kind b inner = tree_name with
+      | false -> inner
+      | true  -> match marked_meaning e inner with
+        | means_local name -> (
+          let row := known_among e (known_value + name) known_rows
+            (load_word e known_count);
+          match row with
+            | 0 -> inner
+            | _ -> load_word e (row + 4)
+        )
+        | means_declared _ -> inner
+        | means_prelude    -> inner
+        | means_nothing    -> inner
+  )
+
+let lower_named_callee : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f name value at -> (
+    let (ok, id, has_env, ty, arity, row) := inst_resolve_known_arg b e f value at;
+    let count := load_word e known_count;
+    match true with
+      | _ when elaborate_failed e  -> 0
+      | _ when opposite ok         -> unsupported e missing_effect_set at
+      | _ when count = known_limit -> exhausted e limit_bindings at
+      | _ -> (
+        let place := known_rows + count * 24;
+        let _     := store_word e place name;
+        let _     := store_word e (place + 4)  id;
+        let _     := store_word e (place + 8)  has_env;
+        let _     := store_word e (place + 12) ty;
+        let _     := store_word e (place + 16) arity;
+        let _     := store_word e (place + 20) row;
+        let _     := store_word e known_count (count + 1);
+        let (vs, vc) := lower_known_arg_val b e f value at;
+        ir_bind_node f name vs vc
+      )
+  )

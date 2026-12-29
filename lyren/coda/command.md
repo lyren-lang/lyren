@@ -72,6 +72,14 @@ bytes in the module.
 [reach](../../coda/graph/imports.md) into the memory, since the host writes there. Each error is
 `5` here, for a command keeps no table of the numbers of its host.
 
+## Functions that can fail
+
+No value is a function that can fail, since a reference in Coda has one list of results. Such a
+function is an input only where its call names it, also with its first inputs as in
+`regex.fold (counted 3) 0 text x`, see [partials.lyr](partials.lyr). A `let` may give it another
+name first, and so may one for a lambda that cannot fail and goes where a function may, see
+[known_callees.lyr](known_callees.lyr).
+
 ## What it refuses
 
 A form without a lowering is `unsupported` with its place, as elsewhere, and there is no other
@@ -80,9 +88,8 @@ processor:
 
 - `fs`, `process`, `clock`, `random` and `net`, whose effects a command does not have, and
   handlers that the program writes for its own effects.
-- A closure that owns something. A function that can fail is an input only where its call
-  names it, also with its first inputs as in `regex.fold (counted 3) 0 text x`, see
-  [partials.lyr](partials.lyr).
+- A closure that owns something, and a lambda that captures the name of a [function that can
+  fail](#functions-that-can-fail).
 - `div` and `rem` of `i128`, and the checked operations of `u128` and `i128`.
   [long_ints.lyr](long_ints.lyr) has the other ones.
 - A name with `mut` in an arm of a sum without nodes. In `some (n : mut u32)` it is fine, and

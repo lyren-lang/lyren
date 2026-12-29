@@ -604,8 +604,8 @@ Static literals need no `rt_str_alloc` or runtime stores. A
 33. [loans.lyr](loans.lyr) tells the place that a name or a call of type `mut t` lends
     from the value in it, reads the value for a use or for a closure, moves arrays and
     cells out of a place, and
-    [expressions.lyr](expressions.lyr) lowers expressions, sequences,
-    `let` bindings, tuples, calls and tail calls.
+    [expressions.lyr](expressions.lyr) lowers expressions, sequences, `let` bindings,
+    tuples and calls. [known_callees.lyr](known_callees.lyr) has names for what can fail.
 34. [unions.lyr](unions.lyr) lowers anonymous sums `(a | b)` (`inl`/`inr`),
     copies of values that hold flat-memory arrays, and nominal types with
     constructor clauses.
