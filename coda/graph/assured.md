@@ -53,6 +53,8 @@ A loop gets a copy if
 - it has at most 64 bytes of code and 160 more for each check that goes, so a long loop with
   one check stays as it is,
 - there are at most twice as many demands as checks that go, and at most 16,
+- it calls no function. A check costs less than a call, and the copy keeps more values
+  alive across the call, so each call can save and restore one more register,
 - and no block behind it reads a value from it. If only the first block ends the loop and
   does nothing that a run could tell, the copy goes back to the old loop for the last turn
   instead.
@@ -106,6 +108,12 @@ Retired instructions of programs of the full dialect on an Apple M5, with the sa
 Mandelbrot, binary-trees, spectral-norm and a hash of short texts stay within 0.7 %, which
 is also how far two runs differ. Their hot loops have no such accesses, or their addresses
 come from the memory in each turn. Their files grow by 0.3 to 1.0 %.
+
+A loop with a call used to get a copy as well. In `permute` of
+[Are We Fast Yet](../../.x/bench/awfy/README.md) the loop of `turn` calls `permute`, and
+each of those 8.66 million calls saved one more register. Without the copy it takes
+5.2 % fewer instructions and 7.8 % fewer cycles on an Apple M4, the median of 12 pairs.
+The other 11 programs have the same code.
 
 ## Files
 
