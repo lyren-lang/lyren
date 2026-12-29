@@ -322,6 +322,13 @@ With the usual lowerer, `pick -1` returns 11. The function `upper` in
 [bits_words](../graph/modules/bits_words.coda) has a single float input.
 `carried_upper` checks that the search runs even for that one float.
 
+The aarch64 lowerer [loads no slot again](../../../../coda/arch/aarch64/steps.lyr) right
+after it stored the same register there. In [reloads](../graph/modules/reloads.coda),
+`chain` computes words in x16 and stores them, and reads some of them back into x16 later
+in the same block. `rotate` moves twelve words through slots on each turn, and x17 takes
+one after the other. `reload_after_other_code` also skips a load after other instructions,
+and `reload_of_another_slot` one from another register or slot. Both answers are wrong.
+
 The lines of [modes.txt](modes.txt) have the same form. Each makes the instruction that reads
 or sets `fpcr` one that the model does not know. A module that
 [cannot tell its mode](../../../../coda/arch/aarch64/README.md#floats-and-vectors) still gives

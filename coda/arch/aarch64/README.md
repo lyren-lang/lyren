@@ -636,7 +636,7 @@ The programs for this processor are in [targets](../../targets/README.md#program
 | [patterns.lyr](patterns.lyr) | Runs of ones that `and`, `orr` and `eor` can hold |
 | [forms.lyr](forms.lyr) | Which literals an instruction can hold, and switches on flags |
 | [encoder.lyr](encoder.lyr) | The instructions as numbers |
-| [steps.lyr](steps.lyr) | One step of a value between registers, slots and literals |
+| [steps.lyr](steps.lyr) | One step of a value between registers, slots and literals. A register is not loaded from the slot that it was just stored in |
 | [frame.lyr](frame.lyr) | The part of the stack that a function uses |
 | [modes.lyr](modes.lyr) | Whether a module can tell the mode for floats |
 | [operations.lyr](operations.lyr) | Operations, conversions and comparisons on registers |
