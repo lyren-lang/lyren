@@ -80,8 +80,9 @@ WASI](../build/wasm.md#the-full-dialect). [command.md](command.md) describes wha
 there. `main` returns for `success`, and `stop` ends the program for a failure. The service
 `exit` would ask for a page of memory in Preview 1, and a component has none.
 
-The memory has 512 pages in place of 4,096. A module takes them all when it starts, and
-Node.js 22 ends without a word once it compiles a module with 1,024 or more for speed.
+The memory has 1,023 pages in place of 4,096. A module takes them all when it starts, though
+an engine spends nothing on one that the program does not touch. Node.js 22 ends without a
+word once it compiles a module with 1,024 or more for speed.
 
 ## The error output
 

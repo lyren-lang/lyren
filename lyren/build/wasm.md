@@ -60,7 +60,7 @@ filters. The other profiles for WebAssembly refuse such a target.
 
 | | |
 | --- | --- |
-| Memory | 32 MiB for a program that allocates, all from the start. One for the host has more, so `oom` comes earlier here |
+| Memory | 64 MiB for a program that allocates, all from the start, and 32 MiB if it goes through the generator. One for the host has more, so `oom` comes earlier here |
 | Streams | The three of the process. A component imports only those that the program uses. A read that fails is a failure of the program, as on the host |
 | Status | That of `main` with `wasip1` and `wasip3`. A component of WASI 0.2 can only tell success from failure, so each status above 0 is 1 |
 | Arguments | Those that the host passes, up to 64 MiB of them in a component |

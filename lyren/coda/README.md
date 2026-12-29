@@ -57,7 +57,7 @@ a heap, so a program can read, compare, log and give it.
 Behind the `P` the input may have an `M` for a program that runs on
 [macOS](host.md#what-a-failed-write-reports) or an `I` for a [command of WASI](command.md),
 and then one byte from 1 to 64, the pages of the memory; without it a program with such a
-heap has 4096, and one for WASI 512.
+heap has 4096, and one for WASI 1,023.
 The drop of a type
 that holds itself, such as a list of boxes, would call itself for each link and need any
 amount of stack. So a program with such a box or vec refuses, and a library never
