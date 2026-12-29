@@ -432,6 +432,13 @@ either way round and before a switch. The controls read the value again
 in the block or in a later one, compare after an `enter`, or compare a
 sum. Each mistake drops one of these guards, and the run traps.
 
+A module that spends no units keeps the page that most of its literals fall
+in [in x27](../../../../coda/arch/aarch64/pages.lyr), so the stores and loads of
+paged_places at page 17 take no addition. `held_page_early` sets x27 one page
+too low. [held_page](../graph/modules/held_page.coda) spends a unit in a call
+before its store, and `held_page_beside_budget` keeps the page there anyway, so
+the charge moves the store.
+
 The first line for the model names its way and the size of the file.
 
 | Way | What happens |
