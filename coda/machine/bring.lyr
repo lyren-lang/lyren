@@ -1,9 +1,27 @@
 // Where an instruction finds its operands and leaves its result, on a processor that
 // computes in registers only. A value without a spot is a literal that is written where
 // it is needed, or a result that nobody reads.
+//
+// Where steps.remakes, a value in a slot can be made again instead of read: a literal
+// that takes few instructions, or a sum with a literal whose other operand still lives
+// in its register. A spot holds its value for the whole life of the value, so that
+// register still has it if the operand lives here. The slot keeps the value for the
+// moves, which read it there.
+// Right behind the store steps.fetch reads nothing, so it is kept there. On havlak this
+// took 69 reads of slots away and 2.6 % of the cycles. Literals of two instructions
+// took longer in list on aarch64.
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
+let env.package.graph.places
+
 let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.flow
 
 let env.package.arch.bank
 
@@ -11,14 +29,94 @@ let env.package.machine.seats
 
 let env.package.machine.tables
 
+let env.package.machine.constants
+
+let env.package.machine.needs
+
+let env.package.machine.lasts
+
+let env.package.arch.forms
+
 let env.package.arch.steps
+
+let env.package.arch.operations
 
 // Bring a value into a register, which is its own or the given one.
 let {pub} value : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b v given to -> match tables.spot b v |> seats.of_word with
       | seats.nowhere    -> steps.number b v given to
       | seats.register x -> (bank.register_of x, to)
-      | seats.slot     n -> (given, steps.fetch b given n to)
+      | seats.slot     n -> match remake b v given to with
+        | next when next = to -> (given, steps.fetch b given n to)
+        | next                -> (given, next)
+
+// The place after the code that makes v again in register d, or `to` if it is not cheap.
+// Right behind a store into a slot, steps.fetch may find the value in its register.
+let remake : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v d to -> match steps.remakes with
+    | false -> to
+    | true  -> match cells.load4 b tables.stored with
+      | at when at = to -> to
+      | _               -> remake_from b (constants.definition b v) v d to
+
+let remake_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at v d to -> match at with
+    | 0 -> to
+    | _ when code.operation b at = 0 -> match steps.is_cheap b v with
+      | true  -> steps.literal b v d to
+      | false -> to
+    | _ when code.type b at < 2 -> sum b at d to
+    | _                         -> to
+
+let sum : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at d to -> match code.form b at with
+    | words.pair -> match code.operation b at |> words.arithmetic_of with
+      | words.add -> held_sum b at d to
+      | words.sub -> held_sum b at d to
+      | _         -> to
+    | _          -> to
+
+let held_sum : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at d to -> match forms.held b at with
+    | forms.second  -> cells.load b (at + 2) |> from_base b at (at + 4) d to
+    | forms.first   -> cells.load b (at + 4) |> from_base b at (at + 2) d to
+    | forms.neither -> to
+
+let from_base : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at held d to x -> match tables.spot b x |> seats.of_word with
+    | seats.register r -> match lives b x with
+      | true  -> operations.on_number b at held d (bank.register_of r) to
+      | false -> to
+    | seats.nowhere    -> to
+    | seats.slot _     -> to
+
+// Whether x lives at the instruction that is being written. The table of last uses has
+// only the values of this block right: those that it defines and those that it needs.
+// heads.lyr marks a repeated head, whose block is another one, with `elsewhere`.
+let lives : bytes -> u32 -> bool :=
+  | b x -> (
+    let n := cells.load b places.at_block;
+    let i := cells.load b places.at_index;
+    match i with
+      | _ when i = elsewhere -> false
+      | _ -> (
+        let _ := lasts.still b n;
+        match lasts.of b x with
+          | last when last < i + 1          -> false
+          | _ when x < flow.first_value b n -> needs.head b n |> listed b x 16
+          | _                               -> true
+      )
+  )
+
+let {pub} elsewhere := 65535
+
+// Whether x is among the first so many entries of a list.
+let listed : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b x left entry -> match entry with
+    | 0 -> false
+    | _ when needs.value b entry = x -> true
+    | _ when left = 1                -> false
+    | _                              -> needs.next b entry |> listed b x (left - 1)
 
 let {pub} operand : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b place given to -> (
