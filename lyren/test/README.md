@@ -210,6 +210,10 @@ of the input, which for a label suite includes its libraries. A mark that names
 a line behind the start of the suite is a T1. Without a mark the report gives
 LINE:COLUMN alone.
 
+An invalid title, including one with a non-ASCII byte, is reported as T1
+at its line in the suite before generated code is compiled. Type errors in
+the expanded source keep their generated-source locations.
+
 A hand-written program can join the runtime and check its own steps
 with suite_ok and suite_eq, as the [document programs](../document/tests/)
 does. suite_eq traps at the first mismatch.
