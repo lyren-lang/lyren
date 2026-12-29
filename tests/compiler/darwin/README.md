@@ -275,11 +275,15 @@ has one thread, so nothing else runs this code. It compares with two tables:
   module of [bound.lyr](bound.lyr) a thread needs more of the stack than `main`.
 
 Each program runs 20 times as it is and 20 times after all passes. In `bound`
-each of 30 functions keeps 190 loads. [Moving](../../../coda/graph/tails.md#values-over-a-call)
+each of 38 functions keeps 190 loads. [Moving](../../../coda/graph/tails.md#values-over-a-call)
 two into one would run the lowerer out of slots. [threads.wrong.txt](threads.wrong.txt)
 has mistakes in the lowerer, in the form of [wrong_programs.txt](../coda/machine/README.md#programs). Each has to
-end as its line says. Their programs get the locks of [spoiling.c](spoiling.c), which change
-every register that they may, since those of macOS leave floats and vectors alone. `hum` and
+end as its line says. In `bound_without_thread` the thread gets the stack of `main`, and its
+frames overrun even the spare part. None of them compares with the end of the stack, see
+[frame.lyr](../../../coda/arch/aarch64/frame.lyr), so a frame reaches the guard page. The
+system has no room for the signal there and ends the program with SIGILL, status 132.
+Their programs get the locks of [spoiling.c](spoiling.c), which change every register that
+they may, since those of macOS leave floats and vectors alone. `hum` and
 `summed` of [crews](../coda/graph/modules/crews.coda) run with these locks too: they hold a float
 and a vector over a `write` and over a `join`. A lowerer that leaves one in its register over a
 `join` refuses its own code, so that mistake has no line in the table.
