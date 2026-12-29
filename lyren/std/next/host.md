@@ -19,7 +19,8 @@ caller.
 | `random_bytes_into n data` | `result () io_error / alloc, fail oom, random, state` | Puts `n` bytes that nobody can guess behind those of `data`, a `mut (vec u8)` |
 | `reason cause` | `string` | What to say about an `io_error` |
 
-On a native host `variable` runs `printenv`. A [WASI command](../../build/wasm.md#the-full-dialect)
+On a native host `variable` runs `/usr/bin/printenv`, whatever `PATH` says.
+A [WASI command](../../build/wasm.md#the-full-dialect)
 reads only the environment its host supplied. Pass a name with
 `wasmtime run --env NAME=value`. A name with a zero byte or an equals sign
 gives an error on every profile.
