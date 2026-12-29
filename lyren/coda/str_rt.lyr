@@ -276,26 +276,34 @@ let coda_emit_str_cmp_end :
     ir_end_return f (ir_vlist_push e f (emit_const32 e f 2 0) 0) 1
   )
 
-// rt_str_alloc(len: i32) -> i32: allocate `[len, padded bytes...]` 4-byte aligned.
+// rt_str_alloc(len: i32) -> i32: allocate `[len, padded bytes...]` 4-byte aligned, or
+// return 0 where there is no room, so that the caller can fail with oom.
 let coda_emit_rt_str_alloc : bytes -> bytes -> bytes -> bytes -> u32 :=
   | b e o f -> (
     let len    := ir_begin_rt e f 1 coda_i32 0 1;
+    let some   := ir_new_block e f 0 0 0;
+    let fits   := ir_new_block e f 0 0 0;
+    let full   := ir_new_block e f 0 0 0;
     let c0     := emit_const32 e f 0  0;
     let cur    := emit_load32  e f c0 0;
     let len_ok := emit_binary e f op_lt_u len
       (emit_const32 e f (heap_bytes - heap_base - 3) 0) 0;
-    let _       := emit_check e f len_ok 0;
+    let _       := host_when e f len_ok some full;
+    let _       := ir_enter_block f some;
     let plus3   := emit_binary e f op_add len (emit_const32 e f 3 0) 0;
     let aligned := emit_binary e f op_and plus3 (emit_const32 e f (0 - 4) 0) 0;
     let total   := emit_binary e f op_add aligned (emit_const32 e f 4 0) 0;
     let next    := emit_binary e f op_add cur total 0;
     let mem_ok  := emit_binary e f op_lt_u next
       (emit_const32 e f (heap_bytes - heap_base + 1) 0) 0;
-    let _    := emit_check e f mem_ok 0;
+    let _    := host_when e f mem_ok fits full;
+    let _    := ir_enter_block f fits;
     let _    := emit_store32 e f c0 next 0;
     let addr := emit_binary e f op_add cur (emit_const32 e f heap_base 0) 0;
     let _    := emit_store32 e f addr len 0;
     let _    := ir_end_return f (ir_vlist_push e f addr 0) 1;
+    let _    := ir_enter_block f full;
+    let _    := ir_end_return f (ir_vlist_push e f c0 0) 1;
     ir_add_rt_func b e o f "rt_str_alloc"
   )
 
@@ -391,6 +399,7 @@ let coda_emit_dec32_fill : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool ->
     let done_blk  := ir_new_block e f 0 0 0;
     let _         := ir_enter_block f alloc_blk;
     let addr      := emit_rt_call_n e f 10 (ir_vlist_push e f len 0) 1 1 0;
+    let _         := text_room_or_none e f addr;
     let base      := emit_binary e f op_add addr (emit_const32 e f 4 0) 0;
     // The last digit of a number without a sign takes the place of this one.
     let _ := match signed with
@@ -418,6 +427,20 @@ let coda_emit_dec32_fill : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool ->
     let _    := ir_enter_block f done_blk;
     ir_end_return f (ir_vlist_push e f addr 0) 1
   )
+
+// Go on if a helper got room for its text, or else return the 0. Only the allocator of
+// a module whose texts never go back answers 0, see joined_texts.lyr.
+let text_room_or_none : bytes -> bytes -> u32 -> u32 :=
+  | e f text -> match texts_go_back f with
+    | true  -> 0
+    | false -> (
+      let some := ir_new_block e f 0 0 0;
+      let none := ir_new_block e f 0 0 0;
+      let _    := host_when e f text some none;
+      let _    := ir_enter_block f none;
+      let _    := ir_end_return f (ir_vlist_push e f text 0) 1;
+      ir_enter_block f some
+    )
 
 // Go on in `both` with the size of n and the length that its text starts with, where the
 // sign is one more.
@@ -480,6 +503,7 @@ let coda_emit_dec64_fill :
     let done_blk  := ir_new_block e f 0 0 0;
     let _         := ir_enter_block f alloc_blk;
     let addr      := emit_rt_call_n e f 10 (ir_vlist_push e f len 0) 1 1 0;
+    let _         := text_room_or_none e f addr;
     let base      := emit_binary e f op_add addr (emit_const32 e f 4 0) 0;
     // The last digit of a number without a sign takes the place of this one.
     let _ := match signed with
@@ -521,6 +545,7 @@ let coda_emit_rt_str_bool : bytes -> bytes -> bytes -> bytes -> u32 :=
     let _     := ir_enter_block f f_blk;
     let fa    := emit_rt_call_n e f 10 (ir_vlist_push e f (emit_const32 e f 5 0) 0)
       1 1 0;
+    let _ := text_room_or_none e f fa;
     let _ := emit_store32 e f (emit_binary e f op_add fa (emit_const32 e f 4 0) 0)
       (emit_const32 e f (packed 102 97 108 115) 0) 0;
     let _ := emit_store8 e f (emit_binary e f op_add fa (emit_const32 e f 8 0) 0)
@@ -529,6 +554,7 @@ let coda_emit_rt_str_bool : bytes -> bytes -> bytes -> bytes -> u32 :=
     let _  := ir_enter_block f t_blk;
     let ta := emit_rt_call_n e f 10 (ir_vlist_push e f (emit_const32 e f 4 0) 0)
       1 1 0;
+    let _ := text_room_or_none e f ta;
     let _ := emit_store32 e f (emit_binary e f op_add ta (emit_const32 e f 4 0) 0)
       (emit_const32 e f (packed 116 114 117 101) 0) 0;
     let _ := ir_end_return f (ir_vlist_push e f ta 0) 1;

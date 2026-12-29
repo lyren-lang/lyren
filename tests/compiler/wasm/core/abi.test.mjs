@@ -226,3 +226,58 @@ let {pub} empty : () -> () :=
   assert.deepEqual(map.empty.ok, { type: 'unit', columns: [] })
   assert.equal(e.empty(), undefined)
 })
+
+test('a text without room fails with oom and a small one still fits', () => {
+  const src = dir + '/texts.lyr'
+  writeFileSync(src, `let env.core.(effect.(attempt, fail), failure.(oom), mem.(alloc))
+let env.core.(bool.(bool, false, true), num.(i64, u32), result.(err, ok, result))
+let env.core.text.(str, string)
+
+let size : string -> u32 :=
+  | s -> str.len (string.view s)
+
+let {pub} grow : u32 -> u32 / alloc, fail oom :=
+  | n -> frames n 0
+
+let frames : u32 -> u32 -> u32 / alloc, fail oom :=
+  | 0 acc -> acc
+  | n acc -> frames (n - 1) (acc + size "frame \${n}")
+
+let {pub} flags : u32 -> u32 -> u32 / alloc, fail oom :=
+  | 0 acc -> acc
+  | n acc -> (
+    let b : bool := match n with | 1 -> true | _ -> false;
+    flags (n - 1) (acc + size "\${b}")
+  )
+
+let {pub} wide : u32 -> u32 -> u32 / alloc, fail oom :=
+  | 0 acc -> acc
+  | n acc -> (
+    let w : i64 := 0 - 12345678901;
+    wide (n - 1) (acc + size "\${w}")
+  )
+
+let {pub} joined : u32 -> u32 -> u32 / alloc, fail oom :=
+  | 0 acc -> acc
+  | n acc -> (
+    let w := "word";
+    joined (n - 1) (acc + size "<\${w}>")
+  )
+
+let {pub} caught : u32 -> u32 / alloc :=
+  | n -> match with (attempt oom) (frames n 0) with
+    | ok v  -> v
+    | err _ -> 7
+`)
+  const { exports: e, map } = library('texts', src, '--abi')
+  assert.deepEqual(unpack(map.grow, e.grow(10)), ['u32', 71])
+  assert.deepEqual(unpack(map.grow, e.grow(1000)), ['u32', 8893])
+  assert.deepEqual(unpack(map.grow, e.grow(1000000)), ['oom'])
+  assert.deepEqual(unpack(map.grow, e.grow(10)), ['u32', 71])
+  for (const [name, small] of [['flags', 14], ['wide', 36], ['joined', 18]]) {
+    assert.deepEqual(unpack(map[name], e[name](3, 0)), ['u32', small])
+    assert.deepEqual(unpack(map[name], e[name](1000000, 0)), ['oom'])
+  }
+  assert.equal(e.caught(10), 71)
+  assert.equal(e.caught(1000000), 7)
+})

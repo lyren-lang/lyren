@@ -241,7 +241,7 @@ A `slice` has two words with `units: ["bytes","elements"]`, optional `loan` (`re
 
 The guest has a 1 MiB bump heap for temporary values (joined text, recursive lists, closures). Eligible host exports save the cursor on entry and zero/restore it on return or `fail`, keeping earlier results, literals, and the host buffer intact (internal Lyren calls share the outer cursor).
 
-[core_library.lyr](../../coda/core_library.lyr) checks types: results/failure payloads must be scalars, unit, or tuples/options/results thereof; inputs may also be `str` or slices of those types; calls with `log` or `unsafe` retain storage (a host callback could re-export and keep a result). Other exports (e.g., returning/failing with `string`) can exhaust the heap across calls—reinstantiate when discarding results. Single calls can still exhaust the heap, traps skip cleanup, and `--host-buffer` does not grow the heap.
+[core_library.lyr](../../coda/core_library.lyr) checks types: results/failure payloads must be scalars, unit, or tuples/options/results thereof; inputs may also be `str` or slices of those types; calls with `log` or `unsafe` retain storage (a host callback could re-export and keep a result). Other exports (e.g., returning/failing with `string`) can exhaust the heap across calls—reinstantiate when discarding results. A single call can still exhaust the heap (a list, a box or an interpolated text then fails with `oom`, which `attempt` can catch), a trap skips cleanup, and `--host-buffer` does not grow the heap.
 
 ## TypeScript
 
