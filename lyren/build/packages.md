@@ -171,10 +171,11 @@ The module of the file has the name that a build gives it. These rules differ
 from a build:
 
 - Every member counts as a direct dependency, whatever the configurations say.
-- A module needs the file `NAME.lyr` or `NAME/NAME.lyr`. One with variants has
-  neither, since a target chooses its variant. So a file that imports it
-  reports `E26`. Only a file in a directory of variants finds the other files
-  of its own variant.
+- A module needs the file `NAME.lyr` or `NAME/NAME.lyr`. Both are `E59` at the
+  second, see [nested_files](../../tests/next/nested_files/transcript.txt). One
+  with variants has neither, since a target chooses its variant. So a file that
+  imports it reports `E26`. Only a file in a directory of variants finds the other
+  files of its own variant.
 - A part of the path that is [no name](next.md#modules-and-files) has become one
   with `_`. So an import tries each part as the file name, then with `-` for each
   `_`, then without the `_` in front and without the one behind: `match_` finds
