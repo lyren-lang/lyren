@@ -25,6 +25,7 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [orders.lyr](orders.lyr) | irrational.lyr, powers.lyr | If two powers of a number are 1 modulo p, then so is one for a common divisor of both. The next two files share this |
 | [lucas.lyr](lucas.lyr) | chinese.lyr, orders.lyr | `n + 1` is a prime if some power n of a is 1 modulo `n + 1`, but no power `n / q` for a prime q that divides n (Lucas). So k squarings decide for `2 ^ (k + 1) + 1` (Pépin), and 65537 is a prime |
 | [roots.lyr](roots.lyr) | fermat.lyr, orders.lyr | For each prime `n + 1` there is an a as lucas.lyr asks for (primitive root), since a polynomial has no more roots modulo a prime than its degree says |
+| [shamir.lyr](shamir.lyr) | fermat.lyr | Modulo a prime there is exactly one polynomial with k coefficients for any k values at different points (Lagrange interpolation). So k shares restore a secret, but if the polynomial has one coefficient more, then they fit each secret equally well (Shamir's secret sharing) |
 | [propositions.lyr](propositions.lyr) | path.lyr | A proposition is a set, and two that follow from each other are equal |
 | [yoneda.lyr](yoneda.lyr) | propositions.lyr | The transformations of the arrows into x to a presheaf f are the elements of `f x` (Yoneda). So the arrows into an object determine it, and a value is the same as a program in continuation-passing style |
 | [excluded_middle.lyr](excluded_middle.lyr) | propositions.lyr | Proof by contradiction, with excluded middle as an input |
@@ -61,6 +62,10 @@ puts a false claim from [reject](reject/), which must fail in its last line.
   function for the coefficients below the leading one, which is 1, and a law without
   differences for the quotient by `x - r`. Its theorem about roots is for a prime above k
   and says that one of the numbers from 1 to `k + 1` is no root.
+- **Secrets.** shamir.lyr has no probabilities. It says that exactly one polynomial fits
+  the shares for each secret. If the dealer draws the other coefficients at random, then
+  all secrets are equally likely for who has only these shares. Two polynomials are the
+  same if their coefficients are the same modulo the prime.
 - **Finite sets.** `fin n` is a number with a proof that it is below `n`. Two such proofs
   convert, but the checker does not convert an assumed `i` of `fin n` to `(i.0, l)` for a
   proof `l` other than `i.1`. So lemmas of pigeonhole.lyr take the two apart.

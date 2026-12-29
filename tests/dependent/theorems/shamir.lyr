@@ -1,0 +1,591 @@
+let env.core.(
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+
+// The secret sharing of Shamir. A dealer takes a polynomial with the secret as the
+// first coefficient. The share of holder x is the value at x modulo a prime n + 1. If
+// there are k coefficients, then k shares tell all of them. If there is one more, then
+// exactly one polynomial for each secret fits these shares. So k holders learn nothing
+// about the secret if the dealer draws the other coefficients at random. fermat.lyr has
+// the powers that give an inverse modulo a prime.
+//
+// a and b differ by a multiple of n + 1. Adding n * b takes b away, since n is -1.
+let near : nat -> nat -> nat -> type 0 :=
+  | n a b -> (u : nat, v : nat, a + (n + 1) * u = b + (n + 1) * v)
+
+let near_same : ∀ (n : nat) {a b : nat} -> a = b -> near n a b := opaque
+  | n e -> (0, 0, e)
+
+let near_self : ∀ (n a : nat) -> near n a a := opaque
+  | n a -> (0, 0, refl)
+
+let near_by : ∀ (n a b : nat) -> exceeds (n + 1) a b -> near n a b := opaque
+  | n a b w -> (0, w.0, w.1)
+
+let near_back : ∀ (n a b : nat) -> near n a b -> near n b a := opaque
+  | n a b w -> (w.1.0, w.0, back w.1.1)
+
+let near_chain : ∀ (n a b c : nat) -> near n a b -> near n b c -> near n a c := opaque
+  | n a b c w z -> (
+    w.0 + z.0,
+    w.1.0 + z.1.0,
+    chained (extended w.1.1 ((n + 1) * z.0)) (extended z.1.1 ((n + 1) * w.1.0))
+  )
+
+let near_add :
+  ∀ (n a b c d : nat) -> near n a b -> near n c d -> near n (a + c) (b + d) := opaque
+    | n a b c d w z -> (w.0 + z.0, w.1.0 + z.1.0, joined w.1.1 z.1.1)
+
+let near_times : ∀ (n a b c : nat) -> near n a b -> near n (a * c) (b * c) := opaque
+  | n a b c w -> (w.0 * c, w.1.0 * c, times w.1.1 c)
+
+let near_less : ∀ (n a b c : nat) -> near n (a + c) (b + c) -> near n a b := opaque
+  | n a b c w -> (w.0 + c, w.1.0 + c, extended w.1.1 (n * c))
+
+let near_modulo : ∀ (n a b : nat) -> near n a b -> modulo (n + 1) a b := opaque
+  | n a b w ->
+    chained (back (modulo_by (n + 1) (a + (n + 1) * w.0) a refl (w.0, refl))) (
+      chained (image (| (t : nat) -> remainder t (n + 1)) w.1.1) (
+        modulo_by (n + 1) (b + (n + 1) * w.1.0) b refl (w.1.0, refl)
+      )
+    )
+
+let modulo_near : ∀ (n a b : nat) -> modulo (n + 1) a b -> near n a b := opaque
+  | n a b e -> (
+    quotient b (n + 1),
+    quotient a (n + 1),
+    chained (extended (back (parts a (n + 1) refl)) ((n + 1) * quotient b (n + 1))) (
+      chained (
+        extended e ((n + 1) * quotient a (n + 1) + (n + 1) * quotient b (n + 1))
+      ) (extended (parts b (n + 1) refl) ((n + 1) * quotient a (n + 1)))
+    )
+  )
+
+// The inverse modulo a prime n + 1, by Fermat.
+let inverse : nat -> nat -> nat :=
+  | n z -> pow z (minus n 1)
+
+let inverse_law :
+  ∀ (n z : nat) ->
+    prime (n + 1) -> (dvd (n + 1) z -> void) -> near n (z * inverse n z) 1 := opaque
+      | n z h no ->
+        near_chain n (z * inverse n z) (pow z (minus (n + 1) 1)) 1 (
+          near_same n (
+            chained (pow_split z n h.0) (
+              image (pow z) (
+                same_number n (minus (n + 1) 1) (
+                  at_least (minus_law (n + 1) 1 refl)
+                ) (at_most (minus_law (n + 1) 1 refl))
+              )
+            )
+          )
+        ) (near_by n (pow z (minus (n + 1) 1)) 1 (pow_before_prime (n + 1) z h no))
+
+// Two numbers up to n differ by no multiple of n + 1.
+let different :
+  ∀ (n a b : nat) ->
+    a ≤ n -> b ≤ n -> (a = b -> void) -> dvd (n + 1) (a + n * b) -> void := opaque
+      | n a b l h no w ->
+        no (
+          chained (back (small (n + 1) a a refl l)) (
+            chained (
+              near_modulo n a b (b, w.0, extended (back w.1) b)
+            ) (small (n + 1) b b refl h)
+          )
+        )
+
+// The polynomial c 0 + c 1 * x + ... with k coefficients, by the scheme of Horner.
+let value : nat -> (nat -> nat) -> nat -> nat :=
+  | k c x ->
+    elim (| (k : nat) -> (nat -> nat) -> nat) (| (c : nat -> nat) -> 0) (
+      | (k : nat) (r : (nat -> nat) -> nat) (c : nat -> nat) ->
+        c 0 + x * r (| i -> c (i + 1))
+    ) k c
+
+let first_is : nat -> (nat -> nat) -> nat -> nat :=
+  | s c -> elim (| (i : nat) -> nat) s (| (i r : nat) -> c i)
+
+// The same polynomial with a coefficient 0 more.
+let padded : nat -> (nat -> nat) -> nat -> nat := elim (
+  | (k : nat) -> (nat -> nat) -> nat -> nat
+) (| (c : nat -> nat) (i : nat) -> 0) (
+  | (k : nat) (r : (nat -> nat) -> nat -> nat) (c : nat -> nat) ->
+    first_is (c 0) (r (| i -> c (i + 1)))
+)
+
+let value_padded :
+  ∀ (x k : nat) (c : nat -> nat) -> value (k + 1) (padded k c) x = value k c x := opaque
+    | x ->
+      elim (
+        | (k : nat) -> ∀ (c : nat -> nat) -> value (k + 1) (padded k c) x = value k c x
+      ) (| (c : nat -> nat) -> refl) (
+        | (k : nat)
+          (h : ∀ (c : nat -> nat) -> value (k + 1) (padded k c) x = value k c x)
+          (c : nat -> nat) -> extended (times (h (| i -> c (i + 1))) x) (c 0)
+      )
+
+let value_sum :
+  ∀ (a x k : nat) (c d : nat -> nat) ->
+    value k (| i -> c i + a * d i) x = value k c x + a * value k d x := opaque
+      | a x ->
+        elim (
+          | (k : nat) ->
+            ∀ (
+              c d : nat -> nat
+            ) -> value k (| i -> c i + a * d i) x = value k c x + a * value k d x
+        ) (| (c d : nat -> nat) -> refl) (
+          | (k : nat) (
+            h :
+              ∀ (c d : nat -> nat) ->
+                value k (| i -> c i + a * d i) x = value k c x + a * value k d x
+          ) (c d : nat -> nat) ->
+            extended (times (h (| i -> c (i + 1)) (| i -> d (i + 1))) x) (c 0 + a * d 0)
+        )
+
+// (x + a) * f x + s has a coefficient more than f.
+let longer : nat -> nat -> nat -> (nat -> nat) -> nat -> nat :=
+  | a s k c i -> first_is s c i + a * padded k c i
+
+let value_longer :
+  ∀ (a s k x : nat) (c : nat -> nat) ->
+    value (k + 1) (longer a s k c) x = (x + a) * value k c x + s := opaque
+      | a s k x c ->
+        chained (value_sum a x (k + 1) (first_is s c) (padded k c)) (
+          extended (times (value_padded x k c) a) (s + x * value k c x)
+        )
+
+// The quotient by x - r of a polynomial with k + 1 coefficients.
+let divided_by : nat -> nat -> (nat -> nat) -> nat -> nat :=
+  | r ->
+    elim (
+      | (k : nat) -> (nat -> nat) -> nat -> nat
+    ) (| (c : nat -> nat) (i : nat) -> 0) (
+      | (k : nat) (q : (nat -> nat) -> nat -> nat) (c : nat -> nat) ->
+        first_is (value (k + 1) (| i -> c (i + 1)) r) (q (| i -> c (i + 1)))
+    )
+
+let division :
+  ∀ (r x k : nat) (c : nat -> nat) ->
+    value (k + 1) c x + r * value k (divided_by r k c) x
+      = x * value k (divided_by r k c) x + value (k + 1) c r :=
+  opaque
+    | r x ->
+      elim (
+        | (k : nat) ->
+          ∀ (
+            c : nat -> nat
+          ) -> value (k + 1) c x + r * value k (divided_by r k c) x
+            = x * value k (divided_by r k c) x + value (k + 1) c r
+      ) (| (c : nat -> nat) -> refl) (
+        | (k : nat) (
+          h :
+            ∀ (c : nat -> nat) ->
+              value (k + 1) c x + r * value k (divided_by r k c) x
+                = x * value k (divided_by r k c) x + value (k + 1) c r
+        ) (c : nat -> nat) ->
+          extended (times (h (| i -> c (i + 1))) x) (
+            c 0 + r * value (k + 1) (| i -> c (i + 1)) r
+          )
+      )
+
+// Each of the first k coefficients is 0 modulo n + 1.
+let zeros : nat -> nat -> (nat -> nat) -> type 0 :=
+  | n k c -> ∀ (i : nat) -> i < k -> near n (c i) 0
+
+let zeros_first :
+  ∀ (n k : nat) (c : nat -> nat) ->
+    near n (c 0) 0 -> zeros n k (| i -> c (i + 1)) -> zeros n (k + 1) c := opaque
+      | n k c h g i ->
+        elim (| (i : nat) -> i < k + 1 -> near n (c i) 0) (| (l : 0 < k + 1) -> h) (
+          | (i : nat) (r : i < k + 1 -> near n (c i) 0) (l : i + 1 < k + 1) -> g i l
+        ) i
+
+// If the quotient by x - r is 0 and r is a root, then all coefficients are 0.
+let zeros_back :
+  ∀ (n r k : nat) (c : nat -> nat) ->
+    near n (value (k + 1) c r) 0 -> zeros n k (divided_by r k c) -> zeros n (k + 1) c :=
+  opaque
+    | n r ->
+      elim (
+        | (k : nat) ->
+          ∀ (
+            c : nat -> nat
+          ) -> near n (
+            value (k + 1) c r
+          ) 0 -> zeros n k (divided_by r k c) -> zeros n (k + 1) c
+      ) (
+        | (c : nat -> nat) (w : near n (value 1 c r) 0)
+          (z : zeros n 0 (divided_by r 0 c)) ->
+            zeros_first n 0 c w (| i l -> absurd (near n (c (i + 1)) 0) l)
+      ) (
+        | (k : nat) (
+          h :
+            ∀ (c : nat -> nat) ->
+              near n (value (k + 1) c r) 0 -> zeros n k (divided_by r k c) ->
+              zeros n (k + 1) c
+        ) (c : nat -> nat) (w : near n (value (k + 2) c r) 0)
+          (z : zeros n (k + 1) (divided_by r (k + 1) c)) ->
+            zeros_first n (k + 1) c (
+              near_less n (c 0) 0 (r * value (k + 1) (| i -> c (i + 1)) r) (
+                near_chain n (value (k + 2) c r) 0 (
+                  r * value (k + 1) (| i -> c (i + 1)) r
+                ) w (
+                  near_back n (value (k + 1) (| i -> c (i + 1)) r * r) 0 (
+                    near_times n (value (k + 1) (| i -> c (i + 1)) r) 0 r (z 0 refl)
+                  )
+                )
+              )
+            ) (h (| i -> c (i + 1)) (z 0 refl) (| i l -> z (i + 1) l))
+      )
+
+// The difference of any two of the points x 0 to x (k - 1) has an inverse.
+let spaced : nat -> nat -> (nat -> nat) -> type 0 :=
+  | n k x ->
+    ∀ (
+      i j : nat
+    ) -> i < j -> j < k -> near n ((x i + n * x j) * inverse n (x i + n * x j)) 1
+
+let near_zero :
+  ∀ (n a b u g : nat) ->
+    near n ((a + n * b) * u) 1 -> near n (b * g) (a * g) -> near n g 0 := opaque
+      | n a b u g w z ->
+        near_chain n g ((a + n * b) * u * g) 0 (
+          near_back n ((a + n * b) * u * g) g (near_times n ((a + n * b) * u) 1 g w)
+        ) (
+          near_times n ((a + n * b) * g) 0 u (
+            z.1.0,
+            z.0 + b * g,
+            extended (back z.1.1) (n * b * g)
+          )
+        )
+
+let root_moves :
+  ∀ (n v w g h : nat) -> v + g = h + w -> near n v 0 -> near n w 0 -> near n g h :=
+  opaque
+    | n v w g h e i j ->
+      near_chain n g (v + g) h (
+        near_add n 0 v g g (near_back n v 0 i) (near_self n g)
+      ) (
+        near_chain n (v + g) (h + w) h (near_same n e) (
+          near_add n h h w 0 (near_self n h) j
+        )
+      )
+
+// Polynomial.eq_zero_of_natDegree_lt_card_of_eval_eq_zero: k coefficients with k roots
+// are 0. The points other than the last one are roots of the quotient too.
+let roots_zero :
+  ∀ (n k : nat) (x c : nat -> nat) ->
+    spaced n k x -> (∀ (i : nat) -> i < k -> near n (value k c (x i)) 0) ->
+    zeros n k c := opaque
+      | n k x ->
+        elim (
+          | (k : nat) ->
+            ∀ (
+              c : nat -> nat
+            ) -> spaced n k x -> (
+              ∀ (i : nat) -> i < k -> near n (value k c (x i)) 0
+            ) -> zeros n k c
+        ) (
+          | (c : nat -> nat) (s : spaced n 0 x)
+            (h : ∀ (i : nat) -> i < 0 -> near n (value 0 c (x i)) 0) (i : nat)
+            (l : i < 0) -> absurd (near n (c i) 0) l
+        ) (
+          | (k : nat) (
+            r :
+              ∀ (c : nat -> nat) ->
+                spaced n k x -> (∀ (i : nat) -> i < k -> near n (value k c (x i)) 0) ->
+                zeros n k c
+          ) (c : nat -> nat) (s : spaced n (k + 1) x)
+            (h : ∀ (i : nat) -> i < k + 1 -> near n (value (k + 1) c (x i)) 0) ->
+              zeros_back n (x k) k c (h k refl) (
+                r (divided_by (x k) k c) (| i j l g -> s i j l g) (
+                  | i l ->
+                    near_zero n (x i) (x k) (inverse n (x i + n * x k)) (
+                      value k (divided_by (x k) k c) (x i)
+                    ) (s i k l refl) (
+                      root_moves n (value (k + 1) c (x i)) (value (k + 1) c (x k)) (
+                        x k * value k (divided_by (x k) k c) (x i)
+                      ) (
+                        x i * value k (divided_by (x k) k c) (x i)
+                      ) (division (x k) (x i) k c) (h i l) (h k refl)
+                    )
+                )
+              )
+        ) k
+
+// If d has the inverse u, then g = u * (y - s) solves d * g + s = y.
+let solved :
+  ∀ (n d u g s y : nat) ->
+    near n (d * u) 1 -> near n g (u * (y + n * s)) -> near n (d * g + s) y := opaque
+      | n d u g s y w z ->
+        near_chain n (d * g + s) (d * u * (y + n * s) + s) y (
+          near_add n (d * g) (d * u * (y + n * s)) s s (
+            near_times n g (u * (y + n * s)) d z
+          ) (near_self n s)
+        ) (
+          near_chain n (d * u * (y + n * s) + s) (y + n * s + s) y (
+            near_add n (d * u * (y + n * s)) (y + n * s) s s (
+              near_times n (d * u) 1 (y + n * s) w
+            ) (near_self n s)
+          ) (near_by n (y + n * s + s) y (s, refl))
+        )
+
+// Lagrange.interpolate, by the scheme of Newton: a polynomial with k coefficients that
+// has the value y i at x i for each i below k.
+let through : nat -> nat -> (nat -> nat) -> (nat -> nat) -> type 0 :=
+  | n k x y -> (c : nat -> nat, ∀ (i : nat) -> i < k -> near n (value k c (x i)) (y i))
+
+let under : ∀ (i k : nat) -> i < k + 1 -> (i = k -> void) -> i < k := opaque
+  | i k l u -> otherwise (i + 1) k (| (g : k < i + 1) -> u (same_number i k l g))
+
+let through_next :
+  ∀ (n k : nat) (x y : nat -> nat) ->
+    spaced n (k + 1) x ->
+    through n k x (| i -> inverse n (x i + n * x k) * (y i + n * y k)) ->
+    through n (k + 1) x y := opaque
+      | n k x y s w -> (
+        longer (n * x k) (y k) k w.0,
+        | i l ->
+          near_chain n (
+            value (k + 1) (longer (n * x k) (y k) k w.0) (x i)
+          ) ((x i + n * x k) * value k w.0 (x i) + y k) (y i) (
+            near_same n (value_longer (n * x k) (y k) k (x i) w.0)
+          ) (
+            by_cases (
+              near n ((x i + n * x k) * value k w.0 (x i) + y k) (y i)
+            ) (same_or_not i k) (
+              | e ->
+                elim (
+                  | (z : nat) (q : k = z) ->
+                    near n ((x z + n * x k) * value k w.0 (x z) + y k) (y z)
+                ) (
+                  near_by n (
+                    (x k + n * x k) * value k w.0 (x k) + y k
+                  ) (y k) (x k * value k w.0 (x k), refl)
+                ) (back e)
+            ) (
+              | u ->
+                solved n (x i + n * x k) (
+                  inverse n (x i + n * x k)
+                ) (value k w.0 (x i)) (y k) (y i) (
+                  s i k (under i k l u) refl
+                ) (w.1 i (under i k l u))
+            )
+          )
+      )
+
+let through_all : ∀ (n k : nat) (x y : nat -> nat) -> spaced n k x -> through n k x y :=
+  opaque
+    | n k x ->
+      elim (| (k : nat) -> ∀ (y : nat -> nat) -> spaced n k x -> through n k x y) (
+        | (y : nat -> nat) (s : spaced n 0 x) -> (
+          | (i : nat) -> 0,
+          | i l       -> absurd (near n 0 (y i)) l
+        )
+      ) (
+        | (k : nat) (r : ∀ (y : nat -> nat) -> spaced n k x -> through n k x y)
+          (y : nat -> nat) (s : spaced n (k + 1) x) ->
+            through_next n k x y s (
+              r (
+                | i -> inverse n (x i + n * x k) * (y i + n * y k)
+              ) (| i j l g -> s i j l g)
+            )
+      ) k
+
+let near_gap : ∀ (n a b : nat) -> near n a b -> near n (a + n * b) 0 := opaque
+  | n a b w -> (w.0, w.1.0 + b, extended w.1.1 (n * b))
+
+let near_apart : ∀ (n a b : nat) -> near n (a + n * b) 0 -> near n a b := opaque
+  | n a b w -> (w.0 + b, w.1.0, extended w.1.1 b)
+
+let agree : nat -> nat -> (nat -> nat) -> (nat -> nat) -> type 0 :=
+  | n k c d -> ∀ (i : nat) -> i < k -> near n (c i) (d i)
+
+// Polynomial.eq_of_degrees_lt_of_eval_index_eq: two polynomials with k coefficients are
+// the same if their values at k points are.
+let same_values :
+  ∀ (n k : nat) (x c d : nat -> nat) ->
+    spaced n k x -> agree n k (| i -> value k c (x i)) (| i -> value k d (x i)) ->
+    agree n k c d := opaque
+      | n k x c d s h i l ->
+        near_apart n (c i) (d i) (
+          roots_zero n k x (| j -> c j + n * d j) s (
+            | j g ->
+              near_chain n (value k (| i -> c i + n * d i) (x j)) (
+                value k c (x j) + n * value k d (x j)
+              ) 0 (near_same n (value_sum n (x j) k c d)) (
+                near_gap n (value k c (x j)) (value k d (x j)) (h j g)
+              )
+          ) i l
+        )
+
+let near_divide :
+  ∀ (n a u g h : nat) -> near n (a * u) 1 -> near n (a * g) (a * h) -> near n g h :=
+  opaque
+    | n a u g h w z ->
+      near_chain n g (a * u * g) h (
+        near_back n (a * u * g) g (near_times n (a * u) 1 g w)
+      ) (
+        near_chain n (a * u * g) (a * u * h) h (
+          near_times n (a * g) (a * h) u z
+        ) (near_times n (a * u) 1 h w)
+      )
+
+let near_rest :
+  ∀ (n a b g h : nat) -> near n a b -> near n (a + g) (b + h) -> near n g h := opaque
+    | n a b g h w z ->
+      near_less n g h a (
+        near_chain n (a + g) (b + h) (h + a) z (
+          near_add n b a h h (near_back n a b w) (near_self n h)
+        )
+      )
+
+// Each point has an inverse.
+let units : nat -> nat -> (nat -> nat) -> type 0 :=
+  | n k x -> ∀ (i : nat) -> i < k -> near n (x i * inverse n (x i)) 1
+
+let same_from_first :
+  ∀ (n k : nat) (x c d : nat -> nat) ->
+    spaced n k x -> units n k x -> near n (c 0) (d 0) ->
+    agree n k (| i -> value (k + 1) c (x i)) (| i -> value (k + 1) d (x i)) ->
+    agree n (k + 1) c d := opaque
+      | n k x c d s u w h i ->
+        elim (| (i : nat) -> i < k + 1 -> near n (c i) (d i)) (| (l : 0 < k + 1) -> w) (
+          | (i : nat) (r : i < k + 1 -> near n (c i) (d i)) (l : i + 1 < k + 1) ->
+            same_values n k x (| j -> c (j + 1)) (| j -> d (j + 1)) s (
+              | j g ->
+                near_divide n (x j) (inverse n (x j)) (
+                  value k (| i -> c (i + 1)) (x j)
+                ) (value k (| i -> d (i + 1)) (x j)) (u j g) (
+                  near_rest n (c 0) (d 0) (x j * value k (| i -> c (i + 1)) (x j)) (
+                    x j * value k (| i -> d (i + 1)) (x j)
+                  ) w (h j g)
+                )
+            ) i l
+        ) i
+
+// The first k holders have different numbers x 0 to x (k - 1) from 1 to n.
+let holders : nat -> nat -> (nat -> nat) -> type 0 :=
+  | n k x -> (
+    ∀ (i : nat) -> i < k -> (1 ≤ x i, x i ≤ n),
+    ∀ (i j : nat) -> i < j -> j < k -> x i = x j -> void,
+  )
+
+// The polynomial with t coefficients gives the share y i to each holder x i.
+let fits :
+  nat -> nat -> nat -> (nat -> nat) -> (nat -> nat) -> (nat -> nat) -> type 0 :=
+  | n t k x y c -> ∀ (i : nat) -> i < k -> modulo (n + 1) (value t c (x i)) (y i)
+
+// Exactly one polynomial with t coefficients modulo n + 1 satisfies q.
+let only_one : nat -> nat -> ((nat -> nat) -> type 0) -> type 0 :=
+  | n t q -> (
+    c : nat -> nat,
+    q c,
+    ∀ (d : nat -> nat) -> q d -> ∀ (i : nat) -> i < t -> modulo (n + 1) (d i) (c i),
+  )
+
+let holders_spaced :
+  ∀ (n k : nat) (x : nat -> nat) -> prime (n + 1) -> holders n k x -> spaced n k x :=
+  opaque
+    | n k x h w i j l g ->
+      inverse_law n (x i + n * x j) h (
+        different n (x i) (x j) (w.0 i (l + g)).1 (w.0 j g).1 (w.1 i j l g)
+      )
+
+let holders_units :
+  ∀ (n k : nat) (x : nat -> nat) -> prime (n + 1) -> holders n k x -> units n k x :=
+  opaque
+    | n k x h w i l ->
+      inverse_law n (x i) h (| v -> dvd_le (n + 1) (x i) (w.0 i l).0 v + (w.0 i l).1)
+
+let fits_agree :
+  ∀ (n t k : nat) (x y c d : nat -> nat) ->
+    fits n t k x y c -> fits n t k x y d ->
+    agree n k (| i -> value t c (x i)) (| i -> value t d (x i)) := opaque
+      | n t k x y c d f g i l ->
+        modulo_near n (value t c (x i)) (value t d (x i)) (
+          chained (f i l) (back (g i l))
+        )
+
+// k shares of a polynomial with k coefficients tell all of them.
+let recover :
+  ∀ (n k : nat) (x y : nat -> nat) ->
+    spaced n k x -> through n k x y -> only_one n k (fits n k k x y) := opaque
+      | n k x y s w -> (
+        w.0,
+        | i l     -> near_modulo n (value k w.0 (x i)) (y i) (w.1 i l),
+        | d f i l ->
+          near_modulo n (d i) (w.0 i) (
+            same_values n k x d w.0 s (
+              fits_agree n k k x y d w.0 f (
+                | i l -> near_modulo n (value k w.0 (x i)) (y i) (w.1 i l)
+              )
+            ) i l
+          )
+      )
+
+// The polynomial has one coefficient more, s in front of them, and it fits k shares.
+let secret :
+  nat -> nat -> (nat -> nat) -> (nat -> nat) -> nat -> (nat -> nat) -> type 0 :=
+  | n k x y s c -> (modulo (n + 1) (c 0) s, fits n (k + 1) k x y c)
+
+let hidden_fits :
+  ∀ (n k : nat) (x y : nat -> nat) (s : nat) ->
+    units n k x ->
+    ∀ (w : through n k x (| i -> inverse n (x i) * (y i + n * s))) ->
+    secret n k x y s (first_is s w.0) := opaque
+      | n k x y s u w -> (
+        refl,
+        | i l ->
+          near_modulo n (value (k + 1) (first_is s w.0) (x i)) (y i) (
+            solved n (x i) (inverse n (x i)) (
+              value k w.0 (x i)
+            ) s (y i) (u i l) (w.1 i l)
+          )
+      )
+
+let hidden :
+  ∀ (n k : nat) (x y : nat -> nat) (s : nat) (c : nat -> nat) ->
+    spaced n k x -> units n k x -> secret n k x y s c ->
+    only_one n (k + 1) (secret n k x y s) := opaque
+      | n k x y s c g u w -> (
+        c,
+        w,
+        | d f i l ->
+          near_modulo n (d i) (c i) (
+            same_from_first n k x d c g u (
+              modulo_near n (d 0) (c 0) (chained f.0 (back w.0))
+            ) (fits_agree n (k + 1) k x y d c f.1 w.1) i l
+          )
+      )
+
+// k shares determine k coefficients, but fit each secret in front of k others.
+let shamir :
+  ∀ (n k : nat) (x y : nat -> nat) ->
+    prime (n + 1) -> holders n k x ->
+    (
+      only_one n k (fits n k k x y),
+      ∀ (s : nat) -> only_one n (k + 1) (secret n k x y s)
+    ) :=
+  opaque
+    | n k x y h w -> (
+      recover n k x y (holders_spaced n k x h w) (
+        through_all n k x y (holders_spaced n k x h w)
+      ),
+      | s ->
+        hidden n k x y s (
+          first_is s (
+            through_all n k x (
+              | i -> inverse n (x i) * (y i + n * s)
+            ) (holders_spaced n k x h w)
+          ).0
+        ) (holders_spaced n k x h w) (holders_units n k x h w) (
+          hidden_fits n k x y s (holders_units n k x h w) (
+            through_all n k x (
+              | i -> inverse n (x i) * (y i + n * s)
+            ) (holders_spaced n k x h w)
+          )
+        )
+    )
