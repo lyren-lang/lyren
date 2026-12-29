@@ -1,0 +1,182 @@
+// A picture as a binary or plain PPM, or as text for a terminal.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(vec),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(f64, u8, u32),
+  result.(err, ok, result),
+  text.(str),
+)
+let env.std.(host.(write_output), vec)
+let env.camera.(camera)
+let env.camera
+let env.shade
+let env.v3.(v3)
+let env.v3
+
+// What a picture is drawn as.
+let {pub} form := (
+  | binary
+  | plain
+  | blocks
+  | letters
+)
+
+// The colour of a pixel, each part from 0 to 1 after gamma.
+let {pub} pixel : camera -> f64 -> u32 -> u32 -> u32 -> u32 -> v3 :=
+  | c aspect w h x y -> (
+    let lit := camera.shoot c aspect w h x y |> shade.trace shade.bounces;
+    v3.of (shade.gamma lit.x) (shade.gamma lit.y) (shade.gamma lit.z)
+  )
+
+// 0 to 1 as 0 to 255, rounded to nearest.
+let {pub} byte : f64 -> u32 :=
+  | c -> u32 (bits.u64 (c * 255 + 0x1.8p52) & 0xff)
+
+let {pub} light_of : v3 -> f64 :=
+  | c -> 0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z
+
+// A text cell is about twice as high as it is wide. A block shows two pixels in
+// it, one above the other, and a letter one.
+let {pub} draw :
+  form -> camera -> u32 -> u32 -> mut (vec u8) ->
+    () / alloc, fail oom, io, state, diverge :=
+  | shape c w h out -> (
+    match shape with
+      | binary  -> header "P6\n" w h out
+      | plain   -> header "P3\n" w h out
+      | blocks  -> ()
+      | letters -> ();
+    match shape with
+      | blocks  -> rows shape c (f64 w / f64 (2 * h)) w (2 * h) 0 out
+      | letters -> rows shape c (f64 w / f64 (2 * h)) w h 0 out
+      | _       -> rows shape c (f64 w / f64 h) w h 0 out
+  )
+
+let header : str -> u32 -> u32 -> mut (vec u8) -> () / alloc, fail oom, state :=
+  | magic w h out -> (
+    text magic out;
+    number w out;
+    text " " out;
+    number h out;
+    text "\n255\n" out
+  )
+
+let rows :
+  form -> camera -> f64 -> u32 -> u32 -> u32 -> mut (vec u8) ->
+    () / alloc, fail oom, io, state, diverge :=
+  | shape c aspect w h y out -> match y with
+    | _ when y ≥ h -> ()
+    | _ -> (
+      let step := match shape with
+        | blocks -> 2
+        | _      -> 1;
+      row shape c aspect w h y 0 out;
+      flush out;
+      rows shape c aspect w h (y + step) out
+    )
+
+let row :
+  form -> camera -> f64 -> u32 -> u32 -> u32 -> u32 -> mut (vec u8) ->
+    () / alloc, fail oom, state, diverge :=
+  | shape c aspect w h y x out -> match x with
+    | _ when x = w -> ended shape out
+    | _ -> (
+      let top := pixel c aspect w h x y;
+      match shape with
+        | binary  -> (
+          put (byte top.x) out;
+          put (byte top.y) out;
+          put (byte top.z) out
+        )
+        | plain   -> (
+          spaced x out;
+          number (byte top.x) out;
+          text " " out;
+          number (byte top.y) out;
+          text " " out;
+          number (byte top.z) out
+        )
+        | blocks  -> (
+          let low := pixel c aspect w h x (y + 1);
+          ink "\u{1b}[38;2;" top out;
+          ink "\u{1b}[48;2;" low out;
+          text "▀" out
+        )
+        | letters -> letter (light_of top) out;
+      row shape c aspect w h y (x + 1) out
+    )
+
+let ended : form -> mut (vec u8) -> () / alloc, fail oom, state :=
+  | binary _   -> ()
+  | blocks out -> text "\u{1b}[0m\n" out
+  | _ out      -> text "\n" out
+
+let spaced : u32 -> mut (vec u8) -> () / alloc, fail oom, state :=
+  | 0 _   -> ()
+  | _ out -> text " " out
+
+let ink : str -> v3 -> mut (vec u8) -> () / alloc, fail oom, state :=
+  | start c out -> (
+    text start out;
+    number (byte c.x) out;
+    text ";" out;
+    number (byte c.y) out;
+    text ";" out;
+    number (byte c.z) out;
+    text "m" out
+  )
+
+// From dark to light: " .:-=+*#%@".
+let letter : f64 -> mut (vec u8) -> () / alloc, fail oom, state :=
+  | l out -> put (ramp (div (byte l * 10) 256)) out
+
+let ramp : u32 -> u32 :=
+  | 0 -> 32
+  | 1 -> 46
+  | 2 -> 58
+  | 3 -> 45
+  | 4 -> 61
+  | 5 -> 43
+  | 6 -> 42
+  | 7 -> 35
+  | 8 -> 37
+  | _ -> 64
+
+let {pub} text : str -> mut (vec u8) -> () / alloc, fail oom, state :=
+  | s out -> pushed (vec.append (str.bytes s) out)
+
+let put : u32 -> mut (vec u8) -> () / alloc, fail oom, state :=
+  | b out -> pushed (vec.push (u8 (b & 255)) out)
+
+// The digits of n below 10,000. A recursion that writes to the vec after its own call
+// would leave the program to the slower generator.
+let {pub} number : u32 -> mut (vec u8) -> () / alloc, fail oom, state :=
+  | n out -> (
+    match n with
+      | _ when n ≥ 1000 -> digit (div n 1000) out
+      | _               -> ();
+    match n with
+      | _ when n ≥ 100 -> digit (div n 100) out
+      | _              -> ();
+    match n with
+      | _ when n ≥ 10 -> digit (div n 10) out
+      | _             -> ();
+    digit n out
+  )
+
+let digit : u32 -> mut (vec u8) -> () / alloc, fail oom, state :=
+  | n out -> put (mod n 10 + 48) out
+
+let pushed : result () e -> () / fail oom :=
+  | ok _  -> ()
+  | err _ -> fail (oom ())
+
+// Writes what the vec holds and empties it, so a picture needs room for one row.
+let {pub} flush : mut (vec u8) -> () / io, state :=
+  | out -> (
+    let _ := write_output (vec.view out);
+    vec.truncate 0 out
+  )
