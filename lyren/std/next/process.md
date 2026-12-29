@@ -51,9 +51,11 @@ Errors are those of [`env.std.host`](host.md).
   function of their own.
 - **The status of a pipe** is that of the last program in it that did not end with 0, as
   with `pipefail`. One that writes on after its reader has ended gets a signal, so
-  `yes | head` gives 141, or an error of its own where this program was started with that
-  signal ignored. If a program does not start, the others still run, with nothing
-  to read, and the pipe gives the error.
+  `yes | head` gives 141. On Linux a program inherits what that signal does, so it gets an
+  error of its own where this program was started with the signal ignored. On macOS it
+  always gets the signal, see [broken.lyr](../../../tests/next/process/broken.lyr). If a
+  program does not start, the others still run, with nothing to read, and the pipe gives
+  the error.
 - **A pipe has one way in and one way out.** Only the first program may have an input of
   its own, and only the last one a file for its output. Any other is an error.
 - **What a pipe carries** need not be a text and has any length. Only what `output`,
