@@ -80,8 +80,9 @@ processor:
 
 - `fs`, `process`, `clock`, `random` and `net`, whose effects a command does not have, and
   handlers that the program writes for its own effects.
-- A closure that owns something, and a step that may fail for a `fold` of
-  `env.std.regex`.
+- A closure that owns something. A function that can fail is an input only where its call
+  names it, also with its first inputs as in `regex.fold (counted 3) 0 text x`, see
+  [partials.lyr](partials.lyr).
 - `div` and `rem` of `i128`, and the checked operations of `u128` and `i128`.
   [long_ints.lyr](long_ints.lyr) has the other ones.
 - `tail := element (n, empty)`, where `tail` is a `mut` of a sum with nodes, and a name with

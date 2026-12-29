@@ -1,0 +1,130 @@
+// Partial applications of a declared function that can fail, as `next text` for a `next`
+// with one more input. An arrow with a failure is no value here, but a function that takes
+// one has an instance for each callee that is known where it is called. The callee of a
+// partial application is a function `cl_<tag>` that has the first inputs from its
+// environment and hands on what the declared one gives, also a failure.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The callee as inst_resolve_known_arg gives it: whether there is one, its function, whether
+// it has an environment, its type, its inputs and its effects.
+let inst_known_partial :
+  bytes -> bytes -> bytes -> u32 -> u32 -> (bool, u32, u32, u32, u32, u32) :=
+  | b e f node at -> match partial_target b e node with
+    | 0    -> (false, 0, 0, 0, 0, 0)
+    | decl -> (
+      let (tag, _, _) := partial_entry b e f node (decl - 1) at;
+      match elaborate_failed e with
+        | true  -> (false, 0, 0, 0, 0, 0)
+        | false -> (
+          let row   := cl_entry_row tag;
+          let fn_ty := load_word f (row + 8);
+          let arity := load_word f (row + 12);
+          let henv  := load_word f (row + 24);
+          (true, cl_fn_base + tag, henv, fn_ty, arity,
+            inst_final_arrow_eff e fn_ty arity)
+        )
+    )
+
+// The type of an argument. That of a partial application says nothing of the failures, as
+// that of a lambda, so it comes from the declared function if that has any.
+let partial_type : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f node ty at -> match partial_target b e node with
+    | 0    -> ty
+    | decl -> (
+      let args  := coda_explicit_from b (next_sibling b (first_child b node));
+      let arg_n := coda_count_explicit b args;
+      let arity := cl_decl_arity b e (decl - 1);
+      let (_, fn_ty) := inst_for_call b e f node (decl - 1) args arg_n arity at;
+      let rest := match elaborate_failed e with
+        | true  -> 0
+        | false -> cl_arrow_after e fn_ty arg_n;
+      match inst_arrow_has_fail e rest with
+        | true  -> rest
+        | false -> ty
+    )
+
+// One more than the declared function that a call gives fewer inputs than it takes, or 0.
+let partial_target : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> (
+    let head := first_child b node;
+    let args := coda_explicit_from b (next_sibling b head);
+    let decl := match node_kind b head = tree_name with
+      | false -> 0
+      | true  -> match marked_meaning e head with
+        | means_local _        -> 0
+        | means_declared index -> index + 1
+        | means_prelude        -> 0
+        | means_nothing        -> 0;
+    match decl with
+      | 0 -> 0
+      | _ -> (
+        let least := match declaration_kind e (decl - 1) with
+          | 2 -> cl_decl_arity b e (decl - 1)
+          | 5 -> cl_decl_arity b e (decl - 1)
+          | _ -> 0;
+        match coda_count_explicit b args < least with
+          | true  -> decl
+          | false -> 0
+      )
+  )
+
+// The entry of the function `cl_<tag>`, the type of the declared one and how many inputs
+// the call gives.
+let partial_entry : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b e f node decl at -> (
+    let args  := coda_explicit_from b (next_sibling b (first_child b node));
+    let arg_n := coda_count_explicit b args;
+    let arity := cl_decl_arity b e decl;
+    let (fn_id, fn_ty) := inst_for_call b e f node decl args arg_n arity at;
+    match elaborate_failed e with
+      | true  -> (0, 0, 0)
+      | false -> (
+        let rest := cl_arrow_after e fn_ty arg_n;
+        let tag  := cl_register_partial e f fn_id true rest (arity - arg_n) arg_n at;
+        let _    := match elaborate_failed e with
+          | true  -> 0
+          | false -> inst_set_cl_extra f tag 0 1;
+        (tag, fn_ty, arg_n)
+      )
+  )
+
+// The environment of a known partial application, which holds the inputs that it has.
+let lower_partial_env : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f node at -> match partial_target b e node with
+    | 0    -> (unsupported e missing_expression at, 0)
+    | decl -> (
+      let args := coda_explicit_from b (next_sibling b (first_child b node));
+      let (tag, fn_ty, arg_n) := partial_entry b e f node (decl - 1) at;
+      let (vs, _) := match elaborate_failed e with
+        | true  -> (0, 0)
+        | false -> lower_call_args b e f node args fn_ty at;
+      match true with
+        | _ when opposite (ir_goes_on e f)         -> (0, 0)
+        | _ when cl_holds_owner e f fn_ty arg_n at -> partial_refused e at
+        | _ when cl_lends_copy e f fn_ty arg_n (partial_result e f tag) ->
+          partial_refused e at
+        | _ when cl_lends_temporary b e f args fn_ty arg_n -> partial_refused e at
+        | _ -> ir_vlist_one e f (partial_fill e f tag fn_ty arg_n vs at) at
+    )
+
+// No function keeps a callee that can fail, so the environment lies in the frame.
+let partial_fill : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f tag fn_ty arg_n vs at -> match load_word f (cl_entry_row tag + 24) with
+    | 0 -> emit_const32 e f 0 at
+    | _ -> (
+      let (room, align) := cl_args_room e fn_ty arg_n 4 4 at;
+      let addr := fr_alloc_slot e f (heap_min_bytes room) (larger 8 align) at;
+      let _    := cl_store_arrows e f fn_ty arg_n addr 4 vs at;
+      addr
+    )
+
+let partial_result : bytes -> bytes -> u32 -> u32 :=
+  | e f tag -> (
+    let row := cl_entry_row tag;
+    cl_arrow_after e (load_word f (row + 8)) (load_word f (row + 12))
+  )
+
+let partial_refused : bytes -> u32 -> (u32, u32) :=
+  | e at -> (unsupported e missing_memory at, 0)

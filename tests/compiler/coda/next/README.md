@@ -238,6 +238,7 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
    [payload_programs.txt](payload_programs.txt),
    [payload_path_programs.txt](payload_path_programs.txt),
    [vec_programs.txt](vec_programs.txt),
+   [partial_programs.txt](partial_programs.txt),
    [long_programs.txt](long_programs.txt),
    [clause_programs.txt](clause_programs.txt) and
    [exchange_programs.txt](exchange_programs.txt) runs through
@@ -342,6 +343,9 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
    box or a vec. Its 20,000 turns in one page notice an item that is not dropped,
    and one that is dropped though it stays. `handed_vecs` hands a vec on in 1,000 tail
    calls of three functions.
+   [partial_programs.txt](partial_programs.txt) hands on functions that can fail and have
+   only their first inputs, numbers or a text. A handler catches the failure in
+   `failing_partials`, and in `failing_partials_end` it ends the program.
    [long_programs.txt](long_programs.txt) divides numbers of 128 bits. `long_quotients`
    has divisors of one word and of two on both sides of a number, and `long_numbers`
    numerals and patterns that take more than 64 bits.
