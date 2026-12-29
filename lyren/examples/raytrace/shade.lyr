@@ -1,0 +1,109 @@
+// What a ray sees: lamps after Lambert and Phong, shadows and mirrors.
+let env.core.num.(f64, u32)
+let env.std.(math)
+let env.scene.(hit, ray)
+let env.scene
+let env.v3.(v3)
+let env.v3
+
+let {pub} bounces : u32 := 2
+
+let ambient : f64 := 0.07
+
+// What r sees. A mirror passes on part of the light, so each bounce carries the
+// share of it that still counts, and sum gathers the rest.
+let {pub} trace : u32 -> ray -> v3 :=
+  | depth r -> march depth (v3.grey 1) r (v3.grey 0)
+
+// One recursion instead of two that call each other, which the native backend
+// builds much faster.
+let march : u32 -> v3 -> ray -> v3 -> v3 :=
+  | depth share r sum -> (
+    let h := scene.nearest r;
+    match h.far with
+      | far when far ≥ scene.nothing -> v3.times share (scene.sky r.way) |> v3.plus sum
+      | far -> (
+        let p      := v3.plus r.from (v3.by far r.way);
+        let n      := scene.normal_at h.thing p;
+        let haze   := far / (far + 40);
+        let clear  := 1 - haze;
+        let mirror := match depth with
+          | 0 -> 0
+          | _ -> (scene.paint h.thing).mirror;
+        let lit   := seen h.thing r.way p n |> v3.by (1 - mirror);
+        let here  := v3.plus (v3.by haze (scene.sky r.way)) (v3.by clear lit);
+        let total := v3.times share here |> v3.plus sum;
+        match depth with
+          | 0                 -> total
+          | _ when mirror ≤ 0 -> total
+          | _ -> (
+            let back := ray (from := p, way := v3.reflect r.way n);
+            march (depth - 1) (v3.by (mirror * clear) share) back total
+          )
+      )
+  )
+
+// The light of the lamps on thing at p.
+let seen : u32 -> v3 -> v3 -> v3 -> v3 :=
+  | thing way p n -> (
+    let base := scene.colour_at thing p;
+    v3.by ambient base |> lamps scene.lamps thing way p n
+  )
+
+// The light of the lamps below left on thing at p, added to sum. Only the first four
+// inputs show that a recursion ends, so the count comes first.
+let lamps : u32 -> u32 -> v3 -> v3 -> v3 -> v3 -> v3 :=
+  | 0 _ _ _ _ sum -> sum
+  | left thing way p n sum ->
+    lamps (left - 1) thing way p n (v3.plus (lit (left - 1) thing way p n) sum)
+
+// The light of lamp i on thing at p after Lambert and Phong. A function has room
+// for 64 words, so it reads the parts of the paint one by one.
+let lit : u32 -> u32 -> v3 -> v3 -> v3 -> v3 :=
+  | i thing way p n -> (
+    let l     := scene.light i;
+    let flat  := exposure p n l * (scene.paint thing).diffuse;
+    let shine := glint way p n l (scene.paint thing).sharp * (scene.paint thing).shine;
+    let base  := scene.colour_at thing p |> v3.times l.colour;
+    v3.plus (v3.by flat base) (v3.by shine l.colour)
+  )
+
+// The cosine between the normal and the way to the lamp, or 0 in a shadow.
+let {pub} exposure : v3 -> v3 -> scene.lamp -> f64 :=
+  | p n l -> (
+    let to     := v3.less l.at p;
+    let far    := v3.size to;
+    let dir    := v3.by (1 / far) to;
+    let facing := v3.dot n dir;
+    match facing with
+      | _ when facing ≤ 0 -> 0
+      | _ when scene.blocked (ray (from := p, way := dir)) far -> 0
+      | _                                                      -> facing
+  )
+
+// The highlight of Phong, where the lamp's mirror image meets the eye.
+let glint : v3 -> v3 -> v3 -> scene.lamp -> u32 -> f64 :=
+  | way p n l sharp -> (
+    let dir := v3.unit (v3.less l.at p);
+    match v3.dot n dir with
+      | facing when facing ≤ 0 -> 0
+      | _                      -> v3.dot (v3.reflect dir n) way |> power sharp
+  )
+
+// x squared k times, which is x to the power 2^k, and zero for x below zero.
+let {pub} power : u32 -> f64 -> f64 :=
+  | k x -> match x with
+    | _ when x ≤ 0 -> 0
+    | _            -> squared k x
+
+let squared : u32 -> f64 -> f64 :=
+  | 0 x -> x
+  | k x -> squared (k - 1) (x * x)
+
+// Light that is too bright stays white, and a screen wants about a square root:
+// gamma 2 in the place of 2.2.
+let {pub} gamma : f64 -> f64 :=
+  | c -> match c with
+    | _ when c ≤ 0 -> 0
+    | _ when c ≥ 1 -> 1
+    | _            -> math.sqrt c
