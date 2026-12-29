@@ -124,7 +124,7 @@ Bounding runs last with prices of its own (`bounding`): of 51 kinds of modules w
 
 ## The size of the stack
 
-Without a static bound, non-leaf functions compare against the stack limit before writing frames (on x86-64, an unmapped guard page [faults](../arch/x64/faults.lyr) instead), exiting with `inconclusive room` (never trapping or corrupting, satisfying [checked stack capacity](../.x/spec/memory.md#10-stack-capacity)):
+Without a static bound, non-leaf functions compare against the stack limit before writing frames, unless a bound shows that the frame fits (on aarch64 for macOS a `room` bound does for a frame of at most the page, see [frame.lyr](../arch/aarch64/frame.lyr); on x86-64, an unmapped guard page [faults](../arch/x64/faults.lyr) instead), exiting with `inconclusive room` (never trapping or corrupting, satisfying [checked stack capacity](../.x/spec/memory.md#10-stack-capacity)):
 
 | Target / module | Stack size | Enforced by |
 | --- | --- | --- |
