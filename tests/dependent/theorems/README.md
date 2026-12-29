@@ -8,9 +8,10 @@ no translations. A comment gives the name in Lean where there is one.
 | --- | --- | --- |
 | [logic.lyr](logic.lyr) | path.lyr | Functions with equal values are equal, and no map from a type reaches each of its sets (Cantor) |
 | [group.lyr](group.lyr) | path.lyr | Laws of a group in any universe, up to `(a * b)⁻¹ = b⁻¹ * a⁻¹` |
-| [primes.lyr](primes.lyr) | numbers.lyr | Above every number stands a prime |
+| [cases.lyr](cases.lyr) | numbers.lyr | What proofs by cases need, as `or`, and that two numbers are the same or not. All other files about numbers share this |
+| [primes.lyr](primes.lyr) | cases.lyr | Above every number stands a prime |
 | [pigeonhole.lyr](pigeonhole.lyr) | primes.lyr | A function from the numbers below n to those below m takes two of them to the same one if `m < n` (pigeonhole principle), so these sets are equal only if `m = n` |
-| [sets.lyr](sets.lyr) | pigeonhole.lyr | Sets of numbers as functions to `off` and `on`, with the counts of a union and of what two sets have in common. The next two files share this |
+| [sets.lyr](sets.lyr) | cases.lyr | Sets of numbers as functions to `off` and `on`, with the counts of a union and of what two sets have in common. The next two files share this |
 | [hall.lyr](hall.lyr) | sets.lyr | Each of m workers can get one of n jobs of their own that they accept, if and only if each set of workers accepts together at least as many jobs as it has members (Hall's marriage theorem) |
 | [konig.lyr](konig.lyr) | sets.lyr | A greatest matching has as many pairs as a least cover has members, where a cover has the worker or the job of each edge (Kőnig's theorem). So a cover shows that no assignment is larger |
 | [irrational.lyr](irrational.lyr) | primes.lyr | A prime that divides a product divides a factor (Euclid), so the square of a fraction is no prime and √2 is irrational |
