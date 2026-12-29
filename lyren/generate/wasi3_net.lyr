@@ -1,0 +1,188 @@
+// The driver of the event loop in a command of WASI 0.3 with connections, see loops.lyr, and
+// program_talks.lyr for what a connection answers. A connection or a port is a handle of the
+// host, see wasi3_net_calls.lyr for what it does with one.
+//
+// Word 6 of a request is the number of the event for which it waits. Two tasks that wait for
+// the same thing of one connection have the same event, and both look again once it is there.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let loop_round := machine_loop_base + 12
+
+let loop_waits := machine_loop_base + 24
+
+// A time that never comes.
+let no_deadline := 4294967295
+
+// Look what the host has for the requests, and wait for it first if nothing else can go on.
+// While something can, one round in four asks the host, since that costs more than many a
+// turn.
+let driver_wait : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m seconds nanos idle -> (
+    let _ := match idle with
+      | 0 when word_at m loop_waits = 0     -> 0
+      | 0 when 0 < word_at m loop_round % 4 -> 0
+      | 0 -> wasi3_events (0, 1) |> take_events m
+      | 1 -> wasi3_events (seconds, nanos) |> take_events m
+      | _ -> wasi3_events (no_deadline, nanos) |> take_events m;
+    tell_loop_time m
+  )
+
+// All events that are there already come with the first one.
+let take_events : bytes -> u32 -> u32 :=
+  | m event -> match event with
+    | 0 -> 0
+    | _ -> (
+      let _ := wake_all m event (word_at m machine_loop_base);
+      wasi3_events (0, 0) |> take_events m
+    )
+
+let wake_all : bytes -> u32 -> u32 -> u32 :=
+  | m event request -> match request with
+    | 0 -> 0
+    | _ -> (
+      let _ := match block_word m request 6 = event with
+        | true  -> stop_waiting m request
+        | false -> 0;
+      wake_all m event (block_word m request 4)
+    )
+
+let stop_waiting : bytes -> u32 -> u32 :=
+  | m request -> (
+    let _ := set_word m loop_waits (word_at m loop_waits - 1);
+    block_put m request 6 0
+  )
+
+let driver_finish : bytes -> u32 -> (u32, u32, u32) :=
+  | m request -> match block_word m request 5 with
+    | 8 -> finish_net  m request
+    | _ -> finish_file m request
+
+// A call that nobody waits for any more ends, and the connection with it.
+let driver_cancel : bytes -> u32 -> u32 :=
+  | m request -> (
+    let kind   := block_word m request 5;
+    let number := block_word m request 7;
+    match kind with
+      | _ when kind < 4 -> cancel_file m request
+      | 8               -> 0
+      | 5 -> (
+        let _ := leave_event m request;
+        wasi3_forget (number, 2)
+      )
+      | _ -> match leave_event m request with
+        | true  -> wasi3_forget (number, what_waits kind)
+        | false -> 0
+  )
+
+let what_waits : u32 -> u32 :=
+  | kind -> match kind with
+    | 5 -> 2
+    | 7 -> 1
+    | _ -> 0
+
+// Whether the request was the last one that waits for its event.
+let leave_event : bytes -> u32 -> bool :=
+  | m request -> (
+    let event := block_word m request 6;
+    match event with
+      | 0 -> false
+      | _ -> (
+        let _ := stop_waiting m request;
+        is_alone m event (word_at m machine_loop_base)
+      )
+  )
+
+let is_alone : bytes -> u32 -> u32 -> bool :=
+  | m event request -> match request with
+    | 0 -> true
+    | _ when block_word m request 6 = event -> false
+    | _ -> block_word m request 4 |> is_alone m event
+
+// The address as a word, and whether the text and the port name one.
+let named_address : bytes -> u32 -> u32 -> (bool, u32) :=
+  | m host port -> (
+    let (start, length) := text_span m host;
+    let place := waiting_records 8;
+    let known := match port < 65536 with
+      | true  -> read_address m place 4 start (start + length) 0 0
+      | false -> false;
+    (known, word_at place 4)
+  )
+
+let host_open_port : bytes -> u32 -> u32 -> (u32, u32) :=
+  | m host port -> (
+    let (known, address) := named_address m host port;
+    match known with
+      | true  -> wasi3_listen (port, address) |> number_or_error
+      | false -> (1, 22)
+  )
+
+let number_or_error : u32 -> (u32, u32) :=
+  | answer -> match host_failed answer with
+    | true  -> (1, 0 - answer)
+    | false -> (0, answer)
+
+let host_read_port : bytes -> u32 -> (u32, u32) :=
+  | _ number -> wasi3_port number |> number_or_error
+
+let host_drop_peer : bytes -> u32 -> (u32, u32) :=
+  | _ number -> (
+    let _ := wasi3_hang_up number;
+    (0, 0)
+  )
+
+let begin_call : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m request host port -> (
+    let (known, address) := named_address m host port;
+    match known with
+      | false -> answer_net m request 1 22 0
+      | true  -> (
+        let number := wasi3_call (port, address);
+        match host_failed number with
+          | true  -> settle_net m request number
+          | false -> (
+            let _ := ask_later m request number 0;
+            call_again m request
+          )
+      )
+  )
+
+let call_again : bytes -> u32 -> u32 :=
+  | m request -> (
+    let answer := block_word m request 7 |> wasi3_called;
+    match nothing_yet answer with
+      | true  -> wait_ready m request
+      | false -> settle_net m request answer
+  )
+
+let take_caller : bytes -> u32 -> u32 :=
+  | m request -> (
+    let caller := block_word m request 7 |> wasi3_accept;
+    match nothing_yet caller with
+      | true  -> wait_ready m request
+      | false -> settle_net m request caller
+  )
+
+// If the event is there already, the request asks again at once.
+let wait_ready : bytes -> u32 -> u32 :=
+  | m request -> (
+    let what  := block_word m request 5 |> what_waits;
+    let event := wasi3_await (block_word m request 7, what);
+    match event with
+      | 0 -> match driver_ready m request with
+        | true  -> 1
+        | false -> 0
+      | _ -> (
+        let _ := set_word m loop_waits (word_at m loop_waits + 1);
+        let _ := block_put m request 6 event;
+        0
+      )
+  )
+
+let send_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m number at count -> wasi3_send (number, at, count, m)
+
+let receive_at : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m number at count -> wasi3_receive (number, at, count, m)

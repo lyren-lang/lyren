@@ -22,7 +22,8 @@ places.
 [tests/next/commands](../../tests/next/commands) for Preview 1, as components and for the
 host, and compares what they write and how they end. One of them does what
 [files.txt](../../tests/next/commands/files.txt) lists with files, for the host, for Preview 1
-and for WASI 0.3. It also bounds the sizes that
+and for WASI 0.3. Two more have [connections](../../lyren/build/wasm.md#connections), for the
+host and for WASI 0.3. It also bounds the sizes that
 [wasm.md](../../lyren/build/wasm.md#sizes) states. The
 [program](../../tests/compiler/coda/linux/bound/streams.lyr) that asks for slices of its
 streams does there what [bound.txt](../../tests/compiler/coda/linux/bound.txt) says for Linux

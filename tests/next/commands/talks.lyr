@@ -1,0 +1,231 @@
+// A server and its clients in one program, over TCP on this computer. Two clients talk at a
+// time. Then more bytes come than a connection holds. Somebody waits in vain for a caller and
+// somebody for bytes, and the port and the connection work after that. The last lines are
+// about ports that do not open. The times are so far apart as those of timers.lyr.
+let env.core.(
+  array.(vec),
+  effect.(diverge, fail, log, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(i64, u8, u32),
+  result.(err, ok, result),
+  task.(async, future, join, race),
+  text.(bytes, str, string),
+)
+let env.std.(
+  host.(io_error, reason),
+  io.(println),
+  net.tcp,
+  process.(sleep),
+  text,
+  time.(duration),
+  vec,
+)
+
+let main :=
+  | () -> (
+    said "two clients" (tcp.listen  "127.0.0.1"   0     meet);
+    said "many bytes"  (tcp.listen  "127.0.0.1"   0     flood);
+    said "no caller"   (tcp.listen  "127.0.0.1"   0     left);
+    said "no bytes"    (tcp.listen  "127.0.0.1"   0     hush);
+    said "no address"  (tcp.listen  "127.0.0.256" 0     number);
+    said "no port"     (tcp.connect "127.0.0.1"   65536 unused);
+    match tcp.listen "127.0.0.1" 0 again with
+      | err cause -> println (reason cause)
+      | ok port   -> said "left port" (tcp.connect "127.0.0.1" port unused)
+  )
+
+let unused : ref tcp.stream -> u32 :=
+  | _ -> 0
+
+let said : string -> result u32 io_error -> () / log :=
+  | what (ok  n)     -> println "${what}: ${n}"
+  | what (err cause) -> println "${what}: ${reason cause}"
+
+let again : ref tcp.listener -> u32 / log, net, state :=
+  | at -> (
+    let port := number at;
+    said "taken port" (tcp.listen "127.0.0.1" port number);
+    port
+  )
+
+let number : ref tcp.listener -> u32 / net :=
+  | at -> match tcp.port_of at with
+    | ok port -> port
+    | err _   -> 0
+
+let meet : ref tcp.listener -> u32 / alloc, async, diverge, fail oom, log, net, state :=
+  | at -> (
+    let port := number at;
+    let _    := (join (future (seats at), future (guests port))).await;
+    2
+  )
+
+let seats : ref tcp.listener -> () / alloc, async, diverge, fail oom, net, state :=
+  | at -> (
+    let _ := (join (future (tcp.accept at echo), future (tcp.accept at echo))).await;
+    ()
+  )
+
+// The client that calls first says something later than the other one.
+let guests : u32 -> () / alloc, async, diverge, fail oom, log, net, state :=
+  | port -> (
+    let _ := (join (future (ask port "later" 300), future (ask port "first" 1))).await;
+    ()
+  )
+
+let flood : ref tcp.listener -> u32 / alloc, async, diverge, fail oom, net, state :=
+  | at -> (
+    let port := number at;
+    let (came, _) := (join (future (tcp.accept at swallow), future (pour port))).await;
+    match came with
+      | ok n  -> n
+      | err _ -> 0
+  )
+
+// Nobody calls in time, and a call after that arrives.
+let left : ref tcp.listener -> u32 / alloc, async, diverge, fail oom, log, net, state :=
+  | at -> (
+    let port := number at;
+    let n    := (race (future (taken at), future (after 20))).await;
+    let _    := (join (future (taken at), future (ask port "" 0))).await;
+    n
+  )
+
+let hush : ref tcp.listener -> u32 / alloc, async, diverge, fail oom, log, net, state :=
+  | at -> (
+    let port := number at;
+    let (_, n) := (join (future (tcp.accept at slow), future (hasty port))).await;
+    n
+  )
+
+let after : i64 -> u32 / async :=
+  | milliseconds -> (
+    sleep (duration (nanoseconds := milliseconds * 1000000,));
+    20
+  )
+
+let taken : ref tcp.listener -> u32 / async, diverge, net, state :=
+  | at -> match tcp.accept at greet with
+    | ok n  -> n
+    | err _ -> 0
+
+let greet : ref tcp.stream -> u32 / async, diverge, net :=
+  | peer -> (
+    let _ := tcp.write peer (bytes "in time");
+    1
+  )
+
+// Send back what comes until the other end is done.
+let echo : ref tcp.stream -> u32 / alloc, async, diverge, fail oom, net, state :=
+  | peer -> (
+    let desk := arena 200;
+    let data := mut (vec.empty_in desk ());
+    echo_with peer data
+  )
+
+let echo_with :
+  ref tcp.stream -> mut (vec u8) -> u32 / alloc, async, diverge, fail oom, net, state :=
+  | peer data -> (
+    vec.truncate 0 data;
+    match tcp.read_into peer 100 data with
+      | ok n when 0 < n -> (
+        let _ := tcp.write peer (vec.view data);
+        echo_with peer data
+      )
+      | _               -> 0
+  )
+
+// The two clients say what they hear at times that are far apart.
+let ask :
+  u32 -> string -> i64 -> () / alloc, async, diverge, fail oom, log, net, state :=
+  | port text wait -> (
+    let heard := tcp.connect "127.0.0.1" port (
+      | (peer : ref tcp.stream) -> (
+        let _ := after wait;
+        let _ := tcp.write peer (string.view text |> str.bytes);
+        println (heard_from peer);
+        u32 0
+      )
+    );
+    match heard with
+      | ok _  -> ()
+      | err _ -> println "no connection"
+  )
+
+let heard_from :
+  ref tcp.stream -> string / alloc, async, diverge, fail oom, net, state :=
+  | peer -> (
+    let desk := arena 200;
+    let data := mut (vec.empty_in desk ());
+    let _    := tcp.read_into peer 100 data;
+    match str.from_utf8 (vec.view data) with
+      | ok text -> "${text}"
+      | err _   -> "no text"
+  )
+
+// This many bytes do not fit into a connection, so the sender waits for the reader and the
+// reader for the sender.
+let pour : u32 -> () / alloc, async, diverge, fail oom, net, state :=
+  | port -> (
+    let part := text.repeat 1000 "0123456789";
+    let _    := tcp.connect "127.0.0.1" port (
+      | (peer : ref tcp.stream) -> send_parts peer part 800
+    );
+    ()
+  )
+
+let send_parts : ref tcp.stream -> string -> u32 -> u32 / async, diverge, net :=
+  | _ _ 0 -> 0
+  | peer part n -> match tcp.write peer (string.view part |> str.bytes) with
+    | err _ -> n
+    | ok _  -> send_parts peer part (n - 1)
+
+let swallow : ref tcp.stream -> u32 / alloc, async, diverge, fail oom, net, state :=
+  | peer -> (
+    let desk := arena 200000;
+    let data := mut (vec.empty_in desk ());
+    let _    := after 20;
+    count peer data 0
+  )
+
+let count :
+  ref tcp.stream -> mut (vec u8) -> u32 ->
+    u32 / alloc, async, diverge, fail oom, net, state :=
+  | peer data n -> (
+    vec.truncate 0 data;
+    match tcp.read_into peer 65536 data with
+      | ok k when 0 < k -> count peer data (n + k)
+      | _               -> n
+  )
+
+// It says nothing for a while, so the other one gives up its first read.
+let slow : ref tcp.stream -> u32 / alloc, async, diverge, fail oom, net, state :=
+  | peer -> (
+    let _ := after 300;
+    let _ := tcp.write peer (bytes "late");
+    0
+  )
+
+let hasty : u32 -> u32 / alloc, async, diverge, fail oom, log, net, state :=
+  | port -> (
+    let heard := tcp.connect "127.0.0.1" port (
+      | (peer : ref tcp.stream) -> (
+        let n := (race (future (read_one peer), future (after 5))).await;
+        println (heard_from peer);
+        n
+      )
+    );
+    match heard with
+      | ok n  -> n
+      | err _ -> 0
+  )
+
+let read_one : ref tcp.stream -> u32 / alloc, async, diverge, fail oom, net, state :=
+  | peer -> (
+    let desk := arena 200;
+    let data := mut (vec.empty_in desk ());
+    match tcp.read_into peer 100 data with
+      | ok n  -> n
+      | err _ -> 0
+  )

@@ -34,7 +34,7 @@ Join [program.lyr](program.lyr), [program_machine.lyr](program_machine.lyr),
 [program_vecs.lyr](program_vecs.lyr),
 [program_host.lyr](program_host.lyr), [program_random.lyr](program_random.lyr),
 [program_loop.lyr](program_loop.lyr), [program_ring.lyr](program_ring.lyr),
-[program_net.lyr](program_net.lyr),
+[program_net.lyr](program_net.lyr), [program_talks.lyr](program_talks.lyr),
 [program_files.lyr](program_files.lyr), [program_tree.lyr](program_tree.lyr),
 `process.lyr`, `host_process.lyr`, `report_process.lyr`, `file_process.lyr`,
 `signal_process.lyr`, `poll_process.lyr`, `queue_process.lyr`, `ring_process.lyr`,
@@ -186,14 +186,15 @@ to `lyr`, in `workspace-tools`:
 | `next_run` | the evaluator, whose request `K` writes the [values at build time](../interpret/stages.md) into the image. It also names each [owner that lives on](../interpret/stages.md#owners-that-live-on) after its call. A unit without either needs no such step |
 | `next_collect`, `next_generate` | the collect filter and the generator |
 | `next_runtime` | the files that such a program joins, in front of what the generator wrote |
-| `next_wasi` | the same with [program_wasi.lyr](program_wasi.lyr) for the files of a [command of WASI](../build/wasm.md#files), from [wasi.files](wasi.files). It and the next two have [wasi_loop.lyr](wasi_loop.lyr) in the place of program_loop.lyr, program_ring.lyr and program_net.lyr |
+| `next_wasi` | the same with [program_wasi.lyr](program_wasi.lyr) for the files of a [command of WASI](../build/wasm.md#files), from [wasi.files](wasi.files). It and the next two have [wasi_loop.lyr](wasi_loop.lyr) in the place of program_loop.lyr, program_ring.lyr, program_net.lyr and program_talks.lyr |
 | `next_streams` | the same with [program_streams.lyr](program_streams.lyr) for a component of WASI without files, from [streams.files](streams.files) |
 | `next_wasi3` | the same with [program_wasi3.lyr](program_wasi3.lyr) for WASI 0.3, from [wasi3.files](wasi3.files) |
+| `next_times`, `next_talks` | one of them stands behind these three: what waits [for a time](wasi_times.lyr), from [times.files](times.files), or [for connections](turns.md#connections-in-a-command-of-wasi) as well, from [talks.files](talks.files) |
 | `next_floats` | the runtime of floating numbers, between the two if the program asks for it |
 | `next_workers` | what a program needs for [other workers](turns.md#tasks-on-other-workers), behind that one if the program asks for it |
 | `bind`, `link` | the [binder](../compiler/backends/native/process_entry.lyr) with the [wide limits](../bootstrap/c0/core/README.md#units-with-more-tokens) and the process linker |
 
-The six runtime texts have no comments and a mark in front of each declaration, so the
+The eight runtime texts have no comments and a mark in front of each declaration, so the
 binder reads on only in [those that the program
 uses](../build/native/README.md#a-library-in-front-of-a-unit). Nothing may stand in front
 of them or between them.

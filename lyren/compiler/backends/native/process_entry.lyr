@@ -80,6 +80,14 @@ let bind_next : bytes -> bytes -> u32 -> bytes -> u32 -> u32 :=
       bind_next b roots (slot + 1) rows (behind_word rows results)
     )
 
+// The same for imports that a unit needs not have. Those in front of them have to be there.
+let bind_beyond : bytes -> bytes -> bool -> u32 -> bytes -> u32 :=
+  | b roots wanted slot rows -> match wanted with
+    | false -> 0
+    | true  -> match slot * 4 < size roots with
+      | true  -> bind_from b roots slot rows
+      | false -> reject 26 slot
+
 // A product of numbers and of bytes, a digit for the type of each.
 let typed : bytes -> bytes -> u32 -> u32 :=
   | b digits i -> (
@@ -118,10 +126,10 @@ let bind_report : bytes -> bytes -> guest -> u32 :=
   )
 
 // A program for WASI waits for nothing but a time.
-let bind_poll : bytes -> bytes -> guest -> u32 :=
-  | b roots wasi -> bind_from b roots 35 (match wasi with
+let poll_of : guest -> bytes :=
+  | wasi -> match wasi with
     | of_none -> "host_poll 12 1"
-    | _       -> "wasi_wait 11 1")
+    | _       -> "wasi_wait 11 1"
 
 // Worker threads extend the report bindings, or those with the sockets. The marker
 // host_spawn selects all four signatures.
@@ -175,6 +183,18 @@ let bind_wasi3 : bytes -> bytes -> u32 :=
     bind_from b roots 41 "wasi3_end 11 1 wasi3_page 1 2"
   )
 
+// Connections of WASI 0.3 extend that table to LRPH. The marker wasi3_listen selects all
+// eleven, see lyren/generate/wasi3_net_calls.lyr.
+let bind_talks : bytes -> bytes -> u32 :=
+  | b roots -> (
+    let _ := bind_beyond b roots true 43 "wasi3_listen 11 1 wasi3_call 11 1";
+    let _ := bind_from b roots 45 "wasi3_called 1 1 wasi3_accept 1 1";
+    let _ := bind_from b roots 47 "wasi3_receive 1112 1 wasi3_send 1112 1";
+    let _ := bind_from b roots 49 "wasi3_port 1 1 wasi3_await 11 1";
+    let _ := bind_from b roots 51 "wasi3_forget 11 1 wasi3_events 11 1";
+    bind_from b roots 53 "wasi3_hang_up 1 1"
+  )
+
 // The calls below an open folder extend those with the sockets. The marker
 // host_open_below selects all three, which have one type.
 let bind_trees : bytes -> bytes -> u32 -> u32 :=
@@ -189,23 +209,15 @@ let host_roots : bool -> bool -> bool -> bool -> u32 :=
   | timing report threads files -> match timing with
     | false -> 64
     | true  -> match report with
-      | false -> 68 + file_roots files
+      | false -> 68 + extended files 48
       | true  -> match threads with
-        | true  -> 104 + file_roots files
-        | false -> 88 + file_roots files
+        | true  -> 104 + extended files 48
+        | false -> 88 + extended files 48
 
-let file_roots : bool -> u32 :=
-  | false -> 0
-  | true  -> 48
-
-// Signals, the wait, the queue, the rings and the sockets have one import each.
-let one_root : bool -> u32 :=
-  | false -> 0
-  | true  -> 4
-
-let tree_roots : bool -> u32 :=
-  | false -> 0
-  | true  -> 12
+let extended : bool -> u32 -> u32 :=
+  | wanted more -> match wanted with
+    | false -> 0
+    | true  -> more
 
 // A unit asks for more than 15 MiB with let host_memory := 256, a power of two from 16 to
 // 1024. The fourth byte of its image is the power of two in bytes then, see
@@ -464,10 +476,12 @@ let has_names : bool -> guest -> bool :=
     | of_none -> files
     | _       -> false
 
-// Four functions of WASI 0.3 stand behind the sockets.
-let more_roots : guest -> u32 :=
-  | wasi -> match wasi with
-    | of_wasi3 -> 16
+// Four functions of WASI 0.3 stand behind the sockets, and those for connections behind them.
+let more_roots : guest -> bool -> u32 :=
+  | wasi talks -> match wasi with
+    | of_wasi3 -> match talks with
+      | true  -> 60
+      | false -> 16
     | _        -> 0
 
 let table_of_files : guest -> bytes :=
@@ -496,9 +510,10 @@ let main : u32 -> u32 :=
     let sockets := declared b 10 "host_socket";
     let wide    := declared b 11 "host_memory";
     let trees   := has_trees b wasi;
-    let waits   := one_root polls + one_root queues + one_root rings;
-    let below   := tree_roots trees + more_roots wasi;
-    let last    := one_root signals + waits + one_root sockets + below;
+    let talks   := declared b 15 "wasi3_listen";
+    let waits   := extended polls 4 + extended queues 4 + extended rings 4;
+    let below   := extended trees 12 + more_roots wasi talks;
+    let last    := extended signals 4 + waits + extended sockets 4 + below;
     let roots   := match host with
       | true  -> alloc (host_roots timing report threads files + last)
       | false -> alloc 24;
@@ -531,41 +546,25 @@ let main : u32 -> u32 :=
         | 29                -> bind_files b roots 17
         | _ when 33 < slots -> bind_files b roots 22
         | _                 -> reject 26 17;
-    let _ := match signals with
-      | false -> 0
-      | true  -> match 34 < slots with
-        | true  -> bind_from b roots 34 "host_signal 11 1"
-        | false -> reject 26 34;
-    let _ := match polls with
-      | false -> 0
-      | true  -> match 35 < slots with
-        | true  -> bind_poll b roots wasi
-        | false -> reject 26 35;
-    let _ := match queues with
-      | false -> 0
-      | true  -> match 36 < slots with
-        | true  -> bind_from b roots 36 "host_queue 1112 1"
-        | false -> reject 26 36;
-    let _ := match rings with
-      | false -> 0
-      | true  -> match 37 < slots with
-        | true  -> bind_from b roots 37 "host_ring 1112 1"
-        | false -> reject 26 37;
-    let _ := match sockets with
-      | false -> 0
-      | true  -> match 38 < slots with
-        | true  -> bind_from b roots 38 "host_socket 11112 1"
-        | false -> reject 26 38;
+    let _ := bind_beyond b roots signals 34 "host_signal 11 1";
+    let _ := bind_beyond b roots polls 35 (poll_of wasi);
+    let _ := bind_beyond b roots queues  36 "host_queue 1112 1";
+    let _ := bind_beyond b roots rings   37 "host_ring 1112 1";
+    let _ := bind_beyond b roots sockets 38 "host_socket 11112 1";
     let _ := match trees with
       | false -> 0
       | true  -> match 41 < slots with
         | true  -> bind_trees b roots 39
         | false -> reject 26 39;
+    let _ := match talks with
+      | false -> 0
+      | true  -> bind_talks b roots;
     let _ := match wide with
       | false -> 0
       | true  -> widen b;
     let n   := shake b count roots slots;
     let tag := match slots with
+      | 54 -> "LRPH"
       | 46 -> "LRPE"
       | 43 -> "LRPG"
       | 42 -> "LRPD"

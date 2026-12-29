@@ -1,0 +1,79 @@
+// sends PATH reads a file while a caller waits for it, sends it over TCP on this computer and
+// says how many bytes arrived. The system refuses the port of a program without a network.
+let env.core.(
+  array.(vec),
+  effect.(diverge, fail, log, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u8, u32),
+  option.(none, some),
+  result.(err, ok, result),
+  task.(async, future, join),
+  text.(str, string),
+)
+let env.std.(
+  fs,
+  host.(argument, exit, failure, reason, success),
+  io.(println),
+  net.tcp, vec,
+)
+
+let take_text : ref string -> result string u32 / async, fs.read
+
+let main : () -> exit / alloc, async, diverge, fail oom, fs.read, io, log, net, state :=
+  | () -> match argument 0 with
+    | none -> failure 2
+    | some path -> match tcp.listen "127.0.0.1" 0 (| at -> given at path) with
+      | ok n -> (
+        println "${n} bytes";
+        success
+      )
+      | err cause -> (
+        println (reason cause);
+        failure 1
+      )
+
+let given :
+  ref tcp.listener -> ref string ->
+    u32 / alloc, async, diverge, fail oom, fs.read, net, state :=
+  | at path -> match tcp.port_of at with
+    | err _   -> 0
+    | ok port -> (
+      let (_, n) := (join (future (give at path), future (take port))).await;
+      n
+    )
+
+let give : ref tcp.listener -> ref string -> () / async, diverge, fs.read, net, state :=
+  | at path -> (
+    let _ := tcp.accept at (
+      | (peer : ref tcp.stream) -> match take_text path with
+        | err _   -> ()
+        | ok text -> (
+          let _ := tcp.write peer (string.view text |> str.bytes);
+          ()
+        )
+    );
+    ()
+  )
+
+let take : u32 -> u32 / alloc, async, diverge, fail oom, net, state :=
+  | port -> match tcp.connect "127.0.0.1" port count with
+    | ok n  -> n
+    | err _ -> 0
+
+let count : ref tcp.stream -> u32 / alloc, async, diverge, fail oom, net, state :=
+  | peer -> (
+    let desk := arena 9000;
+    let data := mut (vec.empty_in desk ());
+    more peer data 0
+  )
+
+let more :
+  ref tcp.stream -> mut (vec u8) -> u32 ->
+    u32 / alloc, async, diverge, fail oom, net, state :=
+  | peer data n -> (
+    vec.truncate 0 data;
+    match tcp.read_into peer 4000 data with
+      | ok k when 0 < k -> more peer data (n + k)
+      | _               -> n
+  )

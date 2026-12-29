@@ -67,7 +67,8 @@ filters. The other profiles for WebAssembly refuse such a target.
 | [Files](#files) | With `wasip1` and `wasip3`. `wasip2` refuses a program that uses them |
 | Time and random bytes | `now` of [`env.std.host`](../std/next/host.md) reads a clock of the host that never goes back, and `random_bytes_into` gives bytes that nobody can guess. All three profiles have them |
 | [Timers](#timers) | `sleep`, `join`, `race` and `spread` with all three profiles |
-| Connections, other programs, workers | Refused with a message, and no file is written |
+| [Connections](#connections) | With `wasip3`. `wasip1` and `wasip2` refuse a program that uses them |
+| Other programs, workers, channels | Refused with a message, and no file is written |
 | A program that does not end | Runs until its host stops it |
 
 A numbered scope that sends tasks to workers needs the host. An unnumbered
@@ -142,6 +143,29 @@ won
   other task runs meanwhile.
 - A program with a single [`sleep`](../../tests/next/commands/rest.lyr) has 6.0 KB for `wasip1`
   and 6.5 KB for both kinds of component.
+
+#### Connections
+
+[`env.std.net.tcp`](../std/next/tcp.md) works in a command of WASI 0.3, and with it the server
+of [`env.std.http`](../std/next/http.md). Tasks wait for callers, for bytes, for room to send
+and for a time beside each other, as on the host. [talks.lyr](../../tests/next/commands/talks.lyr)
+is a server with its clients in one program, and
+[sends.lyr](../../tests/next/commands/sends.lyr) sends a file:
+
+```text
+$ lyr build //app:sends --profile wasip3
+$ wasmtime run -S inherit-network --dir . .work/wasip3/app/sends.wasm app/pi.lyr
+777 bytes
+```
+
+- **The host gives the network.** Wasmtime does it with `-S inherit-network`. Without that
+  `listen` and `connect` fail with `denied`.
+- **Preview 1 cannot have them.** It has no function that opens a port or calls one, so
+  `wasip1` says that only `wasip3` has connections. WASI 0.2 has other interfaces for
+  them, which no component here uses yet.
+- **An address is one of IPv4,** as on the host. Nothing looks up a name.
+- Nothing runs while all tasks wait. `sends` has 34 KB as a component and 61 KB on the host,
+  and a server of `env.std.http` that counts its visitors 71 KB and 118.
 
 #### Sizes
 

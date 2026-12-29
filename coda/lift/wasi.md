@@ -103,3 +103,20 @@ The module imports what it calls from
 
 [wasi3_files.lyr](wasi3_files.lyr) has the rows. The program looks into these bytes itself, so
 the module needs no blocks for the records of WASI 0.3.
+
+### Connections with WASI 0.3
+
+A program with [connections](../../lyren/generate/turns.md#connections-in-a-command-of-wasi)
+has the table LRPH, with eleven more places behind those of LRPG. The module imports what it
+calls from [`wasi_sockets`](../component/README.md#connections-of-wasi-03):
+
+| Import | Function of `wasi_sockets` |
+| --- | --- |
+| 42 to 45, `wasi3_listen`, `wasi3_call`, `wasi3_called` and `wasi3_accept` | `tcp_listen`, `tcp_connect`, `tcp_connected` and `tcp_accept` |
+| 46 and 47, `wasi3_receive` and `wasi3_send` | `tcp_receive` and `tcp_send`, after a check of the range |
+| 48, `wasi3_port` | `tcp_port` |
+| 49 and 50, `wasi3_await` and `wasi3_forget` | `tcp_wait` and `tcp_forget` |
+| 51, `wasi3_events` | `tcp_next`, with the time as nanoseconds as for `wasi_wait`. The seconds 4294967295 are a time that never comes |
+| 52, `wasi3_hang_up` | `tcp_close` |
+
+These are rows of the same table.

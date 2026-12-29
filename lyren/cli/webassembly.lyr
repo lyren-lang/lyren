@@ -76,11 +76,15 @@ let wasm_input : wasm_form -> u32 -> [u32] :=
     let floats := floats_runtime 0;
     // The world is the only difference between the inputs of two components.
     let runtime := match form with
-      | command_module     -> [program_runtime 0, wasi_runtime 0, floats]
+      | command_module     ->
+        [program_runtime 0, wasi_runtime 0, times_runtime 0, floats]
       | preview2_component ->
-        [streams_runtime 0, wasi3_runtime 0, command_world 50, floats]
+        [streams_runtime 0, wasi3_runtime 0, times_runtime 0, command_world 50, floats]
       | preview3_component ->
-        [streams_runtime 0, wasi3_runtime 0, command_world 51, floats]
+        [
+          streams_runtime 0, wasi3_runtime 0, times_runtime 0, talks_runtime 0,
+          command_world 51, floats,
+        ]
       | other_system -> [floats];
     let texts := own_tools [source, ..runtime];
     named_tools coda (named_tools makers (named_tools checks texts))
@@ -119,39 +123,63 @@ let generated_wasm : wasm_form -> u32 -> bytes -> accepted -> u32 -> u32 :=
     let text  := generated files "next_generate" "P" input;
     match asks_workers text with
       | true  -> fatal 0 0 (append target (literal no_system))
-      | false -> match form with
-        | command_module -> command_of target text |> last_wasm form ""
-        | _ -> component_of form target text |> last_wasm form (wasm_line form)
+      | false -> (
+        let waits := tasks_runtime form text;
+        match form with
+          | command_module -> command_of form target waits text |> last_wasm form ""
+          | _ ->
+            component_of form target waits text |> last_wasm form (wasm_line form)
+      )
   )
+
+// How the tasks of the program wait. Only WASI 0.3 has connections here: Preview 1 cannot
+// open one.
+let tasks_runtime : wasm_form -> u32 -> u32 :=
+  | form text -> match form with
+    | preview3_component -> match asks_net text with
+      | true  -> talks_runtime 0
+      | false -> times_runtime 0
+    | _                  -> times_runtime 0
 
 // The files, the random bytes and the timers of a program ask for more of Preview 1 than the
 // streams, the arguments and the clock do, so only one that needs them gets the runtime with
 // files.
-let command_of : u32 -> u32 -> u32 :=
-  | target text -> match module_of (joined_runtime text) text with
-    | 0      -> module_with_files target (wasi_runtime 0) text
+let command_of : wasm_form -> u32 -> u32 -> u32 -> u32 :=
+  | form target waits text -> match module_of (joined_runtime text) text with
+    | 0      -> module_with_files form target (append (wasi_runtime 0) waits) text
     | module -> module
 
 // The streams, the clock, the timers and the random bytes are the same for both versions of a
 // component.
 // Only a program that needs files as well gets the other runtime, and WASI 0.2 has none.
-let component_of : wasm_form -> u32 -> u32 -> u32 :=
-  | form target text -> match streams_module text with
+let component_of : wasm_form -> u32 -> u32 -> u32 -> u32 :=
+  | form target waits text -> match streams_module waits text with
     | 0 -> (
-      let module := module_with_files target (wasi3_runtime 0) text;
+      let runtime := append (wasi3_runtime 0) waits;
+      let module  := module_with_files form target runtime text;
       match form with
         | preview2_component -> fatal 0 0 (append target (literal no_files))
         | _                  -> module
     )
     | module -> module
 
-let streams_module : u32 -> u32 :=
-  | text -> module_of (joined_behind (streams_runtime 0) text) text
+let streams_module : u32 -> u32 -> u32 :=
+  | waits text ->
+    module_of (joined_behind (append (streams_runtime 0) waits) text) text
 
-let module_with_files : u32 -> u32 -> u32 -> u32 :=
-  | target runtime text -> match module_of (joined_behind runtime text) text with
-    | 0      -> fatal 0 0 (append target (literal no_system))
+let module_with_files : wasm_form -> u32 -> u32 -> u32 -> u32 :=
+  | form target runtime text -> match module_of (joined_behind runtime text) text with
+    | 0      -> fatal 0 0 (append target (literal (unmet_need form text)))
     | module -> module
+
+// A text in the program can have the names that asks_net looks for. So this only explains a
+// program that is refused already.
+let unmet_need : wasm_form -> u32 -> bytes :=
+  | form text -> match form with
+    | preview3_component -> no_system
+    | _ -> match asks_net text with
+      | true  -> no_net
+      | false -> no_system
 
 // Return 0 for a program that asks for an operation of the host that a module does not
 // have, see ../../coda/lift/imports.lyr.
@@ -165,8 +193,10 @@ let module_of : u32 -> u32 -> u32 :=
 let no_files : bytes :=
   " needs files, which wasip1 and wasip3 have. wasip2 has none yet."
 
+let no_net : bytes := " needs connections, which only wasip3 has."
+
 let no_system : bytes :=
-  " needs connections, other programs or workers. WebAssembly has none yet."
+  " needs channels, other programs or workers. WebAssembly has none yet."
 
 // 0 for no module, and for one that a tool of Coda refuses.
 let short_wasm : wasm_form -> u32 -> u32 :=

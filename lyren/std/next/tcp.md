@@ -37,7 +37,8 @@ let answered :
 
 `listen`, `accept` and `connect` give what `body` gives, or the error that kept it from
 running. An address is four numbers as in `127.0.0.1`, for IPv4. Names of hosts and IPv6
-are missing. If nobody listens at a port, `connect` says `refused`.
+are missing. If nobody listens at a port, `connect` says `refused`. A `wasip3` profile builds
+these programs for [WebAssembly](../../build/wasm.md#connections), too.
 
 [echo.lyr](../../../tests/next/tcp/echo.lyr) is a server and its client in one program,
 as two tasks of a `join`. The server clears one vec for the next bytes, so its memory

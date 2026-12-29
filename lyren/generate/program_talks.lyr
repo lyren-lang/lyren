@@ -1,0 +1,150 @@
+// What a connection answers to a program of a user, the same for each driver of the event loop
+// that has any. A connection or a port is a number, a descriptor in program_net.lyr and a
+// handle of the host in wasi3_net.lyr. No call blocks: one that has no answer yet waits until
+// the system is ready for it.
+//
+// The answer to take_peer, call_peer and pour_peer comes when the task asks its request
+// for it, so nothing is taken for a task that was given up. Until then word 7 of the
+// request is the number of the connection and word 8 how much it wants. tell_peer gives
+// its octets at once, since a text can move while a task waits. If there is no room for
+// them, it waits for some and says that it has given none.
+//
+// The kinds are 4 for take_peer, 5 for call_peer, 7 for tell_peer and
+// 10 for pour_peer, whose word 9 is the vec. The task has that on loan while it waits,
+// so it stays, and only its buffer may move. A request that has its answer is of kind 8,
+// and its last three words are the answer.
+//
+// A driver brings these. The first ones give 1 if the request has its answer now and else 0,
+// after which it waits, and the last two give a count or an error below zero:
+//
+//   begin_call m request host port    calls a port, whose address is a text
+//   call_again m request              asks whether the connection stands
+//   take_caller m request             takes the next caller of a port
+//   wait_ready m request              waits until it is worth to ask again
+//   send_from m number at count       sends octets of the store
+//   receive_at m number at count      puts what comes there
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+// Octets to send go at once if there is room for them.
+let driver_net : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m request first second third -> match block_word m request 5 with
+      | 4  -> ask_later m request third 0
+      | 5  -> begin_call m request second third
+      | 6  -> ask_later m request second third
+      | 10 -> (
+        let _ := block_put m request 9 third;
+        ask_later m request first second
+      )
+      | _  -> (
+        let given := send_from m first second third;
+        match nothing_yet given with
+          | true  -> (
+            let _ := block_put m request 7 first;
+            wait_ready m request
+          )
+          | false -> settle_net m request given
+      )
+
+let nothing_yet : u32 -> bool :=
+  | answer -> match 0 - answer with
+    | 11 -> true
+    | 35 -> true
+    | _  -> false
+
+let ask_later : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m request socket count -> (
+    let _ := block_put m request 7 socket;
+    block_put m request 8 count
+  )
+
+let settle_net : bytes -> u32 -> u32 -> u32 :=
+  | m request answer -> match host_failed answer with
+    | true  -> answer_net m request 1 (0 - answer) 0
+    | false -> answer_net m request 0 answer 0
+
+let answer_net : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m request tag first second -> (
+    let _ := block_put m request 5 8;
+    let _ := block_put m request 7 tag;
+    let _ := block_put m request 8 first;
+    let _ := block_put m request 9 second;
+    1
+  )
+
+// Whether the request has its answer. The task takes that at once.
+let driver_ready : bytes -> u32 -> bool :=
+  | m request -> (
+    let ready := match block_word m request 5 with
+      | 4  -> take_caller m request
+      | 5  -> match call_again m request with
+        | 0 -> 0
+        | _ -> match block_word m request 5 with
+          | 5 -> settle_net m request (block_word m request 7)
+          | _ -> 1
+      | 7  -> answer_net m request 0 0 0
+      | 10 -> pour_octets m request
+      | _  -> 1;
+    ready = 1
+  )
+
+// What comes goes behind the bytes of the vec, straight from the system. 12 says that
+// its provider has no room for as many as the task wants. Who wants no octets has them at
+// once. The systems differ there: Linux waits until some have come, and macOS does not. At
+// most 64 KiB come at a time.
+let pour_octets : bytes -> u32 -> u32 :=
+  | m request -> (
+    let vec    := block_word m request 9;
+    let wanted := block_word m request 8;
+    let count  := match wanted < 65536 with
+      | true  -> wanted
+      | false -> 65536;
+    match true with
+      | _ when count = 0 -> answer_net m request 0 0  0
+      | _ when 0 < vec_reserve m vec 1 count -> answer_net m request 1 12 0
+      | _ -> (
+        let length := vec_length m vec;
+        let at     := block_start m (vec_buffer m vec) + length;
+        let given  := receive_at m (block_word m request 7) at count;
+        match true with
+          | _ when nothing_yet given -> wait_ready m request
+          | _ when host_failed given -> settle_net m request given
+          | _ -> (
+            let _ := block_put m vec 1 (length + given);
+            settle_net m request given
+          )
+      )
+  )
+
+let finish_net : bytes -> u32 -> (u32, u32, u32) :=
+  | m request ->
+    (block_word m request 7, block_word m request 8, block_word m request 9)
+
+// The numbers of an address, as 127.0.0.1, from the octet i to the end. No number has a
+// zero in front.
+let read_address : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | m place at i end value digits -> (
+    let c := match i < end with
+      | true  -> get (m, i)
+      | false -> 46;
+    match true with
+      | _ when c - 48 < 10 -> (
+        let next := value * 10 + c - 48;
+        match true with
+          | _ when 255 < next -> false
+          | _ when digits = 0 -> read_address m place at (i + 1) end next 1
+          | _ when value = 0  -> false
+          | _                 -> read_address m place at (i + 1) end next 1
+      )
+      | _ when digits = 0  -> false
+      | _ when 46 < c -> false
+      | _ when c < 46 -> false
+      | _ -> (
+        let _ := put (place, at, value);
+        match true with
+          | _ when at = 7  -> i = end
+          | _ when i < end -> read_address m place (at + 1) (i + 1) end 0 0
+          | _              -> false
+      )
+  )

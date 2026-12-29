@@ -583,7 +583,7 @@ to them:
 | `malformed image` | The letters in front stand in another order, the number behind `P` is not from 1 to 65536 or has no line feed, the header is wrong, a record is cut off or unknown, or a branch leaves the image |
 | `unsupported import N` | The program calls import N of the table of LRPE, for which the lifter has no blocks for [macOS](#on-macos), [Windows](#on-windows) or [WASI](#in-a-command-of-wasi). A worker of LRP5 has the number from 41 on that it has in LRPE. This is the first line |
 | `unsupported record N` | C0 does not write record N there, or the lifter does not follow it, such as the 1,025th word of a function on the stack, or the 129th where two ways meet. For N = 0 the first 246 records are not the ones that it knows |
-| `unsupported size` | More than 557,056 records, which C0 never writes, or 4,094 functions in the image, or [more than 4,096 names](#wire-v2) in the module, or a function with more than 4,000 joins, 4,095 blocks, 16,000 segments or 60,000 values. Also a table of more than 48 imports |
+| `unsupported size` | More than 557,056 records, which C0 never writes, or 4,094 functions in the image, or [more than 4,096 names](#wire-v2) in the module, or a function with more than 4,000 joins, 4,095 blocks, 16,000 segments or 60,000 values. Also a table of more than 56 imports |
 
 Each of these is the last line, and the tool ends with status 1. No part of a module
 stands before it.
@@ -601,7 +601,7 @@ stands before it.
 | [windows.lyr](windows.lyr) | How a program reads and writes on [Windows](#on-windows), and the reasons for a failure |
 | [waits.lyr](waits.lyr), [sockets.lyr](sockets.lyr) | The imports that wait, and the one for sockets |
 | [wasi_files.lyr](wasi_files.lyr) | The functions of WASI Preview 1 for [files](wasi.md#files) |
-| [wasi3_files.lyr](wasi3_files.lyr) | Those for files [with WASI 0.3](wasi.md#files-with-wasi-03) |
+| [wasi3_files.lyr](wasi3_files.lyr) | Those [with WASI 0.3](wasi.md#files-with-wasi-03), and those for [connections](wasi.md#connections-with-wasi-03) |
 | [workers.lyr](workers.lyr) | Those of [workers](#workers), and the tests in front of the others |
 | [runtime.lyr](runtime.lyr) | The 246 records of C0 and what a call of each routine costs |
 | [functions.lyr](functions.lyr) | Finds the functions, their inputs and their results |

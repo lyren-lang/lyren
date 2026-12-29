@@ -333,7 +333,8 @@ The drivers choose when to advance the clock.
 | Driver | Where | How it waits |
 | --- | --- | --- |
 | [program_loop.lyr](program_loop.lyr) | A program of a user | It sleeps in the system until a descriptor is ready or the monotonic clock reaches the deadline: in `epoll_wait` on Linux, see [queue_process.lyr](../compiler/backends/native/queue_process.lyr), and elsewhere in `poll`, see [poll_process.lyr](../compiler/backends/native/poll_process.lyr) |
-| [wasi_loop.lyr](wasi_loop.lyr) | A [command of WASI](../build/wasm.md#timers) | It sleeps in the host until the monotonic clock reaches the deadline. A file is always ready there, so no task waits for anything else |
+| [wasi_times.lyr](wasi_times.lyr) | A [command of WASI](../build/wasm.md#timers) | It sleeps in the host until the monotonic clock reaches the deadline. A file is always ready there, so no task waits for anything else |
+| [wasi3_net.lyr](wasi3_net.lyr) | One of WASI 0.3 with [connections](#connections-in-a-command-of-wasi) | It sleeps in the host until something happens on a connection or the clock reaches the deadline |
 | [runtime_trace.lyr](runtime_trace.lyr) | A test, as in the evaluator | Its clock is a number, which moves to the deadline at once. A program or a file has the answer of the recorded run when it is submitted |
 | [runtime_rest.lyr](runtime_rest.lyr) | [Wasm poll](../build/web/poll.md) | The program [rests](#a-program-that-rests) until the host calls it again |
 | [runtime_poll.lyr](runtime_poll.lyr) | Wasm poll with host imports, workers or a unit that Coda refuses | It returns a ticket and advances to the next deadline or by the [time spent waiting for a reply](../build/web/promises.md#timed-replies) |
@@ -443,8 +444,27 @@ turn of the task and lets the system write there, so what comes is not copied an
 stays. A vec that grows copies the bytes that it had.
 A recorded run makes the room when the task asks, and puts the bytes there once it goes on.
 
-This way waits alike with `epoll` and `poll`. A driver that hands accept, read and write
+[program_talks.lyr](program_talks.lyr) has what does not depend on the system: which answer a
+request gets, and when it has to wait. This way waits alike with `epoll` and `poll`. A driver that hands accept, read and write
 to io_uring can take its place, since the requests stay the same.
+
+### Connections in a command of WASI
+
+[wasi3_net.lyr](wasi3_net.lyr) stands in the place of program_net.lyr for a component of WASI
+0.3, and program_talks.lyr is the same. A connection is a handle of the host there, and
+[wasi3_net_calls.lyr](wasi3_net_calls.lyr) has the functions for it, which the component
+[makes from the streams of WASI](../../coda/component/README.md#connections-of-wasi-03).
+
+A request that has no answer yet asks for the number of an event and keeps it in the word for
+what the driver waits for. Every task that waits for the same thing of one connection has the
+same number. When the host names it, the driver clears the word of all of them, and each one
+tries again at its turn. If a request is given up, the wait of the host ends with the last
+one that has its number. A call that nobody waits for any more closes its connection.
+
+[webassembly.lyr](../cli/webassembly.lyr) puts this text behind the runtime only if the
+program names `driver_net` or `host_open_port`. A text in it can do that, too, and it costs
+such a program a few bytes. Any other command gets [wasi_times.lyr](wasi_times.lyr). [wasi_loop.lyr](wasi_loop.lyr) has
+what both share: files, and other programs, which WASI does not have.
 
 ## Tasks on other workers
 
