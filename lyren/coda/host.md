@@ -20,10 +20,11 @@ the calls is that of the source, because no pass of Coda moves or drops a call o
 a `write` or a `send`.
 
 The host stands behind `main` alone. In Library and World mode a row with `io` stays
-`unsupported effects`, as does one with `fs.read`, `fs.write`, `process`, `clock`, `random`,
-`net` or an operation of the program in every mode. Any other operation with `io` is an
-`unsupported expression` at its declaration, and so is `pour_input` unless the program is a
-[command](command.md#input). An operation that a handler of the program answers is one too.
+`unsupported effects`, as does one with `process`, `net` or an operation of the program in
+every mode. `fs.read`, `fs.write`, `clock` and `random` need a [command](files.md). Any
+other operation with `io` is an `unsupported expression` at its declaration, and so is
+`pour_input` unless the program is a [command](command.md#input). An operation that a
+handler of the program answers is one too.
 
 ## Who writes what waits
 
@@ -70,8 +71,8 @@ that asks again takes no room, and no text of an argument ever goes back.
 | The 128 pages are full | `Not completed: the text space is full`, status 3. Linux passes 6 MiB at most and macOS 1 MiB, so this does not happen there |
 
 The lowerers for the six Linux processors and for macOS have these services and `send`, and
-so has `compile_wasi`. All others answer `unsupported imports` for arguments, also
-`compile_component`.
+so have `compile_wasi` and `compile_component`. All others answer `unsupported imports` for
+arguments.
 
 ## In a command of WASI
 

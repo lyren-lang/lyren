@@ -2,10 +2,11 @@
 
 [`next_coda`](README.md)
 
-An `I` behind the `P` of a request asks for a program whose host is WASI. Then
-[compile_wasi](../../coda/graph/webassembly.md) with the line `front` makes a module of WASI
-Preview 1 from it. The source is the same as for a processor, and so is what it prints. The
-module is not: there a runtime waits in each file, and here each byte goes over a network.
+An `I` behind the `P` of a request asks for a program whose host is WASI, and a `J` for one
+in a [component](files.md#a-component). Then [compile_wasi](../../coda/graph/webassembly.md)
+with the line `front` makes a module of WASI Preview 1 from it. The source is the same as
+for a processor, and so is what it prints. The module is not: there a runtime waits in each
+file, and here each byte goes over a network.
 
 ## Where things stand
 
@@ -72,6 +73,8 @@ bytes in the module.
 [reach](../../coda/graph/imports.md) into the memory, since the host writes there. Each error is
 `5` here, for a command keeps no table of the numbers of its host.
 
+[files.md](files.md) has the files, the time and the random bytes.
+
 ## Functions that can fail
 
 No value is a function that can fail, since a reference in Coda has one list of results. Such a
@@ -86,8 +89,8 @@ A form without a lowering is `unsupported` with its place, as elsewhere, and the
 compiler that could take over. So this list matters more here than for a program of a
 processor:
 
-- `fs`, `process`, `clock`, `random` and `net`, whose effects a command does not have, and
-  handlers that the program writes for its own effects.
+- `process` and `net`, whose effects a command does not have, files in a
+  [component](files.md#a-component), and handlers that the program writes for its own effects.
 - A closure that owns something, and a lambda that captures the name of a [function that can
   fail](#functions-that-can-fail).
 - `div` and `rem` of `i128`, and the checked operations of `u128` and `i128`.

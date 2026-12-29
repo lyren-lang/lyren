@@ -114,10 +114,11 @@ read note.txt -: hello
   follows a link that it was told not to follow. Another program that puts a link there
   between the two calls is safe only from a host that keeps to that.
 
-A program without files stays as short as before, also if it asks for the time or for random
-bytes. One that writes a file and reads it again
-has about 6 KB for `wasip1` and 11 KB for `wasip3`, whose component says each type of the
-interface that it uses.
+A module has only the parts of this that its program calls. With `wasip1`, where
+[`next_coda`](../coda/files.md) lowers them, a program that shows the time has 422 bytes, one
+that writes a file and reads it again 3,146, and the one above, which does everything, 13,672.
+With `wasip3` files go through the generator, and the component says each type of the interface
+that it uses. So the second one has 12,487 bytes there.
 
 #### Timers
 

@@ -1,0 +1,89 @@
+// The time and the random bytes of a command. A module of Preview 1 imports
+// `clock_time_get` and `random_get`, which write to the memory. A component has a function
+// for each number instead, see "Time and random bits" in ../../coda/component/README.md. It
+// has no function for files here, so a program that needs those is refused.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let figure_component := 2
+
+// Tell the lowering that the command is for a component.
+let figure_begin : bytes -> bytes -> u32 :=
+  | o f -> match host_on_component o with
+    | true  -> store_word f fr_files_off figure_component
+    | false -> 0
+
+// The module and the name of an import that only a component has.
+let figure_import : u32 -> (bytes, bytes) :=
+  | id -> match id with
+    | 81 -> ("wasi_clocks", "monotonic_clock_now")
+    | _  -> ("wasi_random", "get_random_u64")
+
+// The nanoseconds of a clock that never goes back. In Preview 1 it has the number 1, and the
+// host puts the time at 0.
+let lower_time : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg at -> (
+    let _ := lower_expr b e f arg false;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let whole := match in_component f with
+          | true  -> emit_rt_call_n e f file_time 0 0 1 at
+          | false -> (
+            let zero := emit_const32 e f 0 at;
+            let vl   := ir_vlist_push e f (emit_const32 e f 1 at) at;
+            let _    := ir_vlist_push e f (emit_const64 e f 0 0 at) at;
+            let _    := ir_vlist_push e f zero at;
+            let _    := emit_rt_call_n e f file_time vl 3 1 at;
+            emit_load64 e f zero at
+          );
+        let (seconds, rest) := file_seconds e f whole at;
+        coda_two_i32 e f (emit_unary e f op_wrap seconds at) rest at
+      )
+  )
+
+let in_component : bytes -> bool :=
+  | f -> load_word f fr_files_off = figure_component
+
+// Fill a range with random bytes. The answer is the number of an error or 0.
+let figure_drawn : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f place count at -> match in_component f with
+    | true  -> emit_rt_call_n e f rt_drawn (command_pair e f place count) 2 1 at
+    | false -> (
+      let range := command_pair e f place count;
+      file_reason_of e f (emit_rt_call_n e f file_random range 2 1 at) at
+    )
+
+// rt_drawn: each call of the host gives eight bytes, and the last ones go byte by byte.
+let figures_emit_drawn : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let from  := ir_begin_words e f 2 1;
+    let words := ir_new_i32_block e f 2;
+    let more  := ir_new_block e f 0 0 0;
+    let whole := ir_new_block e f 0 0 0;
+    let start := ir_vlist_push e f from 0;
+    let _     := ir_vlist_push e f (from + 1) 0;
+    let _     := ir_end_jump f words start 2;
+    let _     := ir_enter_block     f words;
+    let place := ir_blk_args_vstart f words;
+    let left  := place + 1;
+    let none  := ir_new_block e f 0 0 0;
+    let _     := host_when e f left more none;
+    let _     := ir_enter_block f none;
+    let _     := host_return e f (emit_const32 e f 0 0);
+    let _     := ir_enter_block f more;
+    let bits  := emit_rt_call_n e f file_random 0 0 1 0;
+    let bytes := ir_new_block e f 0 0 0;
+    let seven := emit_const32 e f 7 0;
+    let _     := host_when e f (emit_binary e f op_lt_u seven left 0) whole bytes;
+    let _     := ir_enter_block f whole;
+    let _     := emit_store64 e f place bits 0;
+    let eight := file_plus e f left 4294967288;
+    let _     := ir_end_jump f words (command_pair e f (file_plus e f place 8) eight) 2;
+    let _     := ir_enter_block f bytes;
+    let _     := emit_store8 e f place (emit_unary e f op_wrap bits 0) 0;
+    let one   := file_plus e f left 4294967295;
+    let _     := ir_end_jump f words (command_pair e f (file_plus e f place 1) one) 2;
+    file_print b e o f rt_drawn
+  )

@@ -1,0 +1,65 @@
+// `with defer (close_file number) body` in a command: the file is open while the body runs,
+// and each end of the body closes it.
+//
+// The parse filter writes two attempts for a defer, see lyren/elaborate/cleanups.lyr. The
+// checker gives them no types if the work is such a call on a name, see kept_work.lyr there,
+// since the body may then fail as its caller says, also in a way that only a letter of its
+// row stands for. So the file is an entry among the owners of drops.lyr here, and nothing is
+// caught. A call of the body is no tail call.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The scope with the body if a sequence stands for such a defer, or 0.
+let kept_scope : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e f sequence -> (
+    let binding := first_child b sequence;
+    let scope   := protected_rest b binding;
+    match true with
+      | _ when opposite (is_command f) -> 0
+      | _ when scope = 0               -> 0
+      | _ when 0 < coda_node_type b e scope          -> 0
+      | _ when closes_file b e (kept_call b binding) -> scope
+      | _                                            -> 0
+  )
+
+let kept_call : bytes -> u32 -> u32 :=
+  | b binding ->
+    unwrapped b (first_child b (first_child b (deferred_group b binding)))
+
+// Whether a call is `close_file` on a name.
+let closes_file : bytes -> bytes -> u32 -> bool :=
+  | b e call -> match closing_head b call with
+    | 0    -> false
+    | head -> match marked_meaning e head with
+      | means_declared index -> word_code b (request_head b e index) = 198
+      | means_local _        -> false
+      | means_prelude        -> false
+      | means_nothing        -> false
+
+let lower_kept_file :
+  bytes -> bytes -> bytes -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
+  | b e f sequence scope tail at -> (
+    let call  := kept_call b (first_child b sequence);
+    let file  := lower_scalar b e f (next_sibling b (first_child b call)) at;
+    let entry := dr_push_raw e f dr_kind_file 0 0 file 0 at;
+    let body  := scope_body_of b scope;
+    let res   := lower_expr b e f body false;
+    match elaborate_failed e with
+      | true  -> (0, 0)
+      | false -> (
+        let ended := ir_blk_ended f (ir_cur_blk f);
+        let _     := match ended with
+          | true  -> 0
+          | false -> kept_close e f file at;
+        let _ := dr_disarm_entry f entry;
+        match ended with
+          | true  -> (0, 0)
+          | false -> finish_tail e f res tail
+      )
+  )
+
+// Nobody asks for the error of this.
+let kept_close : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f file at ->
+    emit_rt_call_n e f file_close (ir_vlist_push e f file at) 1 1 at

@@ -1,0 +1,326 @@
+// What a command of WASI does with folders and with two files at once, see files.lyr.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let folders_emit_parts : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let _ := match host_is_needed o rt_drop_tree with
+      | true  -> folders_emit_tree b e o f
+      | false -> 0;
+    let _ := match host_is_needed o rt_drop_below with
+      | true  -> folders_emit_below b e o f
+      | false -> 0;
+    let _ := match host_is_needed o rt_copy_file with
+      | true  -> folders_emit_copy b e o f
+      | false -> 0;
+    match host_is_needed o rt_names with
+      | true  -> folders_emit_names b e o f
+      | false -> 0
+  )
+
+// A record of the host has the number of the next one in 8 bytes, 8 that nobody reads here,
+// the length of the name in 4, the kind and 3 for nothing, and then the name.
+let entry_length := 16
+
+let entry_kind   := 20
+
+let entry_name   := 24
+
+// rt_names(path) -> i32: what a folder holds, as one text. For each name it has a letter for
+// the kind, the name and a zero. The host puts its records where the heap has never been, and
+// each of them is longer than its part of the text. So the text grows at the same place.
+let folders_emit_names : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let path := ir_begin_words e f 1 1;
+    let file := file_opened e f path way_to_read true;
+    let from := file_plus e f (file_fresh e o f) 4;
+    let (error, stop) := folder_read e o f file from;
+    let _    := file_close_now e f file;
+    let lost := ir_new_block e f 0 0 0;
+    let good := ir_new_block e f 0 0 0;
+    let fits := ir_new_block e f 0 0 0;
+    let full := ir_new_block e f 0 0 0;
+    let loop := ir_new_i32_block e f 2;
+    let some := ir_new_block e f 0 0 0;
+    let last := ir_new_block e f 0 0 0;
+    let keep := ir_new_block e f 0 0 0;
+    let _    := host_when e f error lost good;
+    let _    := ir_enter_block f lost;
+    let _    := host_return e f
+      (file_minus e f (file_other_kind e f error (emit_const32 e f 20 0)));
+    let _    := ir_enter_block f good;
+    let ends := emit_binary e f op_eq stop (file_heap_end e o f) 0;
+    let _    := host_when e f ends full fits;
+    let _    := ir_enter_block f full;
+    let _    := file_end_full e f;
+    let _    := ir_enter_block f fits;
+    let _    := ir_end_jump f loop (command_pair e f from from) 2;
+    let _    := ir_enter_block     f loop;
+    let at   := ir_blk_args_vstart f loop;
+    let to   := at + 1;
+    let _    := host_when e f (emit_binary e f op_eq at stop 0) last some;
+    let _    := ir_enter_block f some;
+    let long := emit_load32 e f (file_plus e f at entry_length) 0;
+    let kind := emit_load8  e f (file_plus e f at entry_kind)   0;
+    let name := file_plus e f at entry_name;
+    let next := emit_binary e f op_add name long 0;
+    let _    := folder_pass_dots e f name long loop (command_pair e f next to) 2 keep;
+    let _    := ir_enter_block f keep;
+    let _    := emit_store8 e f to (folder_letter e f kind) 0;
+    let mine := file_plus e f to 1;
+    let _    := emit_copy   e f mine   name long 0;
+    let end  := emit_binary e f op_add mine long 0;
+    let _    := emit_store8 e f end (emit_const32 e f 0 0) 0;
+    let _    := ir_end_jump f loop (command_pair e f next (file_plus e f end 1)) 2;
+    let _    := ir_enter_block f last;
+    let _    := ir_end_tail f (rt_fn_base + rt_text_made) (command_pair e f from to) 2;
+    let _    := host_needs_part f rt_text_made;
+    file_print b e o f rt_names
+  )
+
+// Read all records of an open folder to a place, with the rest of the heap as their room.
+// The values are the number of an error and the end of the records. That is the end of the
+// heap if they have too little room.
+let folder_read : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | e o f file from -> (
+    let told  := emit_const32 e f file_told_at 0;
+    let room  := emit_binary e f op_sub (file_heap_end e o f) from 0;
+    let vl    := ir_vlist_push e f file 0;
+    let _     := ir_vlist_push e f from 0;
+    let _     := ir_vlist_push e f room 0;
+    let _     := ir_vlist_push e f (emit_const64 e f 0 0 0) 0;
+    let _     := ir_vlist_push e f told 0;
+    let error := emit_rt_call_n e f file_entries vl 5 1 0;
+    (error, emit_binary e f op_add from (emit_load32 e f told 0) 0)
+  )
+
+// f for a file, d for a folder, l for a link, o for anything else and ? if the host does not
+// say, from the kinds 0 to 7 of WASI.
+let folder_letter : bytes -> bytes -> u32 -> u32 :=
+  | e f kind -> (
+    let at    := data_intern_bytes e f "?oodfool" 0 8 0;
+    let table := emit_const32 e f at 0;
+    let one   := emit_binary e f op_and kind (emit_const32 e f 7 0) 0;
+    emit_load8 e f (emit_binary e f op_add table one 0) 0
+  )
+
+// Go on with `next` in `loop` if a name is . or .., which every folder has.
+let folder_pass_dots :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f name long loop next count keep -> (
+    let short := ir_new_block e f 0 0 0;
+    let two   := ir_new_block e f 0 0 0;
+    let dot   := emit_const32 e f 46 0;
+    let one   := emit_const32 e f 1  0;
+    let few   := emit_binary e f op_lt_u long (emit_const32 e f 3 0) 0;
+    let first := emit_binary e f op_eq (emit_load8 e f name 0) dot 0;
+    let _     := host_when e f (emit_binary e f op_and few first 0) short keep;
+    let _     := ir_enter_block f short;
+    let _     := ir_end_test e f (emit_binary e f op_eq long one 0) loop next count
+      two 0 0;
+    let _      := ir_enter_block f two;
+    let second := emit_load8 e f (emit_binary e f op_add name one 0) 0;
+    ir_end_test e f (emit_binary e f op_eq second dot 0) loop next count keep 0 0
+  )
+
+let folder_piece := 65536
+
+// rt_copy_file(from, to) -> i32: copy what a file holds. The pieces lie at the end of the
+// heap for a while, so a file of any size takes no room.
+let folders_emit_copy : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let from := ir_begin_words e f 2 1;
+    let file := file_opened e f from way_to_read false;
+    let last := ir_new_i32_block e f 1;
+    let good := ir_new_block e f 0 0 0;
+    let full := ir_new_block e f 0 0 0;
+    let loop := ir_new_block e f 0 0 0;
+    let some := ir_new_block e f 0 0 0;
+    let done := ir_new_i32_block e f 1;
+    let vl   := ir_vlist_push e f (from + 1) 0;
+    let more := file_push_way e f way_to_fill 0;
+    let to   := emit_rt_call_n e f rt_open vl (1 + more) 1 0;
+    let _    := ir_end_test e f (file_below_zero e f to)
+      last (ir_vlist_push e f (file_minus e f to) 0) 1 good 0 0;
+    let _     := ir_enter_block f good;
+    let piece := emit_const32 e f folder_piece 0;
+    let at    := emit_const32 e f (load_word o out_hend_off - folder_piece) 0;
+    let used  := emit_binary e f op_lt_u at (file_fresh e o f) 0;
+    let _     := host_when e f used full loop;
+    let _     := ir_enter_block f full;
+    let _     := file_end_full e f;
+    let _     := ir_enter_block f loop;
+    let came  := file_next e f file at piece;
+    let zero  := emit_const32 e f 0 0;
+    let _     := ir_end_test e f (emit_binary e f op_lt_s zero came 0) some 0 0
+      done (ir_vlist_push e f (file_minus e f came) 0) 1;
+    let _     := ir_enter_block f some;
+    let given := ir_vlist_push e f to   0;
+    let _     := ir_vlist_push e f at   0;
+    let _     := ir_vlist_push e f came 0;
+    let lost  := emit_rt_call_n e f rt_store given 3 1 0;
+    let _     := ir_end_test e f lost done (ir_vlist_push e f lost 0) 1 loop 0 0;
+    let _     := ir_enter_block     f done;
+    let cause := ir_blk_args_vstart f done;
+    let ended := file_reason_of e f (file_close_now e f to) 0;
+    let whole := host_either e f cause cause ended;
+    let _     := ir_end_jump f last (ir_vlist_push e f whole 0) 1;
+    let _     := ir_enter_block f last;
+    let _     := file_close_now e f file;
+    let _     := host_return e f (ir_blk_args_vstart f last);
+    file_print b e o f rt_copy_file
+  )
+
+// rt_drop_tree(path) -> i32: remove a folder and all that is in it.
+let folders_emit_tree : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let path := ir_begin_words e f 1 1;
+    let vl   := file_push_place e f path 0;
+    let _    := ir_vlist_push e f (file_fresh e o f) 0;
+    let _    := ir_end_tail f (rt_fn_base + rt_drop_below) vl 4;
+    let _    := host_needs_part f rt_drop_below;
+    file_print b e o f rt_drop_tree
+  )
+
+// What the names in a folder may be asked for: opening, facts and both ways of removing, and
+// to list them.
+let folder_rights := 100950016
+
+// rt_drop_below(above, name, count, free) -> i32: the same for a folder in one that is open.
+// It is opened below that, never through a link, so another program can move folders and put
+// links in their places meanwhile. Still nothing behind a link is touched. The WASI of
+// Node.js follows a link whatever `path_open` asks for, so what the name stands for is looked
+// at first. The names wait from `free` on.
+let folders_emit_below : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let above := ir_begin_words e f 4 1;
+    let lost  := ir_new_i32_block e f 1;
+    let begin := ir_new_block e f 0 0 0;
+    let _     := folder_look e f above lost begin;
+    let _     := ir_enter_block f begin;
+    let file  := folder_opened e f above lost;
+    let ended := ir_new_i32_block e f 1;
+    let (error, stop) := folder_read e o f file (above + 3);
+    let read   := ir_new_block e f 0 0 0;
+    let fault  := ir_vlist_push e f (file_reason_of e f error 0) 0;
+    let _      := ir_end_test e f error ended fault 1 read 0 0;
+    let _      := ir_enter_block f read;
+    let _      := folder_drop_entries e o f file (above + 3) stop ended;
+    let _      := ir_enter_block     f ended;
+    let cause  := ir_blk_args_vstart f ended;
+    let _      := file_close_now e f file;
+    let last   := ir_new_block e f 0 0 0;
+    let failed := ir_new_block e f 0 0 0;
+    let _      := host_when e f cause failed last;
+    let _      := ir_enter_block f failed;
+    let _      := host_return e f cause;
+    let _      := ir_enter_block f last;
+    let own    := ir_vlist_start f;
+    let _      := ir_vlist_push_seq e f above 3 0;
+    let answer := emit_rt_call_n e f file_drop_folder own 3 1 0;
+    let _      := ir_end_jump f lost (ir_vlist_push e f answer 0) 1;
+    let _      := ir_enter_block f lost;
+    let _      := host_return e f (file_reason_of e f (ir_blk_args_vstart f lost) 0);
+    file_print b e o f rt_drop_below
+  )
+
+// Go to `begin` if the name stands for a folder, and else to `lost` with an error of WASI.
+let folder_look : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f above lost begin -> (
+    let vl     := ir_vlist_push e f above 0;
+    let _      := ir_vlist_push e f (emit_const32 e f 0 0) 0;
+    let _      := ir_vlist_push_seq e f (above + 1) 2 0;
+    let _      := ir_vlist_push e f (emit_const32 e f file_record 0) 0;
+    let there  := ir_new_block e f 0 0 0;
+    let gone   := emit_rt_call_n e f file_facts vl 5 1 0;
+    let _      := ir_end_test e f gone lost (ir_vlist_push e f gone 0) 1 there 0 0;
+    let _      := ir_enter_block f there;
+    let kind   := emit_load8 e f (emit_const32 e f (file_record + 16) 0) 0;
+    let folder := emit_binary e f op_eq kind (emit_const32 e f 3 0) 0;
+    let other  := ir_vlist_push e f (emit_const32 e f 54 0) 0;
+    ir_end_test e f folder begin 0 0 lost other 1
+  )
+
+// Open it and go on, or go to `lost`.
+let folder_opened : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f above lost -> (
+    let zero   := emit_const32 e f 0 0;
+    let told   := emit_const32 e f file_told_at 0;
+    let rights := emit_const64 e f folder_rights 0 0;
+    let vl     := ir_vlist_push e f above 0;
+    let _      := ir_vlist_push e f zero  0;
+    let _      := ir_vlist_push_seq e f (above + 1) 2 0;
+    let _      := ir_vlist_push e f (emit_const32 e f 2 0) 0;
+    let _      := ir_vlist_push e f rights 0;
+    let _      := ir_vlist_push e f rights 0;
+    let _      := ir_vlist_push e f zero   0;
+    let _      := ir_vlist_push e f told   0;
+    let shut   := emit_rt_call_n e f file_open vl 9 1 0;
+    let good   := ir_new_block e f 0 0 0;
+    let _      := ir_end_test e f shut lost (ir_vlist_push e f shut 0) 1 good 0 0;
+    let _      := ir_enter_block f good;
+    emit_load32 e f told 0
+  )
+
+// Remove what each record names and go to `ended` with 0 or the number of an error. What
+// has gone in the meantime needs no removal.
+let folder_drop_entries :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e o f file free stop ended -> (
+    let loop := ir_new_i32_block e f 1;
+    let fits := ir_new_block e f 0 0 0;
+    let some := ir_new_block e f 0 0 0;
+    let keep := ir_new_block e f 0 0 0;
+    let bad  := ir_new_block e f 0 0 0;
+    let full := ir_vlist_push e f (emit_const32 e f 12 0) 0;
+    let done := ir_vlist_push e f (emit_const32 e f 0  0) 0;
+    let ends := emit_binary e f op_eq stop (file_heap_end e o f) 0;
+    let _    := ir_end_test e f ends ended full 1 fits 0 0;
+    let _    := ir_enter_block f fits;
+    let _    := ir_end_jump f loop (ir_vlist_push e f free 0) 1;
+    let _    := ir_enter_block     f loop;
+    let at   := ir_blk_args_vstart f loop;
+    let _    := ir_end_test e f (emit_binary e f op_eq at stop 0) ended done 1
+      some 0 0;
+    let _    := ir_enter_block f some;
+    let long := emit_load32 e f (file_plus e f at entry_length) 0;
+    let kind := emit_load8  e f (file_plus e f at entry_kind)   0;
+    let name := file_plus e f at entry_name;
+    let next := ir_vlist_push e f (emit_binary e f op_add name long 0) 0;
+    let _    := folder_pass_dots e f name long loop next 1 keep;
+    let _    := ir_enter_block f keep;
+    let own  := ir_vlist_push e f file 0;
+    let _    := ir_vlist_push e f name 0;
+    let _    := ir_vlist_push e f long 0;
+    let _    := ir_vlist_push e f stop 0;
+    let told := folder_drop_one e f own kind;
+    let _    := ir_end_test e f told bad 0 0 loop next 1;
+    let _    := ir_enter_block f bad;
+    let left := emit_binary e f op_eq told (emit_const32 e f file_missing 0) 0;
+    ir_end_test e f left loop next 1 ended (ir_vlist_push e f told 0) 1
+  )
+
+// Remove a name of a folder with the inputs of rt_drop_below, and give 0 or the number of an
+// error. The kind is only what the host said a while ago, so what is no folder any more is
+// removed as a file is.
+let folder_drop_one : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f vl kind -> (
+    let tree := ir_new_block e f 0 0 0;
+    let leaf := ir_new_block e f 0 0 0;
+    let last := ir_new_i32_block e f 1;
+    // A folder has the number 3 and what the host does not say 0.
+    let may  := emit_binary e f op_lt_u kind (emit_const32 e f 4 0) 0;
+    let _    := host_when e f may tree leaf;
+    let _    := ir_enter_block f tree;
+    let why  := emit_rt_call_n e f rt_drop_below vl 4 1 0;
+    let none := emit_binary e f op_eq why (emit_const32 e f 20 0) 0;
+    let _    := ir_end_test e f none leaf 0 0 last (ir_vlist_push e f why 0) 1;
+    let _    := ir_enter_block f leaf;
+    let own  := ir_vlist_start f;
+    let _    := ir_vlist_push_range e f vl 3 0;
+    let gone := file_reason_of e f (emit_rt_call_n e f file_drop own 3 1 0) 0;
+    let _    := ir_end_jump f last (ir_vlist_push e f gone 0) 1;
+    let _    := ir_enter_block f last;
+    ir_blk_args_vstart f last
+  )

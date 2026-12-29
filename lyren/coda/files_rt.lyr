@@ -1,0 +1,445 @@
+// The functions behind the calls of files.lyr. Each stands in the module only if something
+// there calls it, and behind all of its callers.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, put)
+
+let files_emit_parts : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> match load_word o out_file_off with
+    | 0 -> 0
+    | _ -> (
+      let _ := folders_emit_parts b e o f;
+      let _ := match host_is_needed o rt_load with
+        | true  -> files_emit_load b e o f
+        | false -> 0;
+      let _ := match host_is_needed o rt_link_text with
+        | true  -> files_emit_link b e o f
+        | false -> 0;
+      let _ := match host_is_needed o rt_text_made with
+        | true  -> files_emit_text b e o f
+        | false -> 0;
+      let _ := match host_is_needed o rt_pour with
+        | true  -> files_emit_pour b e o f
+        | false -> 0;
+      let _ := match host_is_needed o rt_save with
+        | true  -> files_emit_save b e o f
+        | false -> 0;
+      let _ := match host_is_needed o rt_store with
+        | true  -> files_emit_store b e o f
+        | false -> 0;
+      let _ := match host_is_needed o rt_next with
+        | true  -> files_emit_next b e o f
+        | false -> 0;
+      let _ := match host_is_needed o rt_open with
+        | true  -> files_emit_open b e o f
+        | false -> 0;
+      let _ := match host_is_needed o rt_reason with
+        | true  -> files_emit_reason b e o f
+        | false -> 0;
+      let _ := match host_is_needed o rt_drawn with
+        | true  -> figures_emit_drawn b e o f
+        | false -> 0;
+      paths_emit_parts b e o f
+    )
+
+// rt_load(path) -> i32: the text of a file. The bytes come where the heap has never been, so
+// a file of any size is read at once and needs no guess of how long it is.
+let files_emit_load : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let path := ir_begin_words e f 1 1;
+    let file := file_opened e f path way_to_read true;
+    let from := file_plus e f (file_fresh e o f) 4;
+    let end  := file_heap_end e o f;
+    let loop := ir_new_i32_block e f 1;
+    let read := ir_new_block e f 0 0 0;
+    let full := ir_new_block e f 0 0 0;
+    let last := ir_new_block e f 0 0 0;
+    let lost := ir_new_block e f 0 0 0;
+    let made := ir_new_block e f 0 0 0;
+    let _    := ir_end_jump f loop (ir_vlist_push e f from 0) 1;
+    let _    := ir_enter_block     f loop;
+    let at   := ir_blk_args_vstart f loop;
+    let left := emit_binary e f op_sub end at 0;
+    let _    := host_when e f left read full;
+    let _    := ir_enter_block f full;
+    let _    := file_end_full e f;
+    let _    := ir_enter_block f read;
+    let vl   := ir_vlist_push e f file 0;
+    let _    := ir_vlist_push e f at   0;
+    let _    := ir_vlist_push e f left 0;
+    let came := emit_rt_call_n e f rt_next vl 3 1 0;
+    let next := ir_vlist_push e f (emit_binary e f op_add at came 0) 0;
+    let zero := emit_const32 e f 0 0;
+    let _    := ir_end_test e f (emit_binary e f op_lt_s zero came 0) loop next 1
+      last 0 0;
+    let _ := ir_enter_block f last;
+    let _ := file_close_now e f file;
+    let _ := host_when e f came lost made;
+    let _ := ir_enter_block f lost;
+    let _ := host_return e f came;
+    let _ := ir_enter_block f made;
+    let _ := ir_end_tail f (rt_fn_base + rt_text_made) (command_pair e f from at) 2;
+    let _ := host_needs_part f rt_text_made;
+    file_print b e o f rt_load
+  )
+
+// Open a file as `way` says and go on if that works. The function ends with 0 minus the
+// number of an error, or with the number itself.
+let file_opened : bytes -> bytes -> u32 -> file_way -> bool -> u32 :=
+  | e f path way negative -> (
+    let vl   := ir_vlist_push e f path 0;
+    let more := file_push_way e f way 0;
+    let file := emit_rt_call_n e f rt_open vl (1 + more) 1 0;
+    let lost := ir_new_block e f 0 0 0;
+    let good := ir_new_block e f 0 0 0;
+    let _    := host_when e f (file_below_zero e f file) lost good;
+    let _    := ir_enter_block f lost;
+    let _    := match negative with
+      | true  -> host_return e f file
+      | false -> host_return e f (file_minus e f file);
+    let _ := ir_enter_block f good;
+    file
+  )
+
+let file_minus : bytes -> bytes -> u32 -> u32 :=
+  | e f value -> emit_binary e f op_sub (emit_const32 e f 0 0) value 0
+
+let file_below_zero : bytes -> bytes -> u32 -> u32 :=
+  | e f value -> emit_binary e f op_lt_s value (emit_const32 e f 0 0) 0
+
+let file_close_now : bytes -> bytes -> u32 -> u32 :=
+  | e f file ->
+    emit_rt_call_n e f file_close (ir_vlist_push e f file 0) 1 1 0
+
+let file_plus : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f value more -> emit_binary e f op_add value (emit_const32 e f more 0) 0
+
+// End the program as where a text finds no room.
+let file_end_full : bytes -> bytes -> u32 :=
+  | e f -> (
+    let long := ir_vlist_push e f (emit_const32 e f 4294967295 0) 0;
+    let _    := emit_rt_call_n e f 10 long 1 1 0;
+    ir_end_trap f
+  )
+
+let file_heap_end : bytes -> bytes -> bytes -> u32 :=
+  | e o f -> emit_const32 e f (load_word o out_hend_off) 0
+
+// Where the heap has never been, which is up to its end. What stands there is lost with the
+// next thing that takes room.
+let file_fresh : bytes -> bytes -> bytes -> u32 :=
+  | e o f -> (
+    let place := emit_const32 e f (fr_base_addr f - req_hdr_size) 0;
+    let next  := emit_load32 e f place 0;
+    let first := emit_const32 e f (load_word o out_hstart_off) 0;
+    host_either e f next next first
+  )
+
+// Add a part to the module, and what it calls to the masks, so callers come first here.
+let file_print : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e o f id -> ir_add_func b e o f (rt_fn_base + id)
+
+// rt_link_text(path) -> i32: the path that a link keeps. That has 4,096 bytes at most.
+let files_emit_link : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let path   := ir_begin_words e f 1 1;
+    let vl     := file_push_place e f path 0;
+    let buffer := emit_const32 e f file_buffer 0;
+    let _      := ir_vlist_push e f buffer 0;
+    let _      := ir_vlist_push e f (emit_const32 e f command_waits 0) 0;
+    let told   := emit_const32 e f file_told_at 0;
+    let _      := ir_vlist_push e f told 0;
+    let error  := emit_rt_call_n e f file_read_link vl 6 1 0;
+    let lost   := ir_new_block e f 0 0 0;
+    let good   := ir_new_block e f 0 0 0;
+    let _      := host_when e f error lost good;
+    let _      := ir_enter_block f lost;
+    let _      := host_return e f (file_minus e f (file_reason_of e f error 0));
+    let _      := ir_enter_block f good;
+    let stop   := emit_binary e f op_add buffer (emit_load32 e f told 0) 0;
+    let _ := ir_end_tail f (rt_fn_base + rt_text_made) (command_pair e f buffer stop) 2;
+    let _ := host_needs_part f rt_text_made;
+    file_print b e o f rt_link_text
+  )
+
+// rt_text_made(from, stop) -> i32: a text of these bytes, or 0 - 84 if they are none. That
+// is EILSEQ.
+let files_emit_text : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let from  := ir_begin_words e f 2 1;
+    let stop  := from + 1;
+    let good  := ir_new_block e f 0 0 0;
+    let wrong := ir_new_block e f 0 0 0;
+    let whole := emit_binary e f op_eq (text_call_end e f from stop 0) stop 0;
+    let _     := host_when e f whole good wrong;
+    let _     := ir_enter_block f good;
+    let count := emit_binary e f op_sub stop from 0;
+    let text  := emit_rt_call_n e f 10 (ir_vlist_push e f count 0) 1 1 0;
+    let _     := emit_copy e f (file_plus e f text 4) from count 0;
+    let _     := host_return e f text;
+    let _     := ir_enter_block f wrong;
+    let _     := host_return e f (file_minus e f (emit_const32 e f 84 0));
+    file_print b e o f rt_text_made
+  )
+
+// rt_pour(path, vec) -> i32: put the whole file behind the bytes of a vec and tell how many
+// they are. The host reads to the room that the vec has. Once that is full, the next bytes
+// come to the buffer until the vec has room for them. So it asks for no more than the file
+// needs. If something fails, the vec has as many bytes as before.
+let files_emit_pour : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let path  := ir_begin_words e f 2 1;
+    let vec   := path + 1;
+    let file  := file_opened e f path way_to_read true;
+    let len_p := file_plus e f vec 4;
+    let old   := emit_load32 e f len_p 0;
+    let last  := ir_new_i32_block e f 1;
+    let lost  := ir_new_block e f 0 0 0;
+    let good  := ir_new_block e f 0 0 0;
+    let _     := file_pour_loop e f file vec len_p last;
+    let _     := ir_enter_block     f last;
+    let why   := ir_blk_args_vstart f last;
+    let _     := file_close_now e f file;
+    let _     := host_when e f why lost good;
+    let _     := ir_enter_block f lost;
+    let _     := emit_store32 e f len_p old 0;
+    let _     := host_return e f why;
+    let _     := ir_enter_block f good;
+    let _ := host_return e f (emit_binary e f op_sub (emit_load32 e f len_p 0) old 0);
+    file_print b e o f rt_pour
+  )
+
+// Go to `last` with 0 at the end of the file, or with 0 minus the number of an error.
+let file_pour_loop : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f file vec len_p last -> (
+    let loop  := ir_new_block e f 0 0 0;
+    let room  := ir_new_block e f 0 0 0;
+    let tight := ir_new_block e f 0 0 0;
+    let some  := ir_new_block e f 0 0 0;
+    let more  := ir_new_block e f 0 0 0;
+    let full  := ir_new_block e f 0 0 0;
+    let zero  := emit_const32 e f 0 0;
+    let _     := ir_end_jump f loop 0 0;
+    let _     := ir_enter_block f loop;
+    let len   := emit_load32 e f len_p 0;
+    let cap   := emit_load32 e f (file_plus e f vec 8) 0;
+    let left  := emit_binary e f op_sub cap len 0;
+    let _     := host_when e f left room tight;
+    let _     := ir_enter_block f room;
+    let next  := emit_binary e f op_add (emit_load32 e f vec 0) len 0;
+    let came  := file_next e f file next left;
+    let _     := ir_end_test e f (emit_binary e f op_lt_s zero came 0) some 0 0
+      last (ir_vlist_push e f came 0) 1;
+    let _      := ir_enter_block f some;
+    let _      := emit_store32 e f len_p (emit_binary e f op_add len came 0) 0;
+    let _      := ir_end_jump f loop 0 0;
+    let _      := ir_enter_block f tight;
+    let buffer := emit_const32 e f file_buffer 0;
+    let few    := file_next e f file buffer (emit_const32 e f command_waits 0);
+    let _      := ir_end_test e f (emit_binary e f op_lt_s zero few 0) more 0 0
+      last (ir_vlist_push e f few 0) 1;
+    let _    := ir_enter_block f more;
+    let need := emit_binary e f op_add len few 0;
+    let _    := lower_vec_append_grow e f full vec len cap need 1 1 0;
+    let to   := emit_binary e f op_add (emit_load32 e f vec 0) len 0;
+    let _    := emit_copy e f to buffer few 0;
+    let _    := emit_store32 e f len_p need 0;
+    let _    := ir_end_jump f loop 0 0;
+    let _    := ir_enter_block f full;
+    let none := file_minus e f (emit_const32 e f 12 0);
+    ir_end_jump f last (ir_vlist_push e f none 0) 1
+  )
+
+let file_next : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f file at count -> (
+    let vl := ir_vlist_push e f file  0;
+    let _  := ir_vlist_push e f at    0;
+    let _  := ir_vlist_push e f count 0;
+    emit_rt_call_n e f rt_next vl 3 1 0
+  )
+
+// rt_save(path, from, count, how) -> i32: the bytes become the file, or go behind its end
+// with 1, or are a new file with 2, for which a link is no place either.
+let files_emit_save : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let path := ir_begin_words e f 4 1;
+    let how  := path + 3;
+    let two  := emit_binary e f op_ne how (emit_const32 e f 2 0) 0;
+    let one  := emit_binary e f op_eq how (emit_const32 e f 1 0) 0;
+    // What may be made and lost has four bits for each way: 9, 1 and 5.
+    let ways := emit_const32 e f 1305 0;
+    let bits := emit_binary e f op_shl how (emit_const32 e f 2 0) 0;
+    let made := emit_binary e f op_and (emit_binary e f op_shr_u ways bits 0)
+      (emit_const32 e f 15 0) 0;
+    let vl   := ir_vlist_push e f path 0;
+    let _    := ir_vlist_push e f two  0;
+    let _    := ir_vlist_push e f made 0;
+    let _    := ir_vlist_push e f (emit_const32 e f 64 0) 0;
+    let _    := ir_vlist_push e f one 0;
+    let file := emit_rt_call_n e f rt_open vl 5 1 0;
+    let lost := ir_new_block e f 0 0 0;
+    let good := ir_new_block e f 0 0 0;
+    let _    := host_when e f (file_below_zero e f file) lost good;
+    let _    := ir_enter_block f lost;
+    let _    := host_return e f (file_minus e f file);
+    let _    := ir_enter_block f good;
+    let from := ir_vlist_push e f file 0;
+    let _    := ir_vlist_push e f (path + 1) 0;
+    let _    := ir_vlist_push e f (path + 2) 0;
+    let why  := emit_rt_call_n e f rt_store from 3 1 0;
+    let _    := file_end_closed e f file why;
+    file_print b e o f rt_save
+  )
+
+// Close a file that was written, and end with the first error of the two.
+let file_end_closed : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f file why -> (
+    let last := file_reason_of e f (file_close_now e f file) 0;
+    host_return e f (host_either e f why why last)
+  )
+
+// rt_store(file, from, count) -> i32: give all bytes to a file. A host that takes nothing
+// is EIO.
+let files_emit_store : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let file  := ir_begin_words e f 3 1;
+    let loop  := ir_new_i32_block e f 2;
+    let some  := ir_new_block e f 0 0 0;
+    let all   := ir_new_block e f 0 0 0;
+    let lost  := ir_new_block e f 0 0 0;
+    let good  := ir_new_block e f 0 0 0;
+    let none  := ir_new_block e f 0 0 0;
+    let _     := ir_end_jump f loop (command_pair e f (file + 1) (file + 2)) 2;
+    let _     := ir_enter_block     f loop;
+    let from  := ir_blk_args_vstart f loop;
+    let left  := from + 1;
+    let _     := host_when e f left some all;
+    let _     := ir_enter_block f all;
+    let _     := host_return e f (emit_const32 e f 0 0);
+    let _     := ir_enter_block f some;
+    let vl    := file_push_range e f file from left 0;
+    let error := emit_rt_call_n e f file_write vl 4 1 0;
+    let _     := host_when e f error lost good;
+    let _     := ir_enter_block f lost;
+    let _     := host_return e f (file_reason_of e f error 0);
+    let _     := ir_enter_block f good;
+    let taken := emit_load32 e f (emit_const32 e f file_told_at 0) 0;
+    let next  := command_pair e f (emit_binary e f op_add from taken 0)
+      (emit_binary e f op_sub left taken 0);
+    let _ := ir_end_test e f taken loop next 2 none 0 0;
+    let _ := ir_enter_block f none;
+    let _ := host_return e f (emit_const32 e f host_no_progress 0);
+    file_print b e o f rt_store
+  )
+
+// rt_next(file, to, count) -> i32: the next bytes of a file, and how many they are. A folder
+// opens to be read and gives no bytes, which is EISDIR on Linux. Here it is EBADF, or
+// ENOTCAPABLE from a host that gives a folder no right to be read.
+let files_emit_next : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let file  := ir_begin_words e f 3 1;
+    let error := file_read_range e f file (file + 1) (file + 2) 0;
+    let lost  := ir_new_block e f 0 0 0;
+    let good  := ir_new_block e f 0 0 0;
+    let _     := host_when e f error lost good;
+    let _     := ir_enter_block f good;
+    let _     := host_return e f
+      (emit_load32 e f (emit_const32 e f file_told_at 0) 0);
+    let _ := ir_enter_block f lost;
+    let _ := host_return e f
+      (file_minus e f (file_other_kind e f error (emit_const32 e f 21 0)));
+    file_print b e o f rt_next
+  )
+
+// The number of an error of a file that is open. If it is of another kind than the call
+// wants, that has a number of its own.
+let file_other_kind : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f error other -> (
+    let bad   := emit_binary e f op_eq error (emit_const32 e f 8  0) 0;
+    let shut  := emit_binary e f op_eq error (emit_const32 e f 76 0) 0;
+    let wrong := emit_binary e f op_or bad shut 0;
+    let known := file_reason_of e f error 0;
+    host_either e f wrong other known
+  )
+
+// rt_open(path, follow, made, rights, behind) -> i32: the number of an open file.
+let files_emit_open : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let path  := ir_begin_words e f 5 1;
+    let place := file_push_place e f path 0;
+    let told  := emit_const32 e f file_told_at 0;
+    let vl    := ir_vlist_push e f (ir_vlist_at f place) 0;
+    let _     := ir_vlist_push e f (path + 1) 0;
+    let _     := ir_vlist_push_range e f (place + 1) 2 0;
+    let _     := ir_vlist_push e f (path + 2) 0;
+    let _     := ir_vlist_push e f (emit_unary e f op_extend_u (path + 3) 0) 0;
+    let _     := ir_vlist_push e f (emit_const64 e f 0 0 0) 0;
+    let _     := ir_vlist_push e f (path + 4) 0;
+    let _     := ir_vlist_push e f told 0;
+    let error := emit_rt_call_n e f file_open vl 9 1 0;
+    let lost  := ir_new_block e f 0 0 0;
+    let good  := ir_new_block e f 0 0 0;
+    let _     := host_when e f error lost good;
+    let _     := ir_enter_block f good;
+    let _     := host_return e f (emit_load32 e f told 0);
+    let _     := ir_enter_block f lost;
+    let _     := host_return e f (file_minus e f (file_reason_of e f error 0));
+    file_print b e o f rt_open
+  )
+
+// rt_reason(error) -> i32: the number that Linux has for an error of the host, or EIO for one
+// that a program cannot tell from it. EBADF comes from a path in no folder, and rt_place
+// says what that means.
+let files_emit_reason : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let error := ir_begin_words e f 1 1;
+    let place := ir_new_block e f 0 0 0;
+    let known := ir_new_block e f 0 0 0;
+    let look  := ir_new_block e f 0 0 0;
+    let other := ir_new_block e f 0 0 0;
+    let bad   := emit_binary e f op_eq error (emit_const32 e f 8 0) 0;
+    let _     := host_when e f bad place known;
+    let _     := ir_enter_block f place;
+    let _     := host_return e f (emit_load32 e f (emit_const32 e f file_why_at 0) 0);
+    let _     := ir_enter_block f known;
+    let count := emit_const32 e f file_reason_count 0;
+    let _     := host_when e f (emit_binary e f op_lt_u error count 0) look other;
+    let _     := ir_enter_block f look;
+    let at    := data_intern_bytes e f (file_reasons 0) 0 file_reason_count 0;
+    let table := emit_const32 e f at 0;
+    let _ := host_return e f (emit_load8 e f (emit_binary e f op_add table error 0) 0);
+    let _ := ir_enter_block f other;
+    let _ := host_return e f (emit_const32 e f host_no_progress 0);
+    file_print b e o f rt_reason
+  )
+
+let file_reason_count := 77
+
+// A byte for each error of the host. The names of io_error in env.std.host tell no more of
+// them apart than these numbers do.
+let file_reasons : u32 -> bytes :=
+  | _ -> (
+    let table := alloc file_reason_count;
+    let _     := file_fill_reasons table 0;
+    let _     := put (table, 0,  0);
+    let _     := put (table, 2,  13);
+    let _     := put (table, 20, 17);
+    let _     := put (table, 25, 84);
+    let _     := put (table, 31, 21);
+    let _     := put (table, 44, file_missing);
+    let _     := put (table, 51, 28);
+    let _     := put (table, 54, 20);
+    let _     := put (table, 55, 39);
+    let _     := put (table, 63, 1);
+    let _     := put (table, 64, 32);
+    let _     := put (table, 76, 1);
+    table
+  )
+
+let file_fill_reasons : bytes -> u32 -> u32 :=
+  | table i -> match i < file_reason_count with
+    | false -> 0
+    | true  -> (
+      let _ := put (table, i, host_no_progress);
+      file_fill_reasons table (i + 1)
+    )

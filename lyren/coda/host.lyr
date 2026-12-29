@@ -5,18 +5,21 @@
 // A Linux program writes with `send`. On macOS that tells no reason for a failure, so an
 // 'M' in the request asks for calls of the library of C there, as in coda/lift. An 'I' asks
 // for a command of WASI, which has `send` too but only little memory, and whose host ends
-// it when `main` returns.
+// it when `main` returns. A 'J' asks for one in a component, whose time and random bytes
+// come from other functions.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, size)
 
-let target_mac    := 1
+let target_mac       := 1
 
-let target_wasi   := 2
+let target_wasi      := 2
 
-let host_rt_exit  := 19
+let target_component := 3
 
-let host_bit_exit := 262144
+let host_rt_exit     := 19
+
+let host_bit_exit    := 262144
 
 // The numbers of the other parts go on behind those of World mode. Each has a bit in a
 // mask of its own, from the first one on.
@@ -67,7 +70,8 @@ let host_name : u32 -> bytes :=
     | 57 -> "rt_turn_bytes"
     | 58 -> "rt_req_grow"
     | 59 -> "rt_long_divide"
-    | _  -> "rt_text_back"
+    | 49 -> "rt_text_back"
+    | _  -> file_part_name id
 
 // Whether a name is that of a symbol of C above. Wire v2 has each text once, so a program
 // calls no function of its own like that.
@@ -82,7 +86,8 @@ let host_is_symbol_from : bytes -> u32 -> u32 -> bool :=
         | host_own           -> false
         | host_start _       -> false
         | host_symbol symbol -> host_spells b name symbol
-        | host_wasi   symbol -> host_spells b name symbol;
+        | host_wasi   symbol -> host_spells b name symbol
+        | host_figure _      -> false;
       match same with
         | true  -> true
         | false -> host_is_symbol_from b name (host_later_import id)
@@ -104,8 +109,10 @@ let host_spells_from : bytes -> u32 -> bytes -> u32 -> bool :=
       | false -> false
 
 let host_need : bytes -> u32 -> u32 :=
-  | o id ->
-    store_word o out_host_off (coda_add_bit (load_word o out_host_off) (host_bit id))
+  | o id -> (
+    let mask := host_mask_of id out_host_off out_file_off;
+    store_word o mask (coda_add_bit (load_word o mask) (host_bit id))
+  )
 
 let host_first_import : bytes -> u32 :=
   | o -> host_import_from o host_rt_exit
@@ -116,16 +123,19 @@ let host_c_stack := 32768
 // The inputs and the result of an import, a letter for each: i and l for the words of 32
 // and 64 bits, a digit for bytes that it reads and p for bytes that it writes. Those are as
 // many as the input with that number says, which is 2 for p.
-let host_types_of : u32 -> (bytes, bytes) :=
-  | id -> match id with
+let host_types_of : bytes -> u32 -> (bytes, bytes) :=
+  | o id -> match id with
     | 19 -> ("i", "")
     | 35 -> ("",  "i")
     | 36 -> ("i", "i")
     | 37 -> ("ipi", "")
     | 38 -> ("i2l", "l")
     | 39 -> ("",    "l")
+    | 40 -> ("pll", "")
     | 54 -> ("iiii", "i")
-    | _  -> ("pll", "")
+    | _  -> match host_on_component o with
+      | true  -> ("", "l")
+      | false -> (file_import_types id, "i")
 
 let host_next_import : bytes -> u32 -> u32 :=
   | o id -> host_import_from o (host_later_import id)
@@ -141,18 +151,23 @@ let host_import_from : bytes -> u32 -> u32 :=
 let host_is_needed : bytes -> u32 -> bool :=
   | o id -> match id = host_rt_exit with
     | true  -> coda_has_bit (load_word o out_rt_off) host_bit_exit
-    | false -> coda_has_bit (load_word o out_host_off) (host_bit id)
+    | false -> (
+      let mask := load_word o (host_mask_of id out_host_off out_file_off);
+      coda_has_bit mask (host_bit id)
+    )
 
 // The import behind this one in the order of the module, or 0 behind the last one.
 let host_later_import : u32 -> u32 :=
   | id -> match id with
     | 19 -> host_first
     | 40 -> host_fd_read
+    | 54 -> file_first
     | _  -> match host_origin_of (id + 1) with
       | host_own      -> 0
       | host_start _  -> id + 1
       | host_symbol _ -> id + 1
       | host_wasi _   -> id + 1
+      | host_figure _ -> id + 1
 
 // Where the code of a part is: in this module, in the start of the process, by its number
 // in Wire v2, behind a symbol of C, or in the WebAssembly host.
@@ -161,7 +176,15 @@ let host_origin := (
   | host_start  (u32, bytes)
   | host_symbol bytes
   | host_wasi   bytes
+  | host_figure (bytes, bytes)
 )
+
+let host_origin_for : bytes -> u32 -> host_origin :=
+  | o id -> match id - file_first < file_import_count with
+    | false -> host_origin_of id
+    | true  -> match host_on_component o with
+      | true  -> host_figure (figure_import id)
+      | false -> host_origin_of id
 
 let host_origin_of : u32 -> host_origin :=
   | id -> match id with
@@ -173,7 +196,9 @@ let host_origin_of : u32 -> host_origin :=
     | 39 -> host_symbol "__error"
     | 40 -> host_symbol "memcpy"
     | 54 -> host_wasi "fd_read"
-    | _  -> host_own
+    | _  -> match id - file_first < file_import_count with
+      | true  -> host_wasi (file_import_name id)
+      | false -> host_own
 
 // Give bytes of the memory to a stream. The value is how many of them the system took, or
 // the reason below zero.
@@ -207,78 +232,9 @@ let lower_operation : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32)
           coda_two_i32 e f some text at
         )
     )
-    | op_pour_input -> match is_command f with
-      | true  -> lower_pour b e f arg at
+    | _ -> match is_command f with
+      | true  -> lower_command_operation b e f code arg at
       | false -> (unsupported e missing_expression at, 0)
-    | _             -> (unsupported e missing_expression at, 0)
-
-// Put the next bytes of the input behind those of a vec, at most so many or 65,536. The vec
-// gets room for all of them first. The answers are `ok` and how many came, or `err` with 12
-// if there is no room and with 5 for each error of the host.
-let lower_pour : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
-  | b e f arg at -> (
-    let most := lower_scalar b e f arg at;
-    let vptr := lower_scalar b e f (next_sibling b arg) at;
-    match ir_goes_on e f with
-      | false -> (0, 0)
-      | true  -> (
-        let ask  := ir_new_i32_block e f 1;
-        let grow := ir_new_block e f 0 0 at;
-        let read := ir_new_block e f 0 0 at;
-        let last := ir_new_i32_block e f 2;
-        let cut  := emit_const32 e f 65536 at;
-        let _    := ir_end_test e f (emit_binary e f op_lt_u most cut at)
-          ask (ir_vlist_push e f most at) 1 ask (ir_vlist_push e f cut at) 1;
-        let _     := ir_enter_block     f ask;
-        let count := ir_blk_args_vstart f ask;
-        let len_p := heap_addr_at e f vptr 4 at;
-        let len   := emit_load32 e f len_p at;
-        let cap   := emit_load32 e f (heap_addr_at e f vptr 8 at) at;
-        let free  := emit_binary e f op_sub cap len at;
-        let zero  := emit_const32 e f 0 at;
-        let full  := command_pair e f (emit_const32 e f 12 at) zero;
-        let lost  := ir_new_block e f 0 0 at;
-        let _     := host_when e f (emit_binary e f op_lt_u free count at) grow read;
-        let _     := ir_enter_block f grow;
-        let need  := emit_binary e f op_add len count at;
-        let _     := lower_vec_append_grow e f lost vptr len cap need 1 1 at;
-        let _     := ir_end_jump f read 0 0;
-        let _     := ir_enter_block f lost;
-        let _     := ir_end_jump f last full 2;
-        let _     := ir_enter_block f read;
-        lower_poured e f vptr len count last at
-      )
-  )
-
-// Go on to `last` with 0 or the number of an error, and with how many bytes came.
-let lower_poured :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | e f vptr len count last at -> (
-    let good  := ir_new_block e f 0 0 at;
-    let zero  := emit_const32 e f 0 at;
-    let told  := emit_const32 e f 8 at;
-    let next  := emit_binary e f op_add (emit_load32 e f vptr at) len at;
-    let _     := emit_store32 e f zero next at;
-    let _     := emit_store32 e f (emit_const32 e f 4 at) count at;
-    let args  := command_pair e f zero zero;
-    let _     := ir_vlist_push e f (emit_const32 e f 1 at) at;
-    let _     := ir_vlist_push e f told at;
-    let cause := emit_rt_call_n e f host_fd_read args 4 1 at;
-    let fault := command_pair e f (emit_const32 e f host_no_progress at) zero;
-    let _     := ir_end_test e f cause last fault 2 good 0 0;
-    let _     := ir_enter_block f good;
-    let came  := emit_load32 e f told at;
-    let sum   := emit_binary e f op_add len came at;
-    let _     := emit_store32 e f (heap_addr_at e f vptr 4 at) sum at;
-    let _     := ir_end_jump f last (command_pair e f zero came) 2;
-    let _     := ir_enter_block     f last;
-    let why   := ir_blk_args_vstart f last;
-    let fine  := emit_binary e f op_eq why (emit_const32 e f 0 at) at;
-    let out   := ir_vlist_push e f fine at;
-    let _     := ir_vlist_push e f (why + 1) at;
-    let _     := ir_vlist_push e f why at;
-    (out, 3)
-  )
 
 // Both take the number of a stream first. A text has its length in front of its bytes.
 let lower_give : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
@@ -302,8 +258,25 @@ let lower_give : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
       )
   )
 
+// The parts of files.lyr have a mask behind the word of aside.lyr.
+let ir_file_mask_off : u32 := ir_host_mask_off + 8
+
+let host_ask_nothing : bytes -> u32 :=
+  | f -> (
+    let _ := store_word f ir_host_mask_off 0;
+    store_word f ir_file_mask_off 0
+  )
+
+// The mask that has the bit of a part, and which bit that is.
+let host_mask_of : u32 -> u32 -> u32 -> u32 :=
+  | id first second -> match id < file_first with
+    | true  -> first
+    | false -> second
+
 let host_bit : u32 -> u32 :=
-  | id -> coda_pow2 (id - host_first)
+  | id -> match id < file_first with
+    | true  -> coda_pow2 (id - host_first)
+    | false -> coda_pow2 (id - file_first)
 
 // End the exported `main : () -> ()` with the status of an `exit`: `tag` is 0 for
 // `success`, and any other one is `failure code`. The service `rt_exit` writes the output
@@ -325,7 +298,10 @@ let host_emit_exit : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     )
 
 let host_on_wasi : bytes -> bool :=
-  | o -> load_word o out_target_off = target_wasi
+  | o -> target_mac < load_word o out_target_off
+
+let host_on_component : bytes -> bool :=
+  | o -> load_word o out_target_off = target_component
 
 let host_emit_service_exit : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | e f tag code at -> (

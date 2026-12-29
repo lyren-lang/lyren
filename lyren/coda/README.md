@@ -55,9 +55,9 @@ vecs come from a heap behind the frames and go back to it when their owner ends,
 [requests.lyr](requests.lyr). A literal without holes is start data and takes nothing from
 a heap, so a program can read, compare, log and give it.
 Behind the `P` the input may have an `M` for a program that runs on
-[macOS](host.md#what-a-failed-write-reports) or an `I` for a [command of WASI](command.md),
-and then one byte from 1 to 64, the pages of the memory; without it a program with such a
-heap has 4096, and one for WASI 1,023.
+[macOS](host.md#what-a-failed-write-reports), or an `I` or a `J` for a [command of
+WASI](command.md), and then one byte from 1 to 64, the pages of the memory; without it a
+program with such a heap has 4096, and one for WASI 1,023.
 The drop of a type
 that holds itself, such as a list of boxes, would call itself for each link and need any
 amount of stack. So a program with such a box or vec refuses, and a library never
@@ -449,7 +449,8 @@ Static literals need no `rt_str_alloc` or runtime stores. A
 18. [err_rt.lyr](err_rt.lyr) emits on-demand `rt_err_*` helpers for
     Program-mode stderr formatting via `send` (stream 2). [aside.lyr](aside.lyr) lowers
     `debug` and gives the printers for stdout a twin that writes there.
-    [command.lyr](command.lyr) has the output of a command.
+    [command.lyr](command.lyr) has the output of a command, and [files.md](files.md) names
+    the parts for its files.
 19. [numerals.lyr](numerals.lyr) parses 64-bit integer literals and dispatches float literals.
 20. [floats.lyr](floats.lyr) lowers strict `f32`/`f64` literals (rounding once via [literals.lyr](../interpret/literals.lyr)), arithmetic, ordering, `ieee.equal`/`bits.equal`, `bits.*`, and conversions to F1 instructions.
     The [rounding members](../syntax/rounding_members.lyr) select the same integer
@@ -628,8 +629,7 @@ Static literals need no `rt_str_alloc` or runtime stores. A
     stderr failure reporting (`send` + `stop 1`),
     and the choice of runtime helpers and the `main` wrapper.
 41. [main.lyr](main.lyr) is the filter entry point.
-42. [int_rt.lyr](int_rt.lyr) emits on-demand helpers that print integers and
-    truth values.
+42. [int_rt.lyr](int_rt.lyr) emits on-demand helpers that print integers and truth values.
 43. [wire2.lyr](wire2.lyr) holds the tables of a module in [Wire v2](#wire-v2),
     [wire2_code.lyr](wire2_code.lyr) writes the bodies,
     [wire2_lanes.lyr](wire2_lanes.lyr) what [lane_ops.lyr](lane_ops.lyr) and

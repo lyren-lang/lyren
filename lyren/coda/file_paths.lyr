@@ -1,0 +1,228 @@
+// Which folder of the host a path of a command stands in, see files.lyr.
+//
+// A command has no root and no running folder. Its host opens some folders before the start
+// and gives each one a name. A path starts with one of these names, and the rest of it is
+// what the host gets. A `/` or `./` in front of a path or of a name counts for nothing. The
+// longest name wins, and the last one of two that are the same. program_paths.lyr of the
+// generator has the same rules.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let paths_emit_parts : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let _ := match host_is_needed o rt_place with
+      | true  -> paths_emit_place b e o f
+      | false -> 0;
+    match host_is_needed o rt_root with
+      | true  -> paths_emit_root b e o f
+      | false -> 0
+  )
+
+// The folders of the host have the numbers from 3 on.
+let path_first_folder := 3
+
+// rt_place(path) -> (folder, from, count): the folder that the host has opened, and the rest
+// of the path in it. The folder itself is a dot. An empty path is in no folder, and neither
+// is one with a zero in it, which would name another file. The folder is 0 - 1 then, and the
+// word at file_why_at has the number of the error for a program. The host says EBADF.
+let paths_emit_place : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let text  := ir_begin_words e f 1 3;
+    let from  := file_plus e f text 4;
+    let stop  := emit_binary e f op_add from (emit_load32 e f text 0) 0;
+    let why   := emit_const32 e f file_why_at 0;
+    let _     := emit_store32 e f why (emit_const32 e f file_missing 0) 0;
+    let scan  := ir_new_i32_block e f 1;
+    let look  := ir_new_block e f 0 0 0;
+    let zero  := ir_new_block e f 0 0 0;
+    let whole := ir_new_block e f 0 0 0;
+    let begin := ir_new_block e f 0 0 0;
+    let ended := ir_new_i32_block e f 2;
+    let none  := emit_const32 e f 4294967295 0;
+    let lost  := command_pair e f none stop;
+    let _     := ir_end_jump f scan (ir_vlist_push e f from 0) 1;
+    let _     := ir_enter_block     f scan;
+    let at    := ir_blk_args_vstart f scan;
+    let _     := host_when e f (emit_binary e f op_eq at stop 0) whole look;
+    let _     := ir_enter_block f look;
+    let next  := ir_vlist_push e f (file_plus e f at 1) 0;
+    let _     := ir_end_test e f (emit_load8 e f at 0) scan next 1 zero 0 0;
+    let _     := ir_enter_block f zero;
+    let _     := emit_store32 e f why (emit_const32 e f file_no_name 0) 0;
+    let _     := ir_end_jump f ended lost 2;
+    let _     := ir_enter_block f whole;
+    let empty := emit_binary e f op_eq from stop 0;
+    let _     := ir_end_test e f empty ended lost 2 begin 0 0;
+    let _     := ir_enter_block f begin;
+    let _     := path_emit_folders e f (path_root e f from stop) stop ended;
+    let _     := ir_enter_block     f ended;
+    let best  := ir_blk_args_vstart f ended;
+    let rest  := path_root e f (best + 1) stop;
+    let _     := path_end_place e f best rest stop;
+    file_print b e o f rt_place
+  )
+
+let path_end_place : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f folder rest stop -> (
+    let some := ir_new_block e f 0 0 0;
+    let same := ir_new_block e f 0 0 0;
+    let _    := host_when e f (emit_binary e f op_eq rest stop 0) same some;
+    let _    := ir_enter_block f some;
+    let vl   := ir_vlist_push e f folder 0;
+    let _    := ir_vlist_push e f rest   0;
+    let _    := ir_vlist_push e f (emit_binary e f op_sub stop rest 0) 0;
+    let _    := ir_end_return f vl 3;
+    let _    := ir_enter_block f same;
+    let dot  := emit_const32 e f file_buffer 0;
+    let _    := emit_store8 e f dot (emit_const32 e f 46 0) 0;
+    let own  := ir_vlist_push e f folder 0;
+    let _    := ir_vlist_push e f dot    0;
+    let _    := ir_vlist_push e f (emit_const32 e f 1 0) 0;
+    ir_end_return f own 3
+  )
+
+let path_root : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f at stop -> emit_rt_call_n e f rt_root (command_pair e f at stop) 2 1 0
+
+// Look at each folder and go to `ended` with the best one and with where the path goes on
+// behind its name.
+let path_emit_folders : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f start stop ended -> (
+    let loop   := ir_new_i32_block e f 3;
+    let named  := ir_new_block e f 0 0 0;
+    let read   := ir_new_block e f 0 0 0;
+    let behind := ir_new_i32_block e f 1;
+    let later  := ir_new_i32_block e f 2;
+    let zero   := emit_const32 e f 0 0;
+    let first  := ir_vlist_push e f (emit_const32 e f path_first_folder 0) 0;
+    let _      := ir_vlist_push e f (emit_const32 e f 4294967295 0) 0;
+    let _      := ir_vlist_push e f start 0;
+    let _      := ir_end_jump f loop first 3;
+    let _      := ir_enter_block     f loop;
+    let folder := ir_blk_args_vstart f loop;
+    let most   := folder + 2;
+    let old    := command_pair e f (folder + 1) most;
+    let gone   := emit_rt_call_n e f file_folder (command_pair e f folder zero) 2 1 0;
+    let _      := ir_end_test e f gone ended old 2 named 0 0;
+    let _      := ir_enter_block f named;
+    let count  := emit_load32 e f (emit_const32 e f 4 0) 0;
+    let long   := emit_binary e f op_lt_u (emit_const32 e f command_waits 0) count 0;
+    let _      := ir_end_test e f long later old 2 read 0 0;
+    let _      := ir_enter_block f read;
+    let buffer := emit_const32 e f file_buffer 0;
+    let vl     := ir_vlist_push e f folder 0;
+    let _      := ir_vlist_push e f buffer 0;
+    let _      := ir_vlist_push e f count  0;
+    let _      := emit_rt_call_n e f file_folder_name vl 3 1 0;
+    let end    := emit_binary e f op_add buffer count 0;
+    let from   := path_root e f buffer end;
+    let _      := path_emit_name e f start stop from end behind later old;
+    let _      := ir_enter_block     f behind;
+    let place  := ir_blk_args_vstart f behind;
+    let mine   := command_pair e f folder place;
+    let _      := ir_end_test e f (emit_binary e f op_lt_u place most 0) later old 2
+      later mine 2;
+    let _    := ir_enter_block     f later;
+    let best := ir_blk_args_vstart f later;
+    let next := ir_vlist_push e f (file_plus e f folder 1) 0;
+    let _    := ir_vlist_push_seq e f best 2 0;
+    ir_end_jump f loop next 3
+  )
+
+// Go to `behind` with where the path goes on behind a name, or to `later` if it does not
+// start with that. Slashes at the end of the name count for nothing.
+let path_emit_name :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f start stop from end behind later old -> (
+    let trim  := ir_new_i32_block e f 1;
+    let some  := ir_new_block e f 0 0 0;
+    let whole := ir_new_i32_block e f 2;
+    let at_it := ir_vlist_push e f start 0;
+    let begin := command_pair e f start from;
+    let _     := ir_end_jump f trim (ir_vlist_push e f end 0) 1;
+    let _     := ir_enter_block     f trim;
+    let last  := ir_blk_args_vstart f trim;
+    let _     := ir_end_test e f (emit_binary e f op_lt_u from last 0) some 0 0
+      behind at_it 1;
+    let _     := ir_enter_block f some;
+    let less  := emit_binary e f op_sub last (emit_const32 e f 1 0) 0;
+    let slash := path_is_slash e f (emit_load8 e f less 0);
+    let _     := ir_end_test e f slash trim (ir_vlist_push e f less 0) 1 whole begin 2;
+    let _     := ir_enter_block f whole;
+    path_emit_same e f whole stop last behind later old
+  )
+
+let path_is_slash : bytes -> bytes -> u32 -> u32 :=
+  | e f byte -> emit_binary e f op_eq byte (emit_const32 e f 47 0) 0
+
+// Compare byte by byte. Both may write a slash in more than one way.
+let path_emit_same :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f loop stop last behind later old -> (
+    let over  := ir_new_block e f 0 0 0;
+    let more  := ir_new_block e f 0 0 0;
+    let edge  := ir_new_block e f 0 0 0;
+    let both  := ir_new_block e f 0 0 0;
+    let same  := ir_new_block e f 0 0 0;
+    let skip  := ir_new_block e f 0 0 0;
+    let at    := ir_blk_args_vstart f loop;
+    let name  := at + 1;
+    let place := ir_vlist_push e f at 0;
+    let ends  := emit_binary e f op_eq at stop 0;
+    let _     := host_when e f (emit_binary e f op_eq name last 0) over more;
+    let _     := ir_enter_block f over;
+    let _     := ir_end_test e f ends behind place 1 edge 0 0;
+    let _     := ir_enter_block f edge;
+    let _     := ir_end_test e f (path_is_slash e f (emit_load8 e f at 0))
+      behind place 1 later old 2;
+    let _    := ir_enter_block f more;
+    let _    := ir_end_test e f ends later old 2 both 0 0;
+    let _    := ir_enter_block f both;
+    let byte := emit_load8 e f name 0;
+    let like := emit_binary e f op_eq byte (emit_load8 e f at 0) 0;
+    let _    := ir_end_test e f like same 0 0 later old 2;
+    let _    := ir_enter_block f same;
+    let next := command_pair e f (file_plus e f at 1) (file_plus e f name 1);
+    let _    := ir_end_test e f (path_is_slash e f byte) skip 0 0 loop next 2;
+    let _    := ir_enter_block f skip;
+    let on   := path_root e f at   stop;
+    let off  := path_root e f name last;
+    ir_end_jump f loop (command_pair e f on off) 2
+  )
+
+// rt_root(at, stop) -> i32: where a path goes on behind what leads nowhere, slashes and
+// single dots.
+let paths_emit_root : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let from  := ir_begin_words e f 2 1;
+    let stop  := from + 1;
+    let loop  := ir_new_i32_block e f 1;
+    let look  := ir_new_block e f 0 0 0;
+    let dot   := ir_new_block e f 0 0 0;
+    let more  := ir_new_block e f 0 0 0;
+    let ended := ir_new_i32_block e f 1;
+    let _     := ir_end_jump f loop (ir_vlist_push e f from 0) 1;
+    let _     := ir_enter_block     f loop;
+    let at    := ir_blk_args_vstart f loop;
+    let here  := ir_vlist_push e f at 0;
+    let _     := ir_end_test e f (emit_binary e f op_lt_u at stop 0) look 0 0
+      ended here 1;
+    let _     := ir_enter_block f look;
+    let next  := file_plus e f at 1;
+    let one   := ir_vlist_push e f next 0;
+    let cases := ir_case_start f;
+    let _     := ir_push_case e f 46 dot  0   0 0;
+    let _     := ir_push_case e f 47 loop one 1 0;
+    let _     := ir_end_switch f (emit_load8 e f at 0) cases 2 ended here 1;
+    let _     := ir_enter_block f dot;
+    let _     := ir_end_test e f (emit_binary e f op_eq next stop 0) ended one 1
+      more 0 0;
+    let _   := ir_enter_block f more;
+    let two := ir_vlist_push e f (file_plus e f at 2) 0;
+    let _   := ir_end_test e f (path_is_slash e f (emit_load8 e f next 0)) loop two 1
+      ended here 1;
+    let _ := ir_enter_block f ended;
+    let _ := host_return e f (ir_blk_args_vstart f ended);
+    file_print b e o f rt_root
+  )
