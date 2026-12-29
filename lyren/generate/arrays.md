@@ -226,9 +226,10 @@ let main :=
   the read fails with `bounds` if it was not, see [checked_parts.lyr](checked_parts.lyr).
   A clause with a name that is only called, and not from another clause or a future, ends
   before the array and reads behind the loan. An escaping clause that reads a copyable
-  row keeps its own block behind the tag. Each read copies that block.
-  See [captured.lyr](../.x/tests/types/arrays/captured.lyr) and
-  [hidden_captures.lyr](../.x/tests/types/arrays/hidden_captures.lyr).
+  row keeps its own block behind the tag. Each read copies that block. A clause inside
+  another one does the same. See [captured.lyr](../.x/tests/types/arrays/captured.lyr),
+  [hidden_captures.lyr](../.x/tests/types/arrays/hidden_captures.lyr) and
+  [leaving_rows.lyr](../.x/tests/types/arrays/leaving_rows.lyr).
 
 ## Inner arrays
 
