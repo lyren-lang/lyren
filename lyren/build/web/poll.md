@@ -10,15 +10,35 @@ resumes it. Both hosts use the same Wasm bytes.
 | None | `app.wasm` | Your host |
 | `--types` | `app.wasm`, `app.d.ts` | Your host, with types for the Wasm boundary |
 
-Declare [named host operations](promises.md) to await JS Promises from Lyren.
-Use [textChunks](promises.md#read-a-stream) for UTF-8 or
-[byteChunks](promises.md#stream-binary-data) for arbitrary bytes over 16 KiB.
-Use [byteSink](promises.md#write-a-stream) to send bytes to a writable stream.
-The [file adapters](files.md) for `take_text` and `pour_file` use the same
-control import and support the `readFile` shorthand.
+Use `--js` when your application can supply callbacks and await `run()`.
+Use Wasm alone when your host owns the event loop and can resume `poll`.
+Add `--types` for a custom TypeScript host. Both hosts can handle several
+pending operations on one thread.
+
+## Choose a host
+
+Start with [setup](#prepare-the-example). Each row links a Lyren program
+and two ways to run it. Follow one column or compare both in the same shell.
+
+| Program | Generated JS | Custom host |
+| --- | --- | --- |
+| [Timer](../../../tests/compiler/wasm/poll/timer.lyr) | [Await a delay](#generate-javascript-and-wasm) | [Advance a manual clock](#generate-wasm-and-drive-it-yourself) |
+| [Two futures](../../../tests/compiler/wasm/poll/imports.lyr) | [Supply named callbacks](promises.md#generate-javascript) | [Resume after each Promise](promises.md#supply-a-host) |
+| [File read](../../../tests/compiler/wasm/poll/read.lyr) | [Provide `readFile`](files.md#generate-javascript) | [Return individual bytes](files.md#supply-a-host) |
+| [Shared mutex](../../../tests/compiler/wasm/poll/workers.lyr) | [Run tasks on Workers](workers.md#generate-the-host) | [Run the same module locally](workers.md#supply-a-host) |
+
+For replies larger than 16 KiB use [textChunks](promises.md#read-a-stream)
+for UTF-8 or [byteChunks](promises.md#stream-binary-data) for arbitrary
+bytes. With [byteSink](promises.md#write-a-stream), await each write
+before reusing the buffer. [Cancelling a run](promises.md#stop-a-run)
+can stop a wait but cannot undo a write.
+
 Add [`--workers`](workers.md) for parallel tasks and shared mutexes. This
-selects a different Wasm ABI. With `--js` it also writes `app.worker.js`.
-The examples and host contract below use the default single-threaded ABI.
+changes the Wasm ABI. With `--js` it also writes `app.worker.js`. The
+parent still handles Promises. [Eligible tasks](workers.md#which-tasks-leave-the-parent)
+get a private memory snapshot even when they reuse a Worker.
+
+## Build outputs
 
 Without `--out`, the last source gives the name in `.work/next/NAME.wasm`.
 With `--out`, give a path ending in `.wasm`. The driver creates parent
@@ -28,7 +48,7 @@ evaluates compile-time expressions as for a native build. It caches Wasm by
 the joined source, runtime and tools. Changing host options reuses those
 bytes and writes the requested bindings from the installed templates.
 
-Use this option with source files. The [workspace profiles](../wasm.md)
+Use `--wasm-poll` with source files. The [workspace profiles](../wasm.md)
 select backends for target labels. The `wasm1` profile still exports
 the single-use `run()`.
 
@@ -36,7 +56,7 @@ the single-use `run()`.
 
 Use Bash in the repository root on Apple silicon with the Xcode command line
 tools or on Linux x86-64. Use Node.js 24 or later for the local examples.
-Run the following once, then keep the same shell for either example.
+Run the following once, then keep the same shell for the examples.
 The repository defaults to S0, so these builds specify `--dialect full`.
 In a full-dialect project, use `lyr build --wasm-poll` directly. The
 installed driver carries the emitter, runtime and bindings. Building the
@@ -170,8 +190,9 @@ function start(module: WebAssembly.Module, imports: PollImports) {
 
 ## Host contract
 
-These imports apply to a program without file reads or workers. All three
-variants use the same single-use tickets.
+This table describes the timer example. A program with [host
+operations](promises.md#control-operations) or [Workers](workers.md#supply-a-host)
+uses `env.control` in place of `env.wait`. All variants use single-use tickets.
 
 | Binding | Wasm signature | Meaning |
 | --- | --- | --- |
@@ -241,8 +262,9 @@ input=tests/compiler/wasm/poll/byte_stream.lyr
 "$lyr" build --dialect full --wasm-poll --types "$input" --out "$out/byteOnly.wasm"
 cmp "$out/byteStream.wasm" "$out/byteOnly.wasm"
 node --test --test-concurrency=1 tests/compiler/wasm/poll/*.test.mjs
-cp tests/compiler/wasm/poll/types.mts "$out/"
-tsc --strict --noEmit --module nodenext --target es2022 "$out/types.mts"
+cp tests/compiler/wasm/poll/{types,join_host}.mts "$out/"
+tsc --strict --noEmit --module nodenext --target es2022 \
+  "$out/types.mts" "$out/join_host.mts"
 ```
 
 Expect all tests to pass and no type diagnostics. If a build fails, check its

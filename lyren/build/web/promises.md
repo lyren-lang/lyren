@@ -6,9 +6,21 @@ and result types from that signature. Adding a new callback only needs a
 declaration and a host implementation.
 
 The [example](../../../tests/compiler/wasm/poll/imports.lyr) joins two
-different calls. Its declarations are:
+different calls. Run it with [generated JavaScript](#generate-javascript)
+or [drive the same Wasm yourself](#supply-a-host).
 
 ```lyren
+let env.core.(
+  mem.(ref),
+  num.(u32),
+  result.(result),
+  task.(async, future, join),
+  text.(string),
+)
+
+let main :=
+  | () -> (join (future (fetch_text "/test"), future (count_after 8 5))).await
+
 let fetch_text : ref string -> result string u32 / async, net
 
 let count_after : u32 -> u32 -> u32 / async, io
@@ -313,22 +325,80 @@ Use `lifetime` for a resource shared by several requests in one run.
 
 ## Supply a host
 
-The first build produces only Wasm. The second adds `PollImports`,
-`PollExports` and `HostImports` for use in your own host. Compare with
-the [JS build](#generate-javascript).
+Run the [setup](poll.md#prepare-the-example) first. The first build writes
+only Wasm. The second adds type declarations. The [TypeScript
+host](../../../tests/compiler/wasm/poll/join_host.mts) imports those types
+and runs the first module without any generated JavaScript.
+
+| Type | What it describes |
+| --- | --- |
+| `HostImports` | The two callbacks used by this program. Both can return Promises. |
+| `PollImports` | The synchronous Wasm imports `env.control` and `env.write`. |
+| `PollExports` | The guest entry point `poll(ticket)`. |
+
+This host handles just the two calls in [imports.lyr](../../../tests/compiler/wasm/poll/imports.lyr).
+Let the sum finish first by delaying the text until the next turn of the
+Node event loop.
 
 ```bash
+input=tests/compiler/wasm/poll/imports.lyr
 "$lyr" build --dialect full --wasm-poll "$input" --out "$out/namedOnly.wasm"
 "$lyr" build --dialect full --wasm-poll --types "$input" --out "$out/bareImports.wasm"
-cmp "$out/named.wasm" "$out/namedOnly.wasm"
-cmp "$out/named.wasm" "$out/bareImports.wasm"
+cmp "$out/namedOnly.wasm" "$out/bareImports.wasm"
+cp tests/compiler/wasm/poll/join_host.mts "$out/"
+(
+  cd "$out"
+  node --input-type=module <<'JS'
+import { readFile } from 'node:fs/promises'
+import { runJoin } from './join_host.mts'
+
+const module = await WebAssembly.compile(await readFile('./namedOnly.wasm'))
+const text = Promise.withResolvers()
+const imports = {
+  fetch_text(path) { return path === '/test' ? text.promise : { errno: 2 } },
+  async count_after(a, b) {
+    setImmediate(() => text.resolve('hello'))
+    return a + b
+  },
+}
+process.stdout.write(await runJoin(module, imports))
+JS
+)
 ```
 
+Expect `value (ok "hello", 13)`. The guest joins in argument order.
+After running the [JS example](#generate-javascript) in the same shell,
+`cmp "$out/named.wasm" "$out/namedOnly.wasm"` should exit silently.
+Node runs the example without checking types. To check it against the
+generated declarations, follow [Check the examples](poll.md#check-the-examples).
+
+### Two requests and two tickets
+
+1. The host calls `poll(0)`. The guest submits both calls through
+   `env.control`. The host records each request under its own ID and queues
+   its callback. When the guest runs out of work, `poll` returns a ticket.
+2. The sum resolves to 13. The host saves the reply and calls `poll(ticket)`.
+   The guest asks which request finished, reads the sum and releases that
+   request. The text is still pending, so the guest returns a new ticket.
+3. The text arrives. The host resumes with the new ticket. The guest reads
+   the UTF-8 bytes, releases the request, writes the result and returns 0.
+
+A **request ID** selects a reply. A **ticket** resumes the whole instance
+once. Keep all calls to `poll` in one loop. Passing a request ID as a
+ticket or resuming from inside an import can trap.
+
+This small host uses `Promise.race` for two requests. For longer runs,
+timers and cancellation, see the [generated driver](poll.js) and its
+[ready queue](poll_promises.js). A losing task in a Lyren `race` can
+release its request before the callback finishes. Ignore a late reply
+even if the guest has reused the ID.
+
+### Control operations
+
 Import `env.write(byte)` and synchronous `env.control(op, a, b) -> i32`.
-The only export without workers is `poll(ticket) -> i32`. The
-[file example](files.md#supply-a-host) implements a complete single call.
-See the [tests](../../../tests/compiler/wasm/poll/imports.mjs) for
-an unsigned scalar reply and the [JS driver](poll_promises.js) for a queue.
+The only export without workers is `poll(ticket) -> i32`. See the
+[file example](files.md#supply-a-host) for a single read and the
+[tests](../../../tests/compiler/wasm/poll/imports.mjs) for unsigned replies.
 
 Use a fresh argument list and empty byte buffer at operation 14. Decode
 only names and text arguments as UTF-8. Tag 1 denotes `u32`, 2 bytes,

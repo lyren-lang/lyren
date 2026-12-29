@@ -63,17 +63,17 @@ request without writing the vec. The host aborts pending reads through
 
 ## Supply a host
 
-Build the same input after the previous example. The first command writes
-only Wasm. The second adds [declarations](poll_io_abi.d.ts). A module that
+After [setup](poll.md#prepare-the-example), build the file reader with
+Wasm alone or add [declarations](poll_io_abi.d.ts). A module that
 reads files imports synchronous `env.control(op, a, b) -> i32` and
 `env.write(byte)` and exports only `poll(ticket) -> i32` unless built with
 `--workers`. Timer-only builds keep their [original imports](poll.md#host-contract).
 
 ```bash
+input=tests/compiler/wasm/poll/read.lyr
 "$lyr" build --dialect full --wasm-poll "$input" --out "$out/only.wasm"
 "$lyr" build --dialect full --wasm-poll --types "$input" --out "$out/files.wasm"
-cmp "$out/read.wasm" "$out/only.wasm"
-cmp "$out/read.wasm" "$out/files.wasm"
+cmp "$out/only.wasm" "$out/files.wasm"
 (
   cd "$out"
   node --input-type=module <<'JS'
@@ -123,6 +123,6 @@ JS
 )
 ```
 
-The output is again `value ok "hello"`. This example takes exactly one
-call. See [the protocol](promises.md#supply-a-host) for a host that can
-serve several calls and timers at once.
+Expect `value ok "hello"`. This example handles one call. For two calls,
+see the [custom host for a join](promises.md#supply-a-host). The
+[control operations](promises.md#control-operations) also cover timers.

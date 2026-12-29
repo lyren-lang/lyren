@@ -1,7 +1,8 @@
 # Link a Lyren browser client
 
-For a full-dialect client that awaits JavaScript I/O, see
-[named Promises and streaming reads](promises.md).
+For a full-dialect client, [choose a poll host](poll.md#choose-a-host).
+The [two-future example](promises.md) runs with generated JavaScript or
+a custom TypeScript host.
 
 `web-link` expands typed templates, discovers reachable Web IDL calls,
 links the selected host hooks and checks the assembled source again.

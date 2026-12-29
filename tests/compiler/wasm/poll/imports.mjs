@@ -20,6 +20,22 @@ export function testImports({ build, bytes, file, lyr }) {
     assert.match(types, /'count_after': \(arg0: number, arg1: number,/)
     const { run } = await import(pathToFileURL(file('named.js')))
     const wasm = bytes('named')
+    const inherited = Object.create({ fetch_text: () => 'ok', count_after: () => 0 })
+    await assert.rejects(run({ wasm, imports: inherited }), /Missing Lyren import/)
+  })
+
+  test('the two hosts join the same Promises in argument order', async () => {
+    build(named, 'pair', '--js')
+    build(named, 'barePair')
+    const { run } = await import(pathToFileURL(file('pair.js')))
+    const { runJoin } = await import('./join_host.mts')
+    const wasm = bytes('pair')
+    const module = new WebAssembly.Module(bytes('barePair'))
+    await checkJoin(imports => run({ wasm, imports }))
+    await checkJoin(imports => runJoin(module, imports))
+  })
+
+  async function checkJoin(start) {
     const gate = Promise.withResolvers()
     const imports = {
       fetch_text(path, { signal }) {
@@ -32,19 +48,29 @@ export function testImports({ build, bytes, file, lyr }) {
         return x + y
       },
     }
-    assert.equal(await run({ wasm, imports }), 'value (ok "こんにちは", 13)\n')
+    assert.equal(await start(imports), 'value (ok "こんにちは", 13)\n')
+    imports.count_after = (x, y) => x + y
     imports.fetch_text = () => ({ errno: 404 })
-    assert.equal(await run({ wasm, imports }), 'value (err 404, 13)\n')
-    const failure = new Error('refused')
-    imports.fetch_text = async () => { throw failure }
-    await assert.rejects(run({ wasm, imports }), error => error === failure)
-    await assert.rejects(run({ wasm, imports: Object.create(imports) }), /Missing Lyren import/)
+    assert.equal(await start(imports), 'value (err 404, 13)\n')
+    imports.fetch_text = () => 'a'.repeat(16385)
+    assert.equal(await start(imports), 'value (err 27, 13)\n')
     imports.fetch_text = () => 'ok'
     for (const invalid of [-1, 0x100000000, 1.5, true, { errno: 2 }]) {
       imports.count_after = () => invalid
-      await assert.rejects(run({ wasm, imports }), TypeError)
+      await assert.rejects(start(imports), TypeError)
     }
-  })
+    const waiting = Promise.withResolvers()
+    imports.count_after = (_, __, options) => {
+      waiting.resolve(options)
+      return new Promise(() => {})
+    }
+    const failure = new Error('refused')
+    imports.fetch_text = async () => { await waiting.promise; throw failure }
+    await assert.rejects(start(imports), error => error === failure)
+    const { signal, lifetime } = await waiting.promise
+    assert.equal(signal.aborted, true)
+    assert.equal(lifetime.aborted, true)
+  }
 
   test('race cancels a named import and ignores its late reply during the next call', async () => {
     writeFileSync(file('contest.lyr'), `let env.core.(
