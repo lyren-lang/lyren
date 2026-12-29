@@ -84,11 +84,12 @@ which joins the checker, `display.lyr` and `requests.lyr`. No tool links the
 [systems](faces.md#systems) of the cubical core yet.
 
 The packaged [CLI entry](executable.lyr) links `dialect.lyr`, the checker sources
-above, `display.lyr` and `specialize.lyr`. It reads a single request byte followed
-by raw source. A selects the grammar automatically, D forces dependent checking
-and T requests checked occurrences. X forces dependent checking and requests the
-expanded preview of those occurrences. An LF requests executable specialization.
-L starts a [length-prefixed assumption audit](modules.md#assumption-audits).
+above, `display.lyr`, [export.lyr](export.lyr) and `specialize.lyr`. It reads a single
+request byte followed by raw source. A selects the grammar automatically, D forces
+dependent checking and T requests checked occurrences. X forces dependent checking and
+requests the expanded preview of those occurrences. An LF requests executable
+specialization. L starts a [length-prefixed assumption audit](modules.md#assumption-audits)
+and E starts a [terms-and-claims export](export.md).
 For workspace builds the first file separator supplies that LF, so the first
 source byte is at offset zero. Only this entry prints a rejection as a line of
 its own and the expanded preview, so it defines both printers itself. The

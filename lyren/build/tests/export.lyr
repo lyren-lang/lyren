@@ -1,0 +1,130 @@
+// Minimal terms-and-claims export (lyren export 1) checks, for .x/cli_tests.lyr.
+// Verifies framing, DAG order, sharing, large numerals, mutual sums, axioms,
+// multi-module units and CLI error handling.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let export_checks : u32 -> u32 -> u32 :=
+  | dir driver -> (
+    let _ := basic_export dir driver;
+    let _ := sum_nat_export dir driver;
+    let _ := axiom_export dir driver;
+    let _ := module_export dir driver;
+    export_errors dir driver
+  )
+
+let basic_export : u32 -> u32 -> u32 :=
+  | dir driver -> (
+    let hdr  := literal "let env.core.num.(u32)\nlet env.core.universe.(type)\n";
+    let body := literal "let id := | {a : type 0} (x : a) -> x\nlet x : u32 := id 42\n";
+    let _    := save (join dir (literal "exp_id.lyr")) (append hdr body);
+    let want := basic_expected 0;
+    let cmd1 := append driver (literal "\tcheck\t--dependent\t--export\t-\texp_id.lyr");
+    let got1 := command dir cmd1;
+    let _    := ensure (same got1 want) "Wrong stdout export for exp_id.lyr.\n";
+    let cmd2 := append driver
+      (literal "\tcheck\t--dependent\t--export\texp_id.out\texp_id.lyr");
+    let got2  := command dir cmd2;
+    let _     := ensure (length got2 = 0) "File export printed to stdout.\n";
+    let saved := file (join dir (literal "exp_id.out"));
+    ensure (same saved want) "Wrong file export for exp_id.lyr.\n"
+  )
+
+let basic_expected : u32 -> u32 :=
+  | _ -> (
+    let a := literal "lyren export 1\nlconst 0\nuniv 1\nkey 3\nvar 3\nkey 0\n";
+    let b := literal "pi 5 4 4\npi 3 2 6\nvar 5\nlam 5 4 8\nlam 3 2 9\n";
+    let c := literal "def 7 10 id\nu32\nnum_u32 42\ndef 12 13 x\nend 14 2\n";
+    cat a b c
+  )
+
+let sum_nat_export : u32 -> u32 -> u32 :=
+  | dir driver -> (
+    let h1  := literal "let env.core.num.(nat)\nlet env.core.universe.(type)\n";
+    let s1  := literal "let even : type 0 := ( | ez | es odd )\n";
+    let s2  := literal "let odd  : type 0 := ( | os even )\n";
+    let n1  := literal "let big  : nat := 123456789012345\n";
+    let n2  := literal "let poly : (n : nat) -> nat := | n -> 3 * n + 1\n";
+    let src := cat h1 (append s1 s2) (append n1 n2);
+    let _   := save (join dir (literal "exp_sum.lyr")) src;
+    let cmd := append driver (literal "\tcheck\t--dependent\t--export\t-\texp_sum.lyr");
+    let out := command dir cmd;
+    let b   := buffer out;
+    let _   := ensure (starts b 0 "lyren export 1\n" 0) "Missing export header.\n";
+    let _   := ensure (contains b 0 "sum 0 ")      "Missing sum node.\n";
+    let _   := ensure (contains b 0 "ctor ")       "Missing ctor node.\n";
+    let _   := ensure (contains b 0 "sumgroup 2 ") "Missing mutual sumgroup.\n";
+    let _   := ensure (contains b 0 "num_nat 123456789012345\n")
+      "Missing unpacked decimal nat.\n";
+    let _ := ensure (contains b 0 "mul ") "Missing mul expansion.\n";
+    let _ := ensure (contains b 0 "add ") "Missing add expansion.\n";
+    ensure (contains b 0 "\nend ") "Missing export trailer.\n"
+  )
+
+let axiom_export : u32 -> u32 -> u32 :=
+  | dir driver -> (
+    let src := file (literal "tests/dependent/library/schema.lyr");
+    let _   := save (join dir (literal "exp_schema.lyr")) src;
+    let bad := append driver
+      (literal "\tcheck\t--dependent\t--export\tno_ax.out\texp_schema.lyr");
+    let err := check_result dir bad 1;
+    let _   := ensure (contains (buffer err) 0 "error[E69]") "Expected E69 refusal.\n";
+    let _   := ensure (length (optional (join dir (literal "no_ax.out"))) = 0)
+      "Rejected export created output file.\n";
+    let allow := "\tcheck\t--dependent\t--allow-axioms\troot.choose";
+    let ok    := cat driver (literal allow) (literal "\t--export\t-\texp_schema.lyr");
+    let out   := command dir ok;
+    let b     := buffer out;
+    let _     := ensure (contains b 0 "axiom ") "Missing axiom node.\n";
+    let _     := ensure (contains b 0 "def 9 13 low\n") "Missing low def.\n";
+    let _     := ensure (contains b 0 "def 9 13 alias\n") "Sharing not preserved.\n";
+    ensure (contains b 0 "end 23 4\n") "Wrong schema export counts.\n"
+  )
+
+let module_export : u32 -> u32 -> u32 :=
+  | dir driver -> (
+    let box  := join dir (literal "exp_mod");
+    let _    := command 0 (append (literal "cp\t-R\tlyren/build/tests/modules\t") box);
+    let base := literal "let env.core.num.(u32)\nlet {pub} k : u32 := 7\n";
+    let _    := save (join box (literal "kit/base.lyr")) base;
+    let use1 := literal "let env.core.num.(u32)\nlet env.deps.kit.base.(k)\n";
+    let use2 := literal "let y : u32 := k\n";
+    let _    := save (join box (literal "app/use.lyr")) (append use1 use2);
+    let cmd  := append driver
+      (literal "\tcheck\t--dependent\t--export\tuse.out\tapp/use.lyr");
+    let _   := command box cmd;
+    let out := file (join box (literal "use.out"));
+    let b   := buffer out;
+    let _   := ensure (starts b 0 "lyren export 1\n" 0) "Missing module header.\n";
+    let _   := ensure (contains b 0 "num_u32 7\n") "Missing imported numeral.\n";
+    let _   := ensure (contains b 0 "def 1 2 k\n") "Missing imported def.\n";
+    let _   := ensure (contains b 0 "def 4 2 y\n") "Missing shared local def.\n";
+    ensure (contains b 0 "end 5 2\n") "Wrong multi-module export counts.\n"
+  )
+
+let export_errors : u32 -> u32 -> u32 :=
+  | dir driver -> (
+    let b1  := literal "let env.core.num.(u32)\nlet env.core.bool.(true)\n";
+    let bad := append b1 (literal "let x : u32 := true\n");
+    let _   := save (join dir (literal "exp_bad.lyr")) bad;
+    let c1  := append driver
+      (literal "\tcheck\t--dependent\t--export\tbad.out\texp_bad.lyr");
+    let _ := check_result dir c1 1;
+    let _ := ensure (length (optional (join dir (literal "bad.out"))) = 0)
+      "Failed check created export file.\n";
+    let c2 := append driver (literal "\tcheck\t--dependent\t--export");
+    let e2 := check_result dir c2 1;
+    let _  := ensure (contains (buffer e2) 0 "an output path or - after --export")
+      "Missing --export argument diagnostic.\n";
+    let c3 := append driver
+      (literal "\tcheck\t--dependent\t--export\ta\t--export\tb\texp_id.lyr");
+    let e3 := check_result dir c3 1;
+    let _  := ensure (contains (buffer e3) 0 "Unexpected argument --export")
+      "Duplicate --export not rejected.\n";
+    let c4 := append driver
+      (literal "\ttypes\t--dependent\t--export\t-\texp_id.lyr");
+    let e4 := check_result dir c4 1;
+    ensure (contains (buffer e4) 0 "Unexpected argument --export")
+      "--export on types not rejected.\n"
+  )

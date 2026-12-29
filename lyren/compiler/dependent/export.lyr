@@ -1,0 +1,630 @@
+// Minimal "terms and claims only" export (lyren export 1) for independent
+// checkers. Walks only kernel-verified declarations (31, 49, 50, 67) in
+// dependency order and writes dense 1-based DAG nodes with no arena
+// addresses, parser records or derivable proofs. Read-only on the arena.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(alloc, bytes, get, get4, put4)
+let env.package.dependent.arena
+let env.package.dependent.arena.(
+  at_pos, first, load32, print_num, second, tag_of, third
+)
+let env.package.dependent.facts.(print_slice, print_text)
+let env.package.dependent.syntax.(split_nat)
+
+// Arena, node-to-id map, binder-key-to-var-id map, counters (next_id,
+// decl_count, base, cursor) and scratch buffer for mutual sum group IDs.
+let export_ctx := new (bytes, bytes, bytes, bytes, bytes)
+
+let {super} write_export : bytes -> u32 :=
+  | b -> (
+    let base   := load32 b (arena.base b);
+    let cursor := load32 b 20;
+    let count  := (cursor - base) / 20;
+    let state  := alloc 16;
+    let _      := put4 (state, 8,  base);
+    let _      := put4 (state, 12, cursor);
+    let ctx := export_ctx (b, alloc (4 * count), alloc (4 * count), state, alloc 4096);
+    let _   := print_text "lyren export 1\n";
+    let _   := walk_declarations ctx b base cursor;
+    let _   := print_text "end";
+    let _   := sp_num (get4 (state, 0));
+    let _   := sp_num (get4 (state, 4));
+    write 10
+  )
+
+let walk_declarations : export_ctx -> bytes -> u32 -> u32 -> u32 :=
+  | ctx b at cursor -> match at < cursor with
+    | false -> 0
+    | true  -> (
+      let _ := match tag_of b at with
+        | 49 -> emit_sum_group ctx b at
+        | 67 -> emit_seal      ctx b at
+        | 31 -> emit_def       ctx b at
+        | _  -> 0;
+      walk_declarations ctx b (at + 20) cursor
+    )
+
+// A mutual sum group emits all sum families first, then all constructors
+// in declaration order, then a closing sumgroup line.
+let emit_sum_group : export_ctx -> bytes -> u32 -> u32 :=
+  | ctx b at -> match map_get ctx at with
+    | 0 -> (
+      let export_ctx (_, _, _, _, group) := ctx;
+      let head    := second b at;
+      let n_sums  := ensure_ctor_sums ctx b head (ensure_sum ctx b at 0);
+      let n_ctors := emit_ctors ctx b head 0;
+      let _       := emit_head ctx "sumgroup";
+      let _       := add_decl ctx;
+      let _       := sp_num n_sums;
+      let _       := print_group_ids group 0 n_sums;
+      let _       := sp_num n_ctors;
+      let _       := print_ctor_ids ctx b head;
+      write 10
+    )
+    | _ -> 0
+
+let ensure_ctor_sums : export_ctx -> bytes -> u32 -> u32 -> u32 :=
+  | ctx b c n_sums -> match c with
+    | 0 -> n_sums
+    | _ -> ensure_ctor_sums ctx b (third b c) (ensure_sum ctx b (first b c) n_sums)
+
+let ensure_sum : export_ctx -> bytes -> u32 -> u32 -> u32 :=
+  | ctx b s n_sums -> match map_get ctx s with
+    | 0 -> (
+      let export_ctx (_, _, _, _, group) := ctx;
+      let _ := match n_sums < 1024 with
+        | true  -> 0
+        | false -> write 256;
+      let ty_id := emit_term ctx b (first b s);
+      let id    := emit_named2 ctx b "sum" (get (b, s + 2)) ty_id (third b s);
+      let _     := map_set ctx s id;
+      let _     := put4 (group, 4 * n_sums, id);
+      n_sums + 1
+    )
+    | _ -> n_sums
+
+let emit_ctors : export_ctx -> bytes -> u32 -> u32 -> u32 :=
+  | ctx b c n -> match c with
+    | 0 -> n
+    | _ -> (
+      let sum_id := require_mapped (map_get ctx (first b c));
+      let ty_id  := emit_term ctx b (second b c);
+      let id     := emit_named2 ctx b "ctor" sum_id ty_id (at_pos b c);
+      let _      := map_set ctx c id;
+      emit_ctors ctx b (third b c) (n + 1)
+    )
+
+let print_group_ids : bytes -> u32 -> u32 -> u32 :=
+  | group i n -> match i < n with
+    | false -> 0
+    | true  -> (
+      let _ := sp_num (get4 (group, 4 * i));
+      print_group_ids group (i + 1) n
+    )
+
+let print_ctor_ids : export_ctx -> bytes -> u32 -> u32 :=
+  | ctx b c -> match c with
+    | 0 -> 0
+    | _ -> (
+      let _ := sp_num (require_mapped (map_get ctx c));
+      print_ctor_ids ctx b (third b c)
+    )
+
+let emit_seal : export_ctx -> bytes -> u32 -> u32 :=
+  | ctx b at -> match map_get ctx at with
+    | 0 -> (
+      let ty_id := emit_term ctx b (second b at);
+      let id    := match first b at with
+        | 0   -> emit_named1 ctx b "axiom" ty_id (third b at)
+        | val -> emit_named2 ctx b "opaque" ty_id (emit_term ctx b val) (third b at);
+      let _ := add_decl ctx;
+      map_set ctx at id
+    )
+    | _ -> 0
+
+let emit_def : export_ctx -> bytes -> u32 -> u32 :=
+  | ctx b at -> (
+    let id    := first b at;
+    let entry := second b at;
+    let val   := first b entry;
+    let claim := second b entry;
+    match canonical_decl b id val with
+      | true  -> 0
+      | false -> (
+        let _ := match tag_of b claim with
+          | 4  -> emit_named1 ctx b "ldef" (emit_term ctx b val) id
+          | 29 -> emit_overload ctx b id val claim
+          | _  -> (
+            let ty := emit_term ctx b claim;
+            emit_named2 ctx b "def" ty (emit_term ctx b val) id
+          );
+        add_decl ctx
+      )
+  )
+
+// Sums, constructors and seals already emit their own declarations.
+let canonical_decl : bytes -> u32 -> u32 -> bool :=
+  | b id val -> match tag_of b val with
+    | 49 -> name_node b (third b val) = id
+    | 50 -> at_pos b val = id
+    | 67 -> third b val = id
+    | _  -> false
+
+let emit_overload : export_ctx -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | ctx b name val claim -> (
+    let arm1 := first b val;
+    let arm2 := second b val;
+    let ty1  := emit_term ctx b (second b arm1);
+    let v1   := emit_term ctx b (first  b arm1);
+    let ty2  := emit_term ctx b (second b arm2);
+    let v2   := emit_term ctx b (first  b arm2);
+    let id   := emit_head ctx "overload";
+    let _    := sp_num (third b claim);
+    let _    := sp_num ty1;
+    let _    := sp_num v1;
+    let _    := sp_num ty2;
+    let _    := sp_num v2;
+    let _    := sp_name b name;
+    end_line id
+  )
+
+let emit_opt : export_ctx -> bytes -> u32 -> u32 :=
+  | ctx b term -> match term with
+    | 0 -> 0
+    | _ -> emit_term ctx b term
+
+// Sigma keys store a syntactic field label (tag 1 with first > 0) in
+// second; only actual usage terms (numerals or usage vars) are emitted.
+let emit_key : export_ctx -> bytes -> u32 -> u32 :=
+  | ctx b key -> (
+    let _ := match tag_of b key with
+      | 1 when first b key = 0 -> 0
+      | _                      -> write 256;
+    match map_get ctx key with
+      | 0     -> (
+        let usage    := second b key;
+        let usage_id := match tag_of b usage with
+          | 0 -> 0
+          | 1 when 0 < first b usage -> 0
+          | _                        -> emit_term ctx b usage;
+        let id := emit_head ctx "key";
+        let _  := sp_num (get (b, key + 2));
+        let _  := match usage_id with
+          | 0 -> 0
+          | _ -> sp_num usage_id;
+        let _ := map_set ctx key id;
+        end_line id
+      )
+      | known -> known
+  )
+
+let emit_term : export_ctx -> bytes -> u32 -> u32 :=
+  | ctx b term -> match tag_of b term with
+    | 1 -> emit_var ctx b term
+    | k -> match map_get ctx term with
+      | 0     -> (
+        let id := emit_node ctx b term k;
+        let _  := map_set ctx term id;
+        id
+      )
+      | known -> known
+
+let emit_var : export_ctx -> bytes -> u32 -> u32 :=
+  | ctx b term -> (
+    let _ := match first b term with
+      | 0 -> 0
+      | _ -> write 256;
+    match vmap_get ctx term with
+      | 0     -> (
+        let id := emit_one ctx "var" (require_mapped (map_get ctx term));
+        let _  := vmap_set ctx term id;
+        id
+      )
+      | known -> known
+  )
+
+let emit_node : export_ctx -> bytes -> u32 -> u32 -> u32 :=
+  | ctx b term kind -> match kind with
+    | 2  -> emit_numeral ctx b term
+    | 3  -> emit_one ctx "univ" (emit_term ctx b (first b term))
+    | 4  -> end_line (emit_head ctx "level")
+    | 5  -> end_line (emit_head ctx "u32")
+    | 6  -> end_line (emit_head ctx "bool")
+    | 7  -> end_line (emit_head ctx "true")
+    | 8  -> end_line (emit_head ctx "false")
+    | 34 -> end_line (emit_head ctx "nat")
+    | 35 -> end_line (emit_head ctx "usage")
+    | 15 -> emit_level ctx b term
+    | 16 -> emit_pair_op ctx b "lmax" term
+    | 10 -> emit_pair_op ctx b "app"  term
+    | 11 -> emit_binder  ctx b "pi"   term
+    | 12 -> emit_binder  ctx b "lam"  term
+    | 17 -> emit_schema ctx b term
+    | 46 -> emit_binder ctx b "sigma" term
+    | 47 -> emit_triple ctx b "pair"  term
+    | 48 -> emit_two ctx "proj" (emit_term ctx b (first b term)) (second b term)
+    | 94 -> emit_effrow ctx b term
+    | 51 -> emit_sum_el ctx b term
+    | 79 -> emit_cases ctx b "elim_bool" term
+    | _  -> emit_more ctx b term kind
+
+let emit_more : export_ctx -> bytes -> u32 -> u32 -> u32 :=
+  | ctx b term kind -> match kind with
+    | 68 -> emit_poly ctx b term
+    | 69 -> emit_pair_op ctx b "mul"      term
+    | 70 -> emit_pair_op ctx b "le"       term
+    | 71 -> emit_cases   ctx b "elim_nat" term
+    | 72 -> emit_two ctx "bound" (emit_term ctx b (first b term))
+      (emit_opt ctx b (second b term))
+    | 73 -> emit_pair_op ctx b "joint"   term
+    | 74 -> emit_pair_op ctx b "scaled"  term
+    | 75 -> emit_pair_op ctx b "refuted" term
+    | 36 -> emit_path ctx b term
+    | 39 -> emit_triple ctx b "elim_path" term
+    | 54 -> emit_face_at ctx b term
+    | 55 -> emit_two ctx "face" (emit_opt ctx b (first b term))
+      (emit_opt ctx b (second b term))
+    | 64 -> emit_pline ctx b term
+    | 65 -> emit_papp  ctx b term
+    | 76 -> emit_three ctx "transp" (emit_term ctx b (first b term))
+      (emit_opt ctx b (second b term)) (emit_term ctx b (third b term))
+    | 61 -> emit_three ctx "side" (emit_opt ctx b (first b term))
+      (emit_term ctx b (second b term)) (emit_opt ctx b (third b term))
+    | 78 -> emit_two ctx "tube" (emit_key ctx b (first b term))
+      (emit_opt ctx b (third b term))
+    | 77 -> emit_triple ctx b "comp" term
+    | 84 -> emit_two ctx "glue" (emit_term ctx b (first b term))
+      (emit_opt ctx b (third b term))
+    | 85 -> emit_equiv ctx b term
+    | 86 -> emit_opt3 ctx b "glue_elem" term
+    | 87 -> emit_opt3 ctx b "unglue"    term
+    | _  -> write 256
+
+let emit_numeral : export_ctx -> bytes -> u32 -> u32 :=
+  | ctx b term -> (
+    let id := emit_head ctx (match second b term with
+      | 0 -> "num_u32 "
+      | _ -> "num_nat ");
+    let _ := print_nat b (first b term);
+    end_line id
+  )
+
+let emit_level : export_ctx -> bytes -> u32 -> u32 :=
+  | ctx b term -> match first b term with
+    | 0   -> emit_one ctx "lconst" (second b term)
+    | key -> emit_two ctx "lvar" (require_mapped (map_get ctx key)) (second b term)
+
+let emit_binder : export_ctx -> bytes -> bytes -> u32 -> u32 :=
+  | ctx b op term -> (
+    let dom := emit_term ctx b (second b term);
+    let key := emit_key  ctx b (first  b term);
+    emit_three ctx op key dom (emit_term ctx b (third b term))
+  )
+
+let emit_schema : export_ctx -> bytes -> u32 -> u32 :=
+  | ctx b term -> (
+    let key := emit_key ctx b (first b term);
+    emit_two ctx "schema" key (emit_term ctx b (third b term))
+  )
+
+let emit_effrow : export_ctx -> bytes -> u32 -> u32 :=
+  | ctx b term -> (
+    let res   := emit_term ctx b (first b term);
+    let count := emit_eff_list ctx b (second b term) 0;
+    let id    := emit_head ctx "effrow";
+    let _     := sp_num res;
+    let _     := sp_num count;
+    let _     := print_eff_ids ctx b (second b term);
+    end_line id
+  )
+
+let emit_eff_list : export_ctx -> bytes -> u32 -> u32 -> u32 :=
+  | ctx b row n -> match row with
+    | 0 -> n
+    | _ -> (
+      let _ := match map_get ctx row with
+        | 0 -> (
+          let payload := emit_opt ctx b (first b row);
+          map_set ctx row (emit_two ctx "eff" (first b (third b row)) payload)
+        )
+        | _ -> 0;
+      emit_eff_list ctx b (second b row) (n + 1)
+    )
+
+let print_eff_ids : export_ctx -> bytes -> u32 -> u32 :=
+  | ctx b row -> match row with
+    | 0 -> 0
+    | _ -> (
+      let _ := sp_num (require_mapped (map_get ctx row));
+      print_eff_ids ctx b (second b row)
+    )
+
+let emit_sum_el : export_ctx -> bytes -> u32 -> u32 :=
+  | ctx b term -> (
+    let target := emit_term ctx b (third b term);
+    let n_mot  := emit_links ctx b (first  b term) 0;
+    let n_met  := emit_links ctx b (second b term) 0;
+    let id     := emit_head ctx "elim_sum";
+    let _      := sp_num target;
+    let _      := sp_num n_mot;
+    let _      := print_motives ctx b (first b term);
+    let _      := sp_num n_met;
+    let _      := print_methods ctx b (second b term);
+    end_line id
+  )
+
+let emit_links : export_ctx -> bytes -> u32 -> u32 -> u32 :=
+  | ctx b link n -> match link with
+    | 0 -> n
+    | _ -> (
+      let _ := emit_term ctx b (first b link);
+      emit_links ctx b (second b link) (n + 1)
+    )
+
+let print_motives : export_ctx -> bytes -> u32 -> u32 :=
+  | ctx b link -> match link with
+    | 0 -> 0
+    | _ -> (
+      let _ := sp_num (require_mapped (map_get ctx (third b link)));
+      let _ := sp_num (ref_id ctx b (first b link));
+      print_motives ctx b (second b link)
+    )
+
+let print_methods : export_ctx -> bytes -> u32 -> u32 :=
+  | ctx b link -> match link with
+    | 0 -> 0
+    | _ -> (
+      let _ := sp_num (ref_id ctx b (first b link));
+      print_methods ctx b (second b link)
+    )
+
+let emit_cases : export_ctx -> bytes -> bytes -> u32 -> u32 :=
+  | ctx b op term -> (
+    let cases  := second b term;
+    let motive := emit_term ctx b (first  b term);
+    let left   := emit_term ctx b (first  b cases);
+    let right  := emit_term ctx b (second b cases);
+    emit_four ctx op motive left right (emit_term ctx b (third b term))
+  )
+
+// Expand internal sum-of-products (68: prod * coeff + rest) into standard
+// mul and add nodes without exposing 10^9 limbs or polynomial packing.
+let emit_poly : export_ctx -> bytes -> u32 -> u32 :=
+  | ctx b term -> (
+    let prod   := emit_term ctx b (first b term);
+    let coeff  := second b term;
+    let scaled := match tag_of b coeff with
+      | 2 when first b coeff = 1 -> prod
+      | _                        -> emit_two ctx "mul" prod (emit_term ctx b coeff);
+    let rest := third b term;
+    match tag_of b rest with
+      | 0 -> scaled
+      | 2 when first b rest = 0 -> scaled
+      | _                       -> emit_two ctx "add" scaled (emit_term ctx b rest)
+  )
+
+let emit_path : export_ctx -> bytes -> u32 -> u32 :=
+  | ctx b term -> match third b term with
+    | 0 when first b term = 0 -> emit_one ctx "refl" (emit_term ctx b (second b term))
+    | _                       -> emit_triple ctx b "path" term
+
+let emit_face_at : export_ctx -> bytes -> u32 -> u32 :=
+  | ctx b term -> (
+    let dim := require_mapped (map_get ctx (first b term));
+    emit_three ctx "atom" dim (second b term) (emit_opt ctx b (third b term))
+  )
+
+let emit_pline : export_ctx -> bytes -> u32 -> u32 :=
+  | ctx b term -> (
+    let face := emit_opt ctx b (second b term);
+    let dim  := emit_key ctx b (first  b term);
+    emit_three ctx "pline" dim face (emit_term ctx b (third b term))
+  )
+
+let emit_papp : export_ctx -> bytes -> u32 -> u32 :=
+  | ctx b term -> (
+    let ends := second b term;
+    let path := emit_term ctx b (first  b term);
+    let left := emit_term ctx b (first  b ends);
+    let stop := emit_term ctx b (second b ends);
+    emit_four ctx "papp" path left stop (emit_opt ctx b (third b term))
+  )
+
+let emit_equiv : export_ctx -> bytes -> u32 -> u32 :=
+  | ctx b term -> (
+    let t := emit_term ctx b (first b term);
+    match second b term with
+      | 0 -> emit_two ctx "equiv_line" t (emit_opt ctx b (third b term))
+      | f -> (
+        let f_id   := emit_term ctx b f;
+        let links  := third b term;
+        let g_id   := emit_term ctx b (first b links);
+        let rest   := second b links;
+        let s_id   := emit_term ctx b (first b rest);
+        let proofs := second b rest;
+        let c_id   := emit_term ctx b (first b proofs);
+        let d_id   := emit_term ctx b (first b (second b proofs));
+        let id     := emit_head ctx "equiv";
+        let _      := sp_num t;
+        let _      := sp_num f_id;
+        let _      := sp_num g_id;
+        let _      := sp_num s_id;
+        let _      := sp_num c_id;
+        let _      := sp_num d_id;
+        end_line id
+      )
+  )
+
+let emit_pair_op : export_ctx -> bytes -> bytes -> u32 -> u32 :=
+  | ctx b op term ->
+    emit_two ctx op (emit_term ctx b (first b term)) (emit_term ctx b (second b term))
+
+let emit_triple : export_ctx -> bytes -> bytes -> u32 -> u32 :=
+  | ctx b op term ->
+    emit_three ctx op (emit_term ctx b (first b term))
+      (emit_term ctx b (second b term)) (emit_term ctx b (third b term))
+
+let emit_opt3 : export_ctx -> bytes -> bytes -> u32 -> u32 :=
+  | ctx b op term ->
+    emit_three ctx op (emit_term ctx b (first b term))
+      (emit_term ctx b (second b term)) (emit_opt ctx b (third b term))
+
+let emit_named1 : export_ctx -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | ctx b op a name -> (
+    let id := emit_head ctx op;
+    let _  := sp_num a;
+    let _  := sp_name b name;
+    end_line id
+  )
+
+let emit_named2 : export_ctx -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | ctx b op a x name -> (
+    let id := emit_head ctx op;
+    let _  := sp_num a;
+    let _  := sp_num x;
+    let _  := sp_name b name;
+    end_line id
+  )
+
+let emit_one : export_ctx -> bytes -> u32 -> u32 :=
+  | ctx op a -> (
+    let id := emit_head ctx op;
+    let _  := sp_num a;
+    end_line id
+  )
+
+let emit_two : export_ctx -> bytes -> u32 -> u32 -> u32 :=
+  | ctx op a b -> (
+    let id := emit_head ctx op;
+    let _  := sp_num a;
+    let _  := sp_num b;
+    end_line id
+  )
+
+let emit_three : export_ctx -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | ctx op a b c -> (
+    let id := emit_head ctx op;
+    let _  := sp_num a;
+    let _  := sp_num b;
+    let _  := sp_num c;
+    end_line id
+  )
+
+let emit_four : export_ctx -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | ctx op a b c d -> (
+    let id := emit_head ctx op;
+    let _  := sp_num a;
+    let _  := sp_num b;
+    let _  := sp_num c;
+    let _  := sp_num d;
+    end_line id
+  )
+
+let emit_head : export_ctx -> bytes -> u32 :=
+  | (export_ctx (_, _, _, state, _)) op -> (
+    let id := get4 (state, 0) + 1;
+    let _  := put4 (state, 0, id);
+    let _  := print_text op;
+    id
+  )
+
+let end_line : u32 -> u32 :=
+  | id -> (
+    let _ := write 10;
+    id
+  )
+
+let sp_num : u32 -> u32 :=
+  | n -> (
+    let _ := write 32;
+    print_num n
+  )
+
+let sp_name : bytes -> u32 -> u32 :=
+  | b id -> (
+    let _ := write 32;
+    print_name b id
+  )
+
+let print_nat : bytes -> u32 -> u32 :=
+  | b n -> (
+    let (low, high) := split_nat b n;
+    match high with
+      | 0 -> print_num low
+      | _ -> (
+        let _ := print_nat b high;
+        print_padded low 100000000
+      )
+  )
+
+let print_padded : u32 -> u32 -> u32 :=
+  | n scale -> match scale with
+    | 0 -> 0
+    | _ -> (
+      let _ := write (48 + n / scale % 10);
+      print_padded n (scale / 10)
+    )
+
+let print_name : bytes -> u32 -> u32 :=
+  | b id -> (
+    let raw := name_node b id;
+    match tag_of b raw with
+      | 1 when 0 < first b raw -> print_slice b (64 + at_pos b raw) (first b raw)
+      | _                      -> write 95
+  )
+
+let name_node : bytes -> u32 -> u32 :=
+  | b id -> match tag_of b id with
+    | 14 -> name_node b (first b id)
+    | _  -> id
+
+let ref_id : export_ctx -> bytes -> u32 -> u32 :=
+  | ctx b node -> match tag_of b node with
+    | 1 -> require_mapped (vmap_get ctx node)
+    | _ -> require_mapped (map_get  ctx node)
+
+let require_mapped : u32 -> u32 :=
+  | id -> match id with
+    | 0 -> write 256
+    | _ -> id
+
+let add_decl : export_ctx -> u32 :=
+  | (export_ctx (_, _, _, state, _)) -> put4 (state, 4, get4 (state, 4) + 1)
+
+let map_get : export_ctx -> u32 -> u32 :=
+  | ctx node -> (
+    let export_ctx (_, map, _, _, _) := ctx;
+    get4 (map, slot_of ctx node)
+  )
+
+let map_set : export_ctx -> u32 -> u32 -> u32 :=
+  | ctx node id -> (
+    let export_ctx (_, map, _, _, _) := ctx;
+    put4 (map, slot_of ctx node, id)
+  )
+
+let vmap_get : export_ctx -> u32 -> u32 :=
+  | ctx node -> (
+    let export_ctx (_, _, vmap, _, _) := ctx;
+    get4 (vmap, slot_of ctx node)
+  )
+
+let vmap_set : export_ctx -> u32 -> u32 -> u32 :=
+  | ctx node id -> (
+    let export_ctx (_, _, vmap, _, _) := ctx;
+    put4 (vmap, slot_of ctx node, id)
+  )
+
+let slot_of : export_ctx -> u32 -> u32 :=
+  | (export_ctx (_, _, _, state, _)) node -> (
+    let base   := get4 (state, 8);
+    let cursor := get4 (state, 12);
+    match true with
+      | _ when node < base   -> write 256
+      | _ when node < cursor -> match (node - base) % 20 with
+        | 0 -> (node - base) / 20 * 4
+        | _ -> write 256
+      | _                    -> write 256
+  )

@@ -1,0 +1,85 @@
+# Minimal Export (`lyren export 1`)
+
+[export.lyr](export.lyr) emits the checked terms and claims of a dependent
+unit in a minimal, self-contained format intended for independent checkers
+(see `tests/soundness/sources/small_kernels.md` and `lean.md`). It reads the
+checked arena without mutating it and requires no changes to `kernel.lyr`.
+
+## CLI
+
+```sh
+lyr check --dependent --export out.txt file.lyr
+lyr check --dependent --export - file.lyr
+lyr check --dependent --allow-axioms package --export out.txt file.lyr
+```
+
+`--export PATH` (or `-` for stdout) checks the full unit and its imports from
+scratch under the active `--allow-axioms` policy without trusting `.work/proofs`.
+Nothing is written if checking or import validation rejects the unit.
+
+## Framing and DAG Order
+
+- Line 1 is `lyren export 1`.
+- Each subsequent line before the trailer defines a single node with implicit
+  1-based ID `1, 2, ..., N`.
+- Every node ID referenced on line `k` is strictly `< k`. `0` denotes an
+  absent optional child (empty face, absent payload, absent given proof, or
+  identity equivalence line).
+- The final line is `end <node_count> <decl_count>`, where `<node_count>` is
+  `N` and `<decl_count>` is the number of top-level declarations emitted
+  (`def`, `ldef`, `overload`, `sumgroup`, `opaque`, `axiom`).
+- No arena byte addresses, base-`10^9` numeral limbs, parser/elaborator
+  records, saved calls (`32`), or derivable typing proofs appear in the output.
+- Declaration names are single non-whitespace tokens (or `_` when anonymous)
+  and are informational only; all references use integer node IDs.
+
+## Node Opcodes
+
+### Declarations
+
+- `def <ty> <val> <name>` — transparent definition
+- `ldef <val> <name>` — level definition
+- `overload <split> <ty1> <val1> <ty2> <val2> <name>` — two-arm overload
+- `sum <params> <ty> <name>` — inductive family declaration
+- `ctor <sum> <ty> <name>` — constructor of `<sum>`
+- `sumgroup <n_sums> <s1>... <n_ctors> <c1>...` — closes a mutual sum group
+  (all `sum` lines precede all `ctor` lines)
+- `opaque <ty> <val> <name>` — opaque definition with checked proof term
+- `axiom <ty> <name>` — authorized axiom
+
+### Levels, Universes and Primitives
+
+- `lconst <n>`, `lvar <key> <shift>`, `lmax <a> <b>`, `univ <level>`, `level`
+- `u32`, `bool`, `true`, `false`, `nat`, `usage`
+- `num_u32 <decimal>`, `num_nat <decimal>` (unpacked decimal digits)
+
+### Binders, Terms, Pairs and Effect Rows
+
+- `key <flags>` or `key <flags> <usage>` — binder key (`flags`: bit 0 braces,
+  bit 1 zero-inferred)
+- `var <key>` — variable occurrence referencing `<key>`
+- `app <fn> <arg>`, `pi <key> <dom> <cod>`, `lam <key> <dom> <body>`,
+  `schema <key> <body>`
+- `sigma <key> <dom> <cod>`, `pair <fst> <snd> <ty>`, `proj <pair> <0|1>`
+- `eff <code> <payload_or_0>`, `effrow <res> <n> <e1>...`
+
+### Sums, Booleans and Arithmetic
+
+- `elim_sum <target> <n_motives> (<sum> <motive>)... <n_methods> <method>...`
+- `elim_bool <motive> <false> <true> <target>`
+- `add <a> <b>`, `mul <a> <b>`, `le <a> <b>`,
+  `elim_nat <motive> <zero> <step> <target>`
+- `bound <order> <given_or_0>`, `joint <a> <b>`, `scaled <a> <b>`,
+  `refuted <motive> <proof>`
+
+### Cubical Paths, Composition and Glue
+
+- `refl <x>`, `path <carrier> <left> <right>`,
+  `elim_path <motive> <base> <path>`
+- `atom <dim_key> <0|1> <rest_or_0>`, `face <atom_or_0> <rest_or_0>`
+- `pline <dim_key> <face_or_0> <body>`, `papp <path> <left> <right> <r_or_0>`
+- `transp <line> <face_or_0> <val>`, `side <face_or_0> <val> <rest_or_0>`,
+  `tube <dim_key> <sides_or_0>`, `comp <ty> <tube> <base>`
+- `glue <base_ty> <sides_or_0>`, `equiv_line <t> <line_or_0>`,
+  `equiv <t> <f> <g> <s> <c> <d>`, `glue_elem <base> <ty> <sides_or_0>`,
+  `unglue <elem> <base_ty> <sides_or_0>`
