@@ -22,11 +22,12 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [fermat.lyr](fermat.lyr) | irrational.lyr, powers.lyr | A prime p divides `a ^ p - a`, and `a ^ (p - 1) - 1` if it does not divide a (Fermat), by the binomial theorem for `(a + 1) ^ n` |
 | [wilson.lyr](wilson.lyr) | pigeonhole.lyr, fermat.lyr | `n + 1` is a prime if and only if it divides `n! + 1`, for `n` from 1 on (Wilson) |
 | [rsa.lyr](rsa.lyr) | chinese.lyr, fermat.lyr | For two different primes p and q, each e without a common factor with `(p - 1) * (q - 1)` has a d so that the powers e and d modulo `p * q` undo each other (RSA), and both sides of a key exchange get one key (Diffie and Hellman) |
-| [orders.lyr](orders.lyr) | irrational.lyr, powers.lyr | If two powers of a number are 1 modulo p, then so is one for a common divisor of both. The next two files share this |
+| [orders.lyr](orders.lyr) | irrational.lyr, powers.lyr | If two powers of a number are 1 modulo p, then so is one for a common divisor of both. lucas.lyr, roots.lyr and schnorr.lyr share this |
 | [lucas.lyr](lucas.lyr) | chinese.lyr, orders.lyr | `n + 1` is a prime if some power n of a is 1 modulo `n + 1`, but no power `n / q` for a prime q that divides n (Lucas). So k squarings decide for `2 ^ (k + 1) + 1` (Pépin), and 65537 is a prime |
 | [roots.lyr](roots.lyr) | fermat.lyr, orders.lyr | For each prime `n + 1` there is an a as lucas.lyr asks for (primitive root), since a polynomial has no more roots modulo a prime than its degree says |
-| [residues.lyr](residues.lyr) | fermat.lyr | Numbers with the same remainder by their difference, and the inverse modulo a prime |
+| [residues.lyr](residues.lyr) | fermat.lyr | Numbers with the same remainder by their difference, and the inverse modulo a prime. The next two files share this |
 | [shamir.lyr](shamir.lyr) | residues.lyr | Modulo a prime there is exactly one polynomial with k coefficients for any k values at different points (Lagrange interpolation). So k shares restore a secret, but if the polynomial has one coefficient more, then they fit each secret equally well (Shamir's secret sharing) |
+| [schnorr.lyr](schnorr.lyr) | orders.lyr, residues.lyr | Who answers two challenges to one first message knows the secret exponent, and the messages of a proof tell nothing about it (zero knowledge proof of Schnorr). Who opens a commitment to two messages knows such an exponent too, and the commitment fits each message equally well (Pedersen) |
 | [propositions.lyr](propositions.lyr) | path.lyr | A proposition is a set, and two that follow from each other are equal |
 | [categories.lyr](categories.lyr) | propositions.lyr | What a category and a set are, and that functions to a set form one. The next two files share this |
 | [yoneda.lyr](yoneda.lyr) | categories.lyr | The transformations of the arrows into x to a presheaf f are the elements of `f x` (Yoneda). So the arrows into an object determine it, and a value is the same as a program in continuation-passing style |
@@ -69,6 +70,13 @@ puts a false claim from [reject](reject/), which must fail in its last line.
   the shares for each secret. If the dealer draws the other coefficients at random, then
   all secrets are equally likely for who has only these shares. Two polynomials are the
   same if their coefficients are the same modulo the prime.
+- **Proofs of knowledge.** schnorr.lyr has no probabilities and no running time either. That
+  somebody knows an exponent means that `extract` gives it from two of their answers, by
+  sums, products and a power. An honest proof and one made up without the secret have the
+  same messages, each for exactly one random number. This holds for a verifier whose
+  challenge does not depend on the first message. That exponents are hard to find is an
+  assumption and no part of the statements. A verifier must also check that the power
+  `n + 1` of y is 1.
 - **Finite sets.** `fin n` is a number with a proof that it is below `n`. Two such proofs
   convert, but the checker does not convert an assumed `i` of `fin n` to `(i.0, l)` for a
   proof `l` other than `i.1`. So lemmas of pigeonhole.lyr take the two apart.
