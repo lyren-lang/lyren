@@ -101,9 +101,12 @@ that bit, and the product with 0x01...01 counts its bytes in the highest byte.
 
 The original loop takes the turn in which it ends. So the way out, the values behind it
 and every trap stay what they were. The word may only be read if all of its bytes are in
-the memory, since the loop could have ended before one that is not. The pass asks for
-literals here: a check p < room and an address base + p with base + room inside of the
-memory. The programs of the full dialect have these.
+the memory, since the loop could have ended before one that is not. Two literals may say
+so: a check p < room and an address base + p with base + room inside of the memory. The
+programs of the full dialect have these. Without them each turn also asks whether the
+address is below the size of the memory less seven. The pass writes that only for a loop
+with one test, for a single number, which looks for the end of a line or a quote. Those
+with several tests, as for a blank or a digit, leave after a few bytes.
 
 The loop has to be large enough for a word to pay. One in which the first byte leaves
 takes about forty more operations, and one of thirty bytes takes a third of them. A
