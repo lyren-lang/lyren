@@ -474,6 +474,14 @@ either way round and before a switch. The controls read the value again
 in the block or in a later one, compare after an `enter`, or compare a
 sum. Each mistake drops one of these guards, and the run traps.
 
+[Wide accesses](../graph/modules/wide_runs.coda) of eight bytes form a
+run of their own, where loads and stores mix and the base may stand again
+after the first access. A float sum may stand between them, but a
+remainder still ends the run. The distance must be a multiple of eight
+up to 248. The next one of 256 and an uneven one of 12 keep their
+additions. The model checks all eight bytes for an immediate access from
+x15, so a later load without a reader at the end of memory still faults.
+
 The first line for the model names its way and the size of the file.
 
 | Way | What happens |
