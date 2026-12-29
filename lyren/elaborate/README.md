@@ -503,7 +503,9 @@ leaves out, `same_dictionary` that of a second canonical one, and `foreign_dicti
 that of one in a module that does not own it. `high` gives a type that stands in the
 place of a `{b : type 0}` and lives above it. `brief` is at an owner without a
 name that ends before a loan of it does, see [lasting.lyr](lasting.lyr). `no_room` gives
-the name of the vec that has no free slot for sure at a `put`. `no_case` gives
+the name of the vec that has no free slot for sure at a `put`. `outlived` is a loan that
+a value takes out of a scope that drops its owner, see `leave_from` in
+[loans.lyr](loans.lyr). `no_case` gives
 the type of a capability of `derive` and its labels, which lack a case for the type of a
 field.
 
