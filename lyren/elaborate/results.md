@@ -313,6 +313,11 @@ it. The value of `e` is discarded.
 `with (defer e) (body)` says the same for a body in parentheses. Any other place of
 `defer`, as `let x := with defer e;`, names nothing.
 
+`e` is all that follows `defer`. The parser reads `with defer close f` as a call of
+`defer` with two inputs, and the filter makes it `defer (close f)`, so a call needs
+no parentheses. [EFF.FAIL.413–418](../.x/tests/effects/failure/deferred_calls.lyr)
+check calls, an atom and the control in parentheses.
+
 When the entire rest is a direct unary request that never returns, the
 scope ends before its handler clause starts, as [chapter 28](../.x/spec/28-computation.md)
 requires. For `stop x` the filter protects `x`, then runs `e`, then sends the
