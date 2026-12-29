@@ -3,7 +3,7 @@
 // lsp_check M, lsp_settle W) and written as S0 by next_module, see ../modules/.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, get)
+let env.s0.mem.(alloc, bytes, get, size)
 
 // What a full-dialect row contributes: its joined unit for the cache key, or the
 // S0 text that next_module writes on a cache miss.
@@ -98,11 +98,6 @@ let imported_s0_source : u32 -> u32 -> u32 -> u32 :=
         | in_full -> write_next_module full
     )
 
-// The text of the node that n bytes of t from place at on name, a tab included, in the
-// interface linker input data, which starts behind its one-byte selector.
-let linked_source : u32 -> bytes -> u32 -> u32 -> u32 :=
-  | data t at n -> linked_source_from data (buffer data) 1 t at n
-
 // Check one full-dialect module and write it as an S0 module with next_module.
 let write_next_module : u32 -> u32 :=
   | path -> (
@@ -159,6 +154,36 @@ let module_refusal_row : u32 -> u32 :=
     cat (literal code) place (cat (literal " ") reason (lf 0))
   )
 
+let command_forces_s0 : u32 -> bool :=
+  | i -> (
+    let word := option i;
+    match word with
+      | 0 -> false
+      | _ when matches word "--"        -> false
+      | _ when matches word "--dialect" -> matches (option (i + 1)) "s0"
+      | _                               -> command_forces_s0 (i + 1)
+  )
+
+// The interface linker refuses the node of a file at a place in what it read. Of a
+// file in the full dialect that is what next_module wrote, whose lines are not those
+// of the source, so the place moves to the same import in the source.
+let refused_link : u32 -> u32 -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | path full data t n text -> (
+    let detail := slice text (n + 1) (length text);
+    let source := source_file full;
+    match dialect_there full with
+      | in_s0   -> fatal path source detail
+      | in_full -> (
+        let written := linked_source data t 0 (n + 1);
+        fatal path source (placed_in_source written source detail)
+      )
+  )
+
+// The text of the node that n bytes of t from place at on name, a tab included, in the
+// interface linker input data, which starts behind its one-byte selector.
+let linked_source : u32 -> bytes -> u32 -> u32 -> u32 :=
+  | data t at n -> linked_source_from data (buffer data) 1 t at n
+
 let linked_source_from : u32 -> bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
   | data d i t at n -> match get (d, i) with
       | 0 -> 0
@@ -171,12 +196,131 @@ let linked_source_from : u32 -> bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
           | false -> linked_source_from data d (body + count) t at n
       )
 
-let command_forces_s0 : u32 -> bool :=
-  | i -> (
-    let word := option i;
-    match word with
-      | 0 -> false
-      | _ when matches word "--"        -> false
-      | _ when matches word "--dialect" -> matches (option (i + 1)) "s0"
-      | _                               -> command_forces_s0 (i + 1)
+// Replace the offset behind the @ of detail with its place in the source.
+let placed_in_source : u32 -> u32 -> u32 -> u32 :=
+  | written source detail -> (
+    let d := buffer detail;
+    match has_place d 0 with
+      | false -> detail
+      | true  -> (
+        let at    := byte_after d 0 64;
+        let end   := digits_end d at;
+        let words := (buffer written, buffer source);
+        let place := source_place words (read_count (slice detail at end) 0 0);
+        cat (slice detail 0 at) (digits place) (slice detail end (length detail))
+      )
   )
+
+// next_module writes an import of a module as its path from env. The source names
+// it so or with env.package in place of the package of the file. A place in no
+// import goes to the first import that names the same word, else to the start.
+let source_place : (bytes, bytes) -> u32 -> u32 :=
+  | (w, s) at -> (
+    let start := word_head w at;
+    let end   := word_end  w at;
+    let from  := import_path w (line_head w at);
+    let found := match from with
+      | 0 -> 0
+      | _ -> match find_import s 0 (w, from, end - from) with
+        | 0     -> package_import s (w, from, start, end)
+        | place -> place + start - from;
+    let place := match found with
+      | 0 -> word_import s 0 (w, start, end - start)
+      | _ -> found;
+    match place with
+      | 0 -> 0
+      | _ -> place - 1
+  )
+
+// The place of the word in the import of env.package and what follows the package
+// in the path, as in env.deps.kit.inner or env.std.text, plus one, or else 0.
+let package_import : bytes -> (bytes, u32, u32, u32) -> u32 :=
+  | s (w, from, start, end) -> (
+    let rest := match from with
+      | _ when equal_chunk w from "env.deps." 0 9 -> word_end w (from + 9)
+      | _ when equal_chunk w from "env.std." 0 8  -> from + 7
+      | _                                         -> 0;
+    match rest with
+      | 0                 -> 0
+      | _ when end < rest -> 0
+      | _ -> (
+        let path := append (literal "env.package") (record_bytes w rest end);
+        match find_import s 0 (buffer path, 0, length path) with
+          | 0 -> 0
+          | place when rest < start -> place + 11 + start - rest
+          | place -> place + 4
+      )
+  )
+
+// One more than the place of the path in an import of the source, or 0.
+let find_import : bytes -> u32 -> (bytes, u32, u32) -> u32 :=
+  | s i (w, from, n) -> (
+    let p    := import_path s i;
+    let next := line_end s i + 1;
+    let at   := match p with
+      | 0 -> 0
+      | _ -> match ends_path s p (w, from, n) with
+        | true  -> p + 1
+        | false -> 0;
+    match at with
+      | _ when 0 < at            -> at
+      | _ when size s < next + 1 -> 0
+      | _                        -> find_import s next (w, from, n)
+  )
+
+let ends_path : bytes -> u32 -> (bytes, u32, u32) -> bool :=
+  | s p (w, from, n) -> match word_end s (p + n) = p + n with
+    | true  -> equal_chunk s p w from n
+    | false -> false
+
+// One more than the place of the first word in an import that equals the n bytes
+// of w from from on, or 0.
+let word_import : bytes -> u32 -> (bytes, u32, u32) -> u32 :=
+  | s i (w, from, n) -> (
+    let p    := import_path s i;
+    let next := line_end s i + 1;
+    let at   := match p with
+      | 0 -> 0
+      | _ -> word_in s p (next - 1) (w, from, n);
+    match at with
+      | _ when 0 < at            -> at
+      | _ when size s < next + 1 -> 0
+      | _                        -> word_import s next (w, from, n)
+  )
+
+let word_in : bytes -> u32 -> u32 -> (bytes, u32, u32) -> u32 :=
+  | s i stop (w, from, n) -> (
+    let end := word_end s i;
+    match i with
+      | _ when stop < i + 1 -> 0
+      | _ when end = i      -> word_in s (i + 1) stop (w, from, n)
+      | _ when end - i = n -> match equal_chunk s i w from n with
+        | true  -> i + 1
+        | false -> word_in s end stop (w, from, n)
+      | _                  -> word_in s end stop (w, from, n)
+  )
+
+// The place of env behind let and a scope at the start of a line, or else 0.
+let import_path : bytes -> u32 -> u32 :=
+  | b i -> match equal_chunk b i "let " 0 4 with
+    | false -> 0
+    | true  -> (
+      let p := match get (b, i + 4) with
+        | 123 -> byte_after b (i + 4) 125 + 1
+        | _   -> i + 4;
+      match equal_chunk b p "env." 0 4 with
+        | true  -> p
+        | false -> 0
+    )
+
+let line_head : bytes -> u32 -> u32 :=
+  | b i -> match i with
+    | 0 -> 0
+    | _ when get (b, i - 1) = 10 -> i
+    | _                          -> line_head b (i - 1)
+
+let word_head : bytes -> u32 -> u32 :=
+  | b i -> match i with
+    | 0 -> 0
+    | _ when word_end b (i - 1) = i - 1 -> i
+    | _                                 -> word_head b (i - 1)
