@@ -1,0 +1,131 @@
+// The arguments of a command of WASI Preview 1. The host writes all of them to the memory at
+// once, so the program asks for them with the first one that it wants. host_rt.lyr has the
+// same function for a processor, whose services answer for one argument each.
+//
+// The pages behind the heap hold them, see host_texts_at:
+//
+//   0      where the next record goes, or 0 before the host has given anything
+//   4      how many arguments there are, with the name of the program
+//   8      where the records start
+//   12     for each argument where its bytes are, and later its record
+//   ..     the bytes from the host, each with a 0 behind them
+//   ..     the records, each with its length in front
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let arguments_front := 12
+
+// rt_argument(index) -> i32, as in host_rt.lyr. A record stands behind all that comes from
+// the host, so its place tells whether an argument has one.
+let arguments_emit : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let index := ir_begin_words e f 1 1;
+    let texts := emit_const32 e f (host_texts_at o) 0;
+    let ask   := ir_new_block e f 0 0 0;
+    let given := ir_new_block e f 0 0 0;
+    let known := ir_new_block e f 0 0 0;
+    let kept  := ir_new_block e f 0 0 0;
+    let fresh := ir_new_block e f 0 0 0;
+    let full  := ir_new_block e f 0 0 0;
+    let none  := ir_new_block e f 0 0 0;
+    let _     := host_when e f (emit_load32 e f texts 0) given ask;
+    let _     := ir_enter_block f ask;
+    let _     := arguments_ask e o f texts given full;
+    let _     := ir_enter_block f given;
+    let count := emit_load32 e f (file_plus e f texts 4) 0;
+    // The number behind the last index is 0, which is that of the program.
+    let number := file_plus e f index 1;
+    let inside := emit_binary e f op_and
+      (emit_binary e f op_lt_u index  count 0)
+      (emit_binary e f op_lt_u number count 0) 0;
+    let _    := host_when e f inside known none;
+    let _    := ir_enter_block f known;
+    let slot := host_word_at e f (file_plus e f texts arguments_front) number;
+    let text := emit_load32 e f slot 0;
+    let from := emit_load32 e f (file_plus e f texts 8) 0;
+    let _    := host_when e f (emit_binary e f op_lt_u text from 0) fresh kept;
+    let _    := ir_enter_block f kept;
+    let _    := host_return e f text;
+    let _    := ir_enter_block f fresh;
+    let _    := arguments_keep e o f texts slot text full;
+    let _    := ir_enter_block f full;
+    let _    := host_stop e f "Not completed: the text space is full" 3;
+    let _    := ir_enter_block f none;
+    let _    := host_return e f (emit_const32 e f 0 0);
+    host_print b e o f host_argument
+  )
+
+// Take all arguments from the host and go on in a block.
+let arguments_ask : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e o f texts given full -> (
+    let sizes   := command_pair e f (file_plus e f texts 4) (file_plus e f texts 8);
+    let _       := arguments_call e f host_arg_count sizes;
+    let count   := emit_load32 e f (file_plus e f texts 4) 0;
+    let long    := emit_load32 e f (file_plus e f texts 8) 0;
+    let places  := file_plus e f texts arguments_front;
+    let behind  := host_word_at e f places count;
+    let records := file_even e f (emit_binary e f op_add behind long 0);
+    // Neither number is so large that their sum could start again at 0.
+    let most  := emit_const32 e f (host_text_pages * 65536) 0;
+    let small := emit_binary e f op_lt_u (emit_binary e f op_or count long 0) most 0;
+    let below := emit_binary e f op_lt_u records (arguments_stop e o f) 0;
+    let fits  := ir_new_block e f 0 0 0;
+    let _     := host_when e f (emit_binary e f op_and small below 0) fits full;
+    let _     := ir_enter_block f fits;
+    let _     := arguments_call e f host_arg_size (command_pair e f places behind);
+    let _     := emit_store32 e f (file_plus e f texts 8) records 0;
+    let _     := emit_store32 e f texts records 0;
+    ir_end_jump f given 0 0
+  )
+
+// A host that has no arguments to give says so with a count of 0 and no error.
+let arguments_call : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f id places -> (
+    let error := emit_rt_call_n e f id places 2 1 0;
+    emit_check e f (emit_binary e f op_eq error (emit_const32 e f 0 0) 0) 0
+  )
+
+// The next place for a word.
+let file_even : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> (
+    let last := file_plus e f at 3;
+    emit_binary e f op_and last (emit_const32 e f 4294967292 0) 0
+  )
+
+let arguments_stop : bytes -> bytes -> bytes -> u32 :=
+  | e o f -> emit_const32 e f (load_word o out_pages_off * 65536) 0
+
+// Give the bytes up to the next 0 a record behind the others, and end the function with it.
+let arguments_keep : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e o f texts slot text full -> (
+    let look   := ir_new_i32_block e f 1;
+    let more   := ir_new_block e f 0 0 0;
+    let found  := ir_new_block e f 0 0 0;
+    let fits   := ir_new_block e f 0 0 0;
+    let spelt  := ir_new_block e f 0 0 0;
+    let wrong  := ir_new_block e f 0 0 0;
+    let _      := ir_end_jump f look (ir_vlist_push e f text 0) 1;
+    let _      := ir_enter_block     f look;
+    let at     := ir_blk_args_vstart f look;
+    let _      := host_when e f (emit_load8 e f at 0) more found;
+    let _      := ir_enter_block f more;
+    let _      := ir_end_jump f look (ir_vlist_push e f (file_plus e f at 1) 0) 1;
+    let _      := ir_enter_block f found;
+    let count  := emit_binary e f op_sub at text 0;
+    let record := emit_load32 e f texts 0;
+    let after  := file_plus e f (emit_binary e f op_add record count 0) 4;
+    let below  := emit_binary e f op_lt_u after (arguments_stop e o f) 0;
+    let _      := host_when e f below fits full;
+    let _      := ir_enter_block f fits;
+    let same   := emit_binary e f op_eq (text_call_end e f text at 0) at 0;
+    let _      := host_when e f same spelt wrong;
+    let _      := ir_enter_block f spelt;
+    let _      := emit_store32 e f record count 0;
+    let _      := emit_copy e f (file_plus e f record 4) text count 0;
+    let _      := emit_store32 e f slot record 0;
+    let _      := emit_store32 e f texts (file_even e f after) 0;
+    let _      := host_return e f record;
+    let _      := ir_enter_block f wrong;
+    host_stop e f "An argument is not text" 1
+  )

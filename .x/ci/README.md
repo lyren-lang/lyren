@@ -29,7 +29,7 @@ the other leaves 31 of them idle. So the long ones do several things at a time:
 | `bootstrap` | The groups of [workspace.lyr](../../lyren/build/tests/workspace.lyr), each in a checkout of its own, and in `documents` eight [shards](../../tests/compiler/document/README.md) |
 | `native`, `processors` | The suites, and in the longest ones several [lanes](../../tests/compiler/coda/README.md#lanes) of rows |
 | `check` | The tasks of `ci`, including two for the command line, and the [inline cache replay](../../lyren/build/tests/cache_inline.md) in its own directory |
-| `components` | Browser installation beside the build, the watcher in its own checkout and Wasm poll tests beside the site build |
+| `components` | Browser installation beside the build, the watcher in its own checkout and the Wasm command and poll tests beside the site build |
 | `report`, `coverage` | The [measurements](../../.github/workflows/resources.yml), only on main. Those of time have a machine for themselves |
 
 The five groups of [the workspace tests](../../lyren/build/tests/workspace.lyr)

@@ -63,7 +63,7 @@ filters. The other profiles for WebAssembly refuse such a target.
 | Memory | 64 MiB for a program that allocates, all from the start, and 32 MiB if it goes through the generator. One for the host has more, so `oom` comes earlier here |
 | Streams | The three of the process. A component imports only those that the program uses. A read that fails is a failure of the program, as on the host |
 | Status | That of `main` with `wasip1` and `wasip3`. A component of WASI 0.2 can only tell success from failure, so each status above 0 is 1 |
-| Arguments | Those that the host passes, up to 64 MiB of them in a component |
+| Arguments | Those that the host passes, up to 64 MiB of them in a component. A module has 8 MiB for them and for a copy of each one that it asks for |
 | [Files](#files) | With `wasip1` and `wasip3`. `wasip2` refuses a program that uses them |
 | Time and random bytes | `now` of [`env.std.host`](../std/next/host.md) reads a clock of the host that never goes back, and `random_bytes_into` gives bytes that nobody can guess. All three profiles have them |
 | [Timers](#timers) | `sleep`, `join`, `race` and `spread` with all three profiles |

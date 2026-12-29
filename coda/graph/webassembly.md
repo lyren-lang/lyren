@@ -309,7 +309,8 @@ there. Then it passes no more than what lies behind these.
 That page comes only if the program asks for its [arguments or its
 status](imports.md#services-of-the-process), or if the module is for an adapter, which needs
 pages for its own stack. The line `adapter` in front of the module says that. Then each access
-compares its address as before, unless reach.lyr shows that it stays below.
+compares its address as before, unless reach.lyr shows that it stays below. A command of
+[`next_coda`](../../lyren/coda/host.md#arguments) imports `args_get` itself, so it needs no page.
 
 With the line `front` in front of the module nothing of its own is in the first 12 bytes, and
 no host calls more than `_start`. Then a `send` is a call of `fd_write` in its place, without

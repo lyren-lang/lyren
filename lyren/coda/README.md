@@ -618,8 +618,8 @@ Static literals need no `rt_str_alloc` or runtime stores. A
 36. [float_rt.lyr](float_rt.lyr) emits on-demand memory-free `rt_f32`
     and `rt_f64` formatting helpers for Program mode.
 37. [host.lyr](host.lyr) emits the imports of a program and lowers operations of the host
-    and the end of a `main : () -> exit`. [host_rt.lyr](host_rt.lyr) has the functions
-    behind them, see [host.md](host.md).
+    and the end of a `main : () -> exit`. The functions behind them are in
+    [host_rt.lyr](host_rt.lyr) and [arguments_rt.lyr](arguments_rt.lyr), see [host.md](host.md).
 38. [world.lyr](world.lyr) implements World mode (`W`): what the source offers, the
     functions around those with a string, and the end of a call.
     [world_border.lyr](world_border.lyr) builds these functions from the same records as

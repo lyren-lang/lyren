@@ -73,6 +73,10 @@ bytes in the module.
 [reach](../../coda/graph/imports.md) into the memory, since the host writes there. Each error is
 `5` here, for a command keeps no table of the numbers of its host.
 
+Each argument comes from `args_get`, which writes all of them behind the heap at once. The
+first question of the program asks for that, see [arguments_rt.lyr](arguments_rt.lyr) and
+[host.md](host.md#arguments).
+
 [files.md](files.md) has the files, the time and the random bytes.
 
 ## Functions that can fail
