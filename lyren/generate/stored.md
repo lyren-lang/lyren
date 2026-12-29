@@ -190,14 +190,56 @@ The restrictions below apply to copyable places.
 | One that holds more than 13 words | unsupported `expression` |
 | One that holds more than eight locals | limit 14 |
 | A function that holds another place with a function | unsupported `expression` |
+| A partial application that reads a function directly from a record input field and stores the resulting closure in a returned record, as `swapped m.combine` in `reversed` | unsupported `expression` |
 | A call of one with too few arguments, as `f 3` for `f : u32 -> u32 -> u32` | unsupported `input` |
 | A main that gives one | unsupported `result` |
 | A first arm that gives an open function where no result of a function tells the arrow, as `same` before `inc` | unsupported `instance` |
 | Two functions for one letter, as `choose b inc dec` with `choose : bool -> a -> a -> a` | unsupported `instance` |
 | A letter that stands for a function which its own function puts in a place, as `wrap inc` with `wrap : a -> option a` | unsupported `input` |
 
-A function that holds another place stays unsupported on purpose. A place is a row of
-one size, so `g` in
+A function may capture a function value passed as an input and store the resulting
+closure in a record. For example, this shape compiles natively:
+
+```lyren full
+let env.core.num.(u32)
+
+let ops := (combine : u32 -> u32 -> u32,)
+
+let swapped : (u32 -> u32 -> u32) -> u32 -> u32 -> u32 :=
+  | join x y -> join y x
+
+let wrap : (u32 -> u32 -> u32) -> ops :=
+  | f -> (combine := swapped f,)
+
+let main :=
+  | () -> (wrap (| a b -> a * 10 + b)).combine 1 2
+```
+
+But native code does not yet compile a partial application that reads a function
+directly from an input record field and stores the resulting closure in a returned
+record. `reversed` has that shape:
+
+```lyren full
+let env.core.num.(u32)
+
+let ops := (combine : u32 -> u32 -> u32,)
+
+let swapped : (u32 -> u32 -> u32) -> u32 -> u32 -> u32 :=
+  | join x y -> join y x
+
+let flip : ops -> ops :=
+  | m -> (combine := swapped m.combine,)
+```
+
+The evaluator returns 21 for both examples when the input `combine` is
+`| a b -> a * 10 + b`. The first compiles natively; the second reports N38
+`unsupported expression` at `swapped m.combine`. The expression lowering sends a
+function-valued result to [`function_at`](arrows.lyr), which marks it unsupported when
+it cannot match the result to a stored arrow. [#232](https://github.com/ubugeeei-prod/lyren/issues/232)
+tracks the broader work on higher-order and escaping applications.
+
+A function that captures another place which contains a function stays unsupported on
+purpose. A place is a row of one size, so `g` in
 
 ```lyren full
 let env.core.(num.(u32), option.(none, some))

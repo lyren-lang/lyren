@@ -67,8 +67,11 @@ value (some 252, some (player (name "Ada", score 90)))
 - `pairs` and `reversed` read their monoids. One that a function makes needs a name first,
   as `best` above.
 - A monoid of texts is missing. Joining two texts allocates, and a record cannot say yet
-  that its functions do. Native code has no record of functions yet, so these programs
-  run in the evaluator.
+  that its functions do. Native code supports records that hold functions, but not the
+  partial application in `reversed`: `swapped m.combine` reads a function from an input
+  record and stores the resulting closure in the returned record. It runs in the
+  evaluator; see [the generator's stored-function limits](../../generate/stored.md#not-yet)
+  and [#232](https://github.com/ubugeeei-prod/lyren/issues/232).
 
 [answers.lyr](../../../tests/next/algebra/answers.lyr) gathers lists with each of them,
 and Python's `sum`, `prod`, `all`, `any`, `min` and `max` give the same lines. Four
