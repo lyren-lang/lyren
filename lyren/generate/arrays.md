@@ -88,8 +88,8 @@ let main :=
   count by captured/input types;
   [RUN.UNIT.408–410](../.x/tests/evaluation/units/functions.lyr)). In [user
   programs](program.md) (no events), boxes, [vecs](vecs.md), and
-  options/results/tuples/records of them also end before tail calls (declared sums do
-  not).
+  options/results/tuples/records/sums of them, also lists, end before tail calls, as does
+  a part that `_` takes ([last_calls.lyr](last_calls.lyr)).
 - **Loans & elements.** `ref`/`mut (array t n)` passes `(block, start_index)` like a
   [cell loan](lowering.md). `xs[i]` lends `xs`, evaluates `i`, and reads: boxes/optional
   boxes stay lent (also via `slice.get`/`slice.at`); temporaries borrowing boxes (`peek
