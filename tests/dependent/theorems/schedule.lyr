@@ -1,0 +1,660 @@
+let env.core.(
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+
+// The rule of Brent and Graham for tasks that need each other, as those of a parallel
+// build do. Row i of r has the tasks that i needs, and each task takes one round. If no
+// task needs itself in the end, then p workers can do n tasks in t rounds, where p * t
+// is at most n + (p - 1) * h and h is the number of tasks in a longest chain. No plan
+// takes less than h or n / p rounds, so this one takes less than twice as long as the
+// best. With n workers h rounds are enough (Mirsky), and one worker gets a topological
+// order.
+//
+// The proof is a program that finds a cycle, or the chain and the plan. It does the
+// tasks by their depth, the number of steps of a longest walk from task to needed task.
+// sets.lyr has the walks, and pigeonhole.lyr finds the cycle in a walk of n steps.
+let circular : rows -> nat -> type 0 :=
+  | r n -> (l : nat, c : nat -> nat, walk r n (l + 1) c, c 0 = c (l + 1))
+
+// Each task i below n gets a round below t and a worker below p. No worker does two
+// tasks in one round, and whatever i needs is done in an earlier one.
+let plan : rows -> nat -> nat -> nat -> type 0 :=
+  | r n p t -> (
+    when : nat -> nat,
+    who : nat -> nat,
+    ∀ (i : nat) -> i < n -> (when i < t, who i < p),
+    ∀ (i j : nat) -> i < n -> j < n -> when i = when j -> who i = who j -> i = j,
+    ∀ (i j : nat) -> i < n -> j < n -> is_on (r i j) -> when j < when i,
+  )
+
+// Is x the least number above g i for each member i of s below n?
+let bounds : (nat -> flag) -> (nat -> nat) -> nat -> nat -> type 0 :=
+  | s g n x -> (
+    ∀ (i : nat) -> i < n -> is_on (s i) -> g i < x,
+    or (x = 0) (i : nat, i < n, is_on (s i), x = g i + 1),
+  )
+
+let above_next :
+  ∀ (s : nat -> flag) (g : nat -> nat) (n x : nat) ->
+    (∀ (i : nat) -> i < n -> is_on (s i) -> g i < x) -> (is_on (s n) -> g n < x) ->
+    ∀ (i : nat) -> i < n + 1 -> is_on (s i) -> g i < x := opaque
+      | s g n x h k i l ->
+        by_cases (is_on (s i) -> g i < x) (same_or_not n i) (
+          | e -> elim (| (z : nat) (q : n = z) -> is_on (s z) -> g z < x) k e
+        ) (| u -> h i (below i n l (| q -> u (back q))))
+
+let bounds_kept :
+  ∀ (s : nat -> flag) (g : nat -> nat) (n x : nat) ->
+    bounds s g n x -> (is_on (s n) -> g n < x) -> bounds s g (n + 1) x := opaque
+      | s g n x w k -> (
+        above_next s g n x w.0 k,
+        by_cases (
+          or (x = 0) (i : nat, i < n + 1, is_on (s i), x = g i + 1)
+        ) w.1 (| e -> left e) (| v -> right (v.0, v.1.0, v.1.1.0, v.1.1.1)),
+      )
+
+let bounds_new :
+  ∀ (s : nat -> flag) (g : nat -> nat) (n x : nat) ->
+    bounds s g n x -> is_on (s n) -> x ≤ g n -> bounds s g (n + 1) (g n + 1) := opaque
+      | s g n x w h l -> (
+        above_next s g n (g n + 1) (| i k y -> w.0 i k y + l) (| y -> refl),
+        right (n, refl, h, refl),
+      )
+
+let bounded :
+  ∀ (s : nat -> flag) (g : nat -> nat) (n : nat) -> (x : nat, bounds s g n x) := opaque
+    | s g ->
+      elim (| (n : nat) -> (x : nat, bounds s g n x)) (
+        0,
+        (| i l h -> absurd (g i < 0) l),
+        left refl
+      ) (
+        | (n : nat) (w : (x : nat, bounds s g n x)) ->
+          by_cases (x : nat, bounds s g (n + 1) x) (decided (s n)) (
+            | h ->
+              elim (
+                | (c : compared w.0 (g n)) -> (x : nat, bounds s g (n + 1) x)
+              ) (| (l : w.0 ≤ g n) -> (g n + 1, bounds_new s g n w.0 w.1 h l)) (
+                | (l : g n < w.0) -> (w.0, bounds_kept s g n w.0 w.1 (| y -> l))
+              ) (compare w.0 (g n))
+          ) (| u -> (w.0, bounds_kept s g n w.0 w.1 (| y -> absurd (g n < w.0) (u y))))
+      )
+
+let top : (nat -> flag) -> (nat -> nat) -> nat -> nat :=
+  | s g n -> (bounded s g n).0
+
+let top_above :
+  ∀ (s : nat -> flag) (g : nat -> nat) (n i : nat) ->
+    i < n -> is_on (s i) -> g i < top s g n := opaque
+      | s g n -> (bounded s g n).1.0
+
+// If h is at most g where g is below t, then so are the numbers above their members.
+let settles : (nat -> nat) -> (nat -> nat) -> nat -> type 0 :=
+  | g h t -> ∀ (i : nat) -> g i < t -> h i ≤ g i
+
+let top_settles :
+  ∀ (s : nat -> flag) (g h : nat -> nat) (n t : nat) ->
+    settles g h t -> top s g n < t + 1 -> top s h n ≤ top s g n := opaque
+      | s g h n t k l ->
+        by_cases (top s h n ≤ top s g n) (bounded s h n).1.1 (| e -> at_most e) (
+          | w ->
+            at_most w.1.1.1
+              + k w.0 (top_above s g n w.0 w.1.0 w.1.1.0 + l)
+              + top_above s g n w.0 w.1.0 w.1.1.0
+        )
+
+// How many steps does the longest walk from i have, if t is the limit?
+let depth : rows -> nat -> nat -> nat -> nat :=
+  | r n t ->
+    elim (| (t : nat) -> nat -> nat) (| (i : nat) -> 0) (
+      | (t : nat) (g : nat -> nat) (i : nat) -> top (r i) g n
+    ) t
+
+// A depth below the limit stays the same if the limit grows.
+let settled : ∀ (r : rows) (n t : nat) -> settles (depth r n t) (depth r n (t + 1)) t :=
+  opaque
+    | r n ->
+      elim (
+        | (t : nat) -> settles (depth r n t) (depth r n (t + 1)) t
+      ) (| (i : nat) (l : 0 < 0) -> absurd (depth r n 1 i ≤ 0) l) (
+        | (t : nat) (h : settles (depth r n t) (depth r n (t + 1)) t) (i : nat) ->
+          top_settles (r i) (depth r n t) (depth r n (t + 1)) n t h
+      )
+
+// The walk c with i in front of it.
+let then : nat -> (nat -> nat) -> nat -> nat :=
+  | i c -> elim (| (t : nat) -> nat) i (| (t r : nat) -> c t)
+
+let starts : rows -> nat -> nat -> nat -> type 0 :=
+  | r n i l -> (c : nat -> nat, walk r n l c, c 0 = i)
+
+let stay : ∀ (r : rows) (n i : nat) -> i < n -> starts r n i 0 := opaque
+  | r n i l -> (
+    | t -> i,
+    (
+      | t k -> l,
+      | t k -> absurd (is_on (r i i)) k
+    ),
+    refl
+  )
+
+let step :
+  ∀ (r : rows) (n i j l : nat) ->
+    i < n -> is_on (r i j) -> starts r n j l -> starts r n i (l + 1) := opaque
+      | r n i j l k h w -> (
+        then i w.0,
+        (
+          elim (| (t : nat) -> t ≤ l + 1 -> then i w.0 t < n) (| (g : 0 ≤ l + 1) -> k) (
+            | (t : nat) (q : t ≤ l + 1 -> then i w.0 t < n) (g : t + 1 ≤ l + 1) ->
+              w.1.0.0 t g
+          ),
+          elim (| (t : nat) -> t < l + 1 -> is_on (r (then i w.0 t) (w.0 t))) (
+            | (g : 0 < l + 1) ->
+              elim (| (z : nat) (q : j = z) -> is_on (r i z)) h (back w.1.1)
+          ) (
+            | (t : nat) (q : t < l + 1 -> is_on (r (then i w.0 t) (w.0 t)))
+              (g : t + 1 < l + 1) -> w.1.0.1 t g
+          ),
+        ),
+        refl,
+      )
+
+let longest : ∀ (r : rows) (n t i : nat) -> i < n -> starts r n i (depth r n t i) :=
+  opaque
+    | r n ->
+      elim (
+        | (t : nat) -> ∀ (i : nat) -> i < n -> starts r n i (depth r n t i)
+      ) (stay r n) (
+        | (t : nat) (h : ∀ (i : nat) -> i < n -> starts r n i (depth r n t i)) (i : nat)
+          (l : i < n) ->
+            by_cases (
+              starts r n i (depth r n (t + 1) i)
+            ) (bounded (r i) (depth r n t) n).1.1 (
+              | e ->
+                elim (| (z : nat) (q : 0 = z) -> starts r n i z) (stay r n i l) (back e)
+            ) (
+              | w ->
+                elim (
+                  | (z : nat) (q : depth r n t w.0 + 1 = z) -> starts r n i z
+                ) (
+                  step r n i w.0 (depth r n t w.0) l w.1.1.0 (h w.0 w.1.0)
+                ) (back w.1.1.1)
+            )
+      )
+
+let shifted :
+  ∀ (r : rows) (n l a m : nat) (c : nat -> nat) ->
+    walk r n l c -> a + m ≤ l -> walk r n m (| t -> c (a + t)) := opaque
+      | r n l a m c w h -> (
+        | t k -> w.0 (a + t) (k + h),
+        | t k -> w.1 (a + t) (k + h),
+      )
+
+let loop :
+  ∀ (r : rows) (n l a b d : nat) (c : nat -> nat) ->
+    walk r n l c -> d + (a + 1) = b -> b ≤ l -> c a = c b -> circular r n := opaque
+      | r n l a b d c w e h k -> (
+        d,
+        | t -> c (a + t),
+        shifted r n l a (d + 1) c w (at_most e + h),
+        chained k (image c (back e))
+      )
+
+let meets :
+  ∀ (r : rows) (n l : nat) (c : nat -> nat) ->
+    walk r n l c -> n ≤ l -> collision c n -> circular r n := opaque
+      | r n l c w h v ->
+        loop r n l v.0 v.1.0 (minus v.1.0 (v.0 + 1)) c w (
+          minus_law v.1.0 (v.0 + 1) v.1.1.0
+        ) (v.1.1.1.0 + h) v.1.1.1.1
+
+// A walk of n steps or more comes to some task twice.
+let returns :
+  ∀ (r : rows) (n l : nat) (c : nat -> nat) -> walk r n l c -> n ≤ l -> circular r n :=
+  opaque
+    | r n l c w h -> meets r n l c w h (pigeonhole n c (| t k -> w.0 t (k + h)))
+
+// All tasks have a depth of at most l, and what a task needs has a smaller one.
+let levels : rows -> nat -> nat -> (nat -> nat) -> type 0 :=
+  | r n l f -> (
+    ∀ (i : nat) -> i < n -> f i ≤ l,
+    ∀ (i j : nat) -> i < n -> j < n -> is_on (r i j) -> f j < f i,
+  )
+
+let leveled : rows -> nat -> type 0 :=
+  | r n -> (l : nat, f : nat -> nat, c : nat -> nat, levels r n l f, walk r n l c)
+
+// If the deepest task has a depth of n, then there is a cycle.
+let leveling :
+  ∀ (r : rows) (n i : nat) ->
+    i < n -> top everybody (depth r n n) n = depth r n n i + 1 ->
+    or (circular r n) (leveled r n) := opaque
+      | r n i l e ->
+        elim (| (c : compared n (depth r n n i)) -> or (circular r n) (leveled r n)) (
+          | (h : n ≤ depth r n n i) ->
+            left (
+              returns r n (
+                depth r n n i
+              ) (longest r n n i l).0 (longest r n n i l).1.0 h
+            )
+        ) (
+          | (h : depth r n n i < n) -> right (
+            depth r n n i,
+            depth r n n,
+            (longest r n n i l).0,
+            (
+              | j k -> top_above everybody (depth r n n) n j k refl + at_most e,
+              | j k g m b ->
+                top_above (r j) (
+                  depth r n n
+                ) n k m b + settled r n n j (
+                  top_above everybody (depth r n n) n j g refl + at_most e + h
+                ),
+            ),
+            (longest r n n i l).1.0
+          )
+        ) (compare n (depth r n n i))
+
+let find_levels : ∀ (r : rows) (n : nat) -> 1 ≤ n -> or (circular r n) (leveled r n) :=
+  opaque
+    | r n l ->
+      by_cases (
+        or (circular r n) (leveled r n)
+      ) (bounded everybody (depth r n n) n).1.1 (
+        | e ->
+          absurd (or (circular r n) (leveled r n)) (
+            top_above everybody (depth r n n) n 0 l refl + at_most e
+          )
+      ) (| w -> leveling r n w.0 w.1.0 w.1.1.1)
+
+// The set of the tasks at depth x.
+let row : (nat -> nat) -> nat -> nat -> flag :=
+  | f x i -> changed x on nobody (f i)
+
+let row_on : ∀ (f : nat -> nat) (x i : nat) -> x = f i -> is_on (row f x i) := opaque
+  | f x i e ->
+    changed_at is_on x on nobody (f i) (| q -> refl) (| u -> absurd (is_on off) (u e))
+
+let row_is : ∀ (f : nat -> nat) (x i : nat) -> is_on (row f x i) -> x = f i := opaque
+  | f x i ->
+    changed_at (
+      | (b : flag) -> is_on b -> x = f i
+    ) x on nobody (f i) (| q y -> q) (| u y -> absurd (x = f i) y)
+
+let count_before :
+  ∀ (s : nat -> flag) (i n : nat) -> is_on (s i) -> i < n -> count i s < count n s :=
+  opaque
+    | s i n h ->
+      elim (
+        | (n : nat) -> i < n -> count i s < count n s
+      ) (| (l : i < 0) -> absurd (count i s < 0) l) (
+        | (n : nat) (r : i < n -> count i s < count n s) (l : i < n + 1) ->
+          by_cases (count i s < count (n + 1) s) (same_or_not i n) (
+            | e -> elim (| (z : nat) (q : i = z) -> count i s < count (z + 1) s) h e
+          ) (| u -> r (below i n l u))
+      ) n
+
+// The set of the tasks at a depth below x.
+let earlier : (nat -> nat) -> nat -> nat -> flag :=
+  | f x ->
+    elim (| (x : nat) -> nat -> flag) nobody (
+      | (x : nat) (s : nat -> flag) -> union s (row f x)
+    ) x
+
+let earlier_is : ∀ (f : nat -> nat) (i x : nat) -> is_on (earlier f x i) -> f i < x :=
+  opaque
+    | f i ->
+      elim (
+        | (x : nat) -> is_on (earlier f x i) -> f i < x
+      ) (| (h : is_on off) -> absurd (f i < 0) h) (
+        | (x : nat) (r : is_on (earlier f x i) -> f i < x) ->
+          either_cases (f i < x + 1) (earlier f x i) (row f x i) (| h -> r h) (
+            | h -> at_least (row_is f x i h)
+          )
+      )
+
+let earlier_next :
+  ∀ (f : nat -> nat) (n x : nat) ->
+    count n (earlier f x) + count n (row f x) ≤ count n (earlier f (x + 1)) := opaque
+      | f n x ->
+        at_least (count_two (earlier f x) (row f x) n)
+          + count_le (common (earlier f x) (row f x)) nobody n (
+            | i l ->
+              both_cases (is_on off) (earlier f x i) (row f x i) (
+                | h k -> earlier_is f i x h + at_most (row_is f x i k)
+              )
+          )
+          + count_nobody n
+
+// How many rounds do u tasks need with q + 1 workers?
+let rounds : nat -> nat -> nat :=
+  | q u -> quotient (u + q) (q + 1)
+
+let rounds_above : ∀ (q u v : nat) -> v < u -> quotient v (q + 1) < rounds q u := opaque
+  | q u v l ->
+    otherwise (quotient v (q + 1) + 1) (rounds q u) (
+      | g ->
+        quotient_most v (q + 1) refl
+          + l
+          + quotient_least (u + q) (q + 1) refl
+          + (q + 1) * g
+    )
+
+// Each depth starts with a new round, and g x tasks have the depth x.
+let opening : nat -> (nat -> nat) -> nat -> nat :=
+  | q g x -> elim (| (x : nat) -> nat) 0 (| (x r : nat) -> r + rounds q (g x)) x
+
+let opening_more :
+  ∀ (q : nat) (g : nat -> nat) (x y : nat) -> x ≤ y -> opening q g x ≤ opening q g y :=
+  opaque
+    | q g x ->
+      elim (| (y : nat) -> x ≤ y -> opening q g x ≤ opening q g y) (
+        | (l : x ≤ 0) ->
+          elim (
+            | (z : nat) (e : x = z) -> opening q g x ≤ opening q g z
+          ) refl (same l refl)
+      ) (
+        | (y : nat) (r : x ≤ y -> opening q g x ≤ opening q g y) (l : x ≤ y + 1) ->
+          elim (
+            | (c : compared x y) -> opening q g x ≤ opening q g (y + 1)
+          ) (| (h : x ≤ y) -> r h) (
+            | (h : y < x) ->
+              elim (
+                | (z : nat) (e : x = z) -> opening q g x ≤ opening q g z
+              ) refl (same l h)
+          ) (compare x y)
+      )
+
+let sizes : (nat -> nat) -> nat -> nat -> nat :=
+  | f n x -> count n (row f x)
+
+// A depth leaves at most q workers of its last round without a task.
+let opening_most :
+  ∀ (f : nat -> nat) (n q x : nat) ->
+    (q + 1) * opening q (sizes f n) x ≤ count n (earlier f x) + x * q := opaque
+      | f n q ->
+        elim (
+          | (x : nat) ->
+            (q + 1) * opening q (sizes f n) x ≤ count n (earlier f x) + x * q
+        ) refl (
+          | (x : nat)
+            (r : (q + 1) * opening q (sizes f n) x ≤ count n (earlier f x) + x * q) ->
+              r + quotient_most (sizes f n x + q) (q + 1) refl + earlier_next f n x
+        )
+
+let same_parts :
+  ∀ (k a b : nat) ->
+    1 ≤ k -> quotient a k = quotient b k -> remainder a k = remainder b k -> a = b :=
+  opaque
+    | k a b l e h ->
+      chained (back (parts a k l)) (
+        chained (joined (image (| x -> k * x) e) h) (parts b k l)
+      )
+
+let same_place :
+  ∀ (s : nat -> flag) (i j : nat) ->
+    is_on (s i) -> is_on (s j) -> count i s = count j s -> i = j := opaque
+      | s i j h k e ->
+        same_number i j (otherwise i j (| g -> count_before s j i k g + at_most e)) (
+          otherwise j i (| g -> count_before s i j h g + at_least e)
+        )
+
+// The place of i among the tasks at depth x.
+let place : (nat -> nat) -> nat -> nat -> nat :=
+  | f x i -> count i (row f x)
+
+let round : (nat -> nat) -> nat -> nat -> nat -> nat :=
+  | f n q i -> opening q (sizes f n) (f i) + quotient (place f (f i) i) (q + 1)
+
+let worker : (nat -> nat) -> nat -> nat -> nat :=
+  | f q i -> remainder (place f (f i) i) (q + 1)
+
+let round_below :
+  ∀ (f : nat -> nat) (n q i x : nat) ->
+    i < n -> f i < x -> round f n q i < opening q (sizes f n) x := opaque
+      | f n q i x l h ->
+        rounds_above q (sizes f n (f i)) (place f (f i) i) (
+          count_before (row f (f i)) i n (row_on f (f i) i refl) l
+        ) + opening_more q (sizes f n) (f i + 1) x h
+
+let round_later :
+  ∀ (f : nat -> nat) (n q i j : nat) ->
+    j < n -> f j < f i -> round f n q j < round f n q i := opaque
+      | f n q i j l h -> round_below f n q j (f i) l h
+
+let same_depth :
+  ∀ (f : nat -> nat) (n q i j : nat) ->
+    i < n -> j < n -> round f n q i = round f n q j -> f i = f j := opaque
+      | f n q i j k l e ->
+        same_number (f i) (f j) (
+          otherwise (f i) (f j) (| g -> round_later f n q i j l g + at_most e)
+        ) (otherwise (f j) (f i) (| g -> round_later f n q j i k g + at_least e))
+
+let same_quotient : ∀ (a b c d : nat) -> a = c + d -> a = c + b -> d = b := opaque
+  | a b c d e h -> same_number d b (at_least e + at_most h) (at_least h + at_most e)
+
+let same_task :
+  ∀ (f : nat -> nat) (n q i j : nat) ->
+    i < n -> j < n -> round f n q i = round f n q j -> worker f q i = worker f q j ->
+    i = j := opaque
+      | f n q i j k l e h ->
+        same_place (row f (f i)) i j (row_on f (f i) i refl) (
+          row_on f (f i) j (same_depth f n q i j k l e)
+        ) (
+          same_parts (q + 1) (place f (f i) i) (place f (f i) j) refl (
+            same_quotient (round f n q i) (
+              quotient (place f (f i) j) (q + 1)
+            ) (opening q (sizes f n) (f i)) (quotient (place f (f i) i) (q + 1)) refl (
+              chained e (
+                image (
+                  | x -> opening q (sizes f n) x + quotient (place f x j) (q + 1)
+                ) (back (same_depth f n q i j k l e))
+              )
+            )
+          ) (
+            chained h (
+              image (
+                | x -> remainder (place f x j) (q + 1)
+              ) (back (same_depth f n q i j k l e))
+            )
+          )
+        )
+
+let planned :
+  ∀ (r : rows) (n l q : nat) (f : nat -> nat) ->
+    levels r n l f -> plan r n (q + 1) (opening q (sizes f n) (l + 1)) := opaque
+      | r n l q f w -> (
+        round f n q,
+        worker f q,
+        | i k -> (
+          round_below f n q i (l + 1) k (w.0 i k),
+          remainder_below (place f (f i) i) (q + 1) refl
+        ),
+        same_task f n q,
+        | i j k g h -> round_later f n q i j g (w.1 i j k g h),
+      )
+
+let planned_most :
+  ∀ (f : nat -> nat) (n q l : nat) ->
+    (q + 1) * opening q (sizes f n) (l + 1) + l < n + (q + 1) * (l + 1) := opaque
+      | f n q l ->
+        opening_most f n q (l + 1)
+          + count_le (earlier f (l + 1)) everybody n (| i k h -> refl)
+          + at_most (count_everybody n)
+
+// Each step of a chain takes a round.
+let waits :
+  ∀ (r : rows) (n l : nat) (c g : nat -> nat) ->
+    (∀ (i j : nat) -> i < n -> j < n -> is_on (r i j) -> g j < g i) -> walk r n l c ->
+    ∀ (k : nat) -> k ≤ l -> g (c k) + k ≤ g (c 0) := opaque
+      | r n l c g h w ->
+        elim (| (k : nat) -> k ≤ l -> g (c k) + k ≤ g (c 0)) (| (z : 0 ≤ l) -> refl) (
+          | (k : nat) (a : k ≤ l -> g (c k) + k ≤ g (c 0)) (z : k < l) ->
+            h (c k) (c (k + 1)) (w.0 k z) (w.0 (k + 1) z) (w.1 k z) + a z
+        )
+
+// The round and the worker of a task as one number.
+let cell : ∀ (r : rows) (n p t : nat) -> plan r n p t -> fin n -> fin (p * t) :=
+  | r n p t w i -> (
+    p * w.0 i.0 + w.1.0 i.0,
+    p * (w.1.1.0 i.0 i.1).0 + (w.1.1.0 i.0 i.1).1
+  )
+
+let one_task :
+  ∀ (r : rows) (n p t : nat) (w : plan r n p t) (i j : nat) ->
+    i < n -> j < n -> p * w.0 i + w.1.0 i = p * w.0 j + w.1.0 j -> i = j := opaque
+      | r n p t w i j k l e ->
+        w.1.1.1.0 i j k l (
+          chained (
+            back (
+              only_quotient (
+                p * w.0 i + w.1.0 i
+              ) p (w.0 i) (w.1.0 i) refl (w.1.1.0 i k).1
+            )
+          ) (
+            only_quotient (
+              p * w.0 i + w.1.0 i
+            ) p (w.0 j) (w.1.0 j) (back e) (w.1.1.0 j l).1
+          )
+        ) (
+          chained (
+            back (
+              only_remainder (
+                p * w.0 i + w.1.0 i
+              ) p (w.0 i) (w.1.0 i) refl (w.1.1.0 i k).1
+            )
+          ) (
+            only_remainder (
+              p * w.0 i + w.1.0 i
+            ) p (w.0 j) (w.1.0 j) (back e) (w.1.1.0 j l).1
+          )
+        )
+
+// No plan has a cycle, and none is faster than a chain or than n / p rounds.
+let limits :
+  ∀ (r : rows) (n p t : nat) ->
+    plan r n p t ->
+    (
+      circular r n -> void,
+      ∀ (l : nat) (c : nat -> nat) -> walk r n l c -> l < t,
+      n ≤ p * t,
+    ) :=
+  opaque
+    | r n p t w -> (
+      | v     ->
+        waits r n (v.0 + 1) v.1.0 w.0 w.1.1.1.1 v.1.1.0 (v.0 + 1) refl
+          + at_most (image w.0 v.1.1.1),
+      | l c v -> waits r n l c w.0 w.1.1.1.1 v l refl + (w.1.1.0 (c 0) (v.0 0 refl)).0,
+      injective_le (p * t) n (cell r n p t w) (
+        | i j e -> fin_same n i j (one_task r n p t w i.0 j.0 i.1 j.1 (first (p * t) e))
+      ),
+    )
+
+let twice :
+  ∀ (n p l t u : nat) ->
+    p * t + l < n + p * (l + 1) -> l < u -> n ≤ p * u -> t < 2 * u := opaque
+      | n p l t u h k m -> otherwise (t + 1) (2 * u) (| g -> p * g + h + m + p * k)
+
+// This plan for p workers takes less than twice as long as each other one.
+let short : rows -> nat -> nat -> nat -> type 0 :=
+  | r n l p -> (
+    t : nat,
+    plan r n p t,
+    p * t + l < n + p * (l + 1),
+    ∀ (u : nat) -> plan r n p u -> t < 2 * u,
+  )
+
+let shortly :
+  ∀ (r : rows) (n l p : nat) (c f : nat -> nat) ->
+    walk r n l c -> levels r n l f -> 1 ≤ p -> short r n l p := opaque
+      | r n l p c f w v ->
+        elim (| (p : nat) -> 1 ≤ p -> short r n l p) (
+          | (h : 1 ≤ 0) -> absurd (short r n l 0) h
+        ) (
+          | (q : nat) (z : 1 ≤ q -> short r n l q) (h : 1 ≤ q + 1) -> (
+            opening q (sizes f n) (l + 1),
+            planned r n l q f v,
+            planned_most f n q l,
+            | u o ->
+              twice n (q + 1) l (
+                opening q (sizes f n) (l + 1)
+              ) u (planned_most f n q l) (
+                (limits r n (q + 1) u o).1.0 l c w
+              ) (limits r n (q + 1) u o).1.1,
+          )
+        ) p
+
+// A longest chain of l steps, and what it means for each number of workers.
+let parallel : rows -> nat -> type 0 :=
+  | r n -> (
+    l : nat,
+    c : nat -> nat,
+    walk r n l c,
+    ∀ (p : nat) -> 1 ≤ p -> short r n l p,
+  )
+
+let brent : ∀ (r : rows) (n : nat) -> 1 ≤ n -> or (circular r n) (parallel r n) :=
+  opaque
+    | r n h ->
+      by_cases (or (circular r n) (parallel r n)) (find_levels r n h) (| v -> left v) (
+        | v -> right (
+          v.0,
+          v.1.1.0,
+          v.1.1.1.1,
+          | p -> shortly r n v.0 p v.1.1.0 v.1.0 v.1.1.1.1 v.1.1.1.0
+        )
+      )
+
+let enough : ∀ (r : rows) (n l : nat) -> short r n l n -> plan r n n (l + 1) := opaque
+  | r n l w -> (
+    w.1.0.0,
+    w.1.0.1.0,
+    | i k -> (
+      (w.1.0.1.1.0 i k).0 + otherwise w.0 (l + 1) (| g -> n * g + w.1.1.0),
+      (w.1.0.1.1.0 i k).1,
+    ),
+    w.1.0.1.1.1.0,
+    w.1.0.1.1.1.1,
+  )
+
+let critical : rows -> nat -> type 0 :=
+  | r n -> (l : nat, c : nat -> nat, walk r n l c, plan r n n (l + 1))
+
+// The theorem of Mirsky: with n workers the longest chain is all that takes time.
+let critical_path :
+  ∀ (r : rows) (n : nat) -> 1 ≤ n -> or (circular r n) (critical r n) := opaque
+    | r n h ->
+      by_cases (or (circular r n) (critical r n)) (brent r n h) (| v -> left v) (
+        | v -> right (v.0, v.1.0, v.1.1.0, enough r n v.0 (v.1.1.1 n h))
+      )
+
+// Task i is number g i in an order of all tasks.
+let order : rows -> nat -> (nat -> nat) -> type 0 :=
+  | r n g -> (
+    ∀ (i : nat) -> i < n -> g i < n,
+    ∀ (i j : nat) -> i < n -> j < n -> g i = g j -> i = j,
+    ∀ (i j : nat) -> i < n -> j < n -> is_on (r i j) -> g j < g i,
+  )
+
+let alone : ∀ (r : rows) (n l : nat) (w : short r n l 1) -> order r n w.1.0.0 := opaque
+  | r n l w -> (
+    | i k -> (w.1.0.1.1.0 i k).0 + w.1.1.0,
+    | i j k g e ->
+      w.1.0.1.1.1.0 i j k g e (
+        same_number (w.1.0.1.0 i) (w.1.0.1.0 j) (w.1.0.1.1.0 i k).1 (w.1.0.1.1.0 j g).1
+      ),
+    w.1.0.1.1.1.1,
+  )
+
+// With one worker the rounds are an order of all tasks.
+let topological_order :
+  ∀ (r : rows) (n : nat) -> 1 ≤ n -> or (circular r n) (g : nat -> nat, order r n g) :=
+  opaque
+    | r n h ->
+      by_cases (
+        or (circular r n) (g : nat -> nat, order r n g)
+      ) (brent r n h) (| v -> left v) (
+        | v -> right ((v.1.1.1 1 refl).1.0.0, alone r n v.0 (v.1.1.1 1 refl))
+      )

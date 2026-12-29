@@ -16,6 +16,7 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [hall.lyr](hall.lyr) | sets.lyr | Each of m workers can get one of n jobs of their own that they accept, if and only if each set of workers accepts together at least as many jobs as it has members (Hall's marriage theorem) |
 | [konig.lyr](konig.lyr) | sets.lyr | A greatest matching has as many pairs as a least cover has members, where a cover has the worker or the job of each edge (Kőnig's theorem). So a cover shows that no assignment is larger |
 | [menger.lyr](menger.lyr) | konig.lyr | The greatest number of walks from a to b that share no vertex is the size of a least set of vertices that meets each walk from a to b (Menger's theorem). So such a set shows that a network has no more independent routes, and the walks show that no fewer failures cut it |
+| [schedule.lyr](schedule.lyr) | pigeonhole.lyr, sets.lyr | If no task needs itself in the end, then p workers can do n tasks in t rounds with `p * t ≤ n + (p - 1) * h`, where h is the length of a longest chain of tasks that need each other. This is less than twice the time of the best plan (Brent, Graham). With n workers h rounds are enough (Mirsky), and one worker gets a topological order |
 | [irrational.lyr](irrational.lyr) | divisors.lyr | The square of a fraction is no prime, so √2 is irrational |
 | [chinese.lyr](chinese.lyr) | pigeonhole.lyr | A one-to-one function from a finite set to itself reaches each element, so there is one number below `m * n` for any two remainders of `m` and `n` without a common factor (Chinese remainder theorem) |
 | [factors.lyr](factors.lyr) | primes.lyr | Each number above 0 is the product of a list of primes, and any two such lists are permutations of each other |
@@ -93,6 +94,11 @@ puts a false claim from [reject](reject/), which must fail in its last line.
 - **Walks.** menger.lyr has directed graphs on the numbers below `n`, and `a` and `b` are
   sets of vertices that may overlap. Then a common vertex is a walk of no steps, and the
   least set may have members of both. No counterpart in Mathlib was found.
+- **Schedules.** In schedule.lyr each task takes one round, and all tasks are known
+  before the first one starts. The plan is not always the best. Two workers get three
+  rounds for a chain of two tasks and two tasks that need nothing, where two rounds are
+  enough. The statement has `p * t + l < n + p * (l + 1)` for a chain of `l` steps, so
+  of `l + 1` tasks, since `nat` has no differences. No counterpart in Mathlib was found.
 - **Universes.** A statement about all sets of a type lives one universe above them. Take
   a family with an index where that is enough, or excluded middle as in small.lyr.
 - **Categories.** In categories.lyr the arrows between two objects are a set, which
