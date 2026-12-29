@@ -257,8 +257,10 @@ In a unit without a destructor nobody can tell when the other fields end. There 
 move of a field takes the whole of `p` along, so nothing of `p` is left to drop behind a
 call in the last place. In a unit with one, `p` has its records also for a single move, and
 the other fields end with its scope, last first, as in
-[RUN.UNIT.373](../.x/tests/evaluation/units/moved_fields.lyr). A name that a pattern gives
-has no such records, so the move is unsupported if a destructor may run for another field.
+[RUN.UNIT.373](../.x/tests/evaluation/units/moved_fields.lyr).
+A name that the pattern of an arm or a let gives gets its records the same way, as in
+a payload of a recursive sum in [TYP.MATCH.357](../.x/tests/types/matches/fields.lyr)
+and [RUN.UNIT.677](../.x/tests/evaluation/units/moved_fields.lyr).
 
 When an input needs records, its place takes over an unwind entry at that input's own
 binding position (reserving one first when the input had none). The
