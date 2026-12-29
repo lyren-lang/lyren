@@ -467,11 +467,15 @@ stages know nothing of loans, so the checker tells them which owners live on:
    of its scope, which nobody can tell apart, since it takes no value whose drop prints.
 
 Without a use nobody notices when an owner ends, unless its drop prints. So in a unit with
-a destructor each such owner gets its row as soon as the call has run.
+a destructor each such owner gets its row as soon as the call has run. `ref (open 1)` is
+such a call too, but it runs nothing that could drop the file. So there each owner gets
+its row at once in any unit, and where that cannot be, the loan is unsupported.
 
 The new `let` runs before the rest of the expression. So whatever stands in front of the
 owner has to run as before: a numeral, a name that does not change or what another call
-gives and a `let` can hold, which then gets a row too. `comes_before` tells. These uses
+gives and a `let` can hold, which then gets a row too. `comes_before` tells. If such a
+value has a loan of an owner without a name itself, as `view (open 1)` in `(view (open 1),
+size (view (open 2)))`, that owner gets its row before, see `keeps_lenders`. These uses
 stay unsupported:
 
 - one behind an operand for which the checker makes no name, as `xs[i]` in
