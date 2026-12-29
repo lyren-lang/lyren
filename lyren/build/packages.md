@@ -175,6 +175,14 @@ from a build:
   neither, since a target chooses its variant. So a file that imports it
   reports `E26`. Only a file in a directory of variants finds the other files
   of its own variant.
+- A part of the path that is [no name](next.md#modules-and-files) has become one
+  with `_`. So an import tries each part as the file name, then with `-` for each
+  `_`, then without the `_` in front and without the one behind: `match_` finds
+  `match.lyr`, `_2nd` finds `2nd.lyr` and `my_lib` finds `my-lib.lyr`. Only a file
+  name that becomes the part again counts, so `env.match` finds no file. Other bytes
+  that have become `_` are not tried. A module with two such files, as `my_lib.lyr`
+  and `my-lib.lyr`, is `E59` at the second, see
+  [file_names](../../tests/next/file_names/transcript.txt).
 - A file outside of every member belongs to the package that is called like the
   first directory of its path in the workspace. In `tools/run.lyr`,
   `env.package.words` is the file `tools/words.lyr`, and any file can import it

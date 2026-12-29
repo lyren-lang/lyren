@@ -124,8 +124,8 @@ A file and all that it imports make one unit. Each file is a
 `text/lines/lines.lyr` is `env.text.lines` as well, and `kit.lyr` in `kit` is
 `env.package` for the other files there. In a package, `std` too, the directory
 `.x` may hold a file instead. A part of a path that is no name becomes one with `_`: the
-file `match.lyr` is `env.match_`. A decimal digit can continue a name but
-cannot start one. Given `２.lyr` on the command line, the module is `env._２`.
+file `match.lyr` is `env.match_`. A decimal digit can continue a name but cannot start
+one, so `２.lyr` is `env._２`. An import finds them, see [one file](packages.md#one-file).
 
 For this example save both files together outside a workspace.
 

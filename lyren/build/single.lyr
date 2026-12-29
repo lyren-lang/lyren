@@ -424,9 +424,11 @@ let gather : surroundings -> u32 -> bytes -> u32 -> u32 -> u32 :=
   )
 
 // The path of a file from the workspace on, the one below its package and
-// its source.
+// its source. Two files of one module give the path of each and the source of the
+// second, which is E59.
 let found_module := (
   | module_file (u32, u32, u32)
+  | two_files   (u32, u32, u32)
   | no_module
 )
 
@@ -441,6 +443,10 @@ let add_files : surroundings -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32
       let module := column lines (stop lines i + 1);
       match find_module around owner module with
         | no_module -> add_files around files lines next rows count
+        | two_files (first, second, source) -> (
+          let _ := refuse_twice first second source;
+          (rows, count)
+        )
         | module_file (shown, leaf, source) -> (
           let surroundings (dir, _, _, _) := around;
           let text := imported_s0_source dir shown source;
@@ -449,6 +455,10 @@ let add_files : surroundings -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32
           add_files around files lines next (append rows row) (count + 1)
         )
     )
+
+// A module has one file, see packages.md#one-file. The error is at the second one.
+let refuse_twice : u32 -> u32 -> u32 -> u32 :=
+  | first second source -> fatal second source (cat (literal "E59@0 ") first (lf 0))
 
 // The variant of the unit if it is one of this package.
 let variant_in : surroundings -> u32 -> variant :=
@@ -479,9 +489,10 @@ let find_module : surroundings -> u32 -> u32 -> found_module :=
       | _ when length front = 0 -> in_folder 0
       | _ when equal_chunk (buffer module) 0 "x/" 0 2 -> in_scope front
       | _                                             -> in_folder 0;
-    match find_variant dir folder (variant_in around owner) module with
-      | module_file found -> module_file found
-      | no_module         -> read_text dir folder module
+    let found := find_variant dir folder (variant_in around owner) module;
+    match found with
+      | no_module -> read_text dir folder module
+      | _         -> found
   )
 
 let find_variant : u32 -> package_folder -> variant -> u32 -> found_module :=
@@ -498,16 +509,103 @@ let find_variant : u32 -> package_folder -> variant -> u32 -> found_module :=
           | false -> no_module
     )
 
+// A file name that is no name becomes one, see next.md#modules-and-files. So each part
+// of the path of a module can be its own file name or one that becomes it: match_ is
+// match.lyr, _2nd 2nd.lyr and my_lib my-lib.lyr. Since any byte that no name has
+// becomes _, only - for each _ and dropping the _ in front or behind come back. Each
+// file name is tried, so a module with a second one, as my_lib.lyr beside my-lib.lyr,
+// is E59. text/text.lyr counts only without text.lyr.
 let read_text : u32 -> package_folder -> u32 -> found_module :=
-  | dir folder module -> (
-    let suffix := literal ".lyr";
-    match read_module dir folder (append module suffix) with
-      | module_file found -> module_file found
-      | no_module -> (
-        let nested := cat module (literal "/") (append (basename module) suffix);
-        read_module dir folder nested
-      )
+  | dir folder module -> read_parts dir folder (literal "") module 0 no_module
+
+let read_parts : u32 -> package_folder -> u32 -> u32 -> u32 -> found_module ->
+  found_module :=
+  | dir folder done module i found -> (
+    let end  := component_end (buffer module) i;
+    let part := slice module i end;
+    let next := match end = length module with
+      | true  -> 0
+      | false -> end + 1;
+    read_choices dir folder done module next part 0 found
   )
+
+let read_choices : u32 -> package_folder -> u32 -> u32 -> u32 -> u32 -> u32 ->
+  found_module -> found_module :=
+  | dir folder done module next part k found -> match k with
+    | 5 -> found
+    | _ -> (
+      let name := file_name part k;
+      let more := match name with
+        | 0 -> found
+        | _ -> (
+          let path := append done name;
+          match next with
+            | 0 -> read_file dir folder path |> or_twice found
+            | _ -> read_parts dir folder (append path (literal "/")) module next found
+        );
+      read_choices dir folder done module next part (k + 1) more
+    )
+
+let read_file : u32 -> package_folder -> u32 -> found_module :=
+  | dir folder path -> (
+    let suffix := literal ".lyr";
+    let flat   := read_module dir folder (append path suffix);
+    let nested := cat path (literal "/") (append (basename path) suffix);
+    match flat with
+      | no_module -> read_module dir folder nested
+      | _         -> flat
+  )
+
+// What an earlier file and a later one give.
+let or_twice : found_module -> found_module -> found_module :=
+  | earlier later -> match earlier with
+    | no_module -> later
+    | module_file (first, _, _) -> match later with
+      | module_file (second, _, source) -> two_files (first, second, source)
+      | _                               -> earlier
+    | _                         -> earlier
+
+// The file name k of a part, or 0. The part itself is one unless it is a word of the
+// syntax, and each other has to become the part again.
+let file_name : u32 -> u32 -> u32 :=
+  | part k -> (
+    let b := buffer part;
+    let n := length part;
+    match k with
+      | 0 when reserved b 0 n -> 0
+      | 0            -> part
+      | 1            -> dashed part |> coming_back part
+      | _ when n < 2 -> 0
+      | 2 when get (b, 0) = 95     -> slice part 1 n |> coming_back part
+      | 3 when get (b, 0) = 95     -> slice part 1 n |> dashed |> coming_back part
+      | 4 when get (b, n - 1) = 95 -> slice part 0 (n - 1) |> coming_back part
+      | _                          -> 0
+  )
+
+let coming_back : u32 -> u32 -> u32 :=
+  | part name -> match name with
+    | 0 -> 0
+    | _ when same (module_names name) part -> name
+    | _                                    -> 0
+
+// The name with - for each _, or 0 if it has none.
+let dashed : u32 -> u32 :=
+  | name -> (
+    let b := buffer name;
+    let n := length name;
+    match dash b 0 n false with
+      | false -> 0
+      | true  -> record_bytes b 0 n
+  )
+
+let dash : bytes -> u32 -> u32 -> bool -> bool :=
+  | b i n met -> match i with
+    | _ when i = n -> met
+    | _ when get (b, i) = 95 -> (
+      let _ := put (b, i, 45);
+      dash b (i + 1) n true
+    )
+    | _                      -> dash b (i + 1) n met
 
 // The key is what a row starts with that names the owner.
 let folder_of : bytes -> bytes -> u32 -> package_folder :=
