@@ -34,6 +34,10 @@ parenthesized operators and names with one and two trailing primes. A comment
 containing `)` leaves the name open.
 A broken declaration or unfinished operator must leave the next entry intact.
 
+The same replay runs it on [heads.lyr](heads.lyr) and requires the bytes
+of [heads.html](heads.html). A clause head ignores an arrow inside a string,
+including one after an escaped quote, and inside a `//` comment.
+
 | Input | Status | Expected stdout |
 | --- | --- | --- |
 | CRLF signature with `α` and a Japanese comment | 0 | LF lines, UTF-8 unchanged |
