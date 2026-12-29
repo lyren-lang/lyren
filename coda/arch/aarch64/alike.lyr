@@ -14,6 +14,10 @@
 // shares only those that save more. A call right in front of a `trap` does not count, since
 // nothing is read after it. A lifted program reports a failure like that.
 //
+// A literal whose block no longer dominates the walk is done, and the next one takes its
+// place. They live one after the other and so can share a register. The gain of a place
+// counts for all of them, as saving that register does.
+//
 // The notes stand where only x86-64 has something else, see tables.lyr.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
@@ -81,10 +85,15 @@ let {pub} keep : bytes -> u32 -> u32 -> u32 :=
     match k with
       | _ when k = most_shared -> 0
       | _ -> (
-        let _ := cells.store b (shared + 4 * k) v;
-        let _ := cells.store b (shared + 4 * k + 2) n;
+        let _ := hold b v n k;
         cells.store b count (k + 1)
       )
+  )
+
+let hold : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v n k -> (
+    let _ := cells.store b (shared + 4 * k) v;
+    cells.store b (shared + 4 * k + 2) n
   )
 
 // Whether no value has to live across a call.
@@ -182,7 +191,8 @@ let {pub} is_equal : bytes -> u32 -> u32 -> bool :=
 
 let find : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b n mode place v k -> match k with
-    | _ when k = cells.load b count -> match k with
+    | _ when k = cells.load b count -> match passed b n 0 with
+      | j when j < k           -> hold b v n j
       | _ when k = most_shared -> 0
       | _                      -> keep b v n
     | _ -> (
@@ -218,3 +228,13 @@ let reads : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
       | true  -> match flow.dominates b from n with
         | true  -> true
         | false -> false
+
+// The first literal whose block does not dominate block n, or the count. The blocks that
+// one dominates come right behind it, so no later block can read such a literal, and its
+// place goes to the next one.
+let passed : bytes -> u32 -> u32 -> u32 :=
+  | b n k -> match k with
+    | _ when k = cells.load b count -> k
+    | _ -> match flow.dominates b (cells.load b (shared + 4 * k + 2)) n with
+      | true  -> passed b n (k + 1)
+      | false -> k

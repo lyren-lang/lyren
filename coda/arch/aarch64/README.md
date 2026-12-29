@@ -48,7 +48,7 @@ function has to save, and saving and restoring it take two instructions. So such
 first counts what the later uses of each literal would save and shares only those that save
 more than two. A call right in front of a `trap` does not count, because nothing is read
 after it, and so a lifted program that reports a failure that way shares at once. At most
-four literals of a function are shared.
+four are shared at a time. One whose block no longer dominates the later ones makes room.
 
 [early.lyr](early.lyr) takes loops without a call outermost first. It
 [moves](../../machine/upward.lyr) one copy of each chosen literal to the end
