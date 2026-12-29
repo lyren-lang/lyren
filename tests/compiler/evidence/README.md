@@ -92,15 +92,15 @@ keep their former IDs as `legacy`. The
 [conformance runner](../../../lyren/.x/tests/README.md#the-dependent-checker)
 sends each one to the same filter, so they no longer run here.
 
-[binders.lyr](binders.lyr) keeps fifteen adjacent sources, which check the code
+[binders.lyr](binders.lyr) keeps sixteen adjacent sources, which check the code
 of each rejection: calls into erased and ordinary inputs, a linear input
 used twice or at `q`, an unused linear input in an overload arm, usage in
 conversion, a positional implicit argument, an implicit split, a level or
 global name after `@`, the literal 2, a result type or a typed input after a
 name without a type, an alternative with three payloads, a body without its
-closing parenthesis behind a theorem and a numeral with a suffix. The
-[usage fixture](../../dependent/usage.lyr) must check and print braces and
-each written usage in its interface.
+closing parenthesis behind a theorem, a second declaration of a name there and
+a numeral with a suffix. The [usage fixture](../../dependent/usage.lyr) must
+check and print braces and each written usage in its interface.
 
 Its `clause_results` reports a wrong body below a declared type at the body, with the
 result under the names of the clause, and a name without an input at that name.

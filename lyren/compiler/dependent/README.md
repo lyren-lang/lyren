@@ -409,10 +409,10 @@ records of the proof make room for the next one. A module of 60 proofs like
 no more room than its text and its statements. With open steps two of them spend
 20 billion instructions.
 
-If the reader rejects a declaration, the unit cannot supply evidence. The
-checker still checks the other proofs for earlier errors and reuses their
-space. It leaves their statements unmarked and sends nothing from this
-module to the kernel. See the [late error test](../../../tests/compiler/evidence/theorems.lyr).
+If the reader rejects a declaration or meets a second one of a name, the unit cannot
+supply evidence. The checker still checks the other proofs for earlier errors and reuses
+their space. It leaves their statements unmarked and sends nothing from this module to
+the kernel. See the [late error test](../../../tests/compiler/evidence/theorems.lyr).
 
 A sum, a level or two clauses behind `opaque` give E31 at the body.
 [Generated code](specialize.md) runs the body of an opaque function.

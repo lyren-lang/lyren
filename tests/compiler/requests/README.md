@@ -10,7 +10,7 @@ and asks it about the [fixtures](../../dependent/requests/) in one process.
 | `goal`, `cases` | Both declare `goal`. The first one ended, so its name is free. |
 | `weak` | An error comes with the place that the client gave, here 2000. |
 | `ended` | The name of a unit that ended is unknown (E32). |
-| `again` | A name of the library cannot have a second declaration (E33). It would stay, but a refused unit leaves nothing. |
+| `again` | A name of the library cannot have a second declaration (E33), and the kernel does not see the theorem below it. The unit would stay, but a refused one leaves nothing. |
 | `four`, `five` | Units of the same shape with other numbers do not see each other's results. |
 | `proved`, `later` | Nor does a unit see one from behind a theorem of the unit before. |
 | `full` | The kernel runs out of room (E39), and the next unit has all of it again. |
