@@ -187,6 +187,7 @@ the steps of `compile`.
 | [made_once](modules/made_once.coda) | Literals that a processor may make once for several uses: in one block, for a word of 64 bits, in two arms where neither dominates the other, in a function whose only call stands in front of a `trap`, and in one with a call where the uses pay for a saved register |
 | [loop_literals](modules/loop_literals.coda) | Literals that a processor may make in front of the loops that use them: one and several in a loop, more than it shares in two loops, one inside of the other, equal ones in front of and behind a loop, a switch on a comparison in block 0, a word of 64 bits beside one of 32 and a function with a call |
 | [loop_literals_checked](modules/loop_literals_checked.coda) | The same in a loop with accesses that need no check, which stand behind where the literals were |
+| [loop_short_words](modules/loop_short_words.coda) | Words that one instruction makes, which a comparison or a product cannot hold: a limit of a loop, a factor and the same limit in a loop with a call |
 | [wide_literals](modules/wide_literals.coda) | Literals of 64 bits that a processor may keep behind the function: one for two arms, numbers that share one of their halves, the same number in a loop without a call and in one with a call, and more numbers than the lowerer has rows for |
 | [loops_beside_calls](modules/loops_beside_calls.coda) | Literals of words and floats in loops without a call, in functions that call something in front of them, around them, on one of two ways to them or behind them, and words in loops with a call in each turn, one of them from a loop inside |
 | [inside](modules/inside.coda), [reckoned](modules/reckoned.coda) | Accesses right at the end of the memory behind a comparison, behind an access of another width, below one, and in a block that both answers of a comparison lead to, for a target that [leaves out checks](../../../../coda/machine/README.md#accesses-that-are-inside). In `reckoned` the address is only known by its parts: a base below what is left of the memory, the same with a multiple, the same with a literal behind it, sums and products that wrap, a value that is not greater than another one, and inputs of loops. Each has a neighbour for which the parts say too little |
@@ -518,10 +519,9 @@ increase the stride to bring back the corresponding check.
 relative indices and guards used to remove checks from counted loops.
 It includes the first visit to an equality target across wrap.
 
-[Lane pairs](modules/lane_pairs.coda) starts two pointers from a common
-base. Check the emitted blocks for a distance of 16 bytes (no alias test)
-and 4 bytes (scalar). In `fork` one switch can supply either distance,
-so the vector loop still needs the test.
+[Lane pairs](modules/lane_pairs.coda) starts two pointers from a common base. Check the
+emitted blocks for a distance of 16 bytes (no alias test) and 4 bytes (scalar). In
+`fork` one switch can supply either distance, so the vector loop still needs the test.
 
 [Lane residues](modules/lane_residues.coda) checks variable distances.
 In `aligned` both pointers are multiples of 16. In `common` only their
