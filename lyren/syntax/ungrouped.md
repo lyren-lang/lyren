@@ -93,7 +93,7 @@ and 24 tell of something else, half of them at the `;` behind an update.
 
 [ungrouped.txt](../../tests/compiler/syntax/ungrouped.txt) holds the cases.
 
-## Clauses behind a match
+## Clauses behind a match or a loop
 
 A `match` without parentheses takes each bar on the lines below it. So the next clause of
 a function is one more arm if the clause above it is such a `match`:
@@ -109,6 +109,12 @@ their column first, and moving the clause there never helped. Now
 [outer_arms.lyr](../lsp/outer_arms.lyr) of the language server says whose clause it is:
 `This clause of f reads as an arm of match b, since no parentheses end it. Write ( in front
 of that match and ) above this line`.
+
+A `loop ... with` is an application with a list of clauses, so the same holds for the
+clause behind it. The message calls it a clause of the loop and shows the state that it
+starts with: `This clause of count reads as a clause of loop (u32 0), since no parentheses
+end it. Write ( in front of that loop and ) above this line`. A loop inside an arm of a
+`match` has the arm of that `match` behind it in the same way.
 
 - The bar goes on with the list around the `match` whose bars have its column, or else with
   a function that takes as many inputs. One pattern is no clause of a function with several
