@@ -62,7 +62,8 @@ world, and the WASI checks run [front_input.coda](../graph/modules/front_input.c
 
 The worlds `figures` and `figures_3` have the interfaces for
 [time and random bits](../../../../coda/component/README.md#time-and-random-bits). The WASI
-checks run [figures.coda](../graph/modules/figures.coda) in both, since the engine has neither.
+checks run [figures.coda](../graph/modules/figures.coda) in both, since the engine has neither,
+and [wait.coda](../graph/modules/wait.coda), which waits for a time and uses no memory.
 
 The worlds `command_3`, `streams_3`, `front_3`, `waits` and `some_waits` have the interfaces of
 WASI 0.3. The WASI checks run them too and hold their exact status. The engine here does not know how a component waits, so calls.txt has the module of
