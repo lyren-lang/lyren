@@ -269,9 +269,14 @@ opens no block, and outside of blocks a line break means nothing.
   one at a time or aliased. An ordinary Pi cannot quantify over levels or return a
   schema. Levels cannot be passed as values. Numerals in level positions denote
   constants. A numeral checked against `nat` keeps its exact value there, as in `let big
-  : nat := 4294967296`. Elsewhere it inhabits `u32`, including when nothing is expected,
-  so `let n := 7` gives `n : u32`. Use `let zero : level := 0` for a named level. No
-  letter follows the digits: `42u32` is wrong as a whole (E31).
+  : nat := 4294967296`. Elsewhere it inhabits `u32` if it fits, including when nothing
+  is expected, so `let n := 7` gives `n : u32`. A larger one inhabits `nat` when no type
+  is expected, so `let n := 4294967296` gives `n : nat`, and is out of range at `u32`
+  (E70). A numeral never wraps. Spec 14 defaults every unconstrained whole number to
+  [arbitrary precision](../../.x/spec/14-data.md#literal-elaboration); this stage keeps
+  `u32` for those that fit, since its executable units take only `u32`. Use `let zero :
+  level := 0` for a named level. No letter follows the digits: `42u32` is wrong as a
+  whole (E31).
 - `type u` inhabits `type (u + 1)`. `u32` and `bool` inhabit `type 0`.
   Pi formation takes the maximum of the domain and codomain levels, the
   same level that `max` writes. A maximum drops a level that the other
@@ -525,7 +530,7 @@ that value against its recorded type even when a later call discards it.
 A numeral checked against `nat` is a copy whose second field holds that
 type. The kernel derives `nat` for such a numeral, since every numeral
 denotes a natural number, and `u32` for any other numeral that fits.
-Neither the mark nor its absence can make a numeral fit a type it does
+The checker marks every wider numeral that it accepts. Neither the mark nor its absence can make a numeral fit a type it does
 not inhabit.
 
 It uses the remaining arena as scratch and releases those records before
@@ -538,7 +543,7 @@ this check and the [trusted base](trusted.md) for the code that it rests on.
 
 | Code | Meaning |
 | --- | --- |
-| 30 | Invalid byte, punctuation or decimal overflow |
+| 30 | Invalid byte or punctuation |
 | 31 | Unexpected token or end of input |
 | 32 | Unknown name, or the use that closes a cycle of declarations other than sums |
 | 33 | Duplicate declaration or parameter |
@@ -557,8 +562,9 @@ this check and the [trusted base](trusted.md) for the code that it rests on.
 | 49 | Body does not use an input as its written usage requires |
 | 58 | An alternative mentions its sum outside a strictly positive place, as in the input of a function, at another parameter or in a [nested type](sums.md#nested-types) that is refused |
 | 65 | A line in a block at the column of its first token, or at the column of no block |
+| 70 | A numeral above 4294967295 where a `u32` is expected |
 
-The [native CLI tests](../../build/tests/diagnostics.lyr) check the four
+The [native CLI tests](../../build/tests/diagnostics.lyr) check the five
 [examples](../../../tests/dependent/) and reject 17 invalid terms in
 both human and JSON modes. They cover specialization, variable capture,
 types returned by functions, symbolic universes and numeric levels beyond

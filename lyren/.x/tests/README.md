@@ -591,9 +591,9 @@ the exit status, the reply and an empty line, as in
   that names the next-dialect checker.
 
 The fragment has no shorthand type binders or literal patterns, and a
-numeral is a `u32` unless a `nat` is expected. A case whose rules leave a
-type open, as for the numeral in TYP.USAGE.003, claims acceptance alone, or
-only its zero list as TYP.ERASE.012 does.
+numeral is a `u32` unless a `nat` is expected or it does not fit a `u32`.
+A case whose rules leave a type open, as for the numeral in TYP.USAGE.003,
+claims acceptance alone, or only its zero list as TYP.ERASE.012 does.
 
 ## Reproduce
 

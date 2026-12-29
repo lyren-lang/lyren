@@ -22,8 +22,9 @@ let id_path : ∀ (n : nat) -> id n = n :=
   lexical and global name, so a unit can define its own.
 - **Notation.** `=` binds more tightly than an arrow and forms no chain
   (E31), so a nested path type needs parentheses. A numeral on its left
-  takes the type of the right endpoint, as in `3 = n`. Messages and hover
-  print a path type as `(x = y)`.
+  takes the type of the right endpoint, as in `3 = n`. Of two numerals, one
+  that does not fit `u32` gives `nat`, as in `4294967296 = 4294967296`.
+  Messages and hover print a path type as `(x = y)`.
 - **Formation.** The left endpoint gives the carrier `a`, and `path x` is
   a function on `a`, so it can stand where `a -> type u` is expected. The
   right endpoint must inhabit `a` (E37). A path in `a : type u` lives in
