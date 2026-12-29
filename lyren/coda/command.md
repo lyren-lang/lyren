@@ -62,7 +62,9 @@ the last thing it does. So the drop of a node reads its parts, gives the block b
 with the drop of the last part. A list of a million nodes needs no stack for that.
 
 The depth of all other calls is a matter of the engine. It has a stack of its own and traps at
-its end.
+its end. The frames of functions that call themselves and wait have about 1 MiB together. They
+end at the address 1,048,576 where they can, since an address below it is a number of three
+bytes in the module.
 
 ## Input
 

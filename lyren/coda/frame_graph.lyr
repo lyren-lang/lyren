@@ -230,7 +230,7 @@ let fr_compute_frame_room : bytes -> bytes -> bytes -> bool -> u32 :=
       | false -> (
         let raw_r    := fr_max_req_room f 0 n 0;
         let with_rec := match is_command f with
-          | true  -> fr_command_room  raw_r has_nt
+          | true  -> fr_command_room f raw_r has_nt
           | false -> fr_with_rec_room raw_r has_nt;
         let room := larger 64 (round_up with_rec 8);
         store_word o out_room_off room
@@ -254,10 +254,12 @@ let fr_refuses_recursion : bytes -> bool -> bool :=
     | true  -> false
     | false -> prog
 
-let fr_command_room : u32 -> bool -> u32 :=
-  | raw_r has_nt -> match has_nt with
+// A cycle has about a MiB. The frames end at that address where they can, so that a number
+// with three bytes reaches each of them.
+let fr_command_room : bytes -> u32 -> bool -> u32 :=
+  | f raw_r has_nt -> match has_nt with
     | false -> raw_r
-    | true  -> raw_r + 1048576
+    | true  -> larger (raw_r + 983040) (1048576 - load_word f fr_base_addr_off)
 
 let fr_with_rec_room : u32 -> bool -> u32 :=
   | raw_r has_nt -> match has_nt with
@@ -363,7 +365,12 @@ let fr_close_scc : bytes -> bytes -> u32 -> u32 -> bool -> fr_graph -> (bool, u3
   | e f root sp has_nt graph -> (
     let base  := fr_mark_scc f root sp;
     let nt_in := fr_scc_has_nontail f base sp;
-    let _     := match graph with
+    let grows := match is_command f with
+      | false -> nt_in
+      | true  -> match graph with
+        | fr_decl_graph   -> nt_in
+        | fr_wire_graph _ -> fr_scc_grows f base sp;
+    let _ := match graph with
       | fr_decl_graph -> fr_finish_decls f base sp nt_in
       | fr_wire_graph prog -> (
         let _ := match nt_in with
@@ -373,9 +380,9 @@ let fr_close_scc : bytes -> bytes -> u32 -> u32 -> bool -> fr_graph -> (bool, u3
             | false -> 0;
         fr_finish_scc f base sp (fr_scc_room f base sp 0)
       );
-    let nt_ok := match nt_in with
+    let nt_ok := match has_nt with
       | true  -> true
-      | false -> has_nt;
+      | false -> grows;
     (nt_ok, base)
   )
 
@@ -409,6 +416,20 @@ let fr_scc_has_nontail : bytes -> u32 -> u32 -> bool :=
       match fr_edges_have_intra_nt f (load_word f (fr_fn_row u + 16)) with
         | true  -> true
         | false -> fr_scc_has_nontail f (i + 1) sp
+    )
+
+// Whether a turn of the cycle takes room. Only a function that waits for the next one keeps
+// its frame.
+let fr_scc_grows : bytes -> u32 -> u32 -> bool :=
+  | f i sp -> match i < sp with
+    | false -> false
+    | true  -> (
+      let row := fr_fn_row (fr_dfs_get f i 12);
+      match load_word f (row + 4) with
+        | 0 -> fr_scc_grows f (i + 1) sp
+        | _ -> match fr_edges_have_intra_nt f (load_word f (row + 16)) with
+          | true  -> true
+          | false -> fr_scc_grows f (i + 1) sp
     )
 
 let fr_edges_have_intra_nt : bytes -> u32 -> bool :=
