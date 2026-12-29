@@ -312,7 +312,7 @@ The drivers choose when to advance the clock.
 | [wasi_loop.lyr](wasi_loop.lyr) | A [command of WASI](../build/wasm.md#timers) | It sleeps in the host until the monotonic clock reaches the deadline. A file is always ready there, so no task waits for anything else |
 | [runtime_trace.lyr](runtime_trace.lyr) | A test, as in the evaluator | Its clock is a number, which moves to the deadline at once. A program or a file has the answer of the recorded run when it is submitted |
 | [runtime_rest.lyr](runtime_rest.lyr) | [Wasm poll](../build/web/poll.md) | The program [rests](#a-program-that-rests) until the host calls it again |
-| [runtime_poll.lyr](runtime_poll.lyr) | Wasm poll with workers, or for a unit that Coda refuses | It returns a ticket to the host and advances to the next deadline when the host resumes it |
+| [runtime_poll.lyr](runtime_poll.lyr) | Wasm poll with host imports, workers or a unit that Coda refuses | It returns a ticket and advances to the next deadline or by the [time spent waiting for a reply](../build/web/promises.md#timed-replies) |
 
 The driver of a program makes its queue for epoll with the first descriptor. If the
 system has none or refuses a descriptor, the driver closes the queue and uses `poll` from

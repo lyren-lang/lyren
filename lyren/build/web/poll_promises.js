@@ -3,7 +3,7 @@ const maxReplyBytes = 16384
 
 // A ticket identifies a suspension, an ID identifies a request. Several
 // Promises may be in flight, but only the driver resumes the guest.
-function promiseHost(imports, wait, signal) {
+function promiseHost(imports, { wait, signal, now = () => performance.now() }) {
   const lifetime = new AbortController()
   const jobs = new Map()
   const ready = []
@@ -84,14 +84,34 @@ function promiseHost(imports, wait, signal) {
     timer = undefined
   }
 
-  // When an import wins, the guest clock stays still. Reuse the same
-  // deadline if the next suspension asks for it again.
+  // Keep the full u32 seconds range exact when comparing relative waits.
+  const nanosPerSecond = 1_000_000_000n
+
+  function sample() {
+    const ms = now()
+    if (!Number.isFinite(ms)) throw new RangeError('Expected a finite clock reading')
+    return BigInt(Math.round(ms * 1_000_000))
+  }
+
+  // Sample once per reply. Start the next interval at that reading if
+  // the guest keeps the same alarm, so no part of the wait counts twice.
+  function deadlineReached() {
+    const time = sample()
+    const elapsed = time - timer.start
+    if (elapsed < 0n) throw new RangeError('Clock moved backwards')
+    timer.elapsed = elapsed
+    timer.start = time
+    return elapsed >= timer.remaining
+  }
+
   async function suspend(seconds, nanos) {
     const timed = nanos < 1_000_000_000
     const direct = !timed && seconds === 0xffffffff
-    if (timed && (timer?.seconds !== seconds || timer.nanos !== nanos)) {
+    const duration = timed && BigInt(seconds) * nanosPerSecond + BigInt(nanos)
+    if (timed && timer?.remaining !== duration) {
       stopTimer()
-      const alarm = { seconds, nanos, controller: new AbortController() }
+      const alarm = { remaining: duration, controller: new AbortController() }
+      if (jobs.size) alarm.start = sample()
       timer = alarm
       Promise.resolve(wait(seconds, nanos, alarm.controller.signal)).then(
         () => { alarm.done = true },
@@ -100,15 +120,22 @@ function promiseHost(imports, wait, signal) {
     } else if (!timed && !direct) stopTimer()
     for (;;) {
       const index = direct ? ready.findIndex(job => job.id === -1) : 0
-      if (ready[index]) {
-        winner = ready.splice(index, 1)[0].id
-        return
-      }
       if (timed && timer.done) {
         const alarm = timer
         timer = undefined
         if ('error' in alarm) throw alarm.error
         winner = 0
+        return
+      }
+      if (ready[index]) {
+        // The event loop may not have delivered the timer yet. Leave the
+        // reply queued until the guest resumes or cancels its request.
+        if (timed && deadlineReached()) {
+          stopTimer()
+          winner = 0
+          return
+        }
+        winner = ready.splice(index, 1)[0].id
         return
       }
       await new Promise(resolve => { notify = resolve })
@@ -125,7 +152,16 @@ function promiseHost(imports, wait, signal) {
       case 25: call.args.push(takeBytes()); break
       case 23: call.args.push(b === 4 ? Boolean(a) : b === 1 ? a >>> 0 : a); break
       case 16: submit(call); call = undefined; break
-      case 17: return winner
+      case 17:
+        // Only a timed guest that opts in consumes the elapsed interval.
+        // Its next wait can reuse this alarm with the reduced duration.
+        if (b === 1 && timer?.elapsed) {
+          timer.remaining -= timer.elapsed
+          return -1
+        }
+        if (a === 1) return Number(timer.elapsed / nanosPerSecond)
+        if (a === 2) return Number(timer.elapsed % nanosPerSecond)
+        return winner
       case 18: {
         const job = jobs.get(a)
         job.consumed = true

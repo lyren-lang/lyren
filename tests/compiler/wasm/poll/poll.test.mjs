@@ -8,6 +8,7 @@ import { after, test } from 'node:test'
 import { dirname, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Worker } from 'node:worker_threads'
+import { testClock } from './clock.mjs'
 import { testDrafts } from './drafts.mjs'
 import { testImports } from './imports.mjs'
 
@@ -201,6 +202,7 @@ test('a unit that Coda refuses gets the machine of a test', async () => {
   assert.equal(await run({ wasm: bytes('refused') }), 'value 42\n')
 })
 
+testClock({ build, bytes, file, readTasks })
 testDrafts({ build, bytes, lyr, run })
 testImports({ build, bytes, file, lyr })
 

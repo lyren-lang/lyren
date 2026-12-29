@@ -1,7 +1,7 @@
 // A fresh group per run. An unexpected exit must wake the parent even
 // if it is waiting on a mutex owned by the failed worker.
 export async function run({
-  wasm, wait = delay, readFile, imports = {}, signal: caller, maxWorkers = 16,
+  wasm, wait = delay, now, readFile, imports = {}, signal: caller, maxWorkers = 16,
 } = {}) {
   caller?.throwIfAborted()
   if (!Number.isInteger(maxWorkers) || maxWorkers < 0 || maxWorkers > 16) {
@@ -25,7 +25,8 @@ export async function run({
   const failure = new AbortController()
   const fail = error => failure.abort(error)
   const signal = caller ? AbortSignal.any([caller, failure.signal]) : failure.signal
-  const requests = promiseHost(readFile ? { ...imports, readFile } : imports, wait, signal)
+  const callbacks = readFile ? { ...imports, readFile } : imports
+  const requests = promiseHost(callbacks, { wait, signal, now })
 
   function startWorker() {
     const worker = new Worker(url, node ? { execArgv: [] } : { type: 'module' })

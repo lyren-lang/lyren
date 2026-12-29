@@ -116,6 +116,10 @@ The [declarations](poll.d.ts) give `run(options?: RunOptions): Promise<string>`.
 The result contains the UTF-8 log and final value as text. The default timer
 rounds up to milliseconds. Supply `wait(seconds, nanos)` to integrate another
 clock. For example, a test can resolve immediately after recording the delay.
+When [host replies race a timer](promises.md#timed-replies), supply
+`now()` as well to read that clock in monotonic milliseconds. It defaults
+to `performance.now()`. A test that advances time only by resolving
+`wait` can pass `now: () => 0`.
 
 ```ts
 import { run, type RunOptions } from './app.js'
@@ -209,9 +213,9 @@ for each run. There is no busy polling, exported memory or background worker.
 The [scheduler](../../generate/turns.md) runs ready tasks, including
 `future`, `join` and `race`, inside Wasm. Only when all remaining tasks
 are waiting does it ask the host for the earliest deadline. The logical
-clock advances to that deadline on acknowledgment. Time spent computing
-or extra time in a late callback does not advance it. A Promise represents
-one host wait. Several futures can become ready together.
+clock advances to that deadline on acknowledgment. An earlier host reply
+can advance it part of the way. A late callback cannot advance it past
+the deadline. Several futures can become ready together.
 
 An already resolved Promise can resume the guest before the event loop
 handles a timer or input. The [generated host](poll_common.js) gives the

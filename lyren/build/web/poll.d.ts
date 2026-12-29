@@ -5,6 +5,8 @@ type Options = {
   signal?: AbortSignal
   /** Called after suspension. Resolving acknowledges the whole interval. */
   wait?: (seconds: number, nanos: number, signal: AbortSignal) => void | PromiseLike<void>
+  /** Monotonic milliseconds for timed replies. Defaults to performance.now(). */
+  now?: () => number
   /** Explicit file capability. Return a positive errno for a guest I/O error. */
   readFile?: (path: string, options: { signal: AbortSignal, lifetime: AbortSignal }) =>
     Uint8Array | { errno: number } | PromiseLike<Uint8Array | { errno: number }>

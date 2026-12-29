@@ -416,7 +416,7 @@ Return zero unless specified.
 | 23 | Append scalar `a` of tag `b`. Interpret a `u32` as `a >>> 0`. |
 | 16 | Submit request `a`. Schedule the callback outside the import. |
 | 1 | If `b < 1000000000`, wait for a reply or a timer of `a >>> 0` seconds and `b` ns. Otherwise wait for any reply if `a = 0` or the direct file call if `a = -1`. |
-| 17 | Return the ready request ID or 0 for a timer. Direct calls skip this step. |
+| 17 | Return the ready request ID, 0 for a timer or the [elapsed time](#timed-replies) on request. Direct calls skip this step. |
 | 18 | Return a negated errno, byte length or 0 for a scalar or unit. |
 | 19 | Return byte `b` of reply `a`. |
 | 24 | Return the scalar word for reply `a`. |
@@ -429,9 +429,35 @@ The host never receives a guest address.
 
 Only operation 1 suspends for timers or host calls. Keep each request
 separate from the [single-use poll ticket](poll.md#host-contract). Resume
-once with the ticket after a reply or timer is ready. A reply leaves
-the guest clock unchanged. Keep other replies queued and release only the
-call named by operation 20. Never reenter `poll` from an import.
+once with the ticket after a reply or timer is ready. Keep other replies
+queued and release only the call named by operation 20. Never reenter
+`poll` from an import.
+
+### Timed replies
+
+Suppose a 300 ms timer starts alongside a request. The reply takes 200 ms
+and starts another timer for 200 ms. The first timer has 100 ms left, so
+it fires first. Both [generated hosts](poll.md#choose-a-host) measure the
+time while the timer is pending. They keep the original alarm when its
+remaining interval matches the next wait. If the deadline has already
+passed, deliver the timer first and leave the reply queued.
+
+A custom host can return the request ID directly for operation 17. This
+leaves the guest clock unchanged. To count elapsed time when a reply wins
+against a timer, use the following sequence within the same call to `poll`.
+
+| Guest call | Host result |
+| --- | --- |
+| `control(17, 0, 1)` | Return −1 to report a partial wait, 0 for the timer or the ID alone. Only −1 leads to the next three calls. |
+| `control(17, 1, 0)` | Whole seconds elapsed since the start of this wait, as a `u32`. |
+| `control(17, 2, 0)` | Additional nanoseconds, from 0 through 999,999,999. |
+| `control(17, 0, 0)` | The ready request ID. A wait without a timer asks only for this ID. |
+
+Sample once per reply and count each interval once, even if the alarm
+survives multiple replies. The [guest](../../generate/poll_promises.lyr)
+rejects a partial wait that reaches or exceeds the deadline. The
+[clock tests](../../../tests/compiler/wasm/poll/clock.mjs) exercise both
+forms of operation 17.
 
 ## Test browser I/O
 

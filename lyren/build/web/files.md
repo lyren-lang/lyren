@@ -55,8 +55,9 @@ A refused reservation in the [vec example](../../../tests/compiler/wasm/poll/rea
 gives `err 12`.
 
 Several async requests can be pending at once. The host resumes the guest
-after a read or the earliest timer, using one ticket per suspension. A read
-leaves the logical clock unchanged. A losing task in a race releases its
+after a read or the earliest timer, using one ticket per suspension. Time
+[waiting for a read](promises.md#timed-replies) counts toward a pending
+timer. A losing task in a race releases its
 request without writing the vec. The host aborts pending reads through
 `signal` and discards late replies even if the callback ignores it.
 [Worker builds](workers.md) run file callbacks on the parent.

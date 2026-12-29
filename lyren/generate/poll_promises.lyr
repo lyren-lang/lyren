@@ -256,7 +256,33 @@ let reply_bytes : bytes -> u32 -> u32 -> u32 :=
       reply_bytes m (at + 1) end
     )
 
-// A completed import wakes its task without advancing the logical clock.
+// A timed wait may return a partial interval before the winning ID.
+// Validate it against the earliest deadline before moving the clock.
+let timed_import : bytes -> u32 -> u32 -> u32 :=
+  | m seconds nanos -> match host_call 17 0 1 with
+    | 4294967295 -> (
+      let whole := host_call 17 1 0;
+      let part  := host_call 17 2 0;
+      let last  := word_at m (machine_loop_base + 4);
+      let sum   := word_at m (machine_loop_base + 8) + part;
+      let left  := seconds - last;
+      let carry := sum / 1000000000;
+      let frac  := sum % 1000000000;
+      let valid := match true with
+        | _ when 999999999 < part     -> false
+        | _ when left < whole         -> false
+        | _ when left - whole < carry -> false
+        | _ when left - whole = carry -> frac < nanos
+        | _                           -> true;
+      match valid with
+        | false -> machine_fault m "invalid reply time"
+        | true  -> (
+          let _ := advance_timer m (last + whole + carry) frac;
+          host_call 17 0 0
+        )
+    )
+    | id -> id
+
 let driver_wait : bytes -> u32 -> u32 -> u32 -> u32 :=
   | m seconds nanos idle -> match idle with
     | 0 -> 0
@@ -264,7 +290,7 @@ let driver_wait : bytes -> u32 -> u32 -> u32 -> u32 :=
       let _      := poll_timer m seconds nanos;
       let winner := match pending_import m (word_at m machine_loop_base) with
         | false -> 0
-        | true  -> host_call 17 0 0;
+        | true  -> timed_import m seconds nanos;
       match winner with
         | 0 -> advance_timer m seconds nanos
         | _ -> wake_import m (word_at m machine_loop_base) winner
