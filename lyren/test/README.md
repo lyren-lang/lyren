@@ -5,6 +5,10 @@ This page is about suites in [S0](../.x/spec/s0/README.md). A file in the
 [env.std.testing](../std/next/testing.md). `lyr test` takes files of both, and so do
 [branch coverage](#branch-coverage) and [mutation tests](#mutation-tests).
 
+The [reader](reader/reader.lyr) scans titles and expectations in the full
+dialect. [The expander](suite.lyr) still emits S0 for [the runtime](test_runtime.lyr).
+Build the reader with its imports using `lyr build //test:assertions`.
+
 [example-suite.lyr](../../tests/example-suite.lyr) shows a complete suite.
 Put ordinary S0 helpers before one env.test block. Keep the explicit
 comparison import immediately after the opening line. Start each case
