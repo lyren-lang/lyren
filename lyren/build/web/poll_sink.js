@@ -1,8 +1,12 @@
 
+// Only a directly installed method sees the fresh request signal first.
+// A wrapper can already have registered a listener that stops propagation.
+const directSinks = new WeakMap()
+
 // Share an adapter across runs. Each run opens and closes its own stream.
 export function byteSink(open) {
   const sinks = new WeakMap()
-  function send(chunk, { signal, lifetime }) {
+  function send(chunk, { signal, lifetime }, direct) {
     lifetime.throwIfAborted()
     signal.throwIfAborted()
     let write = sinks.get(lifetime)
@@ -11,15 +15,23 @@ export function byteSink(open) {
       write = sinkWriter(open, lifetime, sinks)
       sinks.set(lifetime, write)
     }
-    return write(chunk, signal)
+    const request = signal === lifetime ? undefined : signal
+    return write(chunk, direct ? request : privateSignal(request))
   }
-  return {
-    async write(chunk, options) {
-      if (!isByteArray(chunk)) throw new TypeError('Expected a byte chunk')
-      return send(chunk, options)
-    },
-    async close(options) { return send(undefined, options) },
+
+  function methods(direct) {
+    return {
+      async write(chunk, options) {
+        if (!isByteArray(chunk)) throw new TypeError('Expected a byte chunk')
+        return send(chunk, options, direct)
+      },
+      async close(options) { return send(undefined, options, direct) },
+    }
   }
+  const sink = methods(false), direct = methods(true)
+  directSinks.set(sink.write, direct.write)
+  directSinks.set(sink.close, direct.close)
+  return sink
 }
 
 function sinkWriter(open, lifetime, sinks) {
@@ -31,7 +43,7 @@ function sinkWriter(open, lifetime, sinks) {
   // Watch it until the next call starts or the sink ends.
   function watch(signal) {
     request?.removeEventListener('abort', stop)
-    request = signal === lifetime ? undefined : privateSignal(signal)
+    request = signal
     request?.addEventListener('abort', stop, { once: true })
   }
 

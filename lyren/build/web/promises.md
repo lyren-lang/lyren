@@ -216,6 +216,11 @@ first write or close. The opener receives `{ signal }` and returns a stream or
 errno. A rejected open, write or close rejects `run`. An overlapping call
 returns `err 16` and a call after close or abort returns `err 32`.
 
+For many small writes, pass `sink.write` and `sink.close` directly as shown
+above. When `byteSink` and `run` come from the same generated module, the
+host can reuse each request signal. Wrapping the methods also works, but
+the adapter may need a separate signal per call to isolate wrapper listeners.
+
 If a write loses a race or `run` ends before `close`, the adapter aborts the
 opener's signal. While opening, it drops the unsent chunk and aborts any
 stream that arrives later. If the writer already has the chunk, the adapter

@@ -140,7 +140,13 @@ test('a lost race aborts the sink without retrying', { timeout: 15000 }, async (
     signal.addEventListener('abort', () => blocked.resolve(), { once: true })
     return stream
   })
-  const output = await raced.send(sink, { wait: () => started.promise })
+  const output = await raced.send({
+    ...sink,
+    write(chunk, options) {
+      options.signal.addEventListener('abort', e => e.stopImmediatePropagation())
+      return sink.write(chunk, options)
+    },
+  }, { wait: () => started.promise })
   assert.equal(output, 'value (err 125, err 32)\n')
   await cancelled.promise
   assert.equal(opens, 1)
@@ -148,6 +154,20 @@ test('a lost race aborts the sink without retrying', { timeout: 15000 }, async (
 })
 
 for (const mode of ['poll', 'workers']) {
+  test(mode + ' direct writes need only one signal for the sink lifetime', async t => {
+    const web = mode === 'poll' ? host : await build('direct', program, ['--workers'])
+    const parts = []
+    const stream = new WritableStream({ write(chunk) { parts.push(...chunk) } })
+    const sink = web.byteSink(() => stream)
+    const follow = t.mock.method(AbortSignal, 'any')
+    let i = 0
+    const read_chunk = () => i < 4 ? Uint8Array.of(i++) : new Uint8Array()
+    assert.equal(await web.send(sink, { read_chunk }), 'value ok 4\n')
+    assert.deepEqual(parts, [0, 1, 2, 3])
+    assert.equal(stream.locked, false)
+    assert.equal(follow.mock.callCount(), 1)
+  })
+
   test(mode + ' can transfer every byte argument before the next call', async () => {
     const flags = mode === 'poll' ? [] : ['--workers']
     const echo = await build(mode + 'Transfer', program, flags)

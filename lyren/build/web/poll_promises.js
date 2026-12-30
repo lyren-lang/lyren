@@ -48,7 +48,8 @@ function promiseHost(imports, { wait, signal, readFile, now = () => performance.
   // The optional file capability is checked only when a file is requested.
   let callbacks = Object.create(null)
   for (const [name] of signatures) {
-    callbacks[name] = requiredImport(imports, name, 'Lyren')
+    const fn = requiredImport(imports, name, 'Lyren')
+    callbacks[name] = directSinks.get(fn) ?? fn
   }
   let lifetime
   const jobs = new Map()
