@@ -157,6 +157,13 @@ also exercises the [SQLite engine](../std/sqlite/engine_spec.lyr).
 After the packed ASCII comparison its 521 checks took the output from
 659,673 to 654,984 bytes with the same tokens.
 
+[Single](expressions.lyr) and [multiple](values.lyr) local bindings omit
+spaces beside `:=`. S0 reads `let v1:=x` and `let (v2, v3):=f x` with the
+same tokens as their spaced forms. This saves two bytes per binding.
+For SQLite, 4,719 bindings bring the program to 645,546 bytes. The driver
+test also builds 460 forks with twelve calls per leaf within the same
+640 KiB. The fourteen-call case still refuses without partial output.
+
 A unit of 240
 small functions gives 98 KB of code. One that reads and writes JSON gives 203 and takes
 297 of the rows of limit 1, and
