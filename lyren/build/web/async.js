@@ -48,12 +48,16 @@ function nextTurn(signal) {
   return timeout(0, signal)
 }
 
+// An application listener can stop propagation on a public signal.
+// Follow its state on a separate signal for driver waits and stream cleanup.
+function privateSignal(source) {
+  return source && AbortSignal.any ? AbortSignal.any([source]) : source
+}
+
 // Ready Promises can keep a run in the microtask queue indefinitely. Give
 // timers, input and worker messages a turn without advancing the guest clock.
 function suspender(source) {
-  // An application listener can stop propagation on a public signal.
-  // Follow its state once per run. Worker waits already use a private signal.
-  const defaultSignal = source && AbortSignal.any ? AbortSignal.any([source]) : source
+  const defaultSignal = privateSignal(source)
   let resumes = 0, settled
   return (task, wake, signal = defaultSignal) => {
     const yieldNow = ++resumes === 16

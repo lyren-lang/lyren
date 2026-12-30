@@ -503,7 +503,11 @@ test('an in-flight stream is cancelled and unlocked when its run stops', async (
       pull() { started.resolve() },
       cancel(error) { cancelled.push(error) },
     }, { highWaterMark: 0 })
-    const task = run(textChunks(() => stream), abort.signal)
+    const next = textChunks(() => stream)
+    const task = run(options => {
+      options.lifetime.addEventListener('abort', e => e.stopImmediatePropagation())
+      return next(options)
+    }, abort.signal)
     await started.promise
     abort.abort(reason)
     await assert.rejects(task, error => error === reason)

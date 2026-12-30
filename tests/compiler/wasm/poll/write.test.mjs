@@ -199,6 +199,28 @@ for (const mode of ['poll', 'workers']) {
   })
 }
 
+test('an abort listener cannot replace a losing write before cleanup', async () => {
+  const lifetime = new AbortController().signal
+  const first = new AbortController()
+  const events = []
+  const stream = new WritableStream({
+    write(chunk) { events.push(...chunk) },
+    abort(reason) { events.push(reason) },
+  })
+  const sink = host.byteSink(() => stream)
+  let retry
+  first.signal.addEventListener('abort', event => {
+    event.stopImmediatePropagation()
+    retry = sink.write(Uint8Array.of(2), { signal: lifetime, lifetime })
+  })
+  const options = { signal: first.signal, lifetime }
+  assert.equal(await sink.write(Uint8Array.of(1), options), 1)
+  first.abort('lost')
+  assert.deepEqual(await retry, { errno: 32 })
+  assert.deepEqual(events, [1, 'lost'])
+  assert.equal(stream.locked, false)
+})
+
 test('successive writes drop old listeners but keep watching the run', async () => {
   const run = new AbortController()
   const lifetime = run.signal
@@ -302,6 +324,9 @@ test('aborting while acquiring a writer prevents both write and close', async ()
   for (const operation of ['write', 'close']) {
     const run = new AbortController(), call = new AbortController()
     const options = { signal: call.signal, lifetime: run.signal }
+    for (const signal of [options.signal, options.lifetime]) {
+      signal.addEventListener('abort', event => event.stopImmediatePropagation())
+    }
     const events = []
     const reason = new Error('stop')
     class Sink extends WritableStream {

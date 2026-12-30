@@ -24,13 +24,14 @@ export function byteSink(open) {
 
 function sinkWriter(open, lifetime, sinks) {
   const controller = new AbortController()
+  const end = privateSignal(lifetime)
   let writer, request, unsent, busy = false
 
   // A ready write can still lose to a deadline before the guest takes it.
   // Watch it until the next call starts or the sink ends.
   function watch(signal) {
     request?.removeEventListener('abort', stop)
-    request = signal === lifetime ? undefined : signal
+    request = signal === lifetime ? undefined : privateSignal(signal)
     request?.addEventListener('abort', stop, { once: true })
   }
 
@@ -38,7 +39,7 @@ function sinkWriter(open, lifetime, sinks) {
     // Mark the sink closed without keeping the opener's signal and listeners.
     sinks.set(lifetime, null)
     watch()
-    lifetime.removeEventListener('abort', stop)
+    end.removeEventListener('abort', stop)
     writer?.releaseLock()
     writer = unsent = undefined
   }
@@ -51,9 +52,11 @@ function sinkWriter(open, lifetime, sinks) {
     writer?.abort(reason).catch(() => {})
     release()
   }
-  lifetime.addEventListener('abort', stop, { once: true })
+  end.addEventListener('abort', stop, { once: true })
 
   return async (chunk, signal) => {
+    // A public abort listener can reenter before our stop handler runs.
+    if (request?.aborted) return { errno: 32 }
     if (busy) return { errno: 16 }
     busy = true
     watch(signal)

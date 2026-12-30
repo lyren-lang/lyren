@@ -49,7 +49,8 @@ function chunkReader(open, lifetime, { chunkSize, decodeText, coalesce }, stream
   }
   // Even a final partial batch may lose a race and need replay after EOF.
   // Retire it with the run, even if the application keeps the signal.
-  lifetime.addEventListener('abort', () => {
+  const stop = privateSignal(lifetime)
+  stop.addEventListener('abort', () => {
     streams.delete(lifetime)
     close()
   }, { once: true })
@@ -95,7 +96,7 @@ function chunkReader(open, lifetime, { chunkSize, decodeText, coalesce }, stream
         // Empty or coalesced chunks can keep a single reply in the microtask
         // queue. Give timers a turn even before the guest can resume.
         if (reads === 256) {
-          await nextTurn(lifetime)
+          await nextTurn(stop)
           if (end) return empty
           reads = 0
         }
