@@ -1,0 +1,79 @@
+// The filters that lower a unit of the full dialect to a module of Coda, one behind the
+// other. See ../coda/README.md for what each of them does.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, size)
+
+// Every step can ask to repeat the whole compilation with depth checks.
+let direct_program : bytes -> [u32] -> direct_result :=
+  | request texts -> (
+    let result := direct_step "next_coda" request texts
+      |> direct_behind "coda_lower"
+      |> direct_behind "coda_finish";
+    match result with
+      | direct_skipped why -> match why with
+        | direct_refused (_, reply) -> match asks_for_depth request reply with
+          | true  -> direct_program (deep_request request) texts
+          | false -> result
+        | _                         -> result
+      | _                  -> result
+  )
+
+let direct_behind : bytes -> direct_result -> direct_result :=
+  | unit result -> match result with
+    | direct_object state -> direct_step unit "" [state]
+    | direct_skipped why  -> direct_skipped why
+
+// Every step can exhaust its 50 billion steps even during the final Wire write.
+// Require its own complete fuel line and exit 1. See ../coda/memory.lyr.
+let direct_step : bytes -> bytes -> [u32] -> direct_result :=
+  | unit request texts -> (
+    let err := scratch_file 0;
+    let tool_run (pid, dst) := start_tool_onto unit request texts err;
+    let status := io_result (host_wait pid);
+    let reply  := read_fd dst;
+    let reason := read_fd err;
+    match status with
+      | 256 when spent_program unit reply reason -> direct_skipped direct_out_of_fuel
+      | _ -> (
+        let _ := log reason;
+        match status with
+          | 0 -> direct_object reply
+          | _ -> coda_refusal unit reply
+      )
+  )
+
+let coda_module : bytes -> [u32] -> filter_end :=
+  | request texts -> ask "next_coda" request texts
+    |> asked_behind "coda_lower"
+    |> asked_behind "coda_finish"
+
+let asked_behind : bytes -> filter_end -> filter_end :=
+  | unit end -> match end with
+    | finished state  -> ask unit "" [state]
+    | stopped verdict -> stopped verdict
+
+// R and F already request frame checks. Retry an unbounded recursion only once.
+let asks_for_depth : bytes -> u32 -> bool :=
+  | request reply -> match get (request, size request - 1) with
+    | 82 -> false
+    | 70 -> false
+    | _  -> starts reply "unsupported recursion@"
+
+let deep_request : bytes -> bytes :=
+  | request -> match get (request, 1) with
+    | 73 -> "PIR"
+    | 74 -> "PJR"
+    | 77 -> "PMR"
+    | _  -> "PER"
+
+let direct_fuel : bytes -> u32 :=
+  | unit -> append (literal unit) (literal ": Out of fuel after 50 billion steps\n")
+
+let spent_program : bytes -> u32 -> u32 -> bool :=
+  | unit reply reason -> match same reason (direct_fuel unit) with
+    | false -> false
+    | true  -> (
+      let magic := literal "CODA\r\n\x1a\n";
+      equal_data (reply + 4) (magic + 4) (chunk (length reply, length magic))
+    )
