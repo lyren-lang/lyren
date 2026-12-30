@@ -1,0 +1,134 @@
+// Link every dependency and requested label before DFS reuses the trie.
+let env.core.(
+  array.(array),
+  bool.(bool, false, true),
+  effect.(state),
+  mem.(mut),
+  num.(u8, u32),
+)
+let env.deps.driver.visits.(
+  buffer_size, graph_room, link_table, name_node, save, split_label, tag_table, word,
+)
+
+// Return the first non-library edge, if any, for a deferred diagnostic.
+// A later missing target or a cycle in the first traversal takes priority.
+let {pub} outcome := (
+  | linked           u32
+  | invalid_rows
+  | bad_label        u32
+  | absent           (u32, u32, u32)
+  | generated_target u32
+)
+
+let {pub} dependencies : mut (array u8 buffer_size) -> u32 -> outcome / state :=
+  | b start -> rows graph_room b start 0
+
+// The three owner words keep the member, the next row and the second
+// field. Tag 7 identifies a validated "depends" followed by a tab.
+let rows : u32 -> mut (array u8 buffer_size) -> u32 -> u32 -> outcome / state :=
+  | fuel b i bad when 0 < fuel ∧ 0 < i ∧ i < graph_room -> (
+    match b[i] with
+      | 0 -> linked bad
+      | _ -> (
+        let slot := graph_room + i * 4;
+        let next := word b (slot + 4);
+        match true with
+          | _ when next ≤ i -> invalid_rows
+          | _ when b[tag_table + i] = 7 -> (
+            match dependency b i slot bad with
+              | linked issue -> rows (fuel - 1) b next issue
+              | failure      -> failure
+          )
+          | _                           -> rows (fuel - 1) b next bad
+      )
+  )
+  | _ _ _ _ -> invalid_rows
+
+// The source was checked as a name when the tag was indexed. Look it
+// up before splitting the destination, even if another edge is bad.
+let dependency : mut (array u8 buffer_size) -> u32 -> u32 -> u32 -> outcome / state :=
+  | b i slot bad -> (
+    let scope  := word b slot;
+    let source := named b scope (i + 8);
+    match source with
+      | 0 -> invalid_rows
+      | _ when source < graph_room -> (
+        let label := word b (slot + 8);
+        match resolve b label i with
+          | linked dest when dest < graph_room -> (
+            match append_edge b source i dest with
+              | false             -> invalid_rows
+              | true when 0 < bad -> linked bad
+              | true when b[tag_table + dest] = 5 -> linked 0
+              | true -> linked i
+          )
+          | linked _ -> invalid_rows
+          | failure  -> failure
+      )
+      | _                          -> invalid_rows
+  )
+
+// When a target receives its first edge the head slot is its own.
+// Each later edge goes behind its predecessor in declaration order.
+let append_edge : mut (array u8 buffer_size) -> u32 -> u32 -> u32 -> bool / state :=
+  | b source i dest -> (
+    let tail     := link_table + source * 8 + 4;
+    let previous := match word b tail with
+      | 0    -> source
+      | last -> last;
+    match previous < graph_room with
+      | false -> false
+      | true  -> (
+        save b (link_table + previous * 8) i;
+        save b tail i;
+        save b (link_table + i * 8 + 4) dest;
+        true
+      )
+  )
+
+// Each request keeps its target in the word that holds a row's member.
+// The graph can list generators but a request cannot build one yet.
+let {pub} requests : mut (array u8 buffer_size) -> u32 -> outcome / state :=
+  | b start when start < graph_room -> targets start b 1 start
+  | _ _ -> invalid_rows
+
+let targets : u32 -> mut (array u8 buffer_size) -> u32 -> u32 -> outcome / state :=
+  | _ _ i start when i = start -> linked 0
+  | fuel b i start when 0 < fuel ∧ i < start ∧ start < graph_room -> (
+    let label := match b[i] with
+      | 33 -> i + 1
+      | _  -> i;
+    match resolve b label 0 with
+      | linked row when row < graph_room -> (
+        match u32 b[tag_table + row] < 9 with
+          | false -> generated_target row
+          | true  -> (
+            save b (graph_room + i * 4) row;
+            let next := word b (link_table + i * 8);
+            match i < next with
+              | true  -> targets (fuel - 1) b next start
+              | false -> invalid_rows
+          )
+      )
+      | linked _ -> invalid_rows
+      | failure  -> failure
+  )
+  | _ _ _ _ -> invalid_rows
+
+let resolve : mut (array u8 buffer_size) -> u32 -> u32 -> outcome / state :=
+  | b p row -> match split_label b p with
+    | 0     -> bad_label p
+    | colon -> (
+      let member := named b 0 (p + 2);
+      match member with
+        | 0 -> absent (p, 0, row)
+        | _ -> match named b member (colon + 1) with
+          | 0      -> absent (p, member, row)
+          | target -> linked target
+    )
+
+let {pub} named : mut (array u8 buffer_size) -> u32 -> u32 -> u32 / state :=
+  | b scope name -> (
+    let node := name_node b scope name false;
+    word b (link_table + node * 8 + 4)
+  )

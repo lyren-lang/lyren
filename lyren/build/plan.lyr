@@ -19,6 +19,7 @@ let env.package.plan.units
 let env.package.plan.variants
 let env.package.targets.(aarch64_macos, target_name, x64_linux)
 let env.package.visits
+let env.package.visits.links
 
 // The first line is a request. So are those after it that start with !, as no
 // row of the graph does. Of several requests each gets the plan of a run of its
@@ -30,14 +31,15 @@ let main : u32 -> u32 :=
     let start := graph_start b (line (b, 1));
     let _     := index_rows b start 0;
     let _     := read_profiles b start 1;
-    let _     := link (b, start);
+    let bad   := linked b (links.dependencies b start);
     match start with
-      | _ when visits.word_is b 1 "@plan" -> plan_rows b 0 (every_target b start true)
+      | _ when visits.word_is b 1 "@plan"     ->
+        plan_rows b 0 (every_target b start true bad)
       | _ when visits.word_is b 1 "@packages" ->
-        every_target b start false |> units.render b 0
+        every_target b start false bad |> units.render b 0
       | _ -> (
-        let _ := find_targets b start 1;
-        answers b start 1
+        let _ := linked b (links.requests b start);
+        answers b start 1 bad
       )
   )
 
@@ -208,22 +210,12 @@ let outermost : bytes -> u32 -> u32 -> u32 :=
   | b row name -> match visits.outer_slash b name with
     | i when i < graph_room -> (
       let _     := put (b, i, 0);
-      let outer := locate b 0 name;
+      let outer := links.named b 0 name;
+      let _     := check (0 < outer) malformed;
       let _     := put (b, i, 47);
       outer
     )
     | _                     -> row
-
-let locate : bytes -> u32 -> u32 -> u32 :=
-  | b scope name -> (
-    let found := named b scope name;
-    let known := check (0 < found) malformed;
-    found
-  )
-
-// The row with a name in a scope, or 0.
-let named : bytes -> u32 -> u32 -> u32 :=
-  | b scope name -> load b (place_slot (visits.name_node b scope name false))
 
 // Requests precede all graph rows and trie nodes. Their two link words
 // keep the next request and the selected mode, or zero for no profile.
@@ -246,7 +238,7 @@ let read_profiles : bytes -> u32 -> u32 -> u32 :=
 // Only a requested profile needs to be unique. Report a bad first
 // backend before a duplicate, as in a scan in declaration order.
 let select_profile : bytes -> u32 -> u32 :=
-  | b name -> match named b 1 name with
+  | b name -> match links.named b 1 name with
     | 0   -> no_profile b name
     | row -> (
       let mode := value b row;
@@ -277,18 +269,13 @@ let index_backend : bytes -> u32 -> u32 :=
     )
     | _ -> 0
 
-let link : (bytes, u32) -> u32 :=
-  | (b, i) -> match get (b, i) with
-    | 0 -> 0
-    | _ -> (
-      let edge := match kind (b, i) with
-        | 7 -> (
-          let source := locate b (owner (b, i)) (field b i);
-          link_field b source i (resolve b (value b i) i)
-        )
-        | _ -> 0;
-      link (b, next_row b i)
-    )
+let linked : bytes -> links.outcome -> u32 :=
+  | b result -> match result with
+    | links.linked n                -> n
+    | links.invalid_rows            -> check false malformed
+    | links.bad_label p             -> no_label b p
+    | links.absent (p, member, row) -> missing b p member row
+    | links.generated_target row    -> generated b row
 
 let {super} field : bytes -> u32 -> u32 :=
   | b p -> (
@@ -305,45 +292,6 @@ let stop : bytes -> u32 -> u32 :=
     | end when end = graph_room  -> check false malformed
     | end when get (b, end) = 32 -> check false has_space
     | end -> end
-
-// No tag is shorter than three bytes. The two owner slots after each row
-// start hold the next row and the value, so later walks need no scans.
-// The workspace header has only the next row.
-let next_row : bytes -> u32 -> u32 :=
-  | b i -> load b (owner_table + i * 4 + 4)
-
-let kind : (bytes, u32) -> u32 :=
-  | (b, p) -> get (b, tag_table + p)
-
-let {super} owner : (bytes, u32) -> u32 :=
-  | (b, p) -> load b (owner_table + p * 4)
-
-let link_field : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b node i dest -> (
-    let tail     := place_slot node;
-    let last     := load b tail;
-    let previous := match last with
-      | 0 -> node
-      | _ -> last;
-    let next := store b (link_slot previous) i;
-    let end  := store b tail i;
-    store b (place_slot i) dest
-  )
-
-// The target of the label at p, which a depends row has, or a request without one.
-let resolve : bytes -> u32 -> u32 -> u32 :=
-  | b p row -> (
-    let colon := match visits.split_label b p with
-      | 0 -> no_label b p
-      | i -> i;
-    let member := named b 0 (p + 2);
-    let target := match member with
-      | 0 -> 0
-      | _ -> named b member (colon + 1);
-    match target with
-      | 0 -> missing b p member row
-      | _ -> target
-  )
 
 // One row per target, dependencies first: kind, label and the path in its
 // package, then a generator's tool, version and arguments. Nothing in a
@@ -378,12 +326,12 @@ let rest : (bytes, u32) -> u32 :=
     | 10 -> 0
     | _  -> (let _ := write (get (b, i)); rest (b, i + 1))
 
-let every_target : bytes -> u32 -> bool -> u32 :=
-  | b start generators -> (
+let every_target : bytes -> u32 -> bool -> u32 -> u32 :=
+  | b start generators bad -> (
     let _     := check (load b (place_slot 1) = 0) malformed;
     let _     := check (fields (b, 1) = start) malformed;
     let count := visit_all b start 0 generators;
-    let _     := library_edges b start;
+    let _     := library_edge b bad;
     count
   )
 
@@ -401,7 +349,16 @@ let visit_all : bytes -> u32 -> u32 -> bool -> u32 :=
       visit_all b (next_row b i) count generators
     )
 
-// Check edge kinds only after the full traversal has ruled out cycles.
+// No tag is shorter than three bytes. The two owner slots after each row
+// start hold the next row and the value, so later walks need no scans.
+// The workspace header has only the next row.
+let next_row : bytes -> u32 -> u32 :=
+  | b i -> load b (owner_table + i * 4 + 4)
+
+let kind : (bytes, u32) -> u32 :=
+  | (b, p) -> get (b, tag_table + p)
+
+// Report invalid edge kinds only after the full traversal has ruled out cycles.
 let visit : bytes -> u32 -> u32 -> u32 :=
   | b node n -> match visits.order b node n with
     | visits.ordered  count -> count
@@ -414,50 +371,22 @@ let visit : bytes -> u32 -> u32 -> u32 :=
 let {super} fields : (bytes, u32) -> u32 :=
   | (b, i) -> load b (link_slot i)
 
-// Check edge kinds only after the cycle search. A cycle through a binary
-// is then reported as a cycle rather than as a non-library edge.
-// Every depends row is checked, reachable or not, as before.
-let library_edges : bytes -> u32 -> u32 :=
-  | b i -> match get (b, i) with
+// Preserve cycle precedence even for a dependency on a binary.
+let library_edge : bytes -> u32 -> u32 :=
+  | b bad -> match bad with
     | 0 -> 0
-    | _ -> (
-      let valid := match kind (b, i) with
-        | 7 -> match kind (b, load b (place_slot i)) with
-          | 5 -> 0
-          | _ -> no_library b i
-        | _ -> 0;
-      library_edges b (next_row b i)
-    )
+    | _ -> no_library b bad
 
-// Plans take the place of the names. So every target is found before the first
-// plan, and a request keeps it where a row keeps its member. Building a
-// generator's output is not supported yet.
-let find_targets : bytes -> u32 -> u32 -> u32 :=
-  | b start i -> match start - i with
-    | 0 -> 0
-    | _ -> (
-      let row := match get (b, i) with
-        | 33 -> resolve b (i + 1) 0
-        | _  -> resolve b i 0;
-      let _ := match kind (b, row) < 9 with
-        | true  -> 0
-        | false -> generated b row;
-      let _ := store b (owner_table + i * 4) row;
-      find_targets b start (fields (b, i))
-    )
-
-let answers : bytes -> u32 -> u32 -> u32 :=
-  | b start i -> match start - i with
+let answers : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b start i bad -> match start - i with
     | 0 -> 0
     | _ -> (
       let rich  := get (b, i) = 33;
       let mode  := load b (place_slot i);
       let root  := owner (b, i);
       let count := visit b root 0;
-      let _     := match i with
-        | 1 -> library_edges b start
-        | _ -> 0;
-      let _ := match mode with
+      let _     := library_edge b bad;
+      let _     := match mode with
         | 0 -> 0
         | _ -> emit_mode b mode root rich;
       let _ := match i with
@@ -470,8 +399,11 @@ let answers : bytes -> u32 -> u32 -> u32 :=
       let _    := match i with
         | 1 when next = start -> 0
         | _                   -> write 0;
-      answers b start next
+      answers b start next 0
     )
+
+let {super} owner : (bytes, u32) -> u32 :=
+  | (b, p) -> load b (owner_table + p * 4)
 
 // Extended build requests start with !. The old bare-label protocol
 // still returns just paths.

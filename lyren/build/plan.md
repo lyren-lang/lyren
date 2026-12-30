@@ -24,12 +24,18 @@ lyren/compiler/backends/native/linux_x64.lyr
 lyren/compiler/backends/native/compile_entry.lyr
 ```
 
-The planner resolves edges before walking the requested subgraph.
+The [full-dialect linker](visits/links.lyr) resolves each dependency
+before walking the requested subgraph. It appends the edge to its
+source's list and remembers the first edge to a non-library. This
+avoids a second scan of the graph. It finishes resolving all labels,
+including those of later requests, before the walk reuses the trie.
 Dependencies appear before their consumers in declaration order. The linker
 puts the files of a unit in the [order of their imports](packages.md#modules).
 A shared target appears once. A library can be planned independently.
-Only libraries can be imported. The walk looks for cycles before any edge
-kind is checked, so a cycle through a binary is reported as a cycle.
+Only libraries can be imported. The first walk reports cycles
+before the planner reports the saved edge, so a cycle through a binary
+is reported as a cycle. [Suite 9](../../tests/compiler/workspace/refusals.lyr)
+checks the precedence of missing labels, cycles and wrong edge kinds.
 Every acyclic edge to a non-library, reachable or not, is refused after that. The
 planner accepts up to 524,286 input bytes including the label. Names are
 case sensitive. Empty path segments, backslashes, absolute paths and dot
