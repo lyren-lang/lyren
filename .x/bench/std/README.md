@@ -52,11 +52,16 @@ maps of the other three languages hash as they do by default. Run the report
 from the repository root on Linux x86-64 or Apple silicon. `reads` writes `.work/reads.txt` there and
 removes it again.
 
+The [local package](.config.lyr) selects Full for the workloads and the
+[report's buffer policy](report.lyr). The [S0 host](../std_host.lyr) joins
+that policy with the record and process calls. Keep the imports first.
+
 ```sh
 work=$(mktemp -d)
 tools=$(dirname "$(cat .work/boot-path)")
-bash .x/join.sh -- .x/bench/report_imports.lyr lyren/build/native/records.lyr \
-  .x/native_host.lyr .x/bench/record_answer.lyr .x/bench/std/report.lyr |
+bash .x/join.sh -- .x/bench/report_imports.lyr .x/bench/std_imports.lyr \
+  lyren/build/native/records.lyr \
+  .x/native_host.lyr .x/bench/record_answer.lyr .x/bench/std_host.lyr |
   "$tools/bind" | "$tools/link" > "$work/report"
 if [ "$(uname -s)" = Darwin ]; then
   mv "$work/report" "$work/report.o"
@@ -67,6 +72,9 @@ fi
 chmod 700 "$work/report"
 "$work/report" "$tools/lyr" "$work" 7
 ```
+
+Run `"$tools/lyr" exec .x/bench/std/check_report.lyr` to check buffer reuse,
+separate output and shared storage independently of the host.
 
 The last number is how many times each program runs. In each round every program runs
 once, and the first one in the round changes. One round more comes first and does not
@@ -112,14 +120,14 @@ with [standing_kind](../../../lyren/build/native/records.lyr). This follows
 links without launching a process for each path. A missing target leaves
 an empty cell. An existing target still goes to the compiler or launcher.
 Check this distinction with
-`"$(cat .work/boot-path)" exec --dialect full .x/bench/core/check_ports.lyr`.
+`"$(cat .work/boot-path)" exec .x/bench/core/check_ports.lyr`.
 
 The default report reads [programs.txt](programs.txt) in order. Explicit
 names bypass the list and keep their order, including repeats. To add a
 program, write it here, append its lowercase source stem followed by LF
 to the list and update the count in [library_entry](../core/programs.lyr).
 Check the [reader](../core/programs.lyr) from the root after boot with
-`"$(cat .work/boot-path)" exec --dialect full .x/bench/core/check_programs.lyr`.
+`"$(cat .work/boot-path)" exec .x/bench/core/check_programs.lyr`.
 
 ## The cost of growing a short vec
 
@@ -138,12 +146,12 @@ batches and a rejected sum with the first command below. The second command
 uses the report built above and a folder of optional ports.
 
 ```sh
-"$tools/lyr" exec --dialect full .x/bench/std/check_batches.lyr
+"$tools/lyr" exec .x/bench/std/check_batches.lyr
 "$work/report" "$tools/lyr" "$work" 7 "$others" lines fresh reuse search sweep
 ```
 
 To time Lyren alone, build each program with
-`"$tools/lyr" build --dialect full .x/bench/std/fresh.lyr --out "$work/fresh"`,
+`"$tools/lyr" build .x/bench/std/fresh.lyr --out "$work/fresh"`,
 changing both names. Check the build log for `through Coda` before
 attributing a result to that backend. [The measurements](../containers.md#short-vecs)
 also compare text construction, search and filtering on the same host.
