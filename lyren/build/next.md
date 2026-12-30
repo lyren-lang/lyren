@@ -136,7 +136,13 @@ between earlier and later definitions. Emission still follows source
 order within each interface. [The cut test](tests/separate_compile.lyr)
 checks the entire prefix against a hand-built dependency chain.
 
-The splitter keeps the parsed interface tables. While selecting declarations
+The splitter keeps the parsed interface tables. It [resolves each import](../coda/split/imports.lyr)
+once per table and reuses the result for reachability, ordering and cycle
+checks. A closed module uses its own package for `env.package`. Only the
+open module takes its package from the unit header, as in the
+[module rules](../elaborate/modules.md).
+
+While selecting declarations
 it records each newly occupied hash key in the unused prefix buffer. Once
 the row marks and order are final, it clears just those keys before writing
 the prefix over the list. Across both tables the list takes at most 320 KiB

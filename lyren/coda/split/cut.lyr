@@ -47,7 +47,7 @@ let ct_read_blob : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       )
   )
 
-// Extract `env.deps.<pkg>` (or `env.std`) from `let env.package := env.deps.<pkg>[.<root>]\n`.
+// The package header supplies the prefix for the open module.
 let ct_extract_pkg_prefix : bytes -> bytes -> u32 :=
   | ibuf c -> (
     let off := load_word c ct_pkg_off;
@@ -70,13 +70,15 @@ let ct_find_pkg_eq : bytes -> bytes -> u32 -> u32 -> u32 :=
         | false -> ct_find_pkg_eq ibuf c (i + 1) stop
       | false -> ct_find_pkg_eq ibuf c (i + 1) stop
 
-// `tell_place` in unit.lyr writes `env.deps.<pkg>.<root>`; keep only `env.deps.<pkg>`.
+// Follow package_path in elaborate/modules.lyr. Other paths name no package.
 let ct_trim_pkg_root : bytes -> u32 -> u32 -> u32 :=
-  | b s e -> match sp_starts_lit b s (e - s) "env.deps." with
-    | true  -> ct_find_dot b (s + 9) e
-    | false -> match sp_starts_lit b s (e - s) "env.std." with
-      | true  -> s + 7
-      | false -> e
+  | b s e -> match true with
+    | _ when sp_starts_lit b s (e - s) "env.deps." -> ct_find_dot b (s + 9) e
+    | _ when sp_starts_lit b s (e - s) "env.std."  -> s + 7
+    | _ when sp_starts_lit b s (e - s) "env.core." -> s + 8
+    | _ when sp_eq_lit b s (e - s) "env.std"       -> e
+    | _ when sp_eq_lit b s (e - s) "env.core"      -> e
+    | _                                            -> s
 
 let ct_find_dot : bytes -> u32 -> u32 -> u32 :=
   | b i stop -> match i < stop with
@@ -138,7 +140,7 @@ let ct_parse_iface : bytes -> bytes -> u32 -> u32 -> u32 :=
     let _     := match cut_imp_limit - ibase < icnt with
       | true  -> sp_fail "next_split: too many total imports"
       | false -> store_word c ct_imp_used (ibase + icnt);
-    let p3    := ct_parse_imps ibuf c ibase (p2 + 4) 0 icnt;
+    let p3    := ct_parse_imps ibuf c m ibase (p2 + 4) 0 icnt;
     let dcnt  := load_word ibuf p3;
     let dbase := load_word c    ct_decl_used;
     let _     := match cut_decl_limit - dbase < dcnt with
@@ -163,8 +165,8 @@ let ct_parse_iface : bytes -> bytes -> u32 -> u32 -> u32 :=
 let ct_mod_row : u32 -> u32 :=
   | m -> ct_mod_rows + m * 48
 
-let ct_parse_imps : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | ibuf c base at i cnt -> match i < cnt with
+let ct_parse_imps : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | ibuf c m base at i cnt -> match i < cnt with
     | false -> at
     | true  -> (
       let ln := load_word ibuf at;
@@ -179,11 +181,11 @@ let ct_parse_imps : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let _  := store_word c r lo;
       let _  := store_word c (r + 4)  ln;
       let _  := store_word c (r + 8)  po;
-      let _  := store_word c (r + 12) pn;
+      let _  := store_word c (r + 12) m;
       let _  := store_word c (r + 16) to;
       let _  := store_word c (r + 20) tn;
       let _  := store_word c (r + 24) 0;
-      ct_parse_imps ibuf c base (to + tn) (i + 1) cnt
+      ct_parse_imps ibuf c m base (to + tn) (i + 1) cnt
     )
 
 let ct_imp_row : u32 -> u32 :=
@@ -253,36 +255,6 @@ let ct_parse_namelist : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32
       ct_parse_namelist ibuf c pool base (o + n) (i + 1) cnt
     )
 
-let ct_find_mod_by_path : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | ibuf c po pn i mcnt -> match i < mcnt with
-    | false -> cut_mod_limit
-    | true  -> match ct_path_matches_mod ibuf c po pn i with
-      | true  -> i
-      | false -> ct_find_mod_by_path ibuf c po pn (i + 1) mcnt
-
-// Match an import path `ibuf[po..po+pn)` against module `m`'s `mod_path`.
-// Handles `env.package.<rest>` matching `<pkg_pfx>.<rest>`.
-let ct_path_matches_mod : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | ibuf c po pn m -> (
-    let r   := ct_mod_row m;
-    let mpo := load_word c (r + 8);
-    let mpl := load_word c (r + 12);
-    match mpl with
-      | 0               -> false
-      | _ when pn = mpl -> sp_eq ibuf po ibuf mpo pn
-      | _ when sp_starts_lit ibuf po pn "env.package." -> (
-        let pfx_o := load_word c ct_pkg_pfx_off;
-        let pfx_l := load_word c ct_pkg_pfx_len;
-        let rest  := pn - 11;
-        match true with
-          | _ when pfx_l = 0 -> false
-          | _ when opposite (mpl = pfx_l + rest)              -> false
-          | _ when opposite (sp_eq ibuf mpo ibuf pfx_o pfx_l) -> false
-          | _ -> sp_eq ibuf (mpo + pfx_l) ibuf (po + 11) rest
-      )
-      | _                                              -> false
-  )
-
 // Seed `global_used` and `referenced` from target module's own imports and source.
 let ct_seed_target : bytes -> bytes -> u32 -> u32 :=
   | ibuf c tid -> (
@@ -303,40 +275,13 @@ let ct_seed_target_imps : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let ir := ct_imp_row (ibase + i);
       let lo := load_word c ir;
       let ln := load_word c (ir + 4);
-      let po := load_word c (ir + 8);
-      let pn := load_word c (ir + 12);
       let _  := ct_gused_add ibuf c lo ln;
-      let tm := ct_find_mod_sub ibuf c po pn lo ln 0 mcnt;
+      let tm := ct_import_target ibuf c ir;
       let _  := match tm < mcnt with
         | true  -> store_word c (ct_mod_row tm + 40) 1
         | false -> 0;
       ct_seed_target_imps ibuf c ibase (i + 1) icnt mcnt
     )
-
-let ct_find_mod_sub : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | ibuf c po pn lo ln i mcnt -> match i < mcnt with
-    | false -> cut_mod_limit
-    | true  -> match ct_path_sub_matches_mod ibuf c po pn lo ln i with
-      | true  -> i
-      | false -> ct_find_mod_sub ibuf c po pn lo ln (i + 1) mcnt
-
-// Match either `po` or `po + "." + lo` (for grouped module imports like `env.std.(vec)`).
-let ct_path_sub_matches_mod :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | ibuf c po pn lo ln m -> match ct_path_matches_mod ibuf c po pn m with
-    | true  -> true
-    | false -> match ln with
-      | 0 -> false
-      | _ -> (
-        let r   := ct_mod_row m;
-        let mpo := load_word c (r + 8);
-        let mpl := load_word c (r + 12);
-        match true with
-          | _ when opposite (mpl = pn + 1 + ln)         -> false
-          | _ when opposite (sp_eq ibuf mpo ibuf po pn) -> false
-          | _ when opposite (get (ibuf, mpo + pn) = 46) -> false
-          | _ -> sp_eq ibuf (mpo + pn + 1) ibuf lo ln
-      )
 
 // Hash sets: global_used `(off, len)` in `ibuf`, and mod_used `(m+1, off, len)`.
 let ct_gused_add : bytes -> bytes -> u32 -> u32 -> bool :=
@@ -572,25 +517,21 @@ let ct_pull_imps_from :
           match want with
             | false -> ct_pull_imps_from ibuf c m ibase (i + 1) icnt mcnt changed
             | true  -> (
-              let _ := ct_keep_imp ibuf c ir lo ln mcnt;
+              let _ := ct_keep_imp ibuf c ir ln mcnt;
               ct_pull_imps_from ibuf c m ibase (i + 1) icnt mcnt true
             )
         )
     )
 
-let ct_keep_imp : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | ibuf c ir lo ln mcnt -> (
+let ct_keep_imp : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | ibuf c ir ln mcnt -> (
     let _  := store_word c (ir + 24) 1;
     let to := load_word c (ir + 16);
     let tn := load_word c (ir + 20);
     let _  := match ln with
       | 0 -> 0
       | _ -> ct_scan_idents ibuf c to (to + tn);
-    let po := load_word c (ir + 8);
-    let pn := load_word c (ir + 12);
-    let tm := match pn with
-      | 0 -> cut_mod_limit
-      | _ -> ct_find_mod_sub ibuf c po pn lo ln 0 mcnt;
+    let tm := ct_import_target ibuf c ir;
     match tm < mcnt with
       | true  -> store_word c (ct_mod_row tm + 40) 1
       | false -> 0
@@ -648,8 +589,7 @@ let ct_topo_edges : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let _  := match load_word c (ir + 24) with
         | 0 -> 0
         | _ -> (
-          let tm := ct_find_mod_sub ibuf c (load_word c (ir + 8))
-            (load_word c (ir + 12)) (load_word c ir) (load_word c (ir + 4)) 0 mcnt;
+          let tm := ct_import_target ibuf c ir;
           match true with
             | _ when opposite (tm < mcnt) -> 0
             | _ when tm = tid             -> 0

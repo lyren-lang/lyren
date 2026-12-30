@@ -1,0 +1,73 @@
+// Resolve an import once per interface table. A path starts after its
+// four-byte length, so its offset is nonzero. Replace (offset, owner)
+// with (0, module) on first use. A miss is stable too. Only the keep
+// mark at +24 depends on the current target.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+
+let ct_import_target : bytes -> bytes -> u32 -> u32 :=
+  | ibuf c ir -> match load_word c (ir + 8) with
+    | 0  -> load_word c (ir + 12)
+    | po -> (
+      let pn    := load_word ibuf (po - 4);
+      let owner := load_word c (ir + 12);
+      let tm    := ct_resolve_import ibuf c ir owner po pn;
+      let _     := store_word c (ir + 8)  0;
+      let _     := store_word c (ir + 12) tm;
+      tm
+    )
+
+// A closed module takes its package from its own path. Only the open
+// module uses the unit's package header. Compare prefix and suffix in
+// place, even when the expanded path has exactly the original length.
+let ct_resolve_import : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | ibuf c ir owner po pn -> match pn with
+    | 0 -> cut_mod_limit
+    | _ when ct_package_path ibuf po pn -> (
+      let mr  := ct_mod_row owner;
+      let off := load_word c (mr + 8);
+      let len := load_word c (mr + 12);
+      let (base, size) := match len with
+        | 0 -> (load_word c ct_pkg_pfx_off, load_word c ct_pkg_pfx_len)
+        | _ -> (off, ct_trim_pkg_root ibuf off (off + len) - off);
+      match size with
+        | 0 -> cut_mod_limit
+        | _ -> ct_lookup ibuf c ir base size (po + 11) (pn - 11) 0
+    )
+    | _                                 -> ct_lookup ibuf c ir 0 0 po pn 0
+
+let ct_package_path : bytes -> u32 -> u32 -> bool :=
+  | ibuf po pn -> match pn with
+    | 11 -> sp_eq_lit     ibuf po pn "env.package"
+    | _  -> sp_starts_lit ibuf po pn "env.package."
+
+// Grouped imports can also select a module by its leaf, as in env.std.(vec).
+let ct_lookup :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | ibuf c ir base size po pn m -> match m < load_word c ct_mod_count with
+    | false -> cut_mod_limit
+    | true  -> (
+      let mr   := ct_mod_row m;
+      let off  := load_word c (mr + 8);
+      let len  := load_word c (mr + 12);
+      let path := size + pn;
+      let hit  := match true with
+        | _ when len < path -> false
+        | _ when opposite (ct_leaf_matches ibuf c ir (off + path) (len - path)) ->
+          false
+        | _ when opposite (sp_eq ibuf off ibuf base size) -> false
+        | _ -> sp_eq ibuf (off + size) ibuf po pn;
+      match hit with
+        | true  -> m
+        | false -> ct_lookup ibuf c ir base size po pn (m + 1)
+    )
+
+let ct_leaf_matches : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | ibuf c ir at left -> match left with
+    | 0 -> true
+    | 1 -> false
+    | _ when opposite (left = 1 + load_word c (ir + 4)) -> false
+    | _ when get (ibuf, at) = 46 ->
+      sp_eq ibuf (at + 1) ibuf (load_word c ir) (left - 1)
+    | _                          -> false
