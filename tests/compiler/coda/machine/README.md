@@ -240,6 +240,12 @@ immediately after the low sum. If only the high addition needs the bit,
 `adds` sets C and `adc` adds C to the high word. Keeping the low sum
 live ensures that the flags are set. Slot accesses preserve them.
 
+The `double_masks` case in [register_literals](../graph/modules/register_literals.coda)
+uses logical immediates with runs crossing bits 31 and 63. It also checks
+the sign bit, a 63-bit run, equal halves and a second separated bit that
+needs a register. The model decodes each half from the rotation and run
+length. Changing the rotation by one must trap.
+
 [Register literals](../graph/modules/register_literals.coda) combine a
 shift with addition or a bitwise operation when the literal already needs
 a register. The examples put the literal on either side, use both word
