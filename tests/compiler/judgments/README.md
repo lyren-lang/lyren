@@ -54,7 +54,7 @@ Each runs in a child process (as in [destruction](../destruction/README.md)). Mu
 
 - **Cyclic tree images** (must produce verdicts without trapping):
   - `chosen`: arm linking to match -> `limit depth`; ring of arms -> `unsupported tree` (formerly exhausted native fuel).
-  - `left`: self-linked call arg `"left"` -> `type` error; ring of sequence elements -> `limit types`.
+  - `left`: self-linked call arg `"left"` -> `type` error. Linking the log step back to itself excludes the octet result and reaches `limit types`.
   - `holed` / `rendered`: self-linked hole with `true` -> `type` error; ring of 3 rendered holes -> `unsupported tree` (formerly `limit types@0`, or native fuel exhaustion on `"count=${count ()}"`).
 - **Numeral images**: forged 1-bit size on `1e1000000000` (`pattern_image`) and `1e-1000000000` (`pattern_image_small`) -> `unsupported tree` (formerly trapped); 40 numerals sharing one 50,000-byte span (>=64 bytes costs 1 step/byte) -> `limit steps`.
 - **Dense units** (regression stress checks):
@@ -68,8 +68,8 @@ Each runs in a child process (as in [destruction](../destruction/README.md)). Mu
 ## Text, sequence, call, local, and region verdicts
 
 - **Quotation and interpolation** ([Ch. 14](../../../lyren/.x/spec/14-data.md#quotation-and-interpolation)): `flag_hole` (`"ready=${true}"` accepted), `borrowed_hole` (hole at `str` -> type error), `late_escape` (`\q` after hole -> literal error at backslash), `field_hole` (`"${r.id}: ${r.limit} columns"` reads fields via shared loan in place), `owner_hole` (handle field in hole has no rendering).
-- **Sequences & calls in checking position**: `sequence_end` (`255` under `: u8 / log` accepted), `sequence_wide` (`256` type error at byte 130); `payload_end` (`some 88` as `option u8` field accepted), `payload_wide` (`some 256` type error at byte 112); `typed_values` propagates top-level value types into `(1; 255)` and `some 3`.
-- **Locals in sequences**: `local_text` (`let line := "hello ${name}"; let count : u8 := 3;` in scope), `local_wide` (`256` type error at byte 157), `local_itself` (`let x := x;` unknown name at byte 130), `local_numeral` (`let n := 3;` typed by uses), `local_loan` (`same k` escaping sequence -> ownership error at byte 278), `local_mut` (`let z := mut 4;` mutable place), and cyclic `local_text` elements hitting the 512-binding limit. Note: a type-free ring like `(1; 2)` still exhausts native fuel before the step limit (~3 µs/step on `darwin-01`, 400,000 steps).
+- **Sequences & calls in checking position**: `sequence_end` (`255` under `: u8 / log` accepted), `sequence_wide` (`256` type error at byte 169); `payload_end` (`some 88` as `option u8` field accepted), `payload_wide` (`some 256` type error at byte 160); `typed_values` propagates top-level value types into `(let _ := 1; 255)` and `some 3`.
+- **Locals in sequences**: `local_text` (`let line := "hello ${name}"; let count : u8 := 3;` in scope), `local_wide` (`256` type error at byte 180), `local_itself` (`let x := x;` unknown name at byte 154), `local_numeral` (`let n := 3;` typed by uses), `local_loan` (`same k` escaping sequence -> ownership error at byte 315), `local_mut` (`let z := mut 4;` mutable place), and a ring of the two `local_text` bindings reaching the 512-binding limit.
 - **Regions**: boxes that may outlive their arena are covered in [regions.md](regions.md) (`a value of unknown region out of an arena's scope is unsupported`).
 
 ## Controls
