@@ -150,6 +150,23 @@ export function testRest({ build, bytes, file, lyr, run, timer }) {
   }
 
   for (const workers of [false, true]) {
+    const labels = workers ? 'workerLabels' : 'localLabels'
+    test(labels + ' keeps join fields across a Promise and a race', async t => {
+      build('tests/compiler/wasm/poll/task_labels.lyr', labels, '--js', null, workers)
+      const { run } = await import(pathToFileURL(file(labels + '.js')))
+      const wasm = bytes(labels)
+      const threads = countWorkers(t)
+      for (const maxWorkers of workers ? [0, 1] : [0]) {
+        const imports = { fetch_number: t.mock.fn(async () => 42) }
+        assert.equal(await run({ wasm, imports, maxWorkers }), 'value (71, 5, 3, 42)\n')
+        assert.equal(imports.fetch_number.mock.callCount(), 1)
+        assert.equal(threads(), maxWorkers)
+      }
+      const failure = new Error('no number')
+      const imports = { async fetch_number() { throw failure } }
+      await assert.rejects(run({ wasm, imports }), error => error === failure)
+    })
+
     const submitted = workers ? 'workerSubmitted' : 'localSubmitted'
     test(submitted + ' collects started children on race and failed join', async t => {
       build('tests/compiler/wasm/poll/submitted.lyr', submitted, '--js', null, workers)

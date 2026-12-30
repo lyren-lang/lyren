@@ -99,6 +99,39 @@ failed join. Giving each child a turn first lets their writes change the
 value from 1 to 11 and then 31. Without a turn both tasks are cancelled
 before they start and both reads return 1.
 
+## Join a Worker and a Promise
+
+The [task labels example](../../../tests/compiler/wasm/poll/task_labels.lyr)
+spawns a child that returns 71. On the parent, a nested `join` pairs a
+Promise reply with a tag. A `race` returns 5 because the other branch
+gives up its first turn. The outer `join` names these results so the
+program can read them in a different order.
+
+```bash
+tasks=tests/compiler/wasm/poll/task_labels.lyr
+"$lyr" build --dialect full --wasm-poll --workers --js "$tasks" \
+  --out "$out/labels.wasm"
+(
+  cd "$out"
+  node --input-type=module <<'JS'
+import { readFile } from 'node:fs/promises'
+import { run } from './labels.js'
+
+const wasm = await readFile('./labels.wasm')
+const imports = { async fetch_number() { return 42 } }
+for (const maxWorkers of [0, 1]) {
+  process.stdout.write(await run({ wasm, imports, maxWorkers }))
+}
+JS
+)
+```
+
+Expect `value (71, 5, 3, 42)` twice. The first run stays local and the
+second sends the child to a Worker. In both runs the parent calls
+`fetch_number` once. If its Promise rejects, `run` rejects with the same
+error. The [generated types](promises.md#generate-javascript) describe
+the callback in `labels.d.ts`.
+
 ## Which tasks leave the parent
 
 The [generator](../../generate/away.lyr) selects private, non-suspending
