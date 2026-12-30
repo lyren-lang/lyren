@@ -50,7 +50,7 @@ function promiseHost(imports, { wait, signal, readFile, now = () => performance.
   for (const [name] of signatures) {
     callbacks[name] = requiredImport(imports, name, 'Lyren')
   }
-  let lifetime = new AbortController()
+  let lifetime
   const jobs = new Map()
   const ready = []
   const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
@@ -185,6 +185,8 @@ function promiseHost(imports, { wait, signal, readFile, now = () => performance.
           ? readFile ?? requiredImport(imports, name, 'Lyren')
           : callbacks[name]
         if (typeof fn !== 'function') throw new TypeError('Missing Lyren import ' + name)
+        // Timer waits have their own signals. Only callbacks use the run lifetime.
+        lifetime ??= new AbortController()
         const options = { signal: job.controller.signal, lifetime: lifetime.signal }
         job.target = { finish }
         observe(fn(...job.args, options), job.target)
@@ -352,7 +354,7 @@ function promiseHost(imports, { wait, signal, readFile, now = () => performance.
     close() {
       stopTimer()
       for (const id of jobs.keys()) release(id)
-      lifetime.abort(signal?.reason)
+      lifetime?.abort(signal?.reason)
       // A saved signal can retain these closures via its AbortError stack.
       callbacks = imports = readFile = undefined
       wait = now = signal = lifetime = undefined

@@ -191,6 +191,34 @@ after at Worker limits 0, 1 and 16. With a caller signal both versions
 registered 10,000. The parent JS grew by 278 bytes and the other two
 drivers by 31 bytes each. Wasm, declarations and child JS matched.
 
+### Creating a callback lifetime on demand
+
+Build [no_calls.lyr](../../tests/compiler/wasm/poll/no_calls.lyr),
+[timer.lyr](../../tests/compiler/wasm/poll/timer.lyr) and `heartbeat.lyr`
+with `--wasm-poll --js` and again with `--workers` at `c7700664f5` and
+with lazy lifetime creation. Use the same Wasm bytes for each pair. Pass
+`wait() {}` and `imports: { next_frame(n) { return Number(n < 2) } }`
+to every run. Check for `value 42` on the first two and `value 2` on
+the third. No run starts a Worker.
+
+Use the [GC trace](#binary-transfers) in a fresh Node 24 process per case.
+Warm up with 200 runs and measure 1,000 more between forced collections.
+The table shows median cumulative V8 heap allocation in bytes across
+three traces per build.
+
+| Guest | Poll before | Poll after | Worker parent before | Worker parent after |
+| --- | ---: | ---: | ---: | ---: |
+| Immediate | 9,896,040 | 8,618,944 | 19,258,808 | 17,957,808 |
+| One timer | 12,468,136 | 11,202,256 | 22,651,816 | 21,517,280 |
+| Three callbacks | 20,511,744 | 20,948,960 | 29,649,632 | 29,649,192 |
+
+The first two skip one controller and its abort per run on Node 24 and
+26. The [callback control](../../tests/compiler/wasm/poll/rest.mjs) still
+shares one lifetime across calls. Its poll allocation rose by about 2%.
+Timing 100 runs per sample in 13 alternating pairs after two warmup pairs
+gave mixed results. Both parent scripts grew by 104 bytes. Wasm,
+declarations and the child script matched.
+
 ### Saving a wait in the poll driver
 
 A poll ticket suspends once. Saving the two operands until the Wasm call

@@ -36,13 +36,33 @@ function countWorkers(t) {
 
 async function frames(run, wasm) {
   const seen = []
-  const imports = { async next_frame(n) { seen.push(n); return Number(n < 3) } }
+  let lifetime
+  const imports = { async next_frame(n, options) {
+    lifetime ??= options.lifetime
+    assert.equal(options.lifetime, lifetime)
+    assert.equal(lifetime.aborted, false)
+    seen.push(n)
+    return Number(n < 3)
+  } }
   assert.equal(await run({ wasm, imports }), 'value 3\n')
   assert.deepEqual(seen, [0, 1, 2, 3])
+  assert.equal(lifetime.aborted, true)
 }
 
 export function testRest({ build, bytes, file, lyr, run, timer }) {
   const installed = dirname(realpathSync(lyr))
+
+  test('a timer alone leaves no callback lifetime to abort', async t => {
+    const abort = t.mock.method(AbortController.prototype, 'abort')
+    for (const workers of [false, true]) {
+      const name = workers ? 'workerLifetime' : 'pollLifetime'
+      build(timer, name, '--js', null, workers)
+      const timed = await import(pathToFileURL(file(name + '.js')))
+      const start = abort.mock.callCount()
+      assert.equal(await timed.run({ wasm: bytes(name), wait() {} }), 'value 42\n')
+      assert.equal(abort.mock.callCount(), start)
+    }
+  })
 
   test('a named callback resumes without the B0 dispatch table', async () => {
     build(heartbeat, 'resting', '--js')
