@@ -73,6 +73,30 @@ static int compare(struct gpu_session *gpu, struct variant *plans,
          memcmp(output, reference, 4 * rows);
 }
 
+// Width is baked into the bundle. These launches change just the number
+// of rows and the corresponding buffer sizes. Start with three rows cached.
+static int choices(struct gpu_session *s, const struct variant *plans,
+                   uint32_t width, size_t length) {
+  const unsigned counts[] = {1, 3, 2, 3, 1};
+  unsigned prior = 3;
+  for (unsigned i = 0; i < 5; ++i) {
+    unsigned rows = counts[i];
+    struct binding b[] = {{input, rows * width}, {output, rows}};
+    for (unsigned j = 0; j < rows; ++j) {
+      input[(j + 1) * width - 1] -= i + j + 1;
+      reference[j] -= i + j + 1;
+      output[j] = ~reference[j];
+    }
+    // Drop the commands before a hit. The physical device is still live.
+    if (i == 1) release_device(s);
+    if (tune(s, plans, length, b) || memcmp(output, reference, 4 * rows) ||
+        !input_matches(&s->last, input) || !s->choices[0] || !s->choices[1] ||
+        s->choices[0]->rows != rows || s->choices[1]->rows != prior) return 1;
+    prior = rows;
+  }
+  return 0;
+}
+
 // Read matching dispatches from the two compiler revisions. The edit
 // moves every round and changes all later prefixes in the same row.
 static int scans(char **paths) {
@@ -149,7 +173,8 @@ int main(int argc, char **argv) {
   if (can_split(&plans[0], width + chunk_words)) return 1;
   struct gpu_session gpu[2] = {0};
   int status = compare(gpu, plans, width, h[2], length);
+  if (!status && h[2] == 3) status = choices(&gpu[0], plans, width, length);
   close_device(&gpu[0]);
   close_device(&gpu[1]);
-  return status;
+  return status || gpu[0].choices[0] || gpu[0].choices[1];
 }

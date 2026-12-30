@@ -104,6 +104,8 @@ struct gpu_session {
   uint32_t family;
   VkDevice device;
   VkQueue queue;
+  // Physical device choices belong to this instance, across device switches.
+  struct tuned_choice *choices[2];
   struct recording last, previous;
   // When both recordings name the same buffers, the survivor owns them.
   int shared;
@@ -218,6 +220,9 @@ static int select_device(struct gpu_session *s, VkPhysicalDevice gpu) {
 
 static void close_device(struct gpu_session *s) {
   release_device(s);
+  free(s->choices[0]);
+  free(s->choices[1]);
+  s->choices[0] = s->choices[1] = NULL;
   if (s->instance) vkDestroyInstance(s->instance, NULL);
 }
 

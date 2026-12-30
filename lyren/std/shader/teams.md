@@ -148,9 +148,15 @@ candidate the host warms up three times and takes the median of five
 submissions, including host copies and the wait for queue completion.
 It checks each result against a CPU sum modulo 2³² and verifies that the
 input is unchanged. Only passing candidates compete. The winner runs
-again for the reply. A session remembers one winner for the exact pair
-of shaders and binding sizes. Each new call still uploads fresh inputs.
-A different tuned shape replaces that choice.
+again for the reply. A session remembers the two most recently used
+winners, keyed by exact shader bytes and both binding sizes. A third
+distinct search evicts the older choice. This costs up to 64 KiB of
+bundle copies per instance. If a copy cannot be allocated, the checked
+reply still succeeds and the existing choices stay intact.
+
+Each new call uploads fresh inputs. Switching logical devices discards
+the command recordings. The physical device choices remain valid until
+the session closes its Vulkan instance.
 
 For tuned calls the host copies back just the output. During search
 and the final checked run it compares the idle coherent input mapping
@@ -209,7 +215,10 @@ search the input check includes all padding words.
 Replay with a trusted bundle on a single device. The test keeps separate
 recordings for the two schedules, changes each row every round and checks
 wrapping results and input preservation. It also switches schedules on one
-device and tests a real search followed by a cache hit.
+device and tests a real search followed by a cache hit. With the three-row
+bundle the test requests 3, 3, 1, 3, 2, 3 and 1 rows. Only the binding
+sizes and dispatch height vary. Four searches are expected, including
+a final miss for the single row evicted by the two-row request.
 
 ```bash
 cc -std=c11 -O2 -Wall -Wextra -Werror $(pkg-config --cflags vulkan) \
@@ -223,7 +232,8 @@ for op in sum subgroup; do
   spirv-val --target-env vulkan1.1 "$D/$op.body"
 done
 cat "$D/sum.body" "$D/subgroup.body" | cmp - "$D/tune.body"
-"$D/rows" "$D/tune.rows" > "$D/rows.csv"
+"$D/rows" "$D/tune.rows" > "$D/rows.csv" 2> "$D/rows.log"
+test "$(grep -c '^selected device' "$D/rows.log")" = 4
 test "$(wc -l < "$D/rows.csv")" -eq 32
 ```
 

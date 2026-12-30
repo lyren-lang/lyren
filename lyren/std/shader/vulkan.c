@@ -124,20 +124,27 @@ static uint64_t measure(struct gpu_session *s, const struct variant *plan,
   return times[samples / 2];
 }
 
-// One process owns one instance. Keep one exact choice across slot
-// changes. The selected device may differ from the last one sampled.
+// A tuned bundle is at most tune_words words. Keep the two most recent
+// winners, independently of which device and commands are currently live.
+struct tuned_choice {
+  VkPhysicalDevice gpu;
+  uint32_t rows, words, plan;
+  size_t length;
+  uint32_t code[];
+};
+
 static int tune(struct gpu_session *s, const struct variant *plans, size_t length,
                 struct binding *b) {
-  static struct {
-    uint32_t code[tune_words], rows, words, plan;
-    size_t length;
-    VkPhysicalDevice gpu;
-  } choice;
   uint32_t rows = b[1].words, words = b[0].words, width = words / rows;
-  if (choice.length == length && choice.rows == rows && choice.words == words &&
-      !memcmp(choice.code, shader, length)) {
-    if (select_device(s, choice.gpu)) return 1;
-    return run_rows(s, &plans[choice.plan], b);
+  for (unsigned i = 0; i < 2; ++i) {
+    struct tuned_choice *choice = s->choices[i];
+    if (!choice || choice->length != length || choice->rows != rows ||
+        choice->words != words || memcmp(choice->code, shader, length)) continue;
+    if (select_device(s, choice->gpu) || run_rows(s, &plans[choice->plan], b))
+      return 1;
+    s->choices[i] = s->choices[0];
+    s->choices[0] = choice;
+    return 0;
   }
 
   if (open_instance(s)) return 1;
@@ -187,12 +194,19 @@ static int tune(struct gpu_session *s, const struct variant *plans, size_t lengt
   if (run_rows(s, &plans[plan], b) ||
       !input_matches(&s->last, source) ||
       memcmp(expected, b[1].data, 4 * rows)) goto done;
-  choice.gpu = devices[device];
-  choice.plan = plan;
-  choice.length = length;
-  choice.words = words;
-  choice.rows = rows;
-  memcpy(choice.code, shader, length);
+  // Failure to remember a result must not invalidate a checked reply.
+  struct tuned_choice *choice = malloc(sizeof(*choice) + length);
+  if (choice) {
+    choice->gpu = devices[device];
+    choice->plan = plan;
+    choice->length = length;
+    choice->words = words;
+    choice->rows = rows;
+    memcpy(choice->code, shader, length);
+    free(s->choices[1]);
+    s->choices[1] = s->choices[0];
+    s->choices[0] = choice;
+  }
   status = 0;
 done:
   free(expected);
