@@ -474,51 +474,8 @@ Run both suites with `./replay LOWER0 DIR --only "35 92" 1` after the
 hit C0's instruction limit with one extra false claim.
 See [#6933](https://github.com/ubugeeei-prod/lyren/issues/6933).
 
-For units above 65,535 bytes the suite first checks the shared modules.
-It gives [request K](../../../lyren/compiler/dependent/modules.md#checked-once)
-only the prefix already checked, through its last module header. Both the
-last proof and the false claim remain outside that prefix.
-
-[theorems.lyr](theorems.lyr) checks the [theorems](../../dependent/theorems/README.md), each
-in one unit with its dependencies. Both lists and trees import the same
-[sequence](../../dependent/theorems/sequence.lyr) module. A claim from
-[reject](../../dependent/theorems/reject/) then goes behind the unit and must fail in its
-last line:
-
-| Source | Observation |
-| --- | --- |
-| `reject/logic` | E38 at a path between functions that agree at one input |
-| `reject/group` | E38 at the law of an inverse with its factors in the same order |
-| `reject/primes` | E38 at a prime below each number |
-| `reject/pigeonhole` | E38 at two numbers with one image under a function between sets that may have the same size |
-| `reject/irrational` | E38 at √2 without the condition that the denominator is at least 1 |
-| `reject/hall` | E38 at a matching if all rows together have enough neighbors, but not each set of them |
-| `reject/konig` | E38 at a least cover with members on one side only |
-| `reject/menger` | E38 at a least set between a and b without a member of a |
-| `reject/dilworth` | E38 at one chain less than there are tasks without an order |
-| `reject/schedule` | E38 at a plan for one worker with no more rounds than a longest chain has tasks |
-| `reject/chinese` | E38 at a number with two given remainders for divisors that may have a common factor |
-| `reject/factors` | E38 at a permutation of any two lists with one product, whose numbers need not be prime |
-| `reject/fermat` | E38 at a ^ p = a modulo p for a p that is at least 2 but need not be prime |
-| `reject/rsa` | E38 at a key of RSA for any two primes, which may be the same one |
-| `reject/lucas` | E38 at a prime n + 1 with one power n that is 1, without the condition about n / q |
-| `reject/roots` | E38 at a primitive root for any number, which may be no prime |
-| `reject/certificates` | E38 at a certificate used to prove primality of the next number |
-| `reject/reed_solomon` | E38 at one message for a word with one error more than the code corrects |
-| `reject/shamir` | E38 at one polynomial for fewer shares than it has coefficients |
-| `reject/schnorr` | E38 at the exponent of the other base for who opens a commitment to two messages |
-| `reject/merkle` | E38 at one tree for each root, although the hash of an entry may be the hash of a pair |
-| `reject/wilson` | E38 at the claim that each n + 1 divides n! + 1, also if it is no prime |
-| `reject/propositions` | E38 at `refl` for any two paths with the same ends |
-| `reject/yoneda` | E38 at an arrow from y to x for each transformation of the arrows into x to those into y |
-| `reject/monads` | E38 at `refl` for a second program that starts with the state from before the first one |
-| `reject/lists` | E38 at parts whose results are joined in the other order by an operation that may not commute |
-| `reject/excluded_middle` | E38 at a proof by contradiction for a type that is no proposition |
-| `reject/bernstein` | E38 at a bijection between two sets that have any functions to each other |
-| `reject/small` | E38 at the intersection of a set of sets in the universe of these sets |
-| `reject/quotient` | E38 at `refl` for the classes of two related elements |
-| `reject/trees` | E38 at `refl` for the claim that each map leaves a tree as it is |
-| `reject/lift` | E37 at the proof that the identity respects every relation |
+[theorems.lyr](theorems.lyr) checks the [theorems](../../dependent/theorems/README.md)
+and one [false claim](theorems.md) behind each of them.
 
 ## Scheduling a stack program
 
