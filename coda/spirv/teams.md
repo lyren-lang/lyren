@@ -308,27 +308,27 @@ Walk instruction lengths past each five-word header through its
 8,192 words across the pair. It checks the framing.
 Validate both modules before using a trusted bundle.
 
-For exact integer tree sums with n ≥ 65,536 the compiler emits the row
-width as a u32 `OpSpecConstant` with `SpecId` 0 and default n. Standalone
-use and ordinary dispatch keep that default. A tuning host can reuse the
-same module for [two passes](../../lyren/std/shader/teams.md#split-wide-rows).
-Both passes retain a full 64-lane tree.
+For integer tree sums with n ≥ 65,536, width is a u32 `OpSpecConstant`
+with `SpecId` 0 and default n. Only the tuning host overrides it for
+[two passes](../../lyren/std/shader/teams.md#split-wide-rows), each with a full tree.
 
-Integer `sum` and `subgroup` batch 512 words from n ≥ 8,192. Each lane
-adds every 64th word. Check each load against the live width and supply
-zero for absent words. For `sum` with a final batch of 1 to 128 words,
-handle it first and omit checks in the full batches. Allow up to 384
-tail words when n ≥ 131,072 and r ≥ 2. Round the **live** width down
-to a multiple of 512 to split the loops. A second pass over 65 partials
-for n = 131,073 must read only those partials. Wrapping addition permits
-this reordering. Native floats keep their loop. See also [automatic folds](#automatic-folds)
-and [countdowns](#countdown-batches).
+Integer `sum` and `subgroup` batch 512 words from n ≥ 8,192. For `sum`
+with 4,096 ≤ n < 8,192, at most 64 rows and n mod 64 ≠ 0, batch 256.
+Each lane adds every 64th word. Substitute zero for missing terms.
+For a tree with 1–128 words left, handle them first to save checks
+in full batches. Allow up to 384 when n ≥ 131,072 and r ≥ 2. Round
+the live width down to a batch boundary. For n = 131,073 the second
+pass must read only 65 partials. Wrapping addition permits reordering.
+Native floats keep their loop. See [folds](#automatic-folds) and
+[countdowns](#countdown-batches).
 
-Compare the first duration column in the [split replay](../../lyren/std/shader/teams.md#split-wide-rows).
-On one M2 Max via MoltenVK, batching at 349,525 × 3 took the median
-from 2,993 to 1,087.5 µs. In a separate run, handling the tail first
-took 771 to 545 µs over 32 alternating pairs including transfers and
-completion. The split schedule remained faster on this device.
+Compare 32 alternating pairs including copies and completion. With
+`rows --sum` as for [short rows](#short-rows), at 4,225 × 8 the median
+fell from 261 to 228 µs on M2 Max via MoltenVK and 98 to 89.5 µs on
+SwiftShader. At 7,937 × 8 the M2 Max median rose from 247.5 to 251.5 µs.
+In the [split replay](../../lyren/std/shader/teams.md#split-wide-rows)
+at 349,525 × 3, M2 Max batching took 2,993 → 1,087.5 µs. Handling the
+tail first took 771 → 545 µs in another run. Splitting was faster still.
 
 ### Matrix schedules
 
