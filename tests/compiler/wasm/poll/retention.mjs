@@ -9,6 +9,14 @@ import { Worker } from 'node:worker_threads'
 const pending = Promise.withResolvers()
 const refs = []
 
+async function collect() {
+  // A newly created WeakRef keeps its target alive through the current turn.
+  for (let i = 0; i < 4; i++) {
+    await setImmediate()
+    globalThis.gc()
+  }
+}
+
 async function cancel(prefix) {
   const { run } = await import(pathToFileURL(prefix + '.js'))
   const wasm = readFileSync(prefix + '.wasm')
@@ -18,16 +26,22 @@ async function cancel(prefix) {
     started.resolve()
     return pending.promise
   }
+  let argument
   const imports = {
     next_frame: wait,
     exchange(data) {
-      refs.push([prefix + ' argument', new WeakRef(data)])
+      assert.deepEqual(Array.from(data), [0, 255])
+      argument = new WeakRef(data.buffer)
       return wait()
     },
   }
   refs.push([prefix + ' imports', new WeakRef(imports)])
   const task = run({ wasm, signal: stop.signal, imports, wait })
   await started.promise
+  if (prefix.endsWith('binary')) {
+    await collect()
+    assert.equal(argument.deref(), undefined, prefix + ' pending argument')
+  }
   const reason = { stopped: true }
   refs.push([prefix + ' reason', new WeakRef(reason)])
   stop.abort(reason)
@@ -198,11 +212,7 @@ for (const prefix of process.argv.slice(2)) {
     }
   }
 }
-// A newly created WeakRef keeps its target alive through the current turn.
-for (let i = 0; i < 4; i++) {
-  await setImmediate()
-  globalThis.gc()
-}
+await collect()
 const kept = refs.filter(([, ref]) => ref.deref()).map(([name]) => name)
 assert.equal(finished.length, 3)
 for (const signal of finished) assert.equal(signal.reason.name, 'AbortError')

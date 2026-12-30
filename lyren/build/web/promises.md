@@ -85,6 +85,10 @@ Expect weights `0.5`, `1`, and `value 0x1.8p+0` (`1.5`). `f64` keeps full JS pre
 
 ## Exchange bytes
 
+The generated poll host drops its references to the input copies once the
+callback returns, even if its Promise is still pending. You can keep a byte
+array across an `await`. The host leaves its buffer intact.
+
 [binary.lyr](../../../tests/compiler/wasm/poll/binary.lyr) sends `00 ff` and a channel number with a destination vector:
 
 ```lyren

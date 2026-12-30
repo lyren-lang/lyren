@@ -144,7 +144,7 @@ function promiseHost(imports, { wait, signal, readFile, now = () => performance.
   }
 
   function submit(job) {
-    const { id, name, args } = job
+    const { id, name } = job
     job.controller = new AbortController()
     jobs.set(id, job)
     // Copy the arguments in the import and invoke user code after it returns.
@@ -176,9 +176,12 @@ function promiseHost(imports, { wait, signal, readFile, now = () => performance.
         if (typeof fn !== 'function') throw new TypeError('Missing Lyren import ' + name)
         const options = { signal: job.controller.signal, lifetime: lifetime.signal }
         job.target = { finish }
-        observe(fn(...args, options), job.target)
+        observe(fn(...job.args, options), job.target)
       } catch (error) {
         finish(false, error)
+      } finally {
+        // Let the callback decide which inputs to keep while its Promise is pending.
+        job.args = undefined
       }
     })
   }
