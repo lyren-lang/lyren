@@ -177,6 +177,9 @@ right input is still needed after the left input replaces it.
 The `triples` entry puts a distinct word in each of the four positions
 among three copies of another word. It also changes just the last byte
 of one repeated word and uses a single input for the final shuffle.
+The `windows` entry replaces one word of a consecutive run, first across
+the two inputs in either order and then within one input. The last two
+shuffles differ only in the final byte.
 
 Every target runs [features.txt](../graph/runs.md), whose functions
 [need AVX2](../../../../coda/graph/features.md) behind a test. `asks` says whether the

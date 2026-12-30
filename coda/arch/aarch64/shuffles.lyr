@@ -145,46 +145,74 @@ let one_by_one : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let in_x := in_place b at count 0 0 0;
     match in_x with
       | _ when 4 < in_x -> look_up b at x y d to
-      // Two words in place can need just two inserts. A DUP could
+      // Two words in place can need just two inserts. DUP or EXT could
       // destroy the exception and require a third instruction.
       | _ when 1 < in_x -> inserts b at count x y d in_x to
       | _ -> (
-        let (same, other, lane) := three (get (b, at) % count)
+        let (same, lane, run) := pattern count (get (b, at) % count)
           (get (b, at + 4) % count) (get (b, at + 8) % count)
           (get (b, at + 12) % count);
         match lane with
           | 4 -> inserts b at count x y d in_x to
           | _ -> (
-            let src := match same < 16 with
-              | true  -> x
-              | false -> y;
+            let other := get (b, at + 4 * lane) % count;
             let patch := match other < 16 with
               | true  -> x
               | false -> y;
             let r := match patch = d with
               | true  -> wides.third
               | false -> d;
-            packed.spread b 2 r src (same % 16 / 4) to
+            seed b run same x y r to
               |> packed.put_lane b 2 r lane patch (other % 16 / 4)
               |> packed.copy b d r
           )
       )
   )
 
-// Three equal words and the position of the exception. Four equal
-// words already took the single DUP in search.
-let three : u32 -> u32 -> u32 -> u32 -> (u32, (u32, u32)) :=
+// Either repeat one word or take a window across the input registers.
+let seed : bytes -> bool -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b run same x y r to -> match run with
+    | false -> (
+      let src := match same < 16 with
+        | true  -> x
+        | false -> y;
+      packed.spread b 2 r src (same % 16 / 4) to
+    )
+    | true  -> match same < 16 with
+      | true  -> packed.from_byte b r x y same to
+      | false -> packed.from_byte b r y x (same - 16) to
+
+// A run starting at k has k + n at byte n, modulo the table size.
+// Subtract each position to look for three equal starts. Leave whole
+// register copies (starts 0 and 16) to the ordinary insert path.
+let pattern : u32 -> u32 -> u32 -> u32 -> u32 -> (u32, (u32, bool)) :=
+  | count a b c d -> (
+    let (same, lane) := three a b c d;
+    match lane with
+      | 4 -> (
+        let (k, at) := three a ((b + count - 4) % count)
+          ((c + count - 8) % count) ((d + count - 12) % count);
+        match k % 16 with
+          | 0 -> (0, 4, false)
+          | _ -> (k, at, true)
+      )
+      | _ -> (same, lane, false)
+  )
+
+// Three equal selectors and the position of the exception. Four equal
+// selectors already took a single DUP or EXT.
+let three : u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | a b c d -> match a = b with
     | true  -> match true with
-      | _ when a = c -> (a, d, 3)
-      | _ when a = d -> (a, c, 2)
-      | _            -> (0, 0, 4)
+      | _ when a = c -> (a, 3)
+      | _ when a = d -> (a, 2)
+      | _            -> (0, 4)
     | false -> match c = d with
       | true  -> match true with
-        | _ when a = c -> (a, b, 1)
-        | _ when b = c -> (b, a, 0)
-        | _            -> (0, 0, 4)
-      | false -> (0, 0, 4)
+        | _ when a = c -> (a, 1)
+        | _ when b = c -> (b, 0)
+        | _            -> (0, 4)
+      | false -> (0, 4)
 
 // Start with the vector that has more of its groups in their places already.
 let inserts : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
