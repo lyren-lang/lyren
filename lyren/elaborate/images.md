@@ -30,7 +30,8 @@ must reach the registration. See [owned_inputs.lyr](owned_inputs.lyr).
 For a direct non-resuming operation, `cleanup_exit` marks the application
 outside the cleanup and its `scope_works`. The checker verifies the callee
 and the absence of a failure from that work. The parse filter uses the
-same shape for a tail `next state` behind an implicit local destructor.
+same shape for a tail `next state` behind an implicit local destructor
+or a written [defer](../.x/tests/ownership/places/iteration_cleanups.lyr).
 The prefix and `state` remain protected, so a failed state expression
 also runs the destructor. Only the jump is outside the cleanup. A
 declared function named `next` stays inside like any ordinary call.
