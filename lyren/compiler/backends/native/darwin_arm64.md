@@ -282,6 +282,13 @@ a wrapping multiply gives the same result. With one power of two as a
 factor, ADD or SUB shifts the other register. A known accumulator, two
 known factors or another constant factor use the ordinary steps.
 
+Group 59 takes `Const 2^a, Div, Const 2^b, Rem` with both exponents
+in 1 through 31 and no edge into the last three records. The group
+needs one input, one free slot and four fuel units. UBFX extracts
+bits a through min(31, a + b - 1). Unsigned division shifts in zeros,
+so a field extending past bit 31 needs no further masking. A known
+input folds directly. Zero divisors keep their traps.
+
 Inside a segment the operand stack lives in registers and constants.
 The stack position p, counted in words from x20, keeps a register value
 in w(p mod 9), so at most nine positions are cached. When two or three
@@ -418,6 +425,7 @@ stdout and exit status separately.
 | G | AB | 0 | Keep the offset through remainder and reload it after a byte store |
 | H | X | 1 | Move to 65535, write X and trap on the next increment |
 | h | ABCD | 0 | Change the frame before Lt and Zero, Jump and Read |
+| i | ABC | Extract two fields and jump directly to the modulus |
 | I | ABC | 0 | Lt across a flush, unsigned EOF and a Jump to Zero |
 | K | ABBAABBAEBBEE | 0 | Read both slots again in reverse after each paired load |
 | L | ABCEEE | 0 | Read after a pair, a different slot, a skipped store and twice after a matching store, then check address 12 |
