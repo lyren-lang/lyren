@@ -151,12 +151,15 @@ effect order, carry its bounds information and renumber all uses.
 ### Branch placement
 
 A filter may skip several blocks on zero. If both paths take no
-arguments and the zero arm jumps back to a dominator after at most
+arguments and the zero arm jumps back to a strict dominator after at most
 12 bytes of instructions, [lower](lower.lyr) can place that arm right
 after the test. Require the test to be its immediate dominator and at
 least two blocks to lie between them. The other arm still starts at
 the old successor. This is a layout heuristic, independent of the
-relative frequency of the two paths.
+relative frequency of the two paths. A jump straight back to the filter
+itself stays in place. In [dispatch](../../tests/compiler/coda/graph/modules/settled.coda),
+this lets a known header input settle a second test already emitted on
+the other arm.
 
 Keep the original flow order for allocation, charge planning and the
 witness. While writing the reordered interval, skip the old position of
