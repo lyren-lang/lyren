@@ -217,18 +217,65 @@ let cli_status : bytes -> bytes -> bytes -> bytes -> u32 :=
 // Require the exact phase code at the start of the only diagnostic.
 let rejected_as : bytes -> bytes -> u32 -> bytes -> u32 :=
   | dir id status code -> (
-    let _      := require_row id (status = 1);
-    let output := read_text (append_bytes dir "stdout");
-    require_row id (matches_at output 0 code 0)
+    let _      := require_cli dir id (status = 1);
+    let output := alloc 8192;
+    let n      := read_file (append_bytes dir "stdout") output;
+    let _      := require_cli dir id (n < size output + 1);
+    let _      := require_cli dir id (size code < n + 1);
+    require_cli dir id (matches_at output 0 code 0)
   )
+
+// Only assertions about the latest CLI request can use its saved reply.
+// Read a bounded prefix even when the reply exceeds the fixture buffer.
+let require_cli : bytes -> bytes -> bool -> u32 :=
+  | dir id ok -> match ok with
+    | true  -> 0
+    | false -> row_failure id (reply_line dir)
+
+let reply_line : bytes -> bytes :=
+  | dir -> (
+    let fd := open_file (append_bytes dir "stdout") 0 0;
+    match host_error fd with
+      | true  -> ""
+      | false -> (
+        let buf := alloc 241;
+        let n   := transfer true fd buf 0;
+        let _   := host_close fd;
+        match host_error n with
+          | true  -> ""
+          | false -> reply_prefix buf n 0
+      )
+  )
+
+// Look one byte past the cut so a UTF-8 character stays intact.
+let reply_prefix : bytes -> u32 -> u32 -> bytes :=
+  | buf n i -> match i with
+    | _ when i = n             -> slice buf 0 i
+    | _ when get (buf, i) = 10 -> slice buf 0 i
+    | _ when get (buf, i) = 13 -> slice buf 0 i
+    | 240 -> append_bytes (slice buf 0 (reply_boundary buf i)) "..."
+    | _   -> reply_prefix buf n (i + 1)
+
+let reply_boundary : bytes -> u32 -> u32 :=
+  | buf i -> match i with
+    | 0 -> 0
+    | _ when get (buf, i) / 64 = 2 -> reply_boundary buf (i - 1)
+    | _                            -> i
 
 let require_row : bytes -> bool -> u32 :=
   | id ok -> match ok with
     | true  -> 0
-    | false -> (
-      let _ := show id;
-      fail " has an unexpected result"
-    )
+    | false -> row_failure id ""
+
+let row_failure : bytes -> bytes -> u32 :=
+  | id line -> (
+    let _ := show id;
+    let _ := show " has an unexpected result";
+    let _ := match size line with
+      | 0 -> 0
+      | _ -> show "\n";
+    fail line
+  )
 
 // The invocation arena keeps every buffer. Rows, fixtures and checker
 // replies here stay well below 8 KiB.
