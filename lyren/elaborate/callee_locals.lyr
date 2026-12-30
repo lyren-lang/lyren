@@ -9,9 +9,20 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
 // Above the rest marks there are 314,128 bytes of retired tokens.
-// Three cursors and one word per node need at most 262,092 bytes.
+// The callee table uses 49,164 bytes. Three cursors and one word
+// per node need at most 262,092 more, for a total of 311,256.
 // Declarations grow up, possible bindings down. No row is both.
-let call_cursor : u32 := not_rest_marks + syntax_node_limit
+let call_queries : u32 := not_rest_marks + syntax_node_limit
+
+let call_tail : u32 := call_queries + 4
+
+let call_patterns : u32 := call_tail + 4
+
+let call_buckets : u32 := call_patterns + 4
+
+let call_links : u32 := call_buckets + 4096 * 4
+
+let call_cursor : u32 := call_links + 4096 * 8
 
 let call_decls : u32 := call_cursor + 12
 
@@ -19,7 +30,8 @@ let call_locals : u32 := syntax_parse_size
 
 let start_call_index : bytes -> u32 :=
   | b -> (
-    let _ := store_word b call_cursor syntax_node_base;
+    let _ := store_word b call_queries 0;
+    let _ := store_word b call_cursor  syntax_node_base;
     let _ := store_word b (call_cursor + 4) call_decls;
     store_word b (call_cursor + 8) call_locals
   )
@@ -90,3 +102,70 @@ let call_shadow : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
         | _ when begins_here b name node   -> true
         | _                                -> call_shadow b name start end (at - 4) stop
     )
+
+// Only existence matters to name_callee. Index the unit list, which is
+// stable through prepare_calls. Local declarations in the arena are not
+// members of that list. Skip setup for isolated queries and keep the
+// original scan for NFC names, which can match a different spelling.
+let missing_unit_callee : bytes -> u32 -> u32 -> bool :=
+  | b first name -> match name_number b name with
+    | 0 -> (
+      let n := load_word b call_queries;
+      match n < 4 with
+        | true  -> (
+          let _ := store_word b call_queries (n + 1);
+          declaration_of b name first = 0
+        )
+        | false -> (
+          let _ := match n with
+            | 4 -> (
+              let _ := clear_call_buckets b call_patterns;
+              let _ := index_unit_names b first call_links;
+              store_word b call_queries 5
+            )
+            | _ -> 0;
+          let head := load_word b (call_bucket b name);
+          match true with
+            | _ when call_match b name head -> false
+            | _ when call_match b name (load_word b call_patterns) -> false
+            | _ -> declaration_of b name (load_word b call_tail) = 0
+        )
+    )
+    | _ -> declaration_of b name first = 0
+
+let clear_call_buckets : bytes -> u32 -> u32 :=
+  | b at -> match at = call_links with
+    | true  -> 0
+    | false -> (
+      let _ := store_word b at 0;
+      clear_call_buckets b (at + 4)
+    )
+
+// Only a plain name has an immutable spelling. Read other patterns
+// afresh and leave any suffix beyond the link capacity to declaration_of.
+let index_unit_names : bytes -> u32 -> u32 -> u32 :=
+  | b decl at -> match true with
+    | _ when decl = 0         -> store_word b call_tail 0
+    | _ when at = call_cursor -> store_word b call_tail decl
+    | _ -> (
+      let pattern := bound_pattern b decl;
+      let head    := match node_kind b pattern = tree_name with
+        | true  -> call_bucket b pattern
+        | false -> call_patterns;
+      let _ := store_word b at decl;
+      let _ := store_word b (at + 4) (load_word b head);
+      let _ := store_word b head at;
+      index_unit_names b (next_sibling b decl) (at + 8)
+    )
+
+let call_bucket : bytes -> u32 -> u32 :=
+  | b name -> (
+    let hash := source_sum b (node_start b name) (node_end b name) 0;
+    call_buckets + hash % 4096 * 4
+  )
+
+let call_match : bytes -> u32 -> u32 -> bool :=
+  | b name at -> match at with
+    | 0 -> false
+    | _ when same_binding b (bound_pattern b (load_word b at)) name -> true
+    | _ -> call_match b name (load_word b (at + 4))

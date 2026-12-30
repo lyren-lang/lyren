@@ -66,8 +66,14 @@ A possible local binding also keeps the group. On the first such lookup
 the [parser](callee_locals.lyr) indexes declarations and potential
 bindings in the retired token rows. It reads spans and children from
 the current tree and includes bindings appended by earlier pipelines.
-[The unit limits test](../build/tests/limits.lyr) runs a file with
-8,192 grouped calls through both execution paths.
+After four unnumbered lookups it also indexes up to 4,096 declarations
+from the unit list. Only plain names enter spelling buckets. The lookup
+checks the module and spelling on each hit, scans other patterns and
+the remaining declarations, and uses the original scan for NFC names
+that can match a different spelling.
+[The unit limits test](../build/tests/limits.lyr) runs 10,240 grouped
+calls to a function after 960 bindings, then uses it in the result on
+both execution paths.
 When a closure was already
 consumed, the diagnostic points at the whole stage, even with a declaration
 of the same name. See
