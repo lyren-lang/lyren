@@ -1,6 +1,13 @@
 // The Playground worker returns one byte from the previous command.
 // Bits 0..3 name the step, bit 4 requests staging and bits 5..7 name the aim.
-let env.core.(arith.(div, rem), num.(u32))
+let env.core.(
+  arith.(div, rem),
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  mem.(ref),
+  num.(u8, u32),
+  text.(str),
+)
 
 // What the last tool did, or start before the first one.
 let {pub} step := (
@@ -96,3 +103,142 @@ let aim_bits : aim -> u32 :=
   | a_verdict -> 0
   | a_run     -> 32
   | imports   -> 64
+
+// Commands describe what to do with the worker's saved buffers. The stream
+// adapter writes the JSON and passes the actual buffers to the reply writers.
+let {pub} action := (
+  | join_source   job
+  | format_source
+  | format_fixed
+  | show_format
+  | stop_with     (slice u8)
+  | show_failure
+  | parse_unit
+  | inspect_imports
+  | process_imports
+  | check_image   job
+  | solve
+  | diagnose
+  | explain_parse
+  | explain_image u32
+  | show_findings
+  | stage_expressions
+  | run_program
+  | finish_check
+  | inspect_trace
+  | show_report
+)
+
+let {pub} follow : step -> job -> bool -> u32 -> ref (slice u8) -> action :=
+  | last work failed n rest -> match last with
+    | start   -> begin n rest
+    | joined  -> (
+      match failed with
+        | true  -> show_failure
+        | false -> parse_unit
+    )
+    | parsed  -> (
+      match failed with
+        | true  -> explain_parse
+        | false -> inspect_imports
+    )
+    | listed  -> (
+      match failed with
+        | true  -> stop_with (str.bytes "The import check stopped without a result.")
+        | false -> process_imports
+    )
+    | grouped -> (
+      match failed with
+        | true  -> explain_image 0
+        | false -> verdict (purpose work) rest
+    )
+    | checked -> (
+      match failed with
+        | true  -> explain_image 0
+        | false -> solve
+    )
+    | settled -> (
+      match failed with
+        | true  -> diagnose
+        | false -> evaluate work
+    )
+    | doubted -> (
+      match failed with
+        | true  -> explain_image 0
+        | false -> explain_image 255
+    )
+    | staged  -> (
+      match exact rest (str.bytes "accepted\n") with
+        | true  -> program work
+        | false -> inspect_trace
+    )
+    | ran     -> (
+      match failed with
+        | true  -> stop_with (str.bytes "The evaluator stopped without a result.")
+        | false -> inspect_trace
+    )
+    | placed  -> show_findings
+    | reported  -> (
+      match failed with
+        | true  -> stop_with (str.bytes "The output is too long for the Playground.")
+        | false -> show_report
+    )
+    | formatted -> (
+      match failed with
+        | true  ->
+          stop_with (
+            str.bytes "The formatter does not read this source. Check shows why."
+          )
+        | false -> show_format
+    )
+    | imported  -> (
+      match failed with
+        | true  -> stop_with (str.bytes "The imports of this source cannot be changed.")
+        | false -> format_fixed
+    )
+
+// A failed solve asks for an explanation. A successful one must stage
+// comptime expressions even when the page asked only for a verdict.
+let evaluate : job -> action :=
+  | with_comptime _ -> stage_expressions
+  | work            -> program work
+
+let begin : u32 -> ref (slice u8) -> action :=
+  | n _ when 81919 < n -> stop_with (str.bytes "Source limit is 81,919 bytes")
+  | _ name when exact name (str.bytes "run")    -> join_source (plain a_run)
+  | _ name when exact name (str.bytes "check")  -> join_source (plain a_verdict)
+  | _ name when exact name (str.bytes "fix")    -> join_source (plain imports)
+  | _ name when exact name (str.bytes "format") -> format_source
+  | _ _ -> stop_with (str.bytes "Unknown action")
+
+// Grouping reports an accepted prefix and an optional suffix. Staging
+// instead requires the entire success line, even for a check without a run.
+let verdict : aim -> ref (slice u8) -> action :=
+  | wanted line when matches line 0 (str.bytes "accepted") -> (
+    let suffix := str.bytes " comptime\n";
+    let n      := slice.len line;
+    let m      := slice.len suffix;
+    match n < m with
+      | false when matches line (n - m) suffix -> check_image (with_comptime wanted)
+      | _                                      -> check_image (plain wanted)
+  )
+  | _ _ -> explain_image 255
+
+let program : job -> action :=
+  | work -> match purpose work with
+    | a_run -> run_program
+    | _     -> finish_check
+
+let exact : ref (slice u8) -> ref (slice u8) -> bool :=
+  | data word -> decide_bool (slice.len data = slice.len word) ∧ matches data 0 word
+
+let matches : ref (slice u8) -> u32 -> ref (slice u8) -> bool :=
+  | data at word -> equal_from data at word 0
+
+let equal_from : ref (slice u8) -> u32 -> ref (slice u8) -> u32 -> bool :=
+  | data at word i when i < slice.len word -> (
+    match at < slice.len data with
+      | true when data[at] = word[i] -> equal_from data (at + 1) word (i + 1)
+      | _                            -> false
+  )
+  | _ _ _ _ -> true

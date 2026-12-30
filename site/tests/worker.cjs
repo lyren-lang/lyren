@@ -424,26 +424,28 @@ function invoke(name, input) {
   return Buffer.from(bytes)
 }
 
+function fullStep(code, result = '', failed = false, size = Buffer.byteLength(result)) {
+  const header = Buffer.alloc(10)
+  header[0] = code
+  header[1] = Number(failed)
+  header.writeUInt32LE(size, 2)
+  header.writeUInt32LE(17, 6)
+  return JSON.parse(invoke('full_actions', Buffer.concat([header, Buffer.from(result)])))
+}
+
 test('full actions preserve run and check through comptime evaluation', () => {
-  function step(code, result = '') {
-    const header = Buffer.alloc(10)
-    header[0] = code
-    header.writeUInt32LE(Buffer.byteLength(result), 2)
-    header.writeUInt32LE(17, 6)
-    return JSON.parse(invoke('full_actions', Buffer.concat([header, Buffer.from(result)])))
-  }
   const run = 32, comptime = 16
   const grouped = 3, checked = 4, settled = 5, staged = 8, ran = 9
   for (const aim of [0, run]) {
-    assert.equal(step(aim + grouped, 'accepted\n').next, aim + checked)
-    const check = step(aim + grouped, 'accepted comptime\n')
+    assert.equal(fullStep(aim + grouped, 'accepted\n').next, aim + checked)
+    const check = fullStep(aim + grouped, 'accepted comptime\n')
     assert.equal(check.next, aim + comptime + checked)
-    assert.equal(step(check.next).next, aim + comptime + settled)
-    const stage = step(aim + comptime + settled)
+    assert.equal(fullStep(check.next).next, aim + comptime + settled)
+    const stage = fullStep(aim + comptime + settled)
     assert.equal(stage.next, aim + comptime + staged)
     assert.equal(stage.keep, 17)
     assert.deepEqual(stage.head, [83]) // S
-    const after = step(stage.next, 'accepted\n')
+    const after = fullStep(stage.next, 'accepted\n')
     if (aim === run) {
       assert.equal(after.next, run + comptime + ran)
       assert.deepEqual(after.head, [80]) // P
@@ -451,8 +453,27 @@ test('full actions preserve run and check through comptime evaluation', () => {
       assert.equal(after.reply.ok, true)
     }
   }
-  assert.throws(() => step(14), WebAssembly.RuntimeError)
-  assert.throws(() => step(run + 15), WebAssembly.RuntimeError)
+  assert.throws(() => fullStep(14), WebAssembly.RuntimeError)
+  assert.throws(() => fullStep(run + 15), WebAssembly.RuntimeError)
+})
+
+test('full actions distinguish source limits, verdicts and failed tools', () => {
+  assert.equal(fullStep(0, 'run', false, 81919).next, 33)
+  assert.equal(fullStep(0, 'run', false, 81920).fail, 'Source limit is 81,919 bytes')
+  assert.equal(fullStep(0, 'run\0').fail, 'Unknown action')
+  assert.equal(fullStep(0, 'fix').next, 65)
+  assert.deepEqual(fullStep(0, 'format').input, ['source'])
+  assert.deepEqual(fullStep(13).input, ['fixed'])
+
+  // Grouping can add fields. The staging success line must match in full.
+  assert.equal(fullStep(3, 'accepted value comptime\n').next, 20)
+  assert.equal(fullStep(3, 'accepted comptime').next, 4)
+  assert.equal(fullStep(8, 'accepted\nextra').tool, 'next_observe')
+  assert.equal(fullStep(5, '', true).next, 6)
+  assert.deepEqual(fullStep(6, 'bad', true).head, [118, 0])
+  assert.equal(fullStep(6, 'x'.repeat(256)).head[1], 255)
+  assert.equal(fullStep(2, 'x'.repeat(33), true).head[1], 32)
+  assert.equal(fullStep(9, '', true).fail, 'The evaluator stopped without a result.')
 })
 
 test('full diagnostics map byte offsets to UTF-16 across CRLF and astral text', () => {

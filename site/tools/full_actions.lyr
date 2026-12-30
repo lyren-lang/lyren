@@ -13,16 +13,15 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(read, write)
 let env.s0.mem.(alloc, bytes, get, get4, put, size)
-let env.std.cmp.(same)
 let env.std.io.print.(text, decimal)
 let env.std.text.copy.(slice, take)
-let env.std.text.find.(is_at)
 let env.site.tools.full_replies.(failed_with, formatted_as, lacks_imports, refused_with)
 let env.site.tools.full_replies.(reported_as, silent, unimported_as)
-let env.site.core.jobs.(step, start, joined, parsed, listed, grouped, checked, settled)
+let env.site.core.jobs.(step, joined, parsed, listed, grouped, checked, settled)
 let env.site.core.jobs.(doubted, staged, ran, placed, reported, formatted, imported)
-let env.site.core.jobs.(job, purpose, a_verdict, a_run, imports, plain, with_comptime)
+let env.site.core.jobs.(job, purpose, a_verdict, imports, plain)
 let env.site.core.jobs.(decode, resume, invalid, encode)
+let env.site.core.jobs
 
 let no_job := plain a_verdict
 
@@ -65,58 +64,35 @@ let received : bytes -> u32 -> u32 :=
       received buf (at + 1)
     )
 
+// Full decides the next step. This adapter owns the saved buffer names,
+// capture modes and serialized commands that the worker understands.
 let follow : step -> job -> bool -> u32 -> u32 -> bytes -> u32 :=
-  | last work failed n kept rest -> match last with
-    | start   -> begin n rest
-    | joined  -> match failed with
-      | true  -> failed_with rest
-      | false -> parse work (n - kept)
-    | parsed  -> match failed with
-      | true  -> explain "f" (clipped 32 rest) "unit" kept
-      | false -> list work kept
-    | grouped -> group_verdict work failed kept rest
-    | checked -> match failed with
-      | true  -> explain "v" "" "image" kept
-      | false -> settle work kept
-    | settled -> match failed with
-      | true  -> doubt work kept
-      | false -> evaluate work kept
-    | doubted -> match failed with
-      | true  -> explain "v" "" "image" kept
-      | false -> explain "v" (clipped 255 rest) "image" kept
-    | listed  -> match failed with
-      | true  -> failed_with "The import check stopped without a result."
-      | false -> behind_list work n kept rest
-    | staged  -> match same rest "accepted\n" with
-      | true  -> evaluate_program work kept
-      | false -> observe kept
-    | ran     -> match failed with
-      | true  -> failed_with "The evaluator stopped without a result."
-      | false -> observe kept
-    | placed  -> refused_with (take n rest) (slice n (size rest) rest) kept
-    | reported  -> match failed with
-      | true  -> failed_with "The output is too long for the Playground."
-      | false -> reported_as (take n rest) (slice n (size rest) rest) kept
-    | formatted -> match failed with
-      | true  -> failed_with "The formatter does not read this source. Check shows why."
-      | false -> formatted_as rest
-    | imported  -> match failed with
-      | true  -> failed_with "The imports of this source cannot be changed."
-      | false -> lay_out "[\"fixed\"]"
+  | last work failed n kept rest -> match jobs.follow last work failed n rest with
+    | jobs.join_source goal -> join_library goal n
+    | jobs.format_source    -> lay_out "[\"source\"]"
+    | jobs.format_fixed     -> lay_out "[\"fixed\"]"
+    | jobs.show_format      -> formatted_as rest
+    | jobs.stop_with reason -> failed_with reason
+    | jobs.show_failure     -> failed_with rest
+    | jobs.parse_unit       -> parse work (n - kept)
+    | jobs.inspect_imports  -> list work kept
+    | jobs.process_imports  -> behind_list work n kept rest
+    | jobs.check_image goal -> check_image goal kept
+    | jobs.solve            -> settle work kept
+    | jobs.diagnose         -> doubt work kept
+    | jobs.explain_parse    -> explain "f" (clipped 32 rest) "unit"  kept
+    | jobs.explain_image m  -> explain "v" (clipped m  rest) "image" kept
+    | jobs.show_findings -> refused_with (take n rest) (slice n (size rest) rest) kept
+    | jobs.stage_expressions -> evaluator "S" staged work kept
+    | jobs.run_program       -> evaluator "P" ran    work kept
+    | jobs.finish_check      -> silent ()
+    | jobs.inspect_trace     -> observe kept
+    | jobs.show_report -> reported_as (take n rest) (slice n (size rest) rest) kept
 
 let clipped : u32 -> bytes -> bytes :=
   | most line -> match size line with
     | _ when most < size line -> take most line
     | _                       -> line
-
-let begin : u32 -> bytes -> u32 :=
-  | n name -> match true with
-    | _ when 81919 < n          -> failed_with "Source limit is 81,919 bytes"
-    | _ when same name "run"    -> join_library (plain a_run) n
-    | _ when same name "check"  -> join_library no_job n
-    | _ when same name "fix"    -> join_library (plain imports) n
-    | _ when same name "format" -> lay_out "[\"source\"]"
-    | _                         -> failed_with "Unknown action"
 
 let lay_out : bytes -> u32 :=
   | input -> (
@@ -188,25 +164,12 @@ let group : job -> u32 -> u32 :=
     next grouped work library
   )
 
-let group_verdict : job -> bool -> u32 -> bytes -> u32 :=
-  | work failed library line -> match failed with
-    | true  -> explain "v" "" "image" library
-    | false -> match is_at "accepted" line 0 with
-      | false -> explain "v" (clipped 255 line) "image" library
-      | true  -> (
-        let _           := command "lsp_check" "C" "[\"image\"]" 4194304;
-        let _           := text ",\"save\":\"checked\"";
-        let wanted      := purpose work;
-        let checked_job := match ends_in line " comptime\n" with
-          | true  -> with_comptime wanted
-          | false -> plain wanted;
-        next checked checked_job library
-      )
-
-let ends_in : bytes -> bytes -> bool :=
-  | line word -> match size line < size word with
-    | true  -> false
-    | false -> is_at word line (size line - size word)
+let check_image : job -> u32 -> u32 :=
+  | work library -> (
+    let _ := command "lsp_check" "C" "[\"image\"]" 4194304;
+    let _ := text ",\"save\":\"checked\"";
+    next checked work library
+  )
 
 let settle : job -> u32 -> u32 :=
   | work library -> (
@@ -222,17 +185,6 @@ let doubt : job -> u32 -> u32 :=
     let _ := text ",\"capture\":2";
     next doubted work library
   )
-
-// The comptime expressions run first, for a check as well.
-let evaluate : job -> u32 -> u32 :=
-  | work library -> match work with
-    | plain _         -> evaluate_program work library
-    | with_comptime _ -> evaluator "S" staged work library
-
-let evaluate_program : job -> u32 -> u32 :=
-  | work library -> match purpose work with
-    | a_run -> evaluator "P" ran work library
-    | _     -> silent ()
 
 // The observer reads the trace without its first byte.
 let evaluator : bytes -> step -> job -> u32 -> u32 :=

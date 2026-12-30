@@ -223,8 +223,10 @@ At 320 px, verify profile links wrap and biographies span full width below the a
   handles browser APIs, graphics, DOM events, downloads, and worker lifetime (see
   [DESIGN.md](DESIGN.md)).
 - Full-dialect browser checking, running, and formatting execute `lyr check` and
-  `lyr run --interpret` Wasm filters in [full_actions.lyr](tools/full_actions.lyr) order
-  with [full_replies.lyr](tools/full_replies.lyr) formatting output.
+  `lyr run --interpret` Wasm filters. [jobs.lyr](core/jobs.lyr) selects each
+  step in Full, including staging before a check or a run. The S0 adapters
+  [full_actions.lyr](tools/full_actions.lyr) and [full_replies.lyr](tools/full_replies.lyr)
+  write worker commands and format output.
   [playground.lyr](tools/playground.lyr) bundles `env.std` into `library.txt`
   ([details](../lyren/playground/README.md#programs-of-the-full-dialect)); programs come
   from [std](guide/examples/std) and match transcripts in [worker.cjs](tests/worker.cjs).
