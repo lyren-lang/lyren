@@ -77,7 +77,8 @@ Rows 213–235 test [checks during elaboration](../../../lyren/compiler/dependen
 | 213; 214–217 | Enter erased arg from `q` and restore `q`; change inner `0` to `q`/`1` (214–215) or restored `q` to `0`/`1` (216–217) |
 | 218; 219, 220 | Find `x` behind `y` despite wrong hash; miss `x` or supply `y` instead |
 | 221, 222; 223, 224 | Supply hidden or nearer `x`; find or miss original key in inserted term |
-| 225, 226; 227, 228 | Report no local `y` or supply `x` when only `x` is in scope; after looking up `y` and `x`, return `x` or `y` for `x` |
+| 225, 226 | Miss y twice, find x with the hash of y, then find y in an inner scope. Back outside, report no local y or incorrectly supply x. |
+| 227, 228 | After looking up y and x, return x or y for x. |
 | 229–232 | Extend with nearer `x` and supply new/old (229–230); find original key through new binding (231); find `y` again after `x` (232) |
 | 233; 234, 235 | Enter `r` context from `q` and restore `q`; use `q` inside `r` or leave `r` after return |
 
