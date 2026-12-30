@@ -288,39 +288,47 @@ let ct_seed_target_imps : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       ct_seed_target_imps ibuf c ibase (i + 1) icnt mcnt
     )
 
-// Hash sets: global_used `(off, len)` in `ibuf`, and mod_used `(m+1, off, len)`.
 let ct_gused_add : bytes -> bytes -> u32 -> u32 -> bool :=
-  | ibuf c off len -> (
-    let h := sp_hash ibuf off len 2166136261;
-    ct_gused_probe ibuf c off len (h % 65536) true
-  )
+  | ibuf c off len -> ct_name_op ibuf c ct_gused_hash 0 off len true
 
-let ct_gused_probe : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> bool :=
-  | ibuf c off len slot ins -> (
-    let at := ct_gused_hash + slot * 8;
-    let ol := load_word c (at + 4);
-    match ol with
+// The global set uses tag zero. A module's private set uses its index
+// plus one. Every spelling is shorter than the 4 MiB interface buffer,
+// so its length fits below the tag and the key fits in a word.
+let ct_name_op :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> bool :=
+  | ibuf c table tag off len ins -> (
+    let key := tag * cut_ibuf_limit + len;
+    let h   := sp_hash ibuf off len (2166136261 + tag * 2654435761);
+    // Check the usual first slot directly. Full handles collisions.
+    let first := table + (h % ct_name_limit) * 8;
+    let at    := match load_word c (first + 4) with
+      | 0 -> first
+      | old when old = key -> match sp_eq ibuf off ibuf (load_word c first) len with
+        | true  -> first
+        | false -> ct_collision_slot ibuf c table off key h
+      | _                  -> ct_collision_slot ibuf c table off key h;
+    match at with
       | 0 -> match ins with
         | false -> false
         | true  -> (
-          let _ := store_word c at off;
-          let _ := ct_insert_key c (at + 4) len;
-          true
+          let _ := sp_fail "next_split: too many selected names";
+          false
         )
-      | _ -> (
-        let oo := load_word c at;
-        match ol = len with
-          | false -> ct_gused_probe ibuf c off len ((slot + 1) % 65536) ins
-          | true  -> match sp_eq ibuf oo ibuf off len with
-            | true  -> opposite ins
-            | false -> ct_gused_probe ibuf c off len ((slot + 1) % 65536) ins
-      )
+      | _ -> match load_word c (at + 4) with
+        | 0 -> match ins with
+          | false -> false
+          | true  -> (
+            let _ := store_word c at off;
+            let _ := ct_insert_key c (at + 4) key;
+            true
+          )
+        | _ -> opposite ins
   )
 
 // An empty bucket becomes occupied once per cut. Save only its key
 // address, because clearing it hides the other words. During selection
-// the output buffer is idle. Both tables together have at most 81,920
-// nonzero keys, so their addresses occupy at most 320 KiB of its MiB.
+// the output buffer is idle. Both tables together have at most 131,072
+// nonzero keys, so their addresses occupy at most 512 KiB of its MiB.
 let ct_insert_key : bytes -> u32 -> u32 -> u32 :=
   | c key value -> (
     let _ := store_word c key value;
@@ -425,10 +433,7 @@ let ct_any_bname_gused : bytes -> bytes -> u32 -> u32 -> bool :=
     )
 
 let ct_gused_has : bytes -> bytes -> u32 -> u32 -> bool :=
-  | ibuf c off len -> (
-    let h := sp_hash ibuf off len 2166136261;
-    ct_gused_probe ibuf c off len (h % 65536) false
-  )
+  | ibuf c off len -> ct_name_op ibuf c ct_gused_hash 0 off len false
 
 let ct_any_bname_mused : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
   | ibuf c m at left -> match left with
@@ -442,36 +447,7 @@ let ct_any_bname_mused : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
     )
 
 let ct_mused_has : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | ibuf c m off len -> (
-    let h := sp_hash ibuf off len (2166136261 + m * 2654435761);
-    ct_mused_probe ibuf c (m + 1) off len (h % 16384) false
-  )
-
-let ct_mused_probe : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> bool :=
-  | ibuf c tag off len slot ins -> (
-    let at := ct_mused_hash + slot * 12;
-    let ot := load_word c at;
-    match ot with
-      | 0 -> match ins with
-        | false -> false
-        | true  -> (
-          let _ := ct_insert_key c at tag;
-          let _ := store_word c (at + 4) off;
-          let _ := store_word c (at + 8) len;
-          true
-        )
-      | _ -> match ot = tag with
-        | false -> ct_mused_probe ibuf c tag off len ((slot + 1) % 16384) ins
-        | true  -> ct_mused_probe_match ibuf c tag off len slot at ins
-  )
-
-let ct_mused_probe_match :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> bool :=
-  | ibuf c tag off len slot at ins -> match load_word c (at + 8) = len with
-    | false -> ct_mused_probe ibuf c tag off len ((slot + 1) % 16384) ins
-    | true  -> match sp_eq ibuf (load_word c (at + 4)) ibuf off len with
-      | true  -> opposite ins
-      | false -> ct_mused_probe ibuf c tag off len ((slot + 1) % 16384) ins
+  | ibuf c m off len -> ct_name_op ibuf c ct_mused_hash (m + 1) off len false
 
 let ct_add_decl_refs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | ibuf c m at left -> match left with
@@ -485,10 +461,7 @@ let ct_add_decl_refs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     )
 
 let ct_mused_add : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | ibuf c m off len -> (
-    let h := sp_hash ibuf off len (2166136261 + m * 2654435761);
-    ct_mused_probe ibuf c (m + 1) off len (h % 16384) true
-  )
+  | ibuf c m off len -> ct_name_op ibuf c ct_mused_hash (m + 1) off len true
 
 let ct_pull_mod_imps : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
   | ibuf c m mcnt changed -> (
