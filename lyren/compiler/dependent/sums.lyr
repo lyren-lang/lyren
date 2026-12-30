@@ -316,16 +316,30 @@ let constructor_type : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let stated_type : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b env own family item -> (
     let implied := node b 19 (arena.at_pos b item) own family 0;
-    let term    := with_result b (second b item) implied;
+    let slot    := match tag_of b (second b item) with
+      | 11 -> last_input b (second b item) + 16
+      | _  -> item + 12;
+    let result := load32 b slot;
+    let tail   := match tag_of b result with
+      | 0  -> implied
+      | 44 -> node b 96 (arena.at_pos b result) implied result 0
+      | 10 when tag_of b (first b result) = 10 ->
+        node b 96 (arena.at_pos b result) implied result 0
+      | _                                      -> result;
+    let _       := arena.store32 b slot tail;
+    let term    := second b item;
     let entry   := annotation b env term;
-    let tail    := kernel_sums.last_codomain b term;
-    let (result, aliases) := match tag_of b tail with
-      | 96 -> (second b tail, third b tail)
-      | _  -> (tail, 0);
-    let ty   := first b entry;
-    let held := terms.rank_in b (second b entry);
-    let rank := terms.rank_in b (kernel_sums.last_codomain b family);
-    match load32 b 28 with
+    let aliases := match tag_of b tail with
+      | 96 -> (
+        let links := third b tail;
+        let _     := arena.store32 b (tail + 16) 0;
+        links
+      )
+      | _  -> 0;
+    let ty      := first b entry;
+    let held    := terms.rank_in b (second b entry);
+    let rank    := terms.rank_in b (kernel_sums.last_codomain b family);
+    let checked := match load32 b 28 with
       | 32 -> (
         let _ := match nested_endpoint b own result (load32 b 32) with
           | true  -> put (b, 28, 58)
@@ -337,38 +351,37 @@ let stated_type : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
           | 0 -> placed b own term (nested.flattened b own ty)
           | _ -> placed b own term (nested.at_points b own result aliases ty)
       | 0 -> fits b term (typed b ty (second b entry)) (terms.universe b rank) 38
-      | _ -> 0
+      | _ -> 0;
+    let _ := arena.store32 b slot result;
+    checked
   )
 
-// Syntax 96 delays these bindings until all inputs are in scope. Its
-// third slot returns the substitutions to the enclosing constructor.
+// Delay a path result until its inputs are in scope. Restore the syntax
+// after use. A link from it to any newer term would disable the kernel's
+// shortcut for ordered records throughout the rest of the file.
 let {super} point_result : bytes -> u32 -> u32 -> u32 :=
   | b env term -> (
-    let result  := second b term;
-    let implied := first b term;
-    let right   := second b result;
-    let (inner, links) := match tag_of b result with
-      | 44 -> endpoints b env implied (result + 8) right
+    let result := second b term;
+    match tag_of b result with
+      | 44 -> endpoints b env term (result + 8)
       | 10 when path_head b env (head_of b result) ->
-        endpoints b env implied (first b result + 12) right
-      | _                                          -> (env, 0);
-    let entry := infer b inner result;
-    let _     := switch_scope b inner env;
-    let _     := arena.store32 b (term + 16) links;
-    entry
+        endpoints b env term (first b result + 12)
+      | _                                          -> infer b env result
   )
 
-// Both x = y and path x y give the same expectation to x. Its location
-// is the first field of the equality or the argument of the inner call.
-let endpoints : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b env implied slot right -> (
-    let own  := first b implied;
-    let left := load32 b slot;
+// Give x in x = y or path x y the same expectation. The temporary
+// substitutions return to stated_type in the third field of syntax 96.
+let endpoints : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b env term slot -> (
+    let implied := first b term;
+    let result  := second b term;
+    let own     := first b implied;
+    let left    := load32 b slot;
     let (scope, links) := match second b (second b (head_of b own)) with
       | 0 -> (env, 0)
       | _ -> (
         let (next, one) := alias_at b env own left 0;
-        alias_at b next own right one
+        alias_at b next own (second b result) one
       );
     let _ := match builds b scope links (head_of b left) implied with
       | true  -> (
@@ -376,7 +389,11 @@ let endpoints : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
         arena.store32 b slot clause
       )
       | false -> 0;
-    (scope, links)
+    let entry := infer b scope result;
+    let _     := switch_scope b scope env;
+    let _     := arena.store32 b slot left;
+    let _     := arena.store32 b (term + 16) links;
+    entry
   )
 
 // Resolve the head in the actual scope. Only a point of the sum being
@@ -473,19 +490,6 @@ let named_at : bytes -> u32 -> u32 -> bool :=
       | true  -> syntax.letter (arena.source b (pos + n)) = 37
   )
 
-// Delay a possible path result until the constructor inputs are in scope.
-let with_result : bytes -> u32 -> u32 -> u32 :=
-  | b term implied -> match tag_of b term with
-    | 0  -> implied
-    | 11 -> (
-      let _ := arena.store32 b (term + 16) (with_result b (third b term) implied);
-      term
-    )
-    | 44 -> node b 96 (arena.at_pos b term) implied term 0
-    | 10 when tag_of b (first b term) = 10 ->
-      node b 96 (arena.at_pos b term) implied term 0
-    | _                                    -> term
-
 // The type if the kernel accepts the places of the sum t a in it. Else blame
 // an input that has t anywhere but as a component at the parameters a, an
 // index that mentions t (E58) or a result that is not t a (E38).
@@ -502,17 +506,13 @@ let misplaced_at : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | 11 when second b ty = blamed -> reject_at b 58 (second b term)
     | 11 -> misplaced_at b own blamed (third b term) (third b ty)
     // The written result can be an alias of a function type.
-    | _ when tag_of b ty = 11             -> reject_at b 58 term
-    | _ when tag_of b ty = 36             -> misplaced_path   b blamed term ty
-    | _ when head_of b ty = head_of b own -> misplaced_result b own    term ty
+    | _ when tag_of b ty = 11 -> reject_at b 58 term
+    // A path in another type fails E38. An inadmissible endpoint fails E58.
+    | _ when tag_of b ty = 36 -> match blamed = ty with
+      | true  -> reject_at b 38 term
+      | false -> reject_at b 58 term
+    | _ when head_of b ty = head_of b own -> misplaced_result b own term ty
     | _                                   -> reject_at b 38 term
-
-// An alternative that ends in a path is blamed for an end that is more than inputs and
-// constructors before it (E58), or for a path in another type.
-let misplaced_path : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b blamed term ty -> match blamed with
-    | _ when blamed = ty -> reject_at b 38 term
-    | _                  -> reject_at b 58 term
 
 let misplaced_result : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b own term ty -> (
