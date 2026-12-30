@@ -617,6 +617,21 @@ on Node 24.24.0 and 974 to 516 µs on 26.8.2. Longer runs had mixed
 timings. A trial copying 16 words directly slowed Firefox, so the loop
 stops at eight. These measurements exclude transport and Worker startup.
 
+### Sending a large index
+
+Compare with `6c29f7ec67`. Use a fresh `MessageChannel` per batch as in
+[scratch.test.mjs](../../tests/compiler/wasm/poll/scratch.test.mjs).
+Precompute the endpoints of one live word every 512 bytes. Time 128 sends
+through the last message event, including a new payload and any index
+packing per send. Check the last payload length and every endpoint.
+Alternate hosts for 13 pairs after two warmup pairs.
+
+At 128 ranges the median per message fell from 3.52 to 1.95 µs on
+Node 24.24.0 and 3.40 to 1.66 µs on 26.8.2 (Apple M5). At 2,176 ranges,
+40.01 became 3.90 µs and 39.02 became 3.08 µs. This isolates delivery
+from scanning, restoration and startup. Small lists stay inline. For
+16 ranges both versions took 1.4–1.7 µs. Parent JS grew by 416 bytes.
+
 ### Sending the compiled module once per Worker
 
 Repeat the [snapshot comparison](#worker-snapshots) with `cef2a692a2` as

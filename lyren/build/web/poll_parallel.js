@@ -21,7 +21,17 @@ function captureMemory(buffer) {
     copyWords(data, next, words, start, length)
     next += length
   }
-  return { memory: data.buffer, ranges }
+  // Keep small lists inline. At 128 ranges, transferring a 1 KiB index
+  // costs less than cloning hundreds of individual numbers.
+  const index = ranges.length >= 256 ? new Uint32Array(ranges) : ranges
+  return { memory: data.buffer, ranges: index }
+}
+
+function postSnapshot(worker, message) {
+  const { memory, ranges } = message.snapshot
+  const transfer = [memory]
+  if (ArrayBuffer.isView(ranges)) transfer.push(ranges.buffer)
+  worker.postMessage(message, transfer)
 }
 
 // Node can keep a stopped Worker alive through a lazy stack on a saved
@@ -131,7 +141,7 @@ async function runModule({
     try {
       const message = first
         ? { id, snapshot, module, words: host.words, renew } : { id, snapshot }
-      slot.worker.postMessage(message, [snapshot.memory])
+      postSnapshot(slot.worker, message)
     } catch (error) {
       fail(error)
     }
