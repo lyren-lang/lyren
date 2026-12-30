@@ -255,8 +255,8 @@ all tasks of the scope a turn. A `race` looks for one that is done and otherwise
 own ones only. So does a join whose tasks are of two scopes. The turn that ends such a round
 gives the tasks none.
 
-Refused are a `spawn` outside of the text of a scope and one of a future with a name that can
-fail.
+Refused are a `spawn` outside of the text of a scope, one in a loop of the body, whose
+place would hold two tasks, and one of a future with a name that can fail.
 [scope_programs.txt](../../tests/compiler/coda/next/scope_programs.txt) has the turns and
 the ways out.
 
