@@ -151,7 +151,10 @@ let main :=
 - If the text has a later `x := e;`, the move leaves the records and the entry. It writes
   `immediate_base` into each word of an owner, a value that a drop passes over. So it does
   not matter which arm ran or where a step failed: the next write and the end of the
-  scope drop what is there.
+  scope drop what is there. A type with a declared destructor may use each word that
+  there is. There the tag of the [option or the result](holders.md) around it tells, for
+  which `drop_u4` has the arm `2147483648 -> 0`. See
+  [RUN.PROG.823–824](../.x/tests/evaluation/programs/owned_values.lyr).
 - `mut (box t)` is the word of the slot. In a declaration that writes a whole input, as
   `| b -> (b := box 8;)` does, it is a place, and so is each local box of the unit that a
   call takes. The same holds for `mem.replace b e` and `mem.swap a b`, and for a

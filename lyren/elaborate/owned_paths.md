@@ -107,7 +107,9 @@ still resolves to the prelude and that the nominal receiver's destructor
 has no effect beyond `log`, charging that effect wherever the owner or its
 holder ends normally, is discarded or unwinds on failure. Both the
 evaluator and the native generator run the nominal destructor once on each
-live arm and skip it on non-owning arms or moved values. Heap storage
+live arm and skip it on non-owning arms or moved values, also for a value that a match
+makes and for a numeral of the type
+([RUN.PROG.821–826](../.x/tests/evaluation/programs/owned_values.lyr)). Heap storage
 (boxes, cells, vecs, reference-counted blocks, declared and recursive
 sums) preserves these drop rows eagerly, while unplanned arrays of
 non-scalar nominal owners are refused by the generator rather than
