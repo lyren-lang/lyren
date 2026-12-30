@@ -53,6 +53,13 @@ version before skipping arguments.
 [Suite 9](../../tests/compiler/workspace/refusals.lyr) distinguishes a space
 inside the version from a missing field.
 
+The [indexer](visits/links.lyr) checks each row in declaration order.
+It validates a path before binding the name and records the outermost
+member for a nested package. It returns the field offsets to the S0
+reporter, which quotes the whole field on failure. [Suite 9](../../tests/compiler/workspace/refusals.lyr)
+checks that an invalid path wins over a duplicate name and a missing
+outer member wins over a request for an unknown profile.
+
 After indexing the graph, the scanner reads each request and returns the
 offsets of its optional profile and the following line. The two link words
 at a request hold the next line and the selected mode. Later passes follow

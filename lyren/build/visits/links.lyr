@@ -1,14 +1,137 @@
 // Link every dependency and requested label before DFS reuses the trie.
 let env.core.(
   array.(array),
-  bool.(bool, false, true),
+  bool.(bool, decide_bool, false, true),
   effect.(state),
   mem.(mut),
   num.(u8, u32),
+  text.(str),
 )
 let env.deps.driver.visits.(
-  buffer_size, graph_room, link_table, name_node, save, split_label, tag_table, word,
+  add_directory, buffer_size, check_path, graph_room, inherit, link_table,
+  missing_field, name_node, outer_slash, path_status, positions, read_row, save,
+  spaced_field, split_label, table_end, tag_table, valid_path, word, word_is,
 )
+
+// Index the graph before reading requests. Keep field offsets until
+// the S0 reporter has printed the complete offending name or path.
+let {pub} indexing := (
+  | indexed     u32
+  | broken_graph
+  | space_in_field
+  | duplicate   (u32, u32)
+  | overlapping u32
+  | bad_path    (u32, path_status)
+)
+
+let {pub} index_graph : mut (array u8 buffer_size) -> u32 -> indexing / state :=
+  | b start -> index_rows graph_room b start 0
+
+// Member rows start a new round outside any package. The next package
+// row enters a known member and inherits its enclosing directories.
+let index_rows : u32 -> mut (array u8 buffer_size) -> u32 -> u32 -> indexing / state :=
+  | fuel b i scope when 0 < fuel ∧ 0 < i ∧ i < graph_room -> (
+    match b[i] with
+      | 0 -> indexed i
+      | 119
+        when decide_bool (scope = 0)
+          ∧ i < graph_room - 9
+          ∧ word_is b i (str.bytes "workspace")
+          ∧ decide_bool (b[i + 9] = 10) -> (
+            save b (graph_room + i * 4 + 4) (i + 10);
+            index_rows (fuel - 1) b (i + 10) 0
+          )
+      | _ -> match read_row b i with
+        | missing_field -> broken_graph
+        | spaced_field  -> space_in_field
+        | positions (tag, name, last, next) when tag < 256 -> (
+          let active := match tag with
+            | 4 -> inherit b name
+            | 2 -> 0
+            | _ -> scope;
+          match register b i active tag name last with
+            | indexed owner -> (
+              let slot := graph_room + i * 4;
+              b[tag_table + i] := u8 tag;
+              save b slot owner;
+              save b (slot + 4) next;
+              save b (slot + 8) last;
+              index_rows (fuel - 1) b next active
+            )
+            | failure -> failure
+        )
+        | positions _ -> broken_graph
+  )
+  | _ _ _ _ -> broken_graph
+
+// Validate the path before binding the name, even for a duplicate.
+// Only a standalone member may refer to its own directory with ".".
+let register :
+  mut (array u8 buffer_size) -> u32 -> u32 -> u32 -> u32 -> u32 -> indexing / state :=
+  | b i scope tag name last -> match tag with
+    | _ when tag < 4 ∧ 0 < scope               -> broken_graph
+    | _ when 4 ≤ tag ∧ decide_bool (scope = 0) -> broken_graph
+    | 3  -> add_profile b i name
+    | 4  -> indexed scope
+    | 7  -> indexed scope
+    | 8  -> (
+      match check_path b name with
+        | valid_path -> (
+          match add_directory b scope i name with
+            | true  -> indexed scope
+            | false -> overlapping name
+        )
+        | reason     -> bad_path (name, reason)
+    )
+    | 10 -> indexed scope
+    | 2 when word_is b last (str.bytes ".") -> bind_name b scope name i
+    | _ -> match check_path b last with
+      | valid_path -> bind_name b scope name i
+      | reason     -> bad_path (last, reason)
+
+let bind_name : mut (array u8 buffer_size) -> u32 -> u32 -> u32 -> indexing / state :=
+  | b scope name row -> (
+    let node := name_node b scope name true;
+    let slot := link_table + node * 8 + 4;
+    match word b slot with
+      | 0 -> (
+        save b slot row;
+        match scope with
+          | 0 -> outermost b row name
+          | _ -> indexed scope
+      )
+      | _ -> duplicate (scope, name)
+  )
+
+// A nested member names its outermost package before the first slash.
+// Restore that slash even if the enclosing package was not declared.
+let outermost : mut (array u8 buffer_size) -> u32 -> u32 -> indexing / state :=
+  | b row name -> match outer_slash b name with
+    | i when i < graph_room -> (
+      b[i] := 0;
+      let outer := named b 0 name;
+      b[i] := 47;
+      match outer with
+        | 0 -> broken_graph
+        | _ -> indexed outer
+    )
+    | _                     -> indexed row
+
+// Byte 1 starts a request, never a member. Root the profile trie there.
+// Keep the first row for lookup, mark duplicates on it and link every
+// profile in declaration order for the missing-profile diagnostic.
+let add_profile : mut (array u8 buffer_size) -> u32 -> u32 -> indexing / state :=
+  | b i name -> (
+    let node := name_node b 1 name true;
+    let slot := link_table + node * 8 + 4;
+    match word b slot with
+      | 0     -> save b slot i
+      | first -> save b (link_table + first * 8 + 4) i;
+    let last := word b table_end;
+    save b (link_table + last * 8) i;
+    save b table_end i;
+    indexed 0
+  )
 
 // Return the first non-library edge, if any, for a deferred diagnostic.
 // A later missing target or a cycle in the first traversal takes priority.

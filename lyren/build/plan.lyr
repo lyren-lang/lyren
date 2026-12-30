@@ -29,7 +29,7 @@ let main : u32 -> u32 :=
     let b     := alloc visits.buffer_size;
     let _     := ingest b 1;
     let start := graph_start b (line (b, 1));
-    let _     := index_rows b start 0;
+    let _     := indexed b (links.index_graph b start);
     let _     := read_profiles b start 1;
     let bad   := linked b (links.dependencies b start);
     match start with
@@ -61,8 +61,6 @@ let tag_table := visits.tag_table
 
 let {super} state_table : u32 := visits.state_table
 
-let last_profile : u32 := visits.table_end
-
 let rich_mark := 9961476
 
 // Check the bound even at EOF. Leave the last byte clear after the final LF.
@@ -90,132 +88,19 @@ let line : (bytes, u32) -> u32 :=
     | 0    -> check false malformed
     | next -> next
 
-// The tables keep the tag and the member of each row at the offset of the row. A
-// member row has its outermost package there. The members nested in a
-// package follow the packages of the round before, so a member row ends the
-// package that it comes after.
-let index_rows : bytes -> u32 -> u32 -> u32 :=
-  | b i scope -> match get (b, i) with
-    | 0 -> i
-    | 119 when root_row b i -> (
-      let root := check (scope = 0) malformed;
-      let _    := store b (owner_table + i * 4 + 4) (i + 10);
-      index_rows b (i + 10) 0
-    )
-    | _ -> (
-      let (t, name, last, next) := match visits.read_row b i with
-        | visits.positions offsets -> offsets
-        | visits.spaced_field      -> (check false has_space, 0, 0, 0)
-        | visits.missing_field     -> (check false malformed, 0, 0, 0);
-      let active := match t with
-        | 4 -> visits.inherit b name
-        | 2 -> 0
-        | _ -> scope;
-      let known := match t with
-        | _ when t < 4 -> check (active = 0) malformed
-        | _            -> check (0 < active) malformed;
-      let _ := match t with
-        | 3  -> add_profile b i name
-        | 4  -> 0
-        | 7  -> 0
-        | 8  -> (
-          let _ := path b name;
-          match visits.add_directory b active i name with
-            | true  -> 0
-            | false -> nested_variants b name
-        )
-        | 10 -> 0
-        | _  -> (
-          let _ := member_path b t last;
-          bind_name b active name i
-        );
-      let _     := put (b, tag_table + i, t);
-      let whole := match t with
-        | 2 -> outermost b i name
-        | _ -> active;
-      let _ := store b (owner_table + i * 4) whole;
-      let _ := store b (owner_table + i * 4 + 8) last;
-      let _ := store b (owner_table + i * 4 + 4) next;
-      index_rows b next active
-    )
-
-// The rows of a workspace root start with the word workspace alone.
-let root_row : bytes -> u32 -> bool :=
-  | b i -> match i with
-    | _ when visits.word_is b i "workspace" -> get (b, i + 9) = 10
-    | _                                     -> false
-
-// Byte 1 starts a request, never a member. Root a separate profile trie
-// there until DFS reuses the child table. Keep the first row for lookup,
-// mark duplicates on that row and list all rows in order for no_profile.
-let add_profile : bytes -> u32 -> u32 -> u32 :=
-  | b i name -> (
-    let slot := place_slot (visits.name_node b 1 name true);
-    let _    := match load b slot with
-      | 0     -> store b slot i
-      | first -> store b (place_slot first) i;
-    let last := load b last_profile;
-    let _    := store b (link_slot last) i;
-    store b last_profile i
-  )
-
-// The next sibling of a node, or the next row in the chain of a row.
-let link_slot : u32 -> u32 :=
-  | row -> link_table + row * 8
-
-// The row that a node names, the library of a dependency, the last dependency of a
-// target and at the end its place in the plan.
-let {super} place_slot : u32 -> u32 :=
-  | row -> link_table + 4 + row * 8
-
-let {super} load : bytes -> u32 -> u32 :=
-  | b p -> get4 (b, p)
-
-let {super} store : bytes -> u32 -> u32 -> u32 :=
-  | b p n -> (
-    let _ := put4 (b, p, n);
-    n
-  )
-
-// A standalone package is the one member of a root in its own directory.
-// Only a member path may be exactly ".", which names that directory.
-let member_path : bytes -> u32 -> u32 -> u32 :=
-  | b t p -> match t with
-    | 2 when visits.word_is b p "." -> 0
-    | _                             -> path b p
-
-// A refusal quotes the entire field, including any preceding directory.
-let path : bytes -> u32 -> u32 :=
-  | b start -> match visits.check_path b start with
-    | visits.valid_path    -> 0
-    | visits.bad_segment   -> no_path b start leaves
-    | visits.development   -> no_path b start hidden
-    | visits.extra_dots    -> no_path b start many_dots
-    | visits.reverse_slash -> no_path b start backslash
-    | visits.outside_graph -> check false malformed
-
-let bind_name : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b scope name row -> (
-    let node   := visits.name_node b scope name true;
-    let slot   := place_slot node;
-    let unique := match load b slot with
-      | 0 -> 0
-      | _ -> twice b scope name;
-    store b slot row
-  )
-
-// A nested package is named by the way to it, as std/num is in std. Return
-// the row of the outermost package, whose member row comes first.
-let outermost : bytes -> u32 -> u32 -> u32 :=
-  | b row name -> match visits.outer_slash b name with
-    | i when i < graph_room -> (
-      let _     := put (b, i, 0);
-      let outer := links.named b 0 name;
-      let _     := check (0 < outer) malformed;
-      let _     := put (b, i, 47);
-      outer
-    )
-    | _                     -> row
+let indexed : bytes -> links.indexing -> u32 :=
+  | b result -> match result with
+    | links.indexed end             -> end
+    | links.broken_graph            -> check false malformed
+    | links.space_in_field          -> check false has_space
+    | links.duplicate (scope, name) -> twice b scope name
+    | links.overlapping name        -> nested_variants b name
+    | links.bad_path (start, why) -> match why with
+      | visits.bad_segment   -> no_path b start leaves
+      | visits.development   -> no_path b start hidden
+      | visits.extra_dots    -> no_path b start many_dots
+      | visits.reverse_slash -> no_path b start backslash
+      | _                    -> check false malformed
 
 // Requests precede all graph rows and trie nodes. Their two link words
 // keep the next request and the selected mode, or zero for no profile.
@@ -247,6 +132,24 @@ let select_profile : bytes -> u32 -> u32 :=
         | 0 -> mode
         | _ -> two_profiles b name
     )
+
+// The next sibling of a node, or the next row in the chain of a row.
+let link_slot : u32 -> u32 :=
+  | row -> link_table + row * 8
+
+// The row that a node names, the library of a dependency, the last dependency of a
+// target and at the end its place in the plan.
+let {super} place_slot : u32 -> u32 :=
+  | row -> link_table + 4 + row * 8
+
+let {super} load : bytes -> u32 -> u32 :=
+  | b p -> get4 (b, p)
+
+let {super} store : bytes -> u32 -> u32 -> u32 :=
+  | b p n -> (
+    let _ := put4 (b, p, n);
+    n
+  )
 
 // Read the value of an indexed row that has a name and a value.
 let {super} value : bytes -> u32 -> u32 :=
