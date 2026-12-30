@@ -164,7 +164,7 @@ tree therefore needs only one array. A row of one integer needs none.
 
 With a group per row of up to 64 integers, remove the loop and round the active width up
 to a power of two. All 64 lanes still participate. Integer scans of
-65 through 8,191 words use four stages per 64-word chunk. First combine
+65 through 1,023 words use four stages per 64-word chunk. First combine
 up to four consecutive words ending at each lane, then up to four
 such runs at offsets 0, 4, 8 and 12. Missing predecessors contribute
 zero. Doubling twice gives prefixes of up to 32 and 64 words.
@@ -190,28 +190,26 @@ the scan went from 168 to 171 µs. These timings depend on the device.
 
 ### Wide integer scans
 
-At 8,192 or more words per row each lane first accumulates 32 consecutive
-prefixes in registers. The group scans the 64 lane totals, then adds the
-carry from the preceding 2,048-word chunk. Subtracting the local total
-gives the offset to add to each local prefix. Integer arithmetic wraps
-modulo 2³². This subtraction would change native floating-point results,
-so floats and shorter rows keep the single-word path.
+Each lane accumulates eight consecutive prefixes in registers for rows
+of 1,024 to 8,191 words, and 32 for longer rows. The group scans 64 lane
+totals and adds the carry from the preceding chunk of 512 or 2,048 words.
+Subtracting the lane total gives the offset for each local prefix modulo
+2³². This would change floating-point results, so floats and shorter
+rows keep the single-word path.
 
-For a partial chunk, split each lane at the row length modulo 32. Each
-nonempty run lies wholly inside or wholly outside the row because lane
-starts are multiples of 32. Use one predicate per run to select a safe
-base for reads and guard its stores. Both store paths rejoin before
-the next chunk.
+Split a partial chunk at the row length modulo the lane width. Lane starts
+are multiples of that width, so each run is wholly inside or outside the
+row. Use one predicate per run to select a safe base and guard its stores.
+Both paths rejoin before the next chunk. An absent run reads from the first
+lane of the same row. Its sum cancels in the subtraction above. All valid
+prefixes precede it and no next chunk needs the carry.
 
-An absent run reads from the first 32 words of the same input row. All
-valid local prefixes precede it. Its sum cancels in the subtraction above,
-and only later lanes would see it in their offset. Those lanes have no
-outputs and no next chunk needs the carry.
-
-All lanes reach all six doubling stages. With one group per row,
-1,048,576 words take 3,072 barriers, down from 4,096 with a separate broadcast. On shorter
-rows with many workgroups the larger shader can lose, as it did for
-1,024 words × 1,024 rows on an M2 Max.
+All lanes reach six doubling stages. With one group per row, 1,048,576
+words take 3,072 barriers, down from 4,096 with a separate broadcast.
+For 1,024 × 1,024 the 32-word version lost on an M2 Max. With eight
+words, 4,096 × 1 went from 289 to 209 µs on M2 Max via MoltenVK and
+161.5 to 79 µs on SwiftShader. At 8,191 × 128 the medians went from
+1,207.5 to 1,019.5 µs and 5,568.5 to 1,971.5 µs respectively.
 
 To [compare two compilers](../../tests/compiler/coda/spirv/rows.c), start
 with the [host setup](../../lyren/std/shader/teams.md#prepare-the-shaders).
@@ -221,7 +219,7 @@ Use the same Wire module for both compilers.
 ```bash
 cc -std=c11 -O2 -Wall -Wextra -Werror $(pkg-config --cflags vulkan) \
   tests/compiler/coda/spirv/rows.c $(pkg-config --libs vulkan) -o "$D/rows"
-for dims in '8191 2' '8192 2' '8193 2' '10239 2' '349525 3' '1048576 1'; do
+for dims in '4096 1' '8191 128' '8191 2' '8192 2' '8193 2' '10239 2' '349525 3' '1048576 1'; do
   { echo "DP scan $dims 1 sum"; cat "$D/ops.cw"; } > "$D/request"
   "$before" < "$D/request" > "$D/old.rows"
   "$D/compile_spirv" < "$D/request" > "$D/new.rows"

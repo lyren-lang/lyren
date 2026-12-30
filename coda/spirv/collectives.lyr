@@ -53,7 +53,7 @@ let {pub} scalable : bytes -> u32 -> bool :=
 let {pub} rows : bytes -> u32 -> u32 :=
   | b op -> match op with
     | _ when schedule.compact b -> short_row b
-    | 2 when wide b             -> scan b
+    | 2 when 1 < per_lane b     -> scan b
     | _                         -> scalar b op
 
 // The guard encloses the entire row. No lane needs a peer or
@@ -318,7 +318,12 @@ let advance : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // A lane owns consecutive positions. Scan the lane totals once per
 // chunk. Only integer addition can recover the preceding prefix by
 // subtracting the lane total from its inclusive result.
-let per_lane := 32
+let per_lane : bytes -> u32 :=
+  | b -> match true with
+    | _ when plan.fast b     -> 1
+    | _ when plan.a b < 1024 -> 1
+    | _ when plan.a b < 8192 -> 8
+    | _                      -> 32
 
 let scan : bytes -> u32 :=
   | b -> (
@@ -328,12 +333,12 @@ let scan : bytes -> u32 :=
     let h     := match schedule.segments b with
       | 1 -> begin b n
       | k -> segment b k start i n;
-    let at := add b (h + 1) (multiply b i (lit b per_lane));
+    let at := add b (h + 1) (multiply b i (lit b (per_lane b)));
     let (value, _, label) := block b start i at h 0 zero (0, at);
     let _ := match label with
       | 0 -> 0
       | _ -> merge b label;
-    advance b i h (width * per_lane) value
+    advance b i h (width * per_lane b) value
   )
 
 // Divide the number of chunks into equal fractions, then round both
@@ -341,7 +346,7 @@ let scan : bytes -> u32 :=
 // instead could put the start of the last group beyond the row.
 let segment : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b count start i n -> (
-    let span   := width * per_lane;
+    let span   := width * per_lane b;
     let chunks := (plan.a b + span - 1) / span;
     let size   := lit b (chunks * (span / count));
     let offset := multiply b (right b index (lit b 6)) size;
@@ -374,14 +379,14 @@ let preceding : bytes -> u32 -> u32 -> u32 -> u32 :=
 let block : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32
     -> (u32, u32) -> (u32, u32, u32) :=
   | b start i at h step sum prior -> match step with
-    | _ when step = per_lane -> (
+    | _ when step = per_lane b -> (
       let total := prefix b i sum 1 width left_tile;
       let value := add b (h + 2) total;
       (value, sub b value sum, 0)
     )
     | _ -> (
-      let tail := plan.a b % (width * per_lane);
-      let cut  := tail % per_lane;
+      let tail := plan.a b % (width * per_lane b);
+      let cut  := tail % per_lane b;
       let (valid, src) := match tail with
         | 0                 -> (0, at)
         | _ when step = 0   -> run b at step
@@ -393,7 +398,7 @@ let block : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32
       let (value, before, last) := block b start i at h (step + 1) next (valid, src);
       let label := match tail with
         | 0 -> 0
-        | _ when step + 1 = per_lane -> guard b valid
+        | _ when step + 1 = per_lane b -> guard b valid
         | _ when step + 1 = cut -> (
           let _ := merge b last;
           guard b valid
@@ -403,7 +408,7 @@ let block : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32
       (value, before, label)
     )
 
-// Redirect an invalid run into the first 32 inputs of its own row.
+// Redirect an invalid run into the first lane of inputs of its own row.
 // These terms follow every valid prefix. They cancel in value - sum
 // and the last chunk has no successor that could consume its carry.
 let run : bytes -> u32 -> u32 -> (u32, u32) :=
