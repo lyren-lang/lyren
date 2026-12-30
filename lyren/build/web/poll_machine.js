@@ -76,17 +76,15 @@ function reserve(words, index, request) {
 function park(host, index, request) {
   const { words, signal } = host
   const state = Atomics.load(words, index)
-  if (!busy(state, request)) return
-  if (!Atomics.waitAsync) return host.timeout(1, signal)
+  if (!busy(state, request)) return host.suspend()
+  if (!Atomics.waitAsync) return host.suspend(host.timeout(1, signal))
   // A release between load and wait returns "not-equal" immediately.
   const wait = Atomics.waitAsync(words, index, state)
-  if (!wait.async || !signal) return wait.value
-  // Rejecting the parent's suspension leaves its atomic wait registered.
-  // The lock owner may have exited, so wake the wait without unlocking.
-  const wake = () => Atomics.notify(words, index)
-  if (signal.aborted) wake()
-  else signal.addEventListener('abort', wake, { once: true })
-  return wait.value.finally(() => signal.removeEventListener('abort', wake))
+  if (!wait.async) return host.suspend()
+  if (!signal) return wait.value
+  // The owner's exit may strand the parent. Wake the atomic wait without
+  // unlocking, using the same listener that interrupts the suspension.
+  return host.suspend(wait.value, () => Atomics.notify(words, index))
 }
 
 // Each instance owns its stacks, poll tickets and fuel. Only the mutex
@@ -94,22 +92,24 @@ function park(host, index, request) {
 async function drive(module, host, snapshot) {
   // Look up this parent's handler once, before any byte transfers.
   const forward = host.control
-  let pending, result
-  // Bind operands only for suspensions. Capturing the parameters of control
-  // in a closure can allocate a context even for an ordinary byte transfer.
+  let pending, first, second, result
+  // Each ticket suspends one operation. Save its operands until poll
+  // returns so the driver can start the wait without binding a callback.
   function control(op, a, b) {
     switch (op) {
-      case 1: pending = host.wait.bind(host, a >>> 0, b); return host.renew
+      case 1:
+      case 4:
+      case 10:
+        pending = op
+        first = a
+        second = b
+        return host.renew
       case 3: return host.spawn(machine)
-      case 4: pending = host.join.bind(host, a); return host.renew
       case 5: return host.word(a, b)
       case 6: result = [0, a, b]; break
       case 7: return Atomics.load(host.words, a)
       case 8: return Atomics.exchange(host.words, a, b)
       case 9: return reserve(host.words, a, b)
-      case 10:
-        pending = park.bind(null, host, a, b)
-        return host.renew
       case 11: {
         const { words } = host
         if (b === 6) {
@@ -137,7 +137,11 @@ async function drive(module, host, snapshot) {
   host.signal?.throwIfAborted()
   let ticket = output.poll(machine.poll, 0)
   while (ticket > 0) {
-    await host.suspend(pending())
+    if (pending === 10) await park(host, first, second)
+    else {
+      const task = pending === 1 ? host.wait(first >>> 0, second) : host.join(first)
+      await host.suspend(task)
+    }
     host.signal?.throwIfAborted()
     ticket = output.poll(machine.poll, ticket)
   }

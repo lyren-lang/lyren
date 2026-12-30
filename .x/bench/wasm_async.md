@@ -194,6 +194,44 @@ Same Worker-enabled Wasm within each row. [scopes.lyr](../../tests/compiler/wasm
 
 Local execution won for these small tasks; compare larger workloads against `maxWorkers: 0` (see [task eligibility and memory](../../lyren/build/web/workers.md#which-tasks-leave-the-parent)).
 
+### Contended parent waits
+
+Build [workers.lyr](../../tests/compiler/wasm/poll/workers.lyr) with
+`--dialect full --wasm-poll --workers --js` at `460bc9aed3` and with the
+single abort listener. Use the same Wasm, one Worker, a caller signal and
+`fuel: 'per-poll'`. Follow the [contended parent tests](../../tests/compiler/wasm/poll/poll.test.mjs)
+to hold the first lock on the parent after spawn. Delay dispatch of the
+child snapshot until the last wait. Force a retry in one of two ways.
+
+- For an early release, store 0 just before the real `Atomics.waitAsync`.
+  Check for `not-equal` and restore 1 before the guest retries.
+- For a parked parent, call `Atomics.notify` immediately after registering
+  the wait, keeping the lock held. Check that one waiter woke.
+
+On the final attempt leave the lock free, notify any waiter and finish the
+run. Check the mutex example output above and that no waiter remains.
+Count abort registrations on the main thread and `PROMISE` init events
+with `node:async_hooks` from entry to the first wait to entry to the
+1,001st. Node 24.24.0 and 26.8.2 agreed on both counts.
+
+| Path | Listeners before | After | Promise events before | After |
+| --- | ---: | ---: | ---: | ---: |
+| Early release | 1,000 | 0 | 7,310 | 2,063 |
+| Parked | 2,000 | 1,000 | 10,310 | 6,310 |
+
+Time 10,000 retries separately without counting, alternating the two
+drivers for 13 pairs after two warmup pairs on Apple M5. The interval
+starts after spawn and ends before join. Worker startup can overlap the
+forced retries. Application throughput also depends on the work inside
+the lock and how often threads contend.
+
+| Node | Path | Previous median ms (IQR) | Current median ms (IQR) |
+| --- | --- | ---: | ---: |
+| 24 | Early release | 26.193 (25.813–26.914) | 21.056 (20.962–22.140) |
+| 24 | Parked | 30.128 (29.870–31.158) | 27.427 (26.606–27.715) |
+| 26 | Early release | 25.384 (24.132–25.971) | 20.005 (19.832–21.155) |
+| 26 | Parked | 29.470 (27.695–33.873) | 25.284 (24.222–31.643) |
+
 ### Worker snapshots
 
 Copying only non-zero 4 KiB blocks at spawn (falling back to a full copy when dense; child restores zeros; [compat.test.mjs](../../tests/compiler/wasm/poll/compat.test.mjs) rejects older child scripts) shrinks transfers. Build `scopes.lyr` with `--wasm-poll --workers --js` at `85e82412e5` (`prior`) and current, then run `bench_bytes.mjs --scopes "$n" "$out/old" "$out/new"` for `n` in `1 16 128` (checks 1 Worker and result = `n`; timing includes startup; separate run sums transfer-list buffers excl. metadata/lock table):

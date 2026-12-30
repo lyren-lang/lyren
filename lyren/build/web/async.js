@@ -22,13 +22,16 @@ function requiredImport(imports, name, host) {
 
 // A callback may ignore cancellation. Stop waiting for it and detach the
 // listener after every suspension so a long stream retains no old waits.
-async function interruptible(task, signal) {
+async function interruptible(task, signal, wake) {
   let abort
   try {
     const result = await new Promise((resolve, reject) => {
-      // Wake behind any queued rejection. The task can retain this Promise
+      // Resolve after queued rejections. The task can retain this Promise
       // after cancellation, so keep the caller's reason out of its result.
-      abort = () => queueMicrotask(resolve)
+      abort = () => {
+        wake?.()
+        queueMicrotask(resolve)
+      }
       if (signal.aborted) abort()
       else signal.addEventListener('abort', abort, { once: true })
       Promise.resolve(task).then(resolve, reject)
@@ -49,7 +52,7 @@ function nextTurn(signal) {
 // timers, input and worker messages a turn without advancing the guest clock.
 function suspender(signal) {
   let resumes = 0, settled
-  return task => {
+  return (task, wake) => {
     const yieldNow = ++resumes === 16
     if (yieldNow) resumes = 0
     // A queued reply or a lock that became free has no pending task.
@@ -58,7 +61,7 @@ function suspender(signal) {
       if (yieldNow) return nextTurn(signal)
       return settled ??= Promise.resolve()
     }
-    const ready = signal ? interruptible(task, signal) : task
+    const ready = signal ? interruptible(task, signal, wake) : task
     if (!yieldNow) return ready
     return Promise.resolve(ready).then(async value => {
       await nextTurn(signal)

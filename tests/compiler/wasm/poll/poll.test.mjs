@@ -561,13 +561,15 @@ test('aborting a parent wait stops idle workers', { timeout: 10000 }, async t =>
   await Promise.all(exits)
 })
 
-for (const event of ['release', 'abort', 'exit']) {
-  test('a parked parent leaves no waiter after ' + event, { timeout: 10000 }, async t => {
+for (const event of ['early release', 'release', 'abort', 'exit']) {
+  test('a contended parent leaves no waiter after ' + event, { timeout: 10000 }, async t => {
     build(workers, 'busy', '--js', null, true)
     const { run } = await import(pathToFileURL(file('busy.js')))
     const stop = new AbortController()
     const send = Worker.prototype.postMessage
     const { waitAsync, load } = Atomics
+    const listen = t.mock.method(AbortSignal.prototype, 'addEventListener')
+    const early = event === 'early release'
     let worker, exited, parked, locked = false
     // Force contention on the parent's first attempt after the spawn.
     t.mock.method(Worker.prototype, 'postMessage', function (...args) {
@@ -585,10 +587,19 @@ for (const event of ['release', 'abort', 'exit']) {
       return load(words, index)
     })
     t.mock.method(Atomics, 'waitAsync', (words, index, value) => {
+      // Release between the busy check and the real atomic comparison.
+      if (!parked && early) Atomics.store(words, index, 0)
       const pending = waitAsync(words, index, value)
       if (!parked) {
-        assert.equal(pending.async, true)
+        assert.equal(pending.async, !early)
         parked = { words, index, resumed: pending.value }
+        // Count only registrations for this wait, before the guest can retry.
+        const start = listen.mock.callCount()
+        queueMicrotask(() => {
+          parked.listeners = listen.mock.calls.slice(start)
+            .filter(call => call.arguments[0] === 'abort').length
+        })
+        if (early) return pending
         setImmediate(() => {
           if (event === 'abort') return stop.abort(new Error('cancelled'))
           if (event === 'exit') return worker.terminate()
@@ -600,14 +611,17 @@ for (const event of ['release', 'abort', 'exit']) {
     })
     const signal = event === 'abort' ? stop.signal : undefined
     const result = run({ wasm: bytes('busy'), maxWorkers: 1, signal })
-    if (event === 'release') assert.equal(await result, expected)
+    if (early || event === 'release') assert.equal(await result, expected)
     if (event === 'abort') await assert.rejects(result, e => e === stop.signal.reason)
     if (event === 'exit') await assert.rejects(result, /Worker exited early/)
     await exited
     assert.ok(parked)
-    if (event !== 'release') assert.equal(load(parked.words, parked.index), 1)
+    if (event === 'abort' || event === 'exit') {
+      assert.equal(load(parked.words, parked.index), 1)
+    }
     assert.equal(Atomics.notify(parked.words, parked.index), 0)
-    assert.equal(await parked.resumed, 'ok')
+    assert.equal(await parked.resumed, early ? 'not-equal' : 'ok')
+    assert.equal(parked.listeners, early ? 0 : 1)
   })
 }
 
