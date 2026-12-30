@@ -335,6 +335,10 @@ let join : ∀ {a : type 0} {x y : a} -> x = y -> ∀ {z : a} -> y = z -> x = z 
 - **By the type.** Chapter 12 has [the rules](../../.x/spec/12-kernel.md#composition).
   Functions, pairs, constructors and paths are composed part by part, and numbers do not
   change.
+- **On a face.** Substitution opens the tube first. If a side now holds
+  everywhere, its end gives the result. The type and the base need no
+  substitution in that case. [The kernel](kernel_paths.lyr) still checks
+  the type, the base, every side and their overlaps.
 - **Enumerations.** For `light` with just `on` and `off`, a box without sides gives its
   base even at a variable `x : light`. Substituting either constructor gives the same
   answer as composing its zero inputs. The

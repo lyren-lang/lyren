@@ -161,6 +161,15 @@ When opening both bodies, [`bind_both`](kernel_calls.lyr) saves the arena cursor
 
 ## Symbolic substitution
 
+A nested induction can apply a map to the result of its inverse. When both
+the induction and its argument have tag 51, [the arena](arena.lyr) keeps
+the last substitution result in a cell (98) owned by the outer term.
+The cell also names the environment and the round. A private pairing of
+dimensions can use the same slot for a successful comparison. Before
+replay, [the kernel](kernel.lyr) clears the slot on every induction and
+checks all three fields. A cache hit never supplies a typing judgment.
+See [the five motives in PRF.SUM.160–161](../../.x/tests/evidence/sums/copied_squares.lyr).
+
 When `substitution.rebind` renews a key, `kernel_uses.fresh_key` verifies the new usage: numerals/absent stay unchanged; names are looked up via `assigned` independently of [faces.lyr](faces.lyr) (first cell `25` with same key directly, call `32` binds lambda key only, unbound keeps key, never null; [usages.md](../../../tests/compiler/evidence/usages.md#symbolic-substitution)).
 
 [Argument bindings](faces.lyr) cache a lower bound on the keys in their list
