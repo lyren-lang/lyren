@@ -15,6 +15,34 @@ export function testClock({ build, bytes, file, lyr, readTasks }) {
       [[0, 3000000], [0, 3000000], [0, 1000000]])
   })
 
+  test('cancelled cleanup waits for new and pending timers before publication', () => {
+    // A synchronous poll loop cannot be interrupted by a JS timeout in its own process.
+    for (const workers of [false, true]) {
+      const name = workers ? 'workerCleanup' : 'cleanup'
+      build('tests/compiler/wasm/poll/cleanup_timer.lyr', name, '--js', null, workers)
+      const child = spawnSync(process.execPath, ['--input-type=module', '-', file(name)], {
+        input: `
+          import { readFileSync } from 'node:fs'
+          import { pathToFileURL } from 'node:url'
+          const base = process.argv[2]
+          const { run } = await import(pathToFileURL(base + '.js'))
+          const waits = []
+          const wasm = readFileSync(base + '.wasm')
+          const output = await run({ wasm, wait(s, ns) { waits.push([s, ns]) } })
+          console.log(JSON.stringify({ waits, output }))
+        `,
+        encoding: 'utf8', timeout: 10000,
+      })
+      assert.ifError(child.error)
+      assert.equal(child.status, 0, child.stderr)
+      assert.deepEqual(JSON.parse(child.stdout), {
+        waits: [[0, 1000000], [0, 2000000]],
+        output: 'log start\nlog awake\nlog closed 1\nlog first\n' +
+          'log pending\nlog resumed\nlog closed 2\nlog second\nvalue (3, 4)\n',
+      })
+    }
+  })
+
   async function checkTies(label, fixture, expected, deadlines) {
     const source = 'tests/compiler/wasm/poll/' + fixture
     const answer = spawnSync(lyr, ['exec', '--dialect', 'full', '--interpret', source],

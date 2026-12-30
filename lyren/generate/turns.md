@@ -250,7 +250,11 @@ remain, `loop_rest` saves `main`'s frame, schedules wakeup, and returns (`main`,
 machine](rest.files) for import-free `S`; [Promise
 imports](../../coda/graph/poll.md#promise-callbacks) (`resume_imports` in
 [poll_promises.lyr](poll_promises.lyr)) and Worker parents (`R`, even for [timers
-alone](poll_timer.lyr)) keep the checked machine. Direct file calls require `V` or `W`.
+alone](poll_timer.lyr)) keep the checked machine. Direct file calls and
+[cleanup timers](../../tests/compiler/wasm/poll/cleanup_timer.lyr) require
+the stacked `V` or `W` driver. A cancelled child drains its pending request
+inside `work_step`. Only the stacked driver can return to the host from
+that wait before the child returns to `tasks_alone` and `loop_rest`.
 
 ### Programs beside the tasks
 
