@@ -339,19 +339,30 @@ Even with 256 declarations the checker now locates the difference at
 input 1,029. Replacing `@ q` with `@ i` on just that last input checks
 and exports successfully.
 
-[The long prefix test](library.lyr) gives each side 32 or 128 usage parameters
-before the type parameter and 1,025 marked inputs. Substitution must
-reach the body of the right type within the usual call depth limit.
-Changing the last mark from the first parameter to the third now gives
+[The long prefix test](library.lyr) gives each side 32, 128 or 200 usage
+parameters before the type parameter and 1,025 marked inputs. Changing
+the last mark from the first parameter to the third gives
 `E38@816 At input 1058, expected @ i (input 3), found @ q (input 1).`
-With 96 more unused parameters the same difference is at input 1,154
-and the diagnostic starts at byte 1,636. The two binding positions stay
-the same in both cases.
+The two binding positions stay the same as the prefix grows.
 
-[Suite 20](replay.lyr) also sends both [128-parameter sources](marked.lyr)
-to the renderer. Checking the matching marks used to exhaust its 20 billion
-steps during replay. It must publish an empty diagnostics array for that
-source and the complete result mismatch for the other.
+| Usage parameters | Input at the difference | Byte offset of E38 |
+| --- | --- | --- |
+| 32 | 1,058 | 816 |
+| 128 | 1,154 | 1,636 |
+| 200 | 1,226 | 2,356 |
+
+[Suite 20](replay.lyr) also sends the [128- and 200-parameter pairs](marked.lyr)
+to the [renderer](../../../lyren/lsp/render.lyr). The matching 128-parameter
+source used to exhaust its 20 billion steps during replay. At 200 both
+tools ran out of stack checking the right type. The renderer must publish
+an empty diagnostics array for matching marks and the complete result
+mismatch for the other source.
+
+[Stack space](../../../lyren/.x/spec/s0/nested-calls.md#what-slack-answers)
+depends on both the frames waiting for a body and the largest frame in
+the program. Building the type of the result in a tail call reduces the
+first cost. Preparing lint titles before calling `lint_rows` reduces
+the second, even when the document has no lint findings.
 
 ### Nested function types
 
