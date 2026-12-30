@@ -88,6 +88,12 @@ for each lane. To check the other path, put the assembled `basics` and then
 and then `300 tight 7 0`. Each must match the program from its named module.
 The truncated `cut` must still fail in the disassembler.
 
+For [wrap.lyr](machine/wrap.lyr) itself, compare the text before assembly
+on the [four groups of tables](board/README.md). In a small control with
+exports `@add` and `@main` and a private function `@main2`, ask for `add`.
+Check that only the new `@main` is exported, the old definition and calls
+become `@its_main`, and `@main2` keeps its name.
+
 For a case outside a table, use `once` of [suite.lyr](suite.lyr) with a number
 or assign the case to a lane. Otherwise every lane answers it.
 
