@@ -147,3 +147,34 @@ To time Lyren alone, build each program with
 changing both names. Check the build log for `through Coda` before
 attributing a result to that backend. [The measurements](../containers.md#short-vecs)
 also compare text construction, search and filtering on the same host.
+
+## Finding a byte in a NEON mask
+
+The [AArch64 scan](../../../coda/graph/reduction.md#sixteen-bytes-in-a-vector)
+for one test moves both halves of a comparison mask to integer registers. The common
+no-match path tests their union. Only a hit needs a byte index.
+
+On Apple M2 Max, replay the same Full `reads` input to `optimize` with
+`wide bare lanes aarch64`, verify, lower with `aarch64_macos` and link
+with Apple clang 21. Compare the packed mask in e77a74bb33 with the two
+halves. Run in a private checkout without an existing `.work/reads.txt`.
+Include launch, file creation, four line scans, the word scan and removal.
+Check the two output lines on every run, followed by `value ()`.
+
+```text
+6000000 162620160
+8068390 34086650
+```
+
+After two warmup pairs, 25 pairs alternated which ran first. Elapsed
+times in milliseconds (minimum, median, maximum) went from
+537 / 580 / 690 to 493 / 539 / 803. Time fell in 16 pairs and cycles
+in all 25. The median paired changes were −6.3% time, −6.3% cycles and
+−1.2% instructions. The median peak footprint from `/usr/bin/time -l`
+was 68,600,264 bytes for both. The object shrank from 51,571 to 51,539
+bytes and both programs occupied 83,544 bytes.
+
+The [JSON Lines](../json_lines.md#unsigned-byte-scans-on-apple-silicon)
+control was noisy. Paired times varied from −9.4% for the standard
+input to +9.0% for 256-byte strings, with cycles changing by +0.4%
+and −1.2% respectively. These runs do not establish a JSON speedup.

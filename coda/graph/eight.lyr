@@ -45,29 +45,23 @@ let each_loop : bytes -> u32 -> u32 -> u32 :=
   | b found k -> match k with
     | _ when k = found -> 0
     | _ -> (
-      let row := cells.load4 b (seek.rows + 4 * k);
-      let h   := row % 65536;
-      let way := cells.load b (seek.ways + 2 * h);
-      let _   := seek.looks b h (row / 65536);
-      let _   := match cells.load b seek.loop_blocks = seek.eight_blocks with
-        | true  -> words b h way
+      let row    := cells.load4 b (seek.rows + 4 * k);
+      let h      := row % 65536;
+      let way    := cells.load b (seek.ways + 2 * h);
+      let _      := seek.looks b h (row / 65536);
+      let narrow := match cells.load b seek.loop_blocks = seek.eight_blocks with
+        | true  -> way
         | false -> (
           let _ := forget b;
           let _ := wide_start b way |> wide_turn b h way;
-          words b h (way + seek.eight_blocks)
+          way + seek.eight_blocks
         );
+      let _ := forget b;
+      let (ones, high) := start b h narrow;
+      let _ := turn b h narrow ones high;
       each_loop b found (k + 1)
     )
 
-// The four blocks with eight bytes a turn, from block way on.
-let words : bytes -> u32 -> u32 -> u32 :=
-  | b h way -> (
-    let _ := forget b;
-    let (ones, high) := start b h way;
-    turn b h way ones high
-  )
-
-// No value of the loop is known for the new i yet.
 let forget : bytes -> u32 :=
   | b -> cells.clear b moved (moved + 2 * cells.load b places.value_count)
 
@@ -307,13 +301,49 @@ let wide_turn : bytes -> u32 -> u32 -> u32 -> u32 :=
     let low := match turned with
       | 0 -> 0
       | _ -> pair b 85 x turned;
-    let some := each_mask b x low 0 0 |> single b 96;
-    let on   := number b 16 |> pair b 1 i;
-    let _    := choose b some (way + 1) on;
-    let _    := edge_alone b (way + 3);
-    let _    := put_cell b 0;
-    let to   := lowest b some |> pair b 1 i;
-    jump b h to
+    let mask := each_mask b x low 0 0;
+    // The two halves cost 20 more cells. Keep the compact index for
+    // larger test chains so a small module can still fit the scan.
+    let direct := match cells.load b seek.profile with
+      | 43 -> cells.load b seek.test_count = 1
+      | _  -> false;
+    let skip := match direct with
+      | true  -> first_byte b way mask i
+      | false -> (
+        let some := single b 96 mask;
+        let on   := number b 16 |> pair b 1 i;
+        let _    := choose b some (way + 1) on;
+        let _    := edge_alone b (way + 3);
+        let _    := put_cell b 0;
+        lowest b some
+      );
+    jump b h (pair b 1 i skip)
+  )
+
+// AArch64 can move the two i64 lanes to words and test their union before
+// doing any work to locate a match. Each byte is either zero or all ones.
+let first_byte : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b way mask i -> (
+    let left  := single b (73 + 256 * 3)  mask;
+    let right := single b (73 + 256 * 11) mask;
+    let bits  := pair b 265 left right;
+    let zero  := word b 0 0;
+    let none  := pair b 270 bits zero;
+    let on    := number b 16 |> pair b 1 i;
+    let _     := choose_alone b none (way + 3);
+    let _     := edge b (way + 1) on;
+    let _     := put_cell b 0;
+    // left + right * (left = 0) is the first nonzero half. Subtracting
+    // one flips every preceding byte and just bit zero of the first hit.
+    // Keep bit one of each flipped byte. Multiplying by repeated twos
+    // gives four times their count in the top byte, at most 28.
+    let high := pair b 270 left zero;
+    let half := single b 19 high |> pair b 259 right |> pair b 257 left;
+    let past := word b 1 0 |> pair b 258 half |> pair b 266 half;
+    let twos := repeated b 2;
+    let sums := pair b 259 (pair b 264 past twos) twos;
+    let more := word b 58 0 |> pair b 268 sums |> single b 274;
+    number b 8 |> pair b 3 high |> pair b 1 more
   )
 
 // All ones in each byte that leaves the loop. Only a signed comparison needs low.

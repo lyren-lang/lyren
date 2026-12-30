@@ -138,9 +138,10 @@ vector:     some = vbits.i8 (veq.i8 (load128(base + start + i), mark))
 last:       → ^1(i + lowest_bit(some))
 ```
 
-- `some` has one exact bit per byte. On x86-64, `< n` flips bit 7 of both sides and compares signed (`pcmpgtb`), and `vbits.i8` is `pmovmskb`: one SSE2 instruction each.
-- AArch64 compares unsigned bytes directly with `vlt_u.i8` (NEON `cmhi` with reversed operands). Gathering the high bits takes seven instructions. [Long JSON strings](../../.x/bench/json_lines.md#unsigned-byte-scans-on-apple-silicon) still gain. Wasm and untuned profiles keep `seek`.
-- `lowest_bit` needs no new instruction: `(some & -some) * 0x09af` has a different number in bits 12 to 15 for each of the 16 places, which picks half a byte of an `i64` literal.
+- On x86-64, `some` has one exact bit per byte. `< n` flips bit 7 of both sides and compares signed (`pcmpgtb`), and `vbits.i8` is `pmovmskb`: one SSE2 instruction each.
+- AArch64 compares unsigned bytes directly with `vlt_u.i8` (NEON `cmhi` with reversed operands). Wasm and untuned profiles keep `seek`.
+- For a single AArch64 test the [comparison mask](../../tests/compiler/coda/graph/modules/sought_bare_a64.coda) contains only zero and 255 bytes. The two `i64` lanes combined with OR suffice to continue when no byte matches. On a hit choose the first nonzero half `w`. If its first hit is at byte `k`, then `w ^ (w - 1)` has `k` bytes of 255 followed by 1 and zeros. Masking and multiplying by `0x0202020202020202` gives `4k` in the top byte with no carry. Shift right 58 and add eight for the second half. This costs 20 extra cells per loop. For multiple tests keep the compact index above so [small scans](../../tests/compiler/coda/graph/modules/sought_plain_a64.coda) still fit. See [line scans](../../.x/bench/std/README.md#finding-a-byte-in-a-neon-mask).
+- With a packed mask, `lowest_bit` needs no new instruction: `(some & -some) * 0x09af` has a different number in bits 12 to 15 for each of the 16 places, which picks half a byte of an `i64` literal.
 - The three tests of a JSON string take 27 instructions per 16 bytes, against 35 per 8. The test vectors stand [behind the function](../arch/x64/README.md#large-literals), so no turn makes them again. See the [times](../../.x/bench/json_lines.md#sixteen-bytes-at-a-time--30-december-2026).
 - Each loop adds about 300 cells. A tiny module can exceed the growth limit of a pass, answers `too large` and keeps the loop as it is.
 
