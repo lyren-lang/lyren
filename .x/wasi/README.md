@@ -19,7 +19,8 @@ in components of WASI 0.2 and 0.3. All have to read the same arguments and trap 
 places.
 
 [generated_copy.lyr](generated_copy.lyr) goes through the generator, binder and
-lifter directly. Its copy through a hard link must return 22 and a new file must
+lifter directly. Run it in fresh folders under Preview 1 and both component
+versions. Its copy through a hard link must return 22 and a new file must
 receive the original bytes.
 
 [command_tests.lyr](../command_tests.lyr) builds the programs of

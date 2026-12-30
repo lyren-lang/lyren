@@ -117,7 +117,7 @@ The module imports what it calls from
 | 22, `wasi3_folders` | `get_directories` |
 | 23 and 24, `wasi3_remove_file` and `wasi3_remove_folder` | `descriptor_unlink_file_at` and `descriptor_remove_directory_at` |
 | 25 to 27, `wasi3_rename`, `wasi3_link` and `wasi3_symlink` | `descriptor_rename_at`, `descriptor_link_at` and `descriptor_symlink_at` |
-| 28, `wasi3_stat` | `descriptor_stat_at` |
+| 28, `wasi3_filestat` | `descriptor_stat_at` or `descriptor_metadata_hash_at` |
 | 29, 31 and 40, `wasi3_entries`, `wasi3_next` and `wasi3_end` | `descriptor_read_directory`, `descriptor_next` and `descriptor_end` |
 | 30, `wasi3_readlink` | `descriptor_readlink_at` |
 | 32, `wasi3_desk` | None, as `wasi_desk` |
@@ -125,7 +125,10 @@ The module imports what it calls from
 | 41, `wasi3_page` | None. It gives the bytes from address 1,024 to 65,535, where the host leaves what a function gives |
 
 [wasi3_files.lyr](wasi3_files.lyr) has the rows. The program looks into these bytes itself, so
-the module needs no blocks for the records of WASI 0.3.
+the module needs no blocks for the records of WASI 0.3. For a copy, a final
+word of 1 selects the metadata hash instead of the stat record. Both take
+the same path and result address. The two halves at offsets 8 and 16 give
+the identity. The old six-word `wasi3_stat` still imports only `descriptor_stat_at`.
 
 ### Connections with WASI 0.3
 
