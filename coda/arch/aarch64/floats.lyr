@@ -5,6 +5,8 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
+let env.package.graph.homes
+
 let env.package.graph.cells
 
 let env.package.graph.words
@@ -40,6 +42,58 @@ let {pub} can_ask := false
 // Every kind of values has code here.
 let {pub} must_fit : bytes -> u32 :=
   | _ -> 0
+
+// A zero-extended word fills only the low 32 fraction bits of 2^52.
+// Subtracting that bias gives the exact unsigned value, including +0.
+// Match f64 subtraction (0x33), fbits and a plain i64 add (0x0101).
+// A shifted add has extra bits in its type and must keep its shift.
+let {pub} unbias : bytes -> u32 -> u32 -> u32 :=
+  | b at v -> match code.type b at with
+    | 51 when bias_bits b (cells.load b (at + 4)) -> (
+      let bits := constants.definition b v;
+      match bits with
+        | 0 -> 0
+        | _ when code.operation b bits = 55 -> (
+          let sum := constants.definition b (cells.load b (bits + 2));
+          match sum with
+            | 0 -> 0
+            | _ when cells.load b sum = 257 -> unbias_sum b at bits sum
+            | _                             -> 0
+        )
+        | _                                 -> 0
+    )
+    | _                                           -> 0
+
+let bias_bits : bytes -> u32 -> bool :=
+  | b v -> match constants.is_known b v with
+    | true  -> match constants.low b v with
+      | 0 -> constants.high b v = 1127219200
+      | _ -> false
+    | false -> false
+
+let unbias_sum : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at bits sum -> (
+    let x := cells.load b (sum + 2);
+    let y := cells.load b (sum + 4);
+    match true with
+      | _ when bias_bits b y -> unsigned_word b at bits x
+      | _ when bias_bits b x -> unsigned_word b at bits y
+      | _                    -> 0
+  )
+
+// zeros.lyr removed zext from the sum. Reject wider values, which
+// can change the exponent. Convert in place of the single-use fbits.
+// The input nibble 0 in the f64 subtraction now marks a copy. Keep
+// both operand slots so code.after and the value numbers stay valid.
+let unsigned_word : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at bits x -> match homes.type b x with
+    | 0 -> (
+      let _ := cells.store b bits (56 + 256 * 48);
+      let _ := cells.store b (bits + 2) x;
+      let _ := cells.store b at (47 + 256 * 48);
+      cells.store b (at + 4) (cells.load b (at + 2))
+    )
+    | _ -> 0
 
 let {pub} on_vectors : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at v to -> vectors.instruction b at v to
@@ -81,7 +135,9 @@ let compute : bytes -> words.floating -> u32 -> u32 -> u32 -> u32 :=
     let type := code.result_type b at % 2;
     match op with
       | words.fadd   -> arithmetic b encoder.float_add at type v to
-      | words.fsub   -> arithmetic b encoder.float_sub at type v to
+      | words.fsub   -> match code.input_type b at with
+        | 0 -> same b x v to
+        | _ -> arithmetic b encoder.float_sub at type v to
       | words.fmul   -> arithmetic b encoder.float_mul at type v to
       | words.fdiv   -> arithmetic b encoder.float_div at type v to
       | words.fsqrt  -> (

@@ -120,6 +120,13 @@ requires the product on the right. Both operations need the same width.
 
 [Floats](../../graph/floats.md) and [vectors](../../graph/vectors.md) live in `v` registers or [slots](../../machine/README.md#where-values-live) (2 words per vector; `f32` upper bits are unspecified). Values live across calls spill to slots (`v8`–`v15` are unused so C calls need no float callee-saves).
 
+- **Unsigned words as doubles**. A zero-extended word added to the bits
+  of `2^52` fills the low fraction bits. Reading the sum as an `f64` and
+  subtracting `2^52` gives the exact value, even for zero. When that
+  subtraction is the only reader of `fbits`, [floats.lyr](floats.lyr)
+  uses `ucvtf dD, wN`. Keep the arithmetic for a wider input, a shifted
+  addition or a different bias. See the
+  [near misses](../../../tests/compiler/coda/graph/modules/register_literals.coda).
 - **Comparisons with zero** use `fcmp sN, #0.0` or `fcmp dN, #0.0` for
   either sign of a literal zero. [floats.lyr](floats.lyr) uses the same
   flags for a branch and for a word result. With zero on the right the
