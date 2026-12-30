@@ -430,3 +430,46 @@ change in median peak footprint on the directory inputs. With 22,072
 identical 16-byte strings, a slash at the beginning took 36.7% less
 time, a slash at the end took 4.1% more, and all slashes took 6.1%
 more. Near the end a scalar search can stop after one byte.
+
+### Converting ASCII case eight bytes at a time
+
+On M2 Max, use the Full compiler at `1502d7d2a2` with the library at
+`a1242c6b99` before and after the packed conversion. In each process
+read the source, a NUL and the expected output with `gather_input`.
+Split once with `text.cut_ascii 0`. Compare the view of each result
+with the expected text and check the total number of matches.
+Use Python byte strings for the reference conversion.
+
+Run 300,000 conversions for a header (`Content-Transfer-Encoding`)
+or a short name (`From`), and 5,000 for the whole file
+`lyren/std/next/text/utf8.lyr` (8,798 bytes) or 1,024 copies of
+`AbCdEfGh`. For MIME, call `media.parse` 300,000 times and check
+`name` against the lowercased bytes before the semicolon. The long
+type is `application/vnd.openxmlformats-officedocument.wordprocessingml.document; charset=UTF-8`.
+For mixed case use
+`Application/Vnd.Openxmlformats-Officedocument.Wordprocessingml.Document; Charset=UTF-8`.
+
+Alternate 25 pairs after two warm-up pairs. Below are median process
+times in milliseconds, including input and verification, and median
+paired changes from a monotonic clock and `/usr/bin/time -l`.
+
+| Operation | Input | Before | After | Time | Cycles | Instructions |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| lower | Short | 13.23 | 13.62 | +2.1% | +4.3% | +5.8% |
+| upper | Short | 15.83 | 16.62 | +4.6% | +6.3% | +4.8% |
+| lower | Header | 21.54 | 15.89 | −26.3% | −31.8% | −27.6% |
+| upper | Header | 23.52 | 20.11 | −14.8% | −17.7% | −26.7% |
+| lower | Source | 75.70 | 42.28 | −44.3% | −46.6% | −50.6% |
+| upper | Source | 87.07 | 43.65 | −50.0% | −52.4% | −53.1% |
+| lower | Mixed letters | 74.98 | 37.89 | −49.7% | −52.5% | −53.8% |
+| upper | Mixed letters | 77.07 | 39.03 | −49.5% | −52.2% | −53.7% |
+| MIME | text/plain | 26.80 | 27.40 | +2.2% | +1.4% | +0.8% |
+| MIME | Long | 145.01 | 129.36 | −10.8% | −11.1% | −7.3% |
+| MIME | Mixed case | 153.76 | 142.50 | −7.3% | −7.5% | −7.8% |
+
+Unchanged 8 KiB of a single letter took about 62% less time in
+either direction. An already normalized header took about 2% more.
+Median peak footprint grew 16 KiB for upper and stayed flat for
+lower and MIME. Executable sizes held at 33,896 bytes for conversion
+and 50,408 for MIME. The AArch64 loop uses a 64-bit load and store,
+with masking and addition on eight independent bytes.

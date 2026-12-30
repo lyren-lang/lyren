@@ -107,20 +107,23 @@ let word : u8 -> u8 -> u8 -> u8 -> u8 -> u8 -> u8 -> u8 -> u64 :=
 let pack : u8 -> u8 -> u8 -> u8 -> u32 :=
   | a b c d -> (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))
 
-// Clear the case and high bits in each byte. Adding 63 and 37 sets bit 7
-// at 65 and 91 respectively, with no carry to the next byte. Their XOR
-// marks A..Z after folding. Exclude non-ASCII bytes before masking bit 5
-// of the difference. All other bits must match, including the high bit.
+// All bits outside the marked case positions must match.
 let same_word : u64 -> u64 -> bool :=
   | x y when x = y -> true
-  | x y -> (
-    let low     := x & 0x5f5f5f5f5f5f5f5f;
-    let start   := low + 0x3f3f3f3f3f3f3f3f;
-    let stop    := low + 0x2525252525252525;
-    let letters := (start ^ stop) & ~x & 0x8080808080808080;
-    match (x ^ y) & ~(letters >> 2) with
-      | 0 -> true
-      | _ -> false
+  | x y -> match (x ^ y) & ~(letters_of x) with
+    | 0 -> true
+    | _ -> false
+
+// Clear the case and high bits in each byte. Adding 63 and 37 sets bit 7
+// at 65 and 91 respectively, with no carry to the next byte. Their XOR
+// marks A..Z after folding. Exclude bytes with bit 7 set in the input,
+// then move each remaining mark to the ASCII case bit.
+let letters_of : u64 -> u64 :=
+  | x -> (
+    let low   := x & 0x5f5f5f5f5f5f5f5f;
+    let start := low + 0x3f3f3f3f3f3f3f3f;
+    let stop  := low + 0x2525252525252525;
+    ((start ^ stop) & ~x & 0x8080808080808080) >> 2
   )
 
 // Only letters can match by flipping bit 5. The range check keeps [ and { distinct.
@@ -139,12 +142,36 @@ let turn_case : u8 -> str -> string :=
   | low text -> (
     let data := str.bytes text;
     let len  := slice.len data;
-    let at   := first_in 0 low data;
+    let at   := changing 0 low data;
     match at with
       | n when n = len -> "${text}"
       | 0              -> convert_from 0  len low data text ""
       | _              -> convert_from at len low data text "${between 0 at text}"
   )
+
+// Use the same 32-byte threshold as write_runs for unchanged spans.
+// Inside a block the first changing byte is always a character boundary.
+let changing : u32 -> u8 -> bytes -> u32 :=
+  | at low data when at < slice.len data -> (
+    match slice.len data - at with
+      | n when n < 32 -> first_in at low data
+      | n             -> skip_words n at low data[at..slice.len data]
+  )
+  | at _ _ -> at
+
+let skip_words : u32 -> u32 -> u8 -> bytes -> u32 :=
+  | n at low data when 7 < n ∧ 7 < slice.len data -> (
+    let x := word data[0] data[1] data[2] data[3] data[4] data[5] data[6] data[7];
+    match flips low x with
+      | 0 -> skip_words (n - 8) (at + 8) low data[8..slice.len data]
+      | _ -> at + first_in 0 low data
+  )
+  | _ at low data -> at + first_in 0 low data
+
+// When low is A, change capital letters only. Otherwise change small ones.
+let flips : u8 -> u64 -> u64 :=
+  | 65 x -> (letters_of x & ~x)
+  | _ x  -> (letters_of x & x)
 
 let first_in : u32 -> u8 -> bytes -> u32 :=
   | at low data when at < slice.len data -> (
@@ -172,7 +199,7 @@ let write_runs :
     string / state s :=
   | left at low made buf data text when 0 < left ∧ at < slice.len data -> (
     let len  := slice.len data;
-    let next := first_in at low data;
+    let next := changing at low data;
     match next with
       | n when (n = len) ∨ (32 ≤ n - at) ->
         write_runs (left - 1) n low "${made}${between at n text}" buf data text
@@ -181,7 +208,7 @@ let write_runs :
           | true  -> utf8_cut 3 (at + 256) data
           | false -> len;
         let out := stop - at;
-        fill_case out at low data buf 0;
+        fill_words out low data[at..len] buf;
         write_runs (left - 1) stop low "${made}${chunk_of out buf}" buf data text
       )
   )
@@ -196,6 +223,26 @@ let utf8_cut : u32 -> u32 -> bytes -> u32 :=
       | _   -> pos
   )
   | _ pos _ -> pos
+
+// A word may split a character inside the chunk. Only ASCII bytes change.
+// Extract bytes from two 32-bit halves so scatter can form one store.
+let fill_words : u32 -> u8 -> bytes -> mut {s} (slice u8) -> () / state s :=
+  | rem low data buf when 7 < rem ∧ 7 < slice.len data ∧ 7 < slice.len buf -> (
+    let x := word data[0] data[1] data[2] data[3] data[4] data[5] data[6] data[7];
+    let y := x ^ flips low x;
+    let a := u32 (y & 4294967295);
+    let b := u32 (y >> 32);
+    buf[0] := u8 (a & 255);
+    buf[1] := u8 ((a >> 8) & 255);
+    buf[2] := u8 ((a >> 16) & 255);
+    buf[3] := u8 (a >> 24);
+    buf[4] := u8 (b & 255);
+    buf[5] := u8 ((b >> 8) & 255);
+    buf[6] := u8 ((b >> 16) & 255);
+    buf[7] := u8 (b >> 24);
+    fill_words (rem - 8) low data[8..slice.len data] (mut buf[8..slice.len buf])
+  )
+  | rem low data buf -> fill_case rem 0 low data buf 0
 
 let fill_case :
   u32 -> u32 -> u8 -> bytes -> mut {s} (slice u8) -> u32 -> () / state s :=
