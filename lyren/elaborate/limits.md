@@ -21,6 +21,14 @@ What stops the [checker](README.md) with a limit, and what a check costs.
 | `questions` | 1,024 open in a declaration, with those of the declarations checked within it. Each call of a generic function that may give a task what a type parameter or an effect letter stands for asks the end of the declaration whether that may cross, see [crossing.lyr](crossing.lyr) |
 | `proofs` | The [limits of the prover](../prove/README.md#limits) on the steps of a declaration and of all searches of a unit. A place left open by them where no check at run time can stand in for the proof, see [asking.lyr](asking.lyr) |
 
+The prover also leaves questions open when the reader cannot describe a
+declaration. A [write to part of a pair](../../tests/soundness/numbers/refined_pair_part.lyr)
+can change a value the reader took to be steady. An
+[equation of function types](../../tests/soundness/types/equation_as_a_contradiction.lyr)
+can say that two types are one where conversion tells them apart. In either
+case the reader withholds that declaration from search. A missing proof
+there says nothing about the budget left for the next declaration.
+
 The entry file and the [modules it imports](../build/next.md#modules-and-files)
 share these limits. Each constructor counts as a declaration alongside its
 sum. For example, a record, a sum with three constructors and two functions
