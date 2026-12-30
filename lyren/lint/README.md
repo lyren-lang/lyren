@@ -16,7 +16,12 @@ segment below it and a missing source.
 ## Write a rule
 
 `lyr run tabs` builds the rule for the build host, Darwin arm64 or Linux
-x86-64, with the packaged compiler. Then it runs the program on every text
+x86-64, with the packaged compiler. The [usual dialect selection](../build/next.md#dialects)
+applies to the rule file. For example, [this Full rule](../build/tests/rules/full/tabs.lyr)
+uses buffered input and remembers which field is in progress across reads.
+The driver recompiles the rule and its imports before checking clean file keys.
+
+The task runs the program on every text
 file that Git tracks or would add, in the order of `git ls-files` and with the
 contents of the working tree. So a new file counts before `git add`. One that a
 `.gitignore` names does not count, and neither do links, submodules and binary
