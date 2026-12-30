@@ -54,6 +54,8 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [wilson.lyr](wilson.lyr) | primes.lyr, pigeonhole.lyr, fermat.lyr | `n + 1` is a prime if and only if it divides `n! + 1`, for `n` from 1 on (Wilson) |
 | [rsa.lyr](rsa.lyr) | chinese.lyr, fermat.lyr | For two different primes p and q, each e without a common factor with `(p - 1) * (q - 1)` has a d so that the powers e and d modulo `p * q` undo each other (RSA), and both sides of a key exchange get one key (Diffie and Hellman) |
 | [blind.lyr](blind.lyr) | rsa.lyr | The owner of a message sends the signer the message times the power e of some r, and takes r out of the signature with an inverse of r. The result is the signature of the message (blind signature of Chaum), and what the signer saw fits each other message with an inverse as well. Without a hash, the signatures of two messages give one of their product |
+| [products.lyr](products.lyr) | sets.lyr, powers.lyr | Products of numbers over a set below n. Two maps that take the members of two sets to each other give the same product, and numbers with the same remainders give products with the same remainder |
+| [totient.lyr](totient.lyr) | rsa.lyr, products.lyr | If a has no common factor with n, then the power totient n of a is 1 modulo n (Euler), and so the power `k * totient n + 1` of a message without a common factor is the message again (RSA for any modulus). The totient counts the numbers below n with an inverse, which are those without a common factor with n. Conversely, a number whose power totient n is 1 has no common factor with n |
 | [orders.lyr](orders.lyr) | powers.lyr | If two powers of a number are 1 modulo p, then so is one for a common divisor of both. lucas.lyr, roots.lyr and schnorr.lyr share this |
 | [lucas.lyr](lucas.lyr) | primes.lyr, chinese.lyr, orders.lyr | `n + 1` is a prime if some power n of a is 1 modulo `n + 1`, but no power `n / q` for a prime q that divides n (Lucas). So k squarings decide for `2 ^ (k + 1) + 1` (Pépin), and 65537 is a prime |
 | [roots.lyr](roots.lyr) | primes.lyr, fermat.lyr, orders.lyr | For each prime `n + 1` there is an a as lucas.lyr asks for (primitive root), since a polynomial has no more roots modulo a prime than its degree says |
@@ -172,6 +174,11 @@ fails, the log shows the first line of the reply of the checker below its name.
   n. For each other message w with an inverse, `blind` builds a factor with d that gives
   the same blinded message. So the blinded message alone does not tell m from w. No
   counterpart in Mathlib was found.
+- **Euler's theorem.** totient.lyr counts the numbers below n with an inverse modulo n,
+  as `(ZMod n)ˣ` does, and proves that these are the numbers that `Nat.totient` counts.
+  The remainders of the numbers library are opaque, so a value like `totient 10 = 4`
+  needs a proof and is not computed. The product of products.lyr multiplies v for a
+  member and 1 otherwise, like `kept` in wilson.lyr with flags of sets.lyr.
 - **Hash trees.** merkle.lyr has no probabilities either. It makes a collision, which is
   two inputs with one hash, out of each false proof. That collisions are hard to find is
   an assumption and no part of the statements. A hash of an entry that is also the hash
