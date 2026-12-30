@@ -31,7 +31,18 @@ Write the element type when reserving before the first insertion.
 
 ```text
 $ cat guests.lyr
-let env.std.(cmp.(by, texts, words), vec, vec.(found, gap))
+let env.core.(
+  mem.(arena, mut, ref),
+  num.(u32),
+  text.(string),
+)
+
+let env.std.(
+  cmp.(by, texts, words),
+  io.(println),
+  vec,
+  vec.(found, gap),
+)
 
 let r     := arena 100000
 
@@ -43,17 +54,17 @@ let guest := (
 let main :=
   | () -> (
     let xs := mut (vec.empty_in r ());
-    let _ := vec.push (guest (name := "Mio", age := 31)) xs;
-    let _ := vec.push (guest (name := "Ada", age := 17)) xs;
-    let _ := vec.push (guest (name := "Leo", age := 19)) xs;
-    let _ := vec.push (guest (name := "Eve", age := 31)) xs;
+    let _  := vec.push (guest (name := "Mio", age := 31)) xs;
+    let _  := vec.push (guest (name := "Ada", age := 17)) xs;
+    let _  := vec.push (guest (name := "Leo", age := 19)) xs;
+    let _  := vec.push (guest (name := "Eve", age := 31)) xs;
     vec.retain (| (g : ref guest) -> 17 < g.age) xs;
     vec.sort by_name xs;
     vec.sort by_age  xs;
-    log (vec.look named "in:" xs);
+    println (vec.look named "in:" xs);
     match vec.search by_age (guest (name := "Kim", age := 25)) xs with
-      | found n -> log "Kim is as old as the guest behind the first ${n}"
-      | gap n   -> log "Kim belongs behind the first ${n}"
+      | found n -> println "Kim is as old as the guest behind the first ${n}"
+      | gap n   -> println "Kim belongs behind the first ${n}"
   )
 
 let named : string -> ref guest -> string :=
@@ -62,7 +73,7 @@ let named : string -> ref guest -> string :=
 let by_name := texts |> by (| (g : ref guest) -> string.view g.name)
 
 let by_age  := words |> by (| (g : ref guest) -> g.age)
-$ lyr exec guests.lyr
+$ lyr exec --dialect full --interpret guests.lyr
 in: Leo Eve Mio
 Kim belongs behind the first 1
 value ()
