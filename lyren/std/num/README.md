@@ -59,7 +59,10 @@ sets, `and a` keeps what both have and `count` gives the size.
 No function fails. `checked_shl` of `arithmetic` is the shift that refuses
 a count of 32 or more.
 
-[Shifts and rotations](shifts/shifts.lyr) use the full dialect. A guard
+[Word operations](shifts/shifts.lyr) in the full dialect supply shifts,
+rotations, width, leading zeros and both reversals. Width tests the upper
+half at each step, down to two bits. Bit reversal reads each byte in
+reverse and exchanges its position with the opposite byte. A guard
 limits each shift to a count below 32. A rotation takes the count modulo
 32 as a `u5`. Negating it in the same type gives the distance the other way.
 
