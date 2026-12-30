@@ -1,0 +1,169 @@
+// The functions behind integers of more than 1024 bits, see tall_ints.lyr. They read and
+// write numbers of n words of 64 bits at addresses, the lowest word first.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let tall_emit_parts : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let _ := match host_is_needed o rt_tall_text with
+      | true  -> tall_emit_text b e o f
+      | false -> 0;
+    let _ := match host_is_needed o rt_tall_int with
+      | true  -> tall_emit_int b e o f
+      | false -> 0;
+    let _ := match host_is_needed o rt_tall_sum with
+      | true  -> tall_emit_sum b e o f
+      | false -> 0;
+    let _ := match host_is_needed o rt_tall_product with
+      | true  -> tall_emit_product b e o f
+      | false -> 0;
+    match host_is_needed o rt_tall_order with
+      | true  -> tall_emit_order b e o f
+      | false -> 0
+  )
+
+// rt_tall_text(from, n, signed) -> text: the decimal digits, by way of an `int`.
+let tall_emit_text : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let from  := exact_begin e f "iii" "i";
+    let size  := exact_do e f op_shl (from + 1) (exact_n e f 3);
+    let whole := exact_do e f op_add size (exact_n e f 8);
+    let k     := emit_rt_call_n e f req_rt_class (ir_vlist_push e f whole 0) 1 1 0;
+    let block := emit_rt_call_n e f req_rt_alloc (ir_vlist_push e f k     0) 1 1 0;
+    let made  := ir_new_block e f 0 0 0;
+    let full  := ir_new_block e f 0 0 0;
+    let _     := host_when e f block made full;
+    let _     := ir_enter_block f full;
+    let _     := emit_rt_call_n e f rt_exact_full 0 0 0 0;
+    let _     := ir_end_trap f;
+    let _     := ir_enter_block f made;
+    let _     := emit_store32 e f block k 0;
+    let args  := exact_four e f block from (from + 1) (from + 2);
+    let word  := emit_rt_call_n e f rt_tall_int args 4 1 0;
+    let text  := emit_rt_call_n e f rt_exact_text (ir_vlist_push e f word 0) 1 1 0;
+    let large := ir_new_block e f 0 0 0;
+    let done  := ir_new_block e f 0 0 0;
+    let _     := host_when e f (exact_is_small e f word) done large;
+    let _     := ir_enter_block f large;
+    let _     := emit_rt_call_n e f rt_exact_back (ir_vlist_push e f word 0) 1 0 0;
+    let _     := ir_end_jump f done 0 0;
+    let _     := ir_enter_block f done;
+    let _     := host_return e f text;
+    exact_add b e o f rt_tall_text
+  )
+
+// rt_tall_int(block, from, n, signed) -> w: the `int`, which takes the block or gives it
+// back.
+let tall_emit_int : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let block := exact_begin e f "iiii" "l";
+    let from  := block + 1;
+    let size  := exact_do e f op_shl (block + 2) (exact_n e f 3);
+    let last  := exact_do e f op_sub (exact_do e f op_add from size) (exact_n e f 8);
+    let top   := emit_load64 e f last 0;
+    let below := exact_do e f op_and (block + 3) (exact_is_below e f top);
+    let one   := emit_unary e f op_extend_u below 0;
+    let mask  := exact_do e f op_sub (exact_l e f 0) one;
+    let onto  := exact_do e f op_add block (exact_n e f 8);
+    let first := exact_list e f (exact_n e f 0) one;
+    let (turn, body, done, i) := exact_turns e f "il" first;
+    let _      := host_when e f (exact_do e f op_lt_u i size) body done;
+    let _      := ir_enter_block f body;
+    let word   := emit_load64 e f (exact_do e f op_add from i) 0;
+    let turned := exact_do e f op_xor word mask;
+    let sum    := exact_do e f op_add turned (i + 1);
+    let carry  := emit_unary e f op_extend_u (exact_do e f op_lt_u sum turned) 0;
+    let _      := emit_store64 e f (exact_do e f op_add onto i) sum 0;
+    let next   := exact_do e f op_add i (exact_n e f 8);
+    let _      := ir_end_jump f turn (exact_list e f next carry) 2;
+    let _      := ir_enter_block f done;
+    let two    := exact_do e f op_shl (block + 2) (exact_n e f 1);
+    let _      := exact_end_close e f block two below;
+    exact_add b e o f rt_tall_int
+  )
+
+// rt_tall_sum(to, a, c, n, mask) -> (): a + c, or a - c with a mask of ones.
+let tall_emit_sum : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let to    := exact_begin e f "iiiil" "";
+    let size  := exact_do e f op_shl (to + 3) (exact_n e f 3);
+    let one   := exact_do e f op_and (to + 4) (exact_l e f 1);
+    let first := exact_list e f (exact_n e f 0) one;
+    let (turn, body, done, i) := exact_turns e f "il" first;
+    let _    := host_when e f (exact_do e f op_lt_u i size) body done;
+    let _    := ir_enter_block f body;
+    let a    := emit_load64 e f (exact_do e f op_add (to + 1) i) 0;
+    let c    := emit_load64 e f (exact_do e f op_add (to + 2) i) 0;
+    let half := exact_do e f op_add a (exact_do e f op_xor c (to + 4));
+    let sum  := exact_do e f op_add half (i + 1);
+    let over := exact_do e f op_or (exact_do e f op_lt_u half a)
+      (exact_do e f op_lt_u sum half);
+    let _    := emit_store64 e f (exact_do e f op_add to i) sum 0;
+    let next := exact_do e f op_add i (exact_n e f 8);
+    let _    := ir_end_jump f turn
+      (exact_list e f next (emit_unary e f op_extend_u over 0)) 2;
+    let _ := ir_enter_block f done;
+    let _ := ir_end_return f 0 0;
+    exact_add b e o f rt_tall_sum
+  )
+
+// rt_tall_product(to, a, c, n) -> (): the lowest n words of a product, by digits of 32 bits.
+// `to` is neither operand.
+let tall_emit_product : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let to    := exact_begin e f "iiii" "";
+    let size  := exact_do e f op_shl (to + 3) (exact_n e f 3);
+    let _     := emit_fill e f to (exact_n e f 0) size 0;
+    let first := ir_vlist_push e f (exact_n e f 0) 0;
+    let (outer, row, done, i) := exact_turns e f "i" first;
+    let _     := host_when e f (exact_do e f op_lt_u i size) row done;
+    let _     := ir_enter_block f row;
+    let digit := emit_load32 e f (exact_do e f op_add (to + 1) i) 0;
+    let by    := emit_unary e f op_extend_u digit 0;
+    let start := exact_list e f (exact_n e f 0) (exact_l e f 0);
+    let (inner, cell, end, j) := exact_turns e f "il" start;
+    let k     := exact_do e f op_add i j;
+    let _     := host_when e f (exact_do e f op_lt_u k size) cell end;
+    let _     := ir_enter_block f cell;
+    let other := emit_load32 e f (exact_do e f op_add (to + 2) j) 0;
+    let onto  := exact_do e f op_add to k;
+    let had   := emit_unary e f op_extend_u (emit_load32 e f onto 0) 0;
+    let part  := exact_do e f op_mul by (emit_unary e f op_extend_u other 0);
+    let sum   := exact_do e f op_add (exact_do e f op_add part had) (j + 1);
+    let _     := emit_store32 e f onto (emit_unary e f op_wrap sum 0) 0;
+    let next  := exact_do e f op_add   j   (exact_n e f 4);
+    let carry := exact_do e f op_shr_u sum (exact_l e f 32);
+    let _     := ir_end_jump f inner (exact_list e f next carry) 2;
+    let _     := ir_enter_block f end;
+    let more  := exact_do e f op_add i (exact_n e f 4);
+    let _     := ir_end_jump f outer (ir_vlist_push e f more 0) 1;
+    let _     := ir_enter_block f done;
+    let _     := ir_end_return f 0 0;
+    exact_add b e o f rt_tall_product
+  )
+
+// rt_tall_order(a, c, n, high) -> -1, 0 or 1, where `high` turns a bit of both top words.
+let tall_emit_order : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let a    := exact_begin e f "iiil" "i";
+    let size := exact_do e f op_shl (a + 2) (exact_n e f 3);
+    let (turn, body, done, i) := exact_turns e f "il" (exact_list e f size (a + 3));
+    let _     := host_when e f i body done;
+    let _     := ir_enter_block f body;
+    let j     := exact_do e f op_sub i (exact_n e f 8);
+    let x     := emit_load64 e f (exact_do e f op_add a j) 0;
+    let y     := emit_load64 e f (exact_do e f op_add (a + 1) j) 0;
+    let left  := exact_do e f op_xor x (i + 1);
+    let right := exact_do e f op_xor y (i + 1);
+    let other := ir_new_block e f 0 0 0;
+    let next  := exact_list e f j (exact_l e f 0);
+    let _     := ir_end_test e f (exact_do e f op_eq x y) turn next 2 other 0 0;
+    let _     := ir_enter_block f other;
+    let less  := exact_do e f op_lt_u left right;
+    let twice := exact_do e f op_shl less (exact_n e f 1);
+    let _     := host_return e f (exact_do e f op_sub (exact_n e f 1) twice);
+    let _     := ir_enter_block f done;
+    let _     := host_return e f (exact_n e f 0);
+    exact_add b e o f rt_tall_order
+  )

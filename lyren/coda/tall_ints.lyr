@@ -1,0 +1,298 @@
+// Integers of more than 1024 bits, as `u2000`: a place in the frame, by the design of
+// chapter 15. When the image is read, each such type becomes an `array u64 n` that keeps
+// its form in the word an array does not use. So a value is the address of its words, the
+// lowest first, and calls, records, loops and copies treat it as that array.
+//
+// An operation reads its operands where they are and writes a slot of its own. The bits
+// of the top word above the width are zeros or copies of the sign, as in wide_ints.lyr.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, put)
+
+let rt_tall_sum     := 156
+
+let rt_tall_product := 157
+
+let rt_tall_order   := 158
+
+let rt_tall_int     := 159
+
+let rt_tall_text    := 160
+
+let tall_part_name : u32 -> bytes :=
+  | id -> match id with
+    | 156 -> "rt_tall_sum"
+    | 157 -> "rt_tall_product"
+    | 158 -> "rt_tall_order"
+    | 159 -> "rt_tall_int"
+    | _   -> "rt_tall_text"
+
+// Whether a program has such types, which then need frames. The type of a word is made for
+// the first one.
+let tall_types : bytes -> u32 -> u32 -> u32 -> bool :=
+  | e t last word -> match t < last with
+    | false -> 0 < word
+    | true  -> match tall_width (integer_form e t) with
+      | 0               -> tall_types e (t + 16) last word
+      | _ when word = 0 -> tall_types e t last (new_scalar e type_u64 0 0)
+      | w -> (
+        let form := integer_form e t;
+        let _    := store_word e t type_array;
+        let _    := store_word e (t + 4) word;
+        let _    := store_word e (t + 8) ((w + 63) / 64);
+        let _    := store_word e (t + 12) form;
+        tall_types e (t + 16) last word
+      )
+
+let tall_width : u32 -> u32 :=
+  | form -> match form < integer_exact with
+    | false -> 0
+    | true  -> match 1024 < form % integer_signed with
+      | true  -> form % integer_signed
+      | false -> 0
+
+let is_tall : bytes -> u32 -> bool :=
+  | e t -> match type_kind e t = type_array with
+    | false -> false
+    | true  -> 0 < type_effects e t
+
+// Whether two arrays have one length, and one form if they are such numbers.
+let same_extent : bytes -> u32 -> u32 -> bool :=
+  | e left right -> match index_of e left = index_of e right with
+    | false -> false
+    | true  -> type_effects e left = type_effects e right
+
+let lower_tall_arith :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f left right ty op at -> (
+    let n := index_of e ty;
+    let x := lower_wide b e f left  1 at;
+    let y := lower_wide b e f right 1 at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let to   := tall_slot e f ty at;
+        let args := command_pair e f to (ir_vlist_at f x);
+        let _    := ir_vlist_push e f (ir_vlist_at f y) at;
+        let _    := ir_vlist_push e f (emit_const32 e f n at) at;
+        let _    := match op with
+          | 3 -> tall_sum e f args 0 at
+          | 4 -> tall_sum e f args 4294967295 at
+          | 5 -> emit_rt_call_n e f rt_tall_product args 4 0 at
+          | _ -> tall_each e f op to (ir_vlist_at f x) (ir_vlist_at f y) n at;
+        let _ := tall_normalize e f to ty at;
+        ir_vlist_one e f to at
+      )
+  )
+
+let tall_slot : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f ty at -> fr_alloc_slot e f (8 * index_of e ty) 8 at
+
+// A difference adds the complement and one.
+let tall_sum : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f args mask at -> (
+    let _ := ir_vlist_push e f (emit_const64 e f mask mask at) at;
+    emit_rt_call_n e f rt_tall_sum args 5 0 at
+  )
+
+let tall_each :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f op to x y n at -> (
+    let first := ir_vlist_push e f (emit_const32 e f 0 at) at;
+    let (turn, body, done, i) := exact_turns e f "i" first;
+    let _    := host_when e f (exact_do e f op_lt_u i (exact_n e f (8 * n))) body done;
+    let _    := ir_enter_block f body;
+    let a    := emit_load64 e f (exact_do e f op_add x i) at;
+    let c    := emit_load64 e f (exact_do e f op_add y i) at;
+    let _    := emit_store64 e f (exact_do e f op_add to i) (exact_do e f op a c) at;
+    let next := exact_do e f op_add i (exact_n e f 8);
+    let _    := ir_end_jump f turn (ir_vlist_push e f next at) 1;
+    ir_enter_block f done
+  )
+
+// Bring the bits above the width back to zeros or to copies of the sign.
+let tall_normalize : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f to ty at -> match type_effects e ty % 64 with
+    | 0    -> 0
+    | some -> (
+      let last := exact_do e f op_add to (exact_n e f (8 * index_of e ty - 8));
+      let by   := exact_l e f (64 - some);
+      let up   := exact_do e f op_shl (emit_load64 e f last at) by;
+      let op   := match tall_signed e ty with
+        | true  -> op_shr_s
+        | false -> op_shr_u;
+      emit_store64 e f last (exact_do e f op up by) at
+    )
+
+let tall_signed : bytes -> u32 -> bool :=
+  | e t -> integer_signed < type_effects e t
+
+let lower_tall_complement :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node ty at -> (
+    let x := lower_wide b e f node 1 at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let to    := tall_slot e f ty at;
+        let first := ir_vlist_push e f (emit_const32 e f 0 at) at;
+        let ones  := emit_const64 e f 4294967295 4294967295 at;
+        let end   := exact_n e f (8 * index_of e ty);
+        let from  := ir_vlist_at f x;
+        let (turn, body, done, i) := exact_turns e f "i" first;
+        let _      := host_when e f (exact_do e f op_lt_u i end) body done;
+        let _      := ir_enter_block f body;
+        let word   := emit_load64 e f (exact_do e f op_add from i) at;
+        let turned := exact_do e f op_xor word ones;
+        let _      := emit_store64 e f (exact_do e f op_add to i) turned at;
+        let next   := exact_do e f op_add i (exact_n e f 8);
+        let _      := ir_end_jump f turn (ir_vlist_push e f next at) 1;
+        let _      := ir_enter_block f done;
+        let _      := tall_normalize e f to ty at;
+        ir_vlist_one e f to at
+      )
+  )
+
+// Compare with the modes of lower_order, and 4 for equal ones.
+let lower_tall_compare :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f left right ty mode at -> (
+    let x := lower_wide b e f left  1 at;
+    let y := lower_wide b e f right 1 at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let order := tall_order e f (ir_vlist_at f x) (ir_vlist_at f y) ty at;
+        let zero  := emit_const32 e f 0 at;
+        match mode with
+          | 4 -> ir_vlist_one e f (emit_binary e f op_eq order zero at) at
+          | _ -> lower_word_order e f order zero op_lt_s mode at
+      )
+  )
+
+// The number at x against the one at y: -1, 0 or 1. The sign bit of the top word turns, so
+// that a negative number is the lower one.
+let tall_order : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f x y ty at -> (
+    let args := command_pair e f x y;
+    let _    := ir_vlist_push e f (emit_const32 e f (index_of e ty) at) at;
+    let high := match tall_signed e ty with
+      | true  -> 2147483648
+      | false -> 0;
+    let _ := ir_vlist_push e f (emit_const64 e f 0 high at) at;
+    emit_rt_call_n e f rt_tall_order args 4 1 at
+  )
+
+let tall_test_numeral :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f head ty vstart at -> (
+    let (vs, _) := lower_tall_numeral b e f head ty at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let x     := ir_vlist_at f vstart;
+        let order := tall_order e f x (ir_vlist_at f vs) ty at;
+        (emit_binary e f op_eq order (emit_const32 e f 0 at) at, 1)
+      )
+  )
+
+// The slot takes the digits of the numeral, since the value may become a place that a
+// program writes. The rest of the slot repeats the sign.
+let lower_tall_numeral : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node ty at -> (
+    let n      := index_of e ty;
+    let number := unsigned_number b node;
+    let start  := node_start b number;
+    let stop   := node_end   b number;
+    // A character has four bits at most.
+    let count  := fewer (2 * n) ((stop - start) / 8 + 1);
+    let halves := ir_vlist_start f;
+    let _      := wide_zeros e f count at;
+    let ok     := match numeral_base b start stop with
+      | 10   -> wide_digits b f start stop 10 halves count
+      | base -> wide_digits b f (start + 2) stop base halves count;
+    let below := match node_kind b node = tree_prefix with
+      | false -> false
+      | true  -> 0 < exact_length f halves count;
+    match true with
+      | _ when opposite ok               -> (unsupported e missing_expression at, 0)
+      | _ when opposite (ir_goes_on e f) -> (0, 0)
+      | _ -> (
+        let _ := match below with
+          | true  -> wide_negate f halves 0 count 1
+          | false -> 0;
+        let to   := tall_slot e f ty at;
+        let fill := match below with
+          | true  -> 255
+          | false -> 0;
+        let size := emit_const32 e f (8 * n) at;
+        let _    := emit_fill e f to (emit_const32 e f fill at) size at;
+        let _    := tall_digits e f to halves count at;
+        ir_vlist_one e f to at
+      )
+  )
+
+// The room of the start data is counted for numerals of 19 characters and more, see
+// exact_note_numeral. A shorter one has 3 digits at most.
+let tall_digits : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f to halves count at -> match count < 4 with
+    | true  -> tall_store_short e f to halves 0 count at
+    | false -> (
+      let buf  := alloc (4 * count);
+      let _    := tall_bytes f halves buf 0 count;
+      let from := data_intern_bytes e f buf 0 (4 * count) at;
+      let size := emit_const32 e f (4 * count) at;
+      emit_copy e f to (emit_const32 e f from at) size at
+    )
+
+let tall_store_short : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f to halves i count at -> match i < count with
+    | false -> 0
+    | true  -> (
+      let half := emit_const32 e f (ir_vlist_at f (halves + i)) at;
+      let _ := emit_store32 e f (exact_do e f op_add to (exact_n e f (4 * i))) half at;
+      tall_store_short e f to halves (i + 1) count at
+    )
+
+let tall_bytes : bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | f halves buf i count -> match i < count with
+    | false -> 0
+    | true  -> (
+      let _ := store_word buf (4 * i) (ir_vlist_at f (halves + i));
+      tall_bytes f halves buf (i + 1) count
+    )
+
+let lower_tall_hole : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node ty at -> (
+    let x := lower_wide b e f node 1 at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let shown := tall_shown e f (ir_vlist_at f x) ty at;
+        let _     := text_push_made e f shown at;
+        text_parts e f shown at
+      )
+  )
+
+let coda_print_tall : bytes -> bytes -> bool -> u32 -> u32 -> u32 -> u32 :=
+  | e f to_err t word at -> (
+    let shown := tall_shown e f (ir_vlist_at f word) t at;
+    let _     := text_parts e f shown at |> coda_print_plain e f to_err at;
+    word + 1
+  )
+
+let tall_shown : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f from ty at -> (
+    let _    := text_need      f 512;
+    let _    := text_need      f 16384;
+    let _    := text_take_room f at;
+    let _    := exact_needs_heap f;
+    let args := command_pair e f from (emit_const32 e f (index_of e ty) at);
+    let _    := ir_vlist_push e f (tall_sign_flag e f ty at) at;
+    emit_rt_call_n e f rt_tall_text args 3 1 at
+  )
+
+let tall_sign_flag : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f ty at -> match tall_signed e ty with
+    | true  -> emit_const32 e f 1 at
+    | false -> emit_const32 e f 0 at
