@@ -238,6 +238,28 @@ A *worker* ([workers.lyr](workers.lyr)) clones stack, state, and non-zero memory
 - **Short conditional branches:** Uses 2-byte displacement when a function has no late NaN repairs and an edge has ≤ 3 moves (≤ 4 steps with a cycle × 24 B + 13 B units + 7 B room + 5 B jump = 121 ≤ 127 B); otherwise 4-byte.
 - **Loop-header tail duplication:** On a back-edge with no moves or room changes to a pure two-way `switch` header (≤ 1 fused comparison, ≤ 8 unspotted literals, no fuel charges), repeats the test inline when exit moves + NaN repairs ≤ 8.
 
+## Short branches
+
+A jump or a conditional branch backwards takes two bytes if it reaches its target. One
+forward to a block has to choose before that block has a place. So the lowerer writes a
+function with more than one block [twice](shorts.lyr), as the lowerers for riscv64 do with
+[theirs](../../machine/README.md#branches). The first time it keeps where the blocks stand.
+The second time a branch forward takes two bytes, instead of five or six, if the first
+time shows that the block is near enough.
+
+That is safe because no instruction is longer the second time, so two places are never
+further apart. A branch backwards can only get shorter then. A choice by distance that does
+not hold for this takes its longest form while measuring: a jump to a handler of [units](#units)
+goes through the jump of an earlier branch only the second time, since a jump that was near
+the first time can be far from another one the second time. The first time also leaves no
+row in the table of debts, no address for a linker and no call waiting for a function. The
+byte of a short branch is checked when its target gets a place, so a mistake here ends the
+lowerer with `unsupported size` and writes no wrong jump.
+
+The distance is counted from what stood before the branch in its own block, so it is off
+only by what got shorter between the branch and its target. Branches forward to other places,
+such as those around moves, to the stubs of traps and to the repairs of NaNs, keep their form.
+
 ## Measurements
 
 Best of 31 runs on a shared VM comparing [compact Linux lowerer](../../../lyren/compiler/backends/native/README.md#compact-linux-programs) vs Coda + passes (identical output bytes):
@@ -306,6 +328,7 @@ Variant lists: [x64_linux.files](../../targets/x64_linux.files), [x64_windows.fi
 | [bursts.lyr](bursts.lyr) | The code for them |
 | [lower.lyr](lower.lyr) | The functions: their blocks, calls and edges |
 | [handover.lyr](handover.lyr) | The values that a call or a return passes, and those that a function takes |
+| [shorts.lyr](shorts.lyr) | The [short form](#short-branches) of a branch forward to a block |
 | [ranges.lyr](ranges.lyr) | The routines that copy and fill a range of the memory |
 | [streams.lyr](streams.lyr) | The buffers for input and output, and what sends bytes and stops. As long as the buffer has a next byte or room for one, no call is needed, see [actions.lyr](actions.lyr) |
 | [linux.lyr](linux.lyr) | What Linux has to know about the processor, and the handler for faults |
