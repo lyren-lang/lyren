@@ -5,7 +5,7 @@ See the [workspace protocol](../../lyren/lint/README.md) for the input/output of
 ```bash
 set -eo pipefail
 lyr=$(cat .work/boot-path)
-l7_warn0() { printf 'L7@667:1 File exceeds 666 physical lines\tSplit the file by responsibility. Blank lines and comments count.\n\0'; }
+l7_warn0() { printf '?L7@667:1 File exceeds 666 physical lines\tSplit the file by responsibility. Blank lines and comments count.\n\0'; }
 l8_warn()  { printf 'L8@%s Code exceeds 88 columns\tBreak the expression at an argument boundary.\n' "$1"; }
 l8_warn0() { l8_warn "$1"; printf '\0'; }
 l9_warn()  { printf 'L9@%s:1 Function above its first caller\tMove it below %s, which calls it first.\n' "$1" "$2"; }
@@ -14,7 +14,7 @@ l9_warn0() { l9_warn "$1" "$2"; printf '\0'; }
 
 ## Standalone line rule (`L7`)
 
-[lines.lyr](lines.lyr) compares the exempt archive name on the fly (previously stopped after 28,792 files) and shares message literals (previously stopped after 7,251 reports). Only the exact archive path is exempt:
+[lines.lyr](lines.lyr) compares the exempt archive name on the fly (previously stopped after 28,792 files) and shares message literals (previously stopped after 7,251 reports). The exact archive path, README.md and the [listed extensions](../../lyren/lint/README.md#file-length-in-this-repository) are exempt. At 667 lines the rule emits `?L7` and at 1,001 it emits only `!L7`.
 
 ```bash
 book=lyren/.x/book/language-design.html

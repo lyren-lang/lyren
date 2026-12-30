@@ -287,7 +287,7 @@ let line_rule : u32 -> u32 -> u32 :=
     let first := "\"lint\",  action := lint)";
     let lines := "\"lines\", action := lint_rule \".x/lint/lines.lyr\")";
     let _     := save root (replace named first lines);
-    let found := checked_status (dir, lyr_request driver dir "\trun\tlines", 1);
+    let found := checked_status (dir, lyr_request driver dir "\trun\tlines", 0);
     let title := "app/main.lyr:667:1  warning[L7] File exceeds 666 physical lines";
     let _     := expect_text found title;
     let _     := expect_text found "= help: Split the file by responsibility.";
@@ -308,25 +308,58 @@ let line_feeds : bytes -> u32 -> bytes :=
 // the note, because the others are ignored, binary and exempt.
 let tracked_rule : u32 -> u32 -> u32 :=
   | driver work -> (
-    let dir  := fixture_copy work "tracked files";
-    let book := append (literal "\t") (under dir "lyren/.x/book");
-    let _    := system_call "mkdir\t-p\t" (append (under dir ".x/lint") book);
-    let rule := file (literal ".x/lint/lines.lyr");
-    let _    := save (under dir ".x/lint/lines.lyr") rule;
-    let _    := declare_rule dir ".x/lint/lines.lyr";
-    let long := blank_lines 667;
-    let fits := blank_lines 666;
-    let note := under dir "long note.md";
-    let _    := save note long;
-    let _    := save (under dir "short.md") fits;
-    let _    := save (under dir "picture") (append long (literal "\x00"));
-    let _    := save (under dir "lyren/.x/book/language-design.html") long;
-    let _    := save (under dir "ignored.md") long;
-    let _    := track dir "ignored.md\n";
-    let _    := one_finding (run_tabs driver dir 1) "long note.md:667:1  warning[L7]";
-    let _    := save note fits;
-    let _    := run_tabs driver dir 0;
+    let dir    := fixture_copy work "tracked files";
+    let book   := append (literal "\t") (under dir "lyren/.x/book");
+    let _      := system_call "mkdir\t-p\t" (append (under dir ".x/lint") book);
+    let rule   := file (literal ".x/lint/lines.lyr");
+    let _      := save (under dir ".x/lint/lines.lyr") rule;
+    let _      := declare_rule dir ".x/lint/lines.lyr";
+    let long   := blank_lines 667;
+    let fits   := blank_lines 666;
+    let note   := under dir "long note.md";
+    let _      := save note long;
+    let _      := save (under dir "short.md") fits;
+    let _      := save (under dir "picture") (append long (literal "\x00"));
+    let _      := save (under dir "lyren/.x/book/language-design.html") long;
+    let _      := save (under dir "ignored.md") long;
+    let _      := track dir "ignored.md\n";
+    let _      := one_finding (run_tabs driver dir 0) "long note.md:667:1  warning[L7]";
+    let _      := one_finding (run_tabs driver dir 0) "long note.md:667:1";
+    let source := under dir ".x/lint/lines.lyr";
+    let extra  := "count.\\nL20@1:1 Another finding\\n";
+    let _      := save source (replace rule "count.\\n" extra);
+    let _      := expect_text (run_tabs driver dir 1) "warning[L20]";
+    let _      := save source (replace rule "count.\\n" "count.\\nbad\\n");
+    let _      := expect_text (run_tabs driver dir 1) "Invalid lint report";
+    let _      := save source rule;
+    let _      := mixed_lines driver dir note;
+    let _      := save note fits;
+    let _      := run_tabs driver dir 0;
     changed_files driver dir (long, fits)
+  )
+
+// A blocking file before or after a warning wins, also with a warm cache.
+let mixed_lines : u32 -> u32 -> u32 -> u32 :=
+  | driver dir note -> (
+    let other := under dir "!first.md";
+    let _     := save other (blank_lines 1001);
+    let _     := line_order (run_tabs driver dir 1) "error[L7]" "warning[L7]";
+    let _     := save other (blank_lines 1000);
+    let _     := save note  (blank_lines 1001);
+    let _     := line_order (run_tabs driver dir 1) "warning[L7]" "error[L7]";
+    let json  := lyr_request driver dir "\t--ai\trun\ttabs";
+    let found := checked_status (dir, json, 1);
+    let _     := expect_text found "\"severity\":\"warning\",\"code\":\"L7\"";
+    let _     := expect_text found "\"severity\":\"error\",\"code\":\"L7\"";
+    save other (blank_lines 666)
+  )
+
+let line_order : u32 -> bytes -> bytes -> u32 :=
+  | found first last -> (
+    let _ := expect_text found ":1001:1  error[L7] File exceeds 1000 physical lines";
+    let _ := expect_text found ":667:1  warning[L7]";
+    let b := buffer found;
+    ensure (offset b first 0 < offset b last 0) "L7 findings out of order.\n"
   )
 
 let blank_lines : u32 -> u32 :=
@@ -348,14 +381,14 @@ let changed_files : u32 -> u32 -> (u32, u32) -> u32 :=
   | driver dir (long, fits) -> (
     let short := under dir "short.md";
     let _     := save short long;
-    let _     := one_finding (run_tabs driver dir 1) "short.md:667:1";
+    let _     := one_finding (run_tabs driver dir 0) "short.md:667:1";
     let _     := save short fits;
     let _     := run_tabs driver dir 0;
     let _     := object_key driver dir (long, fits);
     let _     := system_call "rm\t" short;
     let _     := save (under dir "added.md") long;
     let _     := git dir "add\tadded.md";
-    one_finding (run_tabs driver dir 1) "added.md:667:1"
+    one_finding (run_tabs driver dir 0) "added.md:667:1"
   )
 
 // The key of an unchanged file holds its object, so nobody opens the file.
@@ -370,9 +403,9 @@ let object_key : u32 -> u32 -> (u32, u32) -> u32 :=
     let keys  := rule_stamp dir;
     let rest  := slice keys 9 (length keys);
     let _     := save (stamp_path dir) (cat (slice keys 0 8) (literal "x") rest);
-    let _     := one_finding (run_tabs driver dir 1) "short.md:667:1";
+    let _     := one_finding (run_tabs driver dir 0) "short.md:667:1";
     let _     := system_call "rm\t-r\t" (under dir ".work");
-    let _     := one_finding (run_tabs driver dir 1) "short.md:667:1";
+    let _     := one_finding (run_tabs driver dir 0) "short.md:667:1";
     let _     := save short fits;
     git dir "update-index\t--no-assume-unchanged\tshort.md"
   )

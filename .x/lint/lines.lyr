@@ -1,88 +1,112 @@
-// Lyren owner rule #310: a file has at most 666 physical lines. Every LF
-// ends a line, also in CRLF, and blank lines and comments count. A
-// nonempty tail without LF is one more line. So the first byte after the
-// 666th LF starts the excess. Report it once, at its first column.
+// Lyren owner rule #310. Each LF ends a line, including in CRLF. A nonempty
+// suffix counts once. Read through the error threshold before reporting so
+// a file has at most one finding.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(read, write)
-let env.s0.mem.(bytes, get, size)
+let env.s0.mem.(alloc, bytes, get, put, size)
 
-let limit := 666
+let goal  := 666
 
-// The workspace copies this rule by itself. Allocate literals once
-// for the stream and keep the message out of the byte counter.
+let limit := 1000
+
+// Allocate the path window, names and messages just once for the stream.
+let names   := new (bytes, bytes, bytes, [bytes])
+
 let message := new (bytes, bytes, bytes, bytes)
 
 let main : u32 -> u32 :=
   | _ -> (
-    let archive := "lyren/.x/book/language-design.html";
+    let archive  := "lyren/.x/book/language-design.html";
+    let suffixes := [".files", ".txt", ".json", ".jsonl", ".csv", ".tsv"];
+    let paths    := names (alloc 9, archive, "README.md", suffixes);
     let hint := "Split the file by responsibility. Blank lines and comments count.\n";
     let text := message ("L7@", ":1 File exceeds ", " physical lines\t", hint);
-    files archive text (next 0)
+    files paths text (next 0)
   )
 
-// Each file comes as its path, NUL, its bytes and NUL. Answer it with its
-// findings and NUL.
-let files : bytes -> message -> u32 -> u32 :=
-  | archive text x -> match x with
+// Each file comes as a path, NUL, its text and NUL.
+let files : names -> message -> u32 -> u32 :=
+  | paths text x -> match x with
     | 0 -> 0
     | _ -> (
-      let allowance := read_limit archive x 0;
-      let _         := match count (next 0) allowance with
-        | false -> 0
-        | true  -> (
-          let _ := excess text;
-          skip (next 0)
-        );
+      let names (tail, archive, readme, suffixes) := paths;
+      let (length, book) := read_name tail archive x 0 0;
+      let _ := match true with
+        | _ when book -> skip (next 0)
+        | _ when length = size readme -> match ends_with tail length readme 0 with
+          | true  -> skip (next 0)
+          | false -> check_file tail length suffixes text
+        | _                           -> check_file tail length suffixes text;
       let _ := write 0;
-      files archive text (next 0)
+      files paths text (next 0)
     )
 
-// The next byte of the input, or 0 behind its end.
+// Retain the last nine bytes of the final component, even for long paths.
+// A mismatch puts the archive cursor past its end permanently.
+let read_name : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, bool) :=
+  | tail archive x i length -> match x with
+    | 0 -> (length, i = size archive)
+    | _ -> (
+      let cursor := match true with
+        | _ when size archive < i + 1 -> size archive + 1
+        | _ when x = get (archive, i) -> i + 1
+        | _                           -> size archive + 1;
+      let _ := put (tail, length % size tail, x);
+      let n := match x with
+        | 47 -> 0
+        | _  -> length + 1;
+      read_name tail archive (next 0) cursor n
+    )
+
+let ends_with : bytes -> u32 -> bytes -> u32 -> bool :=
+  | tail n suffix i -> match true with
+    | _ when n < size suffix -> false
+    | _ when i = size suffix -> true
+    | _ when get (tail, (n - size suffix + i) % size tail) = get (suffix, i) ->
+      ends_with tail n suffix (i + 1)
+    | _                                                                      -> false
+
+let check_file : bytes -> u32 -> [bytes] -> message -> u32 :=
+  | tail n suffixes text -> match suffixes with
+    | [] -> match excess_byte (next 0) goal with
+      | 0     -> 0
+      | first -> match excess_byte first (limit - goal) with
+        | 0 -> excess text 63 goal
+        | _ -> (
+          let _ := excess text 33 limit;
+          skip (next 0)
+        )
+    | [suffix, ..rest] -> match ends_with tail n suffix 0 with
+      | true  -> skip (next 0)
+      | false -> check_file tail n rest text
+
 let next : u32 -> u32 :=
-  | _ -> (
-    let x := read 0;
-    match x with
-      | 4294967295 -> 0
-      | _          -> x
-  )
+  | _ -> match read 0 with
+    | 4294967295 -> 0
+    | x          -> x
 
-// Compare as the path arrives. A mismatch makes the rest immaterial,
-// including any extension after the complete archive name.
-let read_limit : bytes -> u32 -> u32 -> u32 :=
-  | archive x i -> match x with
-    | 0 when i = size archive -> 4294967295
-    | 0 -> limit
-    | _ when i < size archive -> match get (archive, i) = x with
-      | true  -> read_limit archive (next 0) (i + 1)
-      | false -> ordinary ()
-    | _                       -> ordinary ()
-
-let ordinary : () -> u32 :=
-  | () -> (
-    let _ := skip (next 0);
-    limit
-  )
-
-// On excess the first byte of the extra line is already consumed.
-let count : u32 -> u32 -> bool :=
+// Return the first byte beyond the allowance, including a blank line's LF.
+// Reuse it as the first byte of the next interval.
+let excess_byte : u32 -> u32 -> u32 :=
   | x left -> match x with
-    | 0               -> false
-    | _ when left = 0 -> true
-    | 10              -> count (next 0) (left - 1)
-    | _               -> count (next 0) left
+    | 0               -> 0
+    | _ when left = 0 -> x
+    | 10              -> excess_byte (next 0) (left - 1)
+    | _               -> excess_byte (next 0) left
 
 let skip : u32 -> u32 :=
   | 0 -> 0
   | _ -> skip (next 0)
 
-let excess : message -> u32 :=
-  | text -> (
+let excess : message -> u32 -> u32 -> u32 :=
+  | text mark threshold -> (
     let message (code, title, lines, hint) := text;
+    let _ := write mark;
     let _ := emit code;
-    let _ := emit (limit + 1);
+    let _ := emit (threshold + 1);
     let _ := emit title;
-    let _ := emit limit;
+    let _ := emit threshold;
     let _ := emit lines;
     emit hint
   )

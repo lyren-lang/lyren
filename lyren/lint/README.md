@@ -32,7 +32,7 @@ zero byte, its contents and another zero byte. The program answers on stdout,
 in the same order. For each file it writes the findings, one line each, and a
 zero byte. The [grouping threshold](../build/lint_groups.lyr) can fall inside
 a path. The rule still receives the complete name. L7 compares the archive
-name as it arrives. L8 keeps the last four bytes and L9 also keeps enough of
+name as it arrives and keeps the last nine bytes of the final component. L8 keeps the last four bytes and L9 also keeps enough of
 the start to match the longest configured prefix.
 
 ~~~
@@ -43,8 +43,12 @@ Write `L`, a code of up to four digits, `@`, the line, `:`, the column,
 a space and a title, then optionally a TAB and a hint. Lines and columns
 are positive and count bytes from one. Codes L1 through L6 belong to the
 built-in linter. A title holds 1 to 120 printable ASCII bytes and a hint
-1 to 200. The task fails when any file has a finding, as with the
-built-in linter.
+1 to 200. By default a finding displays as a warning and fails the task.
+A repository rule may prefix its own code with `?` for a nonblocking
+warning or `!` for a blocking error. For example, `?L7@667:1 Long file`
+reports a warning with code L7. The prefix does not appear in the displayed
+code. The strongest finding determines the outcome, even across files or
+groups. Malformed reports and tool failures still fail the task.
 
 A rule can [import](../build/packages.md#one-file) from the members of the
 workspace. [tabs.lyr](../build/tests/rules/tabs.lyr) reports every TAB byte. One
@@ -84,9 +88,10 @@ and names the file too. Up to 200 findings per file are shown.
 
 ## Cache
 
-A clean task writes a stamp, `.work/lint.HASH.key`, with an entry for each file
+Only a task with no findings writes a stamp, `.work/lint.HASH.key`, with an entry for each file
 that Git takes for unchanged: the mode, the object and the path. HASH names the
-rule path. The stamp starts with the identity of lyr, the program and what starts
+rule path. A run with warnings leaves the previous stamp in place, so files
+that gave warnings are checked again. The stamp starts with the identity of lyr, the program and what starts
 it. So an edited rule checks every file again, and a warm task does not open an
 unchanged file. A file that differs from its object is checked each time, and so is
 every file outside a checkout. A failed task publishes nothing. The built-in linter
@@ -186,14 +191,12 @@ A repository adds its own checks as [lint rules](#repository-lint-rules).
 
 ### File length in this repository
 
-The built-in linter sets no line limit. The repository's
-[rule](../../.x/lint/lines.lyr) currently fails `lint_file_length` at the
-first byte of line 667, except for the design book archive. Each LF ends
-one line, including in CRLF. Count blank lines, comments and a final
-nonempty suffix without LF. An empty file has zero lines.
+The built-in linter sets no line limit. In this repository
+[`lint_file_length`](../../.x/lint/lines.lyr) counts each LF as the end
+of one line, including in CRLF. Blank lines, comments and a final nonempty
+suffix without LF count. An empty file has zero lines.
 
-**Approved replacement** ([#5320](https://github.com/ubugeeei-prod/lyren/issues/5320)).
-Keep the same counting rule. Classify by the complete, case-sensitive
+Classify by the complete, case-sensitive
 final path component. Exempt `README.md` at any depth, file lists and data
 with suffix `.files`, `.txt`, `.json`, `.jsonl`, `.csv` or `.tsv`, and the
 existing archive by exact path. Other Markdown and source files follow
@@ -206,14 +209,10 @@ file. In particular, `table.json.lyr` and `README.md.lyr` count as source.
 | 667–1,000 | Warning at 667, column 1 | Pass |
 | 1,001 or more | Error at 1,001, column 1 | Fail |
 
-A warning must be visible in a successful check. Preserve failure for
-malformed reports, tool failures and every other blocking finding, even
-in a group with warnings. A cached check must replay warnings or recheck
-those files. Switch the rule, runner, [boundary tests](../../tests/compiler/tooling/layout.lyr),
-[task tests](../build/tests/rules.lyr) and contributor instructions together.
-Cover 666, 667, 1,000 and 1,001 lines with LF, CRLF and an unterminated
-last line. Include a warning and an error in both orders and repeat the
-check with a warm cache. Until then the current rule above remains in force.
+The [boundary tests](../../tests/compiler/tooling/lines.lyr) cover both
+thresholds, CRLF, an unterminated last line and exact name matching. The
+[task tests](../build/tests/rules.lyr) check the warning on a repeated run
+and the effect of a blocking finding before or after a warning.
 
 ### File order in this repository
 

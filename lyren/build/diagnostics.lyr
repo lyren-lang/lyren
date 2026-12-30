@@ -35,11 +35,11 @@ let render : bytes -> u32 -> u32 -> u32 :=
   | b path end -> match path with
     | 0 -> plain b message_base (trimmed b (end - message_base))
     | _ when get (b, message_base) = 1  ->
-      lint_rows b (message_base + 1) (row (source_base, 1)) 0
+      lint_rows b (message_base + 1) (row (source_base, 1)) 0 true
     | _ when get (b, message_base) = 2  ->
       next_rows b (message_base + 1) (row (source_base, 1)) source_base
     | _ when get (b, message_base) = 76 ->
-      lint_rows b message_base (row (source_base, 1)) 0
+      lint_rows b message_base (row (source_base, 1)) 0 false
     | _ -> (
       // Native tools report the code directly and terminate it with LF.
       // Packed CLI errors can also carry a leading "Byte " label.
@@ -87,27 +87,49 @@ let trimmed : bytes -> u32 -> u32 :=
       | 32 -> trimmed b (n - 1)
       | _  -> n
 
-// Sorted warnings can resume from the previous row, including on CRLF.
-// Index the source if a rule reports an earlier line. Check each record
-// before writing it.
-let lint_rows : bytes -> u32 -> row -> u32 -> u32 :=
-  | b i previous count -> (
-    let end  := word b 9;
-    let next := record_end b i end;
+// A repository rule may prefix its own finding with ? for an advisory or
+// ! for an error. A complete, validated report of advisories alone ends in
+// NUL for the driver. Invalid and truncated reports always block the task.
+let lint_rows : bytes -> u32 -> row -> u32 -> bool -> u32 :=
+  | b i previous count soft -> (
+    let end := word b 9;
     match i with
-      | _ when i = end     -> 0
+      | _ when i = end     -> match count with
+        | 0           -> 0
+        | _ when soft -> write 0
+        | _           -> 0
       | _ when count = 200 -> truncated (get (b, 0))
-      | _ when next = 0    -> invalid_report b
       | _ -> (
-        let (r, line, col) := lint_record b i end;
-        let row (_, last) := previous;
-        let current := match true with
-          | _ when line < last           -> indexed_row b (source_end b) line
-          | _ when word b line_index = 0 -> line_at (b, previous, source_end b, line)
-          | _                            -> indexed_row b (source_end b) line;
-        let start := by_line r col current;
-        lint_rows b next (row (start, line)) (count + 1)
+        let mark := get (b, i);
+        let code := match mark with
+          | 63 -> i + 1
+          | 33 -> i + 1
+          | _  -> i;
+        let next := match code = end with
+          | true  -> 0
+          | false -> record_end b code end;
+        let advisory := match mark with
+          | 63 -> soft
+          | _  -> false;
+        match true with
+          | _ when next = 0 -> invalid_report b
+          | _ when i = code -> lint_row b code previous count false next
+          | _ when builtin_code (number b (code + 1) 0) -> invalid_report b
+          | _ -> lint_row b code previous count advisory next
       )
+  )
+
+// Sorted rows can resume from the previous line, including on CRLF.
+let lint_row : bytes -> u32 -> row -> u32 -> bool -> u32 -> u32 :=
+  | b code previous count soft next -> (
+    let (r, line, col) := lint_record b code (word b 9);
+    let row (_, last) := previous;
+    let current := match true with
+      | _ when line < last           -> indexed_row b (source_end b) line
+      | _ when word b line_index = 0 -> line_at (b, previous, source_end b, line)
+      | _                            -> indexed_row b (source_end b) line;
+    let start := by_line r col current;
+    lint_rows b next (row (start, line)) (count + 1) soft
   )
 
 // A record is L, a code of up to four digits, @, the line, a colon and the
@@ -421,6 +443,7 @@ let json_code : record -> u32 :=
 // that a tool stopped, not that the source is wrong.
 let severity : record -> bytes :=
   | (record (b, i, _)) -> match get (b, i) with
+    | 76 when get (b, i - 1) = 33 -> "error"
     | 76 -> "warning"
     | 78 -> match number b (i + 1) 0 with
       | 31 -> "warning"

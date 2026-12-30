@@ -24,7 +24,7 @@ let name_group := new (linter, (u32, u32), bytes, bytes)
 // The names of about a hundred files.
 let name_bytes := 4096
 
-// Return zero without findings. A group that failed has its reason in its
+// A group that failed has its reason in its
 // messages and ends the task. A single group needs no lane.
 let check_inputs : linter -> lint_inputs -> turns -> u32 :=
   | program inputs shared -> (
@@ -184,7 +184,7 @@ let count_zeros : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _               -> count_zeros b (at + 1) end (count + 1)
   )
 
-// Show the findings in a complete answer and count the files that have some. The
+// Show the findings in a complete answer and retain the strongest result. The
 // files stand in the input of the run from byte `place` on.
 let show_answer : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | root fd place answer count -> match count with
@@ -204,9 +204,16 @@ let show_findings : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
             let (path, source) := answered_file root input place;
             show_report path source (slice answer at end)
           );
-        show_findings root input (last + 1) answer (end + 1) (errors + found)
+        show_findings root input (last + 1) answer (end + 1) (lint_result errors found)
       )
   )
+
+// Keep the strongest result across files, runs and groups. Zero is clean,
+// one is advisory only, and two is blocking.
+let lint_result : u32 -> u32 -> u32 :=
+  | left right -> match left < right with
+    | true  -> right
+    | false -> left
 
 let path_stop : u32 -> u32 -> u32 :=
   | input place -> zero_in input place (length input)
@@ -224,7 +231,7 @@ let lint_texts : linter -> bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ when i = end -> errors
     | _ -> (
       let found := lint_source program (load_word rows i) (load_word rows (i + 4));
-      lint_texts program rows (i + 8) end (errors + found)
+      lint_texts program rows (i + 8) end (lint_result errors found)
     )
 
 let open_names : linter -> u32 -> u32 -> u32 -> u32 -> name_group :=
@@ -238,7 +245,7 @@ let open_names : linter -> u32 -> u32 -> u32 -> u32 -> name_group :=
   )
 
 // Check the files whose names stand in the part from i up to end, as many in one
-// run as fit, and count those with findings.
+// run as fit, and retain the strongest result.
 let check_names : name_group -> u32 -> u32 -> u32 -> u32 :=
   | group i end errors -> match i with
     | _ when i = end -> errors
@@ -249,7 +256,7 @@ let check_names : name_group -> u32 -> u32 -> u32 -> u32 :=
         | 0 -> 0
         | _ -> check_run group fd i next count;
       let _ := io_result (host_close fd);
-      check_names group next end (errors + found)
+      check_names group next end (lint_result errors found)
     )
 
 // What became of a file: a run has no room for its text, or the file is gone, no
@@ -374,20 +381,23 @@ let groups_with_findings : bytes -> u32 -> u32 -> u32 :=
       let last := count - 1;
       match load_word results (last * result_size) with
         | 1 -> groups_with_findings results last found
-        | _ -> groups_with_findings results last (found + 1)
+        | 4 -> groups_with_findings results last (lint_result found 1)
+        | _ -> 2
     )
 
 let group_ended : u32 -> bool :=
   | code -> match code with
     | 1 -> true
     | 3 -> true
+    | 4 -> true
     | _ -> false
 
-// The status is 64 for findings.
+// The supervisor records status 64 as blocking and 65 as advisory.
 let check_group : file_groups -> u32 -> u32 -> u32 :=
   | (file_groups (program, inputs, _)) i end ->
     match check_part program inputs i end with
       | 0 -> 0
+      | 1 -> process_exit 65
       | _ -> process_exit 64
 
 // A trap or spent fuel spoils the answer for all files of a run. Then each half

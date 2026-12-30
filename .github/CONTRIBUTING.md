@@ -262,10 +262,9 @@ bindings that merely pass a result along.
 
 - Aim for **666 physical lines** per source file. Split by responsibility.
   Keep the spacing and examples that make code readable. Count blank lines,
-  comments and an unterminated final line. Follow the
-  [current check and approved transition](../lyren/lint/README.md#file-length-in-this-repository)
-  for [#5320](https://github.com/ubugeeei-prod/lyren/issues/5320).
-  Until the change lands, the existing 666-line check still blocks CI.
+  comments and an unterminated final line. The [line rule](../lyren/lint/README.md#file-length-in-this-repository)
+  warns at 667 lines and blocks CI at 1,001. It exempts README.md, file
+  lists, the listed data formats and the design book archive.
 - Order each file [from top to bottom](#read-a-file-from-top-to-bottom). Keep
   local bindings and initialization in dependency order.
 - Leave one blank line between top-level `let` declarations. Imports on
