@@ -72,6 +72,13 @@ direct imports attach to their import line (`app/greeting.lyr:3:17  error[N30] E
 string, found u32`), missing modules report `N31`, and uncomputed `comptime` values
 remain `lyr check`-only.
 
+A source `textDocument/didSave` rechecks other open S0 and full documents
+that may import that file, including through another module. The check uses
+the saved dependencies and the importer's current buffer and version. A
+changed diagnostic list is published even when the importer has no new edits.
+A configuration save clears this tracking with the dialect cache. The next
+open or accepted change checks the document under its new configuration.
+
 ## Sources in the full dialect
 
 Syntax errors report missing nodes (zero-width at preceding token end) and bad tokens
@@ -216,4 +223,4 @@ to `2^31`, tested by `lyr test //editor:magnitude_spec`).
   `B`/`C`/`D`/`L`/`S`/`T`/`U`/`W`/`Y` -> `lsp_names`, `N`/untyped `H`/`A` -> `lsp_types`
   via [typed.lyr](native/typed.lyr); reuses diagnostic tree image except `Y`, [native
   host](native/README.md#resource-and-failure-behavior)); `22` clear dialect cache after
-  `.config.lyr` save.
+  `.config.lyr` save, `30` refresh [importers](#imports) after a source save.

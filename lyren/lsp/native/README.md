@@ -135,7 +135,7 @@ Operation 27 sends a byte count, that many bytes of decoded previous ID (0 for f
 
 **Framing and UTF-8.** The host reads through CRLF without reading into the next frame, reusing a 512 KiB body window with a 6-byte router prefix. A router child checks UTF-8 before exec; for larger bodies, the parent drains the frame and forks a validator per window, carrying partial scalars across boundaries. The validator skips 4 ASCII bytes at a time only within a window between complete scalars. Invalid UTF-8 takes precedence over router size errors. Failed phase-one edits discard the entire batch.
 
-**Record store and caching.** The [record store](../../build/native/records.lyr) uses an anonymous file with a dense index of 20 offsets (80 bytes) per open document: URI, snapshot, full-dialect tree image, `lyr lsp dialect` result, local verdict, type marks, full layout, S0 layout, lint output, S0 check, S0 type rows, joined source, joined tree, completion key, completion result, verified range reply, folding ranges, document symbols, full semantic tokens and a verified pattern edit.
+**Record store and caching.** The [record store](../../build/native/records.lyr) uses an anonymous file with a dense index of 22 offsets (88 bytes) per open document: URI, snapshot, full-dialect tree image, `lyr lsp dialect` result, local verdict, type marks, full layout, S0 layout, lint output, S0 check, S0 type rows, joined source, joined tree, completion key, completion result, verified range reply, folding ranges, document symbols, full semantic tokens, a verified pattern edit, the last publication for an importer and its file index.
 - A dependent snapshot with imports uses the S0 check slot for local prelude
   rows. The [router](../snapshots.lyr) chooses one of these checks from the
   source bytes. Operation 29 passes the rows in the diagnostic packet. The
@@ -177,6 +177,18 @@ Operation 27 sends a byte count, that many bytes of decoded previous ID (0 for f
   The router still validates each request. The host supplies the new request ID
   on a hit. Projection failures and rejected layouts leave no reusable edit.
 - A 32 KiB table holds a 1-byte mark per slot (derived from URI length and up to its last 64 bytes); lookup scans marks in memory and verifies the full URI in the record store. Closing swaps in the last entry and its mark.
+
+**Source saves.** Operation 30 visits other open slots checked against
+disk. A separate byte per slot keeps the snapshot operation (20, 15 or 18).
+With the two handles and undo, this adds 294,920 bytes of fixed storage.
+The [driver](../../cli/editor.lyr) accepts `--watch` on `lsp check` and
+`lsp unit`. On success it marks direct and transitive filenames in 33 bytes.
+An ASCII initial sets byte `1 + initial % 32`. Byte zero forces a retry for
+any name. A missing index, failed check or ambiguous saved name also forces a
+retry. Collisions only cost another check. Compare the full publication
+before writing it to the client and compact between documents as needed.
+If the cache cannot hold the previous publication the host sends the result
+again. Closing a document moves the last slot's operation with that slot.
 
 **Budgets and compaction.** At request boundaries, the host compacts live records (including images) once discarded bytes reach `live_size + 1 MiB` (temporarily requiring two files). Hard limits: 32,768 open documents, 512 MiB live URIs/snapshots, and a 256 MiB cache budget shared by all cached records (previous-snapshot cache gives way to current results first; images over budget are dropped and reparsed).
 - On Darwin arm64, open a full-dialect identity function with an explicit

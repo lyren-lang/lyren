@@ -29,7 +29,7 @@ let session : service -> wire -> bytes -> u32 -> u32 :=
         let _      := put (b, 0, state);
         let _      := store_word b 2 n;
         let action := start_request host b n body;
-        let (next, reply) := dispatch host b n state action;
+        let (next, reply) := dispatch host stream b n state action;
         let _ := send (stream, reply);
         let _ := reclaim_records host;
         session host stream b next
@@ -86,8 +86,8 @@ let route : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> outcome :=
       | _                         -> invoke (server, label, fd)
   )
 
-let dispatch : service -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | host b n state action -> match length action with
+let dispatch : service -> wire -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | host stream b n state action -> match length action with
       | 0 -> (state, 0)
       | _ -> (
         let op   := first_byte action;
@@ -95,7 +95,7 @@ let dispatch : service -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
         match op with
           | 3 -> (process_exit 0, 0)
           | 4 -> (io_fail "exit before shutdown\n", 0)
-          | 5 -> (state, resume host b n state data)
+          | 5 -> (state, resume host stream b n state data)
           // Preserve the session flags that initialize set (16 to 143): the
           // hover format, inlay hints, diagnostics, dialect, outline and token deltas.
           | _ when op - 16 < 128 -> (op,    data)
@@ -104,13 +104,13 @@ let dispatch : service -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
           | _                    -> (io_fail "Invalid initial LSP operation.\n", 0)
       )
 
-let resume : service -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | host b n state uri -> (
+let resume : service -> wire -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | host stream b n state uri -> (
     let service (server, _, label, _) := host;
     let (slot, doc) := lookup uri;
     let _ := put (b, 0, settle_dialect state uri slot doc server label);
     match route server label b n 1 doc with
-      | accepted action -> answer action uri slot doc host
+      | accepted action -> answer stream action uri slot doc host
       | rejected _      -> 0
   )
 
@@ -118,8 +118,8 @@ let resume : service -> bytes -> u32 -> u32 -> u32 -> u32 :=
 // operation and the stage that renders its reply. Operation 9 may carry
 // a notification for the client, which goes out before the cleared
 // diagnostics.
-let answer : u32 -> u32 -> u32 -> u32 -> service -> u32 :=
-  | action uri slot doc host -> match length action with
+let answer : wire -> u32 -> u32 -> u32 -> u32 -> service -> u32 :=
+  | stream action uri slot doc host -> match length action with
     | 0 -> 0
     | _ -> (
       let op   := first_byte action;
@@ -127,12 +127,102 @@ let answer : u32 -> u32 -> u32 -> u32 -> service -> u32 :=
       match op with
         | 1 -> data
         | 9 when 0 < length data -> (
-          let _ := send (framing 0, data);
+          let _ := send (stream, data);
           perform op data uri slot doc host
         )
-        | 22              -> forget_dialects index_start
+        | 22 -> forget_dialects index_start
+        | 30 -> refresh_imports host stream slot (save_key uri) index_start
+        | _ when snapshot_operation op -> (
+          let reply := perform op data uri slot doc host;
+          let _     := remember_import slot reply;
+          reply
+        )
         | 27 when 0 < doc -> token_reply host data slot doc
         | _               -> perform op data uri slot doc host
+    )
+
+// Keep a comparison copy only for documents checked against files on disk.
+// An edit always publishes, even on undo or when the version alone changed.
+let remember_import : u32 -> u32 -> u32 :=
+  | slot reply -> (
+    let b := scratch 0;
+    let _ := drop_cached b (slot + 80);
+    match get (b, watch_at slot) with
+      | 0 -> 0
+      | _ -> keep_cached (slot + 80) reply
+  )
+
+// A source save can change transitive imports. Keep the open text and version,
+// and publish only changed diagnostics. Only slot numbers survive compaction.
+let refresh_imports : service -> wire -> u32 -> u32 -> u32 -> u32 :=
+  | host stream saved key slot -> (
+    let b := scratch 0;
+    match slot with
+      | _ when slot = load_word b 4 -> 0
+      | _ when slot = saved ->
+        refresh_imports host stream saved key (slot + entry_size)
+      | _ -> (
+        let _ := match get (b, watch_at slot) with
+          | 0 -> 0
+          | op when might_import (load_word b (slot + 84)) key -> (
+            let _ := refresh_one host stream slot op;
+            reclaim_records host
+          )
+          | _                                                  -> 0;
+        refresh_imports host stream saved key (slot + entry_size)
+      )
+  )
+
+let refresh_one : service -> wire -> u32 -> u32 -> u32 :=
+  | host stream slot op -> (
+    let service (server, _, label, tools) := host;
+    let b          := scratch 0;
+    let old        := load_word b (slot + 80);
+    let uri        := load_word b slot;
+    let snapshot   := load_word b (slot + 4);
+    let _          := store_word b dialect_word (load_word b (slot + 12));
+    let input      := diagnostics op uri slot snapshot server label tools;
+    let reply      := render_reply op input host;
+    let same_reply := match old with
+      | 0 -> false
+      | _ -> same old reply;
+    match same_reply with
+      | true  -> 0
+      | false -> (
+        let _ := remember_import slot reply;
+        send (stream, reply)
+      )
+  )
+
+// An escaped separator or a non-ASCII spelling may change the first
+// byte of the basename. In that case do not rule out any document.
+let save_key : u32 -> u32 :=
+  | uri -> match length uri with
+    | n when n < 32769 -> (
+      let start := leaf_place uri;
+      let b     := scratch 0;
+      let _     := read_store (uri + 4 + start) b 16 (n - start);
+      initial_key b 16 (16 + n - start)
+    )
+    | _                -> 0
+
+let initial_key : bytes -> u32 -> u32 -> u32 :=
+  | b i end -> match i with
+    | _ when end = 16 -> 0
+    | _ when i = end  -> 1 + get (b, 16) % 32
+    | _ -> match get (b, i) with
+      | 37             -> 0
+      | x when x < 128 -> initial_key b (i + 1) end
+      | _              -> 0
+
+let might_import : u32 -> u32 -> bool :=
+  | marks key -> match true with
+    | _ when key = 0   -> true
+    | _ when marks = 0 -> true
+    | _ -> (
+      let b := scratch 0;
+      let _ := read_store (marks + 4) b 16 33;
+      0 < get (b, 16) + get (b, 16 + key)
     )
 
 // Operation 27 keeps one full token array for a client that accepts
