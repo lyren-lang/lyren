@@ -503,3 +503,118 @@ let ct_bound_name : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> bool :=
       | false -> ct_bound_name ibuf (at + 4 + n) (left - 1) off len
   )
   | _ _ _ _ _ -> false
+
+let {pub} ct_imp_used : u32 := 40
+
+let {pub} ct_decl_used : u32 := 44
+
+let {pub} ct_topo_count : u32 := 56
+
+let {pub} ct_gused_hash : u32 := ct_nd_color + cut_decl_limit
+
+let {pub} ct_mused_hash : u32 := ct_gused_hash + ct_name_limit * 8
+
+let {pub} ct_topo_order : u32 := ct_mused_hash + ct_name_limit * 8
+
+let {pub} ct_imp_row : u32 -> u32 :=
+  | i -> ct_imp_rows + i * 28
+
+// Only the marks depend on the target. Keep the cached import destinations.
+// The two module flags (0, 1 or 2) and the import flag (0 or 1) occupy
+// the low byte of little-endian words. Declaration marks are consecutive.
+let {pub} ct_clear_target : mut (slice u8) -> u32 -> u32 / state :=
+  | c count -> (
+    let imps  := ct_word c ct_imp_used;
+    let decls := ct_word c ct_decl_used;
+    ct_put_word c ct_topo_count 0;
+    ct_clear_column c (ct_mod_rows + 40) count 48;
+    ct_clear_column c (ct_mod_rows + 44) count 48;
+    ct_clear_column c (ct_imp_rows + 24) imps  28;
+    ct_clear_decls c ct_decl_kept decls;
+    0
+  )
+
+let ct_clear_column : mut (slice u8) -> u32 -> u32 -> u32 -> () / state :=
+  | c at left step when 0 < left ∧ at < slice.len c -> (
+    c[at] := 0;
+    ct_clear_column c (at + step) (left - 1) step
+  )
+  | _ _ _ _ -> ()
+
+let ct_clear_decls : mut (slice u8) -> u32 -> u32 -> () / state :=
+  | c at left when 8 ≤ left ∧ 8 ≤ slice.len c ∧ at ≤ slice.len c - 8 -> (
+    c[at] := 0;
+    c[at + 1] := 0;
+    c[at + 2] := 0;
+    c[at + 3] := 0;
+    c[at + 4] := 0;
+    c[at + 5] := 0;
+    c[at + 6] := 0;
+    c[at + 7] := 0;
+    ct_clear_decls c (at + 8) (left - 8)
+  )
+  | c at left -> ct_clear_column c at left 1
+
+let {pub} ct_mod_has_kept_decl : ref (slice u8) -> u32 -> bool :=
+  | c m -> (
+    let mr := ct_mod_row m;
+    ct_any_decl_kept c (ct_decl_kept + ct_word c (mr + 32)) (ct_word c (mr + 36))
+  )
+
+let ct_any_decl_kept : ref (slice u8) -> u32 -> u32 -> bool :=
+  | c at left when 0 < left ∧ at < slice.len c -> (
+    match c[at] with
+      | 1 -> true
+      | _ -> ct_any_decl_kept c (at + 1) (left - 1)
+  )
+  | _ _ _ -> false
+
+// Visit roots in table order and dependencies in import order. A mark
+// before descent excludes both back edges and repeated dependencies.
+let {pub} ct_topo_sort : mut (slice u8) -> u32 -> u32 -> u32 / state :=
+  | c tid count -> ct_topo_roots c tid count count
+
+let ct_topo_roots : mut (slice u8) -> u32 -> u32 -> u32 -> u32 / state :=
+  | c tid count left when 0 < left -> (
+    ct_visit c tid count (count - left) count;
+    ct_topo_roots c tid count (left - 1)
+  )
+  | _ _ _ _ -> 0
+
+// At most count distinct modules can be active along a path.
+let ct_visit : mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> () / state :=
+  | c tid count m depth when m < count ∧ 0 < depth -> (
+    let mr := ct_mod_row m;
+    match true with
+      | _ when m = tid                 -> ()
+      | _ when ct_mark c (mr + 40) = 0 -> ()
+      | _ when 0 < ct_mark c (mr + 44) -> ()
+      | _ -> (
+        let first := ct_word c (mr + 24);
+        let imps  := ct_word c (mr + 28);
+        ct_put_word c (mr + 44) 1;
+        ct_visit_imports c tid count first imps (depth - 1);
+        let k := ct_word c ct_topo_count;
+        ct_put_word c (mr + 44) 2;
+        ct_put_word c (ct_topo_order + k * 4) m;
+        ct_put_word c ct_topo_count (k + 1)
+      )
+  )
+  | _ _ _ _ _ -> ()
+
+let ct_mark : ref (slice u8) -> u32 -> u32 :=
+  | c at when at < slice.len c -> u32 c[at]
+  | _ _ -> 0
+
+// ct_keep_imp resolves every kept row. A miss is tagged with twice
+// cut_mod_limit and therefore cannot name a supplied module.
+let ct_visit_imports :
+  mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> () / state :=
+  | c tid count i left depth when 0 < left -> (
+    let ir := ct_imp_row i;
+    match ct_mark c (ir + 24) with
+      | 0 -> ()
+      | _ -> ct_visit c tid count (ct_word c (ir + 12) - cut_mod_limit) depth;
+    ct_visit_imports c tid count (i + 1) (left - 1) depth
+  )
+  | _ _ _ _ _ _ -> ()

@@ -223,9 +223,13 @@ only on the last of 33 matching stubs and check a 4,096-function chain
 with and without a final back edge.
 
 Each target starts with fresh reachability marks, output length and
-topological order. Completed cycle walks depend only on the interfaces
-and survive across targets. If a batch stops, the
-driver discards the whole reply and asks for single cuts (`C`) in check
+topological order. [Full](../coda/split/headers/paths.lyr) visits referenced
+providers in table order, follows kept imports in source order using their
+cached destinations, and emits each provider once after its dependencies.
+The [diamond test](tests/separate_declarations.lyr) checks the exact prefix
+for a single cut and two cuts in one batch. Completed cycle walks depend only
+on the interfaces and survive across targets. If a batch stops, the driver
+discards the whole reply and asks for single cuts (`C`) in check
 order. A later error cannot hide a type error in an earlier target.
 [The CLI test](tests/separate_compile.lyr) compares prefixes for alternating
 members of a recursive pair with independent single cuts. Two further
