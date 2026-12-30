@@ -137,6 +137,12 @@ before matching lane patterns. Then `zip` can duplicate consecutive lanes,
 `uzp` can repeat an even or odd subsequence, and `trn` can duplicate each
 even or odd lane. A byte rotation wraps within that register using `ext`.
 
+For three equal words and one exception, `dup` broadcasts the common
+word and `ins` replaces the exception. If the result register holds
+the exception, build the vector in a temporary and copy it back.
+When two words of the first input already occupy their final positions,
+keep the two inserts. A single input always counts as the first.
+
 For word inserts, fill the result from low to high. When the destination
 is the starting vector, omit both copies through a temporary if every
 read of an earlier destination word sees its original value. For a
