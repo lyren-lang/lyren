@@ -47,6 +47,7 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [fermat.lyr](fermat.lyr) | powers.lyr | A prime p divides `a ^ p - a`, and `a ^ (p - 1) - 1` if it does not divide a (Fermat), by the binomial theorem for `(a + 1) ^ n` |
 | [wilson.lyr](wilson.lyr) | primes.lyr, pigeonhole.lyr, fermat.lyr | `n + 1` is a prime if and only if it divides `n! + 1`, for `n` from 1 on (Wilson) |
 | [rsa.lyr](rsa.lyr) | chinese.lyr, fermat.lyr | For two different primes p and q, each e without a common factor with `(p - 1) * (q - 1)` has a d so that the powers e and d modulo `p * q` undo each other (RSA), and both sides of a key exchange get one key (Diffie and Hellman) |
+| [blind.lyr](blind.lyr) | rsa.lyr | The owner of a message sends the signer the message times the power e of some r, and takes r out of the signature with an inverse of r. The result is the signature of the message (blind signature of Chaum), and what the signer saw fits each other message with an inverse as well. Without a hash, the signatures of two messages give one of their product |
 | [orders.lyr](orders.lyr) | powers.lyr | If two powers of a number are 1 modulo p, then so is one for a common divisor of both. lucas.lyr, roots.lyr and schnorr.lyr share this |
 | [lucas.lyr](lucas.lyr) | primes.lyr, chinese.lyr, orders.lyr | `n + 1` is a prime if some power n of a is 1 modulo `n + 1`, but no power `n / q` for a prime q that divides n (Lucas). So k squarings decide for `2 ^ (k + 1) + 1` (Pépin), and 65537 is a prime |
 | [roots.lyr](roots.lyr) | primes.lyr, fermat.lyr, orders.lyr | For each prime `n + 1` there is an a as lucas.lyr asks for (primitive root), since a polynomial has no more roots modulo a prime than its degree says |
@@ -156,6 +157,11 @@ The checker must reject the claim on its last line.
   challenge does not depend on the first message. That exponents are hard to find is an
   assumption and no part of the statements. A verifier must also check that the power
   `n + 1` of y is 1.
+- **Blind signatures.** blind.lyr has no probabilities either. The blinding factor r
+  only needs an inverse modulo n. The proof takes its remainder first, so r may be above
+  n. For each other message w with an inverse, `blind` builds a factor with d that gives
+  the same blinded message. So the blinded message alone does not tell m from w. No
+  counterpart in Mathlib was found.
 - **Hash trees.** merkle.lyr has no probabilities either. It makes a collision, which is
   two inputs with one hash, out of each false proof. That collisions are hard to find is
   an assumption and no part of the statements. A hash of an entry that is also the hash
