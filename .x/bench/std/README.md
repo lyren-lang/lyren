@@ -178,3 +178,31 @@ The [JSON Lines](../json_lines.md#unsigned-byte-scans-on-apple-silicon)
 control was noisy. Paired times varied from −9.4% for the standard
 input to +9.0% for 256-byte strings, with cycles changing by +0.4%
 and −1.2% respectively. These runs do not establish a JSON speedup.
+
+### Packed ASCII checks in `str.from_utf8`
+
+[The UTF-8 helper](../../../lyren/coda/text_rt.lyr) checks the high
+bits of two eight-byte loads together. When two to fifteen bytes remain,
+a pair of loads from the ends covers the rest. Both loads fit, even
+when they overlap. A high bit sends the original position to the
+character decoder. Adjacent multibyte characters stay there until an
+ASCII byte leaves room for sixteen more bytes.
+
+On Apple M2 Max, build [reads.lyr](reads.lyr) with
+`lyr build --dialect full .x/bench/std/reads.lyr --out PROGRAM`.
+Compare 0cc4f55ef2 with this helper using the same packed driver and
+native backend, rebuilding only `coda_finish`. Use the output and file
+precautions above. After two warmup pairs, alternate the order for 25
+pairs. Include launch and file work. Both binaries were 50,536 bytes.
+
+| Measure | Eight-byte loop | Paired loads | Median paired change |
+| --- | ---: | ---: | ---: |
+| Elapsed ms, min / median / max | 395 / 423 / 2,773 | 351 / 413 / 1,724 | −6.4% |
+| Median cycles, millions | 959 | 838 | −12.4% |
+| Median retired instructions, millions | 3,221 | 2,860 | −11.2% |
+| Median peak footprint, bytes | 43,417,960 | 43,401,576 | −0.04% |
+
+The host was busy. Elapsed time fell in 16 pairs, cycles and instructions
+in all 25. Keep the timing outliers. Counters and footprint come from
+`/usr/bin/time -l`. The [slice tests](../../../tests/next/text/utf8/windows.lyr)
+check short tails, malformed bytes and the first error after a full block.

@@ -323,15 +323,20 @@ let text_test_split : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :
   )
 
 // rt_text_end(start, stop) -> i32: where the bytes stop being UTF-8 of chapter 14, or
-// `stop`. Eight characters below 128 pass at once.
+// `stop`. Sixteen ASCII bytes pass at once. On a high bit, read characters
+// until an ASCII byte leaves at least sixteen bytes for another pair.
 let text_emit_end : bytes -> bytes -> bytes -> bytes -> u32 :=
   | b e o f -> (
     let start := ir_begin_words e f 2 1;
     let stop  := start + 1;
     let loop  := ir_new_i32_block e f 1;
+    let pair  := ir_new_block e f 0 0 0;
     let eight := ir_new_block e f 0 0 0;
-    let few   := ir_new_block e f 0 0 0;
+    let four  := ir_new_block e f 0 0 0;
+    let two   := ir_new_block e f 0 0 0;
+    let few   := ir_new_i32_block e f 1;
     let more  := ir_new_block e f 0 0 0;
+    let low   := ir_new_block e f 0 0 0;
     let high  := ir_new_block e f 0 0 0;
     let ended := ir_new_block e f 0 0 0;
     let _     := ir_end_jump f loop (ir_vlist_push e f start 0) 1;
@@ -339,23 +344,74 @@ let text_emit_end : bytes -> bytes -> bytes -> bytes -> u32 :=
     let at    := ir_blk_args_vstart f loop;
     let left  := emit_binary e f op_sub stop at 0;
     let _     := host_when e f (emit_binary e f op_lt_u left
-      (emit_const32 e f 8 0) 0) few eight;
+      (emit_const32 e f 16 0) 0) eight pair;
+    let _    := ir_enter_block f pair;
+    let last := emit_binary e f op_add at (emit_const32 e f 8 0) 0;
+    let none := text_low_pair e f at last;
+    let here := ir_vlist_push e f at 0;
+    let _    := ir_end_test e f none loop (text_behind e f at 16) 1 few here 1;
     let _    := ir_enter_block f eight;
-    let wide := emit_binary e f op_and (emit_load64 e f at 0)
-      (emit_const64 e f 2155905152 2155905152 0) 0;
-    let none := emit_binary e f op_eq wide (emit_const64 e f 0 0 0) 0;
-    let _    := ir_end_test e f none loop (text_behind e f at 8) 1 few 0 0;
-    let _    := ir_enter_block f few;
-    let _    := host_when e f left more ended;
+    let _    := text_short e f at stop left 8 four few;
+    let _    := ir_enter_block f four;
+    let _    := text_short e f at stop left 4 two few;
+    let _    := ir_enter_block f two;
+    let _    := text_short e f at stop left 2 few few;
+    let _    := ir_enter_block     f few;
+    let pos  := ir_blk_args_vstart f few;
+    let rest := emit_binary e f op_sub stop pos 0;
+    let _    := host_when e f rest more ended;
     let _    := ir_enter_block f more;
-    let c    := emit_load8 e f at 0;
-    let _    := ir_end_test e f (host_is_from e f c 0 128) loop (text_behind e f at 1) 1
-      high 0 0;
-    let _ := ir_enter_block f high;
-    let _ := text_pass_character e f at left c loop ended;
-    let _ := ir_enter_block f ended;
-    let _ := host_return e f at;
+    let c    := emit_load8 e f pos 0;
+    let _    := host_when e f (host_is_from e f c 0 128) low high;
+    let _    := ir_enter_block f low;
+    let tail := emit_binary e f op_lt_u rest (emit_const32 e f 17 0) 0;
+    let next := text_behind e f pos 1;
+    let _    := ir_end_test e f tail few next 1 loop next 1;
+    let _    := ir_enter_block f high;
+    let _    := text_pass_character e f pos rest c few ended;
+    let _    := ir_enter_block f ended;
+    let _    := host_return e f pos;
     host_print b e o f rt_text_end
+  )
+
+// With n to 2n - 1 bytes left, the first and last n cover the tail.
+// Both reads stay inside it. A high bit anywhere sends the original
+// cursor to the character check so the first error keeps its offset.
+let text_short : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f at stop left n shorter scalar -> (
+    let packed := ir_new_block e f 0 0 0;
+    let valid  := ir_new_block e f 0 0 0;
+    let width  := emit_const32 e f n 0;
+    let here   := ir_vlist_push e f at 0;
+    // Only the scalar loop takes a cursor. A narrower test still has at.
+    let count := match shorter = scalar with
+      | true  -> 1
+      | false -> 0;
+    let small := emit_binary e f op_lt_u left width 0;
+    let _     := ir_end_test e f small shorter here count packed 0 0;
+    let _     := ir_enter_block f packed;
+    let last  := emit_binary e f op_sub stop width 0;
+    let low   := match n with
+      | 8 -> text_low_pair e f at last
+      | _ -> (
+        let (a, b, mask) := match n with
+          | 4 -> (emit_load32 e f at 0, emit_load32 e f last 0, 2155905152)
+          | _ -> (emit_load16 e f at 0, emit_load16 e f last 0, 32896);
+        let both := emit_binary e f op_or a b 0;
+        let bits := emit_binary e f op_and both (emit_const32 e f mask 0) 0;
+        emit_binary e f op_eq bits (emit_const32 e f 0 0) 0
+      );
+    let _ := ir_end_test e f low valid 0 0 scalar here 1;
+    let _ := ir_enter_block f valid;
+    host_return e f stop
+  )
+
+let text_low_pair : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f at last -> (
+    let both := emit_binary e f op_or (emit_load64 e f at 0) (emit_load64 e f last 0) 0;
+    let wide := emit_binary e f op_and both
+      (emit_const64 e f 2155905152 2155905152 0) 0;
+    emit_binary e f op_eq wide (emit_const64 e f 0 0 0) 0
   )
 
 let text_behind : bytes -> bytes -> u32 -> u32 -> u32 :=
