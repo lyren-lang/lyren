@@ -490,6 +490,11 @@ KiB exit headroom and rejects unbounded/exceeding programs with `N41`. With
 [`--frame-room KIB`](../coda/recursion.md), the direct compiler reserves that recursion
 room instead of `8` MiB while still checking physical bounds.
 
+For a recursion beside frames, `--stack KIB` alone lets the direct compiler try `KIB` minus
+`64` KiB for the cycles. The lowerer checks the machine stack against the full limit, and if
+that fails, the generator tries the same limit. Limits below `128` KiB and units without
+such a recursion go to the generator.
+
 `lyr cost FILE OTHER` ([cli/cost.lyr](../cli/cost.lyr)) compiles both via the generator and
 compares bytes (objects on macOS; exit `0` if identical, else sizes + exit `1`), proving
 zero-cost abstractions (e.g. [R122](../../tests/next/rules/evaluation/dictionary.lyr),
