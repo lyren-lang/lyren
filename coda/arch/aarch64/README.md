@@ -92,6 +92,12 @@ requires the product on the right. Both operations need the same width.
 | `vbits` | `ushr`, up to 3 `usra` reductions per half, and sum |
 | `shuffle` | `zip`/`uzp`/`trn`/`ext`/`rev16`/`rev32`/`rev64`/`dup` or `rev64` + `ext` for four reversed words; else 4-byte lane moves from dominant source; else `tbl` ([shuffles.lyr](shuffles.lyr)) |
 
+For an arbitrary byte permutation, `tbl` reads a single register if all
+indices select that input or both operands occupy the same register.
+Only the low four bits of each index select a byte in that register.
+A mix of distinct inputs needs a consecutive register pair and the full
+five-bit indices.
+
 For each `vmul.i64` lane, split the inputs into 32-bit halves `(a, b)`
 and `(c, d)`, low first. The result modulo 2⁶⁴ is
 `a*c + ((a*d + b*c) << 32)`. Reversing the second input within each

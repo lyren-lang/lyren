@@ -159,7 +159,9 @@ in its second suite, for which [vectors.lyr](vectors.lyr) sets `only_vectors`:
 
 [reversed_groups](../graph/modules/reversed_groups.coda) checks byte and halfword
 reversals within words and a four-word reversal. Changing the last index to read
-the other input must change only the last output byte.
+the other input must change only the last output byte. The `tables` entry
+checks the same permutation from either input, mixed indices into equal
+operands, and a final byte from the other table.
 
 Every target runs [features.txt](../graph/runs.md), whose functions
 [need AVX2](../../../../coda/graph/features.md) behind a test. `asks` says whether the
