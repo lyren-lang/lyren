@@ -1,0 +1,128 @@
+# An executable unit at all three syntax limits
+
+The [generator](syntax_limits.lyr) exercises the
+[parser limits](../../lyren/syntax/README.md#limits-and-cost) and
+[pattern clauses](../../lyren/elaborate/arms.lyr) together. In
+[issue 4949](https://github.com/ubugeeei-prod/lyren/issues/4949), the
+node limit includes the nodes that the checker adds. The ordinary parser
+must also be able to write that many nodes to the image.
+
+Each of 634 unary functions returns 1 for 0 through 18, optionally 19,
+and 7 otherwise. The entry calls the last function on 42. The import,
+entry and root account for 19 nodes and 20 tokens including EOF. Each
+function adds 95 nodes and 87 tokens before the optional arm and groups.
+There are 46 extra arms and 5,087 pairs of parentheses in `fit`.
+
+- Nodes = 19 + 634 × 95 + 46 × 4 + 5,087 = 65,520.
+- Tokens = 20 + 634 × 87 + 46 × 4 + 5,087 × 2 = 65,536.
+
+For a unary subject the synthetic clause takes five fixed nodes and
+two names. Only a name that carries a written type can need a further
+ascription. Reserving one per arm unconditionally rejected this unit at
+byte 145,558 on `aa2fd8c7cb`. The [LSP test](../../tests/compiler/lsp/next.lyr)
+also checks the image end with only two arms and a syntax-only prefix.
+
+| Case | Source bytes | Tokens | Nodes | Full check |
+| --- | ---: | ---: | ---: | --- |
+| under | 146,249 | 65,534 | 65,519 | accepted |
+| fit with padding | 262,143 | 65,536 | 65,520 | accepted |
+| bytes | 262,144 | – | – | N21 |
+| tokens | 146,249 | 65,537 | – | N22 |
+| nodes | 146,255 | 65,534 | 65,521 | N23 |
+
+The last two rows give the demand before refusal. For `tokens`, remove
+one arm, add two pairs of parentheses and write one explicit `u32` cast.
+For `nodes`, add an arm and remove three pairs. Each failure is terminal
+at the parser. No later stage receives a partial image. The diagnostic
+number is [20 plus the reason](../../lyren/lsp/README.md).
+
+## Reproduce
+
+In Bash from the repository root, set `lyr` to the packed driver's
+absolute path, `t` to its workspace tools and `verify` to the executable
+of `//coda/graph:verify`. Use filters built together on this revision.
+
+```bash
+set -eo pipefail
+mkdir -p .work
+u=$(mktemp -d "$PWD/.work/syntax-limits.XXXXXX")
+"$lyr" build --dialect full .x/bench/syntax_limits.lyr --out "$u/make"
+cd "$u"
+for kind in fit under tokens nodes; do
+  ./make "$kind" > "$kind.lyr"
+done
+test "$(wc -c < fit.lyr)" -eq 146251
+printf '%*s' 115892 '' >> fit.lyr
+{ cat fit.lyr; printf ' '; } > bytes.lyr
+for src in under fit; do
+  "$lyr" check --dialect full "$src.lyr"
+done
+for row in bytes:N21 tokens:N22 nodes:N23; do
+  status=0
+  "$lyr" check --dialect full "${row%:*}.lyr" > report 2>&1 || status=$?
+  test "$status" = 3
+  grep -F "error[${row#*:}]" report
+done
+```
+
+Keep the same shell and directory. Check the evaluator, generator and
+direct Coda lowering on the same accepted image.
+
+```bash
+printf I | cat - fit.lyr | "$t/lsp_parse" > tree
+test "$(wc -c < tree)" -eq 1572598
+printf M | cat - tree | "$t/lsp_check" > marks
+printf C | cat - marks tree | "$t/lsp_settle" | grep -Fx accepted
+printf E | cat - marks tree | "$t/lsp_settle" > solved
+printf L | cat - tree solved | "$t/next_run" | "$t/next_observe" |
+  grep -Fx 'entries 0 body - drops - value 7'
+"$t/next_collect" < tree > table
+printf 'P\034' | cat - tree table solved | "$t/next_generate" > text
+awk 1 "$t/next_runtime" text | "$t/bind" | "$t/link" > program
+if test "$(uname)" = Darwin; then
+  /usr/bin/ld -arch arm64 -platform_version macos 13.0 13.0 \
+    -syslibroot "$(xcrun --show-sdk-path)" -lSystem -o native program
+else
+  cp program native
+  chmod 700 native
+fi
+./native | grep -Fx 'value 7'
+printf P | cat - marks tree | "$t/next_coda" | "$t/coda_finish" > unit.cw
+"$verify" < unit.cw
+{ echo front; cat unit.cw; } | "$t/compile_wasi" > direct.wasm
+node --no-warnings <<'JS' | grep -Fx 'value 7'
+const { WASI } = require('node:wasi')
+const wasi = new WASI({version: 'preview1', returnOnExit: true})
+const bytes = require('node:fs').readFileSync('direct.wasm')
+const instance = new WebAssembly.Instance(
+  new WebAssembly.Module(bytes), wasi.getImportObject())
+if (wasi.start(instance) !== 0) throw new Error('nonzero command exit')
+JS
+```
+
+On Darwin arm64 all three paths gave 7. The generated S0 was 2,397
+bytes and the verified Coda program was 712 bytes. These runs lower
+only the reachable part of the unit. A program needing all 634 functions
+could reach separate backend limits.
+
+## Small-file cost
+
+Use the following `small.lyr` with `/usr/bin/time -l "$lyr" check --dialect
+full small.lyr`. For the parser alone pipe `printf I` followed by the same
+file into `/usr/bin/time -l "$t/lsp_parse"` and compare both output images.
+
+```lyren
+let env.core.num.(u32)
+let f : u32 -> u32 := | 0 -> 1 | _ -> 7
+let main := | () -> f 42
+```
+
+One worker on Darwin arm64, unoptimized wide C0 filters, same packed
+driver and siblings except for the parser, fresh process each time.
+The first pair took 34 and 118 ms for the CLI and 5.70 and 5.84 ms for
+the parser. Startup varies with the state of the machine. Over 21 more
+alternating pairs, timing the process including the time utility, the
+CLI median moved from 21.52 ms (20.65–42.20) to 22.05 ms (20.44–38.70).
+Median maximum RSS was 6,111,232 bytes in both runs. Parser medians
+were 5.94 ms (5.47–6.66) and 6.00 ms (5.52–14.71), with median maximum
+RSS of 2,850,816 and 2,867,200 bytes. The small images were identical.

@@ -6,6 +6,9 @@ small functions and optimizing the whole linked program on Apple silicon.
 [Finite functions](finite.md) compares the evaluator and a translated
 dependent definition at every constructor before checking a law.
 
+[Syntax limits](syntax_limits.md) runs one unit at the source, token and node
+limits through the checker, evaluator and both code generators.
+
 For incremental builds, see the [synthetic DAG](scale.md) and the
 [real workspace probe](workspace.md). The latter runs the packed CLI
 against generated packages and checks cache reuse and failure behavior.
