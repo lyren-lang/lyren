@@ -1,0 +1,186 @@
+// A line is one nonempty opcode followed by space-separated fields. Keep
+// the implicit numbering, including keys, but discard informational names.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, log, state),
+  failure.(bounds, oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32),
+  result.(err, ok),
+  text.(str),
+)
+
+let {pub} node := (tag : u32, a : u32, b : u32, c : u32)
+
+let {pub} make :=
+  | (tag : u32) (a : u32) (b : u32) (c : u32) ->
+    node (tag := tag, a := a, b := b, c := c)
+
+let {pub} at : ref (vec node) -> u32 -> node :=
+  | rows i when i < vec.len rows -> rows[i]
+  | _ _ -> make 0 0 0 0
+
+let {pub} save : mut (vec node) -> node -> u32 / alloc, fail oom, state :=
+  | rows n -> (
+    let i := vec.len rows;
+    match vec.push n rows with
+      | ok _  -> i
+      | err _ -> fail (oom ())
+  )
+
+// Out of range, absent and malformed fields are never node IDs.
+let bad : u32 := 0xffffffff
+
+let {pub} read :
+  ref (slice u8) -> mut (vec node) -> u32 /
+    alloc, fail bounds, fail oom, state, log, diverge :=
+  | b rows when 15 ≤ slice.len b -> (
+    match str.from_utf8 b[0..15] with
+      | ok "lyren export 1\n" -> (
+        let _ := save rows (make 0 0 0 0);
+        lines b 15 0 rows
+      )
+      | _                     -> u32 1
+  )
+  | _ _ -> 1
+
+let lines :
+  ref (slice u8) -> u32 -> u32 -> mut (vec node) -> u32 /
+    alloc, fail bounds, fail oom, state, log, diverge :=
+  | b i count rows when i < slice.len b -> (
+    let end := stop b i;
+    let tag := opcode b i end;
+    let id  := vec.len rows;
+    let n   := fields b end tag id;
+    match tag with
+      | 20               -> 2
+      | _ when n.tag = 0 -> 1
+      | 19 when same n.a (id - 1) ∧ same n.b count -> 0
+      | 19 -> 1
+      | _  -> (
+        let _    := save rows n;
+        let next := newline b end;
+        match tag with
+          | _ when 17 ≤ tag -> lines b next (count + 1) rows
+          | _               -> lines b next count rows
+      )
+  )
+  | _ _ _ _ -> 1
+
+let opcode :=
+  | (b : ref (slice u8)) (i : u32) (end : u32) ->
+    match str.from_utf8 b[i..end] with
+      | ok "nat"     -> u32 1
+      | ok "bool"    -> 2
+      | ok "u32"     -> 3
+      | ok "true"    -> 4
+      | ok "false"   -> 5
+      | ok "num_nat" -> 6
+      | ok "num_u32" -> 7
+      | ok "lconst"  -> 8
+      | ok "univ"    -> 9
+      | ok "var"     -> 10
+      | ok "key"     -> 11
+      | ok "app"     -> 12
+      | ok "add"     -> 13
+      | ok "mul"     -> 14
+      | ok "pi"      -> 15
+      | ok "lam"     -> 16
+      | ok "def"     -> 17
+      | ok "opaque"  -> 18
+      | ok "end"     -> 19
+      | ok ""        -> 0
+      | ok other -> (
+        log "unsupported ${other}";
+        20
+      )
+      | err _    -> 0
+
+// Return an invalid node for a bad width or reference. A trailer gets
+// its own tag and must consume the last byte.
+let fields :=
+  | (b : ref (slice u8)) (end : u32) (t : u32) (id : u32) -> (
+    let nl       := byte b end;
+    let i        := end + 1;
+    let x        := stop b i;
+    let a        := field b i x;
+    let y        := stop b (x + 1);
+    let v        := field b (x + 1) y;
+    let z        := stop b (y + 1);
+    let w        := field b (y + 1) z;
+    let valid    := digits b i x;
+    let max_word := match x with
+      | _ when x ≤ slice.len b -> largest b i x
+      | _                      -> false;
+    let one   := has b x 10;
+    let two   := has b x 32 ∧ has b y 10;
+    let three := has b x 32 ∧ has b y 32 ∧ has b z 10;
+    match t with
+      | _ when t ≤ 5 ∧ same nl 10            -> make t 0 0 0
+      | _ when nl < 32 ∨ 32 < nl             -> make 0 0 0 0
+      | 6 when one ∧ i < x ∧ valid           -> make t 0 0 0
+      | 7 when one ∧ max_word                -> make t 2 0 0
+      | _ when 7 ≤ t ∧ t ≤ 8 ∧ one ∧ a < bad -> make t a 0 0
+      | _ when 9 ≤ t ∧ t ≤ 10 ∧ one ∧ child id a -> make t a 0 0
+      | 11 when one ∧ a < 4              -> make t a 0 0
+      | 11 when two ∧ a < 4 ∧ child id v -> make t a v 0
+      | 19 when two ∧ same (y + 1) (slice.len b) -> make t a v 0
+      | _ when child id a ∧ child id v -> (
+        match t with
+          | _ when 12 ≤ t ∧ t ≤ 14 ∧ two                -> make t a v 0
+          | _ when 15 ≤ t ∧ t ≤ 16 ∧ three ∧ child id w -> make t a v w
+          | _ when 17 ≤ t ∧ t ≤ 18 ∧ three ∧ y + 1 < z  -> make t a v 0
+          | _                                           -> make 0 0 0 0
+      )
+      | _                              -> make 0 0 0 0
+  )
+
+let newline : ref (slice u8) -> u32 -> u32 / diverge :=
+  | b i when i < slice.len b ∧ (byte b i < 10 ∨ 10 < byte b i) -> newline b (i + 1)
+  | _ i -> i + 1
+
+let child :=
+  | (id : u32) (n : u32) -> 0 < n ∧ n < id
+
+// Only 0 and 1 are significant for usage. Magnitudes of natural
+// literals are irrelevant to this fragment, but every digit matters.
+let digits : ref (slice u8) -> u32 -> u32 -> bool / diverge :=
+  | _ i end when i = end -> true
+  | b i end when 48 ≤ byte b i ∧ byte b i ≤ 57 -> digits b (i + 1) end
+  | _ _ _ -> false
+
+let largest :=
+  | (b : ref (slice u8)) (start : u32) (end : u32) -> (
+    match str.from_utf8 b[start..end] with
+      | ok "4294967295" -> true
+      | _               -> false
+  )
+
+let field :=
+  | (b : ref (slice u8)) (i : u32) (end : u32) -> match i with
+    | _ when i < end -> decimal b i end 0
+    | _              -> bad
+
+let decimal : ref (slice u8) -> u32 -> u32 -> u32 -> u32 / diverge :=
+  | _ i end n when i = end -> n
+  | b i end n -> match byte b i with
+    | d when 48 ≤ d ∧ d ≤ 57 ∧ (n < 429496729 ∨ (same n 429496729 ∧ d ≤ 52)) ->
+      decimal b (i + 1) end (n * 10 + (d - 48))
+    | _                                                                      -> bad
+
+let stop : ref (slice u8) -> u32 -> u32 / diverge :=
+  | b i when 32 < byte b i -> stop b (i + 1)
+  | _ i -> i
+
+let has : ref (slice u8) -> u32 -> u32 -> bool :=
+  | b i d when byte b i = d -> true
+  | _ _ _ -> false
+
+let byte : ref (slice u8) -> u32 -> u32 :=
+  | b i when i < slice.len b -> u32 b[i]
+  | _ _ -> 0
+
+let same : u32 -> u32 -> bool :=
+  | a b when a = b -> true
+  | _ _            -> false

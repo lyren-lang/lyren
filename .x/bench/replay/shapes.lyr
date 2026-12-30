@@ -1,0 +1,106 @@
+// Semantic types live in a second table. 1, 2 and 3 are nat, bool, u32.
+// The other tags denote a universe (4), a de Bruijn index (5), a Pi (6),
+// a sealed type (7) or a lexical binding (8). Slot zero holds the budget.
+let env.core.(
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u32),
+)
+
+let env.wire.(at, make, node, save)
+
+let {pub} limit : u32 := 0xffffffff
+
+let {pub} begin :=
+  | (s : mut (vec node)) -> (
+    let _ := save s (make 0 100000 0 0);
+    let _ := save s (make 1 0      0 0);
+    let _ := save s (make 2 0      0 0);
+    let _ := save s (make 3 0      0 0);
+    let _ := save s (make 4 0      0 0);
+  )
+
+// Limit even traversals that build nothing, such as comparing two
+// differently numbered copies of a heavily shared type.
+let {pub} tick : mut (vec node) -> bool / state :=
+  | s when 0 < vec.len s -> (
+    let n := s[0];
+    match n.a with
+      | 0 -> false
+      | k -> (
+        s[0] := make 0 (k - 1) 0 0;
+        true
+      )
+  )
+  | _                    -> false
+
+let {pub} equal : u32 -> u32 -> bool :=
+  | x y when x = y -> true
+  | _ _            -> false
+
+// A three-way comparison. Zero means the types differ, one means
+// conversion succeeded, and limit is inconclusive.
+let {pub} compare :
+  mut (vec node) -> u32 -> u32 -> u32 -> u32 / diverge, state :=
+  | _ 0 _ _ -> limit
+  | s depth left right -> match tick s with
+    | false -> limit
+    | true  -> (
+      let x := at s left;
+      let y := at s right;
+      match x.tag with
+        | _ when x.tag < y.tag ∨ y.tag < x.tag -> 0
+        | _ when x.a < y.a ∨ y.a < x.a         -> 0
+        | 6 -> (
+          match compare s (depth - 1) x.b y.b with
+            | 1 -> compare s (depth - 1) x.c y.c
+            | r -> r
+        )
+        | _ -> 1
+    )
+
+// Substitute the argument for index cut. With no argument (zero), only
+// weaken by shift. An ordinary value has no type denotation (limit):
+// if a result actually depends on that value, decline the application.
+let {pub} replace :
+  mut (vec node) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 /
+    alloc, fail oom, state, diverge :=
+  | _ 0 _ _ _ _ -> limit
+  | s depth id cut arg shift -> match tick s with
+    | false -> limit
+    | true  -> (
+      let x := at s id;
+      let d := depth - 1;
+      match x.tag with
+        | 5 when x.a < cut   -> id
+        | 5 when arg = 0     -> save s (make 5 (x.a + shift) 0 0)
+        | 5 when cut < x.a   -> save s (make 5 (x.a - 1) 0 0)
+        | 5 when arg = limit -> limit
+        | 5 -> replace s d arg 0 0 cut
+        | 6 -> (
+          let dom := replace s d x.b cut arg shift;
+          let cod := replace s d x.c (cut + 1) arg shift;
+          match dom with
+            | _ when equal dom limit ∨ equal cod limit -> limit
+            | _                                        -> save s (make 6 x.a dom cod)
+        )
+        | _ -> id
+    )
+
+let {pub} lookup :
+  ref (vec node) -> u32 -> u32 -> u32 -> u32 / diverge :=
+  | _ 0 _ _ -> limit
+  | s scope key index -> (
+    let frame := at s scope;
+    match frame.a with
+      | k when k = key -> index
+      | _              -> lookup s frame.c key (index + 1)
+  )
+
+let {pub} binding :
+  ref (vec node) -> u32 -> u32 -> u32 / diverge :=
+  | s scope 0     -> (at s scope).b
+  | s scope index -> binding s (at s scope).c (index - 1)
