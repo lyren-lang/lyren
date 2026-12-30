@@ -118,12 +118,11 @@ Each of these changes made the replay fail when its cases were added.
 - Not checking the clause value's own inputs. In case lend_shadow the
   input `probe`, which is `use`, then consumes a view: `drops check
   value 1`, where the checker moved the handle into the clause.
-  Guessing a move when the callback writes no type also makes lend_untyped
-  complete despite the missing evidence.
+  Without the checked move, lend_untyped still stops as `unsupported 5`.
 - Ignoring a match binder lets the declared reader in lend_match keep the
   handle in check. Stopping at every binder leaves both lend_match and
-  lend_match_read unsupported. A component of a pair still needs that
-  refusal in lend_match_part.
+  lend_match_read unsupported without the checker. The checked move in
+  lend_match_part makes the component callback drop in use.
 - Retaining a frame for every final group or sequence. Cases lend_nested
   and lend_prior_move then stop as `unsupported 5`. Forgetting earlier
   uses on descent loses the move to `use` in lend_prior_move.
@@ -185,9 +184,9 @@ Each of these changes made the replay fail when its cases were added.
   a function that the walk does not know.
 - Not asking whether a pattern of the body binds the function's name. In
   letter_local the frame of own then drops the handle that `close` takes.
-  Stopping at every pattern leaves that call unsupported. Looking through
-  a computed callback as if it were a name lets letter_computed complete.
-  Following fewer or more aliases changes letter_chain or letter_past.
+  Without the checked move the walk alone follows at most 32 aliases.
+  Then letter_chain completes but letter_past and letter_computed stop
+  as `unsupported 5`. With it all three drop once in close.
 - Before the checker marked a name that a letter lends for reading, cases
   letter_untold, letter_call, letter_empty, letter_shadow and letter_given stopped
   as `unsupported 5`.

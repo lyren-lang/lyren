@@ -117,7 +117,9 @@ also known when its first argument has a named nominal type. In
 [`(| (probe : handle -> u32) -> probe h)`](../../tests/compiler/execution/cases/lend_shadow.lyr)
 the callback consumes the handle, even if a declaration named `probe` would
 borrow it. [Without the annotation](../../tests/compiler/execution/cases/lend_untyped.lyr)
-the walk leaves the use untold. An input that a type letter types lends when the letter stands for a loan, as in
+the walk alone leaves the use untold. The checker marks the move in both
+cases, including when the function comes from a component of a pair.
+An input that a type letter types lends when the letter stands for a loan, as in
 [calls](README.md#ownership-at-run-time). The body did not run yet, so the
 walk reads the arguments before that one as they are written, as `size` in
 `(| () -> apply size h)`: a function or a loan that the maker holds, a
@@ -128,7 +130,9 @@ the callback passed to `apply` is the local `f := close`. It consumes the
 handle even though the function that the maker holds in `f` would lend it.
 Each step looks up the name at the initializer. A computed callback, as in
 [letter_computed](../../tests/compiler/execution/cases/letter_computed.lyr),
-leaves the use untold.
+leaves the walk without an alias. Here too the checker supplies the move,
+as it does beyond the alias limit in
+[letter_past](../../tests/compiler/execution/cases/letter_past.lyr).
 Any other argument that may show the loan, as `view r` in
 `(| () -> left (view r) h)`, a loan that the call writes in braces and a
 name that another pattern of the body binds leave the use untold. A name that the checker
