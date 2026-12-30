@@ -152,7 +152,8 @@ Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) 
     [workers.lyr](workers.lyr) decides whether a program has [workers](suspension.md#6-workers),
     [worker_turns.lyr](worker_turns.lyr) hands tasks over,
     [worker_runs.lyr](worker_runs.lyr) runs them on a worker, and
-    [worker_starts.lyr](worker_starts.lyr) starts and joins the threads.
+    [worker_starts.lyr](worker_starts.lyr) starts the threads, calls them for a
+    scope and joins them behind `main`.
 16. [strings.lyr](strings.lyr) lowers plain and interpolated string literals (via
     [text.lyr](../syntax/text.lyr) and [fragments.lyr](../syntax/fragments.lyr)),
     dynamic `log`, string equality/ordering, and

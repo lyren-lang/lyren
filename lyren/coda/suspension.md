@@ -526,13 +526,13 @@ task, gives it all its turns and reports its end.
 | --- | --- |
 | Which programs have workers | None with a [replay](#replays), a stated memory, a constant that a loan fills or that is a provider, or a cleanup that can fail beside other tasks |
 | Which tasks leave | Those that compute and stop: their effects are at most `fail`, `diverge`, `alloc`, `sync` and `async`. They may wait for a time, but ask no provider around the scope, and the loop around the `spawn` does not wait for them at once |
-| How many threads | n - 1 for each scope and seven for the program. A scope starts one when it offers a task. If all are in use or the start fails, the parent runs the tasks |
+| How many threads | n - 1 for each scope and seven for the program. A scope calls one when it offers a task, and starts it if it never ran. If all are in use or the start fails, the parent runs the tasks |
 | Number of a thread | Bits 3 to 5 of `room`. The sizes of all frames are multiples of 64, and a worker takes `128 - 8 * j` bytes first, so no function has a further input |
 | Frames | `base + room + j * 16 MiB`. A program whose room is larger than that starts no thread |
 | Header of requests | One for each thread, 1 KiB apart. It has the own free lists, provider and links |
 | Request for memory | A block from the own list, then from the one cursor, moved with `atomic_cas` and compared with the end first |
 | Drop | To the own list, whoever took the block |
-| Lists of a worker that stops | Go in front of the parent's, which joins the thread first |
+| Lists of a worker that stops | Go in front of the parent's, which waits until the thread is through first |
 | A value that crosses | Its bytes, as at every move. The blocks behind it stay where they are, and addresses stay true |
 | Counts of `arc` | [Atomic](programs.md#counted-owners). Those of `rc` never cross |
 
@@ -553,12 +553,23 @@ more for a failure. See [worker_turns.lyr](worker_turns.lyr) and
 | A worker reports | Store the result, then the claim (`release`), add 1 to the reports, wake the parent |
 | The parent looks at its turn | Read the reports, then the claim. It runs what nobody has, and takes what is there |
 | The parent sleeps | If a round found each task with a worker, `wait` as long as the reports have the number from before the first look |
-| The scope ends | Set the word that stops workers, so that they take no other task. Close the tasks in the order in which they were made. Then add 1 to the offers, wake all, join each. A task that nobody took drops its captures |
+| The scope ends | Set the word that stops workers, so that they take no other task. Close the tasks in the order in which they were made. Then add 1 to the offers, wake all, and take back the call of each. A task that nobody took drops its captures |
 | The parent closes a task that a worker has | If it can stop, change the claim from 1 to 6. Then wait for a report. The worker sees the 6 before the next turn, cancels the task and answers with 4 |
 
 Each side reads the count before it looks, and the other one changes it behind its write.
 `wait` compares the count once more under the lock of the system. So a wake between the
 look and the sleep is not lost, and no step needs `seq_cst`.
+
+A thread outlives its scope and sleeps until the next one calls it. A word in the header of
+`main` tells how it stands. No scope starts one that is there already, and the end of `main`
+joins them all.
+
+| Word | Who changes it |
+| --- | --- |
+| 0, the thread sleeps | A scope writes its record and its index, then 1 (`release`), and wakes the thread |
+| 1, called | The thread, with `atomic_cas` to 2. The end of the scope, with `atomic_cas` to 0: it does not wait for a thread that has not come yet |
+| 2, at work | The thread writes 0 once it has read the scope for the last time, and wakes the parent, which waits for that |
+| 3, `main` has its value | The thread ends |
 
 A program that [waits for a time](#waits-for-a-time) has rounds on each thread, with their
 own reading of the clock and their own time to wake up in the header. `main` sleeps at the
@@ -592,9 +603,6 @@ every permitted order has in common.
 | Those under a handler or `with (alloc r)` of the scope | Links and counts of arenas that two threads can change |
 | Those that reach the provider of the program | A provider that is `sync`, and the same rule for its calls |
 | Constants that a loan fills | A flag that one thread sets while others wait |
-
-Each scope starts its threads and joins them, which takes some 100 microseconds. Threads
-that outlive their scope would save that.
 
 `mutex`, `rw_lock` and channels are library code over
 [atomic forms](../../coda/graph/atomics.md). Their waiting variants register as in section
