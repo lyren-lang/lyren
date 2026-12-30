@@ -68,10 +68,13 @@ let replay : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // The derived function type and its instance can go after conversion.
 let replay_input : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b scope prior prior_ty redex -> (
-    let head     := replay_head b scope (first b redex) redex;
+    let (head, carried) := replay_head b scope (first b redex) redex;
+    let known := match head = prior with
+      | true  -> prior_ty
+      | false -> carried;
     let arg      := second b redex;
     let start    := load32 b 20;
-    let ty       := kernel.verify_input b scope prior prior_ty head arg;
+    let ty       := kernel.verify_input b scope head arg known;
     let expected := instance b ty arg;
     let entry    := third b redex;
     match true with
@@ -93,31 +96,28 @@ let check_call : bytes -> u32 -> u32 -> u32 -> u32 :=
       | true  -> 0
       | false -> kernel.invalid_evidence b
 
-let replay_head : bytes -> u32 -> u32 -> u32 -> u32 :=
+// A zero type marks the original head. Its first input checks the entire
+// open lambda, including any discarded body. Instantiate that derivation
+// alongside the value instead of deriving each remaining lambda again.
+let replay_head : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b scope prefix end -> match tag_of b prefix with
-    | 92 when prefix < end -> (
-      let _      := arena.enter b;
-      let result := match failed b with
-        | true  -> 0
-        | false -> replay_step b scope prefix;
-      arena.leave b result
-    )
-    | 92 -> kernel.invalid_evidence b
-    | _  -> prefix
+    | 92 when prefix < end -> match arena.enter b with
+      | _ when failed b -> (0, 0)
+      | _               -> replay_step b scope prefix
+    | 92 -> (kernel.invalid_evidence b, 0)
+    | _  -> (prefix, 0)
 
-let replay_step : bytes -> u32 -> u32 -> u32 :=
+let replay_step : bytes -> u32 -> u32 -> (u32, u32) :=
   | b scope prefix -> (
-    let prev  := first b prefix;
-    let head  := replay_head b scope prev prefix;
-    let arg   := second b prefix;
-    let start := load32 b 20;
-    let _     := kernel.verify_input b scope 0 0 head arg;
-    let _     := release_check b start;
+    let prev := first b prefix;
+    let (head, known) := replay_head b scope prev prefix;
+    let arg := second b prefix;
+    let ty  := kernel.verify_input b scope head arg known;
     match true with
-      | _ when failed b -> 0
+      | _ when failed b -> (0, 0)
       | _ when third b prefix = saved_body b prev ->
-        substitution.instance b head arg
-      | _                                         -> kernel.invalid_evidence b
+        (instance b head arg, instance b ty arg)
+      | _                                         -> (kernel.invalid_evidence b, 0)
   )
 
 // Only the verdict survives these checks. All inputs still needed
