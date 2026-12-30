@@ -9,9 +9,21 @@ let env.s0.mem.(bytes)
 // Whether a capture has the place of a binder. An array or a vec is its address anyhow.
 let writer_holds : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
   | b e f clause binder ty -> match true with
+    | _ when writer_of_array e ty ->
+      writer_in b e (clause_body b clause) binder
     | _ when opposite (writer_is_place f binder) -> false
     | _ when coda_is_heap_mut_target e ty        -> false
     | _ -> writer_in b e (clause_body b clause) binder
+
+// An array is its address in each frame, whether its name may change or not.
+let writer_of_array : bytes -> u32 -> bool :=
+  | e ty -> (
+    let t := resolve e ty;
+    match type_kind e t with
+      | 46 -> closed_index (index_of e t)
+      | 9  -> writer_of_array e (type_first e t)
+      | _  -> false
+  )
 
 let writer_is_place : bytes -> u32 -> bool :=
   | f binder -> match fr_get_bflag f binder with
@@ -92,15 +104,31 @@ let writer_roots_list : bytes -> bytes -> u32 -> u32 -> bool :=
       | true  -> true
       | false -> writer_roots_list b e (next_sibling b node) binder
 
-// Whether the type of a capture says that it is the address of a place. No other one has
-// a loan of what a word or more in the frame holds, see lower_held_type.
+// The type of a capture that is the address of a place.
+let writer_place : bytes -> u32 -> u32 -> u32 :=
+  | e ty at -> match type_kind e (resolve e ty) = type_mut with
+    | true  -> ty
+    | false -> new_type e type_mut ty 0 0 at
+
+// Whether a capture is one. No other has a loan of what a word or more in the frame
+// holds, see lower_held_type, and no array that is written goes in as its contents.
 let writer_type : bytes -> u32 -> bool :=
   | e ty -> (
     let t := resolve e ty;
-    match type_kind e t = type_mut with
-      | false -> false
-      | true  -> opposite (coda_is_heap_mut_target e (type_first e t))
+    match type_kind e t with
+      | 9 -> match coda_is_heap_mut_target e (type_first e t) with
+        | true  -> writer_of_array e t
+        | false -> true
+      | _ -> false
   )
+
+// Bind it in the closure as an input of type mut would be.
+let writer_bind : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f ty binder -> fr_set_bflag f binder (
+      match writer_of_array e ty with
+        | true  -> fr_flag_borrowed
+        | false -> fr_flag_mut_param
+    )
 
 // The address goes into the environment, so no call may take the frame away while the
 // closure is in use, also when the environment itself lies elsewhere.
