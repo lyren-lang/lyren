@@ -93,6 +93,16 @@ in an array takes twelve bytes. In a packed record the next bit field can
 start in the last byte of a `u47`. A `u48` field starts on a byte boundary
 and can be lent even at an odd offset.
 
+For larger widths, distinguish a query on a packed record from one on
+its field type. The checker can count a packed `u72` field as nine bytes
+while `mem.size_of u72` still gives `unsupported type`. The
+[wide queries](../.x/tests/types/layout/queries.lyr) cover both paths.
+[Coda](../coda/layout.lyr) currently reserves two words for an ordinary
+`u72` or `u96` element. Its [loads and stores](../coda/long_ints.lyr)
+also use whole words. Both must respect the final partial word before
+the ordinary stride can be nine or twelve bytes. See
+[#9155](https://github.com/lyren-lang/lyren/issues/9155).
+
 A name means what it means in the rest of the unit, also under the other
 name that an import gave it. Everything else is `unsupported type` rather
 than a number that could be wrong: a record without `layout`, since

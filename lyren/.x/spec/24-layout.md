@@ -63,6 +63,11 @@ particular allocation more strongly without changing the layout.
 | 33–40 | 5 | 1 | 5 |
 | 41–48 | 6 | 1 | 6 |
 | 49–56 | 7 | 1 | 7 |
+| 65–72 | 9 | 1 | 9 |
+| 89–96 | 12 | 1 | 12 |
+
+These rows are examples. The same rule applies across the
+[full range of fixed widths](15-numeric.md).
 
 The [packed](#explicit-layouts) bit-field rule applies only when w is
 not a multiple of eight. A packed u48 starts on a byte boundary and can
