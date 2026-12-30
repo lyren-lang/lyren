@@ -25,9 +25,28 @@ In [disjoint_loads](modules/disjoint_loads.coda), `next` writes at `x` then `x+4
 - `paths` looks up the per-edge address; `common` passes each predecessor's word as an extra block argument (original stores and traps remain); `ambiguous` keeps the load because one predecessor needs two words.
 - In `series` and `distant`, the first word aged out of the last four facts; [memory_versions.lyr](../../../../coda/graph/memory_versions.lyr) records new state, incoming state, and plain-store byte range to walk back to a dominating fact of equal width and address across disjoint ranges. `overlap`, `potential`, and `blocked` keep the load (byte overlap, possible offset collision, or fill). `versions_stop` uses a fence for the pass; suite 80 narrows the original and refuses fences.
 
-The table holds 32 recent definitions (comparing full state numbers) linked by plain stores and [bounded writable grant sets](#call-grants)—not unknown writes, synchronization, mixed states, or loop entries—capped at 8 links (`versions_eight`: 4 eager + 8 walked; `versions_nine` keeps the load). In suite 52 [Wasm instructions](remaining_steps.txt), `series` drops from 21 (unoptimized) and 20 (old) to 16 (trapping path stays 12); [`many`](modules/bits_carried.coda) drops from 328 to 304 [steps](steps.txt) while growing from 1783 to 1791 bytes from eight long-literal substitutions.
+The table holds 32 recent definitions. Check each full state number and
+follow the incoming state. Stop on an unknown write, synchronization,
+mixed states or a loop entry. After four eager copies, `versions_eight`
+needs all eight steps. For longer distances a step can cover up to four
+consecutive plain stores if their relative addresses are fixed and their
+bytes touch or overlap. Stop before the requested state or a call.
+`versions_nine` and `versions_reverse` can reuse the first word.
+`versions_partial_hit`, `versions_scattered` and `versions_barrier`
+keep the load. See [measurements](../../../../.x/bench/passes.md#longer-store-runs).
+
+In suite 52 [Wasm instructions](remaining_steps.txt), `series` drops from 21 (unoptimized) and 20 (old) to 16 (trapping path stays 12). [`many`](modules/bits_carried.coda) drops from 328 to 304 [steps](steps.txt) while growing from 1783 to 1791 bytes from eight long-literal substitutions.
 
 ## Call grants
+
+In [packed_writes](modules/packed_writes.coda) the ninth store at offset
+zero connects the ranges at −4 and +4. This frees a slot for the tenth
+store. Only `probe` reads untouched bytes. The range at +52 changes
+slots and still covers `last`. The store at −4 overlaps `inside`.
+Check the [edits](forwarding.txt) and the [page boundary runs](rewrites.txt).
+In [large_grants](modules/large_grants.coda) a 65,535-byte grant and a
+halfword need two slots. Truncating their span would lose the high
+byte of the halfword, which is the first byte read by `tail`.
 
 [call_grants.coda](modules/call_grants.coda) ([result](modules/call_grants_less.coda) of `write loads`, [edits](forwarding.txt)) tests direct imports with [`!args` reach](../../../../coda/graph/imports.md#what-a-pass-may-assume). Every call remains (`readonly`); scalar addresses are not grants. In `away`, `touch` receives the stored word's address as a scalar and the next four bytes as a writable range, allowing reuse even when the second address wraps (range traps stop the call). Any 1-byte overlap, unresolved alias, unbounded write, defined function, synchronization point, thread, or broader import anywhere in the import list prevents forwarding.
 

@@ -329,3 +329,38 @@ Linking zero through seven leading NOPs and alternating order for 14
 pairs at each placement gave −3.68% across all 112 pairs, with a saving
 at every placement. The twelve-program change reversed sign to −0.31%
 in the 36 pairs. Only CD showed a consistent time saving.
+
+## Longer store runs
+
+Use the [same inputs and checks](#short-paths-in-loops) on an M4 Max
+with `5be871fb6f` and the [memory version walk](../../coda/graph/checks.md#what-a-load-knows)
+changed. Count `ld64` in the disassembly of `wide bare lanes aarch64`
+and bytes in the `aarch64_macos` object. Only two of the twelve objects
+changed. The components control was also identical.
+
+| Case | Loads before | Loads after | Bytes before | Bytes after |
+| --- | ---: | ---: | ---: | ---: |
+| CD | 86 | 80 | 46,128 | 46,056 |
+| Havlak | 109 | 65 | 35,472 | 34,976 |
+
+Across 36 pairs, elapsed time changed by +0.11% in CD and +0.19% in
+Havlak. Identical copies of the original gave +0.51% and +0.33%.
+These timings do not establish a speedup. Over twelve alternating
+rounds, median CPU time to optimize all twelve inputs was 1,253 ms
+before and 1,252 ms after, including process startup.
+
+To isolate a dependent reload, use one page of flat memory and start
+with `cursor = 0`. For each i32 `i` from 0 through 2,499,999, set
+`p = (cursor & 255) * 128`, store `cursor + 37` at `p`, then call a
+helper with `p + 8` and `i`. Its body stores `i` in each of 16 consecutive
+i32 words, with one store per word. Reload `cursor` from `p` and pass
+it to the next iteration. Write the final 92,500,000 as four little-endian
+bytes. Use the same passes and linker as above. Repeat with the helper
+body inside a countdown loop starting at one, which exercises the call
+summary before inlining.
+
+Link zero through seven leading AArch64 NOPs. Rotate the running order
+after warmup for 14 pairs per placement. Across 112 pairs the median
+change was −8.09% for the straight body (8.46 to 7.78 ms) and −5.26%
+for the loop (8.21 to 7.80 ms). Both lost the reload at every placement.
+With 12 words the straight body already lost it before this change.

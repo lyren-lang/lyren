@@ -12,7 +12,12 @@ b = lt_u q 65533; check b; y = load32 q            y = load32 q
 
 Stores, `copy`, `fill`, opaque calls, and atomics increment memory state. A load reuses a dominating load/store of [equal address](../../tests/compiler/coda/graph/forward.md#equal-fields) and width ([all 5 widths](../../tests/compiler/coda/graph/forward.md#five-widths); [discarded bits](../../tests/compiler/coda/graph/forward.md#stored-bits) must be 0) if memory states match or every intervening mutation is provably disjoint. Disagreeing incoming edges or loop headers start a fresh state.
 
-- **Disjointness & limits:** Plain stores retain up to 4 recent [disjoint-field](../../tests/compiler/coda/graph/forward.md#disjoint-fields) facts; [memory_versions.lyr](memory_versions.lyr) walks up to 8 store/[grant](imports.md#what-a-pass-may-assume) links checking [both widths](../../tests/compiler/coda/graph/forward.md#store-widths). Per-address lists inspect ≤ 5 accesses (avoiding quadratic blowups that exhausted budgets on 64-address loops despite fitting [request size](README.md#size-of-a-request)).
+- Plain stores retain up to four recent [disjoint-field](../../tests/compiler/coda/graph/forward.md#disjoint-fields) facts.
+  [Memory versions](memory_versions.lyr) allow eight more steps checking
+  [both widths](../../tests/compiler/coda/graph/forward.md#store-widths).
+  A step covers one [call](imports.md#what-a-pass-may-assume) or up to
+  four plain stores that form a single interval. Per-address lists inspect
+  at most five accesses to bound the work on loops over many addresses.
 - **Load-to-param promotion ([joined.lyr](joined.lyr)):** Turns a `load32` into a block parameter when every predecessor knows the word and nothing mutates memory before it (prefers literals then params; [translates params](../../tests/compiler/coda/graph/forward.md#memory-versions) across edges; skips unvisited loop headers and blocks with 128 inputs):
 
 ```text

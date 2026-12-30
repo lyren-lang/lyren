@@ -300,7 +300,8 @@ record up to eight nonempty writable ranges. Bound each by 65,535 bytes
 and prove the requested load disjoint from all of them before reuse.
 For a scaled i32 length, the possible bits give an unsigned upper bound.
 Check the product before multiplying. Stop on a wider argument, an
-unknown range or a ninth write. Inspect at most 32 imports and 32 arguments.
+unknown range or a ninth range that needs a slot. Inspect at most 32
+imports and 32 arguments.
 A call may read even when it cannot write. Keep preceding stores.
 
 A direct call can carry these grants through up to four internal
@@ -315,7 +316,11 @@ Inspect up to 128 callee instructions and endings per caller and at most
 the unused block numbering table. A word can hold a literal, or name
 a caller parameter with an i32 displacement from adding or subtracting
 a constant. Compose displacements across calls. Each range keeps its own
-offset, so two calls with the same base may write different bytes.
+offset. Combine touching or overlapping ranges with the same caller
+value or literal base when their union fits in 65,535 bytes. Test the
+distance in both directions modulo `2^32` before adding a width. One
+write can connect two ranges even if all eight slots were occupied.
+Keep wider unions in separate slots. See the [grant examples](../../tests/compiler/coda/graph/forward.md#call-grants).
 A load of width `w` at `x` and a write of `n` bytes at `y + d` may overlap
 if `y + d - x` falls in `[1 - n, w - 1]` modulo `2^32`. Check both ends.
 Use a literal length directly. A displaced nonconstant length loses the

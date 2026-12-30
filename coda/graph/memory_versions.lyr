@@ -28,7 +28,8 @@ let env.package.graph.bounds
 
 // Only the current loads pass owns these rows. The gap cache uses 256
 // bytes. Each of 32 definitions needs 76 bytes for its two states, the
-// number of grants and at most eight (address, width, offset) triples.
+// grant count and at most eight (address, width, offset) triples.
+// A zero count marks one plain store with an SSA address and no offset.
 let gaps        := analyses.scratch
 
 let gap_count   := 32
@@ -61,7 +62,7 @@ let {pub} define : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b after before addr width -> (
     let at := row after;
     let _  := range b at 0 addr width 0;
-    publish b after before 1
+    publish b after before 0
   )
 
 let range : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -243,17 +244,49 @@ let grant : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b level to n i width -> match width with
     | 0 -> n
     | _ when 65535 < width -> 9
-    | _ when n = 8         -> 9
     | _ -> (
       let (base, offset) := actual b level i;
       match base with
         | 0 -> 9
         | _ -> (
           let _ := cells.store4 b to 0;
-          let _ := range b to n (base - 1) width offset;
-          n + 1
+          include_range b to n (base - 1) offset width n
         )
     )
+
+// Two ranges with the same base touch when one start is at most
+// the other's width ahead, modulo 2^32. Only add a width after
+// bounding that distance. Never truncate a span to fit the row.
+let include_range : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b to n base offset width i -> match i with
+    | 0 when n = 8 -> 9
+    | 0            -> (let _ := range b to n base width offset; n + 1)
+    | _ -> (
+      let p     := to + 12 + 8 * (i - 1);
+      let size  := cells.load  b (p + 2);
+      let start := cells.load4 b (p + 4);
+      let (first, span) := match cells.load b p = base with
+        | true  -> cover start size offset width (offset - start)
+        | false -> (0, 0);
+      match span - 1 < 65535 with
+        | false -> include_range b to n base offset width (i - 1)
+        | true  -> (
+          // The last range has already been compared. Move it into
+          // the vacated slot and keep looking for a second neighbor.
+          let last := to + 12 + 8 * (n - 1);
+          let _    := cells.store4 b p (cells.load4 b last);
+          let _    := cells.store4 b (p + 4) (cells.load4 b (last + 4));
+          include_range b to (n - 1) base first span (i - 1)
+        )
+    )
+
+// The two starts may be offsets or SSA numbers. The displacement
+// d is always the second address minus the first, modulo 2^32.
+let cover : u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | x size y width d -> match true with
+    | _ when d < size + 1      -> (x, bounds.greater size (d + width))
+    | _ when 0 - d < width + 1 -> (y, bounds.greater width (size - d))
+    | _                        -> (0, 0)
 
 let grants : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b f level to k n -> match k with
@@ -298,6 +331,8 @@ let extent : bytes -> u32 -> u32 -> u32 -> u32 :=
 let {pub} reaches : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b addr width state prior -> walk b addr width state prior 8
 
+// Only try to combine plain stores when the distance exceeds the
+// remaining budget. Calls with no grants left the state unchanged.
 let walk : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b addr width state prior left -> match true with
     | _ when state = prior -> true
@@ -308,12 +343,47 @@ let walk : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
       match cells.load4 b at = state with
         | false -> false
         | true  -> (
-          let count := cells.load4 b (at + 8);
-          match apart b addr width (at + 12) count with
+          let next := cells.load4 b (at + 4);
+          let (safe, before) := match cells.load4 b (at + 8) with
+            | 0 when left < state - prior -> (
+              let first := cells.load b (at + 12);
+              let size  := cells.load b (at + 14);
+              let (x, n, end) := stores b prior next first size 3;
+              (separate b addr x (n - 1) width, end)
+            )
+            | 0     -> (apart b addr width (at + 12) 1,     next)
+            | count -> (apart b addr width (at + 12) count, next);
+          match safe with
             | false -> false
-            | true  -> walk b addr width (cells.load4 b (at + 4)) prior (left - 1)
+            | true  -> walk b addr width before prior (left - 1)
         )
     )
+
+// Follow actual state links and stop before the requested fact.
+// Compare at most four stores of at most sixteen bytes in one step.
+// Keep the SSA address at the start of their union.
+let stores : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b prior state x size left -> (
+    let at   := row state;
+    let done := (x, size, state);
+    match true with
+      | _ when state < prior + 1 -> done
+      | _ when left = 0          -> done
+      | _ when 0 < cells.load4 b (at + 8) -> done
+      | _ when cells.load4 b at = state   -> (
+        let y     := cells.load b (at + 12);
+        let width := cells.load b (at + 14);
+        match affine.difference b (affine.address b y) (affine.address b x) with
+          | affine.unknown -> done
+          | affine.fixed d -> (
+            let (first, span) := cover x size y width d;
+            match span with
+              | 0 -> done
+              | _ -> stores b prior (cells.load4 b (at + 4)) first span (left - 1)
+          )
+      )
+      | _                                 -> done
+  )
 
 let apart : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b addr width p n -> match n with
