@@ -43,7 +43,9 @@ UTF-16 character offsets.
   - `textDocument/definition` jumps to the same declaration or dependent parameter
     binder (`null` for S0 locals).
   - `textDocument/references` and `textDocument/documentHighlight` return up to 4,096
-    occurrences in one forward pass (top-level only in S0).
+    occurrences in one forward pass (top-level only in S0). For dependent
+    names such as `xαω`, any letter selects the whole name. Ranges use
+    UTF-16 columns, so this name spans three columns.
   - `textDocument/inlayHint` (opt-in via `initializationOptions.inlayHints: true`) shows
     `: <type>` (kind Type, left-padded, truncated at 40 bytes, up to 4,096 hints) on
     unannotated `let` declarations.
