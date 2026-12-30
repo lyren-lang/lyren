@@ -209,7 +209,8 @@ before the next call. Otherwise, when a bounds check still needs the product,
 keeping its input alive for a separate `lea` can cost a copy or a spill.
 The [kept_counting case](../../../tests/compiler/coda/graph/modules/kept_counting.coda)
 keeps five products over a call while the fuel counter occupies r15.
-The factor can be 2, 4 or 8, also as a shift. [scales.lyr](scales.lyr) finds these sums. An
+The factor can be 2, 4 or 8, also as a shift. [scales.lyr](scales.lyr) finds these sums. If the
+other operand is a literal that an instruction holds, it is the displacement of that `lea`. An
 array of words has one for each element with a computed index. This took 6 % to 8 % off
 the time of the [engine for the plane](../../../lyren/examples/realworld/physics/README.md).
 
