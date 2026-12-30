@@ -3,7 +3,7 @@
 let env.core.(
   arith.(bits, checked),
   array.(vec),
-  bool.(bool, false, true),
+  bool.(bool, decide_bool, false, true),
   effect.(diverge, fail, state),
   failure.(oom),
   mem.(alloc, mut, ref),
@@ -15,16 +15,19 @@ let env.std.(
   cmp.(equal, greater, less),
   sqlite.(integer, null, real, value, words),
   sqlite.indexes.(ordered, sort),
+  sqlite.cursor.(compile,  resume),
+  sqlite.summary.(summarize_all),
   sqlite.parser.(at_word, atom, finish, has, identifier, need, prepared, take),
   sqlite.predicate.(
     accepts, cell, column_number, compare, conditions, eq, is_null, term
   ),
   sqlite.projection.(
-    aggregate, columns, count, evaluate, expression, extreme, field, fill, shift, total
+    aggregate, columns, compute, remember, count, evaluate, expression, extreme, field,
+    fill, shift, total
   ),
   sqlite.store.(
     absent, answer, counters, current, database, empty, find, mismatch, no_table,
-    overflow, problem, push, table, unsupported
+    overflow, problem, push, cache, listing, formulas, table, unsupported
   ),
   sqlite.write.(lower),
   vec,
@@ -41,7 +44,30 @@ let plan := (
 )
 
 let {package} select :
-  ref (vec value) -> mut prepared -> ref database ->
+  ref (vec value) -> mut prepared -> mut database ->
+    answer / alloc, fail oom, fail problem, state, diverge :=
+  | args q db -> match lookup q db.cached with
+    | true when 0 < vec.len db.cached ->
+      q.at := vec.len q.tokens
+      (
+        match ref db.cached[0] with
+          | listing r  -> resume r args db.tables
+          | formulas c -> compute args c.program
+          | _          -> fail unsupported
+      )
+    | _                               -> resolve args q db
+
+let lookup : ref prepared -> ref (vec cache) -> bool :=
+  | q xs when 0 < vec.len xs -> (
+    match ref xs[0] with
+      | formulas c -> decide_bool (string.view c.source = string.view q.source)
+      | listing r  -> decide_bool (string.view r.source = string.view q.source)
+      | _          -> false
+  )
+  | _ _ -> false
+
+let resolve :
+  ref (vec value) -> mut prepared -> mut database ->
     answer / alloc, fail oom, fail problem, state, diverge :=
   | args q db ->
     let start := q.at
@@ -51,7 +77,7 @@ let {package} select :
         q.at := i + 1
         let name := identifier q
         q.at := start
-        read (find (string.view name) db.tables 0) args q db
+        read (find (string.view name) db.tables 0) args q db.counts db.tables db.cached
       | _ ->
         let rows := mut (empty ())
         push (empty ()) rows
@@ -62,7 +88,7 @@ let {package} select :
           indexes := empty (),
           rows    := rows
         )
-        query false args q db.counts t
+        query absent args q db.counts t db.cached
 
 let locate : u32 -> ref prepared -> u32 / diverge :=
   | i q when at_word "from" i q   -> i
@@ -70,23 +96,23 @@ let locate : u32 -> ref prepared -> u32 / diverge :=
   | _ _ -> absent
 
 let read :
-  u32 -> ref (vec value) -> mut prepared -> ref database ->
-    answer / alloc, fail oom, fail problem, state, diverge :=
-  | i args q db when i < vec.len db.tables -> query true args q db.counts db.tables[i]
-  | _ _ _ _ -> fail no_table
+  u32 -> ref (vec value) -> mut prepared -> ref counters -> ref (vec table) ->
+    mut (vec cache) -> answer / alloc, fail oom, fail problem, state, diverge :=
+  | i args q counts ts cached when i < vec.len ts -> query i args q counts ts[i] cached
+  | _ _ _ _ _ _ -> fail no_table
 
 let query :
-  bool -> ref (vec value) -> mut prepared -> ref counters -> ref table ->
-    answer / alloc, fail oom, fail problem, state, diverge :=
-  | from args q counts t ->
+  u32 -> ref (vec value) -> mut prepared -> ref counters -> ref table ->
+    mut (vec cache) -> answer / alloc, fail oom, fail problem, state, diverge :=
+  | target args q counts t cached ->
     let cols := mut (empty ())
     columns t args q cols
-    match from with
-      | true  ->
+    match target with
+      | i when i < absent ->
         need "from" q
         let _ := identifier q
         ()
-      | false -> ()
+      | _                 -> ()
     let tests := conditions t args q
     let group := match take "group" q with
       | true  ->
@@ -94,6 +120,7 @@ let query :
         column_number t q
       | false -> absent
     let (order, reverse) := ordering_by group t q
+    let at    := q.at
     let limit := match take "limit" q with
       | true  -> maximum (atom args q)
       | false -> absent
@@ -107,7 +134,26 @@ let query :
       reverse := reverse,
       limit   := limit
     )
-    materialize p t
+    let found := match vec.len p.tests with
+      // Reordering the input of an ungrouped sum can change when it overflows.
+      | 0 when target < absent ∧ (order = group) ->
+        summarize_all target group reverse limit p.columns t cached
+      | _                                        -> none
+    match found with
+      | some result -> result
+      | none        -> planned target at args q p t cached
+
+let planned :
+  u32 -> u32 -> ref (vec value) -> mut prepared -> ref plan -> ref table ->
+    mut (vec cache) -> answer / alloc, fail oom, fail problem, state, diverge :=
+  | target at args q p t cached ->
+    let out := materialize p t
+    match p.group with
+      | _ when target = absent -> remember p.columns args q cached
+      | g when ¬p.reverse ∧ target < absent ∧ decide_bool (g = absent) ->
+        compile target at p.order p.limit q p.columns p.tests t cached
+      | _                                                              -> ()
+    out
 
 let ordering_by :
   u32 -> ref table -> mut prepared -> (u32, bool) / fail problem, state, diverge :=
@@ -138,20 +184,44 @@ let maximum : value -> u32 / fail problem :=
 let materialize :
   ref plan -> ref table -> answer / alloc, fail oom, fail problem, state, diverge :=
   | p t ->
-    let ids := mut (empty ())
-    match ordered p.order p.reverse p.tests t ids with
-      | true  -> ()
-      | false ->
+    let rows   := mut (empty ())
+    let simple := decide_bool (p.group = absent) ∧ ¬aggregate 0 p.columns
+    match simple with
+      | true when ¬p.reverse ∧ decide_bool ((p.order = absent) ∨ (p.order = t.key)) ->
         let (start, end) := bounds p.tests t
-        gather start end p.tests t ids
-        arrange p t ids
-    let rows := mut (empty ())
-    match aggregate 0 p.columns with
-      | false when p.group = absent -> emit 0 p ids t rows
+        direct start end p t rows
       | _ ->
-        let (key, high) := representative p
-        groups 0 key high p ids t rows
+        let ids   := mut (empty ())
+        let limit := match simple with
+          | true  -> p.limit
+          | false -> absent
+        match ordered p.order p.reverse limit p.tests t ids with
+          | true  -> ()
+          | false ->
+            let (start, end) := bounds p.tests t
+            gather start end p.tests t ids
+            arrange p t ids
+        match simple with
+          | true  -> emit 0 p ids t rows
+          | false ->
+            let (key, high) := representative p
+            groups 0 key high p ids t rows
     answer (changes := 0, width := vec.len p.columns, rows := rows)
+
+// The table already has rowid order. Project each match once and stop
+// before visiting a row that cannot contribute to the answer.
+let direct :
+  u32 -> u32 -> ref plan -> ref table -> mut (vec (vec value)) ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | i end p t rows when i < end ∧ i < vec.len t.rows ∧ vec.len rows < p.limit ->
+    match accepts 0 p.tests t.rows[i] with
+      | true  ->
+        let row := mut (empty ())
+        fill 0 p.columns p.counts t.rows[i] row
+        push row rows
+      | false -> ()
+    direct (i + 1) end p t rows
+  | _ _ _ _ _ -> ()
 
 let bounds : ref (vec term) -> ref table -> (u32, u32) / diverge :=
   | tests t when 0 < vec.len tests ∧ (tests[0].first = t.key) -> (

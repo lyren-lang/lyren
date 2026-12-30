@@ -1,0 +1,179 @@
+// Lazily index one integer measure by a small nonnegative group key.
+// Each bucket also tracks non-NULL counts and its rowid endpoints.
+// General groups, ambiguous projections and partial scans use select.lyr.
+let env.core.(
+  arith.(checked),
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(i64, u32),
+  option.(none, option, some),
+)
+let env.std.(
+  sqlite.(integer, null, value),
+  sqlite.predicate.(cell),
+  sqlite.projection.(count, expression, extreme, field, total),
+  sqlite.store.(absent, answer, bucket, cache, totals, empty, push, summary, table),
+)
+
+let {package} summarize_all :
+  u32 -> u32 -> bool -> u32 -> ref (vec expression) -> ref table -> mut (vec cache) ->
+    option answer / alloc, fail oom, state, diverge :=
+  | target group reverse limit cols t stats -> (
+    match measure 0 absent group t.key cols with
+      | some k when k < absent ->
+        let ready := ensure target group k t stats
+        (
+          match ready with
+            | true when 0 < vec.len stats ->
+              let rows := mut (empty ())
+              match ref stats[0] with
+                | totals s -> emit 0 limit reverse cols s t rows
+                | _        -> ()
+
+              some (answer (changes := 0, width := vec.len cols, rows := rows))
+            | _                           -> none
+        )
+      | _                      -> none
+  )
+
+// Recognize any ordering and repetition of the supported aggregates.
+// A bare column must be the grouping key, never a representative row.
+let measure :
+  u32 -> u32 -> u32 -> u32 -> ref (vec expression) -> option u32 / diverge :=
+  | i k group key cols when i < vec.len cols -> (
+    match cols[i] with
+      | field j when j = group              -> measure (i + 1) k group key cols
+      | extreme (j, _) when j = key         -> measure (i + 1) k group key cols
+      | count j when j = absent             -> measure (i + 1) k group key cols
+      | count j when (k = absent) ∨ (k = j) -> measure (i + 1) j group key cols
+      | total j when (k = absent) ∨ (k = j) -> measure (i + 1) j group key cols
+      | _                                   -> none
+  )
+  | _ k _ _ _ -> some k
+
+let ensure :
+  u32 -> u32 -> u32 -> ref table -> mut (vec cache) ->
+    bool / alloc, fail oom, state, diverge :=
+  | target group k t stats -> (
+    match known target group k stats with
+      | true  -> true
+      | false -> build_stats target group k t stats
+  )
+
+let known : u32 -> u32 -> u32 -> ref (vec cache) -> bool :=
+  | target group k stats when 0 < vec.len stats -> (
+    match ref stats[0] with
+      | totals s when (s.target = target) ∧ (s.group = group) ∧ (s.measure = k) -> true
+      | _                                                                       -> false
+  )
+  | _ _ _ _ -> false
+
+let build_stats :
+  u32 -> u32 -> u32 -> ref table -> mut (vec cache) ->
+    bool / alloc, fail oom, state, diverge :=
+  | target group k t stats ->
+    let bins := mut (empty ())
+    match group with
+      | g when g = absent -> push (zero ()) bins
+      | _                 -> ()
+    match build 0 group k t.rows bins with
+      | false -> false
+      | true  ->
+        vec.truncate 0 stats
+        let s := summary (target := target, group := group, measure := k, bins := bins)
+        push (totals s) stats
+        true
+
+let zero : () -> bucket :=
+  | () -> bucket (first := absent, last := absent, rows := 0, used := 0, sum := 0)
+
+// Never surface an error from gathering statistics. For instance, a later
+// group's overflow may be outside LIMIT. Fall back to ordered evaluation.
+let build :
+  u32 -> u32 -> u32 -> ref (vec (vec value)) -> mut (vec bucket) ->
+    bool / alloc, fail oom, state, diverge :=
+  | i group k rows bins when i < vec.len rows -> (
+    let slot := number group rows[i];
+    match slot with
+      | j when j < 256 ->
+        grow j bins
+        (
+          match add j i (cell k rows[i]) bins with
+            | true  -> build (i + 1) group k rows bins
+            | false -> false
+        )
+      | _              -> false
+  )
+  | _ _ _ _ _ -> true
+
+let number : u32 -> ref (vec value) -> u32 :=
+  | g _ when g = absent -> 0
+  | g row -> match cell g row with
+    | integer n when 0 ≤ n ∧ n < 256 -> u32 n
+    | _                              -> absent
+
+let grow : u32 -> mut (vec bucket) -> () / alloc, fail oom, state, diverge :=
+  | j bins when vec.len bins ≤ j ->
+    push (zero ()) bins
+    grow j bins
+  | _ _ -> ()
+
+let add : u32 -> u32 -> value -> mut (vec bucket) -> bool / state :=
+  | j i x bins when j < vec.len bins -> (
+    let b := mut bins[j];
+    match b.rows with
+      | 0 -> (
+        b.first := i;
+        ()
+      )
+      | _ -> ();
+    b.last := i;
+    b.rows := b.rows + 1;
+    match x with
+      | null -> true
+      | integer n -> (
+        match checked.add b.sum n with
+          | some sum ->
+            b.sum := sum
+            b.used := b.used + 1
+            true
+          | none     -> false
+      )
+      | _         -> false
+  )
+  | _ _ _ _ -> false
+
+let emit :
+  u32 -> u32 -> bool -> ref (vec expression) -> ref summary -> ref table ->
+    mut (vec (vec value)) -> () / alloc, fail oom, state, diverge :=
+  | i limit reverse cols s t rows when i < vec.len s.bins ∧ vec.len rows < limit ->
+    let j := match reverse with
+      | true  -> vec.len s.bins - 1 - i
+      | false -> i
+    match j with
+      | n when n < vec.len s.bins ∧ ((s.group = absent) ∨ 0 < s.bins[n].rows) ->
+        let row := mut (empty ())
+        project 0 n cols s.bins[n] t row
+        push row rows
+      | _                                                                     -> ()
+    emit (i + 1) limit reverse cols s t rows
+  | _ _ _ _ _ _ _ -> ()
+
+let project :
+  u32 -> u32 -> ref (vec expression) -> ref bucket -> ref table -> mut (vec value) ->
+    () / alloc, fail oom, state, diverge :=
+  | i j cols b t row when i < vec.len cols ->
+    let x := match cols[i] with
+      | field _                 -> integer (i64 j)
+      | count k when k = absent -> integer (i64 b.rows)
+      | count _                 -> integer (i64 b.used)
+      | total _ when 0 < b.used -> integer b.sum
+      | extreme (_, true)  when b.last  < vec.len t.rows -> cell t.key t.rows[b.last]
+      | extreme (_, false) when b.first < vec.len t.rows -> cell t.key t.rows[b.first]
+      | _                                                -> null
+    push x row
+    project (i + 1) j cols b t row
+  | _ _ _ _ _ _ -> ()

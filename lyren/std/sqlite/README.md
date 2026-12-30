@@ -45,8 +45,35 @@ For repeated SQL, `let q := mut (prepare "SELECT s FROM t WHERE id=?")` tokenize
 the text once. Pass the bindings of a statement with `run s.values q db`.
 Use trusted SQL for `prepare`. It ignores question marks in quotes and comments,
 numbers anonymous parameters after the highest slot so far and accepts numbered
-parameters from `?1` to `?32766`. Each run checks the binding count, parses the
-tokens and resolves columns against the current schema before reading rows.
+parameters from `?1` to `?32766`. Each run checks the binding count and uses
+the current values. Create statements with `prepare` and connections with
+`open`. Leave their internal fields, including `source` and `cached`, intact.
+
+To consume rows without keeping an answer, call
+`fold begin row step s.values q db` from [sqlite.engine](engine.lyr).
+It initializes the accumulator with `begin width` even for an empty result,
+calls `row acc` at each row boundary, then calls `step acc cell` with each
+borrowed cell in projection order. It returns the final accumulator and change
+count. On a repeated [column read](cursor.lyr) it visits the rows directly.
+The first read and other operations reduce the answer from `run`. A write
+finishes before callbacks run, so callback failure cannot undo that write.
+See [cursor_spec.lyr](cursor_spec.lyr) for an example with numbered parameters.
+
+Each connection can retain one of the following between reads.
+
+- A column list and access path for a table scan, rowid lookup or ascending
+  indexed interval, or a [scalar program](projection.lyr) without a table.
+  These plans require identical SQL text of at most 4,096 bytes. They retain
+  parameter positions and read the new bindings on every call.
+- An [integer summary](summary.lyr) for an unfiltered aggregate on one column.
+  It records counts, sums and rowid endpoints, optionally grouped by integers
+  from 0 to 255. Other projections of the same statistics can reuse them.
+  The first read scans the table. Unsupported values or overflow send the
+  query through the general aggregation path.
+
+Before dispatching a non-SELECT statement the engine discards this entry.
+This includes DDL, failed writes and transaction control. The cache stays
+outside transaction snapshots.
 
 This port adapts [SQLike][sqlike] under its [MIT license](LICENSE.sqlike.txt).
 The source modules are in `packages/sqlike/src/full`.
@@ -94,7 +121,9 @@ The supported subset covers the following operations.
   required column with its default. If the row is valid, all rows conflicting
   on the rowid or a unique column give way to it. Only the inserted row counts
   toward changes and RETURNING. A failed NOT NULL or CHECK constraint aborts
-  the whole statement, including earlier replacements.
+  the whole statement, including earlier replacements. A single replacement
+  of an existing integer rowid can reuse its slot and move just the affected
+  index entries if no other unique key can conflict.
 - Add or subtract a numeric literal or binding from a number or column.
   Scalar integer overflow promotes the result to a real. Integer `sum` fails on
   overflow. Real literals allow a leading or trailing decimal point. The parser
@@ -121,7 +150,8 @@ The supported subset covers the following operations.
   ASCII `upper` on constants, comparisons joined by `AND`,
   `IS [NOT] NULL`, scalar or two-column `IN`, one `ORDER BY` key and `LIMIT`.
   Integer primary keys support binary search. A single-column `CREATE INDEX` can
-  supply ascending order and a lower bound for a range query.
+  supply ascending order and both bounds for a range query. Ordered scans
+  can stop once enough rows pass all filters to satisfy LIMIT.
 - `count(*)`, `count(column)`, integer `sum`, `min` and `max` over one column.
   A single `GROUP BY` column groups NULLs together. A grouped query can order
   by that column in either direction. `LIMIT` counts output groups. With empty
@@ -276,6 +306,7 @@ repository root after `./x boot`, run the checks before taking times.
 lyr=$(cat .work/boot-path)
 "$lyr" test //std/sqlite:sqlike_spec
 "$lyr" test //std/sqlite:engine_spec
+"$lyr" test //std/sqlite:cursor_spec
 "$lyr" test //std/sqlite:changes_spec
 "$lyr" test //std/sqlite:update_spec
 "$lyr" test //std/sqlite:rows_spec
@@ -311,7 +342,8 @@ checks that even a statement that had already changed a row left both rows intac
 SQLite checks the SQL. The wire format takes unsigned words, so the update binds
 7 in `n=-?` where the statement suite binds −7 in `n=?`.
 
-The [engine](engine_spec.lyr), [changes](changes_spec.lyr), [update](update_spec.lyr),
+The [engine](engine_spec.lyr), [cursor](cursor_spec.lyr), [changes](changes_spec.lyr),
+[update](update_spec.lyr),
 [rows](rows_spec.lyr), [transaction](transaction_spec.lyr), [conflict](conflict_spec.lyr),
 [alter](alter_spec.lyr), [aggregate](aggregate_spec.lyr) and [image](image_spec.lyr)
 suites run in `./x std_tests`.
@@ -386,12 +418,17 @@ updates target the middle key. The range returns ten rows. Each update increment
 adds and drops a column.
 
 - `fresh` includes Lyren's `execute` and SQLite's prepare, bind, step and finalize.
-- `reuse` reuses Lyren's tokens and SQLite's compiled statement. Lyren still
-  resolves columns on each call. SQLite binds each argument again and resets
-  the statement. Only the fresh mode runs schema changes.
+- `reuse` reuses Lyren's tokens and SQLite's compiled statement. SQLite binds
+  each argument again and resets the statement. Only fresh runs schema changes.
+- In both modes Lyren may reuse a read plan or an integer summary on the same
+  connection. Fresh tokenizes each time. Repeated aggregates measure the warm
+  path and exclude the initial scan after a write.
 - Both construct the SQL text and argument values before timing. Both read
   every result cell. Lyren builds a vector of rows and SQLite streams rows to
   the checksum through its C API. The measurements include these API costs.
+- Add `--fold` to measure a second Lyren path with the same SQL, operations,
+  row boundaries, cells and digest. It uses `engine.fold` and can stream
+  repeated column reads. The original `lyren` columns still measure answers.
 
 The [comparison test](test_bench.py) runs four pairs in alternating order,
 discarding one warm-up batch per case in each pair. It checks batch sizes,
@@ -457,11 +494,11 @@ The measured time includes the C compatibility layer.
 #### Run the comparison
 
 ~~~sh
-python3 -B lyren/std/sqlite/test_bench.py --blood --bsqlite > .work/all.csv
+python3 -B lyren/std/sqlite/test_bench.py --blood --bsqlite --fold > .work/all.csv
 ~~~
 
 Omit a flag to omit that engine. The runner rotates the starting engine across
-four rounds. With all four enabled each runs once in each position. All
+four rounds. With four programs each runs once in each position. All
 engines must agree with SQLite on every batch and state check. The original
 CSV columns stay first. Each extra engine adds its median, ratio to SQLite,
 quartiles and Lyren time divided by that engine's time.

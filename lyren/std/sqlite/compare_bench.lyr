@@ -8,13 +8,16 @@ let env.core.(
   mem.(alloc, mut, ref),
   num.(i64, u32, u64),
   text.(string),
+  option.(some),
 )
 let env.std.(
   hash,
-  host.(now),
+  host.(now, argument),
   sqlite,
   sqlite.(integer, statement, value, words),
-  sqlite.engine.(answer, database, execute, open, prepare, prepared, problem, run),
+  sqlite.engine.(
+    answer, database, execute, fold, open, prepare, prepared, problem, run
+  ),
   sqlite.sqlike.(point, range, seed),
   vec,
 )
@@ -27,14 +30,14 @@ let main :=
     dataset 100  5000
 
 let dataset :
-  u32 -> u32 -> () / clock, log, alloc, fail oom, fail problem, state, diverge :=
+  u32 -> u32 -> () / clock, io, log, alloc, fail oom, fail problem, state, diverge :=
   | n cold ->
     series n cold false
     series n cold true
 
 let series :
   u32 -> u32 -> bool ->
-    () / clock, log, alloc, fail oom, fail problem, state, diverge :=
+    () / clock, io, log, alloc, fail oom, fail problem, state, diverge :=
   | n cold reuse ->
     let db := mut (open ())
     let s  := sqlite.of "CREATE TABLE t(id INTEGER PRIMARY KEY,n INTEGER,"
@@ -77,7 +80,7 @@ let load :
 
 let reads :
   ref string -> u32 -> bool -> mut database ->
-    () / clock, log, alloc, fail oom, fail problem, state, diverge :=
+    () / clock, io, log, alloc, fail oom, fail problem, state, diverge :=
   | id n reuse db when 0 < n ->
     let constant := sqlite.of "SELECT ${i64 2}+1 AS n,upper(${"hello"}) AS t"
     measure "${id} constant" 5000 reuse constant db
@@ -103,7 +106,7 @@ let write_count : u32 -> u32 :=
 
 let writes :
   string -> i64 -> u32 -> bool -> mut database ->
-    () / clock, log, alloc, fail oom, fail problem, state, diverge :=
+    () / clock, io, log, alloc, fail oom, fail problem, state, diverge :=
   | id key n reuse db ->
     let count := write_count n
     let inc   := sqlite.of "UPDATE t SET n=n+1 WHERE id=${key} RETURNING id,n,title"
@@ -117,7 +120,7 @@ let replacement : i64 -> statement / alloc, fail oom :=
 
 let finish :
   string -> bool -> mut database ->
-    () / clock, log, alloc, fail oom, fail problem, state, diverge :=
+    () / clock, io, log, alloc, fail oom, fail problem, state, diverge :=
   | id reuse db ->
     match reuse with
       | true  -> ()
@@ -151,31 +154,45 @@ let changes :
 
 let measure :
   string -> u32 -> bool -> statement -> mut database ->
-    () / clock, log, alloc, fail oom, fail problem, state, diverge :=
+    () / clock, io, log, alloc, fail oom, fail problem, state, diverge :=
   | label count reuse s db ->
-    let q := mut (prepare (string.view s.text))
-    rounds 0 label count reuse s q db
+    let q      := mut (prepare (string.view s.text))
+    let stream := match argument 0 with
+      | some name when string.view name = "--fold" -> true
+      | _                                          -> false
+    rounds 0 label count reuse stream s q db
 
 let rounds :
-  u32 -> string -> u32 -> bool -> ref statement -> mut prepared -> mut database ->
-    () / clock, log, alloc, fail oom, fail problem, state, diverge :=
-  | i label count reuse s q db when i < 10 ->
+  u32 -> string -> u32 -> bool -> bool -> ref statement -> mut prepared ->
+    mut database -> () / clock, log, alloc, fail oom, fail problem, state, diverge :=
+  | i label count reuse stream s q db when i < 10 ->
     let start := now ()
-    let sum   := batch count 0 reuse s q db
+    let sum   := batch count 0 reuse stream s q db
     let ns    := now () - start
     log "${label} ${count} ${sum} ${ns}"
-    rounds (i + 1) label count reuse s q db
-  | _ _ _ _ _ _ _ -> ()
+    rounds (i + 1) label count reuse stream s q db
+  | _ _ _ _ _ _ _ _ -> ()
 
 let batch :
-  u32 -> u64 -> bool -> ref statement -> mut prepared -> mut database ->
+  u32 -> u64 -> bool -> bool -> ref statement -> mut prepared -> mut database ->
     u64 / alloc, fail oom, fail problem, state, diverge :=
-  | 0 h _ _ _ _ -> h
-  | n h reuse s q db ->
-    let a := match reuse with
-      | true  -> run s.values q db
-      | false -> execute s db
-    batch (n - 1) (h * 31 + digest a) reuse s q db
+  | 0 h _ _ _ _ _ -> h
+  | n h reuse stream s q db ->
+    let x := match stream with
+      | true when reuse -> folded s q db
+      | true ->
+        let fresh := mut (prepare (string.view s.text))
+        folded s fresh db
+      | false when reuse -> digest (run s.values q db)
+      | false            -> digest (execute s db)
+    batch (n - 1) (h * 31 + x) reuse stream s q db
+
+let folded :
+  ref statement -> mut prepared -> mut database ->
+    u64 / alloc, fail oom, fail problem, state, diverge :=
+  | s q db ->
+    let (h, changes) := fold (| n -> u64 n) (| h -> h * 31 + 1) add s.values q db
+    h * 31 + u64 changes
 
 let digest : answer -> u64 / diverge :=
   | a ->

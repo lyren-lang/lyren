@@ -11,7 +11,7 @@ let env.core.(
   text.(string),
 )
 let env.std.(
-  vec,
+  vec, sqlite.cursor,
   sqlite.(
     null, statement, value,
     indexes.(create_index, free),
@@ -20,9 +20,9 @@ let env.std.(
     write.(abort, change, check, conflict, ignore, insert, overwrite),
     parser.(initial, finish, has, identifier, need, take, wrong),
     store.(
-      bindings, changed, column, constraint, counters, copy_rows, duplicate,
-      duplicate_value, empty, find, index, no_column, no_table, position, push, table,
-      absent, unsupported
+      bindings, changed, column, constraint, counters, duplicate, duplicate_value,
+      empty, find, index, no_column, no_table, position, push, table, absent, listing,
+      unsupported
     )
   ),
 )
@@ -34,7 +34,12 @@ let {pub} env.std.(
 let {pub} open : () -> database / alloc :=
   | () ->
     let counts := counters (last := 0, changes := 0, total := 0)
-    database (tables := empty (), frames := empty (), counts := counts)
+    database (
+      tables := empty (),
+      frames := empty (),
+      cached := empty (),
+      counts := counts
+    )
 
 let {pub} execute :
   ref statement -> mut database ->
@@ -48,16 +53,49 @@ let {pub} run :
     answer / alloc, fail oom, fail problem, state, diverge :=
   | args q db when vec.len args = q.parameters ->
     q.at := 0
-    dispatch args q db
+    (
+      match has "select" q with
+        | true  ->
+          need "select" q
+          select args q db
+        | false ->
+          // Even failed writes can change connection counters. Transaction
+          // control may also restore a completely different catalog.
+          vec.truncate 0 db.cached
+          dispatch args q db
+    )
   | _ _ _ -> fail bindings
+
+// Start with the result width, mark each row, then lend each projected
+// cell in order. Return the reduction and the statement's change count.
+// A new plan or a write goes through run before any callback is invoked.
+let {pub} fold :
+  (u32 -> a) -> (a -> a) -> (a -> ref value -> a / e) -> ref (vec value) ->
+    mut prepared -> mut database ->
+    (a, u32) / alloc, fail oom, fail problem, state, diverge, e :=
+  | begin row step args q db
+    when (vec.len args = q.parameters) ∧ 0 < vec.len db.cached -> (
+      match ref db.cached[0] with
+        | listing r when string.view r.source = string.view q.source ->
+          q.at := vec.len q.tokens
+          cursor.fold begin row step r args db.tables
+        | _ -> reduce begin row step (run args q db)
+    )
+  | begin row step args q db -> reduce begin row step (run args q db)
+
+let reduce :
+  (u32 -> a) -> (a -> a) -> (a -> ref value -> a / e) -> ref answer ->
+    (a, u32) / diverge, e :=
+  | begin row step out ->
+    let result := vec.look (
+      | (acc : a) (values : ref (vec value)) -> vec.look step (row acc) values
+    ) (begin out.width) out.rows
+    (result, out.changes)
 
 let dispatch :
   ref (vec value) -> mut prepared -> mut database ->
     answer / alloc, fail oom, fail problem, state, diverge :=
-  | args q db when has "select" q ->
-    need "select" q
-    select args q db
-  | _ q db when has "create" q    ->
+  | _ q db when has "create" q ->
     need "create" q
     define q db
   | args q db when has "insert" q ∨ has "replace" q ->
@@ -197,7 +235,7 @@ let resize :
     drop_column k t
 
 // A constant default is the same for every old row. Validate it once, then
-// extend a private copy so an allocation failure cannot leave mixed widths.
+// undo just the added cells if a later row cannot grow.
 let add_column :
   column -> mut table -> () / alloc, fail oom, fail problem, state, diverge :=
   | c _ when c.unique -> fail constraint
@@ -205,11 +243,14 @@ let add_column :
     match vec.len t.rows with
       | 0 -> ()
       | _ -> check c c.initial
-    let k    := vec.len t.columns
-    let rows := mut (copy_rows t.rows)
-    extend 0 k c.initial rows
+    let k       := vec.len t.columns
+    let initial := duplicate_value c.initial
     push c t.columns
-    t.rows := rows
+    match extend 0 k initial t.rows with
+      | true  -> ()
+      | false ->
+        let _ := vec.pop t.columns
+        fail (oom ())
     match t.key with
       | i when i = k -> (
         t.key := k + 1;
@@ -218,15 +259,16 @@ let add_column :
       | _            -> ()
 
 let extend :
-  u32 -> u32 -> ref value -> mut (vec (vec value)) ->
-    () / alloc, fail oom, state, diverge :=
-  | i k v rows when i < vec.len rows ->
+  u32 -> u32 -> ref value -> mut (vec (vec value)) -> bool / alloc, state, diverge :=
+  | i k v rows when i < vec.len rows -> (
     // Insert before the hidden rowid, or at the end for an explicit key.
     match vec.insert k (duplicate_value v) rows[i] with
-      | ok _  -> ()
-      | err _ -> fail (oom ())
-    extend (i + 1) k v rows
-  | _ _ _ _ -> ()
+      | ok _  -> extend (i + 1) k v rows
+      | err _ ->
+        remove_cells 0 i k rows
+        false
+  )
+  | _ _ _ _ -> true
 
 // Check all dependencies before changing positions. Surviving index entries
 // still refer to the same rows in the same order.
@@ -235,7 +277,7 @@ let drop_column : u32 -> mut table -> () / fail problem, state, diverge :=
     removable k t.columns
     move_indexes 0 k t.indexes
     let _ := vec.remove k t.columns
-    remove_cells 0 k t.rows
+    remove_cells 0 (vec.len t.rows) k t.rows
     match t.key with
       | i when k < i -> (
         t.key := i - 1;
@@ -264,11 +306,11 @@ let move_indexes : u32 -> u32 -> mut (vec index) -> () / fail problem, state, di
     )
   | _ _ _ -> ()
 
-let remove_cells : u32 -> u32 -> mut (vec (vec value)) -> () / state, diverge :=
-  | i k rows when i < vec.len rows ->
+let remove_cells : u32 -> u32 -> u32 -> mut (vec (vec value)) -> () / state, diverge :=
+  | i end k rows when i < end ∧ i < vec.len rows ->
     let _ := vec.remove k rows[i]
-    remove_cells (i + 1) k rows
-  | _ _ _ -> ()
+    remove_cells (i + 1) end k rows
+  | _ _ _ _ -> ()
 
 let drop_table :
   mut prepared -> mut database ->

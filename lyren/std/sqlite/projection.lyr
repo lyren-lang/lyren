@@ -14,10 +14,14 @@ let env.core.(
 let env.std.(
   num.f64,
   sqlite.(integer, null, real, value, words),
-  sqlite.parser.(at_word, atom, constant, has, identifier, need, prepared, take),
+  sqlite.parser.(
+    at_word, atom, bound, constant, has, identifier, need, negate, prepared, take
+  ),
   sqlite.predicate.(cell, column_number),
   sqlite.store.(
-    absent, counters, duplicate_value, mismatch, no_table, problem, push, table
+    absent, counters, duplicate_value, mismatch, no_table, problem, push, table,
+    argument, negative, literal_value, operand, formula, scalar_value, uppercase,
+    addition, subtraction, cache, constants, formulas, answer, empty
   ),
   text.ascii,
 )
@@ -193,3 +197,98 @@ let {package} evaluate :
   | changed_rows counts _       -> integer (i64 counts.changes)
   | total_changes counts _      -> integer counts.total
   | _ _ _ -> fail mismatch
+
+// Revisit an already validated list of pure scalar expressions. Exclude
+// counters, aggregates and any trailing clause, including a bound LIMIT.
+let {package} remember :
+  ref (vec expression) -> ref (vec value) -> mut prepared -> mut (vec cache) ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | cols args q cached when q.end ≤ 4096 ->
+    let end := q.at
+    q.at := 1
+    let program := mut (empty ())
+    match collect 0 cols args q program with
+      | true when q.at = end ->
+        let c := constants (source := "${q.source}", program := program)
+        vec.truncate 0 cached
+        push (formulas c) cached
+      | _                    -> ()
+    q.at := end
+    ()
+  | _ _ _ _ -> ()
+
+let collect :
+  u32 -> ref (vec expression) -> ref (vec value) -> mut prepared -> mut (vec formula) ->
+    bool / alloc, fail oom, fail problem, state, diverge :=
+  | i cols args q out when i < vec.len cols -> (
+    match cols[i] with
+      | fixed _ ->
+        push (parse args q) out
+        alias q
+        let _ := take "," q
+        collect (i + 1) cols args q out
+      | _       -> false
+  )
+  | _ _ _ q _ ->
+    let _ := take ";" q
+    true
+
+let parse : ref (vec value) -> mut prepared -> formula / fail problem, state, diverge :=
+  | args q when has "upper" q ->
+    need "upper" q
+    need "("     q
+    let x := input args q
+    need ")" q
+    uppercase x
+  | args q ->
+    let x := input args q
+    match operation_of q with
+      | some add      -> addition (x, input args q)
+      | some subtract -> subtraction (x, input args q)
+      | none          -> scalar_value x
+
+let input : ref (vec value) -> mut prepared -> operand / fail problem, state, diverge :=
+  | args q ->
+    let minus := has "-" q
+    let i     := match minus with
+      | true  -> q.at + 1
+      | false -> q.at
+    match i with
+      | j when j < vec.len q.tokens ∧ 0 < q.tokens[j].number ->
+        let slot := q.tokens[j].number - 1
+        q.at := j + 1
+        (
+          match minus with
+            | true  -> negative slot
+            | false -> argument slot
+        )
+      | _ -> literal_value (atom args q)
+
+let {package} compute :
+  ref (vec value) -> ref (vec formula) ->
+    answer / alloc, fail oom, fail problem, state, diverge :=
+  | args program ->
+    let rows := mut (empty ())
+    let row  := mut (empty ())
+    compute_row 0 args program row
+    push row rows
+    answer (changes := 0, width := vec.len program, rows := rows)
+
+let compute_row :
+  u32 -> ref (vec value) -> ref (vec formula) -> mut (vec value) ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | i args program row when i < vec.len program ->
+    push (solve args program[i]) row
+    compute_row (i + 1) args program row
+  | _ _ _ _ -> ()
+
+let solve : ref (vec value) -> ref formula -> value / fail problem :=
+  | args (scalar_value x)     -> load args x
+  | args (uppercase    x)     -> upper (load args x)
+  | args (addition    (x, y)) -> calculate add (load args x) (load args y)
+  | args (subtraction (x, y)) -> calculate subtract (load args x) (load args y)
+
+let load : ref (vec value) -> ref operand -> value / fail problem :=
+  | _ (literal_value x) -> duplicate_value x
+  | args (argument i)   -> bound i args
+  | args (negative i)   -> negate (bound i args)

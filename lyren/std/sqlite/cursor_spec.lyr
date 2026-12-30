@@ -1,0 +1,81 @@
+// Reuse resolved reads across changes of bindings, rowids and schemas.
+let env.core.(
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(i64, u64),
+  result.(err, ok),
+  text.(string),
+)
+let env.std.(
+  sqlite,
+  sqlite.(integer, value),
+  sqlite.checks.(query, check),
+  sqlite.engine.(database, execute, fold, message, open, prepare, prepared, problem),
+  testing.(expect, it, suite),
+)
+
+let main :=
+  | () -> with suite
+    with it "resolves fresh arguments in scalar programs and after a type error"
+      let db := mut (open ())
+      check db (sqlite.of "SELECT ${i64 3}+1,upper(${"a"})")   "[4,A]"
+      check db (sqlite.of "SELECT ${i64 7}+1,upper(${i64 2})") "datatype mismatch"
+      check db (sqlite.of "SELECT ${i64 5}+1,upper(${"c"})")   "[6,C]"
+      check db (sqlite.of "SELECT -${i64 1},4-${i64 2};")      "[-1,2]"
+      check db (sqlite.of "SELECT -${i64 3},4-${i64 7};")      "[-3,-3]"
+      check db (sqlite.of "SELECT 9 LIMIT ${i64 1}") "[9]"
+      check db (sqlite.of "SELECT 9 LIMIT ${i64 0}") ""
+      query db "SELECT upper(1" "datatype mismatch"
+    with it "checks rowid gaps and schema changes on reuse"
+      let db := mut (open ())
+      query db "CREATE TABLE t(id INTEGER PRIMARY KEY,s TEXT)" "0"
+      query db "INSERT INTO t VALUES(-3,'a'),(7,'b'),(9,'c')"  "3"
+      check db (sqlite.of "SELECT s FROM t WHERE id=${i64 7}")    "[b]"
+      check db (sqlite.of "SELECT s FROM t WHERE id=${i64 6}")    ""
+      check db (sqlite.of "SELECT s FROM t WHERE id=${i64 (-3)}") "[a]"
+      check db (sqlite.of "SELECT s FROM t WHERE id=-${i64 3}")   "[a]"
+      check db (sqlite.of "SELECT s FROM t WHERE id=-${i64 1}")   ""
+      check db (sqlite.of "SELECT * FROM t LIMIT ${i64 1}")       "[-3,a]"
+      check db (sqlite.of "SELECT * FROM t LIMIT ${i64 0}")       ""
+      query db "SAVEPOINT a" "0"
+      query db "ALTER TABLE t RENAME COLUMN s TO v" "0"
+      check db (sqlite.of "SELECT s FROM t WHERE id=${i64 7}") "no such column"
+      query db "ROLLBACK TO a" "0"
+      check db (sqlite.of "SELECT s FROM t WHERE id=${i64 9}") "[c]"
+    with it "folds each projected cell in order across misses, writes and rebinding"
+      let db     := mut (open ())
+      let result := match with (attempt problem) (folds db) with
+        | ok s    -> s
+        | err why -> message why
+      expect result "2933942:0 2921:0 2:0 197:1 2921933972:0"
+
+let folds : mut database -> string / alloc, fail oom, fail problem, state, diverge :=
+  | db ->
+    let _   := execute (sqlite.of "CREATE TABLE t(k INT,s TEXT)") db
+    let _   := execute (sqlite.of "INSERT INTO t VALUES(2,'b'),(4,'a'),(3,'c')") db
+    let _   := execute (sqlite.of "CREATE INDEX i ON t(k)") db
+    let sql := "SELECT k,rowid FROM t WHERE k<?2 AND k>=?1 ORDER BY k"
+    let q   := mut (prepare sql)
+    let x   := sqlite.of "${i64 3},${i64 5}"
+    let y   := sqlite.of "${i64 1},${i64 3}"
+    let z   := sqlite.of "${i64 5},${i64 6}"
+    let a   := reduce x q db
+    let b   := reduce y q db
+    let c   := reduce z q db
+    let u   := mut (prepare "UPDATE t SET k=7 WHERE rowid=2 RETURNING k")
+    let d   := reduce (sqlite.of "") u db
+    let e   := reduce (sqlite.of "${i64 2},${i64 8}") q db
+    "${a} ${b} ${c} ${d} ${e}"
+
+let reduce :
+  ref sqlite.statement -> mut prepared -> mut database ->
+    string / alloc, fail oom, fail problem, state, diverge :=
+  | s q db ->
+    let (v, n) := fold (| w -> u64 w) (| h -> h * 10 + 9) digit s.values q db
+    "${v}:${n}"
+
+// Read the width first, a 9 at each row boundary and one digit per cell.
+let digit : u64 -> ref value -> u64 :=
+  | h (integer n) when 0 ≤ n -> h * 10 + u64 n
+  | _ _ -> 0

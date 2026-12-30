@@ -1,0 +1,236 @@
+// Reuse a resolved column list and access path. Each execution seeks with
+// the current bindings and projects live rows into a new, independent answer.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u32, i64),
+  option.(none, option, some),
+  text.(string),
+)
+let env.std.(
+  sqlite.(integer, null, value),
+  sqlite.indexes,
+  sqlite.parser.(prepared),
+  sqlite.predicate.(cell, eq, ge, is_null, lt, same, term),
+  sqlite.projection.(expression, field),
+  sqlite.store.(
+    absent, access, answer, bindings, cache, listing, empty, index, interval, no_table,
+    primary_key, problem, push, reader, sequential, table
+  ),
+  sqlite.write,
+)
+
+// Only capture column projections with a fixed limit. All variable inputs
+// must be direct parameter references accounted for by the chosen path.
+let {package} compile :
+  u32 -> u32 -> u32 -> u32 -> ref prepared -> ref (vec expression) -> ref (vec term) ->
+    ref table -> mut (vec cache) -> () / alloc, fail oom, state, diverge :=
+  | target at order limit q cols tests t cached when q.end ≤ 4096 ->
+    let fixed := constant_limit at q
+    let path  := choose order tests t
+    (
+      match path with
+        | some how when fixed ->
+          let fields := mut (empty ())
+          (
+            match projected 0 cols fields with
+              | true  ->
+                vec.truncate 0 cached
+                let r := reader (
+                  source := "${q.source}",
+                  target := target,
+                  fields := fields,
+                  limit  := limit,
+                  path   := how
+                )
+                push (listing r) cached
+              | false -> ()
+          )
+        | _                   -> ()
+    )
+  | _ _ _ _ _ _ _ _ _ -> ()
+
+let constant_limit : u32 -> ref prepared -> bool / diverge :=
+  | i q when i < vec.len q.tokens ∧ 0 < q.tokens[i].number -> false
+  | i q when i < vec.len q.tokens -> constant_limit (i + 1) q
+  | _ _ -> true
+
+let projected :
+  u32 -> ref (vec expression) -> mut (vec u32) ->
+    bool / alloc, fail oom, state, diverge :=
+  | i cols out when i < vec.len cols -> (
+    match cols[i] with
+      | field k ->
+        push k out
+        projected (i + 1) cols out
+      | _       -> false
+  )
+  | _ _ _ -> true
+
+let choose : u32 -> ref (vec term) -> ref table -> option access / diverge :=
+  | order tests t when vec.len tests = 0 -> (
+    match order with
+      | k when (k = absent) ∨ (k = t.key) -> some sequential
+      | _                                 -> none
+  )
+  | _ tests t when 0 < vec.len tests ∧ vec.len tests < 2     -> (
+    let a := ref tests[0];
+    match a.op with
+      | eq when (a.first = t.key) ∧ 0 < a.slot -> some (primary_key (a.slot - 1))
+      | _                                      -> none
+  )
+  | order tests t when 1 < vec.len tests ∧ vec.len tests < 3 -> (
+    let a := ref tests[0];
+    let b := ref tests[1];
+    match (a.op, b.op) with
+      | (ge, lt) -> indexed 0 order a b t.indexes
+      | (lt, ge) -> indexed 0 order b a t.indexes
+      | _        -> none
+  )
+  | _ _ _ -> none
+
+let indexed :
+  u32 -> u32 -> ref term -> ref term -> ref (vec index) -> option access / diverge :=
+  | i k a b xs
+    when i < vec.len xs
+      ∧ (xs[i].key = k)
+      ∧ (a.first = k)
+      ∧ (b.first = k)
+      ∧ 0 < a.slot
+      ∧ 0 < b.slot -> some (interval (i, a.slot - 1, b.slot - 1))
+  | i k a b xs when i < vec.len xs -> indexed (i + 1) k a b xs
+  | _ _ _ _ _ -> none
+
+// Positions in [start,end) refer to the table or a secondary index.
+// Both materialized and folded reads walk the very same positions.
+let window := (
+  start : u32,
+  end   : u32,
+  index : u32
+)
+
+let {package} resume :
+  ref reader -> ref (vec value) -> ref (vec table) ->
+    answer / alloc, fail oom, fail problem, state, diverge :=
+  | r args ts when r.target < vec.len ts ->
+    let t    := ref ts[r.target]
+    let w    := positions r args t
+    let rows := mut (empty ())
+    scan w.start w r.fields t rows
+    answer (changes := 0, width := vec.len r.fields, rows := rows)
+  | _ _ _ -> fail no_table
+
+let positions :
+  ref reader -> ref (vec value) -> ref table -> window / fail problem, diverge :=
+  | r _ _ when r.limit = 0 -> empty_window ()
+  | r args t -> match r.path with
+    | sequential -> limited 0 (vec.len t.rows) r.limit absent
+    | primary_key slot when slot < vec.len args     ->
+      let x := cell slot args
+      let i := candidate t.key x (vec.len t.rows - 1) t.rows
+      (
+        match i with
+          | j when j < vec.len t.rows -> (
+            match same x (cell t.key t.rows[j]) with
+              | true  -> window (start := j, end := j + 1, index := absent)
+              | false -> empty_window ()
+          )
+          | _                         -> empty_window ()
+      )
+    | interval (i, a, b) when i < vec.len t.indexes ->
+      let lo := cell a args
+      let hi := cell b args
+      let ix := ref t.indexes[i]
+      (
+        match is_null lo ∨ is_null hi with
+          | true  -> empty_window ()
+          | false ->
+            let start := indexes.lower 0     (vec.len ix.ids) lo 0 ix t.rows
+            let end   := indexes.lower start (vec.len ix.ids) hi 0 ix t.rows
+            limited start end r.limit i
+      )
+    | _                                             -> fail bindings
+
+let empty_window : () -> window :=
+  | () -> window (start := 0, end := 0, index := absent)
+
+let limited : u32 -> u32 -> u32 -> u32 -> window :=
+  | start end limit index when limit < end - start ->
+    window (start := start, end := start + limit, index := index)
+  | start end _ index -> window (start := start, end := end, index := index)
+
+// Packed integer rowids are common. Prove contiguity from the two ends
+// of this sorted, unique key, without assuming the first value is one.
+let candidate : u32 -> ref value -> u32 -> ref (vec (vec value)) -> u32 / diverge :=
+  | k (integer n) last rows when last < vec.len rows ∧ 0 < vec.len rows -> (
+    match (cell k rows[0], cell k rows[last]) with
+      | (integer lo, integer hi) when n < lo ∨ hi < n    -> absent
+      | (integer lo, integer hi) when hi - lo = i64 last -> u32 ((n - lo) & 0xffffffff)
+      | _ -> write.lower k (integer n) 0 (vec.len rows) rows
+  )
+  | k x _ rows -> write.lower k x 0 (vec.len rows) rows
+
+let scan :
+  u32 -> ref window -> ref (vec u32) -> ref table -> mut (vec (vec value)) ->
+    () / alloc, fail oom, state, diverge :=
+  | i w fields t rows when i < w.end ->
+    match position i w.index t.indexes with
+      | j when j < vec.len t.rows ->
+        let row := mut (empty ())
+        copy 0 fields t.rows[j] row
+        push row rows
+      | _                         -> ()
+    scan (i + 1) w fields t rows
+  | _ _ _ _ _ -> ()
+
+let position : u32 -> u32 -> ref (vec index) -> u32 :=
+  | i k xs when k < vec.len xs -> (
+    let ids := ref xs[k].ids;
+    match i with
+      | j when j < vec.len ids -> ids[j]
+      | _                      -> absent
+  )
+  | i _ _ -> i
+
+let copy :
+  u32 -> ref (vec u32) -> ref (vec value) -> mut (vec value) ->
+    () / alloc, fail oom, state, diverge :=
+  | i fields src row when i < vec.len fields ->
+    push (cell fields[i] src) row
+    copy (i + 1) fields src row
+  | _ _ _ _ -> ()
+
+let {package} fold :
+  (u32 -> a) -> (a -> a) -> (a -> ref value -> a / e) -> ref reader ->
+    ref (vec value) -> ref (vec table) -> (a, u32) / fail problem, diverge, e :=
+  | begin row step r args ts when r.target < vec.len ts ->
+    let t    := ref ts[r.target]
+    let w    := positions r args t
+    let init := begin (vec.len r.fields)
+    (visit w.start init row step w r.fields t, 0)
+  | _ _ _ _ _ _ -> fail no_table
+
+let visit :
+  u32 -> a -> (a -> a) -> (a -> ref value -> a / e) -> ref window -> ref (vec u32) ->
+    ref table -> a / diverge, e :=
+  | i acc row step w fields t when i < w.end -> (
+    match position i w.index t.indexes with
+      | j when j < vec.len t.rows ->
+        let next := cells 0 (row acc) step fields t.rows[j]
+        visit (i + 1) next row step w fields t
+      | _                         -> acc
+  )
+  | _ acc _ _ _ _ _ -> acc
+
+let cells :
+  u32 -> a -> (a -> ref value -> a / e) -> ref (vec u32) -> ref (vec value) ->
+    a / diverge, e :=
+  | i acc step fields source when i < vec.len fields ->
+    let next := match fields[i] with
+      | j when j < vec.len source -> step acc source[j]
+      | _                         -> step acc null
+    cells (i + 1) next step fields source
+  | _ acc _ _ _ -> acc

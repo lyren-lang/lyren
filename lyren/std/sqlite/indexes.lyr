@@ -13,7 +13,7 @@ let env.std.(
   cmp.(equal, less, ordering),
   sqlite.(value),
   sqlite.parser.(finish, identifier, need, prepared),
-  sqlite.predicate.(accepts, cell, compare, eq, ge, term),
+  sqlite.predicate.(accepts, cell, compare, eq, ge, gt, le, lt, term),
   sqlite.store.(
     absent, answer, changed, database, duplicate, empty, find, index, no_column,
     no_table, position, problem, push, table
@@ -114,34 +114,53 @@ let by : u32 -> ref (vec (vec value)) -> u32 -> u32 -> ordering :=
   | _ _ _ _ -> equal
 
 let {package} ordered :
-  u32 -> bool -> ref (vec term) -> ref table -> mut (vec u32) ->
+  u32 -> bool -> u32 -> ref (vec term) -> ref table -> mut (vec u32) ->
     bool / alloc, fail oom, state, diverge :=
-  | _ true _ _ _              -> false
-  | k _ _ _ _ when k = absent -> false
-  | k _ tests t out           -> choose 0 k tests t out
+  | _ true _ _ _ _              -> false
+  | k _ _ _ _ _ when k = absent -> false
+  | k _ limit tests t out       -> choose 0 k limit tests t out
 
 let choose :
-  u32 -> u32 -> ref (vec term) -> ref table -> mut (vec u32) ->
+  u32 -> u32 -> u32 -> ref (vec term) -> ref table -> mut (vec u32) ->
     bool / alloc, fail oom, state, diverge :=
-  | i k tests t out when i < vec.len t.indexes ∧ (k = t.indexes[i].key) ->
-    let start := seek tests t.indexes[i] t
-    scan start t.indexes[i].ids tests t out
+  | i k limit tests t out when i < vec.len t.indexes ∧ (k = t.indexes[i].key) ->
+    let ix := ref t.indexes[i]
+    let (start, end) := seek 0 0 (vec.len ix.ids) tests ix t
+    scan start end limit ix.ids tests t out
     true
-  | i k tests t out when i < vec.len t.indexes -> choose (i + 1) k tests t out
-  | _ _ _ _ _ -> false
+  | i k limit tests t out when i < vec.len t.indexes ->
+    choose (i + 1) k limit tests t out
+  | _ _ _ _ _ _ -> false
 
-let seek : ref (vec term) -> ref index -> ref table -> u32 / diverge :=
-  | tests ix t when 0 < vec.len tests ∧ (tests[0].first = ix.key) -> (
-    match tests[0].op with
-      | ge -> lower 0 (vec.len ix.ids) (cell 0 tests[0].args) 0 ix t.rows
-      | eq -> lower 0 (vec.len ix.ids) (cell 0 tests[0].args) 0 ix t.rows
-      | _  -> 0
-  )
-  | _ _ _ -> 0
+// Intersect constraints in the same half-open interval. The tie breaker
+// puts a strict lower bound or inclusive upper bound after all equal keys.
+let seek :
+  u32 -> u32 -> u32 -> ref (vec term) -> ref index -> ref table ->
+    (u32, u32) / diverge :=
+  | i lo hi tests ix t when i < vec.len tests ∧ lo < hi ->
+    let (a, b) := narrow lo hi tests[i] ix t
+    seek (i + 1) a b tests ix t
+  | _ lo hi _ _ _ -> (lo, hi)
+
+let narrow : u32 -> u32 -> ref term -> ref index -> ref table -> (u32, u32) / diverge :=
+  | lo hi test ix t when test.first = ix.key ->
+    let x := cell 0 test.args
+    (
+      match test.op with
+        | ge -> (lower lo hi x 0 ix t.rows, hi)
+        | gt -> (lower lo hi x absent ix t.rows, hi)
+        | lt -> (lo, lower lo hi x 0 ix t.rows)
+        | le -> (lo, lower lo hi x absent ix t.rows)
+        | eq ->
+          let start := lower lo hi x 0 ix t.rows
+          (start, lower start hi x absent ix t.rows)
+        | _  -> (lo, hi)
+    )
+  | lo hi _ _ _ -> (lo, hi)
 
 // A range seek uses tie 0 to find the first equal value. An update uses
 // the row position to find that particular entry even among duplicates.
-let lower :
+let {package} lower :
   u32 -> u32 -> ref value -> u32 -> ref index -> ref (vec (vec value)) ->
     u32 / diverge :=
   | lo hi x tie ix rows when lo < hi -> (
@@ -198,12 +217,12 @@ let move_entry :
         | _                -> ()
 
 let scan :
-  u32 -> ref (vec u32) -> ref (vec term) -> ref table -> mut (vec u32) ->
+  u32 -> u32 -> u32 -> ref (vec u32) -> ref (vec term) -> ref table -> mut (vec u32) ->
     () / alloc, fail oom, state, diverge :=
-  | j ids tests t out when j < vec.len ids ->
+  | j end limit ids tests t out when j < end ∧ j < vec.len ids ∧ vec.len out < limit ->
     collect ids[j] tests t out
-    scan (j + 1) ids tests t out
-  | _ _ _ _ _ -> ()
+    scan (j + 1) end limit ids tests t out
+  | _ _ _ _ _ _ _ -> ()
 
 let collect :
   u32 -> ref (vec term) -> ref table -> mut (vec u32) ->

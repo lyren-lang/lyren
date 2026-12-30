@@ -17,6 +17,8 @@ PROGRAMS = {"lyren": "lyren_compare", "sqlite": "native_bench"}
 
 def run(binary):
     cmd = [".work/" + binary]
+    if binary == "lyren_fold":
+        cmd = [".work/lyren_compare", "--fold"]
     if binary == "bsqlite_bench":
         cmd.append("--bsqlite")
     return subprocess.check_output(cmd, text=True).splitlines()
@@ -26,6 +28,9 @@ class NativeComparison(unittest.TestCase):
     def compare(self, streams):
         self.assertEqual(streams["lyren"][-1], "value ok ()")
         records = dict(streams, lyren=streams["lyren"][:-1])
+        if "fold" in streams:
+            self.assertEqual(streams["fold"][-1], "value ok ()")
+            records["fold"] = streams["fold"][:-1]
         reference = records["sqlite"]
         for engine, lines in records.items():
             self.assertEqual(len(lines), len(reference), engine)
@@ -97,9 +102,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--blood", action="store_true", help="add blood_libs/sqlite")
     parser.add_argument("--bsqlite", action="store_true", help="add Blood's bsqlite")
+    parser.add_argument("--fold", action="store_true", help="also stream Lyren rows")
     args, rest = parser.parse_known_args()
     if args.blood:
         PROGRAMS["blood"] = "blood_bench"
     if args.bsqlite:
         PROGRAMS["bsqlite"] = "bsqlite_bench"
+    if args.fold:
+        PROGRAMS["fold"] = "lyren_fold"
     unittest.main(argv=[sys.argv[0], *rest])

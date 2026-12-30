@@ -50,11 +50,60 @@ let {package} insert :
     let pending := mut (empty ())
     inputs t args q pending
     let staged := mut (prepare_batch args q counts t)
-    staged.rows := copy_rows t.rows
-    vec.reverse pending
-    let done := with attempt problem
-      append policy t pending staged
-    publish done staged counts t
+    match replacement policy pending t with
+      | some i ->
+        let row := mut (single pending)
+        counts.changes := 0
+        required 0 t.columns row
+        validate 0 i t row t.rows
+        let id := rowid t.key row
+        staged.counts.last := id
+        counts.last := id
+        report row staged
+        replace_row i row t.rows t.indexes
+        let (rows := _, counts := _, columns := _, output := out) := staged
+        complete out counts
+      | none   ->
+        staged.rows := copy_rows t.rows
+        vec.reverse pending
+        let done := with attempt problem
+          append policy t pending staged
+        publish done staged counts t
+
+// A second UNIQUE constraint could evict another row. Only reuse the slot
+// when the proposed integer rowid is the sole possible conflict.
+let replacement :
+  conflict -> ref (vec (vec value)) -> ref table -> option u32 / diverge :=
+  | overwrite rows t when 0 < vec.len rows ∧ vec.len rows < 2 -> (
+    let key  := cell t.key rows[0];
+    let sole := sole_key 0 t;
+    match ref key with
+      | integer _ when sole -> (
+        let i := lower t.key key 0 (vec.len t.rows) t.rows;
+        match i with
+          | j when j < vec.len t.rows -> (
+            match same key (cell t.key t.rows[j]) with
+              | true  -> some j
+              | false -> none
+          )
+          | _                         -> none
+      )
+      | _                   -> none
+  )
+  | _ _ _ -> none
+
+let sole_key : u32 -> ref table -> bool / diverge :=
+  | i t when i < vec.len t.columns -> (
+    match t.columns[i].unique with
+      | true when ¬(i = t.key) -> false
+      | _                      -> sole_key (i + 1) t
+  )
+  | _ _ -> true
+
+let single : mut (vec (vec value)) -> vec value / state, fail problem :=
+  | rows -> match vec.pop rows with
+    | some row -> row
+    | none     -> fail mismatch
 
 let inputs :
   ref table -> ref (vec value) -> mut prepared -> mut (vec (vec value)) ->
