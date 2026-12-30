@@ -102,9 +102,14 @@ the literal spelling and these alternatives:
   `my_lib.lyr` also exists, the import gives E59.
 
 The driver tries all underscores in a component as dashes together, including
-after removing a leading escape. It does not enumerate mixtures of dashes
-and underscores or arbitrary punctuation. Name those files explicitly in
-the [command](next.md#modules-and-files).
+after removing a leading escape. For example, `env._2_fast_ways` finds
+[`2-fast-ways/2-fast-ways.lyr`](../../tests/next/scopes/near/2-fast-ways/2-fast-ways.lyr).
+It does not enumerate mixtures of dashes and underscores or arbitrary
+punctuation. Name those files explicitly in the [command](next.md#modules-and-files).
+
+The [Full name rules](names/names.lyr) supply stem and ASCII run boundaries,
+keyword checks and dash substitution for both directions. The driver keeps
+the directory probes and copies non-ASCII characters with the lexer.
 
 The installed standard library combines two source roots. As in a workspace,
 a module from `std/next` takes precedence over a separate library package.

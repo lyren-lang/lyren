@@ -11,6 +11,7 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
+let env.deps.driver.names.(name_end, repeats, reserved, ascii_end)
 
 let unit_files : u32 -> bytes :=
   | files -> (
@@ -563,38 +564,19 @@ let module_names : u32 -> u32 :=
 let write_names : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | path to before i n -> (
     let end  := component_end path i;
-    let next := match name_end path i - i with
+    let stem := name_end path i;
+    let next := match stem - i with
       | 0 -> n
-      | _ when repeats path before i end -> n
-      | _                                -> write_name path to i n;
+      | _ when repeats path before i stem end -> n
+      | _                                     -> write_name path to i stem n;
     match get (path, end) with
       | 0 -> next
       | _ -> write_names path to i (end + 1) next
   )
 
-let name_end : bytes -> u32 -> u32 :=
-  | path i -> match get (path, i) with
-    | 0  -> i
-    | 46 -> i
-    | 47 -> i
-    | _  -> name_end path (i + 1)
-
-// Whether the last part of a path, at i, has the name of the one before it.
-let repeats : bytes -> u32 -> u32 -> u32 -> bool :=
-  | path before i end -> (
-    let n := name_end path i - i;
-    match i - before with
-      | 0 -> false
-      | _ when 0 < get (path, end) -> false
-      | _ when name_end path before - before = n ->
-        equal_chunk path before path i n
-      | _                                        -> false
-  )
-
 // A word of the syntax, a digit or a combining mark at the start gets a _.
-let write_name : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | path to i n -> (
-    let end   := name_end path i;
+let write_name : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | path to i end n -> (
     let _     := put (to, n, 46);
     let first := get (path, i);
     let start := match first with
@@ -624,36 +606,21 @@ let put_line : bytes -> u32 -> u32 :=
     n + 1
   )
 
-let reserved : bytes -> u32 -> u32 -> bool :=
-  | path i n -> match n with
-    | 3 -> equal_chunk path i "let" 0 3
-    | 4 -> match get (path, i + 1) with
-      | 105 -> equal_chunk path i "with" 0 4
-      | _   -> equal_chunk path i "when" 0 4
-    | 5 -> equal_chunk path i "match" 0 5
-    | _ -> false
-
-// A byte that no name of a module has, as the - of my-lib, becomes _. A letter outside
-// of ASCII stays as the lexer reads it, so é.lyr is env.é.
+// Copy one ASCII run at a time. The lexer determines whether a
+// non-ASCII sequence is a name character and how many bytes to copy.
 let write_letters : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | path to i end n -> match end - i with
-    | 0 -> n
-    | _ -> (
-      let last := lex_name_step path i;
-      match i < last with
-        | true  -> (
-          let after := write_part path to i last n;
-          write_letters path to last end after
-        )
-        | false -> (
-          let _ := put (to, n, ascii_letter (get (path, i)));
-          write_letters path to (i + 1) end (n + 1)
-        )
-    )
-
-let ascii_letter : u32 -> u32 :=
-  | x -> match x with
-    | _ when x - 97 < 26 -> x
-    | _ when x - 65 < 26 -> x
-    | _ when x - 48 < 10 -> x
-    | _                  -> 95
+  | path to i end n -> (
+    let start := ascii_end path i end;
+    let at    := write_part path to i start n;
+    match start with
+      | _ when start = end -> at
+      | _ -> (
+        let last := lex_name_step path start;
+        match start < last with
+          | true  -> (
+            let after := write_part path to start last at;
+            write_letters path to last end after
+          )
+          | false -> write_letters path to (start + 1) end (put_line to at)
+      )
+  )
