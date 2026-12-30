@@ -613,7 +613,7 @@ these on x86-64 Linux, so its suites say what to expect. A name in "State" is a 
 | 10 | `join`, `race`, scopes on one worker, cancellation at `give_turn` | The timelines of [chapter 29](../.x/tests/concurrency.jsonl) without the host. A loser that was not started writes nothing | Done. Refused: overlapping submissions at one site (`scope_repeated_spawn`), `task_hidden` |
 | 10b | Time limits, repetition, history and [replays](#replays) | The rest of those timelines. A run gives the same list as its replay | Done, the first three as [programs](../../tests/compiler/coda/next/time_programs.txt) in the language. |
 | 11 | Requests of the host: the clock, sockets, files and [programs](#waits-for-a-program) | A task turns beside a connection that waits. A late success is given back | Done on Linux x86-64. macOS has the clock only ([`net_on_macos`](../../tests/compiler/coda/next/net_refusals.txt), [`reads_and_runs_macos`](../../tests/compiler/coda/next/read_macos_refusals.txt)). The lookup of a name (`find_host`) is refused with `unsupported expression` |
-| 12 | Workers on supported targets | A test in which each step of the wake and sleep protocols is held up once. Every block is on one list at the end | In progress. Tasks that only compute [leave](#how-a-task-is-handed-over) on Linux x86-64 |
+| 12 | Workers on supported targets | A test in which each step of the wake and sleep protocols is held up once. Every block is on one list at the end | Done on Linux x86-64 for tasks that [only compute](#how-a-task-is-handed-over), see [the test](../../tests/compiler/coda/next/workers.lyr). The others [stay with the parent](#what-still-stays-with-the-parent) |
 
 ## 9. What stays open
 

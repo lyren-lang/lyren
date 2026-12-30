@@ -1,5 +1,6 @@
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(alloc, bytes, get, size)
 
 // Programs whose tasks run on other threads, which only Linux on x86-64 has so far. The
 // evaluator has one worker, so each row gives the same with every order of its tasks. A
@@ -28,3 +29,189 @@ let repeat_workers : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
       let _    := compare_entry_outcome dir "" name ref (load out) (load err) code;
       repeat_workers dir name exe ref (times - 1)
     )
+
+// A worker that keeps its blocks, and a parent that reads the count of reports only when
+// it goes to sleep.
+let test_held : bytes -> bool -> u32 :=
+  | dir sleeps -> (
+    let (old, new) := match sleeps with
+      | false -> ("emit_store32 e f place head 0", "0")
+      | true  -> ("(work_get e f rec work_seen)", "(work_get e f rec work_done)");
+    let _ := change_coda dir "coda-emit" old new "wrong-held";
+    run_held dir "wrong-held" true
+  )
+
+// Hold up each step of the protocol once, in a program that says how it ends. A step is
+// an atomic operation, a wait, a wake, a start, a join or a call of the functions of
+// worker_starts.lyr. In front of it goes a call that sleeps for 20 ms, so the other
+// threads do all they can meanwhile. A sleep without an end stops with 8 after 5 s, and
+// main stops with 9 unless each block is on its own lists, see stress/held_workers.coda.
+let run_held : bytes -> bytes -> bool -> u32 :=
+  | dir tool wrong -> match same own_readers "PE" with
+    | false -> 0
+    | true  -> (
+      let _     := build_graph dir "asm";
+      let src   := next_file "stress/held_workers.txt";
+      let text  := held_text dir tool src;
+      let want  := stated_lines (load src) 62;
+      let first := match runs_held dir text (size text) want with
+        | true  -> 0
+        | false -> 1;
+      let (count, bad) := hold_again dir text want wrong first 5;
+      let _    := require (any_holds wrong (99 < count)) "too few steps of workers";
+      let fits := match wrong with
+        | true  -> 0 < bad
+        | false -> bad = 0;
+      let _ := require fits (append_bytes "held steps of " tool);
+      match wrong with
+        | true  -> show "a step of workers that was held up showed a mistake\n"
+        | false -> report count " steps of workers were held up\n"
+    )
+
+// A mistake needs its order of the threads, which a busy machine may not give at once.
+let hold_again :
+  bytes -> bytes -> bytes -> bool -> u32 -> u32 -> (u32, u32) :=
+  | dir text want wrong first times -> (
+    let (count, bad) := hold_steps dir text want (wrong, 0) false (0, first);
+    match wrong with
+      | false -> (count, bad)
+      | true  -> match bad with
+        | 0 when 1 < times -> hold_again dir text want wrong 0 (times - 1)
+        | _                -> (count, bad)
+  )
+
+let any_holds : bool -> bool -> bool :=
+  | a b -> match a with
+    | true  -> true
+    | false -> b
+
+// The text of the module with the functions of held_workers.coda, whose waits have a
+// limit, and which counts its blocks before it ends.
+let held_text : bytes -> bytes -> bytes -> bytes :=
+  | dir tool src -> (
+    let pair := append_bytes dir "held.pair";
+    let _    := prepare_pair dir (alloc 4096) src (append_bytes dir "held.tree")
+      (append_bytes dir "next-checked") "PER" pair true "held";
+    let module := append_bytes dir "held.cw";
+    let _      := run dir (append_bytes dir tool) pair module 0;
+    let plain  := append_bytes dir "plain.coda";
+    let _      := run dir (append_bytes dir "dis") module plain 0;
+    let text   := load_within 262144 plain;
+    let own    := load (next_file "stress/held_workers.coda");
+    let mark   := " := acas.i32.rlx.rlx [";
+    let cursor := number_from text (place_of text mark 0 + size mark) 0;
+    let heap   := place_of text "\n  @rt_req_alloc(" 0 |> place_of text ":i32)\n";
+    let from   := number_from text (behind_open text heap) 0;
+    let adds   := edited (edited own "CURSOR" (digits cursor)) "START" (digits from);
+    let first  := place_of text "\n  @" 0 + 1;
+    let path   := append_bytes dir "held.coda";
+    let _      := write_changes path text (size text)
+      [(first, adds, first), ..held_cuts text first false];
+    load_within 262144 path
+  )
+
+let behind_open : bytes -> u32 -> u32 :=
+  | text i -> match get (text, i - 1) with
+    | 40 -> i
+    | _  -> behind_open text (i - 1)
+
+// The changes of each line: a wait is a call, and main counts its blocks at the end.
+let held_cuts : bytes -> u32 -> bool -> [(u32, bytes, u32)] :=
+  | text at in_main -> match size text - at with
+    | 0 -> []
+    | _ -> (
+      let stop := find text 10 at;
+      let wait := place_before_end text " := wait [" at stop;
+      match true with
+        | _ when wait < stop -> (
+          let shut := find text 93 wait;
+          [
+            (wait + 4, "@limited(", wait + 10),
+            (shut, "", shut + 1),
+            (stop, ")", stop),
+            ..held_cuts text (stop + 1) in_main
+          ]
+        )
+        | _ when stands_at text "  @" at 0   ->
+          held_cuts text (stop + 1) (stands_at text "  @main(" at 0)
+        | _ when leaves_main text at in_main ->
+          [(at, "    @blocks()\n", at), ..held_cuts text (stop + 1) false]
+        | _                                  -> held_cuts text (stop + 1) in_main
+    )
+
+let leaves_main : bytes -> u32 -> bool -> bool :=
+  | text at in_main -> match in_main with
+    | true  -> stands_at text "    leave " at 0
+    | false -> false
+
+// Where a part is in a line, or its end.
+let place_before_end : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | text wanted at stop -> match part_before text wanted at stop with
+    | i when i < stop -> i
+    | _               -> stop
+
+// Hold up the steps from this line on. Answer how many there were and how many of them
+// changed the run. The search for a mistake ends with the first one.
+let hold_steps :
+  bytes -> bytes -> bytes -> (bool, u32) -> bool -> (u32, u32) -> (u32, u32) :=
+  | dir text want (wrong, at) own (count, bad) -> match true with
+    | _ when at = size text        -> (count, bad)
+    | _ when wrong_found wrong bad -> (count, bad)
+    | _ -> (
+      let next := find text 10 at + 1;
+      match true with
+        | _ when stands_at text "  @" at 0 -> (
+          let now := any_holds (stands_at text "  @cl_settle_" at 0)
+            (stands_at text "  @rt_" at 0);
+          hold_steps dir text want (wrong, next) now (count, bad)
+        )
+        | _ when is_step own text at (next - 1) -> (
+          let more := match runs_held dir text at want with
+            | true  -> bad
+            | false -> bad + 1;
+          hold_steps dir text want (wrong, next) own (count + 1, more)
+        )
+        | _ -> hold_steps dir text want (wrong, next) own (count, bad)
+    )
+
+let wrong_found : bool -> u32 -> bool :=
+  | wrong bad -> match wrong with
+    | true  -> 0 < bad
+    | false -> false
+
+// Whether a line of a function that the lowering adds is a step.
+let is_step : bool -> bytes -> u32 -> u32 -> bool :=
+  | own text at stop -> match own with
+    | false -> false
+    | true  -> has_one text at stop [
+    " := ald.", " := acas.", " := armw.", "    ast.", " := wake ", "@limited(",
+    " := spawn ", "    join ", "@cl_settle_188", "@cl_settle_186"
+  ]
+
+let has_one : bytes -> u32 -> u32 -> [bytes] -> bool :=
+  | text at stop marks -> match marks with
+    | [] -> false
+    | [mark, ..rest] -> match place_before_end text mark at stop < stop with
+      | true  -> true
+      | false -> has_one text at stop rest
+
+// Whether the program still ends as it says if the line there is held up.
+let runs_held : bytes -> bytes -> u32 -> bytes -> bool :=
+  | dir text at want -> (
+    let path := append_bytes dir "one.coda";
+    let _    := match size text - at with
+      | 0 -> write_changes path text (size text) []
+      | _ -> write_changes path text (size text) [(at, "    @held()\n", at)];
+    let module := append_bytes dir "one.cw";
+    let _      := run dir (append_bytes dir "asm") path module 0;
+    let _      := verified dir module;
+    let exe    := append_bytes dir "one-bin";
+    let _      := native_program dir exe module;
+    let out    := append_bytes dir "one-stdout";
+    let code   := run_exe exe no_args out (append_bytes dir "one-stderr");
+    let buffer := alloc 256;
+    let wrote  := checked (read_file out buffer) out;
+    match code with
+      | 0 -> same (slice buffer 0 wrote) want
+      | _ -> false
+  )
