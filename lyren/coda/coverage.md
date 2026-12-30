@@ -145,8 +145,8 @@ moves. So the lowering counts no owners of digits and asks for no block to copy 
 
 A constant is evaluated [once, before whoever uses it](../.x/spec/18-interfaces.md#loading-and-coherence).
 Today each use evaluates it again. So only values without an identity can be constants
-there: numbers, texts, arrays, and records of those and of functions, such as a
-dictionary. A constant function that captures, as `adds 2`, is refused.
+there: numbers, texts, arrays, and records, tuples and options of those and of functions, such
+as a dictionary. A constant function that captures, as `adds 2`, is refused.
 
 - If the build can evaluate it, as it does for `comptime`, its bytes are `data` or a literal.
   An address in it that has 8 bytes [gets the base](hosts.md#2-addresses-in-memory) at the start.
