@@ -45,9 +45,9 @@ a tree of groves. The fold through the tree and its list returns the last input.
 In [nested_paths.lyr](../../../tests/dependent/specialize/nested_paths.lyr) the fold
 uses the same sum with a loop at two different parameters, a tree and a list of
 trees. Both path methods leave no code. In
-[list_path.lyr](../../../tests/dependent/specialize/list_path.lyr) the loop
-starts and ends at the node built from its list. Folding two levels of
-nodes returns the input with no list, proof or induction left.
+[list_path.lyr](../../../tests/dependent/specialize/list_path.lyr) the path
+goes from `twig (node xs)` to `twig (twig (node xs))`. Folding two levels
+of nodes returns the input with no list, proof or induction left.
 
 An [opaque function](README.md#opaque-definitions) stays a call during normalization.
 The pass puts in its body where code calls it, as in

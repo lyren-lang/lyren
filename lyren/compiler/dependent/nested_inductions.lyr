@@ -421,29 +421,80 @@ let written_path : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let at_end : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b rule motive own steps raw value -> match tag_of b (head_of b raw) with
     | 50 -> (
-      let n  := arguments b raw - parameters b (first b (head_of b raw));
-      let fn := without b raw n;
-      match nested.takes_nested b (second b (head_of b value)) with
-        | false -> kernel_sums.induct b rule (with_last b fn value n)
+      let _      := arena.enter b;
+      let former := first b (head_of b raw);
+      let n      := arguments b raw - parameters b former;
+      let moved  := nested.takes_nested b (second b (head_of b value));
+      let ctx    := (rule, motive, own, steps, former, moved);
+      let (target, known, links) := on_fields b ctx raw value n;
+      let inner := match links with
+        | 0 -> rule
+        | _ -> node b 51 0 (first b rule) (second b rule) known;
+      let method := kernel_sums.induct b inner target;
+      let result := match moved with
+        | false -> substitution.subst b links method
         | true  -> match steps with
-          | 0 -> kernel_sums.induct b rule (writing_args b fn raw n)
+          | 0 -> substitution.subst b links method
           | _ -> (
-          let method := kernel_sums.induct b rule (writing_args b fn value n);
-          let base   := substitution.subst b (back_for b own steps 0) method;
-          let (point, fields) := nested_maps.point_inputs b steps value n;
-          let goal := goal_of b motive own point;
-          along b fields 0 goal base
-        )
+            let start := substitution.subst b (back_for b own steps 0) method;
+            let base  := substitution.subst b links start;
+            let (point, fields) := nested_maps.point_inputs b 0 steps value n;
+            let goal := goal_of b motive own point;
+            along b fields 0 goal base
+          );
+      arena.leave b result
     )
     | _  -> kernel_sums.induct b rule value
 
-let writing_args : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b fn value n -> match n with
-    | 0 -> fn
-    | _ -> (
-      let head := writing_args b fn (first b value) (n - 1);
-      apply b head (writing_part b (second b value))
+// At an inner point, compute its method first. Put a key for that point
+// in the outer call, a hypothesis for the key in the rule and bindings
+// for both in links. Apply them after the inverse maps so the inner
+// point and its result do not cross those maps a second time.
+let on_fields :
+  bytes -> (u32, u32, u32, u32, u32, bool) -> u32 -> u32 -> u32 ->
+  (u32, u32, u32) :=
+  | b ctx raw value n -> match n with
+    | 0 -> (
+      let (rule, _, _, _, _, _) := ctx;
+      (raw, third b rule, 0)
     )
+    | _ when arena.failed b -> (0, 0, 0)
+    | _ -> (
+      let (fn, known, links) := on_fields b ctx (first b raw) (first b value) (n - 1);
+      let (part, more, rest) :=
+        on_field b ctx (second b raw) (second b value) known links;
+      (apply b fn part, more, rest)
+    )
+
+let on_field :
+  bytes -> (u32, u32, u32, u32, u32, bool) -> u32 -> u32 -> u32 -> u32 ->
+  (u32, u32, u32) :=
+  | b ctx raw value known links -> (
+    let (rule, motive, own, steps, former, moved) := ctx;
+    match tag_of b (head_of b raw) with
+      | _ when arena.failed b -> (0, 0, 0)
+      | 47 when tag_of b value = 47 -> (
+        let (x, more, rest) :=
+          on_field b ctx (first b raw) (first b value) known links;
+        let (y, all, tail) :=
+          on_field b ctx (second b raw) (second b value) more rest;
+        let ty := match moved with
+          | true  -> pair_type b (third b raw)
+          | false -> third b value;
+        (node b 47 0 x y ty, all, tail)
+      )
+      | 50 when first b (head_of b raw) = former -> (
+        let key    := terms.fresh b;
+        let result := terms.fresh b;
+        let method := at_end b rule motive own steps raw value;
+        let env    := node b 25 0 key value (node b 25 0 result method links);
+        (key, node b 25 0 key result known, env)
+      )
+      | _ when moved -> match steps with
+        | 0 -> (writing_part b raw,   known, links)
+        | _ -> (writing_part b value, known, links)
+      | _            -> (value, known, links)
+  )
 
 let writing_part : bytes -> u32 -> u32 :=
   | b part -> match tag_of b part with

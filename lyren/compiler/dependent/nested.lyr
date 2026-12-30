@@ -302,8 +302,9 @@ let copied_path : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | body -> rebuilt b ty plain body
     )
     | 36 when convertible b (first b ty) stem -> (
-      let left  := earlier_end b own stem start changed (second b ty);
-      let right := earlier_end b own stem start changed (third  b ty);
+      let info  := (own, stem, start, changed);
+      let left  := earlier_end b info (second b ty);
+      let right := earlier_end b info (third  b ty);
       match true with
         | _ when left = 0  -> unsupported_end b start 0
         | _ when right = 0 -> unsupported_end b start 1
@@ -324,13 +325,19 @@ let unsupported_end : bytes -> u32 -> u32 -> u32 :=
       arena.reject_at b 58 (head_of b term)
     )
 
-let earlier_end : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b own stem start changed value -> (
+// Keep the current sum, its original, the start of the constructor list
+// or the syntax of the path, and the new input types together. All points
+// in a composite endpoint use that same correspondence.
+let earlier_end : bytes -> (u32, u32, u32, u32) -> u32 -> u32 :=
+  | b info value -> (
+    let _ := arena.enter b;
+    let (own, stem, start, _) := info;
     let former := head_of b stem;
     let item   := head_of b value;
-    match tag_of b item with
-      | 1 when item = value  -> copied_part b changed own value
-      | 48 when item = value -> copied_part b changed own value
+    let result := match tag_of b item with
+      | _ when arena.failed b -> 0
+      | 1 when item = value   -> copied_part b info own value
+      | 48 when item = value  -> copied_part b info own value
       | 50 when first b item = former -> (
         let next := match own = stem with
           | true  -> item
@@ -341,45 +348,57 @@ let earlier_end : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
           | _ -> (
             let point := kernel_sums.relative b own next;
             let ty    := type_at b (second b next) point;
-            let (result, _) := copied_args b changed point ty value n;
+            let (result, _) := copied_args b info point ty value n;
             result
           )
       )
-      | _                             -> 0
+      | _                             -> 0;
+    arena.leave b result
   )
 
 // Rebuild a point at the group's parameters, checking each argument
 // against the corresponding input of the copy.
-let copied_args : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b changed point ty value n -> match n with
+let copied_args :
+  bytes -> (u32, u32, u32, u32) -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b info point ty value n -> match n with
     | 0 -> (point, ty)
     | _ when arena.failed b -> (0, 0)
     | _ -> (
-      let (head, rest) := copied_args b changed point ty (first b value) (n - 1);
+      let (head, rest) := copied_args b info point ty (first b value) (n - 1);
       match head with
         | 0 -> (0, 0)
-        | _ -> match copied_part b changed (second b rest) (second b value) with
+        | _ -> match copied_part b info (second b rest) (second b value) with
           | 0 -> (0, 0)
           | x -> (apply b head x, instance b rest x)
     )
 
-// The inverse law for a translated field comes from an input, or from
-// the components of a pair. Rebuild the pair with its translated type.
-let copied_part : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b changed ty value -> match projected b changed value with
-    | 0 when holds b ty -> copied_pair b changed ty value
-    | 0 when names_input b changed value -> 0
-    | 0 -> value
-    | known when convertible b known ty -> value
-    | _                                 -> 0
+// Follow the constructor tree only at a recursive field. In particular
+// a point of an unrelated type keeps its original arguments.
+let copied_part : bytes -> (u32, u32, u32, u32) -> u32 -> u32 -> u32 :=
+  | b info ty value -> (
+    let (own, _, _, changed) := info;
+    match projected b changed value with
+      | 0 when recursive_point b own ty value -> earlier_end b info value
+      | 0 when tag_of b value = 47            -> copied_pair b info ty value
+      | 0 when holds b ty -> 0
+      | 0 when names_input b changed value -> 0
+      | 0 -> value
+      | known when convertible b known ty -> value
+      | _                                 -> 0
+  )
 
-let copied_pair : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b changed ty value -> match tag_of b value with
+let recursive_point : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b own ty value -> match tag_of b (head_of b value) with
+    | 50 -> convertible b ty own
+    | _  -> false
+
+let copied_pair : bytes -> (u32, u32, u32, u32) -> u32 -> u32 -> u32 :=
+  | b info ty value -> match tag_of b value with
     | 47 when tag_of b ty = 46 -> (
-      let head := copied_part b changed (second b ty) (first b value);
+      let head := copied_part b info (second b ty) (first b value);
       match head with
         | 0 -> 0
-        | _ -> match copied_part b changed (instance b ty head) (second b value) with
+        | _ -> match copied_part b info (instance b ty head) (second b value) with
           | 0    -> 0
           | tail -> node b 47 0 head tail ty
     )

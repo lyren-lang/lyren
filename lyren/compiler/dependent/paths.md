@@ -35,6 +35,9 @@ let id_path : ∀ (n : nat) -> id n = n :=
   `loop {xs : list tree} : node xs = leaf`. With a motive for the list,
   the path method starts at the method for `node` applied to `xs` and its
   hypothesis. See [PRF.HIGHER.030–039](../../.x/tests/evidence/sums/payload_paths.lyr).
+  In `twig (node xs)` the method for `twig` gets `node xs` and the result of
+  that first application. This also works in a pair or an implicit argument.
+  See [PRF.SUM.102–109](../../.x/tests/evidence/sums/composed_ends.lyr).
   The checker can translate a given list before the group is complete.
   It cannot yet build one here, so `node nil` gets E58 at `node`. A later
   constructor or a misspelling gets E32. See

@@ -263,8 +263,8 @@ let five : total.0 (node (cons (leaf 3, last))) = 5 := refl
 - **Refused (E58).** The sum in an index or at other parameters, a nested type that
   mentions a constructor of the sum or an input of its own constructor, and a nested
   input that a later input mentions. A group has at most 64 nested types (E39).
-- **[Paths](paths.md).** An end can apply an earlier point to inputs, projections
-  and pairs. [Older sums](../../.x/tests/evidence/sums/nested_ends.lyr) exclude squares.
+- **[Paths](paths.md).** An end can apply an earlier point to inputs, projections,
+  pairs or [earlier points](../../.x/tests/evidence/sums/composed_ends.lyr).
 - **Older groups.** A `grove` with a `tree grove` can use a motive for the list inside
   the tree. The elaborator follows each stand-in back to its written type. If the
   same list occurs directly too, both use the methods of its first occurrence.

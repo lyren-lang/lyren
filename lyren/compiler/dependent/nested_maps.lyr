@@ -316,11 +316,18 @@ let over_ends : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // The same law at a point and at an application of it in a path boundary.
 let point_law : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b ty value steps -> (
+    let (_, proof) := point_proof b ty value steps;
+    proof
+  )
+
+let point_proof : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b ty value steps -> (
     let start := substitution.subst b (starts b steps 0) value;
     let base  := node b 36 0 0 start 0;
-    match steps with
+    let proof := match steps with
       | 0 -> base
-      | _ -> along b steps 0 (node b 36 0 ty start value) base
+      | _ -> along b steps 0 (node b 36 0 ty start value) base;
+    (start, proof)
   )
 
 // At each point of a path show that going there and back gives the
@@ -354,7 +361,7 @@ let boundary : bytes -> u32 -> u32 -> u32 :=
     match tag_of b item with
       | 50 -> (
         let n := arguments b value - parameters b (first b item);
-        let (point, inputs) := point_inputs b steps value n;
+        let (point, inputs) := point_inputs b (first b item) steps value n;
         let ty := type_at b (second b item) point;
         point_law b ty point inputs
       )
@@ -382,27 +389,53 @@ let proof_key : bytes -> u32 -> u32 :=
       | key -> key
   )
 
-let {super} point_inputs : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b steps value n -> match n with
+// When proving the inverse laws, recurse into points of the same sum.
+// For a method (former = 0), it already has the result for each such point.
+let {super} point_inputs : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b former steps value n -> match n with
     | 0 -> (value, 0)
     | _ when arena.failed b -> (0,     0)
     | _ -> (
-      let (fn, inputs) := point_inputs b steps (first b value) (n - 1);
-      let (part, more) := point_part b steps (second b value) inputs;
+      let (fn, inputs) := point_inputs b former steps (first b value) (n - 1);
+      let (part, more) := point_part b former steps (second b value) inputs;
       (apply b fn part, more)
     )
 
-let point_part : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b steps value inputs -> match tag_of b value with
+let point_part : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b former steps value inputs -> match tag_of b value with
     | _ when arena.failed b -> (0, 0)
     | 47 -> (
-      let (head, more) := point_part b steps (first b value) inputs;
-      let (tail, all) := point_part b steps (second b value) more;
+      let (head, more) := point_part b former steps (first b value) inputs;
+      let (tail, all) := point_part b former steps (second b value) more;
       (node b 47 0 head tail (third b value), all)
     )
-    | _  -> match step_for b steps value with
+    | _ when tag_of b (head_of b value) = 50 -> (
+      let item := head_of b value;
+      match first b item with
+        | other when other = former -> child_step b former steps value inputs
+        | _                         -> (value, inputs)
+    )
+    | _ -> match step_for b steps value with
       | 0    -> (value, inputs)
       | step -> stepped b (first b step) (second b step) value (proof_key b step) inputs
+
+// An inner point has its own round trip. For the outer point this is
+// a single field with the inner point's law, regardless of how many
+// inputs or repeated fields that law uses.
+let child_step : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b former steps value inputs -> (
+    let _    := arena.enter b;
+    let item := head_of b value;
+    let n    := arguments b value - parameters b former;
+    let (point, fields) := point_inputs b former steps value n;
+    match fields with
+      | 0 -> (value, inputs)
+      | _ -> (
+        let ty := type_at b (second b item) value;
+        let (start, proof) := point_proof b ty point fields;
+        stepped b ty start value proof inputs
+      )
+  )
 
 // An input with a variable for each nested value in it, and the steps (14) from the
 // values that come back to these: the variable, what it stands for and the next step.

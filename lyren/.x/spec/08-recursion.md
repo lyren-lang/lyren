@@ -92,9 +92,10 @@ r            : (∀ (t : tree a) -> p t, ∀ (xs : list (tree a)) -> q xs)
   See the [examples with two and three layers](../tests/evidence/sums/layers.lyr).
 - An older sum can have [paths](12-kernel.md#sums-with-paths) in the sum itself.
   Each end is an input, a projection of one or an earlier point of that sum.
-  A field of that point that needs translation can be an input, a projection
-  or a pair formed component by component. Its type after translation must
-  match the field of the copied point. Other fields can stay unchanged.
+  A field that needs translation can be an input, a projection, a pair formed
+  component by component or another earlier point of the same sum. Its type
+  after translation must match the field of the copy. Other fields can stay
+  unchanged.
 - The maps take a path to the corresponding path, point by point. Their inverse
   laws agree at each end with the law for the input or the earlier point.
   In an induction, use the hypothesis for an input and the method for a point.
@@ -102,6 +103,10 @@ r            : (∀ (t : tree a) -> p t, ∀ (xs : list (tree a)) -> q xs)
   hypotheses for `y` and then `x`, even when their types agree.
   See [suspension and truncation](../tests/evidence/sums/nested_paths.lyr)
   and [paths that exchange fields](../tests/evidence/sums/nested_ends.lyr).
+- At `up (up x)`, if `lift` is the method for `up` and `r` the hypothesis
+  for `x`, induction gives `lift (up x) (lift x r)`. The inner point supplies
+  its own inverse law for that field of the outer point. See
+  [points applied to points](../tests/evidence/sums/composed_ends.lyr).
 - A path in the group being declared can use the same forms of fields at an
   earlier point. In `loop {xs : list tree} : node xs = leaf`, the two occurrences
   of `xs` get the same translation. With a motive for the list the induction
