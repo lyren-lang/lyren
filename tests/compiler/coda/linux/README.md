@@ -70,7 +70,11 @@ in front of the function to a trap loses the message about the empty budget.
 A module `limit EDIT` comes from
 [limits.lyr](../graph/limits.lyr). It is large in one way, and a lowerer has to come to its end
 within its own budget. The largest one, `tests_many`, takes several runs and shows whether
-the [prices](../../../../coda/machine/README.md#prices) are still high enough. In
+the [prices](../../../../coda/machine/README.md#prices) are still high enough.
+Its 61,500 tests also have to fit the first run's module and group costs.
+Charging for a second walk over the blocks refused this program on x86-64
+before it could write any code, as for the optimized `lsp_check` in
+[#9359](https://github.com/lyren-lang/lyren/issues/9359). In
 `far_across` functions call others that are more than 1 MiB away on riscv64. Another
 program writes to a pipe that nobody reads.
 

@@ -105,7 +105,18 @@ Operation prices were calibrated in December 2026 across all 7 targets using 47 
 - **Imports, floats, threads:** Boundary-type stress tests on x86-64/aarch64 peaked at 92% of [import work prices](../graph/imports.md#what-each-tool-does). [Float ops](../graph/floats.md) (800 ops, <= 200 live values) reached 111% of word prices and got a separate price; trapping float-to-word conversions (up to 3x instructions) got their own price (<= 98%, closest: riscv64 `f64 -> i32`). `spawn`/`join` pay call price.
 - **x86-64 distances:** Adding [distance checks](../arch/x64/README.md#distances) raised word op price from 172 to 205 (<= 97% on stress tests; 200-spill divisions/shifts hit 1.36x and 1.02x, but fill code space at 38,000 and 57,000 million units before `Out of fuel`).
 - **Wire v2 unpacking:** Priced by bytes plus `unpacking` graph items (<= 100% on [`limits.lyr`/`literals.lyr`](../../tests/compiler/coda/wire/README.md), <= 84% on tools; many 100-type signatures add <= 380 million units covered by run margin). Byte-only pricing caused `next_generate` to hit `Out of fuel` on loongarch64, ppc64le, and riscv64, so [`coda_tools.lyr`](../../lyren/build/tests/coda_tools.lyr) tests every tool on every Linux lowerer.
-- **Margin watch:** Row `tests_many` of [`programs.txt`](../../tests/compiler/coda/linux/programs.txt) reaches 89% of budget on x86-64.
+- **x86-64 groups.** [debts.lyr](../arch/x64/debts.lyr) uses the block rows
+  found while pricing each function. It pays before joining tail calls and
+  looking for references. The later walk still computes the order for
+  choosing debts and checking frame charges. The price per block for these
+  choices fell from 428 to 320. On 36 modules from
+  [limits](../../tests/compiler/coda/graph/limits.lyr) and
+  [apart](../../tests/compiler/coda/graph/apart.lyr), the work between
+  `frame.must_fit` and the end of `lower.begin` took at most 52% of the new
+  price, measured by the direct Darwin linker's fuel counter. For
+  [`tests_many`](../../tests/compiler/coda/linux/programs.txt) with 61,500
+  tests, intake and choices together fell from 72,348,115 to 65,702,551.
+  The first run must fit both before it can hand on a rest.
 
 ## The bound of the stack
 
