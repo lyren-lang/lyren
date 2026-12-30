@@ -112,6 +112,9 @@ requires the product on the right. Both operations need the same width.
 | `vbits` | `ushr`, up to 3 `usra` reductions per half, and sum |
 | `shuffle` | `zip`/`uzp`/`trn`/`ext`/`rev16`/`rev32`/`rev64`/`dup` or `rev64` + `ext` for four reversed words; else 4-byte lane moves from dominant source; else `tbl` ([shuffles.lyr](shuffles.lyr)) |
 
+For a byte rotation within one input, use that register for both operands
+of `ext`. Every index must wrap within the same input, even the last byte.
+
 For an arbitrary byte permutation, `tbl` reads a single register if all
 indices select that input or both operands occupy the same register.
 Only the low four bits of each index select a byte in that register.

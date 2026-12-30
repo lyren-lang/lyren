@@ -166,7 +166,9 @@ three inputs live for a mixed lookup in both orders, a pair separated by a
 live vector and a mask containing pairs of zero indices. The `twice` entry
 keeps both vectors live across calls. Alternating indices reverse adjacent
 bytes of one input or mix the two. Doubling a vector and subtracting its
-original checks a repeated operand in arithmetic as well.
+original checks a repeated operand in arithmetic as well. The `rotations`
+entry wraps within each input, then changes only the source of the last
+byte of a word rotation.
 
 Every target runs [features.txt](../graph/runs.md), whose functions
 [need AVX2](../../../../coda/graph/features.md) behind a test. `asks` says whether the
