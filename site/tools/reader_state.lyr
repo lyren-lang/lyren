@@ -1,87 +1,30 @@
-// Translate the browser's phase and event bytes and write the chosen operations.
-// The reader never interprets worker output or editor contents as an operation.
-let env.core.bool.(bool)
+// The Full module validates the phase and event before this S0 writer
+// sends a response. The reader checks the frame length and flag bytes.
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
-let env.s0.mem.(bytes)
 let env.site.core.editor
 let env.std.io.print.(text)
 
 let {pub} dirty : u32 -> bool -> bool -> bool :=
-  | state source input -> editor.dirty (decode_phase state) source input
-
-let decode_phase : u32 -> editor.phase :=
-  | 86 -> editor.reading
-  | 79 -> editor.opening
-  | 81 -> editor.queued
-  | 69 -> editor.editing
-  | 82 -> editor.running_example
-  | 84 -> editor.running_edit
-  | _  -> (let _ := write 256; editor.reading)
+  | state source input -> (
+    let (valid, changed) := editor.dirty_request state source input;
+    match valid with
+      | true  -> changed
+      | false -> (let _ := write 256; false)
+  )
 
 let {pub} transition : u32 -> u32 -> bool -> bool -> u32 :=
-  | state action source input -> (
-    let current := decode_phase state;
-    reply (editor.transition current (decode_event action source input))
-  )
-
-let decode_event : u32 -> bool -> bool -> editor.event :=
-  | action source input -> match action with
-    | 101 -> editor.edit (source, input)
-    | 100 -> editor.discard
-    | 105 -> editor.changed
-    | 112 -> editor.play
-    | 114 -> editor.start
-    | 108 -> editor.loaded
-    | 102 -> editor.finished editor.message
-    | 116 -> editor.finished editor.timeout
-    | 119 -> editor.finished editor.stopped
-    | 99  -> editor.cancel
-    | _   -> (let _ := write 256; editor.cancel)
+  | state action source input ->
+    send (editor.action_request state action source input)
 
 let {pub} worker_reply : u32 -> bool -> bool -> bool -> u32 :=
-  | state ok has_output diagnostic -> (
-    let event := editor.worker ok has_output diagnostic;
-    reply (editor.transition (decode_phase state) event)
+  | state ok has_output diagnostic ->
+    send (editor.worker_reply state ok has_output diagnostic)
+
+let send : editor.response -> u32 :=
+  | editor.invalid -> write 256
+  | editor.reply (phase, command) -> (
+    let _ := write (editor.encode_phase phase);
+    text (editor.effects command)
   )
-
-let reply : (editor.phase, editor.command) -> u32 :=
-  | (next, command) -> (
-    let _ := text (encode_phase next);
-    text (effects command)
-  )
-
-let encode_phase : editor.phase -> bytes :=
-  | editor.reading         -> "V"
-  | editor.opening         -> "O"
-  | editor.queued          -> "Q"
-  | editor.editing         -> "E"
-  | editor.running_example -> "R"
-  | editor.running_edit    -> "T"
-
-let effects : editor.command -> bytes :=
-  | editor.keep          -> ""
-  | editor.fetch_editor  -> " lock:edit fetch"
-  | editor.confirm       -> " confirm"
-  | editor.restore       -> " restore hide"
-  | editor.hide          -> " hide"
-  | editor.share         -> " share"
-  | editor.example       -> " example"
-  | editor.fetch_and_run -> " lock timer:10000 button:running info:compiling fetch"
-  | editor.queue_run     -> " lock timer:10000 button:running info:compiling"
-  | editor.run_edit      -> " lock timer:10000 button:running info:compiling run"
-  | editor.open_editor   -> " unlock open:reset"
-  | editor.open_and_run  -> " open:reset run"
-  | editor.run           -> " run"
-  | editor.unavailable   -> " unlock error:edit:message"
-  | editor.report value  -> outcome value
-  | editor.unlock        -> " unlock"
-  | editor.reset         -> " unlock button:initial"
-
-let outcome : editor.outcome -> bytes :=
-  | editor.stdout     -> " unlock button:initial info:output:stdout"
-  | editor.empty      -> " unlock button:initial info:output:empty"
-  | editor.diagnostic -> " unlock button:retry error:failed:diagnostic"
-  | editor.message    -> " unlock button:retry error:failed:message"
-  | editor.timeout    -> " unlock button:retry error:failed:timeout"
-  | editor.stopped    -> " unlock button:retry error:failed:stopped"

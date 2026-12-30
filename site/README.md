@@ -147,8 +147,10 @@ answers, and citations; keep `guide/examples/` in sync (verified by the suite).
 
 ### Reader state, type notes, cards, and catalog
 
-- [editor.lyr](core/editor.lyr) and [reader_state.lyr](tools/reader_state.lyr) manage
-  reader edits, queued runs, and worker replies; keep phase byte and command text synced
+- [editor.lyr](core/editor.lyr) decodes reader phases and events, routes edits,
+  queued runs and worker replies, and supplies the phase byte and command text
+  in Full. [reader_state.lyr](tools/reader_state.lyr) writes the S0 stream and
+  rejects invalid requests before sending any bytes. Check the wire format
   with [reader_spec.lyr](tests/reader_spec.lyr).
 - Type notes use `// ^?` on its own line with spaces counting UTF-8 bytes (see
   [functions](guide/functions.en.md)). [examples.lyr](ui/examples.lyr) strips labels on

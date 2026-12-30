@@ -1,6 +1,12 @@
 // The page holds the source, input and worker. Only its phase and the
 // results of comparing the two buffers with the originals cross this boundary.
-let env.core.bool.(bool, false, true)
+let env.core.(
+  array.(slice),
+  bool.(bool, false, true),
+  num.(u8, u32),
+  option.(none, option, some),
+  text.(str),
+)
 
 let {pub} phase := (
   | reading
@@ -127,3 +133,90 @@ let {pub} transition : phase -> event -> (phase, command) :=
       | running_edit    -> (editing, reset)
       | _               -> (current, keep)
   )
+
+// Decode a single editor request and return both parts of its reply.
+// Only the fixed command table supplies text for the browser to act on.
+let {pub} response := (
+  | invalid
+  | reply (phase, command)
+)
+
+let {pub} dirty_request : u32 -> bool -> bool -> option bool :=
+  | state source input -> match decode_phase state with
+    | some phase -> some (dirty phase source input)
+    | none       -> none
+
+let decode_phase : u32 -> option phase :=
+  | 86 -> some reading
+  | 79 -> some opening
+  | 81 -> some queued
+  | 69 -> some editing
+  | 82 -> some running_example
+  | 84 -> some running_edit
+  | _  -> none
+
+let {pub} action_request : u32 -> u32 -> bool -> bool -> response :=
+  | state action source input -> match decode_phase state with
+    | none -> invalid
+    | some phase -> (
+      match decode_event action source input with
+        | none       -> invalid
+        | some event -> reply (transition phase event)
+    )
+
+let decode_event : u32 -> bool -> bool -> option event :=
+  | action source input -> match action with
+    | 101 -> some (edit (source, input))
+    | 100 -> some discard
+    | 105 -> some changed
+    | 112 -> some play
+    | 114 -> some start
+    | 108 -> some loaded
+    | 102 -> some (finished message)
+    | 116 -> some (finished timeout)
+    | 119 -> some (finished stopped)
+    | 99  -> some cancel
+    | _   -> none
+
+let {pub} worker_reply : u32 -> bool -> bool -> bool -> response :=
+  | state ok has_output has_issue -> match decode_phase state with
+    | none -> invalid
+    | some phase -> (
+      let event := worker ok has_output has_issue;
+      reply (transition phase event)
+    )
+
+let {pub} encode_phase : phase -> u32 :=
+  | reading         -> 86
+  | opening         -> 79
+  | queued          -> 81
+  | editing         -> 69
+  | running_example -> 82
+  | running_edit    -> 84
+
+let {pub} effects : command -> slice u8 :=
+  | keep          -> str.bytes ""
+  | fetch_editor  -> str.bytes " lock:edit fetch"
+  | confirm       -> str.bytes " confirm"
+  | restore       -> str.bytes " restore hide"
+  | hide          -> str.bytes " hide"
+  | share         -> str.bytes " share"
+  | example       -> str.bytes " example"
+  | fetch_and_run -> str.bytes " lock timer:10000 button:running info:compiling fetch"
+  | queue_run     -> str.bytes " lock timer:10000 button:running info:compiling"
+  | run_edit      -> str.bytes " lock timer:10000 button:running info:compiling run"
+  | open_editor   -> str.bytes " unlock open:reset"
+  | open_and_run  -> str.bytes " open:reset run"
+  | run           -> str.bytes " run"
+  | unavailable   -> str.bytes " unlock error:edit:message"
+  | report value  -> outcome_text value
+  | unlock        -> str.bytes " unlock"
+  | reset         -> str.bytes " unlock button:initial"
+
+let outcome_text : outcome -> slice u8 :=
+  | stdout     -> str.bytes " unlock button:initial info:output:stdout"
+  | empty      -> str.bytes " unlock button:initial info:output:empty"
+  | diagnostic -> str.bytes " unlock button:retry error:failed:diagnostic"
+  | message    -> str.bytes " unlock button:retry error:failed:message"
+  | timeout    -> str.bytes " unlock button:retry error:failed:timeout"
+  | stopped    -> str.bytes " unlock button:retry error:failed:stopped"
