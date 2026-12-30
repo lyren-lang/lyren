@@ -168,7 +168,7 @@ let owns_silently : bytes -> u32 -> bool :=
       | _ when owned_element_array g ty  -> false
       | _ when is_array ty               -> true
       | _ when ty = type_string          -> true
-      | _ when tells_no_drop g           -> owns_rooms g ty
+      | _ when tells_no_drop g           -> owns_rooms g ty 0 8
       | _ when opposite (holds_owner ty) -> false
       | _                                -> owns_texts g ty
   )
@@ -201,40 +201,30 @@ let tells_no_drop : bytes -> bool :=
 // results, tuples, records and sums of these. An arena gets no slot back, so nothing
 // sees such a value end. A sum that holds itself owns room if the rest of it does. The
 // walk keeps the sum that it is in and gives up on deeper ones.
-let owns_rooms : bytes -> u32 -> bool :=
-  | g ty -> rooms_within g ty 0 8
-
-let rooms_within : bytes -> u32 -> u32 -> u32 -> bool :=
+let owns_rooms : bytes -> u32 -> u32 -> u32 -> bool :=
   | g ty around left -> match true with
-    | _ when leads_nowhere g ty        -> true
-    | _ when ty = type_string          -> true
-    | _ when is_vec ty                 -> held_rooms g (vec_element g ty) around left
-    | _ when is_box ty                 -> held_rooms g (box_held    g ty) around left
-    | _ when sum_kind ty               -> sum_rooms g ty around left
+    | _ when ty = 0             -> false
+    | _ when leads_nowhere g ty -> true
+    | _ when ty = type_string   -> true
+    | _ when is_vec ty          -> owns_rooms g (vec_element g ty) around left
+    | _ when is_box ty          -> owns_rooms g (box_held    g ty) around left
+    | _ when sum_kind ty -> match true with
+      | _ when ty = around -> true
+      | _ when left = 0    -> false
+      | _ -> (
+        let sum := sum_index g ty;
+        payloads_rooms g sum (constructor_after g sum sum) ty (left - 1)
+      )
     | _ when opposite (holds_owner ty) -> false
     | _ when is_function ty            -> false
     | _                                -> parts_own_rooms g ty 0 around left
 
-let held_rooms : bytes -> u32 -> u32 -> u32 -> bool :=
-  | g ty around left -> match ty with
-    | 0 -> false
-    | _ -> rooms_within g ty around left
-
 let parts_own_rooms : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | g ty index around left -> match true with
     | _ when index = part_count g ty -> true
-    | _ when rooms_within g (part_type g ty index) around left ->
+    | _ when owns_rooms g (part_type g ty index) around left ->
       parts_own_rooms g ty (index + 1) around left
-    | _                                                        -> false
-
-let sum_rooms : bytes -> u32 -> u32 -> u32 -> bool :=
-  | g ty around left -> (
-    let sum := sum_index g ty;
-    match true with
-      | _ when ty = around -> true
-      | _ when left = 0    -> false
-      | _ -> payloads_rooms g sum (constructor_after g sum sum) ty (left - 1)
-  )
+    | _                                                      -> false
 
 let payloads_rooms : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | g sum index around left -> match true with
@@ -247,7 +237,7 @@ let field_rooms : bytes -> u32 -> u32 -> u32 -> bool :=
   | g ty around left -> match ty with
     | 0 -> true
     | _ when has_custom_drop g ty -> false
-    | _                           -> rooms_within g ty around left
+    | _                           -> owns_rooms g ty around left
 
 let local_owns : bytes -> u32 -> bool :=
   | g index -> (
@@ -278,7 +268,7 @@ let may_lead : bytes -> u32 -> bool :=
     | _ when ty = 0             -> true
     | _ when holds_record g ty  -> true
     | _ when leads_nowhere g ty -> false
-    | _ when tells_no_drop g    -> opposite (owns_rooms g ty)
+    | _ when tells_no_drop g    -> opposite (owns_rooms g ty 0 8)
     | _                         -> true
 
 // Whether what an expression gives may lead into a value that a local owns. It can do so
@@ -327,7 +317,8 @@ let path_leads : bytes -> bytes -> u32 -> bool :=
       | _ when opposite (may_lead g (local_type g index)) -> false
       | _ when owns_all g (local_type g index)            -> false
       | _ when is_input g index -> false
-      | _                       -> true
+      | _ when load_word g (local_record index + 12) = local_input_part -> false
+      | _                                                               -> true
   )
 
 let owns_all : bytes -> u32 -> bool :=
@@ -350,16 +341,16 @@ let is_input : bytes -> u32 -> bool :=
     | true  -> false
     | false -> match index < load_word g generate_inputs with
       | true  -> true
-      | false -> shares_input g index (local_floor g)
+      | false -> shares_input g (local_operand g index) (local_type g index)
+        (local_floor g)
 
-let shares_input : bytes -> u32 -> u32 -> bool :=
-  | g index input -> match true with
+let shares_input : bytes -> u32 -> u32 -> u32 -> bool :=
+  | g operand ty input -> match true with
     | _ when load_word g generate_inputs < input + 1 -> false
-    | _ when local_mutable g input -> shares_input g index (input + 1)
-    | _ when 0 < local_type g input - local_type g index   ->
-      shares_input g index (input + 1)
-    | _ when local_operand g input = local_operand g index -> true
-    | _ -> shares_input g index (input + 1)
+    | _ when local_mutable g input           -> shares_input g operand ty (input + 1)
+    | _ when 0 < local_type g input - ty     -> shares_input g operand ty (input + 1)
+    | _ when local_operand g input = operand -> true
+    | _                                      -> shares_input g operand ty (input + 1)
 
 // Whether a value holds all that it says and leads nowhere. Any other type says no.
 let leads_nowhere : bytes -> u32 -> bool :=
