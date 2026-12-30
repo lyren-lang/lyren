@@ -342,14 +342,6 @@ For n = 131,073 the second pass must read only 65 partials. Wrapping
 addition permits reordering.
 See [folds](#automatic-folds) and [countdowns](#countdown-batches).
 
-Compare 32 alternating pairs including copies and completion. With
-`rows --sum` as for [short rows](#short-rows), at 4,225 × 8 the median
-fell from 261 to 228 µs on M2 Max via MoltenVK and 98 to 89.5 µs on
-SwiftShader. At 7,937 × 8 the M2 Max median rose from 247.5 to 251.5 µs.
-In the [split replay](../../lyren/std/shader/teams.md#split-wide-rows)
-at 349,525 × 3, M2 Max batching took 2,993 → 1,087.5 µs. Handling the
-tail first took 771 → 545 µs in another run. Splitting was faster still.
-
 When the tail stays in the loop of a fixed-width integer tree or subgroup
 sum, the last batch has 1 + ((n − 1) mod B) words for a batch size B.
 Every earlier batch is full. Each complete stripe of 64 words in that
@@ -359,28 +351,8 @@ six stripes directly. Only lane zero may read the seventh stripe.
 At 8,192 words all eight stripes are complete. Trees with a width
 specialization still check against the live width in both passes.
 
-Compare `DP sum` against `647c1cd4c0` with `rows --sum`. At 8,192 × 32
-the tree shrank from 3,408 to 2,864 bytes. SwiftShader took 246 to
-234 µs and M2 Max took 249 to 254 µs. At 65,535 × 5 the respective
-medians fell from 165.5 to 158.5 µs and from 301 to 297.5 µs.
-The M2 Max result reversed to 370.5 and 374.5 µs in a second sweep.
-
-Compare `DP subgroup` with `rows --sum` as for [short rows](#short-rows),
-using a compiler at `b9e4db814c` for the control. For the cached choice,
-use [`DP tune` with `rows --tuned`](../../lyren/std/shader/teams.md#split-wide-rows).
-At 1,048,576 × 1 on SwiftShader, the subgroup median of 32 alternating
-pairs fell from 1,069 to 913 µs. The cached choice used subgroups and
-fell from 999 to 845 µs. At 16,384 × 64 the cached choice switched to
-the tree and rose from 398.5 to 406.5 µs. On M2 Max via MoltenVK the
-million-word subgroup median barely changed (1,688 to 1,686 µs).
-Both tuned bundles chose the same two-pass tree there.
-
-For the partial batches use `794547fcaf` as the control. At 1,048,575 × 1
-on SwiftShader the subgroup median fell from 1,069 to 949.5 µs and the
-cached median from 1,116 to 1,019 µs. Reversing the sweep gave 1,187.5
-to 1,103 µs and 997.5 to 887.5 µs. On M2 Max the subgroup median rose
-from 1,463 to 1,520.5 µs in the first sweep and fell from 1,708.5 to
-1,701 µs in reverse. Both tuned searches kept the split tree.
+See [integer sum comparisons](rows.md#integer-sum-comparisons) for
+direct and cached timings across aligned and partial batches.
 
 ### Wide native float sums
 
