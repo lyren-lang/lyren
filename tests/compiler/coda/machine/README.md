@@ -81,7 +81,9 @@ Because the suite runs on Linux x86-64, [processor.lyr](processor.lyr) models AA
 `movi` byte placement in 8-, 16- and 32-bit lanes. Its `masks` entry checks
 all four words, including the bytes that must be zero. The `byte_masks`
 entry checks both halves of a repeated doubleword, including a mask
-that has no set bits in its lower word.
+that has no set bits in its lower word. The `inverted` entry checks
+both byte positions of `mvni .8h` and all four of `mvni .4s` after
+storing the full vector. Each remaining byte must be 255.
 
 [product_lanes.coda](../graph/modules/product_lanes.coda) checks both lanes of
 a wrapping 64-bit product and two squares. It keeps inputs live across calls

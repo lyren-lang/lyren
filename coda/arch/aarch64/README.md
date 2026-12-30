@@ -89,8 +89,11 @@ requires the product on the right. Both operations need the same width.
   a two-byte value and a variable input.
 - **Word constants** use `movi vD.4s` for a single nonzero byte shifted
   by 0, 8, 16 or 24. The [word tests](../../../tests/compiler/coda/graph/modules/word_splats.coda)
-  cover every position and keep multiple nonzero bytes, unequal words,
-  64-bit lanes and a variable input on their own paths.
+  cover every position, unequal words, 64-bit lanes and a variable input.
+- **Inverted bytes** use `mvni vD.8h` or `mvni vD.4s` when all but one
+  byte of each lane are 255. Shift the complemented byte into place, then
+  invert the entire lane. The two halfwords of a word must match for
+  the halfword form. A 64-bit splat cannot be selected by its low word alone.
 - **Byte masks** use `movi vD.2d` when each byte is zero or 255 and both
   64-bit halves agree. Each immediate bit supplies one byte in each half.
   The same encoding covers a word mask repeated four times.
