@@ -90,6 +90,9 @@ The `ones_below` entry checks both MSL shifts with and without inversion.
 a wrapping 64-bit product and two squares. It keeps inputs live across calls
 to exercise slot reloads and checks each half against a fixed value. The model
 executes the individual vector instructions, including in-place narrowing.
+A power of two in both lanes can occur on either side. Check shifts by 0,
+3, 32 and 63. Changing either half of the second lane, repeating a smaller
+lane, zero and a non-power of two exercise the general product.
 
 [simulate.lyr](simulate.lyr) lowers modules to [C entries](../../../../coda/arch/aarch64/README.md#object-file) and runs [requests](../../../../coda/graph/README.md#run-a-module) without fuel (C entries lack a `check` budget; e.g., `checks_swap` in [longer.coda](../graph/modules/longer.coda) branches to `trap`):
 

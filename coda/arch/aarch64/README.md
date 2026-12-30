@@ -105,7 +105,7 @@ requires the product on the right. Both operations need the same width.
 
 | Operation | Lowering |
 | --- | --- |
-| `vmul` (`i64`) | Unsigned low products and shifted cross products in NEON |
+| `vmul` (`i64`) | A shift for repeated powers of two, otherwise low and cross products in NEON |
 | `vfmin`, `vfmax` | `fcmgt` + select (`fmin` differs on NaN and `±0`) |
 | `vselect` | `bsl`/`bit`/`bif` overwriting a dead operand, or copy mask + `bsl` |
 | Variable shift | `dup` shift count (negated for right shifts) + `ushl`/`sshl` |
@@ -118,7 +118,12 @@ Only the low four bits of each index select a byte in that register.
 A mix of distinct inputs needs a consecutive register pair and the full
 five-bit indices.
 
-For each `vmul.i64` lane, split the inputs into 32-bit halves `(a, b)`
+When either operand of `vmul.i64` is the same power of two in both lanes,
+one `shl.2d` gives the wrapping product. Check both halves of each lane in
+a vector literal or the constant input of a 64-bit integer splat. A splat
+with smaller lanes repeats the bits within each doubleword.
+
+Otherwise, for each `vmul.i64` lane, split the inputs into 32-bit halves `(a, b)`
 and `(c, d)`, low first. The result modulo 2⁶⁴ is
 `a*c + ((a*d + b*c) << 32)`. Reversing the second input within each
 lane with `rev64` lets one `mul.4s` form all four cross products.
