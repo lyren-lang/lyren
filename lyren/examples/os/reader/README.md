@@ -6,14 +6,14 @@ This full-dialect program reads standard input. It has no file or device
 access and leaves the image untouched.
 
 From the repository root after `./x boot`, build the reader and run its
-five test groups. Select the [full dialect](../../../build/next.md#dialects)
-for both commands because the workspace defaults to S0.
+five test groups. The [reader package](.config.lyr) selects the
+[full dialect](../../../build/next.md#dialects) for both commands.
 
 ```bash
 lyr=$(cat .work/boot-path)
-"$lyr" build --dialect full --memory 256 lyren/examples/os/reader/main.lyr \
+"$lyr" build --memory 256 lyren/examples/os/reader/main.lyr \
   --out .work/read-note
-"$lyr" test --dialect full lyren/examples/os/reader/spec.lyr
+"$lyr" test lyren/examples/os/reader/spec.lyr
 .work/read-note <live.img
 ```
 
