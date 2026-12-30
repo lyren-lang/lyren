@@ -44,6 +44,7 @@ for (const name of ['stream', 'parallel', 'byte_stream', 'write', 'frames', 'jsp
 // Simulate a stale script next to a newly deployed guest.
 files.set('/mixed.js', files.get('/frames.js'))
 files.set('/mixed.wasm', files.get('/stream.wasm'))
+files.set('/partial.js', files.get('/frames.js'))
 // Deliver messageerror inside a child just after it confirms the handshake.
 files.set('/unreadable.js', files.get('/parallel.js'))
 files.set('/unreadable.wasm', files.get('/parallel.wasm'))
@@ -142,6 +143,10 @@ const server = createServer((req, res) => {
   if (req.url === '/text') {
     res.write(data.subarray(0, 2))
     return setImmediate(() => res.end(data.subarray(2)))
+  }
+  if (req.url === '/partial.wasm') {
+    res.setHeader('Content-Type', 'application/wasm')
+    return res.write(files.get('/frames.wasm').subarray(0, 16))
   }
   if (req.url === '/bytes') return res.end(binary)
   if (req.url === '/unfinished') return res.write('partial')
@@ -255,6 +260,24 @@ for (const engine of [chromium, firefox, webkit]) {
       return run().catch(error => error.message)
     })
     assert.match(mismatch, /Incompatible Lyren async host/)
+    const interrupted = await page.evaluate(async () => {
+      const { run } = await import('/partial.js')
+      const stop = new AbortController()
+      const reason = new Error('page closed')
+      const read = Response.prototype.arrayBuffer
+      // Abort after the headers arrive, while the body is still pending.
+      Response.prototype.arrayBuffer = function () {
+        const pending = read.call(this)
+        stop.abort(reason)
+        return pending
+      }
+      try {
+        return await run({ signal: stop.signal }).catch(error => error === reason)
+      } finally {
+        Response.prototype.arrayBuffer = read
+      }
+    })
+    assert.equal(interrupted, true)
     const frames = await page.evaluate(async () => {
       const { run } = await import('/frames.js')
       const times = [], calls = []

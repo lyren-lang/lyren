@@ -6,7 +6,17 @@ export const run = (options = {}) => runModule(options)
 // The driver and the guest must agree before any Wasm start function or
 // callback can run. Instantiate this exact module, even for mutable inputs.
 async function hostModule(wasm, signal) {
-  const module = await WebAssembly.compile(wasm ?? await load(signal))
+  try {
+    wasm ??= await load(signal)
+  } catch (error) {
+    // Reading a partial response can replace the caller's reason with a
+    // generic AbortError. Preserve unrelated network and HTTP failures.
+    if (signal?.aborted && error !== signal.reason && error?.name === 'AbortError') {
+      throw signal.reason
+    }
+    throw error
+  }
+  const module = await WebAssembly.compile(wasm)
   signal?.throwIfAborted()
   if (!matchesSection(module, 'lyren.host', hostId)) {
     throw new TypeError('Incompatible Lyren async host. Rebuild the JS and Wasm together.')

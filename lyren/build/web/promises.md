@@ -230,6 +230,10 @@ aborts the stream and releases the lock. It never retries accepted bytes.
 
 Pass `signal: controller.signal` to `run` and call `controller.abort(reason)`. An already-aborted signal blocks startup; aborting during suspension rejects `run` with `reason` and terminates workers (cannot preempt synchronous Wasm or undo external writes). Forward per-request `signal` to one-shot calls (`fetch`) and `lifetime` to multi-request resources. The generated host detaches handlers and ignores late replies/rejections, while the application remains responsible for releasing its own resources.
 
+If you omit `wasm`, the same signal cancels the sibling `.wasm` download.
+An interrupted download rejects with the caller's reason even after the
+response headers arrive. HTTP and compilation failures keep their own errors.
+
 When `AbortSignal.any` is available, the generated poll and JSPI drivers
 wait on private signals. A listener calling `stopImmediatePropagation()`
 on the caller or callback signal cannot keep the driver waiting for a
