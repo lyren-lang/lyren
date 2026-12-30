@@ -78,6 +78,31 @@ Worker parent (watching child failures) and JSPI (watching stack lifetime) send 
 | Worker parent | 26.808, 26.163, 26.584 | 24.704, 24.081, 25.226 |
 | JSPI | 12.777, 12.730, 13.369 | 11.373, 11.686, 14.135 |
 
+### JSPI waits without a caller signal
+
+Only the caller can interrupt a pending JSPI callback. When `run` receives
+no signal, await the reply directly. The [regression](../../tests/compiler/wasm/poll/jspi.test.mjs)
+checks that 33 ready replies yield to the event loop and the lifetime ends
+after the last reply, with zero abort listeners instead of 33.
+
+Repeat the `--hosts` comparison above with `prior` at `2cf79c30e7` and
+all three hosts. For 10,000 ready replies, the harness counted 73,140
+Promise creations before and 33,140 after. The 151-byte Wasm and declarations
+matched. The JSPI driver grew by 173 bytes. Three Node 24 processes gave
+these paired medians in ms.
+
+| JSPI workload | Previous | Direct wait |
+| --- | ---: | ---: |
+| 10,000 ready Promises | 11.406, 11.453, 11.617 | 9.418, 9.399, 9.558 |
+| 10,000 numbers | 9.108, 9.217, 9.187 | 9.158, 9.147, 9.167 |
+| 20 timers | 25.247, 25.223, 25.685 | 25.441, 25.462, 25.898 |
+
+Node 26.8.2 matched the Promise counts and took 11.485 and 9.628 ms
+for the ready replies. To check the interruptible path, supply a fresh
+`AbortController().signal` to each run and count `addEventListener` calls
+on the callback lifetime from the first invocation. Both drivers still
+registered 10,000 listeners for those replies on both Node versions.
+
 ### Synchronous JSPI and poll callbacks
 
 - **JSPI (`prior` `e8929bceee`, `sync` vs `callbacks`, 10,000 calls, 3 paired runs):** [Numeric callbacks](../../lyren/build/web/jspi.md#supply-a-host) yield and check cancellation without registering an abort listener. Number: `13.787, 11.801, 10.939` -> `10.152, 9.428, 9.103` ms (Promises incl. harness: 73,140 -> 20,641); ready Promise control: `17.935, 13.099, 11.078` -> `17.610, 12.828, 11.092` ms (73,140 unchanged). Node 26.8.2 matched counts; JSPI JS +155 bytes; 151-byte Wasm, `.d.ts` and poll unchanged.

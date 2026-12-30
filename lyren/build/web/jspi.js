@@ -22,7 +22,9 @@ async function runModule({ wasm, imports, signal }) {
   const module = await hostModule(wasm, signal)
   const scope = new AbortController()
   const lifetime = signal ? AbortSignal.any([signal, scope.signal]) : scope.signal
-  const suspend = suspender(lifetime)
+  // Without a caller signal, only the finally block can end this lifetime.
+  // It runs after the last suspension, so no wait needs an abort listener.
+  const suspend = suspender(signal ? lifetime : undefined)
   const bindings = Object.create(null)
   try {
     for (const [name, tags] of signatures) {

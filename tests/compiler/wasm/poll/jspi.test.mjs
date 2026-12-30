@@ -173,6 +173,26 @@ test('abort interrupts an uncooperative callback and discards a late reply',
     assert.equal(calls, 1)
   })
 
+test('JSPI without caller cancellation yields without abort listeners', async t => {
+  const wasm = build('heartbeat', '--js')
+  const { run } = await import(pathToFileURL(file('heartbeat.js')))
+  let lifetime, listen, yielded = false
+  const imports = { async next_frame(n, options) {
+    if (n === 0) {
+      lifetime = options.lifetime
+      listen = t.mock.method(lifetime, 'addEventListener')
+      setImmediate(() => { yielded = true })
+    }
+    assert.equal(options.signal, lifetime)
+    assert.equal(lifetime.aborted, false)
+    return Number(n < 32)
+  } }
+  assert.equal(await run({ wasm, imports }), 32)
+  assert.equal(yielded, true)
+  assert.equal(lifetime.aborted, true)
+  assert.equal(listen.mock.callCount(), 0)
+})
+
 test('numeric replies observe queued cancellation without an abort listener', async t => {
   const wasm = build('heartbeat', '--js')
   const { run } = await import(pathToFileURL(file('heartbeat.js')))
