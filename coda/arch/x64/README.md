@@ -126,8 +126,9 @@ the word.
 An i32 has zeros above it in every register and slot. So an operation that takes the
 result of `extend_u` takes the word itself, see [zeros.lyr](zeros.lyr). A shift of 64 bits to
 the right by 32 or more leaves zeros there as well, so the `wrap` behind it needs no code.
-An `and` that keeps the lowest one or two bytes, or the lower half of a word, is one move
-that extends with zeros.
+A constant mask with a zero upper half also makes `wrap` redundant when
+the result stays in the same register. An `and` that keeps the lowest one or two bytes,
+or the lower half of a word, is one move that extends with zeros.
 
 A switch, a check or a division that asks whether a value is zero needs no `test` behind
 the `add`, `sub`, `and`, `or`, `xor`, `inc` or `dec` that just made it, since ZF says so

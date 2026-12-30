@@ -81,7 +81,7 @@ let literal : bytes -> u32 -> u32 -> u32 :=
 let single : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at v to -> match tables.spot b v with
     | 0 -> to
-    | _ when is_cleared b at -> (
+    | _ when is_cleared b at v -> (
       let from := cells.load b (at + 2);
       let (x, next) := values.in_register b from (values.target b v) to;
       values.hand_over b v x next
@@ -96,22 +96,35 @@ let single : bytes -> u32 -> u32 -> u32 -> u32 :=
       values.keep b v d done
     )
 
-// Whether an operation takes the lower half of a word whose upper half is empty: that of a
-// shift to the right by 32 bits or more. Such a word is its own lower half.
-let is_cleared : bytes -> u32 -> bool :=
-  | b at -> match code.operation b at |> words.conversion_of with
-    | words.wrap -> cells.load b (at + 2) |> constants.definition b |> is_upper_half b
+// A wide mask can leave a word that already fits. Only elide a
+// same-register wrap here, since a 32-bit move can be shorter otherwise.
+let is_cleared : bytes -> u32 -> u32 -> bool :=
+  | b at v -> match code.operation b at |> words.conversion_of with
+    | words.wrap     -> cells.load b (at + 2) |> is_cleared_word b v
     | words.extend_u -> false
     | words.extend_s -> false
 
-let is_upper_half : bytes -> u32 -> bool :=
-  | b from -> match from with
-    | 0 -> false
-    | _ -> match code.form b from with
+let is_cleared_word : bytes -> u32 -> u32 -> bool :=
+  | b v x -> match constants.definition b x with
+    | 0    -> false
+    | from -> match code.form b from with
       | words.pair -> match operation b from with
         | words.shr_u -> cells.load b (from + 4) |> is_half_width b from
+        | words.and   -> low_mask b from x v
         | _           -> false
       | _          -> false
+
+let low_mask : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b from x v -> match values.register b x = values.target b v with
+    | false -> false
+    | true  -> (
+      let left  := cells.load b (from + 2);
+      let right := cells.load b (from + 4);
+      match true with
+        | _ when is_known b right -> constants.high b right = 0
+        | _ when is_known b left  -> constants.high b left  = 0
+        | _                       -> false
+    )
 
 let is_half_width : bytes -> u32 -> u32 -> bool :=
   | b from y -> match is_known b y with
