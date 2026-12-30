@@ -11,6 +11,8 @@ let env.package.graph.words
 
 let env.package.graph.text
 
+let env.package.arch.patterns
+
 let {pub} word : bytes -> u32 -> u32 -> u32 :=
   | b w to -> match to with
     | _ when to < places.other_stop -> (
@@ -232,16 +234,13 @@ let {pub} mask_word : u32 -> u32 -> u32 -> u32 -> u32 :=
     | 0 -> on_two (301989888  + 1024 * (n - 1)) d x
     | _ -> on_two (2453667840 + 1024 * (n - 1)) d x
 
-// `and d, x, #m`, `orr` and `eor` with the 12 bits that patterns.lyr has for m.
+// For and, orr and eor the immediate opcode is 0x08000000 above the register one.
+let pattern : words.arithmetic -> u32 -> u32 :=
+  | op n -> code_of op + 134217728 + 1024 * n
+
 let {pub} join_pattern :
   bytes -> words.arithmetic -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b op type d x n to -> (
-    let code := match op with
-      | words.and -> 301989888
-      | words.or  -> 838860800
-      | _         -> 1375731712;
-    word b (on_two (sized type code + 1024 * n) d x) to
-  )
+  | b op type d x n to -> word b (on_two (sized type (pattern op n)) d x) to
 
 let {pub} clz_word : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b d x to -> word b (on_two 1522536448 d x) to
@@ -314,11 +313,14 @@ let {pub} lower_half : bytes -> u32 -> u32 -> u32 -> u32 :=
 let {pub} with_sign : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b d x to -> word b (on_two 2470476800 d x) to
 
-// A literal takes one instruction for each quarter of a word that is not
-// zero, or one for a number close below zero.
+// Try a single instruction before inserting nonzero quarters.
 let {pub} literal : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b d low high to -> match high with
-    | 0 -> short b d low to
+    | 0 -> match short d low with
+      | 0 ->
+        word b (on_two 1384120320 d (low % 65536)) to
+          |> word b (on_two 1923088384 d (low / 65536))
+      | w -> word b w to
     | 4294967295 when 4294901759 < low ->
       word b (on_two 2457862144 d (4294967295 - low)) to
     | _ ->
@@ -327,34 +329,31 @@ let {pub} literal : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         |> insert b d to 2 (high % 65536)
         |> insert b d to 3 (high / 65536)
 
-// How many instructions that takes.
+// How many instructions that takes for a general register.
 let {pub} price : u32 -> u32 -> u32 :=
   | low high -> match high with
-    | 0 -> match low / 65536 * (low % 65536) with
-      | 0 -> 1
-      | _ when 4294901759 < low -> 1
-      | _                       -> 2
+    | 0 -> 2 - nonzero (short 0 low)
     | 4294967295 when 4294901759 < low -> 1
-    | _ -> one_for (low % 65536) + one_for (low / 65536)
-      + one_for (high % 65536) + one_for (high / 65536)
+    | _ -> nonzero (low % 65536) + nonzero (low / 65536)
+      + nonzero (high % 65536) + nonzero (high / 65536)
 
-let one_for : u32 -> u32 :=
-  | quarter -> match quarter with
+let nonzero : u32 -> u32 :=
+  | n -> match n with
     | 0 -> 0
     | _ -> 1
 
-let short : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b d n to -> match n with
-    | _ when n < 65536      -> word b (on_two 1384120320 d n) to
-    | _ when 4294901759 < n -> word b (on_two 310378496 d (4294967295 - n)) to
-    | _ -> match n % 65536 with
-      | 0 -> word b (on_two 1386217472 d (n / 65536)) to
-      | _ ->
-        word b (on_two 1384120320 d (n % 65536)) to
-          |> word b (on_two 1923088384 d (n / 65536))
+// A single movz, movn or orr from wzr. Destination 31 on orr would write SP.
+let short : u32 -> u32 -> u32 :=
+  | d n -> match n with
+    | _ when n < 65536      -> on_two 1384120320 d n
+    | _ when 4294901759 < n -> on_two 310378496 d (4294967295 - n)
+    | _ when n % 65536 = 0  -> on_two 1386217472 d (n / 65536)
+    | _ when d = 31         -> 0
+    | _ -> match patterns.of n with
+      | 0    -> 0
+      | bits -> on_two (pattern words.or (bits - 1)) d 31
 
-// Start with movz at the first nonzero quarter. Further movk
-// instructions preserve exactly the quarters written so far.
+// Start with movz at the first nonzero quarter, preserving it with each movk.
 let insert : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b d start quarter n to -> match n with
     | 0 -> to

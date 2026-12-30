@@ -19,6 +19,12 @@ On [macOS](../../system/README.md#macos) this backend emits AArch64 [object file
 
 [encoder.lyr](encoder.lyr) encodes each instruction form and [branches.lyr](branches.lyr) encodes branches. Literals take 1–4 instructions. The [test suite](../../../tests/compiler/coda/machine/README.md#instructions) compares emitted words against an assembler (not used during builds).
 
+With a zero high word, the encoder first tries a single `movz` or `movn`.
+For other [bitmask immediates](patterns.lyr) such as `0x7fffffff` it emits
+`orr wd, wzr, #mask`. A W write clears the upper 32 bits. Destination 31
+keeps the move pair because `orr` would write the stack pointer. The cost
+for a general register uses the same selection as the instruction writer.
+
 ## Bounded doubling
 
 For a [proved doubling search](../../machine/README.md#bounded-doubling)
