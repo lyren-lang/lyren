@@ -62,3 +62,7 @@ In [guarded_window.coda](modules/guarded_window.coda), dominating `x <u n` and `
 ## Shortened length
 
 In [shortened_window.coda](modules/shortened_window.coda) ([runs](access_actions.txt)), `last` and `reverse` check `15 < n` and `x < n - 15` in either order so `x + 15 < n` (signed `x` or mismatched end breaks proof). In `outer`, both subtractions precede guards; at reads, `n ≥ 113` gives `n - 15 ≥ 98`, and `x < n - 112` drops the seven comparisons at `0, 16, ..., 96` and six checks ([edit](forwarding.txt) at `98` keeps the last comparison). In `short`, `n ≥ 1` cannot prevent `n - 15` wrap (`short 0 16` returns `0`).
+
+## Guards that wrap
+
+In [guard_pairs.coda](modules/guard_pairs.coda) ([runs](slot_actions.txt), [requests](forwarding.txt)), every function guards a caller window and then a callee window `7 < n` and `i < n - 7`. `fitted` (`8 ≤ n`, `i ≤ n - 8`) and `snug` (`7 < n`, `i < n - 7`) cannot wrap, so [`ranges`](../../../../coda/graph/ranges.lyr) drops both callee guards (4 folds each; a `7 ≤ n` caller, an `i ≤ n - 7` caller or a signed order keeps them). `wrapped` guards with `n ≥ i + 8`, which `i + 8` wraps: `wrapped -4 5` and `wrapped -8 -1` pass the caller (`4 ≤ 5`, `0 ≤ 2^32 - 1`) yet fail the callee, so the callee guards must stay and the result is `0` before and after the passes. [Bounds](../../../../coda/graph/bounds.md#guards-that-wrap) says why no rule can drop them without a bound on `i` or `n`.
