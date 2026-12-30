@@ -34,10 +34,11 @@ inference_result accepted; rejected ambiguous@90
 
 ## Two pipelines
 
-The next-dialect checker splits a set of candidates of several inputs
-only at their first input, when its heads tell them apart. Candidates
-that split later are outside it. The programs that need them go to the
-CLI filter of the
+The next-dialect checker splits at the first input when its heads
+tell the candidates apart. Two unguarded, explicitly typed clauses may
+also [split at the second input](../../../lyren/elaborate/declarations.md)
+when the first heads agree. For an independent reading of a partial
+application the replay also uses the CLI filter of the
 [dependent checker](../../../lyren/compiler/dependent/) instead, built as
 the [level replay](../levels/README.md) builds it, with request `D`. It
 prints `D` when it accepts. Otherwise it prints one diagnostic and the
@@ -51,8 +52,8 @@ inference_partial rejected E42@273 at input 1. Candidates are ∀ (y : u32) -> u
 shows its own verdicts, so the results of the two checkers are never
 merged. Rows inference_partial and inference_arrow and cases
 full_application and arrow_mismatch take the dependent pipeline. Through
-the next-dialect checker the same split stops as `unsupported clauses`,
-which case several_inputs records. Cases dependent_alias and
+the next-dialect checker case several_inputs records the same ambiguity
+at `combine` as inference_partial. Cases dependent_alias and
 opaque_result put the rules of rows inference_alias and inference_result
 to the dependent checker too, so two independent checkers agree on them.
 
@@ -156,13 +157,13 @@ a rejection.
 | [unknown_argument](cases/unknown_argument.lyr) | inference_result | An input whose type is unknown selects nothing. |
 | [set_argument](cases/set_argument.lyr) | inference_result | Neither does a set passed to a set: it has no head, and no input type is known to choose one of its candidates. Ambiguous, never a type error. |
 | [bare](cases/bare.lyr) | inference_partial | Naming a set without an input or an expected domain is ambiguous. |
-| [several_inputs](cases/several_inputs.lyr) | inference_partial | Candidates that split at their second input are unsupported here, so the dependent checker decides the row. |
+| [several_inputs](cases/several_inputs.lyr) | inference_partial | The shared first head leaves both candidates. No expected arrow supplies a second domain. |
 | [first_split](cases/first_split.lyr) | inference_partial | Candidates of two inputs whose first inputs, u8 and bool, differ split there: `combine true 5` selects the bool candidate. |
 | [first_split_partial](cases/first_split_partial.lyr) | inference_partial | `combine true` alone selects it, so it is a `u32 -> u32`. |
 | [first_split_second](cases/first_split_second.lyr) | inference_partial | The selected candidate's second input is a u32, so `false` there is a type error. |
 | [first_split_range](cases/first_split_range.lyr) | inference_partial | A numeral at the first input selects the one numeric candidate, and 256 is out of the u8 range. |
 | [first_split_arrow](cases/first_split_arrow.lyr) | inference_arrow | An expected `bool -> u32 -> u32` chooses the bool candidate before any application. |
-| [repeated_first](cases/repeated_first.lyr) | inference_partial | A clause of two inputs that repeats a first head could only split later: unsupported, never a coverage error. |
+| [repeated_first](cases/repeated_first.lyr) | inference_partial | Only one clause takes a second input. The unequal arities remain unsupported. |
 | [split_run](cases/split_run.lyr) | inference_partial | Runs: `combine true 5` selects the bool candidate in the evaluator too, `value 5`, where the u8 candidate gives 1. |
 | [written_arrow](cases/written_arrow.lyr) | inference_arrow | A written `meters -> u32` supplies the input that splits the set, so its domain chooses the meters candidate. |
 | [expected_domain](cases/expected_domain.lyr) | inference_arrow | So does an input that expects `meters -> u32` when the set is passed to it. |
@@ -282,10 +283,9 @@ The hole cases sit next to chapter 14's rule that a hole holds an
 expression with ordinary inference rather than next to a row of
 inference.jsonl, which has none for string holes.
 
-The next-dialect checker chooses a candidate by an expected function
-type only where a set splits at its first input, so the arrow row, whose
-candidates split at their second input, is decided by the dependent
-checker alone. Row inference_import needs a program of two
+The arrow row uses the dependent checker. The next-dialect checker
+exercises partial and bare choices by the second domain in
+[TYP.CLAUSE.258 and 261](../../../lyren/.x/tests/types/clauses/overloads.lyr). Row inference_import needs a program of two
 [modules](../../../lyren/elaborate/modules.md), which the checker
 links. Until then cases two_owners and two_imports show two owners of one
 name in one module and an import without its module. Rows inference_cache and
@@ -330,9 +330,9 @@ Each of these changes made the replay fail.
 - Never letting an expected function type choose: case written_arrow is
   unsupported, `verdict: differs from the status`.
 - Leaving every clause of several inputs unsupported: case first_split
-  is unsupported, and letting one that repeats a first head join the
-  candidates: case several_inputs is rejected for `coverage`. Both
-  `verdict: differs from the status`.
+  is unsupported, `verdict: differs from the status`. Choosing by the
+  first argument alone would accept several_inputs despite its missing
+  second domain.
 - Leaving a set unsupported wherever a type chooses none of its
   candidates: case unmatched_domain is unsupported, `verdict: differs
   from the status`. Case unknown_expected once showed the other half,

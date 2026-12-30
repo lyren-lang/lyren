@@ -22,8 +22,11 @@ the verdict each row's words call for.
 | inference_export | [inference_export.lyr](inference_export.lyr) | Rejected for `scope` at the `meters` head by the group filter: the set is public and meters is not. |
 
 Rows inference_partial and inference_arrow need candidates that split at
-their second input, which only the [dependent checker](../../../compiler/dependent/)
-reads. The replay runs them there and reports that pipeline apart. The
+their second input. The replay runs them in the
+[dependent checker](../../../compiler/dependent/) and reports that pipeline
+apart. See [several_inputs](../../../../tests/compiler/inference/cases/several_inputs.lyr)
+and [TYP.CLAUSE.258](../types/clauses/overloads.lyr) for the next-dialect
+checks of both outcomes. The
 other rows have no program yet. Row inference_import needs two modules of
 one unit, which the next-dialect checker
 [links](../../../elaborate/modules.md). No checker here keeps edit
