@@ -14,12 +14,12 @@ let awaited_detail := 2
 let tree_clause    := 13
 
 // Make that function of each future before anything else reads the tree or the types.
-let future_prepare : bytes -> bytes -> u32 :=
-  | b e -> (
+let future_prepare : bytes -> bytes -> bytes -> u32 :=
+  | b e f -> (
     let last := load_word b 20;
     let _    := future_types e elaborate_type_base (load_word e 12);
     let _    := future_adjacent b e syntax_node_base last;
-    let _    := future_nodes    b e syntax_node_base last;
+    let _    := future_nodes b e f syntax_node_base last;
     future_groups b e last syntax_node_base
   )
 
@@ -110,15 +110,15 @@ let future_inline : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     mark_type e step (marked_type b e tail)
   )
 
-let future_nodes : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e node last -> match node < last with
+let future_nodes : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f node last -> match node < last with
     | false -> 0
     | true  -> (
       let _ := match node_kind b node with
-        | 7  -> future_made    b e last node
-        | 26 -> future_awaited b e last node
+        | 7  -> future_made b e last node
+        | 26 -> future_awaited b e f last node
         | _  -> 0;
-      future_nodes b e (node + 20) last
+      future_nodes b e f (node + 20) last
     )
 
 // future e becomes | () -> e in the nodes of the call and of its head.
@@ -148,15 +148,15 @@ let future_unit : bytes -> bytes -> u32 -> u32 :=
       unit
     )
 
-// x.await calls x with (), and (future e).await is (e). That of join or race keeps its
-// form.
-let future_awaited : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e last node -> (
+// x.await calls x with (), and (future e).await is (e) if no owner ends later that way.
+// That of join or race keeps its form.
+let future_awaited : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f last node -> (
     let given := first_child b node;
     let work  := future_work b given;
     match true with
       | _ when opposite (word_code b (next_sibling b given) = 21) -> 0
-      | _ when 0 < work -> (
+      | _ when future_in_place b e f node work -> (
         let _ := store_word b node (tree_group + 40 * 256);
         store_word b (node + 12) work
       )
@@ -169,6 +169,48 @@ let future_awaited : bytes -> bytes -> u32 -> u32 -> u32 :=
         let _ := store_word b node tree_apply;
         store_word b (given + 16) (future_unit b e last)
       )
+  )
+
+// Whether e can run in the function around it. A future has the owners that e uses up, and
+// ends the rest of them with e, where the function would keep them for its own end. Only a
+// destructor shows that. A function may hold an owner, and a letter may stand for one. The
+// work of a defer stays in one function, as a call that stops there has nobody who polls
+// it again, see stop_works.lyr.
+let future_in_place : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e f node work -> match true with
+    | _ when work = 0             -> false
+    | _ when opposite (des_any f) -> true
+    | _ when future_in_work b node syntax_node_base (load_word b 20) -> true
+    | _ -> (
+      let clause := first_child b (unwrapped b (first_child b node));
+      match future_takes b e f clause work own_mode_some with
+        | true  -> false
+        | false -> opposite (future_takes b e f clause work own_mode_search)
+    )
+
+let future_in_work : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b node scope last -> match true with
+    | _ when opposite (scope < last) -> false
+    | _ when opposite (node_with b scope tree_scope scope_works) ->
+      future_in_work b node (scope + 20) last
+    | _ when future_lies_below b node (scope_body_of b scope)    -> true
+    | _ -> future_in_work b node (scope + 20) last
+
+let future_lies_below : bytes -> u32 -> u32 -> bool :=
+  | b node from -> match true with
+    | _ when from = 0    -> false
+    | _ when from = node -> true
+    | _ when future_lies_below b node (first_child b from) -> true
+    | _ -> future_lies_below b node (next_sibling b from)
+
+// The marks of the captures go, as the tree still changes.
+let future_takes : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e f clause work mode -> (
+    let _     := store_word f own_mode_off mode;
+    let takes := own_scan_body b e f clause work;
+    let _     := store_word f own_mode_off own_mode_none;
+    let _     := store_word b (cl_mark_addr clause) 0;
+    takes
   )
 
 let future_is_group : bytes -> bytes -> u32 -> bool :=

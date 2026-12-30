@@ -151,7 +151,7 @@ compares the results with the evaluator:
 | `future e` | A [function without inputs](programs.md#6-instances), made without running `e` |
 | `future t` with a row | The type `() -> t` with that row |
 | `x.await` | A call of `x`, so it finds the handlers and the provider around the `await` |
-| `(future e).await` | `e` in its place, which may own what it names and fail |
+| `(future e).await` | `e` in its place, which may own what it names and fail. In a unit with a destructor, one that uses up an owner from around it stays a call. The owners that it leaves then end with it, not with the function |
 | `give_turn ()` | Nothing, as no task waits for its turn |
 
 The compiler adds a shared node for `()` on first use. A program without a
