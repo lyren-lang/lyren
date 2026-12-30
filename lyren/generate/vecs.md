@@ -18,8 +18,8 @@ let r := arena 15
 
 let fill : mut (vec u8) -> u8 -> () / alloc, state :=
   | xs n -> (
-    vec.push n xs;
-    vec.push (n + 10) xs;
+    let _ := vec.push n xs;
+    let _ := vec.push (n + 10) xs;
   )
 
 let main :=
