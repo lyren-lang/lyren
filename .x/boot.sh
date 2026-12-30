@@ -221,11 +221,11 @@ has_outputs() {
 
 # Find in each tree that a tool is built from. Imports lead out of lyren/, to tono/ too.
 source_files() {
-    local trees=(.config.lyr .x/used.awk lyren coda tono)
+    local trees=(.config.lyr .x/{called,used}.awk lyren coda tono)
     # A boot that reuses all tools stops before it links the lyre of a Mac.
     [[ $host != Darwin-arm64 ]] || trees+=(.x/lyre)
     find "${trees[@]}" -name .x -prune -o \( -name '*.lyr' -o -name '*.files' \
-        -o -path '.x/used.awk' -o -path 'lyren/build/web/*.js' \
+        -o -path '.x/*.awk' -o -path 'lyren/build/web/*.js' \
         -o -path 'lyren/build/web/*.d.ts' \) "$@"
 }
 

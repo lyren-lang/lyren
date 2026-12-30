@@ -10,15 +10,14 @@
 # With --tools DIR it takes lsp_parse, next_groups, lsp_check, lsp_settle and
 # next_module from DIR to lower full-dialect modules to S0.
 #
-# --list TO records each source, each list and, for --used, .x/used.awk in TO.
+# --list TO records each source, each list and each script of a line --NAME in TO.
 # For each full-dialect module a `full PATH` line replaces / with + in its path.
 # If there are any such lines the last line is `full`. The text stays the same
 # until a listed file or configuration changes, or a source comes or goes.
 #
 # With --lowered DIR it keeps the S0 of each such module in DIR under that name, and takes
 # it from there if it finds it. Without a directory of this name it does nothing else.
-# The directory lowered in that of --tools counts too, so that a suite need not name it:
-# its unit has little room left.
+# So does the directory lowered in that of --tools, since a suite has no room to name it.
 #
 # Every file is a module, so a header that names the module closes each file.
 # The files behind -- form the last module together, which stays open. Run this
@@ -36,7 +35,7 @@
 # FILE may also be a list, a file whose name ends in .files. Each of its lines
 # names a source or another list from the root of the repository, or starts with
 # // and is a comment. The sources of the list stand in its place, in its order. A line
-# --used keeps declarations reachable from main and process imports, see .x/used.awk.
+# --used or --called hands the unit to .x/used.awk or .x/called.awk, see there.
 #
 # A unit names the files of one tool, or only its last one. The modules that
 # a file imports from its package, another member or std, and those that these
@@ -209,7 +208,7 @@ if [ -z "$lowered" ] && [ -n "$tools_dir" ] && [ -d "$tools_dir/lowered" ]; then
 fi
 
 # Some awk versions lose the exit status of a pipe in close. Keep the joined
-# text on the original stdout (4) and capture only a failure from --used (3).
+# text on the original stdout (4) and capture only a failure of a script (3).
 exec 4>&1
 failed=$(awk -v listing="$listing" -v raw_mode="$raw" -v tools_dir="$tools_dir" \
     -v list_to="$list_to" -v lowered="$lowered" '
@@ -404,8 +403,11 @@ function flat(text, open, front, list, i, c, depth, part, rows, start) {
 
 # Expand nested lists. A missing source or list names its parent.
 function expand(path, list, row, state) {
-    if (path == "--used") { used = "awk -f .x/used.awk || { echo 1 >&3; exit 1; }"; return }
-    if (path ~ /[.]files$/) {
+    if (path ~ /^--(used|called)$/) {
+        opened[++lists] = path = ".x/" substr(path, 3) ".awk"
+        run = (run ? run " | " : "") "{ awk -f " path " || { echo 1 >&3; exit 1; }; }"
+        return
+    } else if (path ~ /[.]files$/) {
         opened[++lists] = path
         while ((state = (getline row < path)) > 0)
             if (row != "" && row !~ /^\/\//) expand(row, path)
@@ -456,8 +458,7 @@ function sq(s) {
 # Directory part of a path, or "." for a bare filename.
 function dir_of(path, d) {
     d = path
-    if (sub(/\/[^\/]*$/, "", d)) return d
-    return "."
+    return sub(/\/[^\/]*$/, "", d) ? d : "."
 }
 
 # Dialect declared in dir/.config.lyr or an ancestor, matching lyren/build/dialect.lyr.
@@ -495,7 +496,6 @@ function file_name(path) {
 
 # Write what the text of the unit comes from.
 function write_list(i, full) {
-    if (used) print ".x/used.awk" > list_to
     for (i = 1; i <= lists; i++) print opened[i] > list_to
     for (i = 1; i <= units; i++) {
         print unit[i] > list_to
@@ -505,8 +505,8 @@ function write_list(i, full) {
     close(list_to)
 }
 
-# Write a part of the unit, or hand it to the program that empties what is unused.
-function put(part) { if (used) printf "%s", part | used; else printf "%s", part }
+# Write a part of the unit, or hand it to the scripts that its lists name.
+function put(part) { if (run) printf "%s", part | run; else printf "%s", part }
 
 # Files after -- stay open together. No module can come between them.
 BEGIN {
@@ -659,7 +659,7 @@ END {
         }
         if (modular && i < open) put("\nlet env.module := env." module[i] "\n\n")
     }
-    if (used && close(used) != 0) exit 1
+    if (run && close(run) != 0) exit 1
     if (list_to != "") write_list()
 }
 ' "$@" 3>&1 >&4)
