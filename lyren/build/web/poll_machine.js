@@ -29,6 +29,13 @@ function dataRanges(words) {
   return { ranges, size }
 }
 
+// Avoid a temporary view for every short run on both sides of a transfer.
+function copyWords(target, offset, source, start, length) {
+  if (length <= 8) {
+    for (let i = 0; i < length; i++) target[offset + i] = source[start + i]
+  } else target.set(source.subarray(start, start + length), offset)
+}
+
 function restoreMemory(buffer, snapshot, initial) {
   // Only this copy needs the payload. The child may park with the message live.
   const { memory, ranges } = snapshot
@@ -52,7 +59,7 @@ function restoreMemory(buffer, snapshot, initial) {
   let next = 0
   for (let i = 0; i < ranges.length; i += 2) {
     const start = ranges[i], length = ranges[i + 1] - start
-    target.set(source.subarray(next, next + length), start)
+    copyWords(target, start, source, next, length)
     next += length
   }
 }

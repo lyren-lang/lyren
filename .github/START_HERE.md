@@ -37,8 +37,9 @@ The [project guide](../AGENTS.md#select-the-work) links workflows under `.agents
   [#6388](https://github.com/lyren-lang/lyren/issues/6388).
   The snapshot test in `compat.test.mjs` checks that the parent skips
   [large zero gaps](../.x/bench/wasm_async.md#gaps-inside-a-snapshot)
-  even within 4 KiB. Measure the cost of many short copies separately
-  on fragmented input and on `bench_bytes.mjs --scopes 128`.
+  even within 4 KiB. [Short copies](../.x/bench/wasm_async.md#copying-short-runs)
+  use no temporary views for isolated words. Compare message handling
+  with many ranges separately from copying and Worker startup.
   With `tsc` on PATH, `node --test tests/compiler/wasm/poll/types.mjs` checks
   [JSPI options](../lyren/build/web/jspi.md#supply-a-host) with and without
   reachable callbacks. The browser test loads the latter with `run()`.

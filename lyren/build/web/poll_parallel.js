@@ -17,9 +17,9 @@ function captureMemory(buffer) {
   const data = new Uint32Array(size)
   let next = 0
   for (let i = 0; i < ranges.length; i += 2) {
-    const start = ranges[i], end = ranges[i + 1]
-    data.set(words.subarray(start, end), next)
-    next += end - start
+    const start = ranges[i], length = ranges[i + 1] - start
+    copyWords(data, next, words, start, length)
+    next += length
   }
   return { memory: data.buffer, ranges }
 }

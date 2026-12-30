@@ -473,6 +473,7 @@ test('restoring a spawn snapshot preserves every byte and releases the copy', as
   check(dirty())
   sparse()
   check(dirty())
+  const views = t.mock.method(Uint32Array.prototype, 'subarray')
   for (const span of [8192, 4096]) {
     sourceBytes.fill(0)
     for (let i = 0; i < sourceBytes.length; i += span) {
@@ -481,11 +482,11 @@ test('restoring a spawn snapshot preserves every byte and releases the copy', as
     }
     assert.ok(check(dirty()) < 4096, 'transferred the zero padding in ' + span)
   }
+  assert.equal(views.mock.callCount(), 0, 'allocated views for isolated words')
   for (let i = 0; i < sourceBytes.length; i++) sourceBytes[i] = i
   check(dirty())
 
-  // A reused Worker instantiates the same module each time. The parent
-  // overwrites two initialized blocks and omits a third, then omits all three.
+  // Each fresh instance starts with the same data, even in a reused Worker.
   const initial = {}
   const data = new Uint8Array(sourceBytes.length)
   data[4095] = data[16384] = data[24576] = 55
@@ -495,11 +496,10 @@ test('restoring a spawn snapshot preserves every byte and releases the copy', as
   }
   let cleared = 0
   const fill = Uint32Array.prototype.fill
-  function track(value, start = 0, end = this.length) {
-    if (this.buffer === data.buffer) cleared += (end - start) * 4
-    return fill.call(this, value, start, end)
-  }
-  t.mock.method(Uint32Array.prototype, 'fill', track)
+  t.mock.method(Uint32Array.prototype, 'fill', function (v, from = 0, to = this.length) {
+    if (this.buffer === data.buffer) cleared += (to - from) * 4
+    return fill.call(this, v, from, to)
+  })
   sourceBytes.fill(0)
   check(data, initial)
   assert.ok(cleared < data.byteLength, 'cleared the entire memory')

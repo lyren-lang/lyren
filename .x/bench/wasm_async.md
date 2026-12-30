@@ -596,6 +596,27 @@ on Node 24 and 141.817 to 139.861 ms on Node 26. The interquartile ranges
 overlapped. One scope went from 12.710 to 12.722 ms and 12.834 to 13.081 ms
 respectively. The repeatable gain is in transfer volume.
 
+### Copying short runs
+
+Compare with `687af0360d`. In a temporary host, expose the two helpers as
+in the [restore test](../../tests/compiler/wasm/poll/compat.test.mjs).
+Capture and restore a 17-page input with the first 1, 8 or 9 words in
+every 512 bytes set to 511. Reuse a zeroed destination and an empty list
+of initialized ranges. Check the result against the input after each
+batch. Count calls to `Uint32Array.prototype.subarray` outside timing.
+
+For 1 and 8 words the two copies together went from 4,352 views to zero.
+At 9 words both made 4,352 views. Replaying the [scope snapshots](#gaps-inside-a-snapshot)
+for 128 spawns reduced the count from 2,560 to 1,024 with the same 135,508
+payload bytes. Match concurrent jobs by ID since dispatch order can vary.
+Parent JS grew by 301 bytes and child JS by 294. Wasm and types matched.
+
+Alternate hosts for 13 pairs of 64 round trips after two warmup pairs.
+On a busy Apple M5 the median for eight words went from 758 to 468 µs
+on Node 24.24.0 and 974 to 516 µs on 26.8.2. Longer runs had mixed
+timings. A trial copying 16 words directly slowed Firefox, so the loop
+stops at eight. These measurements exclude transport and Worker startup.
+
 ### Sending the compiled module once per Worker
 
 Repeat the [snapshot comparison](#worker-snapshots) with `cef2a692a2` as
