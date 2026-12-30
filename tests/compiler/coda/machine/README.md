@@ -343,6 +343,18 @@ the high bit or rounding the displacement down loses part of the update.
 In `partial` the last word traps after three successful payload stores.
 In `other` the third address has a different base and must leave a hole.
 
+[Frame stores](../graph/modules/frame_stores.coda) start with 65,524 bytes
+of room. A displacement of −20 aligns the first word of two zero groups.
+Read back through independent addresses so each sum has one user.
+In `after_header` the first pair starts eight bytes into the run.
+In `past` and `past_words` the second group starts at the end of memory.
+Both the pair of zero registers and the vector must trap after writing
+the first group. At the original residue three words fit before the
+fourth traps. The [callee](../graph/modules/frame_change.coda) reaches
+that same residue by giving four bytes back in another function.
+The mutations drop a pair offset, halve the stride, assume alignment
+and overlook the callee's change to `room`.
+
 [Wide runs](../graph/modules/wide_runs.coda) can start at a field.
 In `relative`, adding 24 to −24 wraps to address 0. Fields at 32 and
 272 then have displacements of 8 and 248. The same addition of 32 to

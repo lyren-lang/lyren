@@ -391,6 +391,8 @@ is `x + n`, their difference is `n - m` modulo 2³². After the first
 successful access the short positive difference cannot wrap because the
 memory is at least one page short of 4 GiB. Only the address calculation
 can come from another block. The stores still form one local run.
+An i32 zero between an address addition and its store also leaves
+the base register intact. This occurs in zero initializers.
 
 In a module without threads, [runs.lyr](runs.lyr) can mark the final
 word of a 16-byte group as in bounds. Keep the proof from
@@ -401,12 +403,22 @@ For a product by a positive literal, divide the largest allowed value by
 that literal. A constant mask can bound the remaining index. Stop after
 four definitions or at an unknown operation.
 
+There is a second proof for system faults. The [wire reader](../../graph/wire_code.lyr)
+records whether every `enter` and `leave` in the module preserves the
+low four bits of `room`. Only those two operations change it. Even a
+wrapping addition preserves the residue. Follow up to four definitions
+through literal displacements to `room`, including the offset of the
+first word in the group. If that address is a multiple of 16, the
+group lies entirely in memory or faults on the first word because
+the memory length is a multiple of 65,536. No upper bound on `room`
+is needed. Use this fact only on the module as read.
+
 The marker uses the low bit of a multiple-of-four displacement. Scalar
-stores divide by four as usual. [The emitter](access.lyr) replaces four
-adjacent stores with `dup.4s` and a store from `q29` only when all four
-instructions store the same word register at consecutive offsets from
-`x15`. This checks the full footprint even if another field in the run
-lies beyond it. For a vector starting at a multiple of 16 from the base,
+stores divide by four as usual. [The emitter](access.lyr) requires four
+adjacent instructions storing the same word register at consecutive
+offsets from `x15`. For zero and a displacement divisible by eight, use
+`stp xzr, xzr`. Otherwise use `dup.4s` and a store from `q29`.
+For a vector starting at a multiple of 16 from the base,
 use `str q29`. Otherwise use `stur q29` with the exact byte offset.
 The largest possible start is 240, within the signed nine-bit field.
 This keeps the four words together after a shorter record header.

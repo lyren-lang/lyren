@@ -413,3 +413,30 @@ Counting only groups at multiples of sixteen lost one of the four.
 Every loop placement improved. The straight helper showed no consistent
 change across placements. The twelve benchmark programs and the components
 control retained identical objects and results.
+
+## Zero stores in a frame
+
+Replay the same optimized [AWFY modules](awfy/README.md) on the Apple
+M4 Max after `46f09ee896`. In Storage the temporary array starts at
+`room + 4864`. All charges preserve its alignment. Sharing only the
+address of the ten zero stores cost 3.09% across 96 pairs. Using the
+[frame residue](../../coda/arch/aarch64/README.md#memory-and-streams) also
+allows two `stp xzr, xzr` instructions and two scalar stores. This saves
+56 object bytes. Havlak saves 76 bytes on shorter runs. The ten other
+programs and the components control keep identical objects.
+
+Alternate the original and the change with a second run of the original.
+Link each behind zero through seven four-byte NOPs. After one warmup,
+rotate and reverse the order for 18 rounds per placement. For each of
+the 144 pairs take the percentage change in the counts reported by
+`/usr/bin/time -lp` and in elapsed time including startup.
+
+| Program | Instructions | Cycles | Elapsed | Original twice, cycles |
+| --- | ---: | ---: | ---: | ---: |
+| Storage | −4.51% | −1.95% | −2.01% | −0.30% |
+| Havlak | −0.09% | 0.00% | −0.01% | −0.07% |
+
+Storage took fewer cycles at all eight placements. Elapsed time under
+concurrent builds varied. Two earlier runs of the same Storage objects
+gave −2.59% and +1.08%. The cycle and instruction counts provide stronger
+evidence here. Havlak showed no consistent speedup.
