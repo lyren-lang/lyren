@@ -1,0 +1,198 @@
+// A handler that a `match` chooses, see links.md. A request that never comes back needs
+// a handler that is known where the scope stands. So a name for such a choice becomes a
+// name for what the match looks at, and each use of the name is the match, with the
+// computation given to the handler of each arm. This runs before local_functions.lyr.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let chosen_handlers : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node last -> match node < last with
+    | false -> 0
+    | true  -> (
+      let _ := match node_kind b node with
+        | 7  -> chosen_call b e node (first_child b node)
+        | 22 -> match node_detail b node with
+          | 0 -> chosen_binding b e node
+          | _ -> 0
+        | _  -> 0;
+      chosen_handlers b e (node + 20) last
+    )
+
+let chosen_binding : bytes -> bytes -> u32 -> u32 :=
+  | b e step -> (
+    let patterns := first_child b step;
+    let name     := first_child b patterns;
+    let value    := last_sibling b patterns;
+    let choice   := unwrapped b value;
+    match true with
+      | _ when 0 < next_sibling b name            -> 0
+      | _ when opposite (chosen_among b e choice) -> 0
+      | _ -> (
+        let input := first_child b choice;
+        let ty    := marked_type b e input;
+        let old   := lift_meaning name;
+        let top   := load_word b 20;
+        match copies_as_read e ty with
+          | false -> 0
+          | true  -> match chosen_only_called b e old name syntax_node_base top 0 with
+            | false -> 0
+            | true  -> (
+              let _ := store_word b (patterns + 16) input;
+              let _ := mark_type e name ty;
+              chosen_uses b e old (next_sibling b input) ty syntax_node_base top
+            )
+        )
+  )
+
+// A choice between known functions that take a computation which can fail.
+let chosen_among : bytes -> bytes -> u32 -> bool :=
+  | b e choice -> match node_kind b choice = tree_match with
+    | false -> false
+    | true  -> (
+      let arms := next_sibling b (first_child b choice);
+      let ty   := resolve e (marked_type b e choice);
+      match true with
+        | _ when opposite (type_kind e ty = type_arrow)             -> false
+        | _ when opposite (inst_arrow_has_fail e (type_first e ty)) -> false
+        | _ -> chosen_known b e (first_child b arms)
+    )
+
+let chosen_known : bytes -> bytes -> u32 -> bool :=
+  | b e arm -> match arm with
+    | 0 -> true
+    | _ -> (
+      let own := unwrapped b (clause_body b arm);
+      let ok  := match node_kind b own with
+        | _ when node_kind b (second_child b arm) = tree_result -> false
+        | 1 -> true
+        | 7 -> match lift_callee b e (first_child b own) with
+          | false -> false
+          | true  -> chosen_plain b e (next_sibling b (first_child b own))
+        | _ -> false;
+      match ok with
+        | false -> false
+        | true  -> chosen_known b e (next_sibling b arm)
+    )
+
+// What a handler keeps is read again behind the choice: numerals and names whose value
+// stays as it is.
+let chosen_plain : bytes -> bytes -> u32 -> bool :=
+  | b e input -> match input with
+    | 0 -> true
+    | _ -> (
+      let same := match node_kind b input with
+        | 1 -> match marked_meaning e input with
+          | means_local binder -> copies_as_read e (marked_type b e binder)
+          | means_declared _   -> false
+          | means_prelude      -> false
+          | means_nothing      -> false
+        | 2 -> true
+        | _ -> false;
+      match same with
+        | false -> false
+        | true  -> chosen_plain b e (next_sibling b input)
+    )
+
+let chosen_only_called :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e old binder node last called -> match node < last with
+    | false -> called = 0
+    | true  -> (
+      let head := first_child b node;
+      let use  := match lift_is_use b e node old binder with
+        | true  -> 1
+        | false -> 0;
+      let call := match true with
+        | _ when opposite (node_kind b node = tree_apply) -> 0
+        | _ when 0 < node_detail b node -> 0
+        | _ when opposite (lift_is_use b e head old binder) -> 0
+        | _                                                 -> 1;
+      chosen_only_called b e old binder (node + 20) last (called + use - call)
+    )
+
+let chosen_uses : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e old arms ty node last -> match node < last with
+    | false -> 0
+    | true  -> (
+      let head := first_child b node;
+      let _    := match true with
+        | _ when opposite (node_kind b node = tree_apply) -> 0
+        | _ when opposite (lift_is_use b e head old 0)    -> 0
+        | _ -> (
+          let inputs := next_sibling b head;
+          let _      := store_word b (head + 16) 0;
+          let _      := mark_type e head ty;
+          chosen_put b e node head arms inputs
+        );
+      chosen_uses b e old arms ty (node + 20) last
+    )
+
+// (match c with | p -> near | q -> far) body
+let chosen_call : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node head -> (
+    let choice := unwrapped b head;
+    match true with
+      | _ when 0 < node_detail b node             -> 0
+      | _ when opposite (chosen_among b e choice) -> 0
+      | _ -> (
+        let input := first_child b choice;
+        let arms  := next_sibling b input;
+        chosen_put b e node input arms (next_sibling b head)
+      )
+  )
+
+// Let a call be the match on an input whose arms call what stood there.
+let chosen_put : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e node input arms inputs -> (
+    let made := chosen_arms b e (first_child b arms) inputs (marked_type b e node);
+    let own  := future_node b e (load_word b arms) made 0;
+    let _    := store_word b (own + 4) (load_word b (arms + 4));
+    let _    := store_word b (input + 16) own;
+    let _    := store_word b node tree_match;
+    store_word b (node + 12) input
+  )
+
+let chosen_arms : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e arm inputs ty -> match arm with
+    | 0 -> 0
+    | _ -> (
+      let made := chosen_parts b e (first_child b arm) (clause_body b arm) inputs ty;
+      let rest := chosen_arms b e (next_sibling b arm) inputs ty;
+      chosen_copy b e arm made rest
+    )
+
+let chosen_parts : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e part body inputs ty -> match part = body with
+    | false -> chosen_copy b e part (first_child b part)
+      (chosen_parts b e (next_sibling b part) body inputs ty)
+    | true  -> (
+      let own  := unwrapped b body;
+      let head := match node_kind b own = tree_apply with
+        | false -> chosen_copy b e own (first_child b own) (chosen_inputs b e inputs)
+        | true  -> chosen_joined b e (first_child b own) (chosen_inputs b e inputs);
+      let call := future_node b e tree_apply head 0;
+      let _    := store_word b (call + 4) (load_word b (body + 4));
+      let _    := mark_type e call ty;
+      call
+    )
+
+let chosen_joined : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node inputs -> match node with
+    | 0 -> inputs
+    | _ -> chosen_copy b e node (first_child b node)
+      (chosen_joined b e (next_sibling b node) inputs)
+
+let chosen_inputs : bytes -> bytes -> u32 -> u32 :=
+  | b e input -> chosen_joined b e input 0
+
+// A node with the same marks and parts and another place in its list.
+let chosen_copy : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e node child next -> (
+    let made := future_node b e (load_word b node) child next;
+    let _    := store_word b (made + 4) (load_word b (node + 4));
+    let _    := store_word b (made + 8) (load_word b (node + 8));
+    let _    := store_word e (mark_row made) (load_word e (mark_row node));
+    let _    := store_word e (mark_row made + 4) (load_word e (mark_row node + 4));
+    made
+  )

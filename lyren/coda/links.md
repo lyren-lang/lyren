@@ -54,9 +54,17 @@ An instance is made of a declaration, but a handler of a function's own has lett
 type. So [local_functions.lyr](local_functions.lyr) makes a declaration of every local
 function with letters. What it takes from around it are its first inputs, and each use
 gives them. `let h := caught` lets `h` mean `caught`, and in `let h := caught 10` the name
-keeps the `10`, which runs once. A function that reads an owner around it stays refused,
-since the declaration would take the owner away, and so does a handler that a `match`
-chooses.
+keeps the `10`, which runs once. An owner that such a function reads is lent to the
+declaration, and one that the function uses up is refused.
+
+### A handler that a match chooses
+
+A request that never comes back needs a handler that is known at the scope. After
+`let h := match n with | 1 -> near | _ -> far`, [chosen_handlers.lyr](chosen_handlers.lyr)
+lets `h` mean `n`, and each `with h (e)` becomes the match with `near (e)` and `far (e)`
+in its arms. So the choice looks at `n` once more for each scope, but `n` stays as it was
+at the `let`. Each arm names a function, which may have numerals and names behind it. What
+the match looks at has to be a value that a use copies.
 
 ## A request
 
@@ -126,7 +134,9 @@ the list, the newest record first.
   owner yet.
 - `cl_settle_<n>` takes a value of one type through a list. It is a loop, so the length of
   the list costs no stack. It chooses the function by its number, calls it and gives the
-  block back. The link is closed by then, so the work asks the handlers outside.
+  block back. The link is closed by then, so the work asks the handlers outside. A vec, an
+  array or a cell in the value lies in the frame around `SETTLED`. The work writes the new
+  one into the frame of the loop, which then copies it there.
 - An entry among the owners gives all blocks back if `e` leaves by a failure or a request
   that never comes back, and no work runs. `rt_work_drop` first drops what a record owns,
   which the number of its function tells. One that ends at the handler itself does not
@@ -165,7 +175,7 @@ arm copies a text in front of the clause, in a program whose texts go back.
 | A handler in a library or a world, which has no such header | `unsupported effects` |
 | An owner in a lambda inside of the work behind `k`, as in any other lambda | `unsupported type` |
 | An operation of the host with `async` that has a clause and still reaches the host | `unsupported effects` |
-| A vec, an array or a cell as an input of a handler that works behind `k`, or of a request | `unsupported memory` |
+| A vec, an array or a cell as an input of a request, which the checker does not take either | `unsupported memory` |
 
 The [programs](../../tests/compiler/coda/next/handler_programs.txt) of suite 75, also
 those with [types in a row](../../tests/compiler/coda/next/entry_handler_programs.txt),
