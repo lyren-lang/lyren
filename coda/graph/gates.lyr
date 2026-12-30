@@ -1,0 +1,201 @@
+// Move a join's independent test before the work that supplies its input.
+//
+//   A  guard; P; if p then B else C(x)     A  guard; if guard then B else K
+//   B  Q; jump C(y)                        B  P; if p then C else D(x)
+//   C(v) if guard then D else K            C  Q; jump D(y)
+//   D  use v                               D(v) use v
+//
+// The three inner blocks have no other entries. P and Q have no effects
+// and cannot trap. Their values and v must have no outside readers.
+// Moving the test and the empty header of D preserves every value number.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.stand
+
+let env.package.graph.arms
+
+let env.package.graph.regroup
+
+let env.package.graph.use_counts
+
+let env.package.graph.pen
+
+// line has finished with must_stay. Keep arrivals in the first 8 KiB.
+let chosen := stand.spare + 2 * places.block_room
+
+let local  := stand.spare + places.value_room
+
+let {pub} find : bytes -> u32 -> u32 :=
+  | b count -> (
+    let _ := regroup.forget b;
+    let _ := cells.clear b chosen (chosen + count + count % 2);
+    match scan b 0 count 0 with
+      | 0     -> 0
+      | found -> (
+        let _ := stand.mark_loops b 9;
+        found
+      )
+  )
+
+let scan : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n count found -> match n with
+    | _ when count < n + 4 -> found
+    | _ when candidate b n -> (
+      let _ := put (b, chosen + n, 1);
+      scan b (n + 4) count (found + 1)
+    )
+    | _                    -> scan b (n + 1) count found
+
+let candidate : bytes -> u32 -> bool :=
+  | b n -> match cells.load b (arms.arrivals (n + 2)) with
+    | 2 when cells.load b (arms.arrivals (n + 1)) = 1 ->
+      match cells.load b (arms.arrivals (n + 3)) with
+        | 1 -> diamond b n (flow.ending b (n + 2))
+        | _ -> false
+    | _                                               -> false
+
+// A feeds C directly or through B. C takes one input and only tests
+// a value defined in A. Its two edges pass no arguments.
+let diamond : bytes -> u32 -> u32 -> bool :=
+  | b n last -> (
+    let a := flow.ending b n;
+    let m := flow.ending b (n + 1);
+    let c := flow.start  b (n + 2);
+    match true with
+      | _ when 0 < cells.load b c - 1             -> false
+      | _ when 0 < last - (c + 4)                 -> false
+      | _ when 0 < code.operation b m - 23        -> false
+      | _ when 0 < cells.load b (m + 2) - (n + 2) -> false
+      | _ when is_switch b last -> match is_switch b a with
+        | true  -> paths b n a last
+        | false -> false
+      | _                       -> false
+  )
+
+let is_switch : bytes -> u32 -> bool :=
+  | b at -> match code.operation b at with
+    | 24 -> cells.load b (at + 4) = 1
+    | _  -> false
+
+let paths : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n a last -> (
+    let first := cells.load b (a + 10);
+    let other := code.after_edge b (a + 10) |> cells.load b;
+    let edge  := code.after_edge b (last + 10);
+    match true with
+      | _ when 0 < cells.load b (flow.start b (n + 1)) -> false
+      | _ when 0 < cells.load b (last + 12)            -> false
+      | _ when 0 < cells.load b (edge + 2)             -> false
+      | _ when connects n first other -> match n + 3 with
+        | d when d = cells.load b (last + 10) -> independent b n last
+        | d when d = cells.load b edge        -> independent b n last
+        | _                                   -> false
+      | _                             -> false
+  )
+
+let connects : u32 -> u32 -> u32 -> bool :=
+  | n first other -> match first with
+    | _ when first = n + 1 -> other = n + 2
+    | _ when first = n + 2 -> other = n + 1
+    | _                    -> false
+
+let independent : bytes -> u32 -> u32 -> bool :=
+  | b n last -> (
+    let key  := cells.load b (last + 2);
+    let test := stand.definition b key;
+    let a    := flow.ending b n;
+    match true with
+      | _ when test < flow.start b n -> false
+      | _ when a < test              -> false
+      | _ when stand.definition b (cells.load b (a + 2)) < code.after b test -> false
+      | _ when code.operation b test |> words.tells ->
+        match pure b (code.after b test) a with
+          | false -> false
+          | true  -> arm b n (key + 1)
+      | _                                           -> false
+  )
+
+let arm : bytes -> u32 -> u32 -> bool :=
+  | b n first -> match pure b (flow.start b (n + 1) + 2) (flow.ending b (n + 1)) with
+    | false -> false
+    | true  -> closed b n first (flow.first_value b (n + 3))
+
+// Word operations apart from division and remainder. Scalar float
+// arithmetic is total too, including division. Conversion to a word can trap.
+let pure : bytes -> u32 -> u32 -> bool :=
+  | b at stop -> match at with
+    | _ when at = stop -> true
+    | _ -> (
+      let op := code.operation b at;
+      match op with
+        | _ when op - 4 < 4        -> false
+        | _ when words.is_plain op -> pure b (code.after b at) stop
+        | _ when op - 46 < 14      -> pure b (code.after b at) stop
+        | _                        -> false
+    )
+
+// Only clear the range whose counts are compared. The function-wide
+// counts are shared across all candidates. Three is a saturated count.
+let closed : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n first stop -> (
+    let _ := cells.clear b (local + first - first % 2) (local + stop + stop % 2);
+    let _ := use_counts.blocks b local n (n + 4);
+    compare b first stop
+  )
+
+let compare : bytes -> u32 -> u32 -> bool :=
+  | b v stop -> match v with
+    | _ when v = stop -> true
+    | _ -> match get (b, local + v) with
+      | 3 -> false
+      | k when k = regroup.read_count b v -> compare b (v + 1) stop
+      | _                                 -> false
+
+// Copy the unchanged spans verbatim. The guard switch and D's empty
+// header move as one. Retarget the edges into B, C and D.
+let {pub} function : bytes -> u32 -> u32 -> u32 :=
+  | b at to -> (
+    let _ := pen.start b;
+    emit b 0 (flow.order b 0) at to
+  )
+
+let emit : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n count from to -> match n with
+    | _ when count < n + 4 ->
+      pen.copy b from (flow.ending b (count - 1) |> code.after_ending b) to
+    | _ -> match get (b, chosen + n) with
+      | 0 -> emit b (n + 1) count from to
+      | _ -> (
+        let last := flow.ending b (n + 2);
+        let next := flow.start b (n + 3) + 2;
+        let cut  := cells.load b (last + 2) |> stand.definition b |> code.after b;
+        let edge := match cells.load b (last + 10) = n + 3 with
+          | true  -> last + 10
+          | false -> last + 14;
+        let first := flow.ending b n + 10;
+        let other := code.after_edge b first;
+        let jump  := flow.ending b (n + 1) + 2;
+        pen.copy b from cut to
+          |> pen.copy b last edge
+          |> pen.cell b (n + 1)
+          |> pen.copy b (edge + 2) next
+          |> pen.copy b cut first
+          |> pen.cell b (cells.load b first + 1)
+          |> pen.copy b (first + 2) other
+          |> pen.cell b (cells.load b other + 1)
+          |> pen.copy b (other + 2) jump
+          |> pen.cell b (n + 3)
+          |> pen.copy b (jump + 2) last
+          |> emit b (n + 4) count next
+      )

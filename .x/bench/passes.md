@@ -262,3 +262,25 @@ median change was −0.88% (middle half −1.76 to +0.25%), compared with
 zero through seven leading NOPs and alternating order for 14 pairs per
 placement gave a pooled median of −0.16%. The evidence supports a saving
 in instructions and code size. A consistent time saving remains uncertain.
+
+## Guarding a join
+
+Repeat the [short path replay](#short-paths-in-loops) on an M4 Max from
+`b9e5801062` with and without [guarded joins](../../coda/graph/README.md#guarded-joins).
+In CD, `line` moved two tests in `spread` ahead of the window calculations.
+The module stayed at 38,776 bytes and the object at 46,272 bytes.
+The other eleven programs and the components control produced identical
+optimized modules and objects.
+
+| Program | Before (ms) | After (ms) | Retired | Cycles |
+| --- | ---: | ---: | ---: | ---: |
+| CD | 23.37 | 22.28 | −5.13% | −3.98% |
+| All twelve | 256.84 | 256.08 | −0.48% | −0.56% |
+
+In 36 more paired rounds the median change in CD was −3.83% (middle
+half −4.30 to −3.00%). An identical copy of the original gave +0.23%
+(−0.96 to +1.56%). Linking zero through seven leading NOPs and alternating
+order for 14 pairs per placement gave a lower median at every placement
+and −3.78% across all pairs. The twelve-program total changed by −0.49%
+(−1.12 to +0.27%) in the 36 rounds, too small to establish a saving for
+the suite as a whole.
