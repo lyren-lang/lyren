@@ -83,10 +83,16 @@ r            : (∀ (t : tree a) -> p t, ∀ (xs : list (tree a)) -> q xs)
   elements. Else the value comes back along `law xs`, which is no conversion.
 - With `kids : tree a -> list (tree a)` and `kids (node xs) := xs`, `kids (node xs)` is
   `back (to xs)`. So for a variable xs `kids (node xs) = xs` needs an induction like law.
+- The older sum may itself have nested types. For example, a constructor of
+  `grove` can take a `tree grove`. Check strict positivity through every older sum.
+  The induction can have motives for `grove`, `tree grove` and `list (tree grove)`
+  in any order. If a constructor also takes a `list (tree grove)` directly, both
+  uses share one motive and one set of methods, in the place of the first use.
+  A dependent result comes back along the inverse laws of each translation.
+  See the [examples with two and three layers](../tests/evidence/sums/layers.lyr).
 - Refused with E58: the group in an index or at other parameters, a nested type that
   mentions a constructor of the group or an input of its own constructor, one that a later
-  input mentions, and an older sum with [paths](12-kernel.md#sums-with-paths) or with
-  nested types of its own.
+  input mentions, and an older sum with [paths](12-kernel.md#sums-with-paths).
 
 ## Inductive computation
 

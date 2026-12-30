@@ -262,9 +262,12 @@ let five : total.0 (node (cons (leaf 3, last))) = 5 := refl
   in each other, as in `list (option tree)`, in pairs and in the result of a function.
 - **Refused.** The rest are types that the translation below does not reach (E58): the
   sum at other parameters or in an index, a type that mentions a constructor of the sum
-  or an input of its own constructor, one that a later input mentions, an older sum
-  [with paths](#sums-with-paths) and one that has nested types itself. A group has at
-  most 64 nested types (E39).
+  or an input of its own constructor, one that a later input mentions and an older sum
+  [with paths](#sums-with-paths). A group has at most 64 nested types (E39).
+- **Older groups.** A `grove` with a `tree grove` can use a motive for the list inside
+  the tree. The elaborator follows each stand-in back to its written type. If the
+  same list occurs directly too, both use the methods of its first occurrence.
+  See [PRF.SUM.075–082](../../.x/tests/evidence/sums/layers.lyr).
 - **Induction.** A motive can be about a nested type, as `of_trees` is. Its methods are
   those of the constructors of the older sum. They follow those of the group, in the
   order in which the nested types stand in the declaration. With `elim p` alone the

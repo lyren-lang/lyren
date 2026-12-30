@@ -40,7 +40,8 @@ induction, which leaves its method, as in
 [declared sum](sums.md), whose inductions all run, as in
 [sums.lyr](../../../tests/dependent/specialize/sums.lyr), and in
 [nested.lyr](../../../tests/dependent/specialize/nested.lyr) for a tree with a list of
-trees.
+trees. In [layers.lyr](../../../tests/dependent/specialize/layers.lyr) a grove holds
+a tree of groves. The fold through the tree and its list returns the last input.
 
 An [opaque function](README.md#opaque-definitions) stays a call during normalization.
 The pass puts in its body where code calls it, as in
