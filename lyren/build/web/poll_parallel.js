@@ -11,15 +11,7 @@ function validWorkerResult(data) {
 // later writes cannot change a job that is waiting for its Worker.
 function captureMemory(buffer) {
   const words = new Uint32Array(buffer)
-  const offsets = []
-  for (let start = 0; start < words.length; start += blockWords) {
-    for (let i = start; i < start + blockWords; i += 4) {
-      if (words[i] | words[i + 1] | words[i + 2] | words[i + 3]) {
-        offsets.push(start)
-        break
-      }
-    }
-  }
+  const offsets = nonzeroBlocks(words)
   const size = offsets.length * blockWords
   if (size === words.length) return { memory: buffer.slice(0) }
   const data = new Uint32Array(size)

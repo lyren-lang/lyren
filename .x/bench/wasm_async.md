@@ -161,3 +161,28 @@ Copying only non-zero 4 KiB blocks at spawn (falling back to a full copy when de
 | 128 | 129.642, 127.032, 126.927 | 121.403, 120.189, 121.671 | 136 MiB -> 5 MiB |
 
 1 scope was 0.078 ms slower in pair 1; 16 and 128 improved in every pair and on Node 26.8.2 (same buffer sizes). These tasks use 10 blocks; dense programs still pay the scan. Parent JS +1,330 bytes, child +516; Wasm, `.d.ts` and single-threaded JS identical.
+
+### Clearing a fresh instance
+
+Repeat the snapshot comparison with `bfec4f8ac6` as the old host. The first
+sparse restore uses a bulk clear. On the second, the Worker records which
+blocks start with module data, before copying the snapshot. Only those
+blocks need clearing on reuse. A dense copy already replaces every byte.
+
+To count the writes separately, instrument `Uint32Array.prototype.fill` in a
+temporary copy of each generated child as in [the restore test](../../tests/compiler/wasm/poll/compat.test.mjs).
+Sum four bytes per word filled with zero during restore across the run.
+On Apple M5, Node 24.24.0 and 26.8.2 agreed on the counts for `scopes.lyr`.
+
+| Jobs on one Worker | Bytes transferred | Bytes cleared before | Bytes cleared after |
+| ---: | ---: | ---: | ---: |
+| 1 | 40 KiB | 1,088 KiB | 1,088 KiB |
+| 16 | 640 KiB | 17 MiB | 1,088 KiB |
+| 128 | 5 MiB | 136 MiB | 1,088 KiB |
+
+These counts cover explicit writes during restore. They exclude Wasm
+instantiation and say nothing about peak resident memory. The 128-job
+median fell in two of three Node 24 comparisons and rose in one under
+varying machine load. There was no consistent speedup at 1 or 16 jobs.
+The parent grew by 442 bytes and the child by 717. Wasm and declarations
+were identical.

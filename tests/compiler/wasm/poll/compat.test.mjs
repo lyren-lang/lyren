@@ -435,29 +435,52 @@ test('a mismatched worker never receives guest memory', { timeout: 10000 }, asyn
   assert.equal(await run({ wasm, maxWorkers: 0 }), 'value ((31, 2, 3), (31, 5, 6))\n')
 })
 
-test('restoring a spawn snapshot preserves every byte and releases the copy', async () => {
+test('restoring a spawn snapshot preserves every byte and releases the copy', async t => {
   build('copy', 'workers', source('scopes'))
   // Expose the private helpers only in this temporary test module.
   writeFileSync(dir + '/capture.js', readFileSync(dir + '/copy.js', 'utf8') +
     '\nexport { captureMemory, restoreMemory }\n')
   const { captureMemory, restoreMemory } = await driver('capture')
   const sourceBytes = new Uint8Array(65536)
-  function check() {
+  function check(target, initial = {}) {
     const expected = sourceBytes.slice()
     const snapshot = captureMemory(sourceBytes.buffer)
     sourceBytes.fill(99)
-    const target = new Uint8Array(sourceBytes.length).fill(55)
-    restoreMemory(target.buffer, snapshot)
+    restoreMemory(target.buffer, snapshot, initial)
     assert.deepEqual(target, expected)
     // The child can keep the message while waiting for a contended lock.
     assert.ok(!snapshot.memory && !snapshot.offsets, 'still holding the spawn copy')
   }
-  check()
-  sourceBytes.fill(0)
-  for (const i of [0, 4095, 4096, 16388, 32776, 65535]) sourceBytes[i] = 128
-  check()
+  function sparse() {
+    sourceBytes.fill(0)
+    for (const i of [0, 4095, 4096, 16388, 32776, 65535]) sourceBytes[i] = 128
+  }
+  const dirty = () => new Uint8Array(sourceBytes.length).fill(55)
+  check(dirty())
+  sparse()
+  check(dirty())
   for (let i = 0; i < sourceBytes.length; i++) sourceBytes[i] = i
-  check()
+  check(dirty())
+
+  // A reused Worker instantiates the same module each time. The parent
+  // overwrites two initialized blocks and omits a third, then omits all three.
+  const initial = {}
+  const data = new Uint8Array(sourceBytes.length)
+  data[4095] = data[16384] = data[24576] = 55
+  for (let i = 0; i < 2; i++) {
+    sparse()
+    check(data.slice(), initial)
+  }
+  let cleared = 0
+  const fill = Uint32Array.prototype.fill
+  function track(value, start = 0, end = this.length) {
+    if (this.buffer === data.buffer) cleared += (end - start) * 4
+    return fill.call(this, value, start, end)
+  }
+  t.mock.method(Uint32Array.prototype, 'fill', track)
+  sourceBytes.fill(0)
+  check(data, initial)
+  assert.ok(cleared < data.byteLength, 'cleared the entire memory')
 })
 
 test('a reused Worker receives less than a full memory for sparse tasks', async t => {

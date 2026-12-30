@@ -5,7 +5,20 @@ const workerHostId = hostId + ':3'
 // A 4 KiB block divides a Wasm page exactly. Offsets count 32-bit words.
 const blockWords = 1024
 
-function restoreMemory(buffer, snapshot) {
+function nonzeroBlocks(words) {
+  const offsets = []
+  for (let start = 0; start < words.length; start += blockWords) {
+    for (let i = start; i < start + blockWords; i += 4) {
+      if (words[i] | words[i + 1] | words[i + 2] | words[i + 3]) {
+        offsets.push(start)
+        break
+      }
+    }
+  }
+  return offsets
+}
+
+function restoreMemory(buffer, snapshot, initial) {
   // Only this copy needs the payload. The child may park with the message live.
   const { memory, offsets } = snapshot
   snapshot.memory = snapshot.offsets = undefined
@@ -15,8 +28,16 @@ function restoreMemory(buffer, snapshot) {
     target.set(source)
     return
   }
-  // A fresh instance may have initialized data in blocks the parent cleared.
-  target.fill(0)
+  // A single job costs less with a bulk clear. On reuse, each fresh instance
+  // starts with the same module data. Find its nonzero blocks once, before
+  // writing the snapshot, and keep only their offsets.
+  if (!initial.used) {
+    initial.used = true
+    target.fill(0)
+  } else {
+    initial.offsets ??= nonzeroBlocks(target)
+    for (const offset of initial.offsets) target.fill(0, offset, offset + blockWords)
+  }
   let start = 0
   for (const offset of offsets) {
     target.set(source.subarray(start, start + blockWords), offset)
@@ -100,7 +121,7 @@ async function drive(module, host, snapshot) {
   const env = { control, write: output.write }
   const machine = (await WebAssembly.instantiate(module, { env })).exports
   if (snapshot) {
-    restoreMemory(machine.memory.buffer, snapshot)
+    restoreMemory(machine.memory.buffer, snapshot, host.initial)
     for (const key of ['pc', 'sp', 'rp']) machine[key].value = snapshot[key]
   }
   host.signal?.throwIfAborted()

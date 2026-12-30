@@ -1,4 +1,5 @@
 let ready = false
+const initial = { used: false }
 
 // The parent cancels its own retry timer. Termination clears the child's.
 const timeout = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -12,7 +13,7 @@ async function child(message, reply) {
   }
   const { id, module, words, snapshot, renew } = message
   try {
-    const host = { words, suspend: p => p, renew, timeout }
+    const host = { words, suspend: p => p, renew, timeout, initial }
     const result = await drive(module, host, snapshot)
     reply({ id, result })
   } catch (error) {
