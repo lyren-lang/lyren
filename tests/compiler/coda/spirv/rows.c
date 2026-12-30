@@ -99,10 +99,10 @@ static int choices(struct gpu_session *s, const struct variant *plans,
 
 // Compare a group per row with matching or lane-per-row dispatches.
 // Change a different word of every input row each round.
-enum operation { scan_rows, sum_rows, indexed_fold };
+enum operation { scan_rows, sum_rows, indexed_fold, tuned_rows };
 
 static int compare_rows(char **paths, enum operation op) {
-  int sum = op != scan_rows;
+  int sum = op != scan_rows, tuned = op == tuned_rows;
   static uint32_t code[2][tune_words], source[max_count];
   uint32_t header[2][16];
   size_t length[2];
@@ -118,8 +118,9 @@ static int compare_rows(char **paths, enum operation op) {
   }
   uint32_t *h = header[0], rows = h[2], words = h[8];
   uint32_t results = sum ? rows : words;
-  if (memcmp(h, "LGP2", 4) || memcmp(h, header[1], 4) ||
+  if (memcmp(h, tuned ? "LGA1" : "LGP2", 4) || memcmp(h, header[1], 4) ||
       memcmp(h + 3, header[1] + 3, 13 * 4) ||
+      (tuned && (rows > 16384 || header[1][1] != 64 || header[1][2] != rows)) ||
       !((header[1][1] == 64 && header[1][2] == rows) ||
         (!sum && rows <= 2 && header[1][1] == 256 / rows &&
          header[1][2] == rows) ||
@@ -129,7 +130,10 @@ static int compare_rows(char **paths, enum operation op) {
       h[9] != results || h[12] != 1 || h[13] != 2) return 2;
 
   if (op == indexed_fold && rows != 1) return 2;
-  struct gpu_session gpu = {0};
+  // A search may switch devices and discard the other recording.
+  // Give each bundle its own session and keep both winners warm.
+  struct gpu_session gpu[2] = {0};
+  int result = 1;
   struct binding b[] = {{input, words}, {output, results}};
   uint32_t width = words / rows;
   for (uint32_t i = 0; i < words; ++i)
@@ -150,23 +154,31 @@ static int compare_rows(char **paths, enum operation op) {
     for (unsigned j = 0; j < 2; ++j) {
       unsigned k = j ^ (round & 1);
       for (uint32_t i = 0; i < results; ++i) output[i] = ~reference[i];
+      struct variant plans[3];
+      if (tuned) {
+        memcpy(shader, code[k], length[k]);
+        if (!variants(plans, length[k] / 4)) goto done;
+      }
       uint64_t start = nanos();
-      int status = launch(&gpu, code[k], length[k], header[k][1], 1,
-                          header[k][2], 1, 2, b);
+      int status = tuned ? tune(&gpu[k], plans, length[k], b)
+                         : launch(gpu, code[k], length[k], header[k][1], 1,
+                                  header[k][2], 1, 2, b);
       uint64_t end = nanos();
       if (status || !start || end <= start || memcmp(input, source, 4 * words) ||
-          memcmp(output, reference, 4 * results)) {
-        close_device(&gpu);
-        return 1;
-      }
+          memcmp(output, reference, 4 * results)) goto done;
+      if (tuned && (!input_matches(&gpu[k].last, source) ||
+                    (gpu[k].cpu && gpu[k].last.chunk))) goto done;
       times[k] = end - start;
     }
     if (round >= 6)
       printf("%u,%u,%u,%" PRIu64 ",%" PRIu64 "\n",
              width, rows, round - 6, times[0], times[1]);
   }
-  close_device(&gpu);
-  return 0;
+  result = 0;
+done:
+  close_device(&gpu[0]);
+  close_device(&gpu[1]);
+  return result;
 }
 
 // Time the typed dispatch including the file and seed, and compare the
@@ -218,6 +230,8 @@ int main(int argc, char **argv) {
     return compare_sixth(argv + 2);
   if (argc == 4 && !strcmp(argv[1], "--indexed"))
     return compare_rows(argv + 2, indexed_fold);
+  if (argc == 4 && !strcmp(argv[1], "--tuned"))
+    return compare_rows(argv + 2, tuned_rows);
   if (argc == 4 && !strcmp(argv[1], "--sum"))
     return compare_rows(argv + 2, sum_rows);
   if (argc == 3) return compare_rows(argv + 1, scan_rows);

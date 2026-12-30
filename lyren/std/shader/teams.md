@@ -196,7 +196,7 @@ intended shape, separately from first-call latency.
 
 ### Split wide rows
 
-For a tuned row of at least 131,072 words, the host looks for the
+For a tuned row of at least 65,536 words, the host looks for the
 [width specialization](../../../coda/spirv/teams.md#subgroup-sums-and-device-search)
 with a matching default. Older bundles and CPU devices keep the original
 search. The extra candidate uses two pipelines in one command buffer.
@@ -245,6 +245,31 @@ the median for 349,525 × 3 went from 2,754.5 to 368 µs. A second sweep
 in reverse shape order gave 2,871.5 and 378 µs. At 131,072 × 8 the
 first sweep gave 427 and 368 µs. On SwiftShader the forced split lost all
 32 pairs at 349,525 × 3. No timing is a test assertion.
+
+To compare actual choices, set `before` to the compiler that first
+offers split at 131,072 words. Use the same host with both bundles.
+It finds no width specialization in the older bundle below that limit.
+Each search has its own session. Six warmups include the search, then
+32 pairs time the cached choices, including transfers and completion.
+The input changes on each round.
+
+```bash
+for shape in 65535:1 65536:1 65537:1 65536:8 65537:8 65536:16 131071:8 131072:8; do
+  { echo "DP tune ${shape%:*} ${shape#*:} 1 sum"; cat "$D/ops.cw"; } > "$D/in"
+  "$before" < "$D/in" > "$D/old.rows"
+  "$D/compile_spirv" < "$D/in" > "$D/new.rows"
+  "$D/rows" --tuned "$D/old.rows" "$D/new.rows"
+done > "$D/tuned.csv"
+```
+
+On one M2 Max, at 65,537 × 1 the median fell from 335 to 215 µs.
+Reversing the order of shapes gave 333.5 and 213 µs. At 65,537 × 8
+it fell from 376 to 287 µs. At 65,536 × 16 the results varied, from
+502.5 to 557.5 µs in one sweep and 622.5 to 549 µs in the other.
+The extra candidate costs time on the first call even if it loses.
+In ten separate searches with an open device and empty caches, the
+median at 65,537 × 1 rose from 7.55 to 10.19 ms. Use the repeated
+workload to decide whether to request tuning.
 
 ### Repeated calls
 

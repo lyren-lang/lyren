@@ -282,7 +282,7 @@ Walk instruction lengths past each five-word header through its
 8,192 words across the pair. It checks the framing.
 Validate both modules before using a trusted bundle.
 
-For exact integer tree sums with n ≥ 131,072 the compiler emits the row
+For exact integer tree sums with n ≥ 65,536 the compiler emits the row
 width as a u32 `OpSpecConstant` with `SpecId` 0 and default n. Standalone
 use and ordinary dispatch keep that default. A tuning host can reuse the
 same module for [two passes](../../lyren/std/shader/teams.md#split-wide-rows).
