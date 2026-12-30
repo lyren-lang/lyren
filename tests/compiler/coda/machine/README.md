@@ -284,6 +284,13 @@ word or runs one byte past it in the two boundary cases. The next
 distance of 256 would wrap the marker to the one for the base, so
 that load keeps its addition.
 
+[Wide runs](../graph/modules/wide_runs.coda) can start at a field.
+In `relative`, adding 24 to −24 wraps to address 0. Fields at 32 and
+272 then have displacements of 8 and 248. The same addition of 32 to
+a different input must still read address 32. Check a store through
+the shared base at address 16. In `relative_touch`, the unread loads
+must still trap on the first or last access outside memory.
+
 [Fixed addresses](../graph/modules/paged_places.coda) from 65536 put
 their pages into x16 and the rest into the displacement of the access.
 The module reads data on either side of a page, writes each width at the

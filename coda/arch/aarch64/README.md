@@ -356,6 +356,14 @@ Memory is one zeroed region: stack, 64 KiB of buffers, then module pages (base i
 
 ### Wide accesses and ranges
 
+A [run of eight-byte accesses](runs.lyr) can start at `x + m`. Keep
+that i32 sum and the first access. Once it succeeds, an access at
+`x + n` can use the same native base with displacement `n − m` modulo
+2³². Both sums must use the same x and literal offsets. Accept only
+multiples of eight through 248. With at least one page less than 4 GiB
+of memory, the displacement cannot wrap after a successful first
+access. Where the code checks bounds, each access still needs its proof.
+
 [access.lyr](access.lyr) supports unaligned 2- and 8-byte accesses (adding 1 and 7 before bounds checks). [ranges.lyr](ranges.lyr) uses `x15`–`x17` (saving `x0`/`x1` on stack) and checks 64-bit end bounds (even for count 0; `copy` checks max start + count) before writing.
 
 - `copy` > 32 bytes saves the final block in `q31`, `x0`, `x1`, copies 2×32-byte blocks per iteration (plus 1 if needed) via `q29`/`q30`, working backward when destination overlaps source. Lengths 2–32 load both ends (2/4/8/16 bytes) before storing; 1 byte uses one load/store.
