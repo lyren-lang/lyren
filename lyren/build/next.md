@@ -123,7 +123,12 @@ For up to eight module rows at a time, the driver sends the interface
 batch once to [the splitter](../coda/split/batch.lyr). Request `B`
 starts with the module count, the framed package header and the framed
 interfaces. Each non-standard target supplies its index, framed closing
-header and framed source. The module count ends the list. All indices
+header and framed source. Interface flag 16 says that every import path
+is empty, including the core imports kept only for their text. No source
+identifier can then select another module. The driver sends a zero-length
+source frame for this target in a batch. A single cut still takes the
+whole source because it returns the assembled unit. The module count
+ends the list. All indices
 and lengths are little-endian words. The reply contains a framed prefix
 per target in the same order. The driver already has the source and
 closing header to append, including the extra LF before a nonempty header.
