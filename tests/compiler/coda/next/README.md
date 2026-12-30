@@ -529,8 +529,9 @@ of [gpu_roots.txt](gpu_roots.txt). A public function and `main` stay out.
    among them more bytes than one read gives and counts that no vec holds.
    [write_programs.txt](write_programs.txt) writes and changes files, and
    [list_programs.txt](list_programs.txt) lists folders, reads links and asks for the
-   running folder. [Transcripts](../../../next/host/transcript.txt) run `written` and
-   `words` both ways: with `--memory` a program goes through the generator.
+   running folder, and [tree_programs.txt](tree_programs.txt) copies files and removes
+   folders. [Transcripts](../../../next/host/transcript.txt) run `written` and `words` both
+   ways: with `--memory` a program goes through the generator.
    [commands.lyr](commands.lyr) lowers each program of Program mode once more, as a
    [command](../../../../lyren/coda/command.md), and runs it in the
    [engine](../../wasm/README.md) of the Wasm suite, where it has to write the same and end

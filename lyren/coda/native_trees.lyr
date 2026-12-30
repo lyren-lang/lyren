@@ -1,0 +1,374 @@
+// How a program for a processor copies a file and removes a folder with all that is in it.
+// It does what the generator's program does, see ../generate/program_files.lyr and
+// ../generate/program_tree.lyr. Each part takes texts or a folder and answers 0 or the
+// number of an error.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Behind the numbers of native_files.lyr: two more imports.
+let native_openat   := 129
+
+let native_unlinkat := 130
+
+// `copy_path from to` and `drop_tree path`.
+let native_copying : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg at -> (
+    let from := lower_scalar b e f arg at;
+    let to   := lower_scalar b e f (next_sibling b arg) at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let _  := file_take_room f rt_pour at;
+        let vl := ir_vlist_push e f from at;
+        let _  := ir_vlist_push e f to   at;
+        file_done e f (emit_rt_call_n e f rt_copy_file vl 2 1 at) at
+      )
+  )
+
+let native_dropping : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg at -> (
+    let path := lower_scalar b e f arg at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let _  := file_take_room f rt_pour at;
+        let vl := ir_vlist_push e f path at;
+        file_done e f (emit_rt_call_n e f rt_drop_tree vl 1 1 at) at
+      )
+  )
+
+// rt_copy_file(from, to) -> i32: the file that `from` leads to becomes one at `to`, with
+// the same mode. The pieces lie in the unused part of the heap.
+let native_emit_copy : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let from  := ir_begin_words e f 2 1;
+    let asked := ir_vlist_push e f (emit_const32 e f 1 0) 0;
+    let _     := ir_vlist_push e f from 0;
+    let why   := emit_rt_call_n e f file_facts asked 2 1 0;
+    let _     := native_leave e f why why;
+    let facts := emit_const32 e f native_facts_at 0;
+    let mode  := emit_binary e f op_and (emit_load32 e f facts 0)
+      (emit_const32 e f 4095 0) 0;
+    let file  := emit_rt_call_n e f rt_open (ir_vlist_push e f from 0) 1 1 0;
+    let _     := native_leave e f (file_below_zero e f file) (file_minus e f file);
+    let to    := native_copy_target e o f file (from + 1) mode;
+    let piece := ir_new_i32_block e f 1;
+    let done  := ir_new_i32_block e f 1;
+    let _     := ir_end_jump f piece (ir_vlist_push e f mode 0) 1;
+    let _     := ir_enter_block f piece;
+    let _     := native_copy_piece e o f file to piece done;
+    let _     := ir_enter_block     f done;
+    let lost  := ir_blk_args_vstart f done;
+    let shut  := native_close_reason e f to;
+    let _     := file_close_number e f file;
+    let whole := host_either e f lost lost shut;
+    let _     := native_leave e f whole whole;
+    let path  := native_placed e f (from + 1) 0 0;
+    let _     := native_leave e f (file_below_zero e f path) (file_minus e f path);
+    let long  := native_length e f (from + 1) 0;
+    let vl    := ir_vlist_push e f path 0;
+    let _     := ir_vlist_push e f mode 0;
+    let _     := ir_vlist_push e f long 0;
+    let set   := emit_rt_call_n e f native_first vl 3 1 0;
+    let _     := host_return e f (native_reason_of e f set 0);
+    file_print b e o f rt_copy_file
+  )
+
+// Return the value if the test holds, and go on if not.
+let native_leave : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f test value -> (
+    let out  := ir_new_block e f 0 0 0;
+    let more := ir_new_block e f 0 0 0;
+    let _    := host_when e f test out more;
+    let _    := ir_enter_block f out;
+    let _    := host_return e f value;
+    ir_enter_block f more
+  )
+
+let native_close_reason : bytes -> bytes -> u32 -> u32 :=
+  | e f file -> (
+    let closed := file_close_number e f file;
+    emit_rt_call_n e f rt_reason (ir_vlist_push e f closed 0) 1 1 0
+  )
+
+// Open the file that takes the copy, emptied or new. The source closes if that fails.
+let native_copy_target :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e o f file to mode -> (
+    let path := native_placed e f to 0 0;
+    let lost := ir_new_i32_block e f 1;
+    let good := ir_new_block e f 0 0 0;
+    let fine := ir_new_block e f 0 0 0;
+    let bad  := ir_vlist_push e f (file_minus e f path) 0;
+    let _    := ir_end_test e f (file_below_zero e f path) lost bad 1 good 0 0;
+    let _    := ir_enter_block f good;
+    let make := match host_on_mac o with
+      | false -> 577
+      | true  -> 16778753;
+    let long   := native_length e f to 0;
+    let vl     := ir_vlist_push e f path 0;
+    let _      := ir_vlist_push e f (emit_const32 e f make 0) 0;
+    let _      := ir_vlist_push e f mode 0;
+    let _      := ir_vlist_push e f long 0;
+    let opened := emit_rt_call_n e f native_open vl 4 1 0;
+    let target := native_word e f opened 0;
+    let why    := native_reason_of e f opened 0;
+    let failed := ir_vlist_push e f why 0;
+    let _      := ir_end_test e f why lost failed 1 fine 0 0;
+    let _      := ir_enter_block f lost;
+    let _      := file_close_number e f file;
+    let _      := host_return e f (ir_blk_args_vstart f lost);
+    let _      := ir_enter_block f fine;
+    target
+  )
+
+// Copy the next piece and go to `piece` again, or to `done` with 0 or an error.
+let native_copy_piece :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e o f file to piece done -> (
+    let (from, left) := native_room e o f 1;
+    let room := native_at_most e f left 65536;
+    let vl   := ir_vlist_push e f file 0;
+    let _    := ir_vlist_push e f from 0;
+    let _    := ir_vlist_push e f room 0;
+    let came := emit_rt_call_n e f rt_next vl 3 1 0;
+    let lost := ir_new_block e f 0 0 0;
+    let good := ir_new_block e f 0 0 0;
+    let some := ir_new_block e f 0 0 0;
+    let none := ir_new_block e f 0 0 0;
+    let _    := host_when e f (file_below_zero e f came) lost good;
+    let _    := ir_enter_block f lost;
+    let _    := ir_end_jump f done (ir_vlist_push e f (file_minus e f came) 0) 1;
+    let _    := ir_enter_block f good;
+    let _    := host_when e f came some none;
+    let _    := ir_enter_block f none;
+    let _    := ir_end_jump f done (ir_vlist_push e f came 0) 1;
+    let _    := ir_enter_block f some;
+    let out  := ir_vlist_push e f to   0;
+    let _    := ir_vlist_push e f from 0;
+    let _    := ir_vlist_push e f came 0;
+    let why  := emit_rt_call_n e f rt_store out 3 1 0;
+    let same := ir_vlist_push e f (ir_blk_args_vstart f piece) 0;
+    ir_end_test e f why done (ir_vlist_push e f why 0) 1 piece same 1
+  )
+
+// rt_drop_tree(path) -> i32: the path goes where the heap has never been, and the names of
+// the folders behind it.
+let native_emit_tree : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let path := ir_begin_words e f 1 1;
+    let copy := native_placed e f path 1 0;
+    let _    := native_leave e f (file_below_zero e f copy) (file_minus e f copy);
+    let long := native_length e f path 0;
+    let here := match host_on_mac o with
+      | false -> 4294967196
+      | true  -> 4294967294;
+    let vl := ir_vlist_push e f (emit_const32 e f here 0) 0;
+    let _  := ir_vlist_push e f copy 0;
+    let _  := ir_vlist_push e f long 0;
+    let _  := ir_vlist_push e f (emit_binary e f op_add copy long 0) 0;
+    let _  := ir_vlist_push e f (emit_const32 e f 1 0) 0;
+    let _  := host_return e f (emit_rt_call_n e f rt_drop_below vl 5 1 0);
+    let _  := host_needs_part f rt_drop_below;
+    file_print b e o f rt_drop_tree
+  )
+
+// rt_drop_below(folder, name, count, free, first) -> i32: remove what a name of an open
+// folder stands for, with all in it if it is a folder. It is opened below that folder,
+// never through a link, so nothing behind a link is touched. `count` counts the zero of
+// the name, the names of a folder wait from `free` on, and `first` is 1 for the path from
+// the program, which has to be a folder.
+let native_emit_below : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let above := ir_begin_words e f 5 1;
+    let again := ir_new_i32_block e f 1;
+    let leaf  := ir_new_block e f 0 0 0;
+    let start := ir_vlist_push e f (emit_const32 e f 64 0) 0;
+    let _     := ir_end_jump f again start 1;
+    let _     := ir_enter_block f again;
+    let flags := match host_on_mac o with
+      | false -> 720896
+      | true  -> 17826048;
+    let file := native_below e o f native_openat above (above + 1) flags
+      (above + 2);
+    let lost := ir_new_block e f 0 0 0;
+    let good := ir_new_block e f 0 0 0;
+    let _    := host_when e f (file_below_zero e f file) lost good;
+    let _    := ir_enter_block f lost;
+    let _    := native_not_opened e f (file_minus e f file) (above + 4) leaf;
+    let _    := ir_enter_block f good;
+    let _    := native_drop_inside e o f above file again;
+    let _    := ir_enter_block f leaf;
+    let one  := native_below e o f native_unlinkat above (above + 1) 0 (above + 2);
+    let _    := native_return_gone e f (file_minus e f one) (above + 4);
+    file_print b e o f rt_drop_below
+  )
+
+// openat or unlinkat of a name in an open folder, with flags. The length counts the zero.
+let native_below :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e o f call folder name flags count -> (
+    let vl := ir_vlist_push e f folder 0;
+    let _  := ir_vlist_push e f name   0;
+    let _  := ir_vlist_push e f (emit_const32 e f flags 0) 0;
+    let _  := ir_vlist_push e f count 0;
+    native_below_answer e o f (emit_rt_call_n e f call vl 4 1 0)
+  )
+
+// What a call of openat or unlinkat gave: a number of 32 bits, below zero 0 minus the
+// error.
+let native_below_answer : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | e o f raw -> match host_on_mac o with
+    | false -> emit_unary e f op_wrap raw 0
+    | true  -> (
+      let lost := ir_new_block e f 0 0 0;
+      let good := ir_new_block e f 0 0 0;
+      let join := ir_new_i32_block e f 1;
+      let _    := host_when e f (file_below_zero e f raw) lost good;
+      let _    := ir_enter_block f lost;
+      let why  := emit_rt_call_n e f native_why 0 0 1 0;
+      let _    := ir_end_jump f join (ir_vlist_push e f why 0) 1;
+      let _    := ir_enter_block f good;
+      let _    := ir_end_jump f join (ir_vlist_push e f raw 0) 1;
+      let _    := ir_enter_block f join;
+      ir_blk_args_vstart f join
+    )
+
+// Return 0 if a name below the first has gone, and else the error.
+let native_return_gone : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f why first -> (
+    let two   := emit_const32 e f 2 0;
+    let gone  := emit_binary e f op_eq why two 0;
+    let below := emit_binary e f op_eq first (emit_const32 e f 0 0) 0;
+    let both  := emit_binary e f op_and gone below 0;
+    host_return e f (host_either e f both (emit_const32 e f 0 0) why)
+  )
+
+// What does not open as a folder, ENOTDIR or ELOOP of either system, is removed as a
+// file is, unless it is the path from the program.
+let native_not_opened : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f why first leaf -> (
+    let plain := ir_new_block e f 0 0 0;
+    let other := ir_new_block e f 0 0 0;
+    let _     := host_when e f (native_among e f why 20 40 62) plain other;
+    let _     := ir_enter_block f plain;
+    let _     := native_leave e f first (emit_const32 e f 20 0);
+    let _     := ir_end_jump f leaf 0 0;
+    let _     := ir_enter_block f other;
+    native_return_gone e f why first
+  )
+
+// 1 if `value` is one of the three.
+let native_among : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f value a b c -> (
+    let first  := emit_binary e f op_eq value (emit_const32 e f a 0) 0;
+    let second := emit_binary e f op_eq value (emit_const32 e f b 0) 0;
+    let third  := emit_binary e f op_eq value (emit_const32 e f c 0) 0;
+    emit_binary e f op_or first (emit_binary e f op_or second third 0) 0
+  )
+
+// Remove what an open folder holds, close it and remove the folder. Some systems leave
+// out names if others go while they are read, so a folder that is not empty in the end is
+// read again, 64 times at most.
+let native_drop_inside :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e o f above file again -> (
+    let free  := above + 3;
+    let vl    := ir_vlist_push e f file 0;
+    let _     := ir_vlist_push e f free 0;
+    let stop  := emit_rt_call_n e f rt_listed vl 2 1 0;
+    let ended := ir_new_i32_block e f 1;
+    let read  := ir_new_block e f 0 0 0;
+    let fault := ir_vlist_push e f (file_minus e f stop) 0;
+    let _     := ir_end_test e f (file_below_zero e f stop) ended fault 1 read 0 0;
+    let _     := ir_enter_block f read;
+    let _     := native_drop_entries e o f file free stop ended;
+    let _     := ir_enter_block     f ended;
+    let cause := ir_blk_args_vstart f ended;
+    let _     := file_close_number e f file;
+    let _     := native_leave e f cause cause;
+    let flags := match host_on_mac o with
+      | false -> 512
+      | true  -> 128;
+    let gone := native_below e o f native_unlinkat above (above + 1) flags
+      (above + 2);
+    let why      := file_minus e f gone;
+    let none     := emit_const32 e f 0 0;
+    let fine     := emit_binary e f op_eq why none 0;
+    let _        := native_leave e f fine none;
+    let full     := native_among e f why 39 66 17;
+    let file_now := emit_binary e f op_eq why (emit_const32 e f 20 0) 0;
+    let rounds   := ir_blk_args_vstart f again;
+    let looks    := emit_binary e f op_and (emit_binary e f op_or full file_now 0)
+      (emit_binary e f op_lt_u none rounds 0) 0;
+    let more := ir_new_block e f 0 0 0;
+    let last := ir_new_block e f 0 0 0;
+    let _    := host_when e f looks more last;
+    let _    := ir_enter_block f more;
+    let less := emit_binary e f op_sub rounds (emit_const32 e f 1 0) 0;
+    let _    := ir_end_jump f again (ir_vlist_push e f less 0) 1;
+    let _    := ir_enter_block f last;
+    native_return_gone e f why (above + 4)
+  )
+
+// Remove what each letter of rt_listed stands in front of, and go to `ended` with 0 or
+// the number of an error.
+let native_drop_entries :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e o f file free stop ended -> (
+    let loop  := ir_new_i32_block e f 1;
+    let some  := ir_new_block e f 0 0 0;
+    let look  := ir_new_i32_block e f 1;
+    let read  := ir_new_block e f 0 0 0;
+    let done  := ir_vlist_push e f    (emit_const32  e f 0    0) 0;
+    let _     := ir_end_jump   f loop (ir_vlist_push e f free 0) 1;
+    let _     := ir_enter_block     f loop;
+    let at    := ir_blk_args_vstart f loop;
+    let more  := emit_binary e f op_lt_u at stop 0;
+    let _     := ir_end_test e f more some 0 0 ended done 1;
+    let _     := ir_enter_block f some;
+    let name  := file_plus e f at 1;
+    let _     := ir_end_jump f look (ir_vlist_push e f name 0) 1;
+    let _     := ir_enter_block     f look;
+    let end   := ir_blk_args_vstart f look;
+    let next  := ir_vlist_push e f (file_plus e f end 1) 0;
+    let _     := ir_end_test e f (emit_load8 e f end 0) look next 1 read 0 0;
+    let _     := ir_enter_block f read;
+    let own   := ir_vlist_push e f file 0;
+    let _     := ir_vlist_push e f name 0;
+    let long  := emit_binary e f op_sub (file_plus e f end 1) name 0;
+    let _     := ir_vlist_push e f long 0;
+    let _     := ir_vlist_push e f stop 0;
+    let _     := ir_vlist_push e f (emit_const32 e f 0 0) 0;
+    let told  := native_drop_one e o f own (emit_load8 e f at 0);
+    let after := ir_vlist_push e f (file_plus e f end 1) 0;
+    ir_end_test e f told ended (ir_vlist_push e f told 0) 1 loop after 1
+  )
+
+// Remove a name with the inputs of rt_drop_below. The letter is only what the system said
+// a while ago, so for d and ? that part looks again.
+let native_drop_one : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e o f vl letter -> (
+    let tree   := ir_new_block e f 0 0 0;
+    let leaf   := ir_new_block e f 0 0 0;
+    let last   := ir_new_i32_block e f 1;
+    let may    := native_among e f letter 100 63 63;
+    let _      := host_when e f may tree leaf;
+    let _      := ir_enter_block f tree;
+    let why    := emit_rt_call_n e f rt_drop_below vl 5 1 0;
+    let _      := ir_end_jump f last (ir_vlist_push e f why 0) 1;
+    let _      := ir_enter_block f leaf;
+    let folder := ir_vlist_at    f vl;
+    let name   := ir_vlist_at f (vl + 1);
+    let count  := ir_vlist_at f (vl + 2);
+    let gone   := native_below e o f native_unlinkat folder name 0 count;
+    let cause  := file_minus e f gone;
+    let none   := emit_const32 e f 0 0;
+    let two    := emit_const32 e f 2 0;
+    let left   := emit_binary e f op_eq cause two 0;
+    let kept   := host_either e f left none cause;
+    let _      := ir_end_jump f last (ir_vlist_push e f kept 0) 1;
+    let _      := ir_enter_block f last;
+    ir_blk_args_vstart f last
+  )

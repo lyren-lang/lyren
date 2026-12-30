@@ -21,6 +21,7 @@ reads it again 3,070. As [components](#a-component) of WASI 0.3 they take 1,239 
 | [native_figures.lyr](native_figures.lyr) | The time and the random bytes on Linux or macOS |
 | [native_writes.lyr](native_writes.lyr) | Writing and changing files on Linux or macOS |
 | [native_folders.lyr](native_folders.lyr) | Folders, links and the running folder there |
+| [native_trees.lyr](native_trees.lyr) | Copying a file and removing a folder with all in it there |
 
 What a program sees is that of the [generator](../generate/program.md), and
 [wasm.md](../build/wasm.md#files) has the rules. The [WASI checks](../../.x/command_tests.lyr)
@@ -43,6 +44,7 @@ imports these functions of the system, each only if something calls it:
 | Link metadata | `linux 6` | `c "lstat"` |
 | Folder entries | `linux 217` | `c "__getdirentries64"` |
 | Open file metadata | `linux 5` | `c "fstat"` |
+| Open or remove below an open folder | `linux 257`, `263` | `c "openat"`, `"unlinkat"` |
 | Read a link, ask for the running folder | `linux 89`, `79` | `c "readlink"`, `"getcwd"` |
 | Write | `linux 1` | `c "write"` |
 | Make or remove a folder | `linux 83`, `84` | `c "mkdir"`, `"rmdir"` |
@@ -53,9 +55,8 @@ imports these functions of the system, each only if something calls it:
 Coda has had both [kinds of import](../../coda/graph/imports.md) before, and the
 [lifted](../../coda/lift/README.md) programs of the generator use the same numbers. Other
 processors have other numbers in Linux, so a bare `P` still refuses with `unsupported effects`
-or `unsupported expression`. Copying a file and removing a folder with all in it are refused
-with each letter, and `lyr build` takes such a program through the
-[generator](../generate/program.md).
+or `unsupported expression`. A program that waits for a time is refused with each letter, and
+`lyr build` takes it through the [generator](../generate/program.md).
 
 [native_writes.lyr](native_writes.lyr) writes and changes. A change to a path copies it with a
 zero behind it, calls the system and keeps the number of its error. `rename`, `hard_link` and
@@ -65,6 +66,11 @@ zero behind it, calls the system and keeps the number of its error. `rename`, `h
 [native_folders.lyr](native_folders.lyr) lists a folder, reads a link and asks for the running
 folder. A link and that folder come to the unused part of the heap. A link keeps 4,096 bytes at
 most, and the running folder has at most 511, as in the generator's program.
+
+[native_trees.lyr](native_trees.lyr) copies a file with its mode and removes a folder with all in
+it, as the generator's program does. Each folder is opened below the one that holds it, never
+through a link, so nothing behind a link is touched. A folder that is not empty in the end is
+read again, 64 times at most.
 
 [native_figures.lyr](native_figures.lyr) reads `CLOCK_MONOTONIC`, and random bytes come from
 `/dev/urandom`, which is opened for each request for them, as in the generator's program. A
