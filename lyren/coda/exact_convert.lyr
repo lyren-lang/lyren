@@ -1,0 +1,181 @@
+// Conversions between numbers without a width, see exact_ints.lyr, and every other number.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// `nat x` and `int x`.
+let lower_exact_convert :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f from to node at -> match true with
+    | _ when exact_type e from              -> lower_exact_again b e f from to node at
+    | _ when opposite (words_or_int e from) -> (unsupported e missing_expression at, 0)
+    | _ when opposite (fr_is_prog f)        -> (unsupported e missing_type_form  at, 0)
+    | _ -> (
+      let n     := coda_word_count e from;
+      let words := wide_source b e f from node n at;
+      match ir_goes_on e f with
+        | false -> (0, 0)
+        | true  -> ir_vlist_one e f (exact_from_words e f from words n at) at
+    )
+
+// The same number moves into the other type. It keeps its block, or gives it back if an
+// `int` below 0 is no `nat`.
+let lower_exact_again :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f from to node at -> (
+    let (vs, vc) := lower_expr b e f node false;
+    let checks := match coda_same_type e from to with
+      | true  -> false
+      | false -> eff_has_handler e f (fixed_failure failure_out_of_range);
+    match true with
+      | _ when opposite (ir_goes_on e f) -> (0, 0)
+      | _ when opposite checks           -> (vs, vc)
+      | _ when opposite (dr_taking f)    -> (unsupported e missing_memory at, 0)
+      | _ -> (
+        let word  := ir_vlist_at f vs;
+        let zero  := emit_const64 e f 0 0 at;
+        let wrong := ir_new_block e f 0 0 at;
+        let fine  := ir_new_block e f 0 0 at;
+        let _     := host_when e f (emit_binary e f op_lt_s word zero at) wrong fine;
+        let _     := ir_enter_block f wrong;
+        let _     := exact_drop e f word at;
+        let _     := eff_raise_or_trap e f (fixed_failure failure_out_of_range) at;
+        let _     := ir_enter_block f fine;
+        ir_vlist_one e f word at
+      )
+  )
+
+// The number of n words. Most of them are small, whatever the type, and ask for no block.
+let exact_from_words : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f from words n at -> (
+    let signed := coda_int_signed e from;
+    let low    := ir_vlist_at f words;
+    let one    := emit_const64 e f 1 0 at;
+    let word   := emit_binary e f op_or (emit_binary e f op_shl low one at) one at;
+    match coda_int_width e from < 63 with
+      | true  -> word
+      | false -> (
+        let zero := emit_const64 e f 0 0 at;
+        let sign := match signed with
+          | true  -> long_sign e f (ir_vlist_at f (words + n - 1)) at
+          | false -> zero;
+        let ok := match signed with
+          | true  -> emit_binary e f op_eq (emit_binary e f op_shr_s word one at) low at
+          | false -> emit_binary e f op_lt_u low (emit_const64 e f 0 1073741824 at) at;
+        let fill := match signed with
+          | true  -> long_sign e f low at
+          | false -> zero;
+        let small := exact_all_words e f words 1 n fill ok at;
+        let join  := exact_join e f 1 at;
+        let slow  := ir_new_block e f 0 0 at;
+        let _     := ir_end_test e f small join (ir_vlist_push e f word at) 1 slow 0 0;
+        let _     := ir_enter_block f slow;
+        let size  := match signed with
+          | true  -> wide_signed_by e f words sign n zero at
+          | false -> words;
+        let class := emit_const32 e f (exact_class (8 * n + 8) 0) at;
+        let block := exact_request e f class at;
+        let to    := emit_binary e f op_add block (emit_const32 e f 8 at) at;
+        let _     := exact_store_words e f size to 0 n at;
+        let args  := command_pair e f block (emit_const32 e f (2 * n) at);
+        let below := emit_binary e f op_and (emit_unary e f op_wrap sign at)
+          (emit_const32 e f 1 at) at;
+        let _    := ir_vlist_push e f below at;
+        let made := emit_rt_call_n e f rt_exact_close args 3 1 at;
+        let _    := ir_end_jump f join (ir_vlist_push e f made at) 1;
+        let _    := ir_enter_block f join;
+        ir_blk_args_vstart f join
+      )
+  )
+
+let long_sign : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f word at -> emit_binary e f op_shr_s word (emit_const64 e f 63 0 at) at
+
+let exact_all_words :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f words i n fill ok at -> match i < n with
+    | false -> ok
+    | true  -> (
+      let same := emit_binary e f op_eq (ir_vlist_at f (words + i)) fill at;
+      let both := emit_binary e f op_and ok same at;
+      exact_all_words e f words (i + 1) n fill both at
+    )
+
+// The class of requests.lyr for a number of bytes, which has blocks of 8 * 2^k.
+let exact_class : u32 -> u32 -> u32 :=
+  | bytes k -> match 8 * coda_pow2 k < bytes with
+    | true  -> exact_class bytes (k + 1)
+    | false -> k
+
+let exact_store_words : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f words to i n at -> match i < n with
+    | false -> 0
+    | true  -> (
+      let into := emit_binary e f op_add to (emit_const32 e f (8 * i) at) at;
+      let _    := exact_spill e f (ir_vlist_at f (words + i)) into;
+      exact_store_words e f words to (i + 1) n at
+    )
+
+// An integer with a width takes the lowest words of the number. It is the same one if they,
+// extended again, are its next word too and no digit lies above that.
+let lower_exact_to_int : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f to node at -> (
+    let mark := dr_mark f;
+    let w    := lower_exact b e f node at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let n      := coda_word_count e to;
+        let checks := eff_has_handler e f (fixed_failure failure_out_of_range);
+        let words  := exact_words e f w (n + 1) at;
+        let few    := match checks with
+          | true  -> emit_binary e f op_lt_u (exact_count e f w)
+            (emit_const32 e f (2 * n + 1) at) at
+          | false -> 0;
+        let _   := dr_emit_drops_to e f mark at;
+        let out := wide_target e f words to at;
+        let _   := match checks with
+          | false -> 0
+          | true  -> (
+            let fill  := wide_fill e f (out + n - 1) true (coda_int_signed e to) at;
+            let start := ir_vlist_start f;
+            let _     := ir_vlist_push_range e f out n at;
+            let _     := ir_vlist_push e f fill at;
+            let same  := wide_same e f words start (n + 1) at;
+            let ok    := emit_binary e f op_and few same at;
+            eff_guard_failure e f ok (fixed_failure failure_out_of_range) at
+          );
+        wide_given e f out to at
+      )
+  )
+
+// The lowest n words of a number.
+let exact_words : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f w n at -> match n with
+    | 0 -> ir_vlist_start f
+    | _ -> (
+      let args  := command_pair e f w (emit_const32 e f (n - 1) at);
+      let word  := emit_rt_call_n e f rt_exact_word args 2 1 at;
+      let start := exact_words e f w (n - 1) at;
+      let _     := ir_vlist_push e f word at;
+      start
+    )
+
+let lower_exact_to_float : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f kind node at -> (
+    let mark := dr_mark f;
+    let w    := lower_exact b e f node at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let id := match kind = coda_f64 with
+          | true  -> rt_exact_double
+          | false -> rt_exact_single;
+        let word := emit_rt_call_n e f id (ir_vlist_push e f w at) 1 1 at;
+        let _    := dr_emit_drops_to e f mark at;
+        let bits := match kind = coda_f64 with
+          | true  -> word
+          | false -> emit_unary e f op_wrap word at;
+        ir_vlist_one e f (emit_unary e f op_from_bits bits at) at
+      )
+  )
