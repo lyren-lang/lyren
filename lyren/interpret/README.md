@@ -85,6 +85,14 @@ conversions (missing `E` makes `default` and untyped-numeral ops `unsupported 1`
 malformed rows/tails run nothing and `observe` prints `unsupported tree`).
 Truncated/oversized traces or unknown requests print nothing.
 
+For `invalid`, `unsupported` and `limit`, request `D` prints only the outcome,
+detail and offset, with `comptime` when applicable. [The writer](written.lyr)
+sends empty declaration, event, value and text tables after evaluation. The
+tree, registers and text header remain in the trace. A program that raises
+`fail` keeps its full trace, including the failure value and any drops.
+[Suite 47](../../tests/compiler/execution/replay.lyr) checks a value limit
+and a truncated trace. Its `L` runs still write the full tables for the fuel checks.
+
 ```text
 $ printf I | cat - lyren/.x/tests/guards/fallback.lyr | parse > fallback.image
 $ printf C | cat - fallback.image | elaborate > fallback.checked
