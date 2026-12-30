@@ -31,8 +31,9 @@ provide no authenticity guarantee. The formatting of a member's
 configuration, undeclared files, test suites outside the package graph,
 external tools and build output are outside the lock.
 
-Verification checks exact lock bytes without rewriting them. Append
-`--frozen` to build, test, task or pkg commands to verify before proceeding.
+Verification checks exact lock bytes without rewriting them. For `build`,
+place `--frozen` before or after the target. For `test`, `task` and `pkg`,
+append `--frozen` to verify before proceeding.
 Even `lyr pkg lock --frozen` only verifies. Missing inputs, a stale or
 missing lock, or an invalid dependency graph stop the command before any
 build cache lookup or task execution. Review edits before refreshing the
