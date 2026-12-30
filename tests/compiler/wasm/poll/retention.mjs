@@ -48,6 +48,39 @@ async function cancel(prefix) {
   await assert.rejects(task, error => error === reason)
 }
 
+// Repeating the same import can skip name decoding. A short string should
+// still release the scratch buffer used for a previous large argument.
+async function textInputs(prefix) {
+  const { run } = await import(pathToFileURL(prefix + '.js'))
+  const wasm = readFileSync(prefix + '.wasm')
+  const large = '𠮷'.repeat(3000)
+  const seen = []
+  let scratch
+  const decode = TextDecoder.prototype.decode
+  TextDecoder.prototype.decode = function (input, ...rest) {
+    if (input?.byteLength === 12000) scratch = new WeakRef(input.buffer)
+    return decode.call(this, input, ...rest)
+  }
+  try {
+    const imports = {
+      large: () => large,
+      async count(text) {
+        seen.push(text)
+        if (text === 'x') {
+          await collect()
+          assert.ok(scratch)
+          assert.ok(!scratch.deref(), prefix + ' text scratch')
+        }
+        return text.length
+      },
+    }
+    assert.equal(await run({ wasm, imports }), 'value (6000, 1, 1)\n')
+    assert.deepEqual(seen, [large, 'x', 'y'])
+  } finally {
+    TextDecoder.prototype.decode = decode
+  }
+}
+
 // A saved lifetime can retain the receiver of a method call via the lazy
 // stack of its default AbortError, even after a successful return.
 const finished = []
@@ -193,6 +226,10 @@ async function workerFailure(prefix, mode) {
 }
 
 for (const prefix of process.argv.slice(2)) {
+  if (prefix.endsWith('text_inputs')) {
+    await textInputs(prefix)
+    continue
+  }
   if (prefix.endsWith('workerExit')) {
     for (const mode of ['exit', 'invalid', 'child']) await workerFailure(prefix, mode)
     continue

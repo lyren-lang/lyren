@@ -67,15 +67,20 @@ function promiseHost(imports, { wait, signal, readFile, now = () => performance.
     bytes = next
   }
 
+  // Repeated calls can skip name decoding. Finish each text or byte
+  // argument independently so a short one releases excess capacity.
+  function finishInput(handedOff) {
+    if (used > small.length) hint = used
+    if (handedOff || (bytes.length > 4096 && used * 4 < bytes.length)) bytes = small
+    used = 0
+  }
+
   function takeBytes() {
     // Only hand off an exact-sized buffer. The callback can detach it
     // immediately, so the private prefix always stays with the host.
     const full = bytes !== small && used === bytes.length
     const data = full ? bytes : bytes.slice(0, used)
-    if (used > small.length) hint = used
-    // Keep the previous size across short names when dropping excess capacity.
-    if (full || (bytes.length > 4096 && used * 4 < bytes.length)) bytes = small
-    used = 0
+    finishInput(full)
     return data
   }
 
@@ -296,7 +301,7 @@ function promiseHost(imports, { wait, signal, readFile, now = () => performance.
       case 21: call.name = takeName(); break
       case 22:
         call.args.push(decoder.decode(bytes.subarray(0, used)))
-        used = 0
+        finishInput(false)
         break
       case 25: call.args.push(takeBytes()); break
       case 23:

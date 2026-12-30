@@ -87,6 +87,20 @@ Worker parent (watching child failures) and JSPI (watching stack lifetime) send 
 
 Each poll host keeps one spare buffer per run ([tests](../../tests/compiler/wasm/poll/imports.mjs) cover overlap, shorter writes, empty strings, 16 KiB limit). Replay with `prior` at `9c38a1b54d` using current [text.lyr](../../tests/compiler/wasm/poll/text.lyr) (`src=$PWD/tests/compiler/wasm/poll/text.lyr`), then `bench.mjs --text "$old/loop" "$old/parent"`. Three paired runs (10,000 sync replies alternating `日` and `Ω🍏`; 1st Worker pair had upper quartiles >120 ms; 0 children): Poll `21.422, 21.178, 21.453` -> `21.221, 20.330, 20.188` ms; Worker parent `34.942, 25.430, 24.993` -> `29.103, 23.961, 23.854` ms. Distinct `TextEncoder` buffers fell from 10,000 to 2 on Node 24 and 26; parent JS +649 bytes; Wasm, `.d.ts` and child unchanged.
 
+### Input and reply storage during a pause
+
+Build [text_inputs.lyr](../../tests/compiler/wasm/poll/text_inputs.lyr) in
+both poll modes. Return `'𠮷'.repeat(3000)` from `large` and the JS string
+length from `count`. Pause `count("x")` on a pending Promise. Track the
+12,000-byte input view passed to `TextDecoder.decode` and the destination of
+`TextEncoder.encodeInto` with weak references to their buffers. Run Node with
+`--expose-gc` and collect on separate turns as in [the retention test](../../tests/compiler/wasm/poll/retention.mjs).
+
+At `9eedd5ad4f` both 16 KiB buffers survived the pause. After applying the
+byte capacity rule to decoded strings, only the spare reply buffer remained.
+Both were collectible after normal completion or caller cancellation on Node
+24.24.0 and 26.8.2. The completed transcript was `value (6000, 1, 1)`.
+
 ### Reading large replies and Worker forwarding
 
 - **Cached active request (`prior` `0fbc88af60`, `--text` + binary recipe):** Remembering the selected request until release/reselection cut pending-map `get` calls from 10,270,000 to 30,000 on 10,000 × 1 KiB replies (`text-1k` alternates 1,024 ASCII and 256 `🍏` using [`fuel: 'per-poll'`](../../lyren/build/web/poll.md#long-running-loops); short `text` and 1 MiB binary use default fuel). Paired medians (4th pair text-only; 0 children; parent JS +186 bytes; Wasm/`.d.ts`/child identical; 1st long poll updated IQR 134.828–184.372 ms; short poll ≤0.400 ms slower):

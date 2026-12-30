@@ -118,7 +118,7 @@ for (const mode of ['poll', 'workers']) {
 test('pending Promises and retained lifetimes release runs and stream replies', () => {
   const builds = []
   for (const mode of ['poll', 'workers']) {
-    for (const fixture of ['binary', 'timer']) {
+    for (const fixture of ['binary', 'timer', 'text_inputs']) {
       const name = mode + fixture
       build(name, mode, source(fixture))
       builds.push(dir + '/' + name)
