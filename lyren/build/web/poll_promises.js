@@ -70,6 +70,12 @@ function promiseHost(imports, { wait, signal, readFile, now = () => performance.
   function takeBytes() {
     const data = bytes.slice(0, used)
     used = 0
+    // A large argument can grow the staging buffer far beyond the next
+    // callback's needs. Drop that capacity after copying a small value out;
+    // pending jobs own `data`, not this reusable input buffer.
+    if (bytes.length > 4096 && data.length * 4 < bytes.length) {
+      bytes = new Uint8Array(Math.max(32, data.length * 2))
+    }
     return data
   }
 
