@@ -59,8 +59,9 @@ and memory scopes and AcquireRelease | WorkgroupMemory semantics.
 
 Loop tests use only a constant extent and the same tile origin in every
 lane. Stores under varying predicates rejoin before any subsequent barrier.
-Padding lanes select a safe input address before forming a pointer, use zero
-for missing values, participate in every barrier and suppress their outputs.
+Padding lanes select a safe input address before forming a pointer,
+participate in every barrier and suppress their outputs. Missing values
+contribute zero wherever they can affect an output.
 All peers finish publishing before any read and finish reading before a
 slot is reused. No barrier depends on an arbitrary user branch, and no
 operation needs synchronization across workgroups.
@@ -167,7 +168,17 @@ gives the offset to add to each local prefix. Integer arithmetic wraps
 modulo 2³². This subtraction would change native floating-point results,
 so floats and shorter rows keep the single-word path.
 
-For a partial chunk, pad missing inputs with zero and guard the stores.
+For a partial chunk, split each lane at the row length modulo 32. Each
+nonempty run lies wholly inside or wholly outside the row because lane
+starts are multiples of 32. Use one predicate per run to select a safe
+base for reads and guard its stores. Both store paths rejoin before
+the next chunk.
+
+An absent run reads from the first 32 words of the same input row. All
+valid local prefixes precede it. Its sum cancels in the subtraction above,
+and only later lanes would see it in their offset. Those lanes have no
+outputs and no next chunk needs the carry.
+
 All lanes reach all six doubling stages. At 1,048,576 words that takes
 3,072 barriers, down from 4,096 with a separate broadcast. On shorter
 rows with many workgroups the larger shader can lose, as it did for
@@ -205,6 +216,13 @@ include `8191 128`. In a separate 32-pair run, 1,048,576 × 1 took
 At 8,191 × 128 the four stages gave 1,195 → 1,153.5 µs on M2 Max and
 6,831 → 4,750 µs on SwiftShader. At 349,525 × 3 the M2 Max medians
 were close at 2,497 and 2,470.5 µs.
+
+To isolate the grouped tail checks, use the preceding six-stage scan
+and include `8224 2`, `12305 2` and `1048575 1`. In 32 pairs the median
+for 349,525 × 3 went from 2,684 to 2,442 µs on M2 Max and 2,090.5 to
+1,763.5 µs on SwiftShader. For 1,048,575 × 1 the M2 Max took 3,635.5
+then 3,719.5 µs while SwiftShader went from 5,037.5 to 3,525.5 µs.
+Rows divisible by 2,048 keep the same shader.
 
 ### Subgroup sums and device search
 

@@ -217,37 +217,57 @@ let scan : bytes -> u32 :=
     let i     := lane b;
     let h     := begin b n;
     let at    := add b (h + 1) (multiply b i (lit b per_lane));
-    let (value, _) := block b start i at h 0 zero;
+    let (value, _, label) := block b start i at h 0 zero (0, at);
+    let _ := match label with
+      | 0 -> 0
+      | _ -> merge b label;
     advance b i h (width * per_lane) value
   )
 
 // Unroll at emission time. Keep local prefixes in registers and emit
 // the stores on return, once the offset for this lane is available.
-let block : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b start i at h step sum -> match step with
+// Lane starts are multiples of per_lane. Only the remainder can split
+// the lane into two runs. Each run has one predicate and one store guard.
+let block : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32
+    -> (u32, u32) -> (u32, u32, u32) :=
+  | b start i at h step sum prior -> match step with
     | _ when step = per_lane -> (
       let total := prefix b i sum 1 width left_tile;
       let value := add b (h + 2) total;
-      (value, sub b value sum)
+      (value, sub b value sum, 0)
     )
     | _ -> (
-      let x     := add b at (lit b step);
-      let pos   := add b start x;
-      let tail  := plan.a b % (width * per_lane);
-      let valid := match tail with
+      let tail := plan.a b % (width * per_lane);
+      let cut  := tail % per_lane;
+      let (valid, src) := match tail with
+        | 0                 -> (0, at)
+        | _ when step = 0   -> run b at step
+        | _ when step = cut -> run b at step
+        | _                 -> prior;
+      let pos   := add b start (add b src (lit b step));
+      let input := read_at b 0 pos;
+      let next  := add b sum input;
+      let (value, before, last) := block b start i at h (step + 1) next (valid, src);
+      let label := match tail with
         | 0 -> 0
-        | _ -> less b x (lit b (plan.a b));
-      let word := match tail with
-        | 0 -> read_at b 0 pos
-        | _ -> padded b 0 pos valid;
-      let next := add b sum word;
-      let (value, before) := block b start i at h (step + 1) next;
-      let result := add b before next;
-      let _      := match tail with
-        | 0 -> store_at b 1 pos result
-        | _ -> write_if b 1 pos valid result;
-      (value, before)
+        | _ when step + 1 = per_lane -> guard b valid
+        | _ when step + 1 = cut -> (
+          let _ := merge b last;
+          guard b valid
+        )
+        | _                     -> last;
+      let _ := store_at b 1 pos (add b before next);
+      (value, before, label)
     )
+
+// Redirect an invalid run into the first 32 inputs of its own row.
+// These terms follow every valid prefix. They cancel in value - sum
+// and the last chunk has no successor that could consume its carry.
+let run : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b at step -> (
+    let valid := less b (add b at (lit b step)) (lit b (plan.a b));
+    (valid, select b valid at zero)
+  )
 
 // The next publication goes to the other tile. Its barrier orders
 // every read of this tile before its next write. One stage uses
