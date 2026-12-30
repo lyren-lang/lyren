@@ -138,6 +138,15 @@ Unannotated clause inputs track two states: `4` (unused) flips to `5` on first n
 
 ## What the kernel cannot see
 
+The elaborator searches each chain up to an exclusive end. Duplicate
+checks stop at the current binder, local and global searches at zero,
+and inserted levels at one. [`find_name`](syntax.lyr) keeps the query
+hash for one walk. A matching hash still requires `same_name` since
+[`xα` and `x_a`](../../../tests/compiler/evidence/replay.lyr) have the
+same hash and length. The walk retains no hash after lookup because
+[`remember_entry`](terms.lyr) can overwrite it with a value.
+[`kernel_uses.lyr`](kernel_uses.lyr) checks local spellings independently.
+
 * **Reading & completeness**: parser misreads, omitted levels/implicits/overload arms, and omissions from `read_unit`/`check_unit`/[`finish`](calls.lyr) (delayed calls reconstruct intermediate steps in scratch).
 * **Usage gaps**: parser grouping, binder/domain/arg choice, other fresh-key sites, arena cursor, non-requirement to infer `@ 0`, `same_bytes`/length/position accuracy, module qualifiers, original inserted-level chains, level/dim readers, and unvisited subtrees or reverted temporary multipliers hidden by [normal-form](../../.x/spec/12-kernel.md#usage-in-a-normal-form) computation.
 * **Names, dialect, display**: elaborator owns duplicate declarations, global/prelude lookup (and shadowing `nat`), [dialect.lyr](dialect.lyr) (`S` skips dependent checking), and [display.lyr](display.lyr) truncation (`...`).
