@@ -137,9 +137,26 @@ let pass_time : u32 -> u32 -> () / async
   }
   build('jspiHeartbeat', 'jspi', heartbeat)
   builds.push(dir + '/jspiHeartbeat')
+  build('workerExit', 'workers', `let env.core.(
+  num.(u32),
+  task.(async, future, scope, spawn),
+)
+
+let main :=
+  | () -> with scope 2
+    let child := spawn (future (u32 42))
+    give_turn ()
+    let n := pause ()
+    child.await + n
+
+let give_turn : () -> () / async
+
+let pause : () -> u32 / async, io
+`)
+  builds.push(dir + '/workerExit')
   execFileSync(process.execPath, [
     '--expose-gc', 'tests/compiler/wasm/poll/retention.mjs', ...builds,
-  ], { stdio: 'inherit' })
+  ], { stdio: 'inherit', timeout: 30000 })
 })
 
 for (const mode of ['poll', 'workers', 'jspi']) {

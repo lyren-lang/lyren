@@ -45,7 +45,7 @@ export async function run({
   if (maxWorkers && typeof SharedArrayBuffer === 'undefined') {
     throw new Error('Lyren workers require SharedArrayBuffer (cross-origin isolation)')
   }
-  const module = await hostModule(wasm, caller)
+  let module = await hostModule(wasm, caller)
   let lockTable
   const url = new URL(import.meta.url)
   url.pathname = url.pathname.replace(/\.js$/, '.worker.js')
@@ -76,7 +76,7 @@ export async function run({
         }
         clearTimeout(slot.startup)
         slot.startup = null
-        if (!signal.aborted) dispatch(slot)
+        if (!signal.aborted && slot.job) dispatch(slot)
         return
       }
       if (typeof data?.error === 'string') return fail(new Error(data.error))
@@ -158,9 +158,14 @@ export async function run({
     return await drive(module, host)
   } finally {
     requests.close()
+    // A saved Worker error can keep its handler's closure alive. Release
+    // the compiled module, shared locks and any snapshots awaiting startup.
+    module = lockTable = undefined
+    jobs.clear()
     while (pool.length) {
       const slot = pool.pop()
       clearTimeout(slot.startup)
+      slot.job = null
       slot.worker.terminate()
     }
   }

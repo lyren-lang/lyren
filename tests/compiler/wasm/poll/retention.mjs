@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { setImmediate } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
+import { Worker } from 'node:worker_threads'
 
 // The application can keep a Promise pending after its run was cancelled.
 const pending = Promise.withResolvers()
@@ -114,7 +115,40 @@ async function writeOnce(prefix, outcome) {
   run.abort('finished')
 }
 
+// A Worker can exit while the parent has an outstanding host request.
+// Retain the signals and the original error without reading its lazy stack.
+let failedRequest
+async function workerExit(prefix) {
+  const { run } = await import(pathToFileURL(prefix + '.js'))
+  const wasm = readFileSync(prefix + '.wasm')
+  const imports = { pause(options) {
+    failedRequest = options
+    return pending.promise
+  } }
+  const send = Worker.prototype.postMessage
+  Worker.prototype.postMessage = function (message, ...rest) {
+    if (!message.snapshot) return send.call(this, message, ...rest)
+    refs.push(['worker module', new WeakRef(message.module)])
+    refs.push(['worker lock table', new WeakRef(message.words.buffer)])
+    this.terminate()
+  }
+  try {
+    await assert.rejects(run({ wasm, imports }), error => {
+      assert.match(error.message, /Worker exited early/)
+      assert.equal(failedRequest.signal.reason, error)
+      assert.equal(failedRequest.lifetime.reason, error)
+      return true
+    })
+  } finally {
+    Worker.prototype.postMessage = send
+  }
+}
+
 for (const prefix of process.argv.slice(2)) {
+  if (prefix.endsWith('workerExit')) {
+    await workerExit(prefix)
+    continue
+  }
   if (prefix.endsWith('Deadline')) {
     await race(prefix, false)
     await race(prefix, true)
@@ -135,6 +169,7 @@ for (let i = 0; i < 4; i++) {
   globalThis.gc()
 }
 const kept = refs.filter(([, ref]) => ref.deref()).map(([name]) => name)
+assert.equal(failedRequest.signal.aborted, true)
 assert.equal(losers.length, 4)
 for (const signal of losers) {
   assert.equal(signal.aborted, true)
