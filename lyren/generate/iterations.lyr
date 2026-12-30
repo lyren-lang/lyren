@@ -43,27 +43,25 @@ let lower_transition : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
         failed_pair (exceeded g exceeded_nesting at)
       | _ -> (
         let (ty, operand) := match_subject g b input;
+        // A box transfers its slot like a box inside a product. Other inline
+        // states can change tag on each turn when their payloads copy. Keep
+        // sums with a slot and choices with a live owner out of that path.
+        let loops := match true with
+          | _ when plain_atom ty       -> true
+          | _ when ty = type_str       -> true
+          | _ when owned_buffer ty     -> true
+          | _ when is_slice ty         -> true
+          | _ when is_product ty       -> true
+          | _ when is_box ty           -> true
+          | _ when has_inline_parts ty -> opposite (holds_owner ty)
+          | _                          -> false;
         match true with
           | _ when generation_failed g -> (0, 0)
-          | _ when loop_input ty ->
+          | _ when loops ->
             lower_watched g b node (turn_body (input, ty, operand))
-          | _                    -> not_lowered g at
+          | _            -> not_lowered g at
       )
   )
-
-// A box transfers its slot like a box inside a product. Other inline states
-// can change tag on each turn when their payloads copy. Keep sums with
-// a slot and choices with a live owner out of that path.
-let loop_input : u32 -> bool :=
-  | ty -> match true with
-    | _ when plain_atom ty       -> true
-    | _ when ty = type_str       -> true
-    | _ when owned_buffer ty     -> true
-    | _ when is_slice ty         -> true
-    | _ when is_product ty       -> true
-    | _ when is_box ty           -> true
-    | _ when has_inline_parts ty -> opposite (holds_owner ty)
-    | _                          -> false
 
 // A guard may inspect the buffer. Only the selected arm takes it.
 let owned_buffer : u32 -> bool :=
@@ -317,10 +315,14 @@ let lower_next : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
 // sequence in an attempt, see cleanups.lyr of the checker. A next at the end
 // of that rest leaves the attempt for the next turn, after the work. That is
 // not compiled yet, so the refusal names the handler and not the next.
-let sends_state : bytes -> bytes -> u32 -> bool :=
-  | g b node -> match node_kind b node with
-    | _ when node = 0             -> false
-    | _ when 0 < kept_tail b node -> sends_state g b (kept_tail b node)
+let sends_state : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b node arm -> match node_kind b node with
+    | _ when opposite (inside_iteration g) -> false
+    | _ when 0 < arm  -> match sends_state g b (arm_value b arm) 0 with
+      | true  -> true
+      | false -> sends_state g b 0 (next_sibling b arm)
+    | _ when node = 0 -> false
+    | _ when 0 < kept_tail b node -> sends_state g b (kept_tail b node) 0
     | 7  -> (
       let head := first_child b node;
       match loop_word b head = 2 with
@@ -328,17 +330,10 @@ let sends_state : bytes -> bytes -> u32 -> bool :=
         | false -> false
     )
     | 8  -> match next_sibling b (first_child b node) with
-      | 0 -> sends_state g b (first_child b node)
+      | 0 -> sends_state g b (first_child b node) 0
       | _ -> false
     | 10 -> match node_detail b node with
-      | 0 -> sends_state g b (last_sibling b (first_child b node))
+      | 0 -> sends_state g b (last_sibling b (first_child b node)) 0
       | _ -> false
-    | 17 -> sends_arms g b (first_arm b node)
+    | 17 -> sends_state g b 0 (first_arm b node)
     | _  -> false
-
-let sends_arms : bytes -> bytes -> u32 -> bool :=
-  | g b arm -> match arm with
-    | 0 -> false
-    | _ -> match sends_state g b (arm_value b arm) with
-      | true  -> true
-      | false -> sends_arms g b (next_sibling b arm)
