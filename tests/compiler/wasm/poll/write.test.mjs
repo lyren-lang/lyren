@@ -143,6 +143,8 @@ test('a lost race aborts the sink without retrying', { timeout: 15000 }, async (
   const output = await raced.send({
     ...sink,
     write(chunk, options) {
+      // Run cleanup could otherwise hide a lock left by the losing write.
+      assert.equal(stream.locked, false)
       options.signal.addEventListener('abort', e => e.stopImmediatePropagation())
       return sink.write(chunk, options)
     },
