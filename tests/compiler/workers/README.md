@@ -64,6 +64,10 @@ the files that they leave have to be the same. For the six 24-job teams, jobs
 for append on stderr. Check status 0, [stdout](teams/mixed.out) and exactly
 three `lyr: IO error` lines independently for each program. Removing one line
 from both runs must still fail. See [#8802](https://github.com/lyren-lang/lyren/issues/8802).
+The [host of the tests](../../../.x/native_host.lyr) captures the streams of all other
+scripts in files opened for append as well. Linux does not lock the position that
+workers share in a `memfd`, so a line of one could land on that of another. The first
+check sets the position back between two writers and expects both lines.
 The modes about fuel and those below a limit
 on the address space are missing, since a program of Coda [differs
 there](../../../lyren/compiler/backends/native/workers.md#programs-of-coda). It is a part of
