@@ -33,6 +33,14 @@ of the innermost link in place, and 0 without a handler.
 `with h (e)` for a function `h` is the call of `h` with a function of `e`. The parse
 filter has made that function, and `link_apply_handlers` writes the call into the tree.
 
+### Handlers as values
+
+`attempt`, `attempt t` and `alloc p` may be bound, passed and returned before a `with`
+uses them. [handler_values.lyr](handler_values.lyr) rewrites them in the tree before
+anything else reads it. All that an `attempt` says stands in its type, so its value is
+`()`, and that of `alloc p` is the provider `p`. The scope under such a value gets the word
+of its type back. A handler that a call gives runs in front of the scope.
+
 ## A request
 
 Each operation with its type has one function, `cl_ask_<n>`, which a request calls, also
