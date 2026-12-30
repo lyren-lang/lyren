@@ -309,6 +309,14 @@ omit it. Both check and export give E38 on the first declaration
 even with 256 declarations. The two variables must open to distinct
 keys before a change from one to the other proves inequality.
 
+With `@ s`, both previews end before the differing usage. When the
+input types agree, the checker can show both binding positions:
+`At input 1028, expected @ s (input 2), found @ q (input 1).`
+Positions count from the start of each type, including usage and type
+parameters. Even identical spellings can refer to different inputs.
+An omitted mark is unrestricted usage. A visible difference or an
+uncertain binding keeps the two type previews.
+
 ### Nested function types
 
 Bytes 188–191 leave 3 records (common var + 2 bindings): `188–189` use outer input as next usage; `190–191` as next domain; odd bytes refer to a free var on the right (`K` on all four, equality on even only). Byte `192` repeats `188` with 2 records (`E39@94`).
