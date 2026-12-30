@@ -187,6 +187,12 @@ bitwise use and an immediate add. `minus` folds a shift by 33. The
 - [reloads.coda](../graph/modules/reloads.coda): [steps.lyr](../../../../coda/arch/aarch64/steps.lyr) reuses a preserved slot value with a move if the destination changes (`chain` `x16`, `rotate` 12 words/`x17`, `wide` literals between store and compare, `swing` from `x16` to `x17`, `reload_of_another_slot`, `reload_after_other_code`, `move_from_another_register`).
 - `float_reload_cleared` ([wides.lyr](../../../../coda/arch/aarch64/wides.lyr)): in `square` of [reloads.coda](../graph/modules/reloads.coda) a sum stored from v30 is read twice without a load (v30 and a move to v31); clearing v30/v31 gives 7.5 for 63.75.
 - [trap_calls.coda](../graph/modules/trap_calls.coda): [late frames](../../../../coda/arch/aarch64/README.md#calls-and-frames) before `trap` (`guard 20000` with `late_frame_unchecked`, `twice` with `late_frame_after_a_call`/`late_frame_half`, `pair` at depth 10,000 in 256 KiB / 16-byte frames with `late_frame_per_call`).
+  The unchecked edit must hit the arm that still checks the stack. In
+  `twice`, the nonrecursive callee `once` avoids the separate optimization
+  that delays the frame of a recursive function past its early return.
+  The first late-frame guard is in `enter_late`. The half-frame edit
+  opens the frame there and saves the return address, leaving the exit
+  unchanged. The caller then adds one twice and returns 10 instead of 9.
 - [framing.coda](../graph/modules/framing.coda): a self-calling function opens its frame only in blocks that [need it](../../../../coda/machine/framing.lyr) (`both` joins two light blocks, `into` passes a kept value, `hop` ends its light path with a tail call; `plain` and `back` keep the frame from the start; `kept_forgotten`, `call_forgotten`).
 - [modes.txt](modes.txt) & [entries.txt](entries.txt): corrupt `fpcr` instructions ([floats-and-vectors](../../../../coda/arch/aarch64/README.md#floats-and-vectors)) and `x19`–`x28` save/restore pairs to verify only needed registers/modes are emitted.
 - [rare_arms.coda](../graph/modules/rare_arms.coda) checks both orders of a trap and a return. `rare_falls_through` incorrectly names the trap as the physical successor and returns 7.
