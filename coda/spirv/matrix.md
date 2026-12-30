@@ -252,6 +252,28 @@ order gave 636.5 to 531 µs and 4,596.5 to 4,541.5 µs respectively.
 Short products were mixed. At 240 × 32 × 240, M2 Max took 274.5 to
 284 µs in the first run and 296 to 294.5 µs in the second.
 
+For native floats, compare the dispatch at `ca170e4094` with the new
+one using [the float replay](#replay-native-float-products) with
+`--f32 --dispatch`. The same divisibility check now removes the masks
+and store guard. The two shared arrays, both barriers and the order of
+the two four-term dot products stay the same. Try the last three shapes
+above for partial tiles. Standalone shaders still guard their accesses.
+
+Median times in µs include transfers and completion over 32 alternating
+pairs on M2 Max via MoltenVK. The second run reversed both shape and
+argument order. Both columns show old to new.
+
+| m × k × n | First run | Reverse run |
+| --- | ---: | ---: |
+| 136 × 2,048 × 128 | 667.5 → 573 | 684.5 → 580 |
+| 256 × 2,048 × 256 | 997.5 → 1,002 | 947 → 957.5 |
+| 512 × 512 × 512 | 865 → 813.5 | 871 → 816.5 |
+| 1,024 × 1,024 × 1,024 | 4,922 → 3,813 | 5,013.5 → 4,626.5 |
+
+The results depend on the driver. At 136 × 2,048 × 128 on SwiftShader,
+the first median rose from 19,400.5 to 19,644 µs and the reverse
+median fell from 25,156 to 24,438 µs.
+
 ## Replay native float products
 
 Use the same trusted tools and device as above. Put `--f32` first.
