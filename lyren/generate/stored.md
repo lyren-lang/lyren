@@ -190,7 +190,7 @@ The restrictions below apply to copyable places.
 | One that holds more than 13 words | unsupported `expression` |
 | One that holds more than eight locals | limit 14 |
 | A function that holds another place with a function | unsupported `expression` |
-| A partial application that reads a function directly from a record input field and stores the resulting closure in a returned record, as `swapped m.combine` in `reversed` | unsupported `expression` |
+| A partial application that reads a function directly from a record input field and stores the resulting closure in a returned record, as `swapped m.combine` in `flip` | unsupported `expression` |
 | A call of one with too few arguments, as `f 3` for `f : u32 -> u32 -> u32` | unsupported `input` |
 | A main that gives one | unsupported `result` |
 | A first arm that gives an open function where no result of a function tells the arrow, as `same` before `inc` | unsupported `instance` |
@@ -215,9 +215,9 @@ let main :=
   | () -> (wrap (| a b -> a * 10 + b)).combine 1 2
 ```
 
-But native code does not yet compile a partial application that reads a function
+The generator still refuses a partial application that reads a function
 directly from an input record field and stores the resulting closure in a returned
-record. `reversed` has that shape:
+record. `flip` has that shape:
 
 ```lyren full
 let env.core.num.(u32)
@@ -231,8 +231,9 @@ let flip : ops -> ops :=
   | m -> (combine := swapped m.combine,)
 ```
 
-The evaluator returns 21 for both examples when the input `combine` is
-`| a b -> a * 10 + b`. The first compiles natively; the second reports N38
+The evaluator and the direct Coda compiler both give 21 for these examples when
+`combine` is `| a b -> a * 10 + b`. The [CLI cases](../../tests/next/stored/transcript.txt)
+also select the generator with `--memory 256`. It reports N38
 `unsupported expression` at `swapped m.combine`. The expression lowering sends a
 function-valued result to [`function_at`](arrows.lyr), which marks it unsupported when
 it cannot match the result to a stored arrow. [#232](https://github.com/ubugeeei-prod/lyren/issues/232)
