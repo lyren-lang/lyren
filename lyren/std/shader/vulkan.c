@@ -243,6 +243,12 @@ static int word(uint32_t *out) {
 // A u32 needs at most ten decimal digits and a newline. Fill each
 // batch backwards so the digits and the words both emerge in order.
 static int print_words(const uint32_t *data, uint32_t count) {
+  // Each pair includes its leading zero. Only the highest pair may shrink.
+  static const char digits[] =
+      "00010203040506070809101112131415161718192021222324"
+      "25262728293031323334353637383940414243444546474849"
+      "50515253545556575859606162636465666768697071727374"
+      "75767778798081828384858687888990919293949596979899";
   enum { batch = 512 };
   char block[batch * 11];
   while (count) {
@@ -252,10 +258,17 @@ static int print_words(const uint32_t *data, uint32_t count) {
     for (uint32_t i = n; i; --i) {
       uint32_t x = data[i - 1];
       *--p = '\n';
-      do {
-        *--p = (char)('0' + x % 10);
-        x /= 10;
-      } while (x);
+      while (x >= 100) {
+        p -= 2;
+        memcpy(p, digits + 2 * (x % 100), 2);
+        x /= 100;
+      }
+      if (x < 10) {
+        *--p = (char)('0' + x);
+      } else {
+        p -= 2;
+        memcpy(p, digits + 2 * x, 2);
+      }
     }
     size_t bytes = (size_t)(end - p);
     if (fwrite(p, 1, bytes, stdout) != bytes) return 1;

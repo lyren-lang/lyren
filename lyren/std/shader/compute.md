@@ -90,10 +90,13 @@ case returns y directly. The host reports the device on standard error.
 A single launch consumes decimal words from standard input before opening
 the device. Only this reader uses the stream, so POSIX builds can skip
 locking it for each byte. Other builds use `getchar`. Results are written
-in batches of 512 words. Binary sessions keep their own framing.
+in batches of 512 words. The host copies two digits at a time from the
+end of each number. Only the most significant pair can lose a leading
+zero. Binary sessions keep their own framing.
 
-Check a full batch of ten-digit words, another batch in ascending order
-and a one-word tail. The final input has no newline. A negative input
+Check a full batch of ten-digit words, the pairs 00 through 99 both
+at the end of small numbers and after several pairs of zeros, and
+a one-word tail. The final input has no newline. A negative input
 maps to its unsigned bit pattern. An out-of-range word or an extra word
 must fail before submission and produce no result.
 
@@ -104,12 +107,14 @@ must fail before submission and produce no result.
 tail -c +33 "$D/identity.gpu" | spirv-val --target-env vulkan1.1 -
 awk 'BEGIN {
   for (i = 0; i < 512; i++) print "-1"
-  for (i = 0; i < 512; i++) print i
+  for (i = 0; i < 256; i++) print i
+  for (i = 0; i < 256; i++) printf "1000000%03d\n", i
   printf "-2147483648"
 }' > "$D/decimal.in"
 awk 'BEGIN {
   for (i = 0; i < 512; i++) print "4294967295"
-  for (i = 0; i < 512; i++) print i
+  for (i = 0; i < 256; i++) print i
+  for (i = 0; i < 256; i++) printf "1000000%03d\n", i
   print "2147483648"
 }' > "$D/decimal.out"
 "$D/vulkan" "$D/identity.gpu" < "$D/decimal.in" | cmp - "$D/decimal.out"
