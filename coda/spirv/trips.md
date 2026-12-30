@@ -478,8 +478,60 @@ grep -x trap "$D/past"
 
 On Darwin arm64 the eight ranges each took 131,072 turns. The final
 sum was −524288 as a signed word, and the next load trapped. This checks
-the loop body over the whole domain with explicit restarts. The original
-full-length run remains inconclusive.
+the loop body over the whole domain with explicit restarts. The standard
+evaluator still reports inconclusive fuel on the full input.
+
+### One uninterrupted run
+
+On Darwin arm64, continue with the same assembled modules and the
+workspace process binder and linker. Give a private copy of the
+[evaluator](../graph/run_main.lyr) two larger budgets for this experiment.
+Raising the step ceiling alone left the native process out of fuel.
+The [linker prefix](../../lyren/build/native_darwin.md#a-budget)
+requests 384 billion native instructions, encoded little-endian.
+Keep the standard evaluator for the preceding checks.
+
+```bash
+if [[ $(uname -sm) == 'Darwin arm64' ]]; then
+  bash .x/join.sh --tools "$tools" lyren/compiler/backends/native/process.lyr \
+    coda/graph/run_main.lyr > "$D/long.lyr"
+  grep -qx 'let most_steps := 3000000' "$D/long.lyr"
+  sed 's/^let most_steps := 3000000$/let most_steps := 16000000/' "$D/long.lyr" |
+    "$tools/bind" > "$D/long.link"
+  { printf 'LRF0\200\001\000\000'; cat "$D/long.link"; } |
+    "$tools/link" > "$D/long.o"
+  cc "$D/long.o" -o "$D/long"
+
+  "$D/trips" < "$D/indexed_fold.cw" | grep -Fx '@indexed ^1 <= %0'
+  for n in 0 1 1048575 1048576 1048577; do
+    for ext in cw trace; do
+      { echo "16000000 indexed $n"; cat "$D/indexed_fold.$ext"; } |
+        "$D/long" > "$D/long.$ext"
+    done
+    tail -n 1 "$D/long.trace" | cmp - "$D/long.cw"
+    turns=$n
+    if (( n > 1048576 )); then
+      turns=1048576
+      grep -x trap "$D/long.cw"
+    else
+      word=$(( n * (n - 1) / 2 & 4294967295 ))
+      if (( word >= 2147483648 )); then word=$(( word - 4294967296 )); fi
+      printf 'return %s\n' "$word" | cmp - "$D/long.cw"
+    fi
+    awk -v t="$turns" '
+      NR == 1 && (length != t + 1 || /[^A]/) { exit 1 }
+      END { if (NR != 2) exit 1 }
+    ' "$D/long.trace"
+  done
+fi
+```
+
+The first four inputs took exactly n turns. The last two completed
+sums were −1572863 and −524288. Asking for one more word trapped after
+1,048,576 turns. The failed load adds no back edge. Only the counting
+copy of the module writes markers.
+
+### Device result
 
 For a device comparison, keep the same `D` and build the
 [Vulkan host](../../lyren/std/shader/compute.md#replay-on-a-software-vulkan-driver).
