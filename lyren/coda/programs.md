@@ -213,8 +213,11 @@ Unknown-code function inputs carry `(tag, captures)` across reachable closures. 
 
 For a declared function, [preparation](local_functions.lyr) turns
 `(add x) y` into `add x y` before planning frames when the prefix holds
-integers and the remaining arguments exactly fill the call. The same
-applies to `let f := add x; f y` when the call is the only remaining
+integers and the remaining arguments exactly fill the call. If another
+partial application follows, it can join the prefix when all additional
+captures are integers too. So `(((digits 1) 2) 3) 4` makes the same direct
+call as `digits 1 2 3 4`. A prefix stored before its last call can still
+need an environment. The same joining rule applies to `let f := add x; f y` when the call is the only remaining
 step and its arguments do not use `f`. In both cases the arguments run
 once in order without a wrapper or an environment.
 
