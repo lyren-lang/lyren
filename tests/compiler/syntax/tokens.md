@@ -6,7 +6,7 @@ One program of the [syntax tests](README.md) checks the token table of
 ## Cases
 
 [tokens.lyr](tokens.lyr) and the tables of [token_cases.lyr](token_cases.lyr)
-list the token table, each kind with its byte span, for 171 sources written from the
+list the token table, each kind with its byte span, for 177 sources written from the
 [source profile](../../../lyren/.x/spec/03-syntax.md). Malformed UTF-8
 gives one error token per byte: a lone `ff` between two names, as in
 `syntax_invalid` of [the source profile](README.md#scenarios-of-the-source-profile),
@@ -252,6 +252,11 @@ of its line, so the hole is open at the line break and the literal's last error
 token ends there, where that lexer closed the hole at the brace and read the name
 after the literal as code.
 
+The packed comment cases put CR, LF, a malformed byte and U+202E at
+successive offsets in the four-byte read. A control case ends exactly
+at the word boundary. Another keeps an embedded NUL inside the comment
+and checks the first token after CRLF.
+
 ## Replay
 
 The program needs no layout or tree printer, so it is built from the
@@ -264,6 +269,6 @@ other byte fails. The runner compares the summary lines of the halves
 with [tokens.out](tokens.out):
 
 ```text
-tokens: 171 cases, 1 edit, 2000 random
+tokens: 177 cases, 1 edit, 2000 random
 tokens: 8000 holes and 15000 lines in one literal, 10000 unclosed
 ```

@@ -130,3 +130,42 @@ CLI median moved from 21.52 ms (20.65–42.20) to 22.05 ms (20.44–38.70).
 Median maximum RSS was 6,111,232 bytes in both runs. Parser medians
 were 5.94 ms (5.47–6.66) and 6.00 ms (5.52–14.71), with median maximum
 RSS of 2,850,816 and 2,867,200 bytes. The small images were identical.
+
+## Four more comment bytes per turn · 31 December 2026
+
+Compare the [lexer](../../lyren/syntax/lexer.lyr) at 4868cea3dd with the
+word scan on Apple M2 Max. Keep the same Coda boot tools, `wide all`
+and `aarch64_macos` for both versions. In a line comment the first byte
+still checks for CR, LF, end and non-ASCII input. With four more bytes
+in bounds the native loop uses `ldr w`, subtracts `0x0e0e0e0e`, and checks
+the bytes in order with `and`, `ubfx` and a shift. The first byte outside
+14 through 127 goes back to the scalar checks.
+
+For the lexer column use the parse unit with a local driver. Read a
+repetition count byte followed by the source with `read_parse_source_wide`.
+Repeat `syntax_reset b length` and `lex_tokens b 0 length` in the same
+arena. Use `min(180, max(3, floor(3500000 / length)))` iterations. Write
+the first 16 bytes of the arena and all 12 bytes of every token row. Check
+against a single scan of the original. For the parser column use an
+ordinary `I` request once per process and compare the entire image.
+
+Use each source in `lyren/std/next` as it stands, and the `fit` input
+above with and without padding. Start two warmup pairs, then alternate
+order for 25 pairs per input. Record elapsed time including process launch
+and cycles from `/usr/bin/time -l`. These are medians of paired changes.
+
+| Source | Lexer time | Lexer cycles | Parser time | Parser cycles |
+| --- | ---: | ---: | ---: | ---: |
+| encoding/json.lyr | −2.3% | −2.7% | +0.5% | +0.2% |
+| text/normal.lyr | −4.1% | −4.5% | +1.1% | −0.2% |
+| net/url.lyr | −3.8% | −4.5% | +0.2% | +0.7% |
+| num/f64_bytes.lyr | −1.1% | −0.9% | unmeasured | unmeasured |
+| text.lyr | −4.6% | −5.2% | +0.8% | +1.5% |
+| fit | −0.1% | +0.1% | +0.0% | +0.1% |
+| fit with padding | −0.3% | +0.1% | −0.0% | −0.2% |
+
+Tokenization improved on the library sources. There was no clear gain in
+whole-file parsing. The parser object grew from 534,638 to 534,850 bytes.
+The linked executable stayed at 562,072 bytes and median peak footprint
+was unchanged for each pair of builds. The [token cases](../../tests/compiler/syntax/tokens.md)
+cover line endings, malformed bytes, reordering controls and embedded NUL.
