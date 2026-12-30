@@ -233,19 +233,24 @@ original 8 × 8 mapping, as does a native float dispatch.
 | --- | --- | --- |
 | `matrix-8x8` | 64⌈n/8⌉ × ⌈m/8⌉ | 8 rows × 8 columns |
 | `matrix-16x16` | 64(n/16) × m/16 | 16 rows × 16 columns |
-| `matrix-dot` | 64 × (m × n) | one scalar |
+| `matrix-dot` for vectors | 64 × (m × n) | one scalar |
+| `matrix-dot` for other products | 64n × m | one scalar |
 | `matrix-1x64` | n × m | 64 adjacent columns |
 | `matrix-64x1` | m × n | 64 adjacent rows |
 | `matrix-2x32`, `matrix-4x16`, `matrix-16x4`, `matrix-32x2` | 64⌈n/w⌉ × ⌈m/h⌉ | h rows × w columns |
 
-When m or n is one and k ≥ 2,048, assign a group to each integer
-dot product if the result has at most 65,535 words. Lane i accumulates
-terms i, i + 64 and so on. Guard both operands at the tail. Combine
-the 64 partials with the [integer tree](#row-schedules) and let lane
-zero store the result. Each group waits at six barriers regardless
-of k. The result index selects the left row when n is one and the
-right column otherwise. A longer vector of results would exceed the
-height limit and keeps the square schedule.
+For integer products with k ≥ 2,048, assign a group to each scalar
+when the output contains at most 64 words. For a single row or column
+this extends to 65,535 words. Lane i accumulates terms i, i + 64 and
+so on. Guard both operands at the tail. Combine the 64 partials with
+the [integer tree](#row-schedules) and let lane zero store the result.
+Each group waits at six barriers regardless of k.
+
+A vector uses the group row as the only free output index. Longer
+vectors would exceed the height limit and keep the square schedule.
+For a matrix the group row selects the left row and the group column
+selects the right column. Each group rereads both inputs independently,
+so keep shared tiles for larger matrices.
 
 For other integer results with at most four rows or columns, compare the
 workgroup counts after rounding up each dimension. Switch to a strip
@@ -334,6 +339,9 @@ done > "$D/products.csv" <<'SHAPES'
 256 4096 1
 1 4096 256
 1 1048576 1
+2 2049 3
+8 2048 8
+2 524288 2
 SHAPES
 ```
 
@@ -342,6 +350,12 @@ For 1 × 1,048,576 × 1 the square and dot medians were 44,232.5 and
 SwiftShader. At 256 × 4,096 × 1 they were 981.5 and 404.5 µs on M2 Max.
 A forced dot schedule lost on both drivers at 1 × 257 × 4,080, where
 the extra groups outweighed the savings in synchronization.
+
+At 2 × 524,288 × 2 the medians were 30,506.5 and 1,534.5 µs on M2 Max,
+and 102,075 and 1,892 µs on SwiftShader. At 8 × 2,048 × 8 they were
+572 and 230.5 µs on M2 Max, and 487 and 314.5 µs on SwiftShader.
+In a separate eight-pair trial, forcing the grid at 16 × 2,049 × 16
+raised the SwiftShader median from 837 to 996 µs.
 
 The CSV gives m, k, n, round, square nanoseconds and dispatch nanoseconds.
 Both schedules warm up six times. The next 32 pairs alternate order.

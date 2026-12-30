@@ -25,26 +25,31 @@ let {pub} tile : bytes -> u32 :=
   | b -> match schedule.layout b with
     | 0 -> square b
     | 7 -> quad b
-    | 8 -> vector_dot b
+    | 8 -> parallel_dot b
     | k -> strip b k
 
-// A row or column vector leaves one free output index. Split the
-// contraction across all lanes and synchronize only for the final sum.
-let vector_dot : bytes -> u32 :=
+// A vector uses the group row as its free index. For a matrix the
+// group column is the global x coordinate divided by the lane count.
+// Each group synchronizes only for the final sum.
+let parallel_dot : bytes -> u32 :=
   | b -> (
     let k := lit b (plan.b_dim b);
     let n := lit b (plan.c     b);
     let y := row b;
     let i := lane b;
-    let (start, x) := match plan.c b with
-      | 1 -> (multiply b y k, zero)
-      | _ -> (zero, y);
+    let (start, x, out) := match plan.c b with
+      | 1 -> (multiply b y k, zero, y)
+      | _ when plan.a b = 1 -> (zero, y, y)
+      | _ -> (
+        let column := right b index (lit b 6);
+        (multiply b y k, column, add b (multiply b y n) column)
+      );
     let h     := begin b k;
     let r     := add b (h + 1) i;
     let term  := product b start x n (less b r k) r;
     let _     := finish b h (lit b 64) (add b (h + 2) term);
     let value := collectives.tree b i (h + 2) 32 left_tile;
-    write_if b 2 y (equal b i zero) value
+    write_if b 2 out (equal b i zero) value
   )
 
 // A lane owns one output. Along a row the left operand is uniform,
