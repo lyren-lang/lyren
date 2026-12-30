@@ -11,8 +11,8 @@
 // first native profile of lyren/.x/spec/35-abi.md, sysv64. A type whose
 // layout no chapter fixes has none here, and the query is unsupported: the
 // fields of a plain record, whose order chapter 40 leaves to the layout,
-// integers of a width that no C type has outside the bit fields of a packed
-// record, text, a slice, an owner of storage, a cell, a function, a type
+// integers of a width that no C type has outside of a packed record,
+// text, a slice, an owner of storage, a cell, a function, a type
 // parameter and a declared sum with parameters or a payload of these.
 //
 // A layout comes with what is known of it: 0 for a type without one here, 1
@@ -294,8 +294,9 @@ let placed_layout : bytes -> bytes -> u32 -> u32 -> (layout, u32) :=
 
 // The fields from element on after those placed so far, without padding in a packed
 // record. There bits counts those of the bit fields behind the last whole byte, and any
-// other field starts at the next one. Only a type without a layout of its own is looked
-// at as a bit field, so a walk takes no step twice. A product is empty when a field is.
+// other field starts at the next one, also an integer of whole bytes such as a u24.
+// Only a type without a layout of its own is looked at as a bit field, so a walk takes
+// no step twice. A product is empty when a field is.
 let fields_layout :
   bytes -> bytes -> u32 -> bool -> u32 -> u32 -> layout -> u32 -> (layout, u32) :=
   | b t element tight bits depth placed known -> match element with
@@ -307,7 +308,13 @@ let fields_layout :
       match found with
         | 0 -> match tight_bits b t written tight with
           | 0 -> unmeasured 0
-          | n -> fields_layout b t next tight (bits + n) depth placed known
+          | n when 0 < n % 8 ->
+            fields_layout b t next tight (bits + n) depth placed known
+          | n -> (
+            let field := bare_layout (n / 8) 1;
+            let more  := add_field (whole_bytes placed bits) field tight;
+            fields_layout b t next tight 0 depth more known
+          )
         | _ -> (
           let more := add_field (whole_bytes placed bits) field tight;
           let (whole, fits) := measured more (joined_knowledge known found);
@@ -317,15 +324,15 @@ let fields_layout :
         )
     )
 
-// The bits of a field without a layout of its own that shares its bytes, or zero. Only a
-// packed record has such fields.
+// The bits of an integer field without a layout of its own, or zero. Only a packed
+// record has such fields. They share their bytes unless the bits are whole bytes.
 let tight_bits : bytes -> bytes -> u32 -> bool -> u32 :=
   | b t written tight -> match tight with
     | true  -> packed_bits b t written
     | false -> 0
 
-// The bits of a field that is an integer of no whole number of bytes, or zero for any
-// other. In a packed record such fields share their bytes, see chapter 24.
+// The width of a field that is an integer, or zero for any other. In a packed record
+// those of no whole number of bytes share their bytes, see chapter 24.
 let packed_bits : bytes -> bytes -> u32 -> u32 :=
   | b t written -> (
     let node := layout_value b t written;
@@ -337,9 +344,7 @@ let packed_bits : bytes -> bytes -> u32 -> u32 :=
         layout_number b (next_sibling b head)
       | _                                        -> (false, 0);
     match known with
-      | true  -> match width % 8 with
-        | 0 -> 0
-        | _ -> width
+      | true  -> width
       | false -> 0
   )
 
@@ -510,12 +515,15 @@ let labeled_start :
         let before := whole_bytes placed bits;
         match shared + found with
           | 0 -> 4294967295
-          | _ when 0 < shared -> match sought with
+          | _ when 0 < shared % 8 -> match sought with
             | true  -> 4294967295
             | false -> labeled_start b t next name tight (bits + shared) placed
-          | _ when sought     -> field_start before field tight
+          | _ when sought -> field_start before field tight
           | _ -> (
-            let more := add_field before field tight;
+            let own := match shared with
+              | 0 -> field
+              | _ -> bare_layout (shared / 8) 1;
+            let more := add_field before own tight;
             labeled_start b t next name tight 0 more
           )
       )
