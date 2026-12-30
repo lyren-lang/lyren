@@ -144,7 +144,8 @@ stands [main.lyr](main.lyr) for `next_coda` or [finish.lyr](finish.lyr) for `cod
     [turns.lyr](turns.lyr) polls the children of `join` and `race`, and
     [turn_owners.lyr](turn_owners.lyr) finds the owners that they take along.
     [scopes.lyr](scopes.lyr) lowers `with scope`, `spawn` and the `await` of a task, and
-    [scope_turns.lyr](scope_turns.lyr) gives turns to tasks and closes them.
+    [scope_turns.lyr](scope_turns.lyr) gives turns to tasks and closes them, and
+    [group_tasks.lyr](group_tasks.lyr) has those that a group waits for.
 16. [strings.lyr](strings.lyr) lowers plain and interpolated string literals (via
     [text.lyr](../syntax/text.lyr) and [fragments.lyr](../syntax/fragments.lyr)),
     dynamic `log`, string equality/ordering, and

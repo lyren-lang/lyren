@@ -50,10 +50,13 @@ let turn_children : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
     | _ when opposite (ir_goes_on e f)          -> 0
     | _ when node_kind b part = tree_assignment -> unsupported e missing_expression at
     | _ -> (
-      let child := match future_work b part with
-        | 0 -> turn_value b e f part at
-        | _ -> turn_made b e f (unwrapped b part) at;
-      let _ := turn_keep b e f child at;
+      let ty := resolve e (coda_node_type b e part);
+      let _  := match true with
+        | _ when 0 < future_work b part     ->
+          turn_keep b e f (turn_made b e f (unwrapped b part) at) at
+        | _ when type_kind e ty = type_task -> group_task b e f part at
+        | _ ->
+          turn_keep b e f (turn_value b e f part at) at;
       turn_children b e f (next_sibling b part) at
     )
 
@@ -141,13 +144,8 @@ let turn_loop :
     let all := (first, count, around);
     let _   := ir_end_jump f head 0 0;
     let _   := ir_enter_block f head;
-    let _   := turn_polls b e f all 0 joins done at;
-    let _   := match turn_needs e f first count = st_turn_id with
-      | true  -> match joins with
-        | true  -> ir_end_jump f done 0 0
-        | false -> ir_end_trap f
-      | false -> turn_wait b e f all joins (head, done) at;
-    let _ := ir_enter_block f done;
+    let _   := turn_rounds b e f all joins (head, done) at;
+    let _   := ir_enter_block f done;
     match joins with
       | true  -> turn_results e f first count 0 0 at
       | false -> (
@@ -155,6 +153,29 @@ let turn_loop :
         let _  := ir_vlist_push_seq e f (ir_blk_args_vstart f done) words at;
         (vs, words)
       )
+  )
+
+let turn_rounds :
+  bytes -> bytes -> bytes -> (u32, u32, u32) -> bool -> (u32, u32) -> u32 -> u32 :=
+  | b e f all joins (head, done) at -> (
+    let (first, count, _) := all;
+    let tasks := group_tasks f first count;
+    let alone := match joins with
+      | true  -> tasks = count
+      | false -> false;
+    let _ := match true with
+      | _ when alone -> group_awaits b e f all 0 at
+      | _ -> (
+        let _ := group_begin e f all tasks joins at;
+        turn_polls b e f all 0 joins done at
+      );
+    match true with
+      | _ when alone     -> ir_end_jump f done 0 0
+      | _ when 0 < tasks -> turn_wait b e f all joins (head, done) at
+      | _ when opposite (turn_needs e f first count = st_turn_id) ->
+        turn_wait b e f all joins (head, done) at
+      | _ when joins -> ir_end_jump f done 0 0
+      | _            -> ir_end_trap f
   )
 
 // Some child can wait. Give the own turn until none does.
@@ -167,6 +188,7 @@ let turn_wait :
       | true  -> turn_ask e f first count stop done at
       | false -> ir_end_jump f stop 0 0;
     let _ := ir_enter_block f stop;
+    let _ := group_skip e f first count at;
     let _ := turn_give_own e f head at;
     let _ := turn_clean b e f all 0 at;
     eff_raise_error e f (load_word f st_cancel_off) 0 0 at
@@ -223,7 +245,10 @@ let turn_polls :
       | _ when elaborate_failed e   -> 0
       | _ when opposite (i < count) -> 0
       | _ -> (
-        let _ := turn_poll b e f all (first + 28 * i) joins done at;
+        let row := first + 28 * i;
+        let _   := match load_word f row with
+          | 0 -> group_poll b e f all row joins done at
+          | _ -> turn_poll b e f all row joins done at;
         turn_polls b e f all (i + 1) joins done at
       )
   )
@@ -408,12 +433,16 @@ let turn_clean : bytes -> bytes -> bytes -> (u32, u32, u32) -> u32 -> u32 -> u32
         let _     := ir_push_case  e f     turn_done  drop 0    0 at;
         let _     := ir_end_switch f state cases      3    next 0 0;
         let _     := ir_enter_block f none;
-        let _     := turn_forget e f row at;
-        let _     := ir_end_jump f next 0 0;
-        let _     := ir_enter_block f wait;
-        let _     := match turn_stops e f row with
-          | false -> 0
-          | true  -> (
+        let own   := load_word f row = 0;
+        let _     := match own with
+          | true  -> group_cancel e f row at
+          | false -> turn_forget e f row at;
+        let _ := ir_end_jump f next 0 0;
+        let _ := ir_enter_block f wait;
+        let _ := match true with
+          | _ when own -> group_cancel e f row at
+          | _ when opposite (turn_stops e f row) -> 0
+          | _ -> (
             let _ := turn_enter e f slot at;
             let _ := turn_resume e f row 1 (1 + cn) at;
             turn_enter e f around at
@@ -440,8 +469,9 @@ let turn_ask : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let next  := ir_new_block e f 0 0 at;
       let state := emit_load32 e f (load_word f (row + 20)) at;
       let one   := emit_const32 e f turn_waits at;
-      let _ := ir_end_test e f (emit_binary e f op_eq state one at) stop 0 0 next 0 0;
-      let _ := ir_enter_block f next;
+      let waits := emit_binary e f op_eq state one at;
+      let _     := ir_end_test e f waits stop 0 0 next 0 0;
+      let _     := ir_enter_block f next;
       turn_ask e f (row + 28) (left - 1) stop done at
     )
 

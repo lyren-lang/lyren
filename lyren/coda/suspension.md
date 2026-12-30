@@ -203,9 +203,9 @@ group, because a call that makes one would run where the group is made.
 
 [`defer`](../elaborate/cleanups.lyr) runs its work on the way of a cancellation too.
 [task_programs.txt](../../tests/compiler/coda/next/task_programs.txt) compares the order of
-turns, drops and cleanups with the evaluator. Refused are a child that is lent an owner,
-a group that is not awaited where it stands, a group in a group, and work of a `defer` that
-gives turns or can fail.
+turns, drops and cleanups with the evaluator. Refused are a child that is lent an owner, a
+group with a name that owns what it names, and work of a `defer` that gives turns or can
+fail.
 
 ### Tasks of a scope
 
@@ -229,8 +229,13 @@ other in the order of the spawns.
 A task is the address of its place, and whoever has it owns the result. If the task is dropped
 before it is through, a mark tells its scope to drop the result then.
 
-Refused are a `spawn` outside of the text of a scope or of a future with a name, and a task
-in a `join` or `race`.
+A task is a child of a [group](group_tasks.lyr) too, in its own place. A `join` of tasks
+alone waits for one after the other. In a mixed one the first task that is not done gives
+all tasks of the scope a turn. A `race` looks for one that is done and otherwise polls its
+own ones only. So the turn that ends such a round gives the tasks none.
+
+Refused are a `spawn` outside of the text of a scope or of a future with a name, and a group
+in another place than the body of the scope whose tasks it has.
 [scope_programs.txt](../../tests/compiler/coda/next/scope_programs.txt) has the turns and
 the ways out.
 
