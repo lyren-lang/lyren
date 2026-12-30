@@ -100,6 +100,8 @@ In [copied_room](../graph/modules/copied_room.coda) the 56 cells become
 two extra literals on the next read, bringing the count to 60. Moving
 the tail call in `start` would add five cells. With room for 64 the
 optimizer must leave the call in place and read the 60 cells back.
+With room for just 56 cells, resuming `inline` at `other` must leave
+both calls in place so the same reader can still read the answer.
 
 The graph does not ask for a block to stand behind those that dominate it, but the format
 does. A text has them in order, so only the passes leave work for the
