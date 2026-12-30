@@ -37,7 +37,9 @@ running it and writes one line of JSON. The line is wrapped here.
   is `declaration`, `binder`, `name` or `term`, and `start` is the offset.
 - `hypotheses` lists that scope, outermost first. Binders checked against
   one shared domain share a line, as in `a b : type u`. A written usage
-  stays with its name, as in `n @ 0`. An inner binder with the same
+  stays with its name, as in `n @ 0` or `x @ q`. At `value` in
+  `(key : nat, value : nat)` the only hypothesis is `key : nat`.
+  An inner binder with the same
   spelling marks the outer one with `✝`, since source can no longer name it.
   Inside a signature the list leaves out the levels inserted for its
   [eligible names](implicits.md#levels-without-a-binder), which only the checked type shows.
