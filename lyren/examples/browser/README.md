@@ -11,7 +11,7 @@ link to the ferry, shrink the window, then tab to the market. Go back and
 forward to check that the ferry keeps its scroll position.
 
 This extends the [guide browser](../../../site/guide/examples/ex-browser.lyr).
-Its [original input](../../../site/guide/examples/ex-browser.in) also runs.
+Its original input, kept as [fixtures/guide.in](fixtures/guide.in), also runs.
 Page letters, numbered links, back, forward and the two widths carry over.
 Colors, wrapping and hit areas now come from the same document layout.
 
@@ -61,7 +61,7 @@ bytes. The first line of `tour.in` is intentionally empty.
 cat "$src"/fixtures/{harbor,tour}.in | ./p
 (cat "$src/fixtures/harbor.in" && printf '\nclick 11 95\n') | ./p > ferry.ppm
 (cat "$src/fixtures/harbor.in" && printf '\ntab\n') | ./p > focus.ppm
-./p < "$src"/../../../site/guide/examples/ex-browser.in > market.ppm
+./p < "$src/fixtures/guide.in" > market.ppm
 ```
 
 ## Book and events

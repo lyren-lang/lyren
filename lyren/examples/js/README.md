@@ -42,8 +42,8 @@ END { print "let env.module := env." path }' \
   "$E"/{layout,state,leb,stack,wide,memory,calls,floats,atomics,run,section}.lyr \
   "$J"/{model,lexer,parser,values,wasm,jit,interpreter,driver}.lyr >> "$D/core"
 cat "$J/bridge.lyr" >> "$D/core"
-sed -n '/^let decode :=/,/^let decimal_digits :=/{
-  /^let decimal_digits :=/!p
+sed -n '/^let decode :/,/^let decimal_digits :/{
+  /^let decimal_digits :/!p
 }' "$E/engine.lyr" >> "$D/core"
 printf 'let env.module := env.js.bridge\n' >> "$D/core"
 ```
@@ -76,14 +76,16 @@ cmp "$D/kernel.out" "$J/kernel.out"
 "$D/cold" <"$J/primes.in" >"$D/cold.out"
 cmp "$D/cold.out" "$D/primes.out"
 "$D/trace" <"$J/primes.in"
-"$D/main" <site/guide/examples/ex-js.in
+"$D/main" <"$J/fixtures/guide.in" >"$D/guide.out"
+cmp "$D/guide.out" "$J/fixtures/guide.out"
 "$D/suite" >"$D/suite.out"
 printf 'PASS 51\n' | cmp - "$D/suite.out"
 ```
 
 The trace prints the three prime results and
-`modules=7 calls=887 bailouts=0`. The original guide input prints 5, 13,
-35, 63 and 3 on separate lines. The [suite](suite.lyr) runs each source
+`modules=7 calls=887 bailouts=0`. The guide's original input, kept as
+[fixtures/guide.in](fixtures/guide.in), prints 5, 13, 35, 63 and 3 on
+separate lines. The [suite](suite.lyr) runs each source
 twice with separate parses. It compares output bytes and failure status,
 checks hand-derived examples and pins compilation, call and bailout counts.
 Ten differential cases each exercise an operator over 17 input pairs.
