@@ -18,6 +18,10 @@ start](../../tests/compiler/coda/graph/modules/wasi_start.coda) in a command of 
 in components of WASI 0.2 and 0.3. All have to read the same arguments and trap at the same
 places.
 
+[generated_copy.lyr](generated_copy.lyr) goes through the generator, binder and
+lifter directly. Its copy through a hard link must return 22 and a new file must
+receive the original bytes.
+
 [command_tests.lyr](../command_tests.lyr) builds the programs of
 [tests/next/commands](../../tests/next/commands) for Preview 1, as components and for the
 host, and compares what they write and how they end. All four run

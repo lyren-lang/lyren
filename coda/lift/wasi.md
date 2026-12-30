@@ -40,12 +40,18 @@ into offsets in its own bytes.
 | 22 and 29, `wasi_folder` and `wasi_folder_name` | `fd_prestat_get` and `fd_prestat_dir_name` |
 | 23 and 24, `wasi_remove_file` and `wasi_remove_folder` | `path_unlink_file` and `path_remove_directory` |
 | 25 to 27, `wasi_rename`, `wasi_link` and `wasi_symlink` | `path_rename`, `path_link` and `path_symlink` |
-| 28, `wasi_stat` | `path_filestat_get` |
+| 28, `wasi_filestat` (formerly `wasi_stat`) | `path_filestat_get` |
 | 30, `wasi_readlink` | `path_readlink` |
 | 31, `wasi_entries` | `fd_readdir` |
 | 32, `wasi_desk` | None. It keeps bytes as `host_scratch` does, at other addresses |
 | 34, `wasi_wait` | `clock_time_get` and, for a future deadline, `poll_oneoff` with one relative timeout |
 | 38 and 39, `wasi_env_sizes` and `wasi_env_get` | `environ_sizes_get` and `environ_get` |
+
+At 28 the first six results are the error, kind, size and modification time. The
+last two fields take two words each, low first. The ten-result form adds both words
+of the device and both of the file number. The generator uses those four words to
+refuse a copy onto the same regular file, unless all four are zero. The result count
+of the function in an older image still selects the six-result form.
 
 Each host function is an import from `wasm`. [wasi_files.lyr](wasi_files.lyr) has a row for
 each that says how the inputs become those of the function, and which words the program gets

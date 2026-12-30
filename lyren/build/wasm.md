@@ -149,10 +149,10 @@ read note.txt -: hello
   and with `--dir .` the paths `note.txt`, `./note.txt` and `/note.txt` are one file.
 - **There are no permissions.** WASI has none, so `permissions` is 0, `copy` copies only
   the bytes, and `set_permissions` fails with `failed`.
-- **Copying onto the source.** A Preview 1 command built through Coda refuses with
+- **Copying onto the source.** A Preview 1 command refuses with
   `failed` when both paths lead to the same regular file, even through a link or a hard
   link. The host must supply a device and file number that are not both zero. Without
-  that information, in components or with the generator, the copy can empty the file.
+  that information or in components, the copy can empty the file.
 - **Names are text.** Wasmtime gives no name that is no UTF-8, so a folder with one cannot be
   read or removed there.
 - `remove_dir_all` asks what a path stands for before it opens it, since the WASI of Node.js
