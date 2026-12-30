@@ -101,8 +101,7 @@ Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) 
    declarations share a visit mask and the index of the last root to touch it. A new root
    ignores the old mask, so each search pays only for the parts it reaches. A type can lead
    to a cycle without belonging to it. Only cache the answer for the root.
-11. [heap.lyr](heap.lyr) implements the flat-memory bump allocator (including 8-byte-aligned
-   allocation for 64-bit atomics), `cell`/`box` operations, and recursive-sum nodes.
+11. [heap.lyr](heap.lyr) implements the flat-memory bump allocator, `cell`/`box` operations, and recursive-sum nodes.
    [layout.lyr](layout.lyr), [layout_load.lyr](layout_load.lyr) and
    [layout_store.lyr](layout_store.lyr) place values as chapter 24 says, and
    [frames.lyr](frames.lyr), [frame_calls.lyr](frame_calls.lyr),
@@ -121,8 +120,8 @@ Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) 
    75](../../tests/compiler/coda/next/README.md) checks intersecting cycles, a deep chain
    and forward calls whose ids share buckets with the two synthetic rows.
 12. [atomics.lyr](atomics.lyr) lowers `atomic t`, `atomic.new`, `load`, `store`,
-   `swap`, `fetch_{add,sub,and,or,xor,min,max}` (CAS loop for min/max), and
-   `fence` to Flat F3 atomic forms.
+   `swap`, `fetch_{add,sub,and,or,xor,min,max}` (CAS loop for min/max), the two
+   comparisons and `fence` to Flat F3 atomic forms.
 13. [data.lyr](data.lyr) interns deduplicated static string records and emits the
    F0 `data` segment. [data.md](data.md) tells how it finds a record and where the
    records stand in each mode.

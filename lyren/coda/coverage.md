@@ -40,7 +40,7 @@ first, and what these designs leave out themselves. And a design is no proof tha
 | | Bit fields | Now for reads. The checker takes no write of one |
 | | `ref_cell` | Design: [below](#places-without-a-value-bit-fields-and-ref_cell). The checker has no `ref_cell` yet |
 | | Pinned places, `mem.reserve` | Design: [raw blocks](programs.md#operations-on-raw-blocks). The checker has no `mem.reserve` yet |
-| [22](../.x/spec/22-memory.md) | Atomic access | Now for [atomic operations](../../coda/graph/atomics.md) in Library mode. Program mode refuses cells that need the bump heap |
+| [22](../.x/spec/22-memory.md) | Atomic access | Now for [atomic operations](../../coda/graph/atomics.md). A cell lies where a `cell` does |
 | [23](../.x/spec/23-provenance.md) | Pointers into the own memory | Design: an address with the bounds of its origin, compared as the chapter says |
 | | Pointers of C | Design: [by copies](hosts.md#3-pointers-of-the-program-and-of-c), so not without a copy |
 | | Devices | Open: [#3537](https://github.com/ubugeeei-prod/lyren/issues/3537), then [one form each](hosts.md#devices) |

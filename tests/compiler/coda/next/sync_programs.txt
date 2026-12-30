@@ -1,0 +1,84 @@
+=== sync_places
+// A cell lies in the frame, in a record behind a handle or in a tuple. A function that
+// adds through it gets no copy, and a loop takes no memory for its cells.
+let gauge := (
+  count : atomic u64,
+  small : atomic u8,
+  name  : string
+)
+
+let bump : ref (atomic u32) -> u32 -> u32 / sync :=
+  | c n -> atomic.fetch_add c n relaxed
+
+let many : u32 -> u32 -> u32 /
+  sync, diverge, alloc, fail oom, fail out_of_range :=
+  | 0 sum -> sum
+  | n sum -> (
+    let c := atomic.new n;
+    let a := arc.new (atomic.new (u32 1));
+    let b := arc.clone a;
+    let _ := atomic.fetch_add (arc.view b) 2 relaxed;
+    let _ := bump c 1;
+    many (n - 1) (sum + atomic.load c relaxed + atomic.load (arc.view a) relaxed)
+  )
+
+let main :=
+  | () -> (
+    let g := gauge (count := atomic.new (u64 5), small := atomic.new (u8 250), name := "x");
+    let a := arc.new g;
+    let b := arc.clone a;
+    let v := arc.view a;
+    let w := arc.view b;
+    let _ := atomic.fetch_add v.count 7 acq_rel;
+    let _ := atomic.fetch_add w.small 9 seq_cst;
+    let c := atomic.new (u32 3);
+    let _ := bump c 4;
+    let _ := bump c 5;
+    let p := (atomic.new (u32 1), atomic.new (u32 2));
+    let (_, q) := p;
+    let _ := atomic.fetch_or q 9 relaxed;
+    let x := atomic.load c relaxed;
+    let y := atomic.load w.count acquire;
+    let z := atomic.load v.small acquire;
+    (x, many 12 0, y, z, atomic.load q relaxed)
+  )
+
+=== sync_exchanges
+// A comparison gives the old number, under ok if it wrote. One of 8 bits with a sign
+// compares only its byte. States without payloads fit too.
+let state := (
+  | closed
+  | open
+  | gone
+)
+
+let claim : ref (atomic i8) -> i8 -> i8 -> result i8 i8 / sync :=
+  | c old new -> atomic.compare_exchange c old new acq_rel acquire
+
+let take : ref (atomic u32) -> u32 -> u32 / sync, diverge :=
+  | c most -> match atomic.load c relaxed with
+    | n when n < most -> (
+      match atomic.compare_exchange_weak c n (n + 1) acq_rel relaxed with
+        | ok old -> old
+        | err _  -> take c most
+    )
+    | n -> n
+
+let main :=
+  | () -> (
+    let c := atomic.new (i8 (-3));
+    let x := claim c (-3) (-100);
+    let y := claim c 3 4;
+    let n := atomic.new (u32 8);
+    let a := take n 10;
+    let b := take n 10;
+    let d := take n 10;
+    let w := atomic.new (u64 18446744073709551615);
+    let z := atomic.compare_exchange w 18446744073709551615 7 seq_cst relaxed;
+    let s := atomic.new open;
+    let t := atomic.compare_exchange s closed gone relaxed relaxed;
+    let u := atomic.compare_exchange s open gone release relaxed;
+    let i := atomic.load c relaxed;
+    let j := atomic.load w relaxed;
+    ((x, y, i), (a, b, d), (z, j), (t, u, atomic.load s acquire))
+  )
