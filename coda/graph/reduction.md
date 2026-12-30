@@ -145,14 +145,23 @@ last:       → ^1(i + lowest_bit(some))
   the failed bound. If the address reaches the end of memory, the original
   loop still decides whether to read and trap. The [tail cases](../../tests/compiler/coda/graph/vector_loops.txt)
   include the first byte after a word and the last word of memory.
-- On AArch64 the [comparison mask](../../tests/compiler/coda/graph/modules/sought_bare_a64.coda) contains only zero and 255 bytes. The two `i64` lanes combined with OR suffice to continue when no byte matches. On a hit choose the first nonzero half `w`. If its first hit is at byte `k`, then `w ^ (w - 1)` has `k` bytes of 255 followed by 1 and zeros. Masking and multiplying by `0x0202020202020202` gives `4k` in the top byte with no carry. Shift right 58 and add eight for the second half. With several comparisons the
+- On AArch64 each byte of the [comparison mask](../../tests/compiler/coda/graph/modules/sought_bare_a64.coda)
+  is zero or 255. Continue if the OR of its two halves is zero. Otherwise
+  select the first nonzero half `w`. For a first match at byte `k`,
+  `w & -w` equals `1 << (8 * k)`. Multiplying by `0x0001020304050607`
+  shifts byte `k` into the high byte. Shift right 56 and add eight
+  for the second half. With several comparisons the
   [eight-byte tail](../../tests/compiler/coda/graph/modules/sought_plain_a64.coda)
-  reuses the vector tests. Duplicate the guarded 64-bit load in the
-  register and take the low half of the result. A hit sets all eight
-  bits, so subtracting one still flips the low bit of the first hit
-  and every preceding bit. Keep the original word index calculation.
-  Reusing the tests saves enough cells for the two halves above.
-  A single comparison keeps the cheaper word test. See [line scans](../../.x/bench/std/README.md#finding-a-byte-in-a-neon-mask).
+  duplicates the guarded word in a vector and uses just the low half.
+  A single comparison keeps its word test and high-bit calculation.
+- Both AArch64 paths can [return the index](../../tests/compiler/coda/graph/modules/sought_frame_a64.coda)
+  on a hit. Every byte test must compare with a literal in 0 through 255
+  and lead on a match to the same block with no parameters. Its only
+  instructions may be one optional `leave` and the return of the loop
+  index. Copy the `leave` exactly. For a switch, a dynamic operand or
+  a larger literal the low byte alone can give a false hit. In these
+  and all other unproved cases the original loop resumes at the hit.
+  Misses keep the same bounds and trap behavior.
 - With a packed mask, `lowest_bit` needs no new instruction: `(some & -some) * 0x09af` has a different number in bits 12 to 15 for each of the 16 places, which picks half a byte of an `i64` literal.
 - The three tests of a JSON string take 27 instructions per 16 bytes, against 35 per 8. The test vectors stand [behind the function](../arch/x64/README.md#large-literals), so no turn makes them again. See the [times](../../.x/bench/json_lines.md#sixteen-bytes-at-a-time--30-december-2026).
 - Each loop adds about 300 cells. A tiny module can exceed the growth limit of a pass, answers `too large` and keeps the loop as it is.

@@ -326,3 +326,38 @@ The table gives the median of paired changes. Each length is a miss.
 | 32 | −3.4% | +0.3% | −8.2% |
 | 80 | −1.1% | −1.5% | −11.2% |
 | 128 | −10.9% | −10.9% | −12.4% |
+
+### Returning the index of a matching byte on AArch64 · 31 December 2026
+
+Compare 1216abd416 with the [mask and return changes](../../coda/graph/reduction.md)
+on Apple M2 Max using the same Full module, profile, inputs and 25 alternating
+pairs above. The JSON scan uses `cmhi.16b`, two `cmeq.16b` and two `orr.16b`.
+On a hit, `neg`, `and`, `mul` and `lsr #56` locate a byte within its half.
+The return restores 40 bytes of frame space without reloading the byte.
+Using the lowerer from ef29317539, the object shrank from 79,118 to
+79,062 bytes. The executable stayed at
+99,928 bytes. Median peak footprint rose from 1,409,432 to 1,425,816 bytes.
+
+| Input | Median before (ms) | Median after (ms) | Time | Cycles | Instructions |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 100,000 records | 125.57 | 122.54 | −2.59% | −2.57% | −1.48% |
+| 8 bytes | 13.67 | 13.53 | −0.85% | −1.12% | −0.93% |
+| 16 bytes | 13.54 | 13.46 | −0.96% | −1.38% | −0.97% |
+| 24 bytes | 14.03 | 13.88 | −0.26% | −0.24% | −0.92% |
+| 256 bytes | 14.92 | 14.89 | +0.65% | −0.10% | −0.83% |
+| 1,000 bytes | 19.51 | 19.23 | −0.07% | −0.50% | −0.59% |
+
+The 100,000 records finished sooner in 22 pairs. The long repeated strings
+show little change. To isolate hits, repeat the 3,000,001 calls above with
+byte 34 at the chosen offset. Restore byte 65 after each call and check
+the sum using that offset in place of the length. Time fell 11.9–13.1%
+at offsets 0 and 7 of eight bytes and 8.2–9.0% at offsets 0, 7, 8 and 15
+of sixteen bytes. At offset 94 of 96 bytes it fell 4.2%.
+
+With the newer lowerer at 16890ad919, replaying the same two optimized
+modules for 25 more pairs gave 123.81 and 120.95 ms on 100,000 records.
+Paired time fell 2.13% (23 pairs faster), cycles 2.39% (all 25) and
+instructions 1.48%. The object grew from 79,030 to 79,038 bytes.
+Executable size and median peak footprint were unchanged at 99,928 and
+1,425,816 bytes. The 256-byte control took 1.57% longer with 0.14%
+fewer cycles. Short runs varied with host load.

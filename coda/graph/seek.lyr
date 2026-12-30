@@ -316,7 +316,7 @@ let is_less : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
       | _ when misses (n = if_not b last)  -> false
       | _ when misses (is_i32_literal b y) -> false
       | _ when 128 < word_of b y           -> false
-      | _                                  -> asks b h below x y
+      | _                                  -> asks b h last below x y
   )
 
 // Where a switch over a comparison leads if that does not hold, and if it does.
@@ -330,48 +330,51 @@ let is_same : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
     let y := cells.load b (d + 4);
     match if_not b last = n with
       | false -> false
-      | true  -> match is_byte b x with
-        | true  -> asks b h equal x y
-        | false -> match is_byte b y with
-          | true  -> asks b h equal y x
-          | false -> bounds b h x y
+      | true  -> match true with
+        | _ when is_operation b (stand.definition b x) 27 -> asks b h last equal x y
+        | _ when is_operation b (stand.definition b y) 27 -> asks b h last equal y x
+        | _                                               -> bounds b h x y
   )
 
-let is_byte : bytes -> u32 -> bool :=
-  | b v -> is_operation b (stand.definition b v) 27
+// A test has a steady operand. A word or vector can signal a match on
+// just its low byte, so only an exact byte literal can tell us where to exit.
+let asks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b h last kind x y -> match true with
+    | _ when misses (is_steady b h y) -> false
+    | _ when is_i32_literal b y -> match word_of b y < 256 with
+      | true  -> asks_about b x kind y (ahead.if_so b last)
+      | false -> asks_about b x kind y 0
+    | _                         -> asks_about b x kind y 0
 
-// The value for a test is the same in each turn.
-let asks : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b h kind x y -> match is_steady b h y with
-    | true  -> asks_about b x kind y
-    | false -> false
-
-// All tests ask about one byte.
-let asks_about : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b x kind y -> match cells.load b tested with
+// All tests ask about one byte. Until the writer fills the first test's
+// word, keep the common exit block there, or zero to retry in the old loop.
+let asks_about : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b x kind y exit -> match cells.load b tested with
     | 0 -> (
       let _ := cells.store b tested x;
+      let _ := cells.store b (tests + 4) exit;
       add_row b test_count tests kind y
     )
-    | _ when cells.load b tested = x -> add_row b test_count tests kind y
-    | _                              -> false
+    | previous when previous = x -> (
+      let _ := match cells.load b (tests + 4) = exit with
+        | true  -> 0
+        | false -> cells.store b (tests + 4) 0;
+      add_row b test_count tests kind y
+    )
+    | _                          -> false
 
 // A switch over the byte itself: no case may lead to block n, and the last edge has to.
 let passes_cases : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b v edge left n -> match left with
     | 1 -> cells.load b edge = n
-    | _ -> match is_case b v edge n with
+    | _ when cells.load b edge = n -> false
+    // Only the low half of the case label is kept. Retry on every hit.
+    | _ -> match asks_about b v numbered (cells.load b (edge - 4)) 0 with
       | false -> false
       | true  -> (
         let (following, rest) := code.next_edge b edge left;
         passes_cases b v following rest n
       )
-
-// The literal of a case stands in front of its edge. It becomes a test for that number.
-let is_case : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b v edge n -> match cells.load b edge = n with
-    | true  -> false
-    | false -> asks_about b v numbered (cells.load b (edge - 4))
 
 // Whether the tests ask about the byte that the loop reads, and all eight of a word are
 // in the memory if the first passes the limits. The loop could end at a byte before
