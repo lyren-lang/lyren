@@ -222,8 +222,11 @@ A prefix holding one integer can also serve several calls. For
 `let f := add x` followed by `f (f y)`, the binding holds the value of
 `x` once. Both calls pass that scalar directly. Preparation first checks
 the remaining steps within a budget of 128 tree visits. Every use must
-head a saturated call. A nested function, a use as a value, a pipe or an
-incomplete scan keeps the closure path. In `z |> (digits x y)`, for
+head a plain call. If it takes fewer inputs than remain, each newly
+held input must also be an integer. For example, `let f := digits 1`
+followed by `let g := f 2` stores 1 once and builds `g` from the declared
+function with both integers. A nested function, a use as a value, a pipe
+or an incomplete scan keeps the closure path. In `z |> (digits x y)`, for
 instance, `z` must run first.
 [Suite 75](../../tests/compiler/coda/next/partial_programs.txt) compares
 the unoptimized modules byte for byte and checks evaluation order.
