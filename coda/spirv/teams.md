@@ -317,9 +317,9 @@ Walk instruction lengths past each five-word header through its
 Validate both modules before using a trusted bundle.
 
 Integer trees use a u32 `OpSpecConstant` (ID 0, default n) for width when
-n ≥ 65,536. For 16,384 ≤ n < 65,536 they offer it for up to four rows.
-For five to eight rows in that range, offer it only when n mod 512 is
-1–128. Those trees already use a separate tail loop, so a live width
+n ≥ 65,536. For 12,288 ≤ n < 65,536 they offer it for up to four rows.
+For five to eight rows below 65,536, require n ≥ 16,384 and n mod 512
+in 1–128. Those trees already use a separate tail loop, so a live width
 keeps the full batches free of padding checks. Only the tuning host
 overrides the width for [two passes](../../lyren/std/shader/teams.md#split-wide-rows),
 each with a full tree.
@@ -331,10 +331,10 @@ The [integer tree](rows.md#medium-tree-sums) uses 512 words per batch
 if n mod 512 is 129–384. It can then read the tail before the loop.
 Other eligible short trees batch 256 words.
 Each lane adds every 64th word. Substitute zero for missing terms.
-A specialized tree for 16,384–32,767 words always emits a tail loop.
+A specialized tree for 12,288–32,767 words always emits a tail loop.
 It skips that loop for a live width divisible by 512. With a width of
-16,384 the first pass sums full chunks of 2,048. The second pass uses
-only the tail loop to sum eight partials per row.
+12,288 the first pass sums full chunks of 2,048. The second pass uses
+only the tail loop to sum six partials per row.
 
 Other batched sums take a tail of 1–128 words first to save checks in
 full batches. For 129–384 remaining words, the schedule depends on the

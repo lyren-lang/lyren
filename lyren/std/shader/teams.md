@@ -196,11 +196,11 @@ intended shape, separately from first-call latency.
 
 ### Split wide rows
 
-From 16,384 words per row the host looks for a
+From 12,288 words per row the host looks for a
 [width specialization](../../../coda/spirv/teams.md#subgroup-sums-and-device-search)
 with a matching default. Below 65,536 words the compiler offers it for
-up to four rows. For five to eight rows it also requires a remainder of
-1–128 words after full batches of 512.
+up to four rows. For five to eight rows it requires at least 16,384
+words per row and a remainder of 1–128 words after full batches of 512.
 CPU devices and bundles without the specialization keep the original search.
 The extra candidate uses two pipelines in one command buffer.
 
@@ -322,6 +322,27 @@ of ten pairs on M2 Max rose from 6.47 to 9.64 ms. At the forward
 cached rates it takes about 38 more calls to recover that cost.
 At 16,384 × 1 it rose from 4.82 to 7.63 ms for a cached saving of
 only 5 µs per call.
+
+For the 12,288 threshold, use a control at `81293832c1` and repeat the
+four-row comparison above with these widths.
+
+```text
+12289 12416 12417 12672 12799 13013 13312 13841 14337 14847 15360 16123
+```
+
+On the M2 Max the search chose split for 40 of 48 shapes in each order.
+Cached medians fell on 45 shapes forward and 37 in reverse. At 14,337 × 2
+they fell from 205.5 to 188.5 µs and from 219 to 206 µs. The first search
+with an open device took 7.76 and 14.03 ms over ten pairs. At the forward
+rates it takes about 370 more calls to recover the difference. At 14,337 × 4
+the cached median rose from 332.5 to 403 µs forward and fell from 211.5 to
+200 µs in reverse. SwiftShader skipped the split and 19 and 27 cached
+medians fell.
+
+Check the standalone tree separately with `DP sum` and `--sum`. Its M2 Max
+median fell on 39 and 26 of those shapes. In the initial sweep at 16,383 × 1,
+the extra tail loop raised the median from 199 to 209.5 µs and from 201.5
+to 213 µs. Use the measured cost for the intended rows.
 
 For five to eight rows, use a control at `6f3081ccd3`. Run the
 `--tuned` comparison ten times at 16,401 × 7, swapping the files
