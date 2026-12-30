@@ -70,7 +70,9 @@ Cubic computes (i − 2) + 1. At i = 1 the intermediate wraps and the
 result is zero. The guard rules out wrap of the net unit step. Reversing
 a subtraction, as in 1 − i, is a different recurrence.
 
-The zero arm must return or jump to a strict dominator of the header.
+Follow the arm selected by zero, including the default when zero has no
+explicit case. This arm must return or jump to a strict dominator of the
+header. Cases are in signed order, so negative labels can precede zero.
 Unrecognized guards, entries or steps give the block where inspection
 stopped. This filter does not enumerate irreducible cycles or indirect
 or mutual recursion. A line ending in `none` means no loop in this scope.
@@ -87,6 +89,11 @@ occurs in [balance](../../tests/compiler/coda/graph/modules/additive_sums.coda).
 Underflow counts down by two from one. The next outer value is 4294967295.
 The prefix ABBABBB already shows two turns on the second inner entry,
 exceeding the input. Both headers must stay unknown.
+
+Otherwise continues on one and exits through the default, like the inner
+loop of [pairs](../../tests/compiler/coda/graph/modules/chain_sums.coda).
+Sentinel stops at −1 or zero. In past_zero both −1 and the default exit,
+but zero takes a step to −1. A single turn exceeds its input of zero.
 
 The growing control distinguishes the two readings. Starting at (4, 1),
 three self tail calls reach (1, 4). Only this invocation enters ^3. It
@@ -203,6 +210,10 @@ printf 'AAAABBBBB\nreturn 4\n' | cmp - "$D/growing.out"
 grep -q '^ABBABBB' "$D/underflow.out"
 grep -x 'inconclusive fuel' "$D/underflow.out"
 
+{ echo '1000 past_zero 0'; cat "$D/controls.trace"; } |
+  "$D/evaluate" > "$D/past.out"
+printf 'AA\nreturn -1\n' | cmp - "$D/past.out"
+
 observe() {
   local module=$1 name=$2 n=$3 expected=$4
   shift 4
@@ -256,7 +267,9 @@ extra() {
 extra 16383 return
 for n in 0 1 7 255; do
   extra "$n" return
-  for f in climb commuted triangle; do observe controls "$f" "$n" return "$n"; done
+  for f in climb commuted triangle otherwise sentinel; do
+    observe controls "$f" "$n" return "$n"
+  done
   for f in update squares shifted; do observe gpu_auto "$f" "$n" return "$n"; done
   for f in total dependent; do observe gpu_auto "$f" "$n" return "$n" 1; done
   if (( n )); then end=trap; else end=return; fi
@@ -272,11 +285,13 @@ observe gpu_auto squares 16384 return 16384
 observe gpu_auto shifted 16383 return 16383
 observe gpu_auto shifted 16384 trap 16384
 observe gpu_control escape 4294967295 return 4294967295
+observe controls sentinel 4294967295 return 4294967295
+printf 'A\nreturn -1\n' | cmp - "$D/seen"
 
 fuel=1000
 max=4294967295
 extra "$max" "inconclusive fuel"
-for f in climb commuted triangle; do
+for f in climb commuted triangle otherwise; do
   observe controls "$f" "$max" "inconclusive fuel" "$max"
 done
 for f in update squares shifted; do observe gpu_auto "$f" "$max" "inconclusive fuel" "$max"; done
@@ -299,7 +314,7 @@ for args in 'still 1' 'wrap 4294967295' 'written 1' 'reset 1' 'stalled 1 1' \
 done
 ```
 
-On Darwin arm64, 124 paired observations completed with the expected
+On Darwin arm64, 133 paired observations completed with the expected
 return or trap and no underestimates. At 0, 1, 7 and 255 the outer counts
 equaled the input except for escape (0, 1, 1, 6) and trapping (0, 0, 6,
 254). For two the inner totals were 0, 1, 28 and 32640, consistent with
@@ -307,6 +322,7 @@ the sum from 1 through the input. For triangle they were 0, 0, 21 and
 32385, the sum of the indices below the input. The largest valid word index in one
 page is 16383. Update and squares completed 16384 turns. Shifted completed
 16383, then trapped on a request for one more. Escape took 30 turns at
-4294967295. The other 26 maximum-input comparisons checked prefixes only.
+4294967295. Sentinel returned immediately there. The other 27 maximum-input
+comparisons checked prefixes only.
 Both runs ran out of fuel, as did the seven negative probes. Fuel exhaustion
 does not establish divergence.
