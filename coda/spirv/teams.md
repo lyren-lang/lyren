@@ -265,8 +265,8 @@ within that chunk. Check each position against the actual width and
 substitute zero for missing words. In particular, specialization can
 give the second pass just 257 partial sums even when the original row
 has 131,584 words. Wrapping u32 addition is associative and has zero
-as its identity. Native floats and index-dependent offloads keep their
-original loop.
+as its identity. Native floats and countdowns keep their original loop.
+[Automatic folds](#automatic-folds) can also batch short expressions.
 
 To compare the single-pass trees, run the [split replay](../../lyren/std/shader/teams.md#split-wide-rows)
 with each compiler and compare the first duration column. On one M2 Max
@@ -517,3 +517,34 @@ the accumulator unbound so a second use refuses offload. Addition modulo
 Unknown control flow, potential traps, shifted stores, other effects and
 native float recurrences are refused. There is no implicit device choice,
 cost model or CPU fallback. The schedule alone makes no speed guarantee.
+
+### Automatic folds
+
+For at least 8,192 inputs, a fold batches eight contributions per lane
+when its verified loop body occupies at most 96 bytes before the terminator.
+This compiler limit caps code growth. Longer expressions keep the
+single-term path. Each lane visits positions 64 apart with a separate
+index and input for every term. Mask the whole contribution at each
+missing position. For example, `input[i] + i` can still contribute i if
+only the load returns zero.
+
+Use the [scan comparison](#wide-integer-scans) setup and an earlier
+compiler in `before`. The `--indexed` check expects the single row of
+[indexed_fold.coda](../../tests/compiler/coda/graph/modules/indexed_fold.coda).
+It computes the wrapping sum independently after every input change.
+
+```bash
+"$D/coda_asm" < tests/compiler/coda/graph/modules/indexed_fold.coda > "$D/index.cw"
+for n in 8191 8192 8193 8703 16383 65536 131073 262145 349525 524288 1048575 1048576; do
+  { echo "DP auto $n 1 1 indexed"; echo 'kernel indexed'; cat "$D/index.cw"; } > "$D/in"
+  "$before" < "$D/in" > "$D/old.rows"
+  "$D/compile_spirv" < "$D/in" > "$D/new.rows"
+  "$D/rows" --indexed "$D/old.rows" "$D/new.rows"
+done > "$D/indexed.csv"
+```
+
+In 32 alternating pairs including copies and completion, the median
+at 1,048,575 words went from 8,225.5 to 2,630 µs on an M2 Max via
+MoltenVK and from 2,290 to 1,242.5 µs on SwiftShader. At 1,048,576 it
+went from 3,163.5 to 2,592.5 µs and from 2,233.5 to 1,222 µs respectively.
+The M2 Max medians at 8,193 were close at 299 and 296.5 µs.

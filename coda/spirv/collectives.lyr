@@ -105,16 +105,16 @@ let scalar : bytes -> u32 -> u32 :=
       | true  -> add b (h + 1) i
       | false -> i;
     let batch := match op with
-      | _ when op = plan.reduction -> terms b
-      | _ when op = plan.subgroup  -> terms b
-      | _                          -> 1;
+      | _ when op = plan.reduction    -> terms b
+      | _ when op = plan.subgroup     -> terms b
+      | 8 when offload.compact_term b -> terms b
+      | _                             -> 1;
     let valid := less b x n;
     let at    := add b start x;
     let item  := match op with
-      | 8  -> select b valid (offload.term b 3 x (padded b 0 at valid)) zero
       | 9  -> select b valid (offload.term b 3 (sub b n x) 0) zero
       | 10 -> select b valid (offload.term b 3 (sub b n x) 0) zero
-      | _  -> stripe b n start x (padded b 0 at valid) batch;
+      | _  -> stripe b op n start x (padded b 0 at valid) valid batch;
     match op = plan.scan with
       | false -> (
         let initial := match looped with
@@ -150,21 +150,30 @@ let scalar : bytes -> u32 -> u32 :=
         )
   )
 
-// Unroll only plain integer sums. Keep the same lane for each column
+// Unroll short integer expressions. Keep the same lane for each column
 // and guard each load against the live width, including both split passes.
 let terms : bytes -> u32 :=
   | b -> match wide b with
     | true  -> 8
     | false -> 1
 
-let stripe : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b n start x item left -> match left with
-    | 1 -> item
-    | _ -> (
-      let next := add b x (lit b width);
-      let word := padded b 0 (add b start next) (less b next n);
-      add b item (stripe b n start next word (left - 1))
-    )
+// The expression can depend on the index or add a nonzero literal.
+// A padded input alone cannot suppress a missing contribution.
+let stripe : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b op n start x input valid left -> (
+    let item := match op with
+      | 8 -> select b valid (offload.term b 3 x input) zero
+      | _ -> input;
+    match left with
+      | 1 -> item
+      | _ -> (
+        let next := add b x (lit b width);
+        let pos  := add b start next;
+        let live := less b next n;
+        let word := padded b 0 pos live;
+        add b item (stripe b op n start next word live (left - 1))
+      )
+  )
 
 // Combine four adjacent runs per stage for one-word lanes. Keep the
 // longer register prefixes on the two-way tree to limit live values.

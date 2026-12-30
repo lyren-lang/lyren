@@ -99,7 +99,10 @@ static int choices(struct gpu_session *s, const struct variant *plans,
 
 // Compare a group per row with matching or lane-per-row dispatches.
 // Change a different word of every input row each round.
-static int compare_rows(char **paths, int sum) {
+enum operation { scan_rows, sum_rows, indexed_fold };
+
+static int compare_rows(char **paths, enum operation op) {
+  int sum = op != scan_rows;
   static uint32_t code[2][tune_words], source[max_count];
   uint32_t header[2][16];
   size_t length[2];
@@ -123,6 +126,7 @@ static int compare_rows(char **paths, int sum) {
       h[5] != 1 || !words || words > max_count || words % rows ||
       h[9] != results || h[12] != 1 || h[13] != 2) return 2;
 
+  if (op == indexed_fold && rows != 1) return 2;
   struct gpu_session gpu = {0};
   struct binding b[] = {{input, words}, {output, results}};
   uint32_t width = words / rows;
@@ -135,6 +139,7 @@ static int compare_rows(char **paths, int sum) {
       uint32_t total = 0;
       for (uint32_t i = start; i < start + width; ++i) {
         total += source[i];
+        if (op == indexed_fold) total += i;
         if (!sum) reference[i] = total;
       }
       if (sum) reference[j] = total;
@@ -163,8 +168,11 @@ static int compare_rows(char **paths, int sum) {
 }
 
 int main(int argc, char **argv) {
-  if (argc == 4 && !strcmp(argv[1], "--sum")) return compare_rows(argv + 2, 1);
-  if (argc == 3) return compare_rows(argv + 1, 0);
+  if (argc == 4 && !strcmp(argv[1], "--indexed"))
+    return compare_rows(argv + 2, indexed_fold);
+  if (argc == 4 && !strcmp(argv[1], "--sum"))
+    return compare_rows(argv + 2, sum_rows);
+  if (argc == 3) return compare_rows(argv + 1, scan_rows);
   if (argc != 2) return 2;
   FILE *f = fopen(argv[1], "rb");
   if (!f) return 2;
