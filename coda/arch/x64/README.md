@@ -275,3 +275,45 @@ Variant lists: [x64_linux.files](../../targets/x64_linux.files), [x64_windows.fi
 | [linux.lyr](linux.lyr), [copies.lyr](copies.lyr), [workers.lyr](workers.lyr), [linked.lyr](linked.lyr) | Linux header/faults, [workers](#workers), C-linked startup/calls |
 | [bridges.lyr](bridges.lyr), [services.lyr](services.lyr), [crossing.lyr](crossing.lyr), [start_data.lyr](start_data.lyr) | [Import](../../system/README.md#imports)/[C](../../system/README.md#functions-of-c) bridges, process services, [start data](../../system/README.md#start-data) copy |
 | [windows.lyr](windows.lyr), [exceptions.lyr](exceptions.lyr), [win64.lyr](win64.lyr) | [Windows](#windows) startup/I/O, fault handler, Win64 call bridge |
+| [bank.lyr](bank.lyr) | Which registers there are, and what each is for |
+| [forms.lyr](forms.lyr) | Operations that a power of two turns into another one |
+| [encoder.lyr](encoder.lyr) | The instructions as bytes |
+| [quotients.lyr](quotients.lyr) | Quotients of a word and a literal without a division |
+| [products.lyr](products.lyr) | Live tracking for rax/rcx/rdx and fused 64-bit `mul`/`mul_high_u` |
+| [branches.lyr](branches.lyr) | Branches, and how one gets its distance |
+| [layout.lyr](layout.lyr) | How a program divides its memory |
+| [debts.lyr](debts.lyr) | Units that the code has not paid yet |
+| [rooms.lyr](rooms.lyr) | Room that the code has not subtracted yet |
+| [frame.lyr](frame.lyr) | The part of the stack that a function uses |
+| [values.lyr](values.lyr) | Where an instruction finds its operands |
+| [behind.lyr](behind.lyr) | [Numbers](#large-literals) and repairs of NaNs behind the code of a function |
+| [early.lyr](early.lyr) | Non-zero float literals of call-free loops that `flt`/`fle` read in a register |
+| [zeros.lyr](zeros.lyr) | Operations that read a word where a longer one is asked for |
+| [distances.lyr](distances.lyr), [scales.lyr](scales.lyr) | Accesses that add a literal to their [address](#distances), [scaled sums](#scaled-sums) and rotations |
+| [covers.lyr](covers.lyr) | Checks that an [access](#checks-that-an-access-makes) makes as well |
+| [cpu.lyr](cpu.lyr) | Which [features](#avx2) the processor has |
+| [joins.lyr](joins.lyr), [vex.lyr](vex.lyr) | Two vectors in one register, and the instructions of AVX |
+| [moves.lyr](moves.lyr) | Moves that happen at once |
+| [compute.lyr](compute.lyr) | Operations and comparisons |
+| [wides.lyr](wides.lyr) | Where an instruction finds a float or a vector, and how one gets the NaN of Coda |
+| [packed.lyr](packed.lyr) | The instructions of SSE2 on vectors |
+| [floats.lyr](floats.lyr) | Operations on floats |
+| [vectors.lyr](vectors.lyr), [shuffles.lyr](shuffles.lyr) | Those on vectors |
+| [references.lyr](references.lyr) | The address of a function, and where a call through one finds it |
+| [atomics.lyr](atomics.lyr) | [Atomic forms](#atomic-forms) |
+| [actions.lyr](actions.lyr) | Memory, streams, checks and charges |
+| [streaks.lyr](streaks.lyr) | Several bytes in a row: which instructions belong together, and which of them are left out |
+| [bursts.lyr](bursts.lyr) | The code for them |
+| [lower.lyr](lower.lyr) | The functions: their blocks, calls and edges |
+| [handover.lyr](handover.lyr) | The values that a call or a return passes, and those that a function takes |
+| [ranges.lyr](ranges.lyr) | The routines that copy and fill a range of the memory |
+| [streams.lyr](streams.lyr) | The buffers for input and output, and what sends bytes and stops. As long as the buffer has a next byte or room for one, no call is needed, see [actions.lyr](actions.lyr) |
+| [linux.lyr](linux.lyr) | What Linux has to know about the processor, and the handler for faults |
+| [copies.lyr](copies.lyr), [workers.lyr](workers.lyr) | The numbers of [workers](#workers), what they change for the code around them, and their routines |
+| [bridges.lyr](bridges.lyr), [services.lyr](services.lyr) | How a program calls an [import](../../system/README.md#imports), and what a service of the process does |
+| [crossing.lyr](crossing.lyr), [start_data.lyr](start_data.lyr) | What the bridges to any foreign function share, and the copy of the [start data](../../system/README.md#start-data) |
+| [windows.lyr](windows.lyr), [exceptions.lyr](exceptions.lyr), [win64.lyr](win64.lyr) | What [Windows](#windows) has to know about the processor, the handler for faults, and the call of a function there |
+| [linked.lyr](linked.lyr) | How a program that a linker completes starts, calls a [function of C](../../system/README.md#functions-of-c) and ends |
+
+[Suite 69](../../../tests/compiler/coda/linux/README.md) starts such programs and
+compares them with the interpreter.

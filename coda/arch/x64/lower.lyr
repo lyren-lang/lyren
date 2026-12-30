@@ -46,15 +46,13 @@ let env.package.machine.sizes
 
 let env.package.machine.order
 
-let env.package.machine.passing
-
-let env.package.machine.seats
-
 let env.package.arch.encoder
 
 let env.package.arch.branches
 
 let env.package.machine.jumps
+
+let env.package.arch.handover
 
 let env.package.machine.carried
 
@@ -182,7 +180,7 @@ let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
     let _     := behind.begin b;
     let next  := jumps.start_function b (cells.load b at) count (filled b to)
       |> frame.enter b room
-      |> arrive b 0 (cells.load b list);
+      |> handover.arrive b 0 (cells.load b list);
     let end := blocks b room reached 0 next |> debts.close b |> behind.close b;
     let _   := encoder.set_coding b 0;
     end
@@ -195,84 +193,6 @@ let filled : bytes -> u32 -> u32 :=
     | 0 -> to
     | 27 when 0 < get (b, places.spends) -> debts.way_out b to |> filled b
     | _                                  -> encoder.byte b 204 to |> filled b
-
-// Take values that a call or a return passes. Those without a register come
-// last, since their spots can be registers that others leave first.
-let arrive : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b v count to -> (
-    let _ := order.begin b;
-    let _ := arrive_from b v (v + count) passing.nothing;
-    moves.settle b to |> take_over b v (v + count) passing.nothing
-  )
-
-let arrive_from : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b v stop taken -> match v with
-    | _ when v = stop -> 0
-    | _ -> (
-      let (from, more) := passing.of_value b v taken;
-      let _ := match from with
-        | passing.in_spot   spot -> tables.spot b v |> order.add b spot v
-        | passing.in_memory _    -> 0;
-      arrive_from b (v + 1) stop more
-    )
-
-let take_over : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b v stop taken to -> match v with
-    | _ when v = stop -> to
-    | _ -> (
-      let (from, more) := passing.of_value b v taken;
-      let next := match from with
-        | passing.in_spot   _ -> to
-        | passing.in_memory n -> take_one b v n to;
-      take_over b (v + 1) stop more next
-    )
-
-let take_one : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b v n to -> match tables.spot b v with
-    | 0 -> to
-    | _ -> match marks.kind b v |> seats.is_wide with
-      | true  -> wides.take_over b v n to
-      | false -> (
-        let d := values.target b v;
-        encoder.load b 1 d (frame.passed n) to |> values.keep b v d
-      )
-
-// Pass the values of a list. Those without a register go first, while all
-// values are still in their spots. The upper halves of registers have to be clear behind it.
-let pass : bytes -> u32 -> u32 -> u32 :=
-  | b list to -> (
-    let stop := code.after_list b list;
-    let _    := order.begin b;
-    let next := wides.before_all b (list + 2) stop to
-      |> pass_from b (list + 2) stop passing.nothing;
-    let done := moves.settle b next;
-    match pairs.are_there b with
-      | false -> done
-      | true  -> encoder.clear_upper b done
-  )
-
-let pass_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b at stop taken to -> match at with
-    | _ when at = stop -> to
-    | _ -> (
-      let v := cells.load b at;
-      let (place, more) := passing.of_value b v taken;
-      let next := match place with
-        | passing.in_spot spot -> (
-          let _ := order.add b (tables.spot b v) v spot;
-          to
-        )
-        | passing.in_memory n  -> pass_one b v n to;
-      pass_from b (at + 2) stop more next
-    )
-
-let pass_one : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b v n to -> match marks.kind b v |> seats.is_wide with
-    | true  -> wides.hand_over b v n to
-    | false -> (
-      let (x, next) := values.in_register b v bank.spare to;
-      encoder.store b 1 x (frame.passed n) next
-    )
 
 let blocks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b room reached k to -> match k with
@@ -335,10 +255,10 @@ let call : bytes -> u32 -> u32 -> u32 -> u32 :=
     let f    := cells.load b (at + 2);
     let next := debts.settle b 0 to
       |> rooms.settle b
-      |> pass b (at + 4)
+      |> handover.pass b (at + 4)
       |> jumps.to_function b branches.call f;
     let _ := debts.came_back b f;
-    arrive b v (code.defined b at) next
+    handover.arrive b v (code.defined b at) next
   )
 
 // Every function with a reference to it leaves no debt, see debts.lyr.
@@ -346,7 +266,9 @@ let call_through : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at v to -> (
     let ready := debts.settle b 0 to |> rooms.settle b;
     let (place, next) := references.for_call b at ready;
-    pass b (at + 6) next |> encoder.call_at b place |> arrive b v (code.defined b at)
+    handover.pass b (at + 6) next
+      |> encoder.call_at b place
+      |> handover.arrive b v (code.defined b at)
   )
 
 // The block that the code of the next one follows is known, so a jump to
@@ -356,7 +278,7 @@ let ending : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | words.return   ->
       debts.settle b (cells.load b places.at_function |> debts.left_by b) to
         |> rooms.settle b
-        |> pass b (at + 2)
+        |> handover.pass b (at + 2)
         |> frame.leave b room
         |> encoder.return b
     | words.jump     -> last_edge b follower (at + 2) to
@@ -370,14 +292,14 @@ let ending : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | words.tail     ->
       debts.settle b 0 to
         |> rooms.settle b
-        |> pass b (at + 4)
+        |> handover.pass b (at + 4)
         |> frame.leave b room
         |> jumps.to_function b branches.jump (cells.load b (at + 2))
     | words.trap     -> debts.trap b branches.jump to
     | words.tail_ref -> (
       let ready := debts.settle b 0 to |> rooms.settle b;
       let (place, next) := references.for_jump b at ready;
-      pass b (at + 6) next |> frame.leave b room |> encoder.jump_at b place
+      handover.pass b (at + 6) next |> frame.leave b room |> encoder.jump_at b place
     )
     | words.endless  -> to
 
