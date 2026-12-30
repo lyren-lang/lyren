@@ -262,10 +262,12 @@ The checker must reject the claim on its last line.
   functor are explicit. If each use has to find them, the checker compares whole
   categories. A lemma about a left adjoint then takes 19,000 records for this alone, and
   2,000 with written levels.
-- **Adjunctions.** The proofs of free_objects.lyr were the first part of
-  adjunctions.lyr. Each part checks in a tenth of a second, but in one file the checker
-  ran out of fuel at the last declaration
+- **Adjunctions.** Checking the proofs of free_objects.lyr and adjunctions.lyr
+  together used to exhaust the checker at the last declaration
   ([#8637](https://github.com/ubugeeei-prod/lyren/issues/8637)).
+  [Suite 92](../../compiler/evidence/theorems.lyr) checks and exports them
+  together through `free_at`, which computes the free object of the composite
+  by applying the two left adjoints in turn.
 - **Algebras.** In algebras.lyr an initial algebra has exactly one arrow that keeps the
   maps to each algebra, where Mathlib asks for an initial object in the category of
   algebras. The functor `endo` has its laws in a sum, as a category has. A type that

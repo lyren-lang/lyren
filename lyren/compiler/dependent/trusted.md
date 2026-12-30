@@ -76,6 +76,20 @@ In `f a b c`, [calls.lyr](calls.lyr) chains nested-lambda applications into a pr
 
 A prefix heads only a call record (`32`). [Replay](kernel_calls.lyr) walks prefixes from the first argument, checks each against its instantiated domain, substitutes one by one, and checks the final reduction by conversion even if discarded ([suite 20](../../../tests/compiler/evidence/mutations.md)).
 
+## Dependent projections
+
+For `p : (a : type 0, b : type 0, a, b)`, the type of `p.1.1.0` is `p.0`.
+[Projection checking](projections.lyr) keeps the selected type and the
+bindings for the first components. Each second projection adds the first
+component of that same pair through [`bind_argument`](kernel_calls.lyr).
+Open the selected type at the end, or earlier if substitution may expose
+a pair. This avoids rebuilding the rest of the record at each step.
+
+The kernel derives the base in its own scope and checks every selector.
+Only neutral lookup can start from a local entry and return no type on a
+miss. [Cases 230–233](../../../tests/compiler/evidence/mutations.md) change
+an inner selector, project from a non-pair or select the wrong dependency.
+
 ## Source demand
 
 [uses.lyr](uses.lyr) marks byte 2 of each clause input (`19`) as `1` (written usage) or `4` ([unannotated](#inferred-erasure)) before checking the body (levels and theorem outlines unmarked).

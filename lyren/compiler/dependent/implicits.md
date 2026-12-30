@@ -100,8 +100,8 @@ the same entry (105) can hold its prefix (92) in place of the application.
 For example, in `take u32 1 2` with `take := | (a : type 0) (x y : a) -> x`,
 both domains open to `u32`. The original lambdas still refer to `a`.
 
-Only a plain explicit term input can take this path. The next body must
-be a lambda and the argument must leave it in place. An argument that is
+A plain explicit term or level input can take this path. The next body
+must be a lambda and the argument must leave it in place. An argument that is
 itself a lambda can expose another call, so finish the prefix first. A
 method of a nested induction keeps its own rule. The final call record
 always has the full result type. Replay uses the original lambdas and

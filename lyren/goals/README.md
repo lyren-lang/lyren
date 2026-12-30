@@ -129,7 +129,7 @@ build coda/graph/compile_main.lyr "$work/compile"
 bash .x/join.sh "$dependent"/{dialect,arena,syntax,terms,faces,substitution}.lyr \
   "$dependent"/{arithmetic,monomials,factor_keys,products,composition,transport,glue,rows,kernel}.lyr \
   "$dependent"/{kernel_paths,kernel_sums,higher,kernel_glue}.lyr \
-  "$dependent"/{kernel_{ends,uses,calls},calls,uses}.lyr \
+  "$dependent"/{kernel_{ends,uses,calls},projections,calls,uses}.lyr \
   "$dependent"/{numbers,paths,univalence,modules,pairs,sums}.lyr \
   "$dependent"/{nested{,_maps,_inductions},groups,written_rows,check}.lyr \
   "$dependent"/{solutions,evidence,implicits,signatures,declarations}.lyr \

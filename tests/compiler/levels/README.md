@@ -149,7 +149,8 @@ request byte.
 bash .x/join.sh lyren/compiler/dependent/{dialect,arena,syntax,terms,faces}.lyr \
   lyren/compiler/dependent/{substitution,arithmetic,monomials,factor_keys,products,composition}.lyr \
   lyren/compiler/dependent/{transport,glue,rows,kernel{,_paths,_sums},higher}.lyr \
-  lyren/compiler/dependent/{kernel_{glue,ends,uses,calls},calls,uses,numbers,paths}.lyr \
+  lyren/compiler/dependent/{kernel_{glue,ends,uses,calls},projections}.lyr \
+  lyren/compiler/dependent/{calls,uses,numbers,paths}.lyr \
   lyren/compiler/dependent/{univalence,modules,pairs,sums}.lyr \
   lyren/compiler/dependent/{nested{,_maps,_inductions},groups,written_rows,check}.lyr \
   lyren/compiler/dependent/{solutions,evidence,implicits}.lyr \
