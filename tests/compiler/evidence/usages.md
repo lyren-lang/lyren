@@ -339,11 +339,14 @@ Even with 256 declarations the checker now locates the difference at
 input 1,029. Replacing `@ q` with `@ i` on just that last input checks
 and exports successfully.
 
-[The long prefix test](library.lyr) gives each side 32 usage parameters
+[The long prefix test](library.lyr) gives each side 32 or 128 usage parameters
 before the type parameter and 1,025 marked inputs. Substitution must
 reach the body of the right type within the usual call depth limit.
 Changing the last mark from the first parameter to the third now gives
 `E38@816 At input 1058, expected @ i (input 3), found @ q (input 1).`
+With 96 more unused parameters the same difference is at input 1,154
+and the diagnostic starts at byte 1,636. The two binding positions stay
+the same in both cases.
 
 ### Nested function types
 

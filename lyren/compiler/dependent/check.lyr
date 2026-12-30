@@ -361,21 +361,22 @@ let quantified : bytes -> u32 -> u32 -> u32 :=
   )
 
 // The binders of a clause or a quantifier from term on. head is the first one. A
-// clause passes over each implicit input that it does not bind.
+// clause passes over each implicit input that it does not bind. Pass
+// the pending leave to each binder so the walk keeps no dispatch frame.
 let {super} telescope :
   bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> u32 -> u32 :=
   | b head env term prefix previous cached expected -> (
-    let depth := arena.enter b;
+    let _ := arena.enter b;
 
     // At a binder the goal is the function type still expected from it
     // on, as before an introduction. Without a signature there is none.
-    let _      := probe b env term expected;
-    let result := match tag_of b expected with
-      | 36 when second b term = 0 -> paths.by_points b head env term expected
+    let _ := probe b env term expected;
+    match tag_of b expected with
+      | 36 when second b term = 0 ->
+        arena.leave b (paths.by_points b head env term expected)
       | _ when unbound_implicit b term expected ->
         passed b head env term prefix previous cached expected
-      | _ -> bound b head env term prefix previous cached expected;
-    arena.leave b result
+      | _ -> bound b head env term prefix previous cached expected
   )
 
 // An implicit input that a clause does not bind comes from the expected type,
@@ -402,7 +403,8 @@ let passed : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> u32 -> u32 :=
       | true  -> 0
       | false -> reject_at b 49 (first b term);
     let lambda := node b 12 0 key domain (first b body);
-    typed b lambda (node b (tag_of b expected) 0 key domain (second b body))
+    let ty     := node b (tag_of b expected) 0 key domain (second b body);
+    arena.leave b (typed b lambda ty)
   )
 
 // Adjacent grouped parameters reuse the original checked domain even if
@@ -459,7 +461,20 @@ let bound : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> u32 -> u32 :=
         substitution.instance b expected value
       | 17 when schema -> substitution.instance b expected value
       | _              -> 0;
-    let outer := match inner = env with
+    bound_body b head env term (input, entry, schema) (key, local, usage)
+      inner (expected, target)
+  )
+
+// The frame waiting for the body needs the new domain cache and
+// binding. Release the previous cache and the work of checking the input.
+let bound_body : bytes -> u32 -> u32 -> u32 -> (u32, u32, bool) ->
+  (u32, u32, u32) -> u32 -> (u32, u32) -> u32 :=
+  | b head env term (input, entry, schema) (key, local, usage) inner
+    (expected, target) -> (
+    let kind   := tag_of b term;
+    let tail   := third b term;
+    let domain := first b entry;
+    let outer  := match inner = env with
       | true  -> 1
       | false -> uses.begin_input b local;
     let failed := arena.failed b;
@@ -480,7 +495,7 @@ let bound : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> u32 -> u32 :=
     let met := match kind with
       | 12 when arena.load32 b (arena.outline b) = 1        -> 0
       | 12 when uses.met b inner usage local (first b body) -> 0
-      | 12 -> reject_at b 49 id
+      | 12 -> reject_at b 49 (first b term)
       | _  -> 0;
 
     // An unannotated input that the body never demands at runtime is
@@ -510,7 +525,7 @@ let bound : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> u32 -> u32 :=
         let right := terms.sort b body  (at_pos b tail);
         universe b (terms.maximum b left right)
       );
-    typed b result ty
+    arena.leave b (typed b result ty)
   )
 
 let blame_domain : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
