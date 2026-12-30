@@ -206,3 +206,45 @@ The host was busy. Elapsed time fell in 16 pairs, cycles and instructions
 in all 25. Keep the timing outliers. Counters and footprint come from
 `/usr/bin/time -l`. The [slice tests](../../../tests/next/text/utf8/windows.lyr)
 check short tails, malformed bytes and the first error after a full block.
+
+### Single-byte searches in directory listings
+
+A single byte can match at the very end of a slice. The [text
+library](../../../lyren/std/next/text.lyr) uses that one bound in
+`seek_byte` for a cut, the next field and a one-byte count. Longer
+needles keep their own last possible starting position. On AArch64
+the loop still uses a guarded vector load and `cmeq.16b`.
+
+Compare fffb54627d and this change with the same Full driver built at
+808a2ea926 on Apple M2 Max. Use `git ls-tree --name-only -rz 6534ca267a`
+for 22,031 paths in order. For names take the bytes after the last slash
+in each path. Build each probe with `lyr build --dialect full`.
+
+- For `cut_ascii`, use one item per line, repeat the input 50 times,
+  read with `scan.line` and cut at the first dot or slash. Check the
+  number of lines, the number of hits and the sum of prefix lengths,
+  using the whole length on a miss.
+- For `split_ascii` and `count`, read the NUL-terminated items once with
+  `gather_input` and decode them with `str.from_utf8`. Repeat the scan
+  100 times. Check the number of fields including the terminal empty one
+  and the sum of their byte lengths, or the counts of NUL and slash.
+
+Run two warmup pairs and 25 measured pairs alternating the first program.
+Include launch and input. Times are process medians in milliseconds.
+Changes are medians of paired percentages. Counters use `/usr/bin/time -l`.
+
+| Operation | Input | Before | After | Time | Cycles | Instructions |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Cut at dot | Names | 36.81 | 33.34 | −10.1% | −11.1% | −10.8% |
+| Cut at dot | Paths | 47.80 | 43.63 | −8.7% | −9.4% | −9.8% |
+| Cut at slash | Names | 42.54 | 38.11 | −10.3% | −11.3% | −13.3% |
+| Cut at slash | Paths | 39.38 | 38.95 | −1.3% | −1.7% | −6.0% |
+| Split at NUL | Names | 38.78 | 37.15 | −4.2% | −4.7% | −20.0% |
+| Split at NUL | Paths | 42.77 | 40.55 | −5.2% | −5.6% | −18.6% |
+| Count both | Names | 40.97 | 38.97 | −4.9% | −5.3% | −25.6% |
+| Count both | Paths | 143.93 | 138.60 | −3.7% | −3.9% | −29.5% |
+
+All executables occupied 33,896 bytes. Median peak footprint grew by
+16,384 bytes for split and count, fell by that much for the dot cut and
+stayed unchanged for the slash cut. The [ASCII tests](../../../tests/next/text/search/ascii.lyr)
+cover the last byte, NULs, empty fields and multibyte input.
