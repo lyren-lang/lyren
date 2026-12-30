@@ -51,12 +51,18 @@ self tail call as an edge to the entry. Inspect every incoming argument
 including multiple transfers from the same block. For the first i32
 parameter the supported rules are:
 
-- Start at zero, test unsigned `i < input`, advance by one. Even at the
+- Start at zero, test unsigned `i < limit`, advance by one. Even at the
   largest limit the last addition is from at most 4294967294.
-- Start at an input or a bounded outer countdown. Test zero before taking
+- Start at a bounded value. Test zero before taking
   a back edge. Subtract one, optionally dividing that result by two as in
   escape. At zero, count and swap still compute a wrapped subtraction
   but never carry it around the loop.
+
+The limit or starting value can be an input or a previously checked
+outer counter. Its header dominates the use. Publish the fact only after
+checking all incoming edges. A countdown never increases. An ascending
+counter starts at zero and each step from i < limit gives i + 1 <= limit.
+Thus even the final value is bounded by the same input.
 
 The step can use up to two additions or subtractions of i32 constants.
 Check the net change modulo 2³². For example, sum and fixed add −1.
@@ -75,6 +81,12 @@ reloaded limit incremented in the body, and a second latch that repeats
 one. Backwards alternates between 2 and 4294967295. Cancel subtracts
 one and adds it back. The positive control second counts to the second
 input. Climb subtracts −1 and commuted adds −1 on the left.
+
+Triangle counts up to the outer index at each inner entry. This pattern also
+occurs in [balance](../../tests/compiler/coda/graph/modules/additive_sums.coda).
+Underflow counts down by two from one. The next outer value is 4294967295.
+The prefix ABBABBB already shows two turns on the second inner entry,
+exceeding the input. Both headers must stay unknown.
 
 The growing control distinguishes the two readings. Starting at (4, 1),
 three self tail calls reach (1, 4). Only this invocation enters ^3. It
@@ -167,9 +179,11 @@ for module in gpu_auto gpu_control gpu_loops controls total_gpu sum polynomials 
       tail = /@(dependent|total|total_gpu|trapping|stalled|fourth|fixed|fifth|sixth|product)\(/
       if (module == "polynomials" && /@squares\(/) tail = 1
       nested = /@two\(/
+      inner = /@(triangle|underflow)\(/
     }
     { print }
     tail && /^  \^0:/ || !tail && /^  \^1[(]/ { print "    write 65:i32" }
+    inner && /^  \^2[(]/ { print "    write 66:i32" }
     nested && /^  \^3[(]/ { print "    write 66:i32" }
   ' "$source" | "$D/coda_asm" > "$D/$module.trace"
 done
@@ -184,6 +198,11 @@ awk '
   "$D/evaluate" > "$D/growing.out"
 printf 'AAAABBBBB\nreturn 4\n' | cmp - "$D/growing.out"
 
+{ echo '1000 underflow 1'; cat "$D/controls.trace"; } |
+  "$D/evaluate" > "$D/underflow.out"
+grep -q '^ABBABBB' "$D/underflow.out"
+grep -x 'inconclusive fuel' "$D/underflow.out"
+
 observe() {
   local module=$1 name=$2 n=$3 expected=$4
   shift 4
@@ -194,6 +213,7 @@ observe() {
     squares) if [[ $module == polynomials ]]; then line="@$name ^0 <= $bound"; fi ;;
     total|total_gpu|dependent|trapping|fourth|fixed|fifth|sixth|product)
       line="@$name ^0 <= $bound" ;;
+    triangle) line="$line ^2 <= $bound" ;;
     two) line="$line ^3 <= $bound" ;;
   esac
   "$D/trips" < "$D/$module.cw" | grep -Fx "$line" > /dev/null
@@ -210,9 +230,11 @@ observe() {
       for (i = 2; i <= outer + 2; i++) {
         inner = length(visits[i]) - 1
         if (inner > n) exit 1
+        if (name == "triangle" && n <= 255 && i <= outer + 1 && inner != i - 2) exit 1
         if (inner >= 0) total += inner
       }
       if (name == "two" && n <= 255 && total != n * (n + 1) / 2) exit 1
+      if (name == "triangle" && n <= 255 && total != n * (n - 1) / 2) exit 1
       print name, n, outer, total + 0
     }
   ' "$D/seen"
@@ -234,7 +256,7 @@ extra() {
 extra 16383 return
 for n in 0 1 7 255; do
   extra "$n" return
-  for f in climb commuted; do observe controls "$f" "$n" return "$n"; done
+  for f in climb commuted triangle; do observe controls "$f" "$n" return "$n"; done
   for f in update squares shifted; do observe gpu_auto "$f" "$n" return "$n"; done
   for f in total dependent; do observe gpu_auto "$f" "$n" return "$n" 1; done
   if (( n )); then end=trap; else end=return; fi
@@ -254,7 +276,9 @@ observe gpu_control escape 4294967295 return 4294967295
 fuel=1000
 max=4294967295
 extra "$max" "inconclusive fuel"
-for f in climb commuted; do observe controls "$f" "$max" "inconclusive fuel" "$max"; done
+for f in climb commuted triangle; do
+  observe controls "$f" "$max" "inconclusive fuel" "$max"
+done
 for f in update squares shifted; do observe gpu_auto "$f" "$max" "inconclusive fuel" "$max"; done
 for f in total dependent trapping; do
   observe gpu_auto "$f" "$max" "inconclusive fuel" "$max" 1
@@ -275,13 +299,14 @@ for args in 'still 1' 'wrap 4294967295' 'written 1' 'reset 1' 'stalled 1 1' \
 done
 ```
 
-On Darwin arm64, 120 paired observations completed with the expected
+On Darwin arm64, 124 paired observations completed with the expected
 return or trap and no underestimates. At 0, 1, 7 and 255 the outer counts
 equaled the input except for escape (0, 1, 1, 6) and trapping (0, 0, 6,
 254). For two the inner totals were 0, 1, 28 and 32640, consistent with
-the sum from 1 through the input. The largest valid word index in one
+the sum from 1 through the input. For triangle they were 0, 0, 21 and
+32385, the sum of the indices below the input. The largest valid word index in one
 page is 16383. Update and squares completed 16384 turns. Shifted completed
 16383, then trapped on a request for one more. Escape took 30 turns at
-4294967295. The other 25 maximum-input comparisons checked prefixes only.
+4294967295. The other 26 maximum-input comparisons checked prefixes only.
 Both runs ran out of fuel, as did the seven negative probes. Fuel exhaustion
 does not establish divergence.
