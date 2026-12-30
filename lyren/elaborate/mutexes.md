@@ -179,6 +179,9 @@ whoever has one could write any two numbers.
   a wait, including a call to `mutex.lock`. A new acquisition after
   `drop g` is allowed. For other suspensions the checker is conservative
   about unnamed results. Keep the guard in a helper and await in its caller.
+  A call through a letter may wait, so it is refused under a guard. It passes if the
+  row of that function keeps the wait out, as in
+  [`(u32 -> u32 / (¬async, e))`](../.x/tests/effects/rows/excluded.lyr).
 
 A shared loan of a mutex goes to another task if its contents may.
 The [native generator](../generate/counts.md#shared-mutexes) can share

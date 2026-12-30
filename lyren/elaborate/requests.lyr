@@ -261,7 +261,7 @@ let stand_beside : bytes -> u32 -> u32 -> u32 :=
         | true  -> note_letters e 0 given
         | false -> 0;
       let _ := match holds_letter e word with
-        | true  -> pair_letters e (names_of word) (names_of word)
+        | true  -> pair_letters e (names_of word) word
         | false -> 0;
       word
     )
@@ -283,40 +283,55 @@ let hides_failure : bytes -> u32 -> u32 -> bool :=
     )
 
 let pair_letters : bytes -> u32 -> u32 -> u32 :=
-  | e names all -> match names with
+  | e names word -> match names with
     | 0 -> 0
     | _ -> (
       let name := first_name e names;
       let _    := match is_row name with
-        | true  -> pair_entries e (binder_of e name) all
+        | true  -> pair_entries e (binder_of e name) (names_of word)
+          + pair_async e (binder_of e name) word
         | false -> 0;
-      pair_letters e (later_names e names) all
+      pair_letters e (later_names e names) word
     )
 
-// An annotation in a body may add an entry that the signature lacks. A use that was
-// checked before, through a recursive call, knew nothing of it, so that is unsupported.
+let pair_async : bytes -> u32 -> u32 -> u32 :=
+  | e letter word -> match row_has word effect_async with
+    | true  -> keep_apart e letter effect_async
+    | false -> 0
+
 let pair_entries : bytes -> u32 -> u32 -> u32 :=
   | e letter names -> match names with
     | 0 -> 0
     | _ -> (
-      let name  := plain_entry e (first_name e names);
-      let count := load_word e beside_count;
-      let out   := match is_payload name with
+      let name := plain_entry e (first_name e names);
+      let out  := match is_payload name with
         | true  -> loan_free e (named_payload name)
         | false -> told_effect name = effect_asks;
-      let _ := match true with
-        | _ when opposite out                 -> 0
-        | _ when stands_apart e letter name 0 -> 0
-        | _ when 0 < type_effects e (letter * 16) ->
-          unsupported e missing_effect_set nowhere
-        | _ when count = beside_limit -> unsupported e missing_effect_set nowhere
-        | _ -> (
-          let _ := store_word e (beside_rows + count * 8) letter;
-          let _ := store_word e (beside_rows + count * 8 + 4) name;
-          store_word e beside_count (count + 1)
-        );
+      let _ := match out with
+        | true  -> keep_apart e letter name
+        | false -> 0;
       pair_entries e letter (later_names e names)
     )
+
+// The entry is a name or, for one that names tell nothing of, the mask of the effect:
+// effect_async, or effect_asks for each operation whose clause may wait, see
+// excluded.lyr. An annotation in a body may add an entry that the signature lacks. A
+// use that was checked before, through a recursive call, knew nothing of it, so that is
+// unsupported.
+let keep_apart : bytes -> u32 -> u32 -> u32 :=
+  | e letter entry -> (
+    let count := load_word e beside_count;
+    match true with
+      | _ when stands_apart e letter entry 0    -> 0
+      | _ when 0 < type_effects e (letter * 16) ->
+        unsupported e missing_effect_set nowhere
+      | _ when count = beside_limit -> unsupported e missing_effect_set nowhere
+      | _ -> (
+        let _ := store_word e (beside_rows + count * 8) letter;
+        let _ := store_word e (beside_rows + count * 8 + 4) entry;
+        store_word e beside_count (count + 1)
+      )
+  )
 
 // The variable that the binder of a letter made, see used_effects.
 let binder_of : bytes -> u32 -> u32 :=
@@ -345,9 +360,14 @@ let hold_apart : bytes -> u32 -> u32 -> u32 -> u32 :=
       let fails := match is_payload entry with
         | true  -> unnamed e word effect_fail
         | false -> false;
+      let waits := match entry = effect_async with
+        | true  -> row_has word effect_async
+        | false -> false;
       let _ := match true with
         | _ when opposite (load_word e row = letter) -> 0
         | _ when fails -> unsupported e missing_effect_set nowhere
+        | _ when waits ->
+          reject_because e reason_hidden entry rule_effect nowhere
         | _            -> lies_apart e (names_of word) entry;
       hold_apart e letter word (i + 1)
     )
@@ -370,12 +390,22 @@ let lies_apart : bytes -> u32 -> u32 -> u32 :=
           | _ -> unsupported e missing_effect_set nowhere
         | _ when plain_entry e name = entry ->
           unsupported e missing_effect_set nowhere
-        | _ when opposite (is_row name)     -> 0
+        | _ when comes_back name entry  ->
+          unsupported e missing_effect_set nowhere
+        | _ when opposite (is_row name) -> 0
         | _ when stands_apart e (binder_of e name) entry 0 -> 0
-        | _ when solvable e name -> unsupported e missing_effect_set nowhere
+        | _ when solvable e name     -> unsupported e missing_effect_set nowhere
+        | _ when entry = effect_asks -> unsupported e missing_effect_set nowhere
         | _ -> reject_because e reason_may_hide entry rule_effect nowhere;
       lies_apart e (later_names e names) entry
     )
+
+// Whether the entry is all operations that come back, and the name is one of them.
+let comes_back : u32 -> u32 -> bool :=
+  | name entry -> match true with
+    | _ when opposite (entry = effect_asks) -> false
+    | _ when is_lost name -> false
+    | _                   -> told_effect name = effect_asks
 
 // Whether a call may request an operation that never comes back with an input that
 // has room for a loan, which the arrows of its callee tell.

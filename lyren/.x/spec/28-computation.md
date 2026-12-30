@@ -48,6 +48,21 @@ let web : effect := (io, fail u16)
 let retry : (string -> string / (web, e)) -> string -> string / web, log, e
 ```
 
+`¬async` in a row adds no effect. It keeps `async` out of every letter of that row, in each place where the signature names the letter. A function that reads, calls and then writes says so that its callback must not wait, and still leaves its other effects to the caller:
+
+```lyren
+let env.core.task.(async)
+
+let get : () -> s / get s
+
+let put : s -> () / put s
+
+let update : (s -> s / (¬async, e)) -> () / get s, put s, e :=
+  | change -> put (change (get ()))
+```
+
+Reject an argument that waits, a letter of the caller that may hold `async`, and `¬async` in a row without a letter. A call through such a letter may stand where nothing may wait, as [under a guard](21-resources.md). Only `async` can be kept out this way. For an entry that a function answers, [rule 8](#handlers-by-clauses) needs no mark.
+
 [Reading large rows](54-refactoring.md#reading-large-effect-rows) shows how to combine a named row, an inferred clause and a public allowance. Preserve an effect's origin through expansion and handling so a diagnostic can identify the missing entry at the call.
 
 Two function types convert iff their inputs, results and row entries match up to conversion (failures match when payloads convert): `refl` proves `(a -> b / (log, io)) = (a -> b / (io, log))`, not `(a -> b) = (a -> b / log)` (failing `refl` does not prove negation; `((a, b) -> c) = (a -> b -> c)` needs [`ua`](12-kernel.md#glued-types)).
@@ -173,7 +188,7 @@ Here `main` is `42`. Nesting order matters: `with keep 0 (with caught (stop (put
 5. `k` owns the computation's state and runs at most once (a second use is use-after-move).
 6. Plain-op clauses must resume `k` on every path (never dropping `k` or exiting early via failure/never-op without handling it inside).
 7. Never-op clauses write `_` for the rest; computation locals drop first while inner handlers still stand, then the clause runs.
-8. A row variable excludes explicit sibling entries; reject handling a callback whose row variable could contain an entry answered by the handler (name the entry explicitly in the callback's row).
+8. A row variable excludes explicit sibling entries, `async` among them; reject handling a callback whose row variable could contain an entry answered by the handler (name the entry explicitly in the callback's row).
 9. `k` returns the handler's final value; post-`k` work runs after the rest outside the handler in LIFO order (newest request first) whenever the rest returns a value (including via this handler's never-op clause). If the rest exits outward, post-`k` work is skipped and its captures drop newest-first (so linear values cannot wait past `k`); unused clause owners drop before resuming `k`.
 10. Clauses may handle any effect including host ops (matching by host name across modules). An entry leaves the row only when all its operations have clauses (`io` needs clauses for all `io` ops; `clock` has only `take_time`). Unhandled ops pass outward to outer handlers and the host.
 11. Request loans belong to the computation and must finish before calling `k` (never held past `k`). Never-op inputs cannot borrow computation locals (which drop before the clause runs). Answers cannot lend locals that die before the handler's result unless typed to do so.

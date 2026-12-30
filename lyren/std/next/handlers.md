@@ -36,7 +36,7 @@ calls of `run` have a state each, and nothing outside of them has one.
 | --- | --- |
 | `state.get ()` | The state |
 | `state.put s` | `()`, and `s` is the state |
-| `state.update f` | `()`, and `f` of the state is the state |
+| `state.update f` | `()`, and `f` of the state is the state. `f` may not wait |
 | `with state.run s` | The value of its block and the last state, from `s` on |
 | `reader.ask ()` | The value that the caller gave |
 | `with reader.give r` | The value of its block, where `ask ()` is `r` |
@@ -52,6 +52,11 @@ calls of `run` have a state each, and nothing outside of them has one.
   answer copy: numbers, truth values, and options, results, records and sums of them. A
   `string` and a box are rejected where somebody gives them to `run` or `give`, and a
   loan is unsupported there. `tell` gives its value away, so it takes a `string`, too.
+- **What may wait.** Another task may `put` a state while a computation waits between its
+  `get` and its `put`, and that state would be lost. `update` rules this out, since its
+  row has [`¬async`](../../.x/spec/28-computation.md#rows): wait before it, and update
+  with what came. Its function may log and fail. An operation such as `reader.ask` is
+  unsupported there, as its clause may wait, so ask before `update`, too.
 - **What a failure does.** It leaves the handlers, and their states and lists end with
   them. With the state outside of `attempt` the last state stays.
 - **Storage.** Only `collect` allocates, two slots for each item. `tell` promises an
