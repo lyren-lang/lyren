@@ -6,7 +6,8 @@ let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(alloc, bytes, get, size)
 let env.deps.compiler.dependent.dialect.(dependent_source, imports)
-let env.package.message.(array_at, doc_of, message)
+let env.package.common
+let env.package.message.(array_at, doc_of, message, string_at)
 let env.package.next
 let env.package.numerals.versions.(next_version)
 let env.package.packet
@@ -65,12 +66,38 @@ let {package} change : message -> next.reader -> u32 -> u32 -> u32 -> u32 :=
             let region := alloc (2 * text_limit);
             let right  := size region - width;
             let _      := packet.fill region right;
-            line_gap 0 right 0
-              |> changes region doc last item
-              |> without_gap region
-              |> snapshot request dialect stamp
+            let edited := line_gap 0 right 0 |> changes region doc last item;
+            match overflows edited with
+              | true  -> refuse request
+              | false -> without_gap region edited |> snapshot request dialect stamp
           )
       )
+
+// A batch that would make the text longer than text_limit leaves this gap.
+// No text has it, since its right edge lies before its left one.
+let too_long : gap := gap (left := 1, right := 0, line := 0, start := 0, column := 0)
+
+let overflows : gap -> bool :=
+  | (gap (left := left, right := right, ..)) -> right < left
+
+// The host drops the document and clears its diagnostics after it shows
+// this warning, so the client knows to reopen it and no stale text answers.
+let {package} refuse : message -> u32 :=
+  | request -> (
+    let _ := write 9;
+    let _ := print.text "{\"jsonrpc\":\"2.0\",\"method\":\"window/showMessage\"";
+    let _ := print.text ",\"params\":{\"type\":2,\"message\":";
+    let _ := print.text "\"lyr lsp stopped following ";
+    let _ := match string_at "/params/textDocument/uri" request with
+      | json.missing   -> 0
+      | json.found uri -> (
+        let text := json.text_of (doc_of request) uri;
+        common.escaped text 0 (size text)
+      );
+    let _ := print.text    ": its text would exceed ";
+    let _ := print.decimal text_limit;
+    print.text " bytes. Reopen it once it is smaller.\"}}"
+  )
 
 let line_gap : u32 -> u32 -> u32 -> gap :=
   | left right line ->
@@ -78,7 +105,8 @@ let line_gap : u32 -> u32 -> u32 -> gap :=
 
 let changes : bytes -> json.document -> u32 -> u32 -> gap -> gap :=
   | region doc last item around -> match item with
-      | _ when item = last -> around
+      | _ when item = last      -> around
+      | _ when overflows around -> around
       | _ -> (
         let text   := needed "text" doc item;
         let valid  := require (json.is_string doc text);
@@ -97,10 +125,13 @@ let needed : bytes -> json.document -> u32 -> u32 :=
 let whole_text : bytes -> json.document -> u32 -> gap :=
   | region doc text -> (
     let width := json.text_width doc text;
-    let _     := require (width < text_limit + 1);
-    let right := size region - width;
-    let _     := json.text_into region doc text right;
-    line_gap 0 right 0
+    match width < text_limit + 1 with
+      | false -> too_long
+      | true  -> (
+        let right := size region - width;
+        let _     := json.text_into region doc text right;
+        line_gap 0 right 0
+      )
   )
 
 // The range is ordered by the requested columns, even if they are clipped
@@ -114,17 +145,20 @@ let patch : bytes -> json.document -> gap -> u32 -> u32 -> gap :=
     let aligned := gap_at region around upper;
     let gap (start := row, ..) := aligned;
     let (left, start, column) := open_at region aligned first;
-    let stop   := range_end region start first (lower - upper) last;
-    let width  := json.text_width doc text;
-    let _      := require (left + width + (size region - stop) < text_limit + 1);
-    let _      := json.text_into region doc text (stop - width);
-    let edited := gap (
-      left  := left, right := stop - width, line := upper,
-      start := row, column := column,
-    );
-    match true with
-      | _ when splits_break region edited -> gap_at region edited (upper - 1)
-      | _                                 -> edited
+    let stop  := range_end region start first (lower - upper) last;
+    let width := json.text_width doc text;
+    match left + width + (size region - stop) < text_limit + 1 with
+      | false -> too_long
+      | true  -> (
+        let _      := json.text_into region doc text (stop - width);
+        let edited := gap (
+          left  := left, right := stop - width, line := upper,
+          start := row, column := column,
+        );
+        match true with
+          | _ when splits_break region edited -> gap_at region edited (upper - 1)
+          | _                                 -> edited
+      )
   )
 
 let line_and_column : json.document -> u32 -> (u32, u32) :=
