@@ -335,6 +335,10 @@ with a single `bool`, `u32`, `string`, `box` or nominal error represented
 by a `bool` or `u32`. The work itself may yield in a sequence of direct
 `give_turn ()` calls, literal log messages and a direct failure with a
 name, scalar literal or direct nominal construction from a number.
+It may also [await an immediate local future](../.x/tests/effects/tasks/cleanup_await.lyr)
+whose body follows the same rules, including nested awaits. A wildcard
+binding may discard the result. An indirect wait can need another poll
+from outside the cancelled frame and remains unsupported here.
 Its result or error can carry an owner. Cancellation inside the rest
 finds no result yet. Cancellation inside the cleanup finds the saved
 outcome and must discharge it once the work finishes. A cleanup gets

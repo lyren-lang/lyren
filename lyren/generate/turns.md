@@ -142,6 +142,10 @@ with the children block as frame.
   Subsequent turns in this work yield only when the caller can still poll
   ([RUN.UNIT.803–815](../.x/tests/evaluation/units/deferred_owners.lyr),
   [891–905](../.x/tests/evaluation/units/deferred_turns.lyr)).
+  For [immediate local awaits](../.x/tests/effects/tasks/cleanup_await.lyr)
+  in this work, [futures.lyr](futures.lyr) emits the body in the same
+  frame. Each turn therefore sees the same cancellation state. There is
+  no extra child to poll after the parent stops scheduling this frame.
   For [fallible work](../.x/tests/evaluation/units/cleanup_failures.lyr)
   a successful race leaves the winner in its slot during a first pass over
   the losers. Only the first cleanup failure can replace that success.
