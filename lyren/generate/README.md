@@ -36,10 +36,12 @@ Generation runs in three filters (fitting C0 limits) over the parse filter's tre
 precede S0 declarations).
 
 The lists of both parts of the generator use `--used` to keep shared helpers that their
-entry points reach. What the generator finds out once from the tables, before it lowers
-the first function, can go into [load.lyr](load.lyr). C0 counts instructions before
-dropping unused functions. After a change to a list, run `./x room` and compare the
-`c0_wide` images with and without `--used`. The images should be identical.
+entry points reach. That of `next_generate` has the line `--called` too, see
+[limits.md](limits.md#room-for-the-generator-itself). What the generator finds out once
+from the tables, before it lowers the first function, can go into [load.lyr](load.lyr).
+C0 counts instructions before dropping unused functions. After a change to a list, run
+`./x room` and compare the `c0_wide` images with and without `--used`. The images should
+be identical.
 See [the room check](../coda/README.md#room-for-next_coda).
 
 - **Shared ([shared.files](shared.files)):** parser arena, tree loader,

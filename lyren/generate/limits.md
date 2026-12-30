@@ -136,7 +136,9 @@ checks. The marks take 4,096 bytes in the existing arena.
 
 ## Space and fuel
 
-[memory.lyr](memory.lyr) asks for 10 MiB, which bring 50 billion instructions.
+[memory.lyr](memory.lyr) asks for 15 MiB, which bring 75 billion instructions. The
+tables need 10 of them. The rest is for the steps that calls of `load_word` take, see
+[below](#room-for-the-generator-itself).
 The syntax arena and the first part of the generation arena take about 2.1 MB
 each. The generator uses the 512 KiB after the unwind stack for
 [drafts](drafts.lyr). A function that finds no room for its draft is lowered
@@ -201,10 +203,19 @@ more. Therefore work on the speed of programs goes into
 the generator takes repairs and what the language needs in both. A larger change says in
 its pull request what it adds to the rows `C0 wide next_generate` of the job `report`.
 
+So the generator is two units. `next_load` reads and checks the input, and
+`next_generate` lowers it. The second list has the line `--called`, with which the
+[join](../../.x/called.awk) keeps `load_word` and the readers of one word functions
+instead of copying 14 instructions to each place that reads a word. On 31 December 2026
+that took the unit from 547,000 instructions to 485,038, and `next_load` has 22,435. It
+costs steps, 35 % more in the unit that took the most. The packaged filter has the copies
+again, since [Coda](../../coda/README.md) makes them.
+
 Check the number of functions left after C0 drops unreachable code too.
 The [Coda lifter](../../coda/lift/README.md#wire-v2) reserves two of 4,096
 places for the entry and the allocator. Imports and optional helpers also
 take places. At `e4a17c605` the generator alone had 4,096 functions.
 Sharing [second_child](names.lyr) for calls, named fields, sealed values
 and ascriptions brought it to 4,093. A change can fit all three C0 limits
-above and still lose the [Coda build](../build/tests/README.md).
+above and still lose the [Coda build](../build/tests/README.md), as at `494ccd1bc2`,
+where the boot packaged 4.6 MB from the direct lowerer. `next_generate` has 4,030 now.
