@@ -33,10 +33,10 @@ export using 1..96 printable non-space ASCII characters excluding comma.
 | Fields after the two letters | Export | Read bindings in order | Write binding | Launch width × height |
 | --- | --- | --- | --- | --- |
 | `exchange n r mask name` | identity | r × n | r × n | n × r |
-| `sum n r 1 name` | addition | r × n | r | 64 × r |
+| `sum n r 1 name` | addition | r × n | r | [64 × r or r × 1](#short-rows) |
 | `subgroup n r 1 name` | i32 addition | r × n | r | 64 × r |
 | `tune n r 1 name` | i32 addition | r × n | r | 64 × r |
-| `scan n r 1 name` | addition | r × n | r × n | 64 × r |
+| `scan n r 1 name` | addition | r × n | r × n | [64 × r or r × 1](#short-rows) |
 | `matmul m k n name` | multiplication | m × k, k × n | m × n | [by schedule](#matrix-schedules) |
 | `vector n 1 1 name` | point expression | n per argument | n | ⌈n/4⌉ × 1 |
 | `auto n 1 1 name` | word loop | see below | n or 1 | ⌈n/4⌉ or 64 × 1 |
@@ -71,7 +71,7 @@ operation needs synchronization across workgroups.
   a partial group the peer may be absent even if the destination
   exists. Such a lane writes zero. The checked identity and disjoint
   bindings allow the load to bypass shared storage and barriers.
-- One group owns a whole row for ordinary sums and inclusive scans. A sum accumulates
+- Except for [short rows](#short-rows), one group owns a row. A sum accumulates
   every 64th element per lane and combines partials at decreasing XOR
   distances down to 1. Only lane zero writes the result. A scan combines
   successively longer prefixes and adds the preceding chunk's carry.
@@ -88,6 +88,40 @@ operation needs synchronization across workgroups.
   256 allows every access to skip the guard. For example, 260 elements
   form 65 whole vectors but leave 63 lanes idle in the second group.
 
+### Short rows
+
+For a `DP` sum or scan with at most 16 words per row and at least 64
+rows, launch r × 1. Lane x owns row x. Its input starts at x × n.
+Guard the entire row before the first access. A scan writes the running
+total at each column. A sum writes the last total to output x. The
+compiler emits the additions in order with no loop or shared storage.
+No lane needs to wait for a peer. Other row sums and scans keep 64 × r,
+including standalone shaders, tuned bundles, subgroups and native floats.
+
+Use the [row replay](../../tests/compiler/coda/spirv/rows.c) built in
+[the scan comparison](#wide-integer-scans) below. Set `before` to a
+trusted compiler at `459e61e90904`. The first record must assign a group
+to each row. Only the launch dimensions may differ between the headers.
+
+```bash
+for op in sum scan; do
+  flags=()
+  if [[ $op == sum ]]; then flags=(--sum); fi
+  for dims in '16 64' '16 65' '8 8191' '16 65535'; do
+    { echo "DP $op $dims 1 sum"; cat "$D/ops.cw"; } > "$D/short.in"
+    "$before" < "$D/short.in" > "$D/old.rows"
+    "$D/compile_spirv" < "$D/short.in" > "$D/new.rows"
+    "$D/rows" "${flags[@]}" "$D/old.rows" "$D/new.rows"
+  done
+done
+```
+
+With 16 words × 65,535 rows, medians of 32 alternating pairs including
+transfers and completion on one M2 Max via MoltenVK went from 973 to
+666.5 µs for sums and from 1,299.5 to 1,191 µs for scans. On SwiftShader
+they went from 173,440 to 564 µs and from 174,390.5 to 841 µs. Small
+jobs can lose. At 16 × 64 the M2 Max scan took 354.5 and 363.5 µs.
+
 ### Row schedules
 
 [The planner](schedule.lyr) compares the number of barriers, breaking
@@ -98,7 +132,7 @@ before reading. The following stage writes the other array. Its barrier
 also orders the preceding reads before the next overwrite. A one-stage
 tree therefore needs only one array. A row of one integer needs none.
 
-For up to 64 integers, remove the loop and round the active width up
+With a group per row of up to 64 integers, remove the loop and round the active width up
 to a power of two. All 64 lanes still participate. Integer scans of
 65 through 8,191 words use four stages per 64-word chunk. First combine
 up to four consecutive words ending at each lane, then up to four

@@ -1,4 +1,4 @@
-// Replay a trusted DP tune bundle or compare two trusted DP scans.
+// Replay a trusted DP tune bundle or compare trusted DP row operations.
 // No driver timing is a pass condition.
 #define main vulkan_main
 #include "../../../../lyren/std/shader/vulkan.c"
@@ -97,9 +97,9 @@ static int choices(struct gpu_session *s, const struct variant *plans,
   return 0;
 }
 
-// Read matching dispatches from the two compiler revisions. The edit
-// moves every round and changes all later prefixes in the same row.
-static int scans(char **paths) {
+// Compare a group per row with matching or lane-per-row dispatches.
+// Change a different word of every input row each round.
+static int compare_rows(char **paths, int sum) {
   static uint32_t code[2][tune_words], source[max_count];
   uint32_t header[2][16];
   size_t length[2];
@@ -114,13 +114,17 @@ static int scans(char **paths) {
     if (bad) return 2;
   }
   uint32_t *h = header[0], rows = h[2], words = h[8];
-  if (memcmp(h, header[1], sizeof(header[0])) || memcmp(h, "LGP2", 4) ||
+  uint32_t results = sum ? rows : words;
+  if (memcmp(h, "LGP2", 4) || memcmp(h, header[1], 4) ||
+      memcmp(h + 3, header[1] + 3, 13 * 4) ||
+      !((header[1][1] == 64 && header[1][2] == rows) ||
+        (header[1][1] == rows && header[1][2] == 1)) ||
       h[1] != 64 || !rows || rows > 65535 || h[3] != 1 || h[4] != 2 ||
       h[5] != 1 || !words || words > max_count || words % rows ||
-      h[9] != words || h[12] != 1 || h[13] != 2) return 2;
+      h[9] != results || h[12] != 1 || h[13] != 2) return 2;
 
   struct gpu_session gpu = {0};
-  struct binding b[] = {{input, words}, {output, words}};
+  struct binding b[] = {{input, words}, {output, results}};
   uint32_t width = words / rows;
   for (uint32_t i = 0; i < words; ++i)
     source[i] = input[i] = ((i + 5) * UINT32_C(2654435769) ^ (i >> 6)) - 3;
@@ -128,19 +132,23 @@ static int scans(char **paths) {
     for (uint32_t j = 0; j < rows; ++j) {
       uint32_t start = j * width, at = start + (round * 101 + 17) % width;
       input[at] = source[at] += j + 1;
-      uint32_t sum = 0;
-      for (uint32_t i = start; i < start + width; ++i)
-        reference[i] = (sum += source[i]);
+      uint32_t total = 0;
+      for (uint32_t i = start; i < start + width; ++i) {
+        total += source[i];
+        if (!sum) reference[i] = total;
+      }
+      if (sum) reference[j] = total;
     }
     uint64_t times[2];
     for (unsigned j = 0; j < 2; ++j) {
       unsigned k = j ^ (round & 1);
-      for (uint32_t i = 0; i < words; ++i) output[i] = ~reference[i];
+      for (uint32_t i = 0; i < results; ++i) output[i] = ~reference[i];
       uint64_t start = nanos();
-      int status = launch(&gpu, code[k], length[k], 64, 1, rows, 1, 2, b);
+      int status = launch(&gpu, code[k], length[k], header[k][1], 1,
+                          header[k][2], 1, 2, b);
       uint64_t end = nanos();
       if (status || !start || end <= start || memcmp(input, source, 4 * words) ||
-          memcmp(output, reference, 4 * words)) {
+          memcmp(output, reference, 4 * results)) {
         close_device(&gpu);
         return 1;
       }
@@ -155,7 +163,8 @@ static int scans(char **paths) {
 }
 
 int main(int argc, char **argv) {
-  if (argc == 3) return scans(argv + 1);
+  if (argc == 4 && !strcmp(argv[1], "--sum")) return compare_rows(argv + 2, 1);
+  if (argc == 3) return compare_rows(argv + 1, 0);
   if (argc != 2) return 2;
   FILE *f = fopen(argv[1], "rb");
   if (!f) return 2;

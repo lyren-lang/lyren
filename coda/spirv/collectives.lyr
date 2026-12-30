@@ -1,4 +1,5 @@
-// One workgroup owns a row. A reduction folds columns before the tree.
+// One lane owns a short row in a large batch. With a group per row,
+// a reduction folds columns before the tree.
 // A scan walks the row in order, sharing the last prefix as a carry.
 let env.core.bool.(bool, true, false)
 let env.core.num.(u32)
@@ -10,8 +11,8 @@ let env.package.spirv.integers.(
 )
 
 let env.package.spirv.workgroup.(
-  width, row, lane, left_tile, right_tile, synchronize, shared, share, padded,
-  read_at, store_at, write_if, begin, finish, multiply, plus, subgroup_sum,
+  width, row, lane, left_tile, right_tile, synchronize, shared, share, padded, read_at,
+  store_at, guard, merge, write_if, begin, finish, multiply, plus, subgroup_sum,
 )
 
 let env.package.spirv.plan
@@ -50,8 +51,38 @@ let {pub} scalable : bytes -> u32 -> bool :=
 
 let {pub} rows : bytes -> u32 -> u32 :=
   | b op -> match op with
-    | 2 when wide b -> scan b
-    | _             -> scalar b op
+    | _ when schedule.compact b -> short_row b
+    | 2 when wide b             -> scan b
+    | _                         -> scalar b op
+
+// The guard encloses the entire row. No lane needs a peer or
+// reaches a barrier. The last group may have fewer than 64 rows.
+let short_row : bytes -> u32 :=
+  | b -> (
+    let n      := plan.a b;
+    let active := guard b (less b index (lit b (plan.b_dim b)));
+    let first  := multiply b index (lit b n);
+    let _      := fold b first zero 0 n;
+    merge b active
+  )
+
+// Emit at most sixteen terms. A scan stores each partial sum. A
+// reduction stores only the final sum, indexed by row.
+let fold : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b first acc j n -> (
+    let pos := add b first (lit b j);
+    let x   := read_at b 0 pos;
+    let sum := match j with
+      | 0 -> x
+      | _ -> add b acc x;
+    let _ := match plan.job b with
+      | 2                -> store_at b 1 pos   sum
+      | _ when j + 1 = n -> store_at b 1 index sum
+      | _                -> 0;
+    match j + 1 = n with
+      | true  -> 0
+      | false -> fold b first sum (j + 1) n
+  )
 
 let wide : bytes -> bool :=
   | b -> match plan.fast b with
