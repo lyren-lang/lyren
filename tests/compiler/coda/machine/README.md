@@ -328,8 +328,11 @@ a different input must still read address 32. Check a store through
 the shared base at address 16. In `relative_touch`, the unread loads
 must still trap on the first or last access outside memory.
 
-[Fixed addresses](../graph/modules/paged_places.coda) from 65536 put
+[Fixed addresses](../graph/modules/paged_places.coda) from 65536 can put
 their pages into x16 and the rest into the displacement of the access.
+At address 70000, `paged_without_pages` uses the counting module so x27
+holds the budget and the store needs x16. Without counting, the store
+uses the page held in x27, which `held_page_early` tests.
 The module reads data on either side of a page, writes each width at the
 last place of a page and reads an unaligned word, which keeps the old
 form. The wrong lowerers leave out the pages, take one page too few or
