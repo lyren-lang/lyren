@@ -206,15 +206,23 @@ A C0 rejection appears as `E<code>@<offset>` at the start of the `.b0`
 file. The differential program takes about 0.22 s and the space program
 about 0.42 s of user time on an M-series Mac, within the native fuel.
 
+## Collection in Full
+
+[Suite 41](../../../../tests/compiler/placement/README.md#collection-restrictions)
+checks services_alloc with `env.std.iter.pull.collect` and a control that
+uses `collect_in`. It also checks a bounded traversal with two fixed slots
+under `no_alloc`. This uses `next` and `try_push` directly. The general
+`fill_into` implementation still uses a guarded dynamic push.
+
 ## Not covered
 
-The rows services_alloc, services_clock and services_io have no program,
+The rows services_clock and services_io have no program,
 nor does crypto_comptime; crypto_entropy's static part is the E11 that the
 [page of the requests](generators.md#secure-entropy) describes, not a
 program, and S0 has no live host entropy service, so entropy.lyr scripts
 one.
-services_alloc and the no_alloc and no_heap parts of services_bounded
-and services_arena are static capability checks. C0 performs none, and
+The no_alloc and no_heap parts of services_bounded and services_arena
+are static capability checks. C0 performs none, and
 the [generator](../../../generate/README.md) checks them only for the
 next-dialect programs it translates, which these are not. So these
 programs show only that `fill_into` and `collect_in` stay in the

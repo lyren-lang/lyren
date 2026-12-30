@@ -19,6 +19,23 @@ For each expression row, the suite builds a unit from [tree.lyr](../../../lyren/
 | `lifetime` | retain dependency on caller region | `build r` (`let _ := with (alloc p); sample ()`); `lifetime_local` passes local arena | `r+1 r+2 r+N`, heap 0, success; local `rejected region` |
 | `reserve` | initializer not entered | `with (alloc r) (box.init (with (alloc s) (leaf 1)))`, empty `r`; `strict_reserve` uses `box` | `r!N`, heap 0, `fail oom`; `box` gives `s+1 r!N s-1` |
 
+## Collection restrictions
+
+Suite 41 runs [three Full programs](lists/library.txt) with the actual
+`env.std.iter.pull` module. Request V checks the values and every grant and
+release. Requests H and A check `no_heap` and `no_alloc` on the same units.
+
+| Traversal | V | H | A |
+| --- | --- | --- | --- |
+| [Fixed slots](values/library_pull_fixed.lyr) | Two slots hold 4 and 16. The remaining source yields 36. No requests. | Pass | Pass |
+| [Dynamic collect](values/library_pull_collect.lyr) | Three items. The heap grants 1, 2 and 4 slots. | Reject | Reject |
+| [Explicit arena](values/library_pull_arena.lyr) | The arena grants the same sizes. No heap requests. | Pass | Reject |
+
+The two `no_heap_saved` rows in [cases.jsonl](cases.jsonl) pass a mutable
+vec to a helper. An arena around the call cannot redirect growth of a vec
+created on the heap. A vec created in the arena still grows there when
+the caller installs no handler.
+
 ## Handler cases
 
 Listed under `handlers/`, testing [first-class handlers](../../../lyren/.x/spec/28-computation.md#handler-values) for [Ch. 25](../../../lyren/.x/spec/25-placement.md):

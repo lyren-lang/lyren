@@ -282,6 +282,19 @@ value (2, 2, 7, 11)
   `add (vec.empty_in r ()) rows`, another argument, the result or the inputs of a
   function beside it tell them, see `bind_letter` in [instances.lyr](instances.lyr).
 
+## Build restrictions
+
+Growth by push, append, reserve or pour can request new slots. Under
+`no_heap`, [call summaries](calls.lyr) track which inputs may supply the
+provider for these requests. At a direct call the generator substitutes
+the regions of its actual inputs. This includes a mutable loan of a vec.
+An operation without the argument list cannot assume an input uses an
+arena. Region sets can include providers of earlier elements, so this
+check is conservative.
+
+Under `no_alloc` even growth in an arena counts. A fixed insertion such as
+`try_push` never grows the buffer. See the [collection checks](../../tests/compiler/placement/README.md#collection-restrictions).
+
 ## Fixed storage and tail guards
 
 [vec_storage.lyr](vec_storage.lyr) lowers the named imports of

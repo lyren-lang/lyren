@@ -129,6 +129,48 @@ let close_group : bytes -> bool -> u32 -> u32 -> u32 -> u32 :=
     | _ when pauses_itself g           -> close_step g direct status at
     | _                                -> emit_byte g 59
 
+// A vec keeps the provider selected at construction. Growth inside a
+// different handler still uses that provider. Under no_heap field one
+// holds the input bits whose providers may serve a request. Field two
+// retains the first request that reaches the caller's current provider.
+// Other modes use field one for the first request on any provider.
+let note_growth : bytes -> u32 -> u32 -> u32 :=
+  | g vec at -> match load_word g 64 with
+    | 1 -> note_slots g (region_of g vec) at
+    | _ -> note_first g 72 at
+
+let note_slots : bytes -> u32 -> u32 -> u32 :=
+  | g regions at -> (
+    let inputs := regions % region_ambient / 65536 * 65536;
+    let _      := store_word g 72 (union_of (load_word g 72) inputs);
+    match mask_has regions region_ambient with
+      | true  -> note_first g 76 at
+      | false -> 0
+  )
+
+let note_ambient : bytes -> u32 -> u32 :=
+  | g at -> match load_word g 64 with
+    | 1 -> note_slots g (load_word g 84) at
+    | _ -> (
+      let _ := note_first g 72 at;
+      match load_word g 68 with
+        | 0 -> note_first g 76 at
+        | _ -> 0
+    )
+
+// Substitute the regions of the actual arguments before popping them.
+// Without an argument list, do not assume that an input uses an arena.
+let note_call_slots : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g index at count -> match declared_field g index 1 with
+    | 0 -> 0
+    | inputs -> match load_word g 64 with
+      | 1 when count = 0 -> note_first g 76 at
+      | 1 -> (
+        let first := unwind_count g - count + 1;
+        note_slots g (call_regions g index inputs first count 0) at
+      )
+      | _ -> note_first g 72 at
+
 // A call is a step. The callee owns its arguments from the call on and
 // drops what it holds before it reports a failure, so their entries leave
 // the stack before the failure arm undoes the caller's own. A call that is
@@ -144,7 +186,7 @@ let step_into :
     match loans_held g b index pattern argument with
       | false -> (0, 0)
       | true  -> (
-        let _      := note_call g index at;
+        let _      := note_call_inputs g index at count;
         let top    := unwind_count g;
         let _      := keep_ignored g (top - count) top false;
         let _      := keeps_owner g ty (top - count) top at;
