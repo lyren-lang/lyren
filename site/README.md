@@ -226,7 +226,9 @@ At 320 px, verify profile links wrap and biographies span full width below the a
   `lyr run --interpret` Wasm filters. [jobs.lyr](core/jobs.lyr) selects each
   step in Full, including staging before a check or a run. The S0 adapters
   [full_actions.lyr](tools/full_actions.lyr) and [full_replies.lyr](tools/full_replies.lyr)
-  write worker commands and format output.
+  write worker commands and format output. [output.lyr](core/output.lyr)
+  decodes the observer's output in the private report buffer. The JSON writer
+  reads only the visible prefix, leaving the diagnostic rows intact.
   [playground.lyr](tools/playground.lyr) bundles `env.std` into `library.txt`
   ([details](../lyren/playground/README.md#programs-of-the-full-dialect)); programs come
   from [std](guide/examples/std) and match transcripts in [worker.cjs](tests/worker.cjs).

@@ -476,6 +476,22 @@ test('full actions distinguish source limits, verdicts and failed tools', () => 
   assert.equal(fullStep(9, '', true).fail, 'The evaluator stopped without a result.')
 })
 
+test('full actions decode observer bytes before hiding one final unit result', () => {
+  const observed = report => fullStep(11, report).reply
+  const output = observed('a\0\0b\0dé\nvalue ()\n\0')
+  assert.equal(output.output, 'a\0bé\n')
+  assert.equal(output.written, 6)
+  assert.equal(output.ok, true)
+  assert.equal(observed('value ()\nvalue ()\n\0').output, 'value ()\n')
+  assert.equal(observed('value ()\0').output, 'value ()')
+  assert.equal(observed('\0').written, 0)
+  const stopped = observed('before\0d42\n\0exit 19\n')
+  assert.equal(stopped.output, 'before42\n')
+  assert.equal(stopped.error, 'The program ended with status 19')
+  assert.equal(stopped.ok, false)
+  assert.throws(() => observed('no separator'), WebAssembly.RuntimeError)
+})
+
 test('full diagnostics map byte offsets to UTF-16 across CRLF and astral text', () => {
   const source = 'é\r\n𠮷foo_2\n'
   const library = 17
