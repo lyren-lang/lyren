@@ -134,7 +134,7 @@ for i in {1..39}; do printf 'notes.md\0%s\0' "$blocks"; done \
 Run these separately to fit the default checker budget (covers `u32` streaming coordinates, width/padding transitions, [core/literals.lyr](core/literals.lyr) interpolations for [order.input](../../tests/tooling/order.input), and [order.lyr](order.lyr) token/head/row/edge/path/policy tables):
 
 ```bash
-for t in coordinates width padding literals tokens heads rows edges paths policy; do
+for t in coordinates width padding literals tokens heads rows edges paths policy places; do
   "$lyr" exec --dialect full ".x/lint/core/check_${t}.lyr"
 done
 ```
