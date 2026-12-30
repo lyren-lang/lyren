@@ -132,6 +132,7 @@ The programs beside the scenarios of the [replay](README.md).
 | [shift_near](cases/shift_near.lyr) | shift_dynamic | Below `n ≤ 32` the count can be 32, so it needs the check. |
 | [shift_never](cases/shift_never.lyr) | shift_near | The guard lets no count below the width through: a type error at the count. |
 | [proof_many](cases/proof_many.lyr) | shift_near | 480 indices that nothing proves take more steps than the prover has. The later ones keep their checks at run time, and the program still has a verdict. |
+| [literal_long](cases/literal_long.lyr) | proof_many | A literal of 700 parts takes more calls to read than the prover has room for. The parts behind the room are unknown, and the program still has a verdict. |
 | [shift_signed](cases/shift_signed.lyr) | difference | The checker accepts `i8 (-8) >> 1`. The fixture defines `half` but has no `main` to run. |
 | [shift_signed_width](cases/shift_signed_width.lyr) | shift_signed | A count of the whole width is a type error on a signed number too. |
 | [shift_fraction](cases/shift_fraction.lyr) | shift_signed_width | No integer count is 1.5. |
