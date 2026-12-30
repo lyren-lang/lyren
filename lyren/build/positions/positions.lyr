@@ -33,35 +33,51 @@ let {pub} byte_position :
     | _ when read_cell b index = 0  -> advance_row b previous scanned point 0
     | _                             -> indexed_row b index end point 0
 
+// Block zero always starts on line one at source_base. Use its first
+// word for the number of known blocks, including block zero. A backward
+// jump near the start need not visit the rest of a large file.
 let indexed_row : mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> row / state :=
   | b index end point target -> (
-    let last  := div (end - source_base) block_size;
-    let first := row (start := source_base, line := 1);
-    let _     := match read_cell b index with
-      | 0 -> index_lines last b index end first source_base 0
-      | _ -> ();
+    let limit := div (point - source_base) block_size;
+    let count := read_cell b index;
+    let known := match count with
+      | 0 -> 0
+      | _ -> count - 1;
+    let last := match known < limit with
+      | true  -> index_lines (limit - known) b index end target known
+      | false -> known;
+    let _ := match count ≤ last with
+      | true  -> put_cell b index (last + 1)
+      | false -> ();
     let block := match target with
-      | 0 -> div (point - source_base) block_size
+      | 0 -> limit
       | _ -> block_for_line 32 b index target 0 last;
-    let cell := index + block * 8;
-    let from := row (start := read_cell b cell, line := read_cell b (cell + 4));
-    advance_row b from (checkpoint b end block) point target
+    advance_row b (recorded b index block) (checkpoint b end block) point target
   )
 
-let index_lines :
-  u32 -> mut (slice u8) -> u32 -> u32 -> row -> u32 -> u32 -> () / state :=
-  | left b index end current at block -> (
+let recorded : ref (slice u8) -> u32 -> u32 -> row :=
+  | _ _ 0 -> row (start := source_base, line := 1)
+  | b index block -> (
     let cell := index + block * 8;
-    put_cell b cell current.start;
-    put_cell b (cell + 4) current.line;
-    match left with
-      | 0 -> ()
-      | _ -> (
+    row (start := read_cell b cell, line := read_cell b (cell + 4))
+  )
+
+let index_lines : u32 -> mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 / state :=
+  | left b index end target block when 0 < left -> (
+    let current := recorded b index block;
+    match 0 < target ∧ target ≤ current.line with
+      | true  -> block
+      | false -> (
+        let at    := checkpoint b end block;
         let next  := checkpoint b end (block + 1);
         let found := advance_row b current at next 0;
-        index_lines (left - 1) b index end found next (block + 1)
+        let cell  := index + (block + 1) * 8;
+        put_cell b cell found.start;
+        put_cell b (cell + 4) found.line;
+        index_lines (left - 1) b index end target (block + 1)
       )
   )
+  | _ _ _ _ _ block -> block
 
 // Never bisect a CRLF pair. A real point between them counts the CR once.
 let checkpoint : ref (slice u8) -> u32 -> u32 -> u32 :=

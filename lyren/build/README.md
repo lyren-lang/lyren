@@ -324,9 +324,10 @@ and [spelling.lyr](../lsp/spelling.lyr); (3) [messages.lyr](messages.lyr); (4)
 [diagnostic_lines.lyr](diagnostic_lines.lyr) and [diagnostics.lyr](diagnostics.lyr).
 The CLI and Playground both pull in the full-dialect
 [line scanner and index](positions/positions.lyr). The first backward jump
-records the start and number of the line at each 4 KiB boundary. Byte offsets
-select a block directly. Lint findings search by line number, keeping the
-original line start even when several blocks share it. The index keeps
+starts a row index. It grows in 4 KiB blocks only as far as the requested
+byte offset or line. Byte offsets select a block directly. Lint findings
+search by line number, keeping the original line start even when several
+blocks share it. The index keeps
 checkpoints outside CRLF pairs. A diagnostic between the two bytes counts
 the CR once, and a following position skips the LF. Column checkpoints
 remember the last complete scalar. A partial scalar resumes at its leading
