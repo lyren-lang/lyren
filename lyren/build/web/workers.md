@@ -167,10 +167,12 @@ generated JS, worker script and declarations. Setting
 module the compiler built.
 
 Each task sent to a Worker gets a fresh Wasm instance and a private 17-page
-memory snapshot including both stacks. The generated parent can omit blocks
-of zeros during transfer. The child restores the full contents and drops its
-reference to the transfer buffer before the task can wait on a lock.
-Keep the two generated scripts together when updating a build.
+memory snapshot including both stacks. The generated parent skips empty
+blocks and trims zero padding from the edges of populated blocks when that
+saves space. The child restores the full contents and drops the transfer
+buffer before the task can wait on a lock. Update both generated scripts
+together. A child expecting fixed blocks cannot read the smaller copies
+and will fail the compatibility check before it receives guest memory.
 The host shares the compiled module and a separate table of lock records.
 No Wasm heap pointer is shared.
 Reusing a Worker saves startup time. Copying still costs time, so use

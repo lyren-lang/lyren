@@ -11,16 +11,17 @@ function validWorkerResult(data) {
 // later writes cannot change a job that is waiting for its Worker.
 function captureMemory(buffer) {
   const words = new Uint32Array(buffer)
-  const offsets = nonzeroBlocks(words)
-  const size = offsets.length * blockWords
-  if (size === words.length) return { memory: buffer.slice(0) }
+  const { ranges, size } = dataRanges(words)
+  // Allow one word per endpoint when deciding whether packing saves space.
+  if (size + ranges.length >= words.length) return { memory: buffer.slice(0) }
   const data = new Uint32Array(size)
   let next = 0
-  for (const start of offsets) {
-    data.set(words.subarray(start, start + blockWords), next)
-    next += blockWords
+  for (let i = 0; i < ranges.length; i += 2) {
+    const start = ranges[i], end = ranges[i + 1]
+    data.set(words.subarray(start, end), next)
+    next += end - start
   }
-  return { memory: data.buffer, offsets }
+  return { memory: data.buffer, ranges }
 }
 
 // Node can keep a stopped Worker alive through a lazy stack on a saved

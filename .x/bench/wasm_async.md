@@ -186,3 +186,31 @@ median fell in two of three Node 24 comparisons and rose in one under
 varying machine load. There was no consistent speedup at 1 or 16 jobs.
 The parent grew by 442 bytes and the child by 717. Wasm and declarations
 were identical.
+
+### Trimming snapshot padding
+
+Compare `1bbf5c52e9` with the range copy using the same
+`bench_bytes.mjs --scopes` runs. Also build [workers.lyr](../../tests/compiler/wasm/poll/workers.lyr)
+with `--wasm-poll --workers --js` and run it with `maxWorkers: 3`. Check
+`value ((31, 2, 3), (31, 5, 6))` and three transfers. Outside timing,
+intercept `Worker.prototype.postMessage` as in the [snapshot tests](../../tests/compiler/wasm/poll/compat.test.mjs).
+Sum the transfer list sizes. Separately sum the lengths returned by
+`node:v8`'s `serialize` for the index array in each snapshot. That estimates
+index overhead only. The JavaScript engine controls message encoding.
+
+| Workload | Buffer bytes before | Buffer bytes after | Index bytes before | Index bytes after |
+| --- | ---: | ---: | ---: | ---: |
+| 3 concurrent children | 86,016 | 4,860 | 99 | 177 |
+| 1 scope | 40,960 | 1,180 | 45 | 75 |
+| 16 scopes | 655,360 | 21,460 | 720 | 1,200 |
+| 128 scopes | 5,242,880 | 172,884 | 5,760 | 9,600 |
+
+Node 24.24.0 and 26.8.2 agreed on all counts on Apple M5. As a dense control,
+fill all three 17-page inputs with ones before capture. Both builds copied
+3,342,336 bytes with no index array. The parent and child grew by 615 and
+513 bytes respectively. Wasm and declarations stayed identical.
+
+The smaller copies reduced transfer volume. Timings were mixed. For 128
+scopes on Node 24, three pairs of medians in milliseconds went from
+145.590 to 137.841, 123.728 to 126.554 and 132.954 to 134.959. Each median
+used 13 runs after two warmups, alternating the order of the two hosts.

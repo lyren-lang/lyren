@@ -1,47 +1,57 @@
 // Version the messages between the two scripts independently of the Wasm.
-// Version 2 expected every snapshot to contain the entire memory.
-const workerHostId = hostId + ':3'
+// Version 3 expected a full 4 KiB for every nonempty block.
+const workerHostId = hostId + ':4'
 
-// A 4 KiB block divides a Wasm page exactly. Offsets count 32-bit words.
+// A 4 KiB block divides a Wasm page exactly. Keep at most one half-open
+// range of 32-bit words per block, even when live words alternate with zeros.
 const blockWords = 1024
 
-function nonzeroBlocks(words) {
-  const offsets = []
+function dataRanges(words) {
+  const ranges = []
+  let size = 0
   for (let start = 0; start < words.length; start += blockWords) {
-    for (let i = start; i < start + blockWords; i += 4) {
-      if (words[i] | words[i + 1] | words[i + 2] | words[i + 3]) {
-        offsets.push(start)
-        break
-      }
+    const end = start + blockWords
+    for (let i = start; i < end; i += 4) {
+      if (!(words[i] | words[i + 1] | words[i + 2] | words[i + 3])) continue
+      let first = i, last = end
+      while (!words[first]) first++
+      while (!words[last - 1]) last--
+      // Adjacent blocks can share a single copy and one pair of endpoints.
+      if (ranges.length && ranges[ranges.length - 1] === first) {
+        ranges[ranges.length - 1] = last
+      } else ranges.push(first, last)
+      size += last - first
+      break
     }
   }
-  return offsets
+  return { ranges, size }
 }
 
 function restoreMemory(buffer, snapshot, initial) {
   // Only this copy needs the payload. The child may park with the message live.
-  const { memory, offsets } = snapshot
-  snapshot.memory = snapshot.offsets = undefined
+  const { memory, ranges } = snapshot
+  snapshot.memory = snapshot.ranges = undefined
   const target = new Uint32Array(buffer)
   const source = new Uint32Array(memory)
-  if (!offsets) {
+  if (!ranges) {
     target.set(source)
     return
   }
   // A single job costs less with a bulk clear. On reuse, each fresh instance
-  // starts with the same module data. Find its nonzero blocks once, before
+  // starts with the same module data. Find its populated ranges once, before
   // writing the snapshot, and keep only their offsets.
   if (!initial.used) {
     initial.used = true
     target.fill(0)
   } else {
-    initial.offsets ??= nonzeroBlocks(target)
-    for (const offset of initial.offsets) target.fill(0, offset, offset + blockWords)
+    const clear = initial.ranges ??= dataRanges(target).ranges
+    for (let i = 0; i < clear.length; i += 2) target.fill(0, clear[i], clear[i + 1])
   }
-  let start = 0
-  for (const offset of offsets) {
-    target.set(source.subarray(start, start + blockWords), offset)
-    start += blockWords
+  let next = 0
+  for (let i = 0; i < ranges.length; i += 2) {
+    const start = ranges[i], length = ranges[i + 1] - start
+    target.set(source.subarray(next, next + length), start)
+    next += length
   }
 }
 

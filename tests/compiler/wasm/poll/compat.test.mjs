@@ -415,9 +415,9 @@ test('a mismatched worker never receives guest memory', { timeout: 10000 }, asyn
   })
   await assert.rejects(run({ wasm, maxWorkers: 1 }), /incompatible Lyren worker/i)
   assert.equal(snapshots, 0)
-  // Earlier scripts lacked job IDs or expected a flat memory image.
+  // Earlier scripts lacked job IDs or expected a flat image or fixed blocks.
   const [id] = WebAssembly.Module.customSections(new WebAssembly.Module(wasm), 'lyren.host')
-  for (const suffix of ['', ':2']) {
+  for (const suffix of ['', ':2', ':3']) {
     writeFileSync(dir + '/pool.worker.js', `
       import { parentPort } from 'node:worker_threads'
       const hostId = ${JSON.stringify(new TextDecoder().decode(id) + suffix)}
@@ -445,11 +445,13 @@ test('restoring a spawn snapshot preserves every byte and releases the copy', as
   function check(target, initial = {}) {
     const expected = sourceBytes.slice()
     const snapshot = captureMemory(sourceBytes.buffer)
+    const bytes = snapshot.memory.byteLength
     sourceBytes.fill(99)
     restoreMemory(target.buffer, snapshot, initial)
     assert.deepEqual(target, expected)
     // The child can keep the message while waiting for a contended lock.
-    assert.ok(!snapshot.memory && !snapshot.offsets, 'still holding the spawn copy')
+    assert.ok(!snapshot.memory && !snapshot.ranges, 'still holding the spawn copy')
+    return bytes
   }
   function sparse() {
     sourceBytes.fill(0)
@@ -459,6 +461,13 @@ test('restoring a spawn snapshot preserves every byte and releases the copy', as
   check(dirty())
   sparse()
   check(dirty())
+  // One live byte per block used to force a full copy. Alternate the ends.
+  sourceBytes.fill(0)
+  for (let i = 0; i < sourceBytes.length; i += 8192) {
+    sourceBytes[i] = 1
+    sourceBytes[i + 8191] = 255
+  }
+  assert.ok(check(dirty()) < 4096, 'transferred the zero padding')
   for (let i = 0; i < sourceBytes.length; i++) sourceBytes[i] = i
   check(dirty())
 
