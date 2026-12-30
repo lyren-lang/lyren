@@ -45,3 +45,33 @@ These are medians of paired changes. Cycles are from `/usr/bin/time -l`.
 The parser executable stayed at 83,432 bytes and the encoder at
 50,408. Median peak footprint was unchanged for parsing and fell
 by 16 KiB for encoding.
+
+## Finding the next character to escape
+
+Repeat the encoder measurement on 71cf98ce00 and with the new
+[escape loops](../../../lyren/std/next/encoding/xml.lyr). Both versions
+already include the shared character check. Keep the text driver and
+also put the input into the sole attribute `x` of an empty element `a`.
+For the latter also replace double quotes with `&quot;`, tabs with `&#9;`
+and line feeds with `&#10;`. Check the whole result including the element.
+
+The first byte goes through scalar checks so that consecutive entities
+need no vector setup. The remaining text uses four `cmeq.16b` tests.
+For attributes four equality tests cover quotes, ampersands and angle
+brackets, while `cmhi.16b` detects bytes below 32. Only tab, LF and CR
+can reach that comparison after character validation. The eight-byte
+tail uses `dup.2d` on a bounded word.
+
+| Input | Text time | Text cycles | Attribute time | Attribute cycles |
+| --- | ---: | ---: | ---: | ---: |
+| site/vectors.svg | −37.2% | −43.4% | −22.1% | −24.9% |
+| site/public/assets/mark.svg | −13.6% | −30.0% | −9.2% | −16.9% |
+| lyren/std/README.md | −46.5% | −61.1% | −45.2% | −57.1% |
+| lyren/syntax/lexer.lyr | −58.3% | −65.1% | −51.8% | −56.6% |
+| One `x` | +2.4% | +6.9% | +2.3% | +2.3% |
+| 8,192 line feeds | −45.8% | −55.2% | −8.7% | −9.8% |
+| 8,193 ampersands | −12.4% | −13.8% | −19.1% | −20.7% |
+| 8,193 double quotes | −59.3% | −75.6% | 0.0% | 0.0% |
+
+Both Coda executables stayed at 50,408 bytes. Median peak footprint
+was unchanged for text and fell by 16 KiB for attributes.
