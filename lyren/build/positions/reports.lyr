@@ -1,0 +1,94 @@
+// A lint report is a sequence of LF-terminated rows. Preserve the span
+// of the code and the decoded positive line and column for the renderer.
+// Only repository rules may mark their rows as warnings or errors.
+let env.core.(
+  array.(slice),
+  bool.(bool, false, true),
+  mem.(ref),
+  num.(u8, u32),
+)
+
+let {pub} finding := (
+  | invalid_lint
+  | valid_lint ((u32, u32), (u32, u32), u32, bool)
+)
+
+// A report occupies part of a larger arena. Never read a delimiter or
+// a digit from the bytes that happen to follow its exclusive limit.
+let {pub} parse_lint : ref (slice u8) -> u32 -> u32 -> finding :=
+  | b i end when i < end ∧ end ≤ slice.len b ∧ i < slice.len b -> (
+    match b[i] with
+      | 63 -> marked b (i + 1) end true
+      | 33 -> marked b (i + 1) end false
+      | 76 -> fields b i end false false
+      | _  -> invalid_lint
+  )
+  | _ _ _ -> invalid_lint
+
+let marked : ref (slice u8) -> u32 -> u32 -> bool -> finding :=
+  | b i end soft when i < end ∧ i < slice.len b -> (
+    match b[i] with
+      | 76 -> fields b i end true soft
+      | _  -> invalid_lint
+  )
+  | _ _ _ _ -> invalid_lint
+
+// L1 through L6 have no title. All other codes require one.
+let fields : ref (slice u8) -> u32 -> u32 -> bool -> bool -> finding :=
+  | b i end marked soft -> (
+    let (at, code) := digits b (i + 1) end 4 0;
+    let (colon, line) := digits b (after b at end 64) end 9 0;
+    let (last, column) := digits b (after b colon end 58) end 9 0;
+    let next := match code with
+      | _ when code < 7 ∧ marked -> 0
+      | _ when code < 7          -> after b last end 10
+      | _                        -> titled_end b last end;
+    match next with
+      | 0 -> invalid_lint
+      | _ -> valid_lint ((i, at), (line, column), next, soft)
+  )
+
+// Zero means a failed field. Every completed field advances past the L,
+// even when the input slice starts at byte zero.
+let after : ref (slice u8) -> u32 -> u32 -> u32 -> u32 :=
+  | b i end expected when 0 < i ∧ i < end ∧ i < slice.len b -> (
+    match u32 b[i] with
+      | byte when byte = expected -> i + 1
+      | _                         -> 0
+  )
+  | _ _ _ _ -> 0
+
+let digits : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b i end left n when 0 < i ∧ i < end ∧ i < slice.len b -> (
+    match u32 b[i] - 48 with
+      | digit when digit < 10 ∧ 0 < left ->
+        digits b (i + 1) end (left - 1) (10 * n + digit)
+      | digit when 9 < digit ∧ 0 < n     -> (i, n)
+      | _                                -> (0, 0)
+  )
+  | _ _ _ _ _ -> (0, 0)
+
+// A title and an optional tab-separated hint are nonempty printable ASCII.
+let titled_end : ref (slice u8) -> u32 -> u32 -> u32 :=
+  | b i end -> (
+    let title := field b (after b i end 32) end 120;
+    match after b title end 10 with
+      | 0    -> after b (field b (after b title end 9) end 200) end 10
+      | next -> next
+  )
+
+let field : ref (slice u8) -> u32 -> u32 -> u32 -> u32 :=
+  | b first end limit when 0 < first -> (
+    match printable b first end limit with
+      | stop when first < stop -> stop
+      | _                      -> 0
+  )
+  | _ _ _ _ -> 0
+
+let printable : ref (slice u8) -> u32 -> u32 -> u32 -> u32 :=
+  | b i end left when i < end ∧ i < slice.len b ∧ 0 < left -> (
+    match u32 b[i] - 32 with
+      | d when d < 95 -> printable b (i + 1) end (left - 1)
+      | _             -> i
+  )
+  | _ i _ _ -> i

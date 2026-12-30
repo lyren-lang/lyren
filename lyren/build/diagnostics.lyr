@@ -99,115 +99,18 @@ let lint_rows : bytes -> u32 -> row -> u32 -> bool -> u32 :=
         | _ when soft -> write 0
         | _           -> 0
       | _ when count = 200 -> truncated (get (b, 0))
-      | _ -> (
-        let mark := get (b, i);
-        let code := match mark with
-          | 63 -> i + 1
-          | 33 -> i + 1
-          | _  -> i;
-        let next := match code = end with
-          | true  -> 0
-          | false -> record_end b code end;
-        let advisory := match mark with
-          | 63 -> soft
-          | _  -> false;
-        match true with
-          | _ when next = 0 -> invalid_report b
-          | _ when i = code -> lint_row b code previous count false next
-          | _ when builtin_code (number b (code + 1) 0) -> invalid_report b
-          | _ -> lint_row b code previous count advisory next
-      )
+      | _ -> match parse_lint b i end with
+        | invalid_lint -> invalid_report b
+        | valid_lint ((code, at), (line, col), next, advisory) -> (
+          let current := lint_position b line_index (source_end b) previous line;
+          let start   := by_line (record (b, code, at)) col current;
+          let last    := row (start := start, line := line);
+          let keep    := match advisory with
+            | true  -> soft
+            | false -> false;
+          lint_rows b next last (count + 1) keep
+        )
   )
-
-// Sorted rows can resume from the previous line, including on CRLF.
-let lint_row : bytes -> u32 -> row -> u32 -> bool -> u32 -> u32 :=
-  | b code previous count soft next -> (
-    let (r, line, col) := lint_record b code (word b 9);
-    let current := lint_position b line_index (source_end b) previous line;
-    let start   := by_line r col current;
-    lint_rows b next (row (start := start, line := line)) (count + 1) soft
-  )
-
-// A record is L, a code of up to four digits, @, the line, a colon and the
-// column, each positive with at most nine digits. Return the index after
-// it, or zero. With these bounds 200 records fit in the message packet.
-let record_end : bytes -> u32 -> u32 -> u32 :=
-  | b i end -> (
-    let code   := positive b (after (b, i,    end, 76)) end 4;
-    let line   := positive b (after (b, code, end, 64)) end 9;
-    let column := positive b (after (b, line, end, 58)) end 9;
-    match i with
-      | _ when builtin_code (number b (i + 1) 0) -> after (b, column, end, 10)
-      | _                                        -> titled_end b column end
-  )
-
-// Skip a positive decimal of at most limit digits, or return zero.
-let positive : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b i end limit -> (
-    let stop := digits_end b i end;
-    match i with
-      | _ when i = 0            -> 0
-      | _ when stop = i         -> 0
-      | _ when limit < stop - i -> 0
-      | _ when number b i 0 = 0 -> 0
-      | _                       -> stop
-  )
-
-let digits_end : bytes -> u32 -> u32 -> u32 :=
-  | b i end -> match i with
-    | _ when i = end             -> i
-    | _ when 9 < get (b, i) - 48 -> i
-    | _                          -> digits_end b (i + 1) end
-
-let number : bytes -> u32 -> u32 -> u32 :=
-  | b i n -> (
-    let d := get (b, i) - 48;
-    match d with
-      | _ when d < 10 -> number b (i + 1) (n * 10 + d)
-      | _             -> n
-  )
-
-// Return the index after byte x at i, or zero. Zero also stays zero, so
-// the record checks below can run in sequence.
-let after : (bytes, u32, u32, u32) -> u32 :=
-  | (b, i, end, x) -> match i with
-    | _ when i = 0          -> 0
-    | _ when i = end        -> 0
-    | _ when get (b, i) = x -> i + 1
-    | _                     -> 0
-
-// The built-in linter reports L1 through L6 alone. A rule uses another.
-let builtin_code : u32 -> bool :=
-  | n -> n - 1 < 6
-
-// A rule's finding continues with a space, a title of up to 120 bytes,
-// then LF or a TAB, a hint of up to 200 bytes and LF.
-let titled_end : bytes -> u32 -> u32 -> u32 :=
-  | b i end -> (
-    let title := text_end b (after (b, i, end, 32)) end 120;
-    match title with
-      | _ when title = 0           -> 0
-      | _ when title = end         -> 0
-      | _ when get (b, title) = 10 -> title + 1
-      | _ -> after (b, text_end b (after (b, title, end, 9)) end 200, end, 10)
-  )
-
-// Skip between one and limit printable ASCII bytes, or return zero.
-let text_end : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b i end limit -> (
-    let stop := printable_end b i end;
-    match i with
-      | _ when i = 0            -> 0
-      | _ when stop = i         -> 0
-      | _ when limit < stop - i -> 0
-      | _                       -> stop
-  )
-
-let printable_end : bytes -> u32 -> u32 -> u32 :=
-  | b i end -> match i with
-    | _ when i = end              -> i
-    | _ when 94 < get (b, i) - 32 -> i
-    | _                           -> printable_end b (i + 1) end
 
 let truncated : u32 -> u32 :=
   | 74 -> (
@@ -237,20 +140,6 @@ let invalid_report : bytes -> u32 :=
         write 10
       )
   )
-
-let lint_record : bytes -> u32 -> u32 -> (record, u32, u32) :=
-  | b i end -> (
-    let at    := find b i end 64;
-    let colon := find b (at + 1) end 58;
-    (record (b, i, at), number b (at + 1) 0, number b (colon + 1) 0)
-  )
-
-let find : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b i end x -> match i with
-    | _ when i < end -> match x with
-      | _ when get (b, i) = x -> i
-      | _                     -> find b (i + 1) end x
-    | _              -> end
 
 let by_line : record -> u32 -> row -> u32 :=
   | r col current -> (
@@ -298,6 +187,21 @@ let explain : record -> explanation :=
       | 76 when title < stop -> rule_advice b (title + 1) stop
       | 78 when title < stop -> rule_advice b (title + 1) stop
       | _                    -> builtin_advice r kind (number b (i + 1) 0)
+  )
+
+let find : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i end x -> match i with
+    | _ when i < end -> match x with
+      | _ when get (b, i) = x -> i
+      | _                     -> find b (i + 1) end x
+    | _              -> end
+
+let number : bytes -> u32 -> u32 -> u32 :=
+  | b i n -> (
+    let d := get (b, i) - 48;
+    match d with
+      | _ when d < 10 -> number b (i + 1) (n * 10 + d)
+      | _             -> n
   )
 
 // A repository rule writes its own title after the position, then an

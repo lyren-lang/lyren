@@ -336,6 +336,12 @@ width and replacement. [The S0 writer](excerpt.lyr) emits the resulting
 bytes and caret. [Native tests](../../tests/compiler/native/tooling.lyr)
 cover offsets inside and after a wide character.
 
+[The Full lint report parser](positions/reports.lyr) checks the code, line,
+column and any title and hint within the packet boundary. It returns the
+code span, coordinates, end of the row and advisory flag. Keep the import
+in [diagnostic_lines.lyr](diagnostic_lines.lyr). The last file in this
+legacy join has no module imports so all the S0 files share a scope.
+
 The first backward jump starts a row index. It grows in 4 KiB blocks only as far as the requested
 byte offset or line. Byte offsets select a block directly. Lint findings
 search by line number, keeping the original line start even when several
