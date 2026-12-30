@@ -172,62 +172,247 @@ let tall_emit_order : bytes -> bytes -> bytes -> bytes -> u32 :=
   )
 
 // rt_tall_divide(both, by, n) -> (): the n words at `both` become the quotient, and the n
-// behind them the rest. Each turn moves all of them up by one bit and takes `by` off the
-// rest if that has it.
+// behind them the rest. It is algorithm D of Knuth with digits of 32 bits, which the
+// words of memory hold as they are. The rest starts as the dividend. Each turn finds one
+// digit of the quotient and takes that many times `by` off the rest above it. A divisor
+// of one digit takes a shorter way, one machine division for each digit.
 let tall_emit_divide : bytes -> bytes -> bytes -> bytes -> u32 :=
   | b e o f -> (
     let both  := exact_begin e f "iii" "";
     let size  := exact_do e f op_shl (both + 2) (exact_n e f 3);
     let rest  := exact_do e f op_add both size;
-    let _     := emit_fill e f rest (exact_n e f 0) size 0;
-    let turns := exact_do e f op_shl (both + 2) (exact_n e f 6);
+    let _     := emit_copy e f rest both size 0;
+    let _     := emit_fill e f both (exact_n e f 0) size 0;
+    let all   := exact_do e f op_shl (both + 2) (exact_n e f 1);
+    let used  := tall_digits_used e f (both + 1) all;
+    let short := ir_new_block e f 0 0 0;
+    let long  := ir_new_block e f 0 0 0;
+    let _     := host_when e f (exact_do e f op_eq used (exact_n e f 1)) short long;
+    let _     := ir_enter_block f short;
+    let _     := tall_divide_short e f both rest all;
+    let _     := ir_enter_block f long;
+    let _     := tall_divide_long e f both rest all used;
+    exact_add b e o f rt_tall_divide
+  )
+
+// The digits of the divisor up to the highest one that is not 0, and 1 at least.
+let tall_digits_used : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f by all -> (
+    let first := ir_vlist_push e f all 0;
+    let (turn, body, done, count) := exact_turns e f "i" first;
+    let test  := ir_new_block e f 0 0 0;
+    let _     := host_when e f (exact_do e f op_lt_u (exact_n e f 1) count) body done;
+    let _     := ir_enter_block f body;
+    let less  := exact_do e f op_sub count (exact_n e f 1);
+    let digit := tall_digit_at e f by less;
+    let _     := host_when e f (exact_do e f op_eq digit (exact_n e f 0)) test done;
+    let _     := ir_enter_block f test;
+    let _     := ir_end_jump f turn (ir_vlist_push e f less 0) 1;
+    let _     := ir_enter_block f done;
+    count
+  )
+
+let tall_digit_at : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f base k -> emit_load32 e f (tall_digit_place e f base k) 0
+
+let tall_digit_place : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f base k -> exact_do e f op_add base (exact_do e f op_shl k (exact_n e f 2))
+
+let tall_divide_short : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f both rest all -> (
+    let by    := emit_unary e f op_extend_u (emit_load32 e f (both + 1) 0) 0;
+    let first := exact_list e f all (exact_l e f 0);
+    let (turn, body, done, left) := exact_turns e f "il" first;
+    let _     := host_when e f left body done;
+    let _     := ir_enter_block f body;
+    let k     := exact_do e f op_sub left (exact_n e f 1);
+    let place := tall_digit_place e f rest k;
+    let digit := emit_unary e f op_extend_u (emit_load32 e f place 0) 0;
+    let high  := exact_do e f op_shl (left + 1) (exact_l e f 32);
+    let part  := exact_do e f op_or high digit;
+    let found := emit_unary e f op_wrap (exact_do e f op_div_u part by) 0;
+    let _     := emit_store32 e f (tall_digit_place e f both k) found 0;
+    let _     := emit_store32 e f place (exact_n e f 0) 0;
+    let over  := exact_do e f op_rem_u part by;
+    let _     := ir_end_jump f turn (exact_list e f k over) 2;
+    let _     := ir_enter_block f done;
+    let _     := emit_store32 e f rest (emit_unary e f op_wrap (left + 1) 0) 0;
+    ir_end_return f 0 0
+  )
+
+// The divisor has `used` digits, 2 at least. A turn takes the digit j of the quotient
+// for j = left - 1, from `all - used` down to 0.
+let tall_divide_long : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f both rest all used -> (
+    let by    := both + 1;
+    let top   := exact_do e f op_sub used (exact_n e f 1);
+    let next  := exact_do e f op_sub used (exact_n e f 2);
+    let down  := tall_divide_shift e f (tall_digit_at e f by top);
+    let lead  := tall_digit_shifted e f by top  all down;
+    let after := tall_digit_shifted e f by next all down;
+    let turns := exact_do e f op_add (exact_do e f op_sub all used) (exact_n e f 1);
     let first := ir_vlist_push e f turns 0;
     let (turn, body, done, left) := exact_turns e f "i" first;
     let _     := host_when e f left body done;
     let _     := ir_enter_block f body;
-    let start := exact_list e f (exact_n e f 0) (exact_l e f 0);
-    let (move, word, moved, i) := exact_turns e f "il" start;
-    let twice := exact_do e f op_shl size (exact_n e f 1);
-    let _     := host_when e f (exact_do e f op_lt_u i twice) word moved;
-    let _     := ir_enter_block f word;
-    let place := exact_do e f op_add both i;
-    let had   := emit_load64 e f place 0;
-    let up    := exact_do e f op_or (exact_do e f op_shl had (exact_l e f 1)) (i + 1);
-    let _     := emit_store64 e f place up 0;
-    let next  := exact_do e f op_add   i   (exact_n e f 8);
-    let out   := exact_do e f op_shr_u had (exact_l e f 63);
-    let _     := ir_end_jump f move (exact_list e f next out) 2;
-    let _     := ir_enter_block f moved;
-    let take  := ir_new_block e f 0 0 0;
-    let keep  := ir_new_block e f 0 0 0;
-    let test  := ir_new_block e f 0 0 0;
-    let over  := emit_unary e f op_wrap (i + 1) 0;
-    let _     := host_when e f over take test;
-    let _     := ir_enter_block f test;
-    let args  := exact_list e f rest (both + 1);
-    let _     := ir_vlist_push e f (both + 2) 0;
-    let _     := ir_vlist_push e f (exact_l e f 0) 0;
-    let order := emit_rt_call_n e f rt_tall_order args 4 1 0;
-    let below := exact_do e f op_lt_s order (exact_n e f 0);
-    let _     := host_when e f below keep take;
-    let _     := ir_enter_block f take;
-    let _     := tall_take e f both rest;
-    let _     := ir_end_jump f keep 0 0;
-    let _     := ir_enter_block f keep;
-    let less  := exact_do e f op_sub left (exact_n e f 1);
-    let _     := ir_end_jump f turn (ir_vlist_push e f less 0) 1;
-    let _     := ir_enter_block f done;
-    let _     := ir_end_return f 0 0;
-    exact_add b e o f rt_tall_divide
+    let j     := exact_do e f op_sub left (exact_n e f 1);
+    let above := exact_do e f op_add j used;
+    let guess := tall_guess e f rest above all down lead after;
+    let onto  := tall_digit_place e f rest j;
+    let carry := tall_less_product e f onto by used guess;
+    let found := tall_put_back e f rest above all onto by used guess carry;
+    let _     := emit_store32 e f (tall_digit_place e f both j)
+      (emit_unary e f op_wrap found 0) 0;
+    let _ := tall_clear_digit e f rest above all;
+    let _ := ir_end_jump f turn (ir_vlist_push e f j 0) 1;
+    let _ := ir_enter_block f done;
+    ir_end_return f 0 0
   )
 
-let tall_take : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | e f both rest -> (
-    let args := exact_list e f rest rest;
-    let _    := ir_vlist_push e f (both + 1) 0;
-    let _    := ir_vlist_push e f (both + 2) 0;
-    let _    := ir_vlist_push e f (emit_const64 e f 4294967295 4294967295 0) 0;
-    let _    := emit_rt_call_n e f rt_tall_sum args 5 0 0;
-    let low  := emit_load64 e f both 0;
-    emit_store64 e f both (exact_do e f op_or low (exact_l e f 1)) 0
+// The digit k of the number shifted left until the divisor has its highest bit set,
+// which `down`, 32 less that shift, says.
+let tall_digit_shifted : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f base k all down -> (
+    let high := tall_digit_or_zero e f base k all;
+    let less := exact_do e f op_sub k (exact_n e f 1);
+    let low  := tall_digit_or_zero e f base less all;
+    let two  := exact_do e f op_or (exact_do e f op_shl high (exact_l e f 32)) low;
+    exact_do e f op_and (exact_do e f op_shr_u two down) (tall_low_mask e f)
+  )
+
+// The digit k of the number at base as 64 bits, and 0 outside its `all` digits.
+let tall_digit_or_zero : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f base k all -> (
+    let join := long_new_block e f 1;
+    let read := ir_new_block e f 0 0 0;
+    let none := ir_vlist_push e f (exact_l e f 0) 0;
+    let _    := ir_end_test e f (exact_do e f op_lt_u k all) read 0 0 join none 1;
+    let _    := ir_enter_block f read;
+    let word := emit_unary e f op_extend_u (tall_digit_at e f base k) 0;
+    let _    := ir_end_jump f join (ir_vlist_push e f word 0) 1;
+    let _    := ir_enter_block f join;
+    ir_blk_args_vstart f join
+  )
+
+let tall_low_mask : bytes -> bytes -> u32 :=
+  | e f -> emit_const64 e f 4294967295 0 0
+
+// 32 less the shift that gives the highest digit of the divisor its highest bit.
+let tall_divide_shift : bytes -> bytes -> u32 -> u32 :=
+  | e f digit -> (
+    let first := exact_list e f digit (exact_l e f 32);
+    let (turn, body, done, word) := exact_turns e f "il" first;
+    let small := exact_do e f op_lt_u word (emit_const32 e f 2147483648 0);
+    let _     := host_when e f small body done;
+    let _     := ir_enter_block f body;
+    let twice := exact_do e f op_shl word (exact_n e f 1);
+    let less  := exact_do e f op_sub (word + 1) (exact_l e f 1);
+    let _     := ir_end_jump f turn (exact_list e f twice less) 2;
+    let _     := ir_enter_block f done;
+    word + 1
+  )
+
+// The digit of the quotient as the highest digits give it, which is the true one or one
+// more than that.
+let tall_guess :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f rest above all down lead after -> (
+    let one  := exact_n e f 1;
+    let u0   := tall_digit_shifted e f rest above all down;
+    let u1   := tall_digit_shifted e f rest (exact_do e f op_sub above one) all down;
+    let two  := exact_do e f op_sub above (exact_n e f 2);
+    let u2   := tall_digit_shifted e f rest two all down;
+    let num  := exact_do e f op_or (exact_do e f op_shl u0 (exact_l e f 32)) u1;
+    let turn := long_new_block e f 2;
+    let out  := long_new_block e f 1;
+    let q    := exact_do e f op_div_u num lead;
+    let r    := exact_do e f op_rem_u num lead;
+    let _    := ir_end_jump f turn (exact_list e f q r) 2;
+    let _    := ir_enter_block     f turn;
+    let at   := ir_blk_args_vstart f turn;
+    let part := exact_do e f op_or (exact_do e f op_shl (at + 1) (exact_l e f 32)) u2;
+    let over := exact_do e f op_lt_u part (exact_do e f op_mul at after);
+    let wide := exact_do e f op_lt_u (tall_low_mask e f) at;
+    let less := ir_new_block e f 0 0 0;
+    let same := ir_vlist_push e f at 0;
+    let _    := ir_end_test e f (exact_do e f op_or over wide) less 0 0 out same 1;
+    let _    := ir_enter_block f less;
+    let q2   := exact_do e f op_sub at (exact_l e f 1);
+    let r2   := exact_do e f op_add (at + 1) lead;
+    let fits := exact_do e f op_lt_u (tall_low_mask e f) r2;
+    let _    := ir_end_test e f fits out (ir_vlist_push e f q2 0) 1
+      turn (exact_list e f q2 r2) 2;
+    let _ := ir_enter_block f out;
+    ir_blk_args_vstart f out
+  )
+
+// Take q times the divisor from the digits at onto, and give what is left to take from
+// the digit above them.
+let tall_less_product :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f onto by used q -> (
+    let size  := exact_do e f op_shl used (exact_n e f 2);
+    let first := exact_list e f (exact_n e f 0) (exact_l e f 0);
+    let (turn, body, done, i) := exact_turns e f "il" first;
+    let _     := host_when e f (exact_do e f op_lt_u i size) body done;
+    let _     := ir_enter_block f body;
+    let d     := emit_load32 e f (exact_do e f op_add by i) 0;
+    let wide  := emit_unary e f op_extend_u d 0;
+    let part  := exact_do e f op_add (exact_do e f op_mul q wide) (i + 1);
+    let place := exact_do e f op_add onto i;
+    let had   := emit_unary e f op_extend_u (emit_load32 e f place 0) 0;
+    let low   := exact_do e f op_and part (tall_low_mask e f);
+    let left  := exact_do e f op_sub had low;
+    let _     := emit_store32 e f place (emit_unary e f op_wrap left 0) 0;
+    let owes  := emit_unary e f op_extend_u (exact_do e f op_lt_u had low) 0;
+    let carry := exact_do e f op_add (exact_do e f op_shr_u part (exact_l e f 32)) owes;
+    let next  := exact_do e f op_add i (exact_n e f 4);
+    let _     := ir_end_jump f turn (exact_list e f next carry) 2;
+    let _     := ir_enter_block f done;
+    i + 1
+  )
+
+// Where the digit above has less than the carry, the guess was one more than the digit:
+// add the divisor back once. Give the true digit.
+let tall_put_back :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f rest above all onto by used q carry -> (
+    let had   := tall_digit_or_zero e f rest above all;
+    let short := exact_do e f op_lt_u had carry;
+    let back  := ir_new_block e f 0 0 0;
+    let join  := long_new_block e f 1;
+    let same  := ir_vlist_push e f q 0;
+    let _     := ir_end_test e f short back 0 0 join same 1;
+    let _     := ir_enter_block f back;
+    let size  := exact_do e f op_shl used (exact_n e f 2);
+    let first := exact_list e f (exact_n e f 0) (exact_l e f 0);
+    let (turn, body, done, i) := exact_turns e f "il" first;
+    let _     := host_when e f (exact_do e f op_lt_u i size) body done;
+    let _     := ir_enter_block f body;
+    let place := exact_do e f op_add onto i;
+    let x     := emit_unary e f op_extend_u (emit_load32 e f place 0) 0;
+    let d     := emit_load32 e f (exact_do e f op_add by i) 0;
+    let y     := emit_unary e f op_extend_u d 0;
+    let sum   := exact_do e f op_add (exact_do e f op_add x y) (i + 1);
+    let _     := emit_store32 e f place (emit_unary e f op_wrap sum 0) 0;
+    let next  := exact_do e f op_add   i   (exact_n e f 4);
+    let up    := exact_do e f op_shr_u sum (exact_l e f 32);
+    let _     := ir_end_jump f turn (exact_list e f next up) 2;
+    let _     := ir_enter_block f done;
+    let less  := exact_do e f op_sub q (exact_l e f 1);
+    let _     := ir_end_jump f join (ir_vlist_push e f less 0) 1;
+    let _     := ir_enter_block f join;
+    ir_blk_args_vstart f join
+  )
+
+// The digit above a turn is 0 behind it, also where the memory still has its old value.
+let tall_clear_digit : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f rest above all -> (
+    let clear := ir_new_block e f 0 0 0;
+    let next  := ir_new_block e f 0 0 0;
+    let _     := host_when e f (exact_do e f op_lt_u above all) clear next;
+    let _     := ir_enter_block f clear;
+    let _     := emit_store32 e f (tall_digit_place e f rest above) (exact_n e f 0) 0;
+    let _     := ir_end_jump f next 0 0;
+    ir_enter_block f next
   )

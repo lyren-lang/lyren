@@ -1,7 +1,6 @@
-// Division of integers of 129 to 1024 bits, see wide_ints.lyr. The loop stands in the
-// function and gives one bit of the quotient in each turn. The rest and the quotient shift
-// left as one number that starts as the dividend. Numbers with a sign divide as their
-// magnitudes, and the signs come back in wrapping arithmetic.
+// Division of integers of 129 to 1024 bits, see wide_ints.lyr. rt_tall_divide computes in
+// the frame, see tall_rt.lyr. Numbers with a sign divide as their magnitudes, and the
+// signs come back in wrapping arithmetic.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -65,57 +64,43 @@ let wide_any_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let wide_unsigned_division :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f divides x y n zero at -> (
-    let both := wide_divided e f x y n zero at;
+    let both := wide_divided e f x y n at;
     match divides % 2 with
       | 1 -> both
       | _ -> both + n
   )
 
 // The quotient and then the rest of two numbers without a sign, 2 n words in one list.
-let wide_divided : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f x y n zero at -> (
-    let turn := long_new_block e f (2 * n + 1);
-    let done := long_new_block e f (2 * n);
+// rt_tall_divide computes them in a slot of the frame, a digit of 32 bits at a time.
+let wide_divided : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f x y n at -> (
+    let both := tall_room e f (3 * n) at;
+    let by   := exact_do e f op_add both (exact_n e f (16 * n));
+    let _    := wide_put e f both x 0 n at;
+    let _    := wide_put e f by   y 0 n at;
+    let _    := tall_divided e f both by n at;
     let from := ir_vlist_start f;
-    let _    := ir_vlist_push e f (emit_const64 e f (64 * n) 0 at) at;
-    let _    := ir_vlist_push_range e f x n at;
-    let _    := product_zeros e f n zero at;
-    let _    := ir_end_jump f turn from (2 * n + 1);
-    let _    := ir_enter_block     f turn;
-    let args := ir_blk_args_vstart f turn;
-    let q    := wide_block_values e f (args + 1) n at;
-    let r    := wide_block_values e f (args + 1 + n) n at;
-    let next := ir_vlist_start f;
-    let _    := wide_doubled e f q zero 0 n at;
-    let top  := emit_binary e f op_shr_u (ir_vlist_at f (q + n - 1))
-      (emit_const64 e f 63 0 at) at;
-    let rest := ir_vlist_start f;
-    let _    := wide_doubled e f r top 0 n at;
-    let out  := emit_binary e f op_shr_u (ir_vlist_at f (r + n - 1))
-      (emit_const64 e f 63 0 at) at;
-    let below := wide_less e f rest y false n at;
-    let above := emit_unary e f op_extend_u (emit_bool_not e f below at) at;
-    let fits  := emit_binary e f op_or  out  above at;
-    let mask  := emit_binary e f op_sub zero fits  at;
-    let part  := ir_vlist_start f;
-    let _     := wide_masked e f y mask 0 n at;
-    let low   := ir_vlist_start f;
-    let _     := wide_rest e f rest part 0 n zero at;
-    let _     := ir_vlist_set f next (emit_binary e f op_or (ir_vlist_at f next) fits
-      at);
-    let left := emit_binary e f op_sub (args) (emit_const64 e f 1 0 at) at;
-    let more := ir_vlist_start f;
-    let _    := ir_vlist_push e f left at;
-    let _    := ir_vlist_push_range e f next n at;
-    let _    := ir_vlist_push_range e f low  n at;
-    let last := ir_vlist_start f;
-    let _    := ir_vlist_push_range e f next n at;
-    let _    := ir_vlist_push_range e f low  n at;
-    let ends := emit_binary e f op_eq left zero at;
-    let _    := ir_end_test e f ends done last (2 * n) turn more (2 * n + 1);
-    let _    := ir_enter_block f done;
-    wide_block_values e f (ir_blk_args_vstart f done) (2 * n) at
+    let _    := wide_get e f both 0 (2 * n) at;
+    from
   )
+
+let wide_put : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f to x i n at -> match i < n with
+    | false -> 0
+    | true  -> (
+      let place := exact_do e f op_add to (exact_n e f (8 * i));
+      let _     := emit_store64 e f place (ir_vlist_at f (x + i)) at;
+      wide_put e f to x (i + 1) n at
+    )
+
+// Push the words from i up to n at `from`.
+let wide_get : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f from i n at -> match i < n with
+    | false -> 0
+    | true  -> (
+      let _ := ir_vlist_push e f (tall_word e f from i at) at;
+      wide_get e f from (i + 1) n at
+    )
 
 // A list of the values that follow first.
 let wide_block_values : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -133,29 +118,6 @@ let wide_values_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       wide_values_from e f (first + 1) (count - 1) at
     )
 
-// Push the words of x shifted left by 1, with `low` as the new lowest bit.
-let wide_doubled :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f x low i n at -> match i < n with
-    | false -> 0
-    | true  -> (
-      let word  := ir_vlist_at f (x + i);
-      let by    := emit_const64 e f 1 0 at;
-      let moved := emit_binary e f op_shl word by at;
-      let _     := ir_vlist_push e f (emit_binary e f op_or moved low at) at;
-      let high  := emit_binary e f op_shr_u word (emit_const64 e f 63 0 at) at;
-      wide_doubled e f x high (i + 1) n at
-    )
-
-let wide_masked : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f x mask i n at -> match i < n with
-    | false -> 0
-    | true  -> (
-      let v := emit_binary e f op_and (ir_vlist_at f (x + i)) mask at;
-      let _ := ir_vlist_push e f v at;
-      wide_masked e f x mask (i + 1) n at
-    )
-
 let wide_signed_division :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f divides x y n zero at -> (
@@ -164,7 +126,7 @@ let wide_signed_division :
     let sy     := emit_binary e f op_shr_s (ir_vlist_at f (y + n - 1)) by at;
     let a      := wide_signed_by e f x sx n zero at;
     let c      := wide_signed_by e f y sy n zero at;
-    let q      := wide_divided   e f a c  n zero at;
+    let q      := wide_divided e f a c n at;
     let r      := q + n;
     let unlike := emit_binary e f op_xor sx sy at;
     match divides with
@@ -189,6 +151,15 @@ let wide_signed_division :
         start
       )
   )
+
+let wide_masked : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f x mask i n at -> match i < n with
+    | false -> 0
+    | true  -> (
+      let v := emit_binary e f op_and (ir_vlist_at f (x + i)) mask at;
+      let _ := ir_vlist_push e f v at;
+      wide_masked e f x mask (i + 1) n at
+    )
 
 // Push x, negated where the word `sign` has all bits and unchanged where it is 0.
 let wide_signed_by :
