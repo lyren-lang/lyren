@@ -44,6 +44,17 @@ Source text never selects a dialect. `lyr check`/`run`/`build`/`fmt` and the
    `.config.lyr` itself is always S0 (cached via `.work/.config`, [dialect.lyr](dialect.lyr)).
 3. Outside workspaces: `full`; workspace without `dialect`: `s0`.
 
+From the repository root, compare the same [program](tests/dialects/plain/value.lyr)
+in the [dialect tests](tests/dialects.lyr) with and without the override.
+
+```sh
+lyr exec lyren/build/tests/dialects/plain/value.lyr
+lyr exec --dialect full lyren/build/tests/dialects/plain/value.lyr
+```
+
+Both commands succeed. The first prints nothing because the workspace names no
+dialect and the S0 program writes no bytes. The second prints `value 65`.
+
 `--interpret`, `--host`, `--native`, `--memory`, `--frame-room`, and `--stack` require
 `full`; S0 `lyr run` compiles S0 and reads stdin. `lyr types` and `lyr profile` accept S0
 (pass `--dialect s0` for loose files) and the

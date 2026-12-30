@@ -203,7 +203,7 @@ Made without asking the owner first; reopen in the linked place if needed.
 
 | Decision | Reference |
 | --- | --- |
-| S0 retires step by step. Unnamed dialect defaults to full; Playground runs full. Next: forms/guide, readers, units, directories, seed | [#4409](https://github.com/lyren-lang/lyren/issues/4409) |
+| Retire S0 in stages. [Loose files](../lyren/build/next.md#dialects) and the site Playground use Full. Workspaces still default to S0. Next steps include explicit S0, forms, the guide, readers, units, directories and the seed | [#4409](https://github.com/lyren-lang/lyren/issues/4409) |
 | No further speed work on the generator: its B0 image cannot exceed 557,056 instructions without a faster process linker | [Limits](../lyren/generate/limits.md#room-for-the-generator-itself) |
 | `println`, `print` and `debug` come from `env.std.io`; effect stays `log` | [Output](../lyren/.x/spec/30-execution.md#output) |
 | Every `env.core` word needs an import (`N42`; `lyr fix --write` adds it). Lower filters still know them; editor reports missing imports only in files with other imports | [Missing imports](../lyren/build/next.md#missing-imports) |
