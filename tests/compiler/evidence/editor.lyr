@@ -172,6 +172,26 @@ let verify_global_spelling : bytes -> bytes -> u32 :=
     observe dir cli (surround inner "x_a" tail) 1 error
   )
 
+// A direct reference and a typo have the same byte offset. Keep the
+// distinction in progress and editor messages, including after recovery.
+let verify_cycle : bytes -> bytes -> u32 :=
+  | dir cli -> (
+    let self   := "let f := | (x\xce\xb1 : nat) -> f x\xce\xb1";
+    let typo   := "let f := | (x\xce\xb1 : nat) -> z x\xce\xb1";
+    let full   := "4\nE32@26 (dependency cycle).\n";
+    let _      := observe dir cli (append_bytes "P" self) 1 full;
+    let _      := observe dir cli (append_bytes "P" typo) 1 "4\nE32@26\n";
+    let _      := observe dir cli (append_bytes "D" self) 1 "E32@26\n";
+    let _      := observe dir cli "Plet f := | (f : nat) -> f" 0 "4\nD";
+    let later  := "\nlet bad := bad";
+    let _      := observe dir cli (surround "P" typo later) 1 "4\nE32@26\n";
+    let render := append_bytes dir "evidence-render";
+    let want   := publication self (rejected (32, 26, "Dependency cycle."));
+    let _      := observe dir render (diagnostic_request self) 0 want;
+    let miss   := publication typo (rejected (32, 26, ""));
+    observe dir render (diagnostic_request typo) 0 miss
+  )
+
 let diagnostic_request : bytes -> bytes :=
   | source -> (
     let header := surround "\x08" (little_endian 5) "a.lyr";
@@ -206,8 +226,14 @@ let diagnostic : bytes -> u32 -> u32 -> bytes -> bytes :=
     let fields   := ",\"source\":\"lyren\",\"severity\":1,\"code\":\"E";
     let prefix   := surround "{\"range\":" location fields;
     let label    := surround prefix (digits code) "\",\"message\":\"";
-    let (title, hint) := advice code;
+    let (title, hint) := match code with
+      | 32 when 0 < size detail -> (
+        detail,
+        "Only a sum can use itself, directly or through other declarations."
+      )
+      | _                       -> advice code;
     let suffix := match code with
+      | 32 -> ""
       | 39 when size detail = 0 -> "."
       | _                       -> detail;
     let message := surround title suffix (append_bytes " " hint);
