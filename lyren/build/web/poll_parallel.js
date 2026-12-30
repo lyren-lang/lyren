@@ -140,7 +140,7 @@ async function runModule({
   const host = {
     signal,
     renew,
-    timeout,
+    timeout: waits.sleep,
     // The parent can pin a lock before the first child receives its snapshot.
     get words() {
       return lockTable ??= new Int32Array(new SharedArrayBuffer(512 * 176))

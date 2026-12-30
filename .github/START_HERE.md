@@ -20,10 +20,11 @@ The [project guide](../AGENTS.md#select-the-work) links workflows under `.agents
 ## Current handoff
 
 - **Checked machine & poll** — After `./x boot`, `node --test tests/compiler/wasm/poll/{compat,poll,scratch,write}.test.mjs` checks [contended parent waits](../.x/bench/wasm_async.md#contended-parent-waits), [pending calls](../tests/compiler/wasm/poll/retention.mjs), [byte buffer release](../tests/compiler/wasm/poll/scratch.mjs) and transfer of [byte arguments](../lyren/build/web/promises.md#exchange-bytes). A parked parent uses one abort listener with `Atomics.waitAsync` or the [timer fallback](../lyren/build/web/workers.md#supply-a-host). An early release needs none. The memory tests enable GC in child processes. Both hosts [hand off full buffers](../.x/bench/wasm_async.md#handing-off-full-byte-buffers). Short [text](../tests/compiler/wasm/poll/text_inputs.lyr) and [byte](../tests/compiler/wasm/poll/byte_inputs.lyr) inputs release excess space even with a cached name. One [spare reply buffer](../.x/bench/wasm_async.md#input-and-reply-storage-during-a-pause) can survive a pause. Callback lifetime and Worker startup remain pending in [#6388](https://github.com/ubugeeei-prod/lyren/issues/6388).
-  `node --test tests/compiler/wasm/poll/{stream,jspi}.test.mjs` checks
+  `node --test tests/compiler/wasm/poll/{compat,stream,jspi}.test.mjs` checks
   [listener reuse](../.x/bench/wasm_async.md#cancellable-replies) across
-  suspensions. Node uses `setImmediate` to yield. Measure browser timer
-  waits separately for [#6388](https://github.com/ubugeeei-prod/lyren/issues/6388).
+  suspensions, including [browser yields and lock retries](../.x/bench/wasm_async.md#browser-yields-and-lock-retries).
+  Next measure overlapping stream and guest timers separately for
+  [#6388](https://github.com/ubugeeei-prod/lyren/issues/6388).
   With `tsc` on PATH, `node --test tests/compiler/wasm/poll/types.mjs` checks
   [JSPI options](../lyren/build/web/jspi.md#supply-a-host) with and without
   reachable callbacks. The browser test loads the latter with `run()`.

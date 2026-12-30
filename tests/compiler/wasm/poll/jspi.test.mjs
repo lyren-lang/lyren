@@ -249,6 +249,34 @@ test('JSPI shares one abort listener and detaches it on success', async t => {
   assert.equal(getEventListeners(waits[0].this, 'abort').length, 0)
 })
 
+test('a browser yield shares the listener and clears the timer on abort',
+  { timeout: 5000 }, async t => {
+    const wasm = build('heartbeat', '--js')
+    const { run } = await import(pathToFileURL(file('heartbeat.js')))
+    const stop = new AbortController()
+    const { setImmediate, setTimeout } = globalThis
+    let calls = 0, timer
+    t.after(() => {
+      globalThis.setImmediate = setImmediate
+      clearTimeout(timer)
+    })
+    globalThis.setImmediate = undefined
+    const listen = t.mock.method(AbortSignal.prototype, 'addEventListener')
+    const clear = t.mock.method(globalThis, 'clearTimeout')
+    const imports = { async next_frame() { return Number(++calls < 33) } }
+    t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => {
+      if (ms !== 0 || calls !== 32) return setTimeout(fn, ms, ...args)
+      timer = setTimeout(fn, 60000, ...args)
+      queueMicrotask(() => stop.abort(new Error('cancel second yield')))
+      return timer
+    })
+    await assert.rejects(run({ wasm, imports, signal: stop.signal }),
+      e => e === stop.signal.reason)
+    assert.equal(calls, 32)
+    assert.ok(clear.mock.calls.some(c => c.arguments[0] === timer))
+    assert.equal(listen.mock.calls.filter(c => c.arguments[0] === 'abort').length, 1)
+  })
+
 test('JSPI without caller cancellation yields without abort listeners', async t => {
   const wasm = build('heartbeat', '--js')
   const { run } = await import(pathToFileURL(file('heartbeat.js')))

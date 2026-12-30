@@ -329,7 +329,7 @@ test('cancelling a lock wait clears its retry timer', { timeout: 10000 }, async 
   const listen = t.mock.method(AbortSignal.prototype, 'addEventListener')
   const schedule = setTimeout
   const parked = Promise.withResolvers()
-  let held, timer
+  let held, timer, retries = 0
   t.after(() => {
     Atomics.waitAsync = waitAsync
     stop.abort()
@@ -340,19 +340,20 @@ test('cancelling a lock wait clears its retry timer', { timeout: 10000 }, async 
   t.mock.method(Atomics, 'load', (words, index) => {
     if (!held && started.mock.callCount()) {
       assert.equal(Atomics.compareExchange(words, index, 0, 1), 0)
-      held = { words, index }
+      held = { words, index, start: listen.mock.callCount() }
     }
     return load(words, index)
   })
   t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => {
-    if (!held || timer) return schedule(fn, ms, ...args)
+    // Let one retry finish, then cancel the next one while still parked.
+    if (!held || ms !== 1 || ++retries !== 2) return schedule(fn, ms, ...args)
     timer = schedule(fn, 60000, ...args)
-    parked.resolve(listen.mock.callCount())
+    parked.resolve()
     return timer
   })
   const task = run({ wasm, maxWorkers: 1, signal: stop.signal })
-  const start = await parked.promise
-  const listeners = listen.mock.calls.slice(start)
+  await parked.promise
+  const listeners = listen.mock.calls.slice(held.start)
     .filter(call => call.arguments[0] === 'abort')
   stop.abort(new Error('cancelled'))
   await assert.rejects(task, error => error === stop.signal.reason)

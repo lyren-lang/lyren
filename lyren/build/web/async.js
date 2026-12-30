@@ -30,9 +30,9 @@ function requiredImport(imports, name, host) {
   return call
 }
 
-function nextTurn(signal) {
+function nextTurn(signal, sleep = timeout) {
   if (typeof setImmediate === 'function') return new Promise(r => setImmediate(r))
-  return timeout(0, signal)
+  return sleep(0, signal)
 }
 
 // An application listener can stop propagation on a public signal.
@@ -44,26 +44,36 @@ function privateSignal(source) {
 // Several requests can be in flight, but only one suspension can resume
 // the guest. Keep one listener per run pointing at just the current wait.
 function suspender(signal) {
-  let resumes = 0, settled, listening = false, resume, notify
+  let count = 0, settled
+  let listening = false, resume, notify
 
   function abort() {
-    if (!resume) return
     notify?.()
     // Let queued rejections win. An uncooperative task can retain the
     // Promise after cancellation, so keep the reason out of its result.
-    queueMicrotask(resume)
+    if (resume) queueMicrotask(resume)
+  }
+
+  function watch(wake) {
+    notify = wake
+    if (!listening && !signal.aborted) {
+      signal.addEventListener('abort', abort, { once: true })
+      listening = true
+    }
+  }
+
+  // Browser yields and lock retries occupy the same slot as a pending
+  // reply. Guest timers and stream reads can overlap it and stay separate.
+  function sleep(ms, active) {
+    return timeout(ms, active, active && watch)
   }
 
   async function interruptible(task, wake) {
     try {
       const result = await new Promise((resolve, reject) => {
         resume = resolve
-        notify = wake
+        watch(wake)
         if (signal.aborted) abort()
-        else if (!listening) {
-          signal.addEventListener('abort', abort, { once: true })
-          listening = true
-        }
         Promise.resolve(task).then(resolve, reject)
       })
       signal.throwIfAborted()
@@ -77,18 +87,18 @@ function suspender(signal) {
   // timers, input and worker messages a turn without advancing the guest clock.
   function suspend(task, wake, canAbort = true) {
     const active = canAbort ? signal : undefined
-    const yieldNow = ++resumes === 16
-    if (yieldNow) resumes = 0
+    const yieldNow = ++count === 16
+    if (yieldNow) count = 0
     // A queued reply or a lock that became free has no pending task.
     // The driver still awaits and checks cancellation before resuming.
     if (task === undefined) {
-      if (yieldNow) return nextTurn(active)
+      if (yieldNow) return nextTurn(active, sleep)
       return settled ??= Promise.resolve()
     }
     const ready = active ? interruptible(task, wake) : task
     if (!yieldNow) return ready
     return Promise.resolve(ready).then(async value => {
-      await nextTurn(active)
+      await nextTurn(active, sleep)
       active?.throwIfAborted()
       return value
     })
@@ -98,18 +108,20 @@ function suspender(signal) {
     if (listening) signal.removeEventListener('abort', abort)
   }
 
-  return { suspend, close }
+  return { suspend, sleep, close }
 }
 
-function timeout(ms, signal) {
+function timeout(ms, signal, watch) {
   if (signal?.aborted) return
   return new Promise(resolve => {
     const timer = setTimeout(finish, ms)
     function finish() {
       clearTimeout(timer)
-      signal?.removeEventListener('abort', finish)
+      if (watch) watch(undefined)
+      else signal?.removeEventListener('abort', finish)
       resolve()
     }
-    signal?.addEventListener('abort', finish)
+    if (watch) watch(finish)
+    else signal?.addEventListener('abort', finish)
   })
 }

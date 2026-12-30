@@ -116,7 +116,7 @@ The `cancellable` rows use 10,000 ready Promises and a fresh caller signal
 per run. Count abort registrations separately on `AbortSignal.prototype`.
 Node 24 and 26 went from 10,000 to one per run on each host, with none
 left at return. Without a signal both versions registered zero. No child
-started. Browser yields via `setTimeout` have their own cancellation path.
+started. For browser yields via `setTimeout`, see the timer comparison below.
 
 Use the [poll allocation procedure](#saving-a-wait-in-the-poll-driver)
 with the same signal setup and `maxWorkers: 1` for the parent. Median
@@ -400,6 +400,29 @@ timer registrations, releasing the lock before the last callback. Both
 Node versions recorded 2,000 → 1,000 abort registrations and 6,310 → 2,000
 Promise events. The timer already handles cancellation and yields a turn.
 The requested delay stays at one millisecond.
+
+### Browser yields and lock retries
+
+A browser yield or parent lock retry occupies the current suspension.
+Its timer can use the [same listener](#cancellable-replies) as a pending
+reply. Guest timers and reads inside stream adapters can overlap the
+suspension and still handle cancellation separately.
+
+Repeat the 1,000-tick experiment above with `prior` at `54dfb486d5`. Node
+24 and 26 counted one abort registration instead of 1,000 and the same
+2,000 Promise events. The listener stays until the run ends. The
+[lock test](../../tests/compiler/wasm/poll/compat.test.mjs) cancels the
+second retry and checks that the timer is cleared and the lock stays held.
+
+For a browser check, import each generated heartbeat host, pass the Wasm
+bytes, a fresh caller signal and `maxWorkers: 0` for the Worker build.
+Use `async next_frame(n) { return Number(n < 32) }`. Count abort listener
+registrations and zero-delay timers around `run`. Chromium, Firefox and
+WebKit each went from three registrations to one, with two timers and
+the same final counter of 32. The [JSPI test](../../tests/compiler/wasm/poll/jspi.test.mjs)
+disables `setImmediate` to check cancellation during the second yield in
+Node. Host JS grew by 378 bytes for poll and JSPI and 391 bytes for the
+Worker parent. Wasm, declarations and child JS matched.
 
 ### Worker snapshots
 
