@@ -195,3 +195,32 @@ The lexer retired 0.7% to 6.4% fewer instructions. Whole-file parsing
 again showed no clear time gain. The parser object grew from 534,850
 to 534,854 bytes. Median peak footprint fell by 16 KiB in the lexer
 driver and stayed the same in the parser.
+
+## Four string bytes at a time · 31 December 2026
+
+Compare the parser sources at `f8274f56a5` with the packed string scan,
+using the same Apple M2 Max, packed compiler, local lexer driver, single
+`I` requests and 25 alternating pairs described above. The four generated
+Unicode modules use long raw strings. Cooked strings need extra checks
+for backslash and dollar. In both paths the native loop loads four bytes
+with `ldr w`, subtracts a repeated lower bound, then tests the low lanes
+first. See [tokens.md](../../tests/compiler/syntax/tokens.md) for the
+token span and recovery cases.
+
+| Source | Lexer time | Lexer cycles | Parser time | Parser cycles |
+| --- | ---: | ---: | ---: | ---: |
+| text/normal/forms.lyr | −54.8% | −69.1% | −0.9% | −2.5% |
+| text/case/tables.lyr | −46.3% | −64.9% | −1.5% | −2.2% |
+| text/unicode/kinds.lyr | −43.4% | −63.5% | +0.3% | −2.5% |
+| text/grapheme/breaks.lyr | −40.6% | −61.1% | −0.4% | −0.7% |
+| lyren/build/help.lyr | −15.7% | −18.5% | +0.8% | +0.2% |
+| tests/next/parse/limits.lyr | −10.0% | −12.3% | −1.0% | +0.6% |
+| text.lyr | −0.1% | −0.2% | +0.2% | −0.3% |
+| encoding/json.lyr | +0.9% | +0.6% | −1.9% | −0.4% |
+| fit | +0.1% | −0.1% | +0.1% | −0.6% |
+| fit with padding | −0.6% | +0.2% | 0.0% | +0.2% |
+
+The isolated lexer retired 59.6% to 66.3% fewer instructions on the
+Unicode tables. Whole-file parser times stayed within 2% either way.
+The parser object grew from 534,854 to 535,638 bytes. Median peak
+footprint fell 16 KiB for the lexer and stayed flat for the parser.

@@ -262,6 +262,11 @@ successive offsets in the four-byte read. A control case ends exactly
 at the word boundary. Another keeps an embedded NUL inside the comment
 and checks the first token after CRLF.
 
+The packed string cases place a closing quote, escape, interpolation
+and malformed byte at each successive lane after a complete word.
+In raw text a backslash and an open interpolation marker stay literal.
+A quote still ends the string before the next name.
+
 ## Replay
 
 The program needs no layout or tree printer, so it is built from the
@@ -274,6 +279,6 @@ other byte fails. The runner compares the summary lines of the halves
 with [tokens.out](tokens.out):
 
 ```text
-tokens: 183 cases, 1 edit, 2000 random
+tokens: 189 cases, 1 edit, 2000 random
 tokens: 8000 holes and 15000 lines in one literal, 10000 unclosed
 ```
