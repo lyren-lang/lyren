@@ -325,7 +325,7 @@ overrides the width for [two passes](../../lyren/std/shader/teams.md#split-wide-
 each with a full tree.
 
 Integer `sum` and `subgroup` batch 512 words from n ≥ 8,192.
-From 2,048 to 8,191 words, batch only when r ≤ 64 and n mod 64 ≠ 0.
+From 1,536 to 8,191 words, batch only when r ≤ 64 and n mod 64 ≠ 0.
 Then [`subgroup`](rows.md#medium-subgroup-sums) batches 512 words.
 The [integer tree](rows.md#medium-tree-sums) uses 512 words per batch
 if n mod 512 is 129–256. It can then read the tail before the loop.

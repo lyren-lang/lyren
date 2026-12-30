@@ -397,6 +397,43 @@ forward and 7 in reverse. SwiftShader had 11 and 9. All four
 comparisons at 4,089 × 11 selected the unchanged subgroup shader
 for both bundles.
 
+### Three full batches and a partial stripe
+
+Use the [subgroup replay](#subgroup-tails) with a control at
+`ce5607221b`. For each width below, compare 2, 11 and 63 rows
+with `subgroup`, then repeat with `sum`. Use `tune` for 11 rows.
+Run each sweep again in reverse shape order with the files swapped.
+
+```text
+1537 1549 1585 1599 1601 1611 1663 1665 1683 1703 1727 1741 1777
+1791 1793 1831 1855 1859 1911 1919 1921 1953 1983 1985 1999 2041
+```
+
+At 1,665 words both paths start with two complete stripes and one
+word in lane zero. Three turns of eight reads per lane cover the
+remaining 1,536 words. At 1,537 words only lane zero has a tail.
+The tree takes six turns of four reads and the subgroup takes three
+turns of eight. A pilot on 1,024–1,535 words gave lower M2 Max
+medians on only 18 of 36 subgroup and 19 of 36 tree shapes forward.
+Keep those narrower rows on the original loop.
+
+With six warmups followed by 32 alternating pairs including transfers
+and completion, these counts had a lower median in each sweep.
+
+| Dispatch | M2 Max via MoltenVK | Reverse | SwiftShader | Reverse |
+| --- | ---: | ---: | ---: | ---: |
+| Subgroup | 78/78 | 76/78 | 58/78 | 62/78 |
+| Tree | 66/78 | 71/78 | 74/78 | 75/78 |
+| Cached choice | 23/26 | 23/26 | 25/26 | 21/26 |
+
+At 1,665 × 63 the M2 Max subgroup medians in µs fell from 215.5 to
+208.5 and 205 to 200.5. The tree went from 211 to 208 and 214.5 to
+209. At 1,665 × 11 cached calls took 182 to 176 and 182 to 175.5.
+The new bundle chose the tree forward and the subgroup in reverse.
+At 1,859 × 2 the tree rose from 195 to 199 and 194 to 197.
+The subgroup at 1,741 × 11 fell from 185.5 to 176.5 forward but
+rose from 758.5 to 924.5 in the reverse sweep on the shared host.
+
 ## Fixed-width tree tails
 
 Use the [subgroup replay](#subgroup-tails) with `sum` in place of
