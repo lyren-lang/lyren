@@ -269,10 +269,10 @@ let five : total.0 (node (cons (leaf 3, last))) = 5 := refl
   the tree. The elaborator follows each stand-in back to its written type. If the
   same list occurs directly too, both use the methods of its first occurrence.
   See [PRF.SUM.075–082](../../.x/tests/evidence/sums/layers.lyr).
-- **Induction.** A motive can be about a nested type, as `of_trees` is. Its methods are
-  those of the constructors of the older sum. They follow those of the group, in the
-  order in which the nested types stand in the declaration. With `elim p` alone the
-  list counts as any other payload, and `node` gets no hypothesis.
+- **Induction.** Nested methods follow the order of the nested types. They come
+  last or just before the first path that builds a nested point. At `node nil`,
+  [the method](../../.x/tests/evidence/sums/fresh_ends.lyr) uses the result for
+  `nil`. With `elim p` alone there is no list motive and `node` gets no hypothesis.
 - **Computation.** An induction over closed values computes to its methods. For a
   variable `ts` the equations at `node ts` and `cons (t, ts)` hold by `refl` if the
   motives give the same type for each element, as above. Else `refl` fails (E38), since

@@ -73,10 +73,12 @@ r            : (∀ (t : tree a) -> p t, ∀ (xs : list (tree a)) -> q xs)
 - The kernel checks s with its group, and to, back and both laws as ordinary inductions.
   No source can name s, node' or these functions.
 - The types of node, of the motives and of the methods are those of the source.
-- A motive can be about a nested type at the parameters of the group. Its methods are
-  those of the constructors of the older sum. They come behind the methods of the group,
-  in the order in which the nested types occur in the declaration. Without that motive
-  a component of the nested type gives no hypothesis, as for any sum of a group.
+- A motive can be about a nested type at the parameters of the group. Its methods
+  are those of the constructors of the older sum. The nested types contribute
+  their methods in the order of their first occurrences. They come last unless
+  a path builds a nested point at an end, in which case they all come just
+  before the first such path. Without that motive a component of the nested
+  type gives no hypothesis, as for any sum of a group.
 - `elim (p, q) l n e c` at a constructor of closed lists is its method at the source's
   arguments and at the inductions over the components. At `node xs` and `cons (t, xs)`
   with a variable xs the same holds by conversion if the motives do not depend on their
@@ -112,8 +114,16 @@ r            : (∀ (t : tree a) -> p t, ∀ (xs : list (tree a)) -> q xs)
   of `xs` get the same translation. With a motive for the list the induction
   starts at the method for `node` applied to `xs` and its hypothesis. The method
   in the group transports this result along the inverse law for the list.
-  Constructing a fresh list here, as in `node nil`, still gets E58. See
-  [paths through a point with a nested input](../tests/evidence/sums/payload_paths.lyr).
+  See [paths through a nested input](../tests/evidence/sums/payload_paths.lyr).
+- A path of the new group can also build a value of an unindexed nested type
+  from its points, without using an input whose type changed in translation.
+  For `leaf`, `node`, `loop : node nil = leaf`, the methods of `elim (p, q)`
+  are for `leaf`, `node`, `nil`, `cons`, then `loop`. Given methods `l`, `n`,
+  `e`, `c` for the four points, the path method starts at `n nil e`. At
+  `node (cons (leaf, nil))` it starts at `n (cons (leaf, nil)) (c (leaf, nil) l e)`.
+  A variable tail in `node (cons (leaf, xs))` would need the inverse law
+  at `xs` and still gets E58. See
+  [nested points at path ends](../tests/evidence/sums/fresh_ends.lyr).
 - Refused with E58: the group in an index or at other parameters, a nested type that
   mentions a constructor of the group or an input of its own constructor, one that a later
   input mentions, and other path constructors in the older sum, including squares.

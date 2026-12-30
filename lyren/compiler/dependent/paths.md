@@ -41,8 +41,10 @@ let id_path : ∀ (n : nat) -> id n = n :=
   In `twig (node xs)` the method for `twig` gets `node xs` and the result of
   that first application. This also works in a pair or an implicit argument.
   See [PRF.SUM.102–109](../../.x/tests/evidence/sums/composed_ends.lyr).
-  The checker can translate a given list before the group is complete.
-  It cannot yet build one here, so `node nil` gets E58 at `node`. A later
+  At `node nil` the method uses the result for `nil`. At `node (cons (x, nil))`
+  it uses the result for `cons` on the pair, the hypothesis for `x` and that
+  result for `nil`. See [PRF.SUM.110–120](../../.x/tests/evidence/sums/fresh_ends.lyr).
+  Building a list with a variable tail still gets E58 at `node`. A later
   constructor or a misspelling gets E32. See
   [PRF.HIGHER.019–024](../../.x/tests/evidence/sums/higher.lyr).
 - **Introduction.** `refl` takes the left endpoint of the expected path
