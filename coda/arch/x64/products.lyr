@@ -1,6 +1,6 @@
 // Track live values in rax, rcx and rdx across each block so fixed-register
 // operations only save a register when its value outlives the instruction, and
-// fuse adjacent 64-bit mul + mul_high_u pairs into one mul instruction.
+// fuse 64-bit mul + mul_high_u pairs, across literal operands, into one mul.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
@@ -175,19 +175,42 @@ let {pub} upper_product : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     load_live b encoder.rax d 16 done |> load_live b encoder.rdx d 16
   )
 
-// Whether at and its successor form a 64-bit mul and mul_high_u on the same operands.
-let {pub} can_fuse_mul : bytes -> u32 -> u32 -> u32 -> bool :=
+// Whether at and the next product form a 64-bit mul and mul_high_u on the same
+// operands. Return the place after the pair and how many values it covers.
+let {pub} can_fuse_mul : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b at stop v -> (
     let next := code.after b at;
     match forms.whole_product b at next stop with
-      | false -> false
-      | true  -> distinct_spots b v
+      | 0    -> (at, 0)
+      | mate -> (
+        let skipped := steps_between b next mate;
+        let other   := v + 1 + skipped;
+        match skipped_clear b (v + 1) skipped with
+          | false -> (at, 0)
+          | true  -> match distinct_spots b v other with
+            | false -> (at, 0)
+            | true  -> (code.after b mate, skipped + 2)
+      )
   )
 
-let distinct_spots : bytes -> u32 -> bool :=
-  | b v -> (
+let steps_between : bytes -> u32 -> u32 -> u32 :=
+  | b at stop -> match at < stop with
+    | false -> 0
+    | true  -> 1 + steps_between b (code.after b at) stop
+
+let skipped_clear : bytes -> u32 -> u32 -> bool :=
+  | b first left -> match left with
+    | 0 -> true
+    | _ -> match get (b, tables.traits + first) with
+      | 0 -> match tables.spot b first with
+        | 0 -> skipped_clear b (first + 1) (left - 1)
+        | _ -> false
+      | _ -> false
+
+let distinct_spots : bytes -> u32 -> u32 -> bool :=
+  | b v w -> (
     let s0 := tables.spot b v;
-    let s1 := tables.spot b (v + 1);
+    let s1 := tables.spot b w;
     match s0 with
       | 0 -> false
       | _ -> match s1 with
@@ -238,11 +261,12 @@ let restore : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     )
 
 // Lower a 64-bit mul + mul_high_u pair with a single mul instruction.
-let {pub} both_products : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b at v to -> (
+let {pub} both_products : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at v span to -> (
+    let other := v + span - 1;
     let (v_lo, v_hi) := match code.operation b at |> words.arithmetic_of with
-      | words.mul -> (v, v + 1)
-      | _         -> (v + 1, v);
+      | words.mul -> (v, other)
+      | _         -> (other, v);
     let (a, c)       := ordered_mul b (cells.load b (at + 2)) (cells.load b (at + 4));
     let r_lo := values.register b v_lo;
     let r_hi := values.register b v_hi;
