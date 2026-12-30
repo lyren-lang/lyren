@@ -191,10 +191,23 @@ For exact integer tree sums with n ≥ 131,072 the compiler emits the row
 width as a u32 `OpSpecConstant` with `SpecId` 0 and default n. Standalone
 use and ordinary dispatch keep that default. A tuning host can reuse the
 same module for [two passes](../../lyren/std/shader/teams.md#split-wide-rows).
-The loop advances by 64 and zeroes inactive lanes at the specialized
-width. Both passes retain a full 64-lane tree. Wrapping u32 addition is
-associative and has zero as its identity. This argument does not extend
-to native float sums, scans or index-dependent offloaded terms.
+Both passes retain a full 64-lane tree.
+
+For integer `sum` and `subgroup` with n ≥ 8,192, one loop iteration
+covers 512 words. Lane i adds positions i + 64k for k from 0 through 7
+within that chunk. Check each position against the actual width and
+substitute zero for missing words. In particular, specialization can
+give the second pass just 257 partial sums even when the original row
+has 131,584 words. Wrapping u32 addition is associative and has zero
+as its identity. Native floats and index-dependent offloads keep their
+original loop.
+
+To compare the single-pass trees, run the [split replay](../../lyren/std/shader/teams.md#split-wide-rows)
+with each compiler and compare the first duration column. On one M2 Max
+via MoltenVK, 32 alternating pairs of the old and new trees including
+transfers and completion gave medians of 2,993 and 1,087.5 µs at
+349,525 × 3. At 1,048,576 × 1 they gave 816.5 and 815 µs. The split
+schedule was still faster on this device.
 
 ### Matrix schedules
 

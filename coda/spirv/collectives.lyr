@@ -73,19 +73,23 @@ let scalar : bytes -> u32 -> u32 :=
     let x := match looped with
       | true  -> add b (h + 1) i
       | false -> i;
+    let batch := match op with
+      | _ when op = plan.reduction -> terms b
+      | _ when op = plan.subgroup  -> terms b
+      | _                          -> 1;
     let valid := less b x n;
     let at    := add b start x;
     let item  := match op with
       | 8  -> select b valid (offload.term b 3 x (padded b 0 at valid)) zero
       | 9  -> select b valid (offload.term b 3 (sub b n x) 0) zero
       | 10 -> select b valid (offload.term b 3 (sub b n x) 0) zero
-      | _  -> padded b 0 at valid;
+      | _  -> stripe b n start x (padded b 0 at valid) batch;
     match op = plan.scan with
       | false -> (
         let initial := match looped with
           | false -> item
           | true  -> (
-            let _ := finish b h (lit b width) (plus b (h + 2) item);
+            let _ := finish b h (lit b (width * batch)) (plus b (h + 2) item);
             h + 2
           );
         let sum := match op = plan.subgroup with
@@ -110,6 +114,22 @@ let scalar : bytes -> u32 -> u32 :=
           )
       )
   )
+
+// Unroll only plain integer sums. Keep the same lane for each column
+// and guard each load against the live width, including both split passes.
+let terms : bytes -> u32 :=
+  | b -> match wide b with
+    | true  -> 8
+    | false -> 1
+
+let stripe : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n start x item left -> match left with
+    | 1 -> item
+    | _ -> (
+      let next := add b x (lit b width);
+      let word := padded b 0 (add b start next) (less b next n);
+      add b item (stripe b n start next word (left - 1))
+    )
 
 // Six prefix stages end on the right tile. Publish the carry on the
 // left, then protect its next use. Every lane reaches both barriers.
