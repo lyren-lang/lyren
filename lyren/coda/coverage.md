@@ -47,7 +47,7 @@ first, and what these designs leave out themselves. And a design is no proof tha
 | [24](../.x/spec/24-layout.md) | Sizes, niches, explicit layouts | Now for [layout](programs.md#layout). Design for [observable native addresses](hosts.md#2-addresses-in-memory) |
 | [25](../.x/spec/25-placement.md) | Providers, construction in place | Now for [provider scopes](providers.md), boxes and vecs. Design for [other providers](programs.md#other-providers), which the checker cannot state yet: an arena is its only one |
 | [26](../.x/spec/26-destruction.md) | Destructors, partial moves, every exit | Now for drops, also of [cycles](programs.md#drops-without-recursion), and failure unwind, and for the [destructor](programs.md#destructors) of a type that `new` makes, inside of any owner. Design for a destructor in the cycle of a type and for the effects other than `log` |
-| [28](../.x/spec/28-computation.md) | Functions, packages, handlers, futures | Now for closures, `attempt`, provider scopes, [handlers](links.md), and futures [without a state](suspension.md#futures-without-a-state) and [with one](suspension.md#states-on-one-worker). Design for futures that own what they name or leave their function |
+| [28](../.x/spec/28-computation.md) | Functions, packages, handlers, futures | Now for closures, `attempt`, provider scopes, [handlers](links.md), and futures [without a state](suspension.md#futures-without-a-state) and [with one](suspension.md#states-on-one-worker). Design for futures that own what they name or that a function value gives |
 | [29](../.x/spec/29-concurrency.md) | Scopes on one worker | Now for an awaited [`join` or `race`](suspension.md#states-on-one-worker), `give_turn` and [scopes](suspension.md#tasks-of-a-scope). Design for [reports and repetition](suspension.md#7-time-limits-repetition-and-reports) |
 | | Workers | Design for [Lyren scheduling](suspension.md#6-workers) on targets with thread support |
 | [30](../.x/spec/30-execution.md) | Failures, `main` | Now for [printable failures and exit status](README.md). Design for [`stack_full`](recursion.md#what-is-left), which no checker infers yet, and for `net` in the row of `main`, which `next_coda` refuses |
@@ -55,7 +55,7 @@ first, and what these designs leave out themselves. And a design is no proof tha
 | [35](../.x/spec/35-abi.md), [36](../.x/spec/36-freestanding.md) | C, WebAssembly, processor features, boards | Now for [World mode](README.md#world-mode) and [AVX2 detection](hosts.md#features-of-the-processor). Open for callbacks, interrupts and more features |
 | [43](../.x/spec/43-operations.md) | Vecs | Now for [buffer requests](programs.md#4-requests) and the tail guard of `spare` for copy elements. Design for a guard of `spare` with owners, which the checker does not take yet, and for `fixed` |
 | | Elements of size 0 | Now: a buffer of zero bytes with its capacity at the largest index |
-| | Iterators | Design: [below](#iterators) |
+| | Iterators | Now for the [stages](programs.md#functions-that-a-call-makes) of `env.std.iter.pull` in a program. Design for [direct calls](#iterators) between them |
 | | Lanes | Now for [groups of 128 bits](hosts.md#lanes) and scalar accesses at the end of a short buffer |
 | [45](../.x/spec/45-inspection.md) | From code back to the source, reports | Design: [below](#from-code-back-to-the-source) |
 | | Measurement | A tool over the finished program. It needs the build identity from the same list and nothing from the lowering |
@@ -166,6 +166,10 @@ as a dictionary. A constant function that captures, as `adds 2`, is refused.
 - A `string` is a vec of bytes, and `string.view` lends what it holds.
 
 ### Iterators
+
+Today the state of a stage and the function that it captures lie in the frame that
+[calls its maker](programs.md#functions-that-a-call-makes), so a pipeline asks for no block
+and `fold` over it is one loop. Each pull still selects the function of its stage by a tag.
 
 An `iter a` is a state with a function that pulls. Its type does not show the state, so it
 is treated as a function is: a known one is part of the key, and the state is a product

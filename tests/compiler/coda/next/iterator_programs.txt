@@ -1,0 +1,226 @@
+=== iter_stages
+// The stages of env.std.iter.pull, cut to those with a function each. A stage gives its
+// state and a partial application, whose environment lies in the frame of `main`.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(diverge),
+  mem.(ref),
+  num.(u32),
+  option.(none, option, some),
+)
+
+let {pub} step :=
+  | s a -> (
+    | done
+    | skip s
+    | emit (a, s)
+  )
+
+let {pub} from : (s -> step s a / e) -> s -> (s, s -> step s a / e) :=
+  | advance state -> (state, advance)
+
+let next : (s, s -> step s a / e) -> step (s, s -> step s a / e) a / e :=
+  | (state, advance) -> match advance state with
+    | done            -> done
+    | skip later      -> skip (later, advance)
+    | emit (x, later) -> emit (x, (later, advance))
+
+let {pub} map :
+  (a -> b / e) -> (s, s -> step s a / e) ->
+    (
+      (s, s -> step s a / e),
+      (s, s -> step s a / e) -> step (s, s -> step s a / e) b / e
+    ) :=
+  | f source -> (source, mapped f)
+
+let mapped :
+  (a -> b / e) -> (s, s -> step s a / e) -> step (s, s -> step s a / e) b / e :=
+  | f source -> match next source with
+    | done            -> done
+    | skip later      -> skip later
+    | emit (x, later) -> emit (f x, later)
+
+let {pub} filter :
+  (ref a -> bool / e) -> (s, s -> step s a / e) ->
+    (
+      (s, s -> step s a / e),
+      (s, s -> step s a / e) -> step (s, s -> step s a / e) a / e
+    ) :=
+  | keep source -> (source, filtered keep)
+
+let filtered :
+  (ref a -> bool / e) -> (s, s -> step s a / e) -> step (s, s -> step s a / e) a / e :=
+  | keep source -> match next source with
+    | done       -> done
+    | skip later -> skip later
+    | emit (x, later) -> match keep x with
+      | true  -> emit (x, later)
+      | false -> skip later
+
+let {pub} filter_map :
+  (a -> option b / e) -> (s, s -> step s a / e) ->
+    (
+      (s, s -> step s a / e),
+      (s, s -> step s a / e) -> step (s, s -> step s a / e) b / e
+    ) :=
+  | choose source -> (source, selected false choose)
+
+let {pub} map_while :
+  (a -> option b / e) -> (s, s -> step s a / e) ->
+    (
+      (s, s -> step s a / e),
+      (s, s -> step s a / e) -> step (s, s -> step s a / e) b / e
+    ) :=
+  | choose source -> (source, selected true choose)
+
+let selected :
+  bool -> (a -> option b / e) -> (s, s -> step s a / e) ->
+    step (s, s -> step s a / e) b / e :=
+  | stop choose source -> match next source with
+    | done       -> done
+    | skip later -> skip later
+    | emit (x, later) -> match choose x with
+      | some y -> emit (y, later)
+      | none   -> match stop with
+        | true  -> done
+        | false -> skip later
+
+let {pub} fold : b -> (b -> a -> b / e) -> (s, s -> step s a / e) -> b / diverge, e :=
+  | acc join source -> match next source with
+    | done            -> acc
+    | skip later      -> fold acc join later
+    | emit (x, later) -> fold (join acc x) join later
+
+let {pub} first : (a -> option b / e) -> (s, s -> step s a / e) -> option b / diverge, e :=
+  | choose source ->
+    source
+      |> filter_map choose
+      |> head
+
+let head : (s, s -> step s a / e) -> option a / diverge, e :=
+  | source -> match next source with
+    | done        -> none
+    | skip later  -> head later
+    | emit (x, _) -> some x
+
+let env.module := env.demo.pull
+
+let env.core.(bool.(bool), num.(u32), option.(none, option, some), mem.(ref))
+let env.demo.pull.(
+  step, done, skip, emit, from, map, filter, filter_map, map_while, fold, first,
+)
+
+let read : u32 -> step u32 u32 :=
+  | 0 -> done
+  | 4 -> skip 3
+  | n -> emit (n, n - 1)
+
+let small : ref u32 -> bool :=
+  | n -> n + 0 < 6
+
+let pick : u32 -> option u32 :=
+  | 3 -> none
+  | n -> some (n * 2)
+
+let append : u32 -> u32 -> u32 :=
+  | acc n -> 10 * acc + n
+
+let run :=
+  | (n : u32) (k : u32) -> (
+    let source := from read n;
+    let mapped := source |> map      (| x -> x + k) |> fold (u32 0) append;
+    let kept   := source |> filter   small          |> fold (u32 0) append;
+    let chosen := source |> filter_map pick |> map (| x -> x + k) |> fold (u32 0) append;
+    let front  := source |> map_while pick          |> fold (u32 0) append;
+    (mapped, kept, chosen, front, first pick source)
+  )
+
+let main :=
+  | () -> (run 6 1, run 3 2, run 0 3)
+
+=== made_functions
+// Each maker is lowered where it is called, so what its functions capture lies there, also
+// behind a choice and for a call with more inputs.
+let pick : bool -> u32 -> (u32 -> u32) :=
+  | plus n -> match plus with
+    | true  -> (| x -> x + n)
+    | false -> (
+      let twice := n * 2;
+      (| x -> x * twice)
+    )
+
+let both : u32 -> (u32 -> u32, u32 -> u32) :=
+  | n -> (pick true n, pick false (n + 1))
+
+let main :=
+  | () -> (
+    let (f, g) := both 3;
+    let (h, _) := both 10;
+    (f 1, g 1, h 1, pick false 5 (f 4))
+  )
+
+=== made_beside_places
+// The input array is a value of the maker, so a later write does not reach it.
+let env.core.effect.(state)
+
+let read : array u32 3 -> (u32 -> u32) :=
+  | xs -> (| i -> xs[0] * 100 + xs[2] + i)
+
+let main :=
+  | () -> (
+    let ys := mut [u32 1, 2, 3];
+    let f  := read ys;
+    ys[0] := 50;
+    (f 1, ys[0])
+  )
+
+=== made_with_callee
+// A known callee that can fail is a partial application in the frame of who calls `make`.
+let sum : u32 -> u32 -> u32 -> u32 / fail u32 :=
+  | most made n -> match made < most with
+    | true  -> made + n
+    | false -> fail made
+
+let make : u32 -> (u32 -> u32) :=
+  | most -> (
+    let step := sum most;
+    (| n -> (
+      let r := with attempt u32
+        step n n;
+      match r with
+        | ok v  -> v
+        | err v -> v + 100
+    ))
+  )
+
+let main :=
+  | () -> (
+    let f := make 5;
+    (f 3, f 7)
+  )
+
+=== gathered_steps
+// The state passes a tail call beside a vec of this frame, since no function that it
+// holds was made here.
+let env.core.effect.(diverge)
+
+let gather :
+  (u32, u32 -> option (u32, u32)) -> vec u32 -> vec u32 / alloc, fail oom, diverge :=
+  | (state, advance) prev -> (
+    let xs := mut prev;
+    match advance state with
+      | none -> xs
+      | some (x, later) -> match vec.push x xs with
+        | ok _  -> gather (later, advance) xs
+        | err _ -> fail (oom ())
+  )
+
+let down : u32 -> option (u32, u32) :=
+  | 0 -> none
+  | n -> some (n * n, n - 1)
+
+let main :=
+  | () -> (
+    let xs := gather (u32 300, down) (vec.empty ());
+    vec.len xs
+  )

@@ -10,22 +10,47 @@ let fr_walk_sum_limit := 32
 
 let fr_walk_limit     := 48
 
-// Whether an input or a capture keeps a closure. A function itself keeps no other.
+// What a walk looks for: functions, any address in the frame, or one outside a function.
+let fr_walk_arrows := 0
+
+let fr_walk_any    := 1
+
+let fr_walk_loans  := 2
+
+// Whether an input or a capture has a place that keeps a closure. A function keeps no
+// other, and what comes by value is gone behind the call, so only a part that can hold a
+// place counts.
 let fr_ty_keeps_arrow : bytes -> bytes -> u32 -> bool :=
-  | e f ty -> match type_kind e (resolve e ty) = type_arrow with
-    | true  -> false
-    | false -> fr_ty_has_arrow e f ty
+  | e f ty -> (
+    let t := resolve e ty;
+    match type_kind e t with
+      | 7  -> fr_ty_keeps_arrow e f (type_first e t)
+      | 10 -> false
+      | 44 -> match fr_ty_keeps_arrow e f (type_first e t) with
+        | true  -> true
+        | false -> match type_second e t with
+          | 0    -> false
+          | rest -> fr_ty_keeps_arrow e f rest
+      | _  -> fr_ty_has_arrow e f t
+  )
 
 // Whether a type contains `type_arrow` anywhere (used to detect escaping closures).
 let fr_ty_has_arrow : bytes -> bytes -> u32 -> bool :=
-  | e f ty -> fr_walk_type e f ty false
+  | e f ty -> fr_walk_type e f ty fr_walk_arrows
 
 // Whether a value of type `ty` can carry a loan, slice, or closure address. The view of a
 // text is a loan where the text goes back.
 let fr_ty_carries_borrow : bytes -> bytes -> u32 -> bool :=
-  | e f ty -> fr_walk_type e f ty true
+  | e f ty -> fr_walk_type e f ty fr_walk_any
 
-let fr_walk_type : bytes -> bytes -> u32 -> bool -> bool :=
+// Whether a value can carry an address of this frame. That of a function cannot as long
+// as the frame has no environment. In a loop one may be made further down.
+let fr_ty_carries_local : bytes -> bytes -> u32 -> bool :=
+  | e f ty -> match load_word f fr_env_off + load_word f fr_loop_off with
+    | 0 -> fr_walk_type e f ty fr_walk_loans
+    | _ -> fr_ty_carries_borrow e f ty
+
+let fr_walk_type : bytes -> bytes -> u32 -> u32 -> bool :=
   | e f ty loans -> (
     let base  := load_word f ir_scratch_top_off;
     let found := fr_type_holds e f ty loans base 0;
@@ -34,7 +59,7 @@ let fr_walk_type : bytes -> bytes -> u32 -> bool -> bool :=
   )
 
 // A walk that takes too long says that it found something, which is always safe.
-let fr_type_holds : bytes -> bytes -> u32 -> bool -> u32 -> u32 -> bool :=
+let fr_type_holds : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | e f ty loans base depth -> (
     let t    := resolve e ty;
     let deep := depth + 1;
@@ -48,11 +73,11 @@ let fr_type_holds : bytes -> bytes -> u32 -> bool -> u32 -> u32 -> bool :=
         | 7  -> fr_type_holds e f (type_first  e t) loans base deep
         | 8  -> fr_loan_holds e f (type_first  e t) loans base deep
         | 9  -> fr_loan_holds e f (type_first  e t) loans base deep
-        | 10 -> true
+        | 10 -> loans < fr_walk_loans
         | 15 -> fr_type_holds e f (type_first e t) loans base deep
         | 18 -> match loans with
-          | true  -> texts_go_back f
-          | false -> false
+          | 0 -> false
+          | _ -> texts_go_back f
         | 27 -> fr_fields_hold e f (coda_fields_of e t) loans base deep
         | 28 -> fr_loan_holds  e f (type_first     e t) loans base deep
         | 29 -> fr_type_holds  e f (type_first     e t) loans base deep
@@ -63,35 +88,35 @@ let fr_type_holds : bytes -> bytes -> u32 -> bool -> u32 -> u32 -> bool :=
         | 30 -> match load_word f fr_own_arena_off with
           | 0 -> fr_type_holds e f (type_first e t) loans base deep
           | _ -> fr_loan_holds e f (type_first e t) loans base deep
-        | 31 -> loans
+        | 31 -> 0 < loans
         | 33 -> fr_both_hold e f t loans base deep
-        | 34 -> loans
-        | 35 -> loans
+        | 34 -> 0 < loans
+        | 35 -> 0 < loans
         | 43 -> fr_sum_holds e f t loans base deep
         | 44 -> fr_both_hold e f t loans base deep
         | 46 -> fr_type_holds e f (type_first e t) loans base deep
         | _  -> false
   )
 
-let fr_loan_holds : bytes -> bytes -> u32 -> bool -> u32 -> u32 -> bool :=
+let fr_loan_holds : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | e f ty loans base depth -> match loans with
-    | true  -> true
-    | false -> fr_type_holds e f ty loans base depth
+    | 0 -> fr_type_holds e f ty loans base depth
+    | _ -> true
 
-let fr_both_hold : bytes -> bytes -> u32 -> bool -> u32 -> u32 -> bool :=
+let fr_both_hold : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | e f t loans base depth ->
     match fr_type_holds e f (type_first e t) loans base depth with
       | true  -> true
       | false -> fr_type_holds e f (type_second e t) loans base depth
 
-let fr_fields_hold : bytes -> bytes -> u32 -> bool -> u32 -> u32 -> bool :=
+let fr_fields_hold : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | e f field loans base depth -> match field with
     | 0 -> false
     | _ -> match fr_type_holds e f (field_type e field) loans base depth with
       | true  -> true
       | false -> fr_fields_hold e f (next_field e field) loans base depth
 
-let fr_sum_holds : bytes -> bytes -> u32 -> bool -> u32 -> u32 -> bool :=
+let fr_sum_holds : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | e f t loans base depth -> (
     let top := load_word f ir_scratch_top_off;
     match true with
@@ -107,7 +132,7 @@ let fr_sum_holds : bytes -> bytes -> u32 -> bool -> u32 -> u32 -> bool :=
       )
   )
 
-let fr_ctors_hold : bytes -> bytes -> u32 -> u32 -> bool -> u32 -> u32 -> bool :=
+let fr_ctors_hold : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
   | e f t ctor loans base depth -> match ctor with
     | 0 -> false
     | _ -> (
@@ -127,3 +152,10 @@ let fr_walk_met : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
 
 let fr_walk_row : u32 -> u32 :=
   | i -> ir_scratch_base + i * 8
+
+// Room for the environment of a function value.
+let fr_alloc_env : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f nbytes align at -> (
+    let _ := store_word f fr_env_off 1;
+    fr_alloc_slot e f nbytes (larger 8 align) at
+  )

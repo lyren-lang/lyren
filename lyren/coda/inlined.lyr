@@ -1,0 +1,208 @@
+// Calls that give a function made in their body, as a stage of an iterator does. The
+// environment of such a function would end with the frame of the callee, and no block may
+// be asked for in secret. So the body is lowered at the call, as if each input were bound
+// by a `let`, and what it makes lies in the frame of the caller.
+//
+// Only a program needs it, since the closures of a library go to its bump heap. A callee
+// that is being lowered in this way already is called as any other. If it does make a
+// function then, that is refused.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+let inl_limit     := 16
+
+let inl_count_off := inst_base + inst_inl_pos
+
+let inl_stack     := inl_count_off + 4
+
+// One byte per declaration: 0 is unknown, 1 makes no function and 2 makes one.
+let inl_known := inl_stack + inl_limit * 4
+
+// A call of a declared function or of an instance of one.
+let lower_fn_decl_call :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
+  | b e f node index arg ty tail at -> (
+    let arity   := cl_decl_arity b e index;
+    let exp_arg := coda_explicit_from  b arg;
+    let arg_n   := coda_count_explicit b exp_arg;
+    match arity with
+      | 2 when socket_direct_dial b e f node ->
+        finish_tail e f (lower_socket_start b e f arg socket_connect at) tail
+      | 3 when timer_spread b e f index arg arg_n ->
+        finish_tail e f (lower_spread b e f arg at) tail
+      | _ -> (
+        let queued := load_word f inst_qtail_off;
+        let (fn_id, fn_ty, count) := match arity with
+          | 0 -> selected_call b e f node index arg_n at
+          | _ -> (
+            let (id, t) := inst_for_call b e f node index exp_arg arg_n arity at;
+            (id, t, arity)
+          );
+        let here := match true with
+          | _ when arity = 0     -> false
+          | _ when arg_n < arity -> false
+          | _                    -> inl_wanted b e f index at;
+        let _ := match here with
+          | true  -> inl_unqueue f fn_id queued
+          | false -> 0;
+        match true with
+          | _ when elaborate_failed e -> (0, 0)
+          | _ when arg_n = count -> (
+            let (as_, ac) := lower_call_args_inst b e f node exp_arg fn_ty fn_id at;
+            match true with
+              | _ when opposite (ir_goes_on e f) -> (0, 0)
+              | _ when here -> lower_inlined b e f index fn_id fn_ty as_ tail at
+              | _ -> (
+                let _          := narrow_inputs b e f fn_id fn_ty as_ ac;
+                let callee_eff := coda_call_effects b e exp_arg fn_ty at;
+                lower_direct_call b e f fn_id exp_arg fn_ty count as_ ac ty
+                  callee_eff tail at
+              )
+          )
+          | _ -> lower_declared_fn_call b e f node fn_id fn_ty count exp_arg
+            arg_n ty tail at
+      )
+  )
+
+// Whether a call of `index` with all its inputs is lowered here.
+let inl_wanted : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e f index at -> match true with
+    | _ when opposite (fr_is_prog f)          -> false
+    | _ when 0 < load_word f fr_timer_off     -> false
+    | _ when opposite (inl_makes b e f index) -> false
+    | _ when inl_is_open f index (load_word f inl_count_off) -> false
+    | _ when load_word f inl_count_off < inl_limit           -> true
+    | _ -> (
+      let _ := exhausted e limit_steps at;
+      false
+    )
+
+let inl_is_open : bytes -> u32 -> u32 -> bool :=
+  | f index left -> match left with
+    | 0 -> false
+    | _ when load_word f (inl_stack + (left - 1) * 4) = index -> true
+    | _ -> inl_is_open f index (left - 1)
+
+// Whether the body of a function whose result holds functions may make one of them: it has
+// a lambda, a partial application or a call of another such function.
+let inl_makes : bytes -> bytes -> bytes -> u32 -> bool :=
+  | b e f index -> match get (f, inl_known + index) with
+    | 1 -> false
+    | 2 -> true
+    | _ -> (
+      let _    := put (f, inl_known + index, 1);
+      let made := match cl_decl_arity b e index with
+        | 0     -> false
+        | arity -> (
+          let result := cl_arrow_after e (declaration_type e index) arity;
+          match true with
+            | _ when result = 0 -> false
+            | _ when type_kind e result - type_ref < 2 -> false
+            | _ when fr_ty_has_arrow e f result ->
+              only_clause b (declaration_value e index)
+                |> clause_body b
+                |> inl_scan b e f
+            | _                                 -> false
+        );
+      let _ := match made with
+        | true  -> put (f, inl_known + index, 2)
+        | false -> 0;
+      made
+    )
+
+let inl_scan : bytes -> bytes -> bytes -> u32 -> bool :=
+  | b e f node -> match node_kind b node with
+    | kind when kind = tree_name    -> false
+    | kind when kind = tree_clauses -> true
+    | kind when kind = tree_match   -> (
+      let input := first_child b node;
+      match inl_scan b e f input with
+        | true  -> true
+        | false -> inl_scan_list b e f (first_child b (next_sibling b input))
+    )
+    | kind when kind = tree_apply   -> match partial_target b e node with
+      | 0 -> match inl_scan_head b e f (first_child b node) with
+        | true  -> true
+        | false -> inl_scan_list b e f (first_child b node)
+      | _ -> true
+    | _                             -> inl_scan_list b e f (first_child b node)
+
+let inl_scan_head : bytes -> bytes -> bytes -> u32 -> bool :=
+  | b e f head -> match node_kind b head = tree_name with
+    | false -> false
+    | true  -> match marked_meaning e head with
+      | means_declared index -> match declaration_kind e index with
+        | 2 -> inl_makes b e f index
+        | 5 -> inl_makes b e f index
+        | _ -> false
+      | means_local _ -> false
+      | means_prelude -> false
+      | means_nothing -> false
+
+let inl_scan_list : bytes -> bytes -> bytes -> u32 -> bool :=
+  | b e f node -> match node with
+    | 0 -> false
+    | _ -> match inl_scan b e f node with
+      | true  -> true
+      | false -> inl_scan_list b e f (next_sibling b node)
+
+// Take back what inst_for_call put on the worklist, if it did. A use of the function as a
+// value puts it there again.
+let inl_unqueue : bytes -> u32 -> u32 -> u32 :=
+  | f fn_id before -> (
+    let last := load_word f inst_qtail_off - 1;
+    match true with
+      | _ when last + 1 = before -> 0
+      | _ when opposite (load_word f (inst_queue_row last) = fn_id) -> 0
+      | _ -> (
+        let _ := store_word f inst_qtail_off last;
+        match inst_fn_base - 1 < fn_id with
+          | true  -> store_half f (inst_row (fn_id - inst_fn_base) + 42) 1
+          | false -> (
+            let flags := inst_base + inst_decl_q_pos + fn_id;
+            put (f, flags, get (f, flags) - 1)
+          )
+      )
+  )
+
+// Put an instance that was only lowered at its calls on the worklist.
+let inl_requeue : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f fn_id at -> (
+    let flag := inst_row (fn_id - inst_fn_base) + 42;
+    match load_half f flag with
+      | 0 -> 0
+      | _ -> (
+        let _ := store_half f flag 0;
+        inst_push_work e f fn_id at
+      )
+  )
+
+// The arguments are there already. As in a block, what the body leaves goes behind it.
+let lower_inlined :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
+  | b e f index fn_id fn_ty args tail at -> (
+    let clause := only_clause b (declaration_value e index);
+    let pats   := coda_explicit_from b (first_child b (first_child b clause));
+    let count  := load_word f inl_count_off;
+    let outer  := inst_cur f;
+    let inner  := match inst_fn_base - 1 < fn_id with
+      | true  -> fn_id - inst_fn_base + 1
+      | false -> 0;
+    let _    := store_word f (inl_stack + count * 4) index;
+    let _    := store_word f inl_count_off (count + 1);
+    let mark := dr_mark f;
+    let _    := inst_set_cur f inner;
+    let _    := inst_restore_cur e f;
+    let _    := coda_ptr_mark_refs b e f (clause_body b clause);
+    let _    := coda_bind_params b e f fn_ty pats args at;
+    let res  := lower_expr b e f (clause_body b clause) false;
+    let _    := match true with
+      | _ when elaborate_failed e            -> 0
+      | _ when ir_blk_ended f (ir_cur_blk f) -> dr_set_count f mark
+      | _                                    -> dr_emit_drops_to e f mark at;
+    let _ := inst_set_cur f outer;
+    let _ := inst_restore_cur e f;
+    let _ := store_word f inl_count_off count;
+    finish_tail e f res tail
+  )

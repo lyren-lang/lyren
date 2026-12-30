@@ -190,6 +190,14 @@ A pre-pass over the *use graph* detects growing cycles (e.g., `(a, a)`, `box a`,
 
 Unknown-code function inputs carry `(tag, captures)` across reachable closures. If a closure set is self-referential (`sum (n - 1) (| r -> k (r + n))`, or `ping`/`pong`), non-escaping callees take a **lent** `(tag, captures_addr)` (disabling tail calls; stack check bounds depth; owned captures transfer duty while bytes stay in caller frame), whereas escaping into a result/cell/block/task is refused ([28](../.x/spec/28-computation.md#functions) forbids hidden allocation, unlike the [generator](../generate/program.md); use an explicit package). Polymorphic function inputs (`({a} -> a -> a)`) take type descriptions per alternative.
 
+### Functions that a call makes
+
+An environment lies in a frame and may not outlive it. So a function whose result holds functions that it makes, as `map f source` of an iterator does, has no body of its own in a program: [inlined.lyr](inlined.lyr) lowers it at each call, as if a `let` bound its inputs. What its functions capture then lies in the frame of the caller, who does the same if its own result holds them. A pipeline of stages thus takes a fixed part of one frame.
+
+- A maker is one with a lambda, a partial application or a call of another maker in its body, and with a function in its result.
+- One that calls itself, or that is called as a value, has no fixed place for them. It is refused with `unsupported memory`.
+- A tail call that passes functions on stays one as long as the frame holds no environment. They then come from an input, whose places outlive it.
+
 ### Types without an instance of their own
 
 Growing polymorphic recursion (`nest a` -> `nest (a, a)`, `wrap (n - 1) (box x)`) or runtime-sized type args (`array u8 n`) compile once with a runtime **description** `(size, align, copyable, drop_depth, ctor_tag, part_desc_addrs, numbers)`. Callers construct compound descriptions in-frame; copy/drop switch over finite unit constructors; values pass by address in the [runtime-sized region](#places-of-a-size-that-is-an-input); evidence passes as [lent](#functions-as-values) function values; `drop_depth` feeds caller stack checks; escaping closures/packages copy needed descriptions with relative offsets (making their size runtime-determined).
