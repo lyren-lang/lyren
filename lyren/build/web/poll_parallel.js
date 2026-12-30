@@ -68,7 +68,7 @@ async function runModule({
   const jobs = new Map()
   let lockTable, next = 0
   const requests = promiseHost(imports, { wait, signal, readFile, now })
-  const resume = suspender()
+  const waits = suspender(signal)
 
   // Only recapture errors we create. Abort synchronously so a later
   // caller cancellation cannot replace the first failure.
@@ -150,7 +150,7 @@ async function runModule({
     suspend(task, wake) {
       // Only the caller can interrupt a wait before the first spawn.
       // An idle Worker can still fail, even with no outstanding jobs.
-      return resume(task, wake, caller || pool.length ? signal : undefined)
+      return waits.suspend(task, wake, !!caller || pool.length > 0)
     },
     available: () => Number(jobs.size < maxWorkers),
     spawn({ memory, pc, sp, rp }) {
@@ -187,6 +187,7 @@ async function runModule({
     }
     return await drive(module, host)
   } finally {
+    waits.close()
     if (forwardAbort) caller.removeEventListener('abort', forwardAbort)
     requests.close()
     // A saved Worker error can keep its handler's closure alive. Release

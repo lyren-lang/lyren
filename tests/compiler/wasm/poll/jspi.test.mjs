@@ -236,6 +236,19 @@ test('JSPI can finish and stop pending calls without AbortSignal.any', async t =
   assert.equal(getEventListeners(stop.signal, 'abort').length, 0)
 })
 
+test('JSPI shares one abort listener and detaches it on success', async t => {
+  const wasm = build('heartbeat', '--js')
+  const { run } = await import(pathToFileURL(file('heartbeat.js')))
+  const stop = new AbortController()
+  const imports = { async next_frame(n) { return Number(n < 32) } }
+  const listen = t.mock.method(AbortSignal.prototype, 'addEventListener')
+  assert.equal(await run({ wasm, imports, signal: stop.signal }), 32)
+  const waits = listen.mock.calls.filter(c => c.arguments[0] === 'abort')
+  assert.equal(waits.length, 1)
+  assert.equal(waits[0].this.aborted, false)
+  assert.equal(getEventListeners(waits[0].this, 'abort').length, 0)
+})
+
 test('JSPI without caller cancellation yields without abort listeners', async t => {
   const wasm = build('heartbeat', '--js')
   const { run } = await import(pathToFileURL(file('heartbeat.js')))

@@ -30,29 +30,6 @@ function requiredImport(imports, name, host) {
   return call
 }
 
-// A callback may ignore cancellation. Stop waiting for it and detach the
-// listener after every suspension so a long stream retains no old waits.
-async function interruptible(task, signal, wake) {
-  let abort
-  try {
-    const result = await new Promise((resolve, reject) => {
-      // Resolve after queued rejections. The task can retain this Promise
-      // after cancellation, so keep the caller's reason out of its result.
-      abort = () => {
-        wake?.()
-        queueMicrotask(resolve)
-      }
-      if (signal.aborted) abort()
-      else signal.addEventListener('abort', abort, { once: true })
-      Promise.resolve(task).then(resolve, reject)
-    })
-    signal.throwIfAborted()
-    return result
-  } finally {
-    signal.removeEventListener('abort', abort)
-  }
-}
-
 function nextTurn(signal) {
   if (typeof setImmediate === 'function') return new Promise(r => setImmediate(r))
   return timeout(0, signal)
@@ -64,28 +41,64 @@ function privateSignal(source) {
   return source && AbortSignal.any ? AbortSignal.any([source]) : source
 }
 
-// Ready Promises can keep a run in the microtask queue indefinitely. Give
-// timers, input and worker messages a turn without advancing the guest clock.
-function suspender(source) {
-  const defaultSignal = privateSignal(source)
-  let resumes = 0, settled
-  return (task, wake, signal = defaultSignal) => {
+// Several requests can be in flight, but only one suspension can resume
+// the guest. Keep one listener per run pointing at just the current wait.
+function suspender(signal) {
+  let resumes = 0, settled, listening = false, resume, notify
+
+  function abort() {
+    if (!resume) return
+    notify?.()
+    // Let queued rejections win. An uncooperative task can retain the
+    // Promise after cancellation, so keep the reason out of its result.
+    queueMicrotask(resume)
+  }
+
+  async function interruptible(task, wake) {
+    try {
+      const result = await new Promise((resolve, reject) => {
+        resume = resolve
+        notify = wake
+        if (signal.aborted) abort()
+        else if (!listening) {
+          signal.addEventListener('abort', abort, { once: true })
+          listening = true
+        }
+        Promise.resolve(task).then(resolve, reject)
+      })
+      signal.throwIfAborted()
+      return result
+    } finally {
+      resume = notify = undefined
+    }
+  }
+
+  // Ready Promises can keep a run in the microtask queue indefinitely. Give
+  // timers, input and worker messages a turn without advancing the guest clock.
+  function suspend(task, wake, canAbort = true) {
+    const active = canAbort ? signal : undefined
     const yieldNow = ++resumes === 16
     if (yieldNow) resumes = 0
     // A queued reply or a lock that became free has no pending task.
     // The driver still awaits and checks cancellation before resuming.
     if (task === undefined) {
-      if (yieldNow) return nextTurn(signal)
+      if (yieldNow) return nextTurn(active)
       return settled ??= Promise.resolve()
     }
-    const ready = signal ? interruptible(task, signal, wake) : task
+    const ready = active ? interruptible(task, wake) : task
     if (!yieldNow) return ready
     return Promise.resolve(ready).then(async value => {
-      await nextTurn(signal)
-      signal?.throwIfAborted()
+      await nextTurn(active)
+      active?.throwIfAborted()
       return value
     })
   }
+
+  function close() {
+    if (listening) signal.removeEventListener('abort', abort)
+  }
+
+  return { suspend, close }
 }
 
 function timeout(ms, signal) {

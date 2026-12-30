@@ -73,7 +73,8 @@ async function sample({ guest, count, workers, limit, task }) {
       return replies[n % 2]
     } }
   }
-  if (task === 'callbacks' || task === 'timers') {
+  if (task === 'cancellable') options.signal = new AbortController().signal
+  if (task === 'callbacks' || task === 'cancellable' || task === 'timers') {
     options.imports = { async next_frame(n) {
       calls++
       if (task === 'timers') await new Promise(resolve => setTimeout(resolve, 1))
@@ -189,6 +190,7 @@ try {
   const stack = jspi && await build('heartbeat', 'jspi')
   if (!jspi) console.error('JSPI unavailable: skipping its callback samples')
   const serial = [['callbacks', 10000], ['timers', 20], ['sync', 10000]]
+  if (hosts) serial.push(['cancellable', 10000])
   if (hosts && priorStack && stack) {
     pairs.push([await previous(priorStack, stack, hosts), stack])
   }

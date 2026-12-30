@@ -45,6 +45,23 @@ const parallel = await build('binaryWorker', binary, true)
 const byteRace = await buildByteRace()
 
 for (const [mode, host] of [['single', raw], ['workers', parallel]]) {
+  test(mode + ' can cancel a later read with one listener', { timeout: 5000 }, async t => {
+    const stop = new AbortController()
+    const reason = new Error('stop reading')
+    const listen = t.mock.method(AbortSignal.prototype, 'addEventListener')
+    let calls = 0
+    const result = host.read(async () => {
+      if (++calls <= 32) return Uint8Array.of(1)
+      queueMicrotask(() => stop.abort(reason))
+      return new Promise(() => {})
+    }, stop.signal, assert.fail)
+    await assert.rejects(result, error => error === reason)
+    assert.equal(calls, 33)
+    const waits = listen.mock.calls.filter(c => c.arguments[0] === 'abort')
+    assert.equal(waits.length, 1)
+    assert.equal(getEventListeners(waits[0].this, 'abort').length, 0)
+  })
+
   test(mode + ' lets a timer abort immediately ready reads before EOF', async t => {
     const stop = new AbortController()
     const reason = new Error('cancelled by timer')

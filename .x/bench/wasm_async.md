@@ -103,6 +103,37 @@ for the ready replies. To check the interruptible path, supply a fresh
 on the callback lifetime from the first invocation. Both drivers still
 registered 10,000 listeners for those replies on both Node versions.
 
+### Cancellable replies
+
+Each driver waits for one suspension at a time, even with several requests
+in flight. It registers an abort listener on the first interruptible wait,
+clears the active resolver and any lock wakeup after each wait, and removes
+the listener when the run ends. See the [late read cancellation](../../tests/compiler/wasm/poll/stream.test.mjs)
+and [JSPI cleanup](../../tests/compiler/wasm/poll/jspi.test.mjs) tests.
+
+Repeat the three-host `--hosts` comparison with `prior` at `07e15b9cf6`.
+The `cancellable` rows use 10,000 ready Promises and a fresh caller signal
+per run. Count abort registrations separately on `AbortSignal.prototype`.
+Node 24 and 26 went from 10,000 to one per run on each host, with none
+left at return. Without a signal both versions registered zero. No child
+started. Browser yields via `setTimeout` have their own cancellation path.
+
+Use the [poll allocation procedure](#saving-a-wait-in-the-poll-driver)
+with the same signal setup and `maxWorkers: 1` for the parent. Median
+cumulative allocation over 100,000 calls in three Node 24 processes per
+build follows. JSPI returns the number `9999`.
+
+| Driver | Previous bytes | Updated bytes | Host JS growth |
+| --- | ---: | ---: | ---: |
+| Poll | 412,689,320 | 324,578,456 | 298 bytes |
+| Worker parent | 415,125,464 | 329,402,552 | 275 bytes |
+| JSPI | 280,636,400 | 189,549,608 | 298 bytes |
+
+Promise counts, Wasm, declarations and child JS matched. All three paired
+Node 24 comparisons had lower medians with a caller signal. The previous
+JSPI median ranged from 21 to 157 ms across processes, so the magnitude
+of the timing change remains uncertain.
+
 ### JSPI callback arguments
 
 Each call has its own rest array. Convert the Wasm arguments there and

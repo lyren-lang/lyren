@@ -28,7 +28,7 @@ async function runModule({ wasm, imports, signal }) {
   }
   // Only the caller can interrupt a wait. A callback can stop propagation
   // on its own lifetime, and normal scope cleanup follows the last wait.
-  const suspend = suspender(signal)
+  const { suspend, close } = suspender(privateSignal(signal))
   const bindings = Object.create(null)
   try {
     if (forwardAbort) {
@@ -55,6 +55,7 @@ async function runModule({ wasm, imports, signal }) {
     const result = await WebAssembly.promising(instance.exports.main)()
     return fromWasm(resultTag, result)
   } finally {
+    close()
     if (forwardAbort) signal.removeEventListener('abort', forwardAbort)
     scope.abort()
   }

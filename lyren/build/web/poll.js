@@ -26,7 +26,7 @@ async function runModule({
     },
   })
   const { poll } = instance.exports
-  const suspend = suspender(signal)
+  const { suspend, close } = suspender(privateSignal(signal))
   try {
     signal?.throwIfAborted()
     if (renew && !WebAssembly.Module.imports(module).some(
@@ -43,6 +43,7 @@ async function runModule({
     if (ticket < 0) throw new Error(text.trimEnd())
     return text
   } finally {
+    close()
     requests.close()
   }
 }
