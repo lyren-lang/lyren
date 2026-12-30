@@ -198,6 +198,10 @@ hash for one walk. A matching hash still requires `same_name` since
 [`xα` and `x_a`](../../../tests/compiler/evidence/replay.lyr) have the
 same hash and length. The walk retains no hash after lookup because
 [`remember_entry`](terms.lyr) can overwrite it with a value.
+For global names longer than four bytes, [`global_slot`](modules.lyr)
+also mixes the source words into the bucket index. The editor recovers
+the lexer hash from the source before using the same index to find a
+[declaration and its references](../../../tests/compiler/evidence/editor.lyr).
 [`kernel_names.lyr`](kernel_names.lyr) checks local spellings independently.
 
 * **Reading & completeness**: parser misreads, omitted levels/implicits/overload arms, and omissions from `read_unit`/`check_unit`/[`finish`](calls.lyr) (delayed calls reconstruct intermediate steps in scratch).
