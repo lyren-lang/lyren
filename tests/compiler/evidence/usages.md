@@ -157,7 +157,12 @@ Test-build faults:
 
 ## Symbolic substitution
 
-In [cases.scopes.lyr](../../../lyren/compiler/dependent/tests/cases.scopes.lyr), `q` and `r` are `usage` parameters and fresh `p` shares `q`'s spelling. Each run checks `subst`, then even bytes pass the expected key to [`fresh_key`](../../../lyren/compiler/dependent/trusted.md#symbolic-substitution) (`K`) and odd bytes pass the wrong key (`E38@0`), discarding synthetic calls before replay.
+In [assigned.lyr](../../../lyren/compiler/dependent/tests/assigned.lyr),
+`q` and `r` are `usage` parameters and fresh `p` shares `q`'s spelling.
+Each run checks `subst`, then even bytes pass the expected key to
+[`fresh_key`](../../../lyren/compiler/dependent/trusted.md#symbolic-substitution)
+(`K`) and odd bytes pass the wrong key (`E38@0`). Discard synthetic calls
+before replay. Look up `q` except in 219–220.
 
 | Bytes | Environment in search order | Expected | Wrong |
 | --- | --- | --- | --- |
@@ -167,6 +172,20 @@ In [cases.scopes.lyr](../../../lyren/compiler/dependent/tests/cases.scopes.lyr),
 | 100–101; 102–103 | `q -> r` and `r -> p`; call binding `q -> r` | `r`; `r` | `p`; `q` |
 | 104–105; 106–107 | Call `r -> p` with `q` in evidence slot; `r -> p` before call `q -> r` | `q`; `r` | `r`; `p` |
 | 108–109 | Three other bindings before `q -> r` | `r` | `q` |
+
+Cases 205–220 start with `p -> q`, then `r -> q`, where `q < r < p` in
+allocation order. Each row gives the rest of the environment.
+
+| Bytes | Tail in search order | Expected | Wrong |
+| --- | --- | --- | --- |
+| 205–206 | `q -> r` at the end of a decreasing run | `r` | `q` |
+| 207–208 | Plain `q -> p` before `q -> r` | `p` | `r` |
+| 209–210 | Call binding `q -> r` | `r` | `q` |
+| 211–212 | Call binding `r -> p` with `q` in its evidence slot | `q` | `r` |
+| 213–214 | `q -> p`, then `p -> r`, then `q -> r` | `p` | `r` |
+| 215–216 | Plain `r -> q` and `q -> p` in reused records before `q -> r` | `p` | `q` |
+| 217–218 | `q -> p` across 256 intervening records, then `q -> r` | `p` | `q` |
+| 219–220 | `q -> r`. Look up the interior key `r` | `q` | `r` |
 
 After substitution the test raises the [lower bound](../../../lyren/compiler/dependent/trusted.md#symbolic-substitution)
 on the `q -> r` cell to `p`, a newer key. The independent lookup must still find
