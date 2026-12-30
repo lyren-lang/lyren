@@ -135,7 +135,7 @@ Operation 27 sends a byte count, that many bytes of decoded previous ID (0 for f
 
 **Framing and UTF-8.** The host reads through CRLF without reading into the next frame, reusing a 512 KiB body window with a 6-byte router prefix. A router child checks UTF-8 before exec; for larger bodies, the parent drains the frame and forks a validator per window, carrying partial scalars across boundaries. The validator skips 4 ASCII bytes at a time only within a window between complete scalars. Invalid UTF-8 takes precedence over router size errors. Failed phase-one edits discard the entire batch.
 
-**Record store and caching.** The [record store](../../build/native/records.lyr) uses an anonymous file with a dense index of 15 offsets (60 bytes) per open document: URI, snapshot, full-dialect tree image, `lyr lsp dialect` result, local verdict, type marks, full layout, S0 layout, lint output, S0 check, S0 type rows, joined source, joined tree, completion key and completion result.
+**Record store and caching.** The [record store](../../build/native/records.lyr) uses an anonymous file with a dense index of 16 offsets (64 bytes) per open document: URI, snapshot, full-dialect tree image, `lyr lsp dialect` result, local verdict, type marks, full layout, S0 layout, lint output, S0 check, S0 type rows, joined source, joined tree, completion key, completion result and verified range reply.
 - Queries reuse the kept tree image (`lsp_syntax` for folding/selection/quick fixes, `lsp_hover` for hover, `lsp_names` for symbols/names, checker + `lsp_types` for type queries), reparsing per request only when no image exists (e.g., after a parse limit).
 - Edits leaving all source bytes unchanged (checked across the full text after the version word, including self-cancelling batches) keep local results and replace only the versioned snapshot. Complete trees reuse `lsp_check`/`lsp_settle` verdicts; when a verdict requests imports, `lyr` rereads disk files on each version (driver diagnostics and failed filter runs are never cached).
 - The first type-inference query caches local-tree marks after checker and settling accept it, sharing them across hints, hovers, and rewrites (proposed edits are still rechecked). When the local check requires imports, the host still asks `lyr lsp joined` for the current source on every query. It reuses a settled tree and marks only after comparing all joined bytes with the previous accepted input. Admission, replacement and undo keep source, tree and marks together. A broken import gets no hints even when a previous result remains available for a later repair.
@@ -147,10 +147,22 @@ Operation 27 sends a byte count, that many bytes of decoded previous ID (0 for f
   null replies and discarded proposals. The trial source and repaired tree never
   replace the document or its diagnostic image. See the [cursor, edit and ID
   checks](../../../tests/compiler/lsp/member_completion.lyr).
-- Whole-document and range formatting share successful layouts per snapshot and dialect (separate S0 and full handles survive dialect-switching configs). Range formatting still projects and rechecks the proposed edit; rejected results are never cached.
+- Whole-document and [range formatting](../range_format.md) share successful
+  layouts per snapshot and dialect. A single record holds the last verified
+  selection for this source, keyed by the formatter and both byte offsets.
+  The router still validates each request. The host supplies the new request ID
+  on a hit. Projection failures and rejected layouts leave no reusable edit.
 - A 32 KiB table holds a 1-byte mark per slot (derived from URI length and up to its last 64 bytes); lookup scans marks in memory and verifies the full URI in the record store. Closing swaps in the last entry and its mark.
 
 **Budgets and compaction.** At request boundaries, the host compacts live records (including images) once discarded bytes reach `live_size + 1 MiB` (temporarily requiring two files). Hard limits: 32,768 open documents, 512 MiB live URIs/snapshots, and a 256 MiB cache budget shared by all cached records (previous-snapshot cache gives way to current results first; images over budget are dropped and reparsed).
+- Use the CRLF sample from [the range test](../../../tests/compiler/lsp/main.lyr).
+  In the full dialect select the second line from character 0 to 8. Repeat
+  twelve times, changing numeric IDs. On Darwin arm64 over nine alternating
+  process pairs against `94e4e040c5` the median for these repeats fell from
+  190 to 77 ms. Startup through the first result took 53 ms in both runs. With
+  `let t := (` appended after the CRLF the repeats took 182 and 76 ms.
+  The S0 sample from the same test went from 183 to 76 ms. One additional
+  handle per slot and one for undo add 131,076 bytes to the fixed index.
 - On Darwin arm64, open 180 blank-line-separated declarations (`let word0 : u32 := 0` through `let word179 : u32 := 179`) and replace the text unchanged 14 times. Median session time over seven alternating runs fell from 269 to 176 ms for S0 and from 359 to 313 ms for full. With 14 S0 hovers at line 0, character 4 instead of edits, it fell from 218 to 172 ms. The three extra handles cost 384 KiB across 32,768 slots and 12 bytes for undo.
 - For the full-dialect `changed_types` fixture in [imports.lyr](../../../tests/compiler/lsp/imports.lyr), request the same hint ten more times after the first reply. On Darwin arm64 in seven alternating pairs after warmup against 750527babe, the median for those ten fell from 464 ms (445–514) to 160 ms (150–164). Startup through the first hint took 110 ms in both. With a local identity function, ten repeats took 102 and 103 ms. Two more handles per slot and undo add 262,152 bytes to the fixed index.
 - Open the `field_completions` fixture above at `p.` in the full dialect and ask for

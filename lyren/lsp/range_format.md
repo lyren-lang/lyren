@@ -20,7 +20,7 @@ stay as they were, even though formatting the file would also change them.
 
 The router sends operation 25 for the full dialect or 26 for S0 and configurations.
 After the encoded request ID come a tab and two little-endian u32 byte offsets,
-the first included and the first excluded. The host lays out the entire snapshot,
+the first included and the first excluded. On a miss the host lays out the snapshot,
 then sends the context, snapshot and layout to the router with tag 13. The router
 matches both sides of the selection against the layout, ignoring ASCII spaces,
 tabs and line breaks. A gap that crosses a boundary stays as written. The router
@@ -31,6 +31,14 @@ the original complete layout byte for byte. This second pass matters for spaces
 inside strings and for comments. If a proposal fails, exceeds the snapshot limit
 or leaves the selection unchanged, the result is an empty array. An error from
 the initial formatter is reported just as for the whole document.
+
+A successful second pass allows the host to retain the edit array without
+its request ID. This includes an empty array for a verified unchanged
+selection. Reuse requires identical source bytes, the same formatter and
+both offsets. A different document version alone leaves these inputs
+unchanged. The router still validates the coordinates before every lookup.
+An edit followed by undo may restore a verified result with its source.
+The [cache budget](native/README.md) applies.
 
 See [the projection](range_format.lyr), [the host](native/render.lyr) and
 [the native client tests](../../tests/compiler/lsp/main.lyr).

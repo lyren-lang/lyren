@@ -495,32 +495,75 @@ let clear_diagnostics : u32 -> bytes -> u32 :=
 
 // Operations 25 and 26 project the complete layout onto a selection.
 // The same filter must give the same layout after applying only that edit.
-let formatting : u32 -> u32 -> u32 -> u32 -> bytes -> bytes -> analyzers -> u32 :=
+let formatting :
+  u32 -> u32 -> u32 -> u32 -> bytes -> bytes -> analyzers -> (u32, u32) :=
   | op id slot snapshot server label tools -> (
     let analyzers (_, _, fmt, _, prefix, _, _) := tools;
     let full := match op with
       | 17 -> true
       | 25 -> true
       | _  -> false;
-    let explain := match full with
-      | true  -> alloc 0
-      | false -> prefix;
     let position := match full with
       | true  -> slot + 24
       | false -> slot + 28;
-    let result := cached_layout position full fmt server label snapshot;
-    match result with
-      | rejected why  -> format_packet label 11 id snapshot (diagnostic explain why)
+    match cached_layout position full fmt server label snapshot with
+      | rejected why  -> (
+        let explain := match full with
+          | true  -> alloc 0
+          | false -> prefix;
+        (10, format_packet label 11 id snapshot (diagnostic explain why))
+      )
       | accepted laid -> match op with
-        | _ when op < 25 -> format_packet label 10 id snapshot laid
-        | _ -> (
-          let fd   := format_packet label 13 id snapshot laid;
-          let part := output_of (invoke (server, label, fd));
-          let text := match verified_layout full fmt server label part laid with
-            | true  -> part
-            | false -> snapshot;
-          format_packet label 10 id snapshot (slice text 4 (length text))
-        )
+        | _ when op < 25 -> (10, format_packet label 10 id snapshot laid)
+        | _ -> range_layout (op, id, slot) snapshot laid full fmt server label
+  )
+
+let range_layout :
+  (u32, u32, u32) -> u32 -> u32 -> bool -> bytes -> bytes -> bytes -> (u32, u32) :=
+  | (op, id, slot) snapshot laid full fmt server label -> (
+    let key  := range_key op id;
+    let old  := load_word (scratch 0) (slot + 60);
+    let head := range_head id;
+    match range_hit old key with
+      | true  -> (28, append head (slice old 9 (length old)))
+      | false -> (
+        let fd   := format_packet label 13 id snapshot laid;
+        let part := output_of (invoke (server, label, fd));
+        match verified_layout full fmt server label part laid with
+          | false -> (
+            let text := slice snapshot 4 (length snapshot);
+            (10, format_packet label 10 id snapshot text)
+          )
+          | true  -> (
+            let text  := slice part 4 (length part);
+            let out   := format_packet label 10 id snapshot text;
+            let reply := required (invoke (server, label, out));
+            let _     := remember_range slot key head reply;
+            (28, reply)
+          )
+      )
+  )
+
+let range_head : u32 -> u32 :=
+  | id -> match length id with
+    | n when n < 9 -> 0
+    | n -> cat (token_piece rpc_id) (slice id 0 (n - 9)) (token_piece rpc_result)
+
+// Only cache the array after the exact envelope for this request.
+let remember_range : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | slot key head reply -> (
+    let cut := length head;
+    let n   := length reply;
+    match true with
+      | _ when cut = 0     -> 0
+      | _ when n < cut + 1 -> 0
+      | _ when equal_data (head + 4) (reply + 4) cut -> (
+        let body := slice reply cut n;
+        match first_byte body with
+          | 91 -> keep_range slot key body
+          | _  -> 0
+      )
+      | _                                            -> 0
   )
 
 // Each formatter reads only the source. Keep its output in a separate

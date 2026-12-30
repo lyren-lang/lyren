@@ -1,7 +1,7 @@
 // Scratch offsets 4 and 8 hold the end of the dense document index and the
 // size of its live records. After the transfer window come the total size of
 // the trees, the current dialect, a byte per URI, the token
-// comparison windows and fifteen handles per document.
+// comparison windows and sixteen handles per document.
 // The URI marks must stay outside the index. During compaction copy_live
 // treats every non-zero word in it as a record handle.
 let env.core.bool.(bool, false, true)
@@ -62,7 +62,7 @@ let edit_data    := delete_key + 32
 let close_edit   := edit_data + 32
 
 // One previous local analysis for the last edited document. Only the
-// thirteen handles from undo_start on move with the live records. Its owner
+// fourteen handles from undo_start on move with the live records. Its owner
 // is a slot of the index, never a handle in the record store.
 let undo_slot   := close_edit + 32
 
@@ -70,9 +70,9 @@ let undo_size   := undo_slot + 4
 
 let undo_start  := undo_size + 4
 
-let index_start := undo_start + 52
+let index_start := undo_start + 56
 
-let entry_size  := 60
+let entry_size  := 64
 
 let initialize_documents : u32 -> u32 :=
   | _ -> (
@@ -355,6 +355,40 @@ let result_size : bytes -> u32 -> u32 -> u32 -> u32 :=
 // Local analysis shares a cache budget and never counts toward
 // the limit of the document store.
 let tree_budget := 268435456
+
+// selected_layout sends the encoded ID, a tab and two little-endian
+// byte offsets. The projection and its second pass depend on the dialect,
+// the snapshot and those offsets. A hit still renders the current ID.
+let range_key : u32 -> u32 -> u32 :=
+  | op id -> match length id with
+    | n when n < 9 -> 0
+    | n -> (
+      let b := scratch 0;
+      let _ := read_store (id + 4 + n - 8) b 17 8;
+      let _ := put (b, 16, op);
+      record_bytes b 16 25
+    )
+
+let range_hit : u32 -> u32 -> bool :=
+  | old key -> match old with
+    | 0              -> false
+    | _ when key = 0 -> false
+    | _              -> equal_data (old + 4) (key + 4) 9
+
+// A single record holds the key and verified edit without an ID.
+// Drop its predecessor before admission, just as for a completion list.
+let keep_range : u32 -> u32 -> u32 -> u32 :=
+  | slot key body -> match key with
+    | 0 -> 0
+    | _ -> (
+      let b    := scratch 0;
+      let at   := slot + 60;
+      let cost := record_size (load_word b at);
+      let _    := store_word b 8 (load_word b 8 - cost);
+      let _    := store_word b trees_word (load_word b trees_word - cost);
+      let _    := store_word b at 0;
+      keep_cached at (append key body)
+    )
 
 // Fill an empty cache slot. A record past the budget stays
 // available for this request alone.
