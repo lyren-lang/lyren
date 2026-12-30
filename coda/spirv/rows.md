@@ -177,3 +177,39 @@ At 512 × 2,048 the M2 Max median rose from 984 to 991.5 µs while
 SwiftShader fell from 7,538.5 to 6,815 µs. On M2 Max a repeat at this
 shape gave 911.5 to 912 µs. At 193 × 5,433 the reverse run regressed
 from 1,418 to 1,596.5 µs but a reverse repeat went from 983 to 955.5 µs.
+
+## Subgroup tails
+
+Use the [row replay setup](teams.md#wide-integer-scans) with `before`
+from `cb305b57b7`. The tail loop reads up to 64 words per turn with
+padding. The main loop then reads eight complete stripes per turn.
+Both loops feed the same subgroup reduction. For 349,525 words the
+tail has 341 words. Its six turns leave 682 full batches.
+
+```bash
+for dims in '8192 1' '8193 1' '8320 2' '8321 2' '131073 1' '131456 1' \
+            '131457 1' '349525 3' '524289 1' '1048575 1'; do
+  for op in subgroup tune; do
+    flag=--sum
+    if [[ $op == tune ]]; then flag=--tuned; fi
+    { echo "DP $op $dims 1 sum"; cat "$D/ops.cw"; } > "$D/sum.in"
+    "$before" < "$D/sum.in" > "$D/old.rows"
+    "$D/compile_spirv" < "$D/sum.in" > "$D/new.rows"
+    "$D/rows" "$flag" "$D/old.rows" "$D/new.rows"
+  done
+done
+```
+
+With six warmups and 32 alternating pairs including transfers and
+completion, the median direct subgroup time at 524,289 × 1 fell from
+1,703 to 1,000 µs on M2 Max via MoltenVK and from 620 to 563.5 µs on
+SwiftShader. With shape and argument order reversed the medians went
+from 1,710 to 1,007.5 and from 588.5 to 535.5 µs respectively. At
+1,048,065 × 1 SwiftShader rose from 1,389.5 to 1,408.5 µs forward and
+fell from 1,294 to 1,168.5 µs in reverse.
+
+The cached choice can differ. At 349,525 × 3 the direct M2 Max median
+fell from 1,357 to 979.5 µs. Both bundles chose the unchanged split tree
+at this shape. Their medians were 551.5 and 512.5 µs forward and 525 µs
+each in reverse. Read the selected path on stderr before attributing a
+change in tuned timings to a particular shader.

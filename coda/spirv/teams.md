@@ -322,8 +322,9 @@ for [two passes](../../lyren/std/shader/teams.md#split-wide-rows), each with a f
 Integer `sum` and `subgroup` batch 512 words from n ≥ 8,192. For `sum`
 with 4,096 ≤ n < 8,192, at most 64 rows and n mod 64 ≠ 0, batch 256.
 Each lane adds every 64th word. Substitute zero for missing terms.
-For a tree with 1–128 words left, handle them first to save checks
-in full batches. Allow up to 384 when n ≥ 131,072 and r ≥ 2. Round
+When batching, sum a tail of 1–128 words first to save checks in
+full batches. For n ≥ 131,072 allow up to 384 words in a
+[subgroup sum](rows.md#subgroup-tails) or a tree with r ≥ 2. Round
 the live width down to a batch boundary. For n = 131,073 the second
 pass must read only 65 partials. Wrapping addition permits reordering.
 See [folds](#automatic-folds) and [countdowns](#countdown-batches).
@@ -336,12 +337,12 @@ In the [split replay](../../lyren/std/shader/teams.md#split-wide-rows)
 at 349,525 × 3, M2 Max batching took 2,993 → 1,087.5 µs. Handling the
 tail first took 771 → 545 µs in another run. Splitting was faster still.
 
-For fixed-width integer trees and subgroup sums with batches of B
-words, the last batch has 1 + ((n − 1) mod B) words. Every earlier
-batch is full. Each complete stripe of 64 words in that last batch
-can therefore skip its comparison and both selects in every batch.
-A subgroup sum at 8,257 words has 65 words left. All lanes read the
-first stripe directly. Only lane zero may read the second stripe.
+When the tail stays in the loop of a fixed-width integer tree or subgroup
+sum, the last batch has 1 + ((n − 1) mod B) words for a batch size B.
+Every earlier batch is full. Each complete stripe of 64 words in that
+last batch can therefore skip its comparison and both selects in every
+batch. A subgroup sum at 8,321 words has 129 words left. All lanes read
+two stripes directly. Only lane zero may read the third stripe.
 At 8,192 words all eight stripes are complete. Trees with a width
 specialization still check against the live width in both passes.
 
