@@ -106,6 +106,35 @@ Observed on 25 December 2026 at `0a8ec7748`. Repeat observations before building
 - [Sums](../lyren/compiler/dependent/sums.md#sharing-a-closed-method) reuse closed motives/methods (suite 35: two 80-addition folds); [checking releases scratch](../lyren/compiler/dependent/specialize.md#sharing-during-checking) (Hall, interpolation, folds, certificates) and CLI exports `schedule`, `max_flow`, `reed_solomon` ([binder reuse](../lyren/compiler/dependent/specialize.md#keeping-a-binder)), monads, lists, stable, [locks](../lyren/compiler/dependent/pairs.md#structures), [range transports](../lyren/std/proof/README.md#recovering-the-range-of-any-map-into-a-set), `menger`, and `dilworth` ([longer fresh units](../lyren/compiler/dependent/modules.md#audit-request)).
 - Suite 20 checks [delayed bodies](../lyren/compiler/dependent/trusted.md#delayed-unfolding)/[domains](../lyren/compiler/dependent/implicits.md#calls-of-transparent-functions) and [nested function](../tests/compiler/evidence/usages.md#nested-function-types)/[pair types](../tests/compiler/evidence/usages.md#nested-pair-types); suite 92 checks [accepted-module LF header](../lyren/compiler/dependent/modules.md#checked-once); [long natural equality errors](../lyren/compiler/dependent/paths.md#reading-a-long-equality-error) inspect ≤4 reordered products/side and differing digits.
 - Priorities & ops: ownership, dependent types and effects come first ([roadmap](../lyren/.x/roadmap.md), [ticks](../lyren/.x/tests/finish.md), [issues](https://github.com/ubugeeei-prod/lyren/issues), [profile-to-test map](../lyren/.x/spec/01-profile.md), [CI coverage](../.x/coverage.md)). [WASI guards](../lyren/build/wasi_worker.md#interrupt-a-running-guest) stop managed workers across 4 lanes; [lease simulator](../lyren/build/lease_simulation.md) checks 112 transitions; [CI](../.x/ci/README.md#keep-a-run-short) at `d3c7fa32a2` ran handoff/cache tests beside docs; track the [Batch Spot trial](../lyren/build/aws_batch_spot.md#prepare-a-disposable-queue) in [#6919](https://github.com/ubugeeei-prod/lyren/issues/6919). Keep PRs open and conflict-free when authors ask to wait; [#3569](https://github.com/ubugeeei-prod/lyren/pull/3569) follows its design steps.
+## Next-dialect programs in Coda
+
+Observed on 31 December 2026. `next_coda` lowers steps 1 to 10b of both orders of work
+([storage](../lyren/coda/programs.md#9-order-of-work),
+[futures and hosts](../lyren/coda/suspension.md#8-order-of-work)) and step 11 on Linux
+x86-64. It is a pipe, `next_coda | coda_lower | coda_finish`, see
+[room](../lyren/coda/README.md#room-for-next_coda). Refused programs are rows of
+[program_refusals.txt](../tests/compiler/coda/next/program_refusals.txt). Each table says
+what one step still refuses. After `./x boot`, `./x room` shows what each unit has left,
+and suites [75 and 93](../tests/compiler/coda/next/README.md) test the lowering.
+
+In flight by other contributors: step 12, workers (its atomic cells landed in
+[#8651](https://github.com/ubugeeei-prod/lyren/pull/8651)), and a second round on the
+refusals. Check open PRs before taking either.
+
+| Next task | First step |
+| --- | --- |
+| `fail stack_full` in the checker ([#3575](https://github.com/ubugeeei-prod/lyren/issues/3575)) | It rejects the name today. Infer it for [recursion beside frames](../lyren/coda/recursion.md#what-is-left), work behind `k` and sizes known at run time |
+| `alloc, fail oom` for a text with holes ([#3566](https://github.com/ubugeeei-prod/lyren/issues/3566)) | It accepts `"${n}"` without them |
+| Bounds for a second owner of a `nat` ([#3597](https://github.com/ubugeeei-prod/lyren/issues/3597)) | Until then `exact_twice`, `exact_pair` and `ratio_twice` stay refused |
+| Where the state of a recursive `async` function lies ([#3582](https://github.com/ubugeeei-prod/lyren/issues/3582)) | The checker accepts a function that awaits itself; `task_recursion` shows the refusal of the lowering |
+| `dyn`, `ref_cell`, `mem.reserve`, `decimal`, named rounding, `f16` conversions, chapter 31 bounds | The checker lacks each, see [coverage](../lyren/coda/coverage.md#2-what-has-to-come-from-elsewhere) |
+| Step 0, the ownership input of `next_coda` | Not useful as written: steps 1 to 11 find ownership themselves, and no bounds read the loop counts. Decide in [#8665](https://github.com/ubugeeei-prod/lyren/issues/8665) |
+| Split `next_generate` (11,304 instructions free) and `lsp_check` (15,868 free) | Cut each into a pipe as `next_coda` is. `./x room` fails below 8,000 |
+| macOS for step 11 | Sockets and programs are refused there (`net_on_macos`, `reads_and_runs_macos`), and a Mac only verifies the network programs without running them |
+| Division above 1,024 bits | It makes [one bit of the quotient in each turn](../lyren/coda/tall_divide.lyr). Measure it, then take a word at a time |
+| Lookup of a name, `find_host` | `next_coda` refuses it with `unsupported expression`; names that need a lookup stay with the generator |
+| Iterator chains of seven or more stages | The state of a stage [triples](../lyren/coda/coverage.md#iterators), and a seventh `map` gives `unsupported generic`. [#8223](https://github.com/ubugeeei-prod/lyren/pull/8223) shared substituted types, which is another limit |
+
 ## Decisions to build on
 
 Made without asking the owner first; reopen in the linked place if needed.
