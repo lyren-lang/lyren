@@ -51,6 +51,12 @@ Parsing needs no symbol table, mutability, expected type, or indentation: `:=` p
 
 `x = y` forms a path at the endpoints' common checked type (no dictionary, non-associative, [comparison precedence](02-language.md#equality-and-comparison-precedence), excluded from chains; parenthesize nested paths). Conversion (`≡` in metatheory only) is a kernel judgment; path assumptions never add conversion rules, and Boolean `true` yields no path without checked reflection (IEEE NaN compares false to itself yet inhabits `refl`). Migrate old files by resolved role (`==` paths -> `=`, keeping Boolean comparison ops and old S0/R-series files unchanged).
 
+For a path constructor of an unindexed sum, if the left endpoint starts
+with an earlier point of that sum, check it at the sum applied to its
+declared parameters. This holds for both `x = y` and `path x y`, including
+points with nested inputs. Resolve names in the scope of the constructor
+inputs first. An input with the same name as a point still denotes the input.
+
 ## Decidable guards and relation laws
 
 A [pure guard](06-guards.md) accepts a `bool` or a decidable proposition with a unique total, pure, checked decision procedure (`decide p` returns `yes h` with `h : p` or `no k` with `k : p -> void`; `decide_bool p` projects the tag; no implicit prop-to-bool coercion outside guards; no runtime search):

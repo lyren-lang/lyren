@@ -326,6 +326,7 @@ Schemas convert binder by binder.
 
 The expected type comes first for a constructor of a [declared sum](sums.md), also for
 one that takes a [nested type](sums.md#nested-types) and is a function for the kernel.
+This also applies at [path endpoints](paths.md) while the sum is being declared.
 In `let xs : vec nat (succ zero) := cons (1, nil)` it fixes `a` and `n`, so
 the payload checks against `(nat, vec nat zero)`, the numeral as a `nat` and
 `nil` at `vec nat zero`. Any value whose inputs are all implicit, such as

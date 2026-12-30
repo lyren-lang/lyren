@@ -44,6 +44,9 @@ let id_path : ∀ (n : nat) -> id n = n :=
   At `node nil` the method uses the result for `nil`. At `node (cons (x, nil))`
   it uses the result for `cons` on the pair, the hypothesis for `x` and that
   result for `nil`. See [PRF.SUM.110–120](../../.x/tests/evidence/sums/fresh_ends.lyr).
+  For an unindexed `tree a`, both `node nil = leaf` and `path leaf (node nil)`
+  infer `a` even while the sum is being declared. An input named `leaf` still
+  denotes that input. See [PRF.HIGHER.040–049](../../.x/tests/evidence/sums/implicit_ends.lyr).
   Building a list with a variable tail still gets E58 at `node`. A later
   constructor or a misspelling gets E32. See
   [PRF.HIGHER.019–024](../../.x/tests/evidence/sums/higher.lyr).

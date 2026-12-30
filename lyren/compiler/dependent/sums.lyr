@@ -344,26 +344,58 @@ let stated_type : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // third slot returns the substitutions to the enclosing constructor.
 let {super} point_result : bytes -> u32 -> u32 -> u32 :=
   | b env term -> (
-    let result := second b term;
-    let (inner, links) := for_endpoints b env (first b term) result;
+    let result  := second b term;
+    let implied := first b term;
+    let right   := second b result;
+    let (inner, links) := match tag_of b result with
+      | 44 -> endpoints b env implied (result + 8) right
+      | 10 when path_head b env (head_of b result) ->
+        endpoints b env implied (first b result + 12) right
+      | _                                          -> (env, 0);
     let entry := infer b inner result;
     let _     := switch_scope b inner env;
     let _     := arena.store32 b (term + 16) links;
     entry
   )
 
-// The maps of the nested types do not exist yet. Give an earlier point
-// used at an end a local key at its written type for this annotation.
-// The bindings (25) replace these keys by the group's constructors.
-let for_endpoints : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b env own result -> match tag_of b result with
-    | 44 -> alias_both b env own result 0
-    | 10 when path_head b env (head_of b result) -> (
-      let left := second b (first b result);
-      let (next, one) := alias_at b env own left 0;
-      alias_at b next own (second b result) one
+// Both x = y and path x y give the same expectation to x. Its location
+// is the first field of the equality or the argument of the inner call.
+let endpoints : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b env implied slot right -> (
+    let own  := first b implied;
+    let left := load32 b slot;
+    let (scope, links) := match second b (second b (head_of b own)) with
+      | 0 -> (env, 0)
+      | _ -> (
+        let (next, one) := alias_at b env own left 0;
+        alias_at b next own right one
+      );
+    let _ := match builds b scope links (head_of b left) implied with
+      | true  -> (
+        let clause := node b 13 (arena.at_pos b left) implied left 0;
+        arena.store32 b slot clause
+      )
+      | false -> 0;
+    (scope, links)
+  )
+
+// Resolve the head in the actual scope. Only a point of the sum being
+// declared can take its missing parameters from the implied result.
+let builds : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b env links id implied -> match tag_of b id with
+    | _ when arena.failed b -> false
+    | _ when tag_of b (second b implied) = 11 -> false
+    | 1 -> (
+      let entry := terms.denoted b id (terms.lookup b env 0 id);
+      let key   := first b entry;
+      let item  := match tag_of b key with
+        | 1 -> head_of b (substitution.subst b links key)
+        | _ -> key;
+      match tag_of b item with
+        | 50 -> head_of b (higher.result_of b item) = head_of b (first b implied)
+        | _  -> false
     )
-    | _                                          -> (env, 0)
+    | _ -> false
 
 let path_head : bytes -> u32 -> u32 -> bool :=
   | b env id -> match tag_of b id with
@@ -373,6 +405,7 @@ let path_head : bytes -> u32 -> u32 -> bool :=
     )
     | _                     -> false
 
+// Each alias has the written type until the group can build the maps.
 let alias_at : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b env own id links -> match tag_of b id with
     | _ when arena.failed b -> (env, links)
@@ -440,8 +473,7 @@ let named_at : bytes -> u32 -> u32 -> bool :=
       | true  -> syntax.letter (arena.source b (pos + n)) = 37
   )
 
-// A constructor at the left end of a path cannot tell the parameters of its sum. So that
-// end gets the implied type as well, unless that is a family with an index.
+// Delay a possible path result until the constructor inputs are in scope.
 let with_result : bytes -> u32 -> u32 -> u32 :=
   | b term implied -> match tag_of b term with
     | 0  -> implied
@@ -449,39 +481,10 @@ let with_result : bytes -> u32 -> u32 -> u32 :=
       let _ := arena.store32 b (term + 16) (with_result b (third b term) implied);
       term
     )
-    | _  -> (
-      let own  := first b implied;
-      let kind := tag_of b term;
-      let _    := match kind with
-        | 44 when builds b (first b term) implied -> (
-          let end  := first b term;
-          let left := node b 13 (arena.at_pos b end) implied end 0;
-          arena.store32 b (term + 8) left
-        )
-        | _                                       -> 0;
-      let group := second b (head_of b own);
-      match kind with
-        | _ when second b group = 0 -> term
-        | 44 -> node b 96 (arena.at_pos b term) own term 0
-        | 10 -> node b 96 (arena.at_pos b term) own term 0
-        | _  -> term
-    )
-
-// Whether a written term calls a constructor of the implied type that is not a path.
-let builds : bytes -> u32 -> u32 -> bool :=
-  | b term implied -> match tag_of b term with
-    | _ when tag_of b (second b implied) = 11 -> false
-    | 10 -> builds b (first b term) implied
-    | 1  -> (
-      let found := first b (terms.lookup b (load32 b (terms.bucket b term)) 0 term);
-      match tag_of b found with
-        | 50 -> (
-          let made := higher.result_of b found;
-          head_of b made = head_of b (first b implied)
-        )
-        | _  -> false
-    )
-    | _  -> false
+    | 44 -> node b 96 (arena.at_pos b term) implied term 0
+    | 10 when tag_of b (first b term) = 10 ->
+      node b 96 (arena.at_pos b term) implied term 0
+    | _                                    -> term
 
 // The type if the kernel accepts the places of the sum t a in it. Else blame
 // an input that has t anywhere but as a component at the parameters a, an
