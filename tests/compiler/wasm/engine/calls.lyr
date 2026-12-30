@@ -41,10 +41,10 @@ let replace : bytes -> u32 -> u32 :=
     let record     := layout.frames_at + (half_at vm layout.depth - 1) * 24 + 20;
     let replaced   := function_word vm (word_at vm record) 0;
     match true with
-      | _ when count < half_at vm layout.operands + params      -> invalid vm
-      | _ when negate (same_fields vm type_index replaced 1 15) -> invalid vm
+      | _ when count < half_at vm layout.operands + params  -> invalid vm
+      | _ when negate (same_results vm type_index replaced) -> invalid vm
       | _ -> (
-        let _ := expect_types vm type_index 16 (count - params) params;
+        let _ := expect_types vm type_index layout.params_at (count - params) params;
         let _ := move_values vm (count - params) frame params;
         let _ := set_half vm layout.values (frame + params);
         let _ := set_half vm layout.controls (half_at vm layout.control_base);
@@ -59,14 +59,16 @@ let {super} function_word : bytes -> u32 -> u32 -> u32 :=
   | vm index field ->
     word_at vm (word_at vm layout.function_base + (index * 12 + field * 4))
 
-// A type record holds the parameter count, the result count, up to 14
-// result types and, from byte 16, up to 16 parameter types. Unused bytes
-// stay zero.
+// A type record starts with the parameter and result counts. Unused bytes stay zero.
 let {super} type_byte : bytes -> u32 -> u32 -> u32 :=
-  | vm type_index field -> get (vm, layout.types_at + type_index * 32 + field)
+  | vm type_index field ->
+    get (vm, layout.types_at + type_index * layout.type_size + field)
+
+// A tail call may change the parameters. Compare the result count and its tags.
+let same_results : bytes -> u32 -> u32 -> bool :=
+  | vm one other -> same_fields vm one other 1 (1 + type_byte vm one 1)
 
 // Whether the records of two types agree in `left` bytes from a field on.
-// The whole type has 32 of them, its results are 15 from field 1 on.
 let same_fields : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | vm one other field left -> match left with
     | 0 -> true
@@ -181,10 +183,15 @@ let call_back : bytes -> u32 -> u32 -> u32 :=
     | _ -> (
       let target := word_at vm layout.back - 1;
       let wanted := function_word vm callee 0;
-      match same_fields vm wanted (function_word vm target 0) 0 32 with
+      match same_type vm wanted (function_word vm target 0) with
         | true  -> enter_function vm target resume
         | false -> invalid vm
     )
+
+let same_type : bytes -> u32 -> u32 -> bool :=
+  | vm one other -> match one = other with
+    | true  -> true
+    | false -> same_fields vm one other 0 layout.type_size
 
 // The way of the bytes in a host transfer.
 let transfer := (
@@ -327,7 +334,7 @@ let {super} enter_function : bytes -> u32 -> u32 -> u32 :=
       | _ when depth = 256 -> stop vm state.limit
       | _ -> (
         let frame := count - params;
-        let _     := expect_types vm type_index 16 frame params;
+        let _     := expect_types vm type_index layout.params_at frame params;
         let _     := save_caller vm depth resume callee;
         let _     := set_half vm layout.depth (depth + 1);
         let _     := set_half vm layout.frame frame;
@@ -369,6 +376,6 @@ let checked_entry : bytes -> u32 -> u32 :=
     match entry with
       | _ when stopped vm -> 0
       | 0                 -> trap vm
-      | _ when same_fields vm expected (function_word vm (entry - 1) 0) 0 32 -> entry
-      | _                                                                    -> trap vm
+      | _ when same_type vm expected (function_word vm (entry - 1) 0) -> entry
+      | _                                                             -> trap vm
   )

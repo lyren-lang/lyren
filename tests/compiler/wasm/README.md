@@ -152,7 +152,10 @@ the env or WASI Preview 1 byte imports, also as the module of
 export. `proc_exit` ends a run like a return. The module `host` is for tests of imports:
 `same`, `wide`, `single` and `double` give back their `i32`, `i64`, `f32` or `f64`, and `back`
 calls the export `back`, which
-gives an `i32`. Beyond the MVP it knows functions with several results, `return_call`, `return_call_indirect`,
+gives an `i32`. Each [type record](engine/layout.lyr) holds up to 16 parameters
+and 30 results. The [task cancellation case](../coda/next/task_programs.txt)
+`task_works_fail` needs 18 results to carry the outcomes of three attempts.
+Beyond the MVP the engine knows functions with several results, `return_call`, `return_call_indirect`,
 `memory.copy`, `memory.fill`, `i32.extend8_s` and `i32.extend16_s`, and the
 [atomic instructions](engine/atomics.lyr) of the proposal for threads but those that wait and wake,
 on a memory that is not shared. Decoding checks every body before
