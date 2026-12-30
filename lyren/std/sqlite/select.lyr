@@ -1,7 +1,7 @@
 // Resolve a projection and its predicates before scanning any rows. SQLike's
 // point, range and aggregate workloads all share this path.
 let env.core.(
-  arith.(checked),
+  arith.(bits, checked),
   array.(vec),
   bool.(bool, false, true),
   effect.(diverge, fail, state),
@@ -12,14 +12,19 @@ let env.core.(
   text.(string),
 )
 let env.std.(
-  sqlite.(integer, null, value),
+  cmp.(equal, greater, less),
+  sqlite.(integer, null, real, value, words),
   sqlite.indexes.(ordered, sort),
   sqlite.parser.(at_word, atom, finish, has, identifier, need, prepared, take),
-  sqlite.predicate.(accepts, cell, column_number, conditions, eq, term),
-  sqlite.projection.(aggregate, columns, count, expression, fill, total),
+  sqlite.predicate.(
+    accepts, cell, column_number, compare, conditions, eq, is_null, term
+  ),
+  sqlite.projection.(
+    aggregate, columns, count, evaluate, expression, extreme, field, fill, shift, total
+  ),
   sqlite.store.(
     absent, answer, counters, current, database, empty, find, mismatch, no_table,
-    overflow, problem, push, table
+    overflow, problem, push, table, unsupported
   ),
   sqlite.write.(lower),
   vec,
@@ -29,6 +34,7 @@ let plan := (
   columns : vec expression,
   counts  : counters,
   tests   : vec term,
+  group   : u32,
   order   : u32,
   reverse : bool,
   limit   : u32
@@ -82,7 +88,12 @@ let query :
         ()
       | false -> ()
     let tests := conditions t args q
-    let (order, reverse) := ordering_by t q
+    let group := match take "group" q with
+      | true  ->
+        need "by" q
+        column_number t q
+      | false -> absent
+    let (order, reverse) := ordering_by group t q
     let limit := match take "limit" q with
       | true  -> maximum (atom args q)
       | false -> absent
@@ -91,6 +102,7 @@ let query :
       columns := cols,
       counts  := current counts,
       tests   := tests,
+      group   := group,
       order   := order,
       reverse := reverse,
       limit   := limit
@@ -98,11 +110,14 @@ let query :
     materialize p t
 
 let ordering_by :
-  ref table -> mut prepared -> (u32, bool) / fail problem, state, diverge :=
-  | t q when has "order" q -> (
+  u32 -> ref table -> mut prepared -> (u32, bool) / fail problem, state, diverge :=
+  | group t q when has "order" q -> (
     need "order" q;
     need "by"    q;
     let k := column_number t q;
+    match group with
+      | g when (g = absent) ∨ (g = k) -> ()
+      | _                             -> fail unsupported;
     match take "collate" q with
       | true  -> need "binary" q
       | false -> ();
@@ -113,7 +128,7 @@ let ordering_by :
         (k, false)
       )
   )
-  | _ _ -> (absent, false)
+  | group _ _ -> (group, false)
 
 let maximum : value -> u32 / fail problem :=
   | integer n when 0 ≤ n ∧ n < 4294967295 -> u32 n
@@ -131,13 +146,11 @@ let materialize :
         gather start end p.tests t ids
         arrange p t ids
     let rows := mut (empty ())
-    match aggregate 0 false false p.columns with
-      | true when 0 < p.limit ->
-        let row := mut (empty ())
-        summarize 0 p.columns ids t row
-        push row rows
-      | true  -> ()
-      | false -> emit 0 p ids t rows
+    match aggregate 0 p.columns with
+      | false when p.group = absent -> emit 0 p ids t rows
+      | _ ->
+        let (key, high) := representative p
+        groups 0 key high p ids t rows
     answer (changes := 0, width := vec.len p.columns, rows := rows)
 
 let bounds : ref (vec term) -> ref table -> (u32, u32) / diverge :=
@@ -183,32 +196,161 @@ let project :
   | i p t row when i < vec.len t.rows -> fill 0 p.columns p.counts t.rows[i] row
   | _ _ _ _ -> fail mismatch
 
-let summarize :
-  u32 -> ref (vec expression) -> ref (vec u32) -> ref table -> mut (vec value) ->
-    () / alloc, fail oom, fail problem, state, diverge :=
-  | i cols ids t row when i < vec.len cols -> (
-    let v := match cols[i] with
-      | count k when k = absent -> integer (i64 (vec.len ids))
-      | count k                 -> accumulate 0 k false 0 false ids t
-      | total k                 -> accumulate 0 k true  0 false ids t
-      | _                       -> fail mismatch;
-    push v row;
-    summarize (i + 1) cols ids t row
+// SQLike accepts a bare column only when a single MIN or MAX can
+// identify its source. Repeating the same aggregate is harmless.
+let representative : ref plan -> (u32, bool) / fail problem, diverge :=
+  | p -> match bare 0 p.group p.columns with
+    | true  -> selector 0 absent false p.columns
+    | false -> (absent, false)
+
+let bare : u32 -> u32 -> ref (vec expression) -> bool / diverge :=
+  | i group cols when i < vec.len cols -> (
+    match source_column cols[i] with
+      | k when (k = group) ∨ (k = absent) -> bare (i + 1) group cols
+      | _                                 -> true
   )
+  | _ _ _ -> false
+
+let source_column : ref expression -> u32 :=
+  | field k         -> k
+  | shift (k, _, _) -> k
+  | _               -> absent
+
+let selector :
+  u32 -> u32 -> bool -> ref (vec expression) -> (u32, bool) / fail problem, diverge :=
+  | i key high cols when i < vec.len cols -> (
+    match cols[i] with
+      | extreme (k, h) when key = absent           -> selector (i + 1) k h cols
+      | extreme (k, h) when (k = key) ∧ (h = high) -> selector (i + 1) k h cols
+      | extreme _ -> fail unsupported
+      | _         -> selector (i + 1) key high cols
+  )
+  | _ key _ _ when key = absent -> fail unsupported
+  | _ key high _                -> (key, high)
+
+// The range indexes the ordered row IDs. The source is a table row ID,
+// chosen by the sole extremum on key if a bare column needs one.
+let partition := (
+  start  : u32,
+  end    : u32,
+  source : u32,
+  key    : u32
+)
+
+// Sorting by the group column or scanning its index makes each group one
+// contiguous range. An empty input has one ungrouped result and no groups.
+let groups :
+  u32 -> u32 -> bool -> ref plan -> ref (vec u32) -> ref table ->
+    mut (vec (vec value)) -> () / alloc, fail oom, fail problem, state, diverge :=
+  | start key high p ids t rows
+    when vec.len rows < p.limit ∧ (start < vec.len ids ∨ (p.group = absent)) ->
+      let end    := group_end start p.group ids t
+      let source := winner start end key high absent ids t
+      let part   := partition (start := start, end := end, source := source, key := key)
+      let row    := mut (empty ())
+      summarize 0 part p ids t row
+      push row rows
+      (
+        match p.group with
+          | g when g = absent -> ()
+          | _                 -> groups end key high p ids t rows
+      )
+  | _ _ _ _ _ _ _ -> ()
+
+let group_end : u32 -> u32 -> ref (vec u32) -> ref table -> u32 / diverge :=
+  | _ k ids _ when k = absent      -> vec.len ids
+  | i k ids t when i < vec.len ids -> boundary (i + 1) k (get ids[i] k t) ids t
+  | i _ _ _ -> i
+
+let boundary : u32 -> u32 -> ref value -> ref (vec u32) -> ref table -> u32 / diverge :=
+  | i k x ids t when i < vec.len ids -> (
+    match compare x (get ids[i] k t) with
+      | equal -> boundary (i + 1) k x ids t
+      | _     -> i
+  )
+  | i _ _ _ _ -> i
+
+let winner :
+  u32 -> u32 -> u32 -> bool -> u32 -> ref (vec u32) -> ref table -> u32 / diverge :=
+  | i end k high best ids t when i < end ∧ i < vec.len ids ->
+    let id := ids[i]
+    (
+      match k with
+        | n when n = absent -> id
+        | _ ->
+          let next := better k high best id t
+          winner (i + 1) end k high next ids t
+    )
+  | _ _ _ _ best _ _ -> best
+
+let better : u32 -> bool -> u32 -> u32 -> ref table -> u32 :=
+  | _ _ i j _ when i = absent -> j
+  | k high i j t ->
+    let x := get i k t
+    let y := get j k t
+    match compare y x with
+      | _ when is_null x  -> j
+      | _ when is_null y  -> i
+      | greater when high -> j
+      | less when ¬high   -> j
+      | _                 -> i
+
+let summarize :
+  u32 -> ref partition -> ref plan -> ref (vec u32) -> ref table -> mut (vec value) ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | i part p ids t row when i < vec.len p.columns -> (
+    let v := match p.columns[i] with
+      | count k when k = absent -> integer (i64 (part.end - part.start))
+      | count k                 -> accumulate part.start part.end k false 0 false ids t
+      | total k                 -> accumulate part.start part.end k true  0 false ids t
+      | extreme (k, _) when k = part.key -> get part.source k t
+      | extreme (k, high) -> get (winner part.start part.end k high absent ids t) k t
+      | _ ->
+        verify part.start part (source_column p.columns[i]) ids t
+        output part.source p.columns[i] p.counts t;
+    push v row;
+    summarize (i + 1) part p ids t row
+  )
+  | _ _ _ _ _ _ -> ()
+
+// Only rows tied at the final extremum must agree. An earlier tie can
+// disappear when a later row wins.
+let verify :
+  u32 -> ref partition -> u32 -> ref (vec u32) -> ref table ->
+    () / fail problem, diverge :=
+  | _ p k _ _ when (p.key = absent) ∨ (k = absent) -> ()
+  | i p k ids t when i < p.end ∧ i < vec.len ids   ->
+    let id := ids[i]
+    match compare (get p.source p.key t) (get id p.key t) with
+      | equal -> identical (get p.source k t) (get id k t)
+      | _     -> ()
+    verify (i + 1) p k ids t
   | _ _ _ _ _ -> ()
 
+let identical : ref value -> ref value -> () / fail problem :=
+  | null null -> ()
+  | (integer x) (integer y) when x = y -> ()
+  | (real  x) (real  y) when bits.u64    x = bits.u64    y -> ()
+  | (words x) (words y) when string.view x = string.view y -> ()
+  | _ _ -> fail unsupported
+
+let output :
+  u32 -> ref expression -> ref counters -> ref table -> value / alloc, fail problem :=
+  | i e counts t when i < vec.len t.rows -> evaluate e counts t.rows[i]
+  | _ e counts _ -> evaluate e counts (empty ())
+
 let accumulate :
-  u32 -> u32 -> bool -> i64 -> bool -> ref (vec u32) -> ref table ->
+  u32 -> u32 -> u32 -> bool -> i64 -> bool -> ref (vec u32) -> ref table ->
     value / fail problem, diverge :=
-  | i k sum n seen ids t when i < vec.len ids -> (
+  | i end k sum n seen ids t when i < end ∧ i < vec.len ids -> (
     match get ids[i] k t with
-      | null        -> accumulate (i + 1) k sum n seen ids t
-      | _ when ¬sum -> accumulate (i + 1) k sum (n + 1) true ids t
-      | integer x   -> accumulate (i + 1) k sum (plus n x) true ids t
+      | null        -> accumulate (i + 1) end k sum n seen ids t
+      | _ when ¬sum -> accumulate (i + 1) end k sum (n + 1) true ids t
+      | integer x   -> accumulate (i + 1) end k sum (plus n x) true ids t
       | _           -> fail mismatch
   )
-  | _ _ true _ false _ _ -> null
-  | _ _ _ n _ _ _        -> integer n
+  | _ _ _ true _ false _ _ -> null
+  | _ _ _ _ n _ _ _        -> integer n
 
 let plus : i64 -> i64 -> i64 / fail problem :=
   | a b -> match checked.add a b with

@@ -1,0 +1,83 @@
+// SQLike's differential-corpus.ts and the observations of bench-bulk-write.ts.
+let env.core.mem.(mut)
+let env.std.(
+  sqlite,
+  sqlite.checks.(check, query),
+  sqlite.engine.(open),
+  testing.(it, suite),
+)
+
+let main :=
+  | () -> with suite
+    with it "returns the row selected by a single extremum in each group"
+      let db := mut (open ())
+      query db "CREATE TABLE t(id INTEGER PRIMARY KEY,g TEXT,n INT,s TEXT)" "0"
+      query db "INSERT INTO t VALUES(1,'a',2,'low'),(2,'a',9,'high')" "2"
+      let b := sqlite.of "INSERT INTO t VALUES(3,'b',NULL,'same'),(4,'b',NULL,'same')"
+      check db b "2"
+      let a := sqlite.of "SELECT g,s,max(n),sum(n),count(*) FROM t"
+      check db (
+        sqlite.then " GROUP BY g ORDER BY g" a
+      ) "[a,high,9,11,2][b,same,NULL,NULL,2]"
+      query db "SELECT s,min(n) FROM t" "[low,2]"
+      query db "SELECT id,s,max(n),max(n) FROM t" "[2,high,9,9]"
+      let x := sqlite.of "SELECT id,s,max(n),max(n) FROM t WHERE id<0"
+      check db x "[NULL,NULL,NULL,NULL]"
+    with it "checks both ends of a bulk write before and after filtering"
+      let db := mut (open ())
+      query db "CREATE TABLE t(id INTEGER PRIMARY KEY,n INT)" "0"
+      let a := sqlite.of "SELECT count(*),sum(n),min(id),max(id) FROM t"
+      check db a "[0,NULL,NULL,NULL]"
+      query db "INSERT INTO t VALUES(5,7),(1,8),(9,NULL),(3,2)" "4"
+      check db a "[4,17,1,9]"
+      check db (sqlite.then " WHERE n>=7" a) "[2,15,1,5]"
+      query db "SELECT min(n),max(n) FROM t LIMIT 0" ""
+      query db "DELETE FROM t RETURNING min(n)" "unsupported SQL"
+      query db "SELECT count(*) FROM t" "[4]"
+    with it "groups null keys together and limits the ordered groups"
+      let db := mut (open ())
+      query db "CREATE TABLE t(g TEXT,n INT)" "0"
+      query db "INSERT INTO t VALUES('b',3),(NULL,1),('a',NULL)" "3"
+      query db "INSERT INTO t VALUES(NULL,4),('b',-1)" "2"
+      let a      := sqlite.of "SELECT g,count(n),sum(n) FROM t GROUP BY g"
+      let result := "[NULL,2,5][a,0,NULL][b,2,2]"
+      check db a result
+      query db "CREATE INDEX ix ON t(g)" "0"
+      check db a result
+      check db (sqlite.then " ORDER BY g DESC LIMIT 2" a) "[b,2,2][a,0,NULL]"
+      query db "SELECT g FROM t WHERE n>7 GROUP BY g"    ""
+      query db "SELECT g FROM t WHERE n>=1 GROUP BY g"   "[NULL][b]"
+      query db "SELECT g,sum(n) FROM t GROUP BY missing" "no such column"
+    with it "compares text and exact numeric keys using SQLite storage order"
+      let db := mut (open ())
+      query db "CREATE TABLE t(v NUMERIC)" "0"
+      query db "INSERT INTO t VALUES(9007199254740992.0),(9007199254740993)" "2"
+      query db "SELECT max(v) FROM t" "[9007199254740993]"
+      query db "INSERT INTO t VALUES(2),(2.0),('A'),('z'),(NULL)" "5"
+      query db "SELECT min(v),max(v) FROM t" "[2,z]"
+      query db "SELECT count(*) FROM t GROUP BY v" "[1][2][1][1][1][1]"
+    with it "rejects ambiguous outputs and ignores ties below the winner"
+      let db := mut (open ())
+      query db "CREATE TABLE t(s TEXT,v INT)" "0"
+      query db "INSERT INTO t VALUES('a',1),('b',1)" "2"
+      query db "SELECT s,max(v) FROM t" "unsupported SQL"
+      query db "SELECT s,sum(v) FROM t" "unsupported SQL"
+      query db "INSERT INTO t VALUES('c',2),('c',2)" "2"
+      query db "SELECT s,max(v) FROM t" "[c,2]"
+      query db "SELECT s,min(v),max(v) FROM t" "unsupported SQL"
+      query db "SELECT v,count(*) FROM t GROUP BY v ORDER BY s" "unsupported SQL"
+    with it "applies the limit to groups before a later sum overflows"
+      let db := mut (open ())
+      query db "CREATE TABLE t(g INT,v INT)" "0"
+      query db "INSERT INTO t VALUES(1,7),(2,9223372036854775807),(2,1)" "3"
+      let a := sqlite.of "SELECT g,sum(v) FROM t GROUP BY g ORDER BY g"
+      check db a "integer overflow"
+      check db (sqlite.then " LIMIT 1" a) "[1,7]"
+      query db "SELECT g+1,max(v) FROM t GROUP BY g" "[2,7][3,9223372036854775807]"
+    with it "distinguishes storage classes in tied columns"
+      let db := mut (open ())
+      query db "CREATE TABLE t(s BLOB,n INT)" "0"
+      query db "INSERT INTO t VALUES(1,5),(1.0,5)" "2"
+      query db "SELECT s,max(n) FROM t"   "unsupported SQL"
+      query db "SELECT s+1,max(n) FROM t" "unsupported SQL"
+      query db "SELECT min(s),max(n),count(*) FROM t" "[1,5,2]"

@@ -59,7 +59,7 @@ The source modules are in `packages/sqlike/src/full`.
 | `primary_index.mbt`, `index_plan.mbt` | [Integer keys](write.lyr), [secondary indexes](indexes.lyr) |
 | `execute.mbt`, `generated_columns.mbt` | [Insert conflicts and column defaults](write.lyr) |
 | `prepare.mbt`, `value.mbt` | [Scalar arithmetic and projections shared by SELECT and RETURNING](projection.lyr) |
-| `in_list_lookup.mbt`, `aggregate_sum.mbt` | [Predicates](predicate.lyr), [selection and aggregation](select.lyr) |
+| `in_list_lookup.mbt`, `aggregate_sum.mbt`, `aggregate_representative.mbt` | [Predicates](predicate.lyr), [selection and aggregation](select.lyr) |
 | `sqlite_writer.mbt` | [Records and varints](record.lyr), [pages and schema](image.lyr) |
 
 The supported subset covers the following operations.
@@ -112,10 +112,17 @@ The supported subset covers the following operations.
   counts. A late constraint failure resets `changes()` to zero but preserves
   the most recent successful rowid.
 - Single-table `SELECT`, `*`, column lists, scalar constants, numeric arithmetic,
-  ASCII `upper` on constants, integer `sum`, `count`, comparisons joined by `AND`,
+  ASCII `upper` on constants, comparisons joined by `AND`,
   `IS [NOT] NULL`, scalar or two-column `IN`, one `ORDER BY` key and `LIMIT`.
   Integer primary keys support binary search. A single-column `CREATE INDEX` can
   supply ascending order and a lower bound for a range query.
+- `count(*)`, `count(column)`, integer `sum`, `min` and `max` over one column.
+  A single `GROUP BY` column groups NULLs together. A grouped query can order
+  by that column in either direction. `LIMIT` counts output groups. With empty
+  input an ungrouped aggregate returns one row and a grouped query returns none.
+  To project another column, use one distinct `min` or `max` to select its row.
+  As in SQLike, tied rows must agree on the projected columns, including their
+  storage classes. Otherwise the query fails with `unsupported SQL`.
 
 Create connections with `open ()`. The `database` record now stores a stack of
 `frames` and connection-local `counts` in place of the previous `saved` and
@@ -268,6 +275,7 @@ lyr=$(cat .work/boot-path)
 "$lyr" test //std/sqlite:transaction_spec
 "$lyr" test //std/sqlite:conflict_spec
 "$lyr" test //std/sqlite:alter_spec
+"$lyr" test //std/sqlite:aggregate_spec
 "$lyr" test //std/sqlite:image_spec
 "$lyr" build lyren/std/sqlite/demo.lyr --out .work/sql_demo
 python3 -B lyren/std/sqlite/test_sqlike.py -v
@@ -298,7 +306,8 @@ SQLite checks the SQL. The wire format takes unsigned words, so the update binds
 
 The [engine](engine_spec.lyr), [changes](changes_spec.lyr), [rows](rows_spec.lyr),
 [transaction](transaction_spec.lyr), [conflict](conflict_spec.lyr),
-[alter](alter_spec.lyr) and [image](image_spec.lyr) suites run in `./x std_tests`.
+[alter](alter_spec.lyr), [aggregate](aggregate_spec.lyr) and [image](image_spec.lyr)
+suites run in `./x std_tests`.
 They exercise the Lyren engine with `constraints-and-rollback` in
 `tests/compatibility/corpus.ts` and the `rowid`, `transaction-metadata`,
 `replace-not-null` and `statement-atomicity` cases in `differential-corpus.ts`.
@@ -306,6 +315,8 @@ The maximum-key cases come from `insert_allocation_wbtest.mbt`.
 The rows suite also checks that a late failure discards all row changes.
 The alter suite adapts the column changes from `ddl-and-json` in `corpus.ts`
 and the prepared query across rollback from `sql_prepared_wbtest.mbt`.
+The aggregate suite adapts `aggregate-representative` in `differential-corpus.ts`
+to column arguments and a comparison that filters out every row.
 The [file test](test_image.py) uses SQLite to check a renamed indexed column,
 hidden rowids, defaults and CHECK constraints after schema changes.
 
@@ -322,6 +333,8 @@ operation, the median in parentheses and the number of rounds and runs per round
   Each run builds a statement and consumes the returned rows or change count.
   It covers the eight queries in `scripts/bench-sqlite.ts`, repeats the point
   lookup with the SQL already tokenized and measures an increment with `RETURNING`.
+  The bulk bounds query from `scripts/bench-bulk-write.ts` checks the count,
+  sum and both ends of the key range over the same 100 rows.
   The replacement case cycles through the same 100 keys with `REPLACE INTO`
   and consumes the returned id, number and title. The last case adds a column
   with a default to all 100 rows and drops it again in each run.
