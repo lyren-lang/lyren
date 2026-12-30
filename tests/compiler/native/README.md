@@ -161,14 +161,21 @@ matching key must say exactly `KEY suite N` with the expected suite number
 and a final line feed. A failed, malformed or truncated row with that key
 supersedes the previous pass.
 
-The full copy is `DIR/tree`. The [emulated targets](../coda/linux/README.md)
+The shared copy is `DIR/tree`. Of the suites with keys, only the
+[pass tests](../coda/graph/README.md#passes) need `passes.txt`, the sources
+`passes.lyr`, `forward.lyr` and `scaled.lyr`, and the packages `masks` and
+`scales`. When suite 52 is selected, the runner keeps them in `DIR/tree-52`
+before removing them from the shared copy. Suite 51 reads the same table
+in the checkout and always runs when selected.
+
+The [emulated targets](../coda/linux/README.md)
 and the [board](../coda/board/README.md) each build and run in `DIR/tree-N`
 for suite N. Its key hashes that same directory. It has only that processor
 under `coda/arch` and only the wrapper and stack size tables from the machine
 tests. Processor trees keep the wire writers `builder.lyr` and `literals.lyr`.
 They omit the other wire tests and the ownership and component tests before
 collecting graph module names. Fixtures used only there stay out of the processor
-keys and working directories. The suites that read them use the full copy.
+keys and working directories. The suites that read them use the shared copy.
 These views share files by hard link inside DIR. Keep the inputs
 read-only in the suites and write outputs in the suite directories.
 
@@ -176,23 +183,27 @@ These suites open graph modules by name. The runner keeps every module whose
 name occurs as a word in the remaining Coda tests, even in comments. Use a
 literal name of letters, digits and underscores in a table or the suite.
 A missing input fails when the suite tries to read it. Suites 86 and 89
-enumerate modules, so they always use the full tree.
+enumerate modules, so they always see the complete set of graph modules.
 
 Only when a selected suite needs modules of the full dialect does the runner lower
-them once into `DIR/lowered`. Such a suite gets this S0 but not the parser, the
-checker and the writer that made it. Its key covers the S0. So a change of these tools runs
-the suite again only if it changes one of the texts, which are few. `full_modules` in
-`inputs.lyr` names the modules. A unit that takes in another one fails, as
-`.x/join.sh` then finds no tools: add the module to the list.
+the shared modules once into `DIR/lowered`. Suite 52 gets `DIR/pass-tools/lowered`
+instead. It holds hard links to the shared S0 and the S0 of `masks` and `scales`.
+Each key covers the same directory that the runner copies beside that suite's
+tools as `lowered`. A change to the parser, checker or writer runs the suite
+again only if it changes one of those texts. A unit that needs another module
+fails because `.x/join.sh` finds no writer. Add the module to `full_modules`
+or `pass_modules` in [inputs.lyr](../inputs.lyr).
 
-The native job runs [reuse tests](../reuse_tests.lyr) with suite 2 alone and together
-with suite 52. Changing the writer keeps both passes until its S0 changes. Then only
-suite 52 loses its pass. The probe also changes an AArch64 source and adds a
-fixture named only by the machine tests. Suites 74 and 88 lose their passes
-and RISC-V suite 76 keeps its pass. A change of the shared S0 invalidates
-the RISC-V pass too. Changes to the ownership and wire tables invalidate suite 2
-while the processor and board passes survive. Editing the shared graph fixture `basics.coda`
-invalidates all three processor passes.
+The native job runs [reuse tests](../reuse_tests.lyr) with suite 2 alone and
+with a selection of other suites. Changing the writer keeps all passes until
+its S0 changes. Changing `passes.txt`, `forward.lyr` or the S0 of `masks` alone
+invalidates only suite 52. Changing shared S0 also invalidates processor passes.
+
+The probe also changes an AArch64 source and adds a fixture named only by the
+machine tests. Suites 74 and 88 lose their passes and RISC-V suite 76 keeps
+its pass. Changes to the ownership and wire tables invalidate suite 2 while
+the processor and board passes survive. Editing the shared graph fixture
+`basics.coda` invalidates all three processor passes.
 
 Only the jobs of a pull request reuse passes, those of main. Main runs every suite. If one
 fails there whose key has a pass, the log says so: either it does not always pass or its

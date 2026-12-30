@@ -3,8 +3,8 @@
 // The suites of inputs.lyr run in DIR/tree or DIR/tree-N, with only the files they may
 // read. The key of a suite is the SHA-256 of what it can see: this tree, the tools of
 // suite 0, the parts of its source and the system. If it takes in a module of the full
-// dialect, it sees the S0 of these modules in DIR/lowered, and not the tools that wrote
-// it. The file of results has a line for each pass, its key and its suite. A failure
+// dialect, it sees the S0 of those modules but not the tools that wrote it.
+// The file of results has a line for each pass, its key and its suite. A failure
 // leaves a line only if it takes back a pass. The last line with a key counts.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
@@ -26,7 +26,7 @@ let env.package.compiler.needs.(needs)
 let env.package.compiler.suites.(members, suite_files)
 
 // The version of all this. Another one makes all keys new.
-let scheme : bytes := "lyren suites 5\n"
+let scheme : bytes := "lyren suites 6\n"
 
 // Only the suites that wait for suite 0 decide what to prepare.
 let preparation := (
@@ -63,8 +63,13 @@ let settle_tree : board -> bool -> u32 :=
     let _ := copy (append_bytes (inputs.sources 0) "bind link lower");
     let _ := step (program_bytes "find") (path_args (inputs.prune 0) 0) "reuse.out";
     let _ := copy inputs.documents;
-    let _ := match lower with
-      | true  -> lower_modules 0
+    let _ := match is_asked b inputs.pass_suite with
+      | true  -> link_inputs "tree" (root_name inputs.pass_suite)
+      | false -> 0;
+    let prune := path_args (inputs.prune_passes 0) 0;
+    let _     := step (program_bytes "find") prune "reuse.out";
+    let _     := match lower with
+      | true  -> lower_modules b
       | false -> 0;
     let _ := processor_trees b 0 false;
     let board (wishes := wishes (results := results, ..), ..) := b;
@@ -73,15 +78,27 @@ let settle_tree : board -> bool -> u32 :=
       | _ -> look_up b results lower
   )
 
-// .x/join.sh keeps the S0 of each module in the directory of --lowered. The unit itself
-// is of no use here.
-let lower_modules : u32 -> u32 :=
-  | _ -> (
-    let _     := step (program_bytes "mkdir") (arg ("lowered", no_args)) "reuse.out";
-    let into  := ".x/join.sh --lowered ../lowered --tools ../fast ";
-    let words := append_bytes into (inputs.full_modules 0);
+// Finish the shared S0 first. Only the pass suite sees the additional modules.
+let lower_modules : board -> u32 :=
+  | b -> (
+    let mkdir := program_bytes "mkdir";
+    let _     := step mkdir (arg ("lowered", no_args)) "reuse.out";
+    let _     := lower_in 0 (inputs.full_modules 0);
+    match is_asked b inputs.pass_suite with
+      | false -> 0
+      | true  -> (
+        let _ := step mkdir (arg ("pass-tools", no_args)) "reuse.out";
+        let _ := link_inputs "lowered" (inputs.lowered inputs.pass_suite);
+        lower_in inputs.pass_suite (inputs.pass_modules 0)
+      )
+  )
+
+let lower_in : u32 -> bytes -> u32 :=
+  | i modules -> (
+    let into  := append_bytes ".x/join.sh --lowered ../" (inputs.lowered i);
+    let words := append_bytes into (append_bytes " --tools ../fast " modules);
     let shell := arg (path_variable 0, arg ("bash", path_args words 0));
-    let args  := arg ("/usr/bin/env", arg ("-C", arg ("tree", shell)));
+    let args  := arg ("/usr/bin/env", arg ("-C", arg (root_name i, shell)));
     expect_exit (start args "reuse.out") 0 "lower the full modules, see reuse.err:"
   )
 
@@ -117,9 +134,14 @@ let {super} tree : u32 -> bytes :=
   | i -> below (root_name i)
 
 let root_name : u32 -> bytes :=
-  | i -> match size (inputs.processor i) with
-    | 0 -> "tree"
-    | _ -> append_bytes "tree-" (digits i)
+  | i -> match separate_tree i with
+    | false -> "tree"
+    | true  -> append_bytes "tree-" (digits i)
+
+let separate_tree : u32 -> bool :=
+  | i -> match i = inputs.pass_suite with
+    | true  -> true
+    | false -> 0 < size (inputs.processor i)
 
 let processor_trees : board -> u32 -> bool -> u32 :=
   | b i ready -> match true with
@@ -202,10 +224,7 @@ let look_up : board -> bytes -> bool -> u32 :=
     let _    := sum_files sums "tree";
     let kept := match lower with
       | false -> ""
-      | true  -> (
-        let _ := sum_files sums "lowered";
-        text "lowered.sums"
-      );
+      | true  -> module_sums 0;
     let files := append_bytes "tree.sums " (inputs.basic_tools 0);
     let _     := step sums (path_args files 0) "tools.sums";
     // A system without one of these files has no line for it.
@@ -252,24 +271,32 @@ let key_files : board -> (bytes, bytes) -> bytes -> u32 -> bytes :=
         let (_, parts) := members i;
         let (tools, host) := shared;
         let seen  := append_bytes scheme (append_bytes (tool_sums i tools) host);
-        let known := match inputs.takes_lowered i with
-          | true  -> append_bytes seen lowered
-          | false -> seen;
+        let known := match true with
+          | _ when i = inputs.pass_suite  -> append_bytes seen (module_sums i)
+          | _ when inputs.takes_lowered i -> append_bytes seen lowered
+          | _                             -> seen;
         // Include the implicit host calls, in the order used by compose_in.
         let _ := save (below name) (append_bytes known (suite_files parts));
         append_bytes (append_bytes name " ") (key_files b shared lowered (i + 1))
       )
 
+let module_sums : u32 -> bytes :=
+  | i -> (
+    let name := inputs.lowered i;
+    let _    := sum_files (program_bytes "sha256sum") name;
+    text (append_bytes name ".sums")
+  )
+
 let tool_sums : u32 -> bytes -> bytes :=
-  | i full -> match size (inputs.processor i) with
-    | 0 -> full
-    | _ -> (
+  | i full -> match separate_tree i with
+    | false -> full
+    | true  -> (
       let sums := program_bytes "sha256sum";
       let root := root_name i;
       let _    := sum_files sums root;
       let list := append_bytes (append_bytes root ".sums ") (inputs.basic_tools 0);
-      let _    := step sums (path_args list 0) "processor.sums";
-      text "processor.sums"
+      let _    := step sums (path_args list 0) "private.sums";
+      text "private.sums"
     )
 
 // Another need would leave files that are in no key.
