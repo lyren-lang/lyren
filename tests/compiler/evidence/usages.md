@@ -168,6 +168,11 @@ In [cases.scopes.lyr](../../../lyren/compiler/dependent/tests/cases.scopes.lyr),
 | 104–105; 106–107 | Call `r -> p` with `q` in evidence slot; `r -> p` before call `q -> r` | `q`; `r` | `r`; `p` |
 | 108–109 | Three other bindings before `q -> r` | `r` | `q` |
 
+After substitution the test raises the [lower bound](../../../lyren/compiler/dependent/trusted.md#symbolic-substitution)
+on the `q -> r` cell to `p`, a newer key. The independent lookup must still find
+`q`. A fault that trusts this bound rejects valid cases 92, 94 and 108 and
+accepts the wrong usage in 93 and 109.
+
 Fault build (`substitution.rebind`: set `usage` to `node b 2 0 0 0 0` when `tag_of b raw = 1`): on `let main := | (q : usage) (f : forall (p : usage) (v @ p : nat) -> nat) (x @ 0 : nat) -> f q x`, healthy gives `E49@73` and accepts `x @ q`; faulty gives `E38@0` for both; `x @ 0` with `v @ 0` passes both.
 
 ## Argument bindings
