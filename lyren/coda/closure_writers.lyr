@@ -1,0 +1,119 @@
+// A closure that writes a place of the frame around, or lends one, as in
+// `| n -> x := n` and `| () -> bump x`. It holds the address of that place, as a function
+// with an input of type mut does. The checker lets no such closure outlive the place. A
+// closure that only reads holds what stands there, see cl_add_cap.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Whether a capture has the place of a binder. An array or a vec is its address anyhow.
+let writer_holds : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e f clause binder ty -> match true with
+    | _ when opposite (writer_is_place f binder) -> false
+    | _ when coda_is_heap_mut_target e ty        -> false
+    | _ -> writer_in b e (clause_body b clause) binder
+
+let writer_is_place : bytes -> u32 -> bool :=
+  | f binder -> match fr_get_bflag f binder with
+    | 1 -> true
+    | 3 -> true
+    | _ -> false
+
+let writer_in : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node binder -> (
+    let first := first_child b node;
+    let here  := match node_kind b node with
+      | 7 -> writer_calls b e first binder
+      // `mut x` is the loan itself.
+      | 27 when type_kind e (resolve e (coda_node_type b e node)) = type_mut ->
+        writer_roots b e first binder
+      | 25 -> writer_roots b e first binder
+      | _  -> false;
+    match here with
+      | true  -> true
+      | false -> writer_in_list b e first binder
+  )
+
+let writer_in_list : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node binder -> match node with
+    | 0 -> false
+    | _ -> match writer_in b e node binder with
+      | true  -> true
+      | false -> writer_in_list b e (next_sibling b node) binder
+
+// mem.replace writes its first input and mem.swap writes both.
+let writer_calls : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e head binder -> (
+    let arg := next_sibling b head;
+    match exchange_member_of b (first_child b head) with
+      | replaces_contents  -> writer_roots b e arg binder
+      | exchanges_contents -> writer_roots_list b e arg binder
+      | no_exchange        -> writer_lends b e arg (coda_node_type b e head) binder
+  )
+
+// Whether an argument for an input of type mut is the place or a part of it.
+let writer_lends : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e arg ty binder -> match arg with
+    | 0 -> false
+    | _ -> (
+      let arrow := resolve e ty;
+      match type_kind e arrow = type_arrow with
+        | false -> false
+        | true  -> match writer_takes b e arg (type_first e arrow) binder with
+          | true  -> true
+          | false -> writer_lends b e (next_sibling b arg) (type_second e arrow) binder
+    )
+
+let writer_takes : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e arg dom binder -> match type_kind e (resolve e dom) = type_mut with
+    | false -> false
+    | true  -> writer_roots b e arg binder
+
+// Whether a place, or one of a tuple of places, is a part of what the binder names.
+let writer_roots : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e place binder -> (
+    let node  := unwrapped b place;
+    let first := first_child b node;
+    match node_kind b node with
+      // The argument of `mut x`.
+      | 7 when word_code b first = word_mut ->
+        writer_roots b e (next_sibling b first) binder
+      | 1  -> dr_ast_mentions b e node binder 0
+      | 9  -> writer_roots_list b e first binder
+      | 26 -> writer_roots b e (first_child b node) binder
+      | 30 -> writer_roots b e (first_child b node) binder
+      | _  -> false
+  )
+
+let writer_roots_list : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node binder -> match node with
+    | 0 -> false
+    | _ -> match writer_roots b e node binder with
+      | true  -> true
+      | false -> writer_roots_list b e (next_sibling b node) binder
+
+// Whether the type of a capture says that it is the address of a place. No other one has
+// a loan of what a word or more in the frame holds, see lower_held_type.
+let writer_type : bytes -> u32 -> bool :=
+  | e ty -> (
+    let t := resolve e ty;
+    match type_kind e t = type_mut with
+      | false -> false
+      | true  -> opposite (coda_is_heap_mut_target e (type_first e t))
+  )
+
+// The address goes into the environment, so no call may take the frame away while the
+// closure is in use, also when the environment itself lies elsewhere.
+let writer_address : bytes -> bytes -> u32 -> (u32, u32) :=
+  | e f binder -> (
+    let _ := store_word f fr_env_off 1;
+    ir_lookup_node f binder
+  )
+
+// Whether a closure that owns a capture also writes it or lends it, as in
+// `| () -> look p + eat p`. The value gets a place in the frame of the closure then.
+let writer_keeps : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e f body cap ty binder -> match true with
+    | _ when opposite (cap_owned f cap)   -> false
+    | _ when coda_is_heap_mut_target e ty -> false
+    | _                                   -> writer_in b e body binder

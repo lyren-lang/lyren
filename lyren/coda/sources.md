@@ -236,6 +236,8 @@ Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) 
     to the prelude `string.view` and `cl_takes_copy` holds. Other owners move
     in or are lent, see [closure_owners.lyr](closure_owners.lyr), which also
     has the drop of a function value.
+    [closure_writers.lyr](closure_writers.lyr) finds the captures that a closure writes
+    or lends. It holds the address of such a place, or gives one to an owner of its own.
     An immediately applied P2 lambda with all its inputs can name its
     [lifted function](closure_emit.lyr) directly when closures own no captures.
     It still passes the environment first. Taking a reference would make this
