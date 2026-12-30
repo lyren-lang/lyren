@@ -80,6 +80,7 @@ let cl_emit_pending_lambdas : bytes -> bytes -> bytes -> bytes -> u32 :=
 // Phases 2-4: close dispatches, emit partial wrappers, and emit dispatchers.
 let coda_finish_closures : bytes -> bytes -> bytes -> bytes -> u32 :=
   | b e o f -> (
+    let _ := fv_check e f;
     let _ := cl_close_dispatches e f;
     let _ := match elaborate_failed e with
       | true  -> 0
@@ -125,9 +126,10 @@ let cl_emit_one_lambda : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
         | 0 -> 0
         | _ -> ir_push_atype e f coda_i32 at;
     let (pcount, res_ty, eff_word) := coda_flatten_params b e f fn_ty pats 0 at;
-    let _ := match a_fail with
-      | true  -> 0
-      | false -> match eff_word_has_fail e f eff_word at with
+    let _ := match true with
+      | _ when a_fail  -> 0
+      | _ when fv_on f -> 0
+      | _              -> match eff_word_has_fail e f eff_word at with
         | true  -> unsupported e missing_effect_set at
         | false -> 0;
     let (out_b, _) := fr_signature_room b e f res_ty eff_word a_fail at;
@@ -174,6 +176,7 @@ let cl_emit_one_lambda : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
         let vstart := ir_vlist_start f;
         let _      := ir_vlist_push_seq e f (a_v0 + env_n) pcount at;
         let _      := coda_bind_params b e f fn_ty pats vstart at;
+        let _      := fv_want_body b e f clause pats fn_ty;
         let _      := turn_lent_body b e f tag (clause_body b clause);
         cl_finish_func b e o f fn_id at
       );
@@ -335,13 +338,13 @@ let cl_emit_one_dispatch : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
     let _       := ir_push_atype e f coda_i32 at;
     let pcount  := cl_flatten_n_arrows e f call_ty k at;
     let res_ty  := cl_arrow_after e call_ty k;
-    let (out_b, _) := fr_out_bytes_align e res_ty at;
+    let effects := inst_final_arrow_eff e call_ty k;
+    let (out_b, _) := fr_signature_room b e f res_ty effects false at;
     let out_n := match out_b with
       | 0 -> 0
       | _ -> ir_push_atype e f coda_i32 at;
     let acount  := 1 + pcount + out_n;
     let rstart  := load_word f ir_atype_count_off;
-    let effects := inst_final_arrow_eff e call_ty k;
     let rcount  := st_setup_fn b e f res_ty effects false at;
     match true with
       | _ when elaborate_failed e -> 0
@@ -360,14 +363,14 @@ let cl_emit_one_dispatch : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
           | 0 -> 0
           | _ -> fr_set_out_vid f (arg0 + pcount);
         let key := load_half f (drow + 6);
-        let _   := cl_emit_disp_body e f call_ty key k fn_v arg0 (pcount + out_n) at;
+        let _   := cl_emit_disp_body b e f call_ty key k fn_v arg0 (pcount + out_n) at;
         cl_finish_func b e o f fn_id at
       )
   )
 
 let cl_emit_disp_body :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f call_ty key k fn_v arg0 pcount at -> (
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f call_ty key k fn_v arg0 pcount at -> (
     let base  := load_word f ir_scratch_top_off;
     let first := cl_first_candidate f key;
     let n     := load_word f cl_count_off;
@@ -378,7 +381,7 @@ let cl_emit_disp_body :
       | _ when cnt = 0            -> ir_end_trap f
       | _ when cnt = 1 -> (
         let tag := load_word f (ir_scratch_base + base * 8);
-        cl_emit_disp_arm e f tag call_ty k fn_v arg0 pcount at
+        cl_emit_disp_arm b e f tag call_ty k fn_v arg0 pcount at
       )
       | _ -> (
         let _      := store_word f ir_scratch_top_off (base + cnt);
@@ -386,7 +389,7 @@ let cl_emit_disp_body :
         let cstart := ir_case_start f;
         let _      := cl_push_disp_cases e f base 0 cnt at;
         let _      := ir_end_covered f tag_v cstart cnt;
-        let _      := cl_emit_disp_arms e f call_ty k fn_v arg0 pcount base 0 cnt at;
+        let _      := cl_emit_disp_arms b e f call_ty k fn_v arg0 pcount base 0 cnt at;
         store_word f ir_scratch_top_off base
       )
   )
@@ -429,22 +432,22 @@ let cl_push_disp_cases : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     )
 
 let cl_emit_disp_arms :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
     u32 :=
-  | e f call_ty k fn_v arg0 pcount base i cnt at -> match i < cnt with
+  | b e f call_ty k fn_v arg0 pcount base i cnt at -> match i < cnt with
       | false -> 0
       | true  -> (
         let slot := ir_scratch_base + (base + i) * 8;
         let tag  := load_word f slot;
         let blk  := load_word f (slot + 4);
         let _    := ir_enter_block f blk;
-        let _    := cl_emit_disp_arm e f tag call_ty k fn_v arg0 pcount at;
-        cl_emit_disp_arms e f call_ty k fn_v arg0 pcount base (i + 1) cnt at
+        let _    := cl_emit_disp_arm b e f tag call_ty k fn_v arg0 pcount at;
+        cl_emit_disp_arms b e f call_ty k fn_v arg0 pcount base (i + 1) cnt at
       )
 
 let cl_emit_disp_arm :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f tag call_ty k fn_v arg0 pcount at -> (
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f tag call_ty k fn_v arg0 pcount at -> (
     let row     := cl_entry_row tag;
     let c_ty    := load_word f (row + 8);
     let m       := load_word f (row + 12);
@@ -460,7 +463,7 @@ let cl_emit_disp_arm :
           )
           | false -> 0;
         let _ := ir_vlist_push_seq e f arg0 pcount at;
-        st_end_arm e f c_ty m fn_id vl (en + pcount) at
+        st_end_arm b e f c_ty m fn_id vl (en + pcount) at
       )
       | _ when m < k -> (
         let m_words := cl_count_n_arrow_words e f call_ty m at;
@@ -478,7 +481,7 @@ let cl_emit_disp_arm :
         let vl2     := ir_vlist_start f;
         let _       := ir_vlist_push e f next_fn at;
         let _       := ir_vlist_push_seq e f (arg0 + m_words) (pcount - m_words) at;
-        st_end_arm e f c_ty k (cl_disp_fn_base + sub_d) vl2 (1 + pcount - m_words) at
+        st_end_arm b e f c_ty k (cl_disp_fn_base + sub_d) vl2 (1 + pcount - m_words) at
       )
       | _ -> (
         let (link, _) := cl_find_entry f cl_kind_partial tag k 0 0;

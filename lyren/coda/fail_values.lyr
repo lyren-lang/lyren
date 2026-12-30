@@ -1,0 +1,520 @@
+// Functions as values that can fail. In a program whose function values are single words,
+// see refs.lyr, such a value is a word like any other. What a call of it gives begins with
+// a tag, as for a declared function, and the row in its type names the failures.
+//
+// The function that calls such values has one row too. A value may fail with less, and
+// then its arm brings the tags and columns to those of the call. Two calls whose rows
+// differ have two such functions.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let fv_on : bytes -> bool :=
+  | f -> match fr_is_prog f with
+    | false -> false
+    | true  -> 0 < load_word f p2_off_off
+
+// Whether an arrow cannot be the type of a value. Only the last arrow may fail.
+let fv_arrow_refused : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e f t at -> match eff_word_has_fail e f (type_effects e t) at with
+    | false -> false
+    | true  -> match fv_on f with
+      | false -> true
+      | true  -> type_kind e (resolve e (type_second e t)) = type_arrow
+
+// Whether a value of a type may come where another type is called. An operation of the
+// language can fail in a lambda without a word of that in the type of the place, and
+// then nobody handles it. Its arm ends the program, as the operation would do itself.
+let fv_type_within : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e f ty into -> match fv_on f with
+    | false -> true
+    | true  -> fv_within e f (inst_last_effects e ty) (inst_last_effects e into) true
+
+// Whether each failure of a row stands in another one, and that it can stop.
+let fv_within : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
+  | e f row into lax -> match st_stopping f row = 0 with
+    | true  -> fv_names_within e (names_of row) (names_of into) lax
+    | false -> match st_stopping f into = 0 with
+      | true  -> false
+      | false -> fv_names_within e (names_of row) (names_of into) lax
+
+let fv_names_within : bytes -> u32 -> u32 -> bool -> bool :=
+  | e names into lax -> match names with
+    | 0 -> true
+    | _ -> match fv_name_within e (first_name e names) into lax with
+      | true  -> fv_names_within e (later_names e names) into lax
+      | false -> false
+
+let fv_name_within : bytes -> u32 -> u32 -> bool -> bool :=
+  | e name into lax -> match is_payload name with
+    | false -> true
+    | true  -> (
+      let payload := resolve e (named_payload name);
+      match inst_eff_has_payload e into payload with
+        | true  -> true
+        | false -> match lax with
+          | true  -> type_kind e payload = type_failure
+          | false -> false
+    )
+
+let fv_same_rows : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e f a b -> match fv_on f with
+    | false -> true
+    | true  -> (
+      let left  := inst_last_effects e a;
+      let right := inst_last_effects e b;
+      match fv_within e f left right false with
+        | true  -> fv_within e f right left false
+        | false -> false
+    )
+
+// A callee that was only known is a value from here on, so a call of a value may meet it.
+let fv_note_value : bytes -> bytes -> u32 -> u32 :=
+  | e f tag -> (
+    let _ := match fv_on f with
+      | false -> 0
+      | true  -> (
+        let _ := inst_set_cl_extra f tag (inst_cl_inst f tag) 0;
+        fv_note_row e f (load_word f (cl_entry_row tag + 8))
+      );
+    tag
+  )
+
+let fv_note_row : bytes -> bytes -> u32 -> u32 :=
+  | e f ty -> match inst_only_fails e (inst_last_effects e ty) with
+    | 0 -> 0
+    | _ -> store_word f fv_made_off 1
+
+// The type of a value that is called.
+let fv_note_call : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f ty at -> match fv_names_loose e (names_of (inst_last_effects e ty)) with
+    | false -> 0
+    | true  -> store_word f fv_loose_off (at + 1)
+
+let fv_check : bytes -> bytes -> u32 :=
+  | e f -> match load_word f fv_made_off with
+    | 0 -> 0
+    | _ -> match load_word f fv_loose_off with
+      | 0  -> 0
+      | at -> unsupported e missing_effect_set (at - 1)
+
+// A name for a known callee, used as a value. An environment has the tag in front.
+let fv_known_value : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f row binder at -> (
+    let fn_id := load_word e (row + 4);
+    let fn_ty := load_word e (row + 12);
+    let lifted := match fn_id < cl_fn_base with
+      | true  -> false
+      | false -> fn_id < cl_disp_fn_base;
+    let _ := match lifted with
+      | true  -> fv_note_value e f (fn_id - cl_fn_base)
+      | false -> 0;
+    match true with
+      | _ when opposite (fv_on f)        -> (unsupported e missing_effect_set at, 0)
+      | _ when load_word e (row + 8) = 1 -> ir_lookup_node f binder
+      | _ when lifted                    ->
+        ir_vlist_one e f (emit_const32 e f ((fn_id - cl_fn_base) * 2 + 1) at) at
+      | _ -> lower_decl_value b e f fn_id fn_ty (load_word e (row + 16)) at
+  )
+
+// A name for a function that can fail and that some call gave.
+let fv_name_value : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f name value at -> match fv_on f with
+    | false -> unsupported e missing_effect_set at
+    | true  -> (
+      let (vs, vc) := lower_expr b e f value false;
+      match ir_goes_on e f with
+        | false -> 0
+        | true  -> ir_bind_node f name vs vc
+    )
+
+// End a choice between values with the call of one, whose row stands within that of the
+// call. The last argument is the room for what the call gives in memory, if it has any.
+let fv_end_arm :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f ty inputs id args count at -> (
+    let res := fr_fn_res_ty f;
+    let row := inst_final_arrow_eff e ty inputs;
+    let mc  := eff_collect_row b e f row eff_call_row_base at;
+    let fc  := load_word f eff_fn_meta_base;
+    let (room, _) := fr_room_bytes_align e f res eff_call_row_base mc at;
+    let given := match room with
+      | 0 when fr_has_out_vid f -> count - 1
+      | _                       -> count;
+    let direct := match mc with
+      | 0 -> fc = 0
+      | _ -> eff_tail_compatible e f res mc fc at;
+    match true with
+      | _ when elaborate_failed e -> 0
+      | _ when direct             -> ir_end_tail f id args count
+      | _ -> (
+        let got := eff_emit_direct_call e f id args given res mc false false at;
+        let _   := finish_tail e f got true;
+        0
+      )
+  )
+
+let cl_same_call : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e f a b -> match cl_same_type e a b with
+    | true  -> fv_same_rows e f a b
+    | false -> false
+
+// The type of an argument, for the letters of the call. The checker compares an argument
+// with what the call asks for before all solutions for a letter are there, and marks it
+// with that. So a type that holds functions comes from the argument itself. Where that
+// does not tell it, a failure may be hidden, which would end the program. That is refused
+// if any value can fail.
+let fv_settled_type : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f node ty at -> match fv_on f with
+    | false -> ty
+    | true  -> match fv_has_arrow e ty with
+      | false -> ty
+      | true  -> (
+        let made := fv_made_type b e f (unwrapped b node) ty at;
+        match made with
+          | _ when made = 0           -> fv_note_loose f ty at
+          | _ when fv_is_loose e made -> fv_note_loose f made at
+          | _                         -> made
+      )
+
+let fv_note_loose : bytes -> u32 -> u32 -> u32 :=
+  | f ty at -> (
+    let _ := store_word f fv_loose_off (at + 1);
+    ty
+  )
+
+let fv_made_type : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f node ty at -> (
+    let kind := node_kind b node;
+    match true with
+      | _ when kind = tree_apply -> fv_call_type b e f node at
+      | _ when kind = tree_tuple ->
+        fv_parts_type b e f (first_child b node) (resolve e ty) at
+      | _ when kind = tree_name  -> fv_named_type b e f node at
+      | _                        -> 0
+  )
+
+// A product is a list of its parts, which ends with 0. Its labels stay.
+let fv_parts_type : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f part ty at -> match part with
+    | 0 -> 0
+    | _ when opposite (type_kind e ty = type_product) -> 0
+    | _ -> (
+      let (_, value) := labeled_value b part;
+      let first  := fv_part_type  b e f value (type_first e ty) at;
+      let second := fv_parts_type b e f (next_sibling b part)
+        (resolve e (type_second e ty)) at;
+      new_type e (noted_word e ty) first second (type_effects e ty) at
+    )
+
+// A part can be a lambda, which says what it fails with in its body.
+let fv_part_type : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f node ty at -> (
+    let inner := unwrapped b node;
+    match node_kind b inner = tree_clauses with
+      | true  -> fv_lambda_type b e f inner ty
+      | false -> fv_settled_type b e f node ty at
+  )
+
+let fv_lambda_type : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f lam ty -> (
+    let clause := only_clause b lam;
+    let arity  := match clause with
+      | 0 -> 0
+      | _ -> coda_count_explicit b (first_child b (first_child b clause));
+    fv_typed_lambda e f ty arity (inst_scan_lambda_fails b e f lam)
+  )
+
+// The type of a lambda with what its body fails with. That takes the place of the
+// letters which a call put there.
+let fv_typed_lambda : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f ty arity fails -> match fv_on f with
+    | false -> inst_with_final_eff e ty arity fails
+    | true  -> fv_with_row e ty arity fails
+
+let fv_with_row : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e ty k fails -> (
+    let t := resolve e ty;
+    match true with
+      | _ when k = 0 -> t
+      | _ when opposite (type_kind e t = type_arrow) -> t
+      | _ -> (
+        let own := type_effects e t;
+        let (rest, row) := match k with
+          | 1 -> (type_second e t, coda_merge_eff_words e (fv_told_row e own) fails)
+          | _ -> (fv_with_row e (type_second e t) (k - 1) fails, own);
+        new_type e (noted_word e t) (type_first e t) rest row 0
+      )
+  )
+
+// A row without its letters.
+let fv_told_row : bytes -> u32 -> u32 :=
+  | e word -> fv_told_names e (names_of word) (coda_base_eff_bits e word)
+
+let fv_told_names : bytes -> u32 -> u32 -> u32 :=
+  | e names acc -> match names with
+    | 0 -> acc
+    | _ -> (
+      let name := first_name e names;
+      let next := match is_row name with
+        | true  -> acc
+        | false -> coda_merge_eff_words e acc (name_effects name);
+      fv_told_names e (later_names e names) next
+    )
+
+let fv_named_type : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f node at -> match marked_meaning e node with
+    | means_prelude        -> 0
+    | means_nothing        -> 0
+    | means_local binder   -> match coda_subst_lookup_known e binder with
+      | 0   -> coda_node_type b e binder
+      | row -> load_word e (row + 12)
+    | means_declared index -> match cl_decl_arity b e index with
+      | 0 -> resolve e (declaration_type e index)
+      | _ -> (
+        let (_, ty, _) := inst_for_value b e f node index at;
+        ty
+      )
+
+// The type of what a call of a declared function gives, or 0.
+let fv_call_type : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f node at -> match node_kind b node = tree_apply with
+    | false -> 0
+    | true  -> (
+      let head := first_child b node;
+      let decl := match node_kind b head = tree_name with
+        | false -> 0
+        | true  -> match marked_meaning e head with
+          | means_local _        -> 0
+          | means_declared index -> index + 1
+          | means_prelude        -> 0
+          | means_nothing        -> 0;
+      match decl with
+        | 0 -> 0
+        | _ -> (
+          let args  := coda_explicit_from b (next_sibling b head);
+          let arg_n := coda_count_explicit b args;
+          let arity := cl_decl_arity b e (decl - 1);
+          let queued := load_word f inst_qtail_off;
+          let (id, ty) := match arity with
+            | 0 -> (0, declaration_type e (decl - 1))
+            | _ -> inst_for_call b e f node (decl - 1) args arg_n arity at;
+          let _ := match inl_makes b e f (decl - 1) with
+            | true  -> inl_unqueue f id queued
+            | false -> 0;
+          cl_arrow_after e ty arg_n
+        )
+    )
+
+let fv_has_arrow : bytes -> u32 -> bool :=
+  | e ty -> (
+    let t    := resolve e ty;
+    let kind := type_kind e t;
+    match true with
+      | _ when t = 0                       -> false
+      | _ when kind = type_arrow           -> true
+      | _ when opposite (holds_part kind)  -> false
+      | _ when opposite (descend_by e 4 0) -> true
+      | _ -> (
+        let found := match fv_has_arrow e (type_first e t) with
+          | true  -> true
+          | false -> match holds_second kind with
+            | true  -> fv_has_arrow e (type_second e t)
+            | false -> false;
+        let _ := ascend_by e 4 0;
+        found
+      )
+  )
+
+// Whether an arrow in a type has a letter that no call settled.
+let fv_is_loose : bytes -> u32 -> bool :=
+  | e ty -> (
+    let t    := resolve e ty;
+    let kind := type_kind e t;
+    match true with
+      | _ when t = 0 -> false
+      | _ when opposite (holds_part kind)  -> false
+      | _ when opposite (descend_by e 4 0) -> true
+      | _ -> (
+        let first := match kind = type_arrow with
+          | true  -> fv_names_loose e (names_of (type_effects e t))
+          | false -> false;
+        let loose := match true with
+          | _ when first                         -> true
+          | _ when fv_is_loose e (type_first e t) -> true
+          | _ when holds_second kind             -> fv_is_loose e (type_second e t)
+          | _                                    -> false;
+        let _ := ascend_by e 4 0;
+        loose
+      )
+  )
+
+let fv_names_loose : bytes -> u32 -> bool :=
+  | e names -> match names with
+    | 0 -> false
+    | _ when is_row (first_name e names) -> true
+    | _ -> fv_names_loose e (later_names e names)
+
+// Whether no operation of the language can fail in a body: it has names, numbers, plain
+// arithmetic, comparisons, calls, products and choices. What a call fails with is in its
+// row. The answer may be no where nothing fails.
+let fv_is_sound : bytes -> bytes -> bytes -> u32 -> bool :=
+  | b e f body -> match fv_on f with
+    | true  -> fv_node_sound b e f body 0
+    | false -> false
+
+let fv_node_sound : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e f node depth -> match node with
+    | 0 -> true
+    | _ when 48 < depth -> false
+    | _ -> match node_kind b node with
+      | 1  -> true
+      | 2  -> true
+      | 3  -> first_child b node = 0
+      | 6  -> fv_infix_sound b e f node (depth + 1)
+      | 7  -> fv_call_sound  b e f node (depth + 1)
+      | 8  -> fv_list_sound  b e f (first_child b node) (depth + 1)
+      | 9  -> fv_list_sound  b e f (first_child b node) (depth + 1)
+      | 10 -> fv_list_sound  b e f (first_child b node) (depth + 1)
+      | 12 -> fv_node_sound  b e f (clause_body b (only_clause b node)) (depth + 1)
+      | 17 -> fv_match_sound b e f node (depth + 1)
+      | 22 -> fv_node_sound  b e f (next_sibling b (first_child b node)) (depth + 1)
+      | _  -> false
+
+let fv_list_sound : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e f node depth -> match node with
+    | 0 -> true
+    | _ -> match fv_node_sound b e f node depth with
+      | true  -> fv_list_sound b e f (next_sibling b node) depth
+      | false -> false
+
+let fv_infix_sound : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e f node depth -> (
+    let plain := match node_detail b node with
+      | 20 -> false
+      | 21 -> false
+      | 43 -> coda_is_int e (coda_node_type b e node)
+      | _  -> true;
+    match plain with
+      | true  -> fv_list_sound b e f (first_child b node) depth
+      | false -> false
+  )
+
+let fv_match_sound : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e f node depth -> (
+    let input := first_child b node;
+    match fv_node_sound b e f input depth with
+      | true  -> fv_arms_sound b e f (first_child b (next_sibling b input)) depth
+      | false -> false
+  )
+
+// An arm with a guard has more than a pattern and a body.
+let fv_arms_sound : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e f arm depth -> match arm with
+    | 0 -> true
+    | _ when node_kind b (second_child b arm) = tree_guard -> false
+    | _ -> match fv_node_sound b e f (clause_body b arm) depth with
+      | true  -> fv_arms_sound b e f (next_sibling b arm) depth
+      | false -> false
+
+let fv_call_sound : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e f node depth -> (
+    let head := first_child b node;
+    let ok   := match node_kind b head = tree_name with
+      | false -> fv_node_sound b e f head depth
+      | true  -> match marked_meaning e head with
+        | means_local _        -> true
+        | means_nothing        -> false
+        | means_prelude        -> fv_gives_choice e (coda_node_type b e node)
+        | means_declared index -> match declaration_kind e index with
+          | 7 -> coda_is_inline_sum e (resolve e (coda_node_type b e node))
+          | _ -> true;
+    match ok with
+      | true  -> fv_list_sound b e f (next_sibling b head) depth
+      | false -> false
+  )
+
+// An option or a result tells a failure as a value.
+let fv_gives_choice : bytes -> u32 -> bool :=
+  | e ty -> match type_kind e (resolve e ty) with
+    | 7  -> true
+    | 33 -> true
+    | _  -> false
+
+// A generic function used as a value has letters too. No argument tells them there, but
+// the place does: what a body gives, or an input of a call. The types of such places are
+// noted before the body or the argument is lowered.
+let fv_want_body : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f clause pats ty ->
+    fv_want b e f (clause_body b clause)
+      (cl_arrow_after e ty (coda_count_explicit b pats)) 0
+
+let fv_want : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f node ty depth -> match true with
+    | _ when opposite (fv_on f)          -> 0
+    | _ when 32 < depth                  -> 0
+    | _ when opposite (fv_has_arrow e ty) -> 0
+    | _ -> (
+      let inner := unwrapped b node;
+      match node_kind b inner with
+        | 1  -> fv_want_note f inner ty
+        | 7  -> fv_want_note f inner ty
+        | 9  -> fv_want_parts b e f (first_child b inner) (resolve e ty) (depth + 1)
+        | 10 -> fv_want b e f (last_sibling b (first_child b inner)) ty (depth + 1)
+        | 17 -> fv_want_arms b e f
+          (first_child b (next_sibling b (first_child b inner))) ty (depth + 1)
+        | _  -> 0
+    )
+
+let fv_want_parts : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f part ty depth -> match part with
+    | 0 -> 0
+    | _ when opposite (type_kind e ty = type_product) -> 0
+    | _ -> (
+      let (_, value) := labeled_value b part;
+      let _ := fv_want b e f value (type_first e ty) depth;
+      fv_want_parts b e f (next_sibling b part) (resolve e (type_second e ty)) depth
+    )
+
+let fv_want_arms : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f arm ty depth -> match arm with
+    | 0 -> 0
+    | _ -> (
+      let _ := fv_want b e f (clause_body b arm) ty depth;
+      fv_want_arms b e f (next_sibling b arm) ty depth
+    )
+
+let fv_want_note : bytes -> u32 -> u32 -> u32 :=
+  | f node ty -> (
+    let count := load_word f fv_want_off;
+    let row   := fv_want_rows + count % fv_want_limit * 8;
+    let _     := store_word f row node;
+    let _     := store_word f (row + 4) ty;
+    store_word f fv_want_off (count + 1)
+  )
+
+// The type of the place of a node, or its own one. The letters of a declared function
+// stay open then.
+let fv_wanted_type : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f node ty declared at -> match fv_on f with
+    | false -> ty
+    | true  -> (
+      let count := load_word f fv_want_off;
+      let row   := fv_want_row f node count (count - fv_want_limit);
+      match row with
+        | 0 -> match fv_is_loose e declared with
+          | true  -> fv_note_loose f ty at
+          | false -> ty
+        | _ -> load_word f (row + 4)
+    )
+
+let fv_want_row : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f node i stop -> match true with
+    | _ when i = 0    -> 0
+    | _ when i = stop -> 0
+    | _ -> (
+      let row := fv_want_rows + (i - 1) % fv_want_limit * 8;
+      match load_word f row = node with
+        | true  -> row
+        | false -> fv_want_row f node (i - 1) stop
+    )

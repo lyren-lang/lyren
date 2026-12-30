@@ -55,7 +55,7 @@ first, and what these designs leave out themselves. And a design is no proof tha
 | [35](../.x/spec/35-abi.md), [36](../.x/spec/36-freestanding.md) | C, WebAssembly, processor features, boards | Now for [World mode](README.md#world-mode) and [AVX2 detection](hosts.md#features-of-the-processor). Open for callbacks, interrupts and more features |
 | [43](../.x/spec/43-operations.md) | Vecs | Now for [buffer requests](programs.md#4-requests) and the tail guard of `spare` for copy elements. Design for a guard of `spare` with owners, which the checker does not take yet, and for `fixed` |
 | | Elements of size 0 | Now: a buffer of zero bytes with its capacity at the largest index |
-| | Iterators | Now for the [stages](programs.md#functions-that-a-call-makes) of `env.std.iter.pull` in a program. Design for [direct calls](#iterators) between them |
+| | Iterators | Now for the [stages](programs.md#functions-that-a-call-makes) of `env.std.iter.pull` in a program, also of those [that fail](programs.md#values-that-can-fail). Design for [direct calls](#iterators) between them |
 | | Lanes | Now for [groups of 128 bits](hosts.md#lanes) and scalar accesses at the end of a short buffer |
 | [45](../.x/spec/45-inspection.md) | From code back to the source, reports | Design: [below](#from-code-back-to-the-source) |
 | | Measurement | A tool over the finished program. It needs the build identity from the same list and nothing from the lowering |

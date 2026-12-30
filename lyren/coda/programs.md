@@ -190,6 +190,12 @@ A pre-pass over the *use graph* detects growing cycles (e.g., `(a, a)`, `box a`,
 
 Unknown-code function inputs carry `(tag, captures)` across reachable closures. If a closure set is self-referential (`sum (n - 1) (| r -> k (r + n))`, or `ping`/`pong`), non-escaping callees take a **lent** `(tag, captures_addr)` (disabling tail calls; stack check bounds depth; owned captures transfer duty while bytes stay in caller frame), whereas escaping into a result/cell/block/task is refused ([28](../.x/spec/28-computation.md#functions) forbids hidden allocation, unlike the [generator](../generate/program.md); use an explicit package). Polymorphic function inputs (`({a} -> a -> a)`) take type descriptions per alternative.
 
+### Values that can fail
+
+In a program whose function values are single words, a value may fail ([fail_values.lyr](fail_values.lyr)). A call of one gives a tag and the shared columns, as a call of a declared function does. The function that selects the callee has the row of the call, and an arm whose callee fails with less brings its tag and columns to that. A callee that is known where a function is called still makes an instance and is no value.
+
+The row of such a call comes from the type of what is called, so no letter may hide a failure. The checker marks an argument with what is known of the letters at that moment. Lowering takes the type of an argument that holds functions from the argument itself, and that of a generic function from its place. Where neither tells the row and a value of the program can fail, it is refused with `unsupported effects`.
+
 ### Functions that a call makes
 
 An environment lies in a frame and may not outlive it. So a function whose result holds functions that it makes, as `map f source` of an iterator does, has no body of its own in a program: [inlined.lyr](inlined.lyr) lowers it at each call, as if a `let` bound its inputs. What its functions capture then lies in the frame of the caller, who does the same if its own result holds them. A pipeline of stages thus takes a fixed part of one frame.
