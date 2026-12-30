@@ -296,6 +296,8 @@ capacity as its owner, and a length that only `finish` publishes.
 The last word of either header is 7. Word 3 is zero for a fixed owner and
 the owner handle for a tail. Dropping the tail releases only its header,
 also on a [failed write](../../tests/next/vecs/storage/rollback.lyr).
+An input `ref p` or `mut p` of a member is the vec in `p`, as `p` alone is, see
+`lent_input` in [vec_turns.lyr](vec_turns.lyr).
 The non-growing insertions check room before using the stores of a push.
 Their elements must copy and fit the buffer without a separate block, so a
 [truncate](../../tests/next/vecs/storage/members.lyr) of a fixed owner ends none.

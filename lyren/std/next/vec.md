@@ -22,8 +22,9 @@ Both execution modes run the named imports of `fixed`, `try_push`, `pop`,
 [fixed slots](../../../tests/next/vecs/storage/published.lyr),
 [members](../../../tests/next/vecs/storage/members.lyr),
 [elements](../../../tests/next/vecs/storage/elements.lyr),
-[ranges](../../../tests/next/vecs/storage/ranges.lyr) and
-[pours](../../../tests/next/vecs/storage/pours.lyr) of a fixed vec,
+[ranges](../../../tests/next/vecs/storage/ranges.lyr),
+[pours](../../../tests/next/vecs/storage/pours.lyr) and
+[loans in place](../../../tests/next/vecs/storage/loans.lyr) of a fixed vec,
 [moving a tail](../../../tests/next/vecs/storage/moved.lyr) and
 [two writes after reservation](../../../tests/next/vecs/storage/reserved.lyr).
 Write the element type when reserving before the first insertion.

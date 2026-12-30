@@ -382,7 +382,10 @@ or `unit` (also written `()`). The extent is part of the type. A fixed owner sup
 [members](../.x/tests/operations/storage/members.lyr) `vec.len`, `vec.capacity`,
 `vec.view`, `vec.pop`, `vec.truncate` and `vec.turn`. Only a growable vec supports
 `push`, `append` and `reserve`. These calls take a named owner whose
-elements can copy without keeping a loan or another owner.
+elements can copy without keeping a loan or another owner. The name may stand in
+a [loan written in place](../.x/tests/operations/storage/loans.lyr), as in
+`vec.len (ref xs)` or `vec.pop (mut xs)`, which means what the name alone does and ends
+with the call. A call that changes the vec refuses `ref xs`.
 
 `vec.pour n ys xs` [takes elements](../.x/tests/operations/storage/pours.lyr) out of a
 fixed `ys` into a growable `xs`, which gets its element type from `ys` if nothing else
@@ -425,7 +428,8 @@ result is ignored. A `pop`, `view` or `reserve`, an element and the members othe
 takes the elements. The other one keeps its bound but gains no slot, since the provider
 may refuse, see [poured batches](../../tests/next/vecs/storage/pours.lyr). An input in
 front of the owner runs first, so one that finishes the guard or uses the owner loses
-the bound. The input of a pipeline runs before a [`put` in its stage](../../tests/soundness/numbers/room_behind_pipe.lyr).
+the bound. A [loan in place](../../tests/next/vecs/storage/loans.lyr) spends what its
+call does with the name alone. The input of a pipeline runs before a [`put` in its stage](../../tests/soundness/numbers/room_behind_pipe.lyr).
 The guard starts with the owner's bound. Only `finish`
 transfers the remaining bound back. An unfinished guard leaves the owner
 unchanged. See [both exits](../../tests/next/vecs/storage/remaining.lyr).
@@ -458,6 +462,10 @@ Elements that own something are unsupported on a fixed owner. After a `try_push`
 tail a guard from before proves no index and no range any more, on either owner. An owner that a larger
 expression names, as `vec.len xs + 1` or the bound in `xs[0..vec.len xs]`, keeps no
 free slot for a later `put`.
+
+A guard on `vec.len (ref xs)` proves no index and no range, on either owner. Nor does one
+in front of a call with a loan in place, not even where `vec.len (ref xs)` only reads.
+A loan of a loan, as `mut (mut xs)`, is unsupported.
 
 Some indexes request `fail` although the scope refutes them. The length that a
 `let` names, as in `let n := vec.len xs; xs[n]`, is not compared with that of
