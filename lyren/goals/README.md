@@ -88,9 +88,9 @@ workspace code or tools.
 - **Bounded work.** Source over 65,535 bytes is refused before a worker
   starts. The module must import only `env.read` and `env.write` and
   export `main`. Its memory is fixed at 13 MiB. It counts no steps, so only
-  the deadline below ends a check that takes too long. Skipping declarations
-  checks again at most eight times and reads at most 98,304 bytes across
-  all checks, and nothing is written before the last one. The worker's old
+  the deadline below ends a check that takes too long. The checker lists
+  the first eight [rejected declarations](../compiler/dependent/goals.md#rejected-declarations)
+  and writes its reply after checking the document. The worker's old
   generation heap is capped at 64 MiB and its reply at 262,144 bytes. A
   check that takes five seconds is terminated.
 
