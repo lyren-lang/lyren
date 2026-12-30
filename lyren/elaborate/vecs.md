@@ -212,8 +212,12 @@ let double : mut (vec u32) -> u32 -> () / state, diverge :=
 No row of `double` names `fail`, since the guard proves both accesses. A vec behind
 a `ref`, or one that nobody lends exclusively, has one length. That of any other holds
 as long as its name stands only in `vec.len xs`, `xs[i]`, `xs[i] := e;` and
-the shared arguments described below.
-[sized.lyr](sized.lyr) forgets it where the name stands anywhere else,
+the shared arguments described below. A `ref xs` keeps it as well, since nobody changes
+the vec behind it, and has that length itself. So a guard on `vec.len (ref xs)` proves
+`xs[i]`, and so does one on [another name](../../tests/soundness/numbers/length_of_other_name_twin.lyr)
+for the loan, as `ys` in `let ys := ref xs;`, until [the vec changes](../../tests/soundness/numbers/length_of_other_name.lyr).
+A [function called `ref`](../../tests/soundness/numbers/length_behind_own_ref.lyr) lends nothing.
+[sized.lyr](sized.lyr) forgets the length where the name stands anywhere else,
 or in an arm before, and where a function begins or ends, since its body
 may run again after the vec changed. A call that takes another vec or record, as
 `cut ys`, keeps the length of `xs`: no two exclusive loans that are in use are of one
@@ -342,6 +346,9 @@ immutable local whose value it already knows. To read `xs[1]` afterwards,
 the guard must put [both lengths above one](../../tests/soundness/numbers/truncate_length_twin.lyr).
 An upper limit greater than the old length cannot grow the vec.
 
+All of this holds for a [loan written in place](../.x/tests/operations/storage/loans.lyr),
+as in `vec.pop (mut xs)`, `vec.truncate n (mut xs)` and `vec.push x (mut xs)`.
+
 A pop or truncate takes an exclusive loan of a mutable local. If the
 signature omits the bounds effect, the reader can still prove a later
 index using the new length, as for these
@@ -463,9 +470,9 @@ tail a guard from before proves no index and no range any more, on either owner.
 expression names, as `vec.len xs + 1` or the bound in `xs[0..vec.len xs]`, keeps no
 free slot for a later `put`.
 
-A guard on `vec.len (ref xs)` proves no index and no range, on either owner. Nor does one
-in front of a call with a loan in place, not even where `vec.len (ref xs)` only reads.
-A loan of a loan, as `mut (mut xs)`, is unsupported.
+A loan of a loan, as `mut (mut xs)`, is unsupported. A function that calls itself has to
+ask the name alone for its bound, as in `i < vec.len xs`. With `vec.len (ref xs)` there
+nothing shows that the calls end.
 
 Some indexes request `fail` although the scope refutes them. The length that a
 `let` names, as in `let n := vec.len xs; xs[n]`, is not compared with that of
