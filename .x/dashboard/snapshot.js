@@ -98,6 +98,12 @@ function checkPerformance(p, revision) {
   } else valid(p.seconds == null)
 }
 
+// Issue labels may change between two polls of the same commit.
+function watchTag(d) {
+  const stamp = d.openIssues ? '-' + Date.parse(d.generatedAt) : ''
+  return '"' + d.revision + stamp + '"'
+}
+
 function readSnapshot(json) {
   const d = JSON.parse(json)
   requireField(d?.schemaVersion === 1, 'schemaVersion')
@@ -172,6 +178,29 @@ const states = { OPEN: 'Open', CLOSED: 'Closed', UNKNOWN: 'Unverified' }
 const kinds = { case: 'case', source: 'file', rule: 'rule', area: 'area' }
 const issueUrl = number => repo + '/issues/' + number
 
+// Repository totals are independent of the curated issue links. Missing
+// metadata means the snapshot cannot tell us how many issues are open.
+function openCounts(rows) {
+  if (rows === undefined) return
+  requireField(Array.isArray(rows), 'open issues')
+  const seen = new Set()
+  const labels = new Map(), bugs = { t0: 0, t1: 0, t2: 0 }
+  let unlabeled = 0
+  for (const row of rows) {
+    requireField(Number.isSafeInteger(row?.number) && row.number > 0 && !seen.has(row.number)
+      && Array.isArray(row.labels) && row.labels.every(s => typeof s === 'string' && s.trim()),
+      'open issues')
+    seen.add(row.number)
+    const names = new Set(row.labels.map(s => s.toLowerCase()))
+    if (!names.size) unlabeled++
+    for (const name of names) labels.set(name, (labels.get(name) || 0) + 1)
+    if (names.has('bug')) {
+      for (const tier in bugs) if (names.has(tier)) bugs[tier]++
+    }
+  }
+  return { total: seen.size, labels, bugs, unlabeled }
+}
+
 // Optional in v1. An association says nothing about an issue's current state.
 function issueIndex(d, cases, rules) {
   const targets = { case: cases, rule: rules, source: new Set(d.shards.map(s => s.source)),
@@ -201,7 +230,7 @@ function issueIndex(d, cases, rules) {
   for (const ticket of tickets.values()) counts[ticket.state]++
   const issueSummary = Object.entries(counts).filter(([, n]) => n)
     .map(([k,n]) => n + ' ' + states[k].toLowerCase()).join(' · ')
-  return { links, tickets, issueSummary }
+  return { links, tickets, issueSummary, backlog: openCounts(d.openIssues) }
 }
 
 function references(ticket) {
@@ -214,6 +243,6 @@ function referenceCounts(ticket) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { readSnapshot, sourcePath, pages, phases, category, evidence, states, issueUrl,
+  module.exports = { readSnapshot, watchTag, sourcePath, pages, phases, category, evidence, states, issueUrl,
     plain, references, referenceCounts, fmt, percent, total }
 }

@@ -43,6 +43,11 @@ function overview(d, pair) {
     add(label, `${d.groups[key]} / ${d.rules.length} rules`, '3@' + key)
   }
   add('Work areas', `${d.areas.length} areas with next steps`, '4')
+  if (d.backlog) {
+    const { total, labels, bugs } = d.backlog
+    add('Open issues', `${fmt(total)}   ${labels.get('bug') || 0} bugs` +
+      `   T0 ${bugs.t0}   T1 ${bugs.t1}   T2 ${bugs.t2}`, '0')
+  }
   add('Linked issues', `${d.tickets.size}   ${d.issueSummary}`, '5')
   return rows
 }

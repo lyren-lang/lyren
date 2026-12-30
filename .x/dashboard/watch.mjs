@@ -32,6 +32,7 @@ function run(command, args, options) {
 
 function settings() {
   const { values } = parseArgs({ options: {
+    github: { type: 'boolean' },
     port: { type: 'string', default: '4173' },
     interval: { type: 'string', default: '30' }
   } })
@@ -41,7 +42,8 @@ function settings() {
     }
     return Number(value)
   }
-  return { port: number(values.port, 0, 65535), interval: number(values.interval, 1, 86400) }
+  return { github: values.github, port: number(values.port, 0, 65535),
+    interval: number(values.interval, 1, 86400) }
 }
 
 // A link or a path out of the tree would read files of another revision.
@@ -77,11 +79,11 @@ async function collect(revision) {
   await checkTree()
   const body = await run(resolve(work, 'report'), [work, revision], { cwd: tree })
   if (model.readSnapshot(body).revision !== revision) throw new Failure('Wrong revision')
-  return { body, tag: '"' + revision + '"' }
+  return { body, revision, tag: model.watchTag({ revision }) }
 }
 
 let snapshot, stale = false
-async function update() {
+async function update(github) {
   let step = 'fetch origin/main'
   try {
     await run('git', ['fetch', '--quiet', '--no-tags', '--no-recurse-submodules',
@@ -89,11 +91,22 @@ async function update() {
       'origin', '+refs/heads/main:' + branch],
       { env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } })
     const revision = (await run('git', ['rev-parse', '--verify', branch + '^{commit}'])).trim()
-    if (snapshot?.tag !== '"' + revision + '"') {
+    let next = snapshot
+    if (next?.revision !== revision) {
       step = 'collect ' + revision
-      snapshot = await collect(revision)
-      console.log('Showing origin/main at ' + revision)
+      next = await collect(revision)
     }
+    if (github) {
+      step = 'collect open GitHub issues'
+      const issues = await run('bash', ['.x/progress/open_issues.sh'])
+      if (issues !== next.issues) {
+        const body = JSON.stringify({ ...JSON.parse(next.body), openIssues: JSON.parse(issues),
+          generatedAt: new Date().toISOString() })
+        next = { body, revision, issues, tag: model.watchTag(model.readSnapshot(body)) }
+      }
+    }
+    if (next !== snapshot) console.log('Showing origin/main at ' + revision)
+    snapshot = next
     stale = false
   } catch (err) {
     if (signal.aborted) return
@@ -103,7 +116,7 @@ async function update() {
   }
 }
 
-async function watch({ port, interval }) {
+async function watch({ port, interval, github }) {
   await run('./x', ['dashboard', '--prepare', work],
     { limit: 600_000, stdio: ['ignore', 'pipe', 'inherit'] })
   const html = await readFile(resolve(work, 'index.html'))
@@ -137,7 +150,7 @@ async function watch({ port, interval }) {
     await once(server, 'listening')
     console.log(`Open http://127.0.0.1:${server.address().port}/`)
     while (!signal.aborted) {
-      await update()
+      await update(github)
       await delay(1000 * interval, null, { signal })
     }
   } finally {

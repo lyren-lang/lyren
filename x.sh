@@ -75,7 +75,7 @@ dashboard() {
 
 watch=
 if [ "${1-}" = dashboard ]; then
-    usage='Usage: ./x dashboard [--watch [--interval seconds] [--port number]]'
+    usage='Usage: ./x dashboard [--watch [--github] [--interval seconds] [--port number]]'
     shift
     case ${1-} in
         --help) echo "$usage"; exit ;;
@@ -179,7 +179,7 @@ if [ "${1-}" = progress ] || [ "${1-}" = tui ]; then
     fi
     "$work/report" "$work" > "$work/progress.json"
     if [ "${2-}" = --github ]; then
-        # Ask only for the linked numbers. No source text goes into the query.
+        # Look up titles and states only for the linked numbers.
         query=$(jq -r '
             [.issueLinks[].number] | unique |
             map("i\(.):issue(number:\(.)){number title state}") |
@@ -187,8 +187,10 @@ if [ "${1-}" = progress ] || [ "${1-}" = tui ]; then
         ' "$work/progress.json")
         gh api graphql -f query="$query" --jq '[.data.repository[] | objects]' \
             > "$work/issues.json"
-        jq -ce --slurpfile issues "$work/issues.json" \
-            'select($issues[0] | type == "array") | .issues = $issues[0]' \
+        bash .x/progress/open_issues.sh > "$work/open.json"
+        jq -ce --slurpfile issues "$work/issues.json" --slurpfile open "$work/open.json" \
+            'select($issues[0] | type == "array") |
+            .issues = $issues[0] | .openIssues = $open[0]' \
             "$work/progress.json" > "$work/enriched.json"
         mv "$work/enriched.json" "$work/progress.json"
     fi

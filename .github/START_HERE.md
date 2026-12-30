@@ -4,7 +4,7 @@ Start with one observable behavior. The [language specification](../lyren/.x/spe
 
 Check [roles and review](CONTRIBUTING.md#roles-and-review) before choosing scope, [how to land changes](CONTRIBUTING.md#commit-and-merge-policy) before publishing, and leave [reproducible decisions](CONTRIBUTING.md#keep-decisions-reproducible) in the checkout.
 
-For coverage work, follow the [conformance loop](../.agents/skills/lyren-conformance/SKILL.md). For the [progress dashboard](../.x/progress/README.md), run `./x progress` (add `--github` for linked issue titles/states), `./x tui`, `./x dashboard`, or `./x dashboard --watch` to follow [`origin/main`](../.x/progress/README.md#follow-main). Counts are recorded claims; check the replay for what actually ran.
+For coverage work, follow the [conformance loop](../.agents/skills/lyren-conformance/SKILL.md). For the [progress dashboard](../.x/progress/README.md), run `./x progress` and then `./x tui` or `./x dashboard`. Use `./x dashboard --watch` to follow [`origin/main`](../.x/progress/README.md#follow-main). Add `--github` to the progress or watch command for open issue counts. Coverage counts are recorded claims. Check the replay for what actually ran.
 
 ## Choose a workflow
 

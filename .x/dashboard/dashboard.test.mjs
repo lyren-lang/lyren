@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { chromium } from 'playwright'
+import model from './snapshot.js'
 
 const work = new URL('../../.work/', import.meta.url)
 const raw = await readFile(new URL('progress.json', work), 'utf8')
@@ -172,7 +173,7 @@ async function watchPage(t) {
   }
   const reply = (status, value, stale = false) => {
     const headers = {}
-    if (value) headers.ETag = '"' + value.revision + '"'
+    if (value) headers.ETag = model.watchTag(value)
     if (stale) headers['X-Lyren-Stale'] = '1'
     return page.evaluate(answer => window.reply(answer),
       {status, headers, body:value ? JSON.stringify(value) : null})
@@ -185,7 +186,7 @@ async function watchPage(t) {
 test('Watch retries serially and keeps the last valid revision when stale', async t => {
   const {page, reply, requests, tick} = await watchPage(t)
   const first = ['/progress.json', 'no-store', null]
-  const next = ['/progress.json', 'no-store', '"' + snapshot.revision + '"']
+  const next = ['/progress.json', 'no-store', model.watchTag(snapshot)]
   await tick()
   assert.deepEqual(await requests(), [first])
   await reply(503)

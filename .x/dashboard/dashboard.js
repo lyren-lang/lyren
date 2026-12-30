@@ -63,7 +63,7 @@ function render() {
     A line across a ring shows its share there.
     <button data-action="clear">Clear comparison</button></aside>` : ''}
     <div id="view"></div></div></main>
-    <footer><span>Counts reflect declared claims in the working tree.</span>
+    <footer><span>Coverage reflects declared claims in the working tree.</span>
     ${source('.x/coverage.md','Evidence guide')}
     <a href="${repo}/actions" ${away}>CI runs</a>
     <a href="${repo}" ${away}>GitHub</a></footer>`
@@ -120,6 +120,7 @@ function claimChanges() {
 
 function overview() {
   return `${previous ? claimChanges() : ''}
+    ${openIssuesPanel()}
     ${performancePanel(data.performance)}
     <div class="grid shares">${phaseRings()}${topicRings()}</div>
     ${ruleSky()}
@@ -133,7 +134,40 @@ function overview() {
       </div></section></div>`
 }
 
-const collect = 'Run <code>./x progress --github</code> for titles and states.'
+function openIssuesPanel() {
+  const counts = data.backlog, before = previous?.backlog
+  if (!counts) return ''
+  function metric(title, filter, value) {
+    const q = 'is:issue is:open' + (filter ? ' ' + filter : '')
+    const diff = before ? delta(value(counts), value(before)) : ''
+    return `<a ${away} href="${repo}/issues?q=${encodeURIComponent(q)}">${title}
+      <b>${fmt(value(counts))}${diff}</b></a>`
+  }
+  const byLabel = (name, title) =>
+    metric(title, 'label:' + name, c => c.labels.get(name) || 0)
+  const tiers = Object.keys(counts.bugs).map(tier =>
+    metric(tier.toUpperCase(), 'label:bug label:' + tier, c => c.bugs[tier]))
+  return `<section class="panel backlog" aria-label="Open issues">
+    <div class="panel-head"><h2>${metric('Open issues', '', c => c.total)}</h2>
+    <small>GitHub · An issue can have several labels</small></div>
+    <div class="breakdown"><div class="bugs">
+      ${byLabel('bug', 'Bugs')}
+      <div role="group" aria-label="Bugs by priority">${tiers.join('')}</div>
+    </div><div class="types">
+      ${byLabel('enhancement', 'Enhancements')}
+      ${byLabel('question', 'Questions')}
+      ${byLabel('performance', 'Performance')}
+      ${byLabel('research', 'Research')}
+      ${byLabel('experiments', 'Experiments')}
+      ${byLabel('documentation', 'Documentation')}
+      ${metric('Unlabeled', 'no:label', c => c.unlabeled)}
+    </div></div></section>`
+}
+
+function collectHint() {
+  const fields = data.backlog ? 'linked issue titles and states' : 'issue counts, titles and states'
+  return `Run <code>./x progress --github</code> for ${fields}.`
+}
 
 // What is in work. A snapshot that was made offline has no titles and no states.
 function openWork() {
@@ -144,7 +178,7 @@ function openWork() {
   const rows = list.slice(0, 9).map(t => `<a
     href="${esc(url('issues', { q: '#' + t.number }))}"><code>#${t.number}</code>
     <span>${esc(t.title || references(t)[0])}</span></a>`).join('')
-  const note = !known ? collect :
+  const note = !known ? collectHint() :
     list.length ? '' : 'No linked issue is open.'
   return `<section class="panel"><div class="panel-head"><h2>In work</h2>
     <a class="issue-summary" href="#issues"><small>${data.tickets.size} linked issues ·
@@ -256,10 +290,10 @@ function explorer(page, params) {
   }
   const placeholder = {cases:'ID, file, claim or #issue', rules:'Rule, witness or #issue',
     areas:'Work area or #issue', issues:'Issue number, title or linked item'}
-  $('#view').innerHTML = `<section class="panel">
+  $('#view').innerHTML = `${page === 'issues' ? openIssuesPanel() : ''}<section class="panel">
     ${page === 'issues' ? `<div class="issue-note">
       <b>${data.tickets.size} linked issues</b> ${data.issueSummary}
-      ${data.issues?.length ? '' : '<p>' + collect + '</p>'}
+      ${data.issues?.length ? '' : '<p>' + collectHint() + '</p>'}
       <p>Add a line such as <code>RUN.PROG.142 #3114</code> to
       <code>.x/progress/issues.txt</code> and refresh the snapshot.</p></div>` : ''}
     <form class="filters"><label><input type="search" name="q"
@@ -482,7 +516,7 @@ async function poll(session) {
     if (response.status === 200) {
       const snapshot = readSnapshot(await response.text())
       const tag = response.headers.get('ETag')
-      requireField(tag === `"${snapshot.revision}"`, 'ETag')
+      requireField(tag === watchTag(snapshot), 'ETag')
       session.etag = tag
       next = snapshot
     } else if (response.status !== 304 || !etag) {

@@ -28,8 +28,10 @@ program from local sources once at startup. A refresh does not load the
 checkout's `.config.lyr` again. The host refuses a commit with symbolic
 links in this data or an unexpected path in a manifest. Your
 current branch, index, edits and saved files in `.work` stay in place. The
-live view uses the issue links in the commit without querying GitHub for
-their states.
+live view uses the issue links in the commit. Add `--github` to
+`./x dashboard --watch` to refresh open issue counts on each poll, even
+when the commit stays the same. This needs `jq` and an authenticated `gh`.
+The watcher does not look up individual linked issue titles or states.
 
 The page keeps your search, comparison and open work areas when the measured
 revision changes. A selected topic that no longer exists stays visible as
@@ -82,11 +84,19 @@ the first file's associations have been written to the temporary report.
 An issue about a file appears once for that file. Only direct associations
 count as linked cases. Closing an issue leaves all claims unchanged.
 
-`./x progress` and CI collect these links offline. Use `./x progress --github`
-with `jq` and an authenticated `gh` to look up titles and states for just the
-linked numbers. The query is read-only. If it fails, the last snapshot stays
-in place. A later offline refresh drops the metadata. The viewers label issues
-without a recorded state **Unverified**.
+`./x progress` collects these links offline. Use `./x progress --github`
+with `jq` and an authenticated `gh` to look up titles and states for linked
+numbers and labels for all open issues. Both queries are read-only. If either
+fails, the last snapshot stays in place. A later offline refresh drops the
+metadata. The viewers label issues without a recorded state **Unverified**.
+
+Run `./x dashboard` to see **Open issues** on Overview and Issues. The total
+counts each open GitHub issue once and excludes pull requests. An issue can
+count under several labels. T0, T1 and T2 break down the bugs by priority.
+Each count links to the matching GitHub search. The terminal overview shows
+the total and the bug counts. These counts are independent of linked issues.
+The resources workflow collects open issues but skips this panel if GitHub
+is unavailable. A snapshot without counts never implies zero open issues.
 
 ### Check the collector
 
@@ -250,6 +260,7 @@ done
 | `areas` | The area, current state and next step in the [handoff](../../.github/START_HERE.md#current-handoff). These cells retain inline Markdown and the observation date in the guide applies. |
 | `issueLinks` | Array of `{number, kind, target}`. Kind is `case`, `source`, `rule` or `area`. Targets are case IDs, shard paths, rule IDs or original area cells. Older snapshots can omit the array. |
 | `issues` | Optional array of `{number, title, state}` from GitHub. State is `OPEN` or `CLOSED` at collection time. |
+| `openIssues` | Optional array of `{number, labels}` for every open issue in the repository. Labels are names. An empty array means no open issues. |
 | `performance` | Optional [resource measurements](#performance) taken by CI on this revision. |
 | `performanceHistory` | Up to 30 earlier measurements, each with `generatedAt` and `performance`. Optional. |
 
@@ -438,7 +449,7 @@ node --test .x/dashboard/terminal.test.mjs
 env -u NO_COLOR expect .x/dashboard/terminal.test.exp
 ./x dashboard
 node --test .x/dashboard/watch.test.mjs
-node --test .x/dashboard/{dashboard,performance}.test.mjs
+node --test .x/dashboard/{dashboard,issues,performance}.test.mjs
 ```
 
 The tests recount claims, check the manifest, exercise linked issues,
