@@ -190,6 +190,29 @@ Across nine graph input families the two builds of that same object
 differed by up to 4.8% in median time. Treat small timing differences
 with caution. Branch frequencies and core placement were uncontrolled.
 
+## Consecutive bounds tests
+
+Repeat the [short path replay](#short-paths-in-loops) from `41673c0cc0`
+on an M4 Max, changing only [block order](../../coda/machine/README.md#branch-placement).
+The 13 optimized modules were byte-identical. Only the object for
+[Bounce](awfy/bounce.lyr) changed. Its four bounds tests now run
+consecutively when neither coordinate needs correction. The object grew
+from 6,172 to 6,188 bytes. Replaying with the tools from `795220d638`
+produced the same modules and objects on both sides of the change.
+
+| Program | Before (ms) | After (ms) | Retired instructions | Cycles |
+| --- | ---: | ---: | ---: | ---: |
+| Bounce | 14.60 | 12.27 | +0.76% | −18.41% |
+| All twelve | 257.13 | 255.13 | +0.04% | −1.33% |
+
+Across another 36 paired rounds, rotate the two builds and a copy
+of the old binary. The median elapsed change for Bounce was −17.25%
+(copy +0.14%). Link each object behind zero to seven four-byte NOPs
+and alternate order for 14 pairs per placement. Median changes ranged
+from −19.89% to −15.94%. These are measurements of one input and CPU.
+In a separate two-million-step loop, moving single-block corrections
+that execute on nearly every step cost 14–17%. Keep those in place.
+
 ## Conditional negation
 
 Repeat the [short path replay](#short-paths-in-loops) on the M4 Max

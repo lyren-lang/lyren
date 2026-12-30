@@ -188,6 +188,24 @@ the latch. The physical successor determines every fallthrough, including
 the one before the skipped position. The interval cannot overlap another
 such move. See [filtered](../../tests/compiler/coda/graph/modules/filtered.coda).
 
+Two to four consecutive tests can each skip a correction of two to
+four blocks and reach a common loop latch. Predict that a signed i32
+value usually stays in bounds when the correction starts by storing
+the tested limit to the same field. Recognize a load or a value stored
+in the first 24 instructions of the test block. This prediction never
+permits eliminating a memory operation. Keep one-block corrections in
+the old order since even a constant step can trigger them on every turn.
+
+Each test immediately dominates its join and both edges take no
+arguments. The last correction block jumps to that join. The last join
+jumps to a strict dominator of the first test. Emit the tests together,
+then the latch, then the corrections in reverse group order. Preserve
+the order inside each correction. The tests and corrections partition
+one contiguous interval, so both branch sizing passes visit every block
+exactly once. [Clipping](../../tests/compiler/coda/graph/modules/clipping.coda)
+exercises both corrections, wrapping addition and overlapping fields.
+See the [measurements](../../.x/bench/passes.md#consecutive-bounds-tests).
+
 When neither successor follows, [heads](heads.lyr) prefers a conditional
 branch to the edge that needs no moves. This saves the extra jump
 around the other edge's moves. [Branch cases](../../tests/compiler/coda/graph/modules/branch_load.coda)

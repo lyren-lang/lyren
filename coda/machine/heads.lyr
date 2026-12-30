@@ -253,17 +253,136 @@ let stays : bytes -> u32 -> u32 -> bool :=
 // A filter in a loop can skip a whole region on zero. Prefer the
 // short path back to the header over entering that region. Require
 // both edges to be direct so reversing the branch adds no moves.
-let {pub} latch : bytes -> u32 -> u32 -> u32 :=
+// Return a single latch to move or the end of a chain to reorder.
+let {pub} latch : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b reached n follower -> match bypass b n follower with
+    | 0    -> (0, 0)
+    | back -> match short_path b n back with
+      | 0 -> (0, chain b reached n n back 4)
+      | k -> (k, 0)
+
+let bypass : bytes -> u32 -> u32 -> u32 :=
   | b n follower -> (
     let at := flow.ending b n;
     match code.operation b at with
       | 24 when cells.load b (at + 4) = 1 -> match true with
-        | _ when 0 < cells.load4 b (at + 6) -> 0
-        | _ when 0 < cells.load b (at + 12) -> 0
-        | _ when cells.load4 b (at + 14) = follower ->
-          short_path b n (cells.load b (at + 10))
+        | _ when 0 < cells.load4 b (at + 6)         -> 0
+        | _ when 0 < cells.load b (at + 12)         -> 0
+        | _ when cells.load4 b (at + 14) = follower -> cells.load b (at + 10)
         | _                                         -> 0
       | _                                 -> 0
+  )
+
+// Two to four tests can each skip a short update and meet at a latch.
+// Keep single-block corrections in place. They can run on every step.
+// The unsigned difference admits only joins three to five positions
+// after the test. The update must end with a jump to that join.
+let chain : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached first n join left -> (
+    let rank := flow.order b join;
+    match true with
+      | _ when 2 < flow.order b n - rank - 3 -> 0
+      | _ when flow.parent b join = n -> (
+        let last := flow.nth b reached (reached - rank - 1) |> flow.ending b;
+        match code.operation b last with
+          | 23 when cells.load b (last + 2) = join ->
+            match clamps b n (flow.ending b n) with
+              | true  -> continue_chain b reached first join left
+              | false -> 0
+          | _                                      -> 0
+      )
+      | _                             -> 0
+  )
+
+// Favor fallthrough for a chain of bounds corrections. An update
+// starts by storing the tested bound back to the field. This is a
+// prediction only. Keep all loads, stores, tests and edge moves.
+let clamps : bytes -> u32 -> u32 -> bool :=
+  | b n last -> (
+    let arm   := cells.load b (last + 14);
+    let at    := flow.start b arm |> code.after_list b;
+    let store := match code.operation b at with
+      | 0 -> code.after b at
+      | _ -> at;
+    match code.operation b store with
+      | 34 -> (
+        let test := cells.load b (last + 2) |> constants.definition b;
+        match test + 6 = last with
+          | true  -> bound b n test store
+          | false -> false
+      )
+      | _  -> false
+  )
+
+// A signed word test ends the block. Match either operand order.
+let bound : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n test store -> match cells.load b test with
+    | 17 -> (
+      let x := cells.load b (test + 2);
+      let y := cells.load b (test + 4);
+      let (limit, v) := match constants.is_known b x with
+        | true  -> (x, y)
+        | false -> (y, x);
+      let value := cells.load b (store + 4);
+      match true with
+        | _ when constants.is_known b limit -> match same_word b limit value with
+          | true  -> field b n test (cells.load b (store + 2)) v
+          | false -> false
+        | _                                 -> false
+    )
+    | _  -> false
+
+let same_word : bytes -> u32 -> u32 -> bool :=
+  | b x y -> match true with
+    | _ when x = y -> true
+    | _ when constants.is_known b x -> match constants.is_known b y with
+      | true  -> constants.low b x = constants.low b y
+      | false -> false
+    | _                             -> false
+
+// A freshly computed value may already have been written to the
+// field. Bound the search to the first 24 instructions of the block.
+let field : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b n test addr v -> match constants.definition b v with
+    | at when 0 < at -> match code.operation b at with
+      | 28 -> same_word b addr (cells.load b (at + 2))
+      | _  -> written b (code.after_list b (flow.start b n)) test addr v 24
+    | _              -> false
+
+let written : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b at test addr v left -> match true with
+    | _ when at = test -> false
+    | _ when left = 0  -> false
+    | _ -> (
+      let hit := match code.operation b at with
+        | 34 when cells.load b (at + 4) = v -> same_word b addr (cells.load b (at + 2))
+        | _                                 -> false;
+      match hit with
+        | true  -> true
+        | false -> written b (code.after b at) test addr v (left - 1)
+    )
+
+let continue_chain : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached first join left -> (
+    let at := flow.ending b join;
+    match code.operation b at with
+      | 23 -> (
+        let back := cells.load b (at + 2);
+        match true with
+          | _ when left = 4     -> 0
+          | _ when back = first -> 0
+          | _ when flow.dominates b back first -> join
+          | _                                  -> 0
+      )
+      | 24 when 1 < left -> match flow.order b join with
+        | rank when 3 < rank -> (
+          let follower := flow.nth b reached (reached - rank + 1);
+          match bypass b join follower with
+            | 0    -> 0
+            | next -> chain b reached first join next (left - 1)
+        )
+        | _                  -> 0
+      | _                -> 0
   )
 
 // In flow order the latch must still be ahead, with at least
