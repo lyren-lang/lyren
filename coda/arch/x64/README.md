@@ -210,18 +210,20 @@ keeping its input alive for a separate `lea` can cost a copy or a spill.
 The [kept_counting case](../../../tests/compiler/coda/graph/modules/kept_counting.coda)
 keeps five products over a call while the fuel counter occupies r15.
 The factor can be 2, 4 or 8, also as a shift. [scales.lyr](scales.lyr) finds these sums. If the
-other operand is a literal that an instruction holds, it is the displacement of that `lea`. An
+other operand is a literal that an instruction holds, it is the displacement of that `lea`.
+A sum that only the next `add` of a literal reads goes into one `lea` with it
+([offset_add](../../../tests/compiler/coda/graph/modules/offset_add.coda)), and a shift by 1,
+2 or 3 into another register is one `lea` as well. An
 array of words has one for each element with a computed index. This took 6 % to 8 % off
-The factor can be 2, 4 or 8, also as a shift. [scales.lyr](scales.lyr) finds these sums. An
-array of words has one for each element with a computed index. Multiple accesses that share the product use the indexed place when every reader is an access and the bound holds; a copied left shift by a literal 1 to 6 becomes one three-operand `imul` with the same low bits. This took 6 % to 8 % off
 the time of the [engine for the plane](../../../lyren/examples/realworld/physics/README.md).
 
-For an address with one reader, [distances.lyr](distances.lyr) checks that
+For an address that only accesses read, [distances.lyr](distances.lyr) checks that
 neither scaling the index nor adding the base can wrap an i32. A limit on
 the result alone would allow a large index that wrapped back into memory.
-After allocation, [actions.lyr](actions.lyr) looks up to four instructions
-ahead in the block. If the inputs stay in their registers, the access takes
-the base, index and scale directly. A fixed table needs only the scaled
+After allocation, [actions.lyr](actions.lyr) looks ahead in the block up to the last
+access. If the inputs stay in their registers that long, each access takes
+the base, index and scale directly
+([shared_scale](../../../tests/compiler/coda/graph/modules/shared_scale.coda)). A fixed table needs only the scaled
 index and displacement. The access keeps its original fault and fuel point.
 The [bounded cases](../../../tests/compiler/coda/graph/modules/bounded.coda)
 exercise both forms, wrapping arithmetic and the last bytes of memory.

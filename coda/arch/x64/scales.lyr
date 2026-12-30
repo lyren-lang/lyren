@@ -34,6 +34,8 @@ let env.package.machine.bit_counts
 
 let env.package.arch.forms
 
+let env.package.arch.values
+
 // Two bytes for each value: how many read it, up to 3. The finders of the machine read
 // these numbers as well.
 let reads : u32 -> u32 :=
@@ -175,6 +177,8 @@ let blocks : bytes -> u32 -> u32 -> u32 :=
 // After distances.settle the rest of homes is free until the next function.
 // 1 means that only accesses read the value, with a proof, and 2 that emission deferred
 // their address. 3 marks a wrap whose operand is already below 2^32 on every path here.
+// 4 means that only an `add` of a literal reads the sum, and 5 that emission left the
+// whole sum to it.
 let {pub} address : u32 -> u32 :=
   | v -> places.homes + 1024 + 2 * v
 
@@ -185,13 +189,14 @@ let {pub} is_cleared : bytes -> u32 -> bool :=
 let other_reader := 7
 
 // A second emission must defer the same addresses as the first. Keep
-// the proof and undo just the decision made by actions.defer_pair.
+// the proof and undo just the decisions made by actions.defer.
 let {pub} retry : bytes -> u32 -> u32 -> u32 :=
   | b v stop -> match v with
     | _ when v = stop -> 0
     | _ -> (
       let _ := match cells.load b (address v) with
         | 2 -> cells.store b (address v) 1
+        | 5 -> cells.store b (address v) 4
         | _ -> 0;
       retry b (v + 1) stop
     )
@@ -209,7 +214,8 @@ let sums : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
           let shared := match cells.load b (address v) with
             | 1 -> since
             | _ -> at;
-          sum b start shared at
+          let _ := sum b start shared at;
+          take_over b at
         )
         | 3  -> candidate b v
         | 11 -> candidate b v
@@ -280,6 +286,41 @@ let is_small : bytes -> u32 -> bool :=
     | _ -> match constants.definition b y with
       | 0  -> false
       | at -> cells.load b at = 19
+
+// An `add` of a literal can take the operands of a sum that only it reads, since one
+// `lea` adds two registers and a number.
+let take_over : bytes -> u32 -> u32 :=
+  | b at -> match at with
+    | _ when 1 < code.type b at    -> 0
+    | _ when is_literal b (at + 4) -> take_from b at (at + 2) (at + 4)
+    | _ when is_literal b (at + 2) -> take_from b at (at + 4) (at + 2)
+    | _                            -> 0
+
+let take_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at place literal -> (
+    let x    := cells.load b place;
+    let from := constants.definition b x;
+    match from with
+      | 0 -> 0
+      | _ when 1 < cells.load b (reads x) -> 0
+      | _ when code.operation b from < 1  -> 0
+      | _ when 1 < code.operation b from  -> 0
+      | _ when 3 < code.type b from / 2   -> 0
+      | _ when (code.type b from + code.type b at) % 2 = 1 -> 0
+      | _ when is_literal b (from + 2) -> 0
+      | _ when is_literal b (from + 4) -> 0
+      | _ when only_literals b (code.after b from) at ->
+        match cells.load b literal |> values.is_held b (code.type b at) with
+          | true  -> cells.store b (address x) 4
+          | false -> 0
+      | _                                             -> 0
+  )
+
+let only_literals : bytes -> u32 -> u32 -> bool :=
+  | b at stop -> match at with
+    | _ when at = stop               -> true
+    | _ when code.operation b at = 0 -> only_literals b (code.after b at) stop
+    | _                              -> false
 
 let candidate : bytes -> u32 -> u32 :=
   | b v -> cells.store b (address v) (proof_of b v)
