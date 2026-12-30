@@ -71,6 +71,34 @@ One case does cost. The readers are counted once, before `share` has made all eq
 one. So where a program writes the same inner sum twice, each of the two outer sums can make
 a root of its own, at one addition more.
 
+## Common factors in sums
+
+For wrapping i32 and i64 arithmetic, a row of products can share a
+multiplication. For example, `s + x*y - u*v - x*z` becomes
+`s - u*v - x*(z-y)`. The sign of the last term stays. Equal signs use
+`z+y` in its place. Distributivity holds modulo the word size even if a
+product, a partial sum or the new coefficient wraps. [The four proofs](../rules/shorter.lyr)
+check the arithmetic for the two terms at every width. The pass also
+checks that the intervening terms do not depend on a changed partial sum.
+
+[share](share.lyr) looks only when no replacements are waiting and the
+function fits the [register pressure bound](pressure.lyr) even with all
+values live. [regroup](regroup.lyr) follows at most eight more
+multiply-and-add or multiply-and-subtract pairs in this block. It checks
+each link and prefers the farthest match. This leaves independent sums
+before the remaining products, which a later pass can collect again.
+
+Both products and every partial sum between them must have one reader.
+That includes reads at a return and on each outgoing edge. The last
+coefficient must be available at the first multiplication. The writer
+can then use that slot for the coefficient sum or difference, bypass its
+addition to the seed and replace the later multiplication. No new value
+is needed. The two products cannot participate again in the same pass.
+Literal factors keep their existing rules.
+
+See [collected.coda](../../tests/compiler/coda/graph/modules/collected.coda)
+and [the exact result](../../tests/compiler/coda/graph/modules/collected_less.coda).
+
 ## Recovering a base
 
 For a difference of two i32 values, [regroup](regroup.lyr) also asks

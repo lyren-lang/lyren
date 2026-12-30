@@ -90,6 +90,9 @@ let {pub} with_counter := 16
 // The final store of four straight-line lanes in slp.lyr.
 let {pub} with_pack := 17
 
+// A product in an integer sum takes a new operation and two operands.
+let {pub} collected := 19
+
 // Whether a mark is one of the first three.
 let {pub} is_form : u32 -> bool :=
   | mark -> mark - with_value < 3
@@ -483,4 +486,99 @@ let {pub} makes : bytes -> u32 -> u32 -> u32 -> bool :=
     match cells.load b (note + 8) with
       | _ when cells.load b (note + 8) = x -> cells.load b (note + 10) = y
       | _                                  -> false
+  )
+
+// In a row of products added to or subtracted from a seed, collect a
+// common factor. For s + x*y + ... - x*z, compute z-y at the first
+// product, let s take the place of its sum, and subtract x*(z-y) at the
+// second product. Both widths wrap. No intermediate sum may escape.
+// Look only in small functions after sharing has reached a fixed point.
+let {pub} collect : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v count total -> match v + 3 < count with
+    | false -> total
+    | true  -> (
+      let at   := stand.definition b v;
+      let more := match at with
+        | 0 -> 0
+        | _ when code.operation b at = 3 -> match seed b at v with
+          | s when s = made -> 0
+          | _ when stand.mark_of b at = collected -> 0
+          | s -> (
+            let last := flow.ending b (homes.block b v);
+            farther b v at s (at + 12) last (v + 2)
+          )
+        | _                              -> 0;
+      collect b (v + 1) count (total + more)
+    )
+
+// The product at 'at' has one result and occupies six bytes. An ending
+// cannot be a sum. For subtraction only the right operand can be the term.
+let seed : bytes -> u32 -> u32 -> u32 :=
+  | b at v -> (
+    let op := cells.load b (at + 6) + 2 - cells.load b at;
+    match op with
+      | _ when 1 < op -> made
+      | _ when cells.load b (at + 10) = v -> cells.load b (at + 8)
+      | 0 when cells.load b (at + 8) = v  -> cells.load b (at + 10)
+      | _                                 -> made
+  )
+
+// Each step is exactly a product and a sum in this block. Check the
+// actual SSA link between sums, including uses at endings and on edges.
+// Pairs may interleave, but no two pairs may change the same product.
+// Prefer a distant partner so that sums like y+z can run in parallel
+// and later products with the same factor can meet on the next pass.
+let farther : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v at s next last w -> match true with
+    | _ when last < next + 12 -> 0
+    | _ when v + 16 < w       -> 0
+    | _ when number.misses (cells.load b at = cells.load b next) -> 0
+    | _ when number.misses (seed b next w = w - 1)               -> 0
+    | _ when number.misses (read_count b (w - 1) = 1)            -> 0
+    | _ -> match farther b v at s (next + 12) last (w + 2) with
+      | 0 when stand.mark_of b next = collected -> 0
+      | 0 -> common b v at s w next
+      | n -> n
+
+// z must already be available at the first product. It cannot come from
+// another product or sum inside the row. Leave literal scales to the
+// rules above. read_count includes the uses of both copies of a square.
+let common : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v at s w next -> (
+    let a := cells.load b (at   + 2);
+    let c := cells.load b (at   + 4);
+    let d := cells.load b (next + 2);
+    let e := cells.load b (next + 4);
+    let (x, y, z) := match true with
+      | _ when a = d -> (a, c, e)
+      | _ when a = e -> (a, c, d)
+      | _ when c = d -> (c, a, e)
+      | _ when c = e -> (c, a, d)
+      | _            -> (a, c, made);
+    match true with
+      | _ when number.misses (z < v) -> 0
+      | _ when is_constant b x       -> 0
+      | _ when is_constant b y       -> 0
+      | _ when is_constant b z       -> 0
+      | _ when read_count b v = 1 -> match read_count b w with
+        | 1 -> (
+          let op := match cells.load b (at + 6) = cells.load b (next + 6) with
+            | true  -> cells.load b at - 2
+            | false -> cells.load b at - 1;
+          let _ := change_product b at op z y;
+          let _ := stand.set b (v + 1) s;
+          let _ := change_product b next (cells.load b at) x v;
+          stand.shape b
+        )
+        | _ -> 0
+      | _                         -> 0
+  )
+
+let change_product : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at name x y -> (
+    let note := note_of b at;
+    let _    := cells.store b note name;
+    let _    := cells.store b (note + 2) x;
+    let _    := cells.store b (note + 4) y;
+    move_to b at collected
   )

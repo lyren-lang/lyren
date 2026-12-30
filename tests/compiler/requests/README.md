@@ -51,7 +51,7 @@ words of negative numbers, `signed_sum` adds one to the greatest number, and
 programs come last.
 
 Seven more processes check the [rules of the optimizer](../../../coda/rules/README.md)
-behind the laws of words, and 26 [rewrites](../../dependent/rules/) that are wrong. The
+behind the laws of words, and 27 [rewrites](../../dependent/rules/) that are wrong. The
 texts of a process have room for 64 KiB together, so the replay leaves the comments of laws
 and rules out and each space that keeps no two words apart.
 
@@ -75,6 +75,7 @@ and rules out and each space that keeps no two words apart.
 | `lost_index` | Packing 2^29 above three tag bits loses the index |
 | `stray_bit` | Letting one bit of the other operand pass can change the result |
 | `two_scales` | The difference of 9x and 7x gives 2x, so recovering x fails at 1 |
+| `swapped_difference` | In `s + x*5 - x*2`, subtracting `x*(5-2)` reverses the two signs |
 | `half_long`, `right_wide` | A half that is a whole word |
 | `full_turn` | A shift by the width as a product |
 | `sign_lost` | `shr_s` as `shr_u` for a word that can have the sign |

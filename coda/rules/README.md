@@ -84,6 +84,7 @@ not zero, since the program stops there otherwise.
 | `x + y - (x and y)` and `x + y - (x and y) * 2` | shorter | `or_of_sum`, `xor_of_sum` |
 | `x * (1 shl n)`, `x / (1 shl n)` | shorter | `mul_by_power`, `div_by_power` |
 | `(x + c) * k + d` | shorter | `spread_sum` |
+| `s ± x*y ± x*z` | [common factors](../graph/shorter.md#common-factors-in-sums) | [`collect_added`, `collect_subtracted`, `collect_add_sub`, `collect_sub_add`](shorter.lyr) |
 | `(m*x + p) - (k*x + q)` when `m - k` wraps to one | [regroup](../graph/shorter.md#recovering-a-base) | [`scaled_gap`, `recovered_base`](shorter.lyr) |
 | The halves of a word, together and apart | [halves of a word](../graph/shorter.md#halves-of-a-word) | `halves_give`, `lower_of_halves`, `upper_of_halves`, `wrap_short`, `shift_drops` |
 | A shift of a word on its halves | the last two rows there | `right_of_halves`, `left_of_halves` |

@@ -124,6 +124,13 @@ chain length reading block 0, `p` = scaled sum near value limit; `window` uses
 `ANSWER` is `= MODULE` (exact text), `! LINE` (line + exit 1), `~ TEXT` (substring),
 `LINE; LINE` (report), `> LINE` (report suffix), or `< LINE` (next-request prefix + `{`).
 
+In [collected](modules/collected.coda), `pairs` turns four products into
+two. At 10, 2, 3, 5, 7, 11, 13 the result is
+`10 + 2*(3+11) - 5*(7+13) = -62`. [remaining.txt](remaining.txt)
+checks both product lifetimes and a partial sum on an edge.
+[arithmetic.txt](arithmetic.txt) also crosses the signed limits in
+both orders of the [coefficient difference](../../../../coda/graph/shorter.md#common-factors-in-sums).
+
 | Modules | Pass coverage |
 | --- | --- |
 | [targets](modules/targets.coda), [byte_forward](forward.md), [divmod](modules/divmod.coda), [triangle](modules/triangle.coda), [triangle_closed](modules/triangle_closed.coda), [byte_sum](modules/byte_sum.coda), [byte_sum_grouped](modules/byte_sum_grouped.coda) | Call/ref/thread/tail targets, stored-word -> byte-load forwarding, divmod sharing/signs/pow2, closed-form triangular numbers, grouped byte sums |
