@@ -381,6 +381,14 @@ and each following store in order. Require a multiple of four through
 Use the same proof requirement on every access and keep additions with
 other readers. A store that faults must leave earlier stores visible.
 
+A sum can be available before the first store, including at loop entry.
+[scales.lyr](scales.lyr) looks up its single-use SSA definition. The
+first address may be `x + m`, even if it wrapped. When a later address
+is `x + n`, their difference is `n - m` modulo 2³². After the first
+successful access the short positive difference cannot wrap because the
+memory is at least one page short of 4 GiB. Only the address calculation
+can come from another block. The stores still form one local run.
+
 In a module without threads, [runs.lyr](runs.lyr) can mark the final
 word of a 16-byte group as in bounds. Keep the proof from
 [within.lyr](../../machine/within.lyr) on checked runs. For system faults,
@@ -395,7 +403,11 @@ stores divide by four as usual. [The emitter](access.lyr) replaces four
 adjacent stores with `dup.4s` and a store from `q29` only when all four
 instructions store the same word register at consecutive offsets from
 `x15`. This checks the full footprint even if another field in the run
-lies beyond it. See the [machine cases](../../../tests/compiler/coda/graph/modules/broadcast_stores.coda)
+lies beyond it. For a vector starting at a multiple of 16 from the base,
+use `str q29`. Otherwise use `stur q29` with the exact byte offset.
+The largest possible start is 240, within the signed nine-bit field.
+This keeps the four words together after a shorter record header.
+See the [machine cases](../../../tests/compiler/coda/graph/modules/broadcast_stores.coda)
 and [timings](../../../.x/bench/passes.md#repeated-word-stores).
 
 ### Wide accesses and ranges

@@ -390,3 +390,26 @@ first twelve addresses are computed before entry. Their stores still
 use separate registers, and the twelve-word object stayed identical.
 The twelve benchmark programs and the components control also retained
 identical objects. The timing benefit here applies to repeated words.
+
+## Addresses computed before a store run
+
+Repeat the [same experiment](#repeated-word-stores) after `05158947e5`,
+changing only the AArch64 lowerer. The first twelve addresses in the
+loop now share the first sum. With sixteen payload words, the number of
+vector stores rose from one to four. The straight helper can include the
+header in the run. Its four vectors start at offsets 8, 24, 40 and 56, so each
+uses [a byte displacement](../../coda/arch/aarch64/README.md#memory-and-streams).
+Counting only groups at multiples of sixteen lost one of the four.
+
+| Body | Words | Object bytes saved | Before (ms) | After (ms) | Paired |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Straight | 12 | 4 | 4.66 | 4.69 | +0.44% |
+| Straight | 16 | 4 | 5.17 | 5.15 | −0.19% |
+| Straight | 20 | 4 | 5.69 | 5.75 | −0.15% |
+| Loop | 12 | 64 | 6.97 | 4.65 | −34.13% |
+| Loop | 16 | 80 | 7.73 | 5.22 | −32.75% |
+| Loop | 20 | 80 | 8.39 | 5.80 | −31.35% |
+
+Every loop placement improved. The straight helper showed no consistent
+change across placements. The twelve benchmark programs and the components
+control retained identical objects and results.

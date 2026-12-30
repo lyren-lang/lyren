@@ -336,6 +336,13 @@ second store can fault even when the last one fits. `unproved` and
 The [wrong lowerers](wrong_programs.txt) change the lane size, displace
 the vector, ignore a register or a hole, or assume an unchecked bound.
 
+In `hoisted`, four addresses cross a loop edge. In `shifted` and `far`
+a different word comes first. The following vector starts 8 or 236 bytes
+from the base. Check both ends and the bytes of the header. Dropping
+the high bit or rounding the displacement down loses part of the update.
+In `partial` the last word traps after three successful payload stores.
+In `other` the third address has a different base and must leave a hole.
+
 [Wide runs](../graph/modules/wide_runs.coda) can start at a field.
 In `relative`, adding 24 to −24 wraps to address 0. Fields at 32 and
 272 then have displacements of 8 and 248. The same addition of 32 to
