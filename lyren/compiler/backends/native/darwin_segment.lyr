@@ -68,7 +68,8 @@ let segment_limit := 4095
 
 // The open segment lives in bytes 3232 to 3247 of the table: whether
 // one is open, its records in two bytes, inputs, room, depth biased by
-// 64, whether it needs a free return slot and the header offsets in
+// 64, whether it needs a free return slot, whether the runtime reserves
+// x14 (byte 3239, fixed across segments) and the header offsets in
 // the table and in the code. The last word at 3248 holds the last BR x26
 // emitted by a segment header, or zero before the first header in each pass.
 let close_segment : bytes -> bytes -> u32 :=
@@ -167,8 +168,8 @@ let segment_join : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
     | true  -> join_segment t offsets codes pc id
     | false -> (close_segment t offsets, 0)
 
-// SUBS passes on HS. Every CCMP tests a strict lower bound, so LO
-// then means success. On a skipped comparison NZCV=2 keeps LO false.
+// SUBS passes on HS. Most comparisons require LO and skip to NZCV=2.
+// Three free slots use HS and skip to NZCV=0 instead.
 // The pointers are aligned. For n words test the last required slot
 // by adjusting x20 by n-1 words, with no adjustment for one word.
 let segment_head : bytes -> u32 -> u32 -> u32 :=
@@ -184,19 +185,13 @@ let segment_head : bytes -> u32 -> u32 -> u32 :=
         | 0 -> 0
         | 1 -> gen (t, 4199817954)
         | _ -> gen (t, 3506438795 + (need - 1) * 4096) + gen (t, 4199228130);
-      // x20 + 4 * (free - 1) < x24
-      let test := after_check inputs * 4096;
-      let room := match free with
-        | 0 -> 0
-        | 1 -> gen (t, 4200071810 + test)
-        | _ -> gen (t, 2432696972 + (free - 1) * 4096) + gen (t, 4200071554 + test);
+      let (room, pass) := check_room t free (after_check inputs);
       // x21 < x25
-      let calls := match h < 16777216 with
-        | true  -> 0
-        | false -> gen (t, 4200137378 + after_check (inputs + room) * 4096);
-      let checks := inputs + room + calls;
-      let tests  := fuel + checks;
-      tests + segment_trap t (pos + tests) (after_check checks)
+      let (calls, last) := match h < 16777216 with
+        | true  -> (0, pass)
+        | false -> (gen (t, 4200137378 + pass * 4096), 3);
+      let tests := fuel + inputs + room + calls;
+      tests + segment_trap t (pos + tests) last
     )
 
 // Within a segment the operand stack lives in w0..w8 and constants.

@@ -59,8 +59,10 @@ are unknown during layout. Call saves the address after B on the
 B0 return stack, and Return branches to the popped address. A trap follows
 the last block, including when returning from a final Call.
 
-The first 332 bytes of code contain the entry, exit and I/O routines and
-the report of exhausted fuel.
+The first 336 bytes of code contain the entry, exit and I/O routines,
+the report of exhausted fuel and the instruction setting x14 to x24 minus
+12. Read and Write save and restore x14 with the link register in the
+last 16 bytes of the 96-byte frame.
 Only the seven BL instructions calling libSystem have external
 `ARM64_RELOC_BRANCH26` relocations. The object contains no B0 stream or
 dispatch loop. The backend needs no external code generator.
@@ -197,9 +199,12 @@ each nonzero stack requirement with CCMP. For n inputs require
 `x23 < x20 - 4 * (n - 1)`, for n free slots require
 `x20 + 4 * (n - 1) < x24`, and for a helper require `x21 < x25`.
 Both stacks are aligned and in bounds at entry. A one-slot check uses
-the pointers directly. Each comparison requires the previous test to
-pass and sets the carry on a skipped test. After any comparison LO
-means success.
+the pointers directly. Three slots fit when `x14 >= x20`, four when
+`x20 < x14`. Both checks save an addition. The process linker uses x14
+as scratch and keeps the general checks. Each comparison requires
+the previous test to pass. The three-slot test succeeds on HS and
+clears carry when skipped. The others succeed on LO and set carry
+when skipped.
 
 The first header branches over BR x26 on success. When that BR is
 at most 1 MiB behind a later header's conditional branch, the branch
@@ -370,6 +375,8 @@ stdout and exit status separately.
 
 | Selector | Output | Exit | Probe |
 | --- | --- | --- | --- |
+| 3, 4 | XY | 0 | Fill the final three or four operand slots after Read |
+| 5, 6 | X | 1 | Repeat with one fewer slot available |
 | G | AB | 0 | Keep the offset through remainder and reload it after a byte store |
 | H | X | 1 | Move to 65535, write X and trap on the next increment |
 | I | ABC | 0 | Lt across a flush, unsigned EOF and a Jump to Zero |
