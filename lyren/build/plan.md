@@ -80,6 +80,17 @@ graph, before the owner table. The planner quotes the whole field on error.
 [Suite 9](../../tests/compiler/workspace/build.lyr) checks the order of
 refusals and that dots in a directory do not count against the file name.
 
+The [full-dialect trie](visits/visits.lyr) indexes members, target names,
+profiles and variant directories. A new suffix occupies consecutive bytes
+of the input. At each byte except its last, the tag table records the next
+letter. Its child is one byte ahead. Row tags are below 32, and a backend
+code lies outside the name, so neither can be mistaken for a continuation.
+A branch uses the result table for its first explicit child and the link
+table for siblings. A prefix can itself name a row. The last lookup
+precedes the first write of a plan to the result table. [Suite
+9](../../tests/compiler/workspace/visits.lyr) checks branches, prefixes,
+distinct roots and a missing terminator at the boundary.
+
 The [visit table](visits/visits.lyr) uses one byte per node. An unseen node
 becomes active (0 → 1) before the walk visits its dependencies. It becomes
 complete (1 → 2) when they have places in the plan. A later visit to 1 reports

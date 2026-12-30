@@ -162,6 +162,69 @@ let save : mut (array u8 buffer_size) -> u32 -> u32 -> () / state :=
   )
   | _ _ _ -> ()
 
+// Each trie is rooted at a row, 0 for members or 1 for profiles. The
+// names use their own byte offsets as nodes. After a miss, the whole
+// suffix is new. Its next byte is already the child at node + 1, so
+// keep that byte in the unused tag slot instead of linking every pair.
+// Row tags are below 32 and cannot look like a letter.
+let {pub} tag_table : u32 := 8912896
+
+let {pub} name_node : mut (array u8 buffer_size) -> u32 -> u32 -> bool -> u32 / state :=
+  | b root start insert when root < graph_room ∧ 0 < start ∧ start < graph_room ->
+    follow (graph_room - start) b root insert
+  | _ _ _ _ -> 0
+
+let follow : u32 -> mut (array u8 buffer_size) -> u32 -> bool -> u32 / state :=
+  | fuel b node insert when 0 < fuel ∧ fuel ≤ graph_room -> (
+    let i := graph_room - fuel;
+    match u32 b[i] with
+      | x when x < 32 -> node
+      | x -> (
+        match name_child b node x with
+          | 0 when insert -> add_suffix b node i (field_end b i)
+          | 0             -> 0
+          | child         -> follow (fuel - 1) b child insert
+      )
+  )
+  | _ _ _ _ -> 0
+
+// The result table holds explicit children until traversal starts.
+// Each new branch links to its previous sibling at the same prefix.
+let add_suffix : mut (array u8 buffer_size) -> u32 -> u32 -> u32 -> u32 / state :=
+  | b node i end when i < end ∧ end < graph_room -> (
+    let head := result_table + 4 * node;
+    save b (link_table + 8 * i) (word b head);
+    save b head i;
+    mark_suffix (end - i - 1) b i
+  )
+  | _ _ _ _ -> 0
+
+let mark_suffix : u32 -> mut (array u8 buffer_size) -> u32 -> u32 / state :=
+  | 0 _ i -> i
+  | left b i when 0 < left ∧ i < graph_room - 1 -> (
+    b[tag_table + i] := b[i + 1];
+    mark_suffix (left - 1) b (i + 1)
+  )
+  | _ _ _ -> 0
+
+let {pub} name_child : ref (array u8 buffer_size) -> u32 -> u32 -> u32 :=
+  | b node x when node < graph_room ∧ 32 ≤ x ∧ x < 127 -> (
+    match u32 b[tag_table + node] with
+      | c when node < graph_room - 1 ∧ decide_bool (c = x) -> node + 1
+      | _ -> sibling 95 b (word b (result_table + 4 * node)) x
+  )
+  | _ _ _ -> 0
+
+// At most one sibling per printable byte.
+let sibling : u32 -> ref (array u8 buffer_size) -> u32 -> u32 -> u32 :=
+  | _ _ 0 _ -> 0
+  | left b node x when 0 < left ∧ node < graph_room -> (
+    match u32 b[node] with
+      | c when c = x -> node
+      | _            -> sibling (left - 1) b (word b (link_table + 8 * node)) x
+  )
+  | _ _ _ _ -> 0
+
 let {pub} path_status := (
   | valid_path
   | bad_segment
