@@ -13,6 +13,52 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
+// The target is a function id for an immediate P2 lambda, a value otherwise.
+// Taking a reference to the lambda here would make it a possible target of its
+// own callback in the frame graph. Keep the usual value path for owned captures
+// so a failing argument still drops the function in flight.
+let cl_call_head :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (bool, u32, u32) :=
+  | b e f head ty argc at -> (
+    let lam := unwrapped b head;
+    match true with
+      | _ when opposite (ir_goes_on e f) -> (false, 0, 0)
+      | _ when cl_immediate b e f lam ty argc -> (
+        let pos := node_start b lam;
+        let tag := cl_register_lambda b e f lam pos;
+        let row := cl_entry_row tag;
+        match true with
+          | _ when elaborate_failed e -> (false, 0, 0)
+          | _ when opposite (p2_is_p2_arrow e f (load_word f (row + 8))) ->
+            (false, unsupported e missing_type_form pos, 0)
+          | _ -> (true, cl_fn_base + tag, p2_lambda_env e f tag row pos)
+      )
+      | _ -> (
+        let (vs, vc) := lower_expr b e f head false;
+        let _ := dr_push_inflight e f ty vs vc at;
+        match vc with
+          | 0 -> (false, 0, 0)
+          | 1 -> (false, ir_vlist_at f vs, 0)
+          | _ -> (false, ir_vlist_at f vs, ir_vlist_at f (vs + 1))
+      )
+  )
+
+let cl_immediate : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e f lam ty argc -> match only_clause b lam with
+    | 0 -> false
+    | clause -> match true with
+      | _ when own_some f -> false
+      | _ when opposite (p2_is_p2_arrow e f ty) -> false
+      | _ -> (
+        let pats := coda_explicit_from b (first_child b (first_child b clause));
+        coda_count_explicit b pats = argc
+      )
+
+let p2_lambda_env : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f tag row at -> match load_word f (row + 24) with
+    | 0 -> emit_const32 e f 0 at
+    | _ -> cl_make_env e f tag 0 at
+
 // Lower a direct call to a statically known function parameter (including
 // fallible callbacks specialized into effect-polymorphic instances).
 let lower_known_fn_call :

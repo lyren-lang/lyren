@@ -232,6 +232,11 @@ Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) 
     to the prelude `string.view` and `cl_takes_copy` holds. Other owners move
     in or are lent, see [closure_owners.lyr](closure_owners.lyr), which also
     has the drop of a function value.
+    An immediately applied P2 lambda with all its inputs can name its
+    [lifted function](closure_emit.lyr) directly when closures own no captures.
+    It still passes the environment first. Taking a reference would make this
+    lambda a candidate for [every indirect call](frame_graph.lyr), including
+    [its own callback](../../tests/compiler/coda/next/partial_programs.txt).
     Use a fresh tag for each instance of the same lambda, including
     the [two nested lambdas](../../tests/compiler/coda/next/instance_programs.txt)
     in `inst_captures`. Scanning a clause with N nodes and R local references
