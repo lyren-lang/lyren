@@ -183,6 +183,14 @@ of their own slot or wzr for zero. A single slot uses STUR. If the
 final store starts at x20, post-indexed STP or STR advances x20 by
 eight or four bytes in the same instruction.
 
+[C0 word_address](../../../bootstrap/c0/core/image.lyr) checks the last
+byte of a word. The eight records `Const 3, Add, Dup, Const 3, Lt, Const 3,
+Mul, Sub` keep the original index if adding three wraps. Otherwise they
+leave the sum. Group 53 uses ADDS and CSEL, or folds a known index.
+It charges eight records, needs one input and two free slots and leaves
+the depth unchanged. An edge into any of the last seven records rules
+out the group. The bounds check following the calculation stays in place.
+
 Inside a segment the operand stack lives in registers and constants.
 The stack position p, counted in words from x20, keeps a register value
 in w(p mod 9), so at most nine positions are cached. When two or three
@@ -269,6 +277,9 @@ path and echo just the first. Empty input traps when Store receives EOF.
 | g | Skip 30,000 Writes in either direction. A zero byte and X give B, other inputs give A |
 | h, i | Write X then trap on Drop at the last backward branch offset and one word beyond |
 | j, k, l | Dup at depth 0, 4095 or 4096. Only k reaches Halt |
+| m | Add 3 to A to write D. Keep the EOF word on overflow and write its low byte ff |
+| n | Enter the last Sub with X and 3 and write U |
+| o, p | Adjust an index with two or one free slots. Only o reaches Halt |
 | Any other byte | Reject a header with no instructions |
 
 For S through W, the backend itself must fail and the output must be empty.
