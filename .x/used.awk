@@ -20,6 +20,7 @@ index($0, "\"\"\"") {
     name = $0
     sub(/^let ([{][^}]*[}] )?/, "", name)
     sub(/[^a-z0-9_].*/, "", name)
+    if (name ~ /^host_/) host[count] = 1
     # bind_common in process_entry.lyr binds these five imports by name,
     # even when main never calls them in a direct Mac filter.
     if (name ~ /^(argc|arg_is|open_arg|select_output|process_exit)$/) stay(count)
@@ -52,6 +53,11 @@ END {
     if (failed) exit 1
     flush_lines()
     from[count + 1] = blocks + 1
+    # A native unit with host_arg and host_open binds whole groups by name.
+    # Keep their markers and signatures even if a probe calls only one of them.
+    # Without that pair, host_ names can be ordinary helpers of a compiler.
+    if ("host_arg" in named && "host_open" in named)
+        for (i in host) stay(i)
     FS = "[^a-z0-9_]+"
     while (waiting) {
         i = waits[waiting--]
