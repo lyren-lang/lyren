@@ -1,0 +1,159 @@
+// A value with its type, as (e : t), is e checked against t, as a binding checks it.
+// So the pass writes that binding, and no later stage has a form of its own for it:
+//
+//   (let v : t := e; v)
+//
+// The name v is the ascription itself, which no name spells.
+//
+// The same signs give a label its type, as in let point := (x : u32, y : u32). A name is
+// a value where an input or a local binds it, and a label elsewhere. Anything but a name
+// is a value. A product that ascribes a type to one value holds values alone.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, put)
+
+let expand_ascriptions : bytes -> u32 -> u32 :=
+  | b unit -> (
+    let s     := alloc spread_record;
+    let first := first_child b unit;
+    let _     := store_word s spread_unit first;
+    ascribe_declarations b s first
+  )
+
+let ascribe_declarations : bytes -> bytes -> u32 -> u32 :=
+  | b s declaration -> match declaration with
+    | 0 -> 0
+    | _ -> (
+      let _ := store_word s spread_owner declaration;
+      let _ := ascribe_parts b s (first_child b declaration) 0;
+      ascribe_declarations b s (next_sibling b declaration)
+    )
+
+// Write the bindings in a node and in its later siblings, inner ones first, and return
+// how many there are. What holds one of them is measured again.
+let ascribe_parts : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b s node changed -> match node with
+    | 0 -> changed
+    | _ -> (
+      let below := ascribe_parts b s (parts_with_values b node) 0;
+      let here  := match node_kind b node with
+        | 8 -> below + ascribe_product b s node
+        | 9 -> below + ascribe_product b s node
+        | _ -> below;
+      let _ := match here with
+        | 0 -> 0
+        | _ -> measure_node b node;
+      ascribe_parts b s (next_sibling b node) (changed + here)
+    )
+
+// The first part of a node that may hold a value, or zero. A pattern, a signature, a
+// written result, a sum and the type of a function hold none, and neither do braces. A
+// field starts with its label. The value of an ascription is read once it is bound.
+let parts_with_values : bytes -> u32 -> u32 :=
+  | b node -> (
+    let first := held_nodes b node;
+    match node_kind b node with
+      | 6 when node_detail b node = 10 -> 0
+      | 8 when in_braces b node        -> 0
+      | 11 -> 0
+      | 14 -> 0
+      | 15 -> 0
+      | 19 -> 0
+      | 24 -> 0
+      | 25 -> next_sibling b first
+      | _  -> first
+  )
+
+// Bind the values of a product or of a group, which holds one part.
+let ascribe_product : bytes -> bytes -> u32 -> u32 :=
+  | b s product -> (
+    let first := first_child b product;
+    match true with
+      | _ when in_braces b product      -> 0
+      | _ when ascribes_value b s first -> bind_ascribed b s first 0
+      | _                               -> 0
+  )
+
+let ascribes_value : bytes -> bytes -> u32 -> bool :=
+  | b s part -> match part with
+    | 0 -> false
+    | _ when marks_value b s part -> true
+    | _                           -> ascribes_value b s (next_sibling b part)
+
+// Whether a part ascribes a type to what can only be a value.
+let marks_value : bytes -> bytes -> u32 -> bool :=
+  | b s part -> (
+    let held := first_child b part;
+    match node_kind b held with
+      | _ when opposite (node_kind b part = tree_ascription) -> false
+      | 1  -> bound_near b s held
+      | 4  -> false
+      | 5  -> false
+      | 8  -> opposite (in_braces b held)
+      | 21 -> false
+      | _  -> true
+  )
+
+let bound_near : bytes -> bytes -> u32 -> bool :=
+  | b s name -> (
+    let _ := store_word s spread_name name;
+    let _ := store_word s spread_how  bound_nowhere;
+    let _ := seek b s (load_word s spread_owner) name 0;
+    bound_nowhere < load_word s spread_how
+  )
+
+let bind_ascribed : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b s part count -> match part with
+    | 0 -> count
+    | _ -> (
+      let next := next_sibling b part;
+      let here := match node_kind b part = tree_ascription with
+        | true  -> bind_value b s part
+        | false -> 0;
+      bind_ascribed b s next (count + here)
+    )
+
+// The ascription becomes a group with the sequence. Without room in the table or in
+// height it stays, and its reader finds it unsupported.
+let bind_value : bytes -> bytes -> u32 -> u32 :=
+  | b s part -> (
+    let start   := node_start b part;
+    let end     := node_end   b part;
+    let value   := first_child b part;
+    let written := next_sibling b value;
+    let _       := store_word b (value + 16) 0;
+    let inner   := ascribe_parts b s value 0;
+    match true with
+      | _ when crowded_value b value written start -> (
+        let _ := store_word b (value + 16) written;
+        let _ := measure_node b part;
+        inner
+      )
+      | _ -> (
+        let signature :=
+          new_node b tree_signature 0 (node_start b written) (node_end b written);
+        let bound    := new_node b tree_name     1 start end;
+        let given    := new_node b tree_name     1 start end;
+        let patterns := new_node b tree_patterns 0 start end;
+        let binding  := new_node b tree_binding  0 start end;
+        let sequence := new_node b tree_sequence 0 start end;
+        let _        := hold b signature written;
+        let _        := hold b patterns  bound;
+        let _        := store_word b (signature + 16) value;
+        let _        := store_word b (patterns  + 16) signature;
+        let _        := hold b binding patterns;
+        let _        := store_word b (binding + 16) given;
+        let _        := hold b sequence binding;
+        let _        := put (b, part, tree_group);
+        let _        := put (b, part + 1, 40);
+        let _        := hold b part sequence;
+        inner + 1
+      )
+  )
+
+// The binding takes six nodes.
+let crowded_value : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b value written at -> match true with
+    | _ when opened_height < tallest b value 0   -> true
+    | _ when opened_height < tallest b written 0 -> true
+    | _                                          -> tight b 6 at

@@ -155,6 +155,32 @@ matching opens each dependent component with a fresh natural parameter, as
 depends on an earlier label, writing or borrowing a depended-on label exclusively,
 or destructuring a `mut` loan of a dependent product remains `unsupported`.
 
+## Values with their types
+
+`(e : t)` is `e` checked against `t`, and `(x : u32, y : u32)` a pair of two such values.
+The parse filter writes the binding that
+[chapter 2](../.x/spec/02-language.md) checks in the same way, in
+[ascriptions.lyr](ascriptions.lyr). So the checker, the evaluator and the generators read
+nothing new, and an owner moves once:
+
+| Source | What they read |
+| --- | --- |
+| `(e : t)` | `(let v : t := e; v)` |
+| `(x : t, y : u)` with inputs `x` and `y` | `((let v : t := x; v), (let w : u := y; w))` |
+
+No source spells `v` and `w`. The same signs declare a record or give a product type, where
+`x` and `y` are labels. The filter reads no types, so what binds the names decides:
+
+- A name is a value if an input, a pattern or a `let` around it binds it. A name of the top
+  level is a label, as in `let point := (x : u32, y : u32)`, also if `x` is declared.
+- What is no name, as in `(3 : u8)` or `(f x : u32)`, is a value.
+- One value makes the whole product one of values, as in `(y : u32, true : bool)`.
+- In a signature, a pattern, a sum, braces and a function type the signs keep their meaning.
+
+So `(k : u32)` with a `k` of the top level is unsupported `expression`. Write `k` alone.
+An ascribed place is a value too, so a call that writes to `(n : u32)` leaves `n` as it is.
+[TYP.MATCH.456–471](../.x/tests/types/matches/ascriptions.lyr) show these rules.
+
 ## Spreads
 
 `(..p, y := e)` has the components of `p` and `y`, as
