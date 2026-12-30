@@ -360,6 +360,28 @@ let ir_end_test :
     ir_end_switch f test cs 1 yes yes_v yes_c
   )
 
+// Go to `next` with the number of digits of x less one, known to lie from low to high.
+// Comparisons with powers of ten find it, so no step waits on a division.
+let dec_count_tree : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | e f x low high next wide -> match low < high with
+    | false -> ir_end_jump f next (ir_vlist_push e f (emit_const32 e f low 0) 0) 1
+    | true  -> (
+      let mid   := dec_split low high;
+      let below := ir_new_block e f 0 0 0;
+      let above := ir_new_block e f 0 0 0;
+      let less  := emit_binary e f op_lt_u x (dec_power e f mid wide) 0;
+      let _     := ir_end_test e f less below 0 0 above 0 0;
+      let _     := ir_enter_block f below;
+      let _     := dec_count_tree e f x low (mid - 1) next wide;
+      let _     := ir_enter_block f above;
+      dec_count_tree e f x mid high next wide
+    )
+
+let dec_split : u32 -> u32 -> u32 :=
+  | low high -> match low with
+    | 0 -> 1
+    | _ -> (low + high + 1) / 2
+
 // rt_str_u32 / rt_str_i32: format 32-bit unsigned or signed int as decimal string.
 let coda_emit_rt_str_dec32 : bytes -> bytes -> bytes -> bytes -> bytes -> bool -> u32 :=
   | b e o f name signed -> (
@@ -369,35 +391,22 @@ let coda_emit_rt_str_dec32 : bytes -> bytes -> bytes -> bytes -> bytes -> bool -
     let (mag, init_len) := match signed with
       | false -> (n, emit_const32 e f 1 0)
       | true  -> dec_magnitude e f n c0 (ir_new_i32_block e f 2);
-    let cnt_blk   := ir_new_i32_block e f 2;
-    let cstep_blk := ir_new_block e f 0 0 0;
-    let alloc_blk := ir_new_block e f 0 0 0;
-    let _         := ir_end_jump f cnt_blk (dec_push_two e f mag init_len) 2;
-    let _         := ir_enter_block     f cnt_blk;
-    let x         := ir_blk_args_vstart f cnt_blk;
-    let len       := x + 1;
-    let cs1       := ir_case_start f;
-    let _         := ir_push_case e f 0 cstep_blk 0 0 0;
-    let _         := ir_end_switch f (emit_binary e f op_lt_u x c10 0) cs1 1
-      alloc_blk 0 0;
-    let _    := ir_enter_block f cstep_blk;
-    let cvl2 := ir_vlist_start f;
-    let _    := ir_vlist_push e f (emit_binary e f op_div_u x c10 0) 0;
-    let _    := ir_vlist_push e f (emit_binary e f op_add len
-      (emit_const32 e f 1 0) 0) 0;
-    let _ := ir_end_jump f cnt_blk cvl2 2;
-    let _ := coda_emit_dec32_fill e f mag len c10 alloc_blk signed;
+    let alloc_blk := ir_new_i32_block e f 1;
+    let _         := dec_count_tree e f mag 0 9 alloc_blk false;
+    let _         := coda_emit_dec32_fill e f mag init_len c10 alloc_blk signed;
     ir_add_rt_func b e o f name
   )
 
 // Each digit comes from the quotient that the loop goes on with, which saves the
 // multiplication that a separate rest would take.
 let coda_emit_dec32_fill : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
-  | e f mag len c10 alloc_blk signed -> (
+  | e f mag init_len c10 alloc_blk signed -> (
     let fill_blk  := ir_new_i32_block e f 2;
     let fstep_blk := ir_new_block e f 0 0 0;
     let done_blk  := ir_new_block e f 0 0 0;
-    let _         := ir_enter_block f alloc_blk;
+    let _         := ir_enter_block     f alloc_blk;
+    let others    := ir_blk_args_vstart f alloc_blk;
+    let len       := emit_binary e f op_add others init_len 0;
     let addr      := emit_rt_call_n e f 10 (ir_vlist_push e f len 0) 1 1 0;
     let _         := text_room_or_none e f addr;
     let base      := emit_binary e f op_add addr (emit_const32 e f 4 0) 0;
@@ -474,34 +483,21 @@ let coda_emit_rt_str_dec64 : bytes -> bytes -> bytes -> bytes -> bytes -> bool -
     let (mag, init_len) := match signed with
       | false -> (n, emit_const32 e f 1 0)
       | true  -> dec_magnitude e f n c0 (ir_new_i64_i32_block e f);
-    let cnt_blk   := ir_new_i64_i32_block e f;
-    let cstep_blk := ir_new_block e f 0 0 0;
-    let alloc_blk := ir_new_block e f 0 0 0;
-    let _         := ir_end_jump f cnt_blk (dec_push_two e f mag init_len) 2;
-    let _         := ir_enter_block     f cnt_blk;
-    let x         := ir_blk_args_vstart f cnt_blk;
-    let len       := x + 1;
-    let cs1       := ir_case_start f;
-    let _         := ir_push_case e f 0 cstep_blk 0 0 0;
-    let _         := ir_end_switch f (emit_binary e f op_lt_u x c10 0) cs1 1
-      alloc_blk 0 0;
-    let _    := ir_enter_block f cstep_blk;
-    let cvl2 := ir_vlist_start f;
-    let _    := ir_vlist_push e f (emit_binary e f op_div_u x c10 0) 0;
-    let _    := ir_vlist_push e f (emit_binary e f op_add len
-      (emit_const32 e f 1 0) 0) 0;
-    let _ := ir_end_jump f cnt_blk cvl2 2;
-    let _ := coda_emit_dec64_fill e f mag len c0 c10 alloc_blk signed;
+    let alloc_blk := ir_new_i32_block e f 1;
+    let _         := dec_count_tree e f mag 0 19 alloc_blk true;
+    let _         := coda_emit_dec64_fill e f mag init_len c0 c10 alloc_blk signed;
     ir_add_rt_func b e o f name
   )
 
 let coda_emit_dec64_fill :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
-  | e f mag len c0 c10 alloc_blk signed -> (
+  | e f mag init_len c0 c10 alloc_blk signed -> (
     let fill_blk  := ir_new_i64_i32_block e f;
     let fstep_blk := ir_new_block e f 0 0 0;
     let done_blk  := ir_new_block e f 0 0 0;
-    let _         := ir_enter_block f alloc_blk;
+    let _         := ir_enter_block     f alloc_blk;
+    let others    := ir_blk_args_vstart f alloc_blk;
+    let len       := emit_binary e f op_add others init_len 0;
     let addr      := emit_rt_call_n e f 10 (ir_vlist_push e f len 0) 1 1 0;
     let _         := text_room_or_none e f addr;
     let base      := emit_binary e f op_add addr (emit_const32 e f 4 0) 0;
