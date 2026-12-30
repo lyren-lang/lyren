@@ -68,7 +68,8 @@ the function at the call makes of its input. A program that makes a new function
 turn, or hands on such a function as a value, is refused.
 
 A local function that uses up an owner runs once and stays where it is. Its letters get
-the types of that use.
+the types of that use. An unknown that nothing tells stands for `()`, but in a program
+without letters such as `g` only, where each unknown is one that the checker left open.
 
 ### A handler that a match chooses
 
