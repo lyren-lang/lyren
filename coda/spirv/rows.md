@@ -236,3 +236,31 @@ fell from 1,357 to 979.5 µs. Both bundles chose the unchanged split tree
 at this shape. Their medians were 551.5 and 512.5 µs forward and 525 µs
 each in reverse. Read the selected path on stderr before attributing a
 change in tuned timings to a particular shader.
+
+### Three to six stripes before the loop
+
+For widths from 8,192 through 131,071, compare against `abfe4a1d6a`.
+Use the subgroup replay above with these dimensions in place of the
+fixed list. Reverse the list and exchange the two arguments to
+`rows` for the second run.
+
+```bash
+for base in 8192 16384 32768 65536 130560; do
+  for tail in 129 191 192 193 255 256 257 321 383 384; do
+    n=$((base + tail))
+    printf '%s %s\n' "$n" 1 "$n" "$((1048576 / n))"
+  done
+done
+```
+
+At 65,665 × 1 the subgroup shader reads two complete stripes and one
+word before the loop. The 128 full batches need no checks. With
+`--sum`, M2 Max medians in µs went from 314 to 253 and 359 to 297.
+SwiftShader went from 84.5 to 77 and 137 to 134. Results varied.
+At 16,576 × 63 M2 Max rose from 651.5 to 666.5 and 734.5 to 772.
+At 8,575 × 1 SwiftShader rose from 54 to 54.5 and 62 to 72.
+
+For `--tuned`, use the same shapes with tails of 129, 257 and 384.
+At 65,665 × 1 both bundles picked the unchanged split tree on M2 Max
+in both orders. The cached medians went from 196 to 188 and from
+194 to 203.5 µs. A faster direct shader need not change the choice.

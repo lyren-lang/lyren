@@ -324,10 +324,18 @@ Integer `sum` and `subgroup` batch 512 words from n ≥ 8,192. For `sum`
 with 4,096 ≤ n < 8,192, at most 64 rows and n mod 64 ≠ 0, batch 256.
 Each lane adds every 64th word. Substitute zero for missing terms.
 When batching, sum a tail of 1–128 words first to save checks in
-full batches. For n ≥ 131,072 allow up to 384 words in a
-[subgroup sum](rows.md#subgroup-tails) or a tree with r ≥ 2. Round
-the live width down to a batch boundary. For n = 131,073 the second
-pass must read only 65 partials. Wrapping addition permits reordering.
+full batches. For 129–384 remaining words, the schedule depends on the
+reduction and row width.
+
+- A [subgroup sum](rows.md#subgroup-tails) has a fixed width. Below
+  131,072 words, emit three to six stripes before the loop. Only the
+  last stripe can be partial. At larger widths use a separate tail loop.
+- A tree uses a separate tail loop only for n ≥ 131,072 and r ≥ 2.
+  Otherwise it checks the last stripes inside the main loop.
+
+For either tail loop, round the live width down to a batch boundary.
+For n = 131,073 the second pass must read only 65 partials. Wrapping
+addition permits reordering.
 See [folds](#automatic-folds) and [countdowns](#countdown-batches).
 
 Compare 32 alternating pairs including copies and completion. With
@@ -342,8 +350,8 @@ When the tail stays in the loop of a fixed-width integer tree or subgroup
 sum, the last batch has 1 + ((n − 1) mod B) words for a batch size B.
 Every earlier batch is full. Each complete stripe of 64 words in that
 last batch can therefore skip its comparison and both selects in every
-batch. A subgroup sum at 8,321 words has 129 words left. All lanes read
-two stripes directly. Only lane zero may read the third stripe.
+batch. A subgroup sum at 8,577 words has 385 words left. All lanes read
+six stripes directly. Only lane zero may read the seventh stripe.
 At 8,192 words all eight stripes are complete. Trees with a width
 specialization still check against the live width in both passes.
 
