@@ -115,13 +115,18 @@ and lengths are little-endian words. The reply contains a framed prefix
 per target in the same order. The driver already has the source and
 closing header to append, including the extra LF before a nonempty header.
 
-The splitter keeps the parsed interface tables. It clears the reachability
-marks, name sets and cycle colors between targets and starts each output
-and topological order at zero. If a batch stops, the driver discards the
-whole reply and asks for single cuts (`C`) in check order. An error
-in a later target cannot hide a type error in an earlier one.
+The splitter keeps the parsed interface tables. While selecting declarations
+it records each newly occupied hash key in the unused prefix buffer. Once
+the row marks and order are final, it clears just those keys before writing
+the prefix over the list. Across both tables the list takes at most 320 KiB
+of the existing MiB. Each target starts with fresh reachability marks,
+cycle colors, output length and topological order. If a batch stops, the
+driver discards the whole reply and asks for single cuts (`C`) in check
+order. A later error cannot hide a type error in an earlier target.
 [The CLI test](tests/separate_compile.lyr) compares prefixes for alternating
-members of a recursive pair with independent single cuts.
+members of a recursive pair with independent single cuts. Two further
+targets select different public names and their private dependencies
+from the same module.
 
 ### Missing imports
 
