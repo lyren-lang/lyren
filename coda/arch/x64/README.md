@@ -235,30 +235,30 @@ A *worker* ([workers.lyr](workers.lyr)) clones stack, state, and non-zero memory
 ## Places of code
 
 - **32-byte function alignment ([lower.lyr](lower.lyr)):** Avoids decoded-icache layout cliffs (a 72-byte shrink previously slowed downstream code 5%) at 2–3% code-size cost ([measurements](../../../.x/bench/optimizer.md#where-functions-begin--2026-12-27)).
-- **Short conditional branches:** Uses 2-byte displacement when a function has no late NaN repairs and an edge has ≤ 3 moves (≤ 4 steps with a cycle × 24 B + 13 B units + 7 B room + 5 B jump = 121 ≤ 127 B); otherwise 4-byte.
+- **Short conditional branches:** Uses a 1-byte displacement when a function has no late NaN repairs and an edge has ≤ 3 moves (≤ 4 steps with a cycle × 24 B + 13 B units + 7 B room + 5 B jump = 121 ≤ 127 B); otherwise 4-byte.
 - **Loop-header tail duplication:** On a back-edge with no moves or room changes to a pure two-way `switch` header (≤ 1 fused comparison, ≤ 8 unspotted literals, no fuel charges), repeats the test inline when exit moves + NaN repairs ≤ 8.
 
 ## Short branches
 
-A jump or a conditional branch backwards takes two bytes if it reaches its target. One
-forward to a block has to choose before that block has a place. So the lowerer writes a
-function with more than one block [twice](shorts.lyr), as the lowerers for riscv64 do with
-[theirs](../../machine/README.md#branches). The first time it keeps where the blocks stand.
-The second time a branch forward takes two bytes, instead of five or six, if the first
-time shows that the block is near enough.
+A short jump or conditional branch takes two bytes, including its signed
+one-byte displacement. A backward jump already knows its target. For a
+forward edge, [shorts.lyr](shorts.lyr) uses the size of the intervening
+blocks in the graph to choose candidates. This estimate never establishes
+that a jump fits. After writing the function, the lowerer measures from the
+end of each candidate to the target in machine code. Only distances from
+0 through 127 bytes are accepted.
 
-That is safe because no instruction is longer the second time, so two places are never
-further apart. A branch backwards can only get shorter then. A choice by distance that does
-not hold for this takes its longest form while measuring: a jump to a handler of [units](#units)
-goes through the jump of an earlier branch only the second time, since a jump that was near
-the first time can be far from another one the second time. The first time also leaves no
-row in the table of debts, no address for a linker and no call waiting for a function. The
-byte of a short branch is checked when its target gets a place, so a mistake here ends the
-lowerer with `unsupported size` and writes no wrong jump.
+Two logs grow towards each other in the space released by register allocation.
+One records candidate branches. The other holds forward calls and function
+addresses until all displacements have been checked. When the logs meet,
+further branches use the long form. If a call cannot be recorded or a branch
+misses, [lower.lyr](lower.lyr) restores the accounting and deferred addresses,
+then writes just that function again at the same entry with ordinary branches.
+There is at most one retry. Earlier callers still point to the same entry.
 
-The distance is counted from what stood before the branch in its own block, so it is off
-only by what got shorter between the branch and its target. Branches forward to other places,
-such as those around moves, to the stubs of traps and to the repairs of NaNs, keep their form.
+Before emission, [covers.lyr](covers.lyr) counts reads only on encountering
+the first candidate check, before changing any instruction. [early.lyr](early.lyr)
+skips float literal hoisting when there are no float values.
 
 ## Measurements
 
@@ -288,6 +288,7 @@ Variant lists: [x64_linux.files](../../targets/x64_linux.files), [x64_windows.fi
 | --- | --- |
 | [bank.lyr](bank.lyr), [frame.lyr](frame.lyr), [layout.lyr](layout.lyr), [values.lyr](values.lyr), [moves.lyr](moves.lyr) | Register bank, frames, memory layout, operand locations, parallel moves |
 | [encoder.lyr](encoder.lyr), [branches.lyr](branches.lyr), [lower.lyr](lower.lyr) | Instruction/branch encoding, function/block/edge lowering |
+| [handover.lyr](handover.lyr), [shorts.lyr](shorts.lyr) | Arguments and results, [short forward branches](#short-branches) |
 | [forms.lyr](forms.lyr), [compute.lyr](compute.lyr), [quotients.lyr](quotients.lyr), [products.lyr](products.lyr), [zeros.lyr](zeros.lyr) | Power-of-two rewrites, ALU/cmp, magic division, `rax`/`rcx`/`rdx` + `mul` fusion, `extend_u` elision |
 | [distances.lyr](distances.lyr), [scales.lyr](scales.lyr), [covers.lyr](covers.lyr), [fused.lyr](fused.lyr) | [Addressing distances](#distances), [scaled sums](#scaled-sums)/rotations, [access-covered checks](#checks-that-an-access-makes), load fusion |
 | [behind.lyr](behind.lyr), [literals.lyr](literals.lyr), [early.lyr](early.lyr) | [Large literals](#large-literals)/NaN repairs behind functions; vector literals; loop float literal hoisting (`flt`/`fle`) |
@@ -297,46 +298,3 @@ Variant lists: [x64_linux.files](../../targets/x64_linux.files), [x64_windows.fi
 | [linux.lyr](linux.lyr), [copies.lyr](copies.lyr), [workers.lyr](workers.lyr), [linked.lyr](linked.lyr) | Linux header/faults, [workers](#workers), C-linked startup/calls |
 | [bridges.lyr](bridges.lyr), [services.lyr](services.lyr), [crossing.lyr](crossing.lyr), [start_data.lyr](start_data.lyr) | [Import](../../system/README.md#imports)/[C](../../system/README.md#functions-of-c) bridges, process services, [start data](../../system/README.md#start-data) copy |
 | [windows.lyr](windows.lyr), [exceptions.lyr](exceptions.lyr), [win64.lyr](win64.lyr) | [Windows](#windows) startup/I/O, fault handler, Win64 call bridge |
-| [bank.lyr](bank.lyr) | Which registers there are, and what each is for |
-| [forms.lyr](forms.lyr) | Operations that a power of two turns into another one |
-| [encoder.lyr](encoder.lyr) | The instructions as bytes |
-| [quotients.lyr](quotients.lyr) | Quotients of a word and a literal without a division |
-| [products.lyr](products.lyr) | Live tracking for rax/rcx/rdx and fused 64-bit `mul`/`mul_high_u` |
-| [branches.lyr](branches.lyr) | Branches, and how one gets its distance |
-| [layout.lyr](layout.lyr) | How a program divides its memory |
-| [debts.lyr](debts.lyr) | Units that the code has not paid yet |
-| [rooms.lyr](rooms.lyr) | Room that the code has not subtracted yet |
-| [frame.lyr](frame.lyr) | The part of the stack that a function uses |
-| [values.lyr](values.lyr) | Where an instruction finds its operands |
-| [behind.lyr](behind.lyr) | [Numbers](#large-literals) and repairs of NaNs behind the code of a function |
-| [early.lyr](early.lyr) | Non-zero float literals of call-free loops that `flt`/`fle` read in a register |
-| [zeros.lyr](zeros.lyr) | Operations that read a word where a longer one is asked for |
-| [distances.lyr](distances.lyr), [scales.lyr](scales.lyr) | Accesses that add a literal to their [address](#distances), [scaled sums](#scaled-sums) and rotations |
-| [covers.lyr](covers.lyr) | Checks that an [access](#checks-that-an-access-makes) makes as well |
-| [cpu.lyr](cpu.lyr) | Which [features](#avx2) the processor has |
-| [joins.lyr](joins.lyr), [vex.lyr](vex.lyr) | Two vectors in one register, and the instructions of AVX |
-| [moves.lyr](moves.lyr) | Moves that happen at once |
-| [compute.lyr](compute.lyr) | Operations and comparisons |
-| [wides.lyr](wides.lyr) | Where an instruction finds a float or a vector, and how one gets the NaN of Coda |
-| [packed.lyr](packed.lyr) | The instructions of SSE2 on vectors |
-| [floats.lyr](floats.lyr) | Operations on floats |
-| [vectors.lyr](vectors.lyr), [shuffles.lyr](shuffles.lyr) | Those on vectors |
-| [references.lyr](references.lyr) | The address of a function, and where a call through one finds it |
-| [atomics.lyr](atomics.lyr) | [Atomic forms](#atomic-forms) |
-| [actions.lyr](actions.lyr) | Memory, streams, checks and charges |
-| [streaks.lyr](streaks.lyr) | Several bytes in a row: which instructions belong together, and which of them are left out |
-| [bursts.lyr](bursts.lyr) | The code for them |
-| [lower.lyr](lower.lyr) | The functions: their blocks, calls and edges |
-| [handover.lyr](handover.lyr) | The values that a call or a return passes, and those that a function takes |
-| [shorts.lyr](shorts.lyr) | The [short form](#short-branches) of a branch forward to a block |
-| [ranges.lyr](ranges.lyr) | The routines that copy and fill a range of the memory |
-| [streams.lyr](streams.lyr) | The buffers for input and output, and what sends bytes and stops. As long as the buffer has a next byte or room for one, no call is needed, see [actions.lyr](actions.lyr) |
-| [linux.lyr](linux.lyr) | What Linux has to know about the processor, and the handler for faults |
-| [copies.lyr](copies.lyr), [workers.lyr](workers.lyr) | The numbers of [workers](#workers), what they change for the code around them, and their routines |
-| [bridges.lyr](bridges.lyr), [services.lyr](services.lyr) | How a program calls an [import](../../system/README.md#imports), and what a service of the process does |
-| [crossing.lyr](crossing.lyr), [start_data.lyr](start_data.lyr) | What the bridges to any foreign function share, and the copy of the [start data](../../system/README.md#start-data) |
-| [windows.lyr](windows.lyr), [exceptions.lyr](exceptions.lyr), [win64.lyr](win64.lyr) | What [Windows](#windows) has to know about the processor, the handler for faults, and the call of a function there |
-| [linked.lyr](linked.lyr) | How a program that a linker completes starts, calls a [function of C](../../system/README.md#functions-of-c) and ends |
-
-[Suite 69](../../../tests/compiler/coda/linux/README.md) starts such programs and
-compares them with the interpreter.
