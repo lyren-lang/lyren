@@ -1,0 +1,107 @@
+# Replay integer products
+
+Compare the [dispatch schedule](teams.md#matrix-schedules) with the
+standalone square on the same Vulkan device. From the repository root,
+continue in the Bash session from [the host guide](../../lyren/std/shader/teams.md#prepare-the-shaders).
+Use the same trusted tools, Vulkan device and input module for both runs.
+The [replay](../../tests/compiler/coda/spirv/matrix.c) uses trusted
+shaders and dimensions in m, k, n order. It updates one input and the
+affected row of an independent wrapping CPU product on each round.
+It checks both inputs and every output, including partial tiles.
+
+```bash
+cc -std=c11 -O2 -Wall -Wextra -Werror $(pkg-config --cflags vulkan) \
+  tests/compiler/coda/spirv/matrix.c $(pkg-config --libs vulkan) -o "$D/matrix"
+while read -r m k n; do
+  for req in KP DP; do
+    { echo "$req matmul $m $k $n times"; cat "$D/ops.cw"; } |
+      "$D/compile_spirv" > "$D/$req.bin"
+  done
+  spirv-val --target-env vulkan1.1 "$D/KP.bin"
+  tail -c +65 "$D/DP.bin" | spirv-val --target-env vulkan1.1 -
+  "$D/matrix" "$m" "$k" "$n" "$D/KP.bin" "$D/DP.bin"
+done > "$D/products.csv" <<'SHAPES'
+1024 4 1024
+4095 3 127
+65536 2 5
+128 65 512
+256 512 512
+512 64 512
+512 512 512
+688 384 384
+512 511 512
+257 67 259
+513 511 513
+513 4 511
+512 5 512
+1 257 4080
+2 257 2
+1 1024 1024
+2 2047 3
+3 2049 1
+1 2049 3
+256 4096 1
+1 4096 256
+1 1048576 1
+2 2049 3
+8 2048 8
+2 524288 2
+SHAPES
+```
+
+For 1 × 1,048,576 × 1 the square and dot medians were 44,232.5 and
+1,990.5 µs on one M2 Max via MoltenVK and 206,673.5 and 2,667 µs on
+SwiftShader. At 256 × 4,096 × 1 they were 981.5 and 404.5 µs on M2 Max.
+A forced dot schedule lost on both drivers at 1 × 257 × 4,080, where
+the extra groups outweighed the savings in synchronization.
+
+At 2 × 2,047 × 3, the square and dot medians were 517.5 and 210 µs
+on M2 Max and 475 and 98 µs on SwiftShader. At 1 × 1,024 × 1,024
+they were 631 and 552.5 µs on M2 Max and 5,917.5 and 3,653 µs on
+SwiftShader. At 8 × 1,024 × 8 the square won all eight SwiftShader
+pilot pairs, so the output limit still excludes that grid.
+
+At 2 × 524,288 × 2 the medians were 30,506.5 and 1,534.5 µs on M2 Max,
+and 102,075 and 1,892 µs on SwiftShader. At 8 × 2,048 × 8 they were
+572 and 230.5 µs on M2 Max, and 487 and 314.5 µs on SwiftShader.
+In a separate eight-pair trial, forcing the grid at 16 × 2,049 × 16
+raised the SwiftShader median from 837 to 996 µs.
+
+The CSV gives m, k, n, round, square nanoseconds and dispatch nanoseconds.
+Both schedules warm up six times. The next 32 pairs alternate order.
+Times include copies and the queue wait, excluding reference arithmetic
+and comparison. For 1024 × 4 × 1024 the medians were 525 and 494 µs on
+one M2 Max via MoltenVK, and 47,563.5 and 3,430.5 µs on SwiftShader.
+For 512 × 512 × 512 the medians were 885 and 752 µs on the M2 Max
+(30 of 32 pairs faster), and 72,376 and 13,483 µs on SwiftShader
+(32 of 32). At 512 × 511 × 512 medians were 514.5 and 454.5 µs on
+M2 Max and 66,100.5 and 11,991 µs on SwiftShader. Correctness tests
+require no driver timing.
+
+To compare two dispatch schedules, set `previous` to the path of a
+`compile_spirv` built at `a428fa43ecd0`. Reuse the same input module and
+host tool as above. With `--dispatch`, the first time column measures
+the older dispatch including transfers and the queue wait.
+
+```bash
+while read -r m k n; do
+  { echo "DP matmul $m $k $n times"; cat "$D/ops.cw"; } > "$D/product.in"
+  "$previous" < "$D/product.in" > "$D/previous.bin"
+  "$D/compile_spirv" < "$D/product.in" > "$D/current.bin"
+  "$D/matrix" --dispatch "$m" "$k" "$n" "$D/previous.bin" "$D/current.bin"
+done <<'SHAPES'
+2 8193 3
+2 8257 1
+1 8703 3
+1 349525 3
+3 349525 1
+1 1048575 1
+2 524288 2
+SHAPES
+```
+
+At 1 × 349,525 × 3 the median fell from 2,320.5 to 884 µs on M2 Max
+and from 1,143 to 864.5 µs on SwiftShader. Reversing the order of
+shapes also favored the new loop. Forcing it at 2 × 524,288 × 2 cost
+about 3% on M2 Max in both runs. This aligned case keeps the original
+shader and serves as a control.
