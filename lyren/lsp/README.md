@@ -20,6 +20,9 @@ UTF-16 character offsets.
   user code, or [repo lint rules](../lint/README.md). [Range/doc
   formatting](range_format.md), [completion](completion.md), and [local
   rename](rename.md) run in memory without a workspace index.
+- **Dependent checker limits.** E39 names the limit when the checker records it.
+  For example, it distinguishes a walk over a term from kernel replay. A limit
+  with no recorded cause keeps the general advice to reduce nesting or input size.
 - **Dialect selection.** Matches [`lyr check`](../build/next.md#dialects): nearest
   `.config.lyr` declaring a dialect, defaulting to S0 inside a workspace without one and
   full outside any workspace (`untitled:` uses server CWD; queried via
