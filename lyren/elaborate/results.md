@@ -78,8 +78,8 @@ says which operand a mark in a pipeline takes.
 
 ## Kept scopes
 
-`with attempt (e)` keeps its result anywhere but where a sequence discards it,
-as `let _ := with attempt (e);` does. The effects of a computation name the type
+`with attempt (e)` produces a result. Use `let _ := with attempt (e);`
+to discard it explicitly. The effects of a computation name the type
 of its failure when they have one: `fail (u8 3)` requests `fail u8`, a function
 passes on what its body requests, a call solves an effect variable to it, and a
 signature may write it, as `: u32 / fail string`. So `with attempt (risky true)`

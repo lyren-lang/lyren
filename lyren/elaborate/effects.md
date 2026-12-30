@@ -123,7 +123,8 @@ What the [checker](README.md) asks of effect rows, handlers and failures.
   The prelude's `attempt` handles every failure of what it protects, so
   `fail` leaves the effects of `e` and every other effect joins the
   enclosing computation: under a pure signature or in a guard,
-  `(with attempt (risky stop); 2)` is accepted where `(risky stop; 2)`
+  `(let _ := with attempt (risky stop); 2)` is accepted where
+  `(let _ := risky stop; 2)`
   is an effect error, while a `log` inside the scope still reaches the
   signature. `attempt` is a value too: `let h := attempt;` installs nothing, and
   `with h (e)` handles every failure of `e`, as does a handler that a call gives,
@@ -146,9 +147,11 @@ What the [checker](README.md) asks of effect rows, handlers and failures.
   [handlers of a program](handlers.md). A known value that is no handler, as `u32 3` in
   `with (u32 3) (e)`, is a type error at it. An `alloc p` scope has the
   type and effects of `e`, see storage. An `attempt` scope gives
-  `result t e`. A sequence discards that of any element but the last, and
-  of the last before a trailing semicolon. [Results](results.md#kept-scopes)
-  says when a scope anywhere else is supported. `attempt e` handles the failures
+  `result t e`. An intermediate expression must give `()`, including the one
+  before a trailing semicolon. Match the result to handle both outcomes or
+  use `let _ :=` to discard it when its contents may be dropped.
+  [Results](results.md#kept-scopes) says when a scope can keep its result.
+  `attempt e` handles the failures
   of [one type](results.md#one-failure-of-several). A body whose effects
   hold an effect variable is unsupported too, since the variable may
   stand for failures that the result would tell apart. `attempt u8` may protect
@@ -164,7 +167,7 @@ What the [checker](README.md) asks of effect rows, handlers and failures.
   ask. Without an attempt scope that is every owned binding in scope.
   Inside one it is what was bound since the scope began: an arm's
   payload, or the input of a clause value. What was bound before stays in
-  place, so `(with attempt (fail (same h)); 2)` is accepted. A payload of
+  place, so `(let _ := with attempt (fail (same h)); 2)` is accepted. A payload of
   any type counts, also a record, a text, a function or a future, and it
   keeps what [any value](loans.md) of its calls keeps. So `fail (same h)`,
   for an owned input `h` and
@@ -172,8 +175,8 @@ What the [checker](README.md) asks of effect rows, handlers and failures.
   payload, and so are `fail (grab h)` for `grab : mut handle -> mut
   handle`, `fail (same (same h))` and `fail (pick h g)`, while `fail h`
   moves `h` into the failure and `fail (size (same h))` raises a `u32`.
-  An element that a sequence drops takes its loans with it, so
-  `fail (same h; r)` raises only `r`. A local carries its kept loans, so
+  An explicit discard ends the loans of that value, so
+  `fail (let _ := same h; r)` raises only `r`. A local carries its kept loans, so
   `(let k := same h; fail k)` is an ownership error at `k`. Of several
   loans the newest binding they borrow from stands for all, since whatever
   drops one binding drops the newer ones too.
