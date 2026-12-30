@@ -178,6 +178,29 @@ SwiftShader fell from 7,538.5 to 6,815 µs. On M2 Max a repeat at this
 shape gave 911.5 to 912 µs. At 193 × 5,433 the reverse run regressed
 from 1,418 to 1,596.5 µs but a reverse repeat went from 983 to 955.5 µs.
 
+To isolate scans with two words per lane, repeat the loop with `before`
+from `0fb191f41e` and the shapes below. At 65–96 words and 512 or more
+rows, `DP` still packs several rows into a group. The comparison uses
+only shapes with one group per row.
+
+```text
+65 2
+65 511
+66 511
+96 511
+97 512
+98 10699
+127 512
+128 512
+128 8192
+```
+
+At 128 × 512, M2 Max via MoltenVK went from 222.5 to 218 µs and
+SwiftShader from 2,233 to 1,777 µs. Reversing both orders gave
+227.5 to 223.5 and 2,031 to 1,696.5 µs respectively. At 98 × 10,699
+the M2 Max median rose from 1,118.5 to 1,122.5 µs forward and from
+1,028 to 1,028.5 µs in reverse.
+
 ## Subgroup tails
 
 Use the [row replay setup](teams.md#wide-integer-scans) with `before`
