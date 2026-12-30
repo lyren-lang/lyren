@@ -165,6 +165,12 @@ results keep output and units; (2) [sweep.lyr](sweep.lyr) ([sweep.txt](sweep.txt
 negative last line) checks all 8-bit `x` ± 8 values on literal vs input ops for both
 types; (3) every generated module runs before and after.
 
+Each lane of suite 52 keeps the result of the full pass order beside each
+fixed `of.NAME.cw` in its own directory. The run and step tables can reuse
+that result. The step checks also keep the two Wasm files, one for each
+version of the module. Every request still runs and checks its own answer.
+Generated modules and edits can change at the same path and are rebuilt.
+
 The last group in [remaining.txt](remaining.txt) pairs exact rewrites
 with edits that invalidate their proofs. [rewrites.txt](rewrites.txt)
 runs [conditional increments](modules/tally.coda), [filtered loops](modules/filtered.coda),
