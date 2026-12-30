@@ -111,6 +111,9 @@ declarations. An example inside a multiline literal cannot add imports or
 classify its file as a standard module.
 Only a module with callable exports or the entry point
 contributes an object to `coda_link` after excluding standard modules.
+Each object has its own offset in the shared data area. Large `nat` and
+`int` literals use that offset for their digit blocks just as strings do
+for their bytes. The splitter counts long numerals when reserving space.
 Both batches use a four-byte little-endian length and the bytes of each
 record in order. The driver [copies the frames](../cli/separate.lyr)
 once from the [record store](native/records.lyr). After the interface
