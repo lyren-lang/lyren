@@ -30,8 +30,8 @@ Passing the function as a value, returning a local through an arbitrary
 expression and returning an owner from `main` have no such plan.
 
 An unguarded unary function can also return its own nominal input.
-[owned_inputs.lyr](owned_inputs.lyr) follows the name across calls and
-written defers that cannot shadow it. Before entry the caller owns the
+[owned_inputs.lyr](owned_inputs.lyr) follows the name across calls,
+simple bindings of other names and written defers. Before entry the caller owns the
 argument. A failure or cancellation in the call unwinds the callee's
 input after its deferred work. A successful return moves the input into
 the result, including when the caller drops that result immediately.
@@ -51,8 +51,13 @@ this difference, a losing task with a completed result and a failed join.
 A future returning an existing local or input takes ownership at capture.
 The original binding stays live across earlier calls and their cancellation.
 Once captured, the value belongs to the future even if it is never polled.
-The body can return the name directly or after calls that may pause or fail.
-The search stops at a possible shadowing binding. It follows immediate
+The body can return the name directly or after calls and simple bindings.
+The search stops at a possible shadowing binding. An initializer can
+still move the owner, in which case the checker rejects the later use.
+[RUN.UNIT.953–968](../.x/tests/evaluation/units/return_bindings.lyr)
+check this for parameters and captures across a suspension, including
+cleanup of intervening locals on success, failure and cancellation.
+The search for the capture follows immediate
 awaits, spawned futures and operands of a join or race.
 [RUN.UNIT.854–872](../.x/tests/evaluation/units/future_captures.lyr)
 check the transfer, including a second use and an omitted log effect.
