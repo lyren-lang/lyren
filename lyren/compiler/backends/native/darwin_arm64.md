@@ -124,7 +124,11 @@ reuse the popped register. A single load after a descending pair can
 reuse the lower slot. A paired load after a paired store to the same
 two slots can reuse both registers. STP takes the lower word first,
 exactly where LDP would put it. Both inputs were in registers and the
-store freed two cache positions. Byte 2565 records the previous group and
+store freed two cache positions. A single read after a load can duplicate
+the word on top if its offset matches the last load. After an LDP this
+is the higher slot, including when the pair reused two stored values.
+Reserve space for the duplicate before writing its register.
+Byte 2565 records the previous group and
 is cleared at every segment boundary. Both helpers keep their full
 charges, stack requirements and memory effects.
 
@@ -369,8 +373,8 @@ stdout and exit status separately.
 | G | AB | 0 | Keep the offset through remainder and reload it after a byte store |
 | H | X | 1 | Move to 65535, write X and trap on the next increment |
 | I | ABC | 0 | Lt across a flush, unsigned EOF and a Jump to Zero |
-| K | BABABEE | 0 | Load a pair after a matching pair, a different pair and one store |
-| L | ABCEE | 0 | Read after a pair, a different slot, a skipped store and a matching store, then check address 12 |
+| K | ABBAABBAEBBEE | 0 | Read both slots again in reverse after each paired load |
+| L | ABCEEE | 0 | Read after a pair, a different slot, a skipped store and twice after a matching store, then check address 12 |
 | A | ABA | 0 | Store at 256 and 252 and read the last word at 12 |
 | B | BCB | 0 | Jump to the second store and preserve C at 256 |
 | M | XAAAB | 0 | Move after slots, a register swap and another move |
