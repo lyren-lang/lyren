@@ -54,9 +54,11 @@ To consume rows without keeping an answer, call
 It initializes the accumulator with `begin width` even for an empty result,
 calls `row acc` at each row boundary, then calls `step acc cell` with each
 borrowed cell in projection order. It returns the final accumulator and change
-count. On a repeated [column read](cursor.lyr) it visits the rows directly.
-The first read and other operations reduce the answer from `run`. A write
-finishes before callbacks run, so callback failure cannot undo that write.
+count. For a [column read](cursor.lyr) with a supported access path, the
+first call validates the statement, resolves the columns and visits the rows
+directly. Later calls can reuse that plan with new bindings. Other queries
+and writes reduce a materialized answer. A write finishes before callbacks
+run, so callback failure cannot undo that write.
 See [cursor_spec.lyr](cursor_spec.lyr) for an example with numbered parameters.
 
 Each connection can retain one of the following between reads.
@@ -466,7 +468,15 @@ adds and drops a column.
   the checksum through its C API. The measurements include these API costs.
 - Add `--fold` to measure a second Lyren path with the same SQL, operations,
   row boundaries, cells and digest. It uses `engine.fold` and can stream
-  repeated column reads. The original `lyren` columns still measure answers.
+  column reads from the first execution. The original `lyren` columns still
+  measure answers.
+
+To measure resolution on every scan, prepare two statements outside the
+timer, `SELECT id,n,title FROM t ORDER BY id` and the same text with a
+trailing semicolon. Alternate the two on one connection. Each displaces
+the previous plan. Use the same per-cell digest as the repeated scan.
+Preparing identical text twice would still let the connection reuse its
+plan.
 
 The [comparison test](test_bench.py) runs four pairs in alternating order,
 discarding one warm-up batch per case in each pair. It checks batch sizes,
