@@ -105,9 +105,10 @@ decimal     = [0-9]+
 
 For a circular reference (`E32`), the CLI and editor report a dependency
 cycle at the closing use. The declaration must be the one being checked
-or [waiting on it](groups.lyr). A missing name or a reference to a later
-constructor still gets the spelling hint. Only progress mode (`P`) adds
-` (dependency cycle).` to the verdict.
+or [waiting on it](groups.lyr). A reference to a constructor before it
+is available gets a declaration order hint. A missing name keeps the
+spelling hint. Only progress mode (`P`) adds ` (dependency cycle).` or
+` (pending constructor).` to the verdict.
 
 For a duplicate input (`E33`), the CLI and editor point to the repeated name
 and give the first declaration's one-based index in the same input list.
