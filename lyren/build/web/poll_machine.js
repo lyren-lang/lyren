@@ -2,9 +2,9 @@
 // Version 4 expected the module and lock table with every job.
 const workerHostId = hostId + ':5'
 
-// A 4 KiB block divides a Wasm page exactly. Keep at most one half-open
+// A 512-byte block divides a Wasm page exactly. Keep at most one half-open
 // range of 32-bit words per block, even when live words alternate with zeros.
-const blockWords = 1024
+const blockWords = 128
 
 function dataRanges(words) {
   const ranges = []
@@ -16,9 +16,11 @@ function dataRanges(words) {
       let first = i, last = end
       while (!words[first]) first++
       while (!words[last - 1]) last--
-      // Adjacent blocks can share a single copy and one pair of endpoints.
-      if (ranges.length && ranges[ranges.length - 1] === first) {
-        ranges[ranges.length - 1] = last
+      // Copy a small gap when two new endpoints would cost as much.
+      const tail = ranges.length - 1
+      if (tail >= 0 && first - ranges[tail] <= 2) {
+        first = ranges[tail]
+        ranges[tail] = last
       } else ranges.push(first, last)
       size += last - first
       break

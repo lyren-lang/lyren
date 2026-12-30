@@ -467,19 +467,20 @@ test('restoring a spawn snapshot preserves every byte and releases the copy', as
   }
   function sparse() {
     sourceBytes.fill(0)
-    for (const i of [0, 4095, 4096, 16388, 32776, 65535]) sourceBytes[i] = 128
+    for (const i of [0, 511, 520, 4095, 4096, 16388, 32776, 65535]) sourceBytes[i] = 128
   }
   const dirty = () => new Uint8Array(sourceBytes.length).fill(55)
   check(dirty())
   sparse()
   check(dirty())
-  // One live byte per block used to force a full copy. Alternate the ends.
-  sourceBytes.fill(0)
-  for (let i = 0; i < sourceBytes.length; i += 8192) {
-    sourceBytes[i] = 1
-    sourceBytes[i + 8191] = 255
+  for (const span of [8192, 4096]) {
+    sourceBytes.fill(0)
+    for (let i = 0; i < sourceBytes.length; i += span) {
+      sourceBytes[i] = 1
+      sourceBytes[i + span - 1] = 255
+    }
+    assert.ok(check(dirty()) < 4096, 'transferred the zero padding in ' + span)
   }
-  assert.ok(check(dirty()) < 4096, 'transferred the zero padding')
   for (let i = 0; i < sourceBytes.length; i++) sourceBytes[i] = i
   check(dirty())
 

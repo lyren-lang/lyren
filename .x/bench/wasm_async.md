@@ -570,6 +570,32 @@ scopes on Node 24, three pairs of medians in milliseconds went from
 145.590 to 137.841, 123.728 to 126.554 and 132.954 to 134.959. Each median
 used 13 runs after two warmups, alternating the order of the two hosts.
 
+### Gaps inside a snapshot
+
+Repeat [the padding comparison](#trimming-snapshot-padding) against
+`e434e716ce`. Two live words near opposite ends of a 4 KiB block used to
+send everything in between. Scanning 512 bytes at a time skips more of
+that gap. Copy up to two intervening words when a separate range would
+cost two endpoints. The index column estimates bytes with `v8.serialize`.
+
+| Workload | Buffer bytes before → after | Index bytes before → after |
+| --- | ---: | ---: |
+| 3 concurrent children | 5,028 → 3,920 | 177 → 217 |
+| 1 scope | 1,236 → 888 | 75 → 83 |
+| 16 scopes | 22,356 → 16,788 | 1,200 → 1,328 |
+| 128 scopes | 180,052 → 135,508 | 9,600 → 10,624 |
+
+Node 24.24.0 and 26.8.2 agreed on the counts. With a live word every
+512 bytes across 17 pages, the index grew from 2,168 to 17,287 bytes
+while the buffer shrank from 975,936 to 8,704. Dense copies still took
+1,114,112 bytes without an index. The parent and child scripts each
+grew by 34 bytes. Wasm and declarations matched.
+
+On Apple M5, median time for 128 scopes went from 132.583 to 130.002 ms
+on Node 24 and 141.817 to 139.861 ms on Node 26. The interquartile ranges
+overlapped. One scope went from 12.710 to 12.722 ms and 12.834 to 13.081 ms
+respectively. The repeatable gain is in transfer volume.
+
 ### Sending the compiled module once per Worker
 
 Repeat the [snapshot comparison](#worker-snapshots) with `cef2a692a2` as
