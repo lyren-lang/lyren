@@ -1,0 +1,216 @@
+// Checked, saturating and overflowing operations on integers of 129 to 1024 bits, see
+// wide_ints.lyr. The exact result is computed first: a sum or a difference in one bit
+// more than the type has, and a product in twice as many words. It fits if its lowest
+// words, brought back to the width, extend to all of it.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let lower_wide_bounded :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    (u32, u32) :=
+  | b e f node form op left right ty at -> (
+    let n := coda_word_count e ty;
+    let (x, y) := match node_detail b node = call_piped with
+      | false -> (
+        let first  := lower_wide b e f left  n at;
+        let second := lower_wide b e f right n at;
+        (first, second)
+      )
+      | true  -> (
+        let second := lower_wide b e f right n at;
+        let first  := lower_wide b e f left  n at;
+        (first, second)
+      );
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let signed := coda_int_signed e ty;
+        let (exact, m) := match op with
+          | 42 -> (wide_exact_product e f x y signed n at, 2 * n)
+          | _  -> wide_exact_sum e f x y (op = 43) ty n at;
+        let start := ir_vlist_start f;
+        let _     := ir_vlist_push_range e f exact n at;
+        let _     := wide_normalize e f start ty at;
+        let lost  := wide_lost e f start exact signed n m at;
+        match form with
+          | 61 -> ir_vlist_one e f lost at
+          | 60 -> wide_checked e f start lost n at
+          | _  -> (
+            let sign := match signed with
+              | true  -> wide_sign e f (exact + m - 1) at
+              | false -> emit_const64 e f 0 0 at;
+            let zero := match signed with
+              | true  -> false
+              | false -> op = 45;
+            wide_saturated e f start lost sign zero ty n at
+          )
+      )
+  )
+
+// All ones if the word at vs has its top bit, else zero.
+let wide_sign : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f vs at ->
+    emit_binary e f op_shr_s (ir_vlist_at f vs) (emit_const64 e f 63 0 at) at
+
+// A width that leaves bits in its top word has the room for one more bit there.
+let wide_exact_sum :
+  bytes -> bytes -> u32 -> u32 -> bool -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f x y add ty n at -> (
+    let signed := coda_int_signed e ty;
+    let (u, v, m) := match coda_int_width e ty % 64 with
+      | 0 -> (
+        let first  := wide_one_more e f x signed n at;
+        let second := wide_one_more e f y signed n at;
+        (first, second, n + 1)
+      )
+      | _ -> (x, y, n);
+    let zero  := emit_const64 e f 0 0 at;
+    let start := ir_vlist_start f;
+    let _     := match add with
+      | true  -> wide_sum  e f u v 0 m zero at
+      | false -> wide_rest e f u v 0 m zero at;
+    (start, m)
+  )
+
+let wide_one_more : bytes -> bytes -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | e f x signed n at -> (
+    let fill := match signed with
+      | true  -> wide_sign e f (x + n - 1) at
+      | false -> emit_const64 e f 0 0 at;
+    let start := ir_vlist_start f;
+    let _     := ir_vlist_push_range e f x n at;
+    let _     := ir_vlist_push e f fill at;
+    start
+  )
+
+// The words are multiplied as numbers without a sign. A negative factor counted the other
+// one 2 ^ (64 * n) times too often, which is taken off the upper half.
+let wide_exact_product :
+  bytes -> bytes -> u32 -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | e f x y signed n at -> (
+    let zero  := emit_const64 e f 0 0 at;
+    let start := ir_vlist_start f;
+    let _     := product_zeros e f (2 * n) zero at;
+    let _     := wide_whole_product e f x y start 0 n zero at;
+    match signed with
+      | false -> start
+      | true  -> (
+        let by_x := wide_and_mask e f y (wide_sign e f (x + n - 1) at) n at;
+        let by_y := wide_and_mask e f x (wide_sign e f (y + n - 1) at) n at;
+        let part := ir_vlist_start f;
+        let _    := wide_rest e f (start + n) by_x 0 n zero at;
+        let out  := ir_vlist_start f;
+        let _    := ir_vlist_push_range e f start n at;
+        let _    := wide_rest e f part by_y 0 n zero at;
+        out
+      )
+  )
+
+let wide_whole_product :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f x y start i n zero at -> match i < n with
+    | false -> 0
+    | true  -> (
+      let top := wide_terms e f (x + i) y (start + i) 0 n zero at;
+      let _   := ir_vlist_set f (start + i + n) top;
+      wide_whole_product e f x y start (i + 1) n zero at
+    )
+
+let wide_and_mask : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f x mask n at -> (
+    let start := ir_vlist_start f;
+    let _     := wide_mask_words e f x mask 0 n at;
+    start
+  )
+
+let wide_mask_words :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f x mask i n at -> match i < n with
+    | false -> 0
+    | true  -> (
+      let v := emit_binary e f op_and (ir_vlist_at f (x + i)) mask at;
+      let _ := ir_vlist_push e f v at;
+      wide_mask_words e f x mask (i + 1) n at
+    )
+
+// Whether the n words at out, extended, are not the m words of the exact result.
+let wide_lost :
+  bytes -> bytes -> u32 -> u32 -> bool -> u32 -> u32 -> u32 -> u32 :=
+  | e f out exact signed n m at -> (
+    let last := n - 1;
+    let top  := emit_binary e f op_xor (ir_vlist_at f (out + last))
+      (ir_vlist_at f (exact + last)) at;
+    let zero := emit_const64 e f 0 0 at;
+    let fill := match signed with
+      | true  -> wide_sign e f (out + last) at
+      | false -> zero;
+    let some := wide_differ e f exact fill n m top at;
+    emit_binary e f op_ne some zero at
+  )
+
+let wide_differ :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f exact fill i m some at -> match i < m with
+    | false -> some
+    | true  -> (
+      let one := emit_binary e f op_xor (ir_vlist_at f (exact + i)) fill at;
+      wide_differ e f exact fill (i + 1) m (emit_binary e f op_or some one at) at
+    )
+
+// none has a zero payload, including at a module boundary.
+let wide_checked : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f value lost n at -> (
+    let ok    := emit_binary e f op_xor lost (emit_const32 e f 1 at) at;
+    let bit   := emit_unary e f op_extend_u lost at;
+    let mask  := emit_binary e f op_sub bit (emit_const64 e f 1 0 at) at;
+    let start := ir_vlist_push e f ok at;
+    let _     := wide_mask_words e f value mask 0 n at;
+    (start, n + 1)
+  )
+
+let wide_saturated :
+  bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f value lost sign zero ty n at -> (
+    let bit   := emit_unary e f op_extend_u lost at;
+    let mask  := emit_binary e f op_sub (emit_const64 e f 0 0 at) bit at;
+    let start := ir_vlist_start f;
+    let _     := wide_end_words e f value mask sign zero ty 0 n at;
+    (start, n)
+  )
+
+// Take a word of the value or, under the mask, of the end that the result went past.
+let wide_end_words :
+  bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f value mask sign zero ty i n at -> match i < n with
+    | false -> 0
+    | true  -> (
+      let bits := match zero with
+        | true  -> 0
+        | false -> wide_end_bits e ty i;
+      let (low, high) := wide_ones bits;
+      let end  := emit_binary e f op_xor (emit_const64 e f low high at) sign at;
+      let word := ir_vlist_at f (value + i);
+      let away := emit_binary e f op_xor word end  at;
+      let some := emit_binary e f op_and away mask at;
+      let _    := ir_vlist_push e f (emit_binary e f op_xor word some at) at;
+      wide_end_words e f value mask sign zero ty (i + 1) n at
+    )
+
+// How many ones the word i of the greatest number of t has.
+let wide_end_bits : bytes -> u32 -> u32 -> u32 :=
+  | e t i -> (
+    let bits := match coda_int_signed e t with
+      | true  -> coda_int_width e t - 1
+      | false -> coda_int_width e t;
+    match bits - 64 * i < 64 with
+      | true  -> bits - 64 * i
+      | false -> 64
+  )
+
+let wide_ones : u32 -> (u32, u32) :=
+  | count -> match true with
+    | _ when count < 32 -> (coda_pow2 count - 1, 0)
+    | _ when count = 32 -> (4294967295, 0)
+    | _ when count < 64 -> (4294967295, coda_pow2 (count - 32) - 1)
+    | _                 -> (4294967295, 4294967295)
