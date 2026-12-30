@@ -2,7 +2,7 @@
 // negative errno convention. Each bytes result owns its arena storage.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, get, put, size)
+let env.s0.mem.(alloc, bytes, get, get4, put, size)
 let env.deps.compiler.backends.native.host_process.(host_open, host_read, host_write)
 let env.deps.compiler.backends.native.host_process.(host_close)
 let env.deps.compiler.backends.native.host_process.(host_pipe, host_dup, host_arg)
@@ -122,9 +122,14 @@ let {pub} write_file : bytes -> bytes -> u32 :=
       | _                    -> close_file fd (transfer false fd buf 0)
   )
 
+// Compare only the bytes requested, even for a short final read into a
+// reused buffer. A prefix of up to three bytes remains after the last word.
 let {pub} equal_prefix : bytes -> bytes -> u32 -> bool :=
   | a b n -> match n with
     | 0 -> true
+    | _ when 3 < n -> match get4 (a, n - 4) = get4 (b, n - 4) with
+      | true  -> equal_prefix a b (n - 4)
+      | false -> false
     | _ when get (a, n - 1) = get (b, n - 1) -> equal_prefix a b (n - 1)
     | _                                      -> false
 
@@ -136,24 +141,12 @@ let {pub} compare_chunks : u32 -> u32 -> bytes -> bytes -> u32 :=
       | _ when host_error n -> n
       | _ when host_error m -> m
       | _ when n = m -> match m with
-        | _ when same_chunk a b n -> match n with
+        | _ when equal_prefix a b n -> match n with
           | _ when n < size a -> 0
           | _                 -> compare_chunks left right a b
-        | _                       -> 1
+        | _                         -> 1
       | _            -> 1
   )
-
-// Files often agree for many chunks. Compare four bytes per turn, still
-// stopping at the first difference. Only the bytes read belong to the file.
-let same_chunk : bytes -> bytes -> u32 -> bool :=
-  | a b n -> match n < 4 with
-    | true  -> equal_prefix a b n
-    | false -> match get (a, n - 1) - get (b, n - 1) with
-      | 0 when get (a, n - 2) = get (b, n - 2) ->
-        match get (a, n - 3) - get (b, n - 3) with
-          | 0 when get (a, n - 4) = get (b, n - 4) -> same_chunk a b (n - 4)
-          | _                                      -> false
-      | _                                      -> false
 
 // Compare even executables larger than the arena. Return 0 for identical,
 // 1 for different, or a negative errno for an incomplete comparison.
