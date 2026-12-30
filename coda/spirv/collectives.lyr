@@ -102,22 +102,29 @@ let scalar : bytes -> u32 -> u32 :=
     let counts := match op = offload.countdown with
       | true  -> true
       | false -> op = offload.seeded;
-    let peel := match counts with
+    let countdown_tail := match counts with
       | false -> false
       | true  -> match plan.a b % width with
         | 0             -> false
         | _ when wide b -> offload.compact_term b
         | _             -> false;
     let batch := match op with
-      | _ when op = plan.reduction -> terms b
-      | _ when op = plan.subgroup  -> terms b
-      | _ when peel                -> 8
+      | _ when op = plan.reduction    -> terms b
+      | _ when op = plan.subgroup     -> terms b
+      | _ when countdown_tail         -> 8
       | 8 when offload.compact_term b -> terms b
       | _                             -> 1;
+    let peel := match op with
+      | 8 when 1 < batch -> match plan.a b % (width * batch) with
+        | 0    -> false
+        | rest -> rest < 6 * width + 1
+      | _                -> countdown_tail;
     let h := match looped with
       | false -> 0
       | true  -> match peel with
-        | true  -> peeled b i batch
+        | true  -> match counts with
+          | true  -> peeled b i batch
+          | false -> folded b n i batch
         | false -> begin b n;
     let x := match looped with
       | true  -> add b (h + 1) i
@@ -128,7 +135,7 @@ let scalar : bytes -> u32 -> u32 :=
     let at   := add b start x;
     let item := match counts with
       | true  -> descending b n x valid batch
-      | false -> stripe b op n start x (padded b 0 at valid) valid batch;
+      | false -> stripe b op n start x at valid batch;
     match op = plan.scan with
       | false -> (
         let initial := match looped with
@@ -201,21 +208,43 @@ let descending : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       )
   )
 
+// Add a short tail before the full batches. More than six stripes
+// almost duplicates the loop body and can cost more than the checks.
+// A fold has just one row. Keep absolute indices in its expression.
+let folded : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n i batch -> (
+    let rest := plan.a b % (width * batch);
+    let stop := lit b (plan.a b - rest);
+    let x    := add b stop i;
+    let init := stripe b offload.fold n zero x x (less b x n)
+      (1 + (rest - 1) / width);
+    begin_with b stop uint init
+  )
+
 // The expression can depend on the index or add a nonzero literal.
 // A padded input alone cannot suppress a missing contribution.
 let stripe : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b op n start x input valid left -> (
+  | b op n start x at valid left -> (
+    let input := match valid with
+      | 0 -> read_at b 0 at
+      | _ -> padded b 0 at valid;
     let item := match op with
-      | 8 -> select b valid (offload.term b 3 x input) zero
+      | 8 -> (
+        let term := offload.term b 3 x input;
+        match valid with
+          | 0 -> term
+          | _ -> select b valid term zero
+      )
       | _ -> input;
     match left with
       | 1 -> item
       | _ -> (
         let next := add b x (lit b width);
         let pos  := add b start next;
-        let live := less b next n;
-        let word := padded b 0 pos live;
-        add b item (stripe b op n start next word live (left - 1))
+        let live := match valid with
+          | 0 -> 0
+          | _ -> less b next n;
+        add b item (stripe b op n start next pos live (left - 1))
       )
   )
 

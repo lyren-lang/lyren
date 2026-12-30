@@ -591,6 +591,13 @@ index and input for every term. Mask the whole contribution at each
 missing position. For example, `input[i] + i` can still contribute i if
 only the load returns zero.
 
+If 1 through 384 words remain after the complete 512-word batches,
+evaluate those words first with their original indices. Use their sum
+as the initial carry. The loop over complete batches then needs no
+bounds checks. Keep the original loop for a longer tail. Duplicating
+seven or eight stripes can outweigh the saved work. At 524,287 words
+an eight-stripe trial lost all 32 pairs on one M2 Max.
+
 Use the [scan comparison](#wide-integer-scans) setup and an earlier
 compiler in `before`. The `--indexed` check expects the single row of
 [indexed_fold.coda](../../tests/compiler/coda/graph/modules/indexed_fold.coda).
@@ -598,7 +605,8 @@ It computes the wrapping sum independently after every input change.
 
 ```bash
 "$D/coda_asm" < tests/compiler/coda/graph/modules/indexed_fold.coda > "$D/index.cw"
-for n in 8191 8192 8193 8703 16383 65536 131073 262145 349525 524288 1048575 1048576; do
+for n in 8191 8192 8193 8576 8577 8703 16383 65536 131073 262145 349525 524287 \
+         524288 1048065 1048575 1048576; do
   { echo "DP auto $n 1 1 indexed"; echo 'kernel indexed'; cat "$D/index.cw"; } > "$D/in"
   "$before" < "$D/in" > "$D/old.rows"
   "$D/compile_spirv" < "$D/in" > "$D/new.rows"
@@ -606,8 +614,16 @@ for n in 8191 8192 8193 8703 16383 65536 131073 262145 349525 524288 1048575 104
 done > "$D/indexed.csv"
 ```
 
-In 32 alternating pairs including copies and completion, the median
-at 1,048,575 words went from 8,225.5 to 2,630 µs on an M2 Max via
-MoltenVK and from 2,290 to 1,242.5 µs on SwiftShader. At 1,048,576 it
+In the initial comparison against the single-term loop, the median
+of 32 alternating pairs including copies and completion at 1,048,575
+words went from 8,225.5 to 2,630 µs on an M2 Max via MoltenVK
+and from 2,290 to 1,242.5 µs on SwiftShader. At 1,048,576 it
 went from 3,163.5 to 2,592.5 µs and from 2,233.5 to 1,222 µs respectively.
 The M2 Max medians at 8,193 were close at 299 and 296.5 µs.
+
+Against the eight-term loop with checks, taking the tail first at
+349,525 words took the M2 Max median from 2,125.5 to 1,267.5 µs and
+SwiftShader from 412 to 391 µs. At 1,048,065 words the medians fell
+from 8,124.5 to 2,068.5 µs and from 1,169.5 to 1,109.5 µs. At 8,193
+SwiftShader went from 45.5 to 46.5 µs. The records at 524,287 and
+1,048,575 words were unchanged.
