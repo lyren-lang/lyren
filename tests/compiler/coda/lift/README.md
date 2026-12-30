@@ -55,17 +55,17 @@ one body too many.
 
 In a separate 4,096-function image the leaf at 73,955 computes
 `65537 * 65536 - 65515` modulo 2^32. Its caller at 73,965 subtracts
-`3 * 7` to give zero. Five more distinct bodies call that wrapper.
-Expanding both at six sites must preserve the output `5` and cost of
+`3 * 7` to give zero. Fifteen more distinct bodies call that wrapper.
+Expanding both at sixteen sites must preserve the output `5` and cost of
 1,831 units. Changing the inner product in the wrapper to division
-or adding a seventh call must give `unsupported size`.
+or adding a seventeenth call must give `unsupported size`.
 
-With four frames at four sites, the 4,098-function image starts at
+With four frames at eight sites, the 4,098-function image starts at
 73,955 with `65537 * 65536 - (65535 + 1)`, zero in the word ring.
 The next three bodies subtract `3 * (7 - 2)`, add 12 and add 3.
 Check output `5` and 1,931 units against the independent B0 interpreter.
 Replacing the last subtraction of the leaf with a literal leaves two
-extra stack values. This, adding a fifth site, or adding a fifth frame
+extra stack values. This, adding a ninth site, or adding a fifth frame
 even at one site must each give `unsupported size` on the full table.
 
 Replace the final filler with two ten-record functions at 73,937 and
