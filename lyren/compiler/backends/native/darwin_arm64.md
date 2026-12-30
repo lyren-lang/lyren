@@ -137,6 +137,10 @@ the old address. Swap, remainder and checked loads can use `w9` without
 losing the offset. An arbitrary byte or word store or the start of a new
 segment clears both facts.
 
+For a frame increment, the offset and the amount each fit in 16 bits.
+Their sum is at most 131070. `tbz w13,#16` skips the trap exactly when
+the sum fits in the two frame bytes. A decrement still checks for borrow.
+
 Two loads in increasing order can use id 67 when the first
 offset is at most 252 and no branch enters at the second constant. The
 pair charges 72 records and needs five spare operand slots. The second
@@ -360,6 +364,7 @@ stdout and exit status separately.
 | Selector | Output | Exit | Probe |
 | --- | --- | --- | --- |
 | G | AB | 0 | Keep the offset through remainder and reload it after a byte store |
+| H | X | 1 | Move to 65535, write X and trap on the next increment |
 | I | ABC | 0 | Lt across a flush, unsigned EOF and a Jump to Zero |
 | K | BABABEE | 0 | Load a pair after a matching pair, a different pair and one store |
 | L | ABCEE | 0 | Read after a pair, a different slot, a skipped store and a matching store, then check address 12 |
