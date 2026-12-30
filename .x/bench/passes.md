@@ -440,3 +440,50 @@ Storage took fewer cycles at all eight placements. Elapsed time under
 concurrent builds varied. Two earlier runs of the same Storage objects
 gave −2.59% and +1.08%. The cycle and instruction counts provide stronger
 evidence here. Havlak showed no consistent speedup.
+
+## Fixed copies through 48 bytes
+
+On the Apple M4 Max, compare the AArch64 emitter at `5ef2f6c951` with
+[byte displacements and vector pairs](../../coda/arch/aarch64/few.lyr).
+Keep variable counts and explicit bounds checks on the general path.
+Replay the optimized [AWFY modules](awfy/README.md) and the components
+control. Only Sieve changes, from 5,924 to 5,940 object bytes.
+
+For the copy loop, start with one page. Set bytes `i = 0..255` to
+`(3*i + floor(i/17) + 157) mod 256` and seed `r = 159`. For each of
+one million iterations starting at zero, in 32-bit arithmetic,
+
+1. Set `r = 1664525*r + 1013904223` and `s = 32 + (r & 127)`.
+2. Store the low byte of the iteration number at `s`. Copy a constant
+   number of bytes from `s` to `s + gap` with `mcpy`.
+3. Add the final destination byte to a running sum. After the loop,
+   write the sum as four little-endian bytes. Check it against a
+   snapshot copy on every run.
+
+Use `wide bare lanes aarch64` for the loop. Link behind zero through
+five NOPs. After one warmup, shuffle cases and rotate and reverse
+the order of the five executables for ten rounds at each placement.
+Report median paired changes from the original over 60 pairs using
+`/usr/bin/time -lp`. Elapsed time includes startup.
+
+| Case | Gap | Instructions | Cycles | Elapsed | Original twice, cycles |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 17 | 512 | −8.45% | −4.46% | −1.08% | −0.28% |
+| 33 | 512 | −41.96% | −25.49% | −13.49% | −2.11% |
+| 40 | 512 | −42.02% | −26.11% | −12.12% | −1.56% |
+| 48 | 512 | −42.03% | −24.44% | −13.13% | −0.27% |
+| 40 | 3 | −45.04% | −15.81% | −6.75% | −2.24% |
+| 40 | −3 | −41.96% | −13.37% | −8.26% | −1.00% |
+| Sieve | | −2.86% | −0.64% | −0.50% | +0.05% |
+
+The 16 and 49 byte controls retained identical objects. Their cycles
+varied by +2.05% and −1.58%. Small cycle differences need caution.
+For context, lower the same copy loop through the LLVM dialect with
+and without MLIR canonicalization, CSE, inlining, SCCP and symbol DCE.
+Give both paths an inline `llvm.memmove` with 64-bit end checks and
+a trap, then use Clang 23.1.7 at `-O3 -mcpu=apple-m4 -ffp-contract=off`.
+At 40 bytes and gap 512 the median cycles in millions were 15.78
+originally, 11.62 for the new code, 12.13 for LLVM and 12.14 with
+MLIR passes. With gap 3 they were 16.65, 13.75, 13.82 and 13.60.
+At 49 bytes and gap 512 the general path still took 14.91 million
+cycles against 11.85 and 12.00 for the two controls.

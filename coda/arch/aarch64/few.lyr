@@ -1,13 +1,12 @@
-// A copy of a known count of up to 32 bytes goes without the routine of ranges.lyr. It
-// moves one piece of 1, 2, 4, 8 or 16 bytes, or two of the widest size below the count
-// that overlap. Both loads come before either store, so the target can overlap the
-// source.
+// A copy of a known count of up to 48 bytes goes without the routine
+// of ranges.lyr. Load the whole source before the first store so the
+// target can overlap it in either direction.
 //
-// Only a module whose accesses the system finds does this, see outside.md. The second
+// Only a module whose accesses the system finds does this, see outside.md. The last
 // piece holds the last byte, so it is stored first. If the target leaves the memory,
-// that store faults before any byte changes. A 32-byte copy at the last 32-bit address
-// can fault up to 30 bytes beyond 4 GiB. The reserve and handler of faults.lyr
-// cover every byte of both pieces, even if the system reports the last byte.
+// that store faults before any byte changes. A 48-byte copy at the last 32-bit address
+// can fault up to 46 bytes beyond 4 GiB. The reserve and handler of faults.lyr
+// cover every piece, even if the system reports the last byte.
 let env.core.bool.(true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -15,12 +14,14 @@ let env.package.arch.bank
 
 let env.package.arch.encoder
 
+let env.package.arch.packed
+
 let env.package.arch.outside
 
 let env.package.arch.access
 let env.package.arch.access.(relative)
 
-let env.package.machine.widths.(eight, four, one, sixteen, two, width)
+let env.package.machine.widths.(eight, four, one, two, width)
 
 let target := 15
 
@@ -31,44 +32,61 @@ let count  := bank.other
 // The largest count that goes without the routine.
 let {pub} few_most : bytes -> u32 :=
   | b -> match outside.found_by b with
-    | outside.the_system -> 32
+    | outside.the_system -> 48
     | outside.the_code   -> 0
 
 // Copy n bytes from the address in `source` to the one in `target`.
 let {pub} few_copy : bytes -> u32 -> u32 -> u32 :=
   | b n to -> (
-    let k    := piece n;
-    let many := width_of k;
-    let (low, high) := match k with
-      | 16 -> (29, 30)
-      | _  -> (count, source);
-    let first := encoder.add b 1 target target bank.memory to
-      |> encoder.add b 1 source source bank.memory
-      |> access.load b low many (relative (source, 0));
+    let start := encoder.add b 1 target target bank.memory to
+      |> encoder.add b 1 source source bank.memory;
+    match n with
+      | _ when n < 16 -> small b n start
+      | _             -> vectors b (n - 16) start
+  )
+
+// Load the final sixteen bytes before advancing source. At 33 to 48
+// bytes the first pair and last vector cover the whole interval. Both
+// post-indexed instructions can advance their scratch base registers.
+let vectors : bytes -> u32 -> u32 -> u32 :=
+  | b rest to -> match rest with
+    | 0 -> packed.load b 29 source 0 to |> packed.store b 29 target 0
+    | _ when rest < 17 -> packed.load b 29 source 0 to
+      |> packed.load_bytes b 30 source rest
+      |> packed.store_bytes b 30 target rest
+      |> packed.store b 29 target 0
+    | _ -> packed.load_bytes b 29 source rest to
+      |> packed.load_next b 30 31 source
+      |> packed.store_bytes b 29 target rest
+      |> packed.store_next b 30 31 target
+
+let small : bytes -> u32 -> u32 -> u32 :=
+  | b n to -> (
+    let k     := piece n;
+    let many  := width_of k;
+    let first := access.load b count many (relative (source, 0)) to;
     match n - k with
-      | 0    -> access.store b low many (relative (target, 0)) first
+      | 0    -> access.store b count many (relative (target, 0)) first
       | rest ->
         encoder.add_number b 1 source source rest first
-          |> access.load b high many (relative (source, 0))
+          |> access.load b source many (relative (source, 0))
           |> encoder.add_number b 1 target target rest
-          |> access.store b high many (relative (target, 0))
+          |> access.store b source many (relative (target, 0))
           |> encoder.sub_number b 1 target target rest
-          |> access.store b low many (relative (target, 0))
+          |> access.store b count many (relative (target, 0))
   )
 
 // The widest piece that the count holds.
 let piece : u32 -> u32 :=
   | n -> match true with
-    | _ when 15 < n -> 16
-    | _ when 7 < n  -> 8
-    | _ when 3 < n  -> 4
-    | _ when 1 < n  -> 2
-    | _             -> 1
+    | _ when 7 < n -> 8
+    | _ when 3 < n -> 4
+    | _ when 1 < n -> 2
+    | _            -> 1
 
 let width_of : u32 -> width :=
   | k -> match k with
     | 1 -> one
     | 2 -> two
     | 4 -> four
-    | 8 -> eight
-    | _ -> sixteen
+    | _ -> eight

@@ -33,9 +33,12 @@ faults once more, and the system ends the program as it would without a handler.
   and has to pay before the trap, which the handler does not know.
 - `copy`, `fill`, `send` and the calls of the system compare their ranges in every module. They
   trap before the first byte changes.
-- A `copy` of a known count up to 32 bytes is the exception. [few.lyr](few.lyr) moves it in
-  one or two pieces without the routine. It stores the piece with the last byte first, so a
-  target outside of the memory faults before any byte changes.
+- A `copy` of a known count from 1 to 48 bytes is the exception.
+  [few.lyr](few.lyr) reads the whole source before storing the piece with
+  the last byte first. If that store succeeds, the target fits. At 33
+  through 48 bytes the final vector starts at `n - 16`. The pair at
+  offset zero fits whenever this vector does. A starting address of
+  2^32 − 1 reaches at most 46 bytes beyond 4 GiB, within the reserve.
 - [outside.lyr](outside.lyr) decides this once for a module, and
   [contexts.lyr](../../system/macos/contexts.lyr) knows for each system where it keeps the
   registers of a program that a signal has stopped.
