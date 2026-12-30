@@ -315,22 +315,21 @@ use and ordinary dispatch keep that default. A tuning host can reuse the
 same module for [two passes](../../lyren/std/shader/teams.md#split-wide-rows).
 Both passes retain a full 64-lane tree.
 
-For integer `sum` and `subgroup` with n ≥ 8,192, one loop iteration
-covers 512 words. Lane i adds positions i + 64k for k from 0 through 7
-within that chunk. Check each position against the actual width and
-substitute zero for missing words. In particular, specialization can
-give the second pass just 257 partial sums even when the original row
-has 131,584 words. Wrapping u32 addition is associative and has zero
-as its identity. Native floats keep their original loop.
-[Automatic folds](#automatic-folds) and [countdowns](#countdown-batches)
-can also batch short expressions.
+Integer `sum` and `subgroup` batch 512 words from n ≥ 8,192. Each lane
+adds every 64th word. Check each load against the live width and supply
+zero for absent words. For `sum` with a final batch of 1 to 128 words,
+handle it first and omit checks in the full batches. Allow up to 384
+tail words when n ≥ 131,072 and r ≥ 2. Round the **live** width down
+to a multiple of 512 to split the loops. A second pass over 257 partials
+for n = 131,073 must read only those partials. Wrapping addition permits
+this reordering. Native floats keep their loop. See also [automatic folds](#automatic-folds)
+and [countdowns](#countdown-batches).
 
-To compare the single-pass trees, run the [split replay](../../lyren/std/shader/teams.md#split-wide-rows)
-with each compiler and compare the first duration column. On one M2 Max
-via MoltenVK, 32 alternating pairs of the old and new trees including
-transfers and completion gave medians of 2,993 and 1,087.5 µs at
-349,525 × 3. At 1,048,576 × 1 they gave 816.5 and 815 µs. The split
-schedule was still faster on this device.
+Compare the first duration column in the [split replay](../../lyren/std/shader/teams.md#split-wide-rows).
+On one M2 Max via MoltenVK, batching at 349,525 × 3 took the median
+from 2,993 to 1,087.5 µs. In a separate run, handling the tail first
+took 771 to 545 µs over 32 alternating pairs including transfers and
+completion. The split schedule remained faster on this device.
 
 ### Matrix schedules
 

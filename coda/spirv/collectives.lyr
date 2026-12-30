@@ -119,19 +119,23 @@ let scalar : bytes -> u32 -> u32 :=
         | 0    -> false
         | rest -> rest < 6 * width + 1
       | _                -> countdown_tail;
+    let sum_tail := match op = plan.reduction with
+      | true  -> short_tail b batch
+      | false -> false;
     let h := match looped with
       | false -> 0
-      | true  -> match peel with
-        | true  -> match counts with
-          | true  -> peeled b i batch
-          | false -> folded b n i batch
-        | false -> begin b n;
+      | true  -> match true with
+        | _ when sum_tail       -> batches b n start i batch
+        | _ when countdown_tail -> peeled b i batch
+        | _ when peel           -> folded b n i batch
+        | _                     -> begin b n;
     let x := match looped with
       | true  -> add b (h + 1) i
       | false -> i;
-    let valid := match peel with
-      | true  -> 0
-      | false -> less b x n;
+    let valid := match true with
+      | _ when sum_tail -> 0
+      | _ when peel     -> 0
+      | _               -> less b x n;
     let at   := add b start x;
     let item := match counts with
       | true  -> descending b n x valid batch
@@ -172,11 +176,35 @@ let scalar : bytes -> u32 -> u32 :=
   )
 
 // Unroll short integer expressions. Keep the same lane for each column
-// and guard each load against the live width, including both split passes.
+// and check partial batches against the live width in both split passes.
 let terms : bytes -> u32 :=
   | b -> match wide b with
     | true  -> 8
     | false -> 1
+
+// A long tail can cost more than keeping the checks in the loop.
+// With several wide rows, more groups can overlap the extra reads.
+let short_tail : bytes -> u32 -> bool :=
+  | b batch -> match batch with
+    | 1 -> false
+    | _ -> match plan.a b % (width * batch) with
+      | 0 -> false
+      | n when n < 2 * width + 1 -> true
+      | _ when plan.b_dim b = 1  -> false
+      | _ when plan.a b < 131072 -> false
+      | n -> n < 6 * width + 1
+
+// Start with the final short batch. Even a specialized row narrower
+// than one batch is covered. The main loop only reads complete batches.
+let batches : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n start i batch -> (
+    let stop  := common b n (lit b (0 - width * batch));
+    let h     := begin_at b n uint zero stop 22;
+    let x     := add b (h + 1) i;
+    let input := padded b 0 (add b start x) (less b x n);
+    let _     := finish b h (lit b width) (add b (h + 2) input);
+    begin_at b stop uint (h + 2) zero (h + 5)
+  )
 
 // A partial stripe costs a check on each turn. Take the lowest rest
 // counts first, then loop from n down through rest + 1 in full batches.
