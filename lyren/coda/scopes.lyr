@@ -187,13 +187,16 @@ let scope_spawn : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
     | _ when load_word f st_scope_off = 0 -> (unsupported e missing_expression at, 0)
     | _ when scope_repeats f              -> (unsupported e missing_expression at, 0)
     | _ -> (
-      let made := match future_work b arg with
-        | 0 -> turn_value b e f arg at
-        | _ -> turn_made b e f (unwrapped b arg) at;
+      let made := scope_make b e f arg at;
       match ir_goes_on e f with
         | false -> (0, 0)
         | true  -> ir_vlist_one e f (scope_add b e f made at) at
     )
+
+let scope_make : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32, u32, u32) :=
+  | b e f arg at -> match future_work b arg with
+    | 0 -> turn_value b e f arg at
+    | _ -> turn_made b e f (unwrapped b arg) at
 
 let scope_repeats : bytes -> bool :=
   | f -> (
@@ -221,8 +224,7 @@ let scope_add : bytes -> bytes -> bytes -> (u32, u32, u32, u32) -> u32 -> u32 :=
     let size := scope_size e f 0 fc (heap_type_bytes e f own at) at;
     let most := 24 + turn_result + size;
     let slot := heap_addr_at e f (fr_alloc_slot e f most 8 at) 24 at;
-    let rec  := emit_binary e f op_add (load_word f fr_fvid_off)
-      (emit_const32 e f (load_word f (scope + 4) - 8) at) at;
+    let rec  := scope_address e f at;
     let none := emit_const32 e f 0 at;
     let _    := scope_put e f slot 20 rec at;
     let _    := scope_put e f slot 16 (emit_const32 e f index at) at;
@@ -253,6 +255,13 @@ let scope_add : bytes -> bytes -> bytes -> (u32, u32, u32, u32) -> u32 -> u32 :=
     slot
   )
 
+let scope_address : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> (
+    let scope := st_scope_row (load_word f st_scope_off - 1);
+    emit_binary e f op_add (load_word f fr_fvid_off)
+      (emit_const32 e f (load_word f (scope + 4) - 8) at) at
+  )
+
 // The largest payload of a failure, or the result.
 let scope_size : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f j fc most at -> match j < fc with
@@ -280,12 +289,11 @@ let scope_queue : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 // Give turns until the task has its result, and take that.
 let scope_await : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | b e f node at -> (
-    let (vs, _) := lower_expr b e f (first_child b node) false;
+    let (slot, rec, last, place) := scope_receiver b e f (first_child b node) at;
     match true with
       | _ when opposite (ir_goes_on e f) -> (0, 0)
       | _ when opposite (st_stops f)     -> (unsupported e missing_expression at, 0)
       | _ -> (
-        let slot  := ir_vlist_at f vs;
         let head  := ir_new_block e f 0 0 at;
         let more  := ir_new_block e f 0 0 at;
         let done  := ir_new_block e f 0 0 at;
@@ -300,7 +308,44 @@ let scope_await : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
         let _     := eff_raise_error e f (load_word f st_cancel_off) 0 0 at;
         let _     := ir_enter_block f done;
         let _     := turn_become e f slot turn_gone at;
+        let _     := match rec with
+          | 0 -> 0
+          | _ -> (
+            let _ := scope_put e f last 4 (emit_const32 e f 0 at) at;
+            let _ := emit_store32 e f rec last at;
+            scope_put e f rec scope_place place at
+          );
         heap_load_value e f (coda_node_type b e node) slot turn_result at
+      )
+  )
+
+// An immediate await keeps the new task last until it is done. Save the
+// tail and the next state address after evaluating the argument. A failed
+// or cancelled wait leaves the task linked for the ordinary scope cleanup.
+let scope_receiver :
+  bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32, u32, u32) :=
+  | b e f given at -> (
+    let arg := match load_word f st_scope_off with
+      | 0 -> 0
+      | _ when scope_repeats f -> task_argument b e given word_spawn
+      | _                      -> 0;
+    match arg with
+      | 0 -> (
+        let (vs, _) := lower_expr b e f given false;
+        match ir_goes_on e f with
+          | false -> (0, 0, 0, 0)
+          | true  -> (ir_vlist_at f vs, 0, 0, 0)
+      )
+      | _ -> (
+        let made := scope_make b e f arg at;
+        match ir_goes_on e f with
+          | false -> (0, 0, 0, 0)
+          | true  -> (
+            let rec   := scope_address e f at;
+            let last  := emit_load32 e f rec at;
+            let place := scope_get e f rec scope_place at;
+            (scope_add b e f made at, rec, last, place)
+          )
       )
   )
 

@@ -18,7 +18,8 @@ let future_prepare : bytes -> bytes -> u32 :=
   | b e -> (
     let last := load_word b 20;
     let _    := future_types e elaborate_type_base (load_word e 12);
-    let _    := future_nodes b e syntax_node_base last;
+    let _    := future_adjacent b e syntax_node_base last;
+    let _    := future_nodes    b e syntax_node_base last;
     future_groups b e last syntax_node_base
   )
 
@@ -49,6 +50,63 @@ let atomic_types : bytes -> u32 -> u32 -> u32 :=
         | true  -> store_word e t (word - type_atomic + type_cell);
       atomic_types e (t + 16) last
     )
+
+// A final pair of steps "let t := ...; t.await" has the same lifetime as
+// an immediate await. Keep the tail position of a recursive call and the
+// retirement of a task before next. Check the binder, not its spelling.
+let future_adjacent : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node last -> match node < last with
+    | false -> 0
+    | true  -> (
+      let _ := match node_with b node tree_binding 0 with
+        | true  -> future_last_use b e node (next_sibling b node)
+        | false -> 0;
+      future_adjacent b e (node + 20) last
+    )
+
+let future_last_use : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e step tail -> match true with
+    | _ when tail = 0                -> 0
+    | _ when 0 < next_sibling b tail -> 0
+    | _ -> (
+      let pats := first_child b step;
+      let name := first_child b pats;
+      let made := next_sibling b pats;
+      let last := unwrapped b tail;
+      let ask  := match node_with b last tree_apply 0 with
+        | false -> last
+        | true  -> match marked_meaning e (first_child b last) with
+          | means_nothing -> match loop_word b (first_child b last) with
+            | 2 -> unwrapped b (second_child b last)
+            | _ -> 0
+          | _             -> 0;
+      match true with
+        | _ when ask = 0 -> 0
+        | _ when opposite (node_kind b ask = tree_select)         -> 0
+        | _ when opposite (word_code b (second_child b ask) = 21) -> 0
+        | _ when opposite (node_kind b name = tree_name)          -> 0
+        | _ when 0 < next_sibling b name -> 0
+        | _ when made = 0                -> 0
+        | _ when opposite (lift_is_use b e (first_child b ask)
+          (lift_meaning name) name) -> 0
+        | _ -> match true with
+          | _ when 0 < task_argument b e made word_spawn  ->
+            future_inline b e step tail ask made
+          | _ when 0 < task_argument b e made word_future ->
+            future_inline b e step tail ask made
+          | _ when future_is_group b e made -> future_inline b e step tail ask made
+          | _                               -> 0
+    )
+
+let future_inline : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e step tail ask made -> (
+    let _ := store_word b (made + 16) (second_child b ask);
+    let _ := store_word b (ask + 12) made;
+    let _ := store_word b step (tree_group + 40 * 256);
+    let _ := store_word b (step + 12) tail;
+    let _ := store_word b (step + 16) 0;
+    mark_type e step (marked_type b e tail)
+  )
 
 let future_nodes : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e node last -> match node < last with
@@ -162,7 +220,7 @@ let future_groups : bytes -> bytes -> u32 -> u32 -> u32 :=
           let _ := future_unlabel b e (group_children b node);
           match future_all b e (group_children b node) with
             | true  -> future_group b e last node
-            | false -> 0
+            | false -> future_built b e last node
         );
       future_groups b e last (node + 20)
     )
@@ -205,9 +263,46 @@ let future_plain : bytes -> bytes -> u32 -> bool :=
     let given := unwrapped b node;
     match true with
       | _ when node_kind b given = tree_name -> future_all b e (next_sibling b node)
-      | _ when future_is_group b e given     -> future_all b e (next_sibling b node)
+      | _ when future_is_group b e given     ->
+        match future_all b e (group_children b given) with
+          | true  -> future_all b e (next_sibling b node)
+          | false -> false
       | _                                    -> false
   )
+
+// Build the children now, including those whose bodies never run. Bind all
+// of them in order so a later failure sees the initialized prefix on the
+// ordinary drop stack. Only the await goes in the body of the future.
+let future_built : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e last node -> (
+    let tuple := unwrapped b (second_child b node);
+    let _     := future_group b e last node;
+    let held  := future_node b e (load_word b node) (first_child b node) 0;
+    let _     := future_place b node held;
+    let _     := mark_type e held (marked_type b e node);
+    let (steps, names) := future_bind b e (first_child b tuple) held;
+    let _ := store_word b (tuple + 12) names;
+    let _ := store_word b node tree_sequence;
+    store_word b (node + 12) steps
+  )
+
+let future_bind : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e child end -> match child with
+    | 0 -> (end, 0)
+    | _ when elaborate_failed e -> (end, 0)
+    | _ -> (
+      let ty   := marked_type b e child;
+      let name := future_node b e tree_name 0 0;
+      let _    := future_place b child name;
+      let _    := mark_type e name ty;
+      let _    := lift_means e name name;
+      let pats := future_node b e tree_patterns name child;
+      let (steps, names) := future_bind b e (next_sibling b child) end;
+      let step := future_node b e tree_binding pats steps;
+      let _    := future_place b child step;
+      let _    := store_word b (child + 16) 0;
+      (step, lift_name b e name name ty names)
+    )
 
 let future_group : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e last node -> (

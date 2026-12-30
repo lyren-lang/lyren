@@ -204,8 +204,18 @@ product element while the other children are made. A failure then cleans up the
 
 A group that nothing awaits at once is a future: [futures.lyr](futures.lyr) writes
 `join (…)` as `future ((join (…)).await)`. So a group inside a group has a state of its own,
-and one with a name begins at its `await`. Its children are each `future e`, a name or a
-group, because a call that makes one would run where the group is made.
+and one with a name begins at its `await`. If a call makes a child, bind the
+children from left to right before building the group. Only polling waits
+for the await. A failed initializer drops the previous children in reverse
+order. An unused group still makes all its children. See `future_joined`,
+`future_partial_join` and `future_unpolled_join` in
+[the future programs](../../tests/compiler/coda/next/future_programs.txt).
+
+A final `let t := future e` followed immediately by `t.await` has the
+same lifetime as `(future e).await`. Check the binding of the receiver
+before joining the steps. This preserves a tail call in `e`, including
+a recursive transition with no outstanding cleanup. A state with a
+pending addition still needs room for the state it awaits.
 
 [`defer`](../elaborate/cleanups.lyr) runs its work on the way of a cancellation too. There
 its turns do not give way, as in the evaluator, so nobody polls a child again that it
@@ -289,8 +299,17 @@ all tasks of the scope a turn. A `race` looks for one that is done and otherwise
 own ones only. So does a join whose tasks are of two scopes. The turn that ends such a round
 gives the tasks none.
 
-Refused are a `spawn` outside of the text of a scope and one in a loop of the body, whose
-place would hold two tasks.
+In a loop, `(spawn f).await` can reuse a place. After making `f`, save
+the current tail of the list and the address for the next state. The
+child stays linked during the wait, so failure and cancellation close it
+with its siblings. On success the queue has already removed the child.
+Restore the tail and the address and take the result before the next
+turn. This also applies to a final binding immediately followed by
+`next t.await`. See `future_repeated_task`, `future_repeated_failure`
+and `future_repeated_cancel`.
+
+A discarded handle can leave its task running. Refuse a repeated spawn
+without that proof of retirement, and a spawn outside the text of a scope.
 [scope_programs.txt](../../tests/compiler/coda/next/scope_programs.txt) has the turns and
 the ways out.
 
@@ -559,7 +578,7 @@ these on x86-64 Linux, so its suites say what to expect. A name in "State" is a 
 | 7 | [Links](links.md), `with (alloc r)`, `LOST` | The [requests](../.x/tests/effects/handlers/requests.lyr) agree with the evaluator. A function that puts a handler around itself has one instance | Done. Refused: `chosen_handler`, `owning_handler` |
 | 8 | [`LATER`](links.md#work-behind-k) | A recursion that asks at each level gives the value of the evaluator, and each record goes back, also after a failure | Done. Refused: `links_vec_later` |
 | 9 | [States](#states-on-one-worker), `await` | A loop with an `await` runs 10 million times in one frame. A drop at each point gives back every block | Done. A state that holds itself is refused (`task_recursion`, [#3582](https://github.com/ubugeeei-prod/lyren/issues/3582)) |
-| 10 | `join`, `race`, scopes on one worker, cancellation at `give_turn` | The timelines of [chapter 29](../.x/tests/concurrency.jsonl) without the host. A loser that was not started writes nothing | Done. Refused: a child that a call makes (`future_joined`), a `spawn` in a loop of its scope (`scope_repeated_spawn`), `task_hidden` |
+| 10 | `join`, `race`, scopes on one worker, cancellation at `give_turn` | The timelines of [chapter 29](../.x/tests/concurrency.jsonl) without the host. A loser that was not started writes nothing | Done. Refused: overlapping submissions at one site (`scope_repeated_spawn`), `task_hidden` |
 | 10b | Time limits, repetition, history and [replays](#replays) | The rest of those timelines. A run gives the same list as its replay | Done, the first three as [programs](../../tests/compiler/coda/next/time_programs.txt) in the language. |
 | 11 | Requests of the host: the clock, sockets, files and [programs](#waits-for-a-program) | A task turns beside a connection that waits. A late success is given back | Done on Linux x86-64. macOS has the clock only ([`net_on_macos`](../../tests/compiler/coda/next/net_refusals.txt), [`reads_and_runs_macos`](../../tests/compiler/coda/next/read_macos_refusals.txt)). The lookup of a name (`find_host`) is refused with `unsupported expression` |
 | 12 | Workers on supported targets | A test in which each step of the wake and sleep protocols is held up once. Every block is on one list at the end | In progress |

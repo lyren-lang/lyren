@@ -355,3 +355,174 @@ let main :=
       | false -> future (u32 2);
     with attempt (later.await)
   )
+
+=== future_joined
+// Construct both labelled children once, before the log. Poll them only at await.
+let give_turn : () -> () / async
+
+let later :=
+  | (n : u32) -> (
+    log "made ${n}";
+    future (log "run ${n}"; give_turn (); n)
+  )
+
+let main :=
+  | () -> (
+    let both := join (left := later 1, right := later 2);
+    log "ready";
+    both.await
+  )
+
+=== future_unpolled_join
+// An unused group still makes its children without polling them.
+let give_turn : () -> () / async
+
+let later :=
+  | (n : u32) -> (
+    log "made ${n}";
+    future (log "run ${n}"; give_turn (); n)
+  )
+
+let main :=
+  | () -> (
+    let _ := join (later 3, later 4);
+    log "after";
+    u32 1
+  )
+
+=== future_adjacent_race
+// The last two steps give an immediate race. Both children give a turn.
+let give_turn : () -> () / async
+
+let later :=
+  | (n : u32) -> (
+    log "made ${n}";
+    future (log "run ${n}"; give_turn (); n)
+  )
+
+let main :=
+  | () -> (
+    let both := race (later 1, later 2);
+    both.await
+  )
+
+=== future_partial_join
+// A failed third initializer drops the first two captures in reverse order.
+let token := new u32
+
+let drop : token -> () / log :=
+  | (token n) -> log "closed ${n}"
+
+let refuse : u32 -> u32 / fail u32 :=
+  | n -> fail n
+
+let main :=
+  | () -> (
+    let x      := arc.new (token 1);
+    let y      := arc.new (token 2);
+    let answer := with attempt
+      let both := (
+        join (
+          future x,
+          future y,
+          (
+            let _ := refuse 3;
+            future (u32 2)
+          ),
+        )
+      )
+      let _ := both.await
+      u32 0;
+    log "after";
+    answer
+  )
+
+=== future_recursive_tail
+// The immediately awaited local keeps the recursive call in tail position.
+let give_turn : () -> () / async
+
+let skip : u32 -> u32 / async, diverge :=
+  | 0 -> 7
+  | n -> (
+    give_turn ();
+    let again := future (skip (n - 1));
+    again.await
+  )
+
+let main :=
+  | () -> (join (future (skip 8), future (skip 3))).await
+
+=== future_repeated_task
+// Retiring each child leaves the older task and its result intact.
+let give_turn : () -> () / async
+
+let main :=
+  | () -> with scope (
+    let a := spawn (future (log "prior"; give_turn (); log "prior done"; u32 7));
+    let n := loop (u32 0) with
+      | i when i < 3 -> next (spawn (future (
+        log "start ${i}";
+        give_turn ();
+        log "end ${i}";
+        i + 1
+      ))).await
+      | i -> i;
+    let b := spawn (future (log "after"; u32 8));
+    (n, a.await, b.await)
+  )
+
+=== future_repeated_failure
+// Retire the first child, then fail in the second. Each file closes once.
+let give_turn : () -> () / async
+
+let file := new u32
+
+let drop : file -> () / log :=
+  | (file n) -> log "closed ${n}"
+
+let step : u32 -> u32 / log, async, fail u32 :=
+  | i ->
+    let f := file i
+    give_turn ()
+    match i with
+      | 1 -> fail (u32 7)
+      | _ -> i + 1
+
+let body : () -> u32 / async, diverge, fail u32, log :=
+  | () -> with scope
+    loop (u32 0) with
+      | i when i < 3 -> (
+        let child := spawn (future (step i));
+        next child.await
+      )
+      | i -> i
+
+let main :=
+  | () -> with attempt (body ())
+
+=== future_repeated_cancel
+// The scope still owns the pending child when its parent loses the race.
+let give_turn : () -> () / async
+
+let file := new u32
+
+let drop : file -> () / log :=
+  | (file n) -> log "closed ${n}"
+
+let step : u32 -> u32 / log, async :=
+  | i ->
+    let f := file i
+    log "start ${i}"
+    give_turn ()
+    give_turn ()
+    log "done ${i}"
+    i + 1
+
+let body : () -> u32 / async, diverge, log :=
+  | () -> with scope
+    loop (u32 0) with
+      | i when i < 3 -> next (spawn (future (step i))).await
+      | i -> i
+
+let main :=
+  | () -> (race (future (body ()), future (u32 7))).await
