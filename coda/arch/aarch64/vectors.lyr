@@ -162,9 +162,11 @@ let multiply_pair : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | false -> (
         let (s, at) := wides.in_register b y second next;
         match true with
-          | _ when high_only b y -> high_product b r s d at
-          | _ when high_only b x -> high_product b s r d at
-          | _                    -> product b r s d at
+          | _ when zero_words b y 0 -> cross b r s d at
+          | _ when zero_words b x 0 -> cross b s r d at
+          | _ when zero_words b y 4 -> cross b s r third at |> product b r s d false
+          | _ when zero_words b x 4 -> cross b r s third at |> product b r s d false
+          | _                       -> cross b s r third at |> product b r s d true
       )
   )
 
@@ -252,39 +254,40 @@ let corrected : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         |> each b 3 op third second d
   )
 
-// For a literal with zero low words the high words can differ.
-let high_only : bytes -> u32 -> bool :=
-  | b v -> match constants.is_vector b v with
+// Both doublewords must have zero in the selected half.
+let zero_words : bytes -> u32 -> u32 -> bool :=
+  | b v offset -> match constants.is_vector b v with
     | false -> false
     | true  -> (
-      let at := constants.definition b v;
+      let at := constants.definition b v + offset;
       match cells.load4 b (at + 2) with
         | 0 -> cells.load4 b (at + 10) = 0
         | _ -> false
     )
 
-// Swap the words of each doubleword. Multiplying [hi,lo] by [0,k]
-// at word width yields [0,lo*k], the entire wrapping product.
-let high_product : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+// Swap the words of r before multiplying. For s = [0,k], this
+// gives [0,lo*k], the entire wrapping product. With r = [k,0]
+// it gives [0,k*hi], already in position above the low product.
+let cross : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b r s d to ->
     packed.on_one b (packed.on_lanes packed.turn 2) third r to
       |> each b 2 packed.mul third s d
 
-// In each doubleword, only the low product and the low 32 bits of the
-// two cross products survive. Reverse pairs to form both cross products
-// with one MUL. Add their sum above the low product from UMULL.
-// Finish both cross products before narrowing the inputs into v30
-// and v31. A spilled result can overwrite the low product in v30.
-let product : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b r s d to ->
-    packed.on_one b (packed.on_lanes packed.turn 2) third s to
-      |> each b 2 packed.mul third r third
-      |> packed.on_one b packed.narrow_words first r
-      |> packed.on_one b packed.narrow_words second s
-      |> packed.compute b packed.pair_words third third third
-      |> packed.compute b packed.long_product first first second
-      |> packed.on_one b packed.raise_words third third
-      |> each b 3 packed.add first third d
+// Keep the original order for narrowing since r can be in v30 and
+// s in v31. Only two cross products need a pairwise sum and shift.
+let product : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b r s d both to -> (
+    let at := packed.on_one b packed.narrow_words first r to
+      |> packed.on_one b packed.narrow_words second s;
+    let sums := match both with
+      | false -> at
+      | true  -> packed.compute b packed.pair_words third third third at;
+    let low  := packed.compute b packed.long_product first first second sums;
+    let next := match both with
+      | false -> low
+      | true  -> packed.on_one b packed.raise_words third third low;
+    each b 3 packed.add first third d next
+  )
 
 // For x = a + (b << 32), x squared wraps to a*a + (a*b << 33).
 // Read both halves before reusing the input as a scratch register.

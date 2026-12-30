@@ -204,6 +204,13 @@ differ. Reverse the words within each doubleword of the other input
 with `rev64.4s`. Multiplying the resulting pair `(b, a)` by `(0, d)`
 with `mul.4s` gives exactly `(0, a*d)` modulo 2⁶⁴.
 
+If both high words are zero, reverse the literal instead. The word
+product of `(0, c)` and `(a, b)` gives `(0, b*c)`. This is the only
+cross product and it is already in the high word. Narrow the original
+operands in register order for `umull` and add its full product `a*c`.
+Either input can occupy a scratch register, so swapping operands for
+the cross product must leave the narrowing order intact.
+
 Otherwise, for each `vmul.i64` lane, split the inputs into 32-bit halves `(a, b)`
 and `(c, d)`, low first. The result modulo 2⁶⁴ is
 `a*c + ((a*d + b*c) << 32)`. Reversing the second input within each

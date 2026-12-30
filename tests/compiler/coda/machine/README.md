@@ -92,14 +92,17 @@ to exercise slot reloads and checks each half against a fixed value. The model
 executes the individual vector instructions, including in-place narrowing.
 A power of two in both lanes can occur on either side. Check shifts by 0,
 3, 32 and 63. Test the neighboring factors with a shifted add or
-subtract, including 2³² ± 1 and 2⁶³ ± 1. Changing either half of the
-second lane, repeating a smaller lane and a factor
-of 11 exercise the general product. For two shifts, test 10, 2³² − 2,
+subtract, including 2³² ± 1 and 2⁶³ ± 1. Change each half of the
+second lane independently to reject a uniform shift. A smaller splat
+and an i64 splat of 11 exercise the general product.
+For two shifts, test 10, 2³² − 2,
 2⁴⁰ + 2³², 2⁶³ + 2 and 2⁶³ − 2³¹. Include 22 to check a remaining
 odd factor of 11. The negative factors −1, −2, −2³² and −2⁶¹ exercise
 both direct and in-place negation without a shift by 64. For factors
 with zero low words, use different high words on either side of the
 multiply. Set one low word at a time to require the general product.
+Check the converse with two zero high words, including one zero lane,
+and restore each high word in turn to require both cross products.
 
 [simulate.lyr](simulate.lyr) lowers modules to [C entries](../../../../coda/arch/aarch64/README.md#object-file) and runs [requests](../../../../coda/graph/README.md#run-a-module) without fuel (C entries lack a `check` budget; e.g., `checks_swap` in [longer.coda](../graph/modules/longer.coda) branches to `trap`):
 
