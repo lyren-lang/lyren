@@ -62,6 +62,8 @@ work such as `fetch`. Pass your own `AbortSignal` to `run` to end a wait,
 even if the callback ignores cancellation. A late reply cannot restart the
 computation. A thrown exception, a rejected Promise or an abort rejects
 `run` with the original reason. Each run gets a fresh instance.
+On hosts without `AbortSignal.any`, let the caller's abort event propagate
+so the driver can interrupt a pending call and notify its callback.
 
 Without `--js` the Wasm bytes are identical. Supply functions under the
 module name `lyren:jspi`, wrapping each in `new WebAssembly.Suspending(fn)`.

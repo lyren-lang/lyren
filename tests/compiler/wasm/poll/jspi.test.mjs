@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { getEventListeners } from 'node:events'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { after, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
@@ -202,6 +203,38 @@ test('abort interrupts an uncooperative callback and discards a late reply',
       reason => reason === stop.signal.reason)
     assert.equal(calls, 1)
   })
+
+test('JSPI can finish and stop pending calls without AbortSignal.any', async t => {
+  const wasm = build('heartbeat', '--js')
+  const { run } = await import(pathToFileURL(file('heartbeat.js')))
+  const { any } = AbortSignal
+  t.after(() => { AbortSignal.any = any })
+  AbortSignal.any = undefined
+  const stop = new AbortController()
+  const options = { wasm, signal: stop.signal }
+  await assert.rejects(run(options), /Missing JSPI import next_frame/)
+  assert.equal(getEventListeners(stop.signal, 'abort').length, 0)
+  let lifetime
+  const ready = { next_frame(n, options) { lifetime = options.signal; return 0 } }
+  assert.equal(await run({ ...options, imports: ready }), 0)
+  assert.ok(lifetime.aborted)
+  assert.equal(stop.signal.aborted, false)
+  assert.equal(getEventListeners(stop.signal, 'abort').length, 0)
+
+  const reason = new Error('stop')
+  const reply = Promise.withResolvers()
+  const imports = { next_frame(n, options) {
+    lifetime = options.signal
+    lifetime.addEventListener('abort', e => e.stopImmediatePropagation())
+    queueMicrotask(() => stop.abort(reason))
+    setImmediate(() => reply.resolve(0))
+    return reply.promise
+  } }
+  const task = run({ ...options, imports })
+  await assert.rejects(Promise.race([task, reply.promise]), error => error === reason)
+  assert.equal(lifetime.reason, reason)
+  assert.equal(getEventListeners(stop.signal, 'abort').length, 0)
+})
 
 test('JSPI without caller cancellation yields without abort listeners', async t => {
   const wasm = build('heartbeat', '--js')

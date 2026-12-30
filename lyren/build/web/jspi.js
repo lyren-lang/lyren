@@ -21,12 +21,20 @@ async function runModule({ wasm, imports, signal }) {
   }
   const module = await hostModule(wasm, signal)
   const scope = new AbortController()
-  const lifetime = signal ? AbortSignal.any([signal, scope.signal]) : scope.signal
-  // Without a caller signal, only the finally block can end this lifetime.
-  // It runs after the last suspension, so no wait needs an abort listener.
-  const suspend = suspender(signal ? lifetime : undefined)
+  let lifetime = scope.signal, forwardAbort
+  if (signal) {
+    if (AbortSignal.any) lifetime = AbortSignal.any([signal, lifetime])
+    else forwardAbort = () => scope.abort(signal.reason)
+  }
+  // Only the caller can interrupt a wait. A callback can stop propagation
+  // on its own lifetime, and normal scope cleanup follows the last wait.
+  const suspend = suspender(signal)
   const bindings = Object.create(null)
   try {
+    if (forwardAbort) {
+      signal.throwIfAborted()
+      signal.addEventListener('abort', forwardAbort)
+    }
     for (const [name, tags] of signatures) {
       const call = requiredImport(imports, name, 'JSPI')
       bindings[name] = new WebAssembly.Suspending(async (...args) => {
@@ -47,6 +55,7 @@ async function runModule({ wasm, imports, signal }) {
     const result = await WebAssembly.promising(instance.exports.main)()
     return fromWasm(resultTag, result)
   } finally {
+    if (forwardAbort) signal.removeEventListener('abort', forwardAbort)
     scope.abort()
   }
 }
