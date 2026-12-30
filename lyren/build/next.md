@@ -115,6 +115,14 @@ and lengths are little-endian words. The reply contains a framed prefix
 per target in the same order. The driver already has the source and
 closing header to append, including the extra LF before a nonempty header.
 
+The [splitter](../coda/split/cut.lyr) scans referenced modules and their
+declarations backwards first, then alternates direction until a complete
+pass keeps no new declaration or import. These marks only accumulate.
+A chain can cross more than 65 passes, especially when it alternates
+between earlier and later definitions. Emission still follows source
+order within each interface. [The cut test](tests/separate_compile.lyr)
+checks the entire prefix against a hand-built dependency chain.
+
 The splitter keeps the parsed interface tables. While selecting declarations
 it records each newly occupied hash key in the unused prefix buffer. Once
 the row marks and order are final, it clears just those keys before writing

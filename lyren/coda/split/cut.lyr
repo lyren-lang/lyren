@@ -29,7 +29,7 @@ let run_cut : u32 -> u32 :=
 let ct_prepare : bytes -> bytes -> u32 -> u32 -> u32 :=
   | ibuf c tid mcnt -> (
     let _ := ct_seed_target ibuf c tid;
-    let _ := ct_fixpoint ibuf c tid mcnt 0;
+    let _ := ct_fixpoint ibuf c tid mcnt true;
     let _ := ct_topo_sort ibuf c tid mcnt;
     ct_check_nd_cycles ibuf c tid mcnt
   )
@@ -405,43 +405,52 @@ let ct_ident_end : bytes -> u32 -> u32 -> u32 :=
       | true  -> ct_ident_end b (i + 1) stop
       | false -> i
 
-// Demand-driven fixpoint: pull referenced `{pub}` decls from referenced modules,
-// private decls referenced within their own module, and needed flattened imports.
-let ct_fixpoint : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | ibuf c tid mcnt iter -> match 64 < iter with
-    | true  -> 0
-    | false -> match ct_fixpoint_pass ibuf c tid 0 mcnt false with
-      | true  -> ct_fixpoint ibuf c tid mcnt (iter + 1)
+// Every changing pass keeps at least one previously unmarked declaration
+// or import. No pass clears a mark. Stop on a stable pass, since a fixed
+// pass limit can silently omit the head of a long dependency chain.
+// Look backwards first for dependencies declared before their users.
+// Alternating direction also handles forward references in one sweep.
+let ct_fixpoint : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
+  | ibuf c tid mcnt back ->
+    match ct_fixpoint_pass ibuf c tid 0 mcnt back false with
+      | true  -> ct_fixpoint ibuf c tid mcnt (opposite back)
       | false -> 0
 
-let ct_fixpoint_pass : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> bool :=
-  | ibuf c tid m mcnt changed -> match m < mcnt with
+let ct_fixpoint_pass :
+  bytes -> bytes -> u32 -> u32 -> u32 -> bool -> bool -> bool :=
+  | ibuf c tid i mcnt back changed -> match i < mcnt with
     | false -> changed
-    | true  -> match true with
-      | _ when m = tid -> ct_fixpoint_pass ibuf c tid (m + 1) mcnt changed
-      | _ when load_word c (ct_mod_row m + 40) = 0 ->
-        ct_fixpoint_pass ibuf c tid (m + 1) mcnt changed
-      | _ -> (
-        let c1 := ct_pull_mod_decls ibuf c m mcnt changed;
-        let c2 := ct_pull_mod_imps  ibuf c m mcnt c1;
-        ct_fixpoint_pass ibuf c tid (m + 1) mcnt c2
-      )
+    | true  -> (
+      let m := match back with
+        | true  -> mcnt - 1 - i
+        | false -> i;
+      let more := match true with
+        | _ when m = tid -> changed
+        | _ when load_word c (ct_mod_row m + 40) = 0 -> changed
+        | _ -> (
+          let kept := ct_pull_mod_decls ibuf c m back changed;
+          ct_pull_mod_imps ibuf c m mcnt kept
+        );
+      ct_fixpoint_pass ibuf c tid (i + 1) mcnt back more
+    )
 
-let ct_pull_mod_decls : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
-  | ibuf c m mcnt changed -> (
+let ct_pull_mod_decls : bytes -> bytes -> u32 -> bool -> bool -> bool :=
+  | ibuf c m back changed -> (
     let mr    := ct_mod_row m;
-    let dbase := load_word c (mr + 32);
-    let dcnt  := load_word c (mr + 36);
-    ct_pull_decls_from ibuf c m dbase 0 dcnt changed
+    let base  := load_word c (mr + 32);
+    let count := load_word c (mr + 36);
+    match back with
+      | true  -> ct_pull_decls_from ibuf c m (base + count - 1) (0 - 1) count changed
+      | false -> ct_pull_decls_from ibuf c m base 1 count changed
   )
 
 let ct_pull_decls_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> bool :=
-  | ibuf c m dbase i dcnt changed -> match i < dcnt with
-    | false -> changed
-    | true  -> (
-      let dr := ct_decl_row (dbase + i);
+  | ibuf c m i step left changed -> match left with
+    | 0 -> changed
+    | _ -> (
+      let dr := ct_decl_row i;
       match load_word c (dr + 28) with
-        | 1 -> ct_pull_decls_from ibuf c m dbase (i + 1) dcnt changed
+        | 1 -> ct_pull_decls_from ibuf c m (i + step) step (left - 1) changed
         | _ -> (
           let flags  := load_word c dr;
           let is_pub := flags % 2 = 1;
@@ -451,12 +460,12 @@ let ct_pull_decls_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> b
             | true  -> ct_any_bname_gused ibuf c bbase 0 bcnt
             | false -> ct_any_bname_mused ibuf c m bbase 0 bcnt;
           match want with
-            | false -> ct_pull_decls_from ibuf c m dbase (i + 1) dcnt changed
+            | false -> ct_pull_decls_from ibuf c m (i + step) step (left - 1) changed
             | true  -> (
               let _ := store_word c (dr + 28) 1;
               let _ := ct_add_decl_refs ibuf c m (load_word c (dr + 12)) 0
                 (load_word c (dr + 16));
-              ct_pull_decls_from ibuf c m dbase (i + 1) dcnt true
+              ct_pull_decls_from ibuf c m (i + step) step (left - 1) true
             )
         )
     )
