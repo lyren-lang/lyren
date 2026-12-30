@@ -1,0 +1,125 @@
+// What a child of join or race takes along, see turns.lyr. A name that the child uses up
+// moves into it, and the checker lets nobody use it later. A name that it only lends stays
+// with who made the child, which has no form here yet.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let turn_owner_limit := 128
+
+// Make the function of a child, and note it if it takes an owner along.
+let turn_register : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f lam at -> (
+    let _   := link_let_own f true;
+    let tag := cl_register_lambda_ex b e f lam true at;
+    let _   := link_let_own f false;
+    match elaborate_failed e with
+      | true  -> 0
+      | false -> (
+        let row  := cl_entry_row tag;
+        let cs   := load_half f (row + 16);
+        let cc   := load_half f (row + 18);
+        let body := clause_body b (only_clause b lam);
+        let _    := match true with
+          | _ when turn_owns f tag -> 0
+          | _ when turn_checks b e f body (cl_cap_row cs) cc at -> (
+            let next := st_next e f st_owner_off turn_owner_limit;
+            store_word f (st_owner_rows + 4 * next) tag
+          )
+          | _                                                   -> 0;
+        tag
+      )
+  )
+
+// Whether a function takes an owner along.
+let turn_owns : bytes -> u32 -> bool :=
+  | f tag -> turn_owns_from f tag (load_word f st_owner_off)
+
+let turn_owns_from : bytes -> u32 -> u32 -> bool :=
+  | f tag k -> match k with
+    | 0 -> false
+    | _ -> match load_word f (st_owner_rows + 4 * (k - 1)) = tag with
+      | true  -> true
+      | false -> turn_owns_from f tag (k - 1)
+
+// Whether one of the captures owns. Each one that does has to be used up.
+let turn_checks : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e f body row left at -> match left with
+    | 0 -> false
+    | _ -> match dr_type_owns e f (load_word f (row + 4)) at with
+      | false -> turn_checks b e f body (row + 8) (left - 1) at
+      | true  -> (
+        let _ := match turn_takes b e body (known_binder f (load_word f row)) true with
+          | true  -> 0
+          | false -> unsupported e missing_type_form at;
+        let _ := turn_checks b e f body (row + 8) (left - 1) at;
+        true
+      )
+
+// Whether a node uses the name up. `whole` says whether its value goes on as it is.
+let turn_takes : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
+  | b e node binder whole -> match node_kind b node with
+    | 1 when whole -> dr_ast_mentions b e node binder 0
+    | 1            -> false
+    | 7  -> (
+      let head := first_child b node;
+      turn_takes_input b e (next_sibling b head) (coda_node_type b e head) binder
+    )
+    | 6  -> turn_takes_one b e (first_child b node) binder false
+    | 12 -> turn_takes b e (clause_body b (only_clause b node)) binder true
+    | 22 -> turn_takes_one b e (first_child b node) binder true
+    | 26 -> turn_takes_one b e (first_child b node) binder false
+    | 27 -> turn_takes_one b e (first_child b node) binder false
+    | 30 -> turn_takes_one b e (first_child b node) binder false
+    | _  -> turn_takes_one b e (first_child b node) binder whole
+
+let turn_takes_one : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
+  | b e node binder whole -> match node with
+    | 0 -> false
+    | _ -> match turn_takes b e node binder whole with
+      | true  -> true
+      | false -> turn_takes_one b e (next_sibling b node) binder whole
+
+// An input that is no loan takes what it is given.
+let turn_takes_input : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e arg ty binder -> match arg with
+    | 0 -> false
+    | _ -> (
+      let arrow := resolve e ty;
+      let known := type_kind e arrow = type_arrow;
+      let whole := match known with
+        | false -> false
+        | true  ->
+          1 < type_kind e (resolve e (type_first e arrow)) - type_ref;
+      match turn_takes b e arg binder whole with
+        | true -> true
+        | false -> turn_takes_input b e (next_sibling b arg) (type_second e arrow) binder
+    )
+
+// The children have these owners now.
+let turn_give : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f row left at -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := match turn_owner_of f row with
+        | 0   -> 0
+        | own -> link_give_captures e f (load_half f (own + 16))
+          (load_half f (own + 18)) at;
+      turn_give e f (row + 28) (left - 1) at
+    )
+
+// The entry of a child that owns, or 0.
+let turn_owner_of : bytes -> u32 -> u32 :=
+  | f row -> (
+    let tag := load_word f row - cl_fn_base;
+    match turn_owns f tag with
+      | true  -> cl_entry_row tag
+      | false -> 0
+  )
+
+// A child that never began gives up what it has.
+let turn_forget : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f row at -> match turn_owner_of f row with
+    | 0   -> 0
+    | own -> link_drop_captures e f (load_half f (own + 16)) (load_half f (own + 18))
+      (load_word f (row + 4)) 4

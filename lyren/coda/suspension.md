@@ -188,11 +188,15 @@ result. Each turn polls the children that are not done in the order of the produ
 the function gives its own turn, so one round of a group is one turn of who waits for it.
 What is left of the children after a failure, a result of `race` or a cancellation goes in
 their order: one that waits is cancelled, the result of one that is done is dropped, and one
-that never began owns nothing.
+that never began drops what it took along.
+
+[turn_owners.lyr](turn_owners.lyr) finds what a child takes along: an owner that it uses up.
+Its function owns that capture, and whoever makes the group stops owning it when all
+children are made.
 
 [`defer`](../elaborate/cleanups.lyr) runs its work on the way of a cancellation too.
 [task_programs.txt](../../tests/compiler/coda/next/task_programs.txt) compares the order of
-turns, drops and cleanups with the evaluator. Refused are a child that owns what it names,
+turns, drops and cleanups with the evaluator. Refused are a child that is lent an owner,
 a group that is not awaited where it stands, a group in a group, and work of a `defer` that
 gives turns or can fail.
 

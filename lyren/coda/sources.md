@@ -141,7 +141,8 @@ stands [main.lyr](main.lyr) for `next_coda` or [finish.lyr](finish.lyr) for `cod
     [stop_code.lyr](stop_code.lyr) writes the parts and the second polls,
     [stop_sizes.lyr](stop_sizes.lyr) the sizes of the states, and
     [stop_calls.lyr](stop_calls.lyr) the calls of function values and the work of `defer`.
-    [turns.lyr](turns.lyr) polls the children of `join` and `race`.
+    [turns.lyr](turns.lyr) polls the children of `join` and `race`, and
+    [turn_owners.lyr](turn_owners.lyr) finds the owners that they take along.
 16. [strings.lyr](strings.lyr) lowers plain and interpolated string literals (via
     [text.lyr](../syntax/text.lyr) and [fragments.lyr](../syntax/fragments.lyr)),
     dynamic `log`, string equality/ordering, and
