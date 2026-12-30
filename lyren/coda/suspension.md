@@ -219,8 +219,11 @@ other in the order of the spawns.
 - Of two scopes in one function the inner one gives the turns, unless the body awaits a task
   of the other one.
 
-Refused are a task whose result owns, a `spawn` outside of the text of a scope or of a future
-with a name, and a task in a `join` or `race`.
+A task is the address of its place, and whoever has it owns the result. If the task is dropped
+before it is through, a mark tells its scope to drop the result then.
+
+Refused are a `spawn` outside of the text of a scope or of a future with a name, and a task
+in a `join` or `race`.
 [scope_programs.txt](../../tests/compiler/coda/next/scope_programs.txt) has the turns and
 the ways out.
 
