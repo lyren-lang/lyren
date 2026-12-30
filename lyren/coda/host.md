@@ -20,9 +20,10 @@ the calls is that of the source, because no pass of Coda moves or drops a call o
 a `write` or a `send`.
 
 The host stands behind `main` alone. In Library and World mode a row with `io` stays
-`unsupported effects`, as does one with `process` or an operation of the program in
-every mode. `net` needs a program for [Linux](suspension.md#waits-for-a-connection) or a
-[component with sockets](command.md#connections).
+`unsupported effects`, as does one with an operation of the program in every mode. `net`
+needs a program for [Linux](suspension.md#waits-for-a-connection) or a [component with
+sockets](command.md#connections), and `process` one for
+[Linux](suspension.md#waits-for-a-program).
 `fs.read`, `fs.write`, `pour_input`, `clock` and `random` need a
 [command](files.md), or a request that [names the
 system](files.md#a-program-for-a-processor). Any other operation with `io` is an

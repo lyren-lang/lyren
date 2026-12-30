@@ -1,0 +1,122 @@
+// How a program for Linux waits for another one, see "Waits for a program" in suspension.md.
+// The parts that start one and take its answer are in programs_rt.lyr.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// `run_program count text` and `run_command how count text`. The one that names async lets
+// the other tasks go on until the program has ended.
+let lower_run : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f code arg at -> match native_on_linux f with
+    | false -> (unsupported e missing_expression at, 0)
+    | true  -> match replay_mode f with
+      | 0 -> match asked_operation code with
+        | op_run_program  ->
+          lower_run_words b e f (emit_const32 e f 0 at) arg (false, false) at
+        | op_pass_command -> lower_run_command b e f arg true  at
+        | _               -> lower_run_command b e f arg false at
+      | _ -> (unsupported e missing_effect_set at, 0)
+
+let lower_run_command :
+  bytes -> bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
+  | b e f arg waits at -> (
+    let how := lower_scalar b e f arg at;
+    lower_run_words b e f how (next_sibling b arg) (true, waits) at
+  )
+
+let lower_run_words :
+  bytes -> bytes -> bytes -> u32 -> u32 -> (bool, bool) -> u32 -> (u32, u32) :=
+  | b e f how arg (tells, waits) at -> (
+    let count := lower_scalar b e f arg at;
+    let words := lower_scalar b e f (next_sibling b arg) at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let _     := store_word f fr_files_off 1;
+        let _     := text_take_room f at;
+        let vl    := ir_vlist_push e f how   at;
+        let _     := ir_vlist_push e f count at;
+        let _     := ir_vlist_push e f words at;
+        let child := emit_rt_call_n e f rt_run_start vl 3 1 at;
+        let lost  := ir_new_block e f 0 0 at;
+        let good  := ir_new_block e f 0 0 at;
+        let last  := ir_new_i32_block e f 3;
+        let _     := host_when e f (file_below_zero e f child) lost good;
+        let _     := ir_enter_block f lost;
+        let zero  := emit_const32 e f 0 at;
+        let fault := command_pair e f zero zero;
+        let _     := ir_vlist_push e f (file_minus e f child) at;
+        let _     := ir_end_jump f last fault 3;
+        let _     := ir_enter_block f good;
+        let life  := net_word e f run_life_at;
+        let file  := net_word e f run_source_at;
+        let _     := match waits with
+          | false -> 0
+          | true  -> run_waits e f how (child, life, file) at;
+        let pair   := command_pair e f child life;
+        let status := emit_rt_call_n e f rt_run_status pair 2 1 at;
+        let text   := match tells with
+          | false -> zero
+          | true  ->
+            emit_rt_call_n e f rt_run_text (ir_vlist_push e f file at) 1 1 at;
+        let wrong := host_either e f (file_below_zero e f text)
+          (file_minus e f text) zero;
+        let why := host_either e f (file_below_zero e f status)
+          (file_minus e f status) wrong;
+        let all   := command_pair e f status text;
+        let _     := ir_vlist_push e f why at;
+        let _     := ir_end_jump f last all 3;
+        let _     := ir_enter_block     f last;
+        let told  := ir_blk_args_vstart f last;
+        let fine  := emit_binary e f op_eq (told + 2) (emit_const32 e f 0 at) at;
+        let out   := ir_vlist_push e f fine at;
+        let _     := ir_vlist_push e f told at;
+        let shown := match tells with
+          | false -> 0
+          | true  -> (
+            let _ := ir_vlist_push e f (told + 1) at;
+            1
+          );
+        let _ := ir_vlist_push e f (told + 2) at;
+        (out, 3 + shown)
+      )
+  )
+
+// Ask whether the pipe has ended, and give turns until it has. If the task is given up
+// first, so is the program.
+let run_waits : bytes -> bytes -> u32 -> (u32, u32, u32) -> u32 -> u32 :=
+  | e f how (child, life, file) at -> (
+    let ask  := ir_new_block e f 0 0 at;
+    let wait := ir_new_block e f 0 0 at;
+    let done := ir_new_block e f 0 0 at;
+    let _    := ir_end_jump f ask 0 0;
+    let _    := ir_enter_block f ask;
+    let row  := emit_const32 e f run_why_at at;
+    let _    := net_row e f row life net_reads at;
+    let none := emit_const64 e f 0 0 at;
+    let came := net_sleep e f row (emit_const32 e f 8 at) none at;
+    let some := emit_binary e f op_lt_s (emit_const32 e f 0 at) came at;
+    let _    := host_when e f some done wait;
+    let _    := ir_enter_block f wait;
+    let _    := net_waits e f life net_reads ask at;
+    let _    := match st_stops f with
+      | false -> 0
+      | true  -> (
+        let vl := command_pair e f child life;
+        let _  := ir_vlist_push e f file at;
+        let _  := ir_vlist_push e f how  at;
+        emit_rt_call_n e f rt_run_stop vl 4 1 at
+      );
+    let _ := net_canceled e f at;
+    ir_enter_block f done
+  )
+
+// Whether an operation takes a variable or starts a program, from the words of
+// host_words.lyr.
+let runs_word : u32 -> bool :=
+  | code -> match code with
+    | 194 -> true
+    | 206 -> true
+    | 226 -> true
+    | 236 -> true
+    | _   -> false

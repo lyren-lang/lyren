@@ -1,0 +1,186 @@
+=== run_answers
+//? 0
+//> value ((3, "a b\n"), (9, ""), (137, ""), (0, ""), (102, ""))
+// The number of a signal comes behind 128, and a path without a program is an error.
+let run_command : u32 -> u32 -> ref string -> result (u32, string) u32 / process
+
+let run_program : u32 -> ref string -> result u32 u32 / process
+
+let run : u32 -> u32 -> string -> (u32, string) / process :=
+  | how count words -> match run_command how count words with
+    | ok (code, output) -> (code, output)
+    | err why           -> (100 + why, "")
+
+let sh : string -> (u32, string) / alloc, fail oom, process :=
+  | text -> run 2 3 "/bin/sh\u{0}-c\u{0}${text}\u{0}"
+
+let main :=
+  | () -> (
+    let alone := match run_program 3 "/bin/sh\u{0}-c\u{0}exit 9\u{0}" with
+      | ok code -> (code, "")
+      | err _   -> (0, "none");
+    (
+      sh "echo a b; exit 3",
+      alone,
+      sh "kill -9 $$",
+      run 2 1 "/bin/sh\u{0}",
+      run 2 1 "/bin/absent\u{0}",
+    )
+  )
+
+=== run_words
+//? 0
+//> value (22, 22, 22, 22, 22, 22, 22, 7, 2)
+// Words that do not fit are refused before anything starts, and a word may be empty.
+let run_command : u32 -> u32 -> ref string -> result (u32, string) u32 / async, process
+
+let run : u32 -> u32 -> ref string -> u32 / async, process :=
+  | how count words -> match run_command how count words with
+    | ok (code, _) -> 100 + code
+    | err why      -> why
+
+let main :=
+  | () -> (
+    run 0 0 "",
+    run 0 2 "/bin/sh\u{0}",
+    run 0 1 "/bin/sh\u{0}x",
+    run 12 1 "1\u{0}a/bin/sh\u{0}",
+    run 18 1 "/dev/null\u{0}/bin/sh\u{0}",
+    run 4 1 "99\u{0}/bin/sh\u{0}",
+    run 256 1 "/bin/sh\u{0}",
+    run 0 40000 "/bin/sh\u{0}",
+    run 8 1 "/absent/file\u{0}/bin/sh\u{0}",
+  )
+
+=== run_feeds
+//? 0
+//> value ("0 given", "0 ", "0 2 1", "84 ", "0 none")
+// The input and the output can be files, and the environment is only passed if asked for.
+let run_command : u32 -> u32 -> ref string -> result (u32, string) u32 / async, process
+
+let run : u32 -> u32 -> ref string -> string / alloc, async, fail oom, process :=
+  | how count words -> match run_command how count words with
+    | ok (code, output) -> "${code} ${output}"
+    | err why           -> "${why} "
+
+let sh : u32 -> ref string -> string / alloc, async, fail oom, process :=
+  | how text -> run how 4 "/bin/sh\u{0}-c\u{0}${text}\u{0}two words\u{0}"
+
+let main :=
+  | () -> (
+    run 7 3 "5\u{0}given/bin/sh\u{0}-c\u{0}exec cat\u{0}",
+    run 11 3 "/dev/null\u{0}/bin/sh\u{0}-c\u{0}exec cat\u{0}",
+    sh 2 "set -- $0; printf '%s %s' $# $(echo 1)",
+    sh 2 "printf '\\377'",
+    sh 2 "printf ${"$"}{HOME-none}",
+  )
+
+=== run_turns
+//? 0
+//> second
+//> first
+//> value (7, 5, 41)
+// Both programs run at once: the first one waits for the second. The third task counts
+// meanwhile, and none of them holds up another one.
+let run_command : u32 -> u32 -> ref string -> result (u32, string) u32 / async, process
+
+let pass_time : u32 -> u32 -> () / async
+
+let sh : string -> u32 / alloc, async, fail oom, log, process :=
+  | text -> match run_command 3 3 "/bin/sh\u{0}-c\u{0}${text}\u{0}" with
+    | ok (code, output) ->
+      log output
+      code
+    | err why -> 100 + why
+
+let count : u32 -> u32 -> u32 / async, diverge :=
+  | 0 n    -> n
+  | left n ->
+    pass_time 0 1000000
+    count (left - 1) (n + 1)
+
+let main :=
+  | () -> (
+    let slow := future (sh "sleep 0.3; printf first; exit 7");
+    let fast := future (sh "printf second; exit 5");
+    let both := future ((join (slow, fast)).await);
+    let ((a, b), n) := (join (both, future (count 40 1))).await;
+    (a, b, n)
+  )
+
+=== run_killed
+//? 0
+//> value (4, 0)
+// The program of a task that is given up ends at once if its command says so, and it would
+// write a line otherwise.
+let run_command : u32 -> u32 -> ref string -> result (u32, string) u32 / async, process
+
+let pass_time : u32 -> u32 -> () / async
+
+let slow : () -> u32 / async, process :=
+  | () ->
+    let text := "sleep 0.3; echo late"
+    match run_command 33 3 "/bin/sh\u{0}-c\u{0}${text}\u{0}" with
+      | ok (code, _) -> code
+      | err why      -> why
+
+let soon : () -> u32 / async :=
+  | () ->
+    pass_time 0 50000000
+    4
+
+let main :=
+  | () -> (
+    let n := (race (future (slow ()), future (soon ()))).await;
+    match run_command 3 3 "/bin/sh\u{0}-c\u{0}exec sleep 0.6\u{0}" with
+      | ok (code, _) -> (n, code)
+      | err why      -> (n, why)
+  )
+
+=== run_joined
+//? 0
+//> value (0, 0, "B\nABC\n", 0, "")
+// The output of one program is the input of the next one. Without one before it, the
+// input is empty.
+let run_command : u32 -> u32 -> ref string -> result (u32, string) u32 / async, process
+
+let run : u32 -> string -> (u32, string) / alloc, async, fail oom, process :=
+  | how text -> match run_command how 3 "/bin/sh\u{0}-c\u{0}${text}\u{0}" with
+    | ok (code, output) -> (code, output)
+    | err why           -> (100 + why, "")
+
+let main :=
+  | () -> (
+    let one  := future (run 97 "echo abc; echo b");
+    let two  := future (run 225 "exec tr a-c A-C");
+    let end  := future (run 163 "exec sort -r");
+    let rest := future ((join (two, end)).await);
+    let ((a, _), ((b, _), (_, text))) := (join (one, rest)).await;
+    let (c, bare) := run 131 "exec cat";
+    (a, b, text, c, bare)
+  )
+
+=== run_reads
+//? 0
+//> value (true, 22, 2)
+// The operations on files that name async run in their turn.
+let take_text : ref string -> result string u32 / async, fs.read
+
+let pour_file : ref string -> mut (vec u8) -> result u32 u32 / async, alloc, fs.read, state
+
+let length : ref string -> u32 / alloc, async, fs.read, state :=
+  | path -> (
+    let data := mut (vec.empty ());
+    match pour_file path data with
+      | ok n  -> n
+      | err n -> n
+  )
+
+let main :=
+  | () -> (
+    let text := match take_text "/proc/self/comm" with
+      | ok name -> 1 < str.len (string.view name)
+      | err _   -> false;
+    let (a, b) := (join (future (length "/a\u{0}b"), future (length "/absent"))).await;
+    (text, a, b)
+  )
