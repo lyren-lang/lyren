@@ -157,6 +157,10 @@ in its second suite, for which [vectors.lyr](vectors.lyr) sets `only_vectors`:
   place where an operation on vectors can read one, also on both sides, and `most` has more
   of them than x86-64 keeps [behind a function](../../../../coda/arch/x64/README.md#large-literals).
 
+[reversed_groups](../graph/modules/reversed_groups.coda) checks byte and halfword
+reversals within words and a four-word reversal. Changing the last index to read
+the other input must change only the last output byte.
+
 Every target runs [features.txt](../graph/runs.md), whose functions
 [need AVX2](../../../../coda/graph/features.md) behind a test. `asks` says whether the
 programs of a target ask their processor. Then `/proc/cpuinfo` says which way they have to

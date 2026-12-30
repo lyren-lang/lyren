@@ -90,7 +90,7 @@ requires the product on the right. Both operations need the same width.
 | `vselect` | `bsl`/`bit`/`bif` overwriting a dead operand, or copy mask + `bsl` |
 | Variable shift | `dup` shift count (negated for right shifts) + `ushl`/`sshl` |
 | `vbits` | `ushr`, up to 3 `usra` reductions per half, and sum |
-| `shuffle` | `zip`/`uzp`/`trn`/`ext`/`rev64`/`dup` if matching; else 4-byte lane moves from dominant source; else `tbl` ([shuffles.lyr](shuffles.lyr)) |
+| `shuffle` | `zip`/`uzp`/`trn`/`ext`/`rev16`/`rev32`/`rev64`/`dup` or `rev64` + `ext` for four reversed words; else 4-byte lane moves from dominant source; else `tbl` ([shuffles.lyr](shuffles.lyr)) |
 
 For each `vmul.i64` lane, split the inputs into 32-bit halves `(a, b)`
 and `(c, d)`, low first. The result modulo 2⁶⁴ is
