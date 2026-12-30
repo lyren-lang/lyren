@@ -167,9 +167,7 @@ let folder_piece := 65536
 let folders_emit_copy : bytes -> bytes -> bytes -> bytes -> u32 :=
   | b e o f -> (
     let from := ir_begin_words e f 2 1;
-    let _    := match in_component f with
-      | true  -> 0
-      | false -> folder_check_copy e f from;
+    let _    := folder_check_copy e f from;
     let file := file_opened e f from way_to_read false;
     let last := ir_new_i32_block e f 1;
     let good := ir_new_block e f 0 0 0;
@@ -211,7 +209,8 @@ let folders_emit_copy : bytes -> bytes -> bytes -> bytes -> u32 :=
     file_print b e o f rt_copy_file
   )
 
-// Preview 1 gives the device and file number before the kind in a filestat.
+// Preview 1 gives the device and file number in a filestat. Components
+// have a separate call for the two halves of the metadata hash.
 // Follow both links before opening the target. Two zero words tell us nothing.
 // A directory must still get the usual error from opening it.
 let folder_check_copy : bytes -> bytes -> u32 -> u32 :=
@@ -219,22 +218,52 @@ let folder_check_copy : bytes -> bytes -> u32 -> u32 :=
     let follow := emit_const32 e f 1 0;
     let why    := file_look e f from follow 0;
     let _      := native_leave e f why why;
-    let disk   := emit_const32 e f file_record 0;
-    let node   := emit_const32 e f (file_record + 8) 0;
+    let (record, at, regular) := match in_component f with
+      | false -> (file_record, file_record + 16, 4)
+      | true  -> (file_answer + 8, file_answer + 8, 5);
+    let kind  := emit_load8 e f (emit_const32 e f at 0) 0;
+    let plain := emit_binary e f op_eq kind (emit_const32 e f regular 0) 0;
+    let look  := ir_new_block e f 0 0 0;
+    let next  := ir_new_block e f 0 0 0;
+    let _     := host_when e f plain look next;
+    let _     := ir_enter_block f look;
+    let _     := match in_component f with
+      | false -> 0
+      | true  -> (
+        let error := component_identity e f from follow;
+        native_leave e f error error
+      );
+    let disk   := emit_const32 e f record 0;
+    let node   := emit_const32 e f (record + 8) 0;
     let first  := emit_load64 e f disk 0;
     let second := emit_load64 e f node 0;
     let pair   := emit_binary e f op_or first second 0;
     let known  := emit_binary e f op_ne pair (emit_const64 e f 0 0 0) 0;
-    let kind   := emit_load8 e f (emit_const32 e f (file_record + 16) 0) 0;
-    let plain  := emit_binary e f op_eq kind (emit_const32 e f 4 0) 0;
-    let check  := emit_binary e f op_and known plain 0;
-    let lost   := file_look e f (from + 1) follow 0;
-    let there  := emit_binary e f op_eq lost   (emit_const32 e f 0    0) 0;
-    let near   := emit_binary e f op_eq first  (emit_load64  e f disk 0) 0;
-    let alike  := emit_binary e f op_eq second (emit_load64  e f node 0) 0;
-    let both   := emit_binary e f op_and near alike 0;
-    let same   := emit_binary e f op_and both (emit_binary e f op_and check there 0) 0;
-    native_leave e f same (emit_const32 e f 22 0)
+    let lost   := match in_component f with
+      | false -> file_look e f (from + 1) follow 0
+      | true  -> component_identity e f (from + 1) follow;
+    let there := emit_binary e f op_eq lost   (emit_const32 e f 0    0) 0;
+    let near  := emit_binary e f op_eq first  (emit_load64  e f disk 0) 0;
+    let alike := emit_binary e f op_eq second (emit_load64  e f node 0) 0;
+    let both  := emit_binary e f op_and near alike 0;
+    let same  := emit_binary e f op_and both (emit_binary e f op_and known there 0) 0;
+    let _     := native_leave e f same (emit_const32 e f 22 0);
+    let _     := ir_end_jump f next 0 0;
+    ir_enter_block f next
+  )
+
+// Both versions return the hash at byte 8 of the answer, low half first.
+let component_identity : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f path follow -> (
+    let place  := file_push_place e f path 0;
+    let folder := ir_vlist_at f place;
+    let _      := component_guard e f folder folder false;
+    let vl     := ir_vlist_push e f folder 0;
+    let _      := ir_vlist_push e f follow 0;
+    let _      := ir_vlist_push_range e f (place + 1) 2 0;
+    let _      := ir_vlist_push e f (emit_const32 e f file_answer 0) 0;
+    let _      := emit_rt_call_n e f more_identity vl 5 0 0;
+    component_told e f 8
   )
 
 // rt_drop_tree(path) -> i32: remove a folder and all that is in it.

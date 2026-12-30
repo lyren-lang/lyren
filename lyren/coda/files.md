@@ -73,8 +73,10 @@ through a link, so nothing behind a link is touched. A folder that is not empty 
 read again, 64 times at most. Before a regular file is copied, `stat` tells the device and the
 number of the file at both paths. If they are the same, the answer is 22 and nothing is opened,
 since that would empty the file. A command of Preview 1 also checks both 64-bit numbers from
-`path_filestat_get` after following links. A pair of zeros gives no identity. Components
-do not check for this yet.
+`path_filestat_get` after following links. A component asks for `metadata-hash-at` on
+each path instead. Both calls follow the links. Equal halves of the hash identify the
+same file for this check. A pair of zeros gives no identity. As on the host, the two
+paths can change before the copy opens them.
 
 [native_figures.lyr](native_figures.lyr) reads `CLOCK_MONOTONIC`, and random bytes come from
 `/dev/urandom`, which is opened for each request for them, as in the generator's program. A

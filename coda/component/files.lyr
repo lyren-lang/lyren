@@ -48,6 +48,7 @@ let {pub} name : u32 -> bytes :=
     | 7  -> "[method]descriptor.stat-at"
     | 8  -> "[method]descriptor.readlink-at"
     | 9  -> "[method]descriptor.read-directory"
+    | 16 -> "[method]descriptor.metadata-hash-at"
     | 10 -> "[method]descriptor.read-via-stream"
     | 11 -> "[method]descriptor.write-via-stream"
     | _  -> "[method]descriptor.append-via-stream"
@@ -64,6 +65,7 @@ let {pub} inputs : u32 -> bytes :=
     | 7  -> "self=B,path-flags=F,path=S"
     | 8  -> "self=B,path=S"
     | 9  -> "self=B"
+    | 16 -> "self=B,path-flags=F,path=S"
     | 10 -> "self=B,offset=N"
     | 11 -> "self=B,data=U,offset=N"
     | _  -> "self=B,data=U"
@@ -74,6 +76,7 @@ let {pub} result : u32 -> bytes :=
     | 7  -> "T"
     | 8  -> "L"
     | 9  -> "Q"
+    | 16 -> "9"
     | 10 -> "P"
     | 11 -> "W"
     | 12 -> "W"
@@ -81,19 +84,21 @@ let {pub} result : u32 -> bytes :=
 
 // Those that give a stream or a future are done at once, and the others may wait.
 let sign : u32 -> u32 :=
-  | k -> match k < 9 with
-    | true  -> 67
-    | false -> 64
+  | k -> match k with
+    | 16           -> 67
+    | _ when k < 9 -> 67
+    | _            -> 64
 
 // 1 if the component needs a method and else 0.
 let needs : bytes -> u32 -> u32 :=
   | b k -> match k with
-    | 12 -> file_calls.calls b file_calls.writing
-    | _  -> file_calls.calls b k
+    | 12                -> file_calls.calls b file_calls.writing
+    | _ when k - 13 < 3 -> 0
+    | _                 -> file_calls.calls b k
 
 let count_needs : bytes -> u32 -> u32 :=
   | b k -> match k with
-    | 13 -> 0
+    | 17 -> 0
     | _  -> needs b k + count_needs b (k + 1)
 
 // Ask for the interfaces. Return their instances and three types of the first one: the
@@ -138,7 +143,7 @@ let maybe_wanted : bytes -> u32 -> bytes -> u32 -> u32 :=
 
 let all_methods : bytes -> u32 -> u32 -> u32 :=
   | b k at -> match k with
-    | 13 -> at
+    | 17 -> at
     | _  -> method b k (needs b k) at |> all_methods b (k + 1)
 
 let method : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -163,6 +168,12 @@ let {pub} folders_of : bytes -> u32 -> u32 :=
 // up to 15 are the numbers of file_calls.lyr, and those behind them have a letter for the
 // modules. None of them is the first core function of the component, so 0 is none.
 let private := 16
+
+// Slots 16 through 27 belong to the stream adapters. The extra method follows them.
+let {pub} public_slot : u32 -> u32 :=
+  | k -> match k with
+    | 16 -> 28
+    | _  -> k
 
 let letters : bytes := "ovprqnwctlgd"
 
@@ -218,7 +229,7 @@ let {pub} connect :
 
 let method_names : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b types k at -> match k with
-    | 13 -> at
+    | 17 -> at
     | _  ->
       wasi.maybe_function b (needs b k) types (name k) at
         |> method_names b types (k + 1)
@@ -243,13 +254,13 @@ let own_types : bytes -> u32 -> u32 -> u32 :=
 // F is the next function of the component.
 let lower_methods : bytes -> u32 -> u32 -> (u32, u32) -> u32 -> u32 :=
   | b k f rooms at -> match k with
-    | 13 -> at
+    | 17 -> at
     | _  -> match needs b k with
       | 0 -> lower_methods b (k + 1) f rooms at
       | _ -> (
-        let slot := match k < read_stream with
-          | true  -> k
-          | false -> k - read_stream + private;
+        let slot := match k with
+          | _ when k - read_stream < 3 -> k - read_stream + private
+          | _                          -> public_slot k;
         lowered b f rooms at |> into b slot |> lower_methods b (k + 1) (f + 1) rooms
       )
 
@@ -393,7 +404,8 @@ let {pub} named : bytes -> u32 -> u32 :=
 
 let named_from : bytes -> u32 -> u32 -> u32 :=
   | b k at -> match k with
-    | 16 -> at
+    | 17 -> at
     | _ when file_calls.calls b k = 0 -> named_from b (k + 1) at
     | _ ->
-      named_slot b (file_calls.letter k) (number_in b k) at |> named_from b (k + 1)
+      named_slot b (file_calls.letter k) (number_in b (public_slot k)) at
+        |> named_from b (k + 1)

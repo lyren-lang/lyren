@@ -137,7 +137,8 @@ With `front`, the program leaves bytes `0..11` to the host (`next_coda` manages 
 ## Files of WASI 0.3
 
 `front` programs import `wasi_filesystem` ([file_calls.lyr](file_calls.lyr), component-only):
-- `get_directories`, `descriptor_open_at`, `descriptor_stat_at`, and 8 other Canonical ABI calls take `(addr, len)` paths and an out-pointer, blocking until done.
+- `get_directories`, `descriptor_open_at`, `descriptor_stat_at`, and 9 other Canonical ABI calls use an out-pointer, blocking until done. A path is an `(addr, len)` pair.
+- `descriptor_metadata_hash_at` takes the same inputs as `descriptor_stat_at` and returns the lower and upper 64-bit halves at bytes 8 and 16 on success. It needs no stream adapter.
 - `descriptor_read`/`descriptor_write` take `(handle, i64 offset, addr, len)` (`offset < 0` appends) via per-call streams ([fetch.wat](glue/fetch.wat), [store.wat](glue/store.wat)); on `0`, byte `1,024` flags error and word `1,028` gives the code.
 - `descriptor_next` writes an entry at `1,024`; `descriptor_end` reports stream end ([list.wat](glue/list.wat)); `descriptor_drop` frees handles.
 - Returned names ring-buffer in bytes `2,048..65,535` ([rooms.wat](glue/rooms.wat); longer traps; preopen names stay pinned), reserving `1,024..65,535` plus `0..11`.

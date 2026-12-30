@@ -149,10 +149,12 @@ read note.txt -: hello
   and with `--dir .` the paths `note.txt`, `./note.txt` and `/note.txt` are one file.
 - **There are no permissions.** WASI has none, so `permissions` is 0, `copy` copies only
   the bytes, and `set_permissions` fails with `failed`.
-- **Copying onto the source.** A Preview 1 command refuses with
-  `failed` when both paths lead to the same regular file, even through a link or a hard
-  link. The host must supply a device and file number that are not both zero. Without
-  that information or in components, the copy can empty the file.
+- **Copying onto the source.** A command refuses with `failed` when both paths lead to
+  the same regular file, even through a link or a hard link. Preview 1 compares the
+  device and file number. Components built through Coda compare the two halves of the
+  metadata hash. If both numbers are zero, or a component uses the generator, the copy
+  can still empty the file. Another program can change a path between the check and
+  the copy.
 - **Names are text.** Wasmtime gives no name that is no UTF-8, so a folder with one cannot be
   read or removed there.
 - `remove_dir_all` asks what a path stands for before it opens it, since the WASI of Node.js
@@ -161,10 +163,11 @@ read note.txt -: hello
 
 A module has only the parts of this that its program calls. With `wasip1`, where
 [`next_coda`](../coda/files.md) lowers them, a program that shows the time has 566 bytes, one
-that writes a file and reads it again about 3,200, and the one above, which does everything, 14,428.
-The check for a copy onto the same file adds 123 bytes to that command.
-With `wasip3` they have 1,239, 5,998 and 18,608 bytes. There the component also says each type
-of the interface that it uses, and has the modules that join a file to a stream.
+that writes a file and reads it again about 3,200, and the one above, which does everything,
+14,426. With `wasip3` they have 1,239, 5,998 and 19,621 bytes. The last command grew from
+19,235 bytes for the extra metadata query that prevents copying onto the source. With
+`wasip2` it grew from 20,682 to 21,187 bytes. A component also says each type of the
+interface that it uses, and has the modules that join a file to a stream.
 
 A program that writes has about 145 bytes for a full output. A host such as Node gives a
 pipe that does not block, and `fd_write` answers `EAGAIN` (6) once the reader is slow. The
