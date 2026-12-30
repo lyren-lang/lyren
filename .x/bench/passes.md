@@ -159,3 +159,33 @@ In a separate staged run, the random case took 18.27 ms before,
 after also combining byte loads and 15.30 ms after [inlining the
 root walk](../../coda/graph/embed.md#leaf-loops). The combined loads
 alone lost some of the gain. Treat the weights as a local heuristic.
+
+## Short paths in loops
+
+Repeat the [same replay](#tagged-lists-and-disjoint-sets) with the
+optimizer and AArch64 lowerer from `b9e4db814c` and the two changes below.
+Use one warm round and ten timed rounds on the M4 Max. Each round runs
+the twelve programs once per build, rotating program and build order.
+Take the median of the ten sums for the last row. Collect instruction
+and cycle counts in three separate runs per program.
+
+| Program | Before (ms) | After (ms) | Retired instructions | Cycles |
+| --- | ---: | ---: | ---: | ---: |
+| Sieve | 26.17 | 20.22 | +0.02% | −24.5% |
+| Queens | 13.02 | 11.43 | +0.47% | −15.3% |
+| Bounce | 15.98 | 15.33 | −6.28% | −7.5% |
+| CD | 23.71 | 23.78 | −0.01% | +0.3% |
+| All twelve | 271.87 | 264.66 | −0.36% | −3.7% |
+
+[Branch placement](../../coda/machine/README.md#branch-placement)
+changed the object code of Sieve and Queens without changing the graph.
+Instructions retired rose slightly in both. In CD, Havlak and Towers the
+same heuristic changed the objects with at most 1.1% change in elapsed
+time in either direction. [Combining the tests](../../coda/graph/README.md#conditional-increments)
+changed only Bounce. Its four comparisons already run on every iteration.
+OR and addition remove four conditional branches from the final update.
+
+The other six objects and the disjoint-set object were byte-identical.
+Across nine graph input families the two builds of that same object
+differed by up to 4.8% in median time. Treat small timing differences
+with caution. Branch frequencies and core placement were uncontrolled.

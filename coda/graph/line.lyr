@@ -4,6 +4,8 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
+let env.package.graph.places
+
 let env.package.graph.cells
 
 let env.package.graph.words
@@ -13,6 +15,8 @@ let env.package.graph.code
 let env.package.graph.flow
 
 let env.package.graph.stand
+
+let env.package.graph.regroup
 
 let env.package.graph.arms
 
@@ -53,7 +57,7 @@ let switch : bytes -> u32 -> u32 -> u32 :=
       | 2 -> (
         let other := code.after_edge b way;
         match either.parts b at way other with
-          | 0    -> two_ways b n at way other
+          | 0    -> two_ways b n at other
           | edge -> (
             let _ := stand.set_way b n edge;
             let _ := match edge = way with
@@ -68,32 +72,175 @@ let switch : bytes -> u32 -> u32 -> u32 :=
       )
   )
 
-// A comparison is 0 or 1, and the only case says which of them the first edge is for.
-let two_ways : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b n at case default -> match cells.load4 b (at + 6) with
-      | 1 -> choose b n (compared b at) default case
-      | _ -> choose b n (compared b at) case    default
+// A comparison is 0 or 1. Put the edge for zero first.
+let bits : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b at default -> match cells.load4 b (at + 6) with
+    | 1 -> (default, at + 10)
+    | _ -> (at + 10, default)
 
-let choose : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b n key zero one -> match arms.compare b key zero one with
-      | 0 -> join_tests b n key zero one
+let two_ways : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n at default -> (
+    let key := compared b at;
+    let (zero, one) := bits b at default;
+    match arms.compare b key zero one with
+      | 0 when key = 0 -> 0
+      | 0 -> match tally b n zero one with
+        | 0 when either.joins b (key - 1) zero one -> (
+          let _ := stand.set_way b n zero;
+          let _ := arms.drop b one;
+          1
+        )
+        | k -> k
       | _ -> (
         let _ := stand.set_way b n one;
         let _ := arms.drop b zero;
         1
       )
+  )
 
-// The second of two tests decides alone, see either.lyr.
-let join_tests : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b n key zero one -> match key with
-    | 0 -> 0
-    | _ -> match either.joins b (key - 1) zero one with
+// Count at most once if any of two to four comparisons succeeds.
+// Require every arrival at the increment to come from the chain.
+// At most one extra value per removed test in disjoint chains.
+let tally : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n zero one -> (
+    let yes   := cells.load b one;
+    let count := cells.load b (arms.arrivals yes);
+    match true with
+      | _ when places.value_room < cells.load b places.value_count + flow.order b 0 -> 0
+      | _ when 0 < cells.load b (one + 2)  -> 0
+      | _ when 0 < cells.load b (zero + 2) -> 0
+      | _ when count - 2 < 3 -> (
+        let no := chain b n (cells.load b zero) yes (count - 1);
+        match updates b n yes no with
+          | 0  -> 0
+          | at -> (
+            // Three cells of addition have six halfwords of notes.
+            let note := stand.note_place b at;
+            let _    := cells.store b note count;
+            let _    := regroup.move_to b at regroup.with_tests;
+            let _    := stand.shape b;
+            let _    := keep_tests b n (note + 2) count;
+            count
+          )
+      )
+      | _                    -> 0
+  )
+
+// Later predicates must already be available. Each test is an empty
+// block reached only from its predecessor. Zero is never an edge target.
+let chain : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b prior n yes left -> (
+    let at := flow.ending b n;
+    match true with
+      | _ when 0 < stand.way b n -> 0
+      | _ when 1 < cells.load b (arms.arrivals n)  -> 0
+      | _ when flow.order b prior < flow.order b n -> 0
+      | _ when 0 < cells.load b (flow.start b n)   -> 0
+      | _ when left = 0 -> n
+      | _ when 0 < at - (flow.start b n + 2) -> 0
+      | _ when 0 < code.operation b at - 24  -> 0
+      | _ when 0 < cells.load b (at + 4) - 1 -> 0
+      | _ when 0 < cells.load b (at + 12)    -> 0
+      | _ when 0 < cells.load b (at + 16)    -> 0
+      | _ when compared b at = 0             -> 0
+      | _ -> (
+        let (zero, one) := bits b at (at + 14);
+        match cells.load b one = yes with
+          | false -> 0
+          | true  -> chain b n (cells.load b zero) yes (left - 1)
+      )
+  )
+
+// Both arms jump to the same loop header with (counter) or
+// (index + 1, counter). Only the true arm increments the counter.
+// Return its addition after accounting for every instruction.
+let updates : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n yes no -> (
+    let a := flow.ending b yes;
+    let z := flow.ending b no;
+    match true with
+      | _ when no = 0 -> 0
+      | _ when 0 < code.operation b a - 23 -> 0
+      | _ when 0 < code.operation b z - 23 -> 0
+      | _ when 0 < cells.load4 b (a + 2) - cells.load4 b (z + 2) -> 0
+      | _ when flow.dominates b (cells.load b (a + 2)) n -> (
+        let count := cells.load b (a + 4);
+        match count - 1 < 2 with
+          | false -> 0
+          | true  -> (
+            let last := 4 + 2 * count;
+            let sum  := cells.load b (a + last);
+            let base := cells.load b (z + last);
+            let stop := step b a sum base;
+            match stop with
+              | 0 -> 0
+              | _ when same_step b yes no z stop -> a - 6
+              | _                                -> 0
+          )
+      )
+      | _                                                -> 0
+  )
+
+let same_step : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b yes no z stop -> (
+    let hit  := flow.start b yes + 2;
+    let miss := flow.start b no  + 2;
+    match cells.load b (z + 4) with
+      | 1 -> match stop = hit with
+        | true  -> miss = z
+        | false -> false
+      | _ -> (
+        let x := cells.load b (flow.ending b yes + 6);
+        let y := cells.load b (z + 6);
+        let d := stand.definition b y;
+        match stand.is_operation b d 1 with
+          | false -> false
+          | true  -> (
+            let i := cells.load b (d + 2);
+            match step b z y i = miss with
+              | true  -> step b stop x i = hit
+              | false -> false
+          )
+      )
+  )
+
+// A literal may sit beside the addition or be shared above the loop.
+// Where the increment ending at stop starts, or zero for a mismatch.
+let step : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b stop sum base -> (
+    let d := stand.definition b sum;
+    match stand.is_operation b d 1 with
       | false -> 0
       | true  -> (
+        let one := cells.load b (d + 4);
+        match true with
+          | _ when 0 < stop - (d + 6)              -> 0
+          | _ when 0 < cells.load b (d + 2) - base -> 0
+          | _ when stand.is_i32_literal b one -> match stand.word_of b one with
+            | 1 when stand.definition b one + 6 = d -> d - 6
+            | 1 -> d
+            | _ -> 0
+          | _                                 -> 0
+      )
+  )
+
+// Keep the path through all the tests and the final increment.
+let keep_tests : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n note left -> (
+    let at := flow.ending b n;
+    let (zero, one) := bits b at (at + 14);
+    let _ := cells.store b note (cells.load b (at + 2));
+    match left with
+      | 1 -> (
+        let _ := stand.set_way b n one;
+        arms.drop b zero
+      )
+      | _ -> (
         let _ := stand.set_way b n zero;
         let _ := arms.drop b one;
-        1
+        keep_tests b (cells.load b zero) (note + 2) (left - 1)
       )
+  )
 
 // The value that decides a switch and 1 more, if it is a comparison.
 let compared : bytes -> u32 -> u32 :=

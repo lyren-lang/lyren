@@ -167,7 +167,8 @@ types; (3) every generated module runs before and after.
 
 The last group in [remaining.txt](remaining.txt) pairs exact rewrites
 with edits that invalidate their proofs. [rewrites.txt](rewrites.txt)
-runs [tagged words](modules/tagged_parts.coda), [multiple latches](modules/several_steps.coda),
+runs [conditional increments](modules/tally.coda), [filtered loops](modules/filtered.coda),
+[tagged words](modules/tagged_parts.coda), [multiple latches](modules/several_steps.coda),
 [split addresses](modules/split_index.coda), [leaf loops](modules/nested_calls.coda),
 [shifted call grants](modules/shifted_calls.coda) and [load scheduling](modules/branch_load.coda).
 [Program mutations](../machine/wrong_programs.txt) break renumbering and

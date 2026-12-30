@@ -187,7 +187,7 @@ cmp "$D/sum.cw" "$D/passed.cw"
 | `pure` | Dominated CSE of pure total calls (incl. across actions and multi-result) | S4, I6 |
 | `ranges` | Unsigned [bounds & bit facts](bounds.md); folds ops, checks, and switches | S7, S12, C4, K1 |
 | `inputs` | Uniform/self-loop block-param elimination (worklist + reverse-round chain collapse); merges [word halves](shorter.md#halves-that-a-block-gets) and [float bits](shorter.md#floats-that-a-block-gets) | C3 |
-| `line` | Identical [switch arms](arms.lyr) → jump, 0/1 comparison arms, [`x<y`/`y<x` → `x≠y`](either.lyr), [tag and payload](#testing-a-packed-word), single-pred block merge, empty jump-block elision | C1 |
+| `line` | Identical [switch arms](arms.lyr) → jump, 0/1 comparison arms, [`x<y`/`y<x` → `x≠y`](either.lyr), [tag and payload](#testing-a-packed-word), [conditional increments](#conditional-increments), single-pred block merge, empty jump-block elision | C1 |
 | `thread` | Jump threading across blocks decided by edge literals ([thread.md](thread.md)) | C5 |
 | `charges`, `frames`, `once` | Combine `spend`/`enter`/`leave` (≤ 2,147,483,647) per [charge rules](../.x/spec/semantics.md#charges); [defer/cancel room](frames.md); [hoist loop-invariant test](frames.md#a-question-asked-once) | K5, [L7](../optimizations/loops.md) |
 | `loads`, `checks`, `gather` | [Forward/kill stores/loads](checks.md#what-a-load-knows) (`ld16`/`ld64` stay); [elide/merge checks & dead loads](checks.md#one-check-for-two); [merge byte/half loads/stores](checks.md#bytes-that-make-a-word) | [M6](../optimizations/memory.md), K1 |
@@ -243,6 +243,25 @@ Report counts: calls (`inline`/`embed`/`spare`/`absorb`/`move`/`bring`/`jumps`/`
 ## Files
 
 See [files.md](files.md) for module layout and targets, and [graph test suites](../../tests/compiler/coda/graph/README.md) for full coverage.
+
+### Conditional increments
+
+When any of two to four comparisons takes the same increment, [line](line.lyr)
+can pass `count + (p | q | ...)` back to the loop header. Each comparison
+already produced an i32 zero or one before the first switch. OR counts a hit
+once even if several tests succeed. No condition has to be evaluated early.
+
+Require one entry to each later test and the miss, with no inputs or
+instructions at those tests. Every edge to the hit must belong to the
+chain. Both arms jump to the same dominator. The miss passes the old
+counter, the hit adds exactly one, and both may advance the same index
+by one. A literal one may already be shared. Neither arm may do other work.
+
+Keep the path through every test to the increment. The note on the addition
+holds the number of tests and their operands. [plain](plain.lyr) renumbers
+them after joining the blocks and emits one OR per additional test. Reserve
+one value per reachable block for the disjoint chains, or skip this rewrite
+near the value limit. See [tally](../../tests/compiler/coda/graph/modules/tally.coda).
 
 ### Testing a packed word
 

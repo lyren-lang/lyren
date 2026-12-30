@@ -94,6 +94,10 @@ Observed on 25 December 2026 at `0a8ec7748`. Repeat observations before building
 - For AArch64 [direct entries](../coda/arch/aarch64/entry.lyr), [suite 55](../tests/compiler/coda/machine/README.md#direct-entries) checks folding low-byte and halfword masks into argument loads. `octets` uses three loads and no masks. The first out-of-order mask still ends the scan. Check later raw reads and overlapping slots before extending it.
 
 #### Coda optimizer and profiling
+- [Conditional increments](../coda/graph/README.md#conditional-increments) use
+  comparison results already available before the test chain. Native
+  [branch placement](../coda/machine/README.md#branch-placement) also shortens
+  a filter's path back to the header. See [measurements](../.x/bench/passes.md#short-paths-in-loops).
 - [Leaf loop inlining](../coda/graph/embed.md#leaf-loops) follows the
   last range and byte combining passes. See [whole-program results](../.x/bench/passes.md#tagged-lists-and-disjoint-sets)
   and [multi-latch facts](../coda/graph/bounds.md#scalar-evolution).
