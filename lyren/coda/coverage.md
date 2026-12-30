@@ -241,6 +241,8 @@ A pass must preserve the guarantee even when it changes the calls.
   Count the block until the work runs or the handler discards it.
 - A bound can be a formula over the inputs, as `requests <= n`. The sum is then a formula
   too, and is compared for all values, as an index is.
+- The state of a loop is passed by value, owners included. A state with a loan, a cell or an
+  array is refused with `unsupported expression`, since a turn would copy it.
 - The number of turns of a loop is not visible here. [Step 0](programs.md#9-order-of-work)
   hands over those that the proof used. A loop without one makes the quantity unknown.
 - An import counts as unknown for each quantity that its reviewed contract does not name.

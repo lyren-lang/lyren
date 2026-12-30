@@ -323,3 +323,100 @@ let main : () -> u32 / log :=
       n + 1
     )
   )
+
+=== loop_owners
+// The state of a loop owns what it holds. A turn ends what its next one does not get, and
+// a failure or a result ends the rest.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(attempt, diverge, fail, log),
+  num.(u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(string),
+)
+
+let file := new u32
+
+let drop : file -> () / log :=
+  | (file n) -> log "closed ${n}"
+
+let peek : ref (option file) -> u32 :=
+  | (some (file n)) -> n
+  | none            -> 0
+
+let checked : u32 -> u32 / fail u32 :=
+  | 13 -> fail 13
+  | n  -> n
+
+let turned : u32 -> u32 / log, diverge, fail u32 :=
+  | start -> loop (start, some (file start), some (file 100)) with
+    | (0, a, b) -> (
+      log "last ${peek a} ${peek b}";
+      peek b
+    )
+    | (n, a, b) when 5 < n -> (
+      let m := checked n;
+      next (m - 5, b, a)
+    )
+    | (3, a, _)   -> next (2, none, a)
+    | (n, a, b)   -> (
+      let c := some (file (n * 10));
+      log "turn ${n}";
+      match n with
+        | 2 -> next (1, c, b)
+        | _ -> next (n - 1, b, c)
+    )
+
+let texts : u32 -> string / diverge :=
+  | n -> loop (n, "${n}:") with
+    | (0, s) -> s
+    | (k, s) -> next (k - 1, "${s}${k}")
+
+let left : u32 -> u32 / log, diverge :=
+  | n -> (
+    let x := some (file 1000);
+    let r := loop (n, x) with
+      | (0, _)                -> 0
+      | (k, some (file m)) when 1500 < m -> k
+      | (k, some (file m))    -> next (k - 1, some (file (m + 300)))
+      | (_, none)             -> 7;
+    log "left";
+    r
+  )
+
+let told : u32 -> u32 / log, diverge :=
+  | n -> match with (attempt u32) (turned n) with
+    | ok v  -> v
+    | err v -> v + 1000
+
+let main :=
+  | () -> (told 0, told 1, told 4, told 8, told 13, told 18, texts 12, left 1, left 4)
+
+=== loop_owner_stops
+// The state of a loop waits with its task, and a lost race ends it there.
+let give_turn : () -> () / async
+
+let file := new u32
+
+let drop : file -> () / log :=
+  | (file n) -> log "closed ${n}"
+
+let slow : u32 -> u32 / async, log, diverge :=
+  | n -> loop (n, some (file n)) with
+    | (0, some (file m)) -> m
+    | (0, none)          -> 0
+    | (k, f)             -> (
+      give_turn ();
+      log "at ${k}";
+      match k with
+        | 2 -> next (k - 1, f)
+        | _ -> next (k - 1, some (file (k * 10)))
+    )
+
+let main :=
+  | () -> (
+    let (a, b) := (join (future (slow 3), future (slow 2))).await;
+    let c := (race (future (slow 9), future (slow 1))).await;
+    (a, b, c)
+  )
