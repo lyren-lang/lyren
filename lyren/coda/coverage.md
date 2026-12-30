@@ -39,13 +39,13 @@ first, and what these designs leave out themselves. And a design is no proof tha
 | | `mem.uninit` | Now for a `mut` local, its fields and its drops, not for a cell. See [empty_places.lyr](empty_places.lyr) |
 | | Bit fields | Now for reads. The checker takes no write of one |
 | | `ref_cell` | Design: [below](#places-without-a-value-bit-fields-and-ref_cell). The checker has no `ref_cell` yet |
-| | Pinned places, `mem.reserve` | Design: [raw blocks](programs.md#operations-on-raw-blocks) |
+| | Pinned places, `mem.reserve` | Design: [raw blocks](programs.md#operations-on-raw-blocks). The checker has no `mem.reserve` yet |
 | [22](../.x/spec/22-memory.md) | Atomic access | Now for [atomic operations](../../coda/graph/atomics.md) in Library mode. Program mode refuses cells that need the bump heap |
 | [23](../.x/spec/23-provenance.md) | Pointers into the own memory | Design: an address with the bounds of its origin, compared as the chapter says |
 | | Pointers of C | Design: [by copies](hosts.md#3-pointers-of-the-program-and-of-c), so not without a copy |
 | | Devices | Open: [#3537](https://github.com/ubugeeei-prod/lyren/issues/3537), then [one form each](hosts.md#devices) |
 | [24](../.x/spec/24-layout.md) | Sizes, niches, explicit layouts | Now for [layout](programs.md#layout). Design for [observable native addresses](hosts.md#2-addresses-in-memory) |
-| [25](../.x/spec/25-placement.md) | Providers, construction in place | Now for [provider scopes](providers.md), boxes and vecs. Design for [other providers](programs.md#other-providers) |
+| [25](../.x/spec/25-placement.md) | Providers, construction in place | Now for [provider scopes](providers.md), boxes and vecs. Design for [other providers](programs.md#other-providers), which the checker cannot state yet: an arena is its only one |
 | [26](../.x/spec/26-destruction.md) | Destructors, partial moves, every exit | Now for drops, also of [cycles](programs.md#drops-without-recursion), and failure unwind, and for the [destructor](programs.md#destructors) of a type that `new` makes, inside of any owner. Design for a destructor in the cycle of a type and for the effects other than `log` |
 | [28](../.x/spec/28-computation.md) | Functions, packages, handlers, futures | Now for closures, `attempt`, provider scopes, [handlers](links.md), and futures [without a state](suspension.md#futures-without-a-state) and [with one](suspension.md#states-on-one-worker). Design for futures that own what they name or leave their function |
 | [29](../.x/spec/29-concurrency.md) | Scopes on one worker | Now for an awaited [`join` or `race`](suspension.md#states-on-one-worker) and `give_turn`. Design for [scopes](suspension.md#4-scopes-and-cancellation), [reports and repetition](suspension.md#7-time-limits-repetition-and-reports) |
