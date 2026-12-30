@@ -50,6 +50,11 @@ forms a single-member workspace `package` at `.` (labels `//package:TARGET`, no 
 native `dev` and `release` profiles). `lyr build` without a label builds all binaries in
 graph order with `dev`, reusing per-label plans/keys/products.
 
+The [driver](../cli/pool.lyr) reads counts and diagnostic offsets with
+[one Full decimal reader](positions/counts.lyr). A count record holds up to
+nine bytes including any prefix. For a diagnostic offset the limit applies
+only to the field. Leading zeros count towards the limit.
+
 Each target builds in its own process (hashing sources/products can exceed one process's
 fuel). `lyr build --jobs N [--profile NAME]` runs `1`–`64` targets concurrently (default:
 processor count, as in [several tests](../test/README.md#several-targets)). `lyr` plans
