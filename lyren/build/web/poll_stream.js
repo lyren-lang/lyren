@@ -140,12 +140,15 @@ function chunkReader(open, lifetime, { chunkSize, decodeText, coalesce }, stream
   // A cancelled read leaves its bytes for the next caller. Never issue
   // two reads on the same stream, even when a race cancels the first.
   return async signal => {
-    if (last && !last.signal.aborted && !last.done) return { errno: 16 }
-    const pending = last?.signal.aborted ? last.pending : pull()
+    // The opener can call back synchronously, before pull returns a Promise.
+    // Reserve the position first. Only an existing pull can be replayed.
+    const pending = last?.signal.aborted ? last.pending : undefined
+    if (last && !last.done && !pending) return { errno: 16 }
     const request = { signal, pending }
     last = request
     try {
-      return await pending
+      request.pending ??= pull()
+      return await request.pending
     } finally {
       request.done = true
     }

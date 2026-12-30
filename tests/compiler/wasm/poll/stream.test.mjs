@@ -37,9 +37,12 @@ function bytes(...parts) {
   })
 }
 
+// Finish shared builds before registering tests. A filtered run can reach
+// the cleanup hook during a later top-level await.
 const { textChunks, read } = await build('stream')
 const raw = await build('binary', binary)
 const parallel = await build('binaryWorker', binary, true)
+const byteRace = await buildByteRace()
 
 for (const [mode, host] of [['single', raw], ['workers', parallel]]) {
   test(mode + ' lets a timer abort immediately ready reads before EOF', async t => {
@@ -212,8 +215,6 @@ let read_chunk : mut (vec u8) -> result u32 u32 / alloc, async, net, state
 `
   return build('byteRace', program)
 }
-
-const byteRace = await buildByteRace()
 
 test('a cancelled byte read resumes at the same offset and unlocks', async () => {
   let controller, cancelled = 0, calls = 0
@@ -403,6 +404,49 @@ test('overlapping calls cannot consume the same stream position', async () => {
   const host = await build('overlap', program)
   const result = await host.read(textChunks(() => bytes(Buffer.from('first'))))
   assert.equal(result, 'value (ok "first", err 16)\n')
+})
+
+for (const [label, run, adapt] of [
+  ['text', read, textChunks],
+  ['Worker bytes', parallel.read, parallel.byteChunks],
+]) {
+  test(label + ' rejects a recursive read while opening the stream', async () => {
+    const opened = []
+    let nested
+    const next = adapt(({ signal }) => {
+      const stream = bytes(Uint8Array.of(65))
+      opened.push(stream)
+      if (opened.length === 1) nested = next({ signal, lifetime: signal })
+      return stream
+    })
+    assert.equal(await run(next), 'value ok 1\n')
+    assert.deepEqual(await nested, { errno: 16 })
+    assert.equal(opened.length, 1)
+    assert.equal(opened[0].locked, false)
+  })
+}
+
+test('a read cancelled inside open can be replayed once the opener returns', async () => {
+  const run = new AbortController()
+  const first = new AbortController()
+  const options = { signal: run.signal, lifetime: run.signal }
+  const stream = bytes(Buffer.from('a'), Buffer.from('b'))
+  let nested
+  const next = textChunks(() => {
+    if (!first.signal.aborted) {
+      first.abort()
+      nested = next(options)
+    }
+    return stream
+  })
+  const pending = next({ ...options, signal: first.signal })
+  const replay = next(options)
+  assert.deepEqual(await nested, { errno: 16 })
+  assert.equal(await pending, 'a')
+  assert.equal(await replay, 'a')
+  assert.equal(await next(options), 'b')
+  run.abort()
+  assert.equal(stream.locked, false)
 })
 
 test('aborting during open discards and cancels a late stream', async () => {
