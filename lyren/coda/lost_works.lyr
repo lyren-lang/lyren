@@ -4,7 +4,8 @@
 // after it cancelled the others, and goes on with that failure instead. Any other group or
 // scope that cancels has a failure of its own, which stays.
 //
-// This lowering keeps a number or a truth value inline. Other payloads use the generator.
+// The tag has room for bool, u32 and one distinct owner. Wider payloads
+// and programs needing another owner type still use the generator.
 //
 // Until the child returns, its explicit attempts can still take the failure. Once
 // tagged with its owner, it belongs to the race and no sibling can take it.
@@ -23,24 +24,53 @@ let lost_find : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
       | false -> lost_find b e f (node + 20) last
       | true  -> match names_of (st_kept_fails b e f node) with
         | 0 -> lost_find b e f (node + 20) last
-        | _ -> store_word f st_lost_off 1
+        | _ -> (
+          let _      := store_word f st_lost_off 1;
+          let result := resolve e (coda_node_type b e node);
+          let ty     := resolve e (type_second e result);
+          let _      := lost_register e f ty;
+          lost_find b e f (node + 20) last
+        )
 
-let lost_check : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e scope names -> match names with
+// All functions see the same tag, including an attempt in a caller that
+// the lowerer visits before the child. Only a single i32 travels with it.
+let lost_register : bytes -> bytes -> u32 -> u32 :=
+  | e f ty -> (
+    let prior := load_word f st_lost_type;
+    match true with
+      | _ when opposite (lost_owner e ty) -> 0
+      | _ when prior = 0                 -> store_word f st_lost_type ty
+      | _ when prior = 1                 -> 0
+      | _ when coda_same_type e prior ty -> 0
+      | _                                -> store_word f st_lost_type 1
+  )
+
+let lost_owner : bytes -> u32 -> bool :=
+  | e ty -> match type_kind e ty with
+    | 29 -> true
+    | 6 when fields_of e ty = 0 -> type_kind e (resolve e (type_second e ty)) = type_u32
+    | _                         -> false
+
+let lost_check : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f scope names -> match names with
     | 0 -> 0
     | _ -> (
       let result := resolve e (coda_node_type b e scope);
-      match lost_kind e (type_second e result) with
+      match lost_kind e f (type_second e result) with
         | 0 -> unsupported e missing_expression (node_start b (scope_body_of b scope))
         | _ -> 0
     )
 
 // What stands in the first word for a type, or 0.
-let lost_kind : bytes -> u32 -> u32 :=
-  | e ty -> match type_kind e (resolve e ty) with
-    | kind when kind = type_bool -> 1
-    | kind when kind = type_u32  -> 2
-    | _                          -> 0
+let lost_kind : bytes -> bytes -> u32 -> u32 :=
+  | e f ty -> match type_kind e (resolve e ty) with
+    | 1 -> 1
+    | 2 -> 2
+    | _ -> match load_word f st_lost_type with
+      | 0 -> 0
+      | 1 -> 0
+      | owner when coda_same_type e owner ty -> 3
+      | _                                    -> 0
 
 // Cancellation bypasses attempts. Discard an inline cleanup result when crossing
 // a matching attempt, before the next enclosing defer runs. Skip the destination
@@ -52,19 +82,41 @@ let lost_crossed : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | _ when opposite (st_is_cancel e f ty) -> 0
     | _ -> (
       let _ := lost_discard e f slot depth (prim type_bool) at;
-      lost_discard e f slot depth (prim type_u32) at
+      let _ := lost_discard e f slot depth (prim type_u32)  at;
+      match load_word f st_lost_type with
+        | 0  -> 0
+        | 1  -> 0
+        | ty -> lost_discard e f slot depth ty at
     )
 
 let lost_discard : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f slot depth ty at -> match lost_matches e f slot depth ty with
-    | false -> 0
-    | true  -> (
+  | e f slot depth ty at -> match true with
+    | _ when opposite (lost_matches e f slot depth ty) -> 0
+    | _ when lost_kind e f ty = 3 -> lost_release e f ty at
+    | _ -> (
       let word := lost_word e f 0 at;
       let code := emit_load32 e f word at;
-      let kind := emit_const32 e f (lost_kind e ty) at;
+      let kind := emit_const32 e f (lost_kind e f ty) at;
       let keep := emit_binary e f op_ne code kind at;
       emit_store32 e f word (emit_binary e f op_mul code keep at) at
     )
+
+// A matching attempt consumes only an untagged failure of its own child.
+let lost_release : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f ty at -> (
+    let drop := ir_new_block e f 0 0 at;
+    let next := ir_new_block e f 0 0 at;
+    let code := emit_load32 e f (lost_word e f 0 at) at;
+    let hit  := emit_binary e f op_eq code (emit_const32 e f 3 at) at;
+    let _    := ir_end_test e f hit drop 0 0 next 0 0;
+    let _    := ir_enter_block f drop;
+    let own  := emit_load32 e f (lost_word e f 4 at) at;
+    let _    := lost_begin e f at;
+    let (vs, vc) := ir_vlist_one e f own at;
+    let _ := dr_drop_value e f ty vs vc at;
+    let _ := ir_end_jump f next 0 0;
+    ir_enter_block f next
+  )
 
 let lost_matches : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
   | e f slot depth ty -> match slot < depth with
@@ -82,7 +134,8 @@ let lost_matches : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
 // Note what the work gave if it is the first that failed.
 let lost_keep : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e f scope vs vc at -> (
-    let kind := lost_kind e (type_second e (resolve e (coda_node_type b e scope)));
+    let ty   := type_second e (resolve e (coda_node_type b e scope));
+    let kind := lost_kind e f ty;
     match true with
       | _ when kind = 0 -> 0
       | _ when opposite (ir_goes_on e f) -> 0
@@ -93,12 +146,22 @@ let lost_keep : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let next := ir_new_block e f 0 0 at;
         let _    := ir_end_test e f (ir_vlist_at f vs) next 0 0 look 0 0;
         let _    := ir_enter_block f look;
-        let _    := ir_end_test e f (emit_load32 e f word at) next 0 0 note 0 0;
-        let _    := ir_enter_block f note;
-        let _    := emit_store32 e f word (emit_const32 e f kind at) at;
-        let own  := ir_vlist_at f (vs + vc - 1);
-        let _    := emit_store32 e f (lost_word e f 4 at) own at;
-        let _    := ir_end_jump f next 0 0;
+        let skip := match kind with
+          | 3 -> ir_new_block e f 0 0 at
+          | _ -> next;
+        let _ := ir_end_test e f (emit_load32 e f word at) skip 0 0 note 0 0;
+        let _ := match kind with
+          | 3 -> (
+            let _ := ir_enter_block f skip;
+            let _ := dr_drop_value e f ty (vs + vc - 1) 1 at;
+            ir_end_jump f next 0 0
+          )
+          | _ -> 0;
+        let _   := ir_enter_block f note;
+        let _   := emit_store32 e f word (emit_const32 e f kind at) at;
+        let own := ir_vlist_at f (vs + vc - 1);
+        let _   := emit_store32 e f (lost_word e f 4 at) own at;
+        let _   := ir_end_jump f next 0 0;
         ir_enter_block f next
       )
   )
@@ -111,6 +174,44 @@ let lost_begin : bytes -> bytes -> u32 -> u32 :=
   | e f at -> match load_word f st_lost_off with
     | 0 -> 0
     | _ -> emit_store32 e f (lost_word e f 0 at) (emit_const32 e f 0 at) at
+
+// Scope indices start at one. Reserve the next index for local futures so
+// a later child with a matching attempt cannot clear an earlier local failure.
+let lost_local := st_scope_limit + 1
+
+let lost_siblings : bytes -> bytes -> bytes -> (u32, u32, u32) -> u32 -> u32 :=
+  | b e f all at -> (
+    let before := lost_block e f at;
+    let _      := turn_clean b e f all 0 at;
+    lost_restore e f before at
+  )
+
+// Closing the whole scope during unwinding differs from cancelling a
+// single losing task, whose failure can still replace a race winner.
+let lost_close : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f rec k at -> (
+    let before := lost_block e f at;
+    let _      := scope_close e f rec k at;
+    lost_restore e f before at
+  )
+
+// An earlier failure already decides the outcome. Occupy the slot with
+// an owner and no kind while draining the other children. They drop their
+// own errors. Keep any outer failure alive throughout the drain.
+let lost_block : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> match 1 < load_word f st_lost_type with
+    | false -> 0
+    | true  -> (
+      let before := lost_before e f at;
+      let held   := emit_const32 e f (4 * lost_local) at;
+      let _      := emit_store32 e f (lost_word e f 0 at) held at;
+      before
+    )
+
+let lost_restore : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f before at -> match 1 < load_word f st_lost_type with
+    | false -> 0
+    | true  -> emit_store32 e f (lost_word e f 0 at) before at
 
 // A cancelled group passes its first failure back through the surrounding
 // child's handlers. Remove just the owner added by this group. If a sibling
@@ -130,10 +231,6 @@ let lost_leave : bytes -> bytes -> u32 -> u32 -> u32 :=
       emit_store32 e f word (emit_binary e f op_or before kind at) at
     )
 
-// Scope indices start at one. Reserve the next index for local futures so
-// a later child with a matching attempt cannot clear an earlier local failure.
-let lost_local := st_scope_limit + 1
-
 let lost_tag : bytes -> bytes -> u32 -> u32 -> u32 :=
   | e f row at -> match load_word f st_lost_off with
     | 0 -> 0
@@ -143,9 +240,9 @@ let lost_tag : bytes -> bytes -> u32 -> u32 -> u32 :=
         | _ -> lost_local;
       let word := lost_word e f 0 at;
       let code := emit_load32 e f word at;
-      // Only 1 and 2 are still waiting for an owner.
+      // Only 1, 2 and 3 are still waiting for an owner.
       let index := emit_binary e f op_sub  code  (emit_const32 e f 1 at) at;
-      let fresh := emit_binary e f op_lt_u index (emit_const32 e f 2 at) at;
+      let fresh := emit_binary e f op_lt_u index (emit_const32 e f 3 at) at;
       let tag   := emit_binary e f op_mul fresh (emit_const32 e f (4 * owner) at) at;
       emit_store32 e f word (emit_binary e f op_add code tag at) at
     )
@@ -191,6 +288,7 @@ let lost_scope : bytes -> bytes -> u32 -> u32 -> (u32, u32) -> u32 -> u32 :=
     let kind  := emit_binary e f op_and word (emit_const32 e f 3 at) at;
     let code  := emit_binary e f op_add kind (emit_const32 e f lost_codes at) at;
     let value := emit_load32 e f (lost_word e f 4 at) at;
+    let _     := lost_begin e f at;
     let _     := scope_put e f rec scope_failed code  at;
     let _     := scope_put e f rec scope_want   value at;
     let _     := dr_drop_value e f ty vs vc at;
@@ -199,7 +297,7 @@ let lost_scope : bytes -> bytes -> u32 -> u32 -> (u32, u32) -> u32 -> u32 :=
   )
 
 let lost_unpack : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f ty code value at -> match lost_kind e ty with
+  | e f ty code value at -> match lost_kind e f ty with
     | 0    -> 0
     | kind -> (
       let own  := ir_new_block e f 0 0 at;
@@ -219,13 +317,16 @@ let lost_types :
     | false -> seen
     | true  -> (
       let fail := load_word f (eff_call_row_base + j * 4);
-      let kind := lost_kind e fail;
+      let kind := lost_kind e f fail;
+      let bit  := match kind with
+        | 3 -> 4
+        | _ -> kind;
       let next := match true with
-        | _ when kind = 0           -> seen
-        | _ when mask_has seen kind -> seen
+        | _ when kind = 0          -> seen
+        | _ when mask_has seen bit -> seen
         | _ -> (
           let _ := lost_raise e f fail kind ty won at;
-          seen + kind
+          seen + bit
         );
       lost_types b e f row (j + 1) ty won next at
     )
@@ -242,6 +343,7 @@ let lost_raise :
     let _    := ir_enter_block f gone;
     let _    := dr_drop_value e f ty vs vc at;
     let own  := emit_load32 e f (lost_word e f 4 at) at;
+    let _    := lost_begin e f at;
     let (out, count) := ir_vlist_one e f own at;
     let _ := eff_raise_error e f fail out count at;
     ir_enter_block f next

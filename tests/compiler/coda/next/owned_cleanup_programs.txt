@@ -1,0 +1,157 @@
+=== cleanup_box
+// The local future stops in the body, the task in the cleanup.
+// Both handlers discard a box. Neither resumes the body.
+let give_turn : () -> () / async
+
+let before : box u32 -> u32 / async, log, fail (box u32) :=
+  | b ->
+    let _ := with defer
+      log "before"
+      fail b
+    give_turn ()
+    u32 1
+
+let during : box u32 -> u32 / async, log, fail (box u32) :=
+  | b ->
+    let _ := with defer
+      log "during"
+      give_turn ()
+      fail b
+    u32 1
+
+let local : box u32 -> u32 / async, log :=
+  | b ->
+    let _ := with attempt (box u32)
+      before b
+    log "resumed"
+    u32 2
+
+let submitted : box u32 -> u32 / async, log :=
+  | b ->
+    let _ := with attempt (box u32)
+      during b
+    log "resumed"
+    u32 2
+
+let main :=
+  | () -> with attempt
+    let a := box (u32 3)
+    let x := (race (future (local a), future (u32 4))).await
+    let b := box (u32 5)
+    let y := with scope
+      let t := spawn (future (submitted b))
+      (race (t, future (u32 6))).await
+    (x, y)
+
+=== cleanup_owner
+// A task raises through its scope. A local handler can take the
+// failure of its own child but cannot take one from a sibling.
+let give_turn : () -> () / async
+
+let file := new u32
+
+let drop : file -> () / log :=
+  | (file n) -> log "closed ${n}"
+
+let lose : file -> u32 / async, log, fail file :=
+  | b ->
+    let _ := with defer
+      log "cleanup"
+      give_turn ()
+      fail b
+    u32 1
+
+let safe : u32 -> u32 / async, log :=
+  | n ->
+    let _ := with attempt file
+      lose (file n)
+    log "resumed"
+    u32 2
+
+let main :=
+  | () ->
+    let a := (race (future (safe 3), future (u32 4))).await
+    let b := with attempt
+      with scope
+        let t := spawn (future (lose (file 6)))
+        let _ := with attempt file
+          (race (t, future (safe 7), future (u32 8))).await
+        log "resumed"
+        u32 9
+    match b with
+      | ok n -> n
+      | err (file n) -> a + n
+
+=== cleanup_prior
+// An earlier error wins. The other error still owns a destructor.
+let give_turn : () -> () / async
+
+let file := new u32
+
+let drop : file -> () / log :=
+  | (file n) -> log "closed ${n}"
+
+let lose : file -> u32 / async, log, fail file :=
+  | b ->
+    let _ := with defer
+      log "cleanup"
+      fail b
+    give_turn ()
+    u32 1
+
+let first : u32 -> u32 / fail file :=
+  | n -> fail (file n)
+
+let main :=
+  | () ->
+    let a := with attempt
+      (race (future (lose (file 2)), future (first 9))).await
+    let b := with attempt
+      with scope
+        let t := spawn (future (lose (file 6)))
+        (race (t, future (first 7))).await
+    let c := with attempt
+      with scope
+        let _ := spawn (future (lose (file 3)))
+        give_turn ()
+        first 8
+    let x := match a with
+      | ok n -> n
+      | err (file n) -> n
+    let y := match b with
+      | ok n -> n
+      | err (file n) -> n
+    let z := match c with
+      | ok n -> n
+      | err (file n) -> n
+    (x, y, z)
+
+=== cleanup_join
+// Both children drain before the enclosing attempt takes the first
+// error. The second child and the second join release their own errors.
+let give_turn : () -> () / async
+
+let file := new u32
+
+let drop : file -> () / log :=
+  | (file n) -> log "drop ${n}"
+
+let lose : file -> u32 / async, log, fail file :=
+  | b ->
+    let _ := with defer
+      log "run"
+      give_turn ()
+      fail b
+    u32 1
+
+let safe : u32 -> u32 / async, log :=
+  | n ->
+    let _ := with attempt file
+      let b := file n
+      let c := file 7
+      (join (future (lose b), future (lose c))).await
+    log "resumed"
+    u32 2
+
+let main :=
+  | () -> (race (future (safe 3), future (safe 6), future (u32 4))).await

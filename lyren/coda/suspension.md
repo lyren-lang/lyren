@@ -216,8 +216,9 @@ turns, drops and cleanups with the evaluator.
 
 If the work of a cancelled child fails, [two words](lost_works.lyr) of the request header keep
 the first such failure, and the child still tells that it was cancelled.
-The low two bits identify a truth value or a number. The other word holds
-the payload, including zero. Cancellation bypasses attempts. On the way
+The low two bits identify a truth value, a u32 or an owner. All functions
+agree on one owner type before lowering starts. A box or a nominal owner
+backed by a u32 fits the other word, including a payload of zero. Cancellation bypasses attempts. On the way
 out it discards a matching failure at an explicit attempt and continues
 to unwind. The attempts introduced by `defer` only transport results.
 An attempt in the cleanup itself returns to that cleanup as usual.
@@ -235,7 +236,13 @@ attempt. A task failure cancels the body up to the owning scope, which
 publishes the saved value. See
 [`scope_cleanup_handler`](../../tests/compiler/coda/next/scope_programs.txt)
 for both orders. A group that already failed keeps its own failure.
-The generator handles owned cleanup payloads.
+A cancelled cleanup transfers its result out of the binding that would
+otherwise drop it. A matching attempt drops the error once. While draining
+after an earlier failure, the occupied slot makes each later cleanup drop
+its own error. A task that escapes transfers ownership to the scope.
+[Suite 75](../../tests/compiler/coda/next/owned_cleanup_programs.txt) checks
+the order of these drops before and after optimization. Wider errors and
+multiple distinct owned cleanup types still need the generator.
 
 ### Tasks of a scope
 
