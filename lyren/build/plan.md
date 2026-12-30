@@ -86,10 +86,16 @@ after `x64_linux` by the tab that follows it.
 The first request for a profile saves its backend code and the position
 of that delimiter in the tag and owner tables at the backend offset.
 That offset is inside a profile row, past its three owner words. Requests
-can share both values even when they select different targets. A suite
-still chooses its marker per request. Unrequested profiles do not trigger
-backend diagnostics. [Suite 9](../../tests/compiler/workspace/plan.lyr)
-repeats a linker profile around other plans and checks its arguments twice.
+can share both values even when they select different targets. The
+[linker](visits/links.lyr) chooses the marker and option offset for each
+target. When [three targets](../../tests/compiler/workspace/build.lyr)
+share a profile, a library keeps just `L` while a binary and a suite keep
+their options. A bare request cannot select a library profile or pass a
+linker command.
+
+Unrequested profiles do not trigger backend diagnostics.
+[Suite 9](../../tests/compiler/workspace/plan.lyr) repeats a linker profile
+around other plans and checks its arguments twice.
 
 The [full-dialect path scanner](visits/visits.lyr) reads the member, source
 and variant directory fields directly in the graph buffer. It stops at the
