@@ -85,7 +85,7 @@ let combine : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | lanes.vadd    -> either b shape packed.add packed.float_add r s d to
       | lanes.vsub    -> either b shape packed.sub packed.float_sub r s d to
       | lanes.vmul    -> match shape with
-        | 3 -> product b 0 r s d to |> product b 1 r s d
+        | 3 -> product b r s d to
         | _ -> either b shape packed.mul packed.float_mul r s d to
       | lanes.vdiv    -> each b shape packed.float_div r s d to
       | lanes.vfmin   -> chosen b shape r s r s d to
@@ -122,13 +122,21 @@ let either : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | true  -> each b shape on_floats r s d to
       | false -> each b shape on_words  r s d to
 
-// No instruction multiplies lanes of 64 bits. A lane is read before the same one is written.
-let product : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b k r s d to ->
-    packed.take_word b 3 bank.spare r k to
-      |> packed.take_word b 3 bank.other s k
-      |> encoder.operation b words.mul 1 bank.spare bank.spare bank.other
-      |> packed.put_word b 3 d k bank.spare
+// In each doubleword, only the low product and the low 32 bits of the
+// two cross products survive. Reverse pairs to form both cross products
+// with one MUL. Add their sum above the low product from UMULL.
+// Finish both cross products before narrowing the inputs into v30
+// and v31. A spilled result can overwrite the low product in v30.
+let product : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b r s d to ->
+    packed.on_one b (packed.on_lanes packed.turn 2) third s to
+      |> each b 2 packed.mul third r third
+      |> packed.on_one b packed.narrow_words first r
+      |> packed.on_one b packed.narrow_words second s
+      |> packed.compute b packed.pair_words third third third
+      |> packed.compute b packed.long_product first first second
+      |> packed.on_one b packed.raise_words third third
+      |> each b 3 packed.add first third d
 
 // The lanes of s where p is above q, and those of r elsewhere. So r is the result where one
 // of both is a NaN.
