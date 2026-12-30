@@ -116,7 +116,10 @@ For an arbitrary byte permutation, `tbl` reads a single register if all
 indices select that input or both operands occupy the same register.
 Only the low four bits of each index select a byte in that register.
 A mix of distinct inputs needs a consecutive register pair and the full
-five-bit indices.
+five-bit indices. Use adjacent inputs directly. For a descending pair,
+toggle bit 4 of every index so each byte still selects its original input.
+Keep the copies for nonadjacent inputs and for descending inputs when
+the original mask has a zero halfword that can save literal moves.
 
 When either operand of `vmul.i64` is the same power of two in both lanes,
 one `shl.2d` gives the wrapping product. Check both halves of each lane in

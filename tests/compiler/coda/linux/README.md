@@ -161,7 +161,9 @@ in its second suite, for which [vectors.lyr](vectors.lyr) sets `only_vectors`:
 reversals within words and a four-word reversal. Changing the last index to read
 the other input must change only the last output byte. The `tables` entry
 checks the same permutation from either input, mixed indices into equal
-operands, and a final byte from the other table.
+operands, and a final byte from the other table. The `neighbors` entry keeps
+three inputs live for a mixed lookup in both orders, a pair separated by a
+live vector and a mask containing pairs of zero indices.
 
 Every target runs [features.txt](../graph/runs.md), whose functions
 [need AVX2](../../../../coda/graph/features.md) behind a test. `asks` says whether the
