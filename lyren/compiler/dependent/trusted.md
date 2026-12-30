@@ -47,6 +47,15 @@ Kernel-only code ([kernel.lyr](kernel.lyr), [kernel_paths.lyr](kernel_paths.lyr)
 | `verify_{scope,binding,written,argument,call,lookup,context,scale,demand,occurrence,usage}`, `switch_scope`, `enter_levels`, `fresh_key`, `assigned`, `visit_*`, `require_visit` | Lexical scopes, level copies, written quantities, arg/call bindings, required child visits, lookups, multipliers, usage counts/occurrences |
 | `verify_sum`, `derive_induction` | Sum well-formedness (no param usage), induction motives and constructor methods |
 
+[Kernel scope cells](kernel_uses.lyr) (30) store the largest key in the
+position word when known. The first key sets the bound. A larger key is
+fresh by construction and replaces it. For any other key the kernel
+[searches the scope](kernel.lyr) and preserves the old bound on success.
+A nonempty scope with a zero position has no bound. Such scopes, including
+those rebuilt on a face, keep the full search on every extension.
+[Cases 220–222](../../../tests/compiler/evidence/mutations.md) check
+out-of-order keys and duplicates beyond the nearest input.
+
 ## Rechecking closed terms
 
 [kernel.lyr](kernel.lyr) caches closed-term derivations (`1,024` wide slots) and formation judgments (`512` slots) in [arena.lyr](arena.lyr) for permanent records with empty effective scope (indexed by 5-word record word address so all power-of-two slots are hit, vs. 1-in-4 by byte address; full address checked; permanent/constant-universe results last one recheck, scratch types one round; `replay` starts a fresh round if a value check exceeds `1/32` of remaining records).

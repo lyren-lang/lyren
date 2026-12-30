@@ -348,6 +348,11 @@ With 96 more unused parameters the same difference is at input 1,154
 and the diagnostic starts at byte 1,636. The two binding positions stay
 the same in both cases.
 
+[Suite 20](replay.lyr) also sends both [128-parameter sources](marked.lyr)
+to the renderer. Checking the matching marks used to exhaust its 20 billion
+steps during replay. It must publish an empty diagnostics array for that
+source and the complete result mismatch for the other.
+
 ### Nested function types
 
 Bytes 188–191 leave 3 records (common var + 2 bindings): `188–189` use outer input as next usage; `190–191` as next domain; odd bytes refer to a free var on the right (`K` on all four, equality on even only). Byte `192` repeats `188` with 2 records (`E39@94`).
