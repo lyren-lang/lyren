@@ -120,8 +120,9 @@ median rose from 815.5 to 822 µs.
 ### Short rows
 
 For plain integer `DP` sums and scans use r × 1 when n ≤ 16 and r ≥ 64.
-Sums also use this grid for 17–64 words and at least 512 rows. Lane x
-owns row x, checks x < r before reading at x × n and adds in order.
+Sums also use this grid for 17–64 words and at least 512 rows. Scans
+use it for 17–24 words and at least 1,024 rows. Lane x owns row x,
+checks x < r before reading at x × n and adds in order.
 A scan stores every prefix. A sum stores the last total at x. For
 25–64 words, a sum loops over eight words at a time and finishes with
 zero to seven more terms. The loop enters from the active arm of the
@@ -138,8 +139,8 @@ compiler at `459e61e90904`. Only the launch dimensions may differ.
 for op in sum scan; do
   flags=()
   if [[ $op == sum ]]; then flags=(--sum); fi
-  for dims in '16 64' '16 65' '8 8191' '16 65535' '17 61680' '32 32768'; do
-    [[ $op == scan && ${dims% *} -gt 16 ]] && continue
+  for dims in '16 64' '16 65' '8 8191' '16 65535' '17 61680' '24 1025' '32 32768'; do
+    [[ $op == scan && ${dims% *} -gt 24 ]] && continue
     { echo "DP $op $dims 1 sum"; cat "$D/ops.cw"; } > "$D/short.in"
     "$before" < "$D/short.in" > "$D/old.rows"
     "$D/compile_spirv" < "$D/short.in" > "$D/new.rows"
@@ -161,6 +162,11 @@ the loop in only 16 of 32 pairs, but the medians for both
 [launch positions](../../lyren/std/shader/teams.md#check-the-effect-of-launch-order)
 improved. At 63 × 16,384 the M2 Max median rose from 653.5 to
 694.5 µs. Reversing the initial order gave 763 to 715 µs.
+
+Comparing scans against `39894722a1`, 17 × 61,680 took 1,350.5 to
+1,248 µs on M2 Max and 173,850 to 949 µs on SwiftShader. At 24 × 1,025
+the medians were 241 to 230.5 µs and 3,060.5 to 85.5 µs. Some gains
+were small or absent. At 23 × 8,192 the M2 Max took 328 to 331.5 µs.
 
 ### Row schedules
 
