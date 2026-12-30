@@ -113,6 +113,11 @@ and protect the scratch directory, which holds the latest request,
 response and stderr. The time limit defaults to ten seconds per case.
 Set `--timeout SECONDS` before the adapter command to override it.
 
+The [transport checks](../../.x/corpus.lyr) use `env` to set a system
+search path for their `printf`, `false` and `sleep` adapters. The last two
+must leave the captured stderr empty. A missing tool also gives an
+`ERROR` row, but the launcher then reports the failed command there.
+
 Manifest records may use up to 4,096 bytes. The runner bounds each source
 and response at 65,536 bytes. The [JSON reader](../../lyren/lsp/json.lyr)
 checks nesting, duplicate keys, UTF-8 and trailing input. Each reply is
