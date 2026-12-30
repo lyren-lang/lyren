@@ -12,14 +12,13 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
 let env.package.dependent.arena
-let env.package.dependent.arena.(
-  failed, first, node, second, tag_of, third
-)
+let env.package.dependent.arena.(failed, first, node, second, tag_of, third)
 let env.package.dependent.higher.(is_higher)
 let env.package.dependent.kernel.(assumption, invalid_evidence)
-let env.package.dependent.kernel_ends.(chosen, keep, kept, moving, older)
+let env.package.dependent.kernel_ends.(
+  chosen, inner, interval, keep, kept, moving, older, varies
+)
 let env.package.dependent.kernel_sums.(arguments, head_of, parameters)
-let env.package.dependent.substitution.(convertible, instance)
 let env.package.dependent.syntax.(same_bytes)
 let env.package.dependent.terms.(neutral_type)
 
@@ -110,15 +109,36 @@ let {super} fresh_key : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _                           -> arena.reject b 38 0
   )
 
-// Read the first match independently of faces.binding. Substitution
-// is simultaneous. Tag 25 proves the cell is non-null. Read its fields
-// directly and ignore the cached bound. A call (32) binds just the key
-// of its lambda and its third field points to evidence, never another binding.
+// Byte 2 on a checked binding measures a backward jump in 20-byte records.
+// A new head may extend a strictly decreasing run, or start one at its tail
+// if the whole distance would overflow. node clears this byte on reuse.
+let {super} mark_usage : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b key tail cell -> match tag_of b tail with
+    | _ when cell = 0 -> 0
+    | 25 when first b tail < key -> (
+      let near := (cell - tail) / 20;
+      let far  := near + get (b, tail + 2);
+      let _    := match true with
+        | _ when 0 < (cell - tail) % 20 -> 0
+        | _ when far < 256              -> put (b, cell + 2, far)
+        | _ when near < 256             -> put (b, cell + 2, near)
+        | _                             -> 0;
+      cell
+    )
+    | _                          -> cell
+
+// Ignore the bound used by faces.binding. Skip a run only below its last
+// key. A call binds just its lambda's key and ends the search.
 let assigned : bytes -> u32 -> u32 -> u32 :=
   | b env raw -> match tag_of b env with
     | 0 -> raw
     | 25 when arena.load32 b (env + 8) = raw -> arena.load32 b (env + 12)
-    | 25 -> assigned b (arena.load32 b (env + 16)) raw
+    | 25 -> (
+      let last := env - get (b, env + 2) * 20;
+      match raw < first b last with
+        | true  -> assigned b (third b last) raw
+        | false -> assigned b (third b env)  raw
+    )
     | 32 when first b (first b env) = raw -> second b env
     | 32 -> raw
     | _  -> arena.reject b 38 0
@@ -453,14 +473,6 @@ let counted : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ -> third b cell
   )
 
-// The scope without the inputs that the term is too old to have. So a part has the same
-// scope at each of its places.
-let inner : bytes -> u32 -> u32 -> u32 :=
-  | b env term -> match env with
-    | 0 -> 0
-    | _ when older b term (first b (second b env)) -> inner b (third b env) term
-    | _                                            -> env
-
 let met : bytes -> u32 -> u32 -> u32 :=
   | b usage m -> (
     let own := multiplier b usage;
@@ -520,10 +532,6 @@ let sides : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       sides b env key m i (third b side) |> add (uses b below key m point)
     )
 
-// The domain of a dimension that begins here. It has the body of its clause.
-let interval : bytes -> u32 -> u32 :=
-  | b body -> node b 56 0 body 0 0
-
 // A type that stands beside a value has a use if it moves with a dimension.
 let beside : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b env key ty -> match moving b env ty with
@@ -532,11 +540,6 @@ let beside : bytes -> u32 -> u32 -> u32 -> u32 :=
 
 let erased : bytes -> u32 -> bool :=
   | b key -> multiplier b (second b key) = 0
-
-let varies : bytes -> u32 -> bool :=
-  | b line -> match convertible b (instance b line 0) (third b line) with
-      | true  -> false
-      | false -> true
 
 // Types and proofs of an order (72) that stand beside a value have no use, but a type that
 // is a value has. A method of an induction can run many times.

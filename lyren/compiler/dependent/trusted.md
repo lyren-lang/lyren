@@ -118,6 +118,20 @@ Only a key strictly below the bound can skip the search. Equal keys still
 select the innermost binding. The independent lookup in
 [`assigned`](kernel_uses.lyr) ignores the bound.
 
+After [`verify_argument`](kernel_calls.lyr) checks the key, value and tail,
+[`mark_usage`](kernel_uses.lyr) records a distance in byte 2 of the binding.
+The distance counts 20-byte records back to the last binding in a run of
+strictly decreasing keys. A larger head can extend the tail's run. If the
+distance would exceed 255, try just the immediate tail. Zero means the
+head alone. [`node`](arena.lyr) clears the byte on every allocation, so
+plain bindings and reused slots start with no jump.
+
+If the requested key is smaller than the last key, every binding in the
+run misses. Resume at the last binding's tail. Otherwise inspect the head
+and its ordinary tail in order, preserving shadowing. A call ends the
+search even when its evidence field points to a binding in a
+[damaged example](../../../tests/compiler/evidence/usages.md#symbolic-substitution).
+
 ## Inferred erasure
 
 Unannotated clause inputs track two states: `4` (unused) flips to `5` on first nonzero-multiplier lookup (including inserted args) or `chooses` path-endpoint demand. Preparation requires count `0` for `4`, nonzero for `5`, and permits bit-1 inferred zero only on `4`. Overloads check matching left/right arm flags at calls and declaration replay. Partial applications/induction renew keys via [`fresh_key`](#symbolic-substitution) requiring matching brace and inferred-erasure flags ([usages.md](../../../tests/compiler/evidence/usages.md#inferred-erasure)).
