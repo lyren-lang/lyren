@@ -181,6 +181,7 @@ stands [main.lyr](main.lyr) for `next_coda` or [finish.lyr](finish.lyr) for `cod
     their conversions, whose helpers [exact_rt.lyr](exact_rt.lyr),
     [exact_digits_rt.lyr](exact_digits_rt.lyr) and [exact_words_rt.lyr](exact_words_rt.lyr)
     write, [ratios.lyr](ratios.lyr) `rational` and [ratio_rt.lyr](ratio_rt.lyr) its helpers,
+    [ratio_text.lyr](ratio_text.lyr) its text,
     [long_ints.lyr](long_ints.lyr) `u128` and `i128`, and [long_divide.lyr](long_divide.lyr)
     division of both. Negating a pair of words wraps, so the least signed value
     has a representable unsigned magnitude. Only a nonzero remainder and different

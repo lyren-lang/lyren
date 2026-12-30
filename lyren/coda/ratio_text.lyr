@@ -1,0 +1,149 @@
+// The text of a fraction in a hole, as ratio_text.lyr of the evaluator writes it: 0.125 for
+// one with an end, else 1/3. A fraction has an end if some power of ten times it is whole.
+// So a loop multiplies by ten. While 2 or 5 divide the lower part, each turn takes a factor
+// from it, and once a turn takes none, no later turn does.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let lower_ratio_hole : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f node at -> (
+    let mark := dr_mark f;
+    let x    := lower_ratio b e f node at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let text := ratio_shown e f (ir_vlist_at f x) (ir_vlist_at f (x + 1)) at;
+        let _    := dr_emit_drops_to e f mark at;
+        let _    := text_push_made e f text at;
+        text_parts e f text at
+      )
+  )
+
+let ratio_shown : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f n d at -> (
+    let mark := dr_mark f;
+    let one  := emit_const64 e f 3 0 at;
+    let zero := emit_const32 e f 0 at;
+    let (own, _) := ratio_product e f (n, one) (d, one) mark at;
+    let first := command_pair e f (ir_vlist_at f own) (ir_vlist_at f (own + 1));
+    let _     := ir_vlist_push e f zero at;
+    let join  := ir_new_i32_block e f 1;
+    let (turn, more, whole, p) := exact_turns e f "lli" first;
+    let _   := host_when e f (emit_binary e f op_eq (p + 1) one at) whole more;
+    let _   := ir_enter_block f more;
+    let _   := ratio_hold e f p at;
+    let _   := ratio_hold e f (p + 1) at;
+    let ten := emit_const64 e f 21 0 at;
+    let (q, _) := ratio_product e f (p, ten) (p + 1, one) (dr_mark f) at;
+    let up    := ir_vlist_at f q;
+    let low   := ir_vlist_at f (q + 1);
+    let same  := ratio_same e f low (p + 1) at;
+    let _     := dr_emit_drops_to e f mark at;
+    let stuck := ir_new_block e f 0 0 at;
+    let next  := command_pair e f up low;
+    let count := emit_binary e f op_add (p + 2) (emit_const32 e f 1 at) at;
+    let _     := ir_vlist_push e f count at;
+    let _     := ir_end_test e f same stuck 0 0 turn next 3;
+    let _     := ir_enter_block f stuck;
+    let _     := ratio_drop e f next at;
+    let _     := ratio_end_text e f join n d zero true at;
+    let _     := ir_enter_block f whole;
+    let _     := ratio_end_text e f join p one (p + 2) false at;
+    let _     := ir_enter_block f join;
+    ir_blk_args_vstart f join
+  )
+
+// Give the text to `join`: both parts, or the upper one, which ends here, with a point.
+let ratio_end_text :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | e f join n d places both at -> (
+    let above := exact_shown e f n at;
+    let below := match both with
+      | true  -> exact_shown e f d at
+      | false -> emit_const32 e f 0 at;
+    let _ := match both with
+      | true  -> 0
+      | false -> exact_drop e f n at;
+    let args := command_pair e f above below;
+    let _    := ir_vlist_push e f places at;
+    let text := emit_rt_call_n e f rt_ratio_text args 3 1 at;
+    let _    := match texts_go_back f with
+      | false -> 0
+      | true  -> (
+        let _ := match both with
+          | true  -> text_emit_drop e f below at
+          | false -> 0;
+        text_emit_drop e f above at
+      );
+    ir_end_jump f join (ir_vlist_push e f text at) 1
+  )
+
+// rt_ratio_text(above, below, places) -> text: both texts with a slash between them, or the
+// first one with so many digits behind a point if `below` is 0.
+let ratio_emit_text : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let above := exact_begin e f "iii" "i";
+    let four  := exact_n e f 4;
+    let size  := emit_load32 e f above 0;
+    let from  := exact_do e f op_add above four;
+    let two   := ir_new_block e f 0 0 0;
+    let one   := ir_new_block e f 0 0 0;
+    let _     := host_when e f (above + 1) two one;
+    let _     := ir_enter_block f two;
+    let more  := emit_load32 e f (above + 1) 0;
+    let (made, onto) := ratio_text_room e f
+      (exact_do e f op_add (exact_next e f size) more);
+    let _     := emit_copy e f onto from size 0;
+    let slash := exact_do e f op_add onto size;
+    let _     := emit_store8 e f slash (exact_n e f 47) 0;
+    let low   := exact_do e f op_add (above + 1) four;
+    let _     := emit_copy e f (exact_next e f slash) low more 0;
+    let _     := host_return e f made;
+    let _     := ir_enter_block f one;
+    let plain := ir_new_block e f 0 0 0;
+    let point := ir_new_block e f 0 0 0;
+    let _     := host_when e f (above + 2) point plain;
+    let _     := ir_enter_block f plain;
+    let (copy, start) := ratio_text_room e f size;
+    let _ := emit_copy e f start from size 0;
+    let _ := host_return e f copy;
+    let _ := ir_enter_block f point;
+    let _ := ratio_end_point e f from size (above + 2);
+    exact_add b e o f rt_ratio_text
+  )
+
+let ratio_text_room : bytes -> bytes -> u32 -> (u32, u32) :=
+  | e f size -> (
+    let made := emit_rt_call_n e f rt_str_alloc (ir_vlist_push e f size 0) 1 1 0;
+    (made, exact_do e f op_add made (exact_n e f 4))
+  )
+
+// Write from the last digit on. Zeros follow in front of the digits up to one before the
+// point. Without a sign, the last digit written replaces that byte.
+let ratio_end_point : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f from size places -> (
+    let sign  := exact_do e f op_eq (emit_load8 e f from 0) (exact_n e f 45);
+    let some  := exact_do e f op_sub size sign;
+    let all   := exact_larger e f some (exact_next e f places);
+    let whole := exact_next e f (exact_do e f op_add all sign);
+    let (made, onto) := ratio_text_room e f whole;
+    let _     := emit_store8 e f onto (exact_n e f 45) 0;
+    let last  := exact_do e f op_sub (exact_do e f op_add from size)  (exact_n e f 1);
+    let end   := exact_do e f op_sub (exact_do e f op_add onto whole) (exact_n e f 1);
+    let first := ir_vlist_push e f (exact_n e f 0) 0;
+    let (turn, body, done, i) := exact_turns e f "i" first;
+    let _     := host_when e f (exact_do e f op_lt_u i all) body done;
+    let _     := ir_enter_block f body;
+    let open  := exact_do e f op_lt_u i some;
+    let j     := exact_do e f op_mul  i open;
+    let read  := emit_load8 e f (exact_do e f op_sub last j) 0;
+    let digit := host_either e f open read (exact_n e f 48);
+    let past  := exact_do e f op_eq (exact_do e f op_lt_u i places) (exact_n e f 0);
+    let to    := exact_do e f op_sub end (exact_do e f op_add i past);
+    let _     := emit_store8 e f to digit 0;
+    let _     := ir_end_jump f turn (ir_vlist_push e f (exact_next e f i) 0) 1;
+    let _     := ir_enter_block f done;
+    let _     := emit_store8 e f (exact_do e f op_sub end places) (exact_n e f 46) 0;
+    host_return e f made
+  )

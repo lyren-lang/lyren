@@ -31,7 +31,7 @@ first, and what these designs leave out themselves. And a design is no proof tha
 | [14](../.x/spec/14-data.md) | Texts | Now in part, then [below](#texts). Design: a text with holes asks for `alloc, fail oom` ([#3566](https://github.com/ubugeeei-prod/lyren/issues/3566), decided). The checker does not ask for them yet |
 | [15](../.x/spec/15-numeric.md) | Integers up to 64 bits | Now |
 | | Floats, wide integers, `nat` and `int` | Now for supported `f32` and `f64` operations. Design for [wider numbers](#numbers), among them `nat` and `int` |
-| | `rational`, `decimal`, rounding | Now for `rational` in a program, without general holes. Design for the others: [below](#numbers) |
+| | `rational`, `decimal`, rounding | Now for `rational` in a program. Design for the others: [below](#numbers) |
 | [17](../.x/spec/17-library.md), [18](../.x/spec/18-interfaces.md) | Evidence, `dyn` | Now for implicit dictionaries, passed as records of functions. Design for direct calls and `dyn`: [below](#erasure-and-evidence) |
 | [19](../.x/spec/19-services.md) | Operations of the host | Design: [below](#operations-of-the-host) |
 | [21](../.x/spec/21-resources.md) | Ownership, cells, `defer`, counted owners | Now for frame storage, owners, [counted owners](programs.md#counted-owners) in one thread and a `with defer` that only logs. Design for `mutex`, `rw_lock` and general cleanup |
@@ -127,7 +127,7 @@ moves. So the lowering counts no owners of digits and asks for no block to copy 
 
 | Type or operation | Lowering |
 | --- | --- |
-| `rational` | [Now in a program](README.md#supported-fragment), except in a hole of a text that is no decimal literal. Two exact integers without a common divisor, the lower one positive, computed as `int` with its requests |
+| `rational` | [Now in a program](README.md#supported-fragment). Two exact integers without a common divisor, the lower one positive, computed as `int` with its requests |
 | `decimal p s` | An integer that holds p digits. The scale is in the type. A product is computed at double width and rounded once |
 | A rounding that the source names | Library code on the bits of the exact result. Coda rounds to the nearest only |
 | An operation that reports flags | The same code compares the exact and the rounded result. No register of the processor is read |

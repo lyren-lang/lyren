@@ -75,5 +75,5 @@ The [evaluator](../interpret/ratio_text.lyr) writes a terminating fraction
 in decimal and any other reduced fraction as numerator/denominator.
 For example, `1 / 8` gives `0.125` and `2 / 6` gives `1/3`.
 [Native holes](../coda/exact_holes.lyr) can copy a decimal literal's
-normalized digits, including through a local name. Native code computes with
-[rationals](../coda/ratios.lyr), but does not write another one in a hole yet.
+normalized digits, including through a local name. For any other
+[rational](../coda/ratios.lyr) the program [writes the text](../coda/ratio_text.lyr).
