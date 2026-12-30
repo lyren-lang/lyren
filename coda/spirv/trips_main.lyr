@@ -10,6 +10,8 @@ let env.package.graph.places
 
 let env.package.graph.cells.(clear, load, load4, store4)
 
+let env.package.graph.floats
+
 let env.package.graph.words
 
 let env.package.graph.text
@@ -39,7 +41,7 @@ let main : u32 -> u32 :=
   )
 
 // Scratch in the unused second code area. Each value records its defining
-// i32 instruction and an upper bound (input index plus one, zero if unknown).
+// instruction and an upper bound (input index plus one, zero if unknown).
 // Each incoming edge records its source, argument list and predecessor.
 // A function occupies at most 480000 bytes, with at least four per edge.
 let definition : u32 -> u32 :=
@@ -100,6 +102,10 @@ let definitions : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ when at = last -> 0
     | _ -> (
       let _ := match code.operation b at with
+        | 0 -> store4 b (definition v) at
+        | op when op - 51 < 3 -> store4 b (definition v) at
+        | 56 -> store4 b (definition v) at
+        | 57 -> store4 b (definition v) at
         | op when op < 18 -> match code.type b at with
           | 0 -> store4 b (definition v) at
           | _ -> 0
@@ -156,8 +162,8 @@ let unknown : u32 -> u32 :=
     text.decimal n
   )
 
-// The first parameter is either tested directly or compared with a
-// bounded limit. In either case a zero selector must leave this loop.
+// At counter zero a countdown must leave. For an increasing loop
+// the selector must instead leave when its comparison is false.
 let inspect : bytes -> u32 -> u32 -> u32 :=
   | b h p -> (
     let start := flow.start       b h;
@@ -168,22 +174,57 @@ let inspect : bytes -> u32 -> u32 -> u32 :=
       | _ when 0 < load b (start + 2)         -> unknown h
       | _ when 0 < code.operation b last - 24 -> unknown h
       | _ when load b (last + 4) = 0          -> unknown h
-      | _ -> match leaves b h (zero_target b (last + 6) (load b (last + 4))) with
-        | false -> unknown h
-        | true  -> match load b (last + 2) with
-          | 0 when h = 0 -> transfers b h i p false 1
-          | _ when h = 0 -> unknown h
-          | v when v = i -> transfers b h i p false pending
-          | v            -> increasing b h i p (load4 b (definition v))
+      | _ -> (
+        let v := load b (last + 2);
+        let (down, label) := match v = i with
+          | true  -> (true, 0)
+          | false -> at_zero b i (load4 b (definition v));
+        let out := target b (last + 6) (load b (last + 4)) label;
+        match leaves b h out with
+          | false -> unknown h
+          | true  -> match h with
+            | 0 when down -> transfers b h i p false 1
+            | 0           -> unknown h
+            | _ when down -> transfers b h i p false pending
+            | _           -> increasing b h i p (load4 b (definition v))
+      )
   )
 
-// Switch cases are in signed order. Negative labels may precede
-// zero. If no label matches, the final edge is the default.
-let zero_target : bytes -> u32 -> u32 -> u32 :=
-  | b at left -> match left with
+// The checked left operand converts this counter to a float. At zero,
+// signed and unsigned conversion both give exact positive zero. Evaluate
+// just that comparison, including unordered results and signed zeros.
+let at_zero : bytes -> u32 -> u32 -> (bool, u32) :=
+  | b i at -> match at with
+    | 0 -> (false, 0)
+    | _ when code.operation b at - 51 < 3 -> (
+      let x := load4 b (definition (load b (at + 2)));
+      let k := constant b (load b (at + 4));
+      match x with
+        | 0            -> (false, 0)
+        | _ when k = 0 -> (false, 0)
+        | _ when 1 < code.operation b x - 56 -> (false, 0)
+        | _ when load b (x + 2) = i          -> (true, compare_zero b at k)
+        | _                                  -> (false, 0)
+    )
+    | _                                   -> (false, 0)
+
+let compare_zero : bytes -> u32 -> u32 -> u32 :=
+  | b at k -> (
+    let t  := code.input_type b at;
+    let hi := match t with
+      | 3 -> load4 b (k + 4)
+      | _ -> 0;
+    let op := words.floating_of (code.operation b at);
+    let (_, bit, _) := floats.compute op t 0 0 0 (load4 b k) hi;
+    bit
+  )
+
+// A switch without the selected label takes its final edge.
+let target : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at left label -> match left with
     | 0 -> load b at
-    | _ when load4 b at = 0 -> load b (at + 4)
-    | _                     -> zero_target b (code.after_edge b (at + 4)) (left - 1)
+    | _ when load4 b at = label -> load b (at + 4)
+    | _ -> target b (code.after_edge b (at + 4)) (left - 1) label
 
 // An inner loop can finish at the latch of a strictly enclosing loop.
 // A later visit then needs a fresh entry, even if the outer loop repeats.

@@ -29,7 +29,7 @@ device takes to complete a dispatch. Compilation and launch are unchanged.
 
 ## All kernel fixtures
 
-At `d9a11cbb93`, the [kernel cases](../../tests/compiler/coda/graph/kernels.txt)
+At `15b0512f69`, the [kernel cases](../../tests/compiler/coda/graph/kernels.txt)
 use 15 input modules. Count a header once per function, including a
 self tail call as one loop. For these modules with loops, the name is the last word
 on the request line, before any permission list. The default sum request
@@ -37,7 +37,7 @@ selects sum. A function can have both successful and refused requests.
 
 | Scope | Bounded | Unknown |
 |---|---:|---:|
-| Every function in those modules | 25 | 6 |
+| Every function in those modules | 26 | 5 |
 | Named by a request | 21 | 1 |
 | Named by a request without an unsupported result | 16 | 0 |
 
@@ -46,7 +46,7 @@ Some other requests only ask for analysis, and some countdowns compile
 to a closed expression. The counts describe the input graphs.
 
 In addition to the seven GPU modules above, these eight occur in the
-same cases. Every known bound here is %0.
+same cases. Every known bound here is %0 except threshold, with %2.
 
 | Module | Bounded | Unknown |
 |---|---|---|
@@ -55,7 +55,7 @@ same cases. Every known bound here is %0.
 | [higher](../../tests/compiler/coda/graph/modules/higher.coda) | fifth, sixth, product ^0 and combined, idle ^1 | |
 | [indexed_fold](../../tests/compiler/coda/graph/modules/indexed_fold.coda) | indexed ^1 | |
 | [floats](../../tests/compiler/coda/graph/modules/floats.coda) | series ^1 | slow ^1 through ^4 |
-| [float_branches](../../tests/compiler/coda/graph/modules/float_branches.coda) | | threshold ^1 |
+| [float_branches](../../tests/compiler/coda/graph/modules/float_branches.coda) | threshold ^1 | |
 | joins, map_words | no loops | |
 
 The shader library writes requests. Its transpose uses the integer exports.
@@ -98,9 +98,15 @@ Cubic computes (i − 2) + 1. At i = 1 the intermediate wraps and the
 result is zero. The guard rules out wrap of the net unit step. Reversing
 a subtraction, as in 1 − i, is a different recurrence.
 
-Follow the arm selected by zero, including the default when zero has no
-explicit case. This arm must return or jump to a strict dominator of the
-header. Cases are in signed order, so negative labels can precede zero.
+For a countdown, follow the arm taken when the counter is zero.
+The selector can be the counter itself or a [floating comparison](../graph/floats.md)
+of its signed or unsigned conversion with a literal. Both conversions
+take zero to positive zero. Evaluate just this comparison with
+[the Coda arithmetic](../graph/floats.lyr). For example, minus_zero
+compares equal to negative zero and leaves through its default arm.
+For an ascending loop, follow the false arm of its unsigned comparison.
+The selected arm must return or jump to a strict dominator of the
+header. Search all signed labels before taking the default.
 Unrecognized guards, entries or steps give the block where inspection
 stopped. This filter does not enumerate irreducible cycles or indirect
 or mutual recursion. A line ending in `none` means no loop in this scope.
@@ -145,11 +151,18 @@ cycles on input two. For written, an
 argument about the mutable cell and word wrap is needed. No proof is
 consumed here.
 
-The four loops in slow jump back unconditionally. For threshold a proof
-would have to connect the floating comparison to the counter. At zero,
-the signed conversion gives 0.0, which is less than 0.1, so the loop
-exits before decrementing. A proof of that branch and the unit step
-could establish %2 as a bound, even for paths ending in a trap.
+The four loops in slow jump back unconditionally. For threshold, the
+comparison of converted zero with 0.1 gives one. That edge exits
+before decrementing. The signed conversion can also end the loop
+earlier, including a trap on input −1. The bound uses the unsigned
+value of %2 and needs no monotonicity of the floating conversion.
+Tono comparisons concern naturals and exact integers. They supply no
+floating comparison here.
+
+In unordered the comparison with NaN gives zero, so zero still
+decrements. In other the conversion reads a different argument.
+With inputs 0 and 1, the initial comparison is false and a decrement
+wraps to 4294967295. Neither loop gets a bound.
 
 ## Replay
 
@@ -243,7 +256,7 @@ a counterexample.
 set -eo pipefail
 G=tests/compiler/coda/graph/modules
 for module in gpu_auto gpu_control gpu_loops controls total_gpu sum polynomials higher \
-              indexed_fold floats; do
+              indexed_fold floats float_branches; do
   case $module in
     sum) source=coda/examples/sum.coda ;;
     controls) source=tests/compiler/coda/spirv/trips.coda ;;
@@ -296,6 +309,7 @@ observe() {
   shift 4
   local bound='%0'
   if [[ $name == second ]]; then bound='%1'; fi
+  if [[ $name == threshold ]]; then bound='%2'; fi
   local line="@$name ^1 <= $bound"
   case "$name" in
     squares) if [[ $module == polynomials ]]; then line="@$name ^0 <= $bound"; fi ;;
@@ -343,6 +357,13 @@ extra() {
   observe higher combined "$n" "$end" "$n" 1 1
 }
 
+for n in 0 1 7 255 16383; do
+  observe float_branches threshold "$n" return 0 0 0 1072693248 "$n"
+  observe controls minus_zero "$n" return "$n"
+done
+observe float_branches threshold 4294967295 trap 0 0 0 1072693248 4294967295
+printf 'A\ntrap\n' | cmp - "$D/seen"
+
 extra 16383 return
 for n in 0 1 7 255; do
   extra "$n" return
@@ -375,6 +396,8 @@ printf 'AAAAAAAAA\nreturn 8\n' | cmp - "$D/seen"
 
 fuel=1000
 max=4294967295
+observe controls minus_zero "$max" "inconclusive fuel" "$max"
+observe float_branches threshold 2147483647 "inconclusive fuel" 0 0 0 1072693248 2147483647
 extra "$max" "inconclusive fuel"
 for f in climb commuted triangle otherwise; do
   observe controls "$f" "$max" "inconclusive fuel" "$max"
@@ -391,7 +414,7 @@ observe controls second "$max" "inconclusive fuel" 0 "$max"
 unset fuel
 
 for args in 'still 1' 'wrap 4294967295' 'written 1' 'reset 1' 'stalled 1 1' \
-            'backwards 2' 'cancel 1'; do
+            'backwards 2' 'cancel 1' 'unordered 0' 'other 0 1'; do
   module=controls
   if [[ $args == stalled* ]]; then module=gpu_auto; fi
   { echo "1000 $args"; cat "$D/$module.cw"; } |
@@ -399,17 +422,19 @@ for args in 'still 1' 'wrap 4294967295' 'written 1' 'reset 1' 'stalled 1 1' \
 done
 ```
 
-On Darwin arm64, 153 paired observations completed with the expected
+On Darwin arm64, 164 paired observations completed with the expected
 return or trap and no underestimates. At 0, 1, 7 and 255 the outer counts
 equaled the input except for escape (0, 1, 1, 6), trapping (0, 0, 6,
-254), bucket (0, 0, 0, 7) and portions (0, 0, 3, 0). For two the inner totals were 0, 1, 28 and 32640, consistent with
-the sum from 1 through the input. For triangle they were 0, 0, 21 and
-32385, the sum of the indices below the input. The largest valid word index in one
-page is 16383. Update and squares completed 16384 turns. Shifted completed
+254), bucket (0, 0, 0, 7) and portions (0, 0, 3, 0). For two the inner totals
+were 0, 1, 28 and 32640, consistent with the sum from 1 through the input.
+For triangle they were 0, 0, 21 and 32385, the sum of the indices below
+the input. The largest valid word index in one page is 16383.
+Update and squares completed 16384 turns. Shifted completed
 16383, then trapped on a request for one more. Escape took 30 turns at
-4294967295. Sentinel returned immediately there. The other 29 maximum-input
-comparisons checked prefixes only.
-Both runs ran out of fuel, as did the seven negative probes. Fuel exhaustion
+4294967295. Sentinel returned immediately there. Threshold trapped
+before any turn at that input. The 31 fuel-limited comparisons checked
+prefixes only, including the largest positive signed counter for threshold.
+Both runs ran out of fuel, as did the nine negative probes. Fuel exhaustion
 does not establish divergence.
 
 ### The last indexed word
