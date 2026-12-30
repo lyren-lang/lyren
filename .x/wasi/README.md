@@ -36,8 +36,12 @@ streams does there what [bound.txt](../../tests/compiler/coda/linux/bound.txt) s
 and Windows, apart from the status of a component of WASI 0.2 and one number of an error.
 
 [copy_tests.lyr](../copy_tests.lyr) runs `copy.txt` again with
-[a program](../../tests/next/commands/copies.lyr) that goes through the generator. The
-module [marks](../../tests/compiler/coda/graph/modules/marks.coda) checks the hash of a
+[a program](../../tests/next/commands/copies.lyr) that goes through the generator.
+In `write empty : ok`, the space before the colon starts an empty argument.
+Writing `-` there would put one byte in the file. Both programs check that copying
+the empty file onto itself fails and copying it over a longer file leaves zero bytes.
+
+The module [marks](../../tests/compiler/coda/graph/modules/marks.coda) checks the hash of a
 component alone. Two paths to one folder have to agree, and those of two folders must not.
 
 [inputs.sha256](inputs.sha256) pins the canonical bytes from the **old** inputs.
