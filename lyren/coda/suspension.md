@@ -191,6 +191,8 @@ their order: one that waits is cancelled, the result of one that is done is drop
 that never began drops what it took along.
 
 [turn_owners.lyr](turn_owners.lyr) finds what a child takes along: an owner that it uses up.
+Any other owner is only lent. The child then has its words, but no entry to drop them, and
+code that would take them all the same is refused.
 The capture moves when the child is made. The drop stack protects it like any other
 product element while the other children are made. A failure then cleans up the
 [initialized prefix](../.x/spec/29-concurrency.md#inputs-and-effects) in reverse order
@@ -203,9 +205,8 @@ group, because a call that makes one would run where the group is made.
 
 [`defer`](../elaborate/cleanups.lyr) runs its work on the way of a cancellation too.
 [task_programs.txt](../../tests/compiler/coda/next/task_programs.txt) compares the order of
-turns, drops and cleanups with the evaluator. Refused are a child that is lent an owner, a
-group with a name that owns what it names, and work of a `defer` that gives turns or can
-fail.
+turns, drops and cleanups with the evaluator. Refused are a group with a name that owns what
+it names, and work of a `defer` that gives turns or can fail.
 
 ### Tasks of a scope
 
