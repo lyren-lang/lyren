@@ -154,6 +154,9 @@ What follows from that:
   parts of a product.
 - An arm with an extractor covers nothing, so some arm has to take the rest. In the last
   arm it is an unsupported pattern.
+- A plain arm in front takes what it matches. If the extractor only borrows the subject,
+  the filter names what is left for the arms behind that one, as in `x -> match x with`.
+  So `(get "/")` can stand in front of `(get "/notes/${id}")`.
 - The arms behind it still read the subject. An extractor that takes a subject without
   copies by value moves it away, which is an ownership error. Let it take a `ref`.
 - The source has to show the `option`, in the type of the function or where a clause ends
