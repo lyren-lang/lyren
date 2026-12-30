@@ -35,6 +35,15 @@ The prefix and `state` remain protected, so a failed state expression
 also runs the destructor. Only the jump is outside the cleanup. A
 declared function named `next` stays inside like any ordinary call.
 
+For a tail match whose arms all jump, the match gives the next state.
+When some arms return a value, the protected match gives `ok value`
+or `err state`. A second match after the destructor returns the value
+or jumps. The tag is private to the rewrite. A failure evaluating either
+payload still unwinds through the cleanup. The checker tells the generator
+the type under each synthetic constructor, including its other payload.
+See `loop_owned_choice` and `loop_owned_branches` in
+[the clause programs](../../tests/compiler/coda/next/clause_programs.txt).
+
 The prefix with detail `cleanup_slot` has no source operator. Its child
 is the array name and its one-byte fact is the zero-based position.
 Only [the array cleanup plan](owned_paths.md#array-elements) emits it.

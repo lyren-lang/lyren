@@ -107,32 +107,130 @@ let earlier_binder : bytes -> u32 -> u32 -> bool :=
 // A generated destructor must not hide the loop's next inside an attempt.
 // Keep the prefix and state expression inside its protection. As for a
 // non-returning request, only the transfer happens after the cleanup.
-let cleanup_transition : bytes -> u32 -> u32 -> u32 :=
-  | b unit body -> (
+let cleanup_transition : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b unit pending body last -> (
     let tail := cleanup_tail b body;
+    let (head, mixed) := cleanup_exits b unit tail;
+    match true with
+      | _ when head = 0 -> finish_cleanup b pending body last
+      | _ -> (
+        let _ := cleanup_pack b unit tail mixed;
+        match true with
+          | _ when syntax_failed b               -> 0
+          | _ when tight b 1 (node_start b tail) -> 0
+          | _ when opposite mixed -> (
+            let call := new_node b tree_apply 0 (node_start b head) (node_end b tail);
+            let _    := store_word b (head + 16) body;
+            let _    := put (b, call + 3, cleanup_exit);
+            finish_cleanup b pending (hold b call head) last
+          )
+          | _ -> (
+            let kept := finish_cleanup b pending body last;
+            match kept with
+              | 0 -> 0
+              | _ -> cleanup_decide b kept tail head
+          )
+      )
+  )
+
+// Find the first transition and whether any arm returns a value.
+let cleanup_exits : bytes -> u32 -> u32 -> (u32, bool) :=
+  | b unit tail -> match node_kind b tail = tree_match with
+    | true  -> cleanup_arms b unit (first_child b (second_child b tail)) 0 false
+    | false -> (
+      let head := cleanup_next b unit tail;
+      (head, head = 0)
+    )
+
+let cleanup_arms : bytes -> u32 -> u32 -> u32 -> bool -> (u32, bool) :=
+  | b unit arm head ordinary -> match arm with
+    | 0 -> (head, ordinary)
+    | _ -> (
+      let body := last_sibling b (first_child b arm);
+      let (jump, value) := cleanup_exits b unit (cleanup_tail b body);
+      let first := match head with
+        | 0 -> jump
+        | _ -> head;
+      let returns := match value with
+        | true  -> true
+        | false -> ordinary;
+      cleanup_arms b unit (next_sibling b arm) first returns
+    )
+
+let cleanup_next : bytes -> u32 -> u32 -> u32 :=
+  | b unit tail -> (
     let head := first_child b tail;
     let arg  := next_sibling b head;
     match true with
-      | _ when opposite (node_kind b tail = tree_apply) -> body
-      | _ when 0 < node_detail b tail -> body
-      | _ when opposite (node_kind b head = tree_name) -> body
-      | _ when opposite (spells_short b head 4 (packed 110 101 120 116)) -> body
-      | _ when arg = 0                -> body
-      | _ when 0 < next_sibling b arg -> body
-      | _ when declares b head (first_child b unit)   -> body
-      | _ when earlier_binder b head syntax_node_base -> body
-      | _ when tight b 1 (node_start b tail)          -> body
-      | _ -> (
-        let call := copy_node b tail;
-        let _    := put (b, tail, tree_group);
-        let _    := put (b, tail + 1, 40);
-        let _    := put (b, tail + 3, 0);
-        let _    := hold b tail arg;
-        let _    := store_word b (head + 16) body;
-        let _    := put (b, call + 3, cleanup_exit);
-        hold b call head
-      )
+      | _ when opposite (node_kind b tail = tree_apply) -> 0
+      | _ when 0 < node_detail b tail -> 0
+      | _ when opposite (node_kind b head = tree_name) -> 0
+      | _ when opposite (spells_short b head 4 (packed 110 101 120 116)) -> 0
+      | _ when arg = 0                -> 0
+      | _ when 0 < next_sibling b arg -> 0
+      | _ when declares b head (first_child b unit)   -> 0
+      | _ when earlier_binder b head syntax_node_base -> 0
+      | _                                             -> head
   )
+
+// When every branch jumps, the protected expression gives the new state.
+// Otherwise return ok value or err state, then distinguish them only after
+// the destructor has run. The match subject and each guard still run once.
+let cleanup_pack : bytes -> u32 -> u32 -> bool -> u32 :=
+  | b unit tail mixed -> match true with
+    | _ when syntax_failed b -> 0
+    | _ when node_kind b tail = tree_match ->
+      cleanup_pack_arms b unit (first_child b (second_child b tail)) mixed
+    | _ when tight b 2 (node_start b tail) -> 0
+    | _ -> (
+      let jump := 0 < cleanup_next b unit tail;
+      let arg  := match jump with
+        | true  -> second_child b tail
+        | false -> copy_node b tail;
+      match mixed with
+        | false -> (
+          let _ := store_word b tail (tree_group + 40 * 256);
+          hold b tail arg
+        )
+        | true  -> (
+          let code := match jump with
+            | true  -> word_err
+            | false -> word_ok;
+          let word := new_word b code (node_start b tail);
+          let _    := store_word b (word + 16) arg;
+          let _    := store_word b tail tree_apply;
+          hold b tail word
+        )
+    )
+
+let cleanup_pack_arms : bytes -> u32 -> u32 -> bool -> u32 :=
+  | b unit arm mixed -> match arm with
+    | 0 -> 0
+    | _ -> (
+      let body := last_sibling b (first_child b arm);
+      let _    := cleanup_pack b unit (cleanup_tail b body) mixed;
+      cleanup_pack_arms b unit (next_sibling b arm) mixed
+    )
+
+let cleanup_decide : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b kept tail head -> match tight b 14 (node_start b tail) with
+    | true  -> 0
+    | false -> (
+      let at    := node_start b head;
+      let end   := node_end   b tail;
+      let name  := kept_name b tail 1;
+      let done  := transfer_arm b word_ok name (copy_node b name) at;
+      let call  := new_node b tree_apply 0 at end;
+      let _     := store_word b (head + 16) (copy_node b name);
+      let jump  := hold b call head;
+      let more  := transfer_arm b word_err (copy_node b name) jump (at + 1);
+      let _     := store_word b (done + 16) more;
+      let arms  := new_node b tree_clauses 0 at end;
+      let input := copy_node b kept;
+      let _     := store_word b (input + 16) (hold b arms done);
+      let _     := store_word b kept tree_match;
+      hold b kept input
+    )
 
 let cleanup_tail : bytes -> u32 -> u32 :=
   | b node -> match node_kind b node with
