@@ -1,4 +1,4 @@
-// Replay a trusted DP tune bundle or compare trusted DP row operations.
+// Replay a trusted DP tune bundle or compare DP rows or TP countdowns.
 // No driver timing is a pass condition.
 #define main vulkan_main
 #include "../../../../lyren/std/shader/vulkan.c"
@@ -169,7 +169,53 @@ static int compare_rows(char **paths, enum operation op) {
   return 0;
 }
 
+// Time the typed dispatch including the file and seed, and compare the
+// reply to an independent scalar loop over 1 through n modulo 2^32.
+static int compare_sixth(char **paths) {
+  struct call request;
+  FILE *file = fopen(paths[0], "rb");
+  if (!file) return 2;
+  int ok = typed_header(file, &request);
+  fclose(file);
+  if (!ok) return 2;
+  uint32_t sum = 0;
+  for (uint32_t i = 1; i <= request.iterations; ++i)
+    sum += i * i * i * i * i * i;
+
+  FILE *reply = tmpfile();
+  if (!reply) return 2;
+  struct gpu_session gpu = {0};
+  int status = 1;
+  for (unsigned round = 0; round < 38; ++round) {
+    request.seed = UINT32_MAX - UINT32_C(2654435769) * round;
+    uint64_t times[2];
+    for (unsigned i = 0; i < 2; ++i) {
+      unsigned k = i ^ (round & 1);
+      uint32_t result;
+      rewind(reply);
+      uint64_t start = nanos();
+      int failed = dispatch(&gpu, paths[k], NULL, reply, &request);
+      uint64_t end = nanos();
+      if (failed || !start || end < start || ftell(reply) != 4) goto done;
+      rewind(reply);
+      if (fread(&result, 4, 1, reply) != 1 || result != request.seed + sum)
+        goto done;
+      times[k] = end - start;
+    }
+    if (round >= 6)
+      printf("%u,1,%u,%" PRIu64 ",%" PRIu64 "\n",
+             request.iterations, round - 6, times[0], times[1]);
+  }
+  status = 0;
+done:
+  fclose(reply);
+  close_device(&gpu);
+  return status;
+}
+
 int main(int argc, char **argv) {
+  if (argc == 4 && !strcmp(argv[1], "--sixth"))
+    return compare_sixth(argv + 2);
   if (argc == 4 && !strcmp(argv[1], "--indexed"))
     return compare_rows(argv + 2, indexed_fold);
   if (argc == 4 && !strcmp(argv[1], "--sum"))

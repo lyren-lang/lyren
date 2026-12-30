@@ -12,7 +12,7 @@ let env.package.spirv.integers.(
 
 let env.package.spirv.workgroup.(
   width, row, lane, left_tile, right_tile, synchronize, shared, share, padded, read_at,
-  store_at, guard, merge, write_if, begin, begin_at, finish, multiply, plus,
+  store_at, guard, merge, write_if, begin, begin_at, begin_with, finish, multiply, plus,
   subgroup_sum,
 )
 
@@ -96,26 +96,39 @@ let scalar : bytes -> u32 -> u32 :=
     let n := match scalable b op with
       | true  -> row_width
       | false -> lit b (plan.a b);
-    let y     := row b;
-    let start := multiply b y n;
-    let i     := lane b;
-    let h     := match looped with
-      | true  -> begin b n
-      | false -> 0;
+    let y      := row b;
+    let start  := multiply b y n;
+    let i      := lane b;
+    let counts := match op = offload.countdown with
+      | true  -> true
+      | false -> op = offload.seeded;
+    let peel := match counts with
+      | false -> false
+      | true  -> match plan.a b % width with
+        | 0             -> false
+        | _ when wide b -> offload.compact_term b
+        | _             -> false;
+    let batch := match op with
+      | _ when op = plan.reduction -> terms b
+      | _ when op = plan.subgroup  -> terms b
+      | _ when peel                -> 8
+      | 8 when offload.compact_term b -> terms b
+      | _                             -> 1;
+    let h := match looped with
+      | false -> 0
+      | true  -> match peel with
+        | true  -> peeled b i batch
+        | false -> begin b n;
     let x := match looped with
       | true  -> add b (h + 1) i
       | false -> i;
-    let batch := match op with
-      | _ when op = plan.reduction    -> terms b
-      | _ when op = plan.subgroup     -> terms b
-      | 8 when offload.compact_term b -> terms b
-      | _                             -> 1;
-    let valid := less b x n;
-    let at    := add b start x;
-    let item  := match op with
-      | 9  -> select b valid (offload.term b 3 (sub b n x) 0) zero
-      | 10 -> select b valid (offload.term b 3 (sub b n x) 0) zero
-      | _  -> stripe b op n start x (padded b 0 at valid) valid batch;
+    let valid := match peel with
+      | true  -> 0
+      | false -> less b x n;
+    let at   := add b start x;
+    let item := match counts with
+      | true  -> descending b n x valid batch
+      | false -> stripe b op n start x (padded b 0 at valid) valid batch;
     match op = plan.scan with
       | false -> (
         let initial := match looped with
@@ -157,6 +170,36 @@ let terms : bytes -> u32 :=
   | b -> match wide b with
     | true  -> 8
     | false -> 1
+
+// A partial stripe costs a check on each turn. Take the lowest rest
+// counts first, then loop from n down through rest + 1 in full batches.
+// When the width divides n, keep the smaller original loop instead.
+let peeled : bytes -> u32 -> u32 -> u32 :=
+  | b i batch -> (
+    let rest := plan.a b % (width * batch);
+    let n    := lit b rest;
+    let init := descending b n i (less b i n) (1 + (rest - 1) / width);
+    begin_with b (lit b (plan.a b - rest)) uint init
+  )
+
+// Predicate ID zero means a complete batch. Mask each absent term
+// before reduction. The seed is still added once after the tree.
+let descending : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n x valid left -> (
+    let term := offload.term b 3 (sub b n x) 0;
+    let item := match valid with
+      | 0 -> term
+      | _ -> select b valid term zero;
+    match left with
+      | 1 -> item
+      | _ -> (
+        let next := add b x (lit b width);
+        let live := match valid with
+          | 0 -> 0
+          | _ -> less b next n;
+        add b item (descending b n next live (left - 1))
+      )
+  )
 
 // The expression can depend on the index or add a nonzero literal.
 // A padded input alone cannot suppress a missing contribution.

@@ -294,8 +294,9 @@ within that chunk. Check each position against the actual width and
 substitute zero for missing words. In particular, specialization can
 give the second pass just 257 partial sums even when the original row
 has 131,584 words. Wrapping u32 addition is associative and has zero
-as its identity. Native floats and countdowns keep their original loop.
-[Automatic folds](#automatic-folds) can also batch short expressions.
+as its identity. Native floats keep their original loop.
+[Automatic folds](#automatic-folds) and [countdowns](#countdown-batches)
+can also batch short expressions.
 
 To compare the single-pass trees, run the [split replay](../../lyren/std/shader/teams.md#split-wide-rows)
 with each compiler and compare the first duration column. On one M2 Max
@@ -546,6 +547,39 @@ the accumulator unbound so a second use refuses offload. Addition modulo
 Unknown control flow, potential traps, shifted stores, other effects and
 native float recurrences are refused. There is no implicit device choice,
 cost model or CPU fallback. The schedule alone makes no speed guarantee.
+
+### Countdown batches
+
+For n ≥ 8,192 with a partial 64-lane stripe and a verified body of at
+most 96 bytes before the terminator, start with the lowest n % 512
+counts. Each lane adds terms 64 apart in that remainder. Mask the
+whole term for absent counts. A missing count can wrap below zero,
+and even the term at zero may be nonzero. The remaining loop adds
+eight terms per lane, starting at n and stopping above the remainder.
+The seed still enters once after the tree. Complete stripes, smaller
+inputs and larger bodies keep the original loop.
+
+Use the [row replay setup](#wide-integer-scans) and an earlier compiler
+in `before`. Compare typed records for [sixth powers](../../tests/compiler/coda/graph/modules/higher.coda).
+The timer covers opening and checking the record, submitting work and
+flushing the reply to a temporary file. It excludes starting a process.
+The replay varies the seed and checks each reply against a scalar loop.
+
+```bash
+"$D/coda_asm" < tests/compiler/coda/graph/modules/higher.coda > "$D/higher.cw"
+for n in 8191 8192 8193 8641 8703 16383 131073 349525 1048575 1048576; do
+  { echo "TP auto $n 1 1 sixth"; echo 'kernel sixth'; cat "$D/higher.cw"; } > "$D/in"
+  "$before" < "$D/in" > "$D/old.tp"
+  "$D/compile_spirv" < "$D/in" > "$D/new.tp"
+  "$D/rows" --sixth "$D/old.tp" "$D/new.tp"
+done > "$D/sixth.csv"
+```
+
+In 32 alternating pairs on one M2 Max via MoltenVK, the median at
+1,048,575 fell from 941 to 188 µs. On SwiftShader it fell from 1,991
+to 333.5 µs. Both won all 32 pairs at that size. Small changes were
+noisier. At 8,641 the M2 Max won 21 pairs but the separate medians
+rose from 257 to 406 µs. At 1,048,576 the records were identical.
 
 ### Automatic folds
 
