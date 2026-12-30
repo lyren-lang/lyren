@@ -27,15 +27,36 @@ device takes to complete a dispatch. Compilation and launch are unchanged.
 | [compute](../../lyren/std/shader/compute.md) | integer and float mix, square, integer twice | no loops |
 | [typed offload](../../lyren/std/shader/teams.md#offload-an-ordinary-loop) | total_gpu ^0 | %0 |
 
-Three more modules in [the kernel cases](../../tests/compiler/coda/graph/kernels.txt)
-add eleven loops. Each is bounded by %0. This also holds for functions
-the offloader rejects, such as product and combined.
+## All kernel fixtures
 
-| Input | Function and header |
-|---|---|
-| [sum](../examples/sum.coda) | sum ^1 |
-| [polynomials](../../tests/compiler/coda/graph/modules/polynomials.coda) | squares, fourth, fixed ^0 and cubic, same ^1 |
-| [higher](../../tests/compiler/coda/graph/modules/higher.coda) | fifth, sixth, product ^0 and combined, idle ^1 |
+At `d9a11cbb93`, the [kernel cases](../../tests/compiler/coda/graph/kernels.txt)
+use 15 input modules. Count a header once per function, including a
+self tail call as one loop. For these modules with loops, the name is the last word
+on the request line, before any permission list. The default sum request
+selects sum. A function can have both successful and refused requests.
+
+| Scope | Bounded | Unknown |
+|---|---:|---:|
+| Every function in those modules | 25 | 6 |
+| Named by a request | 21 | 1 |
+| Named by a request without an unsupported result | 16 | 0 |
+
+The only unknown in a named kernel is stalled. Its request is refused.
+Some other requests only ask for analysis, and some countdowns compile
+to a closed expression. The counts describe the input graphs.
+
+In addition to the seven GPU modules above, these eight occur in the
+same cases. Every known bound here is %0.
+
+| Module | Bounded | Unknown |
+|---|---|---|
+| [sum](../examples/sum.coda) | sum ^1 | |
+| [polynomials](../../tests/compiler/coda/graph/modules/polynomials.coda) | squares, fourth, fixed ^0 and cubic, same ^1 | |
+| [higher](../../tests/compiler/coda/graph/modules/higher.coda) | fifth, sixth, product ^0 and combined, idle ^1 | |
+| [indexed_fold](../../tests/compiler/coda/graph/modules/indexed_fold.coda) | indexed ^1 | |
+| [floats](../../tests/compiler/coda/graph/modules/floats.coda) | series ^1 | slow ^1 through ^4 |
+| [float_branches](../../tests/compiler/coda/graph/modules/float_branches.coda) | | threshold ^1 |
+| joins, map_words | no loops | |
 
 The shader library writes requests. Its transpose uses the integer exports.
 Product, pipeline, repeat and tune select operations from gpu_team. The
@@ -124,29 +145,62 @@ cycles on input two. For written, an
 argument about the mutable cell and word wrap is needed. No proof is
 consumed here.
 
+The four loops in slow jump back unconditionally. For threshold a proof
+would have to connect the floating comparison to the counter. At zero,
+the signed conversion gives 0.0, which is less than 0.1, so the loop
+exits before decrementing. A proof of that branch and the unit step
+could establish %2 as a bound, even for paths ending in a trap.
+
 ## Replay
 
 Use Bash from the root after the [tool build](README.md#try-it), adding
 `graph:coda_dis` and `spirv:trips` to the same loop. Keep `D` and `tools`.
-Use matching parser, checker, settlement and Coda filters from one build.
+Use matching parser, checker, settlement and Coda filters from one build,
+including `coda_lower`. If the census changes, compare the reported
+headers and the requests for those names before updating the counts.
 
 ```bash
 set -eo pipefail
-for src in tests/compiler/coda/graph/modules/gpu_*.coda; do
-  name=$(basename "$src" .coda)
-  echo "$name"
+G=tests/compiler/coda/graph/modules
+cases=tests/compiler/coda/graph/kernels.txt
+awk '{print $3}' "$cases" | LC_ALL=C sort -u > "$D/modules"
+while read -r name; do
+  src="$G/$name.coda"
+  if [[ $name == sum ]]; then src=coda/examples/sum.coda; fi
   "$D/coda_asm" < "$src" > "$D/$name.cw"
-  "$D/trips" < "$D/$name.cw"
-done
+  "$D/trips" < "$D/$name.cw" | sed "s/^/$name /"
+done < "$D/modules" > "$D/loops"
+awk '
+  NR == FNR {
+    split($0, parts, " [|] ")
+    sub(/;.*/, "", parts[3])
+    count = split(parts[3], request, " ")
+    name = request[count]
+    if (name == "-" && parts[2] == "sum") name = "sum"
+    key = parts[2] " @" name
+    selected[key] = 1
+    if (parts[4] !~ /^unsupported/) accepted[key] = 1
+    next
+  }
+  $3 != "none" {
+    print
+    key = $1 " " $2
+    for (i = 3; i <= NF; i++) {
+      if ($i != "<=" && $i != "unknown") continue
+      all[$i]++
+      if (selected[key]) named[$i]++
+      if (accepted[key]) kept[$i]++
+    }
+  }
+  END {
+    print "all", all["<="], all["unknown"]
+    print "named", named["<="], named["unknown"]
+    print "accepted", kept["<="], kept["unknown"] + 0
+  }
+' "$cases" "$D/loops"
 "$D/coda_asm" < tests/compiler/coda/spirv/trips.coda > "$D/controls.cw"
 "$D/trips" < "$D/controls.cw" > "$D/report"
 diff -u tests/compiler/coda/spirv/trips.txt "$D/report"
-G=tests/compiler/coda/graph/modules
-for src in coda/examples/sum.coda "$G"/{polynomials,higher}.coda; do
-  name=$(basename "$src" .coda)
-  "$D/coda_asm" < "$src" > "$D/$name.cw"
-  "$D/trips" < "$D/$name.cw"
-done
 "$D/trips" < "$D/gpu_auto.cw" | grep -Fx '@stalled ^0 unknown at ^2'
 
 for name in functions real total_gpu; do
@@ -188,7 +242,8 @@ a counterexample.
 ```bash
 set -eo pipefail
 G=tests/compiler/coda/graph/modules
-for module in gpu_auto gpu_control gpu_loops controls total_gpu sum polynomials higher; do
+for module in gpu_auto gpu_control gpu_loops controls total_gpu sum polynomials higher \
+              indexed_fold floats; do
   case $module in
     sum) source=coda/examples/sum.coda ;;
     controls) source=tests/compiler/coda/spirv/trips.coda ;;
@@ -276,6 +331,8 @@ observe() {
 extra() {
   local n=$1 end=$2 f
   observe sum sum "$n" "$end" "$n"
+  observe indexed_fold indexed "$n" "$end" "$n"
+  observe floats series "$n" "$end" "$n"
   for f in squares fourth cubic fixed; do
     observe polynomials "$f" "$n" "$end" "$n" 1
   done
@@ -342,7 +399,7 @@ for args in 'still 1' 'wrap 4294967295' 'written 1' 'reset 1' 'stalled 1 1' \
 done
 ```
 
-On Darwin arm64, 143 paired observations completed with the expected
+On Darwin arm64, 153 paired observations completed with the expected
 return or trap and no underestimates. At 0, 1, 7 and 255 the outer counts
 equaled the input except for escape (0, 1, 1, 6), trapping (0, 0, 6,
 254), bucket (0, 0, 0, 7) and portions (0, 0, 3, 0). For two the inner totals were 0, 1, 28 and 32640, consistent with
@@ -350,7 +407,70 @@ the sum from 1 through the input. For triangle they were 0, 0, 21 and
 32385, the sum of the indices below the input. The largest valid word index in one
 page is 16383. Update and squares completed 16384 turns. Shifted completed
 16383, then trapped on a request for one more. Escape took 30 turns at
-4294967295. Sentinel returned immediately there. The other 27 maximum-input
+4294967295. Sentinel returned immediately there. The other 29 maximum-input
 comparisons checked prefixes only.
 Both runs ran out of fuel, as did the seven negative probes. Fuel exhaustion
 does not establish divergence.
+
+### The last indexed word
+
+Continue in the same Bash session after [counting turns](#count-turns-independently).
+The 64 pages in indexed_fold contain 1,048,576 words. A whole run with
+that input exhausts the evaluator's fuel. To check every index, replay
+eight consecutive ranges using the preceding result as the initial sum.
+Only the entry arguments change. Memory starts at zero and the loop
+never writes it. Compare the sum at each boundary with the sum of the
+indices modulo 2³². A count of 1,048,577 must trap on the next load.
+
+```bash
+set -eo pipefail
+observe indexed_fold indexed 1048576 "inconclusive fuel" 1048576
+# The index and previous sum are the only state across iterations.
+# Each slice reads the same immutable zero-initialized memory.
+seed=0
+for ((lo = 0; lo < 1048576; lo += 131072)); do
+  hi=$((lo + 131072))
+  sed "s/→ ^1(0:i32, 0:i32)/→ ^1($lo:i32, $seed:i32)/" \
+    "$G/indexed_fold.coda" > "$D/slice.coda"
+  "$D/coda_asm" < "$D/slice.coda" > "$D/slice.cw"
+  awk '{ print } /^  \^1[(]/ { print "    write 65:i32" }' "$D/slice.coda" |
+    "$D/coda_asm" > "$D/slice.trace"
+  for ext in cw trace; do
+    { echo "3000000 indexed $hi"; cat "$D/slice.$ext"; } |
+      "$D/evaluate" > "$D/end.$ext"
+  done
+  tail -n 1 "$D/end.trace" | cmp - "$D/end.cw"
+  awk 'NR == 1 && (length != 131073 || /[^A]/) {exit 1}' "$D/end.trace"
+  seed=$(awk '/^return / {print $2}' "$D/end.cw")
+  test -n "$seed"
+  (( (seed & 4294967295) == (hi * (hi - 1) / 2 & 4294967295) )) || exit 1
+done
+{ echo "3000000 indexed 1048577"; cat "$D/slice.trace"; } |
+  "$D/evaluate" > "$D/past"
+awk 'NR == 1 && (length != 131073 || /[^A]/) {exit 1}' "$D/past"
+grep -x trap "$D/past"
+```
+
+On Darwin arm64 the eight ranges each took 131,072 turns. The final
+sum was −524288 as a signed word, and the next load trapped. This checks
+the loop body over the whole domain with explicit restarts. The original
+full-length run remains inconclusive.
+
+For a device comparison, keep the same `D` and build the
+[Vulkan host](../../lyren/std/shader/compute.md#replay-on-a-software-vulkan-driver).
+The trusted dispatch returned 4294443008 on both SwiftShader and an
+Apple M2 Max via MoltenVK, the same 32 bits as the final sum above.
+This checks the result independently of the instrumented loop. A timeout
+(status 124) leaves the result unknown.
+
+```sh
+set -eu
+{
+  echo 'DP auto 1048576 1 1 indexed'
+  echo 'kernel indexed'
+  cat "$D/indexed_fold.cw"
+} | "$D/compile_spirv" > "$D/index.gpu"
+awk 'BEGIN { for (i = 0; i < 1048576; i++) print 0 }' |
+  "$D/vulkan" --timeout-ms 5000 "$D/index.gpu" > "$D/word"
+printf '4294443008\n' | cmp - "$D/word"
+```
