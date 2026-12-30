@@ -23,7 +23,9 @@ The [project guide](../AGENTS.md#select-the-work) links workflows under `.agents
   `node --test tests/compiler/wasm/poll/{compat,stream,jspi}.test.mjs` checks
   [listener reuse](../.x/bench/wasm_async.md#cancellable-replies) across
   suspensions, including [browser yields and lock retries](../.x/bench/wasm_async.md#browser-yields-and-lock-retries).
-  Next measure overlapping stream and guest timers separately for
+  A [stream yield](../.x/bench/wasm_async.md#a-stream-yield-during-a-guest-deadline)
+  can overlap a guest timer. The reader keeps one listener across yields.
+  Next check repeated lost races on the same pending read for
   [#6388](https://github.com/ubugeeei-prod/lyren/issues/6388).
   With `tsc` on PATH, `node --test tests/compiler/wasm/poll/types.mjs` checks
   [JSPI options](../lyren/build/web/jspi.md#supply-a-host) with and without

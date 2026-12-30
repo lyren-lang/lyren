@@ -36,7 +36,7 @@ function chunkReader(open, lifetime, { chunkSize, decodeText, coalesce }, stream
     ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }) : null
   const empty = decoder ? '' : new Uint8Array()
   let reader, bytes, last, offset = 0, remaining = 0
-  let end = false
+  let end = false, wake
 
   function close() {
     end = true
@@ -47,11 +47,19 @@ function chunkReader(open, lifetime, { chunkSize, decodeText, coalesce }, stream
       reader = undefined
     }
   }
+
+  // One pull at a time can yield. A lost race keeps the pull alive, so
+  // only the reader's lifetime can interrupt its timer.
+  function watch(finish) {
+    wake = finish
+  }
+
   // Even a final partial batch may lose a race and need replay after EOF.
   // Retire it with the run, even if the application keeps the signal.
   const stop = privateSignal(lifetime)
   stop.addEventListener('abort', () => {
     streams.delete(lifetime)
+    wake?.()
     close()
   }, { once: true })
 
@@ -96,7 +104,7 @@ function chunkReader(open, lifetime, { chunkSize, decodeText, coalesce }, stream
         // Empty or coalesced chunks can keep a single reply in the microtask
         // queue. Give timers a turn even before the guest can resume.
         if (reads === 256) {
-          await nextTurn(stop)
+          await nextTurn(stop, watch)
           if (end) return empty
           reads = 0
         }

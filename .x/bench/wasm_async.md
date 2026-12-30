@@ -424,6 +424,21 @@ disables `setImmediate` to check cancellation during the second yield in
 Node. Host JS grew by 378 bytes for poll and JSPI and 391 bytes for the
 Worker parent. Wasm, declarations and child JS matched.
 
+### A stream yield during a guest deadline
+
+Use `buildByteRace` from the [stream tests](../../tests/compiler/wasm/poll/stream.test.mjs)
+with `--wasm-poll --js` and with `--workers` added. Pass the Wasm bytes,
+a caller signal and `maxWorkers: 0` for the Worker build. Let the default
+one-second guest timer race the first read. Count `abort` registrations
+on `AbortSignal.prototype`, zero-delay timers and outstanding timers.
+
+Feed `byteChunks` 4,096 one-byte chunks with `coalesce: true`. Compared
+with `09d92ffd40`, Chromium, Firefox and WebKit went from 18 registrations
+to three per run. All kept 15 yields and at most two simultaneous timers.
+The reader now wakes its active timer on lifetime abort. If the deadline
+wins during the first yield, the next request still gets all 4,096 bytes
+once. Aborting the run instead clears both timers and releases the reader.
+
 ### Worker snapshots
 
 Copying only non-zero 4 KiB blocks at spawn (falling back to a full copy when dense; child restores zeros; [compat.test.mjs](../../tests/compiler/wasm/poll/compat.test.mjs) rejects older child scripts) shrinks transfers. Build `scopes.lyr` with `--wasm-poll --workers --js` at `85e82412e5` (`prior`) and current, then run `bench_bytes.mjs --scopes "$n" "$out/old" "$out/new"` for `n` in `1 16 128` (checks 1 Worker and result = `n`; timing includes startup; separate run sums transfer-list buffers excl. metadata/lock table):

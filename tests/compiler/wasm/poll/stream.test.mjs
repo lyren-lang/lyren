@@ -291,6 +291,50 @@ test('the last batch can lose at EOF and be consumed exactly once', async () => 
   assert.equal(opens, 1)
 })
 
+test('stream yields reuse the reader listener alongside a guest deadline',
+  { timeout: 5000 }, async t => {
+    const stop = new AbortController()
+    const reason = new Error('stop both timers')
+    const { setImmediate, setTimeout } = globalThis
+    let deadline, pause, cancelled, listen
+    let turns = 0, pulls = 0
+    t.after(() => {
+      globalThis.setImmediate = setImmediate
+      clearTimeout(deadline)
+      clearTimeout(pause)
+    })
+    globalThis.setImmediate = undefined
+    const clear = t.mock.method(globalThis, 'clearTimeout')
+    t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => {
+      if (ms === 1000) {
+        deadline = setTimeout(fn, 60000, ...args)
+        return deadline
+      }
+      if (ms !== 0 || ++turns !== 2) return setTimeout(fn, ms, ...args)
+      pause = setTimeout(fn, 60000, ...args)
+      queueMicrotask(() => stop.abort(reason))
+      return pause
+    })
+    const stream = new ReadableStream({
+      pull(controller) {
+        // The run, guest deadline and reader already have their listeners.
+        listen ??= t.mock.method(AbortSignal.prototype, 'addEventListener')
+        if (++pulls > 1024) controller.close()
+        else controller.enqueue(new Uint8Array())
+      },
+      cancel(error) { cancelled = error },
+    }, { highWaterMark: 0 })
+    const task = byteRace.read(byteRace.byteChunks(() => stream), stop.signal)
+    await assert.rejects(task, error => error === reason)
+    assert.equal(cancelled, reason)
+    assert.equal(stream.locked, false)
+    assert.ok(deadline && pause)
+    for (const timer of [deadline, pause]) {
+      assert.ok(clear.mock.calls.some(c => c.arguments[0] === timer))
+    }
+    assert.equal(listen.mock.calls.filter(c => c.arguments[0] === 'abort').length, 0)
+  })
+
 test('aborting during a coalesced read unlocks the source', async () => {
   const waiting = Promise.withResolvers()
   const stop = new AbortController()

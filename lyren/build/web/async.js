@@ -30,9 +30,9 @@ function requiredImport(imports, name, host) {
   return call
 }
 
-function nextTurn(signal, sleep = timeout) {
+function nextTurn(signal, watch) {
   if (typeof setImmediate === 'function') return new Promise(r => setImmediate(r))
-  return sleep(0, signal)
+  return timeout(0, signal, signal && watch)
 }
 
 // An application listener can stop propagation on a public signal.
@@ -92,13 +92,13 @@ function suspender(signal) {
     // A queued reply or a lock that became free has no pending task.
     // The driver still awaits and checks cancellation before resuming.
     if (task === undefined) {
-      if (yieldNow) return nextTurn(active, sleep)
+      if (yieldNow) return nextTurn(active, watch)
       return settled ??= Promise.resolve()
     }
     const ready = active ? interruptible(task, wake) : task
     if (!yieldNow) return ready
     return Promise.resolve(ready).then(async value => {
-      await nextTurn(active, sleep)
+      await nextTurn(active, watch)
       active?.throwIfAborted()
       return value
     })
