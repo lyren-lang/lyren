@@ -137,10 +137,19 @@ at the original source location. A native build passes the valued tree
 from `next_run K` to Coda. A separate object has no generator fallback,
 so its staged values must be [supported by Coda](../coda/README.md).
 
-Both batches use a four-byte little-endian length and the bytes of each
-record in order. The driver [copies the frames](../cli/separate.lyr)
-once from the [record store](native/records.lyr). After the interface
-batch is complete, the same handle slots hold the objects in link order.
+The driver sends one [request `X`](../coda/split/batch.lyr) for the
+interfaces. A little-endian module count precedes the closing header
+and tree for each module in order. The header has a four-byte length
+prefix. Each tree has its own size fields. The reply is the table for
+the cut requests, one four-byte length and the exact bytes of an `I`
+reply per module. On failure the driver replays `I` on the saved trees
+to identify the first error. A failed parse also checks the preceding
+interfaces before reporting its own location.
+
+The [driver](../cli/coda_steps.lyr) reads frames in place in the
+[record store](native/records.lyr). Only single replies and link objects
+need copying into a batch. After extraction the same handle slots
+hold the objects in link order.
 A separate handle per module keeps the tree from interface extraction.
 The driver reuses it when the batch adds neither a prefix nor a closing
 header. Otherwise the parser sees the complete cut before checking.

@@ -1,7 +1,7 @@
 // Separate compilation for multi-file full-dialect units exceeding the
 // byte, token, node or declaration limit of a joined unit.
 //
-// Extracts compact interface summaries (`next_split 'I'`) per file, builds
+// Extracts compact interface summaries (`next_split 'X'` or `'I'`), builds
 // minimal topologically ordered cut units (`next_split 'B'` or `'C'`) for each package
 // module, checks each cut unit with `lsp_parse`/`next_groups`/`lsp_check`/
 // `lsp_settle 'U'`, emits per-module Wire v2 objects (`next_coda 'O'`),
@@ -159,66 +159,61 @@ let sep_extract_error : sep_origin -> u32 -> u32 -> u32 -> u32 :=
     fatal 0 0 (append (literal "Separate compilation failed in next_split: ") why)
   )
 
-// Extract interface summaries for all modules, returning `(ifaces_blob, text_room)`.
+// Parse in source order and retain each tree for both extraction paths.
+// A later parse error must not mask an earlier failure of extraction.
+let sep_inputs : bytes -> u32 -> u32 -> [u32] :=
+  | mods m count -> match m < count with
+    | false -> []
+    | true  -> (
+      let at     := m * sep_stride;
+      let source := load_word mods (at + 4);
+      let close  := load_word mods (at + 8);
+      let tree   := match ask next_parser "I" [source] with
+        | finished img -> img
+        | stopped line -> (
+          let _ := sep_extract_from mods 0 m 0;
+          sep_explain_file (sep_location mods at) source (framed "f" line source) 0
+        );
+      let _ := store_word mods (at + 28) tree;
+      [sep_u32 (length close), close, tree, ..sep_inputs mods (m + 1) count]
+    )
+
+// X returns the framed interface table consumed by B and C. If a filter
+// stops, replay I on the retained trees for the original file and reason.
 let sep_extract_all : bytes -> u32 -> (u32, u32) :=
   | mods mcnt -> (
-    let room := sep_extract_from mods 0 mcnt 0;
-    (sep_batch mods mcnt, room)
+    let req := [sep_u32 mcnt, ..sep_inputs mods 0 mcnt];
+    let err := scratch_file 0;
+    let run := start_tool_onto "next_split" "X" req err;
+    let _   := io_result (host_close err);
+    match end_of (finish_tool run) with
+      | finished out -> (
+        let end  := out + 4 + length_only out;
+        let room := sep_interfaces mods 0 mcnt (out + 4) end 0;
+        (out, room)
+      )
+      | stopped _    -> (
+        let room := sep_extract_from mods 0 mcnt 0;
+        (sep_batch mods mcnt, room)
+      )
   )
 
 let sep_extract_from : bytes -> u32 -> u32 -> u32 -> u32 :=
   | mods m mcnt troom -> match m < mcnt with
     | false -> troom * 2 + 32768
     | true  -> (
-      let at     := m * sep_stride;
-      let origin := sep_location mods at;
-      let source := load_word mods (at + 4);
-      let close  := load_word mods (at + 8);
-      let tree   := match ask next_parser "I" [source] with
-        | finished img -> img
-        | stopped line ->
-          sep_explain_file origin source (framed "f" line source) 0;
+      let at    := m * sep_stride;
+      let close := load_word mods (at + 8);
+      let tree  := load_word mods (at + 28);
       let req   := [sep_u32 m, sep_u32 (length close), close, tree];
       let iface := match ask "next_split" "I" req with
         | finished out -> out
-        | stopped why  -> sep_extract_error origin source tree why;
-      let raw_f := record_byte iface 4;
-      let flags := match m + 1 = mcnt with
-        | true  -> raw_f + 8
-        | false -> raw_f;
-      let tbound := sep_rec_u32 iface 5;
-      let _      := store_word mods (at + 12) iface;
-      let _      := store_word mods (at + 16) flags;
-      let _      := store_word mods (at + 28) tree;
-      sep_extract_from mods (m + 1) mcnt (troom + tbound)
-    )
-
-// Both next_split and coda_link read the record store's own little-endian
-// length followed by the payload. Copy each frame once into the final
-// record. Appending to a growing prefix copies the first frame count times.
-let sep_batch : bytes -> u32 -> u32 :=
-  | mods count -> (
-    let stop := count * sep_stride;
-    let blob := reserve (sep_bytes mods 0 stop 0);
-    let _    := sep_copy mods 0 stop (blob + 4);
-    blob
-  )
-
-let sep_bytes : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | mods at stop n -> match at with
-    | _ when at = stop -> n
-    | _ -> (
-      let size := length_only (load_word mods (at + 12));
-      sep_bytes mods (at + sep_stride) stop (io_result (io_result (n + 4) + size))
-    )
-
-let sep_copy : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | mods at stop dest -> match at with
-    | _ when at = stop -> dest
-    | _ -> (
-      let h    := load_word mods (at + 12);
-      let next := move_store h dest (4 + length_only h);
-      sep_copy mods (at + sep_stride) stop next
+        | stopped why  -> (
+          let source := load_word mods (at + 4);
+          sep_extract_error (sep_location mods at) source tree why
+        );
+      let size := sep_interface mods m mcnt iface;
+      sep_extract_from mods (m + 1) mcnt (troom + size)
     )
 
 // Check every non-std module in a large multi-file unit.

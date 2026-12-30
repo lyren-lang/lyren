@@ -23,7 +23,14 @@ let separate_declarations : u32 -> u32 -> u32 :=
     let full  := check_result dir (append cmd (literal "main.lyr")) 3;
     let _     := ensure (contains (buffer alone) 0 "pad1.lyr:4098:11  warning[N32]")
       "Expected a declaration limit in the provider.\n";
-    ensure (same alone full) "Separate check lost the declaration limit.\n"
+    let _ := ensure (same alone full) "Separate check lost the declaration limit.\n";
+    // Even if a later parse fails while preparing X, extraction of the
+    // first provider still has to report its own earlier error.
+    let many := append (doubled (literal "1,")) (literal "]\n");
+    let bad  := cat core (literal "let xs := [") many;
+    let _    := save (join dir (literal "pad2.lyr")) bad;
+    let late := check_result dir (append cmd (literal "main.lyr")) 3;
+    ensure (same alone late) "A later parse hid an earlier interface error.\n"
   )
 
 // Divide the power-of-two range in half to avoid copying a growing prefix.
@@ -83,9 +90,10 @@ let staged_result : u32 -> u32 -> u32 -> bytes -> u32 :=
   )
 
 // Eight closed modules with no dependencies and one importer. Each
-// module needs an interface, then a single request can cut all nine.
+// batch takes one request for extraction and one for cutting.
 let check_split_count : u32 -> u32 -> u32 :=
   | dir driver -> (
+    let _     := check_interface_batch dir driver;
     let begin := literal "let env.core.num.(u32)\nlet {pub} v : u32 := ";
     let end   := literal "1\nlet env.module := env.leaf";
     let text  := cat begin (doubled (literal " ")) end;
@@ -93,18 +101,49 @@ let check_split_count : u32 -> u32 -> u32 :=
     let _     := save (join dir (literal "entry.lyr")) tail;
     let args  := split_inputs dir text 0;
     let count := literal "echo 1 >> \"$0.asked\"\nif test -f \"$0.stop\"; then\n";
-    let fail  := literal "test \"$(wc -l < \"$0.asked\")\" -eq 10 && exit 1\n";
+    let seen  := literal "test \"$(wc -l < \"$0.asked\")\" -eq ";
+    let fail  := append seen (literal "\"$(cat \"$0.stop\")\" && exit 1\n");
     let spy   := cat count fail (literal "fi\nexec \"${0}s\"\n");
     let _     := command dir (other_filter "next_split" spy driver);
     let check := literal "mute/lyr\tcheck\t--dialect\tfull\t";
     let run   := join dir (append check args);
     let _     := check_result dir run 0;
-    let _     := was_asked dir "next_split" "1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n";
-    // Stop the long batch. The first eight must retry together and
-    // the ninth must still have its own turn.
-    let _ := save (join dir (literal "mute/next_split.stop")) (literal "1");
+    let _     := was_asked dir "next_split" "1\n1\n";
+    // Stop X. All nine single extractions must precede the one cut batch.
+    let stop := join dir (literal "mute/next_split.stop");
+    let _    := save stop (literal "1");
+    let _    := check_result dir run 0;
+    let _    := was_asked dir "next_split" "1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n";
+    // Stop B. The first eight must retry together and the ninth alone.
+    let _ := save stop (literal "2");
     let _ := check_result dir run 0;
-    was_asked dir "next_split" "1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n"
+    was_asked dir "next_split" "1\n1\n1\n1\n"
+  )
+
+// The first tree has a module path, imports and a callable export. The
+// next one has none. Repeat the same body at a different module index.
+let check_interface_batch : u32 -> u32 -> u32 :=
+  | dir driver -> (
+    let real   := command 0 (append (literal "readlink\t-fn\t") driver);
+    let tools  := parent_path real;
+    let parser := append tools (literal "lsp_parse");
+    let split  := append tools (literal "next_split");
+    let path   := join dir (literal "interfaces");
+    let close  := literal "\nlet env.module := env.deps.app.even\n";
+    let body   := even_source 0;
+    let empty  := literal "";
+    let middle := literal "let x := 1\n";
+    let a      := cut_fixture path parser split 0 close body;
+    let b      := cut_fixture path parser split 1 empty middle;
+    let c      := cut_fixture path parser split 2 close body;
+    let i      := literal "I";
+    let f      := append (cut_field close) (cut_filter path parser (append i body));
+    let g      := append (cut_field empty) (cut_filter path parser (append i middle));
+    let head   := append (literal "X") (cut_word 3);
+    let got    := cut_filter path split (append head (cat f g f));
+    let _ := ensure (same got (cat a b c)) "Interfaces differ from single requests.\n";
+    let over := append (literal "X") (cut_word 302);
+    module_refusal path split over "next_split: too many modules\n"
   )
 
 let split_inputs : u32 -> u32 -> u32 -> u32 :=

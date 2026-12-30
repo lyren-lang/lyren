@@ -92,3 +92,61 @@ let spent_program : bytes -> u32 -> u32 -> bool :=
       let magic := literal "CODA\r\n\x1a\n";
       equal_data (reply + 4) (magic + 4) (chunk (length reply, length magic))
     )
+
+// Each X frame starts with its own length, just like a record in the
+// store. Read it in place. The table can go straight to the cut filter.
+let sep_interfaces : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | mods m count h end room -> match m with
+    | _ when m = count -> (
+      let _ := io_ensure (h = end) "Unexpected module interfaces.";
+      room * 2 + 32768
+    )
+    | _ -> (
+      let _     := io_ensure (h + 3 < end) "Missing module interface.";
+      let n     := length_only h;
+      let _     := io_ensure (n < end - h - 3) "Incomplete module interface.";
+      let bound := sep_interface mods m count h;
+      sep_interfaces mods (m + 1) count (h + 4 + n) end (room + bound)
+    )
+
+let sep_interface : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | mods m count h -> (
+    let _     := io_ensure (8 < length_only h) "Short module interface.";
+    let _     := io_ensure (sep_rec_u32 h 0 = m) "Wrong module interface.";
+    let at    := m * sep_stride;
+    let raw   := record_byte h 4;
+    let flags := match m + 1 = count with
+      | true  -> raw + 8
+      | false -> raw;
+    let _ := store_word mods (at + 12) h;
+    let _ := store_word mods (at + 16) flags;
+    sep_rec_u32 h 5
+  )
+
+// Both next_split and coda_link read the record store's own little-endian
+// length followed by the payload. Copy each frame once into the final
+// record. Appending to a growing prefix copies the first frame count times.
+let sep_batch : bytes -> u32 -> u32 :=
+  | mods count -> (
+    let stop := count * sep_stride;
+    let blob := reserve (sep_bytes mods 0 stop 0);
+    let _    := sep_copy mods 0 stop (blob + 4);
+    blob
+  )
+
+let sep_bytes : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | mods at stop n -> match at with
+    | _ when at = stop -> n
+    | _ -> (
+      let size := length_only (load_word mods (at + 12));
+      sep_bytes mods (at + sep_stride) stop (io_result (io_result (n + 4) + size))
+    )
+
+let sep_copy : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | mods at stop dest -> match at with
+    | _ when at = stop -> dest
+    | _ -> (
+      let h    := load_word mods (at + 12);
+      let next := move_store h dest (4 + length_only h);
+      sep_copy mods (at + sep_stride) stop next
+    )
