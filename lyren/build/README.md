@@ -230,7 +230,9 @@ scaffolds root `.config.lyr` (`check`, `lint`, `build`, plus `test` if a suite e
 `app/.config.lyr`: `app` (default, full-dialect program + `greeting` module +
 [suite](../std/next/testing.md)), `minimal` (single full-dialect file), or `s0`
 ([S0](../.x/spec/s0/README.md) program + suite + multi-target profiles). Workflow:
-`lyr new demo && cd demo && lyr check && lyr build && lyr run && lyr test` (`lyr run`
+`lyr new demo && cd demo && lyr check && lyr build && lyr run && lyr test` (`lyr check`
+leaves out a file that neither the plan nor an import [reaches](packages.md#modules);
+`lyr run`
 builds `.work/dev/app/main` and prints `Hello, demo!`; `--release` selects `release`; see
 [next.md](next.md#run-a-project-or-a-file)).
 

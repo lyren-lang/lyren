@@ -185,7 +185,9 @@ Inspection commands (none execute the unit):
 ### Targets, tests, and compile-time evaluation
 
 Full-dialect package `binary` and `suite` (e.g. `//std/flags:spec`) targets list only their
-root `source` with empty `deps`; `backend := native` or [WASI](wasm.md#the-full-dialect)
+root `source` with empty `deps`; a build or check
+[never searches](../.x/spec/18-interfaces.md) the disk for their other files;
+`backend := native` or [WASI](wasm.md#the-full-dialect)
 writes `.work/PROFILE/PKG/NAME`. S0 targets and single-file S0 commands can import a
 `dialect := full` `lib` (also buildable to `.b0lib` under `b0`): the driver runs
 `lsp_parse`, `next_groups`, `lsp_check` (`M`), `lsp_settle` (`W`), and
