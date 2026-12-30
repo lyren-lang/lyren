@@ -155,6 +155,127 @@ bitwise use and an immediate add. `minus` folds a shift by 33. The
 - **System model**: [system.lyr](system.lyr) simulates macOS [programs](../../../../coda/arch/aarch64/README.md#programs) (memory, guard page, 7-byte stdin / 5-byte stdout chunks, caller-clobbered regs, read-only code holding [start data](../../../../coda/system/README.md#start-data)); [signals.lyr](signals.lyr) dispatches reserved-range faults to handlers. Answers report output and end (`return`, `trap`, `exhausted`, `inconclusive room`).
 
 | Model way | Behavior |
+[loop_budget.lyr](loop_budget.lyr) inspects the mark on the first load after
+verification and address analysis. With 61 back edges, the input, its initial
+literal and the 62 incoming edges use all 64 visits. One more edge keeps the
+check. A second loop needs the result of a switch on the way back. A single
+case fits, while 1,024 cases keep the check.
+
+[system.lyr](system.lyr) starts a [program](../../../../coda/arch/aarch64/README.md#programs)
+from its object file. It does what macOS does for the functions that a
+program calls: memory, guard page, input, output, the signals and the line for the
+user. Each call changes all registers that the system may change, and has to find
+room on the stack above the guard page. An access to the guard page stops the run.
+The input arrives in pieces of 7 bytes and the output leaves in pieces of 5, so a
+program that takes a part for the whole is noticed.
+
+An access behind the memory, where the program has reserved addresses, is a fault.
+[signals.lyr](signals.lyr) then does what the system does: it puts the registers on the
+stack, changes the others and starts the handler that the program has named. After the
+handler the program goes on with the registers that stand on the stack then. An access that
+is neither in the memory nor in what is reserved stops the run, and so does a fault without
+a handler.
+
+When an i64 sum is smaller in unsigned order than either addend, it
+carried. [scales.lyr](../../../../coda/arch/aarch64/scales.lyr) looks
+for this comparison, a zero extension and an addition to the high word
+immediately after the low sum. If only the high addition needs the bit,
+`adds` sets C and `adc` adds C to the high word. Keeping the low sum
+live ensures that the flags are set. Slot accesses preserve them.
+
+[Register literals](../graph/modules/register_literals.coda) combine a
+shift with addition or a bitwise operation when the literal already needs
+a register. The examples put the literal on either side, use both word
+widths and include a product and an unsigned quotient. Other readers
+keep a shift separate. Small immediates, bit fields and a signed comparison
+still use their own forms. The remainders by 4097 and 4294967297 each need
+the shifted dividend. The second divisor exceeds 32 bits, so even a
+lowerer with reciprocal division by a 32-bit literal needs a register
+for it. Each shift has just one reader. A shift on the divisor side can
+make it zero and must still trap in that case.
+
+The `differences` case subtracts a shifted operand with a wrapped count,
+an unsigned quotient and a product from a literal. Subtraction keeps
+the operands in order, so a shift on the left stays separate. Another
+reader of a product also keeps it separate.
+
+The `wraps` case widens each wrapped word again. A logical right shift of
+an i64 by 32 or more (after reducing the count modulo 64) and a mask in
+the low 32 bits already leave the high bits clear. In a shared register
+[operations.lyr](../../../../coda/arch/aarch64/operations.lyr) can omit
+the move that would clear them. A count of 31 or 95, a variable count, a
+high mask and a signed shift all need the move.
+The `joined` case takes a block input from either the shift by 32 or
+the unmodified value. Only the former has its high bits clear.
+
+In the same module, `pieces` assembles three bytes. The first two shift
+left by 16 and 8. With the third already available, the
+[AArch64 lowerer](../../../../coda/arch/aarch64/scales.lyr) combines it
+with the second and then the first, using a shift in each instruction.
+The two operations must be neighbors in one block, have the same width
+and operation, and share no intermediate result with another reader.
+`chains` checks the other operand order, XOR, 64-bit AND, a shared OR
+and an OR followed by AND. The mutation loses the first byte.
+
+[Two-word sums](../graph/modules/carry_words.coda) check carry out of
+bit 63, a carry only out of bit 31, high-word wrap, and the case where
+the low word has no other reader. The model remembers only C from
+`adds` and accepts only `adc` with a zero second operand for that flag.
+The other cases keep a separate use of the bit or the extension, or
+compare with a third operand or in the opposite order.
+
+[Byte runs](../graph/modules/byte_runs.coda) exercise displacements from
+a shared base in x15. With `0x87654321`, the shifts and XOR between
+stores in `shift_bytes` give the bytes `21 62 f8` in hex. Folding the
+last displacement to zero overwrites the first one.
+
+The first access can fault too. A later load without
+a reader at the end of memory must still fault. A counted program needs
+a proof for each access before using this form. A remainder using x15 for
+its quotient ends a run, even for a divisor of one. See the selection in
+[scales.lyr](../../../../coda/arch/aarch64/scales.lyr) and the reserved
+pages in [memory.lyr](memory.lyr).
+
+[Word loads](../graph/modules/word_runs.coda) may share an unaligned
+base, but the distance must be a multiple of four. The marker starts at
+three to leave two for a fixed loop address. A sum of loaded words can
+stand between loads. A remainder still ends the run. The model checks
+all four bytes for an immediate load from x15, including when the bits
+go directly to a float register. A displacement of 252 reaches the last
+word or runs one byte past it in the two boundary cases. The next
+distance of 256 would wrap the marker to the one for the base, so
+that load keeps its addition.
+
+[Fixed addresses](../graph/modules/paged_places.coda) from 65536 put
+their pages into x16 and the rest into the displacement of the access.
+The module reads data on either side of a page, writes each width at the
+last place of a page and reads an unaligned word, which keeps the old
+form. The wrong lowerers leave out the pages, take one page too few or
+scale the uneven displacement.
+
+A comparison with a literal may read the room register itself when it
+stands right behind `room_left` and nothing else reads the value, see
+[room.lyr](../../../../coda/machine/room.lyr).
+[Room comparisons](../graph/modules/room_compared.coda) take the room
+either way round and before a switch. The controls read the value again
+in the block or in a later one, compare after an `enter`, or compare a
+sum. Each mistake drops one of these guards, and the run traps.
+
+[Wide accesses](../graph/modules/wide_runs.coda) of eight bytes form a
+run of their own, where loads and stores mix and the base may stand again
+after the first access. In `product`, the sums precede both halves of
+17 times (2^64 − 1). The halves XOR to all ones, so the next load of 34
+gives −35 after XOR. A float sum may also stand between accesses, but a
+remainder still ends the run. It leaves its quotient in x15, so a later
+access would reach a wild address that the model reports as out of
+reach. The distance must be a multiple of eight
+up to 248. The next one of 256 and an uneven one of 12 keep their
+additions. The model checks all eight bytes for an immediate access from
+x15, so a later load without a reader at the end of memory still faults.
+
+The first line for the model names its way and the size of the file.
+
+| Way | What happens |
 | --- | --- |
 | `usual` / `one_arg` / `no_args` | Calls succeed with 4 / 1 / 0 simulated process arguments. |
 | `preserved` / `asking` / `telling` | Print checked memory bytes on exit / `<` on stdin wait / spent-budget line. |
