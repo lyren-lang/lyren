@@ -363,7 +363,7 @@ Even with 256 declarations the checker now locates the difference at
 input 1,029. Replacing `@ q` with `@ i` on just that last input checks
 and exports successfully.
 
-[The long prefix test](library.lyr) gives each side 32, 128, 200 or 224 usage
+[The long prefix test](library.lyr) gives each side 32, 128, 200, 224 or 256 usage
 parameters before the type parameter and 1,025 marked inputs. Changing
 the last mark from the first parameter to the third gives
 `E38@816 At input 1058, expected @ i (input 3), found @ q (input 1).`
@@ -375,8 +375,9 @@ The two binding positions stay the same as the prefix grows.
 | 128 | 1,154 | 1,636 |
 | 200 | 1,226 | 2,356 |
 | 224 | 1,250 | 2,596 |
+| 256 | 1,282 | 2,916 |
 
-[Suite 20](replay.lyr) also sends the [three longest pairs](marked.lyr)
+[Suite 20](replay.lyr) also sends the [four longest pairs](marked.lyr)
 to the [renderer](../../../lyren/lsp/render.lyr). The matching 128-parameter
 source used to exhaust its 20 billion steps during replay. At 200 both
 tools ran out of stack checking the right type. The renderer must publish
@@ -390,7 +391,11 @@ first cost. At 224 parameters substitution used to stop at the right
 type. [`fresh_binder`](../../../lyren/compiler/dependent/substitution.lyr)
 now leaves the tag read and reconstruction to a tail call after the
 body returns. Reading the tag inside the waiting function still charges
-its frame for the pending operands. Preparing lint titles before calling
+its frame for the pending operands. At 256 parameters the outer inputs
+also needed smaller frames. [`bound_body`](../../../lyren/compiler/dependent/check.lyr)
+still checks for a conflicting annotation first. Its tail call now
+restores the scope and checks usage before constructing the result.
+Preparing lint titles before calling
 `lint_rows` reduces the second cost, even without lint findings.
 
 ### Nested function types
