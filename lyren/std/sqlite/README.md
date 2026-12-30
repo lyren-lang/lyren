@@ -55,6 +55,7 @@ The source modules are in `packages/sqlike/src/full`.
 | --- | --- |
 | `parser.mbt`, `sql_prepared.mbt` | [Tokens and parameter slots](parser.lyr) |
 | `model.mbt`, `transaction.mbt` | [Tables and snapshots](store.lyr), [catalog](engine.lyr), [savepoints](transactions.lyr) |
+| `execute.mbt`, `migration.mbt` | [Table and column changes](engine.lyr) |
 | `primary_index.mbt`, `index_plan.mbt` | [Integer keys](write.lyr), [secondary indexes](indexes.lyr) |
 | `execute.mbt`, `generated_columns.mbt` | [Insert conflicts and column defaults](write.lyr) |
 | `prepare.mbt`, `value.mbt` | [Scalar arithmetic and projections shared by SELECT and RETURNING](projection.lyr) |
@@ -70,6 +71,12 @@ The supported subset covers the following operations.
   Each table has a rowid. An INTEGER PRIMARY KEY aliases it. Otherwise it is
   hidden from `*` and the default INSERT column list. Use `rowid`, `_rowid_` or
   `oid` to access it unless a declared column shadows that name.
+- `ALTER TABLE` supports `RENAME TO`, `RENAME COLUMN`, `ADD COLUMN` and
+  `DROP COLUMN`. The word `COLUMN` is optional. An added column takes its
+  literal default or NULL in every existing row. On a populated table this
+  value must satisfy NOT NULL and CHECK. Adding a primary or unique key is
+  unsupported. A primary, unique, indexed or sole remaining column cannot
+  be dropped. Failed changes leave the schema, keys and rows intact.
 - Multi-row `INSERT ... VALUES`, `INSERT ... DEFAULT VALUES`, `UPDATE` and
   `DELETE`. An omitted column takes its literal `DEFAULT` or NULL. Defaults can
   be numbers, quoted text, NULL or Boolean literals, optionally in parentheses.
@@ -260,6 +267,7 @@ lyr=$(cat .work/boot-path)
 "$lyr" test //std/sqlite:rows_spec
 "$lyr" test //std/sqlite:transaction_spec
 "$lyr" test //std/sqlite:conflict_spec
+"$lyr" test //std/sqlite:alter_spec
 "$lyr" test //std/sqlite:image_spec
 "$lyr" build lyren/std/sqlite/demo.lyr --out .work/sql_demo
 python3 -B lyren/std/sqlite/test_sqlike.py -v
@@ -289,13 +297,17 @@ SQLite checks the SQL. The wire format takes unsigned words, so the update binds
 7 in `n=-?` where the statement suite binds −7 in `n=?`.
 
 The [engine](engine_spec.lyr), [changes](changes_spec.lyr), [rows](rows_spec.lyr),
-[transaction](transaction_spec.lyr), [conflict](conflict_spec.lyr) and
-[image](image_spec.lyr) suites run in `./x std_tests`. They exercise the Lyren
-engine with `constraints-and-rollback` in `tests/compatibility/corpus.ts` and the
-`rowid`, `transaction-metadata`, `replace-not-null` and `statement-atomicity`
-cases in `differential-corpus.ts`. The maximum-key cases come from
-`insert_allocation_wbtest.mbt`.
+[transaction](transaction_spec.lyr), [conflict](conflict_spec.lyr),
+[alter](alter_spec.lyr) and [image](image_spec.lyr) suites run in `./x std_tests`.
+They exercise the Lyren engine with `constraints-and-rollback` in
+`tests/compatibility/corpus.ts` and the `rowid`, `transaction-metadata`,
+`replace-not-null` and `statement-atomicity` cases in `differential-corpus.ts`.
+The maximum-key cases come from `insert_allocation_wbtest.mbt`.
 The rows suite also checks that a late failure discards all row changes.
+The alter suite adapts the column changes from `ddl-and-json` in `corpus.ts`
+and the prepared query across rollback from `sql_prepared_wbtest.mbt`.
+The [file test](test_image.py) uses SQLite to check a renamed indexed column,
+hidden rowids, defaults and CHECK constraints after schema changes.
 
 The three measurements cover different work. Each line gives the lowest time per
 operation, the median in parentheses and the number of rounds and runs per round.
@@ -311,7 +323,8 @@ operation, the median in parentheses and the number of rounds and runs per round
   It covers the eight queries in `scripts/bench-sqlite.ts`, repeats the point
   lookup with the SQL already tokenized and measures an increment with `RETURNING`.
   The replacement case cycles through the same 100 keys with `REPLACE INTO`
-  and consumes the returned id, number and title.
+  and consumes the returned id, number and title. The last case adds a column
+  with a default to all 100 rows and drops it again in each run.
 - `SQLIKE_BENCH=1` times the adapter's eight queries from `scripts/bench-sqlite.ts`
   on 100, 1,000 and 5,000 rows, then point and update on 100 rows with another
   5,000 in the unused table `cold`. The normal test checks the 100-row run.

@@ -7,6 +7,7 @@ let env.core.(
   failure.(oom),
   mem.(alloc, mut, ref),
   num.(u32),
+  result.(err, ok),
   text.(string),
 )
 let env.std.(
@@ -16,11 +17,12 @@ let env.std.(
     indexes.(create_index, free),
     select.(select),
     transactions.(control),
-    write.(abort, change, conflict, ignore, insert, overwrite),
+    write.(abort, change, check, conflict, ignore, insert, overwrite),
     parser.(initial, finish, has, identifier, need, take, wrong),
     store.(
-      bindings, changed, column, counters, duplicate, empty, find, no_table, position,
-      push, table, absent, unsupported
+      bindings, changed, column, constraint, counters, copy_rows, duplicate,
+      duplicate_value, empty, find, index, no_column, no_table, position, push, table,
+      absent, unsupported
     )
   ),
 )
@@ -69,6 +71,7 @@ let dispatch :
     need "delete" q
     need "from"   q
     modify deleting args q db
+  | _ q db when has "alter" q     -> alter q db
   | _ q db when has "drop" q ->
     need "drop"  q
     need "table" q
@@ -131,6 +134,142 @@ let define :
     need "table" q
     create q db
 
+// Resolve DDL against declared names only. An unshadowed rowid alias is
+// readable but is not a column that can be renamed or dropped.
+let alter :
+  mut prepared -> mut database ->
+    answer / alloc, fail oom, fail problem, state, diverge :=
+  | q db ->
+    need "alter" q
+    need "table" q
+    let name   := identifier q
+    let k      := find (string.view name) db.tables 0
+    let rename := take "rename" q
+    match k with
+      | i when i < vec.len db.tables ∧ rename ∧ has "to" q ->
+        need "to" q
+        let next := identifier q
+        finish q
+        free next db
+        db.tables[i].name := next
+        ()
+      | i when i < vec.len db.tables ∧ rename -> rename_column q db.tables[i]
+      | i when i < vec.len db.tables          -> resize q db.tables[i]
+      | _                                     -> fail no_table
+    changed 0
+
+let rename_column : mut prepared -> mut table -> () / fail problem, state, diverge :=
+  | q t ->
+    let k := declared_column q t
+    need "to" q
+    let next := identifier q
+    finish q
+    match position (string.view next) t.columns 0 with
+      | i when i = k -> ()
+      | i            -> distinct i
+    match k with
+      | i when i < vec.len t.columns -> (
+        t.columns[i].name := next;
+        ()
+      )
+      | _                            -> fail no_column
+
+let declared_column : mut prepared -> ref table -> u32 / fail problem, state, diverge :=
+  | q t ->
+    let _    := take "column" q
+    let name := identifier q
+    match position (string.view name) t.columns 0 with
+      | i when i < vec.len t.columns -> i
+      | _                            -> fail no_column
+
+let resize :
+  mut prepared -> mut table -> () / alloc, fail oom, fail problem, state, diverge :=
+  | q t when has "add" q ->
+    need "add" q
+    let _ := take "column" q
+    let c := definition q t.columns
+    finish q
+    add_column c t
+  | q t ->
+    need "drop" q
+    let k := declared_column q t
+    finish q
+    drop_column k t
+
+// A constant default is the same for every old row. Validate it once, then
+// extend a private copy so an allocation failure cannot leave mixed widths.
+let add_column :
+  column -> mut table -> () / alloc, fail oom, fail problem, state, diverge :=
+  | c _ when c.unique -> fail constraint
+  | c t ->
+    match vec.len t.rows with
+      | 0 -> ()
+      | _ -> check c c.initial
+    let k    := vec.len t.columns
+    let rows := mut (copy_rows t.rows)
+    extend 0 k c.initial rows
+    push c t.columns
+    t.rows := rows
+    match t.key with
+      | i when i = k -> (
+        t.key := k + 1;
+        ()
+      )
+      | _            -> ()
+
+let extend :
+  u32 -> u32 -> ref value -> mut (vec (vec value)) ->
+    () / alloc, fail oom, state, diverge :=
+  | i k v rows when i < vec.len rows ->
+    // Insert before the hidden rowid, or at the end for an explicit key.
+    match vec.insert k (duplicate_value v) rows[i] with
+      | ok _  -> ()
+      | err _ -> fail (oom ())
+    extend (i + 1) k v rows
+  | _ _ _ _ -> ()
+
+// Check all dependencies before changing positions. Surviving index entries
+// still refer to the same rows in the same order.
+let drop_column : u32 -> mut table -> () / fail problem, state, diverge :=
+  | k t ->
+    removable k t.columns
+    move_indexes 0 k t.indexes
+    let _ := vec.remove k t.columns
+    remove_cells 0 k t.rows
+    match t.key with
+      | i when k < i -> (
+        t.key := i - 1;
+        ()
+      )
+      | _            -> ()
+
+let removable : u32 -> ref (vec column) -> () / fail problem :=
+  | k cs when k < vec.len cs ∧ 1 < vec.len cs ∧ ¬cs[k].unique -> ()
+  | _ _ -> fail constraint
+
+let move_indexes : u32 -> u32 -> mut (vec index) -> () / fail problem, state, diverge :=
+  | i k xs when i < vec.len xs ->
+    let key := xs[i].key
+    // Change positions on the way back, after checking every index.
+    match key with
+      | n when n = k -> fail constraint
+      | _            -> move_indexes (i + 1) k xs
+    (
+      match i with
+        | j when j < vec.len xs ∧ k < key -> (
+          xs[j].key := key - 1;
+          ()
+        )
+        | _                               -> ()
+    )
+  | _ _ _ -> ()
+
+let remove_cells : u32 -> u32 -> mut (vec (vec value)) -> () / state, diverge :=
+  | i k rows when i < vec.len rows ->
+    let _ := vec.remove k rows[i]
+    remove_cells (i + 1) k rows
+  | _ _ _ -> ()
+
 let drop_table :
   mut prepared -> mut database ->
     answer / alloc, fail oom, fail problem, state, diverge :=
@@ -189,6 +328,20 @@ let columns :
   u32 -> bool -> mut prepared -> mut (vec column) ->
     u32 / alloc, fail oom, fail problem, state, diverge :=
   | key primary q cs ->
+    let c    := definition q cs
+    let next := match c.primary with
+      | true when primary -> fail duplicate
+      | true when string.view c.kind = "integer" -> vec.len cs
+      | _                                        -> key
+    let declared := primary ∨ c.primary
+    push c cs
+    match take "," q with
+      | true  -> columns next declared q cs
+      | false -> next
+
+let definition :
+  mut prepared -> ref (vec column) -> column / alloc, fail problem, state, diverge :=
+  | q cs ->
     let name := identifier q
     distinct (position (string.view name) cs 0)
     let kind := identifier q
@@ -205,15 +358,7 @@ let columns :
       )
     )
     constraints q c
-    let next := match c.primary with
-      | true when primary -> fail duplicate
-      | true when string.view c.kind = "integer" -> vec.len cs
-      | _                                        -> key
-    let declared := primary ∨ c.primary
-    push c cs
-    match take "," q with
-      | true  -> columns next declared q cs
-      | false -> next
+    c
 
 let distinct : u32 -> () / fail problem :=
   | i when i = absent -> ()

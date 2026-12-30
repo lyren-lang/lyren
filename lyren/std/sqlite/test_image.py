@@ -20,14 +20,16 @@ class SQLiteImage(unittest.TestCase):
                 self.assertEqual(db.execute("PRAGMA integrity_check").fetchall(),
                                  [("ok",)])
                 self.assertEqual(db.execute("SELECT rowid,* FROM [more data]").fetchall(),
-                                 [(-7, "it's here")])
+                                 [(-7, "it's here", 3)])
                 # A hidden key must not occupy the next column in the record.
                 db.execute("ALTER TABLE [more data] ADD COLUMN n INTEGER DEFAULT 42")
                 self.assertEqual(db.execute("SELECT n FROM [more data]").fetchall(),
                                  [(42,)])
                 db.execute("INSERT INTO [more data] DEFAULT VALUES")
-                newest = db.execute("SELECT s FROM [more data] WHERE rowid = -6")
-                self.assertEqual(newest.fetchone(), ("2.0",))
+                newest = db.execute("SELECT s,score FROM [more data] WHERE rowid=-6")
+                self.assertEqual(newest.fetchone(), ("2.0", 3))
+                with self.assertRaises(sqlite3.IntegrityError):
+                    db.execute("UPDATE [more data] SET score=-1")
                 low, high = -(2 ** 63), 2 ** 63 - 1
                 rows = db.execute("SELECT * FROM t INDEXED BY ix_t_n ORDER BY n")
                 self.assertEqual(rows.fetchall(), [

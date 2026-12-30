@@ -1,0 +1,111 @@
+// SQLike's ddl-and-json migration and prepared statements across rollback.
+let env.core.(
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(i64),
+  result.(err, ok),
+  text.(string),
+)
+let env.std.(
+  sqlite,
+  sqlite.checks.(query, show),
+  sqlite.engine.(database, execute, message, open, prepare, problem, run),
+  testing.(expect, it, suite),
+)
+
+let main :=
+  | () -> with suite
+    with it "adds a default to old and new documents and renames the column"
+      let db := mut (open ())
+      query db "CREATE TABLE docs(id INTEGER PRIMARY KEY,body TEXT)" "0"
+      query db "INSERT INTO docs VALUES(1,'first')" "1"
+      query db "ALTER TABLE docs ADD COLUMN score INT NOT NULL DEFAULT 3" "0"
+      query db "SELECT * FROM docs ORDER BY id" "[1,first,3]"
+      query db "ALTER TABLE docs RENAME COLUMN score TO value"     "0"
+      query db "INSERT INTO docs(body) VALUES('next') RETURNING *" "[2,next,3]"
+      query db "SELECT score FROM docs"     "no such column"
+      query db "UPDATE docs SET value=NULL" "constraint failed"
+    with it "keeps the hidden key after the last column and preserves counters"
+      let db := mut (open ())
+      query db "CREATE TABLE t(s TEXT)" "0"
+      query db "INSERT INTO t(rowid,s) VALUES(-7,'z'),(9,'a')" "2"
+      query db "CREATE INDEX ix ON t(s)" "0"
+      query db "ALTER TABLE t ADD rowid TEXT DEFAULT 'r'" "0"
+      query db "SELECT _rowid_,* FROM t ORDER BY s" "[9,a,r][-7,z,r]"
+      query db "ALTER TABLE t RENAME rowid TO v" "0"
+      query db "ALTER TABLE t ADD n INT"         "0"
+      query db "ALTER TABLE t DROP COLUMN v"     "0"
+      query db "SELECT changes(),total_changes(),last_insert_rowid()" "[2,2,9]"
+      query db "SELECT rowid,* FROM t ORDER BY s" "[9,a,NULL][-7,z,NULL]"
+      query db "INSERT INTO t(s) VALUES('b') RETURNING rowid" "[10]"
+    with it "moves key and index positions on drop and restores them on rollback"
+      let db := mut (open ())
+      query db "CREATE TABLE t(v TEXT,id INTEGER PRIMARY KEY,n INT)" "0"
+      query db "INSERT INTO t VALUES('a',7,2),('b',9,1)" "2"
+      query db "CREATE INDEX ix ON t(n)" "0"
+      query db "SAVEPOINT s" "0"
+      query db "ALTER TABLE t DROP v" "0"
+      query db "ALTER TABLE t RENAME n TO score" "0"
+      query db "ALTER TABLE t RENAME TO people"  "0"
+      query db "SELECT * FROM t" "no such table"
+      query db "SELECT * FROM people ORDER BY score" "[9,1][7,2]"
+      query db "INSERT INTO people(score) VALUES(0) RETURNING *" "[10,0]"
+      query db "ROLLBACK TO s" "0"
+      query db "SELECT * FROM t ORDER BY n" "[b,9,1][a,7,2]"
+    with it "rejects invalid changes before publishing any schema or row edits"
+      let db := mut (open ())
+      query db "CREATE TABLE t(v TEXT)" "0"
+      query db "ALTER TABLE t DROP COLUMN v" "constraint failed"
+      query db "ALTER TABLE t ADD n INT NOT NULL" "0"
+      query db "INSERT INTO t VALUES('a',1)" "1"
+      query db "CREATE INDEX ix ON t(n)" "0"
+      query db "ALTER TABLE t ADD x INT NOT NULL" "constraint failed"
+      query db "ALTER TABLE t ADD x INT DEFAULT -1 CHECK(x>=0)" "constraint failed"
+      query db "ALTER TABLE t ADD x INT UNIQUE" "constraint failed"
+      query db "ALTER TABLE t ADD x INTEGER PRIMARY KEY" "constraint failed"
+      query db "ALTER TABLE t ADD N TEXT"    "duplicate name"
+      query db "ALTER TABLE t DROP n"        "constraint failed"
+      query db "ALTER TABLE t RENAME TO ix"  "duplicate name"
+      query db "ALTER TABLE t RENAME n TO V" "duplicate name"
+      query db "ALTER TABLE t RENAME rowid TO id" "no such column"
+      query db "ALTER TABLE t RENAME TO u extra"  "syntax at 26"
+      query db "SELECT * FROM t ORDER BY n"       "[a,1]"
+    with it "keeps all index keys intact when a later index prevents a drop"
+      let db := mut (open ())
+      query db "CREATE TABLE t(id INTEGER PRIMARY KEY,u TEXT UNIQUE,n INT)" "0"
+      query db "INSERT INTO t VALUES(1,'a',2),(2,'b',1)" "2"
+      query db "ALTER TABLE t DROP id"      "constraint failed"
+      query db "ALTER TABLE t DROP u"       "constraint failed"
+      query db "ALTER TABLE t ADD rank INT" "0"
+      query db "UPDATE t SET rank=id"       "2"
+      query db "CREATE INDEX first_ix ON t(rank)" "0"
+      query db "CREATE INDEX later_ix ON t(n)"    "0"
+      query db "ALTER TABLE t DROP COLUMN n"      "constraint failed"
+      query db "SELECT id FROM t ORDER BY n"      "[2][1]"
+      query db "SELECT id FROM t ORDER BY rank"   "[1][2]"
+    with it "rebinds a prepared star after rollback and a second column addition"
+      let db := mut (open ())
+      query db "CREATE TABLE t(id INTEGER PRIMARY KEY)" "0"
+      query db "INSERT INTO t VALUES(1)" "1"
+      let result := match with (attempt problem) (again db) with
+        | ok s    -> s
+        | err why -> message why
+      expect result "[1] [1,old] [1,new]"
+      query db "SELECT b FROM t" "no such column"
+      query db "SELECT c FROM t" "[new]"
+
+let again : mut database -> string / alloc, fail oom, fail problem, state, diverge :=
+  | db ->
+    let q    := mut (prepare "SELECT * FROM t WHERE id=?")
+    let a    := sqlite.of "${i64 1}"
+    let x    := run a.values q db
+    let _    := execute (sqlite.of "BEGIN") db
+    let add  := sqlite.of "ALTER TABLE t ADD COLUMN b TEXT DEFAULT 'old'"
+    let _    := execute add db
+    let y    := run a.values q db
+    let _    := execute (sqlite.of "ROLLBACK") db
+    let next := sqlite.of "ALTER TABLE t ADD COLUMN c TEXT DEFAULT 'new'"
+    let _    := execute next db
+    let z    := run a.values q db
+    "${show x} ${show y} ${show z}"
