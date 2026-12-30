@@ -339,6 +339,12 @@ Even with 256 declarations the checker now locates the difference at
 input 1,029. Replacing `@ q` with `@ i` on just that last input checks
 and exports successfully.
 
+[The long prefix test](library.lyr) gives each side 32 usage parameters
+before the type parameter and 1,025 marked inputs. Substitution must
+reach the body of the right type within the usual call depth limit.
+Changing the last mark from the first parameter to the third now gives
+`E38@816 At input 1058, expected @ i (input 3), found @ q (input 1).`
+
 ### Nested function types
 
 Bytes 188–191 leave 3 records (common var + 2 bindings): `188–189` use outer input as next usage; `190–191` as next domain; odd bytes refer to a free var on the right (`K` on all four, equality on even only). Byte `192` repeats `188` with 2 records (`E39@94`).
