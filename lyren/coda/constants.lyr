@@ -9,6 +9,9 @@
 // copies it over at its end, so a loan from an earlier use reads the same bytes while
 // a later one fills the place. A module has one thread; with more, two fills race.
 //
+// A text that a constant puts together is made at its first loan as well. Its place is a word
+// with the address of the text, which nobody gives back.
+//
 // The frames begin behind the places, so the places are set before anything is
 // lowered. So a loan in code that nobody calls reserves a place too.
 let env.core.bool.(bool, false, true)
@@ -87,10 +90,13 @@ let fr_give_place : bytes -> bytes -> bytes -> u32 -> u32 :=
     | means_declared index -> (
       let at    := node_start b node;
       let need  := fr_place_bytes e index at;
+      let lasts := match need with
+        | 0 -> fr_keeps_text b e f index
+        | _ -> true;
       let taken := round_up (fr_mark_from need + 4) 16;
       let room  := load_word f fr_place_room_off;
       match true with
-        | _ when need = 0 -> 0
+        | _ when opposite lasts -> 0
         | _ when 0 < load_word f (fr_place_word index) -> 0
         | _ when table_gets_room b e f index at        -> 0
         | _ when fr_place_limit - room < taken -> unsupported e missing_memory at
@@ -102,6 +108,51 @@ let fr_give_place : bytes -> bytes -> bytes -> u32 -> u32 :=
     | means_local _ -> 0
     | means_prelude -> 0
     | means_nothing -> 0
+
+// Whether loans of this constant share one text that is made at run time. The call of
+// another component would take it back.
+let fr_keeps_text : bytes -> bytes -> bytes -> u32 -> bool :=
+  | b e f index -> match true with
+    | _ when opposite (fr_is_prog f) -> false
+    | _ when fr_is_world f           -> false
+    | _ when opposite (declaration_kind e index = 3) -> false
+    | _ -> match type_kind e (resolve e (declaration_type e index)) = type_string with
+      | false -> false
+      | true  -> fr_computes b e (declaration_value e index) 0
+
+// The constant whose shared text a loan of this node takes, and its place, or 0.
+let fr_text_place : bytes -> bytes -> bytes -> u32 -> (u32, u32) :=
+  | b e f node -> match node_kind b node = tree_name with
+    | false -> (0, 0)
+    | true  -> match marked_meaning e node with
+      | means_declared index -> match fr_keeps_text b e f index with
+        | false -> (0, 0)
+        | true  -> (index, load_word f (fr_place_word index))
+      | means_local _ -> (0, 0)
+      | means_prelude -> (0, 0)
+      | means_nothing -> (0, 0)
+
+// Lend the text of a constant, and make it if nobody did.
+let lower_kept_text :
+  bytes -> bytes -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
+  | e f index word tail at -> (
+    let _     := inst_enqueue_mono e f index at;
+    let room  := round_up (load_word f fr_place_room_off) 64;
+    let place := fr_base_addr f - req_hdr_size - room + word - 1;
+    let kept  := emit_load32 e f (emit_const32 e f place at) at;
+    let fill  := ir_new_block e f 0 0 at;
+    let ready := ir_new_block e f 0 0 at;
+    let first := ir_case_start f;
+    let _     := ir_push_case  e f    0     fill 0     0 at;
+    let _     := ir_end_switch f kept first 1    ready 0 0;
+    let _     := ir_enter_block f fill;
+    let made  := emit_call e f index (ir_vlist_start f) 0 1 at;
+    let _     := emit_store32 e f (emit_const32 e f place at) made at;
+    let _     := ir_end_jump f ready 0 0;
+    let _     := ir_enter_block f ready;
+    let text  := emit_load32 e f (emit_const32 e f place at) at;
+    finish_tail e f (ir_vlist_one e f text at) tail
+  )
 
 // The bytes that the constant of a declaration needs for its place, or 0 if it needs
 // none: it has no part that lies in a frame.

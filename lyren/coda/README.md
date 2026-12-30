@@ -82,6 +82,8 @@ Constructs outside the fragment exit with status `1` and one `unsupported <reaso
 
 ## Lent constants
 
+A text that a constant puts together, as `"${a}${b}"`, is made at its first loan in Program mode, and a static word keeps its address. Nobody gives it back, so a result, a tail call or another constant can pass the loan on.
+
 In Program mode, numeric array literals live in start data via [tables.lyr](tables.lyr) (zero-cost address loan). Other constant arrays and all Library-mode constant arrays initialize once into static memory guarded by a trailing flag word (non-array constants such as records containing arrays remake per loan). Retired instructions for 2,000,000 `table[n & k]` iterations on Apple M5 Pro (`k + 1` words):
 
 | Words | Fill per loan | One fill |
