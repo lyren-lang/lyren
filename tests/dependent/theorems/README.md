@@ -51,6 +51,7 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [roots.lyr](roots.lyr) | primes.lyr, fermat.lyr, orders.lyr | For each prime `n + 1` there is an a as lucas.lyr asks for (primitive root), since a polynomial has no more roots modulo a prime than its degree says |
 | [certificates.lyr](certificates.lyr) | lucas.lyr, roots.lyr | For positive n, `n + 1` is prime if and only if it has a Lucas certificate |
 | [squares.lyr](squares.lyr) | lucas.lyr, roots.lyr | A number without the factor p is a square modulo a prime `p = 2 * m + 1` if and only if its power m is 1 (Euler's criterion), and otherwise this power is -1 (Legendre symbol). So one power decides whether a number is a square, as the test of Solovay and Strassen and the decryption of Goldwasser and Micali need. For a prime `4 * k + 3` the power `k + 1` of a square is a root of it (Rabin), and -1 is a square if and only if m is even. Without a prime this fails: 8 has the power 4 equal to 1 modulo 9 and is no square |
+| [miller_rabin.lyr](miller_rabin.lyr) | squares.lyr | For a prime `n + 1` with `n = 2 ^ s * d`, the power d of a number without the factor `n + 1` is 1, or one of its squarings before the power n is -1 (Miller and Rabin). So a number for which neither holds shows that `n + 1` is no prime. Fermat's test with the base 2 accepts 561, but 2 is such a witness for it. Key generation for RSA runs this test |
 | [residues.lyr](residues.lyr) | fermat.lyr | Numbers with the same remainder by their difference, and the inverse modulo a prime. The next files share this |
 | [polynomials.lyr](polynomials.lyr) | residues.lyr | Polynomials modulo a prime: the quotient by a root, and one with given values (Lagrange interpolation). The next two files share this |
 | [shamir.lyr](shamir.lyr) | polynomials.lyr | Modulo a prime there is exactly one polynomial with k coefficients for any k values at different points (Lagrange interpolation). So k shares restore a secret, but if the polynomial has one coefficient more, then they fit each secret equally well (Shamir's secret sharing) |
@@ -116,6 +117,12 @@ The checker must reject the claim on its last line.
   stands for `p / 2` and n for -1. The power `k + 1` that is a root modulo `4 * k + 3` was not
   found in Mathlib. The proof takes the primitive root of roots.lyr and `power_of` of
   lucas.lyr, by which each number from 1 to n is a power of it.
+- **Strong tests.** miller_rabin.lyr says nothing about how many numbers are witnesses.
+  Rabin showed that at least three quarters of the numbers below an odd composite number
+  are, so that a few random tests find one with high probability. No counterpart in
+  Mathlib was found. A Lean project of Hanwen Zhu proves the bound. The powers of 2
+  modulo 561 stand in a type of their own, as in lucas.lyr, so that no conversion
+  computes `2 ^ 560`.
 - **Polynomials.** roots.lyr has no type for them. It takes the degree k and a
   function for the coefficients below the leading one, which is 1, and a law without
   differences for the quotient by `x - r`. Its theorem about roots is for a prime above k
