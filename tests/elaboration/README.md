@@ -74,7 +74,9 @@ In 006 a call takes one array twice as an exclusive slice. No view could make th
 valid, so the checker refuses the second loan. The [overlap
 shard](../../lyren/.x/tests/inference/views/overlaps.lyr) does the same with a shared
 second loan in 031, an argument between the two in 033, an inner call in 034 and a
-field in 035. In 032 and 036 explicit ranges lend two places, and the programs run.
+field in 035. A plain slice and an exclusive loan conflict in either order in
+037 to 039, including a piped input. In 032, 036 and 040 explicit ranges lend
+two places, and the programs run.
 
 The built-ins 001, 002, 004 and 026 still need an implicit array-to-slice
 view. As a control, `last buf[0..8]` in 023 runs where `read buf` is unsupported.

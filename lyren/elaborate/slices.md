@@ -218,11 +218,12 @@ Each of these is unsupported.
   and leaves the same call on a mutable array in 002 unsupported. A length
   that is still an input leaves the question open. An array that an input of type
   `ref (slice t)` or `mut (slice t)` needs as a slice is lent to its call all the same.
-  [views.lyr](views.lyr) reports the missing view once the loans of the call have met,
-  so `hold buf buf` with two exclusive inputs breaks the rule of loans, as in
-  [INF.VIEW.006 and 031 to 036](../.x/tests/inference/views/overlaps.lyr). A plain
-  `slice t` input reports it at once, and so does the end of an inner call, so an
-  overlap that only shows later stays unsupported.
+  A plain `slice t` input given a local array also holds it for reading. In
+  [037 to 039](../.x/tests/inference/views/overlaps.lyr) an exclusive loan conflicts
+  with that read in either order, including when the pipeline supplies the last input.
+  [views.lyr](views.lyr) reports the missing view once the loans of the call have met.
+  For a plain slice of a field, the checker still reports it at once. The end of an
+  inner call also reports it, so an overlap that only shows later stays unsupported.
 - A slice where a result states a `ref` of one.
 - A range of an array in an element of a vec, of one behind a loan in a field, of one
   in a packed record, of a text or of an array without a name,
