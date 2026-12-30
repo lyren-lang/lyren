@@ -10,6 +10,9 @@
 //   lyr lsp unit     print nothing, or a row for each finding, with status 1
 //   lyr lsp joined   print the unit, which ends in the text, or nothing
 //
+// The host adds --watch to check and unit to request a 33-byte index of
+// resolved files on success. A configuration has no index.
+//
 // Some editors start every server with --stdio, so lyr lsp --stdio is lyr lsp.
 //
 // The input is the length of the URI in four bytes, the URI and the text.
@@ -72,7 +75,9 @@ let check_snapshot : u32 -> u32 :=
       | true  -> configuration_program 0 text
       | false -> (
         let one := shown_unit 0 path text;
-        settled one (run_image (tool "check") (unit_of one))
+        let _   := settled one (run_image (tool "check") (unit_of one));
+        let single (_, _, files) := one;
+        watch_files files 8 8
       );
     0
   )
@@ -89,7 +94,45 @@ let check_shown : u32 -> u32 :=
   | _ -> (
     let (files, _) := shown_files 0;
     let _ := accepted_unit files (joined_source files) for_editor;
-    0
+    watch_files files 0 12
+  )
+
+// On success only, --watch returns a conservative index for source saves.
+// S0 starts with the open document. Full ends with it. Include transitive
+// files and ignore the case bit of ASCII initials. Byte zero means retry
+// for every name, as does the absence of an index after a failed check.
+let watch_files : bytes -> u32 -> u32 -> u32 :=
+  | files row stride -> match matches (option 3) "--watch" with
+    | false -> 0
+    | true  -> (
+      // name_package can insert an extra row with the root's own path.
+      let root := match stride with
+        | 12 -> load_word files (files_end files 0 - 24)
+        | _  -> 0;
+      let marks := alloc 33;
+      let _     := mark_imports_for_save files row stride root marks;
+      out (literal marks)
+    )
+
+let mark_imports_for_save : bytes -> u32 -> u32 -> u32 -> bytes -> u32 :=
+  | files row stride root marks -> match row = size files with
+    | true  -> 0
+    | false -> match load_word files row with
+      | 0 -> 0
+      | path when path = root -> 0
+      | path -> (
+        let _ := put (marks, file_initial path, 1);
+        mark_imports_for_save files (row + stride) stride root marks
+      )
+
+let file_initial : u32 -> u32 :=
+  | path -> (
+    let start := leaf_place path;
+    match start < length path with
+      | false -> 0
+      | true  -> match record_byte path start with
+        | x when x < 128 -> 1 + x % 32
+        | _              -> 0
   )
 
 let shown_files : u32 -> (bytes, u32) :=

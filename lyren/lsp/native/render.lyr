@@ -106,16 +106,20 @@ let next_on_text : bytes -> bytes -> u32 -> u32 -> u32 -> outcome :=
 let diagnostics : u32 -> u32 -> u32 -> u32 -> bytes -> bytes -> analyzers -> u32 :=
   | op uri slot snapshot server label tools -> (
     let analyzers (_, lint, _, _, _, _, _) := tools;
+    let b    := scratch 0;
+    let _    := put (b, watch_at slot, 0);
+    let _    := drop_cached b (slot + 84);
     let told := current_dialect 0;
     let (mode, error) := match names_dialect told with
       | false -> (6, told)
       | true  -> match op with
-        | 7  -> (7, import_error server label uri snapshot)
-        | 15 -> (15, next_items server label uri slot snapshot)
-        | 18 -> (18, next_items server label uri slot snapshot)
-        | 20 -> (6, import_error server label uri snapshot)
+        | 7  -> (7,  import_error server label uri snapshot slot)
+        | 15 -> (15, next_items   server label uri slot     snapshot)
+        | 18 -> (18, next_items   server label uri slot     snapshot)
+        | 20 -> (6,  import_error server label uri snapshot slot)
         | 29 -> dependent_imports server label slot snapshot tools
         | _  -> check_snapshot op label slot snapshot tools;
+    let _        := watched_operation b slot op;
     let warnings := required (local_result (slot + 32) lint label snapshot);
     let fd       := io_result (host_memfd label);
     let _        := send_byte fd mode;
@@ -126,14 +130,11 @@ let diagnostics : u32 -> u32 -> u32 -> u32 -> bytes -> bytes -> analyzers -> u32
     fd
   )
 
-// Request I of the parse filter writes a tree image, or a limit failure
-// before a trap. Request V of lsp_syntax takes the checker's verdict on a
-// parsed image, at most 32 bytes after a count byte, then the image. A
-// recovered tree keeps its syntax items alone, so its image goes without
-// a verdict and the checker does not run. A failure travels with its
-// first 32 bytes and the snapshot text, since no image holds the source
-// then. The slot keeps the image for the queries of this snapshot. If the checker
-// lacks a module that the document imports, the driver checks it with its files.
+// Request I writes a tree image or a limit failure. Request V sends
+// lsp_syntax a verdict (length byte and up to 32 bytes) and the image.
+// Recovered trees skip checking. A failure sends up to 32 bytes and the
+// snapshot text instead of an image. Keep the image for later queries.
+// When the checker needs imports, ask the driver to resolve them.
 let next_items : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | server label uri slot snapshot -> (
     let parsed := match tree_of slot with
@@ -146,7 +147,7 @@ let next_items : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
           | 0 -> local_verdict server label slot image
           | _ -> 0;
         let _ := match imports_files verdict with
-          | true  -> send_rows server label src uri snapshot
+          | true  -> send_rows server label src uri snapshot slot
           | false -> send_verdict src verdict;
         emit_data src image
       )
@@ -203,10 +204,10 @@ let imports_files : u32 -> bool :=
   )
 
 // Request T of lsp_syntax takes the rows of the driver, none for an accepted unit.
-let send_rows : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | server label src uri snapshot -> (
+let send_rows : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | server label src uri snapshot slot -> (
     let _ := send_byte src 84;
-    match ask_driver server label driver_unit_tool uri snapshot with
+    match watch_driver server label driver_unit_tool uri snapshot slot with
       | accepted _    -> packet src 0
       | rejected rows -> match length rows with
         | 0 -> packet src (literal "N33@0 lyr lsp unit stopped early\n")
@@ -354,9 +355,9 @@ let next_answer : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     output_of (invoke_next server label tool src)
   )
 
-let import_error : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | server label uri snapshot ->
-    match ask_driver server label driver_check_tool uri snapshot with
+let import_error : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | server label uri snapshot slot ->
+    match watch_driver server label driver_check_tool uri snapshot slot with
       | accepted _      -> 0
       | rejected result -> driver_error "lyr lsp check stopped early" result
 
