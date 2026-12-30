@@ -347,7 +347,14 @@ let take : mut (option (box u32)) -> option (box u32) / state :=
   Without a proof the call is unsupported, and it is an ownership error where the prover
   shows that they are equal. So it is for the elements of a vec, for
   `mem.swap ps[i].x ps[j].x` and for any two [paths](paths.lyr) that differ in one index
-  alone. No other function takes two such elements yet.
+  alone.
+- A direct call `f xs[i] xs[j]` can lend two integer elements of a local
+  array to exclusive inputs when the indices are names and the prover
+  establishes that their values differ. The declared function must take
+  exactly those two inputs and return an integer or unit. The call holds
+  the whole array exclusively. Bounds checks cannot substitute for a proof
+  of disjointness. A missing proof rejects the loan even under `fail bounds`.
+  See [MEM.BORROW.681–689](../.x/tests/ownership/borrows/disjoint.lyr).
 - The new contents may not lie in an arena that ends before the place, also where a
   callee puts them there. A swap may put the contents of each place into the other one,
   so both have to end before the arenas of both, as `x` and `y` with an older arena.

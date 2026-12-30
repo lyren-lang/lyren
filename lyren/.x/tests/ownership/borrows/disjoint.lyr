@@ -253,3 +253,262 @@ let field_of_generic_twice := (
     message := "Both arguments lend p.left.",
   ),
 )
+
+// Two fin locals fixed at 0 and 1 select distinct elements. Compare SYN.BIND.080.
+let named_offsets := (
+  id := "MEM.BORROW.681",
+  source := raw """
+    let swap : mut u32 -> mut u32 -> () / state :=
+      | a b -> (
+        let first  := a + 0;
+        let second := b + 0;
+        a := second;
+        b := first;
+      )
+
+    let main :=
+      | () -> (
+        let xs : array u32 3 := mut [1, 2, 3];
+        let i  : fin 3       := 0;
+        let j  : fin 3       := 1;
+        swap xs[i] xs[j];
+        xs[0]
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "2", native := pass),
+)
+
+// A strict guard proves disjointness. Observe both writes on the owner.
+let ordered_indices := (
+  id := "MEM.BORROW.682",
+  source := raw """
+    let both : mut u32 -> mut u32 -> u32 / state :=
+      | x y -> (
+        x := 5;
+        y := 6;
+        x * 10 + y
+      )
+
+    let change : u32 -> u32 -> u32 / state :=
+      | i j when i < j ∧ j < 2 -> (
+        let xs : array u32 2 := mut [3, 4];
+        let _ := both xs[i] xs[j];
+        xs[0] * 10 + xs[1]
+      )
+      | i j -> 0
+
+    let main :=
+      | () -> change 0 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "56", native := pass),
+)
+
+// The higher index may be the first argument.
+let reversed_indices := (
+  id := "MEM.BORROW.683",
+  source := raw """
+    let both : mut u32 -> mut u32 -> u32 / state :=
+      | x y -> (
+        x := 5;
+        y := 6;
+        x * 10 + y
+      )
+
+    let change : u32 -> u32 -> u32 / state :=
+      | i j when i < j ∧ j < 2 -> (
+        let xs : array u32 2 := mut [3, 4];
+        let _ := both xs[j] xs[i];
+        xs[0] * 10 + xs[1]
+      )
+      | i j -> 0
+
+    let main :=
+      | () -> change 0 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "65", native := pass),
+)
+
+// The call needs one proof for its arguments and a separate range check.
+let call_as_bound := (
+  id := "MEM.BORROW.684",
+  source := raw """
+    let both : mut u32 -> mut u32 -> u32 / state :=
+      | x y -> (
+        x := 5;
+        y := 6;
+        x - 4
+      )
+
+    let change : u32 -> u32 -> u32 / fail bounds, state :=
+      | i j when i < j ∧ j < 2 -> (
+        let xs : array u32 2 := mut [3, 4];
+        let ys : array u32 2 := [7, 8];
+        let part := ys[0..both xs[i] xs[j]];
+        slice.len part
+      )
+      | i j -> 0
+
+    let main :=
+      | () -> change 0 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "1", native := pass),
+)
+
+// The guard allows equal indices.
+let weak_order := (
+  id := "MEM.BORROW.685",
+  source := raw """
+    let both : mut u32 -> mut u32 -> u32 / state :=
+      | x y -> (
+        x := 5;
+        y := 6;
+        x * 10 + y
+      )
+
+    let change : u32 -> u32 -> u32 / state :=
+      | i j when i ≤ j ∧ j < 2 -> (
+        let xs : array u32 2 := mut [3, 4];
+        let _ := both xs[i] xs[j];
+        xs[0] * 10 + xs[1]
+      )
+      | i j -> 0
+
+    let main :=
+      | () -> change 0 1
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 11, text := "xs[i] xs[j]"),
+    message := "The order allows i and j to be equal.",
+  ),
+)
+
+// The guard proves a fact about the earlier binding of j.
+let shadowed_index := (
+  id := "MEM.BORROW.686",
+  source := raw """
+    let both : mut u32 -> mut u32 -> u32 / state :=
+      | x y -> (
+        x := 5;
+        y := 6;
+        x * 10 + y
+      )
+
+    let change : u32 -> u32 -> u32 / state :=
+      | i j when i < j ∧ j < 2 -> (
+        let xs : array u32 2 := mut [3, 4];
+        let j := i;
+        let _ := both xs[i] xs[j];
+        xs[0] * 10 + xs[1]
+      )
+      | i j -> 0
+
+    let main :=
+      | () -> change 0 1
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 12, text := "xs[i] xs[j]"),
+    message := "This j now equals i.",
+  ),
+)
+
+// The two exclusive places still conflict with an earlier shared loan.
+let held_view := (
+  id := "MEM.BORROW.687",
+  source := raw """
+    let both : mut u32 -> mut u32 -> u32 / state :=
+      | x y -> (
+        x := 5;
+        y := 6;
+        x * 10 + y
+      )
+
+    let change : u32 -> u32 -> u32 / state :=
+      | i j when i < j ∧ j < 2 -> (
+        let xs : array u32 2 := mut [3, 4];
+        let part := xs[0..2];
+        let _    := both xs[i] xs[j];
+        part[0]
+      )
+      | i j -> 0
+
+    let main :=
+      | () -> change 0 1
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 12, text := "xs[i] xs[j]"),
+    message := "The view of xs remains live after the call.",
+  ),
+)
+
+// A runtime bounds check cannot establish disjointness.
+let bounds_only := (
+  id := "MEM.BORROW.688",
+  source := raw """
+    let both : mut u32 -> mut u32 -> u32 / state :=
+      | x y -> (
+        x := 5;
+        y := 6;
+        x * 10 + y
+      )
+
+    let change : u32 -> u32 -> u32 / fail bounds, state :=
+      | i j -> (
+        let xs : array u32 2 := mut [3, 4];
+        let _ := both xs[i] xs[j];
+        xs[0] * 10 + xs[1]
+      )
+
+    let main :=
+      | () -> change 0 1
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 11, text := "xs[i] xs[j]"),
+    message := "Both indices may name the same element.",
+  ),
+)
+
+// Disjoint indices can still need a runtime bounds check.
+let different_in_range := (
+  id := "MEM.BORROW.689",
+  source := raw """
+    let both : mut u32 -> mut u32 -> u32 / state :=
+      | x y -> (
+        x := 5;
+        y := 6;
+        x * 10 + y
+      )
+
+    let change : u32 -> u32 -> u32 / fail bounds, state :=
+      | i j when i < j -> (
+        let xs : array u32 2 := mut [3, 4];
+        let _ := both xs[i] xs[j];
+        xs[0] * 10 + xs[1]
+      )
+      | i j -> 0
+
+    let main :=
+      | () -> change 0 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "56", native := pass),
+)
