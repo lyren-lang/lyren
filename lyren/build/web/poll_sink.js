@@ -71,11 +71,14 @@ function sinkWriter(open, lifetime, sinks) {
           release()
           return { errno }
         }
+        // A stream subclass can cancel the request inside getWriter.
+        if (!controller.signal.aborted) writer = stream.getWriter()
         if (controller.signal.aborted) {
-          stream.abort(controller.signal.reason).catch(() => {})
+          const target = writer ?? stream
+          target.abort(controller.signal.reason).catch(() => {})
+          writer?.releaseLock()
           return { errno: 32 }
         }
-        writer = stream.getWriter()
       }
       if (chunk === undefined) {
         await writer.close()

@@ -466,6 +466,29 @@ test('aborting during open discards and cancels a late stream', async () => {
   assert.equal(await cancelled.promise, stop.signal.reason)
 })
 
+test('aborting while acquiring a reader releases it before the first pull', async () => {
+  const run = new AbortController()
+  const cancelled = []
+  let pulls = 0
+  class Source extends ReadableStream {
+    getReader() {
+      const reader = super.getReader()
+      run.abort(new Error('stop'))
+      return reader
+    }
+  }
+  const source = new Source({
+    pull(controller) { pulls++; controller.enqueue(Uint8Array.of(65)) },
+    cancel(reason) { cancelled.push(reason) },
+  }, { highWaterMark: 0 })
+  const next = textChunks(() => source)
+  assert.equal(await next({ signal: run.signal, lifetime: run.signal }), '')
+  assert.equal(pulls, 0)
+  assert.equal(source.locked, false)
+  assert.equal(cancelled.length, 1)
+  assert.equal(cancelled[0], run.signal.reason)
+})
+
 test('an in-flight stream is cancelled and unlocked when its run stops', async () => {
   const host = await build('workerStop', source, true)
   for (const run of [host.read, read]) {

@@ -82,6 +82,11 @@ function chunkReader(open, lifetime, { chunkSize, decodeText, coalesce }, stream
         return empty
       }
       reader = source.getReader()
+      // A stream subclass can end the run before returning the lock.
+      if (end) {
+        close()
+        return empty
+      }
     }
     // A losing race leaves this pull pending, including any bytes already copied.
     let batch, used = 0, reads = 0

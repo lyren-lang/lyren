@@ -298,6 +298,34 @@ test('open errno reaches Lyren and rejected writes or close reject run', async (
   }
 })
 
+test('aborting while acquiring a writer prevents both write and close', async () => {
+  for (const operation of ['write', 'close']) {
+    const run = new AbortController(), call = new AbortController()
+    const options = { signal: call.signal, lifetime: run.signal }
+    const events = []
+    const reason = new Error('stop')
+    class Sink extends WritableStream {
+      getWriter() {
+        const writer = super.getWriter()
+        const stop = operation === 'write' ? call : run
+        stop.abort(reason)
+        return writer
+      }
+    }
+    const stream = new Sink({
+      write() { events.push('write') },
+      close() { events.push('close') },
+      abort(error) { events.push(error) },
+    })
+    const sink = host.byteSink(() => stream)
+    const result = operation === 'write'
+      ? await sink.write(Uint8Array.of(1), options) : await sink.close(options)
+    assert.deepEqual(events, [reason])
+    assert.equal(stream.locked, false)
+    assert.deepEqual(result, { errno: 32 })
+  }
+})
+
 test('abort while opening discards the late sink', { timeout: 5000 }, async () => {
   const controller = new AbortController()
   const opened = Promise.withResolvers(), pending = Promise.withResolvers()
