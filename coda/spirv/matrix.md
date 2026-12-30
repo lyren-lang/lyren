@@ -112,3 +112,25 @@ and from 1,143 to 864.5 µs on SwiftShader. Reversing the order of
 shapes also favored the new loop. Forcing it at 2 × 524,288 × 2 cost
 about 3% on M2 Max in both runs. This aligned case keeps the original
 shader and serves as a control.
+
+### Strip loops
+
+Repeat the dispatch comparison with `previous` built at `5b7a262643` and
+the following shapes. The first and last keep the same shader.
+
+```text
+1 31 65
+16384 32 1
+4 32 16384
+1 33 65
+4 63 16384
+1 64 65
+```
+
+At 16,384 × 32 × 1 the four-term loop took 372 to 327 µs on M2 Max
+and 463.5 to 452 µs on SwiftShader. At 4 × 63 × 16,384 the medians
+were 460.5 to 449.5 µs and 2,463 to 2,054.5 µs. At 4 × 32 × 16,384
+SwiftShader took 1,009 to 1,099 µs. Reversing the shape order and
+which shader launched first gave 808.5 to 688 µs there. Below 32
+terms the same loop lost at 3 × 12 × 16,384 on SwiftShader, taking
+416.5 to 439.5 µs. Keep the one-term loop for depths 5 through 31.
