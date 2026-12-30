@@ -19,7 +19,10 @@ static int trial(struct gpu_session *gpu, const struct variant *plan,
 }
 
 static int compare(struct gpu_session *gpu, struct variant *plans,
-                   uint32_t width, uint32_t rows, size_t length) {
+                   uint32_t width, uint32_t rows, size_t length, int chunks) {
+  struct variant previous = plans[2];
+  previous.chunk = 512;
+  const struct variant *pair[] = {chunks ? &previous : &plans[0], &plans[2]};
   unsigned words = width * rows;
   struct binding b[] = {{input, words}, {output, rows}};
   for (uint32_t i = 0; i < words; ++i) {
@@ -36,7 +39,7 @@ static int compare(struct gpu_session *gpu, struct variant *plans,
     uint64_t times[2];
     for (unsigned i = 0; i < 2; ++i) {
       unsigned k = i ^ (round & 1);
-      if (trial(&gpu[k], &plans[2 * k], b, &times[k])) return 1;
+      if (trial(&gpu[k], pair[k], b, &times[k])) return 1;
     }
     if (round >= 6)
       printf("%u,%u,%u,%" PRIu64 ",%" PRIu64 "\n",
@@ -45,18 +48,26 @@ static int compare(struct gpu_session *gpu, struct variant *plans,
   // The shader bytes and both host bindings stay identical. Reusing the
   // wrong recording would silently measure the previous schedule.
   uint64_t elapsed;
-  if (trial(&gpu[0], &plans[2], b, &elapsed) || !gpu[0].last.chunk) return 1;
+  if (trial(&gpu[0], &previous, b, &elapsed) ||
+      gpu[0].last.chunk != previous.chunk ||
+      trial(&gpu[0], &plans[2], b, &elapsed) ||
+      gpu[0].last.chunk != 2048 ||
+      gpu[0].last.words[2] != rows * ((width + 2047) / 2048)) return 1;
   if (width % chunk_words) {
-    // Corrupt the first pad and a word in the last row. Both must be
-    // detected, and the next upload must repair both.
+    // Corrupt both ends of the padding and a live word in the last row.
+    // Detect each edit, then check that the next upload repairs them.
     struct recording *p = &gpu[0].last;
     p->mapped[0][width] = 1;
     if (input_matches(p, input)) return 1;
     p->mapped[0][width] = 0;
     uint32_t stride = (width + chunk_words - 1) / chunk_words * chunk_words;
+    p->mapped[0][rows * stride - 1] = 1;
+    if (input_matches(p, input)) return 1;
+    p->mapped[0][rows * stride - 1] = 0;
     ++p->mapped[0][(rows - 1) * stride + width - 1];
     if (input_matches(p, input)) return 1;
     p->mapped[0][width] = 1;
+    p->mapped[0][rows * stride - 1] = 1;
     if (trial(&gpu[0], &plans[2], b, &elapsed)) return 1;
   }
   if (trial(&gpu[0], &plans[0], b, &elapsed) || gpu[0].last.chunk) return 1;
@@ -234,9 +245,10 @@ int main(int argc, char **argv) {
     return compare_rows(argv + 2, tuned_rows);
   if (argc == 4 && !strcmp(argv[1], "--sum"))
     return compare_rows(argv + 2, sum_rows);
-  if (argc == 3) return compare_rows(argv + 1, scan_rows);
-  if (argc != 2) return 2;
-  FILE *f = fopen(argv[1], "rb");
+  int chunks = argc == 3 && !strcmp(argv[1], "--chunks");
+  if (argc == 3 && !chunks) return compare_rows(argv + 1, scan_rows);
+  if (argc != 2 && !chunks) return 2;
+  FILE *f = fopen(argv[1 + chunks], "rb");
   if (!f) return 2;
   uint32_t h[16];
   if (fread(h, 4, 16, f) != 16 || memcmp(h, "LGA1", 4) || h[1] != 64 ||
@@ -251,7 +263,7 @@ int main(int argc, char **argv) {
   if (!variants(plans, length / 4) || !can_split(&plans[0], width)) return 2;
   if (can_split(&plans[0], width + chunk_words)) return 1;
   struct gpu_session gpu[2] = {0};
-  int status = compare(gpu, plans, width, h[2], length);
+  int status = compare(gpu, plans, width, h[2], length, chunks);
   if (!status && h[2] == 3) status = choices(&gpu[0], plans, width, length);
   close_device(&gpu[0]);
   close_device(&gpu[1]);

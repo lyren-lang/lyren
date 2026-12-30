@@ -201,11 +201,11 @@ For a tuned row of at least 65,536 words, the host looks for the
 with a matching default. Older bundles and CPU devices keep the original
 search. The extra candidate uses two pipelines in one command buffer.
 
-1. Upload each row into its own span rounded up to 512 words. Clear the
-   tail on every upload. Each workgroup writes one 512-word sum into a
+1. Upload each row into its own span rounded up to 2,048 words. Clear the
+   tail on every upload. Each workgroup writes one 2,048-word sum into a
    private buffer. The input binding and session lengths stay unpadded.
 2. A compute write-to-read barrier publishes the partials. Run one group
-   per original row with width ⌈n / 512⌉ and read back only the row sums.
+   per original row with width ⌈n / 2,048⌉ and read back only the row sums.
 
 The host checks the padded range and group count against device limits.
 A failed candidate cannot win. The recording key includes the chunk size
@@ -241,10 +241,27 @@ After six warmups the CSV records width, rows, round and two durations
 in nanoseconds (tree, split). Order alternates. Timings include host
 copies and waiting for completion. They exclude compilation, the initial
 search, input generation and reference checks. On one M2 Max via MoltenVK
-the median for 349,525 × 3 went from 2,754.5 to 368 µs. A second sweep
-in reverse shape order gave 2,871.5 and 378 µs. At 131,072 × 8 the
+with the earlier 512-word chunks, the median for 349,525 × 3 went from
+2,754.5 to 368 µs. A second sweep in reverse shape order gave 2,871.5
+and 378 µs. At 131,072 × 8 the
 first sweep gave 427 and 368 µs. On SwiftShader the forced split lost all
 32 pairs at 349,525 × 3. No timing is a test assertion.
+
+To isolate the chunk size, run the same bundle with both widths.
+The first duration uses 512 words and the second uses 2,048. The test
+also switches between them in one session and checks the partial count
+and both ends of the padding. With 2,048 words per group, even the
+widest supported host row needs at most 512 partial sums.
+
+```bash
+"$D/rows" --chunks "$D/tune.rows" > "$D/chunks.csv"
+test "$(wc -l < "$D/chunks.csv")" -eq 32
+```
+
+On M2 Max via MoltenVK this gave 358.5 and 348.5 µs at 349,525 × 3
+and 216 and 190 µs at 65,536 × 1. Gains for many rows were smaller.
+In one reverse sweep 65,536 × 16 took 357 and 359.5 µs. CPU devices
+still skip this candidate during tuning.
 
 To compare actual choices, set `before` to the compiler that first
 offers split at 131,072 words. Use the same host with both bundles.

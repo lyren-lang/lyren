@@ -17,7 +17,7 @@ static uint32_t shader[max_shader_words];
 
 // LGA1 contains two validated single-function shaders. Walk complete
 // instructions so a literal operand can never impersonate OpFunctionEnd.
-enum { tune_words = 8192, warmups = 3, samples = 5, chunk_words = 512 };
+enum { tune_words = 8192, warmups = 3, samples = 5, chunk_words = 2048 };
 struct variant {
   const uint32_t *code;
   size_t length;

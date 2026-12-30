@@ -320,7 +320,7 @@ adds every 64th word. Check each load against the live width and supply
 zero for absent words. For `sum` with a final batch of 1 to 128 words,
 handle it first and omit checks in the full batches. Allow up to 384
 tail words when n ≥ 131,072 and r ≥ 2. Round the **live** width down
-to a multiple of 512 to split the loops. A second pass over 257 partials
+to a multiple of 512 to split the loops. A second pass over 65 partials
 for n = 131,073 must read only those partials. Wrapping addition permits
 this reordering. Native floats keep their loop. See also [automatic folds](#automatic-folds)
 and [countdowns](#countdown-batches).
