@@ -72,3 +72,23 @@ Reversing both the shape order and the first shader to launch
 gave 1,132.5 to 986 µs and 1,089.5 to 1,105.5 µs respectively
 for those two shapes on M2 Max. Each measurement includes transfers
 and completion. The replay checks every prefix against the CPU.
+
+For sums, use `41673c0cc0` as the control. Compare the same grids
+just outside the cutoffs and check partial groups and all remainders.
+
+```bash
+for dims in '129 511' '129 512' '129 513' '130 512' '131 513' '132 513' \
+    '129 8128' '256 512' '511 2052' '512 512' '512 2048' '513 2044'; do
+  { echo "DP sum $dims 1 sum"; cat "$D/ops.cw"; } > "$D/sum.in"
+  "$before" < "$D/sum.in" > "$D/old.rows"
+  "$D/compile_spirv" < "$D/sum.in" > "$D/new.rows"
+  "$D/rows" --sum "$D/old.rows" "$D/new.rows"
+done
+```
+
+At 256 × 512 the M2 Max median fell from 239.5 to 211.5 µs and
+SwiftShader from 1,748 to 180 µs. Reversing the order of shapes gave
+241.5 to 212 µs and 2,000 to 272.5 µs respectively. Larger batches
+were mixed on M2 Max. At 512 × 2,048 the median rose from 574 to
+585.5 µs on M2 Max and fell from 6,764.5 to 828 µs on SwiftShader.
+Each replay checks every row against a wrapping scalar sum.

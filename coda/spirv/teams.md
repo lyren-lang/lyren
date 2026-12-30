@@ -33,7 +33,7 @@ export using 1..96 printable non-space ASCII characters excluding comma.
 | Fields after the two letters | Export | Read bindings in order | Write binding | Launch width × height |
 | --- | --- | --- | --- | --- |
 | `exchange n r mask name` | identity | r × n | r × n | n × r |
-| `sum n r 1 name` | addition | r × n | r | [64 × r or r × 1](#short-rows) |
+| `sum n r 1 name` | addition | r × n | r | [64 × r, r × 1 or 4r × 1](#short-rows) |
 | `subgroup n r 1 name` | i32 addition | r × n | r | 64 × r |
 | `tune n r 1 name` | i32 addition | r × n | r | 64 × r |
 | `scan n r 1 name` | addition | r × n | r × n | [64 × r](#wide-integer-scans), [r × 1 or 4r × 1](#short-rows) or [256/r × r](#four-scan-groups) |
@@ -135,6 +135,14 @@ lane adds the totals of earlier lanes in its own four to every local
 prefix. The fourth lane continues over the remaining n mod 4 words.
 In a partial group, inactive lanes read from the beginning of the
 buffer and reach the barrier. They skip every store.
+
+Integer `DP` sums of 129–512 words with at least 512 rows also use
+4r × 1. Each lane sums ⌊n/4⌋ consecutive words with the eight-word
+loop above. All lanes publish their sums and reach one barrier,
+including inactive lanes that read from the start of the first row.
+Only the first lane of each live row reads its three neighbors,
+adds the last n mod 4 words and stores the result. Integer addition
+wraps modulo 2³², so regrouping preserves the result.
 
 Other sums and scans keep 64 × r except for [split scans](#four-scan-groups).
 Standalone shaders, tuned bundles, subgroups and native floats keep

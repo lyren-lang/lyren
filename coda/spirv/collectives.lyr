@@ -7,7 +7,7 @@ let env.s0.mem.(bytes)
 let env.package.spirv.kernel.(index, zero, uint)
 
 let env.package.spirv.integers.(
-  lit, add, sub, right, common, flip, less, equal, at_least, select,
+  lit, add, sub, right, common, flip, less, equal, at_least, select, both,
 )
 
 let env.package.spirv.workgroup.(
@@ -56,9 +56,39 @@ let {pub} scalable : bytes -> u32 -> bool :=
 let {pub} rows : bytes -> u32 -> u32 :=
   | b op -> match op with
     | _ when schedule.lanes_per_row b = 1 -> short_row b
-    | _ when schedule.lanes_per_row b = 4 -> packed_scan b
-    | 2 when 1 < per_lane b               -> scan b
-    | _                                   -> scalar b op
+    | _ when schedule.lanes_per_row b = 4 -> match op with
+      | 1 -> packed_sum  b
+      | _ -> packed_scan b
+    | 2 when 1 < per_lane b -> scan b
+    | _                     -> scalar b op
+
+// Four lanes each sum a contiguous run. Keep inactive lanes in the
+// barrier with safe reads at the beginning of the first row. Only the
+// first lane of each live row reads its peers and adds the last 0–3 words.
+let packed_sum : bytes -> u32 :=
+  | b -> (
+    let n      := plan.a b;
+    let i      := lane b;
+    let j      := common b i (lit b 3);
+    let r      := right b index (lit b 2);
+    let live   := less b r (lit b (plan.b_dim b));
+    let base   := multiply b r (lit b n);
+    let off    := add b base (multiply b j (lit b (n / 4)));
+    let first  := select b live off zero;
+    let sum    := batch_row b first 22 (n / 4);
+    let _      := share b left_tile i sum;
+    let _      := synchronize b;
+    let writer := guard b (both b live (equal b j zero));
+    let x      := shared b left_tile (add b i (lit b 1));
+    let y      := shared b left_tile (add b i (lit b 2));
+    let z      := shared b left_tile (add b i (lit b 3));
+    let total  := add b (add b sum x) (add b y z);
+    let value  := match n % 4 with
+      | 0 -> total
+      | t -> fold b base total (n - t) n;
+    let _ := store_at b 1 r value;
+    merge b writer
+  )
 
 // Four adjacent lanes split one row. Only the last lane handles the
 // remaining words. Publish all four totals before guarding any stores.
@@ -138,8 +168,8 @@ let short_row : bytes -> u32 :=
     merge b active
   )
 
-// Keep the shader small for rows of 25 to 128 words. The loop starts
-// inside the active arm of the row guard, so both phis enter from there.
+// Sum 25 to 128 words per lane. Both phis enter from the row guard
+// for one lane per row or the entry block for four lanes per row.
 let batch_row : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b first active n -> (
     let stop := n - n % 8;
