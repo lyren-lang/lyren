@@ -9,16 +9,17 @@
 // A declared function with such a body is lowered at its calls, see inlined.lyr. It takes
 // the later inputs too where it calls itself or is a value, since neither has a call to
 // lower it at. An arrow with an effect has work to do before the next input comes, so
-// nothing is moved over one.
+// nothing is moved over one. Nor over an input that owns something: a function that the
+// checker takes for one to call again would give that away at each call.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, put)
 
-let full_inputs : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e first last -> (
-    let _ := full_flatten b e first last;
-    let _ := full_declared b e 0;
-    full_lambdas b e first last
+let full_inputs : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f first last -> (
+    let _ := full_flatten  b e first last;
+    let _ := full_declared b e f     0;
+    full_lambdas b e f first last
   )
 
 // (f a) b, where the inner call leaves an input open.
@@ -106,8 +107,8 @@ let full_is_quiet : bytes -> u32 -> u32 -> bool :=
         | _                           -> full_is_quiet e (type_second e t) (count - 1)
     )
 
-let full_declared : bytes -> bytes -> u32 -> u32 :=
-  | b e index -> match index < declaration_count e with
+let full_declared : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e f index -> match index < declaration_count e with
     | false -> 0
     | true  -> (
       let value := declaration_value e index;
@@ -117,19 +118,19 @@ let full_declared : bytes -> bytes -> u32 -> u32 :=
         | _ -> false;
       let _ := match asked with
         | false -> 0
-        | true  -> match full_wanted b e index value with
+        | true  -> match full_wanted b e f index value with
           | false -> 0
           | true  -> full_expand b e value (declaration_type e index);
-      full_declared b e (index + 1)
+      full_declared b e f (index + 1)
     )
 
 // Whether a declared function makes a function, and is used where nothing lowers it in
 // the frame of its caller.
-let full_wanted : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e index value -> (
+let full_wanted : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e f index value -> (
     let clause := only_clause b value;
     let arity  := cl_decl_arity b e index;
-    match full_may b e clause arity (declaration_type e index) with
+    match full_may b e f clause arity (declaration_type e index) with
       | false -> false
       | true  -> (
         let mark := declared_mark + index + 1;
@@ -175,8 +176,8 @@ let full_means : bytes -> bytes -> u32 -> u32 -> bool :=
     | true  -> load_word e (mark_row node + 4) = mark
 
 // Each lambda whose body gives a function. The arms of a match are none.
-let full_lambdas : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e node last -> match node < last with
+let full_lambdas : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f node last -> match node < last with
     | false -> 0
     | true  -> (
       let clause := only_clause b node;
@@ -186,11 +187,11 @@ let full_lambdas : bytes -> bytes -> u32 -> u32 -> u32 :=
         | _ -> (
           let ty    := marked_type b e node;
           let count := coda_count_explicit b (first_child b (first_child b clause));
-          match full_may b e clause count ty with
+          match full_may b e f clause count ty with
             | false -> 0
             | true  -> full_expand b e node ty
         );
-      full_lambdas b e (node + 20) last
+      full_lambdas b e f (node + 20) last
     )
 
 let full_is_value : bytes -> bytes -> u32 -> bool :=
@@ -203,16 +204,28 @@ let full_is_value_of : bytes -> bytes -> u32 -> u32 -> bool :=
     | _ -> full_is_value_of b e node (left - 1)
 
 // Whether a clause can take the inputs of the function that it gives.
-let full_may : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | b e clause count ty -> match true with
+let full_may : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e f clause count ty -> match true with
     | _ when count = 0 -> false
     | _ when opposite (full_is_quiet e ty count) -> false
     | _ when full_has_guard b clause             -> false
-    | _ when full_count e (cl_arrow_after e ty count) = 0 -> false
+    | _ when full_owns_first e f ty count (node_start b clause) -> false
+    | _ when full_count e (cl_arrow_after e ty count) = 0       -> false
     | _ -> match full_makes b e (clause_body b clause) with
       | false -> false
       | true  -> full_takes b e (clause_body b clause)
         (full_count e (cl_arrow_after e ty count))
+
+// Whether one of the first inputs of a type owns something.
+let full_owns_first : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | e f ty count at -> match count with
+    | 0 -> false
+    | _ -> (
+      let arrow := resolve e ty;
+      match dr_type_owns e f (type_first e arrow) at with
+        | true  -> true
+        | false -> full_owns_first e f (type_second e arrow) (count - 1) at
+    )
 
 // How many inputs a function takes until it does something.
 let full_count : bytes -> u32 -> u32 :=
