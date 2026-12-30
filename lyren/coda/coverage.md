@@ -33,15 +33,15 @@ first, and what these designs leave out themselves. And a design is no proof tha
 | | Refined numbers and tuples | Now in a program as the [value below](bare_types.lyr). A library refuses them with `unsupported type`, since a host could give a value that breaks the condition |
 | | Floats, wide integers, `nat` and `int` | Now for `f32`, `f64` and the `f16` of the checker, integers up to 65,535 bits, and `nat` and `int` in a program. Design for `f128`, `fma` and the fast profile: [below](#numbers) |
 | | `rational`, `decimal`, rounding | Now for `rational` in a program. Design for the others: [below](#numbers) |
-| [17](../.x/spec/17-library.md), [18](../.x/spec/18-interfaces.md) | Evidence, `dyn` | Now for implicit dictionaries, passed as records of functions. Design for direct calls and `dyn`: [below](#erasure-and-evidence) |
+| [17](../.x/spec/17-library.md), [18](../.x/spec/18-interfaces.md) | Evidence, `dyn` | Now for implicit dictionaries, passed as records of functions. Design for direct calls: [below](#erasure-and-evidence). Open for `dyn`, which has no form for making or calling one: [#9318](https://github.com/lyren-lang/lyren/issues/9318) |
 | [19](../.x/spec/19-services.md) | Operations of the host | Now in a program for [output, input and files](host.md), and for [times](suspension.md#waits-for-a-time). On Linux also [connections](suspension.md#waits-for-a-connection) and [programs](suspension.md#waits-for-a-program). Design for the lookup of a name and for the other two on macOS: [below](#operations-of-the-host) |
 | [21](../.x/spec/21-resources.md) | Ownership, cells, `defer`, counted owners | Now for frame storage, owners, [counted owners](programs.md#counted-owners) in one thread and [`with defer`](../elaborate/cleanups.lyr), whose work may log, give turns and fail in a task. [Child attempts](suspension.md#states-on-one-worker) handle `bool` and `u32` cleanup failures during cancellation. Design for `mutex` and `rw_lock` |
 | | `linear` | Now in a program, where a value is what it holds. The checker has seen to its end |
 | | `lazy` | Now as a [function](programs.md#6-instances) without an input that runs at most once. An unforced one [drops](programs.md#functions-that-own) what it took |
 | | `mem.uninit` | Now for a `mut` local, its fields and its drops, not for a cell. See [empty_places.lyr](empty_places.lyr) |
 | | Bit fields | Now for reads. The checker takes no write of one |
-| | `ref_cell` | Design: [below](#places-without-a-value-bit-fields-and-ref_cell). The checker has no `ref_cell` yet |
-| | Pinned places, `mem.reserve` | Design: [raw blocks](programs.md#operations-on-raw-blocks). The checker has no `mem.reserve` yet |
+| | `ref_cell` | Open: [#9316](https://github.com/lyren-lang/lyren/issues/9316) has to name its operations. Then the [design below](#places-without-a-value-bit-fields-and-ref_cell) |
+| | Pinned places, `mem.reserve` | Open: [#9317](https://github.com/lyren-lang/lyren/issues/9317) has to say how a layout is written and a block is used. Then the design of [raw blocks](programs.md#operations-on-raw-blocks) |
 | [22](../.x/spec/22-memory.md) | Atomic access | Now for [atomic operations](../../coda/graph/atomics.md). A cell lies where a `cell` does |
 | [23](../.x/spec/23-provenance.md) | Pointers into the own memory | Design: an address with the bounds of its origin, compared as the chapter says |
 | | Pointers of C | Design: [by copies](hosts.md#3-pointers-of-the-program-and-of-c), so not without a copy |
@@ -84,9 +84,9 @@ waits for code, not for an answer.
 | Recursive `async` functions, `spawn` in a helper | A check of the states that are kept. It accepts a function that awaits itself today | Lyren, the checker. Decided in [#3582](https://github.com/lyren-lang/lyren/issues/3582) |
 | Texts with holes | `alloc, fail oom` in the row | Lyren, the checker. Decided in [#3566](https://github.com/lyren-lang/lyren/issues/3566) |
 | A second owner of a `nat` | The check of its bounds. It accepts `\| x -> (x, x)` on any `nat` today | Lyren, the checker. Decided in [#3597](https://github.com/lyren-lang/lyren/issues/3597) |
-| `dyn` | The type and its packages. A use is rejected | Lyren, the checker |
-| `ref_cell` | The type and its guards | Lyren, the checker |
-| `mem.reserve`, pinned places | The operation and the type of its block | Lyren, the checker |
+| `dyn` | How a program makes, calls and stores one. A use is rejected | Lyren, [#9318](https://github.com/lyren-lang/lyren/issues/9318) |
+| `ref_cell` | Its operations, its guards and the answer on a conflict. A use is rejected | Lyren, [#9316](https://github.com/lyren-lang/lyren/issues/9316) |
+| `mem.reserve`, pinned places | The form of a layout, the use of a block and its end. A use is `unsupported type` | Lyren, [#9317](https://github.com/lyren-lang/lyren/issues/9317) |
 | `decimal p s` | The type | Lyren, the checker |
 | Rounding with a mode that the source names | Operations other than `T.round`, which is nearest with ties to even | Lyren, the checker |
 | Conversions of `f16` | A conversion from or to `float 16` | Lyren, the checker |
