@@ -14,6 +14,16 @@ l9_warn0() { l9_warn "$1" "$2"; printf '\0'; }
 
 ## Standalone line rule (`L7`)
 
+[The path matcher](core/length.lyr) runs in the full dialect. The S0 entry
+point supplies the byte stream and a reusable name buffer. Copy the
+module and [its configuration](core/.config.lyr) with the rule. Check the
+shortened name and a failed archive match in both modes:
+
+```bash
+"$lyr" exec --interpret .x/lint/core/check_length.lyr
+"$lyr" exec --native .x/lint/core/check_length.lyr
+```
+
 [lines.lyr](lines.lyr) compares the exempt archive name on the fly (previously stopped after 28,792 files) and shares message literals (previously stopped after 7,251 reports). The exact archive path, README.md and the [listed extensions](../../lyren/lint/README.md#file-length-in-this-repository) are exempt. At 667 lines the rule emits `?L7` and at 1,001 it emits only `!L7`.
 
 ```bash
