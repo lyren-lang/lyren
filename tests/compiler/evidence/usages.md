@@ -302,9 +302,10 @@ With the eight applications of `twice` around `(step q t a)` and
 each. The export ends at `end 5457 260`. Changing the right result
 from `bool` to `u32` gives E38, as does replacing `r s` with `r r`.
 The checker compares the opened variables as it visits each mark.
-With up to two simple bindings it keeps their keys and values inline.
-Otherwise it looks up each key in the original environment. The nearest
-binding wins. A binder that could capture an outer key, a free variable
+The first pass keeps the variable keys of the first two inputs and
+their opened values inline. On a miss it checks the chain again with
+the original environments, including binders before the first use of
+a new key. The nearest binding wins. A possible capture, a free key
 or a value that may still reduce leaves the comparison to ordinary
 conversion.
 
