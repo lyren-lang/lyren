@@ -29,7 +29,11 @@ A separate fact marks calls before a deferred transfer, which
 must reach the registration. See [owned_inputs.lyr](owned_inputs.lyr).
 For a direct non-resuming operation, `cleanup_exit` marks the application
 outside the cleanup and its `scope_works`. The checker verifies the callee
-and the absence of a failure from that work.
+and the absence of a failure from that work. The parse filter uses the
+same shape for a tail `next state` behind an implicit local destructor.
+The prefix and `state` remain protected, so a failed state expression
+also runs the destructor. Only the jump is outside the cleanup. A
+declared function named `next` stays inside like any ordinary call.
 
 The prefix with detail `cleanup_slot` has no source operator. Its child
 is the array name and its one-byte fact is the zero-based position.
