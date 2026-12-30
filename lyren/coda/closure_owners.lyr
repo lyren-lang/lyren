@@ -1,0 +1,366 @@
+// Closures that own what they hold.
+//
+// A lambda takes along each owner that its body uses up, and only lends the others. A
+// partial application owns every input that it was given. The checker lets such a closure
+// move, not copy, and run at most once. So each function value counts as an owner in a
+// unit that has one of them, and the scope or the function that has it at the end drops
+// it, see drops.lyr.
+//
+// The environment lies in the frame of the maker and begins with the tag of the closure.
+// The code of the closure moves everything out of it, so a call takes the function value
+// away from its place, and only a value that nobody called is dropped.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+let own_mode_off := dr_arena_total
+
+// One byte for each capture: whether the closure owns it.
+let own_caps        := own_mode_off + 4
+
+let own_arena_total := own_caps + cl_cap_limit
+
+let own_mode_none   := 0
+
+let own_mode_some   := 1
+
+// While the unit is searched, a letter for a type may stand for an owner.
+let own_mode_search := 2
+
+// What des_gone says of a value that a closure has now.
+let own_gone := 2
+
+let own_mode : bytes -> u32 :=
+  | f -> load_word f own_mode_off
+
+let own_some : bytes -> bool :=
+  | f -> load_word f own_mode_off = own_mode_some
+
+// The words of a part. A function that can fail has no value, but its environment has one.
+let own_words : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f t at -> match type_kind e t = type_arrow with
+    | false -> coda_flat_count e f t at
+    | true  -> match own_some f with
+      | false -> coda_flat_count e f t at
+      | true  -> 1
+
+let own_searches : bytes -> bool :=
+  | f -> load_word f own_mode_off = own_mode_search
+
+// Whether a type holds an owner besides functions, which only may hold some.
+let own_holds : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e f ty at -> (
+    let mode := load_word f own_mode_off;
+    let _    := store_word f own_mode_off own_mode_none;
+    let owns := dr_type_owns e f ty at;
+    let _    := store_word f own_mode_off mode;
+    owns
+  )
+
+// Look for a lambda that uses up an owner of the function around it.
+let own_scan : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e f i -> match i < declaration_count e with
+    | false -> 0
+    | true  -> (
+      let value := declaration_value e i;
+      let _     := store_word f own_mode_off own_mode_search;
+      let found := match node_kind b value = tree_clauses with
+        | true  -> own_scan_list b e f (first_child b value)
+        | false -> own_scan_node b e f value;
+      match found with
+        | true  -> store_word f own_mode_off own_mode_some
+        | false -> (
+          let _ := store_word f own_mode_off own_mode_none;
+          own_scan b e f (i + 1)
+        )
+    )
+
+let own_scan_list : bytes -> bytes -> bytes -> u32 -> bool :=
+  | b e f node -> match node with
+    | 0 -> false
+    | _ -> match own_scan_node b e f node with
+      | true  -> true
+      | false -> own_scan_list b e f (next_sibling b node)
+
+// The arms of a match are no function.
+let own_scan_children : bytes -> bytes -> bytes -> u32 -> bool :=
+  | b e f node -> match node_kind b node = tree_match with
+    | false -> own_scan_list b e f (first_child b node)
+    | true  -> match own_scan_node b e f (first_child b node) with
+      | true  -> true
+      | false -> own_scan_list b e f (matching_arms b node)
+
+let own_scan_node : bytes -> bytes -> bytes -> u32 -> bool :=
+  | b e f node -> match own_scan_list b e f (first_child b node) with
+    | true  -> true
+    | false -> match node_kind b node with
+      | 7  -> own_scan_partial b e f node
+      | 12 -> match only_clause b node with
+        | 0      -> false
+        | clause -> own_scan_body b e f clause (clause_body b clause)
+      | _  -> false
+
+// Whether a call that gives a function has an owner for it. More inputs may follow.
+let own_scan_partial : bytes -> bytes -> bytes -> u32 -> bool :=
+  | b e f node -> (
+    let head := first_child b node;
+    match type_kind e (resolve e (coda_node_type b e node)) = type_arrow with
+      | false -> false
+      | true  ->
+        own_scan_inputs e f (coda_node_type b e head) (node_start b node) (
+          coda_count_explicit b (coda_explicit_from b (next_sibling b head))
+        )
+  )
+
+let own_scan_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | e f ty at left -> match left with
+    | 0 -> false
+    | _ -> (
+      let arrow := resolve e ty;
+      match type_kind e arrow = type_arrow with
+        | false -> false
+        | true  -> match dr_type_owns e f (type_first e arrow) at with
+          | true  -> true
+          | false -> own_scan_inputs e f (type_second e arrow) at (left - 1)
+    )
+
+let own_scan_body : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e f clause node -> match node_kind b node with
+    | _ when node = 0 -> false
+    | 1 -> match marked_meaning e node with
+      | means_local binder -> own_takes_outside b e f clause binder
+      | means_declared _   -> false
+      | means_prelude      -> false
+      | means_nothing      -> false
+    | _ -> own_scan_parts b e f clause (first_child b node)
+
+let own_scan_parts : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e f clause node -> match node with
+    | 0 -> false
+    | _ -> match own_scan_body b e f clause node with
+      | true  -> true
+      | false -> own_scan_parts b e f clause (next_sibling b node)
+
+let own_takes_outside : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e f clause binder -> (
+    let scope := (clause - syntax_node_base) / 20 + 1;
+    let ty    := coda_node_type b e binder;
+    match true with
+      | _ when cl_seen b clause scope (cl_mark_addr binder)         -> false
+      | _ when opposite (dr_type_owns e f ty (node_start b binder)) -> false
+      | _ -> turn_takes b e (clause_body b clause) binder true
+  )
+
+// Whether a closure owns a capture. What a child or work behind k takes along has entries
+// of its own, see turn_owners.lyr and link_work.lyr.
+let cap_owns : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e f clause binder ty at -> match true with
+    | _ when link_moves_in e f ty at           -> true
+    | _ when opposite (own_some f)             -> false
+    | _ when opposite (dr_type_owns e f ty at) -> false
+    | _ -> turn_takes b e (clause_body b clause) binder true
+
+// Whether the frame around may keep a value that the closure only reads. The closure has
+// the words of an owner then, with the type of a loan. They stay the same as long as the
+// closure is in use, but for those of a place that the closure may write.
+let cap_lends : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e f ty at -> match own_holds e f ty at with
+    | false -> opposite (dr_type_has e f ty at true)
+    | true  -> opposite (type_kind e (resolve e ty) = type_mut)
+
+// The closure has its owners now. What it took from has nothing left to drop.
+let cap_give : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f cs left at -> match left with
+    | 0 -> 0
+    | _ -> (
+      let row := cl_cap_row cs;
+      let _   := match cap_owned f cs with
+        | false -> 0
+        | true  -> (
+          let binder := known_binder f (load_word f row);
+          let found  := dr_find_binder f binder (load_word f dr_count_off);
+          let _      := dr_mark_moved e f binder at;
+          match found with
+            | 0 -> 0
+            | _ -> des_set_gone f (dr_entry_row (found - 1)) own_gone
+        );
+      cap_give e f (cs + 1) (left - 1) at
+    )
+
+let cap_set : bytes -> u32 -> u32 -> u32 :=
+  | f cap owned -> put (f, own_caps + cap, owned)
+
+// A child or work behind k has another list of what it owns.
+let cap_note : bytes -> u32 :=
+  | f -> match link_owns_captures f with
+    | true  -> 0
+    | false -> 1
+
+let cap_owned : bytes -> u32 -> bool :=
+  | f cap -> get (f, own_caps + cap) = 1
+
+// A name that a closure took along has no other use, or the search of its body was wrong.
+let own_check_kept : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f binder at -> match own_some f with
+    | false -> 0
+    | true  -> match dr_find_binder f binder (load_word f dr_count_off) with
+      | 0     -> 0
+      | found -> (
+        let row := dr_entry_row (found - 1);
+        match true with
+          | _ when opposite (des_gone f row = own_gone)     -> 0
+          | _ when own_holds e f (load_word f (row + 4)) at ->
+            unsupported e missing_memory at
+          | _                                               -> 0
+      )
+
+// Bind what a closure holds in its own frame. What it owns ends there.
+let cap_enter : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f cap ty binder vs vc at -> match true with
+    | _ when link_owns_captures f -> dr_push_val e f ty binder vs vc at
+    | _ when cap_owned f cap      -> dr_push_val e f ty binder vs vc at
+    | _                           -> 0
+
+// The type of the function that a partial application calls.
+let own_partial_type : bytes -> bytes -> u32 -> u32 :=
+  | e f tag -> (
+    let row    := cl_entry_row tag;
+    let target := load_word f (row + 4);
+    match load_half f (row + 18) with
+      | 0 -> load_word f (cl_entry_row target + 8)
+      | _ -> inst_fn_type e f target
+  )
+
+// Drop a function value. No environment has an odd word, and a function that can fail and
+// has none has 0.
+let own_drop : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f ty word at -> (
+    let base := load_word f ir_scratch_top_off;
+    let cnt  := own_find_entries e f ty base 0 0 (load_word f cl_count_off) at;
+    match cnt with
+      | 0 -> 0
+      | _ -> (
+        let _      := store_word f ir_scratch_top_off (base + cnt);
+        let some_b := ir_new_block e f 0 0 at;
+        let env_b  := ir_new_block e f 0 0 at;
+        let done_b := ir_new_block e f 0 0 at;
+        let odd    := emit_binary e f op_and word (emit_const32 e f 1 at) at;
+        let _      := ir_end_test e f odd done_b 0 0 some_b 0 0;
+        let _      := ir_enter_block f some_b;
+        let _      := ir_end_test e f word env_b 0 0 done_b 0 0;
+        let _      := ir_enter_block f env_b;
+        let tag_v  := emit_load32 e f word at;
+        let cstart := ir_case_start f;
+        let _      := cl_push_disp_cases e f base 0 cnt at;
+        let _      := ir_end_switch f tag_v cstart cnt done_b 0 0;
+        let _      := own_drop_entries e f word base 0 cnt at;
+        let _      := store_word f ir_scratch_top_off base;
+        ir_enter_block f done_b
+      )
+  )
+
+// Note the closures of a type that hold what a drop may end.
+let own_find_entries :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f ty base count tag end at -> match tag < end with
+    | false -> count
+    | true  -> (
+      let row  := cl_entry_row tag;
+      let kind := load_word f row;
+      let ends := match true with
+        | _ when kind = cl_kind_lambda  ->
+          own_any_cap f (load_half f (row + 16)) (load_half f (row + 18))
+        | _ when kind = cl_kind_partial -> 0 < load_word f (row + 24)
+        | _                             -> false;
+      let same := match ends with
+        | false -> false
+        | true  -> cl_same_type e (load_word f (row + 8)) ty;
+      match true with
+        | _ when opposite same -> own_find_entries e f ty base count (tag + 1) end at
+        | _ when opposite (base + count < 2048) -> exhausted e limit_steps at
+        | _ -> (
+          let slot := ir_scratch_base + (base + count) * 8;
+          let _    := store_word f slot tag;
+          let _    := store_word f (slot + 4) 0;
+          own_find_entries e f ty base (count + 1) (tag + 1) end at
+        )
+    )
+
+let own_any_cap : bytes -> u32 -> u32 -> bool :=
+  | f cs left -> match left with
+    | 0 -> false
+    | _ -> match cap_owned f cs with
+      | true  -> true
+      | false -> own_any_cap f (cs + 1) (left - 1)
+
+let own_drop_entries : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f env base i cnt at -> match i < cnt with
+    | false -> 0
+    | true  -> (
+      let slot := ir_scratch_base + (base + i) * 8;
+      let tag  := load_word f slot;
+      let row  := cl_entry_row tag;
+      let _    := ir_enter_block f (load_word f (slot + 4));
+      let _    := match load_word f row = cl_kind_lambda with
+        | true  ->
+          own_drop_caps e f (load_half f (row + 16)) (load_half f (row + 18)) env 4 at
+        | false -> own_drop_partial e f tag env at;
+      let _ := dr_end_owner f;
+      own_drop_entries e f env base (i + 1) cnt at
+    )
+
+// The one that the body uses first ends last.
+let own_drop_caps : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f cs left env off at -> match left with
+    | 0 -> 0
+    | _ -> (
+      let ty := load_word f (cl_cap_row cs + 4);
+      let (start, next) := cl_place e (cl_cap_layout e ty at) off at;
+      let _ := own_drop_caps e f (cs + 1) (left - 1) env next at;
+      match cap_owned f cs with
+        | false -> 0
+        | true  -> own_drop_at e f ty env start at
+    )
+
+let own_drop_at : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f ty env start at -> match dr_type_owns e f ty at with
+    | false -> 0
+    | true  -> (
+      let (vs, vc) := heap_load_value e f ty env start at;
+      dr_drop_value e f ty vs vc at
+    )
+
+let own_drop_partial : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f tag env at -> (
+    let row    := cl_entry_row tag;
+    let target := cl_entry_row (load_word f (row + 4));
+    let inner  := match load_half f (row + 18) with
+      | 0 -> load_word f (target + 24)
+      | _ -> 0;
+    let _ := own_drop_inputs e f (
+      own_partial_type e f tag
+    ) (load_half f (row + 16)) env (4 + 4 * inner) at;
+    match inner with
+      | 0 -> 0
+      | _ -> own_drop_at e f (load_word f (target + 8)) env 4 at
+  )
+
+let own_drop_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f ty left env off at -> match left with
+    | 0 -> 0
+    | _ -> (
+      let arrow := resolve e ty;
+      let dom   := type_first e arrow;
+      let (start, next) := cl_place e (cl_arg_layout e dom at) off at;
+      let _ := own_drop_inputs e f (type_second e arrow) (left - 1) env next at;
+      own_drop_at e f dom env start at
+    )
+
+// Hand on a name for a known callee, whose value is the environment.
+let own_hand_on : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | e f binder at -> (
+    let _ := match own_some f with
+      | true  -> dr_mark_moved e f binder at
+      | false -> 0;
+    ir_lookup_node f binder
+  )

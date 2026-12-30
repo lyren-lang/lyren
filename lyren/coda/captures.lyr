@@ -16,11 +16,7 @@ let cl_collect_caps :
     | _ when node = 0           -> cc
     | _ when elaborate_failed e -> cc
     | _ -> match node_kind b node with
-      | 1 -> cl_collect_name b e f scope node cs cc at false
-      | 7 when cl_view_name b e (first_child b node) -> (
-        let arg := next_sibling b (first_child b node);
-        cl_collect_name b e f scope (unwrapped b arg) cs cc at true
-      )
+      | 1  -> cl_collect_name b e f scope node cs cc at
       | 15 -> cc
       | 19 -> cc
       | _  -> cl_collect_list b e f scope (first_child b node) cs cc at
@@ -35,35 +31,17 @@ let cl_collect_list :
       cl_collect_list b e f scope (next_sibling b child) cs cc1 at
     )
 
-// Only a direct argument to the prelude string.view is known to stay lent.
-// Do not infer this from a spelling or from a call elsewhere in the clause.
-let cl_view_name : bytes -> bytes -> u32 -> bool :=
-  | b e head -> match cl_is_prelude_select b e head with
-    | false -> false
-    | true  -> match text_member_of b (first_child b head) with
-      | lends_text -> (
-        let arg := next_sibling b head;
-        match true with
-          | _ when arg = 0                -> false
-          | _ when 0 < next_sibling b arg -> false
-          | _                             -> node_kind b (unwrapped b arg) = tree_name
-      )
-      | _          -> false
-
 let cl_collect_name :
-  bytes -> bytes -> bytes -> (u32, u32) -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
-  | b e f (clause, last) node cs cc at view -> match marked_meaning e node with
+  bytes -> bytes -> bytes -> (u32, u32) -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f (clause, last) node cs cc at -> match marked_meaning e node with
     | means_local binder -> (
       let scope := syntax_node_limit + 1 + load_word f cl_count_off;
       let addr  := cl_mark_addr binder;
-      match true with
-        | _ when cl_seen b clause scope addr  -> cc
-        | _ when load_word b addr = 0 - scope -> match view with
-          | true  -> cc
-          | false -> unsupported e missing_type_form (node_start b node)
-        | _ -> (
+      match cl_seen b clause scope addr with
+        | true  -> cc
+        | false -> (
           let _ := store_word b addr scope;
-          cl_add_cap b e f (clause, last) node binder cs cc at view
+          cl_add_cap b e f (clause, last) node binder cs cc at
         )
     )
     | means_declared _   -> cc
@@ -73,63 +51,45 @@ let cl_collect_name :
 // A closure that only reads a place holds the value that is there now. As long as the
 // closure is in use, the checker lets nothing change the place.
 let cl_add_cap :
-  bytes -> bytes -> bytes -> (u32, u32) -> u32 -> u32 -> u32 -> u32 -> u32 -> bool ->
-    u32 :=
-  | b e f (clause, last) node binder cs cc at view -> (
+  bytes -> bytes -> bytes -> (u32, u32) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f (clause, last) node binder cs cc at -> (
     let known := coda_subst_lookup_known e binder;
     let bty   := coda_node_type b e binder;
     let ty    := match true with
       | _ when 0 < known -> prim type_u32
       | _ when bty = 0   -> lower_held_type e (coda_node_type b e node)
       | _                -> lower_held_type e bty;
-    let _ := coda_flat_count e f ty at;
+    let _    := coda_flat_count e f ty at;
+    let owns := match elaborate_failed e with
+      | true  -> false
+      | false -> cap_owns b e f clause binder ty at;
     match true with
       | _ when elaborate_failed e                -> cc
       | _ when opposite (cs + cc < cl_cap_limit) -> exhausted e limit_steps at
+      | _ when owns ->
+        cc + cl_push_cap b e f node binder known ty (cs + cc) (cap_note f)
       | _ when opposite (cl_can_hold e f last ty at) ->
         unsupported e missing_type_form (node_start b node)
-      | _ when cl_shares_cycle e f ty at ->
+      | _ when opposite (cap_lends e f ty at) ->
         unsupported e missing_type_form (node_start b node)
       | _ -> (
-        let kept := match true with
-          | _ when cl_keeps_owner b e f last ty binder at view -> ty
-          | _ when turn_takes b e (clause_body b clause) binder true ->
-            unsupported e missing_type_form (node_start b node)
-          | _ -> new_type e type_ref ty 0 0 at;
-        let row  := cl_cap_row (cs + cc);
-        let name := known_capture e f binder known (node_start b node);
-        let _    := store_word f row name;
-        let _    := store_word f (row + 4) kept;
-        cc + 1
+        let kept := match own_holds e f ty at with
+          | true  -> new_type e type_ref ty 0 0 at
+          | false -> ty;
+        cc + cl_push_cap b e f node binder known kept (cs + cc) 0
       )
   )
 
-// Whether a closure would share a value whose type holds itself, which nobody drops then,
-// or a place of an owner that it may write.
-let cl_shares_cycle : bytes -> bytes -> u32 -> u32 -> bool :=
-  | e f ty at -> match link_moves_in e f ty at with
-    | true  -> false
-    | false -> match type_kind e (resolve e ty) = type_mut with
-      | true  -> dr_type_owns e f ty at
-      | false -> dr_type_has e f ty at true
-
-// Only the enclosing frame drops a captured string. The environment on that
-// frame holds its address through the last read. Negate this lowering scope
-// to check each later use of this binder, even in a nested lambda.
-let cl_keeps_owner :
-  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> bool :=
-  | b e f last ty binder at view -> match true with
-    | _ when opposite (dr_type_owns e f ty at) -> true
-    | _ when link_moves_in e f ty at           -> true
-    | _ when opposite view -> false
-    | _ when opposite (type_kind e (resolve e ty) = type_string) -> false
-    | _ when fr_fn_closure_escapes f           -> false
-    | _ when opposite (cl_takes_copy e f last) -> false
-    | _ -> (
-      let addr := cl_mark_addr binder;
-      let _    := store_word b addr (0 - load_word b addr);
-      true
-    )
+let cl_push_cap :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f node binder known ty cap owned -> (
+    let row  := cl_cap_row cap;
+    let name := known_capture e f binder known (node_start b node);
+    let _    := store_word f row name;
+    let _    := store_word f (row + 4) ty;
+    let _    := cap_set f cap owned;
+    1
+  )
 
 // next_coda loads one checked tree into a fresh arena. The tables of the parser and the
 // unsettled terms of the checker have no use here, so the marks start where those do. They
@@ -216,6 +176,7 @@ let cl_make_env : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when start = 0          -> 0
       | _                         -> emit_store32 e f addr (emit_const32 e f tag at) at;
     let _ := cl_store_caps e f cs 0 cc addr start at;
+    let _ := cap_give e f cs cc at;
     addr
   )
 
@@ -241,6 +202,7 @@ let cl_store_caps : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> 
       let binder := known_binder f (load_word f row);
       let ty     := load_word f (row + 4);
       let (start, next) := cl_place e (cl_cap_layout e ty at) off at;
+      let _ := own_check_kept e f binder at;
       let (vs, _) := lower_local_read e f binder ty at;
       let _ := match type_kind e (resolve e ty) = type_cell with
         | true  -> emit_store32 e f (heap_addr_at e f addr start at)

@@ -219,9 +219,10 @@ stands [main.lyr](main.lyr) for `next_coda` or [finish.lyr](finish.lyr) for `cod
     each outside binder on first use, so the capture list stays in source
     order. A [reader](../../tests/compiler/coda/next/joined_programs.txt)
     on the frame may borrow a string if every use passes the name directly
-    to the prelude `string.view` and `cl_takes_copy` holds. Lowering negates
-    the tag on that binder to check later uses. The environment takes no
-    ownership. Use a fresh tag for each instance of the same lambda, including
+    to the prelude `string.view` and `cl_takes_copy` holds. Other owners move
+    in or are lent, see [closure_owners.lyr](closure_owners.lyr), which also
+    has the drop of a function value.
+    Use a fresh tag for each instance of the same lambda, including
     the [two nested lambdas](../../tests/compiler/coda/next/instance_programs.txt)
     in `inst_captures`. Scanning a clause with N nodes and R local references
     now takes O(N + R) work for membership and duplicate checks. Each nested

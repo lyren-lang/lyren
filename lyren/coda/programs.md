@@ -196,6 +196,14 @@ In a program whose function values are single words, a value may fail ([fail_val
 
 The row of such a call comes from the type of what is called, so no letter may hide a failure. The checker marks an argument with what is known of the letters at that moment. Lowering takes the type of an argument that holds functions from the argument itself, and that of a generic function from its place. Where neither tells the row and a value of the program can fail, it is refused with `unsupported effects`.
 
+### Functions that own
+
+A lambda takes along each owner that its body uses up and is lent the others. A partial application, a `lazy` input included, takes every input that it got. In a unit with such a function, each function value counts as an owner: it is an entry of the [drop list](#who-owns), and a call takes it away from its place, also when it fails. [closure_owners.lyr](closure_owners.lyr) looks for them before lowering, and other units keep the shape of their function values.
+
+- The environment begins with the tag. The code of the function takes over what lies behind it. The drop of a value that nobody called switches over the tags of its type and drops the captures, the one that the body uses first last.
+- An owner that is only lent stays with the scope around. The body cannot give it away, which is refused with `unsupported memory`.
+- The unit has no [P2](../../coda/graph/references.md) pairs, whose words do not tell a drop what the environment holds.
+
 ### Functions that a call makes
 
 An environment lies in a frame and may not outlive it. So a function whose result holds functions that it makes, as `map f source` of an iterator does, has no body of its own in a program: [inlined.lyr](inlined.lyr) lowers it at each call, as if a `let` bound its inputs. What its functions capture then lies in the frame of the caller, who does the same if its own result holds them. A pipeline of stages thus takes a fixed part of one frame.
