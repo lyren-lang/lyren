@@ -51,6 +51,8 @@ must fail in its last line:
 | `reject/handshake` | E38 at the degrees of a graph as many as its edges, although each edge gives both of its ends a neighbour |
 | `reject/bipartite` | E38 at the colours by parity for each graph with walks from one vertex, although a triangle has none |
 | `reject/regex` | E38 at the derivative that keeps the words of its expression, although it drops their first character |
+| `reject/automata` | E38 at a pumped word for each accepted one, although the empty word has no part with a character |
+| `reject/brackets` | E38 at no automaton that accepts each word of n of each bracket, although one that accepts each word does |
 | `reject/locks` | E38 at a reader that has the lock alone, although only a writer does |
 | `reject/counts` | E38 at a value that lives for a worker without a handle |
 | `reject/chinese` | E38 at a number with two given remainders for divisors that may have a common factor |

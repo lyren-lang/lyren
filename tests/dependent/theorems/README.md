@@ -32,6 +32,8 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [handshake.lyr](handshake.lyr) | sets.lyr | The degrees of a graph add up to twice its edges, so an even number of vertices have an odd degree (handshake lemma). The lists of neighbours thus have twice as many entries as there are edges, and Christofides' tour can pair the vertices of odd degree in a spanning tree. No graph has 5 vertices with 3 neighbours each |
 | [bipartite.lyr](bipartite.lyr) | handshake.lyr | Along a walk a colouring with two colours changes at each step, so a graph with a closed walk of odd length has none, and a triangle has none. Two walks of the same parity from one vertex to the ends of an edge rule out each colouring. So with a walk from one vertex to each other one, as breadth-first search finds them, the parities of the walks colour the graph if any colouring does |
 | [regex.lyr](regex.lyr) | sets.lyr, sequence.lyr | The matcher of Brzozowski takes the derivatives of a regular expression by the characters of a word in turn, and says yes exactly for the words of the expression. It reads each character once and does not go back, as a lexer does. It accepts abab for (ab)* and refuses aba by computing alone |
+| [automata.lyr](automata.lyr) | pigeonhole.lyr, sequence.lyr | A finite automaton with n states that accepts a word of at least n characters passes one state twice within the first n of them. So the word splits into a, b and c, where b has a character and a and b have at most n of them together, and the automaton accepts a, any number of copies of b and then c (pumping lemma). The next file shares this |
+| [brackets.lyr](brackets.lyr) | automata.lyr | No finite automaton accepts each word of n opening brackets followed by n closing ones and only words with as many of both, so none accepts exactly the words of n of each. So regular expressions cannot check how brackets, tags or blocks nest, and a parser for them needs a stack |
 | [shares.lyr](shares.lyr) | sets.lyr | A word as the sum of what each of n threads has of it, and what a thread knows of a word. The locks and counts share this |
 | [runs.lyr](runs.lyr) | cases.lyr | Runs of threads that take their steps in any order. What the start has and each step keeps holds in all states |
 | [lock_rules.lyr](lock_rules.lyr) | shares.lyr | The steps of a [mutex or an `rw_lock`](../../../lyren/generate/counts.md#shared-mutexes) that native workers share, and what holds in every state. The next two files share this |
@@ -247,6 +249,13 @@ fails, the log shows the first line of the reply of the checker below its name.
   each type with a decidable equality. A word of the star may have empty parts, as in
   `Language.kstar`, and `chunks` drops them. The file does not show that an expression
   has finitely many derivatives up to the laws of `plus`, so it builds no automaton.
+- **Automata.** automata.lyr has numbers as characters and as states. The step is
+  defined for each number, and `valid` asks that it leads from the states below
+  `states` to such states, where `DFA` in Mathlib has a finite type of states. `accept`
+  is a property of a state, as the set `DFA.accept`. `pumping` has `1 ≤ length b` for
+  `b ≠ []` and each number of copies for `{a} * {b}∗ * {c} ≤ M.accepts`. brackets.lyr
+  defines no words with balanced brackets, but counts both kinds. No counterpart of it
+  in Mathlib was found.
 - **Threads.** The files from shares.lyr to counts.lyr are about the steps of the native
   runtime, with one step for each access to a shared word. They take for granted that a
   step is indivisible, that all threads see the steps in one order and that a worker
