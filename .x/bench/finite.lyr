@@ -1,4 +1,5 @@
 // Read "accepted\n" followed by the same LTI4 tree that the checker saw.
+// "catalogue" instead of the verdict asks only for a syntax inventory.
 // This experiment is outside the trust boundary. See finite.md.
 let env.core.(
   arith.(rem),
@@ -36,7 +37,7 @@ let load :
 
 let rejected :=
   | () -> (
-    warn "Expected an accepted tree from the local checker.";
+    warn "Expected a local tree with its verdict or catalogue prefix.";
     failure 1
   )
 
@@ -50,10 +51,16 @@ let translate :=
       let stop     := word b 60;
       let root     := offset b (word b 52);
       match first with
-        | ok "accepted\nLTI4" when (numbered = true) ∧ (word b 56 = 0)
+        | ok mode when (numbered = true) ∧ (word b 56 = 0)
             ∧ bytes ≤ n - 64
             ∧ (stop = 742208 + n - 64 - bytes) ∧ (rem (stop - 742208) 20 = 0)
-            ∧ (kind b root = 20) -> declarations b (child b root)
+            ∧ (kind b root = 20) -> (
+            let start := child b root;
+            match mode with
+              | "accepted\nLTI4" -> declarations b start
+              | "catalogueLTI4"  -> catalogue b start start
+              | _                -> rejected ()
+          )
         | _ -> rejected ()
     )
 
@@ -80,17 +87,87 @@ let declarations :=
     let arg       := child b arrow;
     let out       := sibling b arg;
     let count     := cardinality b domain;
+    let simple    := simple_arrow b arrow out;
     match true with
       | _ when 0 < last ∧ (¬(string.view tail = "main") ∨ 0 < sibling b last) ->
         unsupported ()
       | _ when count < 2 ∨ 8 < count -> unsupported ()
-      | _ when ¬(kind b f = 18) ∨ ¬(kind b signature = 19)  -> unsupported ()
-      | _ when ¬(kind b arrow = 6) ∨ ¬(detail b arrow = 10) -> unsupported ()
-      | _ when 0 < sibling b arrow ∨ 0 < sibling b out      -> unsupported ()
+      | _ when ¬(kind b f = 18) ∨ ¬(kind b signature = 19) -> unsupported ()
+      | _ when ¬simple            -> unsupported ()
       | _ when 0 < sibling b body -> unsupported ()
       | _ -> match (member_type b domain arg, member_type b domain out) with
         | (true, true) -> translate_body b domain count body
         | _            -> unsupported ()
+  )
+
+// A plain unary arrow has neither an effect row nor another operand.
+let simple_arrow :=
+  | (b : ref (slice u8)) (arrow out : u32) ->
+    decide_bool ((kind b arrow = 6) ∧ (detail b arrow = 10)
+      ∧ (sibling b arrow = 0) ∧ (sibling b out = 0))
+
+// Catalogue mode lists every top-level clause definition. It never emits
+// a proof or takes the place of checking an extracted candidate.
+let catalogue : ref (slice u8) -> u32 -> u32 -> exit /
+    alloc, fail oom, log, io, diverge :=
+  | _ _ 0     -> success
+  | b first d -> (
+    let head := child b d;
+    let id   := match kind b head with
+      | 8 -> sibling b head
+      | _ -> head;
+    let sig := sibling b id;
+    let rhs := match kind b sig with
+      | 19 -> sibling b sig
+      | _  -> sig;
+    match kind b rhs with
+      | 12 -> (
+        let label  := name b id;
+        let reason := classify b first d sig;
+        log "${reason} ${label}";
+        catalogue b first (sibling b d)
+      )
+      | _  -> catalogue b first (sibling b d)
+  )
+
+let classify :=
+  | (b : ref (slice u8)) (first d sig : u32) -> (
+    let ident  := declared b d;
+    let arrow  := child b sig;
+    let arg    := child b arrow;
+    let out    := sibling b arg;
+    let simple := simple_arrow b arrow out;
+    match true with
+      | _ when ident = 0          -> "scope"
+      | _ when ¬(kind b sig = 19) -> "inferred"
+      | _ when ¬simple            -> "signature"
+      | _ when ¬(kind b arg = 1) ∨ ¬(kind b out = 1) -> "signature"
+      | _ -> match member_type b 0 arg with
+        | true  -> inspect_domain b 0 out
+        | false -> local_sum b first arg out
+  )
+
+// Only a sum in this same source file can accompany the candidate.
+let local_sum :
+  ref (slice u8) -> u32 -> u32 -> u32 -> str / alloc, fail oom, diverge :=
+  | _ 0 _ _     -> "domain"
+  | b d arg out -> (
+    let group := sibling b (declared b d);
+    match kind b group with
+      | 8 -> (match member_type b d arg with
+        | true  -> inspect_domain b d out
+        | false -> local_sum b (sibling b d) arg out)
+      | _ -> local_sum b (sibling b d) arg out
+  )
+
+let inspect_domain :=
+  | (b : ref (slice u8)) (domain out : u32) -> (
+    let size := cardinality b domain;
+    match true with
+      | _ when size < 2 ∨ 8 < size -> "domain"
+      | _ -> match member_type b domain out with
+        | true  -> "candidate"
+        | false -> "result"
   )
 
 // A public library definition has a scope group before its name.

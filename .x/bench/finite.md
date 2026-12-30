@@ -36,19 +36,39 @@ A deliberately wrong translation of Boolean flip to identity still
 proves the law. The pointwise comparison rejects it with E38. The law
 alone cannot validate the translation.
 
-The library sample at `d48e8d8069` has 154 explicit single-line unary
-signatures on the same simple type. Three accepted, zero rejected, 151
-unsupported by inspection of the domain or body. Only the two Boolean
-functions and the function on `sign` have supported domains and tables.
-The three passed the complete experiment below. This count excludes
-inferred signatures, other dialects, multiline types and effect rows.
-The test extracts each complete declaration with its type dependencies.
-It does not claim to translate an entire linked library.
+## Standard library
 
-```bash
-rg -IN '^let ([{][^}]+[}] )?[a-z][a-z_0-9]* : [a-z][a-z_0-9]* -> [a-z][a-z_0-9]* :=$' \
-  lyren/std/next -g '*.lyr' | awk '$(NF-3)==$(NF-1)' | sort
-```
+At `b21fcb76c9` the full-dialect packages under `lyren/std` contained
+4,938 top-level library clause definitions. **Three accepted, zero
+rejected, 4,935 unsupported.** The evaluator, native execution and
+dependent pointwise equalities agreed for all three candidates. All three
+passed the involution law. A rejected result would require a candidate
+that reaches checking and fails. A failed parse or tool run aborts the
+count.
+
+The unit counted is a top-level declaration whose right side is a
+clause group (tree kind 12), including private helpers and type-level
+functions. A line break in a signature makes no difference. This leaves
+out imports, aliases, builtins without bodies, local definitions, nested
+callbacks, configuration files, and packages in other dialects. The
+recipe follows the nearest explicit dialect setting in this checkout.
+It separates examples and tests by path. All 295 source files parsed
+without repairs.
+
+| Source | Files | Clause definitions | Candidates |
+| --- | ---: | ---: | ---: |
+| Library | 264 | 4,938 | 3 |
+| Tests | 16 | 204 | 0 |
+| Examples | 15 | 77 | 0 |
+
+The first applicable exclusion in the library was an unsupported
+scope (120), an inferred signature (43), an arrow outside the plain
+unary fragment including effects or complex types (4,205), an input
+outside Boolean or a local finite sum (543), or a different result
+type (24). Catalogue mode screens syntax only. It cannot accept a law.
+For each candidate below, extract its complete declaration with the
+necessary types and run the checker and evaluator again. This experiment
+does not translate a linked library.
 
 ## Repeat from the repository root
 
@@ -207,3 +227,73 @@ guarded arm each gave status 2.
 The model makes no claim about hidden state, costs or divergence.
 Structural recursion and an independently checked correspondence for
 infinite domains remain open.
+
+## Recount from the repository root
+
+Keep `u` and `t` from the run above. Return to the repository root.
+The index includes one file record even for a module with no clauses.
+Inspect any change to the candidate list before updating the counts.
+
+```bash
+set -eo pipefail
+full_source() {
+  local dir=${1%/*}
+  while test "$dir" != lyren/std; do
+    if test -f "$dir/.config.lyr" &&
+        grep -q 'dialect :=' "$dir/.config.lyr"; then
+      grep -q 'dialect := full' "$dir/.config.lyr"
+      return
+    fi
+    dir=${dir%/*}
+  done
+  return 1
+}
+git ls-files 'lyren/std/*.lyr' | while read -r path; do
+  case $path in */.config.lyr) continue ;; esac
+  full_source "$path" || continue
+  case $path in
+    */examples/*) group=example ;;
+    */spec/*|*/spec.lyr|*_spec.lyr) group=test ;;
+    *) group=library ;;
+  esac
+  echo "$group file $path"
+  { printf catalogue; printf I | cat - "$path" | "$t/lsp_parse"; } |
+    "$u/finite" | awk -v g="$group" -v p="$path" '{print g, $1, p, $2}'
+done > "$u/index"
+cut -d' ' -f1-2 "$u/index" | LC_ALL=C sort | uniq -c
+grep ' candidate ' "$u/index"
+cat > "$u/expected" <<'ROWS'
+library candidate lyren/std/next/list.lyr flipped
+library candidate lyren/std/next/num/u128.lyr turned
+library candidate lyren/std/next/text/patch.lyr flip
+ROWS
+grep ' candidate ' "$u/index" | cmp "$u/expected" -
+```
+
+An inferred definition, a multi-line arrow, a machine integer, a
+different result type, and a function on a sum with a payload exercise
+separate paths through the inventory. These inputs need only parse.
+
+```bash
+cat > "$u/shapes.lyr" <<'LYR'
+let env.core.(bool.(bool, false, true), num.(u32))
+let box := (| empty | holds u32)
+let invert :
+  bool -> bool :=
+  | false -> true
+  | true -> false
+let inferred := | (x : bool) -> x
+let word : u32 -> u32 := | x -> x
+let other : bool -> u32 := | _ -> 0
+let keep : box -> box := | x -> x
+LYR
+cat > "$u/classes" <<'ROWS'
+candidate invert
+inferred inferred
+domain word
+result other
+domain keep
+ROWS
+{ printf catalogue; printf I | cat - "$u/shapes.lyr" | "$t/lsp_parse"; } |
+  "$u/finite" | cmp "$u/classes" -
+```
