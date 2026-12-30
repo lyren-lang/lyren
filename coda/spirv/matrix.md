@@ -134,3 +134,28 @@ SwiftShader took 1,009 to 1,099 µs. Reversing the shape order and
 which shader launched first gave 808.5 to 688 µs there. Below 32
 terms the same loop lost at 3 × 12 × 16,384 on SwiftShader, taking
 416.5 to 439.5 µs. Keep the one-term loop for depths 5 through 31.
+
+### Complete shared tiles
+
+Repeat the dispatch comparison with `previous` built at `e303d8e67b`.
+For the 8 × 8 integer schedule, a multiple of eight on each output
+axis fills every group. A multiple of eight on the inner axis fills
+the final pair of shared tiles. Only then can the dispatch omit both
+load masks and the store guard. The standalone and native float paths
+retain padding. The last three shapes each exercise one partial axis.
+
+```text
+64 2048 64
+128 2048 128
+240 32 240
+16 16 24
+16 15 24
+15 16 24
+16 16 23
+```
+
+At 64 × 2,048 × 64, medians fell from 629.5 to 522.5 µs on M2 Max
+and from 4,615.5 to 4,524.5 µs on SwiftShader. Swapping dispatch
+order gave 636.5 to 531 µs and 4,596.5 to 4,541.5 µs respectively.
+Short products were mixed. At 240 × 32 × 240, M2 Max took 274.5 to
+284 µs in the first run and 296 to 294.5 µs in the second.

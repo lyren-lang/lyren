@@ -1,6 +1,6 @@
 // Row-major products with shared tiles, parallel dot products or
 // one or four register accumulators per lane.
-let env.core.bool.(true, false)
+let env.core.bool.(bool, true, false)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.spirv.kernel.(index, uint, zero)
@@ -16,6 +16,8 @@ let env.package.spirv.workgroup.(
 )
 
 let env.package.spirv.plan
+
+let env.package.spirv.request
 
 let env.package.spirv.schedule
 
@@ -178,37 +180,53 @@ let unroll : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       unroll b start j n valid (r + 1) end next
     )
 
+// Only a dispatch binds the launch to exactly m / 8 by n / 8 groups.
+// The inner loop needs a full eight terms on its last pass as well.
+let complete : bytes -> bool :=
+  | b -> match request.mode b with
+    | 68 when plan.fast b -> false
+    | 68 -> plan.a b % 8 + plan.b_dim b % 8 + plan.c b % 8 = 0
+    | _  -> false
+
 let square : bytes -> u32 :=
   | b -> (
-    let m      := lit b (plan.a     b);
-    let k      := lit b (plan.b_dim b);
-    let n      := lit b (plan.c     b);
-    let shift  := lit b 3;
-    let eight  := lit b 8;
-    let id     := lane b;
-    let i      := right b id shift;
-    let j      := common b id (lit b 7);
-    let y      := add b (left b (row b) shift) i;
-    let x      := add b (left b (right b index (lit b 6)) shift) j;
-    let row_ok := less b y m;
-    let col_ok := less b x n;
-    let start  := multiply b y k;
-    let h      := begin b k;
-    let a      := add b (h + 1) j;
-    let d      := add b (h + 1) i;
-    let av     := padded b 0 (add b start a) (both b row_ok (less b a k));
-    let bv     := padded b 1 (add b (multiply b d n) x) (both b col_ok (less b d k));
-    let _      := share b left_tile  id av;
-    let _      := share b right_tile id bv;
-    let _      := synchronize b;
-    let first  := left b i shift;
-    let lo     := dot b first j;
-    let hi     := dot b (add b first (lit b 4)) (add b j (lit b 32));
-    let sum    := plus b (h + 2) (plus b lo hi);
-    let _      := synchronize b;
-    let _      := finish b h eight sum;
-    let at     := add b (multiply b y n) x;
-    write_if b 2 at (both b row_ok col_ok) (h + 2)
+    let m     := lit b (plan.a     b);
+    let k     := lit b (plan.b_dim b);
+    let n     := lit b (plan.c     b);
+    let shift := lit b 3;
+    let eight := lit b 8;
+    let id    := lane b;
+    let i     := right b id shift;
+    let j     := common b id (lit b 7);
+    let y     := add b (left b (row b) shift) i;
+    let x     := add b (left b (right b index (lit b 6)) shift) j;
+    let full  := complete b;
+    let (row_ok, col_ok) := match full with
+      | true  -> (0, 0)
+      | false -> (less b y m, less b x n);
+    let start := multiply b y k;
+    let h     := begin b k;
+    let a     := add b (h + 1) j;
+    let d     := add b (h + 1) i;
+    let av    := match full with
+      | true  -> read_at b 0 (add b start a)
+      | false -> padded b 0 (add b start a) (both b row_ok (less b a k));
+    let bv := match full with
+      | true  -> read_at b 1 (add b (multiply b d n) x)
+      | false -> padded b 1 (add b (multiply b d n) x) (both b col_ok (less b d k));
+    let _     := share b left_tile  id av;
+    let _     := share b right_tile id bv;
+    let _     := synchronize b;
+    let first := left b i shift;
+    let lo    := dot b first j;
+    let hi    := dot b (add b first (lit b 4)) (add b j (lit b 32));
+    let sum   := plus b (h + 2) (plus b lo hi);
+    let _     := synchronize b;
+    let _     := finish b h eight sum;
+    let at    := add b (multiply b y n) x;
+    match full with
+      | true  -> store_at b 2 at (h + 2)
+      | false -> write_if b 2 at (both b row_ok col_ok) (h + 2)
   )
 
 let dot : bytes -> u32 -> u32 -> u32 :=
