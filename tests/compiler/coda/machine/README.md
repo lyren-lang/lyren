@@ -274,6 +274,12 @@ its quotient ends a run, even for a divisor of one. See the selection in
 [scales.lyr](../../../../coda/arch/aarch64/scales.lyr) and the reserved
 pages in [memory.lyr](memory.lyr).
 
+[Word stores](../graph/modules/word_stores.coda) check the bytes after
+a trap. With base 65528 the second word reaches byte 65535 and the
+store at displacement 252 traps. With base 65281 that last store would
+cross the end by one byte, so none of its bytes change. The uneven
+case stores at offsets 4 and 5 and must leave the bytes BCCC at 4.
+
 [Word loads](../graph/modules/word_runs.coda) may share an unaligned
 base, but the distance must be a multiple of four. The marker starts at
 three to leave two for a fixed loop address. A sum of loaded words can

@@ -10,7 +10,7 @@ On [macOS](../../system/README.md#macos) this backend emits AArch64 [object file
 | `x19`–`x25` | Values live across calls (callee-saved) |
 | Slots | Spilled values |
 | `v0`–`v7`, `v16`–`v28` | [Floats and vectors](#floats-and-vectors), call inputs/results in this order (caller-saved) |
-| `x15`–`x17`, `v29`–`v31` | Scratch; `x15` can hold the base of a [run of byte accesses, word loads, or wide accesses](runs.lyr) |
+| `x15`–`x17`, `v29`–`v31` | Scratch; `x15` can hold the base of a [run of byte, word or wide accesses](runs.lyr) |
 | `x26`–`x28` | `room`, `units`, and memory base of a [program](#programs) |
 | `x18` | Reserved by OS |
 | `x29`, `x30`, `sp` | Frame pointer, return address, stack pointer |
@@ -353,6 +353,13 @@ Memory is one zeroed region: stack, 64 KiB of buffers, then module pages (base i
 
 - **Bounds & flags:** If the module counts units, [access.lyr](access.lyr) bounds-checks addresses unless [proven in-bounds](../../machine/README.md#accesses-that-are-inside) (adding 3 in 64 bits for words; inline up to 255 pages, else size in `x17`; literals checked at lowering). `check`/switches branch directly on zero (including `0 <u x`, `x <u 1`); conditional selects use flags. [Float comparisons](#floats-and-vectors) reject NaN in either operand order.
 - **Streams & threads:** [streams.lyr](streams.lyr) provides 16 KiB buffered `read`/`write` plus `send`/`stop` routines clobbering only `x15`–`x17`. Output flushes before blocking reads, `send`, and exit; EOF is sticky; `send` leaves `SIGPIPE` unchanged. On macOS, [threads](../../system/README.md#threads) keep state in the 16 KiB between buffers and memory (private `x26`/`x29`, shared `x28`).
+
+[Word stores](../../../tests/compiler/coda/graph/modules/word_stores.coda)
+can use a shared base in x15 just like word loads. Keep the first store
+and each following store in order. Require a multiple of four through
+252 for every displacement, even if the first address is unaligned.
+Use the same proof requirement on every access and keep additions with
+other readers. A store that faults must leave earlier stores visible.
 
 ### Wide accesses and ranges
 
