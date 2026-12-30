@@ -73,6 +73,6 @@ let {pub} identity : u32 -> u32 :=
 
 ## 練習問題 —— 呼び出しの失敗箇所を探す {#lookup}
 
-`uses.lyr` 単独の場合と，`scale.lyr` に [misuse.lyr](https://github.com/lyren-lang/lyren/blob/main/tests/next/misuse.lyr) を組み合わせた場合の[二つの失敗](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L160-L179)を比較します．ファイルを追加すれば直るのはどちらでしょうか．
+`uses.lyr` 単独の場合と，`scale.lyr` に [misuse.lyr](https://github.com/lyren-lang/lyren/blob/main/tests/next/misuse.lyr) を組み合わせた場合の[二つの失敗](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L181-L200)を比較します．ファイルを追加すれば直るのはどちらでしょうか．
 
-前者だけです．1行5列の N31 はモジュールを解決できなかった位置です．起点の前に `scale.lyr` を渡します．`full` dialect から探して S0 のファイルしか見つからない場合も N31 になります．後者の N30 は4行18列の `true` を指します．関数の型はすでに分かっています．真偽値を 21 のような `u32` に替えます．
+前者だけです．1行5列の N31 はモジュールを解決できなかった位置です．起点の前に `scale.lyr` を渡します．`full` dialect から探して S0 のファイルしか見つからない場合も N31 になります．後者の N30 は5行18列の `true` を指します．関数の型はすでに分かっています．真偽値を 21 のような `u32` に替えます．

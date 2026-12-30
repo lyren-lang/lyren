@@ -4,21 +4,21 @@ Keep the command, source location and exit status together. The same expression 
 
 ## Look up a code by stage {#lookup}
 
-Start with the [CLI diagnostic format](https://github.com/lyren-lang/lyren/blob/main/lyren/build/README.md#cli-diagnostics) and the [full-dialect code list](https://github.com/lyren-lang/lyren/blob/main/lyren/build/next.md#L189-L197). For the full dialect, N1 through N33 cover the front end, N34 through N37 come from the evaluator and N38 and N39 come from the generator. A bracketed number on its own line in a transcript records the exit status.
+Start with the [CLI diagnostic format](https://github.com/lyren-lang/lyren/blob/main/lyren/build/README.md#cli-diagnostics-and-workspace-suites) and the [full-dialect code list](https://github.com/lyren-lang/lyren/blob/main/lyren/build/next.md#L205-L216). For the full dialect, N1 through N33 cover the front end, N34 through N37 come from the evaluator and N38 and N39 come from the generator. A bracketed number on its own line in a transcript records the exit status.
 
-For example, the [driver transcript](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L63-L73) shows N30 at `write` in `first.lyr`. Read the help line before editing. S0 accepts this file. The [explicit check](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L184-L185) with `lyr check --dialect s0 first.lyr` ends with `[0]`. Use that override for an S0 source. For a proof checked with `lyr check --dependent`, look up the E code in the [dependent transcript](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/transcript.txt).
+For example, the [driver transcript](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L75-L80) shows N30 at the S0 import in `first.lyr`. Read the help line before editing. S0 accepts this file. The [explicit check](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L221-L222) with `lyr check --dialect s0 first.lyr` ends with `[0]`. Use that override for an S0 source. For a proof checked with `lyr check --dependent`, look up the E code in the [dependent transcript](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/transcript.txt).
 
 ## Path, character column and byte offset {#locations}
 
-The [Unicode example](https://github.com/lyren-lang/lyren/blob/main/tests/next/bytes.lyr) produces this [diagnostic](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L50-L54).
+The [Unicode example](https://github.com/lyren-lang/lyren/blob/main/tests/next/bytes.lyr) produces this [diagnostic](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L57-L61).
 
 ```text
-bytes.lyr:1:10  error[N30] Expected bool, found u32
+bytes.lyr:3:10  error[N30] Expected bool, found u32
   | let café : bool := u32 1
   |          ^
 ```
 
-Count from one. The space after `café` occupies column 9 and the colon occupies column 10. The accented letter takes two UTF-8 bytes but one column. The colon therefore has zero-based byte offset 10. The identical numbers here are a coincidence. In an ASCII first line, column 10 would have offset 9.
+Count from one. The space after `café` occupies column 9 and the colon occupies column 10. The accented letter takes two UTF-8 bytes but one column. The colon is 10 bytes from the start of line 3. The import and blank line take 39 bytes, so the zero-based offset in the file is 49.
 
 `lyr --ai check FILE` writes one JSON object per diagnostic to standard error. Use `path`, `line` and `column` to find the text in an editor, and `offset` to locate it in the original bytes. Here the caret marks the annotation. Decide whether the binding should hold a word or the result of a comparison before changing the type.
 
@@ -30,7 +30,7 @@ In the [E19 fixture](https://github.com/lyren-lang/lyren/blob/main/lyren/build/t
 
 ## Parser recovery and missing syntax {#syntax}
 
-In the [syntax transcript](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L8-L24), N2 and N3 point to the same place, line 1, column 22. The clause ends at `| y`. The parser needs both an arrow and a body. Completing the clause with `-> y` addresses those two omissions. This alone says nothing about whether the clauses type-check.
+In the [syntax transcript](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L19-L32), N2 points to line 1, column 22. The clause ends at `| y`. The parser needs both an arrow and a body. Completing the clause with `-> y` addresses those two omissions. This alone says nothing about whether the clauses type-check.
 
 Look further down the same report. N5 points back to opening parentheses on lines 5 and 6, while N15 identifies a backslash on line 6. Identify which expression each opening parenthesis should enclose before inserting a closing one. Recheck after editing because recovery can change the next reported position.
 
@@ -39,14 +39,14 @@ Look further down the same report. N5 points back to opening parentheses on line
 Compare two entries in the [next-dialect transcript](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/transcript.txt). The first comes from [reject/failures.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/reject/failures.lyr).
 
 ```text
-reject/failures.lyr:5:11  error[N30] The body has effects that its type does not name. Write / fail str behind the result type
+reject/failures.lyr:7:11  error[N30] The body has effects that its type does not name. Write / fail str behind the result type
   | let halve : u32 -> u32 :=
   |           ^
 ```
 
 The odd branch can fail even though the sample caller supplies 12. Follow [failures.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/failures.lyr) through the callers. Both `halve` and `quarter` declare `/ fail string`. In `main`, `with attempt` makes the outcome available for matching. For 6, the first call yields 3 and the second fails with `3 is odd`.
 
-At `reject/owners.lyr:10:25`, N30 points to the second `novel` in `shred novel + shred novel`. The first call takes ownership. In [owners.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/owners.lyr), `title` accepts `ref book` for two reads, then `shred` takes the book once. The run logs `Lyra` twice and returns 212.
+At `reject/owners.lyr:12:25`, N30 points to the second `novel` in `shred novel + shred novel`. The first call takes ownership. In [owners.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/owners.lyr), `title` accepts `ref book` for two reads, then `shred` takes the book once. The run logs `Lyra` twice and returns 212.
 
 ## Exercise — E37 or E38 in a proof {#dependent}
 
@@ -56,7 +56,7 @@ The [rejected packet](https://github.com/lyren-lang/lyren/blob/main/lyren/compil
 let reply : packet := (two, (7, end))
 ```
 
-Why does the checker point to `end` when the header says `two`? The [record](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/transcript.txt#L25-L32) gives E37 at 28:33, with `Expected (u32, done), found done.` Substitute the header into `words n`. Two steps give `(u32, (u32, done))`. After 7 the checker still needs one word. The [accepted packet](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/pairs.lyr) supplies it.
+Why does the checker point to `end` when the header says `two`? The [record](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/transcript.txt#L25-L32) gives E37 at 30:33, with `Expected (u32, done), found done.` Substitute the header into `words n`. Two steps give `(u32, (u32, done))`. After 7 the checker still needs one word. The [accepted packet](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/pairs.lyr) supplies it.
 
 ```lyren
 let reply : packet := (two, (7, (9, end)))
@@ -66,6 +66,6 @@ Compare E38 in [reject/levels.lyr](https://github.com/lyren-lang/lyren/blob/main
 
 ## Exercise — distinguish three failed runs {#status}
 
-Read the [three executions](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L74-L94) of `stop.lyr`, `wide.lyr` and `budget.lyr`. Which one actually reached a failure written by the programmer?
+Read the [three executions](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L92-L115) of `stop.lyr`, `wide.lyr` and `budget.lyr`. Which one actually reached a failure written by the programmer?
 
 Only [stop.lyr](https://github.com/lyren-lang/lyren/blob/main/tests/next/stop.lyr). It logs `before`, then `checked 7` fails the test `n < 3`. N34 and status 1 report the uncaught failure. N35 and status 2 for `wide.lyr` mean the evaluator lacks support for the expression. N36 and status 3 for [budget.lyr](https://github.com/lyren-lang/lyren/blob/main/tests/next/budget.lyr) mean the evaluator ran out of steps. Try a smaller count to test the loop. Neither warning establishes a result for the original input.

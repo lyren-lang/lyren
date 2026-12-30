@@ -37,7 +37,7 @@ let right := small (type 0)
 
 `small` に戻ります．両方の検査は宇宙の階層を同じ関数で比較します．[信頼基盤の調査記録](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/dependent/trusted.md#code-that-both-halves-use)によると，意図的に `below` を変更し，ある階層をそれ自身より低いと判定させると，両方が `type 0 : type 0` を受理しました．共有する変換判定や算術，記録の操作にも同じ注意が必要です．[共有部分を試す負例](https://github.com/lyren-lang/lyren/blob/main/tests/compiler/evidence/shared.lyr)は，elaboration 後の記録を壊すテストを補います．
 
-数値の読み間違いは，検査に届く主張そのものを変えます．また本体での入力の使用回数は，elaboration 中に [uses.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/dependent/uses.lyr) が数えます．カーネルも[正規形](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/spec/12-kernel.md#usage-in-a-normal-form)で同じ検査を行いますが，`x * 0` のように計算で消えた使用は見つけられません．[実行上の前提](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/dependent/trusted.md#what-else-has-to-hold)には起動イメージ，C0 とその lowering 処理，メモリの挙動，全バイトを渡して終了状態を確認する呼び出し側，システムとハードウェアも含まれます．深さや記録数の上限は E39 です．プロセスが停止しただけでは受理を確認できません．
+数値の読み間違いは，検査に届く主張そのものを変えます．また本体での入力の使用回数は，elaboration 中に [uses.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/dependent/uses.lyr) が数えます．カーネルも[正規形](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/spec/12-kernel.md#usage-in-a-normal-form)で同じ検査を行いますが，`x * 0` のように計算で消えた使用は見つけられません．[実行上の前提](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/dependent/trusted.md#what-the-kernel-cannot-see)には起動イメージ，C0 とその lowering 処理，メモリの挙動，全バイトを渡して終了状態を確認する呼び出し側，システムとハードウェアも含まれます．深さや記録数の上限は E39 です．プロセスが停止しただけでは受理を確認できません．
 
 ## パスの両端を計算する {#dimensions}
 

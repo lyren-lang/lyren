@@ -43,9 +43,9 @@ let main :=
 
 関数本体が動き出す前から借用が効く場合があります．[outer_reader](https://github.com/lyren-lang/lyren/blob/main/tests/compiler/destruction/cases/outer_reader.lyr) の `measure stream (close stream)` は，まず `stream` を `measure` に貸します．第 2 引数を計算すると，同じ値が `close` に移ります．これでは呼び出し先が第 1 引数を使うまで借用を保てません．
 
-[スイート 48](https://github.com/lyren-lang/lyren/blob/main/tests/compiler/destruction/README.md) は所有権の規則で拒否したプログラムも，別の検査としてあえて評価器に渡します．[記録された判定](https://github.com/lyren-lang/lyren/blob/main/tests/compiler/destruction/rows.txt#L69) では，検査器の `rejected ownership` と評価器の `invalid 6` がともに 22 行 59 列を指します．評価器は後の読み取りを待たず，移動した時点で止まります．
+[スイート 48](https://github.com/lyren-lang/lyren/blob/main/tests/compiler/destruction/README.md) は所有権の規則で拒否したプログラムも，別の検査としてあえて評価器に渡します．[記録された判定](https://github.com/lyren-lang/lyren/blob/main/tests/compiler/destruction/rows.txt#L69) では，検査器の `rejected ownership` と評価器の `invalid 6` がともに 24 行 37 列を指します．評価器は後の読み取りを待たず，移動した時点で止まります．
 
-戻った後まで続く借用もあります．[result_kept_in_cell](https://github.com/lyren-lang/lyren/blob/main/tests/soundness/ownership/result_kept_in_cell.lyr) の `make h` は `h` を借りる関数を返します．それを `keep` に渡すと関数がセルに残ります．続く `shut h` が安全かを判断するには，セルの中身まで追う必要があります．検査器の [store_between](https://github.com/lyren-lang/lyren/blob/main/lyren/elaborate/stores.lyr#L336-L366) は，借用を含む可能性があるだけの引数も調べます．
+戻った後まで続く借用もあります．[result_kept_in_cell](https://github.com/lyren-lang/lyren/blob/main/tests/soundness/ownership/result_kept_in_cell.lyr) の `make h` は `h` を借りる関数を返します．それを `keep` に渡すと関数がセルに残ります．続く `shut h` が安全かを判断するには，セルの中身まで追う必要があります．検査器の [store_between](https://github.com/lyren-lang/lyren/blob/main/lyren/elaborate/stores.lyr#L335-L366) は，借用を含む可能性があるだけの引数も調べます．
 
 ## 記憶領域の寿命 {#arena}
 
@@ -72,7 +72,7 @@ let main :=
 
 ファイルハンドルとバッファを持つレコードを考えます．[部分移動の仕様](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/spec/26-destruction.md) では，デストラクタがハンドルを必要とし，モジュールがバッファの取り出しを許していれば，呼び出し側はバッファを受け取れます．残ったレコードにはハンドルを一度閉じる責任があります．元の両フィールドを破棄すると渡したバッファまで失われ，レコード全体の後始末を省くとファイルが開いたままになります．
 
-[生成器](https://github.com/lyren-lang/lyren/blob/main/lyren/generate/owners.md) が扱えるタプルやレコードでは，分解前の値全体に後始末の項目を 1 つ用意します．[破棄処理](https://github.com/lyren-lang/lyren/blob/main/lyren/generate/owners.lyr#L97-L110) は後ろの要素から進みます．パターンで分解すると各名前が担当部分を引き取り，名前の付かない部分にも後始末の項目が残ります．ガードは借用だけを行うので，条件が偽なら次の枝で値を使えます．
+[生成器](https://github.com/lyren-lang/lyren/blob/main/lyren/generate/owners.md) が扱えるタプルやレコードでは，分解前の値全体に後始末の項目を 1 つ用意します．[破棄処理](https://github.com/lyren-lang/lyren/blob/main/lyren/generate/owners.lyr#L134-L146) は後ろの要素から進みます．パターンで分解すると各名前が担当部分を引き取り，名前の付かない部分にも後始末の項目が残ります．ガードは借用だけを行うので，条件が偽なら次の枝で値を使えます．
 
 [破棄の記録](https://github.com/lyren-lang/lyren/blob/main/tests/compiler/destruction/rows.txt#L26) では `destruction_reserve` の順序は `file_stream,byte_buffer,file_handle` です．一方，[ネイティブ実行がない例の一覧](https://github.com/lyren-lang/lyren/blob/main/tests/compiler/soundness/evaluated.txt) には `destruction_partial.lyr` が含まれます．評価器の記録だけでは機械語での破棄順序は確かめられません．
 

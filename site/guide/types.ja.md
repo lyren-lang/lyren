@@ -81,9 +81,9 @@ lyr=$(cat .work/boot-path)
 
 ## 診断から比較の向きを復元する {#schedule-direction}
 
-[失敗例](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/reject/insert.lyr)の 38 行目では，先頭を残す処理が逆の節に入っています．新しい時刻を `x.0`，今の先頭を `y.0.0` と読んでください．`r` に渡すには先頭が新しい時刻以前だという証明が必要ですが，`h` が示すのは新しい時刻が先頭以前だということです．
+[失敗例](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/reject/insert.lyr)の 37 行目では，先頭を残す処理が逆の節に入っています．新しい時刻を `x.0`，今の先頭を `y.0.0` と読んでください．`r` に渡すには先頭が新しい時刻以前だという証明が必要ですが，`h` が示すのは新しい時刻が先頭以前だということです．
 
-たとえば 15 を 20 の後ろに入れようとして，15 が 20 以前だと説明しても役に立ちません．[検査記録](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/transcript.txt#L113-L119)では元の定義が終了ステータス 0，失敗例はその `h` を指す E37 が出て終了ステータス 1 になります．二つの節の本体を入れ替えれば，それぞれ必要な向きの証明が手に入ります．
+たとえば 15 を 20 の後ろに入れようとして，15 が 20 以前だと説明しても役に立ちません．[検査記録](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/transcript.txt#L129-L136)では元の定義が終了ステータス 0，失敗例はその `h` を指す E37 が出て終了ステータス 1 になります．二つの節の本体を入れ替えれば，それぞれ必要な向きの証明が手に入ります．
 
 ## 練習　同じ時刻の予約を扱う {#schedule-ties}
 

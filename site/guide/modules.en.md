@@ -73,6 +73,6 @@ Use `let env.deps.shared.facade.(answer)`. In [constant.lyr](https://github.com/
 
 ## Exercise — locate a broken call {#lookup}
 
-Compare the [two failures](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L160-L179) for `uses.lyr` alone and for `scale.lyr` with [misuse.lyr](https://github.com/lyren-lang/lyren/blob/main/tests/next/misuse.lyr). Which one can you fix by supplying another file?
+Compare the [two failures](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L181-L200) for `uses.lyr` alone and for `scale.lyr` with [misuse.lyr](https://github.com/lyren-lang/lyren/blob/main/tests/next/misuse.lyr). Which one can you fix by supplying another file?
 
-Only the first. N31 at line 1, column 5 marks the unresolved module. Supply `scale.lyr` before the entry. A full-dialect import also gives N31 if it finds only an S0 file. In the second case N30 points at `true` on line 4, column 18. The checker already has the signature. Replace the Boolean with a `u32` such as 21.
+Only the first. N31 at line 1, column 5 marks the unresolved module. Supply `scale.lyr` before the entry. A full-dialect import also gives N31 if it finds only an S0 file. In the second case N30 points at `true` on line 5, column 18. The checker already has the signature. Replace the Boolean with a `u32` such as 21.

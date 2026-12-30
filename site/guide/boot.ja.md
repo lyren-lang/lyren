@@ -81,7 +81,7 @@ lyr=$(cat .work/boot-path)
 
 比較のために[ガードを弱めた例](/ja/learn/native/#section-2)を使います．`reject/frames.lyr` を検査すると `xs[1]` で N30 が出て，終了ステータスは 1 になります．この例の `main` は単に 0 を返します．そこから呼ばれなくても，`length` の定義は検査の対象です．元の実行ファイルが正常に動いても，検査で拒否された定義の動作を確認したことにはなりません．
 
-次に[評価器の診断を 2 件](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L84-L94)比べます．`wide.lyr` の N35 と終了ステータス 2 は，評価器がこの式に未対応だという意味です．`budget.lyr` の N36 と終了ステータス 3 は，評価のステップ数が上限に達したことを示します．後者なら入力を小さくして調べられます．前者ではステップ数を減らしても未対応の演算を実行できるようにはなりません．
+次に[評価器の診断を 2 件](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L102-L115)比べます．`wide.lyr` の N35 と終了ステータス 2 は，評価器がこの式に未対応だという意味です．`budget.lyr` の N36 と終了ステータス 3 は，評価のステップ数が上限に達したことを示します．後者なら入力を小さくして調べられます．前者ではステップ数を減らしても未対応の演算を実行できるようにはなりません．
 
 ## 実習　二つのファイルで一つのプログラムを作る {#scale-unit}
 
@@ -91,13 +91,13 @@ lyr=$(cat .work/boot-path)
 
 ## 戻り値が同じ二つの例を区別する {#scale-control}
 
-[先ほどのドライバ](#section-2)を使い，リポジトリのルートで `"$lyr" run tests/next/scale.lyr tests/next/uses.lyr` を実行します．`main` が `twice` と表示し，`double` が 21 と 21 を足すので，次の行は `value 42` です．[実行記録](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L136-L149)のファイル名には，共通の `tests/next/` が省かれています．
+[先ほどのドライバ](#section-2)を使い，リポジトリのルートで `"$lyr" run tests/next/scale.lyr tests/next/uses.lyr` を実行します．`main` が `twice` と表示し，`double` が 21 と 21 を足すので，次の行は `value 42` です．[実行記録](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L157-L162)のファイル名には，共通の `tests/next/` が省かれています．
 
 今度は同じディレクトリの `steps.lyr` と `climb.lyr` をこの順に指定します．40 に 1 を二回足すので，こちらも `value 42` ですが，`twice` は出ません．二つの例を区別するテストには，最初の一行も残しましょう．`steps.lyr` は宣言を省き，ファイル名から `env.steps` という名前を得ています．
 
 ## 読み込みに必要な情報を一つずつ外す {#scale-import}
 
-まず `"$lyr" run tests/next/uses.lyr` として，ライブラリの指定を外します．[記録の 175 行目](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L175-L180)では N31，終了ステータス 2 です．同じディレクトリに `scale.lyr` があっても，`env.demo.scale` という名前からその場所を見つけられません．ファイルを明示すると，配置を変えずに末尾の宣言を使えます．
+まず `"$lyr" run tests/next/uses.lyr` として，ライブラリの指定を外します．[モジュールが見つからないときの記録](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L195-L200)では N31，終了ステータス 2 です．同じディレクトリに `scale.lyr` があっても，`env.demo.scale` という名前からその場所を見つけられません．ファイルを明示すると，配置を変えずに末尾の宣言を使えます．
 
 次に `"$lyr" check tests/next/stray.lyr tests/next/scale.lyr` とします．今度はモジュールが見つかりますが，読み込もうとした `triple` が公開されていません．診断は 1 行目の 21 列目を指す N30，終了ステータスは 1 です．ファイルを探し直す前に，公開された名前の一覧と見比べます．
 
@@ -105,7 +105,7 @@ lyr=$(cat .work/boot-path)
 
 `"$lyr" check tests/next/scale.lyr tests/next/misuse.lyr` でも N30 が出ます．ライブラリに公開名を追加すれば直るでしょうか．
 
-[診断の位置](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L160-L164)は `misuse.lyr` の 4 行目，18 列目の `true` です．ここまで来れば `double` の型は分かっています．必要なのは `u32` で，渡したのは `bool` です．呼び出し側で引数を 21 に替えると計算結果は 42 になります．このファイルにはログを出す文がないので，実行しても `twice` は表示されません．
+[診断の位置](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L181-L185)は `misuse.lyr` の 5 行目，18 列目の `true` です．ここまで来れば `double` の型は分かっています．必要なのは `u32` で，渡したのは `bool` です．呼び出し側で引数を 21 に替えると計算結果は 42 になります．このファイルにはログを出す文がないので，実行しても `twice` は表示されません．
 
 ## Blacksmith でのビルド時間と容量 {#blacksmith}
 

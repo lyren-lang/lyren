@@ -4,21 +4,21 @@
 
 ## 処理段階から診断コードを引く {#lookup}
 
-まず [CLI の診断形式](https://github.com/lyren-lang/lyren/blob/main/lyren/build/README.md#cli-diagnostics)と[`full` dialect のコード一覧](https://github.com/lyren-lang/lyren/blob/main/lyren/build/next.md#L189-L197)を参照します．`full` dialect では N1 から N33 がフロントエンド，N34 から N37 が評価器，N38 と N39 がコード生成器の診断です．実行記録で角括弧に入った数字だけが並ぶ行は終了値です．
+まず [CLI の診断形式](https://github.com/lyren-lang/lyren/blob/main/lyren/build/README.md#cli-diagnostics-and-workspace-suites)と[`full` dialect のコード一覧](https://github.com/lyren-lang/lyren/blob/main/lyren/build/next.md#L205-L216)を参照します．`full` dialect では N1 から N33 がフロントエンド，N34 から N37 が評価器，N38 と N39 がコード生成器の診断です．実行記録で角括弧に入った数字だけが並ぶ行は終了値です．
 
-例えば[ドライバの記録](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L63-L73)では `first.lyr` の `write` に N30 が出ます．書き換える前にヘルプの行を読みます．このファイルは S0 なら受理されます．`lyr check --dialect s0 first.lyr` のように[dialect を明示した検査](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L184-L185)は `[0]` で終わります．S0 のソースにはこの指定を使えます．`lyr check --dependent` で証明を検査した場合は[依存型検査器の記録](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/transcript.txt)で E コードを探します．
+例えば[ドライバの記録](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L75-L80)では `first.lyr` の S0 のインポートに N30 が出ます．書き換える前にヘルプの行を読みます．このファイルは S0 なら受理されます．`lyr check --dialect s0 first.lyr` のように[dialect を明示した検査](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L221-L222)は `[0]` で終わります．S0 のソースにはこの指定を使えます．`lyr check --dependent` で証明を検査した場合は[依存型検査器の記録](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/transcript.txt)で E コードを探します．
 
 ## パス，文字単位の列，バイト位置 {#locations}
 
-[Unicode の例](https://github.com/lyren-lang/lyren/blob/main/tests/next/bytes.lyr)に対する[診断](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L50-L54)を読みます．
+[Unicode の例](https://github.com/lyren-lang/lyren/blob/main/tests/next/bytes.lyr)に対する[診断](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L57-L61)を読みます．
 
 ```text
-bytes.lyr:1:10  error[N30] Expected bool, found u32
+bytes.lyr:3:10  error[N30] Expected bool, found u32
   | let café : bool := u32 1
   |          ^
 ```
 
-行と列は 1 から数えます．`café` の後の空白が9列目，コロンが10列目です．アクセント付きの文字は UTF-8 で2バイトを使いますが，列は一つだけ進みます．したがってゼロから数えたコロンのバイト位置も 10 です．二つの数が一致したのは偶然です．先頭行が ASCII だけなら10列目のバイト位置は 9 になります．
+行と列は 1 から数えます．`café` の後の空白が9列目，コロンが10列目です．アクセント付きの文字は UTF-8 で2バイトを使いますが，列は一つだけ進みます．コロンは 3 行目の先頭から 10 バイトの位置にあります．インポートと空行で 39 バイトを使うので，ファイルの先頭からゼロで数えた位置は 49 です．
 
 `lyr --ai check FILE` は診断ごとに一つの JSON オブジェクトを標準エラー出力に書きます．エディターで探すときは `path`，`line`，`column` を，元のバイト列で探すときは `offset` を使います．この例で印が付くのは型注釈です．数値を保持したいのか，比較の結果を保持したいのかを決めてから型を直します．
 
@@ -30,7 +30,7 @@ bytes.lyr:1:10  error[N30] Expected bool, found u32
 
 ## 構文解析の回復と欠けた記号 {#syntax}
 
-[構文エラーの記録](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L8-L24)では N2 と N3 が同じ1行22列を指します．節は `| y` で途切れています．必要なのは矢印と本体の両方です．`-> y` を補えば二つの欠落を埋められます．この段階では節の型が合うかどうかはまだ分かりません．
+[構文エラーの記録](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L19-L32)では N2 が1行22列を指します．節は `| y` で途切れています．必要なのは矢印と本体の両方です．`-> y` を補えば二つの欠落を埋められます．この段階では節の型が合うかどうかはまだ分かりません．
 
 同じ記録の下を見ると，N5 は5行目と6行目の開き括弧を，N15 は6行目のバックスラッシュを指しています．閉じ括弧を足す前に，それぞれの開き括弧がどの式を囲むかを決めます．編集すると構文解析の回復先が変わることがあるので，再検査して次の位置を確かめます．
 
@@ -39,14 +39,14 @@ bytes.lyr:1:10  error[N30] Expected bool, found u32
 [`full` dialect の実行記録](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/transcript.txt)から二つの診断を比較します．一つ目は [reject/failures.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/reject/failures.lyr) です．
 
 ```text
-reject/failures.lyr:5:11  error[N30] The body has effects that its type does not name. Write / fail str behind the result type
+reject/failures.lyr:7:11  error[N30] The body has effects that its type does not name. Write / fail str behind the result type
   | let halve : u32 -> u32 :=
   |           ^
 ```
 
 呼び出し例で 12 を渡していても，奇数の分岐では失敗し得ます．[failures.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/failures.lyr) で呼び出し元まで追うと，`halve` と `quarter` の両方が `/ fail string` を宣言しています．`main` では `with attempt` で成否をパターン照合できる値にします．6 を渡すと最初の呼び出しで 3 になり，次は `3 is odd` で失敗します．
 
-`reject/owners.lyr:10:25` の N30 は `shred novel + shred novel` の二つ目の `novel` を指します．最初の呼び出しが所有権を受け取ったためです．[owners.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/owners.lyr) では `ref book` を取る `title` で2回読み，最後に一度だけ `shred` に本を渡します．ログには `Lyra` が2回現れ，戻り値は 212 です．
+`reject/owners.lyr:12:25` の N30 は `shred novel + shred novel` の二つ目の `novel` を指します．最初の呼び出しが所有権を受け取ったためです．[owners.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/owners.lyr) では `ref book` を取る `title` で2回読み，最後に一度だけ `shred` に本を渡します．ログには `Lyra` が2回現れ，戻り値は 212 です．
 
 ## 練習問題 —— 証明の E37 と E38 {#dependent}
 
@@ -56,7 +56,7 @@ reject/failures.lyr:5:11  error[N30] The body has effects that its type does not
 let reply : packet := (two, (7, end))
 ```
 
-ヘッダーが `two` なのに，なぜ `end` に印が付くのでしょうか．[検査記録](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/transcript.txt#L25-L32)では28行33列の E37 に `Expected (u32, done), found done.` とあります．`words n` にヘッダーを代入し，2段展開すると `(u32, (u32, done))` です．7 の後にもう1語必要です．[受理されるパケット](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/pairs.lyr)はここに値を補っています．
+ヘッダーが `two` なのに，なぜ `end` に印が付くのでしょうか．[検査記録](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/transcript.txt#L25-L32)では30行33列の E37 に `Expected (u32, done), found done.` とあります．`words n` にヘッダーを代入し，2段展開すると `(u32, (u32, done))` です．7 の後にもう1語必要です．[受理されるパケット](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/pairs.lyr)はここに値を補っています．
 
 ```lyren
 let reply : packet := (two, (7, (9, end)))
@@ -66,6 +66,6 @@ let reply : packet := (two, (7, (9, end)))
 
 ## 練習問題 —— 三つの実行失敗を見分ける {#status}
 
-`stop.lyr`，`wide.lyr`，`budget.lyr` の[三つの実行記録](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L74-L94)を読みます．プログラムに書いた失敗まで実際に進んだのはどれでしょうか．
+`stop.lyr`，`wide.lyr`，`budget.lyr` の[三つの実行記録](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L92-L115)を読みます．プログラムに書いた失敗まで実際に進んだのはどれでしょうか．
 
 [stop.lyr](https://github.com/lyren-lang/lyren/blob/main/tests/next/stop.lyr) だけです．`before` を記録した後，`checked 7` が `n < 3` を満たさず，処理されなかった失敗が N34 と終了値 1 で報告されます．`wide.lyr` の N35 と終了値 2 は評価器が式に未対応という意味です．[budget.lyr](https://github.com/lyren-lang/lyren/blob/main/tests/next/budget.lyr) の N36 と終了値 3 は評価器がステップ数の上限に達したという意味です．回数を減らしてループを確かめます．どちらの警告からも元の入力に対する結果は分かりません．
