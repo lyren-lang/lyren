@@ -49,6 +49,27 @@ The [C0 suite](../../tests/compiler/tooling/layout.lyr) still compiles the
 [S0 adapter](code_width.lyr). The [build requests](../../lyren/build/tests/requests.lyr)
 pass the same source and Markdown fixtures through the Full task.
 
+### Raw prefix after a run of code bytes
+
+The scanner can advance through ordinary ASCII up to the width limit or
+the end of the input buffer. It needs the last byte of that run even if
+the next read starts with `raw`. After a name byte the backslash escapes
+the quote. After a space the quote closes the raw string and the following
+code crosses column 88.
+
+```bash
+for last in a ' '; do
+  { printf 'x.lyr\0%65449s\n' ''
+    printf 'a%.0s' {1..79}
+    printf '%s%s' "$last" 'raw "\"'
+    printf 'x%.0s' {1..95}
+    printf '\n\0'
+  } | "$lyr" exec --native .x/lint/core/code_width.lyr | cmp - <(
+    if [ "$last" = a ]; then printf '\0'; else l8_warn0 2:89; fi
+  )
+done
+```
+
 ### Empty stream and single file with 14,000 findings
 
 Confirm 140,000 empty files still select both scanners (previously allocated two suffix literals per path), and 14,000 findings in one file emit every report plus the terminator (previously stopped after 13,596):
