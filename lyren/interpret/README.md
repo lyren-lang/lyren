@@ -238,6 +238,12 @@ user time on `darwin-01`). Joined sizes: `interpret` = 736,600 / 2,359,295 bytes
 tokens); `observe` = 111,900 bytes (~23,200 tokens); `lookup_cost` = 0.28 s run + 0.03 s
 observe on `darwin-01`.
 
+The debugger and coverage share a [bit per source position](watch.lyr).
+A debugger request sets breakpoints directly in the fresh arena, before
+build-time evaluation. Only coverage records the bodies entered during
+that evaluation. [Request T](written.lyr) expands the bits to one byte
+per position when it writes its reply.
+
 ### What a run keeps
 
 Memoized tables speed runs to 0.2–0.9× baseline

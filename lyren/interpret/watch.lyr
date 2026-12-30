@@ -4,66 +4,64 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(read)
-let env.s0.mem.(alloc, bytes, get, get4, put, put4, size)
+let env.s0.mem.(bytes, get, put)
 
-// Read what request B asks for in front of the tree: the first two words of the table,
-// the number of marks and the place of each, which stay in memory of their own until
-// the run starts. No unit has more points than nodes.
-let read_stop : bytes -> u32 -> (u32, u32, bytes) :=
-  | v request -> match request = request_stop with
-    | false -> (0, 0, "")
-    | true  -> (
+// Install B's marks directly in the fresh arena. No other request
+// reads these bits before the run, and only T writes them during
+// build-time evaluation. A unit has at most one point per node.
+let read_stop : bytes -> u32 -> (u32, u32) :=
+  | v request -> match request with
+    | _ when request = request_begun -> (
+      let _ := put (v, run_coverage, 1);
+      (0, 0)
+    )
+    | _ when request = request_stop  -> (
       let passed := read_image_word 0;
       let depth  := read_image_word 0;
       let count  := read_image_word 0;
-      let marks  := match syntax_node_limit < count with
-        | true  -> alloc 0
-        | false -> alloc (4 * count);
-      let _ := read_marks marks 0;
-      (passed, depth, marks)
+      let _      := match syntax_node_limit < count with
+        | true  -> 0
+        | false -> read_marks v count;
+      (passed, depth)
     )
+    | _                              -> (0, 0)
 
 let read_marks : bytes -> u32 -> u32 :=
-  | marks i -> match i = size marks with
-    | true  -> 0
-    | false -> (
-      let _ := put4 (marks, i, read_image_word 0);
-      read_marks marks (i + 4)
-    )
-
-// A mark is a 1 in the byte that begin_body writes for a place in any other run. What
-// ran at build time wrote there too.
-let clear_marks : bytes -> u32 -> u32 :=
   | v left -> match left with
     | 0 -> 0
     | _ -> (
-      let _ := put (v, run_begun_base + left - 1, 0);
-      clear_marks v (left - 1)
+      let place := read_image_word 0;
+      let _     := match place < syntax_source_limit with
+        | true  -> mark_place v place
+        | false -> 0;
+      read_marks v (left - 1)
     )
 
-let set_marks : bytes -> bytes -> u32 -> u32 :=
-  | v marks i -> match i = size marks with
-    | true  -> 0
-    | false -> (
-      let place := get4 (marks, i);
-      let _     := match place < syntax_source_limit with
-        | true  -> put (v, run_begun_base + place, 1)
-        | false -> 0;
-      set_marks v marks (i + 4)
-    )
+// Eight neighboring places share a byte. Duplicate marks and
+// repeated visits set the same bit.
+let mark_place : bytes -> u32 -> u32 :=
+  | v place -> (
+    let at := run_begun_base + place / 8;
+    let (bit, _) := shift_scales (place % 8);
+    put (v, at, joined_word 124 (get (v, at)) bit)
+  )
+
+let marked_place : bytes -> u32 -> u32 :=
+  | v place -> (
+    let (bit, _) := shift_scales (place % 8);
+    get (v, run_begun_base + place / 8) / bit % 2
+  )
 
 // The values at build time come before the first point. The table takes the place of
 // records of values, which the trace holds.
-let watch_run : bytes -> bytes -> u32 -> (u32, u32, bytes) -> u32 -> u32 :=
-  | b v root (passed, depth, marks) request -> match request = request_stop with
+let watch_run : bytes -> u32 -> (u32, u32) -> u32 -> u32 :=
+  | v root (passed, depth) request -> match request = request_stop with
     | false -> 0
     | true  -> (
       let table := load_word v 12;
       match load_word v run_last_place + 16 < table + stop_size with
         | true  -> exceeded v exceeded_values 0
         | false -> (
-          let _ := clear_marks v (source_length b + 1);
-          let _ := set_marks v marks 0;
           let _ := store_word v 12 (table + stop_size);
           let _ := store_word v (table + stop_passed) passed;
           let _ := store_word v (table + stop_depth)  depth;
@@ -152,7 +150,7 @@ let stops_before : bytes -> bytes -> u32 -> u32 -> bool :=
 let stops_here : bytes -> u32 -> u32 -> u32 -> bool :=
   | v table count place -> match true with
     | _ when count < load_word v (table + stop_passed) + 1 -> false
-    | _ when get (v, run_begun_base + place) = 1           -> true
+    | _ when marked_place v place = 1 -> true
     | _ -> (
       let calls := load_word v (table + stop_calls);
       load_word v (table + stop_depth) < calls |> opposite
