@@ -159,7 +159,7 @@ end of the type, so it is not one more than `i` until a proof says that the sum 
   A negated comparison reverses the operands and exchanges `<` with `≤`.
   For example, after an arm `| _ j when 16 ≤ j -> j`, the next arm knows
   `j < 16`. This shortcut requires the pattern to match unconditionally.
-  In that case the prover keeps the failed guard alone, so a session
+  In that case the prover keeps a failed comparison alone, so a session
   needs no variable to choose between a failed pattern and a failed guard.
   Otherwise the arm may have failed before testing its guard. An out-of-scope
   guard supplies no bound. Other cases still go through the ordinary search.
