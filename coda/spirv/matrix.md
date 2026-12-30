@@ -302,7 +302,7 @@ dispatch can stop the loop at the last multiple of eight. Each
 lane then reads its own remaining one to seven terms directly and
 pads both operands with positive zero. Each left row still starts
 at a multiple of k. No lane reads the shared tiles after the loop.
-Partial output tiles and standalone shaders keep the guarded loop.
+At this step, partial output tiles still used the guarded loop.
 
 Compare dispatches against `e5c875e8b8` with m = 136, n = 128 and
 k from 256 through 263, then 2,047 and 2,049. The first shader stays
@@ -316,6 +316,32 @@ The tail adds instructions outside the loop. At k = 260 the reverse
 M2 Max integer median rose from 300.5 to 303.5 µs. At k = 257 on
 SwiftShader, floats took 3,676 to 3,905 µs and 2,921.5 to 3,027 µs
 in reverse. These timings include transfers and completion.
+
+#### Partial output tiles
+
+For a shared 8 × 8 dispatch with k ≥ 32, redirect an out-of-range
+row to row zero for the left input and an out-of-range column to
+column zero for the right input. Do this before the loop. A lane
+beyond the last column still supplies a left value to its row.
+A lane beyond the last row still supplies a right value to its
+column. Combining the two tests here would corrupt live results.
+All lanes reach both barriers. Only the final store tests both
+coordinates together. Shorter partial tiles and standalone shaders
+keep their previous guards.
+
+Compare against `5e4cfefeb3` using the two dispatch modes above.
+Include 135 × 2,049 × 127, then align either output dimension to
+136 or 128 and finally both. With both aligned the shader stays
+unchanged. Also check k = 31 and 32 at m = n = 129.
+
+At 135 × 2,049 × 127 on M2 Max via MoltenVK, the integer median
+fell from 708.5 to 555.5 µs and the float median from 720.5 to
+580 µs. Reversing shape and argument order gave 787.5 to 659 µs
+and 722.5 to 588.5 µs. Each run used 32 alternating pairs after
+six warmups, including transfers and completion. On SwiftShader
+the integer median rose from 22,966 to 23,723.5 µs and in reverse
+from 30,213.5 to 30,570.5 µs. Even on M2 Max the reverse float
+median at 255 × 511 × 255 rose from 425.5 to 434.5 µs.
 
 ## Replay native float products
 

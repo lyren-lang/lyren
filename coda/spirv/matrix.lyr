@@ -220,8 +220,16 @@ let square : bytes -> u32 :=
     let (row_ok, col_ok) := match full with
       | true  -> (0, 0)
       | false -> (less b y m, less b x n);
-    let start := multiply b y k;
-    let tail  := match full with
+    // All lanes publish both inputs. A live result reads only its own
+    // row on the left and column on the right. Redirect each missing
+    // coordinate separately so the other input still reaches its peers.
+    let (ay, bx, unmasked) := match request.mode b with
+      | _ when full -> (y, x, true)
+      | 68 when 31 < plan.b_dim b ->
+        (select b row_ok y zero, select b col_ok x zero, true)
+      | _                         -> (y, x, false);
+    let start := multiply b ay k;
+    let tail  := match unmasked with
       | true  -> plan.b_dim b % 8
       | false -> 0;
     let end := match tail with
@@ -230,12 +238,12 @@ let square : bytes -> u32 :=
     let h  := begin b end;
     let a  := add b (h + 1) j;
     let d  := add b (h + 1) i;
-    let av := match full with
+    let av := match unmasked with
       | true  -> read_at b 0 (add b start a)
       | false -> padded b 0 (add b start a) (both b row_ok (less b a k));
-    let bv := match full with
-      | true  -> read_at b 1 (add b (multiply b d n) x)
-      | false -> padded b 1 (add b (multiply b d n) x) (both b col_ok (less b d k));
+    let bv := match unmasked with
+      | true  -> read_at b 1 (add b (multiply b d n) bx)
+      | false -> padded b 1 (add b (multiply b d n) bx) (both b col_ok (less b d k));
     let _     := share b left_tile  id av;
     let _     := share b right_tile id bv;
     let _     := synchronize b;
@@ -246,11 +254,12 @@ let square : bytes -> u32 :=
     let _     := synchronize b;
     let _     := finish b h eight sum;
     let at    := add b (multiply b y n) x;
+    let value := match tail with
+      | 0 -> h + 2
+      | _ -> finish_square b start bx n end tail (h + 2);
     match full with
-      | true  -> match tail with
-        | 0 -> store_at b 2 at (h + 2)
-        | _ -> store_at b 2 at (finish_square b start x n end tail (h + 2))
-      | false -> write_if b 2 at (both b row_ok col_ok) (h + 2)
+      | true  -> store_at b 2 at value
+      | false -> write_if b 2 at (both b row_ok col_ok) value
   )
 
 // No barrier needs inactive lanes. Guard the entire loop at the edges,
