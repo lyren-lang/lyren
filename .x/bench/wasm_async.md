@@ -334,6 +334,28 @@ Three pairs of Node 24 medians for 1 MiB varied in both directions. Poll took
 parents took 20.963, 44.268, 42.260 ms before and 20.746, 43.764, 39.405 ms
 after. Each parent grew by 111 bytes. Wasm, declarations and child JS matched.
 
+### Copying direct byte replies
+
+Build [write.lyr](../../tests/compiler/wasm/poll/write.lyr) with
+`--wasm-poll --js` and again with `--workers`. Compare with `d5d8756762`.
+Use the same Wasm per pair and set `maxWorkers: 1` for the Worker parent.
+Install the generated module's own `byteChunks(open)` as `read_chunk`.
+Supply 8 MiB in one source chunk, then repeat with 256-byte chunks and
+`coalesce: true`. Compare each `send` with the corresponding input slice.
+
+Count the bytes passed to `new Uint8Array(view)` during the run, plus the
+256-byte inputs to `set` when assembling 4,096-byte batches. Exclude views
+over existing buffers, guest memory traffic and outgoing arguments. On
+Node 24 and 26 both drivers copied 16 MiB before and 8 MiB after, for both
+source shapes. Wrapping the import in `options => read(options)` kept the
+16 MiB total. Timings for 1 MiB showed no consistent speedup.
+
+The reader already copies each new reply into private storage. A pending
+or settled replay can also go to an earlier caller. The host still snapshots
+that reply before handing control back to the guest. The
+[regression](../../tests/compiler/wasm/poll/write.test.mjs) changes the
+earlier caller's byte between queueing and consumption.
+
 ## Log output
 
 Replacing the byte-number array with a doubling 64-byte transcript buffer decoded once (including on failure) speeds byte-by-byte logging (+469 bytes per JS file incl. child). Emit `program` from [transcript.mjs](../../tests/compiler/wasm/poll/transcript.mjs), build poll and workers with `prior` at `4112e118f1` and current, and run `bench_bytes.mjs --transcript` (identical Wasm per mode, 1,047,563 UTF-8 bytes verified, 1,025 callbacks, 0 children; 3 paired runs of 13 samples after 2 warmups):

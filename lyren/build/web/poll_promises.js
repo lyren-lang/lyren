@@ -106,7 +106,8 @@ function promiseHost(imports, { wait, signal, readFile, now = () => performance.
   function storeData(job, kind, value) {
     if (kind === 2) {
       if (byteLength.call(value) > maxReplyBytes) return false
-      job.data = new Uint8Array(value)
+      // A fresh direct read already copied the source into a private array.
+      job.data = job.freshRead ? value : new Uint8Array(value)
       job.status = job.data.length
       return true
     }
@@ -191,7 +192,9 @@ function promiseHost(imports, { wait, signal, readFile, now = () => performance.
         const options = { signal: job.controller.signal, lifetime: lifetime.signal }
         const read = !job.args.length && directReaders.get(fn)
         if (read) {
-          job.target = observeRead(read(options), finish)
+          const request = read(options)
+          job.freshRead = request.fresh
+          job.target = observeRead(request, finish)
           return
         }
         job.target = { finish }

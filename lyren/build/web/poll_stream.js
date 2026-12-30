@@ -189,11 +189,13 @@ function chunkReader(open, lifetime, { chunkSize, decodeText, coalesce }, stream
       // Keep one waiter and replace its owner so old signals can be collected.
       if (!replay) return { pending: Promise.resolve({ errno: 16 }) }
       last.signal = signal
+      last.fresh = false
       return last
     }
     // Reserve the position before the opener can call back synchronously.
     // A completed reply can also lose a race and need replay.
-    const request = { signal }
+    // Either kind of replay may also deliver the array to a public caller.
+    const request = { signal, fresh: !replay }
     last = request
     request.pending = read(request, replay)
     return request

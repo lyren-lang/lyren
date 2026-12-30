@@ -30,6 +30,80 @@ async function build(name, source = program, flags = []) {
 
 const host = await build('write')
 
+test('a direct byte read only copies the source once', async t => {
+  const source = Uint8Array.of(255, 0, 42)
+  const read_chunk = host.byteChunks(() => new ReadableStream({
+    start(c) { c.enqueue(source); c.close() },
+  }))
+  const arrays = t.mock.method(globalThis, 'Uint8Array')
+  const parts = []
+  const result = await host.send({
+    write(chunk) { parts.push(...chunk); return chunk.length },
+    close() {},
+  }, { read_chunk })
+  assert.equal(result, 'value ok 3\n')
+  assert.deepEqual(parts, [255, 0, 42])
+  const copies = arrays.mock.calls.map(call => call.arguments[0])
+    .filter(from => ArrayBuffer.isView(from) && from.byteLength === source.length)
+  assert.equal(copies.length, 1)
+  assert.equal(copies[0], source)
+})
+
+test('a direct read snapshots a reply already promised to a caller', async () => {
+  const prelude = program.slice(0, program.indexOf('let main :='))
+    .replace('async, future', 'async, future, race')
+  const app = await build('sharedReply', prelude + `
+let main :=
+  | () -> (
+    let data := mut (vec.empty_in desk ());
+    let _ := finish ();
+    let read := future (read_chunk data);
+    let timer := future (pass_time 1 0; timeout ());
+    let won := (race (read, timer)).await;
+    (won, vec.pop data)
+  )
+
+let pass_time : u32 -> u32 -> () / async
+
+let timeout : () -> result u32 u32 :=
+  | () -> err 125
+
+let read_chunk : mut (vec u8) -> result u32 u32 / alloc, async, io, state
+
+let finish : () -> result () u32 / async, io
+`)
+  for (const pending of [false, true]) {
+    let source, reply, samples = 0
+    const stream = new ReadableStream({ start(c) { source = c } })
+    const read_chunk = app.byteChunks(() => stream)
+    const supply = () => source.enqueue(Uint8Array.of(42))
+    const result = await app.send({
+      async close({ lifetime }) {
+        const stop = new AbortController()
+        const first = read_chunk({ signal: stop.signal, lifetime })
+          .then(value => { reply = value })
+        if (pending) setImmediate(supply)
+        else {
+          supply()
+          await first
+        }
+        stop.abort()
+      },
+    }, {
+      read_chunk,
+      wait: () => new Promise(() => {}),
+      now() {
+        // The second sample falls between queuing and consuming the reply.
+        if (++samples === 2) reply[0] = 7
+        return 0
+      },
+    })
+    assert.equal(reply[0], 7)
+    assert.equal(result, 'value (ok 1, some 42)\n')
+    assert.equal(stream.locked, false)
+  }
+})
+
 test('a reusable guest vector copies eight MiB within the poll budget', async () => {
   for (const size of [0, 3, 4, 5, 15, 16, 17, 31, 32, 33, 70001, 8 * 1024 * 1024]) {
     const data = Buffer.alloc(size)
