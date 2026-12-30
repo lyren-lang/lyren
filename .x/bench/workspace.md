@@ -1,6 +1,6 @@
 # Real workspace scale probe
 
-[workspace.lyr](workspace.lyr) (full dialect; other probes here use S0) emits a deterministic portable ASCII cpio archive of original S0 packages on stdout for one decimal member count `10..1000` followed by LF and EOF (leading zeros, extra bytes or out-of-range counts exit 1 with empty stdout). [large.lyr](../../tests/compiler/workspace/large.lyr) tests the extra-byte JSON error, 1,000-member archive, and 250-member lint cache.
+[workspace.lyr](workspace.lyr) (full dialect; other probes here use S0) emits a deterministic portable ASCII cpio archive whose root selects S0 for the original packages on stdout for one decimal member count `10..1000` followed by LF and EOF (leading zeros, extra bytes or out-of-range counts exit 1 with empty stdout). [large.lyr](../../tests/compiler/workspace/large.lyr) tests the extra-byte JSON error, 1,000-member archive, and 250-member lint cache.
 
 Each package has `.config.lyr` and one source: `app` depends on `left` and `right`, both importing from `shared`; the remaining `N - 4` libraries (`a00`..`j95` at 1,000) are grouped by 100 (`a` lists `a00`..`a99`, root lists groups plus the first 4). The CLI evaluates every config but plans only 4 sources (unlike [scale.md](scale.md)).
 
@@ -16,7 +16,7 @@ lyr=$(cat .work/boot-path)
 for n in 104 105 250 1000; do
   printf '%s\n' "$n" | "$lyr" exec --dialect full .x/bench/workspace.lyr | cksum
 done | cmp - <(printf '%s\n' \
-  '3919417144 43653' '3352337743 44246' '2283815523 103591' '3850698376 410886')
+  '3342641733 43675' '461113638 44268' '1561463307 103613' '2921543416 410908')
 ```
 
 ## Reproduce on macOS
