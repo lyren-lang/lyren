@@ -105,6 +105,8 @@ struct gpu_session {
   VkDevice device;
   VkQueue queue;
   struct recording last, previous;
+  // When both recordings name the same buffers, the survivor owns them.
+  int shared;
   // Only the single-dispatch experiment supplies a timeout. An outstanding
   // fence keeps the whole session alive until the host process exits.
   const uint32_t *timeout_ms;
@@ -177,14 +179,17 @@ static int open_device(struct gpu_session *s, VkPhysicalDevice gpu) {
   return 0;
 }
 
-static void discard(VkDevice device, struct recording *p) {
+static void discard(struct gpu_session *s, struct recording *p) {
+  VkDevice device = s->device;
   if (!p->shader) {
     *p = (struct recording){0};
     return;
   }
   vkDestroyCommandPool(device, p->commands, NULL);
   vkDestroyDescriptorPool(device, p->pool, NULL);
-  for (uint32_t i = 0; i < p->count + (p->chunk != 0); ++i) {
+  uint32_t count = s->shared ? 0 : p->count + (p->chunk != 0);
+  s->shared = 0;
+  for (uint32_t i = 0; i < count; ++i) {
     if (p->mapped[i]) vkUnmapMemory(device, p->memory[i]);
     vkDestroyBuffer(device, p->buffers[i], NULL);
     vkFreeMemory(device, p->memory[i], NULL);
@@ -198,8 +203,8 @@ static void discard(VkDevice device, struct recording *p) {
 }
 
 static void release_device(struct gpu_session *s) {
-  discard(s->device, &s->previous);
-  discard(s->device, &s->last);
+  discard(s, &s->previous);
+  discard(s, &s->last);
   if (s->device) vkDestroyDevice(s->device, NULL);
   s->gpu = VK_NULL_HANDLE;
   s->device = VK_NULL_HANDLE;
@@ -265,6 +270,13 @@ static size_t storage_bytes(const struct recording *p, uint32_t i) {
   return 4 * (size_t)p->words[i];
 }
 
+// The queue is idle and every host binding is refreshed before submission.
+// Exclude split reductions with private partials and padded rows.
+static int same_storage(const struct recording *a, const struct recording *b) {
+  return !a->chunk && !b->chunk && a->count == b->count &&
+         !memcmp(a->words, b->words, sizeof(a->words));
+}
+
 static int record(struct gpu_session *s) {
   struct recording *p = &s->last;
   VkDevice device = s->device;
@@ -302,7 +314,15 @@ static int record(struct gpu_session *s) {
   };
   VkDescriptorSet sets[2];
   SETUP(vkAllocateDescriptorSets(device, &ai, sets));
+  struct recording *other = &s->previous;
+  s->shared = same_storage(p, other);
   for (uint32_t i = 0; i < count + (p->chunk != 0); ++i) {
+    if (s->shared) {
+      p->buffers[i] = other->buffers[i];
+      p->memory[i] = other->memory[i];
+      p->mapped[i] = other->mapped[i];
+      continue;
+    }
     size_t bytes = storage_bytes(p, i);
     result = buffer(s->gpu, device, &p->buffers[i], &p->memory[i], bytes,
                     &p->mapped[i]);
@@ -401,7 +421,7 @@ static uint64_t payload(const struct recording *p) {
 
 static int fits(const struct recording *a, const struct recording *b) {
   return a->length + b->length <= 4 * 1024 * 1024 &&
-         payload(a) + payload(b) <= 16 * 1024 * 1024;
+         payload(a) + (same_storage(a, b) ? 0 : payload(b)) <= 16 * 1024 * 1024;
 }
 
 static int prepare(struct gpu_session *s, const struct recording *key,
@@ -415,11 +435,11 @@ static int prepare(struct gpu_session *s, const struct recording *key,
     return 0;
   }
 
-  discard(s->device, other);
+  discard(s, other);
   if (fits(p, key)) {
     *other = *p;
   } else {
-    discard(s->device, p);
+    discard(s, p);
   }
   for (;;) {
     *p = *key;
@@ -430,11 +450,11 @@ static int prepare(struct gpu_session *s, const struct recording *key,
       result = record(s);
       if (!result) return 0;
     }
-    discard(s->device, p);
+    discard(s, p);
     if (result > 0 || !other->shader) return 1;
     // No command was submitted. Release the one remaining recording
     // before trying again with the original single-recording footprint.
-    discard(s->device, other);
+    discard(s, other);
   }
 }
 

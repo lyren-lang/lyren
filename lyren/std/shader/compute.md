@@ -218,6 +218,7 @@ unsigned on its own line. Malformed input returns 2, device errors return 1.
 
 The host takes the first Vulkan device and requires host-visible coherent
 storage buffers. It supports little-endian hosts, at most 1,048,576 elements
-and 4 MiB of shader code. It allocates separate host and device storage for
-each binding, up to four arrays, and releases them on successful completion.
-It is a single-launch example. Pipeline caching and automatic offload are open.
+and 4 MiB of shader code. It maps one buffer per binding, up to four
+arrays, and reads ordinary results directly from those mappings. A single
+launch releases them on successful completion. For reuse across calls see
+[GPU sessions](teams.md#alternating-kernels).
