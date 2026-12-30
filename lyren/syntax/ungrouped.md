@@ -93,7 +93,7 @@ and 24 tell of something else, half of them at the `;` behind an update.
 
 [ungrouped.txt](../../tests/compiler/syntax/ungrouped.txt) holds the cases.
 
-## Clauses behind a match or a loop
+## Clauses behind a match
 
 A `match` without parentheses takes each bar on the lines below it. So the next clause of
 a function is one more arm if the clause above it is such a `match`:
