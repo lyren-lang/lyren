@@ -348,6 +348,14 @@ For `team`, the [workgroup model](../../tests/compiler/coda/graph/team.lyr)
 executes 64 integer lanes at a time on the generated dispatch. It checks
 barrier agreement, conflicting shared accesses between barriers, bounds,
 unique output ownership and values against independent formulas.
+
+For [one lane per row](teams.md#short-rows), use `team sum n r` or
+`team scan n r` with literal decimal counts. For example, `team scan 17 1024`
+expects 1,024 lanes in a single dispatch row, 17,408 input words and
+a prefix for each word. The [reader](../../tests/compiler/coda/graph/verify.lyr)
+takes both counts from the answer independently of the request and shader.
+Other team cases take a single selector byte. Trailing text fails the case.
+
 The 257 × 33 × 259 [dense product](teams.md#dense-integer-products)
 runs the last two rows of workgroups to stay within the model's budget.
 Every cell in rows 240 through 256 must have one writer. Earlier rows

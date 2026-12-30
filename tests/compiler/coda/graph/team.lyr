@@ -40,20 +40,32 @@ let main : u32 -> u32 :=
   | _ -> (
     let b    := alloc (writes + binding_bytes);
     let test := read 0;
-    let end  := copy b 0;
-    let _    := check (get4 (b, 0)  = 844121932);
-    let _    := check (get4 (b, 64) = 119734787);
-    let _    := check (get4 (b, 76) < 1025);
-    let _    := check (get4 (b, 12) = 1);
-    let _    := check (get4 (b, 20) = 1);
-    let _    := setup b test;
-    let _    := index b 84 end 0 0;
+    // Explicit lane cases start with an operation, a width and a
+    // little-endian row count. All other selectors are one byte.
+    let (n, rows) := match test with
+      | _ when test < 3 -> (
+        let width := read 0;
+        let low   := read 0;
+        (width, low + 256 * read 0)
+      )
+      | _               -> (0, 0);
+    let end := copy b 0;
+    let _   := check (get4 (b, 0)  = 844121932);
+    let _   := check (get4 (b, 64) = 119734787);
+    let _   := check (get4 (b, 76) < 1025);
+    let _   := check (get4 (b, 12) = 1);
+    let _   := check (get4 (b, 20) = 1);
+    let _   := match test with
+      | 1 -> shape b rows 1 (n * rows) 0 rows
+      | 2 -> shape b rows 1 (n * rows) 0 (n * rows)
+      | _ -> setup b test;
+    let _ := index b 84 end 0 0;
     // Run the last two tile rows for the dense product within the test budget.
     let y := match test with
       | 59 -> 15
       | _  -> 0;
     let _ := groups b 0 y;
-    results b test (get4 (b, 16) - 1) 0
+    results b test n (get4 (b, 16) - 1) 0
   )
 
 let check : bool -> u32 :=
@@ -70,10 +82,9 @@ let copy : bytes -> u32 -> u32 :=
 // Shape, input counts and output count are independent expectations.
 let setup : bytes -> u32 -> u32 :=
   | b test -> match test with
-    | 96 -> shape b 1025 1  24600 0    24600 // ` one partial scan group
-    | 59 -> shape b 1088 17 8481  8547 66563 // ; odd corner at depth 33
-    | 43 -> shape b 64   1  8513  0    1 // + one word in the sixth stripe
-    | 45 -> shape b 64   1  8577  0    1 // - keep seven stripes in the loop
+    | 59 -> shape b 1088 17 8481 8547 66563 // ; odd corner at depth 33
+    | 43 -> shape b 64   1  8513 0    1 // + one word in the sixth stripe
+    | 45 -> shape b 64   1  8577 0    1 // - keep seven stripes in the loop
     | 72 -> (let _ := put4 (b, stride, 16); shape b 64 2 258 0 2) // H width 4
     | 85 -> (let _ := put4 (b, stride, 2);  shape b 64 2 258 0 2)  // U width 32
     | 80 -> (let _ := put4 (b, stride, 1);  shape b 64 2 14  0 2)   // P width 64
@@ -134,10 +145,6 @@ let setup : bytes -> u32 -> u32 :=
       | 106 -> shape b 64  2  16514 8257  2 // j one full round and a term
       | 107 -> shape b 192 2  16386 24579 6 // k one last term
       | 108 -> shape b 64  3  8703  26109 3 // l one missing term
-      | 109 -> shape b 64  1  64    0     64 // m one word per row
-      | 110 -> shape b 65  1  1040  0     65 // n sum with one last row
-      | 111 -> shape b 129 1  1935  0     1935 // o scans with one last row
-      | 112 -> shape b 64  1  1024  0     1024 // p full row scans
       | 113 -> shape b 64  64 1088  0     64 // q wider rows use the tree
       | 114 -> shape b 64  63 1008  0     1008 // r fewer rows use the tree
       | 115 -> wide_scan b 8224 // s one final lane
@@ -146,12 +153,7 @@ let setup : bytes -> u32 -> u32 :=
       | 118 -> shape b 64  1   8193  0 1 // v add the index
       | 119 -> shape b 256 1   16385 0 16385 // w nine chunks in four groups
       | 120 -> shape b 128 2   32768 0 32768 // x two independent rows
-      | 35  -> shape b 512 1   12288 0 512 // # full groups
-      | 36  -> shape b 513 1   8721  0 513 // $ one last row
       | 38  -> shape b 64  511 8687  0 511 // & fewer rows use the tree
-      | 40  -> shape b 512 1   12800 0 512 // ( three batches and one last term
-      | 39  -> shape b 512 1   32768 0 512 // ' eight full batches
-      | 34  -> shape b 513 1   15903 0 513 // " seven final terms and one last row
       | 121 -> shape b 64  1   1     0 1 // y a single count before the loop
       | 122 -> shape b 64  1   1     0 1 // z one count in the last stripe
       | _   -> (
@@ -211,8 +213,8 @@ let fill : bytes -> u32 -> u32 -> u32 -> u32 :=
       fill b base (i + 1) n
     )
 
-let results : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b test k i -> match i with
+let results : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b test n k i -> match i with
     | _ when i = get4 (b, 32 + 4 * k) -> 0
     | _ -> (
       let offset := binding_bytes * k + 4 * i;
@@ -221,13 +223,15 @@ let results : bytes -> u32 -> u32 -> u32 -> u32 :=
         | 59 when i < 240 * 259 -> check (count = 0)
         | _ -> (
           let _ := check (count = 1);
-          check (get4 (b, bindings + offset) = expected test i)
+          check (get4 (b, bindings + offset) = expected test n i)
         );
-      results b test k (i + 1)
+      results b test n k (i + 1)
     )
 
-let expected : u32 -> u32 -> u32 :=
-  | test i -> match test with
+let expected : u32 -> u32 -> u32 -> u32 :=
+  | test width i -> match test with
+    | 1  -> prefix width (width * (i + 1) - 1)
+    | 2  -> prefix width i
     | 43 -> 8513 * 8513
     | 45 -> 8577 * 8577
     | 72 -> 8385 + 16641 * i
@@ -293,25 +297,15 @@ let expected : u32 -> u32 -> u32 :=
       | 106 -> dot i 0 8257 1 0 0
       | 107 -> dot (i / 3) (i % 3) 8193 3 0 0
       | 108 -> dot 0 i 8703 3 0 0
-      | 109 -> i + 1
-      | 110 -> prefix 16 (16 * i + 15)
-      | 111 -> prefix 15 i
-      | 112 -> prefix 16 i
       | 113 -> prefix 17 (17 * i + 16)
       | 114 -> prefix 16    i
-      | 96  -> prefix 24    i
       | 115 -> prefix 8224  i
       | 116 -> prefix 12305 i
       | 117 -> dot 0 0 8192 1 0 0
       | 118 -> 8193 * 8193
       | 119 -> prefix 16385 i
       | 120 -> prefix 16384 i
-      | 35  -> prefix 24 (24 * i + 23)
-      | 36  -> prefix 17 (17 * i + 16)
       | 38  -> prefix 17 (17 * i + 16)
-      | 40  -> prefix 25 (25 * i + 24)
-      | 39  -> prefix 64 (64 * i + 63)
-      | 34  -> prefix 31 (31 * i + 30)
       | 121 -> sixth 8193 1
       | 122 -> sixth 8641 1
       | _   -> (
