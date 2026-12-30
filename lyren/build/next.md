@@ -96,6 +96,16 @@ Pruning and limits ([cli/joined.lyr](../cli/joined.lyr), [cli/named.lyr](../cli/
   Multi-file units still over limit fall back to [separate module processing](../cli/separate.lyr).
 - Whole-unit cap: `3,000,000` bytes and `300` imported modules (exit `1`, no location).
 
+For separate compilation each module contributes an interface to
+`next_split`. Only a module with callable exports or the entry point
+contributes an object to `coda_link` after excluding standard modules.
+Both batches use a four-byte little-endian length and the bytes of each
+record in order. The driver [copies the frames](../cli/separate.lyr)
+once from the [record store](native/records.lyr). After the interface
+batch is complete, the same handle slots hold the objects in link order.
+The [separate compilation test](tests/separate_compile.lyr) places
+large interface-only modules on either side of a mutually recursive pair.
+
 ### Missing imports
 
 Every used core word requires an import; `lyr fix [--write|--check] [--dependent] FILE`
