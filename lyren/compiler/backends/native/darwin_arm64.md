@@ -356,7 +356,10 @@ run the resulting backend on the same B0. Compare the two objects with
 
 Append [darwin_frame_cases.lyr](darwin_frame_cases.lyr) to
 [the ordered core sources](../../../bootstrap/c0/core/) with a blank line
-between files. Compile the joined source with the native compiler above.
+between files. To reproduce suite 65, first compact the core files with
+[core_code](../../../../tests/compiler/core.lyr), then join the fixture
+and compile with the ordinary source limit of 122879 bytes. A wide build
+alone can miss a source overflow here.
 Lower and link the resulting B0 as a generator. Feed the generator one
 ASCII selector, lower and link its stdout, then check the program's
 stdout and exit status separately.
