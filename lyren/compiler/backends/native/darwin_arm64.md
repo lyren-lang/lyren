@@ -151,12 +151,15 @@ segment clears both facts.
 
 Helper 63 compares the unsigned index with its length. Word helpers 64
 and 65 with memory below 16 MiB compute the last byte in 64 bits before
-comparing it to the memory length. These comparisons all pass on LO.
+comparing it to the memory length. Byte loads and stores also
+use LO for address checks in memories below 16 MiB. Value checks
+against 256 and combined checks pass on LO for all memory sizes.
 The first skips a local `br x26` on success. Later checks in range use
 `b.hs` to that trap on failure. The word at byte 2568 holds its offset
 until the cache is cleared. Layout counts the segment header after the
 body and emission writes it first. Distances between checks in the
 same body agree in both passes. Header traps use a separate slot.
+TST for large power-of-two memories keeps its own EQ branch.
 
 For a frame increment, the offset and the amount each fit in 16 bits.
 Their sum is at most 131070. `tbz w13,#16` skips the trap exactly when

@@ -523,21 +523,22 @@ let shift_product : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
       | _                -> gen (t, 1394637824 - n * 66560 + src * 32 + dst)
   )
 
-// cmp w,#(256*mib),lsl #12 / b.lo +8 / br x26 keeps addresses in memory. In one of 2^n
-// bytes this is tst w,#(all bits from n on) / b.eq +8 / br x26.
-let gen_address : bytes -> u32 -> u32 :=
-  | t r -> (
-    let n      := memory t;
-    let passes := match n < 16 with
-      | true  -> gen (t, 1900019743 + 262144 * n + r * 32) + gen (t, 1409286211)
-      | false -> gen (t, 1914731551 - 66560 * n + r * 32) + gen (t, 1409286208);
-    passes + gen (t, 3592356672)
+// Small memories use CMP and can share a trap on HS. At 16 MiB
+// and above the power-of-two TST still skips a local trap on EQ.
+let gen_address : bytes -> u32 -> u32 -> u32 :=
+  | t r pos -> (
+    let n := memory t;
+    match n < 16 with
+      | true  -> gen (t, 1900019743 + 262144 * n + r * 32)
+        + segment_trap t 2568 (pos + 4) 3
+      | false -> gen (t, 1914731551 - 66560 * n + r * 32)
+        + gen_trap_unless t 1409286208
   )
 
 // A 12-bit byte offset fits even the smallest memory. Otherwise materialize
 // the address and check it before using the register offset form.
-let byte_access : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | t q reg immediate indexed -> (
+let byte_access : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | t q reg immediate indexed pos -> (
     let offset := match get (t, 2576 + q) with
       | 2 -> constant_at t q
       | _ -> 4096;
@@ -546,23 +547,23 @@ let byte_access : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | false -> (
         let a     := into_reg t q;
         let r     := q % 9;
-        let check := gen_address t r;
+        let check := gen_address t r (pos + a);
         a + check + gen (t, indexed + r * 65536 + 608 + reg)
       )
   )
 
-let cache_load : bytes -> u32 :=
-  | t -> (
+let cache_load : bytes -> u32 -> u32 :=
+  | t pos -> (
     let loads := ensure t 1;
     let q     := get (t, 2562) - 1;
-    let load  := byte_access t q (q % 9) 960495616 945842176;
+    let load  := byte_access t q (q % 9) 960495616 945842176 (pos + loads);
     let _     := put (t, 2576 + q, 1);
     loads + load
   )
 
-// Only a known byte can skip cmp w,#256 / b.lo +8 / br x26.
-let cache_store : bytes -> u32 :=
-  | t -> (
+// Only a known byte can skip the value check against 256.
+let cache_store : bytes -> u32 -> u32 :=
+  | t pos -> (
     let loads := ensure t 2;
     let q     := get (t, 2562) - 2;
     let _     := put (t, 2562, q);
@@ -575,11 +576,15 @@ let cache_store : bytes -> u32 :=
     let v := match known with
       | 0 -> 0
       | _ -> into_reg t (q + 1);
+    let at    := pos + loads + v;
     let store := match known < 256 with
-      | true  -> byte_access t q rv 956301312 941647872
+      | true  -> byte_access t q rv 956301312 941647872 at
       | false -> match get (t, 2576 + q) with
-        | 1 -> checked_byte t (q % 9) rv
-        | _ -> check_byte t rv + byte_access t q rv 956301312 941647872;
+        | 1 -> checked_byte t (q % 9) rv at
+        | _ -> (
+          let check := check_byte t rv at;
+          check + byte_access t q rv 956301312 941647872 (at + check)
+        );
     let _ := put (t, 2564, 0);
     loads + v + store
   )
@@ -655,6 +660,4 @@ let cache_plain : bytes -> bytes -> u32 -> u32 -> u32 :=
     | 53 -> last_byte t
     | 54 -> duplicate_test t (load_word image (p + 6))
     | 55 -> accumulate t (get (image, p + 5))
-    | 56 -> cache_load  t
-    | 57 -> cache_store t
     | _  -> cache_binary t id
