@@ -58,14 +58,14 @@ groups. Malformed reports and tool failures still fail the task.
 A rule can [import](../build/packages.md#one-file) from the members of the
 workspace. [tabs.lyr](../build/tests/rules/tabs.lyr) reports every TAB byte. One
 that is not for all files looks at the path first, as the three rules of this
-repository do: the [line rule](../../.x/lint/lines.lyr) reports L7, the
+repository do: the [line rule](../../.x/lint/core/lines.lyr) reports L7, the
 [width rule](../../.x/lint/code_width.lyr) L8 and the
 [order rule](../../.x/lint/order.lyr) L9. The tasks `lint_file_length`,
 `lint_code_width` and `lint_file_order` run under `lyr run check`. Try a rule
 on one file like this:
 
 ~~~console
-{ printf 'notes.md\0'; cat notes.md; } | lyr exec .x/lint/lines.lyr
+{ printf 'notes.md\0'; cat notes.md; } | lyr exec --native .x/lint/core/lines.lyr
 ~~~
 
 ## Trust and limits
@@ -197,7 +197,7 @@ A repository adds its own checks as [lint rules](#repository-lint-rules).
 ### File length in this repository
 
 The built-in linter sets no line limit. In this repository
-[`lint_file_length`](../../.x/lint/lines.lyr) counts each LF as the end
+[`lint_file_length`](../../.x/lint/core/lines.lyr) counts each LF as the end
 of one line, including in CRLF. Blank lines, comments and a final nonempty
 suffix without LF count. An empty file has zero lines.
 

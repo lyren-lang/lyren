@@ -1,0 +1,120 @@
+// L7 consumes path, NUL, contents, NUL. A read may split either field.
+// Keep the name window and the unfinished line count between chunks.
+let env.core.(
+  array.(slice, vec),
+  bool.(true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u8, u32),
+  result.(err, ok),
+  text.(str),
+)
+let env.length.(archive_step, exempt_name, roll_name)
+let env.std.(host.(exit, failure, read_input_into, success, write_output), vec)
+
+let desk := arena 262144
+
+let main : () -> exit / alloc, fail oom, io, state, diverge :=
+  | () -> (
+    let input := mut (vec.empty_in desk ());
+    let tail  := mut [u8 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    files input (mut tail[0..16]) (name (0, 0))
+  )
+
+let progress := (
+  | name (u32, u32)
+  | body (u32, u32)
+  | exempt
+  | blocked
+  | done
+  | failed
+)
+
+let files :
+  mut (vec u8) -> mut (slice u8) -> progress ->
+    exit / alloc, fail oom, io, state, diverge :=
+  | _ _ failed -> failure 1
+  | _ _ done   -> success
+  | input tail part -> match read_input_into 65536 input with
+    | err _ -> failure 1
+    | ok 0  -> finish part
+    | ok _  -> (
+      let next := scan (vec.view input) 0 tail part;
+      vec.truncate 0 input;
+      files input tail next
+    )
+
+// EOF acts as a terminator, even for a final file without a NUL.
+let finish : progress -> exit / io :=
+  | name (0, 0) -> success
+  | part -> match answer part with
+    | failed -> failure 1
+    | _      -> success
+
+let scan :
+  ref (slice u8) -> u32 -> mut (slice u8) -> progress -> progress / io, state :=
+  | _ _ _ failed -> failed
+  | _ _ _ done   -> done
+  | b i tail part when i < slice.len b -> (
+    let next := match part with
+      | name (cursor, n) -> read_name tail cursor n b[i]
+      | _                -> read_body part b[i];
+    scan b (i + 1) tail next
+  )
+  | _ _ _ part -> part
+
+let archive := "lyren/.x/book/language-design.html"
+
+let read_name : mut (slice u8) -> u32 -> u32 -> u8 -> progress / state :=
+  | _ 0 0 0 -> done
+  | tail cursor n 0 -> (
+    match exempt_name tail n with
+      | true -> exempt
+      | _ when cursor = slice.len (str.bytes archive) -> exempt
+      | _                                             -> body (0, 0)
+  )
+  | tail cursor n x -> (
+    let next := archive_step (str.bytes archive) cursor (u32 x);
+    match x with
+      | 47 -> name (next, 0)
+      | _  -> name (next, add_byte tail n x)
+  )
+
+let add_byte : mut (slice u8) -> u32 -> u8 -> u32 / state :=
+  | tail n x -> (
+    let slot := match n with
+      | _ when n = slice.len tail -> roll_name tail
+      | _                         -> n;
+    match slot with
+      | _ when slot < slice.len tail -> (
+        tail[slot] := x;
+        slot + 1
+      )
+      | _                            -> 0
+  )
+
+// Each LF completes one line. The suffix counts only when nonempty.
+// Stop counting once an error is certain, but finish reading the file.
+let read_body : progress -> u8 -> progress / io :=
+  | part 0              -> answer part
+  | (body (1000, _)) _  -> blocked
+  | (body (n,    _)) 10 -> body (n + 1, 0)
+  | (body (n,    _)) _  -> body (n, 1)
+  | part _              -> part
+
+let answer : progress -> progress / io :=
+  | blocked -> send error
+  | (body (n, more)) when 666 < n + more -> send warning
+  | _                                    -> send "\u{0}"
+
+let warning :=
+  "?L7@667:1 File exceeds 666 physical lines\tSplit the file by responsibility. Blank lines and comments count.\n\u{0}"
+
+let error :=
+  "!L7@1001:1 File exceeds 1000 physical lines\tSplit the file by responsibility. Blank lines and comments count.\n\u{0}"
+
+let send : str -> progress / io :=
+  | text -> match write_output (str.bytes text) with
+    | ok _  -> name (0, 0)
+    | err _ -> failed

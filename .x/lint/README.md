@@ -14,26 +14,28 @@ l9_warn0() { l9_warn "$1" "$2"; printf '\0'; }
 
 ## Standalone line rule (`L7`)
 
-[The path matcher](core/length.lyr) runs in the full dialect. The S0 entry
-point supplies the byte stream and a reusable name buffer. Copy the
-module and [its configuration](core/.config.lyr) with the rule. Check the
-shortened name and a failed archive match in both modes:
+The [workspace rule](core/lines.lyr) reads up to 65,536 bytes at once
+in Full. It keeps the end of the file name, the archive match and the
+unfinished line count across reads. Copy the [path matcher](core/length.lyr)
+and [configuration](core/.config.lyr) beside it. The [S0 filter](lines.lyr)
+remains a separate reference for the [C0 boundary tests](../../tests/compiler/tooling/lines.lyr).
+Check the shortened name and a failed archive match in both modes:
 
 ```bash
 "$lyr" exec --interpret .x/lint/core/check_length.lyr
 "$lyr" exec --native .x/lint/core/check_length.lyr
 ```
 
-[lines.lyr](lines.lyr) compares the exempt archive name on the fly (previously stopped after 28,792 files) and shares message literals (previously stopped after 7,251 reports). The exact archive path, README.md and the [listed extensions](../../lyren/lint/README.md#file-length-in-this-repository) are exempt. At 667 lines the rule emits `?L7` and at 1,001 it emits only `!L7`.
+[The rule](core/lines.lyr) compares the exempt archive name on the fly (previously stopped after 28,792 files) and shares message literals (previously stopped after 7,251 reports). The exact archive path, README.md and the [listed extensions](../../lyren/lint/README.md#file-length-in-this-repository) are exempt. At 667 lines the rule emits `?L7` and at 1,001 it emits only `!L7`.
 
 ```bash
 book=lyren/.x/book/language-design.html
 printf -v breaks '\n%.0s' {1..666}
 { printf 'x\0\0%.0s' {1..140000}
   for path in "${book}5" "$book" "${book%l}" "$book"; do printf '%s\0%sx\0' "$path" "$breaks"; done
-} | "$lyr" exec .x/lint/lines.lyr | cmp - <(printf '\0%.0s' {1..140000}; l7_warn0; printf '\0'; l7_warn0; printf '\0')
+} | "$lyr" exec --native .x/lint/core/lines.lyr | cmp - <(printf '\0%.0s' {1..140000}; l7_warn0; printf '\0'; l7_warn0; printf '\0')
 
-for i in {1..12000}; do printf 'x\0%sx\0' "$breaks"; done | "$lyr" exec .x/lint/lines.lyr \
+for i in {1..12000}; do printf 'x\0%sx\0' "$breaks"; done | "$lyr" exec --native .x/lint/core/lines.lyr \
   | cmp - <(for i in {1..12000}; do l7_warn0; done)
 ```
 
