@@ -53,6 +53,12 @@ and `instance_of` in the evaluator computes the value at that type. So the quoti
 rounded once, to the format of the use. In a function whose calls
 [choose the width](awaited.md#a-number-that-the-calls-fix), that is the format of the call.
 
+For a single decimal literal the [generator](../generate/integers.lyr) reads the
+same width at each use, including the width of a function input. It emits both
+words of an `f64` before another use can change the width. Rounding an `f32`
+directly from the decimal avoids a second rounding through `f64`. See
+[INF.NAME.638–641](../.x/tests/inference/names/widths.lyr).
+
 A declaration with a signature, one with a name in its value and one of whole numerals alone
 keep the one type that they had before.
 
