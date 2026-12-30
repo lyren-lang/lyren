@@ -11,7 +11,11 @@ let env.package.graph.words
 
 let env.package.graph.code
 
+let env.package.graph.flow
+
 let env.package.machine.constants
+
+let env.package.machine.jumps
 
 let env.package.machine.lasts
 
@@ -26,6 +30,8 @@ let env.package.arch.encoder
 let env.package.arch.branches
 
 let env.package.arch.decide
+
+let env.package.arch.debts
 
 let env.package.arch.quotients
 
@@ -253,8 +259,8 @@ let with_number : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         encoder.shl_number b type bank.other x n to
           |> encoder.operation b words.sub type d bank.other x
       | forms.plus_shift   n -> encoder.add_scaled b type d x x n to
-      | forms.minus_shift  n -> encoder.logical_scaled b words.sub type d x  x n to
-      | forms.neg_shift    n -> encoder.logical_scaled b words.sub type d 31 x n to
+      | forms.minus_shift  n -> encoder.logical_scaled b words.sub type d x x n to
+      | forms.neg_shift    n -> negate b at (type % 2) d x n to
       | forms.left         n -> encoder.shl_number   b type d x n to
       | forms.right        n -> encoder.shr_u_number b type d x n to
       | forms.signed_right n -> encoder.shr_s_number b type d x n to
@@ -268,6 +274,72 @@ let with_number : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | forms.remain_by c    -> quotients.remain b c d x to
       | forms.joins     n    ->
         encoder.join_pattern b (operation b at) type d x n to
+  )
+
+// CSNEG keeps x on the old taken edge and negates it on fallthrough.
+// Both paths then use the arm's move to the join, if there is one.
+let negate : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at type d x n to -> match n with
+    | 0 when detach_branch b at type to ->
+      branches.negate_unless b type d x (cells.load4 b (to - 4) % 16) (to - 4)
+    | _ when 64 < n -> encoder.shift_right b words.sub type d 31 x (n - 64) to
+    | _             -> encoder.logical_scaled b words.sub type d 31 x n to
+
+let differs : u32 -> u32 -> bool :=
+  | x y -> 0 < x - y
+
+// The arm contains only a zero literal and its subtraction, and
+// passes the result to the same register as the direct edge. No reload,
+// move or other instruction may separate the branch from this subtraction.
+let detach_branch : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at type to -> (
+    let n    := cells.load b places.at_block;
+    let last := flow.ending      b n;
+    let list := flow.start       b n;
+    let v    := flow.first_value b n;
+    match true with
+      | _ when to < places.other_code + 4         -> false
+      | _ when differs (jumps.block_place b n) to -> false
+      | _ when differs (cells.load b list) 0      -> false
+      | _ when differs (cells.load b (list + 2)) (256 * type) -> false
+      | _ when differs (list + 8 + 4 * type) at               -> false
+      | _ when differs (cells.load b at) (2 + 256 * type)     -> false
+      | _ when differs (cells.load b (at + 2)) v              -> false
+      | _ when differs (at + 6) last               -> false
+      | _ when differs (code.operation b last) 23  -> false
+      | _ when differs (cells.load b (last + 4)) 1 -> false
+      | _ when differs (cells.load b (last + 6)) (v + 1) -> false
+      | _ when bank.last_kept < tables.spot b (v + 1)    -> false
+      | _ when debts.single_arm b n ->
+        skips_arm b n (cells.load b (last + 2)) (cells.load b (at + 4)) (to - 4)
+      | _                           -> false
+  )
+
+// Restrict the test to B.GE or B.LT. The extra dispatch test that
+// heads.following_test can bypass is an equality comparison.
+let skips_arm : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b n join value branch -> (
+    let w    := cells.load4 b branch;
+    let last := flow.ending b (flow.parent b n);
+    let spot := tables.spot b value;
+    match true with
+      | _ when differs (w / 16777216) 84           -> false
+      | _ when differs (w % 32 / 2) 5              -> false
+      | _ when differs (code.operation b last) 24  -> false
+      | _ when differs (cells.load b (last + 4)) 1 -> false
+      | _ when differs (tables.spot b (flow.first_value b join)) spot -> false
+      | _ when bank.last_kept < spot -> false
+      | _ -> (
+        let first  := last + 10;
+        let second := code.after_edge b first;
+        let direct := match cells.load b first = n with
+          | true  -> second
+          | false -> first;
+        match true with
+          | _ when differs (cells.load b direct) join        -> false
+          | _ when differs (cells.load b (direct + 4)) value -> false
+          | _ -> jumps.detach b join branch
+      )
   )
 
 // The condition that says yes after a comparison.

@@ -189,3 +189,34 @@ The other six objects and the disjoint-set object were byte-identical.
 Across nine graph input families the two builds of that same object
 differed by up to 4.8% in median time. Treat small timing differences
 with caution. Branch frequencies and core placement were uncontrolled.
+
+## Conditional negation
+
+Repeat the [short path replay](#short-paths-in-loops) on the M4 Max
+from `a18d6c3e31` with and without [AArch64 conditional negation](../../coda/arch/aarch64/README.md#operations).
+The optimized wire modules agree byte for byte. Four signed branches
+in Bounce become `cneg`, and its object shrinks from 6,240 to 6,196 bytes.
+Here are the medians in milliseconds over ten rounds and the changes in
+the medians of three separate counter runs.
+
+| Program | Before | After | Instructions | Cycles |
+| --- | ---: | ---: | ---: | ---: |
+| Bounce | 15.07 | 14.51 | −1.14% | −4.66% |
+| Sieve | 19.81 | 20.10 | +0.00% | +0.22% |
+| Storage | 63.18 | 64.28 | +0.00% | +0.95% |
+| All twelve | 259.33 | 260.71 | −0.06% | +0.01% |
+
+In 36 further rounds alternate the order of the two builds and a copy
+of the original. The median paired changes (middle half of the pairs)
+were −2.74% (−4.09 to −2.02%) for Bounce, −0.73% (−1.79 to +0.30%) for
+Sieve and +1.91% (+0.85 to +3.43%) for Storage. The total changed by
++0.24% (−0.11 to +0.43%). The identical copy gave +0.03% for the total.
+
+To check placement, precede each object at link time with a four-byte
+aligned text section of zero through seven AArch64 NOPs. Verify the start
+addresses with `llvm-objdump -d`. Shuffle program and offset each round,
+alternate build order and use 14 pairs per position after one warm pair.
+Bounce improved at all eight positions (median of 112 pairs −3.92%).
+Storage ranged from −0.91% to +3.83% (pooled median +1.03%). Its only
+new `neg` is in the error path. The allocation size loop immediately
+after it moved four bytes earlier. Check that loop separately.

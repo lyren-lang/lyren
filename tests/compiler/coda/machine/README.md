@@ -158,6 +158,14 @@ bitwise use and an immediate add. `minus` folds a shift by 33. The
 - [filtered.coda](../graph/modules/filtered.coda) sums the odd numbers below
   six. Using the old successor after moving the zero path skips all three
   additions and gives 0 instead of 9.
+- [negation.coda](../graph/modules/negation.coda) checks both polarities of
+  a signed branch over `0 - x` and both widths. Reversing the condition
+  leaves −17 negative. A narrow negation discards the high half of
+  −(2³² + 13). Losing the older branch to the join leaves `another`
+  looping. Repeating the header of `repeated` with the subtraction gone
+  keeps 21 on the second visit instead of returning 22. The other
+  [runs](../graph/rewrites.txt) cover a second entry, a live input,
+  signed minima and a nonzero literal with a zero low half.
 - [switch_bounds.coda](../graph/modules/switch_bounds.coda): comparison meets [bounds](../../../../coda/machine/README.md#where-values-live) and moves past sum (`1, 4` -> `5`; `sum_keeps_number` reads value 4 -> `1`).
 - `words_refused` ([lower.lyr](../../../../coda/arch/aarch64/lower.lyr)) & `carried_upper` ([bits_words.coda](../graph/modules/bits_words.coda)): verify [float-bit search](../../../../coda/machine/README.md#words-that-are-bits-of-floats) (`pick -1` -> `11` in [calls.coda](../graph/modules/calls.coda); single float input `upper`).
 - [reloads.coda](../graph/modules/reloads.coda): [steps.lyr](../../../../coda/arch/aarch64/steps.lyr) skips redundant store-reload (`chain` `x16`, `rotate` 12 words/`x17`; `reload_after_other_code`, `reload_of_another_slot`).

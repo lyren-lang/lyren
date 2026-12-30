@@ -30,6 +30,22 @@ On [macOS](../../system/README.md#macos) this backend emits AArch64 [object file
   extract the sign bit. Check the condition after exchanging operands,
   so `0 <s x` keeps its comparison. A branch that uses flags still goes
   through the branch selector in [operations.lyr](operations.lyr).
+- **Conditional negation**. For `0 - x`, `sub` reads the zero register
+  and can include a left or logical right shift of x.
+  If a signed branch skips just this subtraction, [operations.lyr](operations.lyr)
+  can put `csneg d, x, x, cc` in its place. It keeps x when the old branch
+  would have gone to the join. Otherwise it negates x at its original width,
+  including wraparound at the signed minimum. Both paths finish with the
+  same move to the join, if needed.
+
+  The direct edge must pass x in the join register. The other arm has
+  no inputs, reloads or effects and passes just the result. In unmetered
+  code [debts.lyr](debts.lyr) counts incoming edges on the first candidate.
+  Reject a shared arm or a test that a [back edge](../../machine/heads.lyr)
+  could repeat. Only `b.ge` and `b.lt` qualify, so the second equality
+  test of a repeated dispatch cannot skip the new instruction.
+  [jumps.lyr](../../machine/jumps.lyr) checks the branch is still waiting
+  for this join and restores the previous link before replacement.
 - **Unsigned intervals**. For `(x - y) × (y <u x)` in either product order, [scales.lyr](scales.lyr) uses `subs` and `csel` to keep the difference only when x is above y. Both i32 operations must read the same registers in reverse order and have only the product as a reader in the block.
 - **Issue [#3829](https://github.com/ubugeeei-prod/lyren/issues/3829) check:** Building `lyr build --dialect full .x/bench/awfy/bounce.lyr --out .work/bounce` after `./x boot` shows direct comparisons with `500` and `0` in `otool -tvV .work/bounce`. On an M2 Max vs `ac8e465f8` (9 alternating pairs after warm-up via `/usr/bin/time -l`), median retired instructions dropped from 755.54 M to 644.11 M (both printed `Bounce 1500`).
 
