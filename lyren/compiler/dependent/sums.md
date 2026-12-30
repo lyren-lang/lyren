@@ -343,9 +343,10 @@ let into :
   method. See the [example](../examples/dependent/quotient.lyr) and the
   [rule](../../.x/spec/12-kernel.md#sums-with-paths). Families with an
   index still have no path constructors.
-- **Implementation.** [higher.lyr](higher.lyr) has the rules, and
-  [PRF.HIGHER](../../.x/tests/evidence/sums/higher.lyr) and
-  [PRF.SQUARE](../../.x/tests/evidence/sums/squares.lyr) the cases.
+- **Implementation.** [higher.lyr](higher.lyr) skips all parameters, including
+  [levels](../../.x/tests/evidence/sums/levels.lyr), to recognize a
+  [path](../../.x/tests/evidence/sums/higher.lyr) or a
+  [square](../../.x/tests/evidence/sums/squares.lyr) by the constructor's result.
 
 ### Set quotients
 

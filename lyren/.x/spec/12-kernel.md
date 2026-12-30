@@ -135,6 +135,10 @@ Mutually dependent sums form one group (same parameters, families declared befor
 
 ## Sums with paths
 
+The rules for paths and squares apply at every level. A level parameter
+does not change how a box computes or whether induction needs the motive
+at run time. See [the cases with level parameters](../tests/evidence/sums/levels.lyr).
+
 Stage contract ([`sums.md#sums-with-paths`](../../compiler/dependent/sums.md#sums-with-paths)): alternatives may end in `l = r` over `t a`:
 
 ```text
