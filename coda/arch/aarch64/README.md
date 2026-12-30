@@ -199,6 +199,11 @@ part differs from a power of two by one. Account for the carry from
 term vanishes modulo 2⁶⁴. Use `neg.2d` on the shifted input. For −1
 use `neg.2d` directly since incrementing that factor wraps to zero.
 
+If both low words of a vector literal are zero, its high words can
+differ. Reverse the words within each doubleword of the other input
+with `rev64.4s`. Multiplying the resulting pair `(b, a)` by `(0, d)`
+with `mul.4s` gives exactly `(0, a*d)` modulo 2⁶⁴.
+
 Otherwise, for each `vmul.i64` lane, split the inputs into 32-bit halves `(a, b)`
 and `(c, d)`, low first. The result modulo 2⁶⁴ is
 `a*c + ((a*d + b*c) << 32)`. Reversing the second input within each
