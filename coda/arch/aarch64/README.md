@@ -64,6 +64,12 @@ requires the product on the right. Both operations need the same width.
   prints `ABCDEFGH` with input 69. It checks the last lane, unequal bytes,
   different halves of a 64-bit lane, a variable byte, a 16-bit splat and two
   32-bit splats that differ by one byte.
+- **Halfword constants** use `movi vD.8h` with a byte shifted by 0 or 8.
+  A constant `splat.i16` takes the low 16 bits. A 32-bit word must have
+  matching halves. A 64-bit lane may differ in the upper word.
+  [Halfword tests](../../../tests/compiler/coda/graph/modules/half_splats.coda)
+  check both byte positions, truncation, unequal halves and words,
+  a two-byte value and a variable input.
 - **Multi-instruction vector ops:** Most vector ops emit one non-destructive instruction; exceptions:
 
 | Operation | Lowering |
