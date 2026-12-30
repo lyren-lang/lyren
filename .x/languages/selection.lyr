@@ -1,0 +1,137 @@
+// Read literal source choices without evaluating a configuration. An unmarked
+// package inherits, but a workspace stops the search. Ignore nested calls
+// such as raw_text, whose dialect applies only to embedded programs.
+let env.core.(
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge),
+  num.(u8, u32),
+  result.(ok),
+  text.(bytes, str),
+)
+
+let {pub} selection := (
+  | by_parent
+  | use_full
+  | use_s0
+  | unresolved
+)
+
+let token := (
+  | workspace
+  | package
+  | dialect
+  | full
+  | s0
+  | opens
+  | closes
+  | comma
+  | assigns
+  | other
+  | done
+)
+
+let {pub} configured : bytes -> selection / diverge :=
+  | data -> seek data 0 false unresolved
+
+// More than one candidate root is ambiguous, even if the two choices agree.
+let seek : bytes -> u32 -> bool -> selection -> selection / diverge :=
+  | data i seen choice -> (
+    let (word, next) := read data i;
+    match word with
+      | done      -> choice
+      | workspace -> candidate data next seen choice use_full
+      | package   -> candidate data next seen choice by_parent
+      | _         -> seek data next seen choice
+  )
+
+let candidate : bytes -> u32 -> bool -> selection -> selection -> selection / diverge :=
+  | data i seen choice fallback -> match read data i with
+    | (opens, start) -> (
+      match seen with
+        | true  -> unresolved
+        | false -> fields data start 0 false fallback
+    )
+    | _              -> seek data i seen choice
+
+let fields : bytes -> u32 -> u32 -> bool -> selection -> selection / diverge :=
+  | data i depth seen choice -> (
+    let (word, next) := read data i;
+    match word with
+      | done  -> unresolved
+      | opens -> fields data next (depth + 1) seen choice
+      | closes when depth = 0 -> seek data next true choice
+      | closes                -> fields data next (depth - 1) seen choice
+      | dialect when depth = 0 -> (
+        match (seen, read data next) with
+          | (false, (assigns, start)) -> literal_choice data start
+          | _                         -> unresolved
+      )
+      | _                      -> fields data next depth seen choice
+  )
+
+let literal_choice : bytes -> u32 -> selection / diverge :=
+  | data i -> match read data i with
+    | (full, next) -> delimiter data next use_full
+    | (s0,   next) -> delimiter data next use_s0
+    | _            -> unresolved
+
+let delimiter : bytes -> u32 -> selection -> selection / diverge :=
+  | data i choice -> match read data i with
+    | (comma,  next) -> fields data next 0 true choice
+    | (closes, next) -> seek data next true choice
+    | _              -> unresolved
+
+let read : bytes -> u32 -> (token, u32) / diverge :=
+  | data i when i < slice.len data -> (
+    let next := i + 1;
+    match data[i] with
+      | 40 -> (opens,  next)
+      | 41 -> (closes, next)
+      | 44 -> (comma,  next)
+      | 58 when next < slice.len data ∧ (data[next] = 61) -> (assigns, next + 1)
+      | 47 when next < slice.len data ∧ (data[next] = 47) ->
+        read data (line_end data (next + 1))
+      | 34            -> (other, quoted data next)
+      | c when c ≤ 32 -> read data next
+      | c when name_byte c -> (
+        let stop := name_end data next;
+        (identifier data i stop, stop)
+      )
+      | _                  -> (other, next)
+  )
+  | _ i -> (done, i)
+
+let quoted : bytes -> u32 -> u32 / diverge :=
+  | data i when i < slice.len data -> (
+    match data[i] with
+      | 34 -> i + 1
+      | 92 -> quoted data (i + 2)
+      | _  -> quoted data (i + 1)
+  )
+  | _ i -> i
+
+let line_end : bytes -> u32 -> u32 / diverge :=
+  | data i when i < slice.len data ∧ ¬(data[i] = 10) ∧ ¬(data[i] = 13) ->
+    line_end data (i + 1)
+  | _ i -> i
+
+let name_byte : u8 -> bool :=
+  | c ->
+    (97 ≤ c ∧ c ≤ 122) ∨ (65 ≤ c ∧ c ≤ 90) ∨ (48 ≤ c ∧ c ≤ 57) ∨ decide_bool (c = 95)
+
+let name_end : bytes -> u32 -> u32 / diverge :=
+  | data i when i < slice.len data ∧ name_byte data[i] -> name_end data (i + 1)
+  | _ i -> i
+
+let identifier : bytes -> u32 -> u32 -> token / diverge :=
+  | data start stop when start ≤ stop ∧ stop ≤ slice.len data -> (
+    match str.from_utf8 data[start..stop] with
+      | ok "workspace" -> workspace
+      | ok "package"   -> package
+      | ok "dialect"   -> dialect
+      | ok "full"      -> full
+      | ok "s0"        -> s0
+      | _              -> other
+  )
+  | _ _ _ -> other

@@ -63,3 +63,47 @@ including leading zeros and the change from 0.09 to 0.10 percent.
 [mixed]: ../../tests/compiler/languages/mixed.txt
 [limit]: ../../tests/compiler/languages/limit.txt
 [unlisted]: ../../tests/compiler/languages/unlisted.txt
+
+## Tracked Lyren dialects
+
+[dialects.lyr](dialects.lyr) counts regular tracked paths ending in `.lyr`.
+Use a single tree for both passes. Git supplies raw paths and the contents of
+configuration blobs. The filter never runs the configurations.
+
+```sh
+set -eo pipefail
+lyr=$(cat .work/boot-path)
+"$lyr" build .x/languages/dialects.lyr --out "$work/dialects"
+git ls-tree -rz --full-tree HEAD > "$work/records"
+"$work/dialects" --configs < "$work/records" > "$work/ids"
+git cat-file --batch < "$work/ids" > "$work/configs"
+{ cat "$work/records"; printf '\0'; cat "$work/configs"; } | "$work/dialects"
+```
+
+The JSON fields partition the paths. `full` and `s0` count sources by default
+selection. [selection.lyr](selection.lyr) reads literal dialect fields in
+package and workspace calls. An unmarked package inherits the closest
+enclosing choice. An unmarked workspace or a path outside all packages
+defaults to Full. `unresolved` includes sources under a computed dialect or
+an ambiguous root. `configurations` counts the S0 configuration files
+themselves. Keep all four fields in the denominator for the Full share.
+
+This measures the repository layout, including fixtures. It does not check
+syntax or count embedded sources, command overrides or bootstrap invocations.
+The filter expects Git's complete output. It rejects missing, out-of-order or
+extra batch responses before printing a count. The arena holds 32 MiB,
+including input buffers and choices.
+
+Run `"$lyr" exec --native .x/languages/check_selection.lyr` and repeat with
+`--interpret`. To check the transport, replace the final command above with
+the following. The first pipeline must count one inherited S0 file and one
+configuration. The second must exit 1 without a count.
+
+```sh
+id=0123456789012345678901234567890123456789
+printf '100644 blob %s\t.config.lyr\0' "$id" > "$work/sample"
+printf '100644 blob %s\ta/b.lyr\0\0' "$id" >> "$work/sample"
+{ cat "$work/sample"; printf '%s blob 23\npackage (dialect := s0)\n' "$id"; } |
+  "$work/dialects"
+cat "$work/sample" | "$work/dialects"
+```

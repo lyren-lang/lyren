@@ -1,0 +1,260 @@
+// Count tracked Lyren sources without evaluating the revision being inspected.
+// Read git ls-tree -rz, a NUL separator and git cat-file --batch responses
+// for the configuration blobs in tree order. --configs prints their IDs.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut),
+  num.(u8, u32),
+  option.(none, some),
+  result.(err, ok),
+  text.(bytes, str),
+)
+let env.selection.(by_parent, configured, selection, unresolved, use_full, use_s0)
+let env.std.(
+  host.(argument, exit, failure, gather_input, print, success, write_output),
+  vec,
+)
+
+let storage := arena 33554432
+
+let problem := (
+  | malformed
+  | transfer
+)
+
+// Store offsets in the immutable input. Directory prefixes include the slash.
+let entry := (
+  | ignored
+  | source (u32, u32)
+  | config (u32, u32, u32, u32)
+)
+
+let main : () -> exit / alloc, fail oom, state, io, diverge :=
+  | () -> (
+    let data : vec u8 := mut (vec.empty_in storage ());
+    match gather_input data with
+      | err _ -> failure 1
+      | ok _  -> match with (attempt problem) (run (vec.view data)) with
+        | err _ -> failure 1
+        | ok _  -> success
+  )
+
+let run : bytes -> () / alloc, fail oom, state, io, diverge, fail problem :=
+  | data -> match (argument 0, argument 1) with
+    | (some "--configs", none) -> requests data 0
+    | (none, none) -> (
+      let first := boundary data 0;
+      let choices : vec (u32, u32, selection) := mut (vec.empty_in storage ());
+      collect data 0 first choices;
+      count data (vec.view choices) 0 0 0 0 0
+    )
+    | _            -> fail malformed
+
+let boundary : bytes -> u32 -> u32 / diverge, fail problem :=
+  | data at -> (
+    let stop := find data at 0;
+    match decide_bool (stop = at) with
+      | true  -> stop + 1
+      | false -> boundary data (stop + 1)
+  )
+
+let requests : bytes -> u32 -> () / io, diverge, fail problem :=
+  | data at when at = slice.len data -> ()
+  | data at -> (
+    let stop := find data at 0;
+    match listed data at stop with
+      | config (id, tab, _, _) -> (
+        send (span data id tab);
+        send (str.bytes "\n")
+      )
+      | _                      -> ();
+    requests data (stop + 1)
+  )
+
+let send : bytes -> () / io, fail problem :=
+  | data -> match write_output data with
+    | ok _  -> ()
+    | err _ -> fail transfer
+
+// The batch header repeats the object ID and gives the unescaped blob size.
+let collect :
+  bytes -> u32 -> u32 -> mut (vec (u32, u32, selection)) ->
+    () / alloc, fail oom, state, diverge, fail problem :=
+  | data at blob choices -> (
+    let stop := find data at 0;
+    match true with
+      | _ when (at = stop) ∧ (blob = slice.len data) -> ()
+      | _ when at = stop -> fail malformed
+      | _ -> match listed data at stop with
+        | config (id, tab, path, width) -> (
+          let (begin, end) := contents data blob (span data id tab);
+          let choice := configured (span data begin end);
+          remember path width choice choices;
+          collect data (stop + 1) (end + 1) choices
+        )
+        | _                             -> collect data (stop + 1) blob choices
+  )
+
+let remember :
+  u32 -> u32 -> selection -> mut (vec (u32, u32, selection)) ->
+    () / alloc, fail oom, state :=
+  | _ _ by_parent _ -> ()
+  | path width choice choices -> match vec.push (path, width, choice) choices with
+    | err _ -> fail (oom ())
+    | ok _  -> ()
+
+let contents : bytes -> u32 -> bytes -> (u32, u32) / diverge, fail problem :=
+  | data at id -> (
+    let gap     := find data at 32;
+    let size    := gap + 6;
+    let lf      := find data size 10;
+    let n       := decimal data size lf 0;
+    let end     := lf + 1 + n;
+    let matches := same data at id 0;
+    match true with
+      | _ when (gap - at = slice.len id) ∧ (matches = true) -> payload data gap lf end
+      | _                                                   -> fail malformed
+  )
+
+let payload : bytes -> u32 -> u32 -> u32 -> (u32, u32) / diverge, fail problem :=
+  | data gap lf end when end < slice.len data ∧ (data[end] = 10) -> (
+    match same data gap (str.bytes " blob ") 0 with
+      | true  -> (lf + 1, end)
+      | false -> fail malformed
+  )
+  | _ _ _ _ -> fail malformed
+
+let decimal : bytes -> u32 -> u32 -> u32 -> u32 / diverge, fail problem :=
+  | data i stop n when i < stop ∧ i < slice.len data ∧ n < 33554432 -> (
+    match data[i] with
+      | c when 48 ≤ c ∧ c ≤ 57 -> (
+        match decide_bool (i + 1 = stop) with
+          | true  -> n * 10 + u32 c - 48
+          | false -> decimal data (i + 1) stop (n * 10 + u32 c - 48)
+      )
+      | _                      -> fail malformed
+  )
+  | _ _ _ _ -> fail malformed
+
+let listed : bytes -> u32 -> u32 -> entry / fail problem, diverge :=
+  | data at stop -> (
+    let tab     := find data at 9;
+    let path    := tab + 1;
+    let regular := same data at (str.bytes "100644 blob ") 0
+      ∨ same data at (str.bytes "100755 blob ") 0;
+    let link      := same data at (str.bytes "120000 blob ")   0;
+    let submodule := same data at (str.bytes "160000 commit ") 0;
+    match true with
+      | _ when stop ≤ path -> fail malformed
+      | _ when submodule = true -> (
+        object_id data (at + 14) tab;
+        ignored
+      )
+      | _ when link = true    -> (
+        object_id data (at + 12) tab;
+        ignored
+      )
+      | _ when regular = true -> (
+        object_id data (at + 12) tab;
+        classify data (at + 12) tab path stop
+      )
+      | _                     -> fail malformed
+  )
+
+let object_id : bytes -> u32 -> u32 -> () / diverge, fail problem :=
+  | data start stop when (start + 40 = stop) ∨ (start + 64 = stop) ->
+    hex_digits data start stop
+  | _ _ _ -> fail malformed
+
+let hex_digits : bytes -> u32 -> u32 -> () / diverge, fail problem :=
+  | _ i stop when i = stop -> ()
+  | data i stop when i < slice.len data -> (
+    match data[i] with
+      | c when (48 ≤ c ∧ c ≤ 57) ∨ (97 ≤ c ∧ c ≤ 102) -> hex_digits data (i + 1) stop
+      | _                                             -> fail malformed
+  )
+  | _ _ _ -> fail malformed
+
+let classify : bytes -> u32 -> u32 -> u32 -> u32 -> entry / diverge :=
+  | data id tab path stop when path + 4 ≤ stop -> (
+    let ext    := same data (stop - 4)  (str.bytes ".lyr")         0;
+    let nested := same data (stop - 12) (str.bytes "/.config.lyr") 0;
+    let root   := same data (stop - 11) (str.bytes ".config.lyr")  0;
+    match true with
+      | _ when ext = false -> ignored
+      | _ when (path + 11 = stop) ∧ (root = true) -> config (id, tab, path, 0)
+      | _ when path + 11 < stop ∧ (nested = true) ->
+        config (id, tab, path, stop - 11 - path)
+      | _                                         -> source (path, stop)
+  )
+  | _ _ _ _ _ -> ignored
+
+let find : bytes -> u32 -> u8 -> u32 / fail problem, diverge :=
+  | data i wanted when i < slice.len data -> (
+    match data[i] with
+      | c when c = wanted -> i
+      | _                 -> find data (i + 1) wanted
+  )
+  | _ _ _ -> fail malformed
+
+let span : bytes -> u32 -> u32 -> bytes / fail problem :=
+  | data i end when i ≤ end ∧ end ≤ slice.len data -> data[i..end]
+  | _ _ _ -> fail malformed
+
+let same : bytes -> u32 -> bytes -> u32 -> bool / diverge :=
+  | _ _ pattern i when i = slice.len pattern -> true
+  | data at pattern i when at < slice.len data ∧ i < slice.len pattern -> (
+    match data[at] with
+      | c when c = pattern[i] -> same data (at + 1) pattern (i + 1)
+      | _                     -> false
+  )
+  | _ _ _ _ -> false
+
+let count :
+  bytes -> slice (u32, u32, selection) -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    () / io, fail problem, diverge :=
+  | data choices at full s0 configs unknown -> (
+    let stop := find data at 0;
+    match decide_bool (at = stop) with
+      | true  -> report full s0 configs unknown
+      | false -> match listed data at stop with
+        | ignored  -> count data choices (stop + 1) full s0 configs unknown
+        | config _ -> count data choices (stop + 1) full s0 (configs + 1) unknown
+        | source (path, end) -> (
+          let picked := nearest data choices path end 0 0 use_full;
+          match picked with
+            | use_full -> count data choices (stop + 1) (full + 1) s0 configs unknown
+            | use_s0   -> count data choices (stop + 1) full (s0 + 1) configs unknown
+            | _        -> count data choices (stop + 1) full s0 configs (unknown + 1)
+        )
+  )
+
+let nearest :
+  bytes -> slice (u32, u32, selection) -> u32 -> u32 -> u32 -> u32 -> selection ->
+    selection / diverge :=
+  | data choices path end i best picked when i < slice.len choices -> (
+    let (start, n, choice) := choices[i];
+    match true with
+      | _
+        when best ≤ n
+          ∧ path + n ≤ end
+          ∧ start ≤ start + n
+          ∧ start + n ≤ slice.len data -> (
+            match same data path data[start..start + n] 0 with
+              | true  -> nearest data choices path end (i + 1) n    choice
+              | false -> nearest data choices path end (i + 1) best picked
+          )
+      | _ -> nearest data choices path end (i + 1) best picked
+  )
+  | _ _ _ _ _ _ picked -> picked
+
+let report : u32 -> u32 -> u32 -> u32 -> () / io, fail problem :=
+  | full s0 configs unknown -> (
+    let body := "{\"full\":${full},\"s0\":${s0},\"configurations\":${configs},";
+    match print "${body}\"unresolved\":${unknown}}\n" with
+      | ok _  -> ()
+      | err _ -> fail transfer
+  )
