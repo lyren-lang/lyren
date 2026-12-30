@@ -435,7 +435,7 @@ for 257 × 4 × 63 took 199.5 µs against 193 µs for the square over 96 pairs.
 ### Dense integer products
 
 The [scheduler](schedule.lyr) uses 16 × 16 tiles for m and n at least
-128, m × n ≥ 65,536 and k ≥ 32. Native floats keep their original order
+64, m × n ≥ 65,536 and k ≥ 32. Native floats keep their original order
 of operations. For each inner index two left and two right words supply
 four wrapping products, accumulated in a vector. Loop over complete
 batches of four indices, then emit the remaining k mod 4 outer products.
@@ -469,6 +469,11 @@ At 512 × 48 × 512, the same comparison against `516aeeaf53` took
 292 to 275.5 µs on M2 Max and 13,786 to 1,434 µs on SwiftShader.
 Shorter products can still favor sharing. Forcing a dense tile on
 256 × 16 × 256 raised the M2 Max median from 194 to 211 µs.
+
+With four tiles or more on each axis, 112 × 128 × 4096 took 621.5 to
+544.5 µs on M2 Max and 37,578.5 to 5,310 µs on SwiftShader compared
+with `7a461a41fa`. Forcing the schedule at 32 × 40 × 8192 raised
+the M2 Max median from 507.5 to 601.5 µs.
 
 ### Replay integer products
 
