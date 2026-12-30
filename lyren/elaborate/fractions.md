@@ -63,9 +63,10 @@ These stay unsupported and are never accepted with another meaning:
 - `%`, `**`, `fma`, `ieee.equal` and the functions on bits at a rational
 - A decimal pattern such as `| 0.5 ->`
 - Uses of one local binding at two types, as in `let half := 0.5; (half * f64 2, half * f32 3)`
-- Native code for a declaration that varies. `lyr run` reports the
-  limitation as an `unsupported declaration` at its name, as
-  [constant_untyped](../../tests/next/rules/numbers/constant_untyped.lyr) shows. Use
+- Native code for a declaration that varies, where a use has another type than `rational`
+  and the value is more than one numeral. `lyr run` reports the limitation as an
+  `unsupported declaration` at its name, as
+  [constant_at_f64](../../tests/next/rules/numbers/constant_at_f64.lyr) shows. Use
   `lyr run --interpret` for it
 
 ## Fractions in text
