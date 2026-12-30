@@ -358,14 +358,20 @@ In the [split replay](../../lyren/std/shader/teams.md#split-wide-rows)
 at 349,525 × 3, M2 Max batching took 2,993 → 1,087.5 µs. Handling the
 tail first took 771 → 545 µs in another run. Splitting was faster still.
 
-For a subgroup sum with n ≥ 8,192, find the length of the last batch
-as 1 + ((n − 1) mod 512). Every earlier batch is full. Each complete
-stripe of 64 words in that last batch can therefore skip its bounds
-comparison and both selects in every batch. At 8,257 words the last
-batch has 65 words. All lanes read the first stripe directly. Only lane
-zero may read the second stripe, and no lane may read the other six.
-At 8,192 words all eight stripes are complete. A tree can run with an
-overridden width, so its default length alone cannot justify these reads.
+For fixed-width integer trees and subgroup sums with batches of B
+words, the last batch has 1 + ((n − 1) mod B) words. Every earlier
+batch is full. Each complete stripe of 64 words in that last batch
+can therefore skip its comparison and both selects in every batch.
+A subgroup sum at 8,257 words has 65 words left. All lanes read the
+first stripe directly. Only lane zero may read the second stripe.
+At 8,192 words all eight stripes are complete. Trees with a width
+specialization still check against the live width in both passes.
+
+Compare `DP sum` against `647c1cd4c0` with `rows --sum`. At 8,192 × 32
+the tree shrank from 3,408 to 2,864 bytes. SwiftShader took 246 to
+234 µs and M2 Max took 249 to 254 µs. At 65,535 × 5 the respective
+medians fell from 165.5 to 158.5 µs and from 301 to 297.5 µs.
+The M2 Max result reversed to 370.5 and 374.5 µs in a second sweep.
 
 Compare `DP subgroup` with `rows --sum` as for [short rows](#short-rows),
 using a compiler at `b9e4db814c` for the control. For the cached choice,
