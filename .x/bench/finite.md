@@ -13,7 +13,8 @@ results by the input constructors' declaration order and emits an
 eliminator. It gives the subject the fixed name `flip` and a user sum
 the names `color`, `c1`, `c2`, etc. The only other function allowed
 after it is the observation harness `main`. No user expression is copied
-into the proof.
+into the proof. A [structural fold](#a-structural-fold-on-natural-numbers)
+also uses the group checker's termination verdict.
 
 ## Results
 
@@ -21,8 +22,9 @@ Darwin arm64, full dialect and dependent checker. Each tuple below comes
 from evaluating every input in order, then checking the same tuple as
 pointwise equalities by reflexivity. Native execution also returned each
 tuple. The local Darwin build used the generator fallback after the
-packed Coda optimizer refused the request. The law is in the dependent dialect and uses elimination on the
-input, since a variable need not reduce to a constructor.
+packed Coda optimizer refused the request. The law is in the dependent
+dialect and uses elimination on the input, since a variable need not
+reduce to a constructor.
 
 | Subject | Inputs | Outputs | Twice is the identity |
 | --- | --- | --- | --- |
@@ -68,7 +70,9 @@ outside Boolean or a local finite sum (543), or a different result
 type (24). Catalogue mode screens syntax only. It cannot accept a law.
 For each candidate below, extract its complete declaration with the
 necessary types and run the checker and evaluator again. This experiment
-does not translate a linked library.
+does not translate a linked library. The inventory screens finite
+tables. The recursive experiment requires a top-level clause definition
+named `even`. No such definition occurred in the inventory on `31cf4c4091`.
 
 ## Repeat from the repository root
 
@@ -182,7 +186,7 @@ expect_error E38
 
 ## Unsupported inputs
 
-The fragment has no machine arithmetic, failure, effects or recursion.
+The finite fragment excludes arithmetic, failure, effects and recursion.
 In the same shell, each of these must pass full checking and leave no
 translated bytes. Never run the recursive example.
 
@@ -225,8 +229,114 @@ A variable identity, a wildcard default, a payload pattern and a
 guarded arm each gave status 2.
 
 The model makes no claim about hidden state, costs or divergence.
-Structural recursion and an independently checked correspondence for
-infinite domains remain open.
+
+## A structural fold on natural numbers
+
+The recursive fragment uses a local inductive type with exactly two
+constructors. It maps `zero` to dependent zero and `succ p` to the
+successor of the translation of `p`. No machine integer enters this
+translation. Only the spelling and shape below qualify. The group
+checker must establish totality, the signature must be pure, and the
+only call must take the immediate predecessor bound by the pattern.
+The translator emits a natural number eliminator. Its step applies the
+Boolean table to the recursive result. It does not copy a recursive call.
+
+Continue in the same shell. Enumerate both initial values and all four
+Boolean tables. For each pair of choices, compute the expected values
+by iterating the table separately in Bash. Compare with the evaluator,
+native execution and dependent reflexivity at zero through five. All
+48 points agreed on Darwin arm64 using the generator fallback. The
+generator reached its binding limit (N39) with eight inputs in one
+tuple. The six-input run makes no claim about that larger program.
+
+The last combination is parity. The dependent checker accepted the
+period-two law using the Boolean proof above. Inverting only the base
+case preserved the law but failed the first point with E38. This checks
+a sample of an infinite domain. A proof of correspondence for every
+natural number remains open.
+
+```bash
+cat > template <<'LYR'
+let env.core.bool.(bool, false, true)
+
+let nat := (
+  | zero
+  | succ nat
+)
+
+let even : nat -> bool :=
+  | (n : nat) -> match n with
+    | zero -> SEED
+    | succ p -> match even p with
+      | false -> OFF
+      | true -> ON
+LYR
+fold_example() {
+  sed "s/SEED/$1/;s/OFF/$2/;s/ON/$3/" template > fold.lyr
+  input=zero
+  bit=$1
+  args=
+  tuple=
+  : > points
+  for i in 0 1 2 3 4 5; do
+    args="${args:+$args, }even $input"
+    tuple="${tuple:+$tuple, }$bit"
+    echo "let point_$i : even $i = $bit := refl" >> points
+    input="(succ $input)"
+    if test "$bit" = false; then bit=$2; else bit=$3; fi
+  done
+  echo "let main := | () -> ($args)" >> fold.lyr
+  prepare_tree fold
+  printf G | cat - tree | "$t/next_groups" > groups
+  grep -qx 'accepted inductive nat total even' groups
+  cat groups verdict tree | ./finite > fold.model
+  cat fold.model points > proof.lyr
+  "$lyr" check --dependent proof.lyr
+  printf E | cat - checked tree | "$t/lsp_settle" > solved
+  printf L | cat - tree solved | "$t/next_run" | "$t/next_observe" > actual
+  grep -Fx "entries 0 body - drops - value ($tuple)" actual
+  test "$("$lyr" exec --dialect full --native fold.lyr)" = "value ($tuple)"
+}
+for seed in false true; do
+  for off in false true; do
+    for on in true false; do fold_example "$seed" "$off" "$on"; done
+  done
+done
+cat twice > law
+echo 'let period := | (n : nat) : even ((n + 1) + 1) = even n -> twice (even n)' >> law
+cat fold.model law > proof.lyr
+"$lyr" check --dependent proof.lyr
+sed 's/nat) -> bool) true/nat) -> bool) false/' fold.model > wrong.model
+cat wrong.model law > proof.lyr
+"$lyr" check --dependent proof.lyr
+cat points >> proof.lyr
+expect_error E38
+```
+
+Omitting the group verdict must leave no model. For three invalid
+calls, check the termination refusal first. Then deliberately pair the
+changed tree with **stale** verdicts to test the translator's separate
+structural check. Never execute these inputs. Finally a parenthesized
+predecessor passes both checkers but lies outside the exact shape.
+All five controls returned 2 with empty standard output.
+
+```bash
+if cat verdict tree | ./finite > model; then exit 1; else test "$?" = 2; fi
+test ! -s model
+for arg in n zero '(succ p)'; do
+  sed "s/even p with/even $arg with/" fold.lyr > bad.lyr
+  printf I | cat - bad.lyr | "$t/lsp_parse" > bad
+  printf G | cat - bad | "$t/next_groups" | grep '^rejected termination@'
+  if cat groups verdict bad | ./finite > model; then exit 1; else test "$?" = 2; fi
+  test ! -s model
+done
+sed 's/even p with/even (p) with/' fold.lyr > parens.lyr
+prepare_tree parens
+printf G | cat - tree | "$t/next_groups" > groups
+grep -qx 'accepted inductive nat total even' groups
+if cat groups verdict tree | ./finite > model; then exit 1; else test "$?" = 2; fi
+test ! -s model
+```
 
 ## Recount from the repository root
 
@@ -267,6 +377,7 @@ library candidate lyren/std/next/list.lyr flipped
 library candidate lyren/std/next/num/u128.lyr turned
 library candidate lyren/std/next/text/patch.lyr flip
 ROWS
+awk '$2 != "file" && $4 == "even" {exit 1}' "$u/index"
 grep ' candidate ' "$u/index" | cmp "$u/expected" -
 ```
 

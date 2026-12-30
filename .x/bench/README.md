@@ -3,8 +3,9 @@
 [Cross-module imports](imports/README.md) compares local optimization, importing
 small functions and optimizing the whole linked program on Apple silicon.
 
-[Finite functions](finite.md) compares the evaluator and a translated
-dependent definition at every constructor before checking a law.
+The [translation experiment](finite.md) compares dependent
+definitions with evaluation at every finite input and on a sample of
+natural numbers before checking a law.
 
 [Syntax limits](syntax_limits.md) runs one unit at the source, token and node
 limits through the checker, evaluator and both code generators.

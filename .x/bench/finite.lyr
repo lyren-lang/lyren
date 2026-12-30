@@ -1,4 +1,5 @@
 // Read "accepted\n" followed by the same LTI4 tree that the checker saw.
+// A recursive fold also needs the group verdict before these bytes.
 // "catalogue" instead of the verdict asks only for a syntax inventory.
 // This experiment is outside the trust boundary. See finite.md.
 let env.core.(
@@ -21,7 +22,7 @@ let main :=
   | () -> (
     let data : vec u8 := mut (vec.empty_in storage ());
     match load data with
-      | true  -> translate (vec.view data)
+      | true  -> read_verdict (vec.view data)
       | false -> rejected ()
   )
 
@@ -41,8 +42,19 @@ let rejected :=
     failure 1
   )
 
-let translate :=
+// The termination pass and the type checker must both accept the tree.
+// The caller supplies that association. It cannot be inferred from a prefix.
+let read_verdict :=
   | (b : ref (slice u8)) -> match slice.len b with
+    | n when 98 ≤ n -> (
+      match str.from_utf8 b[0..34] with
+        | ok "accepted inductive nat total even\n" -> translate b[34..n] true
+        | _                                        -> translate b false
+    )
+    | _             -> translate b false
+
+let translate :=
+  | (b : ref (slice u8)) (total : bool) -> match slice.len b with
     | n when n < 64 -> rejected ()
     | n -> (
       let numbered := codes b 1;
@@ -57,9 +69,9 @@ let translate :=
             ∧ (kind b root = 20) -> (
             let start := child b root;
             match mode with
-              | "accepted\nLTI4" -> declarations b start
-              | "catalogueLTI4"  -> catalogue b start start
-              | _                -> rejected ()
+              | "accepted\nLTI4"            -> declarations b start total
+              | "catalogueLTI4" when ¬total -> catalogue b start start
+              | _                           -> rejected ()
           )
         | _ -> rejected ()
     )
@@ -74,7 +86,7 @@ let codes : ref (slice u8) -> u32 -> bool / diverge :=
 // An optional local sum precedes the function. Only the observation
 // harness named main may follow it. Zero for the domain denotes bool.
 let declarations :=
-  | (b : ref (slice u8)) (first : u32) -> (
+  | (b : ref (slice u8)) (first : u32) (total : bool) -> (
     let rhs := sibling b (declared b first);
     let (domain, f) := match kind b rhs with
       | 8 -> (first, sibling b first)
@@ -91,10 +103,13 @@ let declarations :=
     match true with
       | _ when 0 < last ∧ (¬(string.view tail = "main") ∨ 0 < sibling b last) ->
         unsupported ()
-      | _ when count < 2 ∨ 8 < count -> unsupported ()
       | _ when ¬(kind b f = 18) ∨ ¬(kind b signature = 19) -> unsupported ()
       | _ when ¬simple            -> unsupported ()
       | _ when 0 < sibling b body -> unsupported ()
+      | _ when (total = true) ∧ (count = 0) ∧ 0 < domain ->
+        natural b domain f arg out body
+      | _ when total                 -> unsupported ()
+      | _ when count < 2 ∨ 8 < count -> unsupported ()
       | _ -> match (member_type b domain arg, member_type b domain out) with
         | (true, true) -> translate_body b domain count body
         | _            -> unsupported ()
@@ -187,7 +202,7 @@ let declared :=
 
 let unsupported :=
   | () -> (
-    warn "Unsupported. Expected one pure constructor table on a finite type.";
+    warn "Unsupported. Expected one pure constructor table or structural nat fold.";
     failure 2
   )
 
@@ -333,6 +348,125 @@ let emit :=
       );
     log "let flip : ${ty} -> ${ty} := | x -> elim (| (s : ${ty}) -> ${ty})${values} x";
     success
+  )
+
+// Recognize one structural fold on a local inductive nat. Require fixed
+// binder names so the recursive argument cannot refer to the whole input.
+// A machine integer, an imported nat or a different payload cannot enter.
+let natural :=
+  | (b : ref (slice u8)) (domain f arg out body : u32) -> (
+    let id    := declared b domain;
+    let group := sibling b id;
+    let sum   := child b group;
+    let ty    := named b id  "nat";
+    let input := named b arg "nat";
+    let fn    := named b (declared b f) "even";
+    let bit   := member_type b 0 out;
+    let shape := branches b (child b sum) 23 "nat";
+    match true with
+      | _ when (ty = true) ∧ (input = true) ∧ (fn = true)
+          ∧ (bit = true) ∧ (shape = true) ∧ (kind b domain = 18)
+          ∧ (kind b group = 8) ∧ (detail b group = 40) ∧ (sibling b group = 0)
+          ∧ (kind b sum = 24) ∧ (sibling b sum = 0) -> fold_body b body
+      | _ -> unsupported ()
+  )
+
+let named :=
+  | (b : ref (slice u8)) (x : u32) (label : str) -> (
+    let text := name b x;
+    decide_bool ((kind b x = 1) ∧ (detail b x = 1) ∧ (string.view text = label))
+  )
+
+// The declaration has zero and succ nat. The match binds succ p.
+let branches : ref (slice u8) -> u32 -> u32 -> str -> bool / alloc, fail oom, diverge :=
+  | (b : ref (slice u8)) (first form : u32) (payload : str) -> (
+    let second := sibling b first;
+    let left   := child b first;
+    let right  := child b second;
+    let nil    := child b left;
+    let next   := child b right;
+    let field  := sibling b next;
+    let base   := named b nil   "zero";
+    let step   := named b next  "succ";
+    let value  := named b field payload;
+    let plain  := decide_bool ((form = 13) ∨ ((sibling b left = 0)
+      ∧ (sibling b right = 0)));
+    match true with
+      | _ when (plain = true) ∧ (base = true) ∧ (step = true)
+          ∧ (value = true) ∧ (kind b first = form)
+          ∧ (kind b second = form) ∧ (sibling b second = 0) ∧ (kind b left = 14)
+          ∧ (kind b right = 14) ∧ (sibling b nil = 0) ∧ (sibling b field = 0) ->
+        true
+      | _ -> false
+  )
+
+let fold_body :=
+  | (b : ref (slice u8)) (body : u32) -> (
+    let outer   := child b body;
+    let args    := child b outer;
+    let group   := child b args;
+    let annot   := child b group;
+    let binder  := child b annot;
+    let input   := sibling b binder;
+    let result  := sibling b args;
+    let term    := sibling b result;
+    let subject := child b term;
+    let cases   := sibling b subject;
+    let n       := named b binder  "n";
+    let ty      := named b input   "nat";
+    let use     := named b subject "n";
+    match true with
+      | _ when (n = true) ∧ (ty = true) ∧ (use = true)
+          ∧ (kind b body = 12) ∧ (kind b outer = 13) ∧ (sibling b outer = 0)
+          ∧ (kind b args = 14) ∧ (kind b group = 8)
+          ∧ (sibling b group = 0) ∧ (kind b annot = 11) ∧ (sibling b annot = 0)
+          ∧ (sibling b input = 0) ∧ (kind b result = 15) ∧ (detail b result = 1)
+          ∧ (kind b term = 17) ∧ (detail b term = 0) ∧ (sibling b term = 0)
+          ∧ (kind b cases = 12) ∧ (sibling b cases = 0) ->
+        fold_cases b (child b cases)
+      | _ -> unsupported ()
+  )
+
+let fold_cases :=
+  | (b : ref (slice u8)) (first : u32) -> (
+    let shape := branches b first 13 "p";
+    let base  := sibling b (child b first);
+    let step  := sibling b (child b (sibling b first));
+    let call  := child b step;
+    let fn    := child b call;
+    let arg   := sibling b fn;
+    let cases := sibling b call;
+    let self  := named b fn  "even";
+    let pred  := named b arg "p";
+    let seed  := ordinal b 0 base;
+    match true with
+      | _ when (shape = true) ∧ (self = true) ∧ (pred = true)
+          ∧ 0 < seed ∧ (sibling b base = 0)
+          ∧ (kind b step = 17) ∧ (detail b step = 0) ∧ (sibling b step = 0)
+          ∧ (kind b call = 7) ∧ (detail b call = 0) ∧ (sibling b arg = 0)
+          ∧ (kind b cases = 12) ∧ (sibling b cases = 0) ->
+        fold_table b seed (child b cases)
+      | _ -> unsupported ()
+  )
+
+let fold_table :=
+  | (b : ref (slice u8)) (seed first : u32) -> (
+    let off := lookup b 0 2 first 1 0;
+    let on  := lookup b 0 2 first 2 0;
+    match (off, on) with
+      | (0, _) -> unsupported ()
+      | (_, 0) -> unsupported ()
+      | _ -> (
+        let base  := spelling 0 seed;
+        let left  := spelling 0 off;
+        let right := spelling 0 on;
+        log "let env.core.(bool.(bool, false, true), num.(nat), proof.(elim, refl))";
+        log "let flip : bool -> bool :=";
+        log "  | x -> elim (| (s : bool) -> bool) ${left} ${right} x";
+        log "let even : nat -> bool :=";
+        log "  elim (| (n : nat) -> bool) ${base} (| (p : nat) (r : bool) -> flip r)";
+        success
+      )
   )
 
 let name :=
