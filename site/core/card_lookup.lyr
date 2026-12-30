@@ -1,0 +1,168 @@
+// The word table and page source are two ranges in the same request.
+// Rows start after the name and its type, so zero can mean no match.
+let env.core.(
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  mem.(ref),
+  num.(u8, u32),
+  text.(str),
+)
+let env.site.core.card_text.(find, letter, line_end, name_end, same, starts)
+
+// An import wins. Otherwise prefer the S0 entry in an S0 example,
+// falling back to the first row with the requested name.
+let {pub} row_of : ref (slice u8) -> (u32, u32, u32, u32) -> u32 -> u32 -> u32 :=
+  | b (words, last, source, stop) at end -> (
+    let room := last - words;
+    match search b words last at end room (explicit (source, stop)) with
+      | 0   -> (
+        match find b source stop (str.bytes "env.s0.") with
+          | i when i = stop -> search b words last at end room any
+          | _ -> (
+            match search b words last at end room legacy with
+              | 0   -> search b words last at end room any
+              | row -> row
+          )
+      )
+      | row -> row
+  )
+
+let choice := (
+  | explicit (u32, u32)
+  | legacy
+  | any
+)
+
+// A jump skips at least one byte, so a range of n bytes can require
+// at most n jumps between rows, lines or identifiers.
+let search : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> choice -> u32 :=
+  | b row last at end left pick when row < last ∧ 0 < left -> (
+    match names b row at end with
+      | true when chosen b row at end pick -> row
+      | _ -> search b (line_end b row last + 1) last at end (left - 1) pick
+  )
+  | _ _ _ _ _ _ _ -> 0
+
+let names : ref (slice u8) -> u32 -> u32 -> u32 -> bool :=
+  | b row at end -> (
+    match row + end - at with
+      | i when i < slice.len b -> (
+        match b[i] with
+          | 9 -> same b at end row
+          | _ -> false
+      )
+      | _                      -> false
+  )
+
+let chosen : ref (slice u8) -> u32 -> u32 -> u32 -> choice -> bool :=
+  | _ _ _ _ any -> true
+  | b row _ _ legacy -> (
+    let (start, stop) := field b row 1;
+    starts b start stop (str.bytes "env.s0.")
+  )
+  | b row at end (explicit (source, stop)) ->
+    imports b source stop (field b row 1) at end (stop - source)
+
+// The list after let MODULE.( may continue across several lines.
+let imports : ref (slice u8) -> u32 -> u32 -> (u32, u32) -> u32 -> u32 -> u32 -> bool :=
+  | b source stop (start, close) at end left when source < stop ∧ 0 < left -> (
+    let from := source + 4;
+    let past := from + close - start;
+    match brings b source stop start close from past with
+      | false ->
+        imports b (line_end b source stop + 1) stop (start, close) at end (left - 1)
+      | true  -> (
+        let next := find b source stop (str.bytes ")") + 1;
+        match listed b past next at end next with
+          | true  -> true
+          | false ->
+            imports b (line_end b next stop + 1) stop (start, close) at end (left - 1)
+      )
+  )
+  | _ _ _ _ _ _ _ -> false
+
+let brings : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b source stop start close from past -> (
+    match starts b source stop (str.bytes "let ") with
+      | true when same b start close from -> starts b past stop (str.bytes ".(")
+      | _                                 -> false
+  )
+
+let listed : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b i stop at end left when i < stop ∧ i < slice.len b ∧ 0 < left -> (
+    match letter (u32 b[i]) with
+      | false -> listed b (i + 1) stop at end (left - 1)
+      | true  -> (
+        match name_end b i stop with
+          | past when decide_bool (past - i = end - at) ∧ same b at end i -> true
+          | past -> listed b past stop at end (left - 1)
+      )
+  )
+  | _ _ _ _ _ _ -> false
+
+// A row contains name, module, type, comment and Japanese text.
+let {pub} field : ref (slice u8) -> u32 -> u32 -> (u32, u32) :=
+  | _ 0 _   -> (0, 0)
+  | b row 0 -> (row, field_end b row)
+  | b row n -> field b (field_end b row + 1) (n - 1)
+
+let field_end : ref (slice u8) -> u32 -> u32 :=
+  | b i when i < slice.len b -> (
+    match b[i] with
+      | 9  -> i
+      | 10 -> i
+      | _  -> field_end b (i + 1)
+  )
+  | _ i -> i
+
+// Find the top-level declaration, with or without a public marker.
+let {pub} declared : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b line stop at end -> declaration b line stop at end (stop - line)
+
+let declaration : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b line stop at end left when line < stop ∧ 0 < left -> (
+    match declares b line stop at end with
+      | true  -> line
+      | false -> declaration b (line_end b line stop + 1) stop at end (left - 1)
+  )
+  | _ _ _ _ _ _ -> 0
+
+let declares : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b line stop at end when starts b line stop (str.bytes "let ") -> (
+    let start := match starts b (line + 4) stop (str.bytes "{pub} ") with
+      | true  -> line + 10
+      | false -> line + 4;
+    match name_end b start stop - start with
+      | width when width = end - at -> same b at end start
+      | _                           -> false
+  )
+  | _ _ _ _ _ -> false
+
+// First line of the comment directly above a declaration, or the line itself.
+let {pub} comment : ref (slice u8) -> u32 -> u32 -> u32 :=
+  | b source line -> above_line b source line (line - source)
+
+let above_line : ref (slice u8) -> u32 -> u32 -> u32 -> u32 :=
+  | b source line left when source < line ∧ 0 < left -> (
+    let above := line_start b source (line - 1);
+    match starts b above line (str.bytes "// ") with
+      | true  -> above_line b source above (left - 1)
+      | false -> line
+  )
+  | _ _ line _ -> line
+
+let line_start : ref (slice u8) -> u32 -> u32 -> u32 :=
+  | b source at when source < at ∧ at ≤ slice.len b -> (
+    match b[at - 1] with
+      | 10 -> at
+      | _  -> line_start b source (at - 1)
+  )
+  | _ _ at -> at
+
+let {pub} line_number : ref (slice u8) -> u32 -> u32 -> u32 -> u32 :=
+  | b at line n when at < line ∧ at < slice.len b -> (
+    match b[at] with
+      | 10 -> line_number b (at + 1) line (n + 1)
+      | _  -> line_number b (at + 1) line n
+  )
+  | _ _ _ n -> n

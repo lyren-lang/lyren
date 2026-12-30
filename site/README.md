@@ -158,8 +158,10 @@ answers, and citations; keep `guide/examples/` in sync (verified by the suite).
   from [std/core](../lyren/std/core) comments and [words.ja.txt](ui/words.ja.txt);
   missing Japanese rows fail [frames.lyr](tests/frames.lyr); without JS only type shows).
   Both programs and the contributor page import [card text](core/card_text.lyr).
-  Join all three with `--full` so the resolver checks and lowers that module
-  before the S0 entry points run.
+  The [lookup](core/card_lookup.lyr) reads declarations, imports and table
+  fields for the cards and finds comments for the word generator. Join all
+  three programs with `--full` so the resolver checks and lowers their Full
+  dependencies before the S0 entry points run.
 - [catalog.lyr](ui/catalog.lyr) maps 0–11 to [Worker chapters](guide/index.json) and the
   rest to [static pages](guide/static.json) (all share [titles](ui/titles.lyr), search,
   nav, locales). Bit 5 selects Japanese for 0–30; commands 64/65 search; later chapters
