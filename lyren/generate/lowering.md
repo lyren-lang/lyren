@@ -36,7 +36,9 @@ other status is success.
 - **Calls & pipelines.** Arguments evaluate once left-to-right onto the unwind stack
   (owned live, copyable dead), then transfer ownership to the callee (which drops
   remaining owned inputs right-to-left on exit). Declared providers pass their number.
-  Pipeline inputs run before other arguments and wait below them on the unwind stack;
+  Pipeline inputs run before other arguments and wait below them on the unwind stack.
+  They also run before a local name gives away a function that owns something
+  ([piped_owner.lyr](../../tests/compiler/program/piped_owner.lyr));
   untyped pipeline numerals (`3 |> pick (u8 1)`) take the type established by earlier
   arguments; `4 |> pick 1?` unwraps the function for `4`.
 - **Logical demand (`&&`, `||`).** Matches the left operand; the deciding arm returns

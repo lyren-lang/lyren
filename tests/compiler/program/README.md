@@ -132,6 +132,9 @@ Each of these changes makes the suite fail:
   and promotes a scalar input for `ptr.from_ref`. The next input ends before
   the rest of the record in the log, and the replay checks that `probe` drops
   the later input before freeing the scalar's cell on both return and failure.
+- [piped_owner.lyr](piped_owner.lyr) pipes an input that fails into functions
+  that own a file. The input runs before the function is taken, so each file
+  ends once, last name first.
 - [count_fields.lyr](count_fields.lyr) checks the order of the destructor
   calls when the two fields of a constructor hold counted handles, another
   constructor or a record.
