@@ -117,6 +117,11 @@ before matching lane patterns. Then `zip` can duplicate consecutive lanes,
 `uzp` can repeat an even or odd subsequence, and `trn` can duplicate each
 even or odd lane. A byte rotation wraps within that register using `ext`.
 
+For word inserts, fill the result from low to high. When the destination
+is the starting vector, omit both copies through a temporary if every
+read of an earlier destination word sees its original value. A swap of
+two words still needs the temporary.
+
 For an arbitrary byte permutation, `tbl` reads a single register if all
 indices select that input or both operands occupy the same register.
 Only the low four bits of each index select a byte in that register.

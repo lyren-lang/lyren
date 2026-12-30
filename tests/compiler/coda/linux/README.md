@@ -171,6 +171,9 @@ entry wraps within each input, then changes only the source of the last
 byte of a word rotation. The `repeated` entry duplicates adjacent words,
 repeats the odd words of the right input, then duplicates odd words in
 place. Its last shuffle takes only its last byte from the other input.
+The `updates` entry copies the second word over the first, then swaps
+the same pair in a fresh vector. In the last example a word of the
+right input is still needed after the left input replaces it.
 
 Every target runs [features.txt](../graph/runs.md), whose functions
 [need AVX2](../../../../coda/graph/features.md) behind a test. `asks` says whether the
