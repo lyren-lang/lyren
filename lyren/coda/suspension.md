@@ -519,13 +519,13 @@ available on all processors except Cortex-M3.
 A program for Linux on x86-64 runs tasks on other threads if one of its scopes has a
 worker count other than 1. [workers.lyr](workers.lyr) decides it before the lowering.
 Everywhere else each scope has one worker, which chapter 29 permits for any n. The scope
-stays with its parent. That thread alone polls futures, takes failures and closes tasks. A
-worker only takes a task from it, runs it and reports.
+stays with its parent. That thread alone takes failures and closes tasks. A worker takes a
+task, gives it all its turns and reports its end.
 
 | Subject | Rule |
 | --- | --- |
 | Which programs have workers | None with a [replay](#replays), a stated memory, a constant that a loan fills or that is a provider, a request for files, a time or a connection, or a cleanup that can fail beside other tasks |
-| Which tasks leave | Those that only compute: their effects are at most `fail`, `diverge`, `alloc` and `sync`. They ask no provider around the scope, and the loop around the `spawn` does not wait for them at once |
+| Which tasks leave | Those that compute and stop: their effects are at most `fail`, `diverge`, `alloc`, `sync` and `async`. They ask no provider around the scope, and the loop around the `spawn` does not wait for them at once |
 | How many threads | n - 1 for each scope and seven for the program. A scope starts one when it offers a task. If all are in use or the start fails, the parent runs the tasks |
 | Number of a thread | Bits 3 to 5 of `room`. The sizes of all frames are multiples of 64, and a worker takes `128 - 8 * j` bytes first, so no function has a further input |
 | Frames | `base + room + j * 16 MiB`. A program whose room is larger than that starts no thread |
@@ -540,17 +540,21 @@ worker only takes a task from it, runs it and reports.
 
 The [record of a scope](scopes.lyr) has two counts, one of offers and one of reports. In
 front of each task lies its *claim*: 0 if nobody has it, 1 for a worker, 2 for a result, 3
-for the parent, and more for a failure. See [worker_turns.lyr](worker_turns.lyr).
+for the parent, 4 once a worker has cancelled it, 6 if the parent asks for that, and 8 or
+more for a failure. See [worker_turns.lyr](worker_turns.lyr) and
+[worker_runs.lyr](worker_runs.lyr).
 
 | Who | Steps |
 | --- | --- |
 | The parent offers | Put the task behind the last one of the list (`release`), add 1 to the offers, wake one |
 | A worker looks | Read the offers, then the word that stops it, then the next link. Without a task, `wait` as long as the offers have that number |
 | Either takes | `atomic_cas` of the claim from 0. The loser goes on |
+| A task stops | It goes behind the others in the list of its worker. Before each turn the worker looks for a new task |
 | A worker reports | Store the result, then the claim (`release`), add 1 to the reports, wake the parent |
 | The parent looks at its turn | Read the reports, then the claim. It runs what nobody has, and takes what is there |
 | The parent sleeps | If a round found each task with a worker, `wait` as long as the reports have the number from before the first look |
-| The scope ends | Set the word that stops workers, add 1 to the offers, wake all, join each. A task that nobody took drops its captures |
+| The scope ends | Set the word that stops workers, so that they take no other task. Close the tasks in the order in which they were made. Then add 1 to the offers, wake all, join each. A task that nobody took drops its captures |
+| The parent closes a task that a worker has | If it can stop, change the claim from 1 to 6. Then wait for a report. The worker sees the 6 before the next turn, cancels the task and answers with 4 |
 
 Each side reads the count before it looks, and the other one changes it behind its write.
 `wait` compares the count once more under the lock of the system. So a wake between the
@@ -559,6 +563,14 @@ look and the sleep is not lost, and no step needs `seq_cst`.
 Only the scope around everything in `main` sleeps without a limit. One inside of others
 sleeps 1 ms at most, since a task of an outer scope may have its turn. A parent does not
 sleep beside a task that stays.
+
+A task that has begun [stays on its worker](../.x/spec/29-concurrency.md#workers), so the
+choice of its thread is the first `atomic_cas`. A thread without a task that has stopped
+takes the next one. The others take as many as their part of those that have not ended,
+since the start of a thread takes longer than many turns. A thread may have no time for its
+part. So behind 64 turns, counted once all workers have begun, any other thread takes a task
+that is still there. A worker with tasks never sleeps, as each of them can go on at once. A
+scope in a task of a worker starts no threads.
 
 A task is never stopped in the middle. The end of a scope waits for it, as it waits for one
 of its own. Which of two failures is first depends on the threads, and so does the order of
@@ -569,7 +581,7 @@ every permitted order has in common.
 
 | Tasks | What they need |
 | --- | --- |
-| Those that stop, log or ask the host | A list of ready tasks for each worker, and a sleep that a descriptor ends |
+| Those that log or ask the host | An order for the lines, and a sleep that a descriptor ends |
 | Those under a handler or `with (alloc r)` of the scope | Links and counts of arenas that two threads can change |
 | Those that reach the provider of the program | A provider that is `sync` |
 | Constants that a loan fills | A flag that one thread sets while others wait |
@@ -613,7 +625,7 @@ these on x86-64 Linux, so its suites say what to expect. A name in "State" is a 
 | 10 | `join`, `race`, scopes on one worker, cancellation at `give_turn` | The timelines of [chapter 29](../.x/tests/concurrency.jsonl) without the host. A loser that was not started writes nothing | Done. Refused: overlapping submissions at one site (`scope_repeated_spawn`), `task_hidden` |
 | 10b | Time limits, repetition, history and [replays](#replays) | The rest of those timelines. A run gives the same list as its replay | Done, the first three as [programs](../../tests/compiler/coda/next/time_programs.txt) in the language. |
 | 11 | Requests of the host: the clock, sockets, files and [programs](#waits-for-a-program) | A task turns beside a connection that waits. A late success is given back | Done on Linux x86-64. macOS has the clock only ([`net_on_macos`](../../tests/compiler/coda/next/net_refusals.txt), [`reads_and_runs_macos`](../../tests/compiler/coda/next/read_macos_refusals.txt)). The lookup of a name (`find_host`) is refused with `unsupported expression` |
-| 12 | Workers on supported targets | A test in which each step of the wake and sleep protocols is held up once. Every block is on one list at the end | Done on Linux x86-64 for tasks that [only compute](#how-a-task-is-handed-over), see [the test](../../tests/compiler/coda/next/workers.lyr). The others [stay with the parent](#what-still-stays-with-the-parent) |
+| 12 | Workers on supported targets | A test in which each step of the wake and sleep protocols is held up once. Every block is on one list at the end | Done on Linux x86-64 for tasks that [compute and stop](#how-a-task-is-handed-over), see [the test](../../tests/compiler/coda/next/workers.lyr). The others [stay with the parent](#what-still-stays-with-the-parent) |
 
 ## 9. What stays open
 

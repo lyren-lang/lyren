@@ -1,0 +1,327 @@
+// What a worker does, see worker_turns.lyr. It has a list of its tasks that have
+// stopped, in the order in which they did so. Between their turns it looks for a new
+// task.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The words of the list: the first task, the last link, the number of tasks and the
+// number of turns since a new one began.
+let list_last  := 4
+
+let list_count := 8
+
+let list_turns := 12
+
+// How a worker goes on with a task: it begins, has stopped, or is cancelled.
+let go_begin  := 0
+
+let go_again  := 1
+
+let go_cancel := 2
+
+// The functions of a scope whose tasks can leave.
+let workers_emit : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e o f k -> match workers_leaves e f k 0 with
+    | false -> 0
+    | true  -> (
+      let _ := store_word f work_used_off 1;
+      let _ := workers_emit_run   b e o f k;
+      let _ := workers_emit_start b e o f k;
+      workers_emit_hire b e o f k
+    )
+
+let workers_leaves : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e f k i -> match i < load_word f st_tasks_off with
+    | false -> false
+    | true  -> (
+      let row := st_task_rows + 32 * i;
+      match load_word f (row + 28) = k with
+        | false -> workers_leaves e f k (i + 1)
+        | true  -> match workers_take e f row with
+          | true  -> true
+          | false -> workers_leaves e f k (i + 1)
+    )
+
+// run(rec) -> (): take one task after the other until the scope stops.
+let workers_emit_run : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e o f k -> (
+    let _      := start_source_function e f;
+    let cid    := load_word f (st_scope_row k);
+    let _      := inst_activate_or_clear e f cid;
+    let _      := inst_set_cur f cid;
+    let start  := load_word f ir_atype_count_off;
+    let _      := ir_push_atype e f coda_i32 0;
+    let _      := store_word f ir_fres_start_off start;
+    let _      := store_word f ir_fres_count_off 0;
+    let blk    := ir_new_block e f start 1 0;
+    let _      := ir_enter_block     f blk;
+    let rec    := ir_blk_args_vstart f blk;
+    let _      := fr_begin_func e f (work_run_base + k) 0 (prim type_unit) false 0;
+    let around := fr_alloc_slot e f 12 4 0;
+    let _      := turn_note e f around 0;
+    let _      := workers_walk b e f k rec around;
+    cl_finish_func b e o f (work_run_base + k) 0
+  )
+
+// Go from one link to the next. Behind the last one, or if the task there is one for
+// others, give a turn to the first task of the list. Without any, sleep for an offer.
+let workers_walk : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f k rec around -> (
+    let list   := fr_alloc_slot e f 16 4 0;
+    let _      := work_no_list e f list 0;
+    let _      := emit_more e f order_release (heap_addr_at e f rec work_here 0) 1 0;
+    let loop   := ir_new_i32_block e f 1;
+    let run    := ir_new_i32_block e f 3;
+    let look   := ir_new_block e f 0 0 0;
+    let some   := ir_new_block e f 0 0 0;
+    let own    := ir_new_block e f 0 0 0;
+    let first  := heap_addr_at e f rec work_first 0;
+    let _      := ir_end_jump f loop (ir_vlist_push e f first 0) 1;
+    let _      := ir_enter_block     f loop;
+    let last   := ir_blk_args_vstart f loop;
+    let offers := heap_addr_at e f rec work_offers 0;
+    let seen   := emit_acquire e f offers 0;
+    let stop   := emit_acquire e f (heap_addr_at e f rec work_stop 0) 0;
+    let _      := host_when e f stop own look;
+    let _      := ir_enter_block f look;
+    let slot   := emit_acquire e f last 0;
+    let _      := host_when e f slot some own;
+    let _      := ir_enter_block f some;
+    let _      := workers_meet e f (rec, slot, list) (loop, run, own);
+    let _      := ir_enter_block f own;
+    let _      := workers_own e f (list, last, stop) (offers, seen) (loop, run);
+    let _      := ir_enter_block f run;
+    workers_turn b e f k (rec, list) around (loop, run)
+  )
+
+let work_no_list : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f list at -> match at with
+    | 16 -> 0
+    | _  -> (
+      let _ := emit_store32 e f (heap_addr_at e f list at 0) (emit_const32 e f 0 0) 0;
+      work_no_list e f list (at + 4)
+    )
+
+// Take a new task unless it is one for others, and go on behind one that somebody has.
+let workers_meet :
+  bytes -> bytes -> (u32, u32, u32) -> (u32, u32, u32) -> u32 :=
+  | e f (rec, slot, list) (loop, run, own) -> (
+    let free := ir_new_block e f 0 0 0;
+    let take := ir_new_block e f 0 0 0;
+    let mine := ir_new_block e f 0 0 0;
+    let next := ir_new_block e f 0 0 0;
+    let _    := host_when e f (work_claim e f slot) next free;
+    let _    := ir_enter_block f free;
+    let hand := emit_load32 e f (heap_addr_at e f list list_count 0) 0;
+    let may  := work_may e f rec hand (heap_addr_at e f list list_turns 0);
+    let _    := host_when e f may take own;
+    let _    := ir_enter_block f take;
+    let _    := work_swap e f slot (0, claim_taken) (mine, next);
+    let _    := ir_enter_block f mine;
+    let none := emit_const32 e f 0 0;
+    let _    := emit_store32 e f (heap_addr_at e f list list_turns 0) none 0;
+    let link := scope_front e f slot scope_offered 0;
+    let how  := emit_const32 e f go_begin 0;
+    let _    := ir_end_jump f run (work_three e f slot how link) 3;
+    let _    := ir_enter_block f next;
+    let link := scope_front e f slot scope_offered 0;
+    ir_end_jump f loop (ir_vlist_push e f link 0) 1
+  )
+
+let work_three : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f a b c -> (
+    let args := ir_vlist_start f;
+    let _    := ir_vlist_push e f a 0;
+    let _    := ir_vlist_push e f b 0;
+    let _    := ir_vlist_push e f c 0;
+    args
+  )
+
+// Take the first task out of the list. Without one, end or sleep.
+let workers_own :
+  bytes -> bytes -> (u32, u32, u32) -> (u32, u32) -> (u32, u32) -> u32 :=
+  | e f (list, last, stop) (offers, seen) (loop, run) -> (
+    let some  := ir_new_block e f 0 0 0;
+    let none  := ir_new_block e f 0 0 0;
+    let sleep := ir_new_block e f 0 0 0;
+    let end   := ir_new_block e f 0 0 0;
+    let slot  := emit_load32 e f list 0;
+    let _     := host_when e f slot some none;
+    let _     := ir_enter_block f some;
+    let next  := emit_load32 e f (scope_front e f slot scope_ready 0) 0;
+    let _     := emit_store32 e f list next 0;
+    let _     := work_add e f (heap_addr_at e f list list_count 0) 4294967295;
+    let _     := work_add e f (heap_addr_at e f list list_turns 0) 1;
+    let asked := emit_binary e f op_eq (work_claim e f slot)
+      (emit_const32 e f claim_wanted 0) 0;
+    let how := emit_binary e f op_add asked (emit_const32 e f go_again 0) 0;
+    let _   := ir_end_jump f run (work_three e f slot how last) 3;
+    let _   := ir_enter_block f none;
+    let _   := host_when e f stop end sleep;
+    let _   := ir_enter_block f sleep;
+    let _   := emit_wait e f offers seen (work_ever e f) 0;
+    let _   := ir_end_jump f loop (ir_vlist_push e f last 0) 1;
+    let _   := ir_enter_block f end;
+    ir_end_return f (ir_vlist_start f) 0
+  )
+
+// Give the task a turn, and put it behind the others if it stops.
+let workers_turn :
+  bytes -> bytes -> bytes -> u32 -> (u32, u32) -> u32 -> (u32, u32) -> u32 :=
+  | b e f k (rec, list) around (loop, run) -> (
+    let slot  := ir_blk_args_vstart f run;
+    let last  := slot + 2;
+    let after := ir_new_block e f 0 0 0;
+    let wait  := ir_new_block e f 0 0 0;
+    let index := scope_get e f slot 16 0;
+    let _     := workers_ways b e f k 0 (rec, slot, index)
+      (slot + 1, around, after, wait);
+    let _ := ir_end_trap f;
+    let _ := match workers_can_stop e f k 0 with
+      | false -> 0
+      | true  -> (
+        let _ := ir_enter_block f wait;
+        let _ := workers_behind e f list slot;
+        ir_end_jump f after 0 0
+      );
+    let _ := ir_enter_block f after;
+    ir_end_jump f loop (ir_vlist_push e f last 0) 1
+  )
+
+// Whether one of the tasks that leave can stop.
+let workers_can_stop : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e f k i -> match i < load_word f st_tasks_off with
+    | false -> false
+    | true  -> (
+      let row := st_task_rows + 32 * i;
+      match true with
+        | _ when opposite (load_word f (row + 28) = k) -> workers_can_stop e f k (i + 1)
+        | _ when opposite (workers_take e f row)       -> workers_can_stop e f k (i + 1)
+        | _ when turn_stops e f row -> true
+        | _                         -> workers_can_stop e f k (i + 1)
+    )
+
+let workers_behind : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f list slot -> (
+    let some := ir_new_block e f 0 0 0;
+    let none := ir_new_block e f 0 0 0;
+    let next := ir_new_block e f 0 0 0;
+    let link := scope_front e f slot scope_ready 0;
+    let last := heap_addr_at e f list list_last 0;
+    let _    := emit_store32 e f link (emit_const32 e f 0 0) 0;
+    let _    := work_add e f (heap_addr_at e f list list_count 0) 1;
+    let _    := host_when e f (emit_load32 e f list 0) some none;
+    let _    := ir_enter_block f some;
+    let _    := emit_store32 e f (emit_load32 e f last 0) slot 0;
+    let _    := ir_end_jump f next 0 0;
+    let _    := ir_enter_block f none;
+    let _    := emit_store32 e f list slot 0;
+    let _    := ir_end_jump f next 0 0;
+    let _    := ir_enter_block f next;
+    emit_store32 e f last link 0
+  )
+
+// No limit for a sleep.
+let work_ever : bytes -> bytes -> u32 :=
+  | e f -> emit_const64 e f 4294967295 4294967295 0
+
+let workers_ways :
+  bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32, u32) ->
+    (u32, u32, u32, u32) -> u32 :=
+  | b e f k i (rec, slot, index) to -> match i < load_word f st_tasks_off with
+    | false -> 0
+    | true  -> (
+      let row := st_task_rows + 32 * i;
+      let own := match load_word f (row + 28) = k with
+        | false -> false
+        | true  -> workers_take e f row;
+      let _ := match own with
+        | false -> 0
+        | true  -> (
+          let mine := ir_new_block e f 0 0 0;
+          let next := ir_new_block e f 0 0 0;
+          let hit  := emit_binary e f op_eq index (emit_const32 e f i 0) 0;
+          let _    := host_when e f hit mine next;
+          let _    := ir_enter_block f mine;
+          let _    := workers_way b e f row rec slot to;
+          ir_enter_block f next
+        );
+      workers_ways b e f k (i + 1) (rec, slot, index) to
+    )
+
+// Run the task, keep what it gives in its place, and report that.
+let workers_way :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) -> u32 :=
+  | b e f row rec slot (how, around, after, wait) -> (
+    let _ := store_word f (row + 4) (scope_get e f slot 12 0);
+    let _ := store_word f (row + 20) slot;
+    let _ := store_word f (row + 24) (scope_get e f slot scope_place 0);
+    let _ := match turn_stops e f row with
+      | false -> 0
+      | true  -> workers_cancel b e f row rec slot (how, around, after);
+    let ty := load_word f (row + 12);
+    let fc := turn_row b e f row 0;
+    let (first, cs, cn) := turn_go b e f row fc how (around, after) 0;
+    let _ := match fc with
+      | 0 -> 0
+      | _ -> (
+        let base  := load_word f ir_scratch_top_off;
+        let ok    := ir_new_block e f 0 0 0;
+        let _     := store_word f ir_scratch_top_off (base + fc);
+        let cases := ir_case_start f;
+        let _     := eff_alloc_fail_blks e f base 0 fc 0;
+        let _     := match turn_stops e f row with
+          | false -> ir_end_switch f first cases fc ok 0 0
+          | true  -> (
+            let _ := ir_push_case e f st_waits wait 0 0 0;
+            ir_end_switch f first cases (fc + 1) ok 0 0
+          );
+        let _ := workers_fails b e f row base (first + 1, cs, cn - 1) rec after 0;
+        let _ := store_word f ir_scratch_top_off base;
+        ir_enter_block f ok
+      );
+    let (vs, _) := turn_gives e f ty fc (first, cs, cn) 0;
+    let _ := heap_store_value e f ty slot turn_result vs 0;
+    workers_report e f rec slot claim_done after
+  )
+
+// The parent asked for the end of the task.
+let workers_cancel :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) -> u32 :=
+  | b e f row rec slot (how, around, after) -> (
+    let asked := ir_new_block e f 0 0 0;
+    let goes  := ir_new_block e f 0 0 0;
+    let two   := emit_const32 e f go_cancel 0;
+    let _     := host_when e f (emit_binary e f op_eq how two 0) asked goes;
+    let _     := ir_enter_block f asked;
+    let _     := scope_cancel b e f row around;
+    let _     := workers_report e f rec slot claim_gone after;
+    ir_enter_block f goes
+  )
+
+let workers_fails :
+  bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32, u32) -> u32 -> u32 -> u32 -> u32
+    :=
+  | b e f row base cols rec after j -> match j < turn_row b e f row 0 with
+    | false -> 0
+    | true  -> (
+      let (tag, cs, cn) := cols;
+      let ty   := load_word f (eff_call_row_base + j * 4);
+      let slot := load_word f (row + 20);
+      let _    := ir_enter_block f (load_word f (ir_scratch_base + (base + j) * 8));
+      let (vs, _) := eff_unpack_cols e f ty tag cs cn 0;
+      let _ := heap_store_value e f ty slot turn_result vs 0;
+      let _ := workers_report e f rec slot (workers_code row j) after;
+      workers_fails b e f row base cols rec after (j + 1)
+    )
+
+let workers_report : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f rec slot what after -> (
+    let claim := scope_front e f slot scope_claim 0;
+    let done  := heap_addr_at e f rec work_done 0;
+    let _     := emit_release e f claim (emit_const32 e f what 0) 0;
+    let _     := emit_more e f order_release done 1 0;
+    let _     := emit_wake e f done 1 0;
+    ir_end_jump f after 0 0
+  )
