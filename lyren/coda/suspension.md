@@ -216,20 +216,26 @@ turns, drops and cleanups with the evaluator.
 
 If the work of a cancelled child fails, [two words](lost_works.lyr) of the request header keep
 the first such failure, and the child still tells that it was cancelled.
-The low two bits identify a truth value or a number. A task that filled
-the empty word also records its scope above them. The other word holds
-the payload, including zero. After all siblings finish, a `race` drops its
-withheld result. A local failure reaches the nearest matching attempt.
-A task failure instead cancels the body up to the owning scope, which
+The low two bits identify a truth value or a number. The other word holds
+the payload, including zero. Cancellation bypasses attempts. On the way
+out it discards a matching failure at an explicit attempt and continues
+to unwind. The attempts introduced by `defer` only transport results.
+An attempt in the cleanup itself returns to that cleanup as usual.
+
+After each child finishes, the upper bits record its scope or a reserved
+index for a local future. No later sibling can take that failure. A
+cancelled nested group removes its own index on the way out so the
+surrounding child can still handle the failure. See
+[`scope_failing_defer`](../../tests/compiler/coda/next/scope_programs.txt)
+and [chapter 29](../.x/spec/29-concurrency.md#closing-and-publication).
+
+After all siblings finish, a `race` drops its withheld result for the
+first escaping failure. A local failure reaches the nearest matching
+attempt. A task failure cancels the body up to the owning scope, which
 publishes the saved value. See
 [`scope_cleanup_handler`](../../tests/compiler/coda/next/scope_programs.txt)
 for both orders. A group that already failed keeps its own failure.
-Only a failure that
-[escapes the child's handlers](../.x/spec/29-concurrency.md#closing-and-publication)
-belongs in those words. The lowerer cannot yet distinguish a matching
-`attempt` around a stop in a cancelled child. For units with fallible work
-it still [refuses that form](../../tests/compiler/coda/next/program_refusals.txt)
-outside `main` ([#8366](https://github.com/ubugeeei-prod/lyren/issues/8366)).
+The generator handles owned cleanup payloads.
 
 ### Tasks of a scope
 
@@ -535,7 +541,7 @@ these on x86-64 Linux, so its suites say what to expect. A name in "State" is a 
 | 8 | [`LATER`](links.md#work-behind-k) | A recursion that asks at each level gives the value of the evaluator, and each record goes back, also after a failure | Done. Refused: `links_vec_later` |
 | 9 | [States](#states-on-one-worker), `await` | A loop with an `await` runs 10 million times in one frame. A drop at each point gives back every block | Done. A state that holds itself is refused (`task_recursion`, [#3582](https://github.com/ubugeeei-prod/lyren/issues/3582)) |
 | 10 | `join`, `race`, scopes on one worker, cancellation at `give_turn` | The timelines of [chapter 29](../.x/tests/concurrency.jsonl) without the host. A loser that was not started writes nothing | Done. Refused: a child that a call makes (`future_joined`), a `spawn` in a loop of its scope (`scope_repeated_spawn`), `task_hidden` |
-| 10b | Time limits, repetition, history and [replays](#replays) | The rest of those timelines. A run gives the same list as its replay | Done, the first three as [programs](../../tests/compiler/coda/next/time_programs.txt) in the language. A child handler around fallible cleanup is refused (`task_failing_defer`, [#8366](https://github.com/ubugeeei-prod/lyren/issues/8366)) |
+| 10b | Time limits, repetition, history and [replays](#replays) | The rest of those timelines. A run gives the same list as its replay | Done, the first three as [programs](../../tests/compiler/coda/next/time_programs.txt) in the language. |
 | 11 | Requests of the host: the clock, sockets, files and [programs](#waits-for-a-program) | A task turns beside a connection that waits. A late success is given back | Done on Linux x86-64. macOS has the clock only ([`net_on_macos`](../../tests/compiler/coda/next/net_refusals.txt), [`reads_and_runs_macos`](../../tests/compiler/coda/next/read_macos_refusals.txt)). The lookup of a name (`find_host`) is refused with `unsupported expression` |
 | 12 | Workers on supported targets | A test in which each step of the wake and sleep protocols is held up once. Every block is on one list at the end | In progress |
 
@@ -545,7 +551,7 @@ these on x86-64 Linux, so its suites say what to expect. A name in "State" is a 
 | --- | --- |
 | Recursive `async` functions, `spawn` in a helper | Decided in [#3582](https://github.com/ubugeeei-prod/lyren/issues/3582): a state that holds itself by value is refused, and a helper may spawn into the scope of its caller once the storage is accounted for. The checker does neither yet |
 | Memory for `LATER` | Decided in [#3575](https://github.com/ubugeeei-prod/lyren/issues/3575): `fail stack_full` in the row, before the request is made. Until a checker infers it, the program ends with status 3 |
-| A cleanup that fails in a cancelled child | It passes an `attempt` of the child ([#8366](https://github.com/ubugeeei-prod/lyren/issues/8366)). `next_coda` refuses that program |
+| Owned errors of a cancelled child | The [inline failure](#states-on-one-worker) in `next_coda` holds a `bool` or a `u32`. Other cleanup payloads need the generator |
 | Sockets, programs and files with `async` on macOS; names that need a lookup | Not built in `next_coda`. The sockets have the generator |
 | Size of a state | A state with many children by value can be large, and moving it before the first poll copies it. No measurement yet |
 | Segments as functions | To be measured against one function with a `switch`, where the target allows that |

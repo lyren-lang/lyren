@@ -21,6 +21,8 @@
 //   - flags bit 2 (4): unselective `with attempt` (matches any leaf / discard all).
 //   - flags bit 3 (8): a handler, whose operations that never come back stand in rows of
 //     link_exits.lyr. err_ty is the first one, and flags / 16 says how many there are.
+//   - flags bit 4 (16) without bit 3: an explicit attempt, still active when
+//     the child is cancelled. The attempts introduced by defer only transport results.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -242,10 +244,12 @@ let lower_attempt :
     match coda_is_attempt_handler b e handler with
       | false -> (unsupported e missing_expression at, 0)
       | true  -> (
-        let unsel := attempted_type b (unwrapped b handler) = 0;
-        let _     := lost_refuse_scope b e f node at;
+        let unsel  := attempted_type b (unwrapped b handler) = 0;
+        let active := match node_detail b node with
+          | 0 -> opposite (node_fact b node = cleanup_prefix)
+          | _ -> false;
         lower_attempt_core b e f (coda_node_type b e node)
-          (scope_body_of b node) 0 0 discard unsel tail at
+          (scope_body_of b node) 0 0 discard (unsel, active) tail at
       )
   )
 
@@ -255,8 +259,8 @@ let lower_attempt_rest :
   | b e f step trailing seq_ty tail at -> (
     let inner := unwrapped b (next_sibling b (first_child b step));
     let unsel := attempted_type b inner = 0;
-    let _     := lost_refuse b e f (next_sibling b step) at;
-    lower_attempt_core b e f seq_ty 0 (next_sibling b step) trailing false unsel tail at
+    lower_attempt_core b e f seq_ty 0 (next_sibling b step) trailing false
+      (unsel, true) tail at
   )
 
 // Whether `handler` in `with handler (body)` is prelude `attempt` or `attempt E`.
@@ -406,32 +410,11 @@ let eff_raise_error : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let et    := resolve e err_ty;
     let depth := load_word f eff_depth_off;
     let slot  := eff_find_handler e f et depth;
+    let _     := lost_crossed e f et slot depth at;
     match true with
       | _ when 0 < slot -> eff_deliver_error e f (slot - 1) et evs evc at
       | _ when type_kind e et = type_failure -> ir_end_trap f
       | _                                    -> unsupported e missing_effect_set at
-  )
-
-let eff_find_handler : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | e f err_ty count -> match count with
-    | 0 -> 0
-    | _ -> match eff_slot_catches e f (count - 1) err_ty with
-      | true  -> count
-      | false -> eff_find_handler e f err_ty (count - 1)
-
-let eff_slot_catches : bytes -> bytes -> u32 -> u32 -> bool :=
-  | e f idx err_ty -> (
-    let row    := eff_slot_row idx;
-    let target := load_word f (row + 8);
-    let flags  := load_word f (row + 12);
-    match target with
-      | 0 -> 0 < eff_find_fn_tag e f err_ty 0 (load_word f eff_fn_meta_base)
-      | _ when flags / 8 % 2 = 1 ->
-        0 < link_exit_row e f err_ty (load_word f (row + 4)) (flags / 16)
-      | _ when flags / 4 % 2 = 1 -> match flags % 2 = 1 with
-        | true  -> opposite (link_is_exit e f err_ty)
-        | false -> eff_matches_caught e (load_word f (row + 4)) err_ty
-      | _                        -> coda_same_type e (load_word f (row + 4)) err_ty
   )
 
 let eff_find_fn_tag : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -539,9 +522,9 @@ let eff_build_err_val : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32)
   )
 
 let lower_attempt_core :
-  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> bool -> bool -> u32 ->
-    (u32, u32) :=
-  | b e f res_ty body rest trailing discard unsel tail at -> (
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> (bool, bool) -> bool ->
+    u32 -> (u32, u32) :=
+  | b e f res_ty body rest trailing discard (unsel, active) tail at -> (
     let rt := resolve e res_ty;
     match true with
       | _ when opposite (type_kind e rt = type_result) ->
@@ -553,7 +536,7 @@ let lower_attempt_core :
         match eff_valid_caught e f err_ty discard unsel at with
           | false -> (0, 0)
           | true  -> lower_attempt_run b e f ok_ty err_ty body rest trailing
-            discard unsel tail at
+            discard (unsel, active) tail at
       )
   )
 
@@ -576,9 +559,9 @@ let eff_valid_kept_err : bytes -> bytes -> u32 -> u32 -> bool :=
     )
 
 let lower_attempt_run :
-  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> bool -> bool ->
-    u32 -> (u32, u32) :=
-  | b e f ok_ty err_ty body rest trailing discard unsel tail at -> (
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> (bool, bool) ->
+    bool -> u32 -> (u32, u32) :=
+  | b e f ok_ty err_ty body rest trailing discard (unsel, active) tail at -> (
     let (join_blk, res_cnt) := match discard with
       | true  -> (ir_new_block e f 0 0 at, 0)
       | false -> (
@@ -592,6 +575,9 @@ let lower_attempt_run :
     let dbit := match discard with
       | true  -> 1
       | false -> 0;
+    let abit := match active with
+      | true  -> 16
+      | false -> 0;
     let ubit := match unsel with
       | true  -> 4
       | false -> 0;
@@ -602,7 +588,7 @@ let lower_attempt_run :
           | 0 -> rest
           | _ -> body;
         let _ := dr_prepare_branch b e f tgt at;
-        eff_push_slot e f ok_ty err_ty join_blk (dbit + ubit) at
+        eff_push_slot e f ok_ty err_ty join_blk (dbit + ubit + abit) at
       );
     match elaborate_failed e with
       | true  -> (0, 0)
