@@ -248,3 +248,44 @@ All executables occupied 33,896 bytes. Median peak footprint grew by
 16,384 bytes for split and count, fell by that much for the dot cut and
 stayed unchanged for the slash cut. The [ASCII tests](../../../tests/next/text/search/ascii.lyr)
 cover the last byte, NULs, empty fields and multibyte input.
+
+### Counting Unicode scalars
+
+[utf8.count](../../../lyren/std/next/text/utf8.lyr) marks the continuation
+bytes of two eight-byte words, adds corresponding byte lanes, then sums
+those lanes once. On Apple M2 Max the loop uses two guarded 64-bit loads
+and one multiply per sixteen bytes. The same Full code runs on the
+interpreter. A [test](../../../tests/next/text/utf8/points.lyr) checks
+an exact block multiple and an offset slice with a split character.
+
+Compare 084bd48c13 with this change using the same packed driver from
+808a2ea926 and `lyr build --dialect full`. Repeat each input as many
+whole times as fit in 850,000 bytes for a buffer or 16,000,000 bytes
+for lines. Use `lyren/std/next/text.lyr` from 084bd48c13 as source.
+For mixed and ASCII use one line each, with a final LF.
+
+```text
+日本語の文、élève 👩‍💻.
+word_count = count_chars (input)
+```
+
+Read the buffer with `gather_input`, decode once and sum 128 counts.
+For lines, call `scan.line` until EOF and sum one count per line.
+Check against the length of the decoded input in Python, excluding
+line feeds for the second probe. Include process startup and input.
+After two warmup pairs run 25 pairs in alternating order. Times are
+medians in ms. Changes are medians of the paired percentages.
+
+| Probe | Input | Before | After | Time | Cycles | Instructions |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Buffer | Source | 23.03 | 15.96 | −30.6% | −36.5% | −36.9% |
+| Buffer | Mixed | 25.09 | 17.83 | −28.7% | −34.0% | −35.3% |
+| Buffer | ASCII | 23.92 | 16.46 | −31.1% | −36.7% | −36.9% |
+| Lines | Source | 16.15 | 15.14 | −5.9% | −9.0% | −8.9% |
+| Lines | Mixed | 41.99 | 41.23 | −1.9% | −2.0% | −3.2% |
+| Lines | ASCII | 15.78 | 15.11 | −3.1% | −4.1% | −8.5% |
+
+All executables occupied 33,896 bytes. Median peak footprint from
+`/usr/bin/time -l` stayed unchanged. On lines of eight ASCII letters,
+time rose 0.8% and cycles rose 1.5%. Lines of three and seven letters
+changed by less than 0.5% in both measures.
