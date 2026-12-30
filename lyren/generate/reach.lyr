@@ -11,8 +11,8 @@
 //
 // The region holds the number of names, 1 once the walk gave up, and the declarations
 // that wait for it and those that it took. Then come the buckets of the names, the names
-// of 12 bytes, those of constructors among them, the declarations found, the two words
-// reach_counted and reach_unit, and a byte for each node, 1 once the walk came by.
+// of 12 bytes, those of constructors among them, the declarations found, the word
+// reach_unit, and a byte for each node, 1 once the walk came by.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, slack)
@@ -25,11 +25,9 @@ let reach_name_base   := 1040
 
 let reach_found_base  := 25616
 
-let reach_counted     := 33808
+let reach_unit        := 33808
 
-let reach_unit        := 33812
-
-let reach_mark_base   := 33816
+let reach_mark_base   := 33812
 
 let reach_size        := reach_mark_base + syntax_node_limit
 
@@ -46,29 +44,46 @@ let reach_from_main : bytes -> u32 -> bytes :=
     let _     := reach_main r b first;
     let _     := match load_word r 8 with
       | 0 -> give_up r
-      | _ -> (
-        let _ := walk_found r b;
-        match load_word r reach_counted with
-          | 0 -> 0
-          | _ -> (
-            let _ := reach_cleanup r b first;
-            walk_found r b
-          )
-      );
+      | _ -> reach_all r b first;
     r
   )
 
-// A block, holder or captured input can run its destructor without
-// naming drop. Walk the body and its dependencies too.
+// A block, holder, captured input, match or numeral can need a destructor
+// without naming drop. Follow the owner types that main needs until their
+// destructors bring in no more declarations.
+let reach_all : bytes -> bytes -> u32 -> u32 :=
+  | r b first -> (
+    let _     := walk_found r b;
+    let count := load_word r 8;
+    let _     := reach_cleanup r b first;
+    match load_word r 8 = count with
+      | true  -> 0
+      | false -> reach_all r b first
+  )
+
 let reach_cleanup : bytes -> bytes -> u32 -> u32 :=
   | r b node -> match node with
     | 0 -> 0
     | _ -> (
-      let value := declared_part b (bound_name b node);
+      let name  := bound_name b node;
+      let value := declared_part b name;
       let _     := match node_kind b value with
-        | 12 when node_fact b value = cleanup_type -> take_declaration r node
+        | 12 when node_fact b value = cleanup_type ->
+          match owner_found r b name value (load_word r 8) with
+            | true  -> take_declaration r node
+            | false -> 0
         | _                                        -> 0;
       reach_cleanup r b (next_sibling b node)
+    )
+
+let owner_found : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | r b name value count -> match count with
+    | 0 -> false
+    | _ -> (
+      let owner := bound_name b (load_word r (reach_found_base + count * 4 - 4));
+      match counted_destructor b owner name value with
+        | true  -> true
+        | false -> owner_found r b name value (count - 1)
     )
 
 // Whether a node is part of what main needs.
@@ -168,10 +183,6 @@ let walk_named : bytes -> bytes -> u32 -> u32 :=
     | _ when slack () < reach_calls       -> give_up r
     | _ -> (
       let _ := put (r, reach_mark node, 1);
-      let _ := match node_kind b node with
-        | 7 when node_fact b node - cleanup_counted < 3 ->
-          store_word r reach_counted 1
-        | _                                             -> 0;
       let _ := match node_kind b node with
         | 1  -> (
           let name := denoted_name b node;

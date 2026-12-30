@@ -31,7 +31,8 @@ kinds returns the slot. A retain at the largest `u32` fails with
 `out_of_range` before touching the count.
 
 For a [declared destructor](../elaborate/sharing.md#payload-destruction)
-the [collector](reach.lyr) follows the implicit call as well. A
+no call of the program needs to name it. So the [collector](reach.lyr) takes the
+destructor of each type that `main` needs, with what its body needs. A
 [row](holders.lyr) carries the call number and the receiver words. The
 request takes this row once, including on refusal. The final strong
 release calls the function with those words and preserves the machine's
