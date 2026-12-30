@@ -65,6 +65,8 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [yoneda.lyr](yoneda.lyr) | categories.lyr | The transformations of the arrows into x to a presheaf f are the elements of `f x` (Yoneda). So the arrows into an object determine it, and a value is the same as a program in continuation-passing style |
 | [adjoints.lyr](adjoints.lyr) | categories.lyr | What functors, left adjoints and monads are. A functor with a left adjoint gives a monad. The monad and list proofs share this |
 | [monads.lyr](monads.lyr) | adjoints.lyr | Each monad comes from a functor with a left adjoint, the one from its programs (Kleisli). So currying gives the monad of programs with a state, whose laws need no proof of their own |
+| [free_objects.lyr](free_objects.lyr) | adjoints.lyr | Two left adjoints of one functor give isomorphic free objects, and the isomorphism takes one unit to the other. So a free construction is unique: two types of lists with the laws of the free monoid are isomorphic |
+| [adjunctions.lyr](adjunctions.lyr) | adjoints.lyr | Functors compose, and so do their left adjoints: a free object of the composite is a free object built on another one. So two adjunctions after each other give a monad |
 | [sequence.lyr](sequence.lyr) | none | The list shared by lists and trees at every universe level |
 | [list_sets.lyr](list_sets.lyr) | categories.lyr, sequence.lyr | Lists of a set are a set. The next files share this |
 | [lists.lyr](lists.lyr) | adjoints.lyr, list_sets.lyr | Lists are the free monoid, so a sum or another such function gives the same result for each way to cut the list into parts (map-reduce). Each function that a loop from the right and a loop from the left can compute works on parts too (third homomorphism theorem) |
@@ -260,6 +262,10 @@ The checker must reject the claim on its last line.
   functor are explicit. If each use has to find them, the checker compares whole
   categories. A lemma about a left adjoint then takes 19,000 records for this alone, and
   2,000 with written levels.
+- **Adjunctions.** The proofs of free_objects.lyr were the first part of
+  adjunctions.lyr. Each part checks in a tenth of a second, but in one file the checker
+  ran out of fuel at the last declaration
+  ([#8637](https://github.com/ubugeeei-prod/lyren/issues/8637)).
 - **Algebras.** In algebras.lyr an initial algebra has exactly one arrow that keeps the
   maps to each algebra, where Mathlib asks for an initial object in the category of
   algebras. The functor `endo` has its laws in a sum, as a category has. A type that

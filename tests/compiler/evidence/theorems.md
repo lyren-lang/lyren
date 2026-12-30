@@ -69,6 +69,8 @@ must fail in its last line:
 | `reject/propositions` | E38 at `refl` for any two paths with the same ends |
 | `reject/yoneda` | E38 at an arrow from y to x for each transformation of the arrows into x to those into y |
 | `reject/monads` | E38 at `refl` for a second program that starts with the state from before the first one |
+| `reject/free_objects` | E38 at the same free object for two left adjoints, which give isomorphic ones |
+| `reject/adjunctions` | E38 at `refl` for the monad of the outer adjunction in place of that of the composite |
 | `reject/lists` | E38 at parts whose results are joined in the other order by an operation that may not commute |
 | `reject/algebras` | E38 at the fold for each arrow from an initial algebra, also one that does not keep the maps |
 | `reject/folds` | E38 at fusion for any function after foldr, also one that does not turn the steps into each other |
