@@ -1,0 +1,293 @@
+// The colours of Lyren source, line by line. A line gives the spans that have a
+// colour and whether a multiline string goes on into the next line.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u8, u32),
+  option.(none, option, some),
+  text.(str, string),
+)
+let env.std.(list, list.(cons, list, nil), text)
+let env.line
+
+let {pub} class := (
+  | plain
+  | keyword
+  | quoted
+  | number
+  | comment
+  | kind
+  | name
+  | found
+)
+
+let {pub} span := (
+  class : class,
+  start : u32,
+  stop  : u32,
+)
+
+// What the end of a line leaves open: nothing, or a string of so many quotes.
+let {pub} carry := (
+  | code
+  | long u32
+)
+
+// Where a scan of code stopped, and the spans it found, last first.
+let scanned := (
+  spans : list span,
+  at    : u32,
+  carry : carry,
+)
+
+let {pub} spans :
+  ref (list string) -> carry -> str -> (list span, carry) / alloc, fail oom :=
+  | names (long quotes) source -> (
+    let s := long_line names quotes source;
+    (list.reverse s.spans, s.carry)
+  )
+  | names code source -> (
+    let s := scan (str.len source + 1) names false 0 0 source nil;
+    (list.reverse s.spans, s.carry)
+  )
+
+let {pub} keyword_word : str -> bool :=
+  | "let"     -> true
+  | "match"   -> true
+  | "with"    -> true
+  | "when"    -> true
+  | "fail"    -> true
+  | "effect"  -> true
+  | "handle"  -> true
+  | "resume"  -> true
+  | "mut"     -> true
+  | "ref"     -> true
+  | "pub"     -> true
+  | "package" -> true
+  | "raw"     -> true
+  | "forall"  -> true
+  | "exist"   -> true
+  | _         -> false
+
+let marked : class -> u32 -> u32 -> list span -> list span / alloc, fail oom :=
+  | _ start stop spans when stop ≤ start -> spans
+  | c start stop spans -> cons (span (class := c, start := start, stop := stop), spans)
+
+// Code from the offset on. typing is true behind a colon, where names are types. In
+// a hole of a string, depth counts the braces, and a closing one at depth 0 ends it.
+let scan :
+  u32 -> ref (list string) -> bool -> u32 -> u32 -> str -> list span ->
+    scanned / alloc, fail oom :=
+  | 0 _ _ at _ _ spans -> scanned (spans := spans, at := at, carry := code)
+  | n names typing depth at source spans -> match str.get at source with
+    | none   -> scanned (spans := spans, at := at, carry := code)
+    | some b -> (
+      let next := byte_at (at + 1) source;
+      match b with
+        | 47 when next = 47 ->
+          scanned (
+            spans := marked comment at (str.len source) spans,
+            at    := str.len source,
+            carry := code,
+          )
+        | 34                 -> quote (n - 1) names typing depth at source spans
+        | 125 when depth = 0 -> scanned (spans := spans, at := at, carry := code)
+        | 125 -> scan (n - 1) names typing (depth - 1) (at + 1) source spans
+        | 123 -> scan (n - 1) names typing (depth + 1) (at + 1) source spans
+        | 58 when next = 61 ->
+          scan (n - 1) names false depth (at + 2) source (
+            marked keyword at (at + 2) spans
+          )
+        | 58 -> scan (n - 1) names true   depth (at + 1) source spans
+        | 124 when next = 124 -> scan (n - 1) names typing depth (at + 2) source spans
+        | 124 ->
+          scan (n - 1) names typing depth (at + 1) source (
+            marked keyword at (at + 1) spans
+          )
+        | 45 when next = 62 ->
+          scan (n - 1) names typing depth (at + 2) source (
+            marked keyword at (at + 2) spans
+          )
+        | 226 when text.starts "→" (line.after at source) ->
+          scan (n - 1) names typing depth (at + 3) source (
+            marked keyword at (at + 3) spans
+          )
+        | 61 -> scan (n - 1) names false depth (at + 1) source spans
+        | 44 -> scan (n - 1) names false depth (at + 1) source spans
+        | 41 -> scan (n - 1) names false depth (at + 1) source spans
+        | 59 -> scan (n - 1) names false depth (at + 1) source spans
+        | _ when digit b  -> (
+          let stop := number_end (str.len source) (at + 1) source;
+          scan (n - 1) names typing depth stop source (marked number at stop spans)
+        )
+        | _ when letter b -> (
+          let stop := word_end (str.len source) (at + 1) source;
+          let c    := word_class names typing (line.part at stop source);
+          scan (n - 1) names typing depth stop source (marked c at stop spans)
+        )
+        | _               -> scan (n - 1) names typing depth (at + 1) source spans
+    )
+
+let quote :
+  u32 -> ref (list string) -> bool -> u32 -> u32 -> str -> list span ->
+    scanned / alloc, fail oom :=
+  | 0 _ _ at _ _ spans -> scanned (spans := spans, at := at, carry := code)
+  | n names typing depth at source spans -> (
+    let run := quotes (str.len source) at source;
+    match run with
+      | _ when 3 ≤ run ∧ blank (line.after (at + run) source) ->
+        scanned (
+          spans := marked quoted at (str.len source) spans,
+          at    := str.len source,
+          carry := long run,
+        )
+      | 2 ->
+        scan (n - 1) names typing depth (at + 2) source (
+          marked quoted at (at + 2) spans
+        )
+      | _ -> (
+        let s := inside (n - 1) names true at (at + 1) source spans;
+        scan (n - 1) names typing depth s.at source s.spans
+      )
+  )
+
+// The rest of a string from the offset on. A hole ${...} is code. ends says whether a
+// quote ends the string, which it does not in a multiline one.
+let inside :
+  u32 -> ref (list string) -> bool -> u32 -> u32 -> str -> list span ->
+    scanned / alloc, fail oom :=
+  | 0 _ _ start at source spans ->
+    scanned (spans := marked quoted start at spans, at := at, carry := code)
+  | n names ends start at source spans -> match str.get at source with
+    | none -> scanned (spans := marked quoted start at spans, at := at, carry := code)
+    | some 92 -> inside (n - 1) names ends start (at + 2) source spans
+    | some 34 when ends ->
+      scanned (
+        spans := marked quoted start (at + 1) spans,
+        at    := at + 1,
+        carry := code,
+      )
+    | some 36 when byte_at (at + 1) source = 123 -> (
+      let opened := marked keyword at (at + 2) (marked quoted start at spans);
+      let s      := scan (n - 1) names false 0 (at + 2) source opened;
+      match byte_at s.at source with
+        | 125 ->
+          inside (n - 1) names ends (s.at + 1) (s.at + 1) source (
+            marked keyword s.at (s.at + 1) s.spans
+          )
+        | _   -> scanned (spans := s.spans, at := s.at, carry := code)
+    )
+    | some _ -> inside (n - 1) names ends start (at + 1) source spans
+
+// A line of a multiline string, or the line that ends it.
+let long_line : ref (list string) -> u32 -> str -> scanned / alloc, fail oom :=
+  | names run source -> (
+    let indent := str.len source - str.len (text.trim_start source);
+    match quotes (str.len source) indent source with
+      | closing when run ≤ closing -> (
+        let s := scan (str.len source + 1) names false 0 (indent + run) source (
+          marked quoted 0 (indent + run) nil
+        );
+        scanned (spans := s.spans, at := s.at, carry := code)
+      )
+      | _ -> (
+        let s := inside (str.len source + 1) names false 0 0 source nil;
+        scanned (spans := s.spans, at := s.at, carry := long run)
+      )
+  )
+
+let word_class : ref (list string) -> bool -> str -> class :=
+  | _ _ word when keyword_word word -> keyword
+  | _ true _ -> kind
+  | names _ word when member word names -> name
+  | _ _ _ -> plain
+
+let member : str -> ref (list string) -> bool :=
+  | word (cons (first, _)) when string.view first = word -> true
+  | word (cons (_, rest)) -> member word rest
+  | _ nil                 -> false
+
+let byte_at : u32 -> str -> u8 :=
+  | at source -> match str.get at source with
+    | some b -> b
+    | none   -> 0
+
+let digit : u8 -> bool :=
+  | b -> 48 ≤ b ∧ b ≤ 57
+
+// A letter of a name: ASCII ones, the underscore and every byte of another character.
+let letter : u8 -> bool :=
+  | 95 -> true
+  | b  -> (97 ≤ b ∧ b ≤ 122) ∨ (65 ≤ b ∧ b ≤ 90) ∨ 128 ≤ b
+
+let word_end : u32 -> u32 -> str -> u32 :=
+  | 0 at _ -> at
+  | n at source -> match str.get at source with
+    | some 39 -> word_end (n - 1) (at + 1) source
+    | some b when letter b ∨ digit b -> word_end (n - 1) (at + 1) source
+    | _                              -> at
+
+// Digits, letters for a base or an exponent, and a point before a digit.
+let number_end : u32 -> u32 -> str -> u32 :=
+  | 0 at _ -> at
+  | n at source -> match str.get at source with
+    | some 46 when digit (byte_at (at + 1) source) -> number_end (n - 1) (at + 1) source
+    | some b when letter b ∨ digit b               -> number_end (n - 1) (at + 1) source
+    | _                                            -> at
+
+let quotes : u32 -> u32 -> str -> u32 :=
+  | 0 _ _ -> 0
+  | n at source -> match str.get at source with
+    | some 34 -> 1 + quotes (n - 1) (at + 1) source
+    | _       -> 0
+
+let blank : str -> bool :=
+  | rest when str.len (text.trim rest) = 0 -> true
+  | _                                      -> false
+
+// The names that the imports of a file bring in: those in the parentheses behind
+// let env., without the modules that a point follows.
+let {pub} imported : ref (list string) -> list string / alloc, fail oom :=
+  | lines -> taken lines 0 nil
+
+let taken : ref (list string) -> u32 -> list string -> list string / alloc, fail oom :=
+  | (cons (first, rest)) depth names -> (
+    let source := string.view first;
+    let start  := match depth with
+      | 0 when text.starts "let env." source -> 0
+      | 0 -> str.len source
+      | _ -> 0;
+    let (names, depth) := listed (str.len source + 1) depth start source names;
+    taken rest depth names
+  )
+  | nil _ names -> names
+
+let listed :
+  u32 -> u32 -> u32 -> str -> list string -> (list string, u32) / alloc, fail oom :=
+  | 0 depth _ _ names -> (names, depth)
+  | n depth at source names -> match str.get at source with
+    | none    -> (names, depth)
+    | some 40 -> listed (n - 1) (depth + 1) (at + 1) source names
+    | some 41 -> listed (n - 1) (lowered depth) (at + 1) source names
+    | some b when letter b -> (
+      let stop := word_end (str.len source) (at + 1) source;
+      match (depth, byte_at stop source) with
+        | (0, _)  -> listed (n - 1) depth stop source names
+        | (_, 46) -> listed (n - 1) depth stop source names
+        | _ ->
+          listed (n - 1) depth stop source (cons ("${line.part at stop source}", names))
+    )
+    | some _ -> listed (n - 1) depth (at + 1) source names
+
+let lowered : u32 -> u32 :=
+  | 0 -> 0
+  | d -> d - 1
+
+// The class of the byte at the offset among spans in their order.
+let {pub} class_at : u32 -> ref (list span) -> class :=
+  | at (cons (first, rest)) when at < first.start -> plain
+  | at (cons (first, rest)) when at < first.stop  -> first.class
+  | at (cons (_, rest)) -> class_at at rest
+  | _ nil               -> plain
