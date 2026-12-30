@@ -31,6 +31,7 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [spanning.lyr](spanning.lyr) | sets.lyr | A lightest edge across a cut lies in a minimum spanning tree, also in one that holds the edges chosen so far if none of them crosses the cut (cut property). So the algorithms of Kruskal and Prim build a network of least cost, for cables, pipes or the links of a cluster |
 | [handshake.lyr](handshake.lyr) | sets.lyr | The degrees of a graph add up to twice its edges, so an even number of vertices have an odd degree (handshake lemma). The lists of neighbours thus have twice as many entries as there are edges, and Christofides' tour can pair the vertices of odd degree in a spanning tree. No graph has 5 vertices with 3 neighbours each |
 | [bipartite.lyr](bipartite.lyr) | handshake.lyr | Along a walk a colouring with two colours changes at each step, so a graph with a closed walk of odd length has none, and a triangle has none. Two walks of the same parity from one vertex to the ends of an edge rule out each colouring. So with a walk from one vertex to each other one, as breadth-first search finds them, the parities of the walks colour the graph if any colouring does |
+| [regex.lyr](regex.lyr) | sets.lyr, sequence.lyr | The matcher of Brzozowski takes the derivatives of a regular expression by the characters of a word in turn, and says yes exactly for the words of the expression. It reads each character once and does not go back, as a lexer does. It accepts abab for (ab)* and refuses aba by computing alone |
 | [shares.lyr](shares.lyr) | sets.lyr | A word as the sum of what each of n threads has of it, and what a thread knows of a word. The locks and counts share this |
 | [runs.lyr](runs.lyr) | cases.lyr | Runs of threads that take their steps in any order. What the start has and each step keeps holds in all states |
 | [lock_rules.lyr](lock_rules.lyr) | shares.lyr | The steps of a [mutex or an `rw_lock`](../../../lyren/generate/counts.md#shared-mutexes) that native workers share, and what holds in every state. The next two files share this |
@@ -242,6 +243,10 @@ fails, the log shows the first line of the reply of the checker below its name.
   `reached` need not be shortest, so each search that records a walk for each vertex
   fits. Mathlib has the colours along a walk as
   `SimpleGraph.Coloring.even_length_iff_congr`.
+- **Regular expressions.** regex.lyr has numbers as characters, where Mathlib allows
+  each type with a decidable equality. A word of the star may have empty parts, as in
+  `Language.kstar`, and `chunks` drops them. The file does not show that an expression
+  has finitely many derivatives up to the laws of `plus`, so it builds no automaton.
 - **Threads.** The files from shares.lyr to counts.lyr are about the steps of the native
   runtime, with one step for each access to a shared word. They take for granted that a
   step is indivisible, that all threads see the steps in one order and that a worker
