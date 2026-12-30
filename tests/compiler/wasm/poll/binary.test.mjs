@@ -84,7 +84,7 @@ let desk := arena 8
 let main :=
   | () -> (
     let xs : vec u8 := mut (vec.empty_in desk ());
-    vec.push 254 xs;
+    let _ := vec.push 254 xs;
     let part : bytes := vec.view xs;
     let n := inspect (bytes "") "a longer label with multibyte text あ𠮷" part;
     (n, vec.pop xs)
