@@ -351,13 +351,15 @@ let take : mut (option (box u32)) -> option (box u32) / state :=
 - A direct call `f xs[i] xs[j]` can lend two integer elements of an array
   or vec to exclusive inputs when the prover establishes that the indices
   differ. The caller may own the collection or hold a `mut` loan of it.
+  This also works within a mutable slice. A disjoint part of the parent
+  can remain lent across the call.
   Either index may be a numeral. The declared function must take
   exactly those two inputs and return an integer or unit. The call holds
   the whole collection exclusively until it returns. Bounds checks cannot
   substitute for a proof of disjointness. A missing proof rejects the loan
   even under `fail bounds`. See
   [MEM.BORROW.681–693](../.x/tests/ownership/borrows/disjoint.lyr) and
-  [MEM.BORROW.694–702](../.x/tests/ownership/borrows/collection_indices.lyr).
+  [MEM.BORROW.694–709](../.x/tests/ownership/borrows/collection_indices.lyr).
 - The new contents may not lie in an arena that ends before the place, also where a
   callee puts them there. A swap may put the contents of each place into the other one,
   so both have to end before the arenas of both, as `x` and `y` with an older arena.

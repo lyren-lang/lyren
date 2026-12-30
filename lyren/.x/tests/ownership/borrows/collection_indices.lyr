@@ -1,5 +1,5 @@
 // MEM.BORROW - 26, Borrow checking: a direct call may reborrow two integer
-// elements of an array or vector when its indices are provably distinct.
+// elements of an array, vector or slice at provably distinct indices.
 
 let owned_vector := (
   id := "MEM.BORROW.694",
@@ -283,5 +283,219 @@ let live_view := (
     rule := overlapping_loans,
     at := (line := 15, text := "v[i] v[j]"),
     message := "The shared view remains live across the call.",
+  ),
+)
+
+// A subslice starts at a nonzero offset. The call may write two
+// distinct elements and must leave the neighbors untouched.
+let neighbor_held := (
+  id := "MEM.BORROW.703",
+  source := raw """
+    let two : mut u32 -> mut u32 -> () / state :=
+      | a b -> (
+        a := a + 10;
+        b := b + 20;
+      )
+
+    let change : mut (slice u32 2) -> u64 -> u64 -> () / state, fail bounds :=
+      | v i j when i < j -> (
+        two v[i] v[j];
+      )
+      | _ _ _ -> ()
+
+    let main :=
+      | () -> (
+        let v : array u32 4 := mut [99, 1, 2, 88];
+        let keep := v[0..1];
+        change (mut v[1..3]) 0 1;
+        (keep[0], v[1], v[2], v[3])
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "(99, 11, 22, 88)", native := pass),
+)
+
+let slice_fixed_index := (
+  id := "MEM.BORROW.704",
+  source := raw """
+    let two : mut u32 -> mut u32 -> () / state :=
+      | a b -> (
+        a := a + 10;
+        b := b + 20;
+      )
+
+    let change : mut (slice u32) -> u64 -> u64 -> () / state, fail bounds :=
+      | v i j when i < j -> (
+        two v[j] v[0];
+      )
+      | _ _ _ -> ()
+
+    let main :=
+      | () -> (
+        let v : array u32 4 := mut [99, 1, 2, 88];
+        change (mut v[1..3]) 0 1;
+        (v[0], v[1], v[2], v[3])
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "(99, 21, 12, 88)", native := pass),
+)
+
+let local_subslice := (
+  id := "MEM.BORROW.705",
+  source := raw """
+    let two : mut u32 -> mut u32 -> () / state :=
+      | a b -> (
+        a := a + 10;
+        b := b + 20;
+      )
+
+    let change : mut (array u32 4) -> u64 -> u64 -> () / state, fail bounds :=
+      | xs i j when i < j -> (
+        let v := mut xs[1..3];
+        two v[i] v[j];
+      )
+      | _ _ _ -> ()
+
+    let main :=
+      | () -> (
+        let v : array u32 4 := mut [99, 1, 2, 88];
+        change v 0 1;
+        (v[0], v[1], v[2], v[3])
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "(99, 11, 22, 88)", native := pass),
+)
+
+let overlapping_parent := (
+  id := "MEM.BORROW.706",
+  source := raw """
+    let two : mut u32 -> mut u32 -> () / state :=
+      | a b -> (
+        a := a + 10;
+        b := b + 20;
+      )
+
+    let change : mut (slice u32 2) -> u64 -> u64 -> () / state, fail bounds :=
+      | v i j when i < j -> (
+        two v[i] v[j];
+      )
+      | _ _ _ -> ()
+
+    let main :=
+      | () -> (
+        let v : array u32 4 := mut [99, 1, 2, 88];
+        let keep := v[0..2];
+        change (mut v[1..3]) 0 1;
+        (keep[0], v[1], v[2], v[3])
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 17, text := "v[1..3]"),
+    message := "The earlier view still includes element 1.",
+  ),
+)
+
+let slice_still_lent := (
+  id := "MEM.BORROW.707",
+  source := raw """
+    let two : mut u32 -> mut u32 -> () / state :=
+      | a b -> (
+        a := a + 10;
+        b := b + 20;
+      )
+
+    let change : mut (slice u32 2) -> u64 -> u64 -> () / state, fail bounds :=
+      | v i j when i < j -> (
+        let part := v[0..2];
+        two v[i] v[j];
+        let _ := part[0];
+      )
+      | _ _ _ -> ()
+
+    let main :=
+      | () -> (
+        let v : array u32 4 := mut [99, 1, 2, 88];
+        change (mut v[1..3]) 0 1;
+        (v[0], v[1], v[2], v[3])
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 10, text := "v[i] v[j]"),
+    message := "The shared view is used after the writes.",
+  ),
+)
+
+let slice_may_alias := (
+  id := "MEM.BORROW.708",
+  source := raw """
+    let two : mut u32 -> mut u32 -> () / state :=
+      | a b -> (
+        a := a + 10;
+        b := b + 20;
+      )
+
+    let change : mut (slice u32) -> u64 -> u64 -> () / state, fail bounds :=
+      | v i j when i ≤ j -> (
+        two v[i] v[j];
+      )
+      | _ _ _ -> ()
+
+    let main :=
+      | () -> (
+        let v : array u32 4 := mut [99, 1, 2, 88];
+        change (mut v[1..3]) 0 1;
+        (v[0], v[1], v[2], v[3])
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 9, text := "v[i] v[j]"),
+    message := "The two indices can be equal.",
+  ),
+)
+
+let slice_shadow := (
+  id := "MEM.BORROW.709",
+  source := raw """
+    let two : mut u32 -> mut u32 -> () / state :=
+      | a b -> (
+        a := a + 10;
+        b := b + 20;
+      )
+
+    let change : mut (slice u32 2) -> u64 -> u64 -> () / state, fail bounds :=
+      | v i j when i < j -> (
+        let i := j;
+        two v[i] v[j];
+      )
+      | _ _ _ -> ()
+
+    let main :=
+      | () -> (
+        let v : array u32 4 := mut [99, 1, 2, 88];
+        change (mut v[1..3]) 0 1;
+        (v[0], v[1], v[2], v[3])
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 10, text := "v[i] v[j]"),
+    message := "The new i has the value of j.",
   ),
 )
