@@ -509,3 +509,49 @@ loop little work. The writer kept its median peak footprint and its
 33,896-byte executable. The mixed `rows` benchmark stayed close at
 133.29 and 132.63 ms (−0.5% paired, −0.6% cycles, −0.9% instructions).
 Its median peak grew by 16 KiB and the executable stayed at 50,408 bytes.
+
+## Comparing text prefixes and suffixes in words
+
+Use the Full library at 65248a2555 and with the change to
+[`text.starts` and `text.ends`](../../../lyren/std/next/text.lyr).
+On Apple M2 Max the scalar loop loads two bytes and checks both limits
+on each turn. The new loop compares four bytes with two `ldr w` loads.
+Its three-byte tail uses `ldrh` and `ldrb` per slice and a shifted `orr`.
+It never needs a fourth byte. The two-byte and single-byte tails use
+`ldrh` and `ldrb` respectively.
+
+For the [editor decoder](../../../lyren/examples/editor/key.lyr), take the
+15 escape sequences accepted by `sequence` in declaration order. Repeat
+the list 1,000 times. Join with NUL without a final separator. Read stdin
+once with `gather_input`, validate UTF-8 and call `text.split_ascii 0`
+50 times. Run `key.first` on each field. Number up, down, right, left,
+home, end, delete, page up and page down from 1 through 9. Check the sum
+of the numbers (3,900,000) and the total width (2,600,000 bytes).
+Also measure just the first four and just the last seven sequences.
+
+For file filters, join all 22,100 names from `git ls-tree -rz --name-only
+65248a2555` the same way. Split 100 times, counting matching names and
+their total byte length. Expect 1,726,600 matches and 70,583,700 bytes for
+the suffix `.lyr`, or 156,700 matches and 7,342,200 bytes for the prefix
+`tests/compiler/coda/`. Check all results independently with byte-string
+prefix and suffix comparisons.
+
+Build both versions with the same packed compiler and `lyr build --dialect
+full`. Include process launch and input. After two warmup pairs alternate
+order for 25 pairs, using `/usr/bin/time -l` for counters. Times are medians
+in milliseconds. Percentages are medians of paired changes.
+
+| Input | Before | After | Time | Cycles | Instructions |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| All 15 keys | 33.98 | 27.53 | −18.9% | −21.6% | −27.6% |
+| First four keys | 9.54 | 8.81 | −6.7% | −11.6% | −18.1% |
+| Last seven keys | 24.28 | 19.43 | −19.6% | −23.2% | −30.0% |
+| Suffix `.lyr` | 44.89 | 42.39 | −4.8% | −5.1% | −20.2% |
+| Prefix `tests/compiler/coda/` | 42.22 | 40.16 | −5.1% | −5.8% | −27.2% |
+| Prefix `lyren/` | 39.98 | 39.85 | +0.0% | −0.2% | −5.5% |
+| Prefix `l` | 39.89 | 39.48 | −1.1% | −1.1% | +0.1% |
+
+All 25 pairs favored the change on the full key list. Replacing each path
+with `a` made the `.lyr` filter take 1.1% longer. The suffix executable
+kept its size of 33,896 bytes and median peak footprint grew by 16 KiB.
+The key decoder stayed at 33,896 bytes with median peak 1,130,808 bytes.
