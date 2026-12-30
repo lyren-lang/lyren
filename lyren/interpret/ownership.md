@@ -211,6 +211,11 @@ sequentially).
   ([RUN.UNIT.331–342](../.x/tests/evaluation/units/cancellation.lyr),
   [803–815](../.x/tests/evaluation/units/deferred_owners.lyr),
   [891–905](../.x/tests/evaluation/units/deferred_turns.lyr)).
+  During [a timer wait](../.x/tests/evaluation/units/timer_cleanup.lyr),
+  `finish_work` isolates the cancelled frame from the old queue. A new
+  request waits in the body. An existing request keeps its deadline
+  through `finish_turns` and `go_on_turn`. Both paths advance the same
+  test clock before the parent can publish a result.
   [drop_attempt](handlers.lyr) checks only a new failure from closing
   its protected body. A matching handler drops the abandoned result
   without resuming the continuation. The synthetic attempt before

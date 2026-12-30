@@ -1,0 +1,453 @@
+// RUN.UNIT - chapter 29. Mandatory cleanup can wait for timers.
+
+// Cancellation starts the awaited timer. The abandoned body stays stopped.
+let before_work := (
+  id := "RUN.UNIT.558",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let pass_time : u32 -> u32 -> () / async
+
+    let lose : u32 -> u32 / async, log :=
+      | n ->
+        let _ := with defer
+          log "closing"
+          (future (pass_time 0 1000000)).await
+          log "closed"
+        give_turn ()
+        log "abandoned"
+        n
+
+    let main :=
+      | () ->
+        let won := (race (future (lose 3), future (u32 4))).await
+        log "published"
+        won
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closing", "closed", "published"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The peer at 5 must beat a fresh delay of 1 after the cleanup at 10.
+let deadline := (
+  id := "RUN.UNIT.559",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let pass_time : u32 -> u32 -> () / async
+
+    let lose : u32 -> u32 / async, log :=
+      | n ->
+        let _ := with defer
+          log "closing"
+          pass_time 0 10
+          log "closed"
+        give_turn ()
+        log "abandoned"
+        n
+
+    let main :=
+      | () -> (
+        join (
+          future (
+            pass_time 0 5;
+            log "peer";
+            u32 1
+          ),
+          future (
+            let won := (race (future (lose 3), future (u32 4))).await;
+            pass_time 0 1;
+            log "published";
+            won
+          )
+        )
+      ).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closing", "closed", "peer", "published"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The request was already waiting when the other child won.
+let resumed_deadline := (
+  id := "RUN.UNIT.560",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let pass_time : u32 -> u32 -> () / async
+
+    let lose : u32 -> u32 / async, log :=
+      | n ->
+        let _ := with defer
+          log "closing"
+          pass_time 0 10
+          log "closed"
+        n
+
+    let main :=
+      | () -> (
+        join (
+          future (
+            pass_time 0 5;
+            log "peer";
+            u32 1
+          ),
+          future (
+            let won := (race (future (lose 3), future (u32 4))).await;
+            pass_time 0 1;
+            log "published";
+            won
+          )
+        )
+      ).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closing", "closed", "peer", "published"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The cancelled owner and the withheld winner both outlive the wait.
+let held_owner := (
+  id := "RUN.UNIT.561",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let pass_time : u32 -> u32 -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "drop ${n}"
+
+    let lose : file -> file / async, log :=
+      | n ->
+        let _ := with defer
+          log "closing"
+          pass_time 0 10
+          log "closed"
+        give_turn ()
+        log "abandoned"
+        n
+
+    let main :=
+      | () ->
+        let _ := (race (future (lose (file 3)), future (file 4))).await
+        log "published"
+        u32 4
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closing", "closed", "drop 3", "drop 4", "published"),
+    drops := ("drop", "drop"),
+    destroys := ("file", "file"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A submitted child waits before the local result can be published.
+let task_loser := (
+  id := "RUN.UNIT.562",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let pass_time : u32 -> u32 -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "drop ${n}"
+
+    let lose : file -> file / async, log :=
+      | n ->
+        let _ := with defer
+          log "closing"
+          (future (pass_time 0 1000000)).await
+          log "closed"
+        give_turn ()
+        log "abandoned"
+        n
+
+    let main :=
+      | () -> with scope
+        let t := spawn (future (lose (file 3)))
+        let _ := (race (t, future (file 4))).await
+        log "published"
+        u32 4
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closing", "closed", "drop 3", "drop 4", "published"),
+    drops := ("drop", "drop"),
+    destroys := ("file", "file"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// An earlier failure survives a second failure after the wait.
+let primary := (
+  id := "RUN.UNIT.563",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let pass_time : u32 -> u32 -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "drop ${n}"
+
+    let lose : file -> file / async, log, fail bool :=
+      | n ->
+        let _ := with defer
+          log "closing"
+          (future (pass_time 0 1000000)).await
+          log "closed"
+          fail true
+        give_turn ()
+        log "abandoned"
+        n
+
+    let main :=
+      | () -> with attempt
+        let _ := (
+          race (
+            future (lose (file 3)),
+            future (
+              fail false;
+              file 4
+            )
+          )
+        ).await
+        log "published"
+        u32 4
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "err false",
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Cancellation stays masked through a second wait and an intervening turn.
+let second_timer := (
+  id := "RUN.UNIT.564",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let pass_time : u32 -> u32 -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "drop ${n}"
+
+    let lose : file -> file / async, log :=
+      | n ->
+        let _ := with defer
+          log "closing"
+          (future (pass_time 0 1000000)).await
+          log "closed"
+          give_turn ()
+          (future (pass_time 0 8)).await
+          log "done"
+        n
+
+    let main :=
+      | () ->
+        let _ := (race (future (lose (file 3)), future (file 4))).await
+        log "published"
+        u32 4
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closing", "closed", "done", "drop 3", "drop 4", "published"),
+    drops := ("drop", "drop"),
+    destroys := ("file", "file"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The scope is already failing when mandatory work begins.
+let failed_scope := (
+  id := "RUN.UNIT.565",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let pass_time : u32 -> u32 -> () / async
+
+    let main :=
+      | () -> with attempt
+        let _ := with scope
+          let t := spawn (
+            future (
+              fail false;
+              u32 5
+            )
+          )
+          let _ := with defer
+            log "closing"
+            pass_time 0 5
+            pass_time 0 6
+            log "closed"
+            fail true
+          give_turn ()
+          t.await
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "err false",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A task fails while the scope is polling the first request.
+let failure_during_wait := (
+  id := "RUN.UNIT.566",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let pass_time : u32 -> u32 -> () / async
+
+    let main :=
+      | () -> with attempt
+        let _ := with scope
+          let _ := spawn (
+            future (
+              give_turn ();
+              fail false;
+              u32 5
+            )
+          )
+          let _ := with defer
+            log "closing"
+            pass_time 0 5
+            pass_time 0 6
+            log "closed"
+            fail true
+          give_turn ()
+          u32 6
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closing", "closed"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A nested scope learns of the failure when its queue resumes.
+let nested_queue := (
+  id := "RUN.UNIT.567",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let pass_time : u32 -> u32 -> () / async
+
+    let main :=
+      | () -> with attempt
+        let _ := (
+          join (
+            future (
+              with scope
+                let _ := spawn (
+                  future (
+                    give_turn ();
+                    fail false;
+                    u32 5
+                  )
+                )
+                let _ := with defer
+                  log "closing"
+                  pass_time 0 5
+                  pass_time 0 6
+                  log "closed"
+                  fail true
+                u32 6
+            ),
+            future (u32 2)
+          )
+        ).await
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "err false",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A cancelled nested scope must not restart its waiting task.
+let nested_cancel := (
+  id := "RUN.UNIT.568",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let pass_time : u32 -> u32 -> () / async
+
+    let main :=
+      | () -> with attempt
+        let _ := (
+          race (
+            future (
+              with scope
+                let _ := spawn (
+                  future (
+                    give_turn ();
+                    log "abandoned";
+                    u32 5
+                  )
+                )
+                let _ := with defer
+                  log "closing"
+                  pass_time 0 5
+                  pass_time 0 6
+                  log "closed"
+                u32 6
+            ),
+            future (u32 2)
+          )
+        ).await
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closing", "closed", "returned"),
+    native := pass,
+    heap := "0",
+  ),
+)

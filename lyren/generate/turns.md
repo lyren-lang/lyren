@@ -146,6 +146,12 @@ with the children block as frame.
   in this work, [futures.lyr](futures.lyr) emits the body in the same
   frame. Each turn therefore sees the same cancellation state. There is
   no extra child to poll after the parent stops scheduling this frame.
+  A [timer in mandatory work](../.x/tests/evaluation/units/timer_cleanup.lyr)
+  keeps its original request. After cancellation, `work_step` polls that
+  request with cancellation masked until the driver reports its deadline.
+  A new timer still submits once. A nested queue marks work with mode 2
+  so a failed queue saves the first error and drains the current request
+  without starting another task. Normal polls still give peers a turn.
   A save made for one poll stays out of the frame. On resume, `go_on`
   saves the current failure again. This keeps the slots of [locals acquired
   by the work](../.x/tests/effects/tasks/cleanup_locals.lyr) in the same

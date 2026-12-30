@@ -68,6 +68,14 @@ let emit_section : bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
 
 let emit_queue_runtime : bytes -> u32 :=
   | g -> (
+    // A stopped child gets no more polls. Drive only the protected
+    // request, with cancellation masked. loop_poll waits on the driver
+    // between rounds and removes the request once its deadline passes.
+    let _ := emit_section g
+      "\nlet work_step:=\n |(m:bytes)(w s v t:u32):(u32,u32,u32)->match w with\n"
+      " |0->(s,v,t)\n |_->match s with\n |3->(\n"
+      " let (a,b,c):=resume m v 0;\n work_step m w a b c)\n"
+      " |_->(s,v,t)\n";
     // Save the enclosing failure across the work just as for a destructor.
     // A race alone arms the cleanup slot. Zero is idle, one is waiting
     // and a larger value records the first reason plus two. A nested group
@@ -102,18 +110,24 @@ let emit_queue_runtime : bytes -> u32 :=
     let _       := match polling with
       | 0 -> 0
       | _ -> (
+        // A normal queue turn cancels its request on failure. Save
+        // the cause here and let the work finish that same request.
         let _ := emit_section g
           "\nlet work_turn:=\n |(m:bytes)(nested scope s v t:u32):(u32,u32,u32)->"
-          "match block_word m scope 6 with\n |1->(0,0,0)\n |_->(\n"
-          " let (x,y,z):=match nested with\n"
-          "";
+          "match s with\n |3 when block_word m scope 6=1->work_step m 1 s v t\n"
+          " |3->(\n let failed:=tasks_round m scope "
+          "(tasks_count m (block_word m scope 0) 0);\n match failed with\n";
+        let _ := emit_text g
+          " |1->(let _:=block_put m scope 7 (save_work m 1); work_step m 1 s v t)\n";
         let _ := match pause_register g queue_register with
           | 0 -> 0
-          | _ -> emit_text g " |1->queue_turn m scope s v t\n";
+          | _ -> emit_text g " |_ when nested=1->queue_pause m scope v 2\n";
+        let _ := emit_text g " |_->(\n";
+        let _ := emit_group_clock g false;
         let _ := emit_section g
-          " |_->tasks_turn m scope s v t;\n match x with\n"
-          " |1->(let _:=block_put m scope 7 (save_work m 1);(0,0,0))\n"
-          " |_->(x,y,z))\n\nlet work_report:=\n"
+          " let (x,y,z):=resume m v 0;\n work_turn m nested scope x y z))\n"
+          " |_->(s,v,t)\n\nlet work_report:=\n"
+          ""
           " |(m:bytes)(scope:u32):(u32,u32,u32)->match block_word m scope 7 with\n";
         emit_section g
           " |0->(0,0,0)\n |saved->(\n let _:=block_put m scope 7 0;\n"

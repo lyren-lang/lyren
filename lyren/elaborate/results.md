@@ -333,8 +333,10 @@ shows.
 A protected rest may suspend when the cleanup is pure, logs or fails
 with a single `bool`, `u32`, `string`, `box` or nominal error represented
 by a `bool`, a `u32` or a flat product of up to 14 of these scalars.
-The work itself may yield in a sequence of direct
-`give_turn ()` calls, literal log messages and a direct failure with a
+The work itself may yield in a sequence of direct `give_turn ()` calls,
+[timer waits](../.x/tests/evaluation/units/timer_cleanup.lyr) with
+two number literals (`pass_time seconds nanos`), literal log messages
+and a direct failure with a
 name, scalar literal or direct nominal construction from a number.
 It may also [await an immediate local future](../.x/tests/effects/tasks/cleanup_await.lyr)
 whose body follows the same rules, including nested awaits. A wildcard
@@ -401,7 +403,7 @@ checker reports unsupported `effects` in these cases, see
 | What | Why |
 | --- | --- |
 | An unknown failure type or a single anonymous sum payload | Cleanup cannot distinguish it from the sum that `attempt` builds |
-| An `e` that may suspend outside the sequence above | The parent cannot wait for an external wake during cancellation |
+| An `e` that may suspend outside the sequence above | The parent can only drive turns and timer requests during cancellation |
 | Other cleanup errors or effects when the rest may suspend | A race reserves 14 payload words for the first failure |
 | A non-resuming request outside the direct case above | It passes every `attempt` |
 | A fallible `e` before such a request | Its failure would replace the pending request |
