@@ -440,9 +440,16 @@ let main :=
 
   test('named imports require poll and both async and a host effect', () => {
     const source = readFileSync(named, 'utf8')
-    for (const [name, row] of [['sync', 'net'], ['pure', 'async'], ['local', 'async, log']]) {
+    // Outside the poll extension the bodyless declaration is an operation.
+    const operation = /error\[N30\].*row has to name fetch_text/
+    const effect = /error\[N30\] Rejected by the effect check/
+    for (const [name, row, reason] of [
+      ['sync', 'net', operation],
+      ['pure', 'async', effect],
+      ['local', 'async, log', effect],
+    ]) {
       writeFileSync(file(name + '.lyr'), source.replace('async, net', row))
-      build(file(name + '.lyr'), name, '--js', /effect check/)
+      build(file(name + '.lyr'), name, '--js', reason)
     }
     const invalid = source.replace('result string u32', 'result string string')
     writeFileSync(file('unsupported.lyr'), invalid)
@@ -454,7 +461,7 @@ let main :=
     const result = spawnSync(lyr, ['build', '--dialect', 'full', named, '--out', file('native')],
       { encoding: 'utf8' })
     assert.equal(result.status, 1)
-    assert.match(result.stderr, /effect check/)
+    assert.match(result.stderr, operation)
     assert.equal(existsSync(file('native')), false)
   })
 }
