@@ -209,6 +209,11 @@ lowerer with reciprocal division by a 32-bit literal needs a register
 for it. Each shift has just one reader. A shift on the divisor side can
 make it zero and must still trap in that case.
 
+The `signs` case adds signed comparison results at both widths. It
+includes the two minima, a wide negative with zero low word and a
+positive with bit 31 set. It also checks a reversed comparison, unsigned
+ordering and a nonzero bound.
+
 The `differences` case subtracts a shifted operand with a wrapped count,
 an unsigned quotient and a product from a literal. Subtraction keeps
 the operands in order, so a shift on the left stays separate. Another
