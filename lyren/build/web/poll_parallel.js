@@ -46,7 +46,7 @@ async function runModule({
   }
   let module = await hostModule(wasm, caller)
   const node = typeof process !== 'undefined' && process.versions?.node
-  let url, Worker, fail, signal
+  let url, Worker, fail, signal, forwardAbort
   if (maxWorkers) {
     url = new URL(import.meta.url)
     url.pathname = url.pathname.replace(/\.js$/, '.worker.js')
@@ -55,7 +55,11 @@ async function runModule({
     // reaction until a Worker failed or the run ended.
     const failure = new AbortController()
     fail = error => failure.abort(error)
-    signal = caller ? AbortSignal.any([caller, failure.signal]) : failure.signal
+    signal = failure.signal
+    if (caller) {
+      if (AbortSignal.any) signal = AbortSignal.any([caller, signal])
+      else forwardAbort = () => failure.abort(caller.reason)
+    }
   } else {
     // With no children, cancellation works exactly as in plain poll.
     signal = privateSignal(caller)
@@ -176,8 +180,14 @@ async function runModule({
     },
   }
   try {
+    if (forwardAbort) {
+      // Imports can abort the caller during setup, before we start listening.
+      caller.throwIfAborted()
+      caller.addEventListener('abort', forwardAbort)
+    }
     return await drive(module, host)
   } finally {
+    if (forwardAbort) caller.removeEventListener('abort', forwardAbort)
     requests.close()
     // A saved Worker error can keep its handler's closure alive. Release
     // the compiled module, shared locks and any snapshots awaiting startup.

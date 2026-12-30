@@ -236,8 +236,9 @@ on the caller or callback signal cannot keep the driver waiting for a
 pending Promise. The poll stream adapters still release their locks when
 the run ends, even if a listener stops propagation on `lifetime`. A write
 that loses a race still aborts its sink if a listener stops propagation on
-the request `signal`. On hosts without `AbortSignal.any`, plain poll and its
-adapters listen directly to public signals. Let their abort events propagate.
+the request `signal`. On hosts without `AbortSignal.any`, both poll drivers
+and their adapters listen directly to public signals. Let their abort events
+propagate.
 
 ## Supply a host
 

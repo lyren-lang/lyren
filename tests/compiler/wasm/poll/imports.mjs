@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { getEventListeners } from 'node:events'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
@@ -181,23 +182,34 @@ let sample : u32 -> result f64 u32 / async, io
     })
   }
 
-  test('a local Worker build can cancel without AbortSignal.any', async t => {
+  test('Worker builds can finish and cancel without AbortSignal.any', async t => {
     build('tests/compiler/wasm/poll/heartbeat.lyr', 'localAbort', '--js', null, true)
     const { run } = await import(pathToFileURL(file('localAbort.js')))
     const wasm = bytes('localAbort')
     const { any } = AbortSignal
     t.after(() => { AbortSignal.any = any })
     AbortSignal.any = undefined
-    const stop = new AbortController()
-    const options = { wasm, maxWorkers: 0, signal: stop.signal }
-    const ready = { next_frame: () => 0 }
-    assert.equal(await run({ ...options, imports: ready }), 'value 0\n')
-    const reason = new Error('stop')
-    const imports = { next_frame() {
-      stop.abort(reason)
-      return new Promise(() => {})
-    } }
-    await assert.rejects(run({ ...options, imports }), error => error === reason)
+    for (const maxWorkers of [0, 1]) {
+      const stop = new AbortController()
+      const options = { wasm, maxWorkers, signal: stop.signal }
+      await assert.rejects(run(options), /Missing Lyren import next_frame/)
+      assert.equal(getEventListeners(stop.signal, 'abort').length, 0)
+      const ready = { next_frame: n => Number(n < 32) }
+      assert.equal(await run({ ...options, imports: ready }), 'value 32\n')
+      assert.equal(getEventListeners(stop.signal, 'abort').length, 0)
+      const reason = new Error('stop')
+      const imports = { next_frame() {
+        stop.abort(reason)
+        return new Promise(() => {})
+      } }
+      await assert.rejects(run({ ...options, imports }), error => error === reason)
+      assert.equal(getEventListeners(stop.signal, 'abort').length, 0)
+    }
+    const setup = new AbortController()
+    const imports = { get next_frame() { setup.abort(); return assert.fail } }
+    await assert.rejects(run({ wasm, imports, signal: setup.signal }),
+      error => error === setup.signal.reason)
+    assert.equal(getEventListeners(setup.signal, 'abort').length, 0)
   })
 
   test('a custom host exchanges f32 and f64 bit patterns low word first', async () => {

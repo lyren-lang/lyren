@@ -83,10 +83,10 @@ The pool keeps idle Workers until the run finishes, fails or is cancelled.
 0 to 16, default 16. A scope of size n can use at most n − 1 children.
 Use `maxWorkers: 0` to run locally, including on a page without
 `SharedArrayBuffer`. The generated host rejects a positive limit there.
-With a zero limit, the host skips Worker setup and handles cancellation
-like [plain poll](promises.md#stop-a-run), even without `AbortSignal.any`.
-With a positive limit, passing a caller signal requires `AbortSignal.any`
-to combine cancellation with Worker failures.
+With a zero limit, the host skips Worker setup. With a positive limit,
+the parent combines caller cancellation and Worker failures once per run.
+Without `AbortSignal.any`, let the caller's abort event propagate so it
+can [interrupt a pending wait](promises.md#stop-a-run).
 
 The parent checks that each result belongs to the current job. A delayed
 duplicate cannot supply the result of the next job on the same Worker.

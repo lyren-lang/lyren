@@ -259,6 +259,13 @@ for (const prefix of process.argv.slice(2)) {
   }
   if (prefix.endsWith('workerExit')) {
     for (const mode of ['exit', 'invalid', 'child']) await workerFailure(prefix, mode)
+    const { any } = AbortSignal
+    try {
+      AbortSignal.any = undefined
+      await workerFailure(prefix, 'child')
+    } finally {
+      AbortSignal.any = any
+    }
     continue
   }
   if (prefix.endsWith('Deadline')) {
@@ -282,7 +289,7 @@ await collect()
 const kept = refs.filter(([, ref]) => ref.deref()).map(([name]) => name)
 assert.equal(finished.length, 3)
 for (const signal of finished) assert.equal(signal.reason.name, 'AbortError')
-assert.equal(failures.length, 3)
+assert.equal(failures.length, 4)
 for (const { signal } of failures) {
   assert.equal(signal.aborted, true)
   assert.ok(signal.reason.stack.startsWith(String(signal.reason)))
