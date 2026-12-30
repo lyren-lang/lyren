@@ -107,8 +107,11 @@ distinct roots and a missing terminator at the boundary.
 The [visit table](visits/visits.lyr) uses one byte per node. An unseen node
 becomes active (0 → 1) before the walk visits its dependencies. It becomes
 complete (1 → 2) when they have places in the plan. A later visit to 1 reports
-a cycle and a visit to 2 reuses the place. Between requests the planner resets
-each completed node (2 → 0).
+a cycle and a visit to 2 reuses the place. The root comes last in the order.
+When consecutive requests name that same root, the [planner](visits/links.lyr)
+keeps the order and places. It still checks each profile and renders each
+reply separately. Before switching roots it resets each completed node
+(2 → 0) and clears the first place of each package in that order.
 
 The full-dialect walk follows the dependency lists without a call frame
 per target. Once linking finishes, an active target keeps its parent in
@@ -124,8 +127,8 @@ so the graph byte bound also bounds the turns in one walk. [Suite
 a chain in reverse and the complete cycle with a final back edge.
 
 The full-dialect module checks each local transition with `refine`. At run
-time `advance` first checks the table bounds and the byte that the S0 caller
-expects. A failed check leaves the buffer alone. [Suite 9](../../tests/compiler/workspace/visits.lyr)
+time `advance` first checks the table bounds and the expected byte. A failed
+check leaves the buffer alone. [Suite 9](../../tests/compiler/workspace/visits.lyr)
 exercises both ends of the table, a stale phase and an invalid byte.
 
 A `.x` directory is a [development scope](../.x/spec/33-build.md#development-scopes).

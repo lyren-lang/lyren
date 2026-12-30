@@ -39,7 +39,7 @@ let main : u32 -> u32 :=
         every_target b start false bad |> units.render b 0
       | _ -> (
         let _ := linked b (links.requests b start);
-        answers b start 1 bad
+        answers b start 1 bad 0
       )
   )
 
@@ -231,48 +231,17 @@ let rest : (bytes, u32) -> u32 :=
 
 let every_target : bytes -> u32 -> bool -> u32 -> u32 :=
   | b start generators bad -> (
-    let _     := check (load b (place_slot 1) = 0) malformed;
-    let _     := check (fields (b, 1) = start) malformed;
-    let count := visit_all b start 0 generators;
+    let count := visited b (links.whole b start generators);
     let _     := library_edge b bad;
     count
   )
 
-// Package verification must cover disconnected targets and cycles too.
-// Only a whole plan lists generators. A lock hashes sources, and a
-// generator's output does not exist until it runs.
-let visit_all : bytes -> u32 -> u32 -> bool -> u32 :=
-  | b i n generators -> match get (b, i) with
-    | 0 -> n
-    | _ -> (
-      let count := match kind (b, i) with
-        | 9 when generators          -> visit b i n
-        | _ when kind (b, i) - 5 < 2 -> visit b i n
-        | _                          -> n;
-      visit_all b (next_row b i) count generators
-    )
-
-// No tag is shorter than three bytes. The two owner slots after each row
-// start hold the next row and the value, so later walks need no scans.
-// The workspace header has only the next row.
-let next_row : bytes -> u32 -> u32 :=
-  | b i -> load b (owner_table + i * 4 + 4)
-
-let kind : (bytes, u32) -> u32 :=
-  | (b, p) -> get (b, tag_table + p)
-
 // Report invalid edge kinds only after the full traversal has ruled out cycles.
-let visit : bytes -> u32 -> u32 -> u32 :=
-  | b node n -> match visits.order b node n with
+let visited : bytes -> visits.traversal -> u32 :=
+  | b result -> match result with
     | visits.ordered  count -> count
     | visits.cycle_at row   -> circle b row
     | visits.invalid_walk   -> check false malformed
-
-// Eight bytes per row. Targets store their first and last depends row. Each of
-// those stores its successor and the row of its library. Append in input order,
-// including forward references.
-let {super} fields : (bytes, u32) -> u32 :=
-  | (b, i) -> load b (link_slot i)
 
 // Preserve cycle precedence even for a dependency on a binary.
 let library_edge : bytes -> u32 -> u32 :=
@@ -280,14 +249,14 @@ let library_edge : bytes -> u32 -> u32 :=
     | 0 -> 0
     | _ -> no_library b bad
 
-let answers : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b start i bad -> match start - i with
+let answers : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b start i bad previous -> match start - i with
     | 0 -> 0
     | _ -> (
       let rich  := get (b, i) = 33;
       let mode  := load b (place_slot i);
       let root  := owner (b, i);
-      let count := visit b root 0;
+      let count := visited b (links.requested b root previous);
       let _     := library_edge b bad;
       let _     := match mode with
         | 0 -> 0
@@ -296,14 +265,19 @@ let answers : bytes -> u32 -> u32 -> u32 -> u32 :=
         | _ when rich -> api_marker b
         | _           -> 0;
       let _ := units.render b 0 count;
-      let _ := forget b 0 count;
       // Only a first request that reaches the graph stands alone.
       let next := fields (b, i);
       let _    := match i with
         | 1 when next = start -> 0
         | _                   -> write 0;
-      answers b start next 0
+      answers b start next 0 count
     )
+
+// Eight bytes per row. Targets store their first and last depends row. Each of
+// those stores its successor and the row of its library. Append in input order,
+// including forward references.
+let {super} fields : (bytes, u32) -> u32 :=
+  | (b, i) -> load b (link_slot i)
 
 let {super} owner : (bytes, u32) -> u32 :=
   | (b, p) -> load b (owner_table + p * 4)
@@ -313,7 +287,7 @@ let {super} owner : (bytes, u32) -> u32 :=
 let emit_mode : bytes -> u32 -> u32 -> bool -> u32 :=
   | b name root rich -> (
     let mode := get (b, tag_table + name);
-    match kind (b, root) with
+    match get (b, tag_table + root) with
       | 5 -> (
         let _ := check rich malformed;
         let _ := match mode with
@@ -354,15 +328,3 @@ let api_marker : bytes -> u32 :=
 // Whether the plans of this run have the places of their units.
 let {super} shows_places : bytes -> u32 :=
   | b -> get (b, rich_mark)
-
-// The next plan starts without the states and places of this one.
-let forget : bytes -> u32 -> u32 -> u32 :=
-  | b i n -> match n - i with
-    | 0 -> 0
-    | _ -> (
-      let node := planned b i;
-      let _    := check (visits.advance b (state_table + node) 2) malformed;
-      let home := owner (b, owner (b, node));
-      let _    := store b (place_slot home) 0;
-      forget b (i + 1) n
-    )
