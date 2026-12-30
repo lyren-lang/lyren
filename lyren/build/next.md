@@ -52,8 +52,8 @@ lyr exec lyren/build/tests/dialects/plain/value.lyr
 lyr exec --dialect full lyren/build/tests/dialects/plain/value.lyr
 ```
 
-Both commands succeed. The [test workspace](tests/dialects/.config.lyr) names no
-dialect. The search stops there, before reaching the
+Both commands succeed. The [test workspace](tests/dialects/.config.lyr) names
+S0 explicitly. The search stops there, before reaching the
 [repository workspace](../../.config.lyr).
 The first command runs S0 and writes no bytes. The second prints `value 65`.
 
