@@ -19,11 +19,14 @@ On [macOS](../../system/README.md#macos) this backend emits AArch64 [object file
 
 [encoder.lyr](encoder.lyr) encodes each instruction form and [branches.lyr](branches.lyr) encodes branches. Literals take 1–4 instructions. The [test suite](../../../tests/compiler/coda/machine/README.md#instructions) compares emitted words against an assembler (not used during builds).
 
-With a zero high word, the encoder first tries a single `movz` or `movn`.
-For other [bitmask immediates](patterns.lyr) such as `0x7fffffff` it emits
-`orr wd, wzr, #mask`. A W write clears the upper 32 bits. Destination 31
-keeps the move pair because `orr` would write the stack pointer. The cost
-for a general register uses the same selection as the instruction writer.
+The encoder checks for a lone `movz` or a low-lane `movn` first. For other
+[bitmask immediates](patterns.lyr) with a zero high word it emits
+`orr wd, wzr, #mask` to clear the upper 32 bits. With a nonzero high word,
+`orr xd, xzr, #mask` can form a repeated pattern such as `0x100000001` or
+a single circular run such as `0xf00000000000000f`. Destination 31 keeps
+the move sequence because an immediate `orr` would write the stack pointer.
+The cost for a general register uses the same selection as the instruction
+writer, so these masks need no literal pool entry.
 
 ## Bounded doubling
 
@@ -39,7 +42,7 @@ and w14 change. See the [measurements](../../../.x/bench/passes.md#bounded-doubl
 ## Operations
 
 - **Immediates & traps:** [forms.lyr](forms.lyr) encodes `add`/`sub`/`cmp` immediates in `0..4095`, shifted pages (`×4096`), or `-4095..-1` (`cmn` for negative comparisons). Division checks for zero unless the divisor is a nonzero literal (Coda traps; AArch64 returns 0). Unused operations emit no code except that zero test.
-- **64-bit literals:** Start with `movz` at any nonzero 16-bit lane. At 3+ moves, `ldr` loads deduplicated constants from [behind the function](behind.lyr) (1 instruction, no pre-use register, works across calls). Because `ldr` reaches 1 MiB, functions exceeding 65,536 bytes of cells or > 64 pooled constants materialize the rest inline.
+- **64-bit literals:** When no single instruction fits, start with `movz` at the first nonzero 16-bit lane. At 3+ moves, `ldr` loads deduplicated constants from [behind the function](behind.lyr) (1 instruction, no pre-use register, works across calls). Because `ldr` reaches 1 MiB, functions exceeding 65,536 bytes of cells or > 64 pooled constants materialize the rest inline.
 - **Literal sharing & hoisting:** [alike.lyr](alike.lyr) reuses registers for multi-instruction non-immediate literals across the same or dominated blocks (up to 4 active; evicts non-dominating ones). In functions with calls (excluding calls directly before `trap`), only literals saving > 2 instructions are shared to cover callee-save cost. [early.lyr](early.lyr) [hoists](../../machine/upward.lyr) loop literals to preheaders: call-free loops run outermost-first, picking from [32 candidates](candidates.lyr) (even 1-`mov` words or [short floats](wides.lyr)) up to 4 words and 8 floats by depth then savings; loops with calls run innermost-first and hoist only words saving 4 instructions per iteration. Skipped if > 1,024 blocks or > 4,095 edges.
 - **Bitwise masks**. [patterns.lyr](patterns.lyr) encodes a circular run of
   ones in a repeating field for `and`, `orr` and `eor`. Identical 32-bit
