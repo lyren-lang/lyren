@@ -179,12 +179,12 @@ what one step still refuses. After `./x boot`, `./x room` shows what each unit h
 and suites [75 and 93](../tests/compiler/coda/next/README.md) test the lowering.
 
 Step 12, [workers](../lyren/coda/suspension.md#6-workers), is done on Linux x86-64 for tasks
-that only compute. In flight by other contributors: a second round on the refusals. Check
+that compute and stop. In flight by other contributors: a second round on the refusals. Check
 open PRs before taking it.
 
 | Next task | First step |
 | --- | --- |
-| [Tasks that stop on other threads](../lyren/coda/suspension.md#what-still-stays-with-the-parent) | Give each worker a list of ready tasks. `run_held` in suite 93 then holds up the new steps, too |
+| [Tasks that log on other threads](../lyren/coda/suspension.md#what-still-stays-with-the-parent) | Start with those that use a provider of the scope. `run_held` in suite 93 holds up each new step |
 | `fail stack_full` in the checker ([#3575](https://github.com/lyren-lang/lyren/issues/3575)) | It rejects the name today. Infer it for [recursion beside frames](../lyren/coda/recursion.md#what-is-left), work behind `k` and sizes known at run time |
 | `alloc, fail oom` for a text with holes ([#3566](https://github.com/lyren-lang/lyren/issues/3566)) | It accepts `"${n}"` without them |
 | Bounds for a second owner of a `nat` ([#3597](https://github.com/lyren-lang/lyren/issues/3597)) | Until then `exact_twice`, `exact_pair` and `ratio_twice` stay refused |

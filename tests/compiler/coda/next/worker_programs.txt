@@ -289,3 +289,191 @@ let main :=
     let b := spawn (future (work 128))
     let c := spawn (future (work 256))
     (a.await, b.await, c.await)
+
+=== worker_turns
+// Each task stops many times, and the threads have more than one of them.
+let give_turn : () -> () / async
+
+let slow : u32 -> u32 -> u32 / async, diverge :=
+  | n acc -> match n with
+    | 0 -> acc
+    | _ -> (
+      give_turn ();
+      slow (n - 1) (rem (acc * 31 + n) 65521)
+    )
+
+let main :=
+  | () -> with scope 3
+    let a := spawn (future (slow 300 1))
+    let b := spawn (future (slow 200 2))
+    let c := spawn (future (slow 100 3))
+    let d := spawn (future (slow 50 4))
+    let g := spawn (future (slow 0 5))
+    let h := spawn (future (slow 400 6))
+    (a.await, b.await, c.await, d.await, g.await, h.await)
+
+=== worker_flags
+// Each task waits for a change by the next one, so all of them have to begin.
+let give_turn : () -> () / async
+
+let until : ref (atomic u32) -> u32 -> u32 / sync, async, diverge :=
+  | a n -> (
+    let k := atomic.load a relaxed;
+    match k ^ n with
+      | 0 -> atomic.fetch_add a 1 relaxed
+      | _ -> (
+        give_turn ();
+        until a n
+      )
+  )
+
+let main :=
+  | () -> (
+    let c := atomic.new (u32 0);
+    let s := with scope 3
+      let u := spawn (future (until c 4))
+      let v := spawn (future (until c 3))
+      let w := spawn (future (until c 2))
+      let x := spawn (future (until c 1))
+      let y := spawn (future (until c 0))
+      u.await + v.await * 10 + w.await * 100 + x.await * 1000 + y.await * 10000;
+    (s, atomic.load c relaxed)
+  )
+
+=== worker_races
+// A race ends tasks that never end by themselves, with what they have.
+let give_turn : () -> () / async
+
+let slow : u32 -> box u32 -> box u32 / async, diverge :=
+  | n k -> match n with
+    | 0 -> k
+    | _ -> (
+      give_turn ();
+      slow (n - 1) k
+    )
+
+let ever : u32 -> box u32 -> box u32 / async, diverge :=
+  | n k -> (
+    give_turn ();
+    ever (n + 1) k
+  )
+
+let once : u32 -> u32 / alloc, fail oom, async, diverge :=
+  | n -> with scope 4
+    let a := spawn (future (ever 0 (box 1)))
+    let b := spawn (future (slow n (box n)))
+    let c := spawn (future (ever 0 (box 2)))
+    let box x := (race (a, b)).await
+    let box y := (race (c, future (box n))).await
+    x + y
+
+let main :=
+  | () -> (once 0, once 3, once 40, once 300)
+
+=== worker_ends
+// The body fails while the threads have tasks that have stopped.
+let give_turn : () -> () / async
+
+let ever : u32 -> box u32 -> box u32 / async, diverge :=
+  | n k -> (
+    give_turn ();
+    ever (n + 1) k
+  )
+
+let turns : u32 -> () / async, diverge :=
+  | n -> match n with
+    | 0 -> ()
+    | _ -> (
+      give_turn ();
+      turns (n - 1)
+    )
+
+let body : u32 -> u32 / alloc, fail oom, async, diverge, fail u32 :=
+  | n -> with scope 4
+    let a := spawn (future (ever 0 (box 1)))
+    let b := spawn (future (ever 0 (box 2)))
+    let c := spawn (future (ever 0 (box 3)))
+    turns n
+    fail (n + 1)
+
+let get : u32 -> u32 / alloc, fail oom, async, diverge :=
+  | n -> match with (attempt u32) (body n) with
+    | ok k  -> k
+    | err k -> k * 2
+
+let main :=
+  | () -> (get 0, get 1, get 30, get 500)
+
+=== worker_breaks
+// A task fails after it has stopped, with an owner.
+let give_turn : () -> () / async
+
+let ever : u32 -> box u32 -> u32 / async, diverge :=
+  | n k -> (
+    give_turn ();
+    ever (n + 1) k
+  )
+
+let turns : u32 -> () / async, diverge :=
+  | n -> match n with
+    | 0 -> ()
+    | _ -> (
+      give_turn ();
+      turns (n - 1)
+    )
+
+let breaks : u32 -> u32 / alloc, fail oom, async, diverge, fail string :=
+  | n -> (
+    turns n;
+    fail "no ${n}"
+  )
+
+let body : u32 -> u32 / alloc, fail oom, async, diverge, fail string :=
+  | n -> with scope 3
+    let a := spawn (future (ever 0 (box 1)))
+    let b := spawn (future (breaks n))
+    let c := spawn (future (ever 0 (box 3)))
+    a.await + b.await + c.await
+
+let get : u32 -> string / alloc, fail oom, async, diverge :=
+  | n -> match with (attempt string) (body n) with
+    | ok k  -> "${k}"
+    | err k -> k
+
+let main :=
+  | () -> (get 0, get 1, get 30, get 500)
+
+=== worker_inner
+// A task on another thread has a scope and a join of its own.
+let give_turn : () -> () / async
+
+let slow : u32 -> u32 -> u32 / async, diverge :=
+  | n acc -> match n with
+    | 0 -> acc
+    | _ -> (
+      give_turn ();
+      slow (n - 1) (rem (acc * 31 + n) 65521)
+    )
+
+let count : u32 -> u32 -> u32 / diverge :=
+  | n acc -> match n with
+    | 0 -> acc
+    | _ -> count (n - 1) (rem (acc * 31 + n) 65521)
+
+let inner : u32 -> box u32 -> u32 / alloc, fail oom, async, diverge :=
+  | n own -> with scope 3
+    let a := spawn (future (slow n 1))
+    let b := spawn (future (count n 2))
+    let (x, y) := (join (future (slow 7 n), future (slow 9 n))).await
+    let c := spawn (future (box (count n 3)))
+    let box z := c.await
+    let box k := own
+    a.await + b.await + x + y + z + k
+
+let main :=
+  | () -> with scope 3
+    let a := spawn (future (inner 10 (box 1)))
+    let b := spawn (future (inner 20 (box 2)))
+    let c := spawn (future (inner 30 (box 3)))
+    let d := spawn (future (inner 40 (box 4)))
+    (a.await, b.await, c.await, d.await)

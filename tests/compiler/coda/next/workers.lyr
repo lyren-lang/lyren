@@ -9,7 +9,7 @@ let run_worker_program : bytes -> bytes -> u32 :=
   | dir name -> (
     let src    := section_source dir "worker-" name;
     let module := made_entry dir src "PER" name;
-    let starts := has_part (text_of dir module) " := spawn @" 0;
+    let starts := has_part (long_text dir module) " := spawn @" 0;
     let _      := require starts (append_bytes "no worker for " name);
     match same own_readers "PE" with
       | false -> 0
@@ -17,6 +17,14 @@ let run_worker_program : bytes -> bytes -> u32 :=
         let exe := reader_for dir src "PER" name;
         repeat_workers dir name exe (evaluated dir "") 40
       )
+  )
+
+// The text of a module, which can have more than 64 KiB.
+let long_text : bytes -> bytes -> bytes :=
+  | dir module -> (
+    let plain := append_bytes dir "plain.coda";
+    let _     := run dir (append_bytes dir "dis") module plain 0;
+    load_within 262144 plain
   )
 
 let repeat_workers : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
@@ -30,29 +38,46 @@ let repeat_workers : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
       repeat_workers dir name exe ref (times - 1)
     )
 
-// A worker that keeps its blocks, and a parent that reads the count of reports only
-// when it goes to sleep.
-let test_held : bytes -> bool -> u32 :=
-  | dir sleeps -> (
-    let (old, new) := match sleeps with
-      | false -> ("emit_store32 e f place head 0", "0")
-      | true  -> ("(work_get e f rec work_seen)", "(work_get e f rec work_done)");
+// A worker that keeps its blocks, a parent that reads the count of reports only when it
+// goes to sleep, and one that reads it behind the claim of the task that it cancels.
+let test_held : bytes -> u32 -> u32 :=
+  | dir part -> (
+    let reads := "let seen  := emit_acquire e f (heap_addr_at e f rec work_done 0) 0;";
+    let claim := "let claim := work_claim e f slot;";
+    let gap   := "\n      ";
+    let jump  := "let _     := ir_end_jump f ask 0 0;";
+    let enter := "let _     := ir_enter_block f ask;";
+    let front := append_bytes (append_bytes jump gap) (append_bytes enter gap);
+    let (old, new) := match part with
+      | 0 -> ("emit_store32 e f place head 0", "0")
+      | 1 -> ("(work_get e f rec work_seen)", "(work_get e f rec work_done)")
+      | _ -> (
+        let first := append_bytes reads (append_bytes gap claim);
+        let last  := append_bytes claim (append_bytes gap reads);
+        (append_bytes front first, append_bytes front last)
+      );
     let _ := change_coda dir "coda-emit" old new "wrong-held";
-    run_held dir "wrong-held" true
+    run_held dir "wrong-held" (held_name part) true
   )
+
+let held_name : u32 -> bytes :=
+  | part -> match part with
+    | 2 -> "stress/held_stops.txt"
+    | _ -> "stress/held_workers.txt"
 
 // Hold up each step of the protocol once, in a program that says how it ends. A step is
 // an atomic operation, a wait, a wake, a start, a join or a call of the functions of
 // worker_starts.lyr. In front of it goes a call that sleeps for 20 ms, so the other
 // threads do all they can meanwhile. A sleep without an end stops with 8 after 5 s, and
 // main stops with 9 unless each block is on its own lists, see
-// stress/held_workers.coda.
-let run_held : bytes -> bytes -> bool -> u32 :=
-  | dir tool wrong -> match same own_readers "PE" with
+// stress/held_workers.coda. The tasks of held_workers.txt only compute, and those of
+// held_stops.txt stop.
+let run_held : bytes -> bytes -> bytes -> bool -> u32 :=
+  | dir tool name wrong -> match same own_readers "PE" with
     | false -> 0
     | true  -> (
       let _     := build_graph dir "asm";
-      let src   := next_file "stress/held_workers.txt";
+      let src   := next_file name;
       let text  := held_text dir tool src;
       let want  := stated_lines (load src) 62;
       let first := match runs_held dir text (size text) want with
@@ -95,9 +120,7 @@ let held_text : bytes -> bytes -> bytes -> bytes :=
       (append_bytes dir "next-checked") "PER" pair true "held";
     let module := append_bytes dir "held.cw";
     let _      := run dir (append_bytes dir tool) pair module 0;
-    let plain  := append_bytes dir "plain.coda";
-    let _      := run dir (append_bytes dir "dis") module plain 0;
-    let text   := load_within 262144 plain;
+    let text   := long_text dir module;
     let own    := load (next_file "stress/held_workers.coda");
     let mark   := " := acas.i32.rlx.rlx [";
     let cursor := number_from text (place_of text mark 0 + size mark) 0;
