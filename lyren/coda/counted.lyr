@@ -8,7 +8,8 @@
 // The end of the last strong handle drops the payload and takes the weak count that all
 // strong ones have together. Whoever takes the last weak count gives the block back, so a
 // weak handle inside the payload never frees the block below the drop of that payload.
-// The programs of next_coda have one thread. So `arc` counts as `rc` does.
+// In a program with workers the counts of `arc` are atomic. Nobody else has a handle in the
+// middle of a drop, so what others did to the payload is seen by the one that ends it.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -80,10 +81,10 @@ let lower_count :
   bytes -> bytes -> counted_member -> u32 -> u32 -> u32 -> (u32, u32) :=
   | e f member t block at -> match member with
     | clones_handle -> match is_strong e t with
-      | true  -> count_up e f block strong_place at
-      | false -> count_up e f block weak_place   at
-    | makes_weak    -> count_up e f block weak_place at
-    | tries_strong  -> count_try e f block at
+      | true  -> count_up e f t block strong_place at
+      | false -> count_up e f t block weak_place   at
+    | makes_weak    -> count_up e f t block weak_place at
+    | tries_strong  -> count_try e f t block at
     | _ -> (
       let inner := resolve e (type_first e t);
       coda_layout_load e f inner block (count_payload_at e t at) false at
@@ -99,28 +100,72 @@ let is_strong : bytes -> u32 -> bool :=
   | e t -> type_kind e t - type_rc < 2
 
 // Take one more handle. A count that is full fails before it changes.
-let count_up : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | e f block place at -> (
+let count_up : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f t block place at -> (
     let address := heap_addr_at e f block place at;
-    let count   := emit_load32 e f address at;
-    let full    := emit_const32 e f (0 - 1) at;
-    let ok      := emit_binary e f op_lt_u count full at;
-    let _       := eff_guard_failure e f ok (fixed_failure failure_out_of_range) at;
-    let more    := emit_binary e f op_add count (emit_const32 e f 1 at) at;
-    let _       := emit_store32 e f address more at;
+    let first   := count_load e f t address at;
+    let _       := count_more e f t address first 0 at;
     ir_vlist_one e f block at
   )
 
+let count_load : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f t address at -> match count_shared e f t with
+    | false -> emit_load32 e f address at
+    | true  -> emit_atomic_load e f 2 order_relaxed address at
+
+// Whether handles of this type can be on two threads at the same time.
+let count_shared : bytes -> bytes -> u32 -> bool :=
+  | e f t -> match has_workers f with
+    | false -> false
+    | true  -> match type_kind e t - type_arc with
+      | 0 -> true
+      | far when far = weak_offset -> true
+      | _                          -> false
+
+// Add one to a count that was `first` just now. If another thread changes it meanwhile, look
+// again, and go to the block `dead` for 0 unless there is none.
+let count_more : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f t address first dead at -> (
+    let shared := count_shared e f t;
+    let loop   := match shared with
+      | false -> 0
+      | true  -> ir_new_i32_block e f 1;
+    let count := match shared with
+      | false -> first
+      | true  -> (
+        let _ := ir_end_jump f loop (ir_vlist_push e f first at) 1;
+        let _ := ir_enter_block f loop;
+        ir_blk_args_vstart f loop
+      );
+    let _ := match dead with
+      | 0 -> 0
+      | _ -> (
+        let live := ir_new_block e f 0 0 at;
+        let _    := host_when e f count live dead;
+        ir_enter_block f live
+      );
+    let full := emit_const32 e f (0 - 1) at;
+    let ok   := emit_binary e f op_lt_u count full at;
+    let _    := eff_guard_failure e f ok (fixed_failure failure_out_of_range) at;
+    let more := emit_binary e f op_add count (emit_const32 e f 1 at) at;
+    match shared with
+      | false -> emit_store32 e f address more at
+      | true  -> (
+        let done := ir_new_block e f 0 0 at;
+        let old  := emit_atomic_cas e f 2 order_acquire order_relaxed address count
+          more at;
+        let _ := ir_end_test e f (old + 1) done 0 0 loop (ir_vlist_push e f old at) 1;
+        ir_enter_block f done
+      )
+  )
+
 // `none` once the last strong handle is gone, or else one more.
-let count_try : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
-  | e f block at -> (
-    let live  := ir_new_block e f 0 0 at;
+let count_try : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f t block at -> (
     let dead  := ir_new_block e f 0 0 at;
     let join  := ir_new_i32_block e f 2;
-    let count := emit_load32 e f block at;
-    let _     := host_when e f count live dead;
-    let _     := ir_enter_block f live;
-    let _     := count_up e f block strong_place at;
+    let first := count_load e f t block at;
+    let _     := count_more e f t block first dead at;
     let (some, _) := coda_two_i32 e f (emit_const32 e f 1 at) block at;
     let _    := ir_end_jump f join some 2;
     let _    := ir_enter_block f dead;
@@ -140,7 +185,7 @@ let dr_drop_counted : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       let inner := resolve e (type_first e t);
       let last  := ir_new_block e f 0 0 at;
       let done  := ir_new_block e f 0 0 at;
-      let left  := count_down e f block at;
+      let left  := count_down e f t block at;
       let _     := host_when e f left done last;
       let _     := ir_enter_block f last;
       let _     := match dr_type_owns e f inner at with
@@ -156,19 +201,27 @@ let dr_drop_counted : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     )
 
 // Take one from a count, and give what is left.
-let count_down : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | e f address at -> (
-    let count := emit_load32 e f address at;
-    let left  := emit_binary e f op_sub count (emit_const32 e f 1 at) at;
-    let _     := emit_store32 e f address left at;
-    left
+let count_down : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f t address at -> (
+    let one := emit_const32 e f 1 at;
+    match count_shared e f t with
+      | true  -> (
+        let old := emit_atomic_rmw e f 2 2 order_acq_rel address one at;
+        emit_binary e f op_sub old one at
+      )
+      | false -> (
+        let count := emit_load32 e f address at;
+        let left  := emit_binary e f op_sub count one at;
+        let _     := emit_store32 e f address left at;
+        left
+      )
   )
 
 let count_weak_down : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | e f t block at -> (
     let last := ir_new_block e f 0 0 at;
     let done := ir_new_block e f 0 0 at;
-    let left := count_down e f (heap_addr_at e f block weak_place at) at;
+    let left := count_down e f t (heap_addr_at e f block weak_place at) at;
     let _    := host_when e f left done last;
     let _    := ir_enter_block f last;
     let off  := count_payload_at e t at;

@@ -1,0 +1,291 @@
+=== worker_counter
+// Four tasks add to one cell of the parent's frame.
+let bump : ref (atomic u32) -> u32 -> u32 / sync, diverge :=
+  | a n -> match n with
+    | 0 -> u32 0
+    | _ -> (
+      let _ := atomic.fetch_add a 1 relaxed;
+      bump a (n - 1)
+    )
+
+let main :=
+  | () -> (
+    let c := atomic.new (u32 0);
+    let s := with scope 4
+      let w := spawn (future (bump c 5000))
+      let x := spawn (future (bump c 5000))
+      let y := spawn (future (bump c 5000))
+      let z := spawn (future (bump c 5000))
+      w.await + x.await + y.await + z.await;
+    (s, atomic.load c relaxed)
+  )
+
+=== worker_handles
+// Each thread makes and drops handles of one block, whose count comes back to 1.
+let token := new u32
+
+let number : ref token -> u32 :=
+  | (token n) -> n
+
+let turns : arc token -> u32 -> u32 / sync, diverge, fail out_of_range :=
+  | h n -> match n with
+    | 0 -> number (arc.view h)
+    | _ -> turns (arc.clone h) (n - 1)
+
+let main :=
+  | () -> (
+    let h := arc.new (token 7);
+    let a := arc.clone h;
+    let b := arc.clone h;
+    let c := arc.clone h;
+    let s := with scope 4
+      let x := spawn (future (turns a 40))
+      let y := spawn (future (turns b 40))
+      let z := spawn (future (turns c 40))
+      x.await + y.await + z.await;
+    (s, number (arc.view h))
+  )
+
+=== worker_cells
+// The cell lies in a counted block.
+let bump : arc (atomic u32) -> u32 -> u32 / sync, diverge :=
+  | a n -> match n with
+    | 0 -> 0
+    | _ -> (
+      let _ := atomic.fetch_add (arc.view a) 1 relaxed;
+      bump a (n - 1)
+    )
+
+let main :=
+  | () -> (
+    let c := arc.new (atomic.new (u32 0));
+    let d := arc.clone c;
+    let e := arc.clone c;
+    let s := with scope 4
+      let w := spawn (future (bump d 5000))
+      let x := spawn (future (bump e 5000))
+      w.await + x.await;
+    (s, atomic.load (arc.view c) relaxed)
+  )
+
+=== worker_texts
+// Blocks that a worker takes are the parent's in the end, also from a recursion.
+let grow : u32 -> string / alloc, diverge :=
+  | n -> match n with
+    | 0 -> "x${n}"
+    | _ -> "a${grow (n - 1)}b"
+
+let main :=
+  | () -> with scope 3
+    let a := spawn (future (grow 4))
+    let b := spawn (future (grow 7))
+    let c := spawn (future (grow 2))
+    (a.await, b.await, c.await)
+
+=== worker_dropped
+// Nobody waits for the first task, so the end of the scope does.
+let grow : u32 -> string / alloc, diverge :=
+  | n -> match n with
+    | 0 -> "x${n}"
+    | _ -> "a${grow (n - 1)}b"
+
+let main :=
+  | () -> with scope 2
+    let _ := spawn (future (grow 4))
+    let b := spawn (future (grow 7))
+    b.await
+
+=== worker_fails
+// One task fails with an owner while others run. Its scope ends them.
+let work : u32 -> u32 / alloc, fail oom, fail string :=
+  | n -> match n < 3 with
+    | true  -> n
+    | false -> fail "no ${n}"
+
+let main :=
+  | () -> with (attempt string)
+    with scope 3
+      let a := spawn (future (work 1))
+      let b := spawn (future (work 5))
+      let c := spawn (future (work 2))
+      a.await + b.await
+
+=== worker_closed
+// The body fails while two tasks run, so what they give back has no reader.
+let count : u32 -> u32 -> u32 / diverge :=
+  | n acc -> match n with
+    | 0 -> acc
+    | _ -> count (n - 1) (rem (acc * 31 + n) 65521)
+
+let tell : u32 -> u32 -> box u32 / alloc, fail oom, diverge :=
+  | n k -> box (count n 1 + k)
+
+let no : box u32 -> u32 / fail u8 :=
+  | (box x) -> match x & 65535 with
+    | 70000 -> x
+    | _     -> fail (u8 3)
+
+let body : u32 -> u32 / alloc, fail oom, async, diverge, fail u8 :=
+  | n -> with scope 4
+    let own := box n
+    let a := spawn (future (tell n 0))
+    let b := spawn (future (tell (n * 2) 0))
+    let c := spawn (future (tell (n * 3) 0))
+    let x := no (a.await)
+    let box y := b.await
+    let box z := c.await
+    let box m := own
+    x + y + z + m
+
+let main :=
+  | () -> with (attempt u8) (body 1000)
+
+=== worker_rounds
+// Blocks go from one thread to the other and back in 60 scopes.
+let count : u32 -> u32 -> u32 / diverge :=
+  | n acc -> match n with
+    | 0 -> acc
+    | _ -> count (n - 1) (rem (acc * 31 + n) 65521)
+
+let tell : u32 -> box u32 -> box u32 / alloc, fail oom, diverge :=
+  | n (box k) -> box (count n k)
+
+let round : u32 -> u32 / alloc, fail oom, async, diverge :=
+  | n -> with scope 4
+    let a := spawn (future (tell (n & 7) (box n)))
+    let b := spawn (future (tell (n & 31) (box 1)))
+    let c := spawn (future (tell 3 (box n)))
+    let box x := a.await
+    let box y := b.await
+    let box z := c.await
+    x + y + z
+
+let rounds : u32 -> u32 -> u32 / alloc, fail oom, async, diverge :=
+  | n sum -> match n with
+    | 0 -> sum
+    | _ -> rounds (n - 1) (rem (sum * 3 + round n) 65521)
+
+let main :=
+  | () -> rounds 60 0
+
+=== worker_nested
+// The scope in a task has the workers that the outer one left.
+let count : u32 -> u32 -> u32 / diverge :=
+  | n acc -> match n with
+    | 0 -> acc
+    | _ -> count (n - 1) (rem (acc * 31 + n) 65521)
+
+let inner : u32 -> u32 / async, diverge :=
+  | n -> with scope 3
+    let a := spawn (future (count n 1))
+    let b := spawn (future (count (n + 1) 2))
+    a.await + b.await
+
+let main :=
+  | () -> with scope 2
+    let a := spawn (future (inner 100))
+    let b := spawn (future (inner 200))
+    let c := spawn (future (count 500 3))
+    a.await + b.await + c.await
+
+=== worker_counts
+// A count of 1 keeps all tasks here, and a large one starts no more than eight.
+let count : u32 -> u32 -> u32 / diverge :=
+  | n acc -> match n with
+    | 0 -> acc
+    | _ -> count (n - 1) (rem (acc * 31 + n) 65521)
+
+let run : u32 -> u32 / async, diverge :=
+  | n -> with scope n
+    let a := spawn (future (count 300 1))
+    let b := spawn (future (count 400 2))
+    let c := spawn (future (count 500 3))
+    (race (future (count 3 3), future (count 4 4))).await + a.await + b.await + c.await
+
+let main :=
+  | () -> (run 1, run 2, run 100)
+
+=== worker_groups
+// Tasks on other threads are children of a join.
+let count : u32 -> u32 -> u32 / diverge :=
+  | n acc -> match n with
+    | 0 -> acc
+    | _ -> count (n - 1) (rem (acc * 31 + n) 65521)
+
+let main :=
+  | () -> with scope 5
+    let a := spawn (future (count 300 1))
+    let b := spawn (future (count 400 1))
+    let c := spawn (future (count 500 1))
+    let d := spawn (future (count 600 1))
+    let (x, y) := (join (a, b)).await
+    let (z, w) := (join (c, future 7)).await
+    (x, y, z, w, d.await)
+
+=== worker_left
+// The body ends without an await.
+let count : u32 -> u32 -> u32 / diverge :=
+  | n acc -> match n with
+    | 0 -> acc
+    | _ -> count (n - 1) (rem (acc * 31 + n) 65521)
+
+let tell : u32 -> box u32 -> box u32 / alloc, fail oom, diverge :=
+  | n (box k) -> box (count n k)
+
+let once : u32 -> u32 / alloc, fail oom, async, diverge :=
+  | n -> with scope 3
+    let a := spawn (future (tell n (box n)))
+    let b := spawn (future (tell (n * 2) (box n)))
+    let c := spawn (future (tell (n * 3) (box n)))
+    n
+
+let main :=
+  | () -> (once 0, once 10, once 1000)
+
+=== worker_mixed
+// Tasks that stop have their turns here beside the others.
+let give_turn : () -> () / async
+
+let count : u32 -> u32 -> u32 / diverge :=
+  | n acc -> match n with
+    | 0 -> acc
+    | _ -> count (n - 1) (rem (acc * 31 + n) 65521)
+
+let slow : u32 -> u32 / async :=
+  | n -> (
+    give_turn ();
+    give_turn ();
+    n + 1
+  )
+
+let main :=
+  | () -> with scope 3
+    let a := spawn (future (count 300 1))
+    let b := spawn (future (slow 4))
+    let c := spawn (future (count 500 1))
+    let d := spawn (future (slow 5))
+    (d.await, a.await, b.await, c.await)
+
+=== worker_arenas
+// An arena of a task lies in its own frames.
+let count : u32 -> u32 -> u32 / diverge :=
+  | n acc -> match n with
+    | 0 -> acc
+    | _ -> count (n - 1) (rem (acc * 31 + n) 65521)
+
+let work : u32 -> u32 / alloc, diverge :=
+  | n -> (
+    let r  := arena 4;
+    let xs := mut (vec.empty_in r ());
+    let _  := vec.push n xs;
+    let _  := vec.push (count n 1) xs;
+    let _  := vec.push (count n 2) xs;
+    vec.len xs * 10 + n
+  )
+
+let main :=
+  | () -> with scope 3
+    let a := spawn (future (work 64))
+    let b := spawn (future (work 128))
+    let c := spawn (future (work 256))
+    (a.await, b.await, c.await)

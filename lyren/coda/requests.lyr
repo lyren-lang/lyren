@@ -250,20 +250,21 @@ let req_compute_pages : bytes -> bytes -> bool -> u32 :=
       | _ -> (
         let base  := fr_base_addr f;
         let pages := larger 1 ((base + room + 65535) / 65536);
-        store_word o out_pages_off pages
+        store_word o out_pages_off (pages + workers_pages o f)
       )
   )
 
 let req_store_pages : bytes -> bytes -> u32 -> bool -> u32 :=
   | o f room prog -> (
     let base      := fr_base_addr f;
-    let hstart    := round_up (base + room) 64;
+    let hstart    := round_up (base + room) 64 + workers_open o f * workers_stride;
     let min_pages := larger 1 ((hstart + 65535) / 65536);
     let asked     := load_word o out_req_pages_off;
     let pages     := match true with
       | _ when 0 < asked      -> larger min_pages asked
       | _ when host_on_wasi o -> larger min_pages (host_command_pages o)
-      | _ when prog           -> larger min_pages req_prog_default_pages
+      | _ when prog -> larger min_pages
+        (req_prog_default_pages + workers_pages o f)
       | _ when core_library o -> larger (min_pages + 4) req_core_default_pages
       | _                     -> larger (min_pages + 4) heap_pages;
     let _ := store_word o out_pages_off  pages;
@@ -281,7 +282,7 @@ let coda_emit_req_helpers : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
       | true  -> coda_emit_rt_req_alloc b e o f hdr_base heap_start heap_end
       | false -> 0;
     let _ := match coda_has_bit mask req_bit_free with
-      | true  -> coda_emit_rt_req_free b e o f hdr_base
+      | true  -> coda_emit_rt_req_free b e o f
       | false -> 0;
     match coda_has_bit mask req_bit_class with
       | true  -> coda_emit_rt_req_class b e o f
@@ -302,7 +303,7 @@ let coda_emit_rt_req_alloc :
     let _      := ir_end_test e f ok_k chk_b 0 0 oom_b 0 0;
     let _      := ir_enter_block f chk_b;
     let off    := emit_binary e f op_shl k (emit_const32 e f 2 0) 0;
-    let slot   := emit_binary e f op_add (emit_const32 e f (hdr_base + 4) 0) off 0;
+    let slot   := emit_binary e f op_add (emit_header e f 4 0) off 0;
     let head   := emit_load32 e f slot 0;
     let cs0    := ir_case_start f;
     let _      := ir_push_case e f 0 bump_b 0 0 0;
@@ -326,7 +327,7 @@ let coda_emit_req_bump :
     let take_b  := ir_new_block e f 0 0 0;
     let _       := ir_enter_block f bump_b;
     let cur_p   := emit_const32 e f hdr_base 0;
-    let raw_cur := emit_load32  e f cur_p    0;
+    let raw_cur := req_cursor e f cur_p;
     let cs1     := ir_case_start f;
     let _       := ir_push_case e f 0 init_b 0 0 0;
     let _       := ir_end_switch f raw_cur cs1 1 use_b
@@ -346,13 +347,29 @@ let coda_emit_req_bump :
     let _       := ir_end_test e f no_room oom_b 0 0 take_b 0 0;
     let _       := ir_enter_block f take_b;
     let next_c  := emit_binary e f op_add cur blk_sz 0;
-    let _       := emit_store32 e f cur_p next_c 0;
+    let _       := req_move_cursor e f cur_p raw_cur next_c bump_b;
     ir_end_return f (ir_vlist_push e f cur 0) 1
   )
 
+// All threads have one cursor. If another one was faster, go to the block `again`.
+let req_cursor : bytes -> bytes -> u32 -> u32 :=
+  | e f place -> match has_workers f with
+    | false -> emit_load32 e f place 0
+    | true  -> emit_atomic_load e f 2 order_relaxed place 0
+
+let req_move_cursor : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f place from to again -> match has_workers f with
+    | false -> emit_store32 e f place to 0
+    | true  -> (
+      let done := ir_new_block e f 0 0 0;
+      let old  := emit_atomic_cas e f 2 order_relaxed order_relaxed place from to 0;
+      let _    := host_when e f (old + 1) done again;
+      ir_enter_block f done
+    )
+
 // rt_req_free(addr: i32, k: i32) -> (): push `addr` onto `req_free[k]`.
-let coda_emit_rt_req_free : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
-  | b e o f hdr_base -> (
+let coda_emit_rt_req_free : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
     let addr   := ir_begin_rt e f 2 coda_i32 coda_i32 0;
     let k      := addr + 1;
     let push_b := ir_new_block e f 0 0 0;
@@ -362,7 +379,7 @@ let coda_emit_rt_req_free : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
     let _      := ir_end_switch f addr cs 1 push_b 0 0;
     let _      := ir_enter_block f push_b;
     let off    := emit_binary e f op_shl k (emit_const32 e f 2 0) 0;
-    let slot   := emit_binary e f op_add (emit_const32 e f (hdr_base + 4) 0) off 0;
+    let slot   := emit_binary e f op_add (emit_header e f 4 0) off 0;
     let head   := emit_load32 e f slot 0;
     let _      := emit_store32 e f addr head 0;
     let _      := emit_store32 e f slot addr 0;
@@ -445,8 +462,8 @@ let coda_emit_rt_req_grow : bytes -> bytes -> bytes -> bytes -> u32 :=
     let take_b := ir_new_block e f 0 0 0;
     let no_b   := ir_new_block e f 0 0 0;
     let base   := fr_base_addr f - req_hdr_size;
-    let cur_p  := emit_const32 e f base  0;
-    let cur    := emit_load32  e f cur_p 0;
+    let cur_p  := emit_const32 e f base 0;
+    let cur    := req_cursor e f cur_p;
     let whole  := emit_binary e f op_mul count stride 0;
     let far    := emit_binary e f op_add (emit_binary e f op_add whole whole 0)
       (emit_const32 e f 8 0) 0;
@@ -463,14 +480,14 @@ let coda_emit_rt_req_grow : bytes -> bytes -> bytes -> bytes -> u32 :=
     let _     := ir_enter_block f size_b;
     let k     := req_emit_class e f more stride;
     let off   := emit_binary e f op_shl k (emit_const32 e f 2 0) 0;
-    let slot  := emit_binary e f op_add (emit_const32 e f (base + 4) 0) off 0;
+    let slot  := emit_binary e f op_add (emit_header e f 4 0) off 0;
     let _     := host_when e f (emit_load32 e f slot 0) no_b fit_b;
     let _     := ir_enter_block f fit_b;
     let next  := req_emit_block_end e f addr k;
     let limit := emit_const32 e f (load_word o out_hend_off) 0;
     let _     := host_when e f (emit_binary e f op_lt_u limit next 0) no_b take_b;
     let _     := ir_enter_block f take_b;
-    let _     := emit_store32 e f cur_p next 0;
+    let _     := req_move_cursor e f cur_p cur next no_b;
     let _     := ir_end_return f (ir_vlist_push e f (emit_const32 e f 1 0) 0) 1;
     let _     := ir_enter_block f no_b;
     let _     := ir_end_return f (ir_vlist_push e f (emit_const32 e f 0 0) 0) 1;

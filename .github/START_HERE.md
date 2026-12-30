@@ -178,8 +178,8 @@ x86-64. It is a pipe, `next_coda | coda_lower | coda_finish`, see
 what one step still refuses. After `./x boot`, `./x room` shows what each unit has left,
 and suites [75 and 93](../tests/compiler/coda/next/README.md) test the lowering.
 
-In flight by other contributors: step 12, workers (its atomic cells landed in
-[#8651](https://github.com/lyren-lang/lyren/pull/8651)), and a second round on the
+In flight by other contributors: step 12, workers (tasks that only compute
+[leave](../lyren/coda/suspension.md#6-workers) on Linux x86-64), and a second round on the
 refusals. Check open PRs before taking either.
 
 | Next task | First step |

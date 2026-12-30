@@ -54,7 +54,7 @@ The module declares `room`; flat memory reserves a matching region. A function w
 [["enter",64],["room"],["const","i32",1024],["add",0,1]]
 ```
 
-Each thread gets its [own room](../../coda/.x/spec/host.md#4-threads) passed as an [input](suspension.md#6-workers) (addresses may also live in [states](suspension.md#3-the-state-of-a-computation)). `leave` ends the frame; no pass alters charges ([rules](../../coda/.x/spec/semantics.md#charges)), keeping addresses disjoint.
+Each thread has its [own room](../../coda/.x/spec/host.md#4-threads), whose size tells its [frames](suspension.md#6-workers) (addresses may also live in [states](suspension.md#3-the-state-of-a-computation)). `leave` ends the frame; no pass alters charges ([rules](../../coda/.x/spec/semantics.md#charges)), keeping addresses disjoint.
 
 * Functions with no memory places/inputs have `N = 0` and no charge unless in a non-tail call cycle, where [stack bounding](../../coda/machine/README.md#the-bound-of-the-stack) requires nonzero `N >= 64` (keeping `room * worst_stack_ratio < 247 MiB`; `N = 8` caused an 8 MiB room refusal).
 * **Only cycles compare** ([Coda](../../coda/.x/spec/memory.md#10-stack-capacity)): acyclic call graphs bake their deepest path (including tail-call staging) into `room`. Unknown-callee `switch` edges can close cycles; oversize rooms (e.g., large array beside recursion) are refused by the lowerer.
@@ -144,7 +144,7 @@ Unit/type-determined words preceding the user address (innermost to outermost, i
 
 `rc` and `arc` make one block `[strong, weak, payload]` per payload, see [counted.lyr](counted.lyr): two 32-bit counts, and the payload at byte 8 or at its own alignment if that is more. A handle is the address of the block. All strong handles jointly hold 1 weak count. The last strong one drops the payload, with its [destructor](#destructors), then gives that count up; whoever takes the last weak count frees the block, so a weak handle inside the payload never frees it underneath. `clone`, `downgrade` and `upgrade` check their count before they change it and fail with `out_of_range` when it is full. A handle that is made for one operation ends right behind it, or at the end of the enclosing expression if it uses a loan of the payload. The checker records [where each loan ends](../elaborate/loans.md#owners-without-a-name).
 
-A module has one thread so far, so `arc` counts with plain words. With [workers](suspension.md) it needs atomic `release` decrements and `acquire` fences before the payload drop and the free.
+In a program with [workers](suspension.md#6-workers) `arc` counts with atomic operations: a comparison for one more handle, and an `acq_rel` subtraction, so the last handle sees what others wrote before it drops the payload. Elsewhere, and for `rc`, the counts are plain words.
 
 ## 5. Drops
 

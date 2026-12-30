@@ -31,8 +31,9 @@ let scope_all := 1
 // The tasks had their turn already, see group_tasks.lyr.
 let scope_skip := 2
 
-let scope_tasks : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
-  | b e f body tail at -> match true with
+let scope_tasks :
+  bytes -> bytes -> bytes -> u32 -> (u32, u32) -> bool -> u32 -> (u32, u32) :=
+  | b e f body workers tail at -> match true with
     | _ when opposite (ir_goes_on e f) -> (0, 0)
     | _ when opposite (st_stops f)     -> (unsupported e missing_expression at, 0)
     | _ -> (
@@ -40,7 +41,8 @@ let scope_tasks : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
       let row    := st_scope_row k;
       let around := load_word f st_scope_off;
       let start  := round_up (load_word f fr_used_off) 8;
-      let rec    := heap_addr_at e f (fr_alloc_slot e f 40 8 at) 16 at;
+      let rec    := heap_addr_at e f (fr_alloc_slot e f (scope_record_bytes f) 8 at)
+        16 at;
       let _      := store_word f row (inst_cur f);
       let _      := store_word f (row + 4) (start + 24);
       let _      := store_word f (row + 8) around;
@@ -52,6 +54,7 @@ let scope_tasks : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
       let _      := store_word f (row + 24) 0;
       let _      := store_word f (row + 28) (load_word f fr_loop_off);
       let _      := scope_open e f rec needs at;
+      let _      := workers_begin b e f k rec workers at;
       let _      := dr_prepare_branch b e f body at;
       let mark   := dr_mark f;
       let gone   := ir_new_block e f 0 0 at;
@@ -61,6 +64,9 @@ let scope_tasks : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
       let _      := store_word f st_scope_off (k + 1);
       let res    := lower_expr b e f body false;
       let _      := scope_wait e f rec (coda_node_type b e body) res at;
+      let _      := match ir_goes_on e f with
+        | false -> 0
+        | true  -> workers_close e f rec at;
       let _      := store_word f st_scope_off around;
       let caught := eff_pop_reached f;
       let _      := dr_set_count f mark;
@@ -190,7 +196,7 @@ let scope_spawn : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
       let made := scope_make b e f arg at;
       match ir_goes_on e f with
         | false -> (0, 0)
-        | true  -> ir_vlist_one e f (scope_add b e f made at) at
+        | true  -> ir_vlist_one e f (scope_add b e f made true at) at
     )
 
 let scope_make : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32, u32, u32) :=
@@ -204,8 +210,9 @@ let scope_repeats : bytes -> bool :=
     opposite (load_word f fr_loop_off = load_word f (scope + 28))
   )
 
-let scope_add : bytes -> bytes -> bytes -> (u32, u32, u32, u32) -> u32 -> u32 :=
-  | b e f (id, input, inputs, ty) at -> (
+let scope_add : bytes -> bytes -> bytes -> (u32, u32, u32, u32) -> bool -> u32 -> u32
+    :=
+  | b e f (id, input, inputs, ty) offers at -> (
     let k     := load_word f st_scope_off - 1;
     let scope := st_scope_row k;
     let index := st_next e f st_tasks_off st_child_limit;
@@ -222,8 +229,8 @@ let scope_add : bytes -> bytes -> bytes -> (u32, u32, u32, u32) -> u32 -> u32 :=
       | _ when 0 < room -> unsupported e missing_memory at
       | _               -> 0;
     let size := scope_size e f 0 fc (heap_type_bytes e f own at) at;
-    let most := 24 + turn_result + size;
-    let slot := heap_addr_at e f (fr_alloc_slot e f most 8 at) 24 at;
+    let most := scope_front_bytes f + turn_result + size;
+    let slot := heap_addr_at e f (fr_alloc_slot e f most 8 at) (scope_front_bytes f) at;
     let rec  := scope_address e f at;
     let none := emit_const32 e f 0 at;
     let _    := scope_put e f slot 20 rec at;
@@ -252,6 +259,7 @@ let scope_add : bytes -> bytes -> bytes -> (u32, u32, u32, u32) -> u32 -> u32 :=
         store_word f (scope + 16) (st_need_both e f id (load_word f (scope + 16)))
       );
     let _ := turn_give e f row 1 at;
+    let _ := workers_offer e f row rec slot offers at;
     slot
   )
 
@@ -350,7 +358,7 @@ let scope_receiver :
             let rec   := scope_address e f at;
             let last  := emit_load32 e f rec at;
             let place := scope_get e f rec scope_place at;
-            (scope_add b e f made at, rec, last, place)
+            (scope_add b e f made false at, rec, last, place)
           )
       )
   )

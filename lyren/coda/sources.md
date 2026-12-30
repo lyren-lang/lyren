@@ -149,6 +149,9 @@ Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) 
     [scopes.lyr](scopes.lyr) lowers `with scope`, `spawn` and the `await` of a task, and
     [scope_turns.lyr](scope_turns.lyr) gives turns to tasks and closes them, and
     [group_tasks.lyr](group_tasks.lyr) has those that a group waits for.
+    [workers.lyr](workers.lyr) decides whether a program has [workers](suspension.md#6-workers),
+    [worker_turns.lyr](worker_turns.lyr) hands tasks over, and
+    [worker_starts.lyr](worker_starts.lyr) starts and joins the threads.
 16. [strings.lyr](strings.lyr) lowers plain and interpolated string literals (via
     [text.lyr](../syntax/text.lyr) and [fragments.lyr](../syntax/fragments.lyr)),
     dynamic `log`, string equality/ordering, and

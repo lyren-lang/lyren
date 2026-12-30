@@ -1,0 +1,237 @@
+// Workers of a program: how many there can be, where each one has its frames and its
+// request header, and the operations of threads. See suspension.md.
+//
+// A thread has the whole room of the module for itself, so what is left of it is the same
+// number on two of them. All frames of a unit with workers have a multiple of 64 bytes, and
+// a worker takes a few bytes more before its first one. So bits 3 to 5 of the room are its
+// number everywhere below, and 0 on the thread that runs main. Nobody hands it on:
+//
+//   frame    base + room + number * workers_stride
+//   header   base - req_hdr_size - number * 1024
+//
+// The stride has to be there before the room of the module is known. If the room is larger,
+// the program starts no worker, which chapter 29 permits for every n.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// How many threads run tasks at the same time, with the one of main.
+let workers_limit  := 8
+
+let workers_stride := 16777216
+
+let workers_header := 1024
+
+let worker_bits    := 56
+
+// The operations of threads, behind op_mul_high.
+let op_spawn := 100
+
+let op_join  := 101
+
+let op_wait  := 102
+
+let op_wake  := 103
+
+// Decide this before anything is lowered, and make room for the headers. What tasks on two
+// threads could change without an order keeps the unit on one: a constant that its first
+// loan fills, a provider among the constants, and a failure that waits for a race. So
+// does what has to sleep for the host. A caller that says how much memory there is gets no
+// second region either.
+let workers_plan : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let _ := store_word f fr_workers_off 0;
+    match true with
+      | _ when elaborate_failed e      -> 0
+      | _ when opposite (fr_is_prog f) -> 0
+      | _ when opposite (st_on f)      -> 0
+      | _ when sep_is_object f         -> 0
+      | _ when opposite (load_word o out_target_off = target_linux) -> 0
+      | _ when 0 < load_word o out_replay_off    -> 0
+      | _ when 0 < load_word o out_req_pages_off -> 0
+      | _ when 0 < load_word f fr_place_room_off -> 0
+      | _ when 0 < load_word f fr_files_off      -> 0
+      | _ when 0 < load_word f st_clock_off      -> 0
+      | _ when 0 < load_word f st_net_off        -> 0
+      | _ when 0 < load_word f st_lost_off       -> 0
+      | _ when workers_shares e 0                -> 0
+      | _ -> match workers_asked b e syntax_node_base (load_word b 20) 0 with
+        | 0    -> 0
+        | most -> (
+          let more := (most - 1) * workers_header;
+          let _    := store_word f fr_workers_off most;
+          store_word f fr_base_addr_off (fr_base_addr f + more)
+        )
+  )
+
+let workers_shares : bytes -> u32 -> bool :=
+  | e i -> match i < declaration_count e with
+    | false -> false
+    | true  -> match declaration_kind e i = 3 with
+      | false -> workers_shares e (i + 1)
+      | true  -> (
+        let ty := resolve e (declaration_type e i);
+        match type_kind e ty = type_provider with
+          | true  -> true
+          | false -> workers_shares e (i + 1)
+      )
+
+// The largest count of a scope, or 0 if none allows two workers.
+let workers_asked : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e node last most -> match node < last with
+    | false -> most
+    | true  -> (
+      let own := match node_kind b node = tree_scope with
+        | false -> 0
+        | true  -> workers_count b e (unwrapped b (first_child b node));
+      workers_asked b e (node + 20) last (larger most own)
+    )
+
+let workers_count : bytes -> bytes -> u32 -> u32 :=
+  | b e handler -> match worker_count b handler with
+    | 0     -> 0
+    | count -> match coda_handler_is b e (first_child b handler) word_scope with
+      | false -> 0
+      | true  -> (
+        let given := unwrapped b count;
+        match node_kind b given = tree_number with
+          | false -> workers_limit
+          | true  -> match small_number b given with
+            | 1 -> 0
+            | n -> fewer workers_limit n
+      )
+
+// A word of the request header of the thread that asks.
+let emit_header : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f off at -> (
+    let own := emit_const32 e f (fr_base_addr f - req_hdr_size + off) at;
+    match has_workers f with
+      | false -> own
+      | true  -> (
+        let far := emit_binary e f op_shl (emit_worker e f at)
+          (emit_const32 e f 7 at) at;
+        emit_binary e f op_sub own far at
+      )
+  )
+
+// Eight times the number of the thread.
+let emit_worker : bytes -> bytes -> u32 -> u32 :=
+  | e f at ->
+    emit_binary e f op_and (emit_room e f at) (emit_const32 e f worker_bits at) at
+
+let has_workers : bytes -> bool :=
+  | f -> 0 < workers_of f
+
+// How many threads the unit may have, or 0 if it stays with one.
+let workers_of : bytes -> u32 :=
+  | f -> load_word f fr_workers_off
+
+// Where the frames of the thread end that asks.
+let emit_frames : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f room at -> (
+    let base := emit_const32 e f (fr_base_addr f) at;
+    let own  := emit_binary e f op_add room base at;
+    match has_workers f with
+      | false -> own
+      | true  -> (
+        let bits := emit_binary e f op_and room (emit_const32 e f worker_bits at) at;
+        let far  := emit_binary e f op_shl bits (emit_const32 e f 21 at) at;
+        emit_binary e f op_add own far at
+      )
+  )
+
+// The same in front of a block: put the start of the frames into bvid, whose room is rvid.
+let workers_prepend : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f blk rvid bvid at -> match has_workers f with
+    | false -> ir_prepend_inst e f blk op_const32 (fr_base_addr f) 0 0 bvid 1 at
+    | true  -> (
+      let base := ir_alloc_vids e f 1 at;
+      let mask := ir_alloc_vids e f 1 at;
+      let bits := ir_alloc_vids e f 1 at;
+      let by   := ir_alloc_vids e f 1 at;
+      let far  := ir_alloc_vids e f 1 at;
+      let _    := ir_prepend_inst e f blk op_add     base far  0 bvid 1 at;
+      let _    := ir_prepend_inst e f blk op_shl     bits by   0 far  1 at;
+      let _    := ir_prepend_inst e f blk op_and     rvid mask 0 bits 1 at;
+      let _    := ir_prepend_inst e f blk op_const32 21   0    0 by   1 at;
+      let _    := ir_prepend_inst e f blk op_const32 worker_bits 0 0 mask 1 at;
+      ir_prepend_inst e f blk op_const32 (fr_base_addr f) 0 0 base 1 at
+    )
+
+// The bytes of a frame, or of the room.
+let workers_round : bytes -> u32 -> u32 :=
+  | f need -> match has_workers f with
+    | false -> need
+    | true  -> round_up need 64
+
+let workers_pages : bytes -> bytes -> u32 :=
+  | o f -> workers_open o f * (workers_stride / 65536)
+
+// How many workers a scope may start in all, once the room is known.
+let workers_open : bytes -> bytes -> u32 :=
+  | o f -> match has_workers f with
+    | false -> 0
+    | true  -> match workers_stride < load_word o out_room_off with
+      | true  -> 0
+      | false -> workers_of f - 1
+
+let emit_spawn : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f id at_list count at -> ir_emit e f op_spawn id at_list count 1 at
+
+let emit_wait : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f addr seen limit at -> (
+    let _ := ir_use_memory f at;
+    ir_emit e f op_wait addr seen limit 1 at
+  )
+
+let emit_wake : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f addr most at -> (
+    let _ := ir_use_memory f at;
+    ir_emit e f op_wake addr (emit_const32 e f most at) 0 1 at
+  )
+
+// Words that two threads look at.
+let emit_acquire : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f addr at -> emit_atomic_load e f 2 order_acquire addr at
+
+let emit_release : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f addr value at -> emit_atomic_store e f 2 order_release addr value at
+
+// Add to a word, and give what stood there.
+let emit_more : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f order addr by at -> emit_atomic_rmw e f 1 2 order addr
+    (emit_const32 e f by at) at
+
+// The bodies of the operations in Wire v2.
+let w2_threads : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | o f op a c d next -> (
+    let _ := w2_need o 512;
+    match op = op_spawn with
+      | true  -> w2_call o f 133 a next c d
+      | false -> (
+        let _ := match op = op_join with
+          | true  -> 0
+          | false -> (
+            let _ := w2_note o w2_uses_memory;
+            w2_note o w2_uses_atomics
+          );
+        let _ := w2_put o (op + 33);
+        let _ := w2_operand o f a next;
+        let _ := match op = op_join with
+          | true  -> 0
+          | false -> w2_operand o f c next;
+        match op = op_wait with
+          | true  -> w2_operand o f d next
+          | false -> 0
+      )
+  )
+
+let w2_read_threads : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | f op a c d step -> match op with
+    | 100 -> w2_read_list f c d step
+    | 101 -> w2_read f a step
+    | 102 -> (
+      let _ := w2_read f a step;
+      w2_read_two f c d step
+    )
+    | _   -> w2_read_two f a c step
