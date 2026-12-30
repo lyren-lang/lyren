@@ -72,6 +72,7 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [monads.lyr](monads.lyr) | adjoints.lyr | Each monad comes from a functor with a left adjoint, the one from its programs (Kleisli). So currying gives the monad of programs with a state, whose laws need no proof of their own |
 | [free_objects.lyr](free_objects.lyr) | adjoints.lyr | Two left adjoints of one functor give isomorphic free objects, and the isomorphism takes one unit to the other. So a free construction is unique: two types of lists with the laws of the free monoid are isomorphic |
 | [adjunctions.lyr](adjunctions.lyr) | adjoints.lyr | Functors compose, and so do their left adjoints: a free object of the composite is a free object built on another one. So two adjunctions after each other give a monad |
+| [limits.lyr](limits.lyr) | monads.lyr | A functor with a left adjoint takes terminal objects, products of two objects and equalizers to such ones (right adjoints preserve limits), and two products of the same objects are isomorphic. With the currying of monads.lyr, the functions from a set keep products: a function to pairs is a pair of functions, and the proof computes that pair |
 | [sequence.lyr](sequence.lyr) | none | The list shared by lists and trees at every universe level |
 | [list_sets.lyr](list_sets.lyr) | categories.lyr, sequence.lyr | Lists of a set are a set. The next files share this |
 | [lists.lyr](lists.lyr) | adjoints.lyr, list_sets.lyr | Lists are the free monoid, so a sum or another such function gives the same result for each way to cut the list into parts (map-reduce). Each function that a loop from the right and a loop from the left can compute works on parts too (third homomorphism theorem) |
@@ -297,6 +298,15 @@ fails, the log shows the first line of the reply of the checker below its name.
   [Suite 92](../../compiler/evidence/theorems.lyr) checks and exports them
   together through `free_at`, which computes the free object of the composite
   by applying the two left adjoints in turn.
+- **Limits.** limits.lyr has no diagrams and cones. It takes the three kinds of limit
+  from which each finite one can be built, each with the arrow that it gives and its
+  laws. Mathlib has `IsLimit` for a cone over any diagram and proves
+  `Adjunction.rightAdjoint_preservesLimits` for all of them at once. An equalizer gives
+  an arrow for each proof that an arrow makes the two the same, and `through_along`
+  shows that the proof does not matter. The laws of a kept product and equalizer are
+  opaque, so that a use does not open their proofs. Even so, suite 92 checks the file
+  behind the modules before it with request K, since one budget does not cover them
+  all ([#8785](https://github.com/ubugeeei-prod/lyren/issues/8785)).
 - **Algebras.** In algebras.lyr an initial algebra has exactly one arrow that keeps the
   maps to each algebra, where Mathlib asks for an initial object in the category of
   algebras. The functor `endo` has its laws in a sum, as a category has. A type that
