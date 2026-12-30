@@ -530,7 +530,7 @@ Entry programs live in [targets](../../targets/README.md#programs).
 | [forms.lyr](forms.lyr), [patterns.lyr](patterns.lyr), [operations.lyr](operations.lyr), [quotients.lyr](quotients.lyr) | Immediates, flag switches, bitmask runs, integer ops, magic division |
 | [zeros.lyr](zeros.lyr), [scales.lyr](scales.lyr) | `extend_u` elision, shifted ops, signed comparisons, [carries](../../../tests/compiler/coda/graph/modules/carry_words.coda), [rotations](../../machine/rotations.lyr) |
 | [alike.lyr](alike.lyr), [behind.lyr](behind.lyr), [early.lyr](early.lyr) | Literal reuse, post-function 64-bit pools, loop literal hoisting |
-| [modes.lyr](modes.lyr), [wides.lyr](wides.lyr), [packed.lyr](packed.lyr), [floats.lyr](floats.lyr), [vectors.lyr](vectors.lyr), [shuffles.lyr](shuffles.lyr) | `fpcr` detection, float/vector moves, SIMD and shuffle lowering |
+| [modes.lyr](modes.lyr), [wides.lyr](wides.lyr), [packed.lyr](packed.lyr), [floats.lyr](floats.lyr), [vectors.lyr](vectors.lyr), [shuffles.lyr](shuffles.lyr) | `fpcr` detection, float/vector moves, SIMD and shuffle lowering; a float is not reloaded from the slot just stored |
 | [atomics.lyr](atomics.lyr), [references.lyr](references.lyr) | [Atomic forms](#atomic-forms), function addresses, indirect calls/tail calls |
 | [access.lyr](access.lyr), [outside.lyr](outside.lyr), [faults.lyr](faults.lyr), [ranges.lyr](ranges.lyr) | Loads/stores, [out-of-bounds](outside.md) faults, `copy`/`fill` routines |
 | [charges.lyr](charges.lyr), [debts.lyr](debts.lyr) | Units/room, deferred debt payments, and trap exit |
