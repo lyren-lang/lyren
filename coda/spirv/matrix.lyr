@@ -6,7 +6,7 @@ let env.s0.mem.(bytes)
 let env.package.spirv.kernel.(index, uint, zero)
 
 let env.package.spirv.integers.(
-  lit, add, equal, left, right, common, less, both, binary, cast,
+  lit, add, equal, left, right, common, less, both, binary, cast, select,
 )
 
 let env.package.spirv.workgroup.(
@@ -234,33 +234,72 @@ let four : bytes -> u32 -> u32 -> u32 -> u32 :=
     pack b a x y z
   )
 
-// Each lane owns two adjacent columns in rows i and i + 8. The 8 by 8
-// lane grid covers the full 16 by 16 tile exactly once. Each step reads
-// four consecutive terms. Emit the final zero to three products
-// after the loop. Both input row offsets use the original depth or width.
+// A full tile pairs rows eight apart. On a partial tile, adjacent
+// rows let a single guard skip every lane outside the output.
 let quad : bytes -> u32 :=
   | b -> (
-    let depth  := plan.b_dim b;
-    let full   := lit b (depth - depth % 4);
-    let k      := lit b depth;
-    let n      := lit b (plan.c b);
-    let id     := lane b;
-    let i      := add b (left b (row b) (lit b 4)) (right b id (lit b 3));
-    let col    := left b (right b index (lit b 6)) (lit b 4);
-    let j      := add b col (left b (common b id (lit b 7)) (lit b 1));
-    let x      := multiply b i k;
-    let y      := add b x (multiply b (lit b 8) k);
-    let h      := begin_with b full words (pack b zero zero zero zero);
-    let sum    := outer b x y j n (h + 1) 0 4 (h + 2);
+    let depth := plan.b_dim b;
+    let full  := lit b (depth - depth % 4);
+    let k     := lit b depth;
+    let n     := lit b (plan.c b);
+    let id    := lane b;
+    let step  := match plan.a b % 16 + plan.c b % 16 with
+      | 0 -> 8
+      | _ -> 1;
+    let lo := left b (row b) (lit b 4);
+    let r  := right b id (lit b 3);
+    let i  := match step with
+      | 8 -> add b lo r
+      | _ -> add b lo (left b r (lit b 1));
+    let col   := left b (right b index (lit b 6)) (lit b 4);
+    let j     := add b col (left b (common b id (lit b 7)) (lit b 1));
+    let entry := match step with
+      | 8 -> 0
+      | _ -> (
+        let m := lit b (plan.a b);
+        guard b (both b (less b i m) (less b j n))
+      );
+    let (a, top)  := output_pair b i (plan.a b);
+    let (c, side) := output_pair b j (plan.c b);
+    let x       := multiply b a k;
+    let y       := add b x (multiply b (lit b step) k);
+    let initial := pack b zero zero zero zero;
+    let h       := match entry with
+      | 0 -> begin_with b full words initial
+      | _ -> begin_at b full words initial zero entry;
+    let sum    := outer b x y c n (h + 1) 0 4 (h + 2);
     let _      := finish_with b h (lit b 4) sum words;
-    let result := outer b x y j n full 0 (depth % 4) (h + 2);
-    let p      := add b (multiply b i n) j;
-    let q      := add b p (multiply b n (lit b 8));
-    let _      := store_at b 2 p (binary b 81 uint result 0);
-    let _      := store_at b 2 (add b p (lit b 1)) (binary b 81 uint result 1);
-    let _      := store_at b 2 q (binary b 81 uint result 2);
-    store_at b 2 (add b q (lit b 1)) (binary b 81 uint result 3)
+    let result := outer b x y c n full 0 (depth % 4) (h + 2);
+    let p      := add b (multiply b a n) c;
+    let q      := add b p (multiply b n (lit b step));
+    let corner := match top with
+      | 0 -> side
+      | _ -> match side with
+        | 0 -> top
+        | _ -> both b top side;
+    let _ := store_cell b p corner (binary b 81 uint result 0);
+    let _ := store_cell b (add b p (lit b 1)) top (binary b 81 uint result 1);
+    let _ := store_cell b q side (binary b 81 uint result 2);
+    let _ := store_at b 2 (add b q (lit b 1)) (binary b 81 uint result 3);
+    match entry with
+      | 0 -> 0
+      | _ -> merge b entry
   )
+
+// On an odd axis the final lane owns one coordinate. Read the last
+// two and suppress the first store, which belongs to the preceding lane.
+let output_pair : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b i extent -> match extent % 2 with
+    | 0 -> (i, 0)
+    | _ -> (
+      let first := less b i (lit b (extent - 1));
+      (select b first i (lit b (extent - 2)), first)
+    )
+
+let store_cell : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at valid value -> match valid with
+    | 0 -> store_at b 2 at value
+    | _ -> write_if b 2 at valid value
 
 // Pack each outer product in row-major order, using each input word twice.
 let outer : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=

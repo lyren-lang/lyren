@@ -365,7 +365,7 @@ original 8 × 8 mapping, as does a native float dispatch.
 | Schedule | Width × height | Output per workgroup |
 | --- | --- | --- |
 | `matrix-8x8` | 64⌈n/8⌉ × ⌈m/8⌉ | 8 rows × 8 columns |
-| `matrix-16x16` | 64(n/16) × m/16 | 16 rows × 16 columns |
+| `matrix-16x16` | 64⌈n/16⌉ × ⌈m/16⌉ | 16 rows × 16 columns |
 | `matrix-dot` for vectors | 64 × (m × n) | one scalar |
 | `matrix-dot` for other products | 64n × m | one scalar |
 | `matrix-1x64` | n × m | 64 adjacent columns |
@@ -434,16 +434,23 @@ for 257 × 4 × 63 took 199.5 µs against 193 µs for the square over 96 pairs.
 
 ### Dense integer products
 
-The [scheduler](schedule.lyr) tries 16 × 16 tiles for m and n divisible
-by 16 and at least 128, m × n ≥ 65,536 and k ≥ 64. Partial output tiles
-still need the guarded 8 × 8 square. Native floats keep their original
-order of operations.
+The [scheduler](schedule.lyr) uses 16 × 16 tiles for m and n at least
+128, m × n ≥ 65,536 and k ≥ 64. Native floats keep their original order
+of operations. For each inner index two left and two right words supply
+four wrapping products, accumulated in a vector. Loop over complete
+batches of four indices, then emit the remaining k mod 4 outer products.
+Both left rows retain stride k. Lanes need no shared storage or barriers.
 
-Lane 8i + j owns columns 2j and 2j + 1 in rows i and i + 8 of the tile.
-For each inner index two left and two right words supply four wrapping
-products, accumulated in a vector. Loop over complete batches of four
-indices, then emit the remaining k mod 4 outer products. Both left
-rows retain stride k. Lanes need no shared storage or barriers.
+When both output axes divide evenly into tiles, lane 8i + j owns columns
+2j and 2j + 1 in rows i and i + 8. Otherwise the same lane starts at row
+2i and column 2j and covers a 2 × 2 square. Skip the lane before loading
+either input if its starting row or column lies outside the matrix.
+
+On an odd axis, a pair starting at the final coordinate reads the last
+two coordinates and writes only the second. For a 257 × 259 output,
+the bottom right lane reads rows 255 and 256 and columns 257 and 258.
+It stores only (256, 258). The adjacent lanes own the other three cells.
+This keeps the four-product loop unchanged and every input read in bounds.
 
 The lower limit leaves at least 256 groups with the four-index loop.
 In the [replay](#replay-integer-products), at 256 × 512 × 512 the
@@ -452,6 +459,11 @@ median fell from 541 to 457 µs on M2 Max via MoltenVK and from
 took 228 to 220 µs and 4,523.5 to 627 µs, respectively. Forcing the
 same schedule below the limit at 128 × 512 × 256 raised the M2 Max
 median from 323 to 336 µs. That shape keeps the 8 × 8 square.
+
+At 513 × 511 × 513, comparing the previous square dispatch at
+`c56f858756` with the guarded tile using `matrix --dispatch` gave
+886 to 764 µs on M2 Max and 66,020.5 to 11,034 µs on SwiftShader.
+All 32 pairs on each device favored the guarded tile.
 
 ### Replay integer products
 
@@ -483,6 +495,8 @@ done > "$D/products.csv" <<'SHAPES'
 512 512 512
 688 384 384
 512 511 512
+257 67 259
+513 511 513
 513 4 511
 512 5 512
 1 257 4080
