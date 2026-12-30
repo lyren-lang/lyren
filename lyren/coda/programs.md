@@ -213,11 +213,14 @@ Unknown-code function inputs carry `(tag, captures)` across reachable closures. 
 
 For a declared function, [preparation](local_functions.lyr) turns
 `(add x) y` into `add x y` before planning frames when the prefix holds
-integers and the remaining arguments exactly fill the call. This skips
-the wrapper and the environment. Braced arguments and pipes keep the
-original path. In `z |> (digits x y)`, for instance, `z` must run first.
+integers and the remaining arguments exactly fill the call. The same
+applies to `let f := add x; f y` when the call is the only remaining
+step and its arguments do not use `f`. In both cases the arguments run
+once in order without a wrapper or an environment. Braced arguments,
+pipes and repeated uses such as `f (f y)` keep the original path.
+In `z |> (digits x y)`, for instance, `z` must run first.
 [Suite 75](../../tests/compiler/coda/next/partial_programs.txt) compares
-the two unoptimized modules byte for byte and checks evaluation order.
+the three unoptimized modules byte for byte and checks evaluation order.
 
 For [#232](https://github.com/ubugeeei-prod/lyren/issues/232), use the
 `direct_sum` and `immediate_sum` sections with the
@@ -226,8 +229,10 @@ At `cef2a692a2` on Darwin arm64 with the packed lowerer (tool ID
 `f6342da17362`), before optimization, the direct call
 took 556 bytes of Wire v2 and 1,678 bytes of Mach-O. The immediate prefix
 took 652 and 2,637 bytes, respectively. Both now produce the direct bytes.
-A stored prefix (`let f := add 13; f 29`) still took 652 and 2,637 bytes
-in this probe. The comparison measures module and object sizes.
+At `2a876654ac`, the `named_sum` section (`let f := add 13; f 29`) still
+took 652 and 2,637 bytes with the same lowerer. It now produces the
+same 556 and 1,678 bytes as `direct_sum`. The comparison measures
+module and object sizes.
 
 ### Values that can fail
 
