@@ -94,6 +94,15 @@ variables, counting repeats. A search stops at an unknown factor such as
 `f x` and makes no claim of absence. This calls no solver and builds no
 second normal form.
 
+When a supplied equality uses two different endpoints, a long left
+side can hide the right side of both types. On an actual elision,
+the printer compares the saved right endpoints through projections
+and applications, with one 32-node budget for the walk. When it
+finds a difference, each right endpoint gets its own bounded preview.
+For example, [the library test](../../../tests/compiler/evidence/library.lyr)
+shows “On the right, expected (g n).0, found (g 1).0.” The printer
+leaves an exact fit alone.
+
 An equality between paths can hide the point where they differ too.
 When the witness repeats the left path and the preview runs out, the
 [printer](display_rows.lyr) can add “The left path uses p i and the right
