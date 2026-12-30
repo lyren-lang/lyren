@@ -18,6 +18,8 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [followers.lyr](followers.lyr) | konig.lyr | Where a matching of numbers with each other leads from each of them, and that this ends if no number comes twice. The next two files share this |
 | [menger.lyr](menger.lyr) | followers.lyr | The greatest number of walks from a to b that share no vertex is the size of a least set of vertices that meets each walk from a to b (Menger's theorem). So such a set shows that a network has no more independent routes, and the walks show that no fewer failures cut it |
 | [dilworth.lyr](dilworth.lyr) | followers.lyr | The greatest number of tasks that have no order among them is the least number of chains that hold all tasks (Dilworth's theorem). So it is the least number of workers, if each of them does a chain. For meetings this is the greatest number at one time and the least number of rooms, and for a program without branches the number of registers |
+| [flow.lyr](flow.lyr) | sets.lyr | Flows through a network of pipes, wires or roads. One unit more between two numbers changes only what these two send, and no flow is greater than what a cut lets through, where a cut keeps the source from the sink. The next file shares this |
+| [max_flow.lyr](max_flow.lyr) | flow.lyr | The greatest flow from s to t is as great as what the least cut between them lets through (max-flow min-cut theorem of Ford and Fulkerson). So a cut shows that no other plan gets more through |
 | [schedule.lyr](schedule.lyr) | pigeonhole.lyr, sets.lyr | If no task needs itself in the end, then p workers can do n tasks in t rounds with `p * t ≤ n + (p - 1) * h`, where h is the length of a longest chain of tasks that need each other. This is less than twice the time of the best plan (Brent, Graham). With n workers h rounds are enough (Mirsky), and one worker gets a topological order |
 | [search.lyr](search.lyr) | sets.lyr | The search for ways with the least costs by which Dijkstra's algorithm and A* (Hart, Nilsson and Raphael) work, as a program that can run. The next file proves that it is right |
 | [shortest.lyr](shortest.lyr) | search.lyr | Dijkstra's algorithm finds a way with the least costs to each number, or there is none. A* is right about each number that it knows, after any number of rounds, if no step makes what it expects of the rest less by more than the step costs. After n rounds it knows its goal, if one can go there |
@@ -137,6 +139,15 @@ The checker must reject the claim on its last line.
   and each comes before the next one only, then two at most have no order, but three
   chains are needed. Where schedule.lyr asks for the time that enough workers need
   (Mirsky), this file asks for the workers. No counterpart in Mathlib was found.
+- **Flows.** In flow.lyr there may be pipes in both directions between two numbers, into
+  the source and out of the sink, and from a number to itself. The amount of a flow is
+  what leaves the source less what comes back to it. A cut lets through what can go from
+  the side of the source to the other side, and nothing is said about the way back. What
+  crosses a cut can be more than the amount, since a unit can come back and cross again.
+  All amounts are whole numbers. With them each step of the proof adds at least one
+  unit, and so it ends. The proof does not look for a path, but for the set of all
+  numbers that one more unit can reach. No counterpart in Mathlib was found. Isabelle
+  has [one](https://www.isa-afp.org/entries/Flow_Networks.html).
 - **Shortest ways.** search.lyr has a directed graph on the numbers below `n`, and no step
   costs less than 0. In each round it looks at all open numbers. The files say how many
   rounds are enough, and nothing about a heap or the running time. The search knows each

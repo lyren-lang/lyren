@@ -23,6 +23,7 @@ must fail in its last line:
 | `reject/konig` | E38 at a least cover with members on one side only |
 | `reject/menger` | E38 at a least set between a and b without a member of a |
 | `reject/dilworth` | E38 at one chain less than there are tasks without an order |
+| `reject/max_flow` | E38 at a flow that crosses each cut only once, so that nothing comes back over it |
 | `reject/schedule` | E38 at a plan for one worker with no more rounds than a longest chain has tasks |
 | `reject/shortest` | E38 at A* with any expectation, also one that a step can lower by more than it costs |
 | `reject/paxos` | E38 at one value for all if a proposal needs only half of the computers and a value the other half |
