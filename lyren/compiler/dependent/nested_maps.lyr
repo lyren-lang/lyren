@@ -311,11 +311,17 @@ let over_ends : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       node b 12 0 key domain (bound_by b 12 claims body)
     )
     | 36 -> between_inputs b value steps
-    | _  -> (
-      let start := substitution.subst b (starts b steps 0) value;
-      let goal  := node b 36 0 ty start value;
-      along b steps 0 goal (node b 36 0 0 start 0)
-    )
+    | _  -> point_law b ty value steps
+
+// The same law at a point and at an application of it in a path boundary.
+let point_law : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b ty value steps -> (
+    let start := substitution.subst b (starts b steps 0) value;
+    let base  := node b 36 0 0 start 0;
+    match steps with
+      | 0 -> base
+      | _ -> along b steps 0 (node b 36 0 ty start value) base
+  )
 
 // At each point of a path show that going there and back gives the
 // point. Its boundaries must be the given proofs for the endpoints.
@@ -339,27 +345,69 @@ let between_inputs : bytes -> u32 -> u32 -> u32 :=
       )
   )
 
-// In this fresh list of steps a path at an endpoint gets a key of
-// its own. A point with no translated inputs comes back by refl.
+// At a variable the proof is its hypothesis. At a point apply the same
+// law as for that constructor, with one step per translated component
+// in field order. The two ends may use different orders or repeat a field.
 let boundary : bytes -> u32 -> u32 -> u32 :=
+  | b steps value -> (
+    let item := head_of b value;
+    match tag_of b item with
+      | 50 -> (
+        let n := arguments b value - parameters b (first b item);
+        let (point, inputs) := point_inputs b steps value n;
+        let ty := type_at b (second b item) point;
+        point_law b ty point inputs
+      )
+      | _  -> match step_for b steps value with
+        | 0    -> node b 36 0 0 value 0
+        | step -> proof_key b step
+  )
+
+let step_for : bytes -> u32 -> u32 -> u32 :=
   | b steps value -> match steps with
-    | 0 -> node b 36 0 0 value 0
-    | _ when first b steps = value -> (
-      let last := third b (second b steps);
-      match third b last with
-        | 0   -> (
-          let key := fresh b;
-          let _   := store32 b (last + 16) key;
-          key
-        )
-        | key -> key
+    | 0 -> 0
+    | _ when first b steps = value -> second b steps
+    | _                            -> step_for b (third b steps) value
+
+// Allocate the proof variable once per step, before along binds it.
+let proof_key : bytes -> u32 -> u32 :=
+  | b step -> (
+    let last := third b step;
+    match third b last with
+      | 0   -> (
+        let key := fresh b;
+        let _   := store32 b (last + 16) key;
+        key
+      )
+      | key -> key
+  )
+
+let point_inputs : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b steps value n -> match n with
+    | 0 -> (value, 0)
+    | _ when arena.failed b -> (0,     0)
+    | _ -> (
+      let (fn, inputs) := point_inputs b steps (first b value) (n - 1);
+      let (part, more) := point_part b steps (second b value) inputs;
+      (apply b fn part, more)
     )
-    | _                            -> boundary b (third b steps) value
+
+let point_part : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b steps value inputs -> match tag_of b value with
+    | _ when arena.failed b -> (0, 0)
+    | 47 -> (
+      let (head, more) := point_part b steps (first b value) inputs;
+      let (tail, all) := point_part b steps (second b value) more;
+      (node b 47 0 head tail (third b value), all)
+    )
+    | _  -> match step_for b steps value with
+      | 0    -> (value, inputs)
+      | step -> stepped b (first b step) (second b step) value (proof_key b step) inputs
 
 // An input with a variable for each nested value in it, and the steps (14) from the
 // values that come back to these: the variable, what it stands for and the next step.
 // The second field holds the type, the value that comes back and a link (14) to the
-// value itself, the inverse path and its optional key from boundary. A function is
+// value itself, the inverse path and its optional key from proof_key. A function is
 // one value, whose path has a point for each input.
 let {super} opened : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b task declared ty x steps -> match holds b declared with

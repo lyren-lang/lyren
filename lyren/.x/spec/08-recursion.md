@@ -91,12 +91,17 @@ r            : (∀ (t : tree a) -> p t, ∀ (xs : list (tree a)) -> q xs)
   A dependent result comes back along the inverse laws of each translation.
   See the [examples with two and three layers](../tests/evidence/sums/layers.lyr).
 - An older sum can have [paths](12-kernel.md#sums-with-paths) in the sum itself.
-  Each end is an input or an earlier point of that sum with unchanged arguments.
-  An input that needs translation can occur as a whole end. The maps take a path
-  to the corresponding path, point by point. Their inverse laws on a path agree
-  at each end with the law for the input or the earlier point. In an induction,
-  use the hypothesis for an input and the method for an earlier point.
-  See [suspension and truncation](../tests/evidence/sums/nested_paths.lyr).
+  Each end is an input, a projection of one or an earlier point of that sum.
+  A field of that point that needs translation can be an input, a projection
+  or a pair formed component by component. Its type after translation must
+  match the field of the copied point. Other fields can stay unchanged.
+- The maps take a path to the corresponding path, point by point. Their inverse
+  laws agree at each end with the law for the input or the earlier point.
+  In an induction, use the hypothesis for an input and the method for a point.
+  In `pair (x, y) = pair (y, x)` the second method application takes the
+  hypotheses for `y` and then `x`, even when their types agree.
+  See [suspension and truncation](../tests/evidence/sums/nested_paths.lyr)
+  and [paths that exchange fields](../tests/evidence/sums/nested_ends.lyr).
 - Refused with E58: the group in an index or at other parameters, a nested type that
   mentions a constructor of the group or an input of its own constructor, one that a later
   input mentions, and other path constructors in the older sum, including squares.

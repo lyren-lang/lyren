@@ -220,7 +220,7 @@ let new_constructors : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | _ when first b item = head_of b stem -> (
       let ty   := type_at b (second b item) stem;
       let flat := match tag_of b (last_codomain b ty) with
-        | 36 -> copied_path b own stem start 0 ty
+        | 36 -> copied_path b own stem start 0 0 ty
         | _  -> flattened b own ty;
       match true with
         | _ when flat = 0 -> 0
@@ -238,26 +238,28 @@ let new_constructors : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     )
     | _ -> new_constructors b own stem (third b item) start
 
-// Copy an older path between inputs or earlier points. A translated
-// input may be an end itself, but cannot occur inside another end.
-let copied_path : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b own stem start scope ty -> match tag_of b ty with
+// Copy a path between inputs and earlier points. The scope (30) has all
+// inputs. The bindings (25) give the new types of those that changed.
+// These may occur in the ends, but never in a later input type.
+let copied_path : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b own stem start scope changed ty -> match tag_of b ty with
     | _ when arena.failed b -> 0
+    | 11 when names_input b changed (second b ty) -> 0
     | 11 -> (
       let key    := first b ty;
       let domain := second b ty;
       let plain  := flat b own scope domain;
       let inner  := node b 30 0 key domain scope;
-      let body   := copied_path b own stem start inner (third b ty);
-      match true with
-        | _ when body = 0       -> 0
-        | _ when domain = plain -> rebuilt b ty plain body
-        | _ when at_ends b key (third b ty) -> rebuilt b ty plain body
-        | _                                 -> 0
+      let more   := match domain = plain with
+        | true  -> changed
+        | false -> node b 25 0 key plain changed;
+      match copied_path b own stem start inner more (third b ty) with
+        | 0    -> 0
+        | body -> rebuilt b ty plain body
     )
     | 36 when convertible b (first b ty) stem -> (
-      let left  := earlier_end b own stem start (second b ty);
-      let right := earlier_end b own stem start (third  b ty);
+      let left  := earlier_end b own stem start changed (second b ty);
+      let right := earlier_end b own stem start changed (third  b ty);
       match true with
         | _ when left = 0  -> 0
         | _ when right = 0 -> 0
@@ -265,39 +267,78 @@ let copied_path : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     )
     | _                                       -> 0
 
-let at_ends : bytes -> u32 -> u32 -> bool :=
-  | b key ty -> match tag_of b ty with
-    | 11 when mentions b key (second b ty) -> false
-    | 11 -> at_ends b key (third b ty)
-    | 36 -> match bare_or_absent b key (second b ty) with
-      | false -> false
-      | true  -> bare_or_absent b key (third b ty)
-    | _  -> false
-
-let bare_or_absent : bytes -> u32 -> u32 -> bool :=
-  | b key term -> match true with
-    | _ when key = term          -> true
-    | _ when mentions b key term -> false
-    | _                          -> true
-
-// A point with an unchanged payload has the same arguments on both
-// sides. Its parameters are now those of the group.
-let earlier_end : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b own stem start value -> (
+let earlier_end : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b own stem start changed value -> (
     let former := head_of b stem;
     let item   := head_of b value;
     match tag_of b item with
-      | 1 when item = value -> value
+      | 1 when item = value  -> copied_part b changed own value
+      | 48 when item = value -> copied_part b changed own value
       | 50 when first b item = former -> (
         let next := corresponding b (third b start) (head_of b own) item;
         let n    := arguments b value - parameters b former;
         match next with
           | 0 -> 0
-          | _ when takes_nested b (second b next) -> 0
-          | _ -> with_last b (kernel_sums.relative b own next) value n
+          | _ -> (
+            let point := kernel_sums.relative b own next;
+            let ty    := type_at b (second b next) point;
+            let (result, _) := copied_args b changed point ty value n;
+            result
+          )
       )
       | _                             -> 0
   )
+
+// Rebuild a point at the group's parameters, checking each argument
+// against the corresponding input of the copy.
+let copied_args : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b changed point ty value n -> match n with
+    | 0 -> (point, ty)
+    | _ when arena.failed b -> (0, 0)
+    | _ -> (
+      let (head, rest) := copied_args b changed point ty (first b value) (n - 1);
+      match head with
+        | 0 -> (0, 0)
+        | _ -> match copied_part b changed (second b rest) (second b value) with
+          | 0 -> (0, 0)
+          | x -> (apply b head x, instance b rest x)
+    )
+
+// The inverse law for a translated field comes from an input, or from
+// the components of a pair. Rebuild the pair with its translated type.
+let copied_part : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b changed ty value -> match projected b changed value with
+    | 0 when holds b ty -> copied_pair b changed ty value
+    | 0 when names_input b changed value -> 0
+    | 0 -> value
+    | known when convertible b known ty -> value
+    | _                                 -> 0
+
+let copied_pair : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b changed ty value -> match tag_of b value with
+    | 47 when tag_of b ty = 46 -> (
+      let head := copied_part b changed (second b ty) (first b value);
+      match head with
+        | 0 -> 0
+        | _ -> match copied_part b changed (instance b ty head) (second b value) with
+          | 0    -> 0
+          | tail -> node b 47 0 head tail ty
+    )
+    | _                        -> 0
+
+// Find the translated type of a variable or one of its components.
+let projected : bytes -> u32 -> u32 -> u32 :=
+  | b changed value -> match tag_of b value with
+    | 1  -> kernel_sums.hypothesis b changed value
+    | 48 -> (
+      let part := first b value;
+      let pair := projected b changed part;
+      match tag_of b pair with
+        | 46 when second b value = 0 -> second b pair
+        | 46 -> instance b pair (substitution.project b part 0)
+        | _  -> 0
+    )
+    | _  -> 0
 
 // Match constructors by position within one sum. Other sums of
 // the two groups can be interleaved in either list.

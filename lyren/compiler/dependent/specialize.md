@@ -43,7 +43,8 @@ induction, which leaves its method, as in
 trees. In [layers.lyr](../../../tests/dependent/specialize/layers.lyr) a grove holds
 a tree of groves. The fold through the tree and its list returns the last input.
 In [nested_paths.lyr](../../../tests/dependent/specialize/nested_paths.lyr) the fold
-goes through a point of a sum with a loop. The path method leaves no code.
+uses the same sum with a loop at two different parameters, a tree and a list of
+trees. Both path methods leave no code.
 
 An [opaque function](README.md#opaque-definitions) stays a call during normalization.
 The pass puts in its body where code calls it, as in
