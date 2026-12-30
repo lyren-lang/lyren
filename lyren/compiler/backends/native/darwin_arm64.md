@@ -226,8 +226,9 @@ left shift. For 2^n + 1 with n from 1 through 31, ADD reads the same
 word twice, shifting its second input left by n. Both forms replace
 the lower operand and wrap at 32 bits. Multiplying by one
 therefore needs at most a register move. The segment still charges every
-original record. Other operations use a 12-bit immediate where possible
-and registers otherwise. For Add and Sub, a right operand from
+original record. Add, Sub, Eq and unsigned Lt take a right operand below
+4096 directly. For a multiple of 4096 below 2^24 they use the same 12-bit
+field with LSL #12. For Add and Sub, a right operand from
 −4095 to −1 modulo 2^32 becomes the positive immediate of the opposite
 operation. Eq and unsigned Lt keep the original value. Swap moves values
 between the two registers. Drop of an uncached slot only lowers the
