@@ -215,73 +215,36 @@ let {super} parameter_chain : bytes -> u32 -> u32 -> u32 -> u32 -> chain_verdict
       let p := first b x;
       let q := first b y;
       match tag_of b p with
-        | 1 when tag_of b q = 1 -> compare_chain b left x right y
+        | 1 when tag_of b q = 1 ->
+          check_chain b p (third b x) q (third b y)
+            (chain_scope b left, chain_scope b right)
         | _                     -> open_chain
     )
     | _                                -> open_chain
 
-// Try one usage first. On a miss, resolve a second distinct variable
-// and start over. Even a binder before its first use can capture it.
-let compare_chain : bytes -> u32 -> u32 -> u32 -> u32 -> chain_verdict :=
-  | b left x right y -> (
-    let p := first b x;
-    let q := first b y;
-    let (u, v, first_use) := outer_keys b left x right y 0 0;
-    match check_chain b p (third b x) q (third b y) (u, v, 0, 0) with
-      | chain_decided same -> chain_decided same
-      | open_chain -> match first_use with
-        | 0 -> open_chain
-        | _ -> (
-          let (r, s, next_use) := outer_keys b left x right y u v;
-          match next_use with
-            | 0 -> open_chain
-            | _ when first_use = next_use -> open_chain
-            | _ -> check_chain b p (third b x) q (third b y) (u, v, r, s)
-        )
-  )
+// Conversion sees two environments. A diagnostic has only the two
+// checked prefixes and compares positions without opening a binder.
+let usage_scope := (
+  | short_keys   (u32, u32, u32, u32)
+  | opened_keys  u32
+  | leading_keys u32
+)
 
-// A variable used on just one side still differs from a literal or
-// another opened variable. Leave its unused key empty. Unknown keys
-// on either side still require conversion, even when spelled alike.
-let outer_keys : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
-  (u32, u32, u32) :=
-  | b left x right y skip other -> match left with
-    | 0 -> (0, 0, 0)
-    | _ -> (
-      let (u, a) := chain_usage b left (first b x) (third b x) skip;
-      let (v, c) := chain_usage b right (first b y) (third b y) other;
-      let value := match true with
-        | _ when u = 0 -> c
-        | _ when v = 0 -> a
-        | _ when a = c -> a
-        | _            -> 0;
-      match tag_of b value with
-        | 1 -> (u, v, value)
-        | _ -> (0, 0, 0)
-    )
-
-// Resolve one usage per side, respecting shadowing by the type parameter.
-// Skip pair labels and stop before a new type parameter can start another
-// scan. Tails must be older even when the evidence is damaged.
-let chain_usage : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b env p x skip -> match tag_of b x with
-    | 11 when new_usage b (second b (first b x)) skip ->
-      match second b (first b x) with
-        | key when key = p -> (0, 0)
-        | key              -> (key, second b (faces.binding b env key))
-    | kind when chain_step kind -> match third b x with
-      | _ when tag_of b (second b x) = 3 -> (0, 0)
-      | tail when tail < x               -> chain_usage b env p tail skip
-      | _                                -> (0, 0)
-    | _                         -> (0, 0)
-
-let {super} new_usage : bytes -> u32 -> u32 -> bool :=
-  | b key skip -> match key = skip with
-    | true  -> false
-    | false -> tag_of b key = 1
+// A small environment fits in four words. Retain both the key and
+// the opened value so lookup respects aliases and nearest bindings.
+let chain_scope : bytes -> u32 -> usage_scope :=
+  | b env -> match tag_of b env with
+    | 0  -> short_keys (0, 0, 0, 0)
+    | 25 -> match third b env with
+      | 0 -> short_keys (first b env, second b env, 0, 0)
+      | next when tag_of b next = 25 -> match third b next with
+        | 0 -> short_keys (first b env, second b env, first b next, second b next)
+        | _ -> opened_keys env
+      | _                            -> opened_keys env
+    | _  -> opened_keys env
 
 let check_chain : bytes -> u32 -> u32 -> u32 -> u32 ->
-  (u32, u32, u32, u32) -> chain_verdict :=
+  (usage_scope, usage_scope) -> chain_verdict :=
   | b p x q y keys -> match tag_of b x with
     | kind when chain_step kind -> (
       let domain := match compare_keys b kind p x q y keys with
@@ -317,67 +280,92 @@ let chain_step : u32 -> bool :=
   | _  -> false
 
 let {super} same_keys : bytes -> u32 -> u32 -> u32 -> u32 -> u32 ->
-  (u32, u32, u32, u32) -> bool :=
-  | b form p x q y keys -> match compare_keys b form p x q y keys with
-    | chain_decided same -> same
-    | open_chain         -> false
+  (u32, u32) -> bool :=
+  | b form p x q y (left, right) ->
+    match compare_keys b form p x q y (leading_keys left, leading_keys right) with
+      | chain_decided same -> same
+      | open_chain         -> false
 
 // A failed match alone cannot justify pointing at a usage in a diagnostic.
 let {super} different_usage : bytes -> u32 -> u32 -> u32 -> u32 ->
-  (u32, u32, u32, u32) -> bool :=
-  | b p x q y keys -> match compare_keys b 11 p x q y keys with
-    | open_chain -> false
-    | chain_decided same -> match same with
-      | true  -> false
-      | false -> true
+  (u32, u32) -> bool :=
+  | b p x q y (left, right) ->
+    match compare_keys b 11 p x q y (leading_keys left, leading_keys right) with
+      | open_chain -> false
+      | chain_decided same -> match same with
+        | true  -> false
+        | false -> true
 
-// As in same_input, braces must agree and only pair labels are significant.
-// Require strictly older tails even on damaged evidence.
+// A binder that shadows any outer key may change a later usage.
+// Keep both scopes intact for ordinary conversion in that case.
 let compare_keys : bytes -> u32 -> u32 -> u32 -> u32 -> u32 ->
-  (u32, u32, u32, u32) -> chain_verdict :=
-  | b form p x q y keys -> (
-    let (u, v, r, s) := keys;
+  (usage_scope, usage_scope) -> chain_verdict :=
+  | b form p x q y (u, v) -> (
     let left  := first b x;
     let right := first b y;
     match true with
       | _ when 0 < form - tag_of b y  -> open_chain
       | _ when left = p               -> open_chain
       | _ when right = q              -> open_chain
-      | _ when left = u               -> open_chain
-      | _ when right = v              -> open_chain
-      | _ when left = r               -> open_chain
-      | _ when right = s              -> open_chain
       | _ when x < third b x + 1      -> open_chain
       | _ when y < third b y + 1      -> open_chain
       | _ when 0 < tag_of b left - 1  -> open_chain
       | _ when 0 < tag_of b right - 1 -> open_chain
       | _ when arena.braces b left = arena.braces b right ->
-        compare_marks b form left right keys
+        match mark_id b form p left u with
+          | 0 -> open_chain
+          | a -> match mark_id b form q right v with
+            | 0                -> open_chain
+            | c when form = 11 -> chain_decided (a = c)
+            | _ when substitution.same_labels b left right -> chain_decided true
+            | _                                            -> open_chain
       | _                                                 -> open_chain
   )
 
-let compare_marks : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) ->
-  chain_verdict :=
-  | b form p q (u, v, r, s) -> match form with
-    | 11 -> match mark_id b (second b p) u r with
-      | 0 -> open_chain
-      | x -> match mark_id b (second b q) v s with
-        | 0 -> open_chain
-        | y -> chain_decided (x = y)
-    | _ when substitution.same_labels b p q -> chain_decided true
-    | _                                     -> open_chain
-
-// Zero means unknown. Absence, each distinct opened variable and the
-// literals 0 and 1 have separate identities. A free key needs conversion.
-let mark_id : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b x u r -> match x with
-    | 0            -> 1
-    | _ when x = u -> 2
-    | _ when x = r -> 3
-    | _ when tag_of b x = 2 -> match third b x with
-      | 0 when first b x < 2 -> 4 + first b x
+// Zero is unknown. Keep absence and both literals apart from the
+// variable identities. A pair holds a label in the usage slot.
+let mark_id : bytes -> u32 -> u32 -> u32 -> usage_scope -> u32 :=
+  | b form p binder scope -> match second b binder with
+    | _ when 0 < usage_binding b scope binder -> 0
+    | _ when form = 46 -> 1
+    | 0                -> 1
+    | x when x = p     -> 0
+    | x when tag_of b x = 2 -> match third b x with
+      | 0 when first b x < 2 -> 2 + first b x
       | _                    -> 0
+    | x when tag_of b x = 1 -> variable_mark b scope (usage_binding b scope x)
     | _                     -> 0
+
+// A diagnostic gets a one-based position. Conversion needs an opened
+// variable, since any other value may still reduce.
+let variable_mark : bytes -> usage_scope -> u32 -> u32 :=
+  | b scope key -> match key with
+    | 0 -> 0
+    | _ -> match scope with
+      | leading_keys _ -> key + 3
+      | _ -> match tag_of b key with
+        | 1 -> key + 3
+        | _ -> 0
+
+let usage_binding : bytes -> usage_scope -> u32 -> u32 :=
+  | b scope key -> match scope with
+    | short_keys (u, a, v, c) -> match key with
+      | _ when key = u -> a
+      | _ when key = v -> c
+      | _              -> 0
+    | opened_keys env  -> second b (faces.binding b env key)
+    | leading_keys env -> usage_position b env key 1 0
+
+// The nearest binding in the leading usage parameters wins.
+let {super} usage_position : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b x key i found -> match tag_of b (second b x) with
+    | 35 when third b x < x -> (
+      let here := match first b x = key with
+        | true  -> i
+        | false -> found;
+      usage_position b (third b x) key (i + 1) here
+    )
+    | _                     -> found
 
 // Eta for functions (spec 12). Exactly one side is a clause. Both
 // terms have the same type, so the clause gives the input domain.

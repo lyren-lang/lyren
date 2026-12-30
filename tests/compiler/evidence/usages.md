@@ -291,7 +291,9 @@ It allows ordinary conversion and requires equality.
 Cases `216–217` compare the two usages in `196` against three
 occurrences of the first one. Both orders must give inequality
 with the same six records, even when only one side uses the second
-variable.
+variable. Cases `218–219` prepend a fresh usage on each side and
+change just the final mark on one side to this outermost variable.
+Nine records suffice for the three binders in either direction.
 
 For the larger check use
 `let step := | (q t : usage) (a : type 0) (b : type 0) : type 0 -> ((x @ q : a) -> (y @ t : a) -> b)`.
@@ -299,9 +301,12 @@ With the eight applications of `twice` around `(step q t a)` and
 `(step r s b)`, the same 256 declarations compare 1,024 marked inputs
 each. The export ends at `end 5457 260`. Changing the right result
 from `bool` to `u32` gives E38, as does replacing `r s` with `r r`.
-The checker tries one pair of usage keys first. If a second pair resolves
-to another shared variable, it checks the chain again from the start
-for capture. Other unresolved cases use ordinary conversion.
+The checker compares the opened variables as it visits each mark.
+With up to two simple bindings it keeps their keys and values inline.
+Otherwise it looks up each key in the original environment. The nearest
+binding wins. A binder that could capture an outer key, a free variable
+or a value that may still reduce leaves the comparison to ordinary
+conversion.
 
 Replace the final `bool` in the left and right types with
 `((z @ q : a) -> bool)` and `((w @ r : nat) -> bool)` respectively.
@@ -325,6 +330,13 @@ Use `@ q` on both inputs to `step` and keep `@ s` on the last input
 of the right type. The second usage parameter now occurs only there.
 The same diagnostic identifies it. Both sides must still refer to
 bound variables for the checker to show their positions.
+
+Return to alternating inputs and extend the leading usage binders to
+`(q t i : usage)` and `(r s h : usage)`. The last input compares
+`@ q` with `@ h`, the first use of the third variable on either side.
+Even with 256 declarations the checker now locates the difference at
+input 1,029. Replacing `@ q` with `@ i` on just that last input checks
+and exports successfully.
 
 ### Nested function types
 

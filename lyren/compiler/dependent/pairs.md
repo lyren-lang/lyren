@@ -141,14 +141,18 @@ like `(x @ q : a) ->`, it can say
 nodes and each marked input costs three. With eight inputs, `bool` is
 visible but the level in `type 0` is hidden.
 
-The printer tracks two pairs of usage keys. For example, with
+The printer looks up each key in its own prefix. For example, with
 `(r s : usage)` on the other side, `@ q` and `@ t` can alternate as long
 as the other side alternates `@ r` and `@ s` in the same positions. After
 512 such repetitions, the printer can say
 `After 1027 inputs, expected u32, found bool.`
-It checks every mark, including those outside the preview. Changing even
-the last `@ s` to `@ r` keeps both previews. So does a missing mark, a
-free usage or a third distinct usage variable.
+It checks every mark, including those outside the preview. When the
+input types agree but a hidden mark differs, it shows the position of
+each binding. For example, add a third usage on each side and change
+only the last mark after the 1,024 alternating inputs.
+`At input 1029, expected @ h (input 3), found @ q (input 1).`
+A visible difference, a free usage or a key that could be captured
+keeps both previews.
 
 For a difference in the input itself, the arrow and its written usage
 each spend one node before the printer reaches the type. With two usage
