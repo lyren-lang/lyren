@@ -67,3 +67,8 @@ driver can retry as before.
 [Suite 75](../../tests/compiler/coda/next/README.md) has programs for each of these in
 [depth_programs.txt](../../tests/compiler/coda/next/depth_programs.txt) and in
 [program_refusals.txt](../../tests/compiler/coda/next/program_refusals.txt).
+
+For `depth_down`, six 64-byte frames give a room of 384 bytes and the
+sum of 1 through 5 is 15. [Suite 75](../../tests/compiler/coda/next/replay.lyr)
+also sends `PR` explicitly. It must still reserve the default 8 MiB plus
+64 bytes and return 15.
