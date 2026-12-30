@@ -136,8 +136,8 @@ end of the type, so it is not one more than `i` until a proof says that the sum 
   that `0 ≤ n` and `n` is below the width. A numeral gives the exact quotient by
   `2^n`, rounded down, so for a signed `x` as well. For a variable count the bound alone
   proves [an index](../.x/tests/types/arrays/proofs.lyr) when `x` is in range. It
-  cannot refute one when `x` is out of range. For a free `u32` count, an
-  affirmed guard in the last eight visible facts can show that the count
+  cannot refute one when `x` is out of range. For a free `u32` count, a
+  guard in the last eight visible facts can show that the count
   is below the width of `x`. The index still needs its own proof.
 - Each of these holds for operands of the type alone. A conversion such as `u32 j` is `j`
   itself, and in `(0 ≤ j) ∧ (u32 j & 1 < 1)` it runs only if `j` is not below zero. So
@@ -156,9 +156,12 @@ end of the type, so it is not one more than `i` until a proof says that the sum 
   the guard puts `j` strictly below `2^(32 - d)`. A shift by zero preserves
   the word. The count must still be in range.
   [The test](facts.lyr) checks up to eight of the latest visible facts.
-  A negated or out-of-scope guard cannot supply the bound. Other cases
-  still go through the ordinary search. The index itself still needs a
-  proof at the access, just as for `b[j]`.
+  A negated comparison reverses the operands and exchanges `<` with `≤`.
+  For example, after an arm `| _ j when 16 ≤ j -> j`, the next arm knows
+  `j < 16`. This shortcut requires the pattern to match unconditionally.
+  Otherwise the arm may have failed before testing its guard. An out-of-scope
+  guard supplies no bound. Other cases still go through the ordinary search.
+  The index itself still needs a proof at the access, just as for `b[j]`.
 - `x & y` is at most each operand, `x | y` is at least each one and at most their sum, and
   `x ^ y` is at most their sum, for numbers that are not below zero. All three are not
   below zero then. If only the mask `k` is proved not to be below zero, `x & k` still
