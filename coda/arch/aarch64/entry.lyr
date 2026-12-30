@@ -97,7 +97,6 @@ let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
     let list    := names.code b f |> code.inputs  b;
     let results := names.code b f |> code.results b;
     let count   := cells.load b list;
-    let start   := jumps.function_place b f;
     match end with
       | 0 -> (
         frame.open b frame.changed to
@@ -112,7 +111,8 @@ let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
           |> answer b 0
       )
       | _ -> (
-        let ready := arguments b list count 0 to;
+        let first := jumps.function_place b f;
+        let (start, ready) := prefix b list count first end to;
         inline_words b start end ready
           |> encoder.store b 15 1 0
           |> encoder.literal b 0 0 0
@@ -153,32 +153,92 @@ let arguments : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       fetch b (target k) 0 k (cells.load b (list + 2)) to
         |> arguments b (list + 2) (left - 1) (k + 1)
 
-// Rename one five-bit register field. Reject any original use
-// of the two scratch registers. Zero propagates a refusal.
-let field : u32 -> u32 -> u32 :=
-  | unit w -> match w / unit % 32 with
-    | _ when w = 0 -> 0
-    | 15           -> 0
-    | 16           -> 0
-    | r            -> w + unit * (target r - r)
+// Compare the entire immediate AND, including the source and width.
+// A rotated mask cannot match, even with the same number of set bits.
+let narrow : u32 -> u32 -> u32 :=
+  | w k -> (
+    let type := w / 2147483648;
+    let d    := w % 32;
+    match w with
+      | _ when w = encoder.mask_word type d k 8  -> 1
+      | _ when w = encoder.mask_word type d k 16 -> 2
+      | _                                        -> 0
+  )
+
+// Consume only masks in argument order. A destination may overwrite
+// this input or an earlier one. It must survive all remaining loads.
+let prefix : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b list left at end to -> match left with
+    | 0 -> (at, to)
+    | _ -> (
+      let count := cells.load b list;
+      let k     := count - left;
+      let w     := cells.load4 b at;
+      let d     := w % 32;
+      let size  := match narrow w k with
+        | _ when at = end -> 0
+        | 0               -> 0
+        | n when d = k    -> n
+        | _ when d - k < left            -> 0
+        | n when unused b k (at + 4) end -> n
+        | _                              -> 0;
+      match size with
+        | 0 -> (at, arguments b (list + 2 * k) left k to)
+        | _ -> (
+          let next := match size with
+            | 1 -> encoder.load_byte    b (target d) 0 (8 * k) to
+            | _ -> encoder.load_quarter b (target d) 0 (4 * k) to;
+          prefix b list (left - 1) (at + 4) end next
+        )
+    )
+
+// The last read is the result store from private x0. Test all source
+// fields before accepting a write as a kill. MOVK and BFM also read
+// part of their destination, even when it is not an explicit source.
+let unused : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b k at end -> match at with
+    | _ when at = end -> 0 < k
+    | _ -> (
+      let w := cells.load4 b at;
+      match true with
+        | _ when sources k w = 0 -> false
+        | _ when w % 32 = k -> match w / 8388608 % 256 with
+          | 229 -> false
+          | 102 -> false
+          | _   -> true
+        | _                 -> unused b k (at + 4) end
+    )
+
+// Rename one five-bit register field. Reject either scratch register
+// or the input whose original value must be dead. A sentinel of 32
+// forbids no extra register. Zero propagates a refusal.
+let field : u32 -> u32 -> u32 -> u32 :=
+  | avoid unit w -> match w / unit % 32 with
+    | _ when w = 0     -> 0
+    | 15               -> 0
+    | 16               -> 0
+    | r when r = avoid -> 0
+    | r                -> w + unit * (target r - r)
+
+let renamed : u32 -> u32 :=
+  | w -> sources 32 (field 32 1 w)
 
 // Only for the groups accepted by encoder.register_operation and
 // encoder.low_product. Preserve all immediates. Bit 23 distinguishes
 // wide moves from logical immediates and extract from bit fields.
-let renamed : u32 -> u32 :=
-  | w -> (
-    let d := field 1  w;
-    let x := field 32 d;
+let sources : u32 -> u32 -> u32 :=
+  | avoid w -> (
+    let x := field avoid 32 w;
     match w / 16777216 % 32 with
-      | 10 -> field 65536 x
-      | 11 -> field 65536 x
+      | 10 -> field avoid 65536 x
+      | 11 -> field avoid 65536 x
       | 17 -> x
-      | 18 when w / 8388608 % 2 = 1 -> d
+      | 18 when w / 8388608 % 2 = 1 -> w
       | 18 -> x
       | 19 when w / 8388608 % 2 = 0 -> x
-      | 19 -> field 65536 x
-      | 26 -> field 65536 x
-      | 27 -> field 1024 x |> field 65536
+      | 19 -> field avoid 65536 x
+      | 26 -> field avoid 65536 x
+      | 27 -> field avoid 1024 x |> field avoid 65536
       | _  -> 0
   )
 

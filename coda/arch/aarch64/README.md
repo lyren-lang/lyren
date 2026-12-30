@@ -137,6 +137,17 @@ use of either scratch register. Only register fields move, including
 the accumulator of a multiply-add. Finish loading all inputs before
 writing the result so overlapping slots work.
 
+For a leading sequence of masks in argument order, load the low byte
+or halfword directly from each little-endian slot. Match the entire
+`and` word using [encoder.lyr](encoder.lyr). The destination must
+survive all later argument loads. When it differs from the source,
+scan the remaining body up to its first complete write of the source.
+The [renaming walk](entry.lyr) checks every input field before that
+write, including the accumulator. A partial write by `movk` or `bfm`
+still needs the old value. The result store reads private `x0`.
+At the first failed proof, use the usual loads and copy the remaining
+body. The direct-entry size check still counts the original operations.
+
 Once the inputs have been loaded, a copied low-mask product may use
 `x17` for `lsl tmp, x, #k` immediately followed by `sub d, tmp, x`.
 Both instructions count against the limit. They must agree on width and

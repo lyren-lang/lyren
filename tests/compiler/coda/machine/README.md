@@ -108,6 +108,15 @@ argument 1. Six `rename_` edits stop at the start of `below` only for
 the expected encodings of `madd`, `ror` and `movk` or a refusal of
 `x15` or `x16` in each source position. The probe returns 5 on success.
 
+In the same module, `octets` takes 8, 16 and 8 bits from three slots.
+Check both offsets and the upper halves in [objects.txt](objects.txt).
+The `narrow_` edits in [entries.txt](entries.txt) break the direct loads.
+Reading the first byte again in place of the last changes 66,663 to 66,411.
+`retained` still needs the original second argument, `accumulated` needs
+the first, and `top_byte` uses a rotated mask. Check an in-place mask
+in `low_byte` and a pair of wide loads after the mask in `masked_pair`.
+Two probes check an accumulator read and the final read of private `x0`.
+
 [shift_products.coda](../graph/modules/shift_products.coda) fits seven
 products in a direct entry. `short_masks` and `long_masks` use 63 in
 place of 3 to keep testing two-word products. `wide` checks carries
