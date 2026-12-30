@@ -1,0 +1,522 @@
+// Inputs that are functions at many types, as f in
+// let use : ({a : type} -> a -> a) -> (u32, bool), see links.md. An instance knows one
+// type of each input, so a call that gives such a function calls a copy of the
+// declaration in which each use of the input names the function. The names that the
+// function takes from around it are the inputs in its place, or () where it takes
+// none, so that the effects and the partial calls stay. The walk reaches the new
+// copies as well, so a function that hands the input on, also to itself, has it there.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Copies of one program. A function that gives itself a new one each time has no end.
+let poly_copies := 256
+
+// The kind of such a type, see lyren/elaborate/polymorphic.lyr.
+let type_poly := 57
+
+let poly_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e first node rows -> match true with
+    | _ when opposite (node < load_word b 20) -> 0
+    | _ when elaborate_failed e               -> 0
+    | _ -> (
+      let made := match node_with b node tree_apply 0 with
+        | false -> rows
+        | true  -> poly_call b e first node rows;
+      poly_inputs b e first (node + 20) made
+    )
+
+let poly_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e first node rows -> (
+    let head := unwrapped b (first_child b node);
+    match lift_callee b e head with
+      | false -> rows
+      | true  -> match marked_meaning e head with
+        | means_declared index -> (
+          let arity := cl_decl_arity b e index;
+          let at    := poly_place e (declaration_type e index) 0 arity;
+          let arg   := match at < arity with
+            | false -> 0
+            | true  -> cl_nth_explicit b (second_child b node) at;
+          match arg with
+            | 0 -> rows
+            | _ -> poly_argument b e first node rows index at arg
+        )
+        | means_local _ -> rows
+        | means_prelude -> rows
+        | means_nothing -> rows
+  )
+
+// The first input from a place on that takes type parameters of its own, or the end.
+let poly_place : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e ty at end -> (
+    let arrow := resolve e ty;
+    match true with
+      | _ when at = end -> end
+      | _ when opposite (type_kind e arrow = type_arrow)                -> end
+      | _ when type_kind e (resolve e (type_first e arrow)) = type_poly -> at
+      | _ -> poly_place e (type_second e arrow) (at + 1) end
+  )
+
+// Call the copy, and look at the call again for the next such input.
+let poly_argument :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e first node rows index at arg -> (
+    let shape := poly_shapes b e index at arg;
+    let (mark, uses) := poly_given b e first (unwrapped b arg);
+    let known := match mark with
+      | 0 -> 0
+      | _ -> poly_known b e rows index at mark uses shape;
+    let result := match true with
+      | _ when mark = 0  -> rows
+      | _ when 0 < known -> (
+        let _ := poly_give b e node at arg (load_word b (known + 8)) uses;
+        poly_call b e first node rows
+      )
+      | _ when poly_copies < cl_count_siblings b rows -> rows
+      | _ -> match poly_copy b e first index at mark uses with
+        | 0    -> rows
+        | copy -> (
+          let made := future_node b e (tree_group + 40 * 256) uses rows;
+          let _    := store_word b (made + 4) (index * 16 + at);
+          let _    := store_word b (made + 8) copy;
+          let _    := mark_type e made shape;
+          let _    := store_word e (mark_row made + 4) mark;
+          let _    := poly_give b e node at arg copy uses;
+          poly_call b e first node made
+        )
+      ;
+    let _ := coda_subst_clear e;
+    result
+  )
+
+// The copy that was made for the same function in the same place.
+let poly_known : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e row index at mark uses shape -> match true with
+    | _ when row = 0 -> 0
+    | _ when poly_is_known b e row (index * 16 + at) mark uses shape -> row
+    | _ -> poly_known b e (next_sibling b row) index at mark uses shape
+
+let poly_is_known : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e row place mark uses shape -> match true with
+    | _ when opposite (load_word b (row + 4) = place)                -> false
+    | _ when opposite (load_word e (mark_row row + 4) = mark)        -> false
+    | _ when opposite (coda_same_type e (marked_type b e row) shape) -> false
+    | _ -> poly_alike b e (first_child b row) uses
+
+let poly_alike : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e left right -> match true with
+    | _ when left = 0  -> right = 0
+    | _ when right = 0 -> false
+    | _ when opposite (coda_same_type e (marked_type b e left) (marked_type b e right))
+      -> false
+    | _ -> poly_alike b e (next_sibling b left) (next_sibling b right)
+
+// What a declaration means that is the function, and a use of each name that comes
+// first in a call of it. Zero where the function is not known here.
+let poly_given : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e first arg -> match node_kind b arg with
+    | 1  -> match lift_callee b e arg with
+      | true  -> (load_word e (mark_row arg + 4), 0)
+      | false -> (0, 0)
+    | 7  -> (
+      let head := unwrapped b (first_child b arg);
+      let args := next_sibling b (first_child b arg);
+      match true with
+        | _ when 0 < node_detail b arg           -> (0, 0)
+        | _ when opposite (lift_callee b e head) -> (0, 0)
+        | _ when opposite (poly_names b e args)  -> (0, 0)
+        | _ -> (load_word e (mark_row head + 4), poly_uses b e args)
+    )
+    | 12 -> poly_lambda b e first arg
+    | _  -> (0, 0)
+
+// Whether each argument is a local name that a read copies.
+let poly_names : bytes -> bytes -> u32 -> bool :=
+  | b e arg -> match true with
+    | _ when arg = 0 -> true
+    | _ when opposite (node_kind b arg = tree_name) -> false
+    | _ when marked_type b e arg = 0                -> false
+    | _ when opposite (copies_as_read e (marked_type b e arg)) -> false
+    | _ -> match marked_meaning e arg with
+      | means_local _ -> poly_names b e (next_sibling b arg)
+      | _             -> false
+
+// The names again, since the argument loses its own.
+let poly_uses : bytes -> bytes -> u32 -> u32 :=
+  | b e use -> match use with
+    | 0 -> 0
+    | _ -> (
+      let rest := poly_uses b e (next_sibling b use);
+      let made := lift_leaf b e use rest;
+      let _    := mark_type e made (marked_type b e use);
+      let _    := store_word e (mark_row made + 4) (load_word e (mark_row use + 4));
+      made
+    )
+
+let poly_lambda : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e first lambda -> (
+    let clause := only_clause b lambda;
+    let ty     := match resolve e (marked_type b e lambda) with
+      | t when type_kind e t = type_poly -> type_first e t
+      | t -> t;
+    match true with
+      | _ when clause = 0 -> (0, 0)
+      | _ when opposite (type_kind e (resolve e ty) = type_arrow) -> (0, 0)
+      | _ -> match lift_takes b e lambda (clause_body b clause) 0 with
+        | 1    -> (0, 0)
+        | uses -> (
+          // The place of the lambda gets what the copy takes instead of it.
+          let value := future_node b e (load_word b lambda) (first_child b lambda) 0;
+          let _     := store_word b (value + 4) (load_word b (lambda + 4));
+          let _     := store_word b (value + 8) (load_word b (lambda + 8));
+          let _     := lift_inputs b e value (first_child b clause) uses;
+          let own   := lift_type b e uses ty;
+          let _     := mark_type e value own;
+          let _     := store_word e (mark_row value + 4) 0;
+          (lift_declare b e first lambda value own, uses)
+        )
+  )
+
+// Call the copy with the names, or with (), in the place of the function.
+let poly_give : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e node at arg copy uses -> (
+    let head  := first_child b node;
+    let ty    := poly_type b e (marked_type b e (unwrapped b head)) at uses;
+    let inner := unwrapped b head;
+    let _     := lift_mark e head ty;
+    let _     := mark_type e inner ty;
+    let _     := store_word e (mark_row inner + 4) copy;
+    poly_put b e arg (poly_uses b e uses)
+  )
+
+// Put the names in the place of a node of a list.
+let poly_put : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node names -> (
+    let next := next_sibling b node;
+    let _    := store_word b node (tree_group + 40 * 256);
+    let _    := store_word b (node + 12) names;
+    let _    := store_word e (mark_row node + 4) 0;
+    match names with
+      | 0 -> mark_type e node (prim type_unit)
+      | _ -> (
+        let _ := store_word b (last_sibling b names + 16) next;
+        let _ := match next_sibling b names with
+          | rest when rest = next -> 0
+          | rest -> store_word b (node + 16) rest;
+        let _ := store_word b (names + 16) 0;
+        mark_type e node (marked_type b e names)
+      )
+  )
+
+// Whether lift_declare made the declaration. The copies of one function have its name.
+let lift_made : bytes -> u32 -> u32 -> bool :=
+  | b name index -> name_number b name = name_number_limit - index
+
+// The type of the copy from that of the declaration, or of a use of it.
+let poly_type : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e ty at uses -> (
+    let arrow := resolve e ty;
+    let after := type_second  e arrow;
+    let row   := type_effects e arrow;
+    match true with
+      | _ when opposite (type_kind e arrow = type_arrow) -> ty
+      | _ when 0 < at   -> new_type e type_arrow (type_first e arrow)
+        (poly_type b e after (at - 1) uses) row 0
+      | _ when uses = 0 -> new_type e type_arrow (prim type_unit) after row 0
+      | _               -> poly_arrows b e uses after row
+  )
+
+let poly_arrows : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e use after row -> match next_sibling b use with
+    | 0    -> new_type e type_arrow (marked_type b e use) after row 0
+    | rest -> new_type e type_arrow (marked_type b e use)
+      (poly_arrows b e rest after row) 0 0
+
+// What the copy of a declaration means, or zero where its input has no plain name.
+let poly_copy : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e first index at mark uses -> (
+    let value := unwrapped b (declaration_value e index);
+    let input := poly_pattern b value at;
+    match node_kind b (unwrapped b input) = tree_name with
+      | false -> 0
+      | true  -> (
+        let start := load_word b 20;
+        let copy  := poly_tree b e value;
+        let end   := load_word b 20;
+        let _     := poly_rename b e start end;
+        let _     := poly_restore b value;
+        let _     := match coda_subst_active e with
+          | true  -> poly_retype b e start end
+          | false -> 0;
+        let pattern := poly_pattern b copy at;
+        let binder  := unwrapped b pattern;
+        let old     := lift_meaning binder;
+        // Names of their own, so that the uses of the input are all that means it.
+        let kept  := poly_kept b e uses;
+        let given := poly_kept_uses b e kept;
+        let _     := lift_calls b e old mark given start end binder;
+        let _     := lift_values b e old mark given start (load_word b 20) binder;
+        let _     := match kept with
+          | 0 -> mark_type e binder (prim type_unit)
+          | _ -> poly_put b e pattern kept;
+        let ty := poly_type b e (coda_subst_type e (declaration_type e index)) at uses;
+        let _  := mark_type e copy ty;
+        match elaborate_failed e with
+          | true  -> 0
+          | false -> lift_declare b e first (declaration_name e index) copy ty
+      )
+  )
+
+// A letter such as g : type -> type of the declaration can stand for
+// (| a -> (a, u32)). An instance finds only the outermost constructor of a type that
+// stands for g a, and the function tells the rest. So the types in the copy have what
+// g makes of its input, from the type that the function has at the call.
+let poly_shapes : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e index at arg -> (
+    let wanted := resolve e (poly_input e (declaration_type e index) at);
+    let _      := coda_subst_clear e;
+    let shape  := poly_shape e (type_first e wanted) (marked_type b e arg)
+      (prim type_unit);
+    let _ := match load_word e coda_subst_tcnt_off with
+      | 0 -> 0
+      | n -> coda_subst_set_active e n 0 0;
+    shape
+  )
+
+let poly_input : bytes -> u32 -> u32 -> u32 :=
+  | e ty at -> (
+    let arrow := resolve e ty;
+    match at with
+      | 0 -> type_first e arrow
+      | _ -> poly_input e (type_second e arrow) (at - 1)
+  )
+
+// A row for each such letter, and a type that tells what all of them stand for.
+let poly_shape : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e wanted given shape -> (
+    let p    := resolve e wanted;
+    let v    := resolve e given;
+    let kind := type_kind e p;
+    match true with
+      | _ when p = 0 -> shape
+      | _ when v = 0 -> shape
+      | _ when opposite (descend_by e 4 0) -> shape
+      | _ when kind = type_applied         -> ascend_by e 4 (poly_letter e p v shape)
+      | _ when opposite (kind = type_kind e v) -> ascend_by e 4 shape
+      | _ when opposite (holds_part kind)      -> ascend_by e 4 shape
+      | _ -> (
+        let made := poly_shape e (type_first e p) (type_first e v) shape;
+        ascend_by e 4 (match holds_second kind with
+          | true  -> poly_shape e (type_second e p) (type_second e v) made
+          | false -> made)
+      )
+  )
+
+let poly_letter : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e p v shape -> (
+    let letter := resolve e (type_second e p);
+    let input  := resolve e (type_first  e p);
+    let n      := load_word e coda_subst_tcnt_off;
+    match true with
+      | _ when opposite (type_kind e letter = type_parameter) -> shape
+      | _ when opposite (type_kind e input = type_parameter)  -> shape
+      | _ when 0 < coda_subst_find_t e letter 0 n             -> shape
+      | _ when opposite (n < coda_subst_tlimit)               -> shape
+      | _ -> (
+        let own := match poly_opened e v (type_first e input) with
+          | 0     -> new_type e type_parameter 0 0 0 0
+          | found -> found;
+        let _ := store_word e (coda_subst_trow n) letter;
+        let _ := store_word e (coda_subst_trow n + 4)
+          (new_type e type_function own v 0 0);
+        let _ := store_word e coda_subst_tcnt_off (n + 1);
+        new_type e type_arrow (with_arguments e v own (prim type_unit) 0) shape 0 0
+      )
+  )
+
+// The parameter of that name in the type of the argument, see opened_function.
+let poly_opened : bytes -> u32 -> u32 -> u32 :=
+  | e ty name -> (
+    let t    := resolve e ty;
+    let kind := type_kind e t;
+    match true with
+      | _ when t = 0 -> 0
+      | _ when kind = type_parameter -> match type_first e t = name with
+        | false -> 0
+        | true  -> match type_effects e t with
+          | 1 -> t
+          | _ -> 0
+      | _ when opposite (holds_part kind)  -> 0
+      | _ when opposite (descend_by e 4 0) -> 0
+      | _ -> (
+        let found := match poly_opened e (type_first e t) name with
+          | 0   -> match holds_second kind with
+            | true  -> poly_opened e (type_second e t) name
+            | false -> 0
+          | own -> own;
+        ascend_by e 4 found
+      )
+  )
+
+let poly_retype : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node end -> match node < end with
+    | false -> 0
+    | true  -> (
+      let _ := match marked_type b e node with
+        | 0  -> 0
+        | ty -> mark_type e node (coda_subst_type e ty);
+      poly_retype b e (node + 20) end
+    )
+
+let poly_pattern : bytes -> u32 -> u32 -> u32 :=
+  | b value at -> (
+    let patterns := first_child b (only_clause b value);
+    cl_nth_explicit b (first_child b patterns) at
+  )
+
+let poly_kept : bytes -> bytes -> u32 -> u32 :=
+  | b e use -> match use with
+    | 0 -> 0
+    | _ -> (
+      let rest := poly_kept b e (next_sibling b use);
+      let made := lift_name b e use use (marked_type b e use) rest;
+      let _    := lift_means e made made;
+      made
+    )
+
+let poly_kept_uses : bytes -> bytes -> u32 -> u32 :=
+  | b e kept -> match kept with
+    | 0 -> 0
+    | _ -> lift_name b e kept kept (marked_type b e kept)
+      (poly_kept_uses b e (next_sibling b kept))
+
+// A copy of a tree. Until poly_restore each old node has that of its copy, behind this
+// bit, as its start.
+let poly_moved := 2147483648
+
+let poly_tree : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> (
+    let made  := future_node b e (load_word b node) 0 0;
+    let start := match load_word b (node + 4) with
+      | word when word < poly_moved -> word
+      | word -> load_word b (word - poly_moved + 4);
+    let _ := store_word b (made + 4) start;
+    let _ := store_word b (made + 8) (load_word b (node + 8));
+    let _ := store_word e (mark_row made) (load_word e (mark_row node));
+    let _ := store_word e (mark_row made + 4) (load_word e (mark_row node + 4));
+    let _ := store_word b (node + 4) (made + poly_moved);
+    let _ := poly_trees b e (first_child b node) (made + 12);
+    made
+  )
+
+let poly_trees : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node place -> match true with
+    | _ when node = 0           -> 0
+    | _ when elaborate_failed e -> 0
+    | _ -> (
+      let made := poly_tree b e node;
+      let _    := store_word b place made;
+      poly_trees b e (next_sibling b node) (made + 16)
+    )
+
+// A name in the copy means the binder in the copy.
+let poly_rename : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node end -> match node < end with
+    | false -> 0
+    | true  -> (
+      let _ := match node_kind b node = tree_name with
+        | false -> 0
+        | true  -> poly_rename_one b e node;
+      poly_rename b e (node + 20) end
+    )
+
+let poly_rename_one : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> match marked_meaning e node with
+    | means_local binder -> match load_word b (binder + 4) with
+      | word when word < poly_moved -> 0
+      | word -> lift_means e node (word - poly_moved)
+    | _                  -> 0
+
+let poly_restore : bytes -> u32 -> u32 :=
+  | b node -> match node with
+    | 0 -> 0
+    | _ -> (
+      let _ := match load_word b (node + 4) with
+        | word when word < poly_moved -> 0
+        | word -> store_word b (node + 4) (load_word b (word - poly_moved + 4));
+      let _ := poly_restore_list b (first_child b node);
+      0
+    )
+
+let poly_restore_list : bytes -> u32 -> u32 :=
+  | b node -> match node with
+    | 0 -> 0
+    | _ -> (
+      let _ := poly_restore b node;
+      poly_restore_list b (next_sibling b node)
+    )
+
+// A local function that takes an owner from around it runs once. It has the type of
+// that use, and the names and terms in it keep their letters. They stand for the parts
+// of the type.
+let lift_once : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f lambda known -> match only_clause b lambda with
+    | 0 -> 0
+    | clause -> (
+      let fr    := inst_tmp_base;
+      let _     := store_word f fr 0;
+      let _     := store_word f (fr + 4) 0;
+      let input := first_child b (first_child b clause);
+      let _     := lift_match b e f input (clause_body b clause) known;
+      let n     := load_word f fr;
+      match true with
+        | _ when n = 0 -> 0
+        | _ when opposite (lift_solved f fr n) -> 0
+        | _ -> (
+          let _ := inst_load_tmp_into_e e f fr;
+          let _ := lift_retype b e lambda;
+          coda_subst_clear e
+        )
+    )
+
+let lift_match : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f input body known -> (
+    let arrow := resolve e known;
+    let node  := match input with
+      | 0 -> body
+      | _ -> input;
+    let own := marked_type b e node;
+    let ty  := match input with
+      | 0 -> arrow
+      | _ -> type_first e arrow;
+    let _ := inst_collect_params e f inst_tmp_base own 0;
+    let _ := inst_match_type e f inst_tmp_base own ty 0;
+    match true with
+      | _ when input = 0 -> 0
+      | _ when opposite (type_kind e arrow = type_arrow) -> 0
+      | _ -> lift_match b e f (next_sibling b input) body (type_second e arrow)
+  )
+
+let lift_solved : bytes -> u32 -> u32 -> bool :=
+  | f fr n -> match n with
+    | 0 -> true
+    | _ -> match load_word f (fr + 12 + n * 8) with
+      | 0 -> false
+      | _ -> lift_solved f fr (n - 1)
+
+let lift_retype : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> match node with
+    | 0 -> 0
+    | _ -> (
+      let _ := poly_retype b e node (node + 20);
+      lift_retype_list b e (first_child b node)
+    )
+
+let lift_retype_list : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> match node with
+    | 0 -> 0
+    | _ -> (
+      let _ := lift_retype b e node;
+      lift_retype_list b e (next_sibling b node)
+    )

@@ -57,6 +57,19 @@ gives them. `let h := caught` lets `h` mean `caught`, and in `let h := caught 10
 keeps the `10`, which runs once. An owner that such a function reads is lent to the
 declaration, and one that the function uses up is refused.
 
+### Functions that work at many types
+
+An instance has one type for each input, and `{a : type} -> a -> a` is none. So a call that
+gives such an input calls a copy of the declaration in which each use of the input names
+the function ([polymorphic_inputs.lyr](polymorphic_inputs.lyr)). The input of the copy is
+what the function takes from around it, or `()`. One copy serves all calls that give the
+same function, also those in the copy itself. A letter such as `g : type -> type` gets what
+the function at the call makes of its input. A program that makes a new function in each
+turn, or hands on such a function as a value, is refused.
+
+A local function that uses up an owner runs once and stays where it is. Its letters get
+the types of that use.
+
 ### A handler that a match chooses
 
 A request that never comes back needs a handler that is known at the scope. After

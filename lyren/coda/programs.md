@@ -209,7 +209,7 @@ A pre-pass over the *use graph* detects growing cycles (e.g., `(a, a)`, `box a`,
 
 ### Functions as values
 
-Unknown-code function inputs carry `(tag, captures)` across reachable closures. If a closure set is self-referential (`sum (n - 1) (| r -> k (r + n))`, or `ping`/`pong`), non-escaping callees take a **lent** `(tag, captures_addr)` (disabling tail calls; stack check bounds depth; owned captures transfer duty while bytes stay in caller frame), whereas escaping into a result/cell/block/task is refused ([28](../.x/spec/28-computation.md#functions) forbids hidden allocation, unlike the [generator](../generate/program.md); use an explicit package). Polymorphic function inputs (`({a} -> a -> a)`) take type descriptions per alternative.
+Unknown-code function inputs carry `(tag, captures)` across reachable closures. If a closure set is self-referential (`sum (n - 1) (| r -> k (r + n))`, or `ping`/`pong`), non-escaping callees take a **lent** `(tag, captures_addr)` (disabling tail calls; stack check bounds depth; owned captures transfer duty while bytes stay in caller frame), whereas escaping into a result/cell/block/task is refused ([28](../.x/spec/28-computation.md#functions) forbids hidden allocation, unlike the [generator](../generate/program.md); use an explicit package). Polymorphic function inputs (`({a} -> a -> a)`) that a call names get [copies](links.md#functions-that-work-at-many-types). Others are refused: they need type descriptions per alternative.
 
 For a declared function, [preparation](local_functions.lyr) turns
 `(add x) y` into `add x y` before planning frames when the prefix holds
