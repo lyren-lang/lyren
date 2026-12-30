@@ -49,6 +49,7 @@ must fail in its last line:
 | `reject/stable` | E38 at pairs that no receiver likes as much as a proposer who wants it more, also if it likes two the same |
 | `reject/spanning` | E38 at the cut property for chosen edges of which one may cross the cut, so that e can take its place |
 | `reject/handshake` | E38 at the degrees of a graph as many as its edges, although each edge gives both of its ends a neighbour |
+| `reject/bipartite` | E38 at the colours by parity for each graph with walks from one vertex, although a triangle has none |
 | `reject/locks` | E38 at a reader that has the lock alone, although only a writer does |
 | `reject/counts` | E38 at a value that lives for a worker without a handle |
 | `reject/chinese` | E38 at a number with two given remainders for divisors that may have a common factor |
