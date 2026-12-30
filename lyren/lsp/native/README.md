@@ -17,7 +17,7 @@ The [native workspace builder](../../../.x/workspace.lyr) stages the host and fi
 | `lsp_types` | `lsp/pattern_types.files` |
 | `lsp_check` | `elaborate/check.files` |
 | `lsp_settle` | `elaborate/settle.files` |
-| `next_groups` | `elaborate/groups.files`, for `lyr check` and pattern edits |
+| `next_groups` | `elaborate/groups.files`, for `lyr check`, dependent imports and pattern edits |
 | `next_run`, `next_observe` | `interpret/run.files`, `interpret/observe.files` ([reference evaluator](../../interpret/), `lyr exec` only) |
 | `next_collect`, `next_generate` | `generate/collect.files`, `generate/generate.files` ([generator](../../generate/), `lyr build` only) |
 | `next_module` | `modules/module.files` (S0 module [writer](../../modules/) for tools containing a next-dialect module) |
@@ -136,6 +136,11 @@ Operation 27 sends a byte count, that many bytes of decoded previous ID (0 for f
 **Framing and UTF-8.** The host reads through CRLF without reading into the next frame, reusing a 512 KiB body window with a 6-byte router prefix. A router child checks UTF-8 before exec; for larger bodies, the parent drains the frame and forks a validator per window, carrying partial scalars across boundaries. The validator skips 4 ASCII bytes at a time only within a window between complete scalars. Invalid UTF-8 takes precedence over router size errors. Failed phase-one edits discard the entire batch.
 
 **Record store and caching.** The [record store](../../build/native/records.lyr) uses an anonymous file with a dense index of 20 offsets (80 bytes) per open document: URI, snapshot, full-dialect tree image, `lyr lsp dialect` result, local verdict, type marks, full layout, S0 layout, lint output, S0 check, S0 type rows, joined source, joined tree, completion key, completion result, verified range reply, folding ranges, document symbols, full semantic tokens and a verified pattern edit.
+- A dependent snapshot with imports uses the S0 check slot for local prelude
+  rows. The [router](../snapshots.lyr) chooses one of these checks from the
+  source bytes. Operation 29 passes the rows in the diagnostic packet. The
+  renderer leaves it unread until the checker has finished with the arena.
+  A failed prelude scan leaves only the dependent verdict and lint findings.
 - Queries reuse the kept tree image (`lsp_syntax` for folding/selection/quick fixes, `lsp_hover` for hover, `lsp_names` for symbols/names, checker + `lsp_types` for type queries), reparsing per request only when no image exists (e.g., after a parse limit).
 - Edits leaving all source bytes unchanged (checked across the full text after the version word, including self-cancelling batches) keep local results and replace only the versioned snapshot. Complete trees reuse `lsp_check`/`lsp_settle` verdicts; when a verdict requests imports, `lyr` rereads disk files on each version (driver diagnostics and failed filter runs are never cached).
 - The first type-inference query caches local-tree marks after checker and settling accept it, sharing them across hints, hovers, and rewrites. When the local check requires imports, the host still asks `lyr lsp joined` for the current source on every query. It reuses a settled tree and marks only after comparing all joined bytes with the previous accepted input. Admission, replacement and undo keep source, tree and marks together. A broken import gets no hints even when a previous result remains available for a later repair.

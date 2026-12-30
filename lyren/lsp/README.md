@@ -52,12 +52,18 @@ UTF-16 character offsets.
 
 ## Imports
 
-Sources beginning with an import check via `lyr` as [one
+Ordinary S0 sources beginning with an import check via `lyr` as [one
 file](../build/packages.md#one-file) (workspace/module resolved from `file:` URI; buffer
 text used for the open file, saved disk files for imports/configs; configs evaluated
 read-only). Errors outside the buffer attach to the first import (`base/base.lyr:5:28
 error[E19] Unknown identifier`); hover/definition/references return `null` for imported
 names.
+
+For a dependent buffer beginning with an import, the editor checks the local
+text for [missing prelude words](../compiler/dependent/modules.md). After the
+terms pass, E67 points at the first use and names the import to add, such as
+`let env.core.bool.(true)`. Snippets without imports keep the checker's
+implicit prelude. The editor does not load other dependent files for this check.
 
 In the full dialect, imports join into [one unit](../build/next.md#units): errors in
 direct imports attach to their import line (`app/greeting.lyr:3:17  error[N30] Expected
@@ -193,7 +199,9 @@ to `2^31`, tested by `lyr test //editor:magnitude_spec`).
   related info, `16` client-chosen dialect, `32` nested symbols, `64` [semantic token
   deltas](native/#semantic-tokens) via op `27`).
 - **Host operations:** `3`/`4` exit; `6`/`7`/`8` S0/config (`lyr lsp check`)/dependent
-  snapshots; `9` drop snapshot; `10`/`17` format S0/full (`26`/`25` [range
+  snapshots; `29` dependent snapshot with imports (`lsp_parse` `I`, `next_groups` `P`,
+  then `lsp_render` reads the rows after checking the terms);
+  `9` drop snapshot; `10`/`17` format S0/full (`26`/`25` [range
   format](range_format.md)); `11` formatter error; `12`/`13` S0 (`lyr types`)/dependent
   cursor queries (u32 packing: bits 0–17 byte offset, 18 Markdown, 19–21 query 0–4, 22
   include decl; renderer writes TSV rows `<= 256 KiB` with origin/clause columns); `14`

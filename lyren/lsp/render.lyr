@@ -43,7 +43,11 @@ let render : bytes -> u32 -> u32 :=
     )
     | _  -> (
       let (uri, n) := response.input b op;
-      let m := common.packet b 540000 262144;
+      // The checker reuses this arena. Leave prelude rows on the input
+      // until it has finished, even when it will report its own error.
+      let m := match op with
+        | 29 -> 0
+        | _  -> common.packet b 540000 262144;
       publish b op uri n m
     )
 
@@ -199,9 +203,13 @@ let publish : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | 9 -> 0
       | _ -> (
         let (src, initial) := match m with
-          | 0 when op = 8 -> filter_snapshot b n
-          | 0             -> (270004, 1)
-          | _             -> (let _ := reported b op uri_size n m; (270004, 0));
+          | 0 when op = 8  -> filter_snapshot b n
+          | 0 when op = 29 -> (
+            let (start, clean) := filter_snapshot b n;
+            (start, proof_import b n clean)
+          )
+          | 0 -> (270004, 1)
+          | _ -> (let _ := reported b op uri_size n m; (270004, 0));
         let bytes_left := common.read_word 0;
         let cap        := match bytes_left with
           | _ when bytes_left < 8192 -> bytes_left
@@ -215,6 +223,36 @@ let publish : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       );
     emit "]}}"
   )
+
+let proof_import : bytes -> u32 -> u32 -> u32 :=
+  | b n clean -> (
+    let end := 540000 + common.packet b 540000 262144;
+    let (row, stop, place) := first_missing b 540000 end 0 0 n;
+    match clean with
+      | 0                -> 0
+      | _ when place = n -> 1
+      | _ -> (
+        let _ := error_header b 64 (64 + place);
+        let _ := emit "\"E67\",\"message\":\"Missing import let ";
+        let _ := common.escaped b row (stop - row);
+        let _ := emit "\"}";
+        0
+      )
+  )
+
+// Rows are PATH@PLACE@START in prelude order. Like lyr check --dependent,
+// select the path whose first use is earliest in the source.
+let first_missing : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b i end row stop place -> match true with
+    | _ when i < end -> (
+      let line := find_byte_in b i end  10;
+      let at   := find_byte_in b i line 64;
+      let here := positive b (at + 1) line 0;
+      match here < place with
+        | true  -> first_missing b (line + 1) end i   at   here
+        | false -> first_missing b (line + 1) end row stop place
+    )
+    | _              -> (row, stop, place)
 
 let filter_snapshot : bytes -> u32 -> (u32, u32) :=
   | b n -> (
