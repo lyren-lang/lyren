@@ -49,8 +49,13 @@ operands and absolute branch targets. It marks every target before
 layout selects variable-length ARM64 blocks and records their byte offsets.
 Emission uses those same blocks in one `__TEXT,__text` section.
 Const uses MOVZ/MOVK. Jump and Call use
-B with signed 26-bit word displacements. Zero skips a B on nonzero so its
-target can span the full section. Call saves the address after B on the
+B with signed 26-bit word displacements. A Zero within 2,047 records
+of its target in either direction uses a single CBZ or CBNZ. Each step
+emits fewer than 128 instructions, so even 2,048 steps including both
+endpoints fit a signed 19-bit word displacement. Beyond that bound
+the inverted test skips a full-range B. Layout and emission use the
+same record distance, including for forward targets whose byte offsets
+are unknown during layout. Call saves the address after B on the
 B0 return stack, and Return branches to the popped address. A trap follows
 the last block, including when returning from a final Call.
 
@@ -66,8 +71,8 @@ dispatch loop. The backend needs no external code generator.
   that memory. Its size fits one MOVZ or CMP immediate up to 15 MiB. For a larger one, a power of two that only the process linker takes, TST with the bits above it stands in the place of the CMP. Arithmetic wraps at 32 bits. Division, remainder and
   less-than use unsigned operands.
 * A Zero reached only by fallthrough with its operand in a cached
-  register normally uses CBNZ. After Eq, subtract the two words and
-  use CBZ to skip the branch on equality. For a cached register and
+  register branches if that word is zero. After Eq, subtract the two
+  words and branch on a nonzero difference. For a cached register and
   a literal zero on the right, test the register itself. Two folded
   constants keep their boolean and the checked pop. A Zero with any
   other predecessor also needs the ordinary Eq result.
@@ -245,6 +250,7 @@ path and echo just the first. Empty input traps when Store receives EOF.
 | d | Read A and write five ones for unsigned Lt and wrapping Add and Sub at −4095 and −4096 |
 | e | Write Z for zero, A for A and B otherwise, testing two unmarked branches |
 | f | Check folded comparisons and a shared Zero. A zero byte or xA gives A, xB gives B |
+| g | Skip 30,000 Writes in either direction. A zero byte and X give B, other inputs give A |
 | Any other byte | Reject a header with no instructions |
 
 For S through W, the backend itself must fail and the output must be empty.

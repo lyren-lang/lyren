@@ -45,11 +45,7 @@ let template : bytes -> u32 -> u32 :=
     | 0  -> require_carry t op
     | 12 -> require_carry t op
     | _ when register_zero op -> require_carry t op
-    | 13 -> (
-      let _ := pop t op;
-      // cbnz w9,+8 skips the full-range B to the Zero target.
-      append t op "\x49\x00\x00\x35"
-    )
+    | 13 -> pop t op
     | 14 -> call_template t op
     | 15 -> (
       // ccmp x21,x24,#0,hs / b.hi / trap / ldr x9,[x21,#-8]! / br x9
@@ -219,10 +215,23 @@ let test_equal : bytes -> u32 :=
         | _                                  -> cache_binary t 46
   )
 
-let extra : u32 -> u32 :=
+// Less than 128 instructions per step: at most 9 two-move constants,
+// 9 stores, one stack adjustment, 9 header words and fewer than 32
+// body words. Include both endpoints in the 2048-step bound for imm19.
+let near_zero : u32 -> u32 -> bool :=
+  | p target -> target + 2047 - (p - 4) / 5 < 4095
+
+let zero_op : u32 -> bool :=
   | op -> match op with
+    | 13 -> true
+    | _  -> register_zero op
+
+let extra : bytes -> u32 -> u32 -> u32 :=
+  | image p op -> match op with
     | 25 -> 12
-    | _ when register_zero op -> 8
+    | _ when zero_op op -> match near_zero p (load_word image (p + 1)) with
+      | true  -> 4
+      | false -> 8
     | 0 -> 4
     | _ when op - 12 < 3 -> 4
     | 18                 -> 4
@@ -244,7 +253,7 @@ let layout : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
       let _     := save_word offsets (pc * 4) (pos + flush);
       let body  := match cached id with
         | true  -> cache_body t image p id
-        | false -> get (t, template_stride * id) + extra id;
+        | false -> get (t, template_stride * id) + extra image p id;
       layout image t offsets codes (pc + span id) (pos + (flush + body))
     )
 
@@ -259,19 +268,17 @@ let branch : u32 -> u32 -> u32 -> u32 :=
 let suffix : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | image offsets op p pos -> match op with
     | 0 -> branch 335544320 pos 116
+    | _ when zero_op op  -> (
+      let target := load_word image (p + 1);
+      let to     := load_word offsets (target * 4);
+      let (r, reverse) := match op with
+        | 13 -> (9, false)
+        | _  -> (op - 26, get (image, p - 5) = 52);
+      zero_jump pos to r reverse (near_zero p target)
+    )
     | _ when op - 12 < 3 -> (
       let target := load_word image (p + 1);
       branch 335544320 pos (load_word offsets (target * 4))
-    )
-    | _ when register_zero op -> (
-      let target := load_word image (p + 1);
-      // A cached operand always has a predecessor. For a difference,
-      // CBZ skips the branch on equality. A boolean still uses CBNZ.
-      let skip := match get (image, p - 5) with
-        | 52 -> 872415296
-        | _  -> 889192512;
-      let test := word (skip + (op - 26));
-      test + branch 335544320 (pos + 4) (load_word offsets (target * 4))
     )
     | 18 -> branch 2483027968 pos 156
     | 19 -> branch 2483027968 pos 208
@@ -284,6 +291,28 @@ let suffix : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       lo + push_arg + jump
     )
     | _  -> 0
+
+// Zero branches on a zero boolean or a nonzero difference. For a
+// distant target invert the test to skip a full-range B.
+let zero_jump : u32 -> u32 -> u32 -> bool -> bool -> u32 :=
+  | pos to r reverse near -> (
+    let cbz  := 872415232 + r;
+    let cbnz := 889192448 + r;
+    match near with
+      | true  -> (
+        let op := match reverse with
+          | true  -> cbnz
+          | false -> cbz;
+        word (op + (to - pos) / 4 % 524288 * 32)
+      )
+      | false -> (
+        let skip := match reverse with
+          | true  -> cbz
+          | false -> cbnz;
+        let test := word (skip + 64);
+        test + branch 335544320 (pos + 4) to
+      )
+  )
 
 let emit_template : bytes -> u32 -> u32 :=
   | t op -> (
