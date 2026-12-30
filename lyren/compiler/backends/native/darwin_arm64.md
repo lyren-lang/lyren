@@ -149,6 +149,14 @@ the old address. Swap, remainder and checked loads can use `w9` without
 losing the offset. An arbitrary byte or word store or the start of a new
 segment clears both facts.
 
+For word helpers 64 and 65 with memory below 16 MiB, compute the last
+byte in 64 bits before comparing it to the memory length. The first
+check skips a local `br x26` on success. Subsequent checks in range use
+`b.hs` to that trap on failure. The word at byte 2568 holds its offset
+until the cache is cleared. Layout counts the segment header after the
+body and emission writes it first. Distances between checks in the
+same body agree in both passes. Header traps use a separate slot.
+
 For a frame increment, the offset and the amount each fit in 16 bits.
 Their sum is at most 131070. `tbz w13,#16` skips the trap exactly when
 the sum fits in the two frame bytes. A decrement still checks for borrow.
@@ -400,6 +408,9 @@ stdout and exit status separately.
 | N | X | 0 | A load with 65792 in place of 256, which differs in the high half |
 | F | X | 1 | Return from a final Const and Call |
 | O | See below | 0 | Copy ABCD to 13, 14, 15 and 16, in order |
+| 0 | X | 0 | Two word stores and a load ending at the last byte of memory |
+| 1 | empty | 1 | The load starts one byte too late |
+| 2 | empty | 1 | The second store starts one byte too late |
 | P | empty | 1 | Last-byte calculation at 0xffffffff |
 | U, X | X | 0 | Exactly the five billion records of 1 MiB, including Halt |
 | V, Y | X | 1 | Fuel runs out before Halt |

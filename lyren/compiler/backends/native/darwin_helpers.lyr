@@ -194,15 +194,15 @@ let hides : bytes -> u32 -> u32 -> bool :=
 // Generate one cached op and return its bytes. Reserve w13 for the frame
 // offset. Plain operations may borrow w9 without invalidating the offset.
 // Byte and word stores can change the pointer and clear both registers.
-let cache_body : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | t image p id -> (
-    let length := cached_op t image p id;
+let cache_body : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | t image p id pos -> (
+    let length := cached_op t image p id pos;
     let _      := put (t, 2565, id);
     length
   )
 
-let cached_op : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | t image p id -> match id with
+let cached_op : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | t image p id pos -> match id with
     | 60 -> read_slot t image p
     | 62 -> frame_move t (load_word image (p + 1))
     | 67 -> read_pair t image p
@@ -210,6 +210,8 @@ let cached_op : bytes -> bytes -> u32 -> u32 -> u32 :=
     | 66 -> slot_store t (load_word image (p + 1))
     | 68 -> store_pair t (load_word image (p + 11)) + word_left t
     | 69 -> store_pair t (load_word image (p + 11))
+    | 64 -> word_load  t pos
+    | 65 -> word_store t pos
     | _  -> cache_plain t image p id
 
 // ldrh w13,[x19] / add x10,x19,x13. A slot starts at least 16 bytes
@@ -405,33 +407,35 @@ let gen_below : bytes -> u32 -> u32 -> u32 :=
       )
   )
 
-// add x9,x,#3 / cmp x9,#(256*mib),lsl #12 / b.lo +8. At 64 bits the sum cannot wrap. In
-// a memory of 2^n bytes this is tst x9,#(all bits from n on) / b.eq +8.
-let word_within : bytes -> u32 -> u32 :=
-  | t r -> (
+// Add three in 64 bits so the last byte cannot wrap. For a length below
+// 16 MiB, compare with that length and branch on HS to a prior BR x26.
+// Layout counts the header at the end and emission at the start. Only
+// distances within the body agree, so cache_clear forgets this trap.
+let word_within : bytes -> u32 -> u32 -> u32 :=
+  | t r pos -> (
     let last   := gen (t, 2432699401 + 32 * r);
     let n      := memory t;
     let within := match n < 16 with
-      | true  -> gen (t, 4047503679 + 262144 * n) + gen_trap_unless t 1409286211
+      | true  -> gen (t, 4047503679 + 262144 * n) + segment_trap t 2568 (pos + 8) 3
       | false -> gen (t, 4068539711 - 66560 * n) + gen_trap_unless t 1409286208;
     last + within
   )
 
-let word_load : bytes -> u32 :=
-  | t -> (
+let word_load : bytes -> u32 -> u32 :=
+  | t pos -> (
     let loads := ensure t 1;
     let q     := get (t, 2562) - 1;
     let a     := into_reg t q;
     let _     := put (t, 2576 + q, 1);
     let r     := q % 9;
-    let check := word_within t r;
+    let check := word_within t r (pos + loads + a);
     loads + a + (check + gen (t, 3093325824 + r * 65536 + 608 + r))
   )
 
 // The helper leaves the word at 12 and copies it from there byte by byte, which
 // matters where the two overlap. The address behind the word stays.
-let word_store : bytes -> u32 :=
-  | t -> (
+let word_store : bytes -> u32 -> u32 :=
+  | t pos -> (
     let loads := ensure t 2;
     let q     := get (t, 2562) - 2;
     let _     := put (t, 2562, q + 1);
@@ -439,7 +443,7 @@ let word_store : bytes -> u32 :=
     let a     := into_reg t q;
     let _     := put (t, 2576 + q, 1);
     let r     := q % 9;
-    let check := word_within t r;
+    let check := word_within t r (pos + loads + v + a);
     let rv    := (q + 1) % 9;
     let left  := gen (t, 3103788640 + rv);
     let moved := write_destination t r rv;
