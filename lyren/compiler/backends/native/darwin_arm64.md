@@ -320,7 +320,10 @@ remainder by zero. A constant divisor of 2^n gives an unsigned shift
 or a low-bit mask. Division by one keeps the input and remainder by
 one gives zero. A factor of 2^n on either side of Mul gives a 32-bit
 left shift. For 2^n + 1 with n from 1 through 31, ADD reads the same
-word twice, shifting its second input left by n. Both forms replace
+word twice, shifting its second input left by n. For −2^n and
+1 − 2^n, SUB takes the shifted word away from zero or the original
+word. At n = 31 these factors already match the positive forms.
+A zero factor or two unknown factors still use Mul. All forms replace
 the lower operand and wrap at 32 bits. Multiplying by one
 therefore needs at most a register move. The segment still charges every
 original record. Add, Sub, Eq and unsigned Lt take a right operand below
