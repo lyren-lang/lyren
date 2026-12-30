@@ -24,8 +24,8 @@ let typed_input : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u3
       | untyped -> 0
       | typed _ -> match request with
         | 78 -> 1
-        | _ when edit_holds server label request query unit -> 2
-        | _                                                 -> 1;
+        | _ when edit_holds server label request query slot unit -> 2
+        | _                                                      -> 1;
     let fd := io_result (host_memfd label);
     let _  := send_byte fd request;
     let _  := packet fd query;
@@ -116,14 +116,11 @@ let keep_joined : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let _ := match previous with
         | 0 -> 0
         | _ -> (
-          let prior := record_size (load_word b (slot + 20));
-          let tree  := record_size (load_word b (slot + 48));
-          let cost  := record_size previous + prior + tree;
-          let _     := store_word b 8 (load_word b 8 - cost);
-          let _     := store_word b trees_word (load_word b trees_word - cost);
-          let _     := store_word b (slot + 20) 0;
-          let _     := store_word b (slot + 44) 0;
-          store_word b (slot + 48) 0
+          // Verification of an edit belongs to this exact joined unit.
+          let _ := drop_cached b (slot + 76);
+          let _ := drop_cached b (slot + 20);
+          let _ := drop_cached b (slot + 44);
+          drop_cached b (slot + 48)
         );
       let size := record_size joined + record_size marks + record_size image;
       match charge_cache b size with
@@ -181,8 +178,8 @@ let types_of : bytes -> bytes -> u32 -> u32 -> (typed_unit, u32) :=
 
 // Compare only complete observations of two settled units. An unsupported
 // observation leaves a read-only hint, even if it is missing on both sides.
-let edit_holds : bytes -> bytes -> u32 -> u32 -> typed_unit -> bool :=
-  | server label request query unit -> (
+let edit_holds : bytes -> bytes -> u32 -> u32 -> u32 -> typed_unit -> bool :=
+  | server label request query slot unit -> (
     let fd     := io_result (host_memfd label);
     let _      := send_byte fd 69;
     let _      := send_byte fd request;
@@ -191,14 +188,42 @@ let edit_holds : bytes -> bytes -> u32 -> u32 -> typed_unit -> bool :=
     let edited := output_of (invoke_next server label next_types_tool fd);
     match length_of edited with
       | 0 -> false
-      | _ -> (
-        let after := checked_unit server label 0 edited;
-        match after with
-          | untyped -> false
-          | typed (_, _, image) -> match imports_hold server label unit image with
-            | false -> false
-            | true  -> same_summary server label unit after
-      )
+      | _ -> match unit with
+        | untyped -> false
+        | typed (_, marks, _) -> (
+          let b := scratch 0;
+          match load_word b (slot + 20) with
+            | saved when saved = marks -> verified_edit server label unit edited slot
+            | _                        -> check_edit server label unit edited
+        )
+  )
+
+// A hover and a rewrite can propose the same source. Compare every byte,
+// after unit_types has refreshed any imports. Only a successful check on
+// the retained original can justify reuse. Retry all refusals.
+let verified_edit : bytes -> bytes -> typed_unit -> u32 -> u32 -> bool :=
+  | server label unit edited slot -> (
+    let b  := scratch 0;
+    let at := slot + 76;
+    match same (load_word b at) edited with
+      | true  -> true
+      | false -> match check_edit server label unit edited with
+        | false -> false
+        | true  -> (
+          let _ := drop_cached b at;
+          let _ := keep_cached at edited;
+          true
+        )
+  )
+
+let check_edit : bytes -> bytes -> typed_unit -> u32 -> bool :=
+  | server label unit edited -> (
+    let after := checked_unit server label 0 edited;
+    match after with
+      | untyped -> false
+      | typed (_, _, image) -> match imports_hold server label unit image with
+        | false -> false
+        | true  -> same_summary server label unit after
   )
 
 // The checker accepts core words without imports. Ask the same filter
