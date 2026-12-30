@@ -1,0 +1,331 @@
+// The second of the three filters that lower a module to Coda (coda_lower). It reads the
+// plan of next_coda, see state.lyr, and lowers the functions of the source, from the roots
+// to all that they reach. coda_finish gets them, see kept_functions.lyr, and the tables. A
+// refusal of next_coda goes on as it is, and one of this filter looks the same.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(alloc, bytes)
+
+let main : u32 -> u32 :=
+  | _ -> (
+    let b     := alloc spelled_tree_size;
+    let e     := alloc marked_arena_size;
+    let o     := alloc w2_arena_total;
+    let f     := alloc kept_total;
+    let heads := state_read b e o f;
+    let _     := coda_drain_worklist b e o f;
+    match verdict e with
+      | 0 -> (
+        let _ := state_write b e o f heads;
+        kept_write f
+      )
+      | _ -> (
+        let _ := coda_print_verdict e;
+        write 256
+      )
+  )
+
+// Interleave draining reachable functions/instances and newly discovered
+// lambdas until both worklists reach a fixed point.
+let coda_drain_worklist : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> match elaborate_failed e with
+    | true  -> 0
+    | false -> match inst_has_work f with
+      | true  -> (
+        let fn_id := inst_pop_work f;
+        let _     := coda_emit_one_work b e o f fn_id;
+        coda_drain_worklist b e o f
+      )
+      | false -> match load_word f inst_cl_emit_off < load_word f cl_count_off with
+        | false -> 0
+        | true  -> (
+          let _ := cl_emit_pending_lambdas b e o f;
+          coda_drain_worklist b e o f
+        )
+
+let coda_emit_one_work : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e o f fn_id -> (
+    match true with
+      | _ when fn_id < elaborate_declaration_limit -> (
+        let _ := coda_subst_clear e;
+        let _ := inst_set_cur f 0;
+        coda_lower_decl b e o f fn_id (node_start b (declaration_name e fn_id))
+      )
+      | _ when fn_id < cl_fn_base -> (
+        let _ := coda_subst_clear e;
+        let _ := inst_set_cur f 0;
+        coda_lower_nominal_cand_by_id b e o f fn_id
+      )
+      | _                         -> coda_lower_instance b e o f (fn_id - inst_fn_base)
+  )
+
+let coda_lower_instance : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e o f inst_idx -> (
+    let decl   := inst_get_decl f inst_idx;
+    let ty     := inst_get_ty   f inst_idx;
+    let at     := inst_get_at   f inst_idx;
+    let clause := match only_clause b (declaration_value e decl) with
+      | 0 -> selected_clause b e decl ty
+      | c -> c;
+    let _ := start_source_function e f;
+    let _ := inst_activate_subst e f inst_idx;
+    let _ := inst_set_cur f (inst_idx + 1);
+    let _ := coda_lower_function b e o f (inst_fn_base + inst_idx) ty clause at;
+    let _ := coda_subst_clear e;
+    inst_set_cur f 0
+  )
+
+let coda_lower_decl : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e o f index at -> (
+    let _     := start_source_function e f;
+    let kind  := declaration_kind  e index;
+    let value := declaration_value e index;
+    let ty    := resolve e (declaration_type e index);
+    match kind with
+      | 2 when jspi_import     b e f index -> jspi_keep e o index ty at
+      | 2 when sep_unit_extern b e f index -> sep_lower_extern b e o f index ty at
+      | 2 when c_import b e index          -> c_keep b e o index ty at
+      | 2 -> coda_lower_function b e o f index ty (only_clause b value) at
+      | _ -> coda_lower_value b e o f index ty value at
+  )
+
+let coda_lower_value :
+  bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e o f index ty value at -> match type_kind e ty = type_provider with
+      | true  -> coda_lower_const_provider b e o f index ty value at
+      | false -> coda_lower_remade_value   b e o f index ty value at
+
+// Lower a top-level constant `provider` (`let room := arena n`) using an
+// 8-byte fixed flat-memory slot `[cached_ptr, inline_counter]`, initialized
+// once on first call so every reader shares the exact same slot budget.
+let coda_lower_const_provider :
+  bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e o f index ty value at -> (
+    let cidx := load_word f fr_cprov_count_off;
+    match true with
+      | _ when sep_is_object f -> unsupported e missing_memory at
+      | _ when opposite (cidx < req_cprov_limit) -> exhausted e limit_bindings at
+      | _ -> (
+        let _    := store_word f fr_cprov_count_off (cidx + 1);
+        let _    := store_word o out_cprov_used_off 1;
+        let slot := load_word f fr_base_addr_off - req_hdr_size +
+          req_cprov_off + cidx * 8;
+        let rstart := load_word f ir_atype_count_off;
+        let _      := ir_push_atype e f coda_i32 at;
+        let _      := store_word f ir_fres_start_off rstart;
+        let _      := store_word f ir_fres_count_off 1;
+        let blk    := ir_new_block e f 0 0 at;
+        let _      := ir_enter_block f blk;
+        let _      := fr_begin_func e f index 0 ty false at;
+        let sp     := emit_const32 e f slot at;
+        let cached := emit_load32  e f sp   at;
+        let init_b := ir_new_block e f 0 0 at;
+        let done_b := ir_new_block e f 0 0 at;
+        let cs     := ir_case_start f;
+        let _      := ir_push_case e f 0 init_b 0 0 at;
+        let _      := ir_end_switch f cached cs 1 done_b 0 0;
+        let _      := ir_enter_block f done_b;
+        let _      := ir_end_return f (ir_vlist_push e f cached at) 1;
+        let _      := ir_enter_block f init_b;
+        let _      := store_word f fr_arena_dst_off (slot + 4);
+        let p      := lower_scalar b e f value at;
+        let _      := store_word f fr_arena_dst_off 0;
+        let _      := match true with
+          | _ when elaborate_failed e            -> 0
+          | _ when ir_blk_ended f (ir_cur_blk f) -> 0
+          | _ -> (
+            let _ := emit_store32 e f sp p at;
+            let _ := dr_emit_drops_keep e f 0 at;
+            ir_end_return f (ir_vlist_push e f p at) 1
+          );
+        let _ := match elaborate_failed e with
+          | true  -> 0
+          | false -> fr_finalize_func e f index at;
+        match elaborate_failed e with
+          | true  -> 0
+          | false -> ir_add_func b e o f index
+      )
+  )
+
+let coda_lower_remade_value :
+  bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e o f index ty value at -> (
+    let astart := load_word f ir_atype_count_off;
+    let (out_b, _) := fr_out_bytes_align e ty at;
+    let out_n := match out_b with
+      | 0 -> 0
+      | _ -> ir_push_atype e f coda_i32 at;
+    let rstart := load_word f ir_atype_count_off;
+    let rcount := coda_flatten_type e f ty at;
+    match true with
+      | _ when elaborate_failed e -> 0
+      | _ when 128 < rcount       -> exhausted e limit_bindings at
+      | _ when opposite (coda_remakes e ty at) -> unsupported e missing_type_form at
+      | _ -> (
+        let esc_cl := fr_ty_has_arrow e f ty;
+        let _      := store_word f ir_fres_start_off rstart;
+        let _      := store_word f ir_fres_count_off rcount;
+        let _      := refuse_offered_lanes e o f index rstart rcount at;
+        let blk    := ir_new_block e f astart out_n at;
+        let _      := ir_enter_block f blk;
+        let _      := fr_begin_func e f index 0 ty esc_cl at;
+        let _      := match out_n with
+          | 0 -> 0
+          | _ -> fr_set_out_vid f (ir_blk_args_vstart f blk);
+        let _ := match gpu_entry o index with
+          | 0 -> lower_expr b e f value true
+          | n -> gpu_handle e f n rcount at;
+        let _ := match elaborate_failed e with
+          | true  -> 0
+          | false -> fr_finalize_func e f index at;
+        match elaborate_failed e with
+          | true  -> 0
+          | false -> ir_add_func b e o f index
+      )
+  )
+
+let coda_lower_function :
+  bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e o f index ty clause at -> (
+    match clause with
+      | 0 -> unsupported e missing_clause_set at
+      | _ -> (
+        let pats   := coda_explicit_from b (first_child b (first_child b clause));
+        let pat_n  := coda_count_explicit b pats;
+        let astart := load_word f ir_atype_count_off;
+        let (pcount, res_ty, eff_w) := coda_flatten_params b e f ty pats 0 at;
+        let (out_b, _) := match elaborate_failed e with
+          | true  -> (0, 1)
+          | false -> fr_signature_room b e f res_ty eff_w true at;
+        let out_n := match out_b with
+          | 0 -> 0
+          | _ -> ir_push_atype e f coda_i32 at;
+        let acount := pcount + out_n;
+        let rstart := load_word f ir_atype_count_off;
+        let rcount := match elaborate_failed e with
+          | true  -> 0
+          | false -> eff_setup_fn b e f res_ty eff_w at;
+        match true with
+          | _ when elaborate_failed e -> 0
+          | _ when 128 < acount       -> exhausted e limit_bindings at
+          | _ when 128 < rcount       -> exhausted e limit_bindings at
+          | _ -> (
+            let in_b   := fr_params_in_bytes e ty pat_n at;
+            let esc_cl := fr_fn_may_escape_cl e f ty pat_n res_ty;
+            let _      := store_word f ir_fres_start_off rstart;
+            let _      := store_word f ir_fres_count_off rcount;
+            let _      := refuse_offered_lanes e o f index astart acount at;
+            let _      := refuse_offered_lanes e o f index rstart rcount at;
+            let blk    := ir_new_block e f astart acount at;
+            let _      := ir_enter_block     f blk;
+            let a_v0   := ir_blk_args_vstart f blk;
+            let _      := fr_begin_func e f index in_b res_ty esc_cl at;
+            let _      := des_enter e f index ty;
+            let _      := match out_n with
+              | 0 -> 0
+              | _ -> fr_set_out_vid f (a_v0 + pcount);
+            let vstart := ir_vlist_start f;
+            let _      := ir_vlist_push_seq e f a_v0 pcount at;
+            let _      := coda_ptr_mark_refs b e f (clause_body b clause);
+            let _      := coda_bind_params b e f ty pats vstart at;
+            let _      := fv_want_body b e f clause pats ty;
+            let _      := lower_expr b e f (clause_body b clause) true;
+            let _      := match elaborate_failed e with
+              | true  -> 0
+              | false -> fr_finalize_func e f index at;
+            match elaborate_failed e with
+              | true  -> 0
+              | false -> ir_add_func b e o f index
+          )
+      )
+  )
+
+// Flatten every explicit input pattern's type into f's arg_types and return
+// (total_arg_words, result_type, final_effect_word).
+let coda_flatten_params :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b e f ty pat count at -> (
+    let cur   := coda_explicit_from b pat;
+    let arrow := resolve e ty;
+    match true with
+      | _ when elaborate_failed e -> (0,     0,     0)
+      | _ when cur = 0            -> (count, arrow, 0)
+      | _ when opposite (type_kind e arrow = type_arrow) -> (
+        let _ := unsupported e missing_type_form at;
+        (0, 0, 0)
+      )
+      | _ when opposite (coda_plain_pattern b e cur)     -> (
+        let _ := unsupported e missing_pattern (node_start b cur);
+        (0, 0, 0)
+      )
+      | _ -> (
+        let binder := coda_param_binder b e cur;
+        let known  := match binder with
+          | 0 -> false
+          | _ -> 0 < coda_subst_lookup_known e binder;
+        let n := match known with
+          | true  -> ir_push_atype e f coda_i32 at
+          | false -> coda_flatten_type e f (type_first e arrow) at;
+        let eff_w := type_effects e arrow;
+        let next  := type_second  e arrow;
+        let later := coda_next_explicit b cur;
+        match later with
+          | 0 -> (count + n, next, eff_w)
+          | _ -> match eff_word_has_fail e f eff_w at with
+            | true  -> (
+              let _ := unsupported e missing_effect_set at;
+              (0, 0, 0)
+            )
+            | false -> coda_flatten_params b e f next later (count + n) at
+      )
+  )
+
+let coda_bind_params : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f ty pat vstart at -> (
+    let cur   := coda_explicit_from b pat;
+    let arrow := resolve e ty;
+    match true with
+      | _ when elaborate_failed e -> 0
+      | _ when cur = 0            -> 0
+      | _ -> (
+        let dom := resolve e (type_first e arrow);
+        let (head, held) := pattern_parts b cur;
+        let promoted := match held = 0 with
+          | true  -> coda_ptr_promote_local b e f head dom vstart at
+          | false -> false;
+        let used := match promoted with
+          | true  -> coda_flat_count e f dom at
+          | false -> (
+            let n := dr_bind_pattern_with b e f cur dom vstart
+              (dr_type_owns e f dom at) at;
+            let _ := coda_mark_param_flag b e f cur dom;
+            n
+          );
+        coda_bind_params b e f (type_second e arrow) (coda_next_explicit b cur)
+          (vstart + used) at
+      )
+  )
+
+let coda_mark_param_flag : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f pat dom -> (
+    let (head, held) := pattern_parts b pat;
+    match true with
+      | _ when 0 < held -> 0
+      | _ when opposite (coda_binds_name b e head) -> 0
+      | _ -> match type_kind e dom with
+        | 9  -> match coda_is_heap_mut_target e (type_first e dom) with
+          | true  -> fr_set_bflag f head fr_flag_borrowed
+          | false -> fr_set_bflag f head fr_flag_mut_param
+        | 8  -> fr_set_bflag f head fr_flag_borrowed
+        | 10 -> fr_set_bflag f head fr_flag_borrowed
+        | 18 when texts_go_back f -> fr_set_bflag f head fr_flag_borrowed
+        | 28 -> fr_set_bflag f head fr_flag_borrowed
+        | 31 -> fr_set_bflag f head fr_flag_borrowed
+        // The loans in a value that owns nothing are lent to the caller.
+        | _ when fr_ty_carries_borrow e f dom ->
+          match dr_type_owns e f dom (node_start b pat) with
+            | true  -> 0
+            | false -> fr_set_bflag f head fr_flag_borrowed
+        | _                                   -> 0
+  )

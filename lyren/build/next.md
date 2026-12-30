@@ -157,11 +157,11 @@ Accepted units evaluate [`comptime`](../elaborate/stages.md) expressions (failur
 ## Native programs
 
 `lyr build [--memory MIB|--frame-room KIB] [--stack KIB] FILE... [--out PROGRAM]` compiles
-units in the [direct Coda fragment](../coda/README.md) via `next_coda` -> `coda_finish` ->
-`optimize` -> host target (`x64_linux` ELF / `aarch64_macos` Mach-O + SDK `ld`), reporting `through Coda`.
-On filter refusal (`unsupported ...`, `limit ...`, or fuel error of either with exit `1`), it
+units in the [direct Coda fragment](../coda/README.md) via `next_coda` -> `coda_lower` ->
+`coda_finish` -> `optimize` -> host target (`x64_linux` ELF / `aarch64_macos` Mach-O + SDK `ld`), reporting `through Coda`.
+On filter refusal (`unsupported ...`, `limit ...`, or fuel error of any with exit `1`), it
 falls back to the [S0 generator](../generate/README.md) (`through the generator`; other
-errors of the two stop with `The direct compiler failed in ...`; later Coda errors
+errors of the three stop with `The direct compiler failed in ...`; later Coda errors
 log `Coda failed in ...` and fall back). Both read `comptime` from the
 [same tree](../interpret/stages.md) (direct path supports `u64`); explicit `--memory` or
 `--stack` alone forces the generator. On Linux, [Coda passes](../generate/program.md#through-coda)

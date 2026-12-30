@@ -407,7 +407,7 @@ cp tests/next/gpu/total.lyr "$D/total.lyr"
 printf I | cat - lyren/std/next/gpu.lyr "$D/total.lyr" | "$tools/lsp_parse" > "$D/tree"
 printf M | cat - "$D/tree" | "$tools/lsp_check" > "$D/marks"
 printf C | cat - "$D/marks" "$D/tree" | "$tools/lsp_settle" | grep -x accepted
-printf V | cat - "$D/marks" "$D/tree" | "$tools/next_coda" |
+printf V | cat - "$D/marks" "$D/tree" | "$tools/next_coda" | "$tools/coda_lower" |
   "$tools/coda_finish" > "$D/total.gpu-input"
 { echo 'AP auto 129 1 1 total_gpu'; cat "$D/total.gpu-input"; } |
   "$D/compile_spirv" | grep -x 'parallel auto-closed i32'

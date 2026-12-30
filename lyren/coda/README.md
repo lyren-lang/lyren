@@ -6,12 +6,12 @@
 printf I | cat - module.lyr > request && lsp_parse < request > tree
 printf M | cat - tree > request && lsp_check < request > marked
 printf C | cat - marked tree > request && lsp_settle < request # accepted
-cat marked tree | next_coda | coda_finish > module.cw
-printf P | cat - marked tree | next_coda | coda_finish > program.cw
+cat marked tree | next_coda | coda_lower | coda_finish > module.cw
+printf P | cat - marked tree | next_coda | coda_lower | coda_finish > program.cw
 coda_dis < module.cw
 ```
 
-The lowering is a pipe of two filters. `next_coda` ([main.lyr](main.lyr)) lowers what the source has and passes its tables on ([state.lyr](state.lyr), no format to keep). `coda_finish` ([finish.lyr](finish.lyr)) reads nothing but these, adds what follows from them ([closing.lyr](closing.lyr): the calls of closures and requests, the drops, the entry of a program) and the runtime helpers, and writes the module. Each function of the source goes over as [builder.lyr](builder.lyr) has it ([kept_functions.lyr](kept_functions.lyr)), so only `coda_finish` cuts the functions that can stop and writes bodies. It passes on a refusal of `next_coda` and ends with 1 too, so the pages here say `next_coda` for both. Each unit has the limits of C0 to itself, see [Room for next_coda](#room-for-next_coda).
+The lowering is a pipe of three filters, which pass their tables on ([state.lyr](state.lyr), no format to keep). `next_coda` ([main.lyr](main.lyr)) reads the request, refuses what the mode does not allow, looks at each declaration once and names the functions to start with. `coda_lower` ([lower.lyr](lower.lyr)) lowers these and all functions of the source that they reach. `coda_finish` ([finish.lyr](finish.lyr)) reads nothing but these, adds what follows from them ([closing.lyr](closing.lyr): the calls of closures and requests, the drops, the entry of a program) and the runtime helpers, and writes the module. Each function of the source goes over as [builder.lyr](builder.lyr) has it ([kept_functions.lyr](kept_functions.lyr)), so only `coda_finish` cuts the functions that can stop and writes bodies. Each filter passes on the refusal of one in front of it and ends with 1 too, so the pages here say `next_coda` for all three. Each unit has the limits of C0 to itself, see [Room for next_coda](#room-for-next_coda).
 
 `//coda/graph:coda_dis` disassembles Wire v2 to [text](../../coda/graph/dis.md).
 
@@ -49,7 +49,7 @@ On Linux x86-64 use `x86_64-linux-none` and `sysv64` ([integers.lyr](../../tests
 
 ## GPU library mode
 
-For [loop offload](../std/shader/teams.md#offload-an-ordinary-loop), run `printf V | cat - marked tree | next_coda | coda_finish > module.gpu-input` with [env.std.gpu](../std/next/gpu.lyr) linked. Only root public bindings directly applying [gpu.offload](../std/next/gpu.md) to a named root function (possibly private; aliases resolved before [selection](gpu.lyr)) export under the descriptor's name; other modules' `offload` is ignored. Missing roots give `unsupported gpu kernel@0`; duplicate exports for one function or anonymous targets are refused. Output is `kernel name\n` lines in source order followed by Wire v2 for an [`auto` request](../../coda/spirv/teams.md#recognizing-a-loop); Program mode binds each descriptor to its 1-based index. None of these modes starts a GPU.
+For [loop offload](../std/shader/teams.md#offload-an-ordinary-loop), run `printf V | cat - marked tree | next_coda | coda_lower | coda_finish > module.gpu-input` with [env.std.gpu](../std/next/gpu.lyr) linked. Only root public bindings directly applying [gpu.offload](../std/next/gpu.md) to a named root function (possibly private; aliases resolved before [selection](gpu.lyr)) export under the descriptor's name; other modules' `offload` is ignored. Missing roots give `unsupported gpu kernel@0`; duplicate exports for one function or anonymous targets are refused. Output is `kernel name\n` lines in source order followed by Wire v2 for an [`auto` request](../../coda/spirv/teams.md#recognizing-a-loop); Program mode binds each descriptor to its 1-based index. None of these modes starts a GPU.
 
 ## Wire v2
 
@@ -61,21 +61,22 @@ Output matches `//coda/graph:optimize` [Wire v2](../../coda/graph/wire.md#the-wa
 
 ## World mode
 
-`printf W | cat - marked tree api.wit | next_coda | coda_finish` emits a component's offered world followed by its Wire v2 module for [`compile_component`](../../coda/component/README.md#the-world-of-the-source) (`api.wit` is read in between; see [components](../build/next.md#components) and [world.md](world.md)).
+`printf W | cat - marked tree api.wit | next_coda | coda_lower | coda_finish` emits a component's offered world followed by its Wire v2 module for [`compile_component`](../../coda/component/README.md#the-world-of-the-source) (`api.wit` is read in between; see [components](../build/next.md#components) and [world.md](world.md)).
 
 ## Room for next_coda
 
-C0 compiles `next_coda` as one unit, for which it emits at most [555,000 instructions](../bootstrap/c0/core/README.md#units-with-more-tokens). Past that the unit ends with `E6@0`. An image cannot hold [many more](../bootstrap/b0/README.md#length). See what is left before you merge, on a tree that holds the newest main, since two changes that each fit can pass the limit together:
+C0 compiles each of the three filters as one unit, for which it emits at most [555,000 instructions](../bootstrap/c0/core/README.md#units-with-more-tokens). Past that the unit ends with `E6@0`. An image cannot hold [many more](../bootstrap/b0/README.md#length). See what is left before you merge, on a tree that holds the newest main, since two changes that each fit can pass the limit together:
 
 ```bash
 ./x room
-# next_coda: 454229 of 555000 instructions, 100771 free
-# coda_finish: 358876 of 555000 instructions, 196124 free
+# next_coda: 123085 of 555000 instructions, 431915 free
+# coda_lower: 415828 of 555000 instructions, 139172 free
+# coda_finish: 372347 of 555000 instructions, 182653 free
 ```
 
-It takes the tools of the last `./x boot` and the sources as they are, and needs about two seconds. It ends with 1 if fewer than 8,000 are free, also in `./x check`, so main still builds when it warns. Only what `main` reaches counts, since the line `--used` in [coda.files](coda.files) and [finish.files](finish.files) lets the [join](../../.x/used.awk) leave out the rest. C0 checks nothing there, so remove what no filter uses.
+It takes the tools of the last `./x boot` and the sources as they are, and needs about two seconds. It ends with 1 if fewer than 8,000 are free, also in `./x check`, so main still builds when it warns. Only what `main` reaches counts, since the line `--used` in [coda.files](coda.files), [lower.files](lower.files) and [finish.files](finish.files) lets the [join](../../.x/used.awk) leave out the rest. C0 checks nothing there, so remove what no filter uses.
 
-A new source needs a line in [parts.files](parts.files), which both units take. Code that only [closing.lyr](closing.lyr), `ir_add_noted` of [added.written.lyr](added.written.lyr), `coda_emit_all_helpers`, `w2_prepare` or the writer calls counts for `coda_finish`, which has more room left. That holds for all that a module gets once the last function of the source is lowered. There [node_forms.names.lyr](node_forms.names.lyr) stands for [node_forms.source.lyr](node_forms.source.lyr), so nothing behind the pipe lowers an expression of the source but a name. So call a runtime helper by its id and let `coda_finish` emit its body, instead of emitting it while a function of the source is lowered.
+A new source needs a line in [parts.files](parts.files), which all three units take. What a filter finds out about the whole program before it lowers the first function belongs in front of `coda_lower`, in `next_coda`: call it in [main.lyr](main.lyr) and leave the answer in a table. Code that only [closing.lyr](closing.lyr), `ir_add_noted` of [added.written.lyr](added.written.lyr), `coda_emit_all_helpers`, `w2_prepare` or the writer calls counts for `coda_finish`. Both have more room left than `coda_lower`. That holds for all that a module gets once the last function of the source is lowered. There [node_forms.names.lyr](node_forms.names.lyr) stands for [node_forms.source.lyr](node_forms.source.lyr), so nothing behind the pipe lowers an expression of the source but a name. So call a runtime helper by its id and let `coda_finish` emit its body, instead of emitting it while a function of the source is lowered.
 
 ## Refusals
 

@@ -34,7 +34,8 @@ LYREN
 printf I | cat - "$D/functions.lyr" | "$tools/lsp_parse" > "$D/tree"
 printf M | cat - "$D/tree" | "$tools/lsp_check" > "$D/marks"
 printf C | cat - "$D/marks" "$D/tree" | "$tools/lsp_settle" | grep -x accepted
-cat "$D/marks" "$D/tree" | "$tools/next_coda" | "$tools/coda_finish" > "$D/functions.cw"
+cat "$D/marks" "$D/tree" | "$tools/next_coda" | "$tools/coda_lower" |
+  "$tools/coda_finish" > "$D/functions.cw"
 ```
 
 The [host plan](dispatch.lyr) names two stages and five elements.
@@ -216,7 +217,8 @@ LYREN
 printf I | cat - "$D/real.lyr" | "$tools/lsp_parse" > "$D/tree"
 printf M | cat - "$D/tree" | "$tools/lsp_check" > "$D/marks"
 printf C | cat - "$D/marks" "$D/tree" | "$tools/lsp_settle" | grep -x accepted
-cat "$D/marks" "$D/tree" | "$tools/next_coda" | "$tools/coda_finish" > "$D/real.cw"
+cat "$D/marks" "$D/tree" | "$tools/next_coda" | "$tools/coda_lower" |
+  "$tools/coda_finish" > "$D/real.cw"
 cat "$D/request" "$D/real.cw" | "$D/compile_spirv" > "$D/real.gpu"
 tail -c +33 "$D/real.gpu" | spirv-val --target-env vulkan1.1 -
 echo '0 1065353216 -1082130432 1077936128 2139095041 1065353216' |

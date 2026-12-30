@@ -6,11 +6,13 @@ The printer shares [runtime_marks.lyr](../generate/runtime_marks.lyr) with the
 observer. Both consume validated text. Joining the UTF-8 scanner and pattern
 search here exhausted the wide C0 instruction table after
 [#8228](https://github.com/ubugeeei-prod/lyren/pull/8228), since C0 counts unused
-functions too. The line `--used` in [coda.files](coda.files) and
-[finish.files](finish.files) leaves them out of each unit now, see [Room for next_coda](README.md#room-for-next_coda).
+functions too. The line `--used` in [coda.files](coda.files),
+[lower.files](lower.files) and [finish.files](finish.files) leaves them out of each
+unit now, see [Room for next_coda](README.md#room-for-next_coda).
 
-[parts.files](parts.files) lists the sources of both filters in binding order. Behind them
-stands [main.lyr](main.lyr) for `next_coda` or [finish.lyr](finish.lyr) for `coda_finish`:
+[parts.files](parts.files) lists the sources of the three filters in binding order.
+Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) for `coda_lower` or
+[finish.lyr](finish.lyr) for `coda_finish`:
 
 1. [memory.lyr](memory.lyr) sets the 15 MiB arena budget.
 2. [output.lyr](output.lyr) keeps what the module needs, such as its pages of memory and
@@ -338,7 +340,7 @@ stands [main.lyr](main.lyr) for `next_coda` or [finish.lyr](finish.lyr) for `cod
     cells out of a place, and
     [expressions.lyr](expressions.lyr) lowers expressions, sequences, `let` bindings,
     tuples and calls. [node_forms.source.lyr](node_forms.source.lyr) picks what lowers a
-    node by its form in `next_coda`, and
+    node by its form in `coda_lower`, and
     [node_forms.names.lyr](node_forms.names.lyr) knows only names in `coda_finish`. [known_callees.lyr](known_callees.lyr) has names for what can fail.
     [field_inputs.lyr](field_inputs.lyr) looks at a direct callee before writing
     the call. For an ordinary or layout record of up to 32 like scalars it tracks
@@ -388,9 +390,9 @@ stands [main.lyr](main.lyr) for `next_coda` or [finish.lyr](finish.lyr) for `cod
 44. [closing.lyr](closing.lyr) adds the calls of closures and requests, the drops, the
     entry of a program and the room for frames in `coda_finish`.
 45. [kept_functions.lyr](kept_functions.lyr) tells which tables of `builder.lyr` a function
-    of the source takes along. [added.kept.lyr](added.kept.lyr) keeps them in `next_coda`,
+    of the source takes along. [added.kept.lyr](added.kept.lyr) keeps them in `coda_lower`,
     and [added.written.lyr](added.written.lyr) adds each function to the module in
     `coda_finish`.
-46. [state.lyr](state.lyr) hands the tables of `next_coda` to `coda_finish`. A table that
+46. [state.lyr](state.lyr) hands the tables of each filter to the next one. A table that
     [output.lyr](output.lyr) or [builder.lyr](builder.lyr) gives a new place goes along
     without a change there.
