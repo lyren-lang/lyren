@@ -557,3 +557,31 @@ below the cutoff. It also found wins above it. Of 40 excluded shapes,
 35 improved forward and 34 in reverse. The bases for that sweep were
 8,704, 11,264, 13,312, 14,336, 16,896, 19,456, 23,040, 25,600, 26,624,
 28,160, 28,672, 29,696, 30,208, 30,720 and 32,256.
+
+### Five and six stripes on medium trees
+
+Use the [medium tree replay](#medium-tree-sums) against `aca21e0700`
+with these dimensions. For cached choices use only the 13-row cases.
+
+```bash
+for base in 1536 2048 3072 4096 5120 6144 7168 7680; do
+  for tail in 257 291 321 382; do
+    for rows in 1 13 128; do echo "$((base + tail)) $rows"; done
+  done
+done
+```
+
+At 8,001 words the previous tree read 65 tail words in a separate
+loop and took 31 turns of four reads per lane. Read 321 words first
+and the other 7,680 in 15 turns of eight reads. Every lane reads
+five tail words. Lane zero also reads the last word. A row of 8,064
+words is aligned and keeps the single-stripe loop.
+
+Of 96 direct medians, 81 fell on M2 Max via MoltenVK and 73 in
+reverse. SwiftShader had 72 and 59. At 8,001 × 13 the direct M2 Max
+median fell from 216 to 202 µs and from 215.5 to 202.5 µs in reverse,
+winning all 32 pairs each way. At 6,465 × 128 it rose from 535.5 to
+615 µs and fell from 635.5 to 632.5 µs in reverse. The cached choice
+had 29 of 32 lower medians on M2 Max forward and 12 in reverse.
+SwiftShader had 19 and 18. At 8,001 × 13 the new M2 Max bundle
+chose the tree forward and the unchanged subgroup in reverse.
