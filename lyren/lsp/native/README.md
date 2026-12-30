@@ -149,7 +149,14 @@ Operation 27 sends a byte count, that many bytes of decoded previous ID (0 for f
   for the retained marks. The host still constructs each proposal and reply
   independently. Replacing the joined unit clears its verified edit. A failed
   check leaves no reusable answer for that proposal.
-- For undo/redo, the host can retain one previous snapshot on full or ordinary S0 edits (including its local results), restoring it only for the same open document after byte-for-byte comparison and applying the new edit's version. Diagnostics still reread imports from disk (tested by [imports.lyr](../../../tests/compiler/lsp/imports.lyr)). Closing discards the saved snapshot; moving a slot updates its owner.
+- For undo/redo, the host can retain one previous snapshot on full, ordinary
+  S0 or dependent edits. It restores local results only for the same open
+  document after a byte-for-byte comparison and applies the new version.
+  Dependent edits reuse lint and local prelude rows, even across removal
+  and restoration of the last import. The renderer checks the terms again.
+  Diagnostics that read other files still reread them from disk (tested by
+  [imports.lyr](../../../tests/compiler/lsp/imports.lyr)). Closing discards
+  the saved snapshot. Moving a slot updates its owner.
 - Lint on both dialects, ordinary S0 checks and S0 type rows depend only on the source. Cache successful filter results, including empty ones. The router still selects each occurrence and renders each response. [The edit trace](../../../tests/compiler/lsp/main.lyr) changes one byte, closes another document before undo and reopens the original URI with a different type.
 - Full-dialect completion retains the last list per snapshot. Compare the exact cursor
   and step-limit fields from the router, then add the new encoded ID to the saved
