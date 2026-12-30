@@ -65,10 +65,12 @@ It allocates the 88 KiB shared lock table on the first shared lock operation
 or the first dispatch to a child, whichever comes first. A run that stays
 local and never shares a lock skips this allocation.
 Each new Worker confirms [host compatibility](poll.md#reuse-a-generated-host)
-once, before receiving the compiled module, memory snapshot or shared mutex
-table. Reuse skips that exchange. Keep the parent and child scripts from
-the same build. Their message format can change even when the Wasm stays
-identical. A mismatch rejects the run with `Incompatible Lyren worker`.
+before receiving any guest state. The generated Worker keeps the compiled
+module, shared mutex table and fuel policy for the rest of the run. Each
+job still starts with a fresh instance and its own snapshot.
+Keep the parent and child scripts from the same build. Their message
+format can change even when the Wasm stays identical. A mismatch rejects
+the run with `Incompatible Lyren worker`.
 If a Worker does not confirm within 30 seconds,
 the host rejects with `Lyren worker startup timed out` and terminates the
 pool. This timer ends on confirmation. It does not limit the job or a mutex

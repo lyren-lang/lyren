@@ -86,7 +86,7 @@ async function runModule({
         }
         clearTimeout(slot.startup)
         slot.startup = null
-        if (!signal.aborted && slot.job) dispatch(slot)
+        if (!signal.aborted && slot.job) dispatch(slot, true)
         return
       }
       if (typeof data?.error === 'string') return workerFailed(new Error(data.error))
@@ -115,14 +115,15 @@ async function runModule({
     return slot
   }
 
-  // Capture memory at the spawn point. Each Worker acknowledges this host
-  // once, before the first dispatch. Each dispatch has a fresh job ID.
-  function dispatch(slot) {
+  // Send run state once per Worker, after it confirms compatibility.
+  // Each job still has its own ID and memory captured at spawn.
+  function dispatch(slot, first = false) {
     const { id, snapshot } = slot.job
     slot.job.snapshot = null
     try {
-      const { words } = host
-      slot.worker.postMessage({ id, module, words, snapshot, renew }, [snapshot.memory])
+      const message = first
+        ? { id, snapshot, module, words: host.words, renew } : { id, snapshot }
+      slot.worker.postMessage(message, [snapshot.memory])
     } catch (error) {
       fail(error)
     }

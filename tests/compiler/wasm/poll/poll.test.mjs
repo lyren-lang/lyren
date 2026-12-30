@@ -512,8 +512,13 @@ test('successive scopes reuse workers within one run', async t => {
   let greetings = 0
   const send = Worker.prototype.postMessage
   t.mock.method(Worker.prototype, 'postMessage', function (message, ...rest) {
-    if (message.snapshot) sends.set(this, (sends.get(this) ?? 0) + 1)
-    else greetings++
+    if (message.snapshot) {
+      const first = !sends.has(this)
+      assert.equal('module' in message, first)
+      assert.equal('words' in message, first)
+      assert.equal('renew' in message, first)
+      sends.set(this, (sends.get(this) ?? 0) + 1)
+    } else greetings++
     return send.call(this, message, ...rest)
   })
   const value = 'value ((31, 5, 6), (31, 4, 5), (31, 5, 6))\n'

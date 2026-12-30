@@ -422,9 +422,9 @@ test('a mismatched worker never receives guest memory', { timeout: 10000 }, asyn
   })
   await assert.rejects(run({ wasm, maxWorkers: 1 }), /incompatible Lyren worker/i)
   assert.equal(snapshots, 0)
-  // Earlier scripts lacked job IDs or expected a flat image or fixed blocks.
+  // Older Workers expect different snapshots or a module with every job.
   const [id] = WebAssembly.Module.customSections(new WebAssembly.Module(wasm), 'lyren.host')
-  for (const suffix of ['', ':2', ':3']) {
+  for (const suffix of ['', ':2', ':3', ':4']) {
     writeFileSync(dir + '/pool.worker.js', `
       import { parentPort } from 'node:worker_threads'
       const hostId = ${JSON.stringify(new TextDecoder().decode(id) + suffix)}

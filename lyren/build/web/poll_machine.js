@@ -1,6 +1,6 @@
 // Version the messages between the two scripts independently of the Wasm.
-// Version 3 expected a full 4 KiB for every nonempty block.
-const workerHostId = hostId + ':4'
+// Version 4 expected the module and lock table with every job.
+const workerHostId = hostId + ':5'
 
 // A 4 KiB block divides a Wasm page exactly. Keep at most one half-open
 // range of 32-bit words per block, even when live words alternate with zeros.

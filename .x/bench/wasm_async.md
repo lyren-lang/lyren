@@ -406,3 +406,33 @@ The smaller copies reduced transfer volume. Timings were mixed. For 128
 scopes on Node 24, three pairs of medians in milliseconds went from
 145.590 to 137.841, 123.728 to 126.554 and 132.954 to 134.959. Each median
 used 13 runs after two warmups, alternating the order of the two hosts.
+
+### Sending the compiled module once per Worker
+
+Repeat the [snapshot comparison](#worker-snapshots) with `cef2a692a2` as
+the old host. For 128 scopes on one Worker, both versions transferred
+180,052 snapshot bytes. The number of messages carrying the module and
+shared lock table fell from 128 to one. The table uses shared storage in
+both cases. Each Worker now holds these references until it terminates.
+The parent and child grew by 60 and 155 bytes. Wasm, declarations and the
+single-threaded build matched.
+
+For a separate measure of parent work, wrap `Worker.prototype.postMessage`
+as in the [reuse test](../../tests/compiler/wasm/poll/poll.test.mjs).
+Time each call with `process.hrtime.bigint()`, excluding the handshake
+and first job. Alternate the order of the two builds and the fuel policy
+each round. Check the result and wait for the Worker to exit after each run.
+After two warmup pairs, each build has 13 × 127 sends. Median duration
+per send in microseconds and end-to-end medians from the uninstrumented
+benchmark in milliseconds follow.
+
+| Node | Send before (µs) | Send after (µs) | Run before (ms) | Run after (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| 24 | 4.417 | 3.916 | 125.741 | 121.078 |
+| 24 | 4.459 | 3.542 | 141.484 | 144.080 |
+| 24 | 9.792 | 7.125 | 136.523 | 145.865 |
+| 26 | 7.375 | 6.292 | 125.467 | 119.544 |
+
+The individual sends took less time in all four comparisons. Complete
+runs also include startup, snapshot capture and fresh instantiation.
+Their times varied in both directions.

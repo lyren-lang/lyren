@@ -1,8 +1,8 @@
-let ready = false
-const initial = { used: false }
+let ready = false, program
 
 // The parent cancels its own retry timer. Termination clears the child's.
 const timeout = ms => new Promise(resolve => setTimeout(resolve, ms))
+const host = { suspend: p => p, timeout, initial: { used: false } }
 
 // Keep the message port live while Atomics.waitAsync is pending.
 async function child(message, reply) {
@@ -11,10 +11,15 @@ async function child(message, reply) {
     ready = true
     return reply({ hostId: workerHostId })
   }
-  const { id, module, words, snapshot, renew } = message
+  const { id, snapshot } = message
   try {
-    const host = { words, suspend: p => p, renew, timeout, initial }
-    const result = await drive(module, host, snapshot)
+    // One Worker serves one run. drive creates a fresh instance per job.
+    if (!program) {
+      program = message.module
+      host.words = message.words
+      host.renew = message.renew
+    }
+    const result = await drive(program, host, snapshot)
     reply({ id, result })
   } catch (error) {
     reply({ error: String(error) })
