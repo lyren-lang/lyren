@@ -100,7 +100,7 @@ There is one memory. Its parts stand in this order, each at a multiple of 16.
 | Part | Size | For |
 | --- | --- | --- |
 | Flat | The pages of the field `memory` | Addresses of flat memory are offsets without a change |
-| Exchange | 16 bytes, WASI only | Address, length, count and byte for `fd_read` and `fd_write` |
+| Exchange | 16 bytes, WASI only | Address, length, count and byte for `fd_read` and `fd_write`. A wait of `write` borrows the first 32 bytes of the memory and puts them back |
 | Stack | From the charges, as for a [native stack](machine.md) | Objects of `slot`. It grows downward |
 | Objects | Grows | What the allocator gives out |
 
@@ -144,13 +144,15 @@ to its local. `W` is the type of the access.
 | `read` in Core | `call` of `env.read`, type `() -> i32`: a byte, or −1 at the end |
 | `write` in Core | `call` of `env.write`, type `(i32) -> ()`, with the low byte |
 | `read` in WASI | `fd_read` for one buffer. A count of 0 is the end and gives −1, and from then on the input is not asked again |
-| `write` in WASI | `fd_write` for one buffer |
+| `write` in WASI | `fd_write` for one buffer. After error 6 (`EAGAIN`), `poll_oneoff` until the stream takes bytes, then `fd_write` again |
 | `check` | `i32.eqz`, then `unreachable` in an `if` |
 | `spend` | Compare with the budget. Subtract, or end the run as *exhausted* |
 | `enter` | Compare with the room without a sign. Subtract, or trap |
 | `leave`, `room` | Add to the global, read it |
 
-In WASI an error number other than 0 or a wrong count is a trap. A compiler may
+In WASI an error number other than 0 or a wrong count is a trap, except error 6 of
+`fd_write`, which waits. If that wait fails, the next answer of `fd_write` counts, whatever
+it is. A compiler may
 collect several bytes in a larger exchange part. Then the output goes out before the
 program waits for input, calls an import or ends in any way.
 

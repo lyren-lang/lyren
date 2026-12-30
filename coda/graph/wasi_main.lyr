@@ -70,7 +70,7 @@ let env.package.graph.features
 let env.package.graph.kinds
 
 // Four bytes for the length of each defined function's code (up to 4096
-// module functions plus at most three WASI I/O helpers, five start helpers
+// module functions plus at most four WASI I/O helpers, five start helpers
 // and `_start`).
 let sizes := branches.stop
 
@@ -104,20 +104,26 @@ let main : u32 -> u32 :=
 
 let command : bytes -> u32 -> bool -> u32 -> u32 :=
   | b count adapts main_name -> (
-    let _           := setting.globals b |> pool.choose b;
-    let _           := wasi_start.scan b;
-    let reads       := setting.has_read  b;
-    let writes      := setting.has_write b;
-    let sends       := setting.has_send  b;
-    let streams     := reads + nonzero (writes + sends);
+    let _      := setting.globals b |> pool.choose b;
+    let _      := wasi_start.scan b;
+    let reads  := setting.has_read  b;
+    let writes := setting.has_write b;
+    let sends  := setting.has_send  b;
+    let prints := nonzero (writes + sends);
+    let waits  := match adapts with
+      | true  -> 0
+      | false -> prints;
+    let _           := setting.let_wait b waits;
+    let streams     := reads + prints + waits;
     let has_scratch := wasi_start.need_scratch b;
     let imported    := host_type.number b (streams + wasi_start.wasm_imports b);
     let sender      := imported + count + reads + writes;
     let own         := setting.has_sender b;
-    let stopper     := wasi_start.bind b streams (sender + own);
-    // The function `fd_write` is the last one for the streams.
-    let _ := match own with
-      | 0 -> setting.set_ends b (streams - nonzero streams) stopper
+    let waiter      := sender + own;
+    let stopper     := wasi_start.bind b streams (waiter + waits);
+    // Without a function of its own a `send` calls the one that waits, or `fd_write`.
+    let _ := match own + waits with
+      | 0 -> setting.set_ends b reads  stopper
       | _ -> setting.set_ends b sender stopper;
     let pages := cells.load4 b places.memory;
     let grows := match has_scratch with
@@ -156,7 +162,7 @@ let emit_module :
     let streams     := reads + writes + setting.has_sender b;
     let has_io      := nonzero (streams + setting.has_send b);
     let helpers     := wasi_start.helper_count b;
-    let defined     := count + streams + helpers;
+    let defined     := count + streams + setting.waits b + helpers;
     let types       := places.other_code;
     let start_types := count + streams + has_io;
     let host_types  := start_types + wasi_start.type_count b;
@@ -311,7 +317,7 @@ let polled : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 let build_code : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b count reads writes scratch codes -> (
-    let own := count + reads + writes + setting.has_sender b;
+    let own := count + reads + writes + setting.has_sender b + setting.waits b;
     wasm.bodies b (imports.stop b) sizes codes
       |> helper_bodies b count reads writes scratch
       |> wasi_start.bodies b sizes own scratch
@@ -415,6 +421,7 @@ let import_section : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u
         binary.number b added (setting.checked to)
           |> maybe_import b reads  wasi_name "fd_read"  wasi_type
           |> maybe_import b prints wasi_name "fd_write" wasi_type
+          |> maybe_import b (setting.waits b) wasi_name "poll_oneoff" wasi_type
           |> wasi_start.entries b start_types
           |> host_type.entries b host_types
       )
@@ -433,12 +440,16 @@ let maybe_import : bytes -> u32 -> bytes -> bytes -> u32 -> u32 -> u32 :=
 let function_section : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b count reads writes start_types start_type to -> (
     let sends := setting.has_sender b;
-    let all   := count + reads + writes + sends + wasi_start.helper_count b;
+    let waits := setting.waits b;
+    let own   := count + reads + writes + sends;
+    let all   := own + waits + wasi_start.helper_count b;
     binary.number b all (setting.checked to)
       |> indices b 0 count
       |> maybe_index b reads  count
       |> maybe_index b writes (count + reads)
       |> maybe_index b sends  (count + reads + writes)
+      // It has the type of `fd_write`, which stands behind those of the streams.
+      |> maybe_index b waits own
       |> wasi_start.functions b start_types start_type
   )
 
@@ -576,6 +587,13 @@ let copy_text : bytes -> bytes -> u32 -> u32 -> u32 :=
 
 let helper_bodies : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b count reads writes limit to -> (
+    let sends := setting.has_sender b;
+    let waits := setting.waits b;
+    // What the others call, and the place of the function that waits.
+    let host := match waits with
+      | 0 -> reads
+      | _ -> setting.writer b + writes + sends;
+    let last := count + reads + writes + sends;
     let next := match reads with
       | 0 -> to
       | _ -> setting.checked to |> wasi_streams.read_body b 0 |> counted b count to;
@@ -583,14 +601,20 @@ let helper_bodies : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | 0 -> next
       | _ ->
         setting.checked next
-          |> wasi_streams.write_body b reads
+          |> wasi_streams.write_body b host
           |> counted b (count + reads) next;
-    match setting.has_sender b with
+    let more := match sends with
       | 0 -> then
       | _ ->
         setting.checked then
-          |> wasi_streams.send_body b reads limit
-          |> counted b (count + reads + writes) then
+          |> wasi_streams.send_body b host limit
+          |> counted b (count + reads + writes) then;
+    match waits with
+      | 0 -> more
+      | _ ->
+        setting.checked more
+          |> wasi_streams.wait_body b reads
+          |> counted b last more
   )
 
 // Note the length of a function that has been written.

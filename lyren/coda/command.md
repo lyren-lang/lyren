@@ -44,7 +44,9 @@ waits in it. So nothing waits longer than its statement:
 - `value ()`, which a program without a result shows at its end, goes the way of its other
   output.
 
-If the host does not take the bytes, the module traps. A program for a processor ends with a
+If the host has no room for the bytes, as a pipe that does not block and whose reader is slow,
+the module waits in `poll_oneoff` until it has, and goes on. If the host does not take them at
+all, the module traps. A program for a processor ends with a
 status there, and says as little.
 
 ## Texts

@@ -10,7 +10,8 @@ const lyr = resolve(process.env.LYREN || readFileSync('.work/boot-path', 'utf8')
 const dir = mkdtempSync('.work/test-command-')
 after(() => rmSync(dir, { recursive: true, force: true }))
 const tasks = ['paired', 'timers', 'batches', 'deadlines']
-const names = ['given', 'moment', 'drawn', ...tasks, 'lanes', 'varied', 'refill', 'twice']
+const names = ['given', 'moment', 'drawn', ...tasks, 'lanes', 'varied', 'refill', 'twice',
+  'repeated', 'filed', 'heaped']
 mkdirSync(dir + '/app')
 writeFileSync(dir + '/.config.lyr', `let env.std.build.(full, member, profile, wasip1, workspace)
 
@@ -59,6 +60,8 @@ function run(name, functions = {}, onWrite = () => {}) {
       onWrite()
       return 0
     },
+    // A command that writes needs this function even if its output never fills up.
+    poll_oneoff() { assert.fail('polled') },
     proc_exit(code) {
       status = code
       throw new Error('exit')
@@ -78,6 +81,81 @@ function run(name, functions = {}, onWrite = () => {}) {
   }
   return { out: wrote[1], error: wrote[2], status, trapped, pages: memory.buffer.byteLength / 65536 }
 }
+
+// A host that opened no folder.
+const folders = {
+  fd_prestat_get: () => 8,
+  fd_prestat_dir_name: () => 8,
+  path_filestat_get: () => 44,
+}
+
+// A pipe that does not block takes MOST bytes and answers EAGAIN until a poll for its
+// stream. EVENT is the error that the poll gives with its event, and FAILS its own.
+function slowly(name, most, { event = 0, fails = 0, last = 6 } = {}) {
+  const calls = []
+  let room = most
+  let taken = ''
+  const answer = run(name, {
+    ...folders,
+    fd_write(view, stream, vectors, count, result) {
+      assert.equal(count, 1)
+      const at = view.getUint32(vectors, true)
+      const size = view.getUint32(vectors + 4, true)
+      calls.push('write')
+      if (size > 0 && room === 0) return calls.includes('poll') && event + fails ? last : 6
+      const some = Math.min(room, size)
+      taken += Buffer.from(view.buffer, at, some).toString('latin1')
+      room -= some
+      view.setUint32(result, some, true)
+      return 0
+    },
+    poll_oneoff(view, sub, place, count, written) {
+      calls.push('poll')
+      assert.equal(count, 1)
+      assert.equal(view.getUint8(sub + 8), 2)
+      const stream = view.getUint32(sub + 16, true)
+      assert.ok(stream === 1 || stream === 2)
+      // What the host leaves there must not reach the program.
+      const old = new Uint8Array(view.buffer)
+      old.fill(0xaa, place, place + 32)
+      view.setUint16(place + 8, event, true)
+      view.setUint32(written, 1, true)
+      if (event + fails === 0) room = most
+      return fails
+    },
+  })
+  return { ...answer, taken, calls }
+}
+
+// `heaped` goes through the lifter, and the other two write from Coda.
+const writers = ['repeated', 'filed', 'heaped']
+
+test('a full output is waited for, and every byte comes once', () => {
+  for (const name of writers) {
+    const whole = run(name, folders)
+    for (const most of [1000, 4096, 65529]) {
+      const { taken, calls, status, trapped } = slowly(name, most)
+      assert.equal(trapped, false)
+      assert.equal(status, 0)
+      assert.equal(taken, whole.out)
+      assert.ok(calls.includes('poll'), name)
+      // One call that finds no room comes before a poll, and none turns.
+      assert.ok(calls.every((call, i) => call === 'write' || calls[i + 1] === 'write'))
+    }
+  }
+})
+
+test('after a wait that failed the next answer counts', () => {
+  for (const name of writers)
+    for (const how of [{ event: 29, last: 64 }, { event: 58 }, { fails: 52 }]) {
+      const { taken, calls, status, trapped } = slowly(name, 1000, how)
+      assert.equal(taken.length, 1000)
+      assert.ok(trapped || status !== 0, name)
+      // The lifted program goes on to say so on its error output.
+      const at = calls.indexOf('poll')
+      assert.deepEqual(calls.slice(at - 1, at + 2), ['write', 'poll', 'write'], name)
+    }
+})
 
 // The bytes come one behind the other, as in each host so far, or the last ones first.
 function withArguments(texts, { sizes = 0, get = 0, backwards = false } = {}) {
@@ -155,7 +233,7 @@ test('no command has more than 1,023 pages, and none grows', () => {
   for (const key of names) {
     const exports = WebAssembly.Module.exports(built[key].module)
     // The lifted command also exports the entry point called by _start.
-    const expected = key === 'twice' ? ['_start', 'main', 'memory'] : ['_start', 'memory']
+    const expected = key === 'twice' || key === 'heaped' ? ['_start', 'main', 'memory'] : ['_start', 'memory']
     assert.deepEqual(exports.map(({ name }) => name).sort(), expected)
   }
 })
@@ -173,8 +251,9 @@ test('the time comes from a clock that never goes back', () => {
     })
     assert.equal(out, `${time}\nvalue ()\n`)
   }
-  // The program needs neither a heap nor the code of any other part.
-  assert.ok(built.moment.size < 512, String(built.moment.size))
+  // The program needs neither a heap nor the code of any other part. The function that
+  // waits for a full output has about 145 bytes of these with its import.
+  assert.ok(built.moment.size < 600, String(built.moment.size))
 })
 
 // A late wake puts both children in the same ready batch. The first

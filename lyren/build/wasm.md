@@ -159,10 +159,16 @@ read note.txt -: hello
   between the two calls is safe only from a host that keeps to that.
 
 A module has only the parts of this that its program calls. With `wasip1`, where
-[`next_coda`](../coda/files.md) lowers them, a program that shows the time has 422 bytes, one
-that writes a file and reads it again 3,070, and the one above, which does everything, 13,676.
+[`next_coda`](../coda/files.md) lowers them, a program that shows the time has 566 bytes, one
+that writes a file and reads it again about 3,200, and the one above, which does everything, 13,489.
 With `wasip3` they have 1,239, 5,998 and 18,608 bytes. There the component also says each type
 of the interface that it uses, and has the modules that join a file to a stream.
+
+A program that writes has about 145 bytes for a full output. A host such as Node gives a
+pipe that does not block, and `fd_write` answers `EAGAIN` (6) once the reader is slow. The
+program then waits in `poll_oneoff` until the pipe has room and goes on with the rest. If
+the wait fails, as for a closed pipe, the next answer of `fd_write` counts. A component has
+no such part, since its host waits itself.
 
 #### Timers
 
@@ -187,16 +193,16 @@ won
   [beside.lyr](../../tests/next/commands/beside.lyr), reads all of it when it goes on, and no
   other task runs meanwhile.
 - With no other task to run, [`next_coda`](../coda/command.md#timers) waits in the host
-  directly. A [single sleep](../../tests/next/commands/rest.lyr) takes 280 bytes for
+  directly. A [single sleep](../../tests/next/commands/rest.lyr) takes 424 bytes for
   `wasip1`, 1,229 for `wasip2` and 1,145 for `wasip3`.
 - [paired.lyr](../../tests/next/commands/paired.lyr) joins two timers and races two
-  more. In the same profile order, it takes 1,023, 1,679 and 1,595 bytes through
+  more. In the same profile order, it takes 1,140, 1,679 and 1,595 bytes through
   `next_coda`. The generator took 11,037, 11,582 and 11,521 bytes.
 - In the example with `spread` above, all six jobs sleep for the same duration.
-  The command takes 2,343, 3,006 and 2,929 bytes through `next_coda`, down from
+  The command takes 2,462, 3,006 and 2,929 bytes through `next_coda`, down from
   15,450, 15,968 and 15,907 bytes with the generator.
 - In [varied.lyr](../../tests/compiler/wasm/command/varied.lyr) each job computes
-  its delay from its index. The command takes 810, 1,676 and 1,592 bytes through
+  its delay from its index. The command takes 955, 1,676 and 1,592 bytes through
   `next_coda`. The generator took 11,876, 12,421 and 12,360 bytes.
 
 #### Connections
@@ -245,9 +251,9 @@ settings that it chose for each compiler. The first three are those of
 
 | Program | `wasip1` | `wasip2` | `wasip3` | Wado | C | MoonBit | Zig | Rust |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| [hello](../../tests/next/commands/hello.lyr), a line of text | 198 | 780 | 985 | 3,426 | 5,939 | 9,313 | 31,421 | 37,429 |
-| [pi](../../tests/next/commands/pi.lyr), a sum of 1,000,000 floats and its text | 4,656 | 5,405 | 5,626 | 7,587 | 18,861 | 23,593 | 36,087 | 56,811 |
-| [gunzip](../../tests/next/commands/gunzip.lyr), from the input to the output | 9,221 | 10,286 | 10,522 | 26,106 | 36,316 | | 47,393 | 91,141 |
+| [hello](../../tests/next/commands/hello.lyr), a line of text | 343 | 780 | 985 | 3,426 | 5,939 | 9,313 | 31,421 | 37,429 |
+| [pi](../../tests/next/commands/pi.lyr), a sum of 1,000,000 floats and its text | 4,800 | 5,405 | 5,626 | 7,587 | 18,861 | 23,593 | 36,087 | 56,811 |
+| [gunzip](../../tests/next/commands/gunzip.lyr), from the input to the output | 9,366 | 10,286 | 10,522 | 26,106 | 36,316 | | 47,393 | 91,141 |
 
 Its page says that Wado makes components of Preview 3, and that the C, Zig, Rust and MoonBit
 programs are modules for Preview 1. So `wasip3` stands beside the first and `wasip1` beside

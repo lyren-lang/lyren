@@ -34,7 +34,7 @@ into offsets in its own bytes.
 
 | Import | Function of `wasi_snapshot_preview1` |
 | --- | --- |
-| 6 to 9, `wasi_open`, `wasi_read`, `wasi_write` and `wasi_close` | `path_open`, `fd_read`, `fd_write` and `fd_close` |
+| 6 to 9, `wasi_open`, `wasi_read`, `wasi_write` and `wasi_close` | `path_open`, `fd_read`, `fd_write` and `fd_close`. After `EAGAIN`, `wasi_write` waits in `poll_oneoff` and writes again |
 | 20, `wasi_random` | `random_get` |
 | 21, `wasi_make_folder` | `path_create_directory` |
 | 22 and 29, `wasi_folder` and `wasi_folder_name` | `fd_prestat_get` and `fd_prestat_dir_name` |
