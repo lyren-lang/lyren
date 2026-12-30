@@ -19,6 +19,17 @@ On [macOS](../../system/README.md#macos) this backend emits AArch64 [object file
 
 [encoder.lyr](encoder.lyr) encodes each instruction form and [branches.lyr](branches.lyr) encodes branches. Literals take 1–4 instructions. The [test suite](../../../tests/compiler/coda/machine/README.md#instructions) compares emitted words against an assembler (not used during builds).
 
+## Bounded doubling
+
+For a [proved doubling search](../../machine/README.md#bounded-doubling)
+[lower.lyr](lower.lyr) emits a leaf with no frame. `subs` and `csel`
+form the saturating predecessor of the unsigned input in w0. Shift it
+right by the initial exponent s, then subtract the `clz` result from
+32. Counting leading zeros of zero gives 32, so an exact initial fit
+needs no special branch. When the cap equals `32 - s` the length already
+fits. A smaller cap needs a comparison and a final select. Only w0, w13
+and w14 change. See the [measurements](../../../.x/bench/passes.md#bounded-doubling).
+
 ## Operations
 
 - **Immediates & traps:** [forms.lyr](forms.lyr) encodes `add`/`sub`/`cmp` immediates in `0..4095`, shifted pages (`×4096`), or `-4095..-1` (`cmn` for negative comparisons). Division checks for zero unless the divisor is a nonzero literal (Coda traps; AArch64 returns 0). Unused operations emit no code except that zero test.

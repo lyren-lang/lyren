@@ -1,4 +1,5 @@
-// aarch64 computes in registers only, so the functions come from the shared lowerer.
+// Keep the shared register lowerer for all but proven leaf replacements.
+let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.graph.cells
@@ -7,9 +8,17 @@ let env.package.graph.code
 
 let env.package.graph.flow
 
+let env.package.graph.words
+
+let env.package.machine.doubling
+
+let env.package.machine.jumps
+
 let env.package.machine.lower
 
 let env.package.machine.needs
+
+let env.package.machine.sizes
 
 let env.package.machine.within
 
@@ -34,6 +43,8 @@ let env.package.arch.zeros
 let env.package.arch.behind
 
 let env.package.arch.frame
+
+let env.package.arch.encoder
 
 // Decide before the first function what holds for all of them.
 let {pub} begin : bytes -> u32 -> u32 :=
@@ -61,8 +72,41 @@ let {pub} prepare : bytes -> u32 -> u32 -> needs.outcome :=
 // Write the function and then the literals that it reads from behind its code.
 let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at reached to -> (
-    let last := cells.load b (code.blocks b at) - 1 |> flow.ending b;
-    let _    := code.after_ending b last |> behind.begin b at;
-    let _    := frame.plan_late b reached;
-    lower.function b at reached to |> behind.close b
+    let (s, cap) := doubling.find b at reached;
+    match cap with
+      | 0 -> (
+        let last := cells.load b (code.blocks b at) - 1 |> flow.ending b;
+        let _    := code.after_ending b last |> behind.begin b at;
+        let _    := frame.plan_late b reached;
+        lower.function b at reached to |> behind.close b
+      )
+      | _ -> (
+        let f := cells.load b at;
+        let _ := sizes.note b f 0;
+        jumps.start_function b f reached to |> bit_length b s cap
+      )
+  )
+
+// The unary leaf takes and returns w0. Use caller-saved temporaries only.
+// SUBS has no borrow for n >= 1, so the first select saturates n - 1 at
+// zero. CLZ of zero is 32. All the writes clear the high half before CSEL.
+let bit_length : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b s cap to -> (
+    let scaled :=
+      encoder.take_number b 0 14 0 1 to
+        |> encoder.choose b 14 14 31 encoder.not_below;
+    let shifted := match s with
+      | 0 -> scaled
+      | _ -> encoder.shr_u_number b 0 14 14 s scaled;
+    let length :=
+      encoder.clz_word b 14 14 shifted
+        |> encoder.literal b 13 32 0
+        |> encoder.operation b words.sub 0 0 13 14;
+    match cap = 32 - s with
+      | true  -> encoder.return b length
+      | false ->
+        encoder.literal b 14 cap 0 length
+          |> encoder.compare_number b 0 0 cap
+          |> encoder.choose b 0 0 14 encoder.not_above
+          |> encoder.return b
   )

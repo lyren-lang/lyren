@@ -1,0 +1,152 @@
+// Recognize a bounded search for the first power of two at least n.
+//
+//   k = 0, p = 2^s
+//   while p <u n:
+//     if k = last: return last + 1
+//     k, p = k + 1, p + p
+//   return k
+//
+// The header sees p = 2^(s+k) as long as s + last < 32. In that range the
+// answer is the bit length of (max(n, 1) - 1) >> s, capped at last + 1.
+// Check whole blocks, including both returns. No other instruction, charge
+// or live state may disappear. Follow the edges regardless of block order.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells.(load, load4)
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.machine.constants
+
+let differs : u32 -> u32 -> bool :=
+  | x y -> 0 < x - y
+
+// Check the full operation cell. A shifted input or another width would
+// change the recurrence even if the low opcode still matched.
+let wrong_pair : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b at op x y -> match true with
+    | _ when differs (load b at) op      -> true
+    | _ when differs (load b (at + 2)) x -> true
+    | _                                  -> differs (load b (at + 4)) y
+
+// Both edges to the header carry the counter and power, in that order.
+let passes : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b end x y -> match load b end with
+    | 23 when load b (end + 4) = 2 -> match load b (end + 6) = x with
+      | true  -> load b (end + 8) = y
+      | false -> false
+    | _                            -> false
+
+// A single i32 input and result. The two i32 literals in the entry
+// are values 1 and 2, passed in that order to the loop. Return the
+// initial exponent and the cap. A zero cap means no match.
+let {pub} find : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b at reached -> match reached with
+    | 6 -> (
+      let list := flow.start  b 0;
+      let end  := flow.ending b 0;
+      match true with
+        | _ when differs (load b (code.blocks b at)) 6 -> (0, 0)
+        | _ when differs (load4 b (at + 2)) 1          -> (0, 0)
+        | _ when differs (load4 b list) 1              -> (0, 0)
+        | _ when differs end (list + 16)               -> (0, 0)
+        | _ when 0 < load b (list + 4)                 -> (0, 0)
+        | _ when 0 < load4 b (list + 6)                -> (0, 0)
+        | _ when 0 < load b (list + 10)                -> (0, 0)
+        | _ when passes b end 1 2 -> match constants.power (load4 b (list + 12)) 0 with
+          | constants.other     -> (0, 0)
+          | constants.exactly s -> header b (load b (end + 2)) s
+        | _                       -> (0, 0)
+    )
+    | _ -> (0, 0)
+
+// The test is a comparison, hence takes only the values zero and one.
+// Both destinations must take no arguments. Zero signals a failed match
+// since the entry takes one argument.
+let arms : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b end test -> match true with
+    | _ when differs (load b end) 24         -> (0, 0)
+    | _ when differs (load b (end + 2)) test -> (0, 0)
+    | _ when differs (load b (end + 4)) 1    -> (0, 0)
+    | _ when 0 < load b (end + 12)           -> (0, 0)
+    | _ when 0 < load b (end + 16)           -> (0, 0)
+    | _ -> (
+      let one := load b (end + 10);
+      let two := load b (end + 14);
+      match load4 b (end + 6) with
+        | 0 -> (two, one)
+        | 1 -> (one, two)
+        | _ -> (0, 0)
+    )
+
+let returns : bytes -> u32 -> u32 -> bool :=
+  | b end v -> match load b end with
+    | 22 when load b (end + 2) = 1 -> load b (end + 4) = v
+    | _                            -> false
+
+// The header compares its second input with n, and the ordinary exit
+// returns its first input.
+let header : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b n s -> (
+    let list := flow.start       b n;
+    let k    := flow.first_value b n;
+    let end  := flow.ending      b n;
+    match true with
+      | _ when differs (load b list) 2             -> (0, 0)
+      | _ when 0 < load4 b (list + 2)              -> (0, 0)
+      | _ when differs end (list + 12)             -> (0, 0)
+      | _ when wrong_pair b (end - 6) 16 (k + 1) 0 -> (0, 0)
+      | _ -> (
+        let (test, out) := arms b end (k + 2);
+        match true with
+          | _ when test = 0 -> (0, 0)
+          | _ when differs (flow.ending b out) (flow.start b out + 2) -> (0, 0)
+          | _ when returns b (flow.ending b out) k -> limit b n k s test
+          | _                                      -> (0, 0)
+      )
+  )
+
+let limit : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b head k s n -> (
+    let list := flow.start       b n;
+    let end  := flow.ending      b n;
+    let v    := flow.first_value b n;
+    match true with
+      | _ when differs end (list + 14)       -> (0, 0)
+      | _ when 0 < load4 b list              -> (0, 0)
+      | _ when wrong_pair b (end - 6) 14 k v -> (0, 0)
+      | _ -> (
+        let last := load4 b (list + 4);
+        let (out, next) := arms b end (v + 1);
+        match true with
+          | _ when 31 - s < last -> (0, 0)
+          | _ when out = 0       -> (0, 0)
+          | _ when differs (flow.ending b out) (flow.start b out + 8) -> (0, 0)
+          | _ when 0 < load4 b (flow.start b out) -> (0, 0)
+          | _ when differs (load4 b (flow.start b out + 4)) (last + 1)    -> (0, 0)
+          | _ when returns b (flow.ending b out) (flow.first_value b out) ->
+            match step b head k next with
+              | true  -> (s, last + 1)
+              | false -> (0, 0)
+          | _                                                             -> (0, 0)
+      )
+  )
+
+// The back edge passes precisely the two sums to the same header.
+let step : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b head k n -> (
+    let list := flow.start       b n;
+    let end  := flow.ending      b n;
+    let v    := flow.first_value b n;
+    match true with
+      | _ when differs end (list + 20)        -> false
+      | _ when 0 < load4 b list               -> false
+      | _ when differs (load4 b (list + 4)) 1 -> false
+      | _ when wrong_pair b (end - 12) 1 k v  -> false
+      | _ when wrong_pair b (end - 6) 1 (k + 1) (k + 1) -> false
+      | _ when passes b end (v + 1) (v + 2)             -> load b (end + 2) = head
+      | _                                               -> false
+  )

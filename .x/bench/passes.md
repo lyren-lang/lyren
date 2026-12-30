@@ -220,3 +220,27 @@ Bounce improved at all eight positions (median of 112 pairs −3.92%).
 Storage ranged from −0.91% to +3.83% (pooled median +1.03%). Its only
 new `neg` is in the error path. The allocation size loop immediately
 after it moved four bytes earlier. Check that loop separately.
+
+## Bounded doubling
+
+Repeat the [same replay](#conditional-negation) from `74366efd81` with
+the [bounded search](../../coda/machine/README.md#bounded-doubling) enabled.
+In each of the 13 objects the capacity search shrank by 16 bytes. Check
+for `clz w14, w14` with `llvm-objdump -d`. Optimized wire bytes matched
+in all cases. The medians below use ten rounds for process time, three
+separate runs for counters and the M4 Max for both.
+
+| Program | Before (ms) | After (ms) | Instructions | Cycles |
+| --- | ---: | ---: | ---: | ---: |
+| Storage | 64.93 | 63.14 | −3.34% | −6.04% |
+| Bounce | 14.90 | 14.85 | −0.25% | +0.31% |
+| Permute | 20.27 | 20.45 | +0.02% | −1.16% |
+| All twelve | 266.06 | 263.60 | −0.95% | −1.21% |
+
+Over 36 additional paired rounds the median change in Storage was
+−2.72% (middle half −4.07 to −1.54%). The twelve-program total changed
+by −0.65% (−1.08 to −0.10%). For an identical copy of the original,
+the total changed by −0.09% (−0.35 to +0.58%). Permute changed by
+−0.26% in these pairs, reversing the small increase in the first run.
+Use the deltas within each run. The baseline time itself varies across
+runs.

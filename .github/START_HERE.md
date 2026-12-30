@@ -94,6 +94,11 @@ Observed on 25 December 2026 at `0a8ec7748`. Repeat observations before building
 - For AArch64 [direct entries](../coda/arch/aarch64/entry.lyr), [suite 55](../tests/compiler/coda/machine/README.md#direct-entries) checks folding low-byte and halfword masks into argument loads. `octets` uses three loads and no masks. The first out-of-order mask still ends the scan. Check later raw reads and overlapping slots before extending it.
 
 #### Coda optimizer and profiling
+- [Bounded doubling](../coda/machine/README.md#bounded-doubling) computes a
+  capped bit length on AArch64. After `./x boot`, repeat the [Storage
+  comparison](../.x/bench/passes.md#bounded-doubling) and check the
+  [wrapping case](../tests/compiler/coda/graph/modules/doubling.coda)
+  before adding another target or accepting another recurrence.
 - AArch64 [conditional negation](../coda/arch/aarch64/README.md#operations)
   removes four branches in Bounce. Check [the loop back edge and older
   branch](../tests/compiler/coda/machine/README.md#wrong-lowerers) with

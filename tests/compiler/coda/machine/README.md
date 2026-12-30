@@ -158,6 +158,13 @@ bitwise use and an immediate add. `minus` folds a shift by 33. The
 - [filtered.coda](../graph/modules/filtered.coda) sums the odd numbers below
   six. Using the old successor after moving the zero path skips all three
   additions and gives 0 instead of 9.
+- [doubling.coda](../graph/modules/doubling.coda) checks a cap of 25
+  starting at 8 and a full-width search starting at 1 with both switches
+  reversed. The [mutations](wrong.txt) change the borrow, exact boundary,
+  cap, word width and overflow proof. Starting at 2³⁰ with a last index
+  of 2, the third threshold wraps to zero. For input 2³² − 1 the loop
+  returns 3 and an unchecked bit length would return 2. Non-power starts,
+  larger counter steps and another saturation result also keep the loop.
 - [negation.coda](../graph/modules/negation.coda) checks both polarities of
   a signed branch over `0 - x` and both widths. Reversing the condition
   leaves −17 negative. A narrow negation discards the high half of

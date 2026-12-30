@@ -148,6 +148,27 @@ Load/store architectures share [lower.lyr](lower.lyr), [compute.lyr](compute.lyr
 scalar load whose address does not use the result. Leave the load in
 effect order, carry its bounds information and renumber all uses.
 
+### Bounded doubling
+
+[doubling.lyr](doubling.lyr) recognizes a unary i32 leaf that finds the
+least k with `n <= 2^(s+k)`, or returns `last + 1` if none of the
+exponents from s through `s + last` suffice. For example, a pool with
+sizes 8, 16, 32 and 64 assigns 16 to class 1 and 17 to class 2.
+
+The entry supplies zero and a power of two. The header uses an unsigned
+comparison, the second test checks k against a constant and the back
+edge adds one to k and doubles the threshold. The six blocks must contain
+exactly these operations and the two returns, with no charges or effects.
+The matcher follows block targets and accepts either polarity of each
+Boolean switch. It rejects `last > 31 - s` before adding one to the limit.
+Otherwise each threshold fits in a word, including the last one.
+
+For n above zero, `2^(s+k) < n` exactly when `(n - 1) >> s` still has
+a set bit at or above position k. Its bit length therefore counts the
+doublings. For zero use length zero. The result is the smaller of that
+length and `last + 1`. [AArch64](../arch/aarch64/README.md#bounded-doubling)
+consumes the exponent and cap. Other targets keep the original graph.
+
 ### Branch placement
 
 A filter may skip several blocks on zero. If both paths take no
