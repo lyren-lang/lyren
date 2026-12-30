@@ -39,78 +39,125 @@ let ct_is_nd_stub : bytes -> u32 -> bool :=
       | true  -> flags / 4 % 2 = 0
   )
 
+// Keep the DFS path in the idle output buffer. A frame stores the
+// declaration, body reference cursor and remaining count, import index
+// and next declaration index within that import. Only white declarations
+// are pushed, so 32,768 frames of 20 bytes fit in the 1 MiB buffer.
 let ct_nd_dfs : bytes -> bytes -> u32 -> u32 -> u32 :=
   | ibuf c d mcnt -> (
-    let _     := put (c, ct_nd_color + d, 1);
-    let m     := load_word c (ct_decl_row d) / 256;
-    let mr    := ct_mod_row m;
-    let ibase := load_word c (mr + 24);
-    let icnt  := load_word c (mr + 28);
-    let at    := ct_body_refs ibuf c (ct_decl_row d);
-    let n     := load_word ibuf at;
-    let _     := ct_nd_walk_brefs ibuf c m ibase icnt (at + 4) n mcnt;
-    put (c, ct_nd_color + d, 2)
+    let _ := ct_nd_push ibuf c ct_out_buf d;
+    ct_nd_walk ibuf c ct_out_buf mcnt
   )
 
+let ct_nd_push : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | ibuf c top d -> (
+    let at := ct_body_refs ibuf c (ct_decl_row d);
+    let _  := put (c, ct_nd_color + d, 1);
+    let _  := store_word c top d;
+    let _  := store_word c (top + 4) (at + 4);
+    let _  := store_word c (top + 8) (load_word ibuf at);
+    let _  := store_word c (top + 12) 0;
+    store_word c (top + 16) 0
+  )
+
+let ct_nd_walk : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | ibuf c top mcnt -> (
+    let d    := load_word c top;
+    let m    := load_word c (ct_decl_row d) / 256;
+    let at   := load_word c (top + 4);
+    let left := load_word c (top + 8);
+    match ct_nd_walk_brefs ibuf c top m at left mcnt with
+      | 0   -> (
+        let _ := put (c, ct_nd_color + d, 2);
+        match top = ct_out_buf with
+          | true  -> 0
+          | false -> ct_nd_walk ibuf c (top - 20) mcnt
+      )
+      | tag -> (
+        let _ := ct_nd_push ibuf c (top + 20) (tag - 1);
+        ct_nd_walk ibuf c (top + 20) mcnt
+      )
+  )
+
+// Return the next white child plus one, or zero after the last edge.
+// Resume at the same reference and import, past the matched declaration.
 let ct_nd_walk_brefs :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | ibuf c m ibase icnt at left mcnt -> match left with
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | ibuf c top m at left mcnt -> match left with
     | 0 -> 0
     | _ -> (
-      let roff := at + 4;
-      let rlen := load_word ibuf at;
-      let _    := ct_nd_match_imps ibuf c m ibase 0 icnt roff rlen mcnt;
-      ct_nd_walk_brefs ibuf c m ibase icnt (roff + rlen) (left - 1) mcnt
-    )
-
-// Check every import of module `m` to see if `roff[0..rlen)` names a non-diverge
-// stubbed `{pub}` function in another module `tm != m`.
-let ct_nd_match_imps :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | ibuf c m ibase i icnt roff rlen mcnt -> match i < icnt with
-    | false -> 0
-    | true  -> (
-      let ir := ct_imp_row (ibase + i);
-      let lo := load_word c ir;
-      let ln := load_word c (ir + 4);
-      let tm := ct_import_target ibuf c ir;
-      let _  := match true with
-        | _ when opposite (tm < mcnt) -> 0
-        | _ when tm = m               -> 0
-        | _ when load_word c (ir + 8) = 0 ->
-          ct_nd_visit_mod_name ibuf c tm roff rlen mcnt
-        | _ when opposite (ln = rlen)     -> 0
-        | _ when sp_eq ibuf lo ibuf roff rlen -> (
-          let n   := load_word c (ir + 8);
-          let end := load_word c (ir + 16) + load_word c (ir + 20) - 2;
-          ct_nd_visit_mod_name ibuf c tm (end - n) n mcnt
+      let n := load_word ibuf at;
+      let i := load_word c (top + 12);
+      match ct_nd_match_imps ibuf c top m i (at + 4) n mcnt with
+        | 0   -> (
+          let _ := store_word c (top + 12) 0;
+          ct_nd_walk_brefs ibuf c top m (at + 4 + n) (left - 1) mcnt
         )
-        | _                                   -> 0;
-      ct_nd_match_imps ibuf c m ibase (i + 1) icnt roff rlen mcnt
+        | tag -> (
+          let _ := store_word c (top + 4) at;
+          let _ := store_word c (top + 8) left;
+          tag
+        )
     )
 
-let ct_nd_visit_mod_name : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | ibuf c tm roff rlen mcnt -> (
-    let mr    := ct_mod_row tm;
-    let dbase := load_word c (mr + 32);
-    let dcnt  := load_word c (mr + 36);
-    ct_nd_visit_decls ibuf c dbase 0 dcnt roff rlen mcnt
+let ct_nd_match_imps :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | ibuf c top m i roff rlen mcnt -> (
+    let mr := ct_mod_row m;
+    match i < load_word c (mr + 28) with
+      | false -> 0
+      | true  -> (
+        let ir    := ct_imp_row (load_word c (mr + 24) + i);
+        let tm    := ct_import_target ibuf c ir;
+        let found := match true with
+          | _ when opposite (tm < mcnt) -> 0
+          | _ when tm = m               -> 0
+          | _ when load_word c (ir + 8) = 0 ->
+            ct_nd_visit_mod_name ibuf c top tm roff rlen
+          | _ when opposite (load_word c (ir + 4) = rlen)     -> 0
+          | _ when sp_eq ibuf (load_word c ir) ibuf roff rlen -> (
+            let n   := load_word c (ir + 8);
+            let end := load_word c (ir + 16) + load_word c (ir + 20) - 2;
+            ct_nd_visit_mod_name ibuf c top tm (end - n) n
+          )
+          | _                                                 -> 0;
+        match found with
+          | 0 -> ct_nd_match_imps ibuf c top m (i + 1) roff rlen mcnt
+          | _ -> (
+            let _ := store_word c (top + 12) i;
+            found
+          )
+      )
   )
 
-let ct_nd_visit_decls :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | ibuf c dbase i dcnt roff rlen mcnt -> match i < dcnt with
+let ct_nd_visit_mod_name : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | ibuf c top tm roff rlen -> (
+    let mr   := ct_mod_row tm;
+    let base := load_word c (mr  + 32);
+    let i    := load_word c (top + 16);
+    let end  := base + load_word c (mr + 36);
+    let tag  := ct_nd_visit_decls ibuf c (base + i) end roff rlen;
+    let next := match tag with
+      | 0 -> 0
+      | _ -> tag - base;
+    let _ := store_word c (top + 16) next;
+    tag
+  )
+
+let ct_nd_visit_decls : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | ibuf c d end roff rlen -> match d < end with
     | false -> 0
     | true  -> (
-      let d := dbase + i;
-      let _ := match ct_is_nd_stub c d with
+      let tag := match ct_is_nd_stub c d with
         | false -> 0
-        | true  -> ct_nd_visit_one ibuf c d roff rlen mcnt;
-      ct_nd_visit_decls ibuf c dbase (i + 1) dcnt roff rlen mcnt
+        | true  -> ct_nd_visit_one ibuf c d roff rlen;
+      match tag with
+        | 0 -> ct_nd_visit_decls ibuf c (d + 1) end roff rlen
+        | _ -> tag
     )
 
-let ct_nd_visit_one : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | ibuf c d roff rlen mcnt -> (
+let ct_nd_visit_one : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | ibuf c d roff rlen -> (
     let dr    := ct_decl_row d;
     let bbase := load_word c (dr + 4);
     let bcnt  := load_word ibuf (bbase - 4);
@@ -118,7 +165,7 @@ let ct_nd_visit_one : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | false -> 0
       | true  -> match get (c, ct_nd_color + d) with
         | 1 -> sp_fail "next_split: cross-module non-diverge cycle"
-        | 0 -> ct_nd_dfs ibuf c d mcnt
+        | 0 -> d + 1
         | _ -> 0
   )
 
