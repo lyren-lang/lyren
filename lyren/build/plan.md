@@ -125,6 +125,10 @@ When consecutive requests name that same root, the [planner](visits/links.lyr)
 keeps the order and places. It still checks each profile and renders each
 reply separately. Before switching roots it resets each completed node
 (2 → 0) and clears the first place of each package in that order.
+The linker assigns this place on the first rich reply for the root, even
+if the first request was bare. Nested members use the outermost member's
+slot. For each edge the linker reads the place of the linked library.
+The [renderer](plan/units.lyr) only writes these numbers.
 
 The full-dialect walk follows the dependency lists without a call frame
 per target. Once linking finishes, an active target keeps its parent in
