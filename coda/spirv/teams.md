@@ -120,11 +120,11 @@ median rose from 815.5 to 822 µs.
 ### Short rows
 
 For plain integer `DP` sums and scans use r × 1 when n ≤ 16 and r ≥ 64.
-Sums also use this grid for 17–64 words and at least 512 rows. Scans
+Sums also use this grid for 17–128 words and at least 512 rows. Scans
 use it for 17–24 words and at least 1,024 rows. Lane x owns row x,
 checks x < r before reading at x × n and adds in order.
 A scan stores every prefix. A sum stores the last total at x. For
-25–64 words, a sum loops over eight words at a time and finishes with
+25–128 words, a sum loops over eight words at a time and finishes with
 zero to seven more terms. The loop enters from the active arm of the
 row guard. Shorter rows expand fully. Neither path needs shared storage.
 Other row sums and scans keep 64 × r
@@ -139,7 +139,8 @@ compiler at `459e61e90904`. Only the launch dimensions may differ.
 for op in sum scan; do
   flags=()
   if [[ $op == sum ]]; then flags=(--sum); fi
-  for dims in '16 64' '16 65' '8 8191' '16 65535' '17 61680' '24 1025' '32 32768'; do
+  for dims in '16 64' '16 65' '8 8191' '16 65535' '17 61680' '24 1025' \
+      '32 32768' '65 512' '65 16131' '127 8256' '128 8192'; do
     [[ $op == scan && ${dims% *} -gt 24 ]] && continue
     { echo "DP $op $dims 1 sum"; cat "$D/ops.cw"; } > "$D/short.in"
     "$before" < "$D/short.in" > "$D/old.rows"
@@ -162,6 +163,13 @@ the loop in only 16 of 32 pairs, but the medians for both
 [launch positions](../../lyren/std/shader/teams.md#check-the-effect-of-launch-order)
 improved. At 63 × 16,384 the M2 Max median rose from 653.5 to
 694.5 µs. Reversing the initial order gave 763 to 715 µs.
+
+Compared with `c63e3ca416`, 65 × 512 sums took 218 to 207.5 µs on
+M2 Max and 1,563.5 to 82 µs on SwiftShader. At 65 × 16,131 the medians
+were 621.5 to 579.5 µs and 45,090.5 to 424 µs. At 127 × 8,256 the
+M2 Max took 594.5 to 689.5 µs. The first and second launch medians
+each improved slightly. Reversing both shape and initial launch order
+gave 631.5 to 593 µs there, but 582.5 to 596 µs at 128 × 8,192.
 
 Comparing scans against `39894722a1`, 17 × 61,680 took 1,350.5 to
 1,248 µs on M2 Max and 173,850 to 949 µs on SwiftShader. At 24 × 1,025
