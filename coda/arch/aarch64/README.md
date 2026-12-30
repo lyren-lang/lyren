@@ -115,6 +115,9 @@ requires the product on the right. Both operations need the same width.
 For an arbitrary byte permutation, `tbl` reads a single register if all
 indices select that input or both operands occupy the same register.
 Only the low four bits of each index select a byte in that register.
+When the first two vector operands name the same value in a slot,
+reload it once. This preserves single-register shuffle patterns such
+as `rev16` even when the mask selects bytes from both halves of the table.
 A mix of distinct inputs needs a consecutive register pair and the full
 five-bit indices. Use adjacent inputs directly. For a descending pair,
 toggle bit 4 of every index so each byte still selects its original input.
