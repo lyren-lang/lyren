@@ -71,6 +71,14 @@ Render a PPM image, or preview it in the terminal with colour half blocks. Set t
 mirror bounces to zero and see the large ball turn flat. Then follow one pixel from
 `shoot` through `trace` to the three bytes it writes.
 
+## [editor](editor/README.md)
+
+Edit a file in the terminal with search as you type and colours for Lyren.
+
+Open a `.lyr` file, type a `"""` and watch the rows below it turn green. Then run the
+same editor without a terminal from a script of keys, and follow one key from
+`editor.press` to the rows it draws.
+
 ## [physics](realworld/physics/README.md)
 
 Stack boxes in the plane and in space with the solver design of Box2D v3 and
