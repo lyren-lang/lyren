@@ -9,12 +9,12 @@ a line, which starts with `NAME | WORLD | MODULE | EDIT`:
 
 - WORLD is a file of [worlds](worlds/) without its extension.
 - MODULE is a file of the [modules](../graph/modules/) of the graph suites without its
-  extension. A module that is a [text of Wire v2](../../../../coda/graph/asm.md) goes through
-  `coda_asm`, see [texts.lyr](../texts.lyr).
+  extension. For a [text of Wire v2](../../../../coda/graph/asm.md),
+  [wire_of](../graph/requests.lyr) tries `roomy` first. If it refuses the module,
+  `loose` assembles it without the check so the component tool can diagnose it.
   The name `limit` stands for what [limits.lyr](../graph/limits.lyr) writes for the EDIT.
 - EDIT is `-` for the module as it is, or `OLD => NEW` for a change of the file. In a text of
-  Wire v2, `//` as NEW leaves a declaration out. The new text has to be valid, or `coda_asm`
-  refuses it in place of the tool.
+  Wire v2, `//` as NEW leaves a declaration out. The edited text still has to parse.
 
 | Table | Rest of a line | What it states |
 | --- | --- | --- |
