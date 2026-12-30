@@ -27,6 +27,16 @@ device takes to complete a dispatch. Compilation and launch are unchanged.
 | [compute](../../lyren/std/shader/compute.md) | integer and float mix, square, integer twice | no loops |
 | [typed offload](../../lyren/std/shader/teams.md#offload-an-ordinary-loop) | total_gpu ^0 | %0 |
 
+Three more modules in [the kernel cases](../../tests/compiler/coda/graph/kernels.txt)
+add eleven loops. Each is bounded by %0. This also holds for functions
+the offloader rejects, such as product and combined.
+
+| Input | Function and header |
+|---|---|
+| [sum](../examples/sum.coda) | sum ^1 |
+| [polynomials](../../tests/compiler/coda/graph/modules/polynomials.coda) | squares, fourth, fixed ^0 and cubic, same ^1 |
+| [higher](../../tests/compiler/coda/graph/modules/higher.coda) | fifth, sixth, product ^0 and combined, idle ^1 |
+
 The shader library writes requests. Its transpose uses the integer exports.
 Product, pipeline, repeat and tune select operations from gpu_team. The
 host's repetition, GLSL graphics stages, generated SPIR-V reduction loops
@@ -48,6 +58,12 @@ parameter the supported rules are:
   escape. At zero, count and swap still compute a wrapped subtraction
   but never carry it around the loop.
 
+The step can use up to two additions or subtractions of i32 constants.
+Check the net change modulo 2³². For example, sum and fixed add −1.
+Cubic computes (i − 2) + 1. At i = 1 the intermediate wraps and the
+result is zero. The guard rules out wrap of the net unit step. Reversing
+a subtraction, as in 1 − i, is a different recurrence.
+
 The zero arm must return or jump to a strict dominator of the header.
 Unrecognized guards, entries or steps give the block where inspection
 stopped. This filter does not enumerate irreducible cycles or indirect
@@ -56,7 +72,9 @@ or mutual recursion. A line ending in `none` means no loop in this scope.
 [Controls](../../tests/compiler/coda/spirv/trips.coda) include a stationary
 counter, an even counter which wraps before reaching 4294967295, a
 reloaded limit incremented in the body, and a second latch that repeats
-one. The positive control second counts to the second input.
+one. Backwards alternates between 2 and 4294967295. Cancel subtracts
+one and adds it back. The positive control second counts to the second
+input. Climb subtracts −1 and commuted adds −1 on the left.
 
 The growing control distinguishes the two readings. Starting at (4, 1),
 three self tail calls reach (1, 4). Only this invocation enters ^3. It
@@ -68,7 +86,8 @@ including its exit test.
 given a precondition such as limit <= 4294967294, together with a link
 from non-wrapping arithmetic to the Coda steps. None of the observed
 unknowns follows from an unconditional strict decrease. For stalled,
-still and reset there are stationary positive states. For written, an
+still, cancel and reset there are stationary positive states. Backwards
+cycles on input two. For written, an
 argument about the mutable cell and word wrap is needed. No proof is
 consumed here.
 
@@ -88,14 +107,13 @@ for src in tests/compiler/coda/graph/modules/gpu_*.coda; do
 done
 "$D/coda_asm" < tests/compiler/coda/spirv/trips.coda > "$D/controls.cw"
 "$D/trips" < "$D/controls.cw" > "$D/report"
-diff -u - "$D/report" <<'WANT'
-@still ^1 unknown at ^1
-@wrap ^1 unknown at ^2
-@written ^1 unknown at ^1
-@second ^1 <= %1
-@reset ^1 unknown at ^2
-@growing ^0 <= %0 ^3 <= %1
-WANT
+diff -u tests/compiler/coda/spirv/trips.txt "$D/report"
+G=tests/compiler/coda/graph/modules
+for src in coda/examples/sum.coda "$G"/{polynomials,higher}.coda; do
+  name=$(basename "$src" .coda)
+  "$D/coda_asm" < "$src" > "$D/$name.cw"
+  "$D/trips" < "$D/$name.cw"
+done
 "$D/trips" < "$D/gpu_auto.cw" | grep -Fx '@stalled ^0 unknown at ^2'
 
 for name in functions real total_gpu; do
@@ -136,15 +154,20 @@ a counterexample.
 ```bash
 set -eo pipefail
 G=tests/compiler/coda/graph/modules
-for module in gpu_auto gpu_control gpu_loops controls total_gpu; do
+for module in gpu_auto gpu_control gpu_loops controls total_gpu sum polynomials higher; do
   case $module in
+    sum) source=coda/examples/sum.coda ;;
     controls) source=tests/compiler/coda/spirv/trips.coda ;;
     total_gpu) "$D/coda_dis" < "$D/total_gpu.cw" > "$D/total_gpu.coda"
            source="$D/total_gpu.coda" ;;
     *) source="$G/$module.coda" ;;
   esac
-  awk '
-    /^  @/ { tail = /@(dependent|total|total_gpu|trapping|stalled)\(/; nested = /@two\(/ }
+  awk -v module="$module" '
+    /^  @/ {
+      tail = /@(dependent|total|total_gpu|trapping|stalled|fourth|fixed|fifth|sixth|product)\(/
+      if (module == "polynomials" && /@squares\(/) tail = 1
+      nested = /@two\(/
+    }
     { print }
     tail && /^  \^0:/ || !tail && /^  \^1[(]/ { print "    write 65:i32" }
     nested && /^  \^3[(]/ { print "    write 66:i32" }
@@ -168,7 +191,9 @@ observe() {
   if [[ $name == second ]]; then bound='%1'; fi
   local line="@$name ^1 <= $bound"
   case "$name" in
-    total|total_gpu|dependent|trapping) line="@$name ^0 <= $bound" ;;
+    squares) if [[ $module == polynomials ]]; then line="@$name ^0 <= $bound"; fi ;;
+    total|total_gpu|dependent|trapping|fourth|fixed|fifth|sixth|product)
+      line="@$name ^0 <= $bound" ;;
     two) line="$line ^3 <= $bound" ;;
   esac
   "$D/trips" < "$D/$module.cw" | grep -Fx "$line" > /dev/null
@@ -193,7 +218,23 @@ observe() {
   ' "$D/seen"
 }
 
+extra() {
+  local n=$1 end=$2 f
+  observe sum sum "$n" "$end" "$n"
+  for f in squares fourth cubic fixed; do
+    observe polynomials "$f" "$n" "$end" "$n" 1
+  done
+  observe polynomials same "$n" "$end" "$n"
+  for f in fifth sixth product idle; do
+    observe higher "$f" "$n" "$end" "$n" 1
+  done
+  observe higher combined "$n" "$end" "$n" 1 1
+}
+
+extra 16383 return
 for n in 0 1 7 255; do
+  extra "$n" return
+  for f in climb commuted; do observe controls "$f" "$n" return "$n"; done
   for f in update squares shifted; do observe gpu_auto "$f" "$n" return "$n"; done
   for f in total dependent; do observe gpu_auto "$f" "$n" return "$n" 1; done
   if (( n )); then end=trap; else end=return; fi
@@ -212,6 +253,8 @@ observe gpu_control escape 4294967295 return 4294967295
 
 fuel=1000
 max=4294967295
+extra "$max" "inconclusive fuel"
+for f in climb commuted; do observe controls "$f" "$max" "inconclusive fuel" "$max"; done
 for f in update squares shifted; do observe gpu_auto "$f" "$max" "inconclusive fuel" "$max"; done
 for f in total dependent trapping; do
   observe gpu_auto "$f" "$max" "inconclusive fuel" "$max" 1
@@ -223,7 +266,8 @@ observe total_gpu total_gpu "$max" "inconclusive fuel" "$max" 1
 observe controls second "$max" "inconclusive fuel" 0 "$max"
 unset fuel
 
-for args in 'still 1' 'wrap 4294967295' 'written 1' 'reset 1' 'stalled 1 1'; do
+for args in 'still 1' 'wrap 4294967295' 'written 1' 'reset 1' 'stalled 1 1' \
+            'backwards 2' 'cancel 1'; do
   module=controls
   if [[ $args == stalled* ]]; then module=gpu_auto; fi
   { echo "1000 $args"; cat "$D/$module.cw"; } |
@@ -231,13 +275,13 @@ for args in 'still 1' 'wrap 4294967295' 'written 1' 'reset 1' 'stalled 1 1'; do
 done
 ```
 
-On Darwin arm64, 57 paired observations completed with the expected
+On Darwin arm64, 120 paired observations completed with the expected
 return or trap and no underestimates. At 0, 1, 7 and 255 the outer counts
 equaled the input except for escape (0, 1, 1, 6) and trapping (0, 0, 6,
 254). For two the inner totals were 0, 1, 28 and 32640, consistent with
 the sum from 1 through the input. The largest valid word index in one
 page is 16383. Update and squares completed 16384 turns. Shifted completed
 16383, then trapped on a request for one more. Escape took 30 turns at
-4294967295. The other 12 maximum-input comparisons checked prefixes only.
-Both runs ran out of fuel, as did the five negative probes. Fuel exhaustion
+4294967295. The other 25 maximum-input comparisons checked prefixes only.
+Both runs ran out of fuel, as did the seven negative probes. Fuel exhaustion
 does not establish divergence.

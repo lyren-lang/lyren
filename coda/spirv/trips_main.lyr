@@ -245,31 +245,58 @@ let transfer : bytes -> u32 -> u32 -> bool -> bool -> u32 -> u32 :=
       | _                      -> 0
 
 let literal : bytes -> u32 -> u32 -> bool :=
-  | b v x -> match load4 b (definition v) with
-    | 0 -> false
-    | at when code.operation b at = 0 -> load4 b (at + 2) = x
-    | _                               -> false
-
-// A unit step cannot wrap on the taken edge. A countdown can also
-// divide its decremented value by two on one of several latches.
-let advances : bytes -> u32 -> u32 -> bool -> bool :=
-  | b i v up -> match load4 b (definition v) with
+  | b v x -> match constant b v with
     | 0  -> false
-    | at -> match up with
-      | true  -> match code.operation b at with
-        | 1 when load b (at + 2) = i -> literal b (load b (at + 4)) 1
-        | _                          -> false
-      | false -> match code.operation b at with
-        | 4 when literal b (load b (at + 4)) 2 -> (
-          let v := load b (at + 2);
-          decrement b i (load4 b (definition v))
-        )
-        | _                                    -> decrement b i at
+    | at -> load4 b at = x
 
-let decrement : bytes -> u32 -> u32 -> bool :=
-  | b i at -> match at with
-    | 0 -> false
-    | _ when code.operation b at = 2 -> match load b (at + 2) with
-      | v when v = i -> literal b (load b (at + 4)) 1
-      | _            -> false
-    | _                              -> false
+let constant : bytes -> u32 -> u32 :=
+  | b v -> match load4 b (definition v) with
+    | 0 -> 0
+    | at when code.operation b at = 0 -> at + 2
+    | _                               -> 0
+
+// A countdown may also halve the decremented value, as in escape.
+let advances : bytes -> u32 -> u32 -> bool -> bool :=
+  | b i v up -> match up with
+    | true  -> offset b i v 1 2
+    | false -> match load4 b (definition v) with
+      | 0 -> false
+      | at when code.operation b at = 4 -> match literal b (load b (at + 4)) 2 with
+        | true  -> offset b i (load b (at + 2)) 4294967295 2
+        | false -> false
+      | _                               -> offset b i v 4294967295 2
+
+// Prove v = i + delta modulo 2^32. The guard prevents wrap of the
+// net unit step. Intermediate words may wrap, as in (i - 2) + 1 at i = 1.
+// Two literal offsets suffice for cubic and bound the work per edge.
+let offset : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b i v delta left -> match v with
+    | _ when v = i    -> delta = 0
+    | _ when left = 0 -> false
+    | _ -> match load4 b (definition v) with
+      | 0  -> false
+      | at -> (
+        let (x, k) := addend b at;
+        match k with
+          | 0 -> false
+          | _ -> offset b i x (delta - displacement b at k) (left - 1)
+      )
+
+let displacement : bytes -> u32 -> u32 -> u32 :=
+  | b at k -> match code.operation b at with
+    | 1 -> load4 b k
+    | _ -> 0 - load4 b k
+
+// Return the variable and the location of the literal. Only addition
+// permits the literal on the left.
+let addend : bytes -> u32 -> (u32, u32) :=
+  | b at -> match code.operation b at with
+    | 1 -> (
+      let x := load b (at + 2);
+      let y := load b (at + 4);
+      match constant b y with
+        | 0 -> (y, constant b x)
+        | k -> (x, k)
+    )
+    | 2 -> (load b (at + 2), constant b (load b (at + 4)))
+    | _ -> (0, 0)
