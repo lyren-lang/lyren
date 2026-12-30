@@ -95,7 +95,11 @@ Pruning and limits ([cli/joined.lyr](../cli/joined.lyr), [cli/named.lyr](../cli/
   `65,536` tokens (`N22`), `65,520` nodes (`N23`, also emitted by checker). Above `96` KiB,
   comment-only program lines (except malformed UTF-8 / [forbidden controls](../.x/spec/03-syntax.md#tokens-and-source-spans)
   reporting `N15`) and unused coverage decls are pruned ([tests/next/units](../../tests/next/units)).
-  Multi-file units still over limit fall back to [separate module processing](../cli/separate.lyr).
+  Multi-file `check` and native builds [process modules separately](../cli/separate.lyr)
+  above the byte limit or when the joined parse runs out of tokens or nodes. Each file
+  and its cut with imported interfaces must still fit. The native cache key includes
+  the splitter and linker for multi-file units so a hit needs no parse. The evaluator
+  still requires one joined image.
 - Whole-unit cap: `3,000,000` bytes and `300` imported modules (exit `1`, no location).
 
 For separate compilation each module contributes an interface to
