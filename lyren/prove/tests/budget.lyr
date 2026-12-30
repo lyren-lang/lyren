@@ -32,8 +32,10 @@ let main : u32 -> u32 :=
     let _ := guarded_shifts tools 1 2147483648;
     let _ := literal_divisors tools;
     let _ := guarded_divisors tools;
+    let _ := guarded_counts   tools;
     let _ := cheaper_scale tools steps.shifted 17;
     let _ := cheaper_scale tools steps.product 7;
+    let _ := require (count_cost tools 32 < count_cost tools 16);
     let _ := require (difference_cost tools 32 < difference_cost tools 16);
     let _ := required tools 23023 23040;
     let _ := required tools 23032 23032;
@@ -440,6 +442,48 @@ let needs_product_proof : bytes -> u32 -> u32 :=
     | true  -> write 256
     | false -> 0
 
+// Use the width of the shifted value, even when the count is a word.
+// The last valid count is one below the width.
+let guarded_counts : search.prover -> u32 :=
+  | tools -> (
+    let _      := goals.restart tools;
+    let p      := search.steps_of tools;
+    let _      := facts.begin p;
+    let n      := steps.add_free p 32;
+    let m      := steps.add_free p 32;
+    let x      := steps.add_free p 32;
+    let y      := steps.add_free p 16;
+    let width  := steps.add_number p 32 32;
+    let last   := steps.add_number p 31 32;
+    let shift  := steps.compute p steps.halved x n 32;
+    let strict := steps.compare p steps.less n width;
+    let _      := facts.open_scope p;
+    let _      := facts.know p strict facts.refused;
+    let _      := check_count p shift false;
+    let _      := facts.close_scope p;
+    let _      := facts.open_scope  p;
+    let _      := facts.know p strict facts.affirmed;
+    let _      := check_count p shift true;
+    let _      := check_count p (steps.compute p steps.halved x m 32) false;
+    let _      := check_count p (steps.compute p steps.halved y n 16) false;
+    let before := facts.narrow p;
+    let _      := check_count p shift false;
+    let _      := facts.widen p before;
+    let _      := facts.close_scope p;
+    let _      := check_count p shift false;
+    let _      := facts.know p (steps.compare p steps.atmost n width) facts.affirmed;
+    let _      := check_count p shift false;
+    let _      := facts.know p (steps.compare p steps.atmost n last) facts.affirmed;
+    check_count p shift true
+  )
+
+let check_count : bytes -> u32 -> bool -> u32 :=
+  | p shift expected -> match facts.guarded_count p shift with
+    | true  -> require expected
+    | false -> match expected with
+      | false -> 0
+      | true  -> write 256
+
 // Halve the first overflowing input at each shift distance. At 31
 // only 0 and 1 fit. The count must still be valid under a strong guard.
 let guarded_shifts : search.prover -> u32 -> u32 -> u32 :=
@@ -487,6 +531,29 @@ let needs_shift_proof : bytes -> u32 -> u32 :=
   | p step -> match facts.shift_fits p step with
     | true  -> write 256
     | false -> 0
+
+// The shift can only reduce x. Its index proof still costs a search.
+let count_cost : search.prover -> u32 -> u32 :=
+  | tools width -> (
+    let _     := goals.restart tools;
+    let p     := search.steps_of tools;
+    let _     := put4 (p, 60, 0);
+    let x     := steps.add_free p 32;
+    let n     := steps.add_free p width;
+    let limit := steps.add_number p 8 32;
+    let _     := steps.hold p (steps.compare p steps.less x limit);
+    let bound := steps.add_number p 32 width;
+    let _     := steps.hold p (steps.compare p steps.less n bound);
+    let value := steps.compute p steps.halved x     n     32;
+    let q     := steps.ask     p steps.index  value limit 1;
+    let _     := goals.answer_all tools;
+    let _     := match steps.answer_of p q with
+      | steps.proved  -> 0
+      | steps.open    -> write 256
+      | steps.refuted -> write 256;
+    let _ := require (0 < search.spent p);
+    search.spent p
+  )
 
 let cheaper_scale : search.prover -> steps.operation -> u32 -> u32 :=
   | tools operation limit -> (
