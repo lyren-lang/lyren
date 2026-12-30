@@ -233,11 +233,21 @@ original 8 × 8 mapping, as does a native float dispatch.
 | --- | --- | --- |
 | `matrix-8x8` | 64⌈n/8⌉ × ⌈m/8⌉ | 8 rows × 8 columns |
 | `matrix-16x16` | 64(n/16) × m/16 | 16 rows × 16 columns |
+| `matrix-dot` | 64 × (m × n) | one scalar |
 | `matrix-1x64` | n × m | 64 adjacent columns |
 | `matrix-64x1` | m × n | 64 adjacent rows |
 | `matrix-2x32`, `matrix-4x16`, `matrix-16x4`, `matrix-32x2` | 64⌈n/w⌉ × ⌈m/h⌉ | h rows × w columns |
 
-For an integer result with at most four rows or columns, compare the
+When m or n is one and k ≥ 2,048, assign a group to each integer
+dot product if the result has at most 65,535 words. Lane i accumulates
+terms i, i + 64 and so on. Guard both operands at the tail. Combine
+the 64 partials with the [integer tree](#row-schedules) and let lane
+zero store the result. Each group waits at six barriers regardless
+of k. The result index selects the left row when n is one and the
+right column otherwise. A longer vector of results would exceed the
+height limit and keeps the square schedule.
+
+For other integer results with at most four rows or columns, compare the
 workgroup counts after rounding up each dimension. Switch to a strip
 along the longer axis only if it halves the number of groups or better.
 Keep the square tile for k above 256, and for strided reads across
@@ -279,7 +289,7 @@ For m and n of at least 128, at least 262,144 output words and k of at
 least 64, try a 16 × 16 tile. All three dimensions must be multiples
 of 16. This keeps both input strides aligned and every output tile full.
 The [scheduler](schedule.lyr) retains the shared 8 × 8 tile for other
-deep products. In particular, a partial tile needs guarded memory access.
+deep products with both output dimensions greater than one. In particular, a partial tile needs guarded memory access.
 
 Lane 8i + j owns columns 2j and 2j + 1 in rows i and i + 8 of the tile.
 Each inner index supplies two left words and two right words for four
@@ -318,8 +328,20 @@ done > "$D/products.csv" <<'SHAPES'
 512 511 512
 513 4 511
 512 5 512
+1 257 4080
+3 2049 1
+1 2049 3
+256 4096 1
+1 4096 256
+1 1048576 1
 SHAPES
 ```
+
+For 1 × 1,048,576 × 1 the square and dot medians were 44,232.5 and
+1,990.5 µs on one M2 Max via MoltenVK and 206,673.5 and 2,667 µs on
+SwiftShader. At 256 × 4,096 × 1 they were 981.5 and 404.5 µs on M2 Max.
+A forced dot schedule lost on both drivers at 1 × 257 × 4,080, where
+the extra groups outweighed the savings in synchronization.
 
 The CSV gives m, k, n, round, square nanoseconds and dispatch nanoseconds.
 Both schedules warm up six times. The next 32 pairs alternate order.

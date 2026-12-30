@@ -1,4 +1,4 @@
-// Row-major matrix products with either a shared square tile or
+// Row-major products with shared tiles, parallel dot products or
 // one or four register accumulators per lane.
 let env.core.bool.(true, false)
 let env.core.num.(u32)
@@ -6,7 +6,7 @@ let env.s0.mem.(bytes)
 let env.package.spirv.kernel.(index, uint, zero)
 
 let env.package.spirv.integers.(
-  lit, add, left, right, common, less, both, binary, cast,
+  lit, add, equal, left, right, common, less, both, binary, cast,
 )
 
 let env.package.spirv.workgroup.(
@@ -19,11 +19,33 @@ let env.package.spirv.plan
 
 let env.package.spirv.schedule
 
+let env.package.spirv.collectives
+
 let {pub} tile : bytes -> u32 :=
   | b -> match schedule.layout b with
     | 0 -> square b
     | 7 -> quad b
+    | 8 -> vector_dot b
     | k -> strip b k
+
+// A row or column vector leaves one free output index. Split the
+// contraction across all lanes and synchronize only for the final sum.
+let vector_dot : bytes -> u32 :=
+  | b -> (
+    let k := lit b (plan.b_dim b);
+    let n := lit b (plan.c     b);
+    let y := row b;
+    let i := lane b;
+    let (start, x) := match plan.c b with
+      | 1 -> (multiply b y k, zero)
+      | _ -> (zero, y);
+    let h     := begin b k;
+    let r     := add b (h + 1) i;
+    let term  := product b start x n (less b r k) r;
+    let _     := finish b h (lit b 64) (add b (h + 2) term);
+    let value := collectives.tree b i (h + 2) 32 left_tile;
+    write_if b 2 y (equal b i zero) value
+  )
 
 // A lane owns one output. Along a row the left operand is uniform,
 // along a column the right operand is. No intermediate tile escapes.
