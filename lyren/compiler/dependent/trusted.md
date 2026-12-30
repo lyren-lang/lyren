@@ -47,14 +47,20 @@ Kernel-only code ([kernel.lyr](kernel.lyr), [kernel_paths.lyr](kernel_paths.lyr)
 | `verify_{scope,binding,written,argument,call,lookup,context,scale,demand,occurrence,usage}`, `switch_scope`, `enter_levels`, `fresh_key`, `assigned`, `visit_*`, `require_visit` | Lexical scopes, level copies, written quantities, arg/call bindings, required child visits, lookups, multipliers, usage counts/occurrences |
 | `verify_sum`, `derive_induction` | Sum well-formedness (no param usage), induction motives and constructor methods |
 
-[Kernel scope cells](kernel_uses.lyr) (30) store the largest key in the
-position word when known. The first key sets the bound. A larger key is
-fresh by construction and replaces it. For any other key the kernel
-[searches the scope](kernel.lyr) and preserves the old bound on success.
-A nonempty scope with a zero position has no bound. Such scopes, including
-those rebuilt on a face, keep the full search on every extension.
-[Cases 220–222](../../../tests/compiler/evidence/mutations.md) check
-out-of-order keys and duplicates beyond the nearest input.
+[Kernel scope cells](kernel_uses.lyr) (30) use the position word in three ways.
+The first cell stores its key (1). An extension above the largest key stores a
+link to an older scope (30) and the new head gives the maximum. For any other
+key the kernel [searches for duplicates](kernel.lyr) and stores the old maximum
+on success. Zero means an unknown bound, including on scopes rebuilt on a face.
+Their extensions keep the full duplicate search.
+
+Each link starts at the previous scope or inherits its link. Every skipped
+key exceeds the target's head because each extension added a new maximum.
+Lookup can therefore take the link when the requested key is smaller than
+the target's head. Restarting links after 2 KiB of key addresses limits how
+many keys in a run need a linear search. The ordinary tail is always intact.
+[Cases 220–229](../../../tests/compiler/evidence/mutations.md) check keys out of
+order, duplicates beyond the nearest input and scratch reuse across declarations.
 
 ## Rechecking closed terms
 
