@@ -1,0 +1,310 @@
+// Local functions with letters in their type, and other names for functions, see
+// links.md. An instance is made of a declaration, so such a function becomes one behind
+// those of the source. What it takes from around it are its first inputs, and each use
+// gives them. This runs before anything else counts the declarations.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, put)
+
+let lift_functions : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e first node last -> match node < last with
+    | false -> 0
+    | true  -> (
+      let _ := match node_kind b node = tree_binding with
+        | false -> 0
+        | true  -> match node_detail b node with
+          | 0 -> lift_binding b e first node
+          | _ -> 0;
+      lift_functions b e first (node + 20) last
+    )
+
+let lift_binding : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e first step -> (
+    let patterns := first_child b step;
+    let name     := first_child b patterns;
+    let after    := next_sibling b patterns;
+    let value    := match node_kind b after = tree_signature with
+      | true  -> next_sibling b after
+      | false -> after;
+    let inner := unwrapped b value;
+    match true with
+      | _ when 0 < next_sibling b name                 -> 0
+      | _ when opposite (node_kind b name = tree_name) -> 0
+      | _ when node_kind b inner = tree_clauses ->
+        lift_lambda b e first step name inner
+      | _ when node_kind b inner = tree_name    -> match lift_callee b e inner with
+        | false -> 0
+        | true  -> (
+          let _ := lift_uses b e name (load_word e (mark_row inner + 4)) 0;
+          lift_empty b e step
+        )
+      | _ when node_kind b inner = tree_apply   ->
+        lift_partial b e step name value inner
+      | _                                       -> 0
+  )
+
+// Whether a name is a declared function.
+let lift_callee : bytes -> bytes -> u32 -> bool :=
+  | b e name -> match node_kind b name = tree_name with
+    | false -> false
+    | true  -> match marked_meaning e name with
+      | means_declared index -> match declaration_kind e index with
+        | 2 -> true
+        | 5 -> true
+        | _ -> false
+      | means_local _ -> false
+      | means_prelude -> false
+      | means_nothing -> false
+
+// let _ := (); in the place of the binding.
+let lift_empty : bytes -> bytes -> u32 -> u32 :=
+  | b e step -> (
+    let _ := store_word b step (tree_group + 40 * 256);
+    let _ := store_word b (step + 12) 0;
+    mark_type e step (prim type_unit)
+  )
+
+// let h := caught 10; where h takes a computation. An input that can fail is known only
+// where it is given, so h names the 10, and each use gives it to caught.
+let lift_partial : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e step name value call -> (
+    let head  := first_child b call;
+    let given := next_sibling b head;
+    let ty    := resolve e (marked_type b e name);
+    match true with
+      | _ when opposite (lift_callee b e head) -> 0
+      | _ when 0 < node_detail b call          -> 0
+      | _ when 0 < next_sibling b given        -> 0
+      | _ when braced b given -> 0
+      | _ when opposite (type_kind e ty = type_arrow)             -> 0
+      | _ when opposite (inst_arrow_has_fail e (type_first e ty)) -> 0
+      | _ -> (
+        let own := marked_type b e given;
+        let _   := store_word b call (tree_group + 40 * 256);
+        let _   := store_word b (call + 12) given;
+        let _   := lift_mark e call  own;
+        let _   := lift_mark e value own;
+        // A name of its own, so that the uses of h are all that means h.
+        let kept := lift_name b e name name own 0;
+        let _    := lift_means e kept kept;
+        let _    := store_word b (first_child b step + 12) kept;
+        let use  := lift_name b e name kept own 0;
+        lift_uses b e name (load_word e (mark_row head + 4)) use
+      )
+  )
+
+let lift_mark : bytes -> u32 -> u32 -> u32 :=
+  | e node ty -> match load_word e (mark_row node) with
+    | 0 -> 0
+    | _ -> mark_type e node ty
+
+// A use of the binder with the spelling of a name.
+let lift_name : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e name binder ty next -> (
+    let made := future_node b e (load_word b name) 0 next;
+    let _    := store_word b (made + 4) (load_word b (name + 4));
+    let _    := store_word b (made + 8) (load_word b (name + 8));
+    let _    := mark_type e made ty;
+    let _    := lift_means e made binder;
+    made
+  )
+
+let lift_means : bytes -> u32 -> u32 -> u32 :=
+  | e name binder -> store_word e (mark_row name + 4) (lift_meaning binder)
+
+let lift_meaning : u32 -> u32 :=
+  | binder -> (binder - syntax_node_base) / 20 + 1
+
+let lift_lambda : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e first step name lambda -> (
+    let ty     := resolve e (marked_type b e lambda);
+    let clause := only_clause b lambda;
+    match true with
+      | _ when opposite (type_kind e ty = 57) -> 0
+      | _ when clause = 0 -> 0
+      | _ -> match lift_takes b e lambda (clause_body b clause) 0 with
+        | 1    -> 0
+        | uses -> (
+          let patterns := first_child b clause;
+          let _        := lift_inputs b e lambda patterns uses;
+          let own      := lift_type b e uses (type_first e ty);
+          let _        := store_word e (mark_row lambda) 0;
+          let _        := mark_type e lambda own;
+          let mark     := lift_declare b e first name lambda own;
+          let _        := lift_uses b e name mark uses;
+          lift_empty b e step
+        )
+  )
+
+// What a lambda takes from around it: a list with a use of each name, or 1 where one of
+// them owns, since the function would take the value away.
+let lift_takes : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e lambda node uses -> match true with
+    | _ when node = 0 -> uses
+    | _ when uses = 1 -> 1
+    | _ -> match node_kind b node with
+      | 1  -> lift_take b e lambda node uses
+      | 15 -> uses
+      | 19 -> uses
+      | _  -> lift_takes_list b e lambda (first_child b node) uses
+
+let lift_takes_list : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e lambda node uses -> match node with
+    | 0 -> uses
+    | _ -> lift_takes_list b e lambda (next_sibling b node)
+      (lift_takes b e lambda node uses)
+
+let lift_take : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e lambda node uses -> match marked_meaning e node with
+    | means_local binder -> match true with
+      | _ when lift_holds b lambda binder    -> uses
+      | _ when 0 < lift_find b e binder uses -> uses
+      | _ -> (
+        let ty := match marked_type b e binder with
+          | 0   -> marked_type b e node
+          | own -> own;
+        match copies_as_read e ty with
+          | false -> 1
+          | true  -> lift_name b e binder binder ty uses
+      )
+    | means_declared _   -> uses
+    | means_prelude -> uses
+    | means_nothing -> uses
+
+let lift_holds : bytes -> u32 -> u32 -> bool :=
+  | b node wanted -> match true with
+    | _ when node = wanted -> true
+    | _ -> match node_kind b node with
+      | 15 -> false
+      | 19 -> false
+      | _  -> lift_list_holds b (first_child b node) wanted
+
+let lift_list_holds : bytes -> u32 -> u32 -> bool :=
+  | b node wanted -> match node with
+    | 0 -> false
+    | _ -> match lift_holds b node wanted with
+      | true  -> true
+      | false -> lift_list_holds b (next_sibling b node) wanted
+
+// The use of a binder in the list.
+let lift_find : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e binder use -> match use with
+    | 0 -> 0
+    | _ -> match load_word e (mark_row use + 4) = lift_meaning binder with
+      | true  -> use
+      | false -> lift_find b e binder (next_sibling b use)
+
+// Put an input for each use in front of those of the lambda, whose names mean it then.
+let lift_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e lambda patterns use -> match use with
+    | 0 -> 0
+    | _ -> (
+      let _     := lift_inputs b e lambda patterns (next_sibling b use);
+      let input := lift_name b e use use (marked_type b e use) (first_child b patterns);
+      let old   := load_word e (mark_row use + 4);
+      let _     := lift_means e input input;
+      let new   := load_word e (mark_row input + 4);
+      let _     := store_word b (patterns + 12) input;
+      lift_change b e (first_child b lambda) old new
+    )
+
+let lift_change : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e node old new -> match node with
+    | 0 -> 0
+    | _ -> (
+      let place := mark_row node + 4;
+      let _     := match node_kind b node with
+        | 1  -> match load_word e place = old with
+          | false -> 0
+          | true  -> store_word e place new
+        | 15 -> 0
+        | 19 -> 0
+        | _  -> lift_change b e (first_child b node) old new;
+      lift_change b e (next_sibling b node) old new
+    )
+
+let lift_type : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e use ty -> match use with
+    | 0 -> ty
+    | _ -> new_type e type_arrow (marked_type b e use)
+      (lift_type b e (next_sibling b use) ty) 0 0
+
+// A declaration behind the first one of the source. No name of the source has its
+// number, so nothing else finds it. Return what a use of it means.
+let lift_declare : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e first name value ty -> (
+    let index := declaration_count e;
+    let own   := lift_name b e name name ty 0;
+    let _     := store_word b (own + 8)
+      (node_end b name + (name_number_limit - index) * syntax_end_step);
+    let _    := store_word e (mark_row own) 0;
+    let _    := store_word e (mark_row own + 4) 0;
+    let _    := add_declaration e own value (name_bucket b own) (node_start b name);
+    let _    := set_declaration e index 0 2 ty;
+    let node := future_node b e tree_declaration own (next_sibling b first);
+    let _    := store_word b (first + 16) node;
+    declared_mark + index + 1
+  )
+
+// Let each use of the binder mean the declaration, which takes the captures first.
+let lift_uses : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e binder mark uses -> (
+    let old := lift_meaning binder;
+    let _   := lift_calls b e old mark uses syntax_node_base (load_word b 20) binder;
+    lift_values b e old mark uses syntax_node_base (load_word b 20) binder
+  )
+
+let lift_calls :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e old mark uses node last binder -> match node < last with
+    | false -> 0
+    | true  -> (
+      let head := first_child b node;
+      let _    := match true with
+        | _ when opposite (node_kind b node = tree_apply) -> 0
+        | _ when 0 < node_detail b node -> 0
+        | _ when opposite (lift_is_use b e head old binder) -> 0
+        | _ -> (
+          let ty := lift_type b e uses (marked_type b e head);
+          let _  := store_word b (head + 16)
+            (lift_give b e uses (next_sibling b head));
+          let _ := mark_type e head ty;
+          store_word e (mark_row head + 4) mark
+        );
+      lift_calls b e old mark uses (node + 20) last binder
+    )
+
+let lift_is_use : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e node old binder -> match true with
+    | _ when node = binder -> false
+    | _ when opposite (node_kind b node = tree_name) -> false
+    | _ -> load_word e (mark_row node + 4) = old
+
+let lift_give : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e use next -> match use with
+    | 0 -> next
+    | _ -> match marked_meaning e use with
+      | means_local binder -> lift_name b e use binder (marked_type b e use)
+        (lift_give b e (next_sibling b use) next)
+      | _                  -> next
+
+// A use that is no call gives a function that has the captures.
+let lift_values :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e old mark uses node last binder -> match node < last with
+    | false -> 0
+    | true  -> (
+      let _ := match lift_is_use b e node old binder with
+        | false -> 0
+        | true  -> match uses with
+          | 0 -> store_word e (mark_row node + 4) mark
+          | _ -> (
+            let ty   := lift_type b e uses (marked_type b e node);
+            let head := lift_name b e node binder ty (lift_give b e uses 0);
+            let _    := store_word e (mark_row head + 4) mark;
+            let _    := store_word e (mark_row node + 4) 0;
+            let _    := store_word b node tree_apply;
+            store_word b (node + 12) head
+          );
+      lift_values b e old mark uses (node + 20) last binder
+    )

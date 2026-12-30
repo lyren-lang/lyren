@@ -41,6 +41,16 @@ anything else reads it. All that an `attempt` says stands in its type, so its va
 `()`, and that of `alloc p` is the provider `p`. The scope under such a value gets the word
 of its type back. A handler that a call gives runs in front of the scope.
 
+### Local handlers and second names
+
+An instance is made of a declaration, but a handler of a function's own has letters in its
+type. So [local_functions.lyr](local_functions.lyr) makes a declaration of every local
+function with letters. What it takes from around it are its first inputs, and each use
+gives them. `let h := caught` lets `h` mean `caught`, and in `let h := caught 10` the name
+keeps the `10`, which runs once. A function that reads an owner around it stays refused,
+since the declaration would take the owner away, and so does a handler that a `match`
+chooses.
+
 ## A request
 
 Each operation with its type has one function, `cl_ask_<n>`, which a request calls, also
