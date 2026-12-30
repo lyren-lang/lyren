@@ -435,7 +435,7 @@ for 257 × 4 × 63 took 199.5 µs against 193 µs for the square over 96 pairs.
 ### Dense integer products
 
 The [scheduler](schedule.lyr) tries 16 × 16 tiles for m and n divisible
-by 16 and at least 128, m × n ≥ 262,144 and k ≥ 64. Partial output tiles
+by 16 and at least 128, m × n ≥ 65,536 and k ≥ 64. Partial output tiles
 still need the guarded 8 × 8 square. Native floats keep their original
 order of operations.
 
@@ -444,6 +444,14 @@ For each inner index two left and two right words supply four wrapping
 products, accumulated in a vector. Loop over complete batches of four
 indices, then emit the remaining k mod 4 outer products. Both left
 rows retain stride k. Lanes need no shared storage or barriers.
+
+The lower limit leaves at least 256 groups with the four-index loop.
+In the [replay](#replay-integer-products), at 256 × 512 × 512 the
+median fell from 541 to 457 µs on M2 Max via MoltenVK and from
+31,352 to 5,654.5 µs on SwiftShader. At the limit, 128 × 65 × 512
+took 228 to 220 µs and 4,523.5 to 627 µs, respectively. Forcing the
+same schedule below the limit at 128 × 512 × 256 raised the M2 Max
+median from 323 to 336 µs. That shape keeps the 8 × 8 square.
 
 ### Replay integer products
 
@@ -469,6 +477,8 @@ done > "$D/products.csv" <<'SHAPES'
 1024 4 1024
 4095 3 127
 65536 2 5
+128 65 512
+256 512 512
 512 64 512
 512 512 512
 688 384 384
