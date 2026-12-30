@@ -25,17 +25,48 @@ let ct_resolve_import : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | ibuf c ir owner po pn -> match pn with
     | 0 -> cut_mod_limit
     | _ when ct_package_path ibuf po pn -> (
-      let mr  := ct_mod_row owner;
-      let off := load_word c (mr + 8);
-      let len := load_word c (mr + 12);
-      let (base, size) := match len with
-        | 0 -> (load_word c ct_pkg_pfx_off, load_word c ct_pkg_pfx_len)
-        | _ -> (off, ct_trim_pkg_root ibuf off (off + len) - off);
+      let (base, size) := ct_owner_package ibuf c owner;
       match size with
         | 0 -> cut_mod_limit
         | _ -> ct_lookup ibuf c ir base size (po + 11) (pn - 11) 0
     )
     | _                                 -> ct_lookup ibuf c ir 0 0 po pn 0
+
+let ct_owner_package : bytes -> bytes -> u32 -> (u32, u32) :=
+  | ibuf c owner -> (
+    let mr  := ct_mod_row owner;
+    let off := load_word c (mr + 8);
+    match load_word c (mr + 12) with
+      | 0   -> (load_word c ct_pkg_pfx_off, load_word c ct_pkg_pfx_len)
+      | len -> (off, ct_trim_pkg_root ibuf off (off + len) - off)
+  )
+
+// A whole import binds the final segment of the package path. Keep
+// the original text for emission. A grouped import already has a name.
+let ct_bind_package : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | ibuf c owner ir po -> match true with
+    | _ when opposite (ct_whole_import ibuf c ir)          -> 0
+    | _ when opposite (sp_eq_lit ibuf po 11 "env.package") -> 0
+    | _ -> (
+      let (base, size) := ct_owner_package ibuf c owner;
+      match size with
+        | 0 -> 0
+        | _ -> (
+          let skip := match sp_starts_lit ibuf base size "env.deps." with
+            | true  -> 9
+            | false -> 4;
+          let _ := store_word c ir (base + skip);
+          store_word c (ir + 4) (size - skip)
+        )
+    )
+
+// Before resolution the path offset is live. ex_add_whole_import emits
+// exactly "let ", the path and LF. A grouped import always takes more.
+let ct_whole_import : bytes -> bytes -> u32 -> bool :=
+  | ibuf c ir -> (
+    let po := load_word c (ir + 8);
+    load_word c (ir + 20) = load_word ibuf (po - 4) + 5
+  )
 
 let ct_package_path : bytes -> u32 -> u32 -> bool :=
   | ibuf po pn -> match pn with
@@ -68,6 +99,7 @@ let ct_leaf_matches : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
     | 0 -> true
     | 1 -> false
     | _ when opposite (left = 1 + load_word c (ir + 4)) -> false
+    | _ when ct_whole_import ibuf c ir -> false
     | _ when get (ibuf, at) = 46 ->
       sp_eq ibuf (at + 1) ibuf (load_word c ir) (left - 1)
     | _                          -> false

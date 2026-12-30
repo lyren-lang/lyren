@@ -140,7 +140,9 @@ The splitter keeps the parsed interface tables. It [resolves each import](../cod
 once per table and reuses the result for reachability, ordering and cycle
 checks. A closed module uses its own package for `env.package`. Only the
 open module takes its package from the unit header, as in the
-[module rules](../elaborate/modules.md).
+[module rules](../elaborate/modules.md). A bare `let env.package` binds the
+last segment of the package path. Only a grouped import can extend its
+path with the selected name.
 
 While selecting declarations
 it records each newly occupied hash key in the unused prefix buffer. Once
