@@ -71,10 +71,13 @@ BUILD=$(mktemp -d)
 DIR=$(mktemp -d)
 bash .x/first_stage.sh "$BUILD"
 ln -s "$BUILD"/{bind,link,lower} .
-bash .x/join.sh tests/compiler/runner.lyr | ./bind | ./link > "$BUILD/replay"
+bash .x/join.sh --used tests/compiler/runner.lyr | ./bind | ./link > "$BUILD/replay"
 chmod 700 "$BUILD/replay"
 "$BUILD/replay" "$LOWER0" "$DIR" --only "0 65" 4
 ```
+
+The runner and the reuse probe use `--used` to stay within the first binder's
+instruction limit. It keeps the host bindings that the native linker needs.
 
 For the runner, the binder emits [LRP7](../../../lyren/build/native/README.md#folders-links-and-facts-about-files)
 with 33 little-endian import indices and the B0 image. Finding programs uses

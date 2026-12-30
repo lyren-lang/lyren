@@ -27,7 +27,7 @@ To run the suites and to keep the programs in `$dir/suite-90` and `$dir/suite-91
 
 ```bash
 bash .x/first_stage.sh . && dir=$(mktemp -d)
-bash .x/join.sh tests/compiler/runner.lyr | ./bind | ./link > replay
+bash .x/join.sh --used tests/compiler/runner.lyr | ./bind | ./link > replay
 chmod 700 replay
 ./replay lyren/bootstrap/b0/native/linux0.static "$dir" --only "90 91" "$(nproc)"
 ```
