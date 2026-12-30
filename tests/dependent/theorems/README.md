@@ -32,6 +32,7 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [handshake.lyr](handshake.lyr) | sets.lyr | The degrees of a graph add up to twice its edges, so an even number of vertices have an odd degree (handshake lemma). The lists of neighbours thus have twice as many entries as there are edges, and Christofides' tour can pair the vertices of odd degree in a spanning tree. No graph has 5 vertices with 3 neighbours each |
 | [bipartite.lyr](bipartite.lyr) | handshake.lyr | Along a walk a colouring with two colours changes at each step, so a graph with a closed walk of odd length has none, and a triangle has none. Two walks of the same parity from one vertex to the ends of an edge rule out each colouring. So with a walk from one vertex to each other one, as breadth-first search finds them, the parities of the walks colour the graph if any colouring does |
 | [cut_rank.lyr](cut_rank.lyr) | handshake.lyr | An integral matrix that agrees with the identity matrix modulo two sends only zero to zero, so its rank is its order. So an integral approximation of a tensor that differs from it by an error in 2 Z keeps the rank of each identity block across a cut (Theorem 2.1 of arithmetic tensor geometry without the norm error). A wire of d values and an index shared by the corners of a triangle keep rank d across each cut |
+| [eulerian.lyr](eulerian.lyr) | bipartite.lyr | A walk along each edge of a graph once leaves an even degree at each vertex but its ends, and an odd one at each end if the ends differ. So the graph has no or two vertices of odd degree (Euler). A postman, a snow plough or a pen plotter that would go along each line once needs such a graph. The complete graph on four vertices has none, and the triangle has such a walk |
 | [regex.lyr](regex.lyr) | sets.lyr, sequence.lyr | The matcher of Brzozowski takes the derivatives of a regular expression by the characters of a word in turn, and says yes exactly for the words of the expression. It reads each character once and does not go back, as a lexer does. It accepts abab for (ab)* and refuses aba by computing alone |
 | [automata.lyr](automata.lyr) | pigeonhole.lyr, sequence.lyr | A finite automaton with n states that accepts a word of at least n characters passes one state twice within the first n of them. So the word splits into a, b and c, where b has a character and a and b have at most n of them together, and the automaton accepts a, any number of copies of b and then c (pumping lemma). The next file shares this |
 | [brackets.lyr](brackets.lyr) | automata.lyr | No finite automaton accepts each word of n opening brackets followed by n closing ones and only words with as many of both, so none accepts exactly the words of n of each. So regular expressions cannot check how brackets, tags or blocks nest, and a parser for them needs a stack |
@@ -259,6 +260,15 @@ fails, the log shows the first line of the reply of the checker below its name.
   paper nor its lower bound per copy: these need real numbers and the asymptotic
   spectrum of tensors. The Lean statements of OpenAI do not cover the general tensor
   bounds either. No counterpart in Mathlib was found.
+- **Walks along each edge.** eulerian.lyr has the walks of sets.lyr, a vertex for each
+  step. `uses p l x v` counts the steps between x and v in either direction, and
+  `eulerian` asks that this is 1 for each edge and 0 for each other pair below n, as
+  `SimpleGraph.Walk.IsEulerian` asks that each edge occurs once. The theorems need no
+  `simple r`: `uses` does not depend on the order of x and v and counts a step from x
+  to x twice, so `eulerian` makes the edges go both ways and rules out loops. The
+  theorems follow `IsEulerian.even_degree_iff` and `IsEulerian.card_odd_degree` of
+  Mathlib. The converse, that a connected graph with no or two vertices of odd degree
+  has such a walk, is not here, and Mathlib lists it as a TODO.
 - **Regular expressions.** regex.lyr has numbers as characters, where Mathlib allows
   each type with a decidable equality. A word of the star may have empty parts, as in
   `Language.kstar`, and `chunks` drops them. The file does not show that an expression
