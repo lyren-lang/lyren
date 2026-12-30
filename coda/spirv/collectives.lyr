@@ -55,9 +55,72 @@ let {pub} scalable : bytes -> u32 -> bool :=
 
 let {pub} rows : bytes -> u32 -> u32 :=
   | b op -> match op with
-    | _ when schedule.compact b -> short_row b
-    | 2 when 1 < per_lane b     -> scan b
-    | _                         -> scalar b op
+    | _ when schedule.lanes_per_row b = 1 -> short_row b
+    | _ when schedule.lanes_per_row b = 4 -> packed_scan b
+    | 2 when 1 < per_lane b               -> scan b
+    | _                                   -> scalar b op
+
+// Four adjacent lanes split one row. Only the last lane handles the
+// remaining words. Publish all four totals before guarding any stores.
+let packed_scan : bytes -> u32 :=
+  | b -> (
+    let n      := plan.a     b;
+    let rows   := plan.b_dim b;
+    let size   := n / 4;
+    let i      := lane b;
+    let j      := common b i (lit b 3);
+    let base   := multiply b index (lit b size);
+    let offset := match n % 4 with
+      | 0 -> base
+      | r -> add b base (multiply b (right b index (lit b 2)) (lit b r));
+    let (first, valid) := match rows % 16 with
+      | 0 -> (offset, 0)
+      | _ -> (
+        let live := less b index (lit b (4 * rows));
+        (select b live offset zero, live)
+      );
+    let (_, label) := packed_block b first i j valid zero 0 size;
+    match label with
+      | 0 -> 0
+      | _ -> merge b label
+  )
+
+let packed_block : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32
+    -> (u32, u32) :=
+  | b first i j valid sum k end -> match k with
+    | _ when k = end -> (
+      let _ := share b left_tile i sum;
+      let _ := synchronize b;
+      // The lane number minus its low two bits starts the same row.
+      // Read only the three earlier totals that can affect a prefix.
+      let base   := sub b i j;
+      let x      := shared b left_tile base;
+      let y      := shared b left_tile (add b base (lit b 1));
+      let z      := shared b left_tile (add b base (lit b 2));
+      let a      := select b (at_least b j (lit b 1)) x zero;
+      let c      := select b (at_least b j (lit b 2)) y zero;
+      let last   := equal b j (lit b 3);
+      let d      := select b last z zero;
+      let before := add b (add b a c) d;
+      let label  := match valid with
+        | 0 -> 0
+        | _ -> guard b valid;
+      let _ := match plan.a b % 4 with
+        | 0 -> 0
+        | r -> (
+          let active := guard b last;
+          let _      := fold b first (add b before sum) end (end + r);
+          merge b active
+        );
+      (before, label)
+    )
+    | _ -> (
+      let pos  := add b first (lit b k);
+      let next := add b sum (read_at b 0 pos);
+      let (before, label) := packed_block b first i j valid next (k + 1) end;
+      let _ := store_at b 1 pos (add b before next);
+      (before, label)
+    )
 
 // The guard encloses the entire row. No lane needs a peer or
 // reaches a barrier. The last group may have fewer than 64 rows.

@@ -138,7 +138,10 @@ static int compare_rows(char **paths, enum operation op) {
   }
   uint32_t *h = header[0], rows = h[2], words = h[8];
   uint32_t results = sum ? rows : words;
-  int compact = !tuned && header[1][1] == rows && header[1][2] == 1;
+  int compact = !tuned && header[1][2] == 1 &&
+                (header[1][1] == rows ||
+                 (!sum && rows >= 512 && header[1][1] == 4 * rows &&
+                  words >= 25 * rows && words <= 64 * rows));
   if (memcmp(h, tuned ? "LGA1" : "LGP2", 4) || memcmp(h, header[1], 4) ||
       memcmp(h + 3, header[1] + 3, 13 * 4) ||
       !rows || rows > 65535 || !row_grid(h, rows, sum) ||

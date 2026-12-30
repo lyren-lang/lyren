@@ -36,7 +36,7 @@ export using 1..96 printable non-space ASCII characters excluding comma.
 | `sum n r 1 name` | addition | r × n | r | [64 × r or r × 1](#short-rows) |
 | `subgroup n r 1 name` | i32 addition | r × n | r | 64 × r |
 | `tune n r 1 name` | i32 addition | r × n | r | 64 × r |
-| `scan n r 1 name` | addition | r × n | r × n | [64 × r](#wide-integer-scans), [r × 1](#short-rows) or [256/r × r](#four-scan-groups) |
+| `scan n r 1 name` | addition | r × n | r × n | [64 × r](#wide-integer-scans), [r × 1 or 4r × 1](#short-rows) or [256/r × r](#four-scan-groups) |
 | `matmul m k n name` | multiplication | m × k, k × n | m × n | [by schedule](#matrix-schedules) |
 | `vector n 1 1 name` | point expression | n per argument | n | ⌈n/4⌉ × 1 |
 | `auto n 1 1 name` | word loop | see below | n or 1 | ⌈n/4⌉ or 64 × 1 |
@@ -127,54 +127,18 @@ A scan stores every prefix. A sum stores the last total at x. For
 25–128 words, a sum loops over eight words at a time and finishes with
 zero to seven more terms. The loop enters from the active arm of the
 row guard. Shorter rows expand fully. Neither path needs shared storage.
-Other row sums and scans keep 64 × r
-except for [split scans](#four-scan-groups). This includes standalone
-shaders, tuned bundles, subgroups and native floats.
 
-Build [rows.c](../../tests/compiler/coda/spirv/rows.c) as in
-[the scan comparison](#wide-integer-scans). Set `before` to a trusted
-compiler at `459e61e90904`. Only the launch dimensions may differ.
+For integer `DP` scans of 25–64 words with at least 512 rows, launch
+4r × 1. Each group holds up to 16 rows. Four adjacent lanes handle one
+row, each scanning ⌊n/4⌋ consecutive words. After one barrier, each
+lane adds the totals of earlier lanes in its own four to every local
+prefix. The fourth lane continues over the remaining n mod 4 words.
+In a partial group, inactive lanes read from the beginning of the
+buffer and reach the barrier. They skip every store.
 
-```bash
-for op in sum scan; do
-  flags=()
-  if [[ $op == sum ]]; then flags=(--sum); fi
-  for dims in '16 64' '16 65' '8 8191' '16 65535' '17 61680' '24 1025' \
-      '32 32768' '65 512' '65 16131' '127 8256' '128 8192'; do
-    [[ $op == scan && ${dims% *} -gt 24 ]] && continue
-    { echo "DP $op $dims 1 sum"; cat "$D/ops.cw"; } > "$D/short.in"
-    "$before" < "$D/short.in" > "$D/old.rows"
-    "$D/compile_spirv" < "$D/short.in" > "$D/new.rows"
-    "$D/rows" "${flags[@]}" "$D/old.rows" "$D/new.rows"
-  done
-done
-```
-
-Medians in µs of 32 alternating pairs including transfers and completion
-on an M2 Max via MoltenVK and on SwiftShader, respectively. At 16 × 65,535
-sums went from 973 to 666.5 and 173,440 to 564. Scans went from 1,299.5
-to 1,191 and 174,390.5 to 841. At 17 × 61,680 sums went from 962.5 to
-670.5 and 164,151.5 to 517.5. Small jobs can lose. At 18 × 512 the
-M2 Max sum took 530 and 531.5.
-
-With `8595f21b5b` as the control, 32 × 32,768 took 706 to 563 µs
-on M2 Max and 87,561 to 480.5 µs on SwiftShader. The M2 Max favored
-the loop in only 16 of 32 pairs, but the medians for both
-[launch positions](../../lyren/std/shader/teams.md#check-the-effect-of-launch-order)
-improved. At 63 × 16,384 the M2 Max median rose from 653.5 to
-694.5 µs. Reversing the initial order gave 763 to 715 µs.
-
-Compared with `c63e3ca416`, 65 × 512 sums took 218 to 207.5 µs on
-M2 Max and 1,563.5 to 82 µs on SwiftShader. At 65 × 16,131 the medians
-were 621.5 to 579.5 µs and 45,090.5 to 424 µs. At 127 × 8,256 the
-M2 Max took 594.5 to 689.5 µs. The first and second launch medians
-each improved slightly. Reversing both shape and initial launch order
-gave 631.5 to 593 µs there, but 582.5 to 596 µs at 128 × 8,192.
-
-Comparing scans against `39894722a1`, 17 × 61,680 took 1,350.5 to
-1,248 µs on M2 Max and 173,850 to 949 µs on SwiftShader. At 24 × 1,025
-the medians were 241 to 230.5 µs and 3,060.5 to 85.5 µs. Some gains
-were small or absent. At 23 × 8,192 the M2 Max took 328 to 331.5 µs.
+Other sums and scans keep 64 × r except for [split scans](#four-scan-groups).
+Standalone shaders, tuned bundles, subgroups and native floats keep
+their original grid. See the [short row replay](rows.md) for comparisons.
 
 ### Row schedules
 

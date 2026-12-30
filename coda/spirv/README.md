@@ -354,7 +354,9 @@ For [one lane per row](teams.md#short-rows), use `team sum n r` or
 expects 1,024 lanes in a single dispatch row, 17,408 input words and
 a prefix for each word. The [reader](../../tests/compiler/coda/graph/verify.lyr)
 takes both counts from the answer independently of the request and shader.
-Other team cases take a single selector byte. Trailing text fails the case.
+For four lanes per scan row, `team scan4 n r` expects 4r lanes in one
+dispatch row and the same scalar prefix formula. Other team cases take
+a single selector byte. Trailing text fails the case.
 
 The 257 × 33 × 259 [dense product](teams.md#dense-integer-products)
 runs the last two rows of workgroups to stay within the model's budget.

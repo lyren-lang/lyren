@@ -1,0 +1,74 @@
+# Replay short rows
+
+Compare the [short row schedules](teams.md#short-rows) using two
+trusted compilers and one device. The first dispatch supplies the
+logical row count. Put the group-per-row schedule first.
+
+Build [rows.c](../../tests/compiler/coda/spirv/rows.c) as in
+[the scan comparison](teams.md#wide-integer-scans). Set `before` to a trusted
+compiler at `459e61e90904`. Only the launch dimensions may differ.
+
+```bash
+for op in sum scan; do
+  flags=()
+  if [[ $op == sum ]]; then flags=(--sum); fi
+  for dims in '16 64' '16 65' '8 8191' '16 65535' '17 61680' '24 1025' \
+      '32 32768' '65 512' '65 16131' '127 8256' '128 8192'; do
+    [[ $op == scan && ${dims% *} -gt 24 ]] && continue
+    { echo "DP $op $dims 1 sum"; cat "$D/ops.cw"; } > "$D/short.in"
+    "$before" < "$D/short.in" > "$D/old.rows"
+    "$D/compile_spirv" < "$D/short.in" > "$D/new.rows"
+    "$D/rows" "${flags[@]}" "$D/old.rows" "$D/new.rows"
+  done
+done
+```
+
+Medians in µs of 32 alternating pairs including transfers and completion
+on an M2 Max via MoltenVK and on SwiftShader, respectively. At 16 × 65,535
+sums went from 973 to 666.5 and 173,440 to 564. Scans went from 1,299.5
+to 1,191 and 174,390.5 to 841. At 17 × 61,680 sums went from 962.5 to
+670.5 and 164,151.5 to 517.5. Small jobs can lose. At 18 × 512 the
+M2 Max sum took 530 and 531.5.
+
+With `8595f21b5b` as the control, 32 × 32,768 took 706 to 563 µs
+on M2 Max and 87,561 to 480.5 µs on SwiftShader. The M2 Max favored
+the loop in only 16 of 32 pairs, but the medians for both
+[launch positions](../../lyren/std/shader/teams.md#check-the-effect-of-launch-order)
+improved. At 63 × 16,384 the M2 Max median rose from 653.5 to
+694.5 µs. Reversing the initial order gave 763 to 715 µs.
+
+Compared with `c63e3ca416`, 65 × 512 sums took 218 to 207.5 µs on
+M2 Max and 1,563.5 to 82 µs on SwiftShader. At 65 × 16,131 the medians
+were 621.5 to 579.5 µs and 45,090.5 to 424 µs. At 127 × 8,256 the
+M2 Max took 594.5 to 689.5 µs. The first and second launch medians
+each improved slightly. Reversing both shape and initial launch order
+gave 631.5 to 593 µs there, but 582.5 to 596 µs at 128 × 8,192.
+
+Comparing scans against `39894722a1`, 17 × 61,680 took 1,350.5 to
+1,248 µs on M2 Max and 173,850 to 949 µs on SwiftShader. At 24 × 1,025
+the medians were 241 to 230.5 µs and 3,060.5 to 85.5 µs. Some gains
+were small or absent. At 23 × 8,192 the M2 Max took 328 to 331.5 µs.
+
+## Four lanes per row
+
+Repeat the scan comparison with `before` built at `3033becd40`.
+Use these shapes to cover the lower and upper limits, all four
+remainders, partial groups and unchanged neighboring grids.
+
+```bash
+for dims in '24 512' '25 511' '25 512' '26 513' '31 33825' '32 32768' \
+    '47 22310' '63 16644' '64 513' '64 16384' '65 512'; do
+  { echo "DP scan $dims 1 sum"; cat "$D/ops.cw"; } > "$D/scan.in"
+  "$before" < "$D/scan.in" > "$D/old.rows"
+  "$D/compile_spirv" < "$D/scan.in" > "$D/new.rows"
+  "$D/rows" "$D/old.rows" "$D/new.rows"
+done
+```
+
+At 32 × 32,768 the M2 Max median fell from 1,137 to 978.5 µs and
+SwiftShader from 94,004 to 6,171 µs. At 63 × 16,644 M2 Max went
+from 1,020 to 1,046 µs and SwiftShader from 49,716.5 to 3,639 µs.
+Reversing both the shape order and the first shader to launch
+gave 1,132.5 to 986 µs and 1,089.5 to 1,105.5 µs respectively
+for those two shapes on M2 Max. Each measurement includes transfers
+and completion. The replay checks every prefix against the CPU.
