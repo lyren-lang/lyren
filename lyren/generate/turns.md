@@ -145,7 +145,11 @@ with the children block as frame.
   For [fallible work](../.x/tests/evaluation/units/cleanup_failures.lyr)
   a successful race leaves the winner in its slot during a first pass over
   the losers. Only the first cleanup failure can replace that success.
-  The two words at `machine_cleanup` hold the decision and scalar payload.
+  The two words at `machine_cleanup` hold the decision and one payload word.
+  When [an owned error](../.x/tests/evaluation/units/cleanup_payloads.lyr)
+  moves there, `restore_work` returns a success tag for the child's cleanup
+  result. Its unwind action then sees unit. Later errors keep their failure
+  tags and the losing frames destroy their own payloads.
   For a task that fails during a [cleanup turn](../.x/tests/evaluation/units/cleanup_turns.lyr),
   the queue holds the reason and payload in a block until the work ends.
   The following turn skips polling that failed queue. [tasks.lyr](tasks.lyr)

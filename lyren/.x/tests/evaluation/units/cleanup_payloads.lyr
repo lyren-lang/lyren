@@ -1,0 +1,572 @@
+// RUN.UNIT - chapters 26, 28 and 29. An owned cleanup failure goes
+// to the caller once or drops once in the losing frame.
+
+// A cancelled child transfers its error to the race.
+let promote_box := (
+  id := "RUN.UNIT.718",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let lose : box u32 -> u32 / async, log, fail (box u32) :=
+      | b ->
+        let _ := with defer
+          log "cleanup"
+          fail b
+        give_turn ()
+        u32 1
+
+    let main :=
+      | () -> with attempt
+        let b := box (u32 3)
+        (race (future (lose b), future (u32 4))).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "err (inl (box 3))",
+    drops := ("end",),
+    destroys := ("box",),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// A cancellation inside cleanup also transfers the box.
+let during_work := (
+  id := "RUN.UNIT.719",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let lose : box u32 -> u32 / async, log, fail (box u32) :=
+      | b ->
+        let _ := with defer
+          log "cleanup"
+          give_turn ()
+          fail b
+        give_turn ()
+        u32 1
+
+    let main :=
+      | () -> with attempt
+        let b := box (u32 3)
+        (
+          race (
+            future (lose b),
+            future (
+              give_turn ();
+              u32 4
+            )
+          )
+        ).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "err (inl (box 3))",
+    drops := ("end",),
+    destroys := ("box",),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// The attempt can open the box after the cancelled frame is gone.
+let take_payload := (
+  id := "RUN.UNIT.720",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let lose : box u32 -> u32 / async, log, fail (box u32) :=
+      | b ->
+        let _ := with defer
+          log "cleanup"
+          fail b
+        give_turn ()
+        u32 1
+
+    let main :=
+      | () ->
+        let b := box (u32 3)
+        let a := with attempt
+          (race (future (lose b), future (u32 4))).await
+        match a with
+          | ok n        -> n
+          | err (box x) -> x
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "3",
+    drops := ("main",),
+    destroys := ("box",),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// A discarded error ends at the attempt.
+let discard_payload := (
+  id := "RUN.UNIT.721",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let lose : box u32 -> u32 / async, log, fail (box u32) :=
+      | b ->
+        let _ := with defer
+          log "cleanup"
+          fail b
+        give_turn ()
+        u32 1
+
+    let main :=
+      | () ->
+        let _ := with attempt
+          let b := box (u32 3)
+          (race (future (lose b), future (u32 4))).await
+        log "caught"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("cleanup", "caught"),
+    drops := ("main",),
+    destroys := ("box",),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// The failure of the other child already owns the exit.
+let original_box := (
+  id := "RUN.UNIT.722",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let lose : box u32 -> u32 / async, log, fail (box u32) :=
+      | b ->
+        let _ := with defer
+          log "cleanup"
+          give_turn ()
+          fail b
+        give_turn ()
+        u32 1
+
+    let main :=
+      | () -> with attempt
+        let b := box (u32 3)
+        (
+          race (
+            future (lose b),
+            future (
+              give_turn ();
+              fail (box (u32 7));
+              u32 4
+            )
+          )
+        ).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "err (inl (box 7))",
+    drops := ("lose", "end"),
+    destroys := ("box", "box"),
+    native := pass,
+    heap := "2",
+  ),
+)
+
+// A second failure drops in its own child.
+let two_claims := (
+  id := "RUN.UNIT.723",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let lose : box u32 -> u32 / async, log, fail (box u32) :=
+      | b ->
+        let _ := with defer
+          log "cleanup"
+          fail b
+        give_turn ()
+        u32 1
+
+    let main :=
+      | () -> with attempt
+        let b := box (u32 3)
+        let c := box (u32 6)
+        (race (future (lose b), future (lose c), future (u32 4))).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "err (inl (box 3))",
+    drops := ("lose", "end"),
+    destroys := ("box", "box"),
+    native := pass,
+    heap := "2",
+  ),
+)
+
+// Both saved results drop. Only the error survives the race.
+let two_results := (
+  id := "RUN.UNIT.724",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let lose : box u32 -> box u32 / async, log, alloc, fail oom, fail (box u32) :=
+      | b ->
+        let _ := with defer
+          log "cleanup"
+          give_turn ()
+          fail b
+        give_turn ()
+        box (u32 8)
+
+    let main :=
+      | () -> with attempt
+        let b := box (u32 3)
+        (
+          race (
+            future (lose b),
+            future (
+              give_turn ();
+              box (u32 4)
+            )
+          )
+        ).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "err (inl (box 3))",
+    drops := ("lose", "main", "end"),
+    destroys := ("box", "box", "box"),
+    native := pass,
+    heap := "3",
+  ),
+)
+
+// A losing task leaves its error with the parent.
+let submitted := (
+  id := "RUN.UNIT.725",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let lose : box u32 -> u32 / async, log, fail (box u32) :=
+      | b ->
+        let _ := with defer
+          log "cleanup"
+          give_turn ()
+          fail b
+        give_turn ()
+        u32 1
+
+    let main :=
+      | () -> with attempt
+        let b := box (u32 3)
+        with scope
+          let t := spawn (future (lose b))
+          let u := spawn (
+            future (
+              give_turn ();
+              u32 4
+            )
+          )
+          (race (t, u)).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "err (inl (box 3))",
+    drops := ("end",),
+    destroys := ("box",),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// A local future wins before the task's work fails.
+let mixed := (
+  id := "RUN.UNIT.726",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let lose : box u32 -> u32 / async, log, fail (box u32) :=
+      | b ->
+        let _ := with defer
+          log "cleanup"
+          fail b
+        give_turn ()
+        u32 1
+
+    let main :=
+      | () -> with attempt
+        let b := box (u32 3)
+        with scope
+          let t := spawn (future (lose b))
+          (
+            race (
+              future (
+                give_turn ();
+                u32 4
+              ),
+              t
+            )
+          ).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "err (inl (box 3))",
+    drops := ("end",),
+    destroys := ("box",),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// Ordinary failure on resuming a join also transfers the box.
+let joined := (
+  id := "RUN.UNIT.727",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let lose : box u32 -> u32 / async, log, fail (box u32) :=
+      | b ->
+        let _ := with defer
+          log "cleanup"
+          fail b
+        give_turn ()
+        u32 1
+
+    let main :=
+      | () -> with attempt
+        let b := box (u32 3)
+        (join (future (lose b), future (u32 4))).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "err (inl (box 3))",
+    drops := ("end",),
+    destroys := ("box",),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// A later scalar failure leaves the earlier box alone.
+let first_box := (
+  id := "RUN.UNIT.728",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let lose : box u32 -> u32 / async, log, fail bool, fail (box u32) :=
+      | b ->
+        let _ := with defer
+          log "outer"
+          fail false
+        let _ := with defer
+          log "cleanup"
+          fail b
+        give_turn ()
+        u32 1
+
+    let main :=
+      | () -> with attempt
+        let b := box (u32 3)
+        (race (future (lose b), future (u32 4))).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "err (inr (inl (box 3)))",
+    drops := ("end",),
+    destroys := ("box",),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// A later boxed failure drops under an earlier scalar failure.
+let second_box := (
+  id := "RUN.UNIT.729",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let lose : box u32 -> u32 / async, log, fail bool, fail (box u32) :=
+      | b ->
+        let _ := with defer
+          log "cleanup"
+          fail b
+        let _ := with defer
+          log "inner"
+          fail false
+        give_turn ()
+        u32 1
+
+    let main :=
+      | () -> with attempt
+        let b := box (u32 3)
+        (race (future (lose b), future (u32 4))).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "err (inl false)",
+    drops := ("lose",),
+    destroys := ("box",),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// The body already failed before the cleanup turned.
+let body_failed := (
+  id := "RUN.UNIT.730",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let lose : box u32 -> u32 / async, log, fail (box u32), fail bool :=
+      | b ->
+        let _ := with defer
+          log "cleanup"
+          give_turn ()
+          fail b
+        give_turn ()
+        fail false
+        u32 1
+
+    let main :=
+      | () -> with attempt
+        let b := box (u32 3)
+        lose b
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "err (inl false)",
+    drops := ("lose",),
+    destroys := ("box",),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// A task fails while the work has a box and the body has another.
+let sibling := (
+  id := "RUN.UNIT.731",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> with attempt
+        let b := box (u32 7)
+        let _ := with scope
+          let _ := spawn (
+            future (
+              fail false;
+              u32 5
+            )
+          )
+          let _ := with defer
+            log "cleanup"
+            give_turn ()
+            log "after"
+            fail b
+          box (u32 6)
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "err (inl false)",
+    drops := ("main", "main"),
+    destroys := ("box", "box"),
+    native := pass,
+    heap := "2",
+  ),
+)
+
+// The same task can fail before the body builds its box.
+let failed_before_work := (
+  id := "RUN.UNIT.732",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> with attempt
+        let b := box (u32 7)
+        let _ := with scope
+          let _ := spawn (
+            future (
+              fail false;
+              u32 5
+            )
+          )
+          let _ := with defer
+            log "cleanup"
+            give_turn ()
+            log "after"
+            fail b
+          give_turn ()
+          box (u32 6)
+        log "returned"
+        u32 1
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("cleanup", "after"),
+    drops := ("main",),
+    destroys := ("box",),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// The caller reads the text after both turns have ended.
+let owned_message := (
+  id := "RUN.UNIT.733",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let lose : string -> u32 / async, log, fail string :=
+      | b ->
+        let _ := with defer
+          log "cleanup"
+          give_turn ()
+          fail b
+        give_turn ()
+        u32 1
+
+    let main :=
+      | () ->
+        let b : string := "message ${u32 3}"
+        let a := with attempt
+          (
+            race (
+              future (lose b),
+              future (
+                give_turn ();
+                u32 4
+              )
+            )
+          ).await
+        match a with
+          | ok n  -> n
+          | err s -> (
+            log s;
+            u32 8
+          )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("cleanup", "message 3"),
+    native := pass,
+    heap := "0",
+  ),
+)
