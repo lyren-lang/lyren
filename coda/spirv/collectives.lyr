@@ -135,21 +135,25 @@ let scalar : bytes -> u32 -> u32 :=
     let x := match looped with
       | true  -> add b (h + 1) i
       | false -> i;
-    // Subgroup rows keep their declared width in both standalone
-    // and tuned shaders. A split tree may reduce just a few partials.
-    let aligned := match batch with
-      | 1 -> false
-      | _ when op = plan.subgroup -> plan.a b % (width * batch) = 0
-      | _                         -> false;
-    let valid := match true with
-      | _ when aligned  -> 0
-      | _ when sum_tail -> 0
-      | _ when peel     -> 0
-      | _               -> less b x n;
+    // A peeled loop reads complete batches. A subgroup sum keeps
+    // its declared width, even in a bundle. A split tree can instead
+    // reduce a shorter row of partials, so keep its live checks.
+    let masks := match true with
+      | _ when sum_tail  -> 0
+      | _ when peel      -> 0
+      | _ when batch = 1 -> 1
+      | _ when op = plan.subgroup -> (
+        let last := 1 + (plan.a b - 1) % (width * batch);
+        batch - last / width
+      )
+      | _                         -> batch;
+    let valid := match masks < batch with
+      | true  -> 0
+      | false -> less b x n;
     let at   := add b start x;
     let item := match counts with
       | true  -> descending b n x valid batch
-      | false -> stripe b op n start x at valid batch;
+      | false -> stripe b op n start x at valid batch masks;
     match op = plan.scan with
       | false -> (
         let initial := match looped with
@@ -258,18 +262,18 @@ let descending : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // A fold has just one row. Keep absolute indices in its expression.
 let folded : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b n i batch -> (
-    let rest := plan.a b % (width * batch);
-    let stop := lit b (plan.a b - rest);
-    let x    := add b stop i;
-    let init := stripe b offload.fold n zero x x (less b x n)
-      (1 + (rest - 1) / width);
+    let rest  := plan.a b % (width * batch);
+    let stop  := lit b (plan.a b - rest);
+    let x     := add b stop i;
+    let count := 1 + (rest - 1) / width;
+    let init  := stripe b offload.fold n zero x x (less b x n) count count;
     begin_with b stop uint init
   )
 
 // The expression can depend on the index or add a nonzero literal.
 // A padded input alone cannot suppress a missing contribution.
-let stripe : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b op n start x at valid left -> (
+let stripe : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b op n start x at valid left masks -> (
     let input := match valid with
       | 0 -> read_at b 0 at
       | _ -> padded b 0 at valid;
@@ -286,10 +290,10 @@ let stripe : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ -> (
         let next := add b x (lit b width);
         let pos  := add b start next;
-        let live := match valid with
-          | 0 -> 0
-          | _ -> less b next n;
-        add b item (stripe b op n start next pos live (left - 1))
+        let live := match masks < left - 1 with
+          | true  -> 0
+          | false -> less b next n;
+        add b item (stripe b op n start next pos live (left - 1) masks)
       )
   )
 

@@ -330,11 +330,14 @@ In the [split replay](../../lyren/std/shader/teams.md#split-wide-rows)
 at 349,525 × 3, M2 Max batching took 2,993 → 1,087.5 µs. Handling the
 tail first took 771 → 545 µs in another run. Splitting was faster still.
 
-For a subgroup sum with n ≥ 8,192 and n divisible by 512, each
-batch starts at a multiple of 512 below n. Lane i reads through
-i + 7 × 64 ≤ 511 within that batch. Omit the eight bounds comparisons
-and the two selects per load. Keep them for incomplete batches. A tree
-can run with an overridden width even when its default divides evenly.
+For a subgroup sum with n ≥ 8,192, find the length of the last batch
+as 1 + ((n − 1) mod 512). Every earlier batch is full. Each complete
+stripe of 64 words in that last batch can therefore skip its bounds
+comparison and both selects in every batch. At 8,257 words the last
+batch has 65 words. All lanes read the first stripe directly. Only lane
+zero may read the second stripe, and no lane may read the other six.
+At 8,192 words all eight stripes are complete. A tree can run with an
+overridden width, so its default length alone cannot justify these reads.
 
 Compare `DP subgroup` with `rows --sum` as for [short rows](#short-rows),
 using a compiler at `b9e4db814c` for the control. For the cached choice,
@@ -345,6 +348,13 @@ fell from 999 to 845 µs. At 16,384 × 64 the cached choice switched to
 the tree and rose from 398.5 to 406.5 µs. On M2 Max via MoltenVK the
 million-word subgroup median barely changed (1,688 to 1,686 µs).
 Both tuned bundles chose the same two-pass tree there.
+
+For the partial batches use `794547fcaf` as the control. At 1,048,575 × 1
+on SwiftShader the subgroup median fell from 1,069 to 949.5 µs and the
+cached median from 1,116 to 1,019 µs. Reversing the sweep gave 1,187.5
+to 1,103 µs and 997.5 to 887.5 µs. On M2 Max the subgroup median rose
+from 1,463 to 1,520.5 µs in the first sweep and fell from 1,708.5 to
+1,701 µs in reverse. Both tuned searches kept the split tree.
 
 ### Matrix schedules
 
