@@ -214,7 +214,7 @@ let perform : u32 -> u32 -> u32 -> u32 -> u32 -> service -> u32 :=
   | op data uri slot doc host -> (
     let (mode, fd) := render_input op data uri slot doc host;
     match mode with
-      // A completion or verified range reply already has its current ID.
+      // An outline, completion or verified range reply already has its current ID.
       | 28 -> fd
       // outline_input consumed the request byte, leaving the packet at data + 1.
       | 24 -> (
@@ -256,9 +256,60 @@ let render_input : u32 -> u32 -> u32 -> u32 -> u32 -> service -> (u32, u32) :=
       | _                            -> (op, io_fail "Invalid LSP host operation.\n")
   )
 
+// R, S and full T read only this tree. The symbol hierarchy flag is
+// fixed at initialization. A T packet with offsets asks for a range,
+// and token deltas have their own operation and result IDs.
+let document_query : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | server label request query image slot -> (
+    let n   := length query;
+    let cut := end_of_id (query + 4) n 0;
+    match request with
+      | 84 when cut < n -> run_outline server label request query image
+      | _ -> (
+        let id   := slice query 0 cut;
+        let head := cat (token_piece rpc_id) id (token_piece rpc_result);
+        let at   := slot + 64 + (request - 82) * 4;
+        match load_word (scratch 0) at with
+          | 0    -> (
+            let reply := run_outline server label request query image;
+            let _     := keep_outline slot at head reply;
+            reply
+          )
+          | body -> append head body
+      )
+  )
+
+let run_outline : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | server label request query image -> (
+    let fd   := outline_packet label request query image;
+    let tool := match request with
+      | 82 -> next_items_tool
+      | _  -> next_names_tool;
+    required (invoke_next server label tool fd)
+  )
+
+// A null response can follow a failed parse. Keep only the array or
+// token object after the exact prefix with the current JSON ID.
+let keep_outline : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | slot at head reply -> (
+    let cut := length head;
+    let n   := length reply;
+    match true with
+      | _ when n < cut + 1      -> 0
+      | _ when tree_of slot = 0 -> 0
+      | _ when equal_data (head + 4) (reply + 4) cut -> (
+        let body := slice reply cut n;
+        match first_byte body with
+          | 91  -> keep_cached at body
+          | 123 -> keep_cached at body
+          | _   -> 0
+      )
+      | _                                            -> 0
+  )
+
 // Operation 16 starts with a request byte. H asks lsp_hover (mode 19).
-// B, D, G, I, J, L, O, S, T, U, W and Z ask lsp_names (mode 23). The rest
-// ask lsp_syntax. C uses the completion list directly in mode 28.
+// B, D, G, I, J, L, O, U, W and Z ask lsp_names (mode 23). The rest
+// ask lsp_syntax. C, R, S and T already have their reply in mode 28.
 let query_mode : u32 -> u32 :=
   | request -> match request with
     | 66 -> 23
@@ -269,8 +320,6 @@ let query_mode : u32 -> u32 :=
     | 74 -> 23
     | 76 -> 23
     | 79 -> 23
-    | 83 -> 23
-    | 84 -> 23
     | 85 -> 23
     | 87 -> 23
     | 90 -> 23
