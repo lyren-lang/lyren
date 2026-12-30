@@ -71,49 +71,70 @@ let term_under : bytes -> u32 -> u32 -> u32 -> u32 :=
       value
     )
 
-// Zero tells unique_input that all named inputs in this run are distinct.
-// A pair (46) still needs its head to check the last component's label.
+// Keep one word across recursive calls. A second word reduces the depth
+// available to long clauses. Zero means distinct. An ordinary head means
+// search the prefix, including for the final label of a pair (46).
+// Even arena.wide fits in 22 bits. Above the repeated binder's address,
+// store the original input's one-based index in the high ten bits.
+// If the index does not fit, keep the ordinary head.
+let input_stride : u32 := 4194304
+
 let {super} input_head : bytes -> u32 -> u32 :=
   | b head -> match tag_of b head with
     | 12 -> scan_inputs b head 12
     | 11 when 0 < first b head -> scan_inputs b head 11
     | _                        -> head
 
-// On a duplicate or insufficient scratch, keep the ordinary left-to-right
-// checks so an earlier error still wins. No table survives this call.
+// Save the first conflict, but diagnose it only if checking reaches that
+// binder. Neither the table nor a reference into it survives this call.
 let scan_inputs : bytes -> u32 -> u32 -> u32 :=
   | b head kind -> match binder_count b head kind 0 with
     | n when n < 24 -> head
     | n -> (
       let width := 2 * n + 1;
       match arena.scratch_words b width with
-        | 0 -> head
-        | table when distinct_inputs b head n table width -> 0
-        | _                                               -> head
+        | 0     -> head
+        | table -> (
+          let (term, prior) := first_duplicate b head n table width;
+          pack_duplicate b head term prior
+        )
     )
 
-let distinct_inputs : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+let first_duplicate : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b term left table width -> match left with
-    | 0 -> true
+    | 0 -> (0, 0)
     | _ -> (
       let id    := first b term;
-      let fresh := match id with
-        | 0 -> true
+      let prior := match id with
+        | 0 -> 0
         | _ -> insert_input b table width (third b id % width) id;
-      match fresh with
-        | true  -> distinct_inputs b (third b term) (left - 1) table width
-        | false -> false
+      match prior with
+        | 0 -> first_duplicate b (third b term) (left - 1) table width
+        | _ -> (term, prior)
     )
 
 // There are more slots than inputs, so every probe can reach an empty slot.
-let insert_input : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+let insert_input : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b table width slot id -> (
     let at := table + 4 * slot;
     match load32 b at with
-      | 0 -> (let _ := arena.store32 b at id; true)
-      | old when same_name b old id -> false
+      | 0 -> (let _ := arena.store32 b at id; 0)
+      | old when same_name b old id -> old
       | _ -> insert_input b table width ((slot + 1) % width) id
   )
+
+let pack_duplicate : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b head term prior -> match term with
+    | 0 -> 0
+    | _ -> match input_index b head prior 1 with
+      | index when index < 1024 -> index * input_stride + term
+      | _                       -> head
+
+// Follow written inputs, including anonymous arrows, to the original name.
+let input_index : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b cell prior index -> match first b cell = prior with
+    | true  -> index
+    | false -> input_index b (third b cell) prior (index + 1)
 
 // Whether a term has no implicit input to stand below. A name with the stated type is
 // that value already, even if nothing in its result tells the inputs.
@@ -218,27 +239,27 @@ let bound_under : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     node b 12 0 key (second b local) body
   )
 
-// Return the name if fresh, zero for an arrow or a rejected label. Only
-// count the prefix after a spelling match and when this error wins.
-// Record 63 saves the index at 40 across declaration recovery.
+// Return the name if fresh, zero for an arrow or a rejected label.
 let {super} unique_input : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b head term id -> match id with
     | 0               -> 0
     | _ when head = 0 -> id
+    | _ when 0 < head / input_stride -> match head % input_stride = term with
+      | true  -> duplicate_input b id (head / input_stride)
+      | false -> id
     | _ -> match find_name b head term id with
       | 0 -> id
-      | _ when arena.failed b     -> 0
       | _ when tag_of b head = 46 -> reject_at b 33 id
-      | prior -> (
-        let _ := arena.store32 b 40 (input_index b head prior 1);
-        reject_at b 33 id
-      )
+      | prior -> duplicate_input b id (input_index b head (first b prior) 1)
 
-// Follow written inputs, including anonymous arrows, up to the matched cell.
-let input_index : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b cell prior index -> match cell = prior with
-    | true  -> index
-    | false -> input_index b (third b cell) prior (index + 1)
+// Record 63 saves the winning index at 40 across declaration recovery.
+let duplicate_input : bytes -> u32 -> u32 -> u32 :=
+  | b id index -> match arena.failed b with
+    | true  -> 0
+    | false -> (
+      let _ := arena.store32 b 40 index;
+      reject_at b 33 id
+    )
 
 // The next input as a local of the clause: a key of its own with the usage that the
 // signature states, and the type under the names of the clause.
