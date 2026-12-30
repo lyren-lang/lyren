@@ -16,14 +16,15 @@ for the fragment. It cannot prove soundness.
 ## Reproduce in Bash at the repository root
 
 Use a packed CLI with dependent export support. Set `lyr` to its path.
-The memory argument selects the generator. The reader takes one unit on stdin.
+The local [package](.config.lyr) selects Full. The memory argument selects
+the generator. The reader takes one unit on stdin.
 
 ```bash
 set -eu
 dir=.x/bench/replay
 mkdir -p .work
 u=$(mktemp -d .work/replay.XXXXXX)
-"$lyr" build --dialect full --memory 64 "$dir/check.lyr" --out "$u/check"
+"$lyr" build --memory 64 "$dir/check.lyr" --out "$u/check"
 
 expect() {
   local code=0
@@ -225,7 +226,8 @@ for f in "$dir/small.txt" "$u/large"; do
 done
 ```
 
-There were 546 lines, 473 excluding blank and comment-only lines.
+The original run used 546 lines, 473 excluding blank and comment-only lines.
+After Full formatting the same reader has 559 lines, 486 excluding those lines.
 One local run on Darwin arm64 took 0.27 s for 100 fresh processes on the
 small fixture and 0.47 s for the synthetic 15,537-node input. Peak resident
 sizes in individual runs were 1,622,016 and 2,129,920 bytes. These timings
