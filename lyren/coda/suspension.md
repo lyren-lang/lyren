@@ -140,7 +140,7 @@ loop and waits for the host if nothing is ready.
 
 ### Futures without a state
 
-Program mode refuses a wait for a time. In a program without a scope that awaits no `join`
+A [wait for a time](#waits-for-a-time) then only sleeps. In a program without a scope that awaits no `join`
 and no `race`, no task runs beside another one, and nothing can happen between a stop and the
 next poll. Such a program needs no state. [futures.lyr](futures.lyr) rewrites the tree and the types before the
 lowering, and [future_programs.txt](../../tests/compiler/coda/next/future_programs.txt)
@@ -260,6 +260,24 @@ Refused are a `spawn` outside of the text of a scope and one in a loop of the bo
 place would hold two tasks.
 [scope_programs.txt](../../tests/compiler/coda/next/scope_programs.txt) has the turns and
 the ways out.
+
+### Waits for a time
+
+A program for Linux or macOS waits for the times of [`pass_time`](../std/next/process.md) in
+[one place](clocks.lyr), between two polls of `main`:
+
+- The clock is read there once, so all tasks of a round see the same time. A task that waits
+  gives its turn until the reading reaches its deadline.
+- In each round it also lowers a word to that deadline. A `give_turn` and a child or a task
+  that is through set the word to 0. If it is larger behind the round, no task can go on, and
+  the program sleeps until then in `ppoll`, or `poll` on macOS.
+- A deadline counts from a reading of its own. Two equal spans that begin in the same round
+  can therefore end in different ones. The evaluator, whose clock is a number, has a tie there.
+- With no task beside it, the wait sleeps in its place.
+
+A time limit is a `race` of the work with such a wait.
+[time_programs.txt](../../tests/compiler/coda/next/time_programs.txt) compares both with the
+evaluator. A command with more than [these forms](command.md#timers) needs the generator.
 
 ## 4. Scopes and cancellation
 

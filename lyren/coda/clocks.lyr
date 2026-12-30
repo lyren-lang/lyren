@@ -1,0 +1,156 @@
+// Tasks that wait for a time in a program for a processor, see "Waits for a time" in
+// suspension.md. Main is polled in rounds. All tasks of a round see one reading of the
+// clock, which its beginning takes. A task that waits notes its deadline in each round.
+// If nothing else happened in one, no task can go on before the earliest of them, so the
+// program sleeps until then.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Words behind the buffer of err_rt.lyr: the earliest deadline of the round, which is 0
+// if something moved on, the reading of the clock, and what the system reads or writes.
+let clock_wake_at := 4112
+
+let clock_now_at  := 4120
+
+let clock_span_at := 4128
+
+let clock_find : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e f index -> match true with
+    | _ when opposite (is_native f)                 -> 0
+    | _ when opposite (index < declaration_count e) -> 0
+    | _ when clock_asked b e index -> store_word f st_clock_off 1
+    | _                            -> clock_find b e f (index + 1)
+
+let clock_asked : bytes -> bytes -> u32 -> bool :=
+  | b e index -> match request_head b e index with
+    | 0    -> false
+    | head -> match asked_operation (word_code b head) with
+      | op_pass_time -> true
+      | _            -> false
+
+let clock_word : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f place at -> emit_load64 e f (emit_const32 e f place at) at
+
+let clock_note : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f place value at -> emit_store64 e f (emit_const32 e f place at) value at
+
+// A task can go on in the next round, so nobody sleeps before that.
+let clock_moved : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> match load_word f st_clock_off with
+    | 0 -> 0
+    | _ -> clock_note e f clock_wake_at (emit_const64 e f 0 0 at) at
+
+// Wait for a span in nanoseconds. With no other task the program sleeps at once.
+let clock_pass : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f span at -> (
+    let stop := emit_binary e f op_add (clock_read e f at) span at;
+    match st_stops f with
+      | false -> clock_sleep e f stop at
+      | true  -> (
+        let ask  := ir_new_block e f 0 0 at;
+        let note := ir_new_block e f 0 0 at;
+        let wait := ir_new_block e f 0 0 at;
+        let look := ir_new_block e f 0 0 at;
+        let done := ir_new_block e f 0 0 at;
+        let _    := ir_end_jump f ask 0 0;
+        let _    := ir_enter_block f ask;
+        let wake := clock_word e f clock_wake_at at;
+        let _    := host_when e f (emit_binary e f op_lt_u stop wake at) note wait;
+        let _    := ir_enter_block f note;
+        let _    := clock_note e f clock_wake_at stop at;
+        let _    := ir_end_jump f wait 0 0;
+        let _    := ir_enter_block f wait;
+        let _    := turn_give_own e f look at;
+        let _    := eff_raise_error e f (load_word f st_cancel_off) 0 0 at;
+        let _    := ir_enter_block f look;
+        let now  := clock_word e f clock_now_at at;
+        let _    := host_when e f (emit_binary e f op_lt_u now stop at) ask done;
+        ir_enter_block f done
+      )
+  )
+
+// End a round of main and begin the next one.
+let clock_round : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> match load_word f st_clock_off with
+    | 0 -> 0
+    | _ -> (
+      let wake := clock_word e f clock_wake_at at;
+      let most := emit_const64 e f 4294967295 4294967295 at;
+      let _    := clock_note e f clock_wake_at most at;
+      clock_sleep e f wake at
+    )
+
+// Sleep until a time, read with a sign, and leave the last reading in its word.
+let clock_sleep : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f stop at -> (
+    let look := ir_new_block e f 0 0 at;
+    let wait := ir_new_block e f 0 0 at;
+    let done := ir_new_block e f 0 0 at;
+    let _    := ir_end_jump f look 0 0;
+    let _    := ir_enter_block f look;
+    let now  := clock_read e f at;
+    let _    := clock_note e f clock_now_at now at;
+    let _    := host_when e f (emit_binary e f op_lt_s now stop at) wait done;
+    let _    := ir_enter_block f wait;
+    let _    := clock_ask e f (emit_binary e f op_sub stop now at) at;
+    let _    := ir_end_jump f look 0 0;
+    ir_enter_block f done
+  )
+
+// The clock that never goes back, in nanoseconds. It is 1 on Linux and 6 on macOS.
+let clock_read : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> (
+    let clock := match native_on_mac f with
+      | true  -> 6
+      | false -> 1;
+    let vl      := ir_vlist_push e f (emit_const32 e f clock at) at;
+    let _       := ir_vlist_push e f (emit_const32 e f clock_span_at at) at;
+    let _       := ir_vlist_push e f (emit_const32 e f 16 at) at;
+    let _       := emit_rt_call_n e f native_clock vl 3 1 at;
+    let seconds := clock_word e f clock_span_at at;
+    let nanos   := clock_word e f (clock_span_at + 8) at;
+    let whole   := emit_binary e f op_mul seconds (clock_second e f at) at;
+    emit_binary e f op_add whole nanos at
+  )
+
+let clock_second : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> emit_const64 e f 1000000000 0 at
+
+// Ask the system to wait without a descriptor: ppoll of Linux takes a timespec, and poll
+// of macOS milliseconds. A signal can end that early.
+let clock_ask : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f span at -> (
+    let zero := emit_const32 e f 0 at;
+    let time := match native_on_mac f with
+      | true  -> clock_millis e f span at
+      | false -> (
+        let second := clock_second e f at;
+        let long   := emit_binary e f op_div_u span second at;
+        let rest   := emit_binary e f op_rem_u span second at;
+        let _      := clock_note e f clock_span_at long at;
+        let _      := clock_note e f (clock_span_at + 8) rest at;
+        emit_const32 e f clock_span_at at
+      );
+    let vl := ir_vlist_push e f zero at;
+    let _  := ir_vlist_push e f zero at;
+    let _  := ir_vlist_push e f zero at;
+    let _  := ir_vlist_push e f time at;
+    match native_on_mac f with
+      | true  -> emit_rt_call_n e f host_wait vl 4 1 at
+      | false -> (
+        let _ := ir_vlist_push e f zero at;
+        let _ := ir_vlist_push e f (emit_const32 e f 8 at) at;
+        emit_rt_call_n e f host_wait vl 6 1 at
+      )
+  )
+
+// Rounded up, and 10 days at most.
+let clock_millis : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f span at -> (
+    let whole := emit_binary e f op_div_u span  (emit_const64 e f 1000000   0 at) at;
+    let fits  := emit_binary e f op_lt_u  whole (emit_const64 e f 864000000 0 at) at;
+    let most  := emit_const32 e f 864000000 at;
+    let some  := host_either e f fits (emit_unary e f op_wrap whole at) most;
+    emit_binary e f op_add some (emit_const32 e f 1 at) at
+  )

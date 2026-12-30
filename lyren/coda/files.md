@@ -74,8 +74,8 @@ read again, 64 times at most.
 
 [native_figures.lyr](native_figures.lyr) reads `CLOCK_MONOTONIC`, and random bytes come from
 `/dev/urandom`, which is opened for each request for them, as in the generator's program. A
-request for more bytes than a vec can hold gives the error 12 and opens nothing. A task that
-[waits for a time](../std/next/process.md) still needs the generator.
+request for more bytes than a vec can hold gives the error 12 and opens nothing. Tasks can
+[wait for a time](suspension.md#waits-for-a-time).
 
 [native_files.lyr](native_files.lyr) has these calls, and the rest is that of a command. So
 no call of the system reads single bytes:
