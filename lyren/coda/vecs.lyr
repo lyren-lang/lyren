@@ -430,17 +430,18 @@ let lower_vec_append :
         | _ when opposite (ir_goes_on e f) -> (0, 0)
         | _ when opposite (pvc = 2)        -> (unsupported e missing_type_form at, 0)
         | _ when dr_type_owns e f elem at  -> (unsupported e missing_memory    at, 0)
-        | _ when stride = 0 -> lower_vec_append_zst e f vptr
-          (ir_vlist_at f (pvs + 1)) at
+        | _ when stride = 0 -> lower_vec_fit_zst e f vptr
+          (ir_vlist_at f (pvs + 1)) true at
         | _ when coda_count_values e elem at < 2 ->
           (unsupported e missing_type_form at, 0)
         | _ -> lower_vec_append_ir e f vptr (ir_vlist_at f pvs)
           (ir_vlist_at f (pvs + 1)) stride (coda_layout_align e elem at) at
     )
 
-// Items without a size need no request. Only their count can be too large.
-let lower_vec_append_zst : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | e f vptr count at -> (
+// Items without a size need no request. Only their count can be too large. An append
+// adds them to the length, and a reservation only raises the capacity.
+let lower_vec_fit_zst : bytes -> bytes -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
+  | e f vptr count adds at -> (
     let join_blk := ir_new_i32_block e f 1;
     let ref_blk  := ir_new_block e f 0 0 at;
     let fit_blk  := ir_new_block e f 0 0 at;
@@ -458,7 +459,9 @@ let lower_vec_append_zst : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
     let _        := emit_store32 e f cap_p (emit_const32 e f 4294967295 at) at;
     let _        := ir_end_jump f put_blk 0 0;
     let _        := ir_enter_block f put_blk;
-    let _        := emit_store32 e f len_p need at;
+    let _        := match adds with
+      | true  -> emit_store32 e f len_p need at
+      | false -> 0;
     let _        := coda_emit_tagged_jump e f 1 0 0 join_blk at;
     let _        := ir_enter_block f ref_blk;
     let _        := coda_emit_tagged_jump e f 0 0 0 join_blk at;
@@ -518,6 +521,55 @@ let lower_vec_copy_items :
     let whole := emit_binary e f op_mul count (emit_const32 e f stride at) at;
     let dst   := coda_elem_addr e f buf len stride at;
     emit_copy e f dst part whole at
+  )
+
+// Lower `reserve k xs : result () alloc_error`, the growth of an append that adds no
+// item yet.
+let lower_vec_reserve :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node count_arg at -> match second_vec b e count_arg at with
+    | no_vec -> (0, 0)
+    | vec_of (vec_arg, elem) -> (
+      let (count, vptr) := match node_detail b node = call_piped with
+        | true  -> (
+          let vp := lower_scalar b e f vec_arg at;
+          (lower_scalar b e f count_arg at, vp)
+        )
+        | false -> (
+          let n := lower_scalar b e f count_arg at;
+          (n, lower_scalar b e f vec_arg at)
+        );
+      let stride := heap_type_bytes e f elem at;
+      match true with
+        | _ when opposite (ir_goes_on e f) -> (0, 0)
+        | _ when stride = 0 -> lower_vec_fit_zst e f vptr count false at
+        | _ when coda_count_values e elem at < 2 ->
+          (unsupported e missing_type_form at, 0)
+        | _ -> lower_vec_reserve_ir e f vptr count stride
+          (coda_layout_align e elem at) at
+    )
+
+let lower_vec_reserve_ir :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f vptr count stride al at -> (
+    let join_blk := ir_new_i32_block e f 1;
+    let ref_blk  := ir_new_block e f 0 0 at;
+    let grow_blk := ir_new_block e f 0 0 at;
+    let done_blk := ir_new_block e f 0 0 at;
+    let len      := emit_load32 e f (heap_addr_at e f vptr 4 at) at;
+    let cap      := emit_load32 e f (heap_addr_at e f vptr 8 at) at;
+    let need     := emit_binary e f op_add  len  count at;
+    let free     := emit_binary e f op_sub  cap  len   at;
+    let full     := emit_binary e f op_lt_u free count at;
+    let _        := ir_end_test e f full grow_blk 0 0 done_blk 0 0;
+    let _        := ir_enter_block f grow_blk;
+    let _        := lower_vec_append_grow e f ref_blk vptr len cap need stride al at;
+    let _        := ir_end_jump f done_blk 0 0;
+    let _        := ir_enter_block f done_blk;
+    let _        := coda_emit_tagged_jump e f 1 0 0 join_blk at;
+    let _        := ir_enter_block f ref_blk;
+    let _        := coda_emit_tagged_jump e f 0 0 0 join_blk at;
+    coda_finish_join e f join_blk 1 at
   )
 
 // Lower general `len xs` (word_len = 90) for arrays, slices, vecs, and texts.
