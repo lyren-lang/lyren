@@ -18,7 +18,7 @@ Build them with the `lyr` of a [boot](../../lyren/build/README.md#run-lyr):
 lyr=$(cat .work/boot-path) p=.work/profile
 mkdir -p "$p"
 for tool in named functions compare; do
-  "$lyr" build --dialect full .x/profile/$tool.lyr --out "$p/$tool"
+  "$lyr" build .x/profile/$tool.lyr --out "$p/$tool"
 done
 ```
 

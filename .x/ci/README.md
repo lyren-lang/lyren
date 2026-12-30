@@ -15,7 +15,7 @@ here the tests of the command line:
 
 ```bash
 ./x boot
-"$(cat .work/boot-path)" exec --dialect full --native .x/ci/program.lyr -- cli
+"$(cat .work/boot-path)" exec --native .x/ci/program.lyr -- cli
 ```
 
 ## Keep a run short
@@ -183,7 +183,7 @@ pull requests and of main, which takes about a minute. It needs a `gh` that is s
 
 ```bash
 lyr=$(cat .work/boot-path) logs=$(mktemp -d .work/ci.XXXXXXXX)
-"$lyr" exec --dialect full --native .x/ci/fetch.lyr -- "$logs" 50
+"$lyr" exec --native .x/ci/fetch.lyr -- "$logs" 50
 "$lyr" ci --learn "$logs"/*.log
 ```
 
