@@ -5,9 +5,21 @@ let env.s0.mem.(alloc, bytes, get, put, size)
 // Suite 75 keeps each library and entry beside the stress tests that read it.
 let main : u32 -> u32 :=
   | _ -> (
-    let _      := select_output 2;
-    let _      := require (argc 0 = 3) "usage: coda-next LOWER0 DIR";
-    let dir    := append_bytes (path_arg 2) "/";
+    let _   := select_output 2;
+    let _   := require (has_arguments 0) "usage: coda-next LOWER0 DIR";
+    let dir := append_bytes (path_arg 2) "/";
+    match is_lane 0 with
+      | false -> prepare_programs dir
+      | true  -> (
+        let (lane, count) := current_lane 0;
+        let _ := require (lane  = 0) "unknown entry lane";
+        let _ := require (count = 1) "expected one entry lane";
+        stress_programs dir
+      )
+  )
+
+let prepare_programs : bytes -> u32 :=
+  | dir -> (
     let _      := in_child dir "tools" built;
     let loans  := lower_stream_loans dir;
     let tables := [
@@ -20,6 +32,34 @@ let main : u32 -> u32 :=
     ];
     let progs := walk_tables dir "prog-" lowered_program tables loans;
     let _     := report progs " next-dialect programs verified and matched evaluator\n";
+    compare_programs dir
+  )
+
+// Both groups read the saved modules. Copy them once, before either group
+// reuses the scratch files. Wait for both even when one comparison fails.
+let compare_programs : bytes -> u32 :=
+  | dir -> (
+    let own     := append_bytes (slice dir 0 (size dir - 1)) "-entries";
+    let entries := start_lane dir own 0 1;
+    let tables  := host_fork 0;
+    let _       := match tables with
+      | 0 -> (
+        let _ := run_tables dir;
+        process_exit 0
+      )
+      | _ -> 0;
+    let result := wait_process tables;
+    let _      := end_lane own entries;
+    match result with
+      | failed n   -> unexpected "tables" " errno "  n
+      | signaled n -> unexpected "tables" " signal " n
+      | exited n   -> match n with
+        | 0 -> 0
+        | _ -> unexpected "tables" " exit " n
+  )
+
+let run_tables : bytes -> u32 :=
+  | dir -> (
     let halves := checked_case true;
     let whole  := checked_case false;
     let _      := table_runs dir "cases.txt" halves
@@ -34,9 +74,8 @@ let main : u32 -> u32 :=
       " atomic runs agreed in evaluate, optimize and wasm\n";
     let _ := in_child dir "native" ran_native;
     let _ := in_child dir "native_refs" ran_native_refs;
-    let _ := table_runs dir "native_cases.txt" ran_native_one
-      " native binaries matched evaluate\n";
-    stress_programs dir
+    table_runs dir "native_cases.txt" ran_native_one
+      " native binaries matched evaluate\n"
   )
 
 let table_runs : bytes -> bytes -> task -> bytes -> u32 :=

@@ -4,8 +4,11 @@ Suites 75 and 93 test [`next_coda`](../../../../lyren/coda/README.md) end-to-end
 
 Run the [native replay](../../native/README.md#run-chosen-suites) with
 `--only "75 93" 1` or select `coda_next` and `coda_limits` on a Mac.
-[Suite 75](replay.lyr) saves the library modules and entry sources beside the
-frame and allocation tests that read them. [Suite 93](limits.lyr) runs the
+[Suite 75](replay.lyr) builds its tools and lowers the library modules once.
+One process runs the request tables while a [second](../lanes.lyr) runs the
+entry and stress checks in a copy of the directory. The latter keeps the
+entry sources beside the frame and allocation tests that read them.
+The suite waits for both processes. [Suite 93](limits.lyr) runs the
 independent entry, array, number, lane, text, provider, counter, payload and
 place programs in a child so their table buffers can be released before the
 stress checks. It also runs the host and command tables, GPU and wide module
