@@ -1,0 +1,101 @@
+// The keys of a terminal, and how its bytes spell them.
+let env.core.(
+  bool.(false),
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
+  num.(u32),
+  option.(none, option, some),
+  text.(str, string),
+)
+let env.std.(list, list.(cons, list, nil), text, text.utf8)
+let env.line
+
+let {pub} key := (
+  | typed   string
+  | enter
+  | back
+  | delete
+  | up
+  | down
+  | left
+  | right
+  | home
+  | end_key
+  | page_up
+  | page_down
+  | escape
+  | control u32
+  | other
+)
+
+// The keys that the bytes of one read spell, in their order.
+let {pub} decode : str -> list key / alloc, fail oom :=
+  | input -> decoded (str.len input) input nil |> list.reverse
+
+let decoded : u32 -> str -> list key -> list key / alloc, fail oom :=
+  | 0 _ found     -> found
+  | n input found -> (
+    let (pressed, width) := first input;
+    match width with
+      | 0 -> found
+      | _ -> decoded (n - 1) (line.after width input) (cons (pressed, found))
+  )
+
+// The first key and how many bytes spell it.
+let {pub} first : str -> (key, u32) :=
+  | "" -> (other, 0)
+  | input when text.starts "\u{1b}" input -> escaped input
+  | input -> match utf8.next input with
+    | some (code, rest) -> (
+      let width := str.len input - str.len rest;
+      (lone code (line.before width input), width)
+    )
+    | none -> (other, 0)
+
+let lone : u32 -> str -> key :=
+  | 13 _    -> enter
+  | 10 _    -> enter
+  | 127 _   -> back
+  | 8 _     -> back
+  | 9 piece -> typed "${piece}"
+  | code _ when code < 27 -> control code
+  | code _ when code < 32 -> other
+  | _ piece               -> typed "${piece}"
+
+let escaped : str -> (key, u32) :=
+  | input -> match sequence input with
+    | some found -> found
+    | none when str.len input = 1 -> (escape, 1)
+    | none -> match text.starts "\u{1b}[" input with
+      | false -> (escape, 1)
+      | _     -> (other, final_byte 2 input)
+
+let sequence : str -> option (key, u32) :=
+  | input when text.starts "\u{1b}[A"  input -> some (up,        3)
+  | input when text.starts "\u{1b}[B"  input -> some (down,      3)
+  | input when text.starts "\u{1b}[C"  input -> some (right,     3)
+  | input when text.starts "\u{1b}[D"  input -> some (left,      3)
+  | input when text.starts "\u{1b}[H"  input -> some (home,      3)
+  | input when text.starts "\u{1b}[F"  input -> some (end_key,   3)
+  | input when text.starts "\u{1b}OH"  input -> some (home,      3)
+  | input when text.starts "\u{1b}OF"  input -> some (end_key,   3)
+  | input when text.starts "\u{1b}[1~" input -> some (home,      4)
+  | input when text.starts "\u{1b}[7~" input -> some (home,      4)
+  | input when text.starts "\u{1b}[4~" input -> some (end_key,   4)
+  | input when text.starts "\u{1b}[8~" input -> some (end_key,   4)
+  | input when text.starts "\u{1b}[3~" input -> some (delete,    4)
+  | input when text.starts "\u{1b}[5~" input -> some (page_up,   4)
+  | input when text.starts "\u{1b}[6~" input -> some (page_down, 4)
+  | _                                        -> none
+
+// An unknown sequence ends with a byte from @ to ~.
+let final_byte : u32 -> str -> u32 :=
+  | at input -> final_from (str.len input) at input
+
+let final_from : u32 -> u32 -> str -> u32 :=
+  | 0 _ input  -> str.len input
+  | n at input -> match str.get at input with
+    | some b when 64 ≤ b ∧ b ≤ 126 -> at + 1
+    | some _ -> final_from (n - 1) (at + 1) input
+    | none   -> str.len input

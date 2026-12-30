@@ -1,0 +1,277 @@
+// What a key does to the editor. Nothing here reads a key or writes a file: a save or
+// the end of the session is a request that the caller answers.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  option.(none, option, some),
+  text.(str, string),
+)
+let env.buffer.(buffer)
+let env.buffer
+let env.key.(
+  back, control, delete, down, end_key, enter, escape, home, key, left, page_down,
+  page_up, right, typed, up,
+)
+let env.line
+let env.search
+
+// A search remembers where it started, to go back there on Esc, and whether its text
+// was found.
+let {pub} seek := (
+  row    : u32,
+  at     : u32,
+  missed : bool,
+)
+
+let {pub} mode := (
+  | editing
+  | finding seek
+  | leaving
+)
+
+let {pub} request := (
+  | nothing
+  | save
+  | save_and_quit
+  | quit
+)
+
+// The rows and the columns for the text, without the status bar and the message.
+let {pub} size := (
+  height : u32,
+  width  : u32,
+)
+
+// The generator gives a function at most 62 words, and an update holds the editor
+// three times. So the caller keeps the size, the name of the file and its notes.
+let {pub} editor := (
+  text    : buffer,
+  want    : u32,
+  top     : u32,
+  shift   : u32,
+  changed : bool,
+  mode    : mode,
+  query   : string,
+  asks    : request,
+)
+
+// The screen keeps two rows for the status bar and the message.
+let {pub} sized : u32 -> u32 -> size :=
+  | rows columns -> size (height := rows - 2, width := columns)
+
+let {pub} open : str -> editor / alloc, fail oom :=
+  | content ->
+    editor (
+      text    := buffer.of content,
+      want    := 0,
+      top     := 0,
+      shift   := 0,
+      changed := false,
+      mode    := editing,
+      query   := "",
+      asks    := nothing,
+    )
+
+let {pub} press : ref size -> ref key -> editor -> editor / alloc, fail oom :=
+  | room k e -> match e.mode with
+    | (finding s) -> sought k s (asked nothing e) |> scrolled room
+    | leaving     -> leave k e
+    | editing     -> edit room.height k (asked nothing e) |> scrolled room
+
+let asked : request -> editor -> editor :=
+  | asks e -> editor (..e, asks := asks)
+
+// The caller's answer to a save.
+let {pub} saved : bool -> editor -> editor :=
+  | true e  -> editor (..e, changed := false, asks := nothing)
+  | false e -> asked nothing e
+
+let edit : u32 -> ref key -> editor -> editor / alloc, fail oom :=
+  | _ (control 19) e -> asked save e
+  | _ (control 17) e -> quitting e
+  | _ (control 6) e  -> started e
+  | height k e       -> stepped (motion k) height k e
+
+let motion_kind := (
+  | changing
+  | across
+  | vertical
+  | still
+)
+
+let motion : ref key -> motion_kind :=
+  | (typed _) -> changing
+  | enter     -> changing
+  | back      -> changing
+  | delete    -> changing
+  | left      -> across
+  | right     -> across
+  | home      -> across
+  | end_key   -> across
+  | up        -> vertical
+  | down      -> vertical
+  | page_up   -> vertical
+  | page_down -> vertical
+  | _         -> still
+
+let stepped : motion_kind -> u32 -> ref key -> editor -> editor / alloc, fail oom :=
+  | still _ _ e     -> e
+  | kind height k e -> (
+    let e := editor (..e, text := walked k height e.text);
+    match kind with
+      | changing -> changed e
+      | across   -> aimed e
+      | _        -> kept_column e
+  )
+
+let walked : ref key -> u32 -> buffer -> buffer / alloc, fail oom :=
+  | (typed piece) _ b -> buffer.insert (string.view piece) b
+  | enter _ b         -> buffer.split  b
+  | back _ b          -> buffer.back   b
+  | delete _ b        -> buffer.delete b
+  | left _ b          -> backward b
+  | right _ b         -> forward b
+  | home _ b          -> buffer.moved 0 b
+  | end_key _ b       -> buffer.ended b
+  | up _ b            -> buffer.up    b
+  | down _ b          -> buffer.down  b
+  | page_up   n b     -> paged false n b
+  | page_down n b     -> paged true  n b
+  | _ _ b             -> b
+
+let changed : editor -> editor :=
+  | e -> (
+    let want := column_of e.text;
+    editor (..e, want := want, changed := true)
+  )
+
+// A move along the line, which sets the column that later moves up and down keep.
+let aimed : editor -> editor :=
+  | e -> (
+    let want := column_of e.text;
+    editor (..e, want := want)
+  )
+
+let kept_column : editor -> editor :=
+  | e -> (
+    let at := line.offset e.want (string.view e.text.line);
+    editor (..e, text := buffer.moved at e.text)
+  )
+
+let column_of : ref buffer -> u32 :=
+  | b -> line.column b.at (string.view b.line)
+
+let backward : buffer -> buffer / alloc, fail oom :=
+  | b when 0 < b.at  -> buffer.moved (line.previous b.at (string.view b.line)) b
+  | b when 0 < b.row -> (
+    let above := buffer.up b;
+    buffer.moved (str.len (string.view above.line)) above
+  )
+  | b -> b
+
+let forward : buffer -> buffer / alloc, fail oom :=
+  | b when b.at < str.len (string.view b.line) ->
+    buffer.moved (line.next b.at (string.view b.line)) b
+  | b when b.row + 1 < buffer.lines b -> buffer.moved 0 (buffer.down b)
+  | b -> b
+
+let paged : bool -> u32 -> buffer -> buffer / alloc, fail oom :=
+  | _ 0 b     -> b
+  | true n b  -> paged true  (n - 1) (buffer.down b)
+  | false n b -> paged false (n - 1) (buffer.up   b)
+
+// The first line and column move until the cursor is on the screen.
+let scrolled : ref size -> editor -> editor :=
+  | room e -> (
+    let column := line.column e.text.at (string.view e.text.line);
+    let top    := shown e.text.row 1 e.top room.height;
+    let shift  := shown column (cursor_cells e.text) e.shift room.width;
+    editor (..e, top := top, shift := shift)
+  )
+
+// The start of a window of the given size that holds the place and the cells after it.
+let shown : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | place _ start _ when place < start -> place
+  | place cells start size when start + size < place + cells -> place + cells - size
+  | _ _ start _ -> start
+
+let cursor_cells : ref buffer -> u32 :=
+  | b -> match line.next b.at (string.view b.line) with
+    | stop when b.at < stop -> line.cells (line.part b.at stop (string.view b.line)) 0
+    | _                     -> 1
+
+let quitting : editor -> editor :=
+  | e -> match e.changed with
+    | true  -> editor (..e, mode := leaving)
+    | false -> asked quit e
+
+let leave : ref key -> editor -> editor :=
+  | k e -> (
+    let (mode, asks) := answer k;
+    editor (..e, mode := mode, asks := asks)
+  )
+
+let answer : ref key -> (mode, request) :=
+  | (typed y) when string.view y = "y" -> (editing, save_and_quit)
+  | (typed n) when string.view n = "n" -> (editing, quit)
+  | escape       -> (editing, nothing)
+  | (control 17) -> (editing, nothing)
+  | _            -> (leaving, nothing)
+
+let started : editor -> editor :=
+  | e -> (
+    let start := seek (row := e.text.row, at := e.text.at, missed := false);
+    editor (..e, mode := finding start, query := "")
+  )
+
+// Incremental search: each letter searches again from where the search started.
+let sought : ref key -> seek -> editor -> editor / alloc, fail oom :=
+  | (typed piece) s e -> (
+    let query := "${e.query}${piece}";
+    retyped query s e
+  )
+  | back s e -> (
+    let query := shorter (string.view e.query);
+    retyped query s e
+  )
+  | (control 6) s e -> again s e
+  | down s e        -> again s e
+  | enter _ e       -> editor (..e, mode := editing)
+  | escape s e      -> returned s e
+  | _ _ e           -> e
+
+let shorter : str -> string :=
+  | query -> line.removed (line.previous (str.len query) query) (str.len query) query
+
+let retyped : string -> seek -> editor -> editor / alloc, fail oom :=
+  | query s e -> (
+    let place := match str.len (string.view query) with
+      | 0 -> some (s.row, s.at)
+      | _ -> search.next (string.view query) s.row s.at e.text;
+    went place s (editor (..e, query := query))
+  )
+
+// The next match after the cursor.
+let again : seek -> editor -> editor / alloc, fail oom :=
+  | s e -> (
+    let place := match str.len (string.view e.query) with
+      | 0 -> none
+      | _ -> search.next (string.view e.query) e.text.row (e.text.at + 1) e.text;
+    went place s e
+  )
+
+let went : option (u32, u32) -> seek -> editor -> editor / alloc, fail oom :=
+  | (some (row, at)) s e -> arrived row at (seek (..s, missed := false)) e
+  | none s e             -> editor (..e, mode := finding (seek (..s, missed := true)))
+
+let arrived : u32 -> u32 -> seek -> editor -> editor / alloc, fail oom :=
+  | row at s e -> editor (..e, text := jumped row at e.text, mode := finding s)
+
+let returned : seek -> editor -> editor / alloc, fail oom :=
+  | s e -> editor (..e, text := jumped s.row s.at e.text, mode := editing)
+
+let jumped : u32 -> u32 -> buffer -> buffer / alloc, fail oom :=
+  | row at b -> buffer.moved at (buffer.goto row b)

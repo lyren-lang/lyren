@@ -1,0 +1,192 @@
+// The lines of a file around the cursor: those above it nearest first, the line of
+// the cursor, and those below it.
+let env.core.(
+  bool.(false, true),
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  text.(str, string),
+)
+let env.std.(list, list.(cons, list, nil), text)
+let env.line
+
+let {pub} buffer := (
+  above : list string,
+  line  : string,
+  below : list string,
+  row   : u32,
+  at    : u32,
+)
+
+// A file's text, where the line feed at the end of the last line is optional.
+let {pub} of : str -> buffer / alloc, fail oom :=
+  | content -> match text.parts "\n" content with
+    | nil -> empty ()
+    | cons (first, more) ->
+      buffer (
+        above := nil,
+        line  := first,
+        below := without_last_empty more,
+        row   := 0,
+        at    := 0,
+      )
+
+let {pub} empty : () -> buffer :=
+  | () -> buffer (above := nil, line := "", below := nil, row := 0, at := 0)
+
+let without_last_empty : list string -> list string / alloc, fail oom :=
+  | more -> match list.reverse more with
+    | cons (last, rest) when last = "" -> list.reverse rest
+    | reversed -> list.reverse reversed
+
+// All lines, each behind a line feed.
+let {pub} content : ref buffer -> string :=
+  | b -> (
+    let upper := list.look atop "" b.above;
+    list.look beneath "${upper}${b.line}\n" b.below
+  )
+
+let atop : string -> ref string -> string :=
+  | lower next -> "${next}\n${lower}"
+
+let beneath : string -> ref string -> string :=
+  | upper next -> "${upper}${next}\n"
+
+// The cursor on the line above, at the same offset for now.
+let {pub} up : buffer -> buffer / alloc, fail oom :=
+  | b -> match b.above with
+    | nil ->
+      buffer (above := nil, line := b.line, below := b.below, row := b.row, at := b.at)
+    | cons (next, rest) ->
+      buffer (
+        above := rest,
+        line  := next,
+        below := cons (b.line, b.below),
+        row   := b.row - 1,
+        at    := b.at,
+      )
+
+let {pub} down : buffer -> buffer / alloc, fail oom :=
+  | b -> match b.below with
+    | nil ->
+      buffer (above := b.above, line := b.line, below := nil, row := b.row, at := b.at)
+    | cons (next, rest) ->
+      buffer (
+        above := cons (b.line, b.above),
+        line  := next,
+        below := rest,
+        row   := b.row + 1,
+        at    := b.at,
+      )
+
+let {pub} moved : u32 -> buffer -> buffer :=
+  | at b -> buffer (..b, at := at)
+
+let {pub} lines : ref buffer -> u32 :=
+  | b -> b.row + 1 + list.size b.below
+
+// The cursor on the row, at the start of its line.
+let {pub} goto : u32 -> buffer -> buffer / alloc, fail oom :=
+  | row b -> moved 0 (toward (lines b) row b)
+
+let toward : u32 -> u32 -> buffer -> buffer / alloc, fail oom :=
+  | 0 _ b -> b
+  | left row b when row < b.row -> toward (left - 1) row (up   b)
+  | left row b when b.row < row -> toward (left - 1) row (down b)
+  | _ _ b -> b
+
+let {pub} insert : str -> buffer -> buffer :=
+  | piece b -> (
+    let changed := line.inserted piece b.at (string.view b.line);
+    let at      := b.at + str.len piece;
+    buffer (..b, line := changed, at := at)
+  )
+
+// Enter: the rest of the line goes to a new line below.
+let {pub} split : buffer -> buffer / alloc, fail oom :=
+  | b ->
+    buffer (
+      above := cons ("${line.before b.at (string.view b.line)}", b.above),
+      line  := "${line.after b.at (string.view b.line)}",
+      below := b.below,
+      row   := b.row + 1,
+      at    := 0,
+    )
+
+// Backspace: the cluster before the cursor goes, or at the start the line joins the
+// one above. The generator rejects an update of a buffer in a clause with a guard, so
+// a match chooses between helpers.
+let {pub} back : buffer -> buffer / alloc, fail oom :=
+  | b -> match 0 < b.at with
+    | true  -> before_cursor b
+    | false -> raised b
+
+let before_cursor : buffer -> buffer :=
+  | b -> (
+    let start   := line.previous b.at (string.view b.line);
+    let changed := line.removed start b.at (string.view b.line);
+    buffer (..b, line := changed, at := start)
+  )
+
+let raised : buffer -> buffer / alloc, fail oom :=
+  | b -> match b.above with
+    | nil -> buffer (above := nil, line := b.line, below := b.below, row := 0, at := 0)
+    | cons (upper, rest) ->
+      buffer (
+        above := rest,
+        line  := "${upper}${b.line}",
+        below := b.below,
+        row   := b.row - 1,
+        at    := str.len (string.view upper),
+      )
+
+// Delete: the cluster under the cursor goes, or at the end the line below joins.
+let {pub} delete : buffer -> buffer / alloc, fail oom :=
+  | b -> match b.at < str.len (string.view b.line) with
+    | true  -> shortened b
+    | false -> joined b
+
+let shortened : buffer -> buffer :=
+  | b -> (
+    let stop    := line.next b.at (string.view b.line);
+    let changed := line.removed b.at stop (string.view b.line);
+    buffer (..b, line := changed)
+  )
+
+let joined : buffer -> buffer / alloc, fail oom :=
+  | b -> match b.below with
+    | nil ->
+      buffer (above := b.above, line := b.line, below := nil, row := b.row, at := b.at)
+    | cons (lower, rest) ->
+      buffer (
+        above := b.above,
+        line  := "${b.line}${lower}",
+        below := rest,
+        row   := b.row,
+        at    := b.at,
+      )
+
+// The lines from the row top on, at most count of them.
+let {pub} window : u32 -> u32 -> ref buffer -> list string / alloc, fail oom :=
+  | top count b when top ≤ b.row -> (
+    let upper := taken (b.row - top) b.above nil;
+    let lower := taken (count - (b.row - top) - 1) b.below nil |> list.reverse;
+    list.take count (list.append (cons ("${b.line}", lower)) upper)
+  )
+  | top count b -> list.take count (list.drop (top - b.row - 1) (copied b.below))
+
+// The first n lines in the reverse order.
+let taken : u32 -> ref (list string) -> list string -> list string / alloc, fail oom :=
+  | 0 _ found -> found
+  | n (cons (first, rest)) found -> taken (n - 1) rest (cons ("${first}", found))
+  | _ nil found -> found
+
+let copied : ref (list string) -> list string / alloc, fail oom :=
+  | lines -> taken (list.size lines) lines nil |> list.reverse
+
+let {pub} ended : buffer -> buffer :=
+  | b -> (
+    let at := str.len (string.view b.line);
+    buffer (..b, at := at)
+  )
