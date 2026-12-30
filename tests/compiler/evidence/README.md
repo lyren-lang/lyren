@@ -118,8 +118,10 @@ equality, an extra call on either side of an inequality and recovery
 of the 66-term root. Replacing just `f 6` by `f 7` must fail.
 Add these fourth powers with full or partial overlap. Swap the summands
 and check `x + 2*y = 3*x` against an incorrect coefficient. Beyond the
-thirteen base-five digits, recover the 171-term root of a fourth power
-of eighteen calls. Check a different root (E38) and a stray term (E36).
+thirteen base-five digits, recover the 231-term root of the fourth power
+of a sum of 21 calls. Check a different root (E38) and a stray term (E36)
+even when the coefficients still add to a square. Check the last square
+below a limb boundary, the first above it and a root with a larger coefficient.
 Change or drop a cross term, leave one factor
 unpaired or ask for a cube and the input stays open (E36). Check that a
 type preview marks a missing summand with `+ ...` and omits a final zero.
