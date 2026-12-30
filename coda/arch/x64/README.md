@@ -254,7 +254,8 @@ that a jump fits. After writing the function, the lowerer measures from the
 end of each candidate to the target in machine code. Only distances from
 0 through 127 bytes are accepted.
 
-Two logs grow towards each other in the space released by register allocation.
+Two logs grow towards each other in the space released by register allocation,
+after the last possible vector literal in [behind.lyr](behind.lyr).
 One records candidate branches. The other holds forward calls and function
 addresses until all displacements have been checked. When the logs meet,
 further branches use the long form. If a call cannot be recorded or a branch
