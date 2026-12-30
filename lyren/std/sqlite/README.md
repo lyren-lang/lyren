@@ -81,7 +81,13 @@ The supported subset covers the following operations.
   `DELETE`. An omitted column takes its literal `DEFAULT` or NULL. Defaults can
   be numbers, quoted text, NULL or Boolean literals, optionally in parentheses.
   Bindings and computed defaults are rejected. UPDATE assignments all read the
-  row before any assignments.
+  row before any assignments. With an equality on the rowid or its integer
+  primary key alias, an UPDATE that leaves the key out of SET uses binary
+  search and checks the full predicate on at most one row. It stages only
+  that row and its RETURNING output. Each affected secondary index moves
+  one entry, shifting the intervening positions. Changing a UNIQUE value
+  can still require a scan. Updates that assign the rowid or may affect
+  multiple rows stage the whole table.
 - `INSERT OR ABORT` is the default. `INSERT OR IGNORE` skips rows that violate
   a uniqueness, NOT NULL or CHECK constraint. A key type error still aborts.
   `REPLACE INTO` and `INSERT OR REPLACE INTO` replace an explicit NULL in a
@@ -97,7 +103,7 @@ The supported subset covers the following operations.
   `UPDATE t SET n=n+1 WHERE id=? RETURNING id,n` returns the incremented value.
   Inserts and updates return new values. Deletes return old values. The answer
   counts only successful changes and keeps its width even with zero matches.
-  A statement publishes rows, rebuilt indexes and its answer together after validation.
+  A statement publishes rows, index changes and its answer together after validation.
 - `BEGIN` starts a transaction. `COMMIT` or `END` commits it and `ROLLBACK`
   restores the original catalog, indexes and rows. A second `BEGIN` fails.
   DEFERRED, IMMEDIATE and EXCLUSIVE all have the same effect on this private store.
@@ -271,6 +277,7 @@ lyr=$(cat .work/boot-path)
 "$lyr" test //std/sqlite:sqlike_spec
 "$lyr" test //std/sqlite:engine_spec
 "$lyr" test //std/sqlite:changes_spec
+"$lyr" test //std/sqlite:update_spec
 "$lyr" test //std/sqlite:rows_spec
 "$lyr" test //std/sqlite:transaction_spec
 "$lyr" test //std/sqlite:conflict_spec
@@ -304,8 +311,8 @@ checks that even a statement that had already changed a row left both rows intac
 SQLite checks the SQL. The wire format takes unsigned words, so the update binds
 7 in `n=-?` where the statement suite binds −7 in `n=?`.
 
-The [engine](engine_spec.lyr), [changes](changes_spec.lyr), [rows](rows_spec.lyr),
-[transaction](transaction_spec.lyr), [conflict](conflict_spec.lyr),
+The [engine](engine_spec.lyr), [changes](changes_spec.lyr), [update](update_spec.lyr),
+[rows](rows_spec.lyr), [transaction](transaction_spec.lyr), [conflict](conflict_spec.lyr),
 [alter](alter_spec.lyr), [aggregate](aggregate_spec.lyr) and [image](image_spec.lyr)
 suites run in `./x std_tests`.
 They exercise the Lyren engine with `constraints-and-rollback` in

@@ -14,15 +14,16 @@ let env.core.(
 let env.std.(
   cmp.(less),
   sqlite.(integer, null, real, value),
-  sqlite.indexes.(replace),
+  sqlite.indexes.(replace, replace_row),
   sqlite.parser.(atom, finish, need, prepared, take),
   sqlite.predicate.(
-    accepts, cell, column_number, compare, conditions, is_null, same, term
+    accepts, cell, column_number, compare, conditions, eq, is_null, same, term
   ),
   sqlite.projection.(aggregate, columns, evaluate, expression, fill, scalar),
   sqlite.store.(
-    answer, column, constraint, counters, current, copy_row, copy_rows, duplicate,
-    duplicate_value, empty, mismatch, overflow, problem, push, table, unsupported
+    absent, answer, column, constraint, counters, current, copy_row, copy_rows,
+    duplicate, duplicate_value, empty, mismatch, overflow, problem, push, table,
+    unsupported
   ),
   vec,
 )
@@ -258,7 +259,7 @@ let checked_slot :
   | t row rows ->
     // A rowid type error takes precedence over ignorable constraints.
     let at := slot 0 t.key row rows
-    validate 0 t row rows
+    validate 0 absent t row rows
     at
 
 let slot :
@@ -294,27 +295,34 @@ let {package} lower :
   )
   | _ _ lo _ _ -> lo
 
+// The candidate replaces old, or has no predecessor during a rebuild.
+// An unchanged UNIQUE value already belongs to this row alone.
 let validate :
-  u32 -> ref table -> ref (vec value) -> ref (vec (vec value)) ->
+  u32 -> u32 -> ref table -> ref (vec value) -> ref (vec (vec value)) ->
     () / fail problem, diverge :=
-  | i t row rows when i < vec.len t.columns ∧ i < vec.len row ->
+  | i old t row rows when i < vec.len t.columns ∧ i < vec.len row ->
     check t.columns[i] row[i]
-    unique i t.key t.columns[i] row[i] rows
-    validate (i + 1) t row rows
-  | _ _ _ _ -> ()
+    match i with
+      | _ when i = t.key -> ()
+      | _ when t.columns[i].unique ∧ ¬(is_null row[i]) -> unique old i row[i] rows
+      | _                                              -> ()
+    validate (i + 1) old t row rows
+  | _ _ _ _ _ -> ()
+
+let unique :
+  u32 -> u32 -> ref value -> ref (vec (vec value)) -> () / fail problem, diverge :=
+  | j i v rows when j < vec.len rows -> (
+    match same v (cell i rows[j]) with
+      | true  -> ()
+      | false -> ensure_new 0 i v rows
+  )
+  | _ i v rows -> ensure_new 0 i v rows
 
 let {package} check : ref column -> ref value -> () / fail problem :=
   | c null when c.required -> fail constraint
   | c (integer n) when c.nonnegative ∧ n < 0 -> fail constraint
   | c (real n) when c.nonnegative ∧ n < 0.0  -> fail constraint
   | _ _ -> ()
-
-let unique :
-  u32 -> u32 -> ref column -> ref value -> ref (vec (vec value)) ->
-    () / fail problem, diverge :=
-  | i key _ _ _ when i = key -> ()
-  | i _ c v rows when c.unique ∧ ¬(is_null v) -> ensure_new 0 i v rows
-  | _ _ _ _ _ -> ()
 
 let ensure_new :
   u32 -> u32 -> ref value -> ref (vec (vec value)) -> () / fail problem, diverge :=
@@ -355,9 +363,13 @@ let publish :
       | ok _    ->
         let (rows := rows, counts := _, columns := _, output := out) := staged
         replace rows t
-        counts.changes := out.changes
-        counts.total := counts.total + i64 out.changes
-        out
+        complete out counts
+
+let complete : answer -> mut counters -> answer / state :=
+  | out counts ->
+    counts.changes := out.changes
+    counts.total := counts.total + i64 out.changes
+    out
 
 let assignment := (
   index : u32,
@@ -376,9 +388,56 @@ let {package} change :
         assignments t args q edits
     let tests  := conditions t args q
     let staged := mut (prepare_batch args q counts t)
-    let done   := with attempt problem
-      rebuild 0 tests edits t staged
-    publish done staged counts t
+    let target := match ¬delete ∧ keeps_key 0 t.key edits with
+      | true  -> point 0 tests t
+      | false -> none
+    match target with
+      | some i ->
+        // Expressions see the saved counts even if the write later fails.
+        counts.changes := 0
+        patch i tests edits staged t
+        let (rows := _, counts := _, columns := _, output := out) := staged
+        complete out counts
+      | _ ->
+        let done := with attempt problem
+          rebuild 0 tests edits t staged
+        publish done staged counts t
+
+// One equality in the conjunction bounds the update to at most one row.
+// Its lower bound may be the successor, so patch checks every predicate.
+let point : u32 -> ref (vec term) -> ref table -> option u32 / diverge :=
+  | j tests t when j < vec.len tests ∧ (tests[j].first = t.key) -> (
+    match tests[j].op with
+      | eq ->
+        let x := cell 0 tests[j].args
+        some (lower t.key x 0 (vec.len t.rows) t.rows)
+      | _  -> point (j + 1) tests t
+  )
+  | j tests t when j < vec.len tests -> point (j + 1) tests t
+  | _ _ _ -> none
+
+let keeps_key : u32 -> u32 -> ref (vec assignment) -> bool / diverge :=
+  | j key edits when j < vec.len edits ∧ (edits[j].index = key) -> false
+  | j key edits when j < vec.len edits -> keeps_key (j + 1) key edits
+  | _ _ _ -> true
+
+// Only the candidate row and RETURNING need storage. All fallible work
+// finishes before we move any index entry or replace the live row.
+let patch :
+  u32 -> ref (vec term) -> ref (vec assignment) -> mut batch -> mut table ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | i tests edits staged t when i < vec.len t.rows -> (
+    match accepts 0 tests t.rows[i] with
+      | true when i < vec.len t.rows -> (
+        let row := mut (copy_row t.rows[i]);
+        apply 0 edits staged.counts t.rows[i] row;
+        validate 0 i t row t.rows;
+        report row staged;
+        replace_row i row t.rows t.indexes
+      )
+      | _                            -> ()
+  )
+  | _ _ _ _ _ -> ()
 
 let assignments :
   ref table -> ref (vec value) -> mut prepared -> mut (vec assignment) ->

@@ -1,5 +1,5 @@
-// A secondary index stores row positions in key order. Build its replacement
-// while the old rows and positions are still intact, including on failure.
+// A secondary index stores row positions ordered by value, then by rowid.
+// A stable sort of the table positions gives exactly this order.
 let env.core.(
   array.(vec),
   bool.(bool, false, true),
@@ -133,31 +133,69 @@ let choose :
 let seek : ref (vec term) -> ref index -> ref table -> u32 / diverge :=
   | tests ix t when 0 < vec.len tests ∧ (tests[0].first = ix.key) -> (
     match tests[0].op with
-      | ge -> lower 0 (vec.len ix.ids) (cell 0 tests[0].args) ix t
-      | eq -> lower 0 (vec.len ix.ids) (cell 0 tests[0].args) ix t
+      | ge -> lower 0 (vec.len ix.ids) (cell 0 tests[0].args) 0 ix t.rows
+      | eq -> lower 0 (vec.len ix.ids) (cell 0 tests[0].args) 0 ix t.rows
       | _  -> 0
   )
   | _ _ _ -> 0
 
-let lower : u32 -> u32 -> ref value -> ref index -> ref table -> u32 / diverge :=
-  | lo hi x ix t when lo < hi -> (
+// A range seek uses tie 0 to find the first equal value. An update uses
+// the row position to find that particular entry even among duplicates.
+let lower :
+  u32 -> u32 -> ref value -> u32 -> ref index -> ref (vec (vec value)) ->
+    u32 / diverge :=
+  | lo hi x tie ix rows when lo < hi -> (
     match lo + ((hi - lo) >> 1) with
       | i when i < vec.len ix.ids -> (
-        match before ix.ids[i] ix.key x t with
-          | true  -> lower (i + 1) hi x ix t
-          | false -> lower lo i x ix t
+        match before ix.ids[i] ix.key x tie rows with
+          | true  -> lower (i + 1) hi x tie ix rows
+          | false -> lower lo i x tie ix rows
       )
       | _                         -> lo
   )
-  | lo _ _ _ _ -> lo
+  | lo _ _ _ _ _ -> lo
 
-let before : u32 -> u32 -> ref value -> ref table -> bool :=
-  | i k x t when i < vec.len t.rows -> (
-    match compare (cell k t.rows[i]) x with
-      | less -> true
-      | _    -> false
+let before : u32 -> u32 -> ref value -> u32 -> ref (vec (vec value)) -> bool :=
+  | i k x tie rows when i < vec.len rows -> (
+    match compare (cell k rows[i]) x with
+      | less               -> true
+      | equal when i < tie -> true
+      | _                  -> false
   )
-  | _ _ _ _ -> false
+  | _ _ _ _ _ -> false
+
+let {package} replace_row :
+  u32 -> vec value -> mut (vec (vec value)) -> mut (vec index) -> () / state, diverge :=
+  | i row rows indexes when i < vec.len rows ->
+    reposition 0 i row rows indexes
+    rows[i] := row
+    ()
+  | _ _ _ _ -> ()
+
+// Both positions refer to the old index. Turn just the intervening slice
+// so no allocation or constraint check can fail once publication starts.
+let reposition :
+  u32 -> u32 -> ref (vec value) -> ref (vec (vec value)) -> mut (vec index) ->
+    () / state, diverge :=
+  | j i row rows xs when j < vec.len xs ∧ i < vec.len rows ->
+    let k := xs[j].key
+    move_entry i (cell k rows[i]) (cell k row) rows xs[j]
+    reposition (j + 1) i row rows xs
+  | _ _ _ _ _ -> ()
+
+let move_entry :
+  u32 -> ref value -> ref value -> ref (vec (vec value)) -> mut index ->
+    () / state, diverge :=
+  | i old new rows ix -> match compare old new with
+    | equal -> ()
+    | _     ->
+      let n := vec.len ix.ids
+      let a := lower 0 n old i ix rows
+      let b := lower 0 n new i ix rows
+      match a with
+        | _ when b < a     -> vec.turn b a (a + 1) ix.ids
+        | _ when a + 1 < b -> vec.turn a (a + 1) b ix.ids
+        | _                -> ()
 
 let scan :
   u32 -> ref (vec u32) -> ref (vec term) -> ref table -> mut (vec u32) ->
