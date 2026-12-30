@@ -148,3 +148,32 @@ Reversing the shape and argument order gave 2,667 to 742.5 µs and
 1,626.5 to 769 µs respectively. At 8,319 × 2 on M2 Max the median
 rose from 251 to 260 µs, then fell from 216.5 to 206 µs in reverse.
 At 1,048,576 × 1 both compilers emit the same shader.
+
+## Single-chunk scans
+
+Use the [scan comparison](teams.md#wide-integer-scans) with `before` built
+from `d3e0ee3f53`. The 64 lanes scan their local totals in four stages.
+At 511 words the old loop synchronized 32 times. The new shader needs
+four barriers. At 512 words both use four, but the new shader also skips
+the loop header and carry reads.
+
+```bash
+for dims in '128 512' '129 512' '193 5433' '256 4096' '257 512' '384 2730' \
+            '511 512' '511 2052' '512 2048' '513 512'; do
+  { echo "DP scan $dims 1 sum"; cat "$D/ops.cw"; } > "$D/scan.in"
+  "$before" < "$D/scan.in" > "$D/old.rows"
+  "$D/compile_spirv" < "$D/scan.in" > "$D/new.rows"
+  "$D/rows" "$D/old.rows" "$D/new.rows"
+done
+```
+
+After six warmups the median of 32 alternating pairs at 511 × 512 fell
+from 345.5 to 332.5 µs on M2 Max via MoltenVK and from 2,943 to 1,793 µs
+on SwiftShader. Reversing both shapes and arguments gave 322.5 to 310.5
+and 2,905.5 to 1,772.5 µs respectively. The replay checks every prefix
+against a wrapping scalar sum and includes transfers and completion.
+
+At 512 × 2,048 the M2 Max median rose from 984 to 991.5 µs while
+SwiftShader fell from 7,538.5 to 6,815 µs. On M2 Max a repeat at this
+shape gave 911.5 to 912 µs. At 193 × 5,433 the reverse run regressed
+from 1,418 to 1,596.5 µs but a reverse repeat went from 983 to 955.5 µs.

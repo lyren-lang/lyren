@@ -161,7 +161,7 @@ tree therefore needs only one array. A row of one integer needs none.
 
 With a group per row of up to 64 integers, remove the loop and round the active width up
 to a power of two. All 64 lanes still participate. Integer scans of
-65 through 511 words use four stages per 64-word chunk. First combine
+65 through 128 words use four stages per 64-word chunk. First combine
 up to four consecutive words ending at each lane, then up to four
 such runs at offsets 0, 4, 8 and 12. Missing predecessors contribute
 zero. Doubling twice gives prefixes of up to 32 and 64 words.
@@ -187,12 +187,13 @@ the scan went from 168 to 171 µs. These timings depend on the device.
 
 ### Wide integer scans
 
-Each lane accumulates eight consecutive prefixes in registers for rows
-of 512 to 8,191 words, and 32 for longer rows. The group scans 64 lane
-totals and adds the carry from the preceding chunk of 512 or 2,048 words.
-Subtracting the lane total gives the offset for each local prefix modulo
-2³². This would change floating-point results, so floats and shorter
-rows keep the single-word path.
+Each lane accumulates consecutive prefixes in registers. Use four words per
+lane for 129–256 words, eight for 257–8,191 and 32 for longer rows. The
+group scans 64 lane totals. [Rows of 129–512 words](rows.md#single-chunk-scans)
+fit in one chunk and need no loop or carry. Longer rows add the carry from
+the preceding chunk of 512 or 2,048 words. Subtracting the lane total gives
+the offset for each local prefix modulo 2³². This would change floating-point
+results, so native float scans still handle one word per lane at a time.
 
 Split a partial chunk at the row length modulo the lane width. Lane starts
 are multiples of that width, so each run is wholly inside or outside the
@@ -201,7 +202,7 @@ Both paths rejoin before the next chunk. An absent run reads from the first
 lane of the same row. Its sum cancels in the subtraction above. All valid
 prefixes precede it and no next chunk needs the carry.
 
-For eight words per lane, combine four runs twice, then double twice.
+For four or eight words per lane, combine four runs twice, then double twice.
 At 32 words per lane, keep six doubling stages. Both finish on the right
 tile. In one group, 1,048,576 words take 3,072 barriers, down from 4,096.
 At 1,024 × 1,024 the 32-word version lost on M2 Max. With eight words,
