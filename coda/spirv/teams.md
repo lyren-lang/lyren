@@ -228,13 +228,18 @@ Both paths rejoin before the next chunk. An absent run reads from the first
 lane of the same row. Its sum cancels in the subtraction above. All valid
 prefixes precede it and no next chunk needs the carry.
 
-All lanes reach six doubling stages. With one group per row, 1,048,576
-words take 3,072 barriers, down from 4,096 with a separate broadcast.
+For eight words per lane, combine four runs twice, then double twice.
+At 32 words per lane, keep six doubling stages. Both finish on the right
+tile. In one group, 1,048,576 words take 3,072 barriers, down from 4,096.
 At 1,024 × 1,024 the 32-word version lost on M2 Max. With eight words,
 median times in µs on M2 Max via MoltenVK and SwiftShader respectively
 were 1,010 → 984.5 and 9,536.5 → 7,658.5 at 512 × 2,048, 289 → 209 and
 161.5 → 79 at 4,096 × 1, and 1,207.5 → 1,019.5 and 5,568.5 → 1,971.5
 at 8,191 × 128. At 513 × 2,044 the M2 Max median rose from 1,042 to 1,045.
+
+Against `ccecddf15a`, four stages at 8,191 × 128 took 1,703 to 1,475 µs
+on SwiftShader and 1,010 to 989.5 µs on M2 Max. The M2 Max results
+were mixed. At 512 × 1,024 its median rose from 549.5 to 582.5 µs.
 
 To [compare two compilers](../../tests/compiler/coda/spirv/rows.c), start
 with the [host setup](../../lyren/std/shader/teams.md#prepare-the-shaders).
