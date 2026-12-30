@@ -31,6 +31,12 @@ function captureMemory(buffer) {
   return { memory: data.buffer, offsets }
 }
 
+// Node can keep a stopped Worker alive through a lazy stack on a saved
+// abort reason. Capture the stack outside both the event and the run.
+function captureWorkerFailure(error) {
+  Error.captureStackTrace?.(error)
+}
+
 // A fresh group per run. An unexpected exit must wake the parent even
 // if it is waiting on a mutex owned by the failed worker.
 export async function run({
@@ -62,28 +68,38 @@ export async function run({
   const signal = caller ? AbortSignal.any([caller, failure.signal]) : failure.signal
   const requests = promiseHost(imports, { wait, signal, readFile, now })
 
+  // Only recapture errors we create. Abort synchronously so a later
+  // caller cancellation cannot replace the first failure.
+  function workerFailed(error) {
+    if (signal.aborted) return
+    if (node) queueMicrotask(captureWorkerFailure.bind(null, error))
+    fail(error)
+  }
+
   function startWorker() {
     const worker = new Worker(url, node ? { execArgv: [] } : { type: 'module' })
     // A stale script can load without ever replying. Bound the handshake
     // alone so a long computation or a contended lock can still finish.
-    const startup = setTimeout(() => fail(new Error('Lyren worker startup timed out')), 30_000)
+    const startup = setTimeout(() => {
+      workerFailed(new Error('Lyren worker startup timed out'))
+    }, 30_000)
     const slot = { worker, job: null, startup }
     pool.push(slot)
     const done = data => {
       if (slot.startup !== null) {
         if (data?.hostId !== workerHostId) {
-          return fail(new TypeError('Incompatible Lyren worker'))
+          return workerFailed(new TypeError('Incompatible Lyren worker'))
         }
         clearTimeout(slot.startup)
         slot.startup = null
         if (!signal.aborted && slot.job) dispatch(slot)
         return
       }
-      if (typeof data?.error === 'string') return fail(new Error(data.error))
+      if (typeof data?.error === 'string') return workerFailed(new Error(data.error))
       // A delayed duplicate may arrive after this slot has been reused.
       const { job } = slot
       if (!job || job.result || data?.id !== job.id || !validWorkerResult(data.result)) {
-        return fail(new TypeError('Invalid worker result'))
+        return workerFailed(new TypeError('Invalid worker result'))
       }
       job.result = data.result
       job.resolve()
@@ -93,7 +109,9 @@ export async function run({
       worker.once('error', fail)
       worker.once('messageerror', fail)
       worker.once('exit', code => {
-        if (pool.includes(slot)) fail(new Error('Worker exited early (' + code + ')'))
+        if (pool.includes(slot)) {
+          workerFailed(new Error('Worker exited early (' + code + ')'))
+        }
       })
     } else {
       worker.onmessage = e => done(e.data)

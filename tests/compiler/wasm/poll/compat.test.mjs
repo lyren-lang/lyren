@@ -533,11 +533,13 @@ test('a worker message error interrupts a pending join', { timeout: 10000 }, asy
   const { run } = await driver('messageError')
   const send = Worker.prototype.postMessage
   const error = new Error('could not read reply')
+  const stack = error.stack
   t.mock.method(Worker.prototype, 'postMessage', function (message, ...rest) {
     if (message.snapshot) this.emit('messageerror', error)
     return send.call(this, message, ...rest)
   })
   await assert.rejects(run({ wasm, imports: { rounds: () => 1 } }), e => e === error)
+  assert.equal(error.stack, stack)
 })
 
 test('a child reports unreadable input after startup', { timeout: 10000 }, async () => {

@@ -115,30 +115,47 @@ async function writeOnce(prefix, outcome) {
   run.abort('finished')
 }
 
-// A Worker can exit while the parent has an outstanding host request.
-// Retain the signals and the original error without reading its lazy stack.
-let failedRequest
-async function workerExit(prefix) {
+// Keep a pending request's signals and original error without reading its lazy stack.
+const failures = []
+async function workerFailure(prefix, mode) {
   const { run } = await import(pathToFileURL(prefix + '.js'))
+  const host = { run }
+  refs.push([mode + ' host', new WeakRef(host)])
   const wasm = readFileSync(prefix + '.wasm')
+  const caller = new AbortController()
+  let request, exited
   const imports = { pause(options) {
-    failedRequest = options
+    request = options
+    failures.push(options)
     return pending.promise
   } }
   const send = Worker.prototype.postMessage
   Worker.prototype.postMessage = function (message, ...rest) {
     if (!message.snapshot) return send.call(this, message, ...rest)
+    refs.push([mode + ' Worker', new WeakRef(this)])
     refs.push(['worker module', new WeakRef(message.module)])
     refs.push(['worker lock table', new WeakRef(message.words.buffer)])
-    this.terminate()
+    exited = new Promise(resolve => this.once('exit', resolve))
+    if (mode === 'exit') return void this.terminate()
+    this.emit('message', mode === 'invalid' ? {} : { error: 'first failure' })
+    // Neither a later failure nor a caller abort may replace the first reason.
+    this.emit('message', { error: 'second failure' })
+    caller.abort('too late')
   }
   try {
-    await assert.rejects(run({ wasm, imports }), error => {
-      assert.match(error.message, /Worker exited early/)
-      assert.equal(failedRequest.signal.reason, error)
-      assert.equal(failedRequest.lifetime.reason, error)
+    const task = host.run({ wasm, imports, signal: caller.signal })
+    await assert.rejects(task, error => {
+      assert.equal(error.name, mode === 'invalid' ? 'TypeError' : 'Error')
+      if (mode === 'exit') assert.match(error.message, /Worker exited early/)
+      else {
+        const message = mode === 'invalid' ? 'Invalid worker result' : 'first failure'
+        assert.equal(error.message, message)
+      }
+      assert.equal(request.signal.reason, error)
+      assert.equal(request.lifetime.reason, error)
       return true
     })
+    await exited
   } finally {
     Worker.prototype.postMessage = send
   }
@@ -146,7 +163,7 @@ async function workerExit(prefix) {
 
 for (const prefix of process.argv.slice(2)) {
   if (prefix.endsWith('workerExit')) {
-    await workerExit(prefix)
+    for (const mode of ['exit', 'invalid', 'child']) await workerFailure(prefix, mode)
     continue
   }
   if (prefix.endsWith('Deadline')) {
@@ -169,7 +186,11 @@ for (let i = 0; i < 4; i++) {
   globalThis.gc()
 }
 const kept = refs.filter(([, ref]) => ref.deref()).map(([name]) => name)
-assert.equal(failedRequest.signal.aborted, true)
+assert.equal(failures.length, 3)
+for (const { signal } of failures) {
+  assert.equal(signal.aborted, true)
+  assert.ok(signal.reason.stack.startsWith(String(signal.reason)))
+}
 assert.equal(losers.length, 4)
 for (const signal of losers) {
   assert.equal(signal.aborted, true)
