@@ -47,8 +47,10 @@ let id_path : ∀ (n : nat) -> id n = n :=
   For an unindexed `tree a`, both `node nil = leaf` and `path leaf (node nil)`
   infer `a` even while the sum is being declared. An input named `leaf` still
   denotes that input. See [PRF.HIGHER.040–049](../../.x/tests/evidence/sums/implicit_ends.lyr).
-  Building a list with a variable tail still gets E58 at `node`. A later
-  constructor or a misspelling gets E32. See
+  At `node (cons (node xs, xs))` the method for `cons` gets the result for
+  `node xs` and the hypothesis for `xs`. The same hypothesis supplies the
+  method for the inner `node`. See [PRF.SUM.121–130](../../.x/tests/evidence/sums/tail_ends.lyr).
+  A later constructor or a misspelling gets E32. See
   [PRF.HIGHER.019–024](../../.x/tests/evidence/sums/higher.lyr).
 - **Introduction.** `refl` takes the left endpoint of the expected path
   type, and its own type `x = x` must convert to that type (E38, or E37

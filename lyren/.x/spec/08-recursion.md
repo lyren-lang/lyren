@@ -116,14 +116,17 @@ r            : (∀ (t : tree a) -> p t, ∀ (xs : list (tree a)) -> q xs)
   in the group transports this result along the inverse law for the list.
   See [paths through a nested input](../tests/evidence/sums/payload_paths.lyr).
 - A path of the new group can also build a value of an unindexed nested type
-  from its points, without using an input whose type changed in translation.
+  from earlier points, inputs and their projections.
   For `leaf`, `node`, `loop : node nil = leaf`, the methods of `elim (p, q)`
   are for `leaf`, `node`, `nil`, `cons`, then `loop`. Given methods `l`, `n`,
   `e`, `c` for the four points, the path method starts at `n nil e`. At
   `node (cons (leaf, nil))` it starts at `n (cons (leaf, nil)) (c (leaf, nil) l e)`.
-  A variable tail in `node (cons (leaf, xs))` would need the inverse law
-  at `xs` and still gets E58. See
-  [nested points at path ends](../tests/evidence/sums/fresh_ends.lyr).
+  See [nested points at path ends](../tests/evidence/sums/fresh_ends.lyr).
+- At `node (cons (leaf, xs))`, use the hypothesis `h : q xs` in the result
+  `n (cons (leaf, xs)) (c (leaf, xs) l h)`. The inverse law for this list
+  uses the step for `xs`. At `node (cons (node xs, xs))`, the two uses of
+  `xs` supply `n xs h` and `h` to `c`. See
+  [lists with variable tails](../tests/evidence/sums/tail_ends.lyr).
 - Refused with E58: the group in an index or at other parameters, a nested type that
   mentions a constructor of the group or an input of its own constructor, one that a later
   input mentions, and other path constructors in the older sum, including squares.

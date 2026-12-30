@@ -47,9 +47,10 @@ uses the same sum with a loop at two different parameters, a tree and a list of
 trees. Both path methods leave no code. In
 [list_path.lyr](../../../tests/dependent/specialize/list_path.lyr) one path
 goes from `twig (node xs)` to `twig (twig (node xs))`. Another identifies
-`node (cons (x, nil))` with `x`. Its method uses the result for the head of
-the list. Folding two levels of nodes returns the input with no list,
-proof or induction left.
+`node (cons (x, nil))` with `x`. The third identifies
+`node (cons (node xs, xs))` with `node xs`. The method for `cons` returns the
+result for the head, so the last path uses the result for `xs` at both ends.
+Folding two levels of nodes returns the input with no list, proof or induction left.
 
 An [opaque function](README.md#opaque-definitions) stays a call during normalization.
 The pass puts in its body where code calls it, as in
