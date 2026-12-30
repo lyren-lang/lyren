@@ -64,9 +64,12 @@ With four frames at eight sites, the 4,098-function image starts at
 73,955 with `65537 * 65536 - (65535 + 1)`, zero in the word ring.
 The next three bodies subtract `3 * (7 - 2)`, add 12 and add 3.
 Check output `5` and 1,931 units against the independent B0 interpreter.
-Replacing the last subtraction of the leaf with a literal leaves two
-extra stack values. This, adding a ninth site, or adding a fifth frame
-even at one site must each give `unsupported size` on the full table.
+A ninth site still fits. Adding a wrapper that adds zero costs 48 units.
+Check five frames at one site (1,979 units) and eight frames at eight
+sites (2,123 units). Replacing the last subtraction of the leaf with a
+literal leaves two extra stack values. This, a ninth site at eight frames,
+or a ninth frame at one site must each give `unsupported size` on the
+full table.
 
 Replace the final filler with two ten-record functions at 73,937 and
 73,947. Each has a conditional jump to offset six and an unconditional
