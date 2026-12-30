@@ -329,8 +329,10 @@ test('empty, incomplete and invalid input are distinct from I/O failures', async
   assert.equal(broken.locked, false)
 })
 
-test('run abort interrupts a pending import even when it ignores cancellation', async () => {
+test('a stopped abort event still interrupts a pending import', async () => {
   const controller = new AbortController()
+  controller.signal.addEventListener('abort', event => event.stopImmediatePropagation(),
+    { once: true })
   const failure = new Error('stop')
   const started = Promise.withResolvers()
   const pending = Promise.withResolvers()
@@ -340,8 +342,9 @@ test('run abort interrupts a pending import even when it ignores cancellation', 
   }, controller.signal)
   const signal = await started.promise
   controller.abort(failure)
-  setImmediate(() => pending.resolve(''))
-  await assert.rejects(task, error => error === failure)
+  const turn = new Promise(resolve => setImmediate(resolve))
+  await assert.rejects(Promise.race([task, turn]), error => error === failure)
+  pending.resolve('')
   assert.equal(signal.reason, failure)
   assert.equal(getEventListeners(controller.signal, 'abort').length, 0)
   await assert.rejects(read(assert.fail, controller.signal), error => error === failure)

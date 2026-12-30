@@ -185,13 +185,16 @@ test('abort interrupts an uncooperative callback and discards a late reply',
     let calls = 0
     const imports = { next_frame(n, options) {
       calls++
+      options.signal.addEventListener('abort', event => event.stopImmediatePropagation(),
+        { once: true })
       started.resolve(options.signal)
       return reply.promise
     } }
     const task = run({ wasm, imports, signal: stop.signal })
     const active = await started.promise
     stop.abort(new Error('stop'))
-    await assert.rejects(task, reason => reason === stop.signal.reason)
+    const turn = new Promise(resolve => setImmediate(resolve))
+    await assert.rejects(Promise.race([task, turn]), e => e === stop.signal.reason)
     assert.equal(active.reason, stop.signal.reason)
     reply.resolve(1)
     await new Promise(resolve => setImmediate(resolve))
@@ -226,8 +229,8 @@ test('numeric replies observe queued cancellation without an abort listener', as
   const stop = new AbortController()
   const problem = new Error('stop after a numeric reply')
   let listen, calls = 0
-  const imports = { next_frame(n, { signal }) {
-    listen ??= t.mock.method(signal, 'addEventListener')
+  const imports = { next_frame(n) {
+    listen ??= t.mock.method(AbortSignal.prototype, 'addEventListener')
     assert.equal(n, calls++)
     if (n === 16) queueMicrotask(() => stop.abort(problem))
     return Number(n < 17)

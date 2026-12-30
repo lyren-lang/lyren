@@ -124,11 +124,13 @@ let sample : u32 -> u32 / async, io
         return promise
       } }
       const { signal } = new AbortController()
-      const listen = t.mock.method(signal, 'addEventListener')
+      const listen = t.mock.method(AbortSignal.prototype, 'addEventListener')
       assert.equal(await run({ wasm: bytes(name), imports, signal }),
         'log three\nlog one\nlog two\nvalue (10, 20, 30)\n')
-      // Only the first reply can block. The Worker parent uses its own signal.
-      if (!workers) assert.equal(listen.mock.callCount(), 1)
+      // Both drivers wait on a private signal. Only the first reply can block.
+      const waits = listen.mock.calls.filter(c => c.arguments[0] === 'abort')
+      assert.equal(waits.length, 1)
+      assert.notEqual(waits[0].this, signal)
 
       // A plain value must not overtake an earlier fulfilled Promise.
       // A function can itself be a thenable.

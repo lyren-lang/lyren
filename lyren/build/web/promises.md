@@ -225,6 +225,12 @@ aborts the stream and releases the lock. It never retries accepted bytes.
 
 Pass `signal: controller.signal` to `run` and call `controller.abort(reason)`. An already-aborted signal blocks startup; aborting during suspension rejects `run` with `reason` and terminates workers (cannot preempt synchronous Wasm or undo external writes). Forward per-request `signal` to one-shot calls (`fetch`) and `lifetime` to multi-request resources. The generated host detaches handlers and ignores late replies/rejections, while the application remains responsible for releasing its own resources.
 
+When `AbortSignal.any` is available, the generated poll and JSPI drivers
+wait on a private signal. A listener calling `stopImmediatePropagation()`
+on the caller or callback signal cannot keep the driver waiting for a
+pending Promise. On older hosts without `AbortSignal.any`, plain poll
+listens directly to the caller signal. Let its abort event propagate.
+
 ## Supply a host
 
 Building without `--js` (optionally with `--types`) emits identical Wasm (`cmp "$out/named.wasm" "$out/namedOnly.wasm"`). [join_host.mts](../../../tests/compiler/wasm/poll/join_host.mts) imports `HostImports` (the two Promise-returning callbacks), `PollImports` (`env.control`, `env.write`), and `PollExports` (`poll(ticket)`) to run [imports.lyr](../../../tests/compiler/wasm/poll/imports.lyr) with no generated JS:
