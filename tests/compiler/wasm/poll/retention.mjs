@@ -98,6 +98,40 @@ async function finish(prefix) {
   assert.equal(finished.at(-1).aborted, true)
 }
 
+// A read can lose many races before its source produces a single byte.
+// Keep the first Promise, but let each new caller replace the old signal.
+async function replayRead(prefix) {
+  const { byteChunks } = await import(pathToFileURL(prefix + '.js'))
+  const run = new AbortController()
+  const lifetime = run.signal
+  let source
+  const stream = new ReadableStream({ start(c) { source = c } })
+  const next = byteChunks(() => stream)
+  const lost = []
+  function lose() {
+    const stop = new AbortController()
+    const reason = { expired: true }
+    lost.push(new WeakRef(stop.signal), new WeakRef(reason))
+    const reply = next({ signal: stop.signal, lifetime })
+    stop.abort(reason)
+    return reply
+  }
+  const first = lose()
+  for (let i = 0; i < 32; i++) lose()
+  const options = { signal: lifetime, lifetime }
+  const current = next(options)
+  await collect()
+  assert.equal(lost.filter(ref => ref.deref()).length, 0, prefix + ' lost reads')
+  assert.deepEqual(await next(options), { errno: 16 })
+  source.enqueue(Uint8Array.of(42))
+  source.close()
+  assert.deepEqual(await first, Uint8Array.of(42))
+  assert.deepEqual(await current, Uint8Array.of(42))
+  assert.deepEqual(await next(options), new Uint8Array())
+  run.abort()
+  assert.equal(stream.locked, false)
+}
+
 // Applications may keep both a reusable adapter and a finished run's signal.
 // Neither should keep a replayable reply after the reader has been released.
 const retained = []
@@ -276,6 +310,7 @@ for (const prefix of process.argv.slice(2)) {
   await cancel(prefix)
   if (prefix.endsWith('Heartbeat')) await finish(prefix)
   if (prefix.endsWith('binary')) {
+    await replayRead(prefix)
     await readOnce(prefix, false)
     await readOnce(prefix, true)
     await abortOpening(prefix, 'request')

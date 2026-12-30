@@ -513,6 +513,33 @@ test('a read cancelled inside open can be replayed once the opener returns', asy
   assert.equal(stream.locked, false)
 })
 
+test('replacing the owner preserves a read failure before and after settlement',
+  async () => {
+    const run = new AbortController()
+    const lifetime = run.signal
+    const first = new AbortController()
+    const second = new AbortController()
+    const opened = Promise.withResolvers()
+    const problem = new Error('offline')
+    let opens = 0
+    const next = textChunks(() => { opens++; return opened.promise })
+    const original = next({ signal: first.signal, lifetime })
+    first.abort()
+    const retry = next({ signal: second.signal, lifetime })
+    opened.reject(problem)
+    for (const reply of [original, retry]) {
+      await assert.rejects(reply, error => error === problem)
+    }
+    second.abort()
+    const options = { signal: lifetime, lifetime }
+    const replay = next(options)
+    const overlap = next(options)
+    await assert.rejects(replay, error => error === problem)
+    assert.deepEqual(await overlap, { errno: 16 })
+    assert.equal(opens, 1)
+    run.abort()
+  })
+
 test('aborting during open discards and cancels a late stream', async () => {
   const stop = new AbortController()
   const opened = Promise.withResolvers()

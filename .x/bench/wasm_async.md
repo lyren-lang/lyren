@@ -439,6 +439,30 @@ The reader now wakes its active timer on lifetime abort. If the deadline
 wins during the first yield, the next request still gets all 4,096 bytes
 once. Aborting the run instead clears both timers and releases the reader.
 
+### Repeated deadlines on one read
+
+The [retention test](../../tests/compiler/wasm/poll/retention.mjs) keeps the
+first Promise alive while replacing the cancelled caller 33 times. It
+checks the old signals and reasons before supplying any bytes.
+
+```bash
+node --test --test-name-pattern='pending Promises and retained' \
+  tests/compiler/wasm/poll/compat.test.mjs
+```
+
+For a guest comparison, use the first race in `buildByteRace` from the
+[stream tests](../../tests/compiler/wasm/poll/stream.test.mjs). Repeat it
+1,000 times while the result is `err 125`, then await one plain read.
+Use `fuel: 'per-poll'`, a ready Promise for each timer and one stalled
+`byteChunks` source. Save weak references to each losing request signal
+and its reason. Collect as in the retention test while the final read
+is pending. Enqueue one byte, close the stream and check `value ok 1`.
+
+At `5c4f869b86`, Node 24 and 26 kept all 1,000 signals and 1,000 reasons
+alive in both poll builds. Replacing the caller of the same pending pull
+reduced both counts to zero. Each adapter call still returns its own
+Promise, which can remain pending until the source replies.
+
 ### Worker snapshots
 
 Copying only non-zero 4 KiB blocks at spawn (falling back to a full copy when dense; child restores zeros; [compat.test.mjs](../../tests/compiler/wasm/poll/compat.test.mjs) rejects older child scripts) shrinks transfers. Build `scopes.lyr` with `--wasm-poll --workers --js` at `85e82412e5` (`prior`) and current, then run `bench_bytes.mjs --scopes "$n" "$out/old" "$out/new"` for `n` in `1 16 128` (checks 1 Worker and result = `n`; timing includes startup; separate run sums transfer-list buffers excl. metadata/lock table):
