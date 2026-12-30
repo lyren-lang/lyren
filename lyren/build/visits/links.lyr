@@ -8,12 +8,12 @@ let env.core.(
   text.(str),
 )
 let env.deps.driver.visits.(
-  add_directory, advance, after_line, buffer_size, check_path, graph_room, inherit,
-  invalid_suite, invalid_walk, link_table, missing_field, name_node, order, ordered,
-  outer_slash, path_status, plain_suite, positions, read_request, read_row,
-  request_line, result_table, save, selected_suite, spaced_field, spaced_request,
-  split_label, state_table, suite, table_end, tag_table, traversal, valid_path, word,
-  word_is,
+  add_directory, advance, after_line, buffer_size, check_path, field_end, graph_room,
+  inherit, invalid_suite, invalid_walk, link_table, missing_field, mode_code, name_node,
+  order, ordered, outer_slash, path_status, plain_suite, positions, read_request,
+  read_row, request_line, result_table, save, selected_suite, spaced_field,
+  spaced_request, split_label, state_table, suite, table_end, tag_table, traversal,
+  valid_path, word, word_is,
 )
 
 // The first request is mandatory. Only a leading ! extends the batch.
@@ -159,15 +159,25 @@ let {pub} selection := (
   | complete
   | invalid_request
   | request_space
-  | unknown_profile u32
-  | check_backend   (u32, u32, u32)
+  | unknown_profile  u32
+  | unknown_backend  u32
+  | repeated_profile u32
+  | check_backend    (u32, u32, u32)
 )
 
-// A public writer can borrow only one buffer at the S0 boundary. Return
-// to the driver for the machine names only on first use of a backend.
-// The last offset names a duplicate to report after checking the backend.
-let {pub} profiles : mut (array u8 buffer_size) -> u32 -> u32 -> selection / state :=
-  | b i start -> choose start b i start
+let {pub} profiles : mut (array u8 buffer_size) -> u32 -> selection / state :=
+  | b start -> choose start b 1 start
+
+// A public writer may borrow only the graph. Ask the driver to compare
+// machine names with its target table, then continue after that request.
+let {pub} resume :
+  mut (array u8 buffer_size) -> u32 -> (u32, u32, u32) -> u32 -> u32 ->
+    selection / state :=
+  | b start (mode, next, repeated) code end -> (
+    match remember b mode repeated code end with
+      | complete -> choose start b next start
+      | failure  -> failure
+  )
 
 let choose : u32 -> mut (array u8 buffer_size) -> u32 -> u32 -> selection / state :=
   | _ _ i start when i = start -> complete
@@ -199,13 +209,32 @@ let select_profile :
         | false -> invalid_request
         | true  -> (
           save b slot mode;
-          match word b (link_table + row * 8 + 4) with
-            | 0 when 0 < b[tag_table + mode] -> complete
-            | 0 -> check_backend (mode, next, 0)
-            | _ -> check_backend (mode, next, name)
+          let repeated := match word b (link_table + row * 8 + 4) with
+            | 0 -> 0
+            | _ -> name;
+          match b[tag_table + mode] with
+            | 0 -> (
+              match mode_code b mode with
+                | 0    -> check_backend (mode, next, repeated)
+                | code -> remember b mode repeated code (field_end b mode)
+            )
+            | _ -> complete
         )
     )
     | _                         -> invalid_request
+
+// A duplicate loses to an invalid first backend. Only a valid, unique
+// choice reaches the cache, inside the row past its three owner words.
+let remember :
+  mut (array u8 buffer_size) -> u32 -> u32 -> u32 -> u32 -> selection / state :=
+  | _ mode _ 0 _               -> unknown_backend mode
+  | _ _ name _ _ when 0 < name -> repeated_profile name
+  | b mode _ code end when mode < end ∧ end < graph_room ∧ code < 256 -> (
+    b[tag_table + mode] := u8 code;
+    save b (graph_room + mode * 4) end;
+    complete
+  )
+  | _ _ _ _ _ -> invalid_request
 
 // The backend is shared by all requests for a profile. Choose the marker
 // and the first option byte for each target after checking its edges.

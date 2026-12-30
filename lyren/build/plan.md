@@ -65,10 +65,12 @@ offsets of its optional profile and the following line. The two link words
 at a request hold the next line and the selected mode. Later passes follow
 those links even after label lookup has replaced the colon with a zero.
 The [full-dialect linker](visits/links.lyr) selects all profiles before
-resolving any requested label. It stops at each new backend so the driver
-can supply the machine names. The [module boundary](../modules/README.md#the-border)
-allows only one buffer when the linker writes the graph. On a duplicate,
-check the first backend before reporting the repeated name. [Suite 9](../../tests/compiler/workspace/refusals.lyr)
+resolving any requested label. It handles built-in modes directly. For
+an unrecognized word it returns the backend offset, the next request and
+any repeated name to the driver. The driver compares the word with its
+machine names and returns the code and delimiter. This keeps the writer
+within the [one-buffer limit](../modules/README.md#the-border). Both paths
+check the first backend before reporting a repeated name. [Suite 9](../../tests/compiler/workspace/refusals.lyr)
 checks this order even after a cached selection.
 
 The same module finds the first slash in a nested package name and the
