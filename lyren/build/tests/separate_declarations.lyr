@@ -177,6 +177,7 @@ let check_interface_batch : u32 -> u32 -> u32 :=
     let _ := check_path_order   path parser split;
     let _ := check_many_refs    path parser split;
     let _ := check_decl_rows    path parser split;
+    let _ := check_cut_marks    path parser split;
     let over := append (literal "X") (cut_word 302);
     module_refusal path split over "next_split: too many modules\n"
   )
@@ -250,6 +251,46 @@ let check_many_refs : u32 -> u32 -> u32 -> u32 :=
     let row  := cat (cut_word 64) (cut_field a) (cut_field f);
     let data := cat head (double_rows pad 6) (cat one two (append row (cut_word 66)));
     module_refusal path split data "next_split: cross-module non-diverge cycle\n"
+  )
+
+// Mix a live dependency with repeated isolated targets. An open
+// target still emits its package header. A later, disconnected cycle
+// must be diagnosed after the successful prefix, in request order.
+let check_cut_marks : u32 -> u32 -> u32 -> u32 :=
+  | path parser split -> (
+    let pkg   := literal "let env.package := env.deps.app.main\n";
+    let open  := literal "";
+    let a     := literal "\nlet env.module := env.a\n";
+    let b     := literal "\nlet env.module := env.b\n";
+    let c     := literal "\nlet env.module := env.c\n";
+    let d     := literal "\nlet env.module := env.d\n";
+    let body  := literal "let {pub} x := 2\n";
+    let use   := literal "let env.a.(x)\nlet y := x\n";
+    let plain := literal "let z := 3\n";
+    let f     := literal "let env.d.(g)\nlet {pub} f : u32 -> u32 := | n -> g n\n";
+    let g     := literal "let env.c.(f)\nlet {pub} g : u32 -> u32 := | n -> f n\n";
+    let first := cut_fixture path parser split 0 a    body;
+    let dep   := cut_fixture path parser split 1 b    use;
+    let skip  := cut_fixture path parser split 2 open plain;
+    let left  := cut_fixture path parser split 3 c    f;
+    let right := cut_fixture path parser split 4 d    g;
+    let end   := cut_word 5;
+    let head  := cat (literal "B") end (cut_field pkg);
+    let table := cat (cat first dep skip) left right;
+    let one   := cat (cut_word 1) (cut_field b)    (cut_field use);
+    let two   := cat (cut_word 2) (cut_field open) (cut_field plain);
+    let rows  := cat one (append two two) one;
+    let batch := cat head table rows;
+    let got   := cut_filter path split (append batch end);
+    let used  := cut_field (append body a);
+    let both  := append (cut_field pkg) (cut_field pkg);
+    let want  := cat used both used;
+    let _     := ensure (same got want) "Leaked a cut mark across targets.\n";
+    let more  := cat (cut_word 3) (cut_field c) (cut_field f);
+    let _     := save path (cat batch more end);
+    let _     := ensure (capture_in split path 0 = 1) "Missed a later cycle.\n";
+    let why   := literal "next_split: cross-module non-diverge cycle\n";
+    ensure (same (stream 1) (append want why)) "Wrong prefix before cycle.\n"
   )
 
 let double_rows : u32 -> u32 -> u32 :=
