@@ -122,9 +122,11 @@ end of the type, so it is not one more than `i` until a proof says that the sum 
   the result stays some number of its type.
 - A quotient and a remainder are the exact ones if the divisor is proved to be above zero
   and the dividend not to be below zero. Then all four functions of [chapter
-  16](../.x/spec/16-division.md#arithmetic) agree. A positive number step
-  needs no search for its sign. Zero, a variable or an expression still
-  requires the ordinary proof. This does not discharge the index bound.
+  16](../.x/spec/16-division.md#arithmetic) agree. A positive number step or a
+  free `u32` with a visible lower bound of at least one needs no search for
+  its sign. The latter uses the same eight-fact window as subtraction.
+  Other divisors still need the ordinary proof. The index bound and the
+  separate check for division by zero remain in force.
 - If only the divisor `k` is proved to be above zero, `x` has a sign that nobody knows.
   Then `div x k` is still exact, as `k * div x k` is at most `x` and more than `x - k`.
   `mod x k` is at least 0 and less than `k`, `rem x k` lies between `-k` and `k`, and
