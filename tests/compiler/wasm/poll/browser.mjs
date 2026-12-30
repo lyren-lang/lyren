@@ -13,6 +13,7 @@ const lyr = process.env.LYREN || readFileSync('.work/boot-path', 'utf8').trim()
 const files = new Map()
 serve('step', '--wasm-core', 'tests/compiler/wasm/core/step.lyr')
 serve('locks', '--wasm-poll', 'tests/compiler/wasm/poll/workers.lyr', true)
+serve('plain', '--wasm-jspi', 'tests/compiler/wasm/poll/no_calls.lyr')
 const pairs = readFileSync('tests/compiler/schedules/pairs.lyr', 'utf8')
 writeFileSync(dir + '/pairs.lyr', `let env.core.(
   bool.(bool, decide_bool, false), effect.(state), mem.(mut, ref), num.(u32),
@@ -284,9 +285,10 @@ for (const engine of [chromium, firefox, webkit]) {
         },
         blend: (ms, weight) => ms + weight,
       }
-      return run({ imports })
+      const plain = await import('/plain.js')
+      return [await run({ imports }), await plain.run()]
     })
-    if (engine === chromium || jspi !== 'unsupported') assert.equal(jspi, 1.75)
+    if (engine === chromium || jspi !== 'unsupported') assert.deepEqual(jspi, [1.75, 42])
     const results = await page.evaluate(async () => {
       const stream = await import('/stream.js')
       const parallel = await import('/parallel.js')

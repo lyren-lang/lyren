@@ -42,7 +42,10 @@ run({ now: async () => 0 })
 const wrong: Promise<number> = run()
 
 import { run as parallel } from './parallel.js'
-import { run as jspi, type HostImports as JspiImports } from './jspi.js'
+import {
+  run as jspi, type HostImports as JspiImports, type RunOptions as FrameOptions,
+} from './jspi.js'
+import { run as plain, type RunOptions as PlainOptions } from './plain.js'
 import type { PollImports as WorkerImports, PollExports as WorkerExports } from './typed.d.ts'
 
 const answer: Promise<string> = parallel({ ...options, now: () => 0, maxWorkers: 2 })
@@ -50,7 +53,20 @@ const clock: JspiImports = {
   elapsed: async (delta, { signal }) => signal.aborted ? 0 : delta,
   blend: (ms, weight) => ms + weight,
 }
-const tick: Promise<number> = jspi({ imports: clock, signal: options.signal })
+const frameOptions: FrameOptions = { imports: clock, signal: options.signal }
+const tick: Promise<number> = jspi(frameOptions)
+// The unused declaration in no_calls.lyr needs no callback.
+const loaded: Promise<number> = plain()
+const noCallbacks: PlainOptions = { wasm: new Uint8Array() }
+plain(noCallbacks)
+plain({ signal: options.signal })
+plain({ imports: {} })
+// @ts-expect-error No JSPI build takes Worker settings.
+plain({ maxWorkers: 0 })
+// @ts-expect-error The frame loop has reachable callbacks.
+jspi()
+// @ts-expect-error Supplying Wasm bytes does not supply the frame callbacks.
+jspi({ wasm: new Uint8Array() })
 // @ts-expect-error The JSPI host must supply both callbacks.
 jspi({ imports: { elapsed: clock.elapsed } })
 // @ts-expect-error No poll fuel is available on the native Wasm stack.

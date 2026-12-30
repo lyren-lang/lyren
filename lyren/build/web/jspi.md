@@ -44,9 +44,15 @@ between the previous frame and the current one.
 
 ## Supply a host
 
-`--js` writes an ES module and declarations beside the Wasm. Supply each
-named callback as an own property of `imports`. It can return a number or a
-Promise for one. Arguments and replies can be `u32`, `f32` or `f64`.
+`--js` writes an ES module and declarations beside the Wasm. Import `run`
+and the types `RunOptions` and `HostImports` from that module. If `main`
+reaches no callbacks, [as in this example](../../../tests/compiler/wasm/poll/no_calls.lyr),
+call `await run({ wasm })` with the bytes or `await run()` in a browser to
+fetch the sibling module. An unused declaration requires no callback.
+
+Otherwise, supply each reachable callback as an own property of
+`imports`. Each callback returns a number or a Promise for one.
+Arguments and replies can be `u32`, `f32` or `f64`.
 An input of `()` takes no JS argument. The driver converts unsigned words
 in both directions and rejects replies outside the `u32` range.
 
