@@ -29,19 +29,28 @@ brings along, since a comparison of compilers leaves out the libraries of the la
 
 ## Run them
 
-Run the report from the root of the repository on Linux x86-64, after `./x boot`.
+The [package](.config.lyr) selects Full for the programs and their local
+libraries. [report.lyr](report.lyr) supplies the build arguments and version
+windows. The [native host](../awfy_host.lyr) still uses S0 for the clock,
+record storage and separate process streams. From the root of the repository
+on Linux x86-64, after `./x boot`, run:
 
 ```sh
 work=$(mktemp -d)
 tools=$(dirname "$(cat .work/boot-path)")
-bash .x/join.sh -- .x/bench/report_imports.lyr lyren/build/native/records.lyr \
-  .x/native_host.lyr .x/bench/record_answer.lyr .x/bench/awfy/report.lyr |
+bash .x/join.sh --tools "$tools/workspace-tools" -- \
+  .x/bench/report_imports.lyr .x/bench/awfy_imports.lyr \
+  lyren/build/native/records.lyr .x/native_host.lyr \
+  .x/bench/record_answer.lyr .x/bench/awfy_host.lyr |
   "$tools/bind" | "$tools/link" > "$work/report"
 chmod 700 "$work/report"
 "$work/report" "$tools/lyr" "$work" 5
 ```
 
 The last number is how many times each program runs. The report stops at a wrong answer.
+Check a program directly with `"$tools/lyr" check .x/bench/awfy/json.lyr`.
+Run `"$tools/lyr" exec --native .x/bench/awfy/check_report.lyr` and repeat
+with `--interpret` to check the version windows, including a failed command.
 
 To check that a round still does all its work, try these changes in separate
 scratch copies and build each with `lyr build --dialect full`.

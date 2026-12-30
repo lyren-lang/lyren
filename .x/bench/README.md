@@ -179,7 +179,7 @@ the path in each command. The host keeps the path as one record. A tab
 after the harness name separates it from the benchmark arguments.
 Run `"$lyr" exec --dialect full .x/bench/core/check_programs.lyr` to check
 the six layouts, launch prefixes and version probes.
-For each configured tool the [report](awfy/report.lyr) saves two
+For each configured tool the [native host](awfy_host.lyr) saves two
 [record handles](core/samples.lyr) during the version pass. One runs
 the availability check and the other starts the benchmark command.
 Every row repeats the check before appending its own harness arguments.
