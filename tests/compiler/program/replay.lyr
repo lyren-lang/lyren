@@ -43,9 +43,10 @@ let main :=
     let _     := expect_joined tools runtime bits;
     let _     := expect_call_chain tools runtime (arg 2);
     let _     := all_leaving tools;
+    let libs  := prepare_libraries tools runtime;
     let start := (0, 0, 0);
     let (failed, twice) :=
-      replay_from tools (arg 2) runtime sources wants (buffer wants) start;
+      replay_from tools (arg 2) libs sources wants (buffer wants) start;
     let count := digits (count_lines (buffer wants) 0 0);
     match failed with
       | 0 -> (
@@ -106,6 +107,30 @@ let folder_names :=
     let path   := under work "program-names";
     let _      := save path found;
     must_run (append (literal "/usr/bin/env\tLC_ALL=C\tsort\t") path) 0 0
+  )
+
+// Marks precede declarations in the packed runtime, never in generated code.
+// Strip them once for each combination of libraries, before visiting the programs.
+let versions  := new (u32, u32)
+
+let libraries := new (versions, versions, versions, versions)
+
+let prepare_libraries : u32 -> u32 -> libraries :=
+  | tools runtime -> (
+    let floats  := file (under tools "next_floats");
+    let workers := file (under tools "next_workers");
+    libraries (
+      both_versions runtime,
+      both_versions (append runtime floats),
+      both_versions (append runtime workers),
+      both_versions (cat runtime floats workers)
+    )
+  )
+
+let both_versions : u32 -> versions :=
+  | marked -> (
+    let marks := literal "/usr/bin/env\tLC_ALL=C\tsed\t/^\\x01/d";
+    versions (run_filter marks marked, marked)
   )
 
 // A program without a file of what it gives would show nothing.
@@ -348,19 +373,19 @@ let program_path :=
 // How many runs give something else than their files say, from the one at i on, and how
 // many programs ran twice. Both are added to those before.
 let replay_from :=
-  | (tools work runtime sources wants : u32) (b : bytes)
+  | (tools work : u32) (libs : libraries) (sources wants : u32) (b : bytes)
     ((i, failed, twice) : (u32, u32, u32)) : (u32, u32) -> match get (b, i) with
     | 0 -> (failed, twice)
     | _ -> (
       let end  := line_end b i;
       let name := slice wants i end;
-      let (wrong, both) := replay_one tools work runtime sources name;
+      let (wrong, both) := replay_one tools work libs sources name;
       let next := (end + 1, failed + wrong, twice + both);
-      replay_from tools work runtime sources wants b next
+      replay_from tools work libs sources wants b next
     )
 
 let replay_one :=
-  | (tools work runtime sources name : u32) : (u32, u32) -> (
+  | (tools work : u32) (libs : libraries) (sources name : u32) : (u32, u32) -> (
     let stop  := length name - 4;
     let large := match 4 < stop with
       | true  -> is (slice name (stop - 4) stop) ".256"
@@ -375,7 +400,7 @@ let replay_one :=
         let _ := log name;
         fail " has no program.\n"
       );
-    let bound := bound_unit tools runtime leaf memory;
+    let bound := bound_unit tools libs leaf memory;
     let plain := run_filter (under tools "link") bound;
     let (output, errors, code) := ended_program work name plain;
     let both := match has_lowerer tools with
@@ -467,23 +492,15 @@ let with_more_fuel :=
 // The generated program of a source with its runtime, bound. Without the marks in front
 // of its declarations the binder reads all of the runtime, and it has to make the same.
 let bound_unit :=
-  | (tools runtime leaf : u32) (memory : bytes) : u32 -> (
+  | (tools : u32) (libs : libraries) (leaf : u32) (memory : bytes) : u32 -> (
     let source := file (program_path leaf);
     let text   := generated tools source memory;
-    let titled := "// Generated from a full-dialect unit with floats";
-    let floats := match is (slice text 0 49) titled with
-      | true  -> file (under tools "next_floats")
-      | false -> literal "";
-    let workers := match asks_workers text with
-      | true  -> file (under tools "next_workers")
-      | false -> literal "";
+    let versions (plain, marked) := library_for libs text;
     let binder := under tools "bind";
-    let unit   := cat runtime (append floats workers) text;
-    let marks  := literal "/usr/bin/env\tLC_ALL=C\tsed\t/^\\x01/d";
     // Bind the full unit first so a diagnostic still points into the
     // text we give the binder, before it can drop unused definitions.
-    let full  := run_filter marks unit |> compile_unit leaf binder;
-    let bound := compile_unit leaf binder unit;
+    let full  := compile_unit leaf binder (append plain  text);
+    let bound := compile_unit leaf binder (append marked text);
     match same full bound with
       | true  -> bound
       | false -> (
@@ -492,10 +509,12 @@ let bound_unit :=
       )
   )
 
-let asks_workers :=
-  | (text : u32) : bool -> match true with
-    | _ when has_title text "workers" -> true
-    | _                               -> has_title text "floats and workers"
+let library_for : libraries -> u32 -> versions :=
+  | (libraries (base, floats, workers, both)) text -> match true with
+    | _ when has_title text "floats and workers" -> both
+    | _ when has_title text "floats"             -> floats
+    | _ when has_title text "workers"            -> workers
+    | _                                          -> base
 
 let has_title :=
   | (text : u32) (rest : bytes) : bool -> (
