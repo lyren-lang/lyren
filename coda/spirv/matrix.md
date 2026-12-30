@@ -317,7 +317,7 @@ M2 Max integer median rose from 300.5 to 303.5 µs. At k = 257 on
 SwiftShader, floats took 3,676 to 3,905 µs and 2,921.5 to 3,027 µs
 in reverse. These timings include transfers and completion.
 
-#### Partial output tiles
+#### Partial shared output tiles
 
 For a shared 8 × 8 dispatch with k ≥ 32, redirect an out-of-range
 row to row zero for the left input and an out-of-range column to
@@ -383,3 +383,32 @@ exactly in binary32 even if the device reorders or fuses operations.
 The replay accepts either sign of zero. This test covers indexing
 and arithmetic on these inputs. It imposes no new rounding rule on
 [native float kernels](teams.md#interface).
+
+### Dense native float products
+
+For a complete 16 × 16 [dispatch tile](teams.md#matrix-schedules),
+lane 8i + j owns rows i and i + 8 and columns 2j and 2j + 1.
+It reads four words from each of two rows and two columns.
+Four `OpDot` instructions reuse those operands in row-major output
+order. Repeat for the second half of the eight-term step. Add the
+two vectors with `OpFAdd` before accumulating into the running vector.
+Each component keeps the 8 × 8 shader's addition order. No data
+passes between lanes.
+
+Compare `DF` against `835c8578b2` using `--f32 --dispatch`. Try
+256 × 32 × 256, then increase one output axis to 264 or k to 33.
+Those three changes each restore the 8 × 8 dispatch. Also check
+240 × 32 × 256 below the output threshold and `KF` at all shapes.
+
+Median µs over 32 alternating pairs after six warmups include
+transfers and the queue wait. Reverse runs swap both the order
+of shapes and the two dispatch arguments. Each cell shows the
+old time followed by the new time.
+
+| Cube | M2 Max via MoltenVK | Reverse | SwiftShader | Reverse |
+| --- | ---: | ---: | ---: | ---: |
+| 512 | 795 → 640.5 | 534.5 → 454 | 68,097 → 12,446 | 67,061 → 12,017 |
+| 1,024 | 4,572 → 3,264.5 | 3,746 → 2,932 | 616,743.5 → 106,734.5 | 578,894 → 105,437.5 |
+
+Near the threshold, 1,024 × 32 × 64 on the M2 Max rose from 195.5
+to 205 µs. At 256 × 2,048 × 256 it rose from 960 to 980.5 µs.
