@@ -210,6 +210,51 @@ Less than 3 percent says nothing here either. A second run of the strings of 4 b
 bytes.
 
 The strings and `documents` were built with `--memory 512`, which leads through the
-generator. Without it `lyr build` now takes the direct way to Coda for them. The loop over
-a string compares no address with the end of the memory there, so `seek_x64` leaves it
-alone, and 1,000 bytes take several times as long.
+generator. Without it `lyr build` takes the direct way to Coda, which is the next section.
+
+## Without a check of the address · 30 December 2026
+
+`next_coda` writes no bounds check for `data[at]` behind `at < slice.len data`. So nothing
+in the loop over a string said how far it may read ahead, and both passes left it alone:
+they compared the address with the end of the memory for a scan with one comparison, but
+not for one with several tests or with a `match` over the byte. Now they do so for
+[every scan](../../coda/graph/reduction.md#a-byte-that-a-loop-looks-for).
+
+`lyr build` made each program without `--memory`, at `3770ced4` and with this change. The
+machine and the way to measure are those of the last two sections:
+
+| Strings | Instructions | Median before (ms) | After (ms) | Time |
+| --- | ---: | ---: | ---: | ---: |
+| empty | +12.2 % | 16.1 | 17.1 | +6.4 % |
+| 4 bytes | −0.2 % | 21.3 | 18.4 | −13.9 % |
+| 16 bytes | −15.8 % | 38.7 | 26.9 | −30.5 % |
+| 64 bytes | −36.4 % | 42.7 | 22.1 | −48.3 % |
+| 256 bytes | −63.6 % | 40.5 | 10.2 | −74.7 % |
+| 1,000 bytes | −71.0 % | 72.8 | 14.6 | −80.0 % |
+| 0 to 15 bytes, drawn | −7.6 % | 33.9 | 31.7 | −6.6 % |
+| 0 to 63 bytes, drawn | −27.6 % | 69.8 | 47.6 | −31.8 % |
+| 0 to 255 bytes, drawn | −44.7 % | 75.5 | 36.1 | −52.2 % |
+
+| Program | Instructions | Median before (ms) | After (ms) | Time |
+| --- | ---: | ---: | ---: | ---: |
+| `json_lines` | −9.7 % | 120.3 | 100.2 | −16.7 % |
+| `documents` | −3.0 % | 165.5 | 157.6 | −4.8 % |
+| [`finds`](std/README.md) | +0.2 % | 150.3 | 151.8 | +1.0 % |
+
+Only a scan that ends at its first byte or two loses time. `rows` and `reads` have no such
+loop, and their executables stay the same. The others grow by 512 to 704 bytes. With
+`seek` in place of `seek_x64`, as for processors without a cheap `vbits.i8`, strings of
+4 bytes took 14 percent less time as well, and those of 1,000 bytes 71 percent less.
+
+Commands for WebAssembly get `seek` too. In V8 of Node 22, with arenas of 60 MB, they
+printed the same text and took:
+
+| Program | Median before (ms) | After (ms) | Time |
+| --- | ---: | ---: | ---: |
+| Strings, empty | 22.1 | 24.2 | +9.2 % |
+| Strings of 4 bytes | 24.7 | 25.4 | +2.5 % |
+| Strings of 64 bytes | 29.9 | 24.3 | −18.6 % |
+| Strings of 1,000 bytes | 38.9 | 19.6 | −49.6 % |
+| `json_lines`, 20,000 lines | 27.5 | 25.5 | −7.5 % |
+
+Such a command grows by about 180 bytes.

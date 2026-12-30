@@ -238,13 +238,13 @@ $ wasmtime run -S inherit-network --dir . .work/wasip3/app/sends.wasm app/pi.lyr
 [Wado compares](https://github.com/wado-lang/wado/tree/main/wasm-size) the sizes of the same
 programs from several compilers. The last columns are its table of 2026-12-24, with the
 settings that it chose for each compiler. The first three are those of
-[tests/next/commands](../../tests/next/commands) here on 2026-12-29. Sizes are in bytes.
+[tests/next/commands](../../tests/next/commands) here on 2026-12-30. Sizes are in bytes.
 
 | Program | `wasip1` | `wasip2` | `wasip3` | Wado | C | MoonBit | Zig | Rust |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | [hello](../../tests/next/commands/hello.lyr), a line of text | 198 | 780 | 985 | 3,426 | 5,939 | 9,313 | 31,421 | 37,429 |
-| [pi](../../tests/next/commands/pi.lyr), a sum of 1,000,000 floats and its text | 4,678 | 5,420 | 5,641 | 7,587 | 18,861 | 23,593 | 36,087 | 56,811 |
-| [gunzip](../../tests/next/commands/gunzip.lyr), from the input to the output | 8,766 | 9,831 | 10,067 | 26,106 | 36,316 | | 47,393 | 91,141 |
+| [pi](../../tests/next/commands/pi.lyr), a sum of 1,000,000 floats and its text | 4,656 | 5,405 | 5,626 | 7,587 | 18,861 | 23,593 | 36,087 | 56,811 |
+| [gunzip](../../tests/next/commands/gunzip.lyr), from the input to the output | 9,221 | 10,286 | 10,522 | 26,106 | 36,316 | | 47,393 | 91,141 |
 
 Its page says that Wado makes components of Preview 3, and that the C, Zig, Rust and MoonBit
 programs are modules for Preview 1. So `wasip3` stands beside the first and `wasip1` beside
@@ -255,7 +255,8 @@ also has a highlighter for SQL, which has no counterpart here.
 
 The [WASI checks](../../.x/command_tests.lyr) build these programs for all three and for
 the host, hold the output, the error output and the status of each together in Wasmtime, and fail if
-a size goes over a bound a little above the one here.
+a size goes over a bound a little above the one here. `gunzip` spends 134 of its bytes on
+passing the name in a head [eight bytes at a time](../../coda/graph/reduction.md#a-byte-that-a-loop-looks-for).
 
 Every other component profile requires two listed `run` tasks that wait for none. For
 example, provide a compatible Preview 1 command adapter file for Preview 2
