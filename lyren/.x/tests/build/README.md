@@ -7,7 +7,10 @@ from a fresh copy of the [package example](package/) with no cache. The
 example is written in the C0 dialect of
 [env.std.build](../../../std/build/), which the
 [configuration evaluator](../../../compiler/build/) accepts. A scenario's
-files under [cases](cases/) overlay that copy. A sibling `ID.valid`
+files under [cases](cases/) overlay that copy. The example and replacement
+package roots select S0 explicitly because the copies run outside this
+repository. A baseline dialect error would mask unrelated observations
+as unsupported. A sibling `ID.valid`
 holds the adjacent valid case. A sibling `ID.second` holds the edit made
 between paired runs.
 
