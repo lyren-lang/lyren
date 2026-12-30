@@ -4,7 +4,8 @@ let env.s0.mem.(alloc, bytes, get, size)
 
 // Programs whose tasks run on other threads, which only Linux on x86-64 has so far. The
 // evaluator has one worker, so each row gives the same with every order of its tasks. A
-// Mac only verifies the modules.
+// row that the evaluator cannot run states its output behind `//> `, and its input behind
+// `//< `. A Mac only verifies the modules.
 let run_worker_program : bytes -> bytes -> u32 :=
   | dir name -> (
     let src    := section_source dir "worker-" name;
@@ -14,8 +15,16 @@ let run_worker_program : bytes -> bytes -> u32 :=
     match same own_readers "PE" with
       | false -> 0
       | true  -> (
-        let exe := reader_for dir src "PER" name;
-        repeat_workers dir name exe (evaluated dir "") 40
+        let exe  := reader_for dir src "PER" name;
+        let text := load src;
+        let want := stated_lines text 62;
+        match size want with
+          | 0 -> repeat_workers dir name exe (evaluated dir "") 40
+          | _ -> (
+            let given := append_bytes dir "worker-stdin";
+            let _     := save given (stated_lines text 60);
+            repeat_stated dir name exe given want 40
+          )
       )
   )
 
@@ -38,8 +47,22 @@ let repeat_workers : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
       repeat_workers dir name exe ref (times - 1)
     )
 
+let repeat_stated : bytes -> bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | dir name exe given want times -> match times with
+    | 0 -> 0
+    | _ -> (
+      let out  := append_bytes dir "worker-stdout";
+      let err  := append_bytes dir "worker-stderr";
+      let code := run_with exe no_args given out err;
+      let _    := require (code = 0) (append_bytes "wrong status of " name);
+      let _    := require (same (load out) want) (append_bytes "wrong output of " name);
+      repeat_stated dir name exe given want (times - 1)
+    )
+
 // A worker that keeps its blocks, a parent that reads the count of reports only when it
-// goes to sleep, and one that reads it behind the claim of the task that it cancels.
+// goes to sleep, one that reads it behind the claim of the task that it cancels, one that
+// sleeps until a time although a worker has a task, and a worker that sleeps until a time
+// although its scope may end.
 let test_held : bytes -> u32 -> u32 :=
   | dir part -> (
     let reads := "let seen  := emit_acquire e f (heap_addr_at e f rec work_done 0) 0;";
@@ -51,6 +74,8 @@ let test_held : bytes -> u32 -> u32 :=
     let (old, new) := match part with
       | 0 -> ("emit_store32 e f place head 0", "0")
       | 1 -> ("(work_get e f rec work_seen)", "(work_get e f rec work_done)")
+      | 3 -> ("clock_soon e f 0;", "0;")
+      | 4 -> ("emit_binary e f op_lt_u rest soon 0;", "emit_const32 e f 1 0;")
       | _ -> (
         let first := append_bytes reads (append_bytes gap claim);
         let last  := append_bytes claim (append_bytes gap reads);
@@ -63,6 +88,8 @@ let test_held : bytes -> u32 -> u32 :=
 let held_name : u32 -> bytes :=
   | part -> match part with
     | 2 -> "stress/held_stops.txt"
+    | 3 -> "stress/held_times.txt"
+    | 4 -> "stress/held_times.txt"
     | _ -> "stress/held_workers.txt"
 
 // Hold up each step of the protocol once, in a program that says how it ends. A step is
@@ -71,7 +98,8 @@ let held_name : u32 -> bytes :=
 // threads do all they can meanwhile. A sleep without an end stops with 8 after 5 s, and
 // main stops with 9 unless each block is on its own lists, see
 // stress/held_workers.coda. The tasks of held_workers.txt only compute, and those of
-// held_stops.txt stop.
+// held_stops.txt stop. Those of
+// held_times.txt and main wait for a time.
 let run_held : bytes -> bytes -> bytes -> bool -> u32 :=
   | dir tool name wrong -> match same own_readers "PE" with
     | false -> 0

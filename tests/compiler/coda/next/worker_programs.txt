@@ -477,3 +477,196 @@ let main :=
     let c := spawn (future (inner 30 (box 3)))
     let d := spawn (future (inner 40 (box 4)))
     (a.await, b.await, c.await, d.await)
+
+=== worker_clock_tasks
+// Tasks that compute run on other threads while the others wait for a time.
+let pass_time : u32 -> u32 -> () / async
+
+let count : u32 -> u32 -> u32 / diverge :=
+  | n acc -> match n with
+    | 0 -> acc
+    | _ -> count (n - 1) (rem (acc * 31 + n) 65521)
+
+let nap : u32 -> u32 / async, log :=
+  | n -> (
+    pass_time 0 (n * 1000000);
+    log "after ${n}";
+    n
+  )
+
+let main :=
+  | () -> with scope 4
+    let a := spawn (future (count 300 1))
+    let b := spawn (future (nap 30))
+    let c := spawn (future (count 400 2))
+    let d := spawn (future (nap 10))
+    let e := spawn (future (count 500 3))
+    (a.await, b.await, c.await, d.await, e.await)
+
+=== worker_clock_fails
+// The body waits for a long time, and a failure on another thread ends that.
+let pass_time : u32 -> u32 -> () / async
+
+let count : u32 -> u32 -> u32 / diverge :=
+  | n acc -> match n with
+    | 0 -> acc
+    | _ -> count (n - 1) (rem (acc * 31 + n) 65521)
+
+let breaks : u32 -> u32 / diverge, fail u32 :=
+  | n -> fail (count n 1)
+
+let body : u32 -> u32 / async, diverge, fail u32 :=
+  | n -> with scope 2
+    let a := spawn (future (breaks n))
+    pass_time 20 0
+    a.await
+
+let main :=
+  | () -> with (attempt u32) (body 300)
+
+=== worker_clock_limit
+//> value 1
+// A limit ends a task on another thread that never ends by itself. The
+// evaluator gives up before the time is over.
+let pass_time : u32 -> u32 -> () / async
+
+let give_turn : () -> () / async
+
+let ever : u32 -> box u32 -> u32 / async, diverge :=
+  | n k -> (
+    give_turn ();
+    ever (n + 1) k
+  )
+
+let limit : u32 -> u32 / async :=
+  | n -> (
+    pass_time 0 (n * 1000000);
+    n
+  )
+
+let main :=
+  | () -> with scope 3
+    let a := spawn (future (ever 0 (box 1)))
+    let b := spawn (future (race (future (limit 3), future (limit 6))))
+    let x := (race (a, future (limit 1))).await
+    x
+
+=== worker_reads
+//< one
+//< two
+//> value (ok 8, 35808, 42335, "one\ntwo\n")
+// The body asks the system while others compute, and texts of the parts are its own.
+let run_command : u32 -> u32 -> ref string -> result (u32, string) u32 / process
+
+let pour_input : u32 -> mut (vec u8) -> result u32 u32 / alloc, io, state
+
+let count : u32 -> u32 -> u32 / diverge :=
+  | n acc -> match n with
+    | 0 -> acc
+    | _ -> count (n - 1) (rem (acc * 31 + n) 65521)
+
+let main :=
+  | () -> with scope 3
+    let a := spawn (future (count 300 1))
+    let b := spawn (future (count 400 2))
+    let got := match run_command 2 3 "/bin/sh\u{0}-c\u{0}echo one; echo two\u{0}" with
+      | ok (_, text) -> text
+      | err _        -> "none"
+    let data := mut (vec.empty ())
+    let read := pour_input 100 data
+    (read, a.await, b.await, got)
+
+=== worker_peers
+//> taken
+//> value ok (5, 3, 35808, 42335)
+// A server and its client wait for each other here, and two tasks compute elsewhere.
+let open_port : ref string -> u32 -> result u32 u32 / net
+
+let read_port : u32 -> result u32 u32 / net
+
+let drop_peer : u32 -> result () u32 / net
+
+let take_peer : u32 -> result u32 u32 / async, net
+
+let call_peer : ref string -> u32 -> result u32 u32 / async, net
+
+let pour_peer : u32 -> u32 -> mut (vec u8) -> result u32 u32 / alloc, async, net, state
+
+let tell_peer : u32 -> bytes -> result u32 u32 / async, net
+
+let got : result u32 u32 -> u32 / fail u32 :=
+  | ok n  -> n
+  | err n -> fail n
+
+let count : u32 -> u32 -> u32 / diverge :=
+  | n acc -> match n with
+    | 0 -> acc
+    | _ -> count (n - 1) (rem (acc * 31 + n) 65521)
+
+let serve : u32 -> u32 / async, fail u32, log, net :=
+  | port ->
+    let peer := got (take_peer port)
+    let _ := with defer
+      drop_peer peer
+    log "taken"
+    got (tell_peer peer (str.bytes "bye"))
+
+let hear : u32 -> u32 / alloc, async, fail u32, net, state :=
+  | port ->
+    let peer := got (call_peer "127.0.0.1" port)
+    let _ := with defer
+      drop_peer peer
+    let data := mut (vec.empty ())
+    got (pour_peer peer 9 data)
+
+let run :
+  () -> (u32, u32, u32, u32) / alloc, async, fail u32, log, net, state, diverge :=
+  | () ->
+    let port := got (open_port "127.0.0.1" 0)
+    let _ := with defer
+      drop_peer port
+    let number := got (read_port port)
+    with scope 4
+      let a := spawn (future (count 300 1))
+      let b := spawn (future (serve port))
+      let c := spawn (future (count 400 2))
+      let d := spawn (future (hear number))
+      (b.await + 2, d.await, a.await, c.await)
+
+let main :=
+  | () -> with attempt (run ())
+
+=== worker_naps
+// Tasks on other threads wait for times, and one of them takes its turns meanwhile.
+let pass_time : u32 -> u32 -> () / async
+
+let give_turn : () -> () / async
+
+let nap : u32 -> u32 -> u32 / async :=
+  | n t -> match t with
+    | 0 -> n
+    | _ -> (
+      pass_time 0 (n * 1000000);
+      nap n (t - 1)
+    )
+
+let least : u32 -> u32 -> u32 / async :=
+  | n m -> (race (future (nap n 1), future (nap m 1))).await
+
+let hops : u32 -> u32 -> u32 / async :=
+  | n acc -> match n with
+    | 0 -> acc
+    | _ -> (
+      give_turn ();
+      hops (n - 1) (rem (acc * 31 + n) 65521)
+    )
+
+let main :=
+  | () -> with scope 3
+    let a := spawn (future (nap 3 4))
+    let b := spawn (future (nap 5 3))
+    let c := spawn (future (hops 50 1))
+    let d := spawn (future (nap 1 9))
+    let e := spawn (future (least 20 2))
+    pass_time 0 2000000
+    (a.await, b.await, c.await, d.await, e.await)
