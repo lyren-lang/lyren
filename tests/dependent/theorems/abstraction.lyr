@@ -1,0 +1,204 @@
+let env.core.(num.(nat), universe.(type))
+let env.fixed_points.(
+  order, le_refl, le_trans, le_anti, le_of_eq, monotone, lattice, lfp, lfp_le, pointed,
+  round, rounds_below, height, stops,
+)
+
+// Abstract interpretation: an analysis computes in an abstract order b, and u says
+// which concrete element of a each abstract one stands for. fixed_points.lyr has the
+// orders, the least fixed points and the rounds that stop.
+
+// GaloisConnection: l x is below y exactly when x is below u y.
+let {pub} connection : ∀ (a b : order) -> (a.c -> b.c) -> (b.c -> a.c) -> type 0 :=
+  | a b l u -> (
+    ∀ (x : a.c) (y : b.c) -> b.le (l x) y -> a.le x (u y),
+    ∀ (x : a.c) (y : b.c) -> a.le x (u y) -> b.le (l x) y,
+  )
+
+// GaloisConnection.le_u_l
+let {pub} le_u_l :
+  ∀ (a b : order) (l : a.c -> b.c) (u : b.c -> a.c) ->
+    connection a b l u -> ∀ (x : a.c) -> a.le x (u (l x)) := opaque
+      | a b l u g x -> g.0 x (l x) (le_refl b (l x))
+
+// GaloisConnection.l_u_le
+let {pub} l_u_le :
+  ∀ (a b : order) (l : a.c -> b.c) (u : b.c -> a.c) ->
+    connection a b l u -> ∀ (y : b.c) -> b.le (l (u y)) y := opaque
+      | a b l u g y -> g.1 (u y) y (le_refl a (u y))
+
+// GaloisConnection.monotone_l
+let {pub} monotone_l :
+  ∀ (a b : order) (l : a.c -> b.c) (u : b.c -> a.c) ->
+    connection a b l u -> monotone a b l := opaque
+      | a b l u g x y h -> g.1 x (l y) (le_trans a x y (u (l y)) h (le_u_l a b l u g y))
+
+// GaloisConnection.monotone_u
+let {pub} monotone_u :
+  ∀ (a b : order) (l : a.c -> b.c) (u : b.c -> a.c) ->
+    connection a b l u -> monotone b a u := opaque
+      | a b l u g x y h -> g.0 (u x) y (le_trans b (l (u x)) x y (l_u_le a b l u g x) h)
+
+// GaloisConnection.u_l_u_eq_u
+let {pub} u_l_u_eq_u :
+  ∀ (a b : order) (l : a.c -> b.c) (u : b.c -> a.c) ->
+    connection a b l u -> ∀ (y : b.c) -> u (l (u y)) = u y := opaque
+      | a b l u g y ->
+        le_anti a (u (l (u y))) (u y) (
+          monotone_u a b l u g (l (u y)) y (l_u_le a b l u g y)
+        ) (le_u_l a b l u g (u y))
+
+// GaloisConnection.l_u_l_eq_l
+let {pub} l_u_l_eq_l :
+  ∀ (a b : order) (l : a.c -> b.c) (u : b.c -> a.c) ->
+    connection a b l u -> ∀ (x : a.c) -> l (u (l x)) = l x := opaque
+      | a b l u g x ->
+        le_anti b (l (u (l x))) (l x) (l_u_le a b l u g (l x)) (
+          monotone_l a b l u g x (u (l x)) (le_u_l a b l u g x)
+        )
+
+// GaloisConnection.compose: an abstraction of an abstraction is one.
+let {pub} composed :
+  ∀ (a b d : order) (l : a.c -> b.c) (u : b.c -> a.c) (m : b.c -> d.c)
+      (v : d.c -> b.c) ->
+    connection a b l u -> connection b d m v ->
+    connection a d (| x -> m (l x)) (| z -> u (v z)) :=
+  | a b d l u m v g k -> (
+    | x z h -> g.0 x (v z) (k.0 (l x) z h),
+    | x z h -> k.1 (l x) z (g.1 x (v z) h),
+  )
+
+// The abstract step s describes the concrete step f: what f makes of what y stands
+// for, s y stands for too.
+let {pub} sound :
+  ∀ (a b : order) -> (b.c -> a.c) -> (a.c -> a.c) -> (b.c -> b.c) -> type 0 :=
+  | a b u f s -> ∀ (y : b.c) -> a.le (f (u y)) (u (s y))
+
+// What s takes no higher stands for an element above the least fixed point of f.
+let {pub} transfer :
+  ∀ (c : lattice) (b : order) (u : b.c -> c.o.c) (f : c.o.c -> c.o.c) (s : b.c -> b.c)
+      (y : b.c) ->
+    monotone b c.o u -> sound c.o b u f s -> b.le (s y) y -> c.o.le (lfp c f) (u y) :=
+  opaque
+    | c b u f s y m h k ->
+      lfp_le c f (u y) (le_trans c.o (f (u y)) (u (s y)) (u y) (h y) (m (s y) y k))
+
+// With a connection it is enough that abstracting after f is below s after
+// abstracting.
+let {pub} sound_from :
+  ∀ (a b : order) (l : a.c -> b.c) (u : b.c -> a.c) (f : a.c -> a.c) (s : b.c -> b.c) ->
+    connection a b l u -> monotone b b s -> (∀ (x : a.c) -> b.le (l (f x)) (s (l x))) ->
+    sound a b u f s := opaque
+      | a b l u f s g m h y ->
+        g.0 (f (u y)) (s y) (
+          le_trans b (l (f (u y))) (s (l (u y))) (s y) (h (u y)) (
+            m (l (u y)) y (l_u_le a b l u g y)
+          )
+        )
+
+// The best abstract step abstracts what f makes of what y stands for.
+let {pub} best :
+  ∀ (a b : order) -> (a.c -> b.c) -> (b.c -> a.c) -> (a.c -> a.c) -> b.c -> b.c :=
+  | a b l u f y -> l (f (u y))
+
+let {pub} best_sound :
+  ∀ (a b : order) (l : a.c -> b.c) (u : b.c -> a.c) (f : a.c -> a.c) ->
+    connection a b l u -> sound a b u f (best a b l u f) := opaque
+      | a b l u f g y -> le_u_l a b l u g (f (u y))
+
+// Each sound step is above it.
+let {pub} best_least :
+  ∀ (a b : order) (l : a.c -> b.c) (u : b.c -> a.c) (f : a.c -> a.c) (s : b.c -> b.c) ->
+    connection a b l u -> sound a b u f s ->
+    ∀ (y : b.c) -> b.le (best a b l u f y) (s y) := opaque
+      | a b l u f s g h y -> g.1 (f (u y)) (s y) (h y)
+
+// Round k of s changes nothing, and what it stands for is above the least fixed point
+// of f.
+let {pub} covers :
+  ∀ (c : lattice) (b : pointed) ->
+    (b.o.c -> c.o.c) -> (c.o.c -> c.o.c) -> (b.o.c -> b.o.c) -> nat -> type 0 :=
+  | c b u f s k -> (s (round b s k) = round b s k, c.o.le (lfp c f) (u (round b s k)))
+
+let covered :
+  ∀ (c : lattice) (b : pointed) (l : c.o.c -> b.o.c) (u : b.o.c -> c.o.c)
+      (f : c.o.c -> c.o.c) (s : b.o.c -> b.o.c) (k : nat) ->
+    connection c.o b.o l u -> sound c.o b.o u f s -> s (round b s k) = round b s k ->
+    covers c b u f s k := opaque
+      | c b l u f s k g h e -> (
+        e,
+        transfer c b.o u f s (round b s k) (monotone_u c.o b.o l u g) h (
+          le_of_eq b.o (s (round b s k)) (round b s k) e
+        )
+      )
+
+let analysis_at :
+  ∀ (c : lattice) (b : pointed) (l : c.o.c -> b.o.c) (u : b.o.c -> c.o.c)
+      (f : c.o.c -> c.o.c) (s : b.o.c -> b.o.c) (h : nat) ->
+    connection c.o b.o l u -> sound c.o b.o u f s ->
+    (k : nat, k ≤ h, s (round b s k) = round b s k) ->
+    (k : nat, k ≤ h, covers c b u f s k) := opaque
+      | c b l u f s h g d w -> (w.0, w.1.0, covered c b l u f s w.0 g d w.1.1)
+
+// An analysis takes the abstract step from the least abstract element until a round
+// changes nothing. If the heights of the abstract elements stay at most h, it stops
+// within h rounds, and what its result stands for is above the least fixed point of
+// the concrete step. For the step that adds the successors of each state to the
+// first states, that point holds each state that a program reaches.
+let {pub} analysis :
+  ∀ (c : lattice) (b : pointed) (l : c.o.c -> b.o.c) (u : b.o.c -> c.o.c)
+      (f : c.o.c -> c.o.c) (s : b.o.c -> b.o.c) (h : nat) (r : b.o.c -> nat) ->
+    connection c.o b.o l u -> monotone b.o b.o s -> height b.o h r ->
+    (∀ (x : c.o.c) -> b.o.le (l (f x)) (s (l x))) ->
+    (k : nat, k ≤ h, covers c b u f s k) := opaque
+      | c b l u f s h r g m t a ->
+        analysis_at c b l u f s h g (
+          sound_from c.o b.o l u f s g m a
+        ) (stops b s h r m t)
+
+// A lattice needs a greatest lower bound for each property of its elements. Without
+// one, each round of a monotone concrete step stays below what y stands for, if s takes
+// y no higher.
+let {pub} rounds_covered :
+  ∀ (c b : pointed) (u : b.o.c -> c.o.c) (f : c.o.c -> c.o.c) (s : b.o.c -> b.o.c)
+      (y : b.o.c) ->
+    monotone c.o c.o f -> monotone b.o c.o u -> sound c.o b.o u f s -> b.o.le (s y) y ->
+    ∀ (n : nat) -> c.o.le (round c f n) (u y) := opaque
+      | c b u f s y m v h k ->
+        rounds_below c f (u y) m (
+          le_trans c.o (f (u y)) (u (s y)) (u y) (h y) (v (s y) y k)
+        )
+
+// Round k of s changes nothing, and what it stands for is above each round of f.
+let {pub} covers_rounds :
+  ∀ (c b : pointed) ->
+    (b.o.c -> c.o.c) -> (c.o.c -> c.o.c) -> (b.o.c -> b.o.c) -> nat -> type 0 :=
+  | c b u f s k -> (
+    s (round b s k) = round b s k,
+    ∀ (n : nat) -> c.o.le (round c f n) (u (round b s k)),
+  )
+
+let rounds_at :
+  ∀ (c b : pointed) (u : b.o.c -> c.o.c) (f : c.o.c -> c.o.c) (s : b.o.c -> b.o.c)
+      (h : nat) ->
+    monotone c.o c.o f -> monotone b.o c.o u -> sound c.o b.o u f s ->
+    (k : nat, k ≤ h, s (round b s k) = round b s k) ->
+    (k : nat, k ≤ h, covers_rounds c b u f s k) := opaque
+      | c b u f s h m v d w -> (
+        w.0,
+        w.1.0,
+        w.1.1,
+        rounds_covered c b u f s (round b s w.0) m v d (
+          le_of_eq b.o (s (round b s w.0)) (round b s w.0) w.1.1
+        )
+      )
+
+// So the analysis stops within h rounds and covers each state that the program reaches
+// in any number of steps.
+let {pub} analysis_rounds :
+  ∀ (c b : pointed) (u : b.o.c -> c.o.c) (f : c.o.c -> c.o.c) (s : b.o.c -> b.o.c)
+      (h : nat) (r : b.o.c -> nat) ->
+    monotone c.o c.o f -> monotone b.o c.o u -> monotone b.o b.o s ->
+    sound c.o b.o u f s -> height b.o h r ->
+    (k : nat, k ≤ h, covers_rounds c b u f s k) := opaque
+      | c b u f s h r m v n d t -> rounds_at c b u f s h m v d (stops b s h r n t)

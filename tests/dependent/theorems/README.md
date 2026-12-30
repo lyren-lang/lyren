@@ -35,6 +35,9 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [lock_steps.lyr](lock_steps.lyr) | lock_rules.lyr, runs.lyr | Each step keeps what holds in every state |
 | [locks.lyr](locks.lyr) | lock_steps.lyr | For any number of workers, a writer has the lock alone, and what a holder read behind it stays as it is for as long as it has the lock. Two readers can have it at once |
 | [counts.lyr](counts.lyr) | shares.lyr, runs.lyr | For any number of workers, the strong count of an [`arc`](../../../lyren/generate/counts.md#workers) is the number of its handles. The value ends exactly once, when the last handle goes, and never before that. A count of zero stays zero, so a later upgrade fails |
+| [fixed_points.lyr](fixed_points.lyr) | cases.lyr, path.lyr | A monotone map of a complete lattice has a least and a greatest fixed point (Knaster and Tarski), and a map after another one takes the least fixed point of their composite to the other one (rolling rule). The rounds of a monotone map from the least element stay below each element that it takes no higher, so a round that changes nothing is its least fixed point (Kleene), and the rounds stop within the height of the order. The next files share this |
+| [abstraction.lyr](abstraction.lyr) | fixed_points.lyr | The laws of Galois connections. If an abstract step describes the concrete one, then an abstract element that it takes no higher stands for one above the least fixed point and above each round of the concrete step, and the best abstract step is below each such one (abstract interpretation). So a static analysis that stops covers each state that a program reaches |
+| [parity.lyr](parity.lyr) | abstraction.lyr, sets.lyr | The parity analysis of a counter that starts at 0 and adds 2 stops within two rounds, so the counter reaches only even numbers |
 | [irrational.lyr](irrational.lyr) | divisors.lyr | The square of a fraction is no prime, so √2 is irrational |
 | [chinese.lyr](chinese.lyr) | pigeonhole.lyr | A one-to-one function from a finite set to itself reaches each element, so there is one number below `m * n` for any two remainders of `m` and `n` without a common factor (Chinese remainder theorem) |
 | [factors.lyr](factors.lyr) | primes.lyr | Each number above 0 is the product of a list of primes, and any two such lists are permutations of each other |
@@ -204,6 +207,15 @@ The checker must reject the claim on its last line.
   the order with real threads. Numbers have no largest one here, where the runtime stops at
   the largest `u32`. A run says what never happens, and not that a waiting worker gets the
   lock at some time. The runtime has no such guarantee either.
+- **Fixed points.** A lattice in fixed_points.lyr has a greatest lower bound `inf p` for
+  each property `p` of its elements, as `sInf` in Mathlib. The elements are in `type 0`
+  and such a property is in `type 1`. The files build no such lattice, so
+  abstraction.lyr also states the analysis for an order with a least element and the
+  rounds of the concrete step. parity.lyr uses that form. A height is a measure up to h
+  that is greater for each greater element. Mathlib takes the least upper bound of all
+  rounds of a continuous map (`fixedPoints.ωSup_iterate_mem_fixedPoint`), and here a
+  round that changes nothing stands in its place. No abstract interpretation was found
+  in Mathlib. The transfer of fixed points follows Cousot and Cousot.
 - **Universes.** A statement about all sets of a type lives one universe above them. Take
   a family with an index where that is enough, or excluded middle as in small.lyr.
 - **Categories.** In categories.lyr the arrows between two objects are a set, which
