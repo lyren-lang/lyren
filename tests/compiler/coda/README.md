@@ -98,8 +98,10 @@ For a case outside a table, use `once` of [suite.lyr](suite.lyr) with a number
 or assign the case to a lane. Otherwise every lane answers it.
 
 Suite 89 keeps one log for all the modules it finds. A single lane runs that
-sequence in order, twice per module. The checks with wrong keys and damaged
-logs run alongside it in the original directory, with their own files.
+sequence in order, twice per module. Both runs must match the status and
+output of one run without a log. The second run must add no records.
+The checks with wrong keys and damaged logs run alongside it in the
+original directory, with their own files.
 
 ## One format
 
