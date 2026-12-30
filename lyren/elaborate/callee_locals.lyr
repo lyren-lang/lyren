@@ -1,0 +1,92 @@
+// A parenthesized call can lose its group only if no local in the
+// enclosing declaration can shadow the name. Keep the two scans of
+// may_be_local in arena order, restricted to the kinds they inspect.
+// prepare_calls changes children and spans, so record only addresses.
+// A pipeline can append a new binding. Include new rows at the next
+// query without revisiting any old ones.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Above the rest marks there are 314,128 bytes of retired tokens.
+// Three cursors and one word per node need at most 262,092 bytes.
+// Declarations grow up, possible bindings down. No row is both.
+let call_cursor : u32 := not_rest_marks + syntax_node_limit
+
+let call_decls : u32 := call_cursor + 12
+
+let call_locals : u32 := syntax_parse_size
+
+let start_call_index : bytes -> u32 :=
+  | b -> (
+    let _ := store_word b call_cursor syntax_node_base;
+    let _ := store_word b (call_cursor + 4) call_decls;
+    store_word b (call_cursor + 8) call_locals
+  )
+
+let index_call_nodes : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b node last up down -> match node < last with
+    | false -> (
+      let _ := store_word b call_cursor last;
+      let _ := store_word b (call_cursor + 4) up;
+      store_word b (call_cursor + 8) down
+    )
+    | true  -> (
+      let kind    := node_kind b node;
+      let binding := match kind with
+        | 11 -> true
+        | 21 -> true
+        | 22 -> true
+        | _  -> false;
+      match true with
+        | _ when kind = tree_declaration -> (
+          let _ := store_word b up node;
+          index_call_nodes b (node + 20) last (up + 4) down
+        )
+        | _ when binding -> (
+          let _ := store_word b (down - 4) node;
+          index_call_nodes b (node + 20) last up (down - 4)
+        )
+        | _              -> index_call_nodes b (node + 20) last up down
+    )
+
+let call_may_be_local : bytes -> u32 -> bool :=
+  | b name -> (
+    let here := load_word b call_cursor;
+    let last := load_word b 20;
+    let _    := match here = last with
+      | true  -> 0
+      | false -> index_call_nodes b here last
+        (load_word b (call_cursor + 4)) (load_word b (call_cursor + 8));
+    let stop := load_word b (call_cursor + 8);
+    match stop = call_locals with
+      | true  -> false
+      | false -> (
+        let top := call_owner b (node_start b name) (node_end b name)
+          call_decls (load_word b (call_cursor + 4));
+        call_shadow b name (node_start b top) (node_end b top) call_locals stop
+      )
+  )
+
+let call_owner : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b start end at stop -> match at < stop with
+    | false -> 0
+    | true  -> (
+      let node := load_word b at;
+      match true with
+        | _ when start < node_start b node -> call_owner b start end (at + 4) stop
+        | _ when node_end b node < end     -> call_owner b start end (at + 4) stop
+        | _                                -> node
+    )
+
+let call_shadow : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b name start end at stop -> match stop < at with
+    | false -> false
+    | true  -> (
+      let node := load_word b (at - 4);
+      match true with
+        | _ when node_start b node < start -> call_shadow b name start end (at - 4) stop
+        | _ when end < node_end b node     -> call_shadow b name start end (at - 4) stop
+        | _ when begins_here b name node   -> true
+        | _                                -> call_shadow b name start end (at - 4) stop
+    )

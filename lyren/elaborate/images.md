@@ -62,7 +62,13 @@ parentheses, the call points directly at the name. Thus `(u32) x` and
 `x |> (u32)` do the same
 [conversion](../../tests/next/rules/numbers/grouped_conversions.lyr)
 as `u32 x`. In `x |> (f a)` the callee is a call, so the group stays.
-A possible local binding also keeps the group. When a closure was already
+A possible local binding also keeps the group. On the first such lookup
+the [parser](callee_locals.lyr) indexes declarations and potential
+bindings in the retired token rows. It reads spans and children from
+the current tree and includes bindings appended by earlier pipelines.
+[The unit limits test](../build/tests/limits.lyr) runs a file with
+8,192 grouped calls through both execution paths.
+When a closure was already
 consumed, the diagnostic points at the whole stage, even with a declaration
 of the same name. See
 [INF.PIPE.083 and .095](../.x/tests/inference/pipelines/order.lyr).
