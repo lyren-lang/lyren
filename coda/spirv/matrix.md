@@ -295,6 +295,28 @@ The results depend on the driver. At 136 × 2,048 × 128 on SwiftShader,
 the first median rose from 19,400.5 to 19,644 µs and the reverse
 median fell from 25,156 to 24,438 µs.
 
+#### Complete output tiles with a partial depth
+
+When m and n are divisible by eight and k ≥ 32, a shared 8 × 8
+dispatch can stop the loop at the last multiple of eight. Each
+lane then reads its own remaining one to seven terms directly and
+pads both operands with positive zero. Each left row still starts
+at a multiple of k. No lane reads the shared tiles after the loop.
+Partial output tiles and standalone shaders keep the guarded loop.
+
+Compare dispatches against `e5c875e8b8` with m = 136, n = 128 and
+k from 256 through 263, then 2,047 and 2,049. The first shader stays
+unchanged. Use `--dispatch` for integers and `--f32 --dispatch` for
+native floats. At k = 2,049, median times over 32 alternating pairs
+after six warmups on M2 Max via MoltenVK fell from 717.5 to 562 µs
+for integers and 726.5 to 590 µs for floats. Reversing shape and
+argument order gave 741 to 594 µs and 692 to 546.5 µs respectively.
+
+The tail adds instructions outside the loop. At k = 260 the reverse
+M2 Max integer median rose from 300.5 to 303.5 µs. At k = 257 on
+SwiftShader, floats took 3,676 to 3,905 µs and 2,921.5 to 3,027 µs
+in reverse. These timings include transfers and completion.
+
 ## Replay native float products
 
 Use the same trusted tools and device as above. Put `--f32` first.
