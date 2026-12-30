@@ -284,6 +284,10 @@ guard proves the bound in the first arm, and 3 satisfies it in the second.
 
 A question past a limit is open. The count of all searches keeps the filter from running
 out of the instructions that its [memory](../bootstrap/b0/README.md#memory) pays for.
+So a place may stay open only because earlier declarations spent the searches. Where no
+check stands in for its proof the unit ends with `limit proofs` and not with a missing
+guard, see [proof_budget](../../tests/next/refusals/proof_budget.lyr). A question that a
+search finished stays refused, see [the late index](../../tests/next/refusals/proof_budget_late.lyr).
 A place whose row lets it [fail](../elaborate/effects.md#checks) gets a check where its
 question stays open. Each session of that question, including those for its operands,
 can spend only what remains of the first 6,144 steps. Each session first needs room
