@@ -91,6 +91,9 @@ requires the product on the right. Both operations need the same width.
   by 0, 8, 16 or 24. The [word tests](../../../tests/compiler/coda/graph/modules/word_splats.coda)
   cover every position and keep multiple nonzero bytes, unequal words,
   64-bit lanes and a variable input on their own paths.
+- **Byte masks** use `movi vD.2d` when each byte is zero or 255 and both
+  64-bit halves agree. Each immediate bit supplies one byte in each half.
+  The same encoding covers a word mask repeated four times.
 - **Multi-instruction vector ops:** Most vector ops emit one non-destructive instruction; exceptions:
 
 | Operation | Lowering |

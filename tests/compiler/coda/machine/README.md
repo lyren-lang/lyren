@@ -79,7 +79,9 @@ Because the suite runs on Linux x86-64, [processor.lyr](processor.lyr) models AA
 
 [word_splats.coda](../graph/modules/word_splats.coda) stores the result of each
 `movi` byte placement in 8-, 16- and 32-bit lanes. Its `masks` entry checks
-all four words, including the bytes that must be zero.
+all four words, including the bytes that must be zero. The `byte_masks`
+entry checks both halves of a repeated doubleword, including a mask
+that has no set bits in its lower word.
 
 [product_lanes.coda](../graph/modules/product_lanes.coda) checks both lanes of
 a wrapping 64-bit product and two squares. It keeps inputs live across calls
