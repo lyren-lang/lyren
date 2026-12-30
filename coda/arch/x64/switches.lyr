@@ -1,0 +1,473 @@
+// Edges, loop-header tail duplication and switches on x86-64.
+//
+// Group equal edges first. Distinct edges can use a
+// PC-relative jump table behind the function when the keys are dense and
+// non-negative in a register, or a balanced signed binary search otherwise.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.marks
+
+let env.package.arch.bank
+
+let env.package.machine.tables
+
+let env.package.machine.tests
+
+let env.package.machine.constants
+
+let env.package.arch.forms
+
+let env.package.machine.witness
+
+let env.package.arch.encoder
+
+let env.package.arch.branches
+
+let env.package.machine.jumps
+
+let env.package.arch.shorts
+
+let env.package.arch.debts
+
+let env.package.arch.rooms
+
+let env.package.arch.behind
+
+let env.package.arch.values
+
+let env.package.arch.wides
+
+let env.package.arch.dispatch
+
+let env.package.arch.compute
+
+let {pub} last_edge : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b follower way to -> (
+    let (n, next) := dispatch.prepare b way to;
+    match n with
+      | _ when n = follower -> next
+      | _                   -> repeat_head b follower n next
+  )
+
+let plain_last_edge : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b follower way to -> (
+    let (n, next) := dispatch.prepare b way to;
+    match n with
+      | _ when n = follower -> next
+      | _                   -> shorts.to_block b branches.jump n next
+  )
+
+// How a backward jump to a pure two-way switch header can repeat its test here instead
+// of jumping back to it.
+let header := (
+  | keep_jump
+  | on_test  (u32, bool, u32, u32)
+  | on_value (u32, bool, u32, u32)
+)
+
+let repeat_head : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b follower n to -> match head_of b follower n with
+    | keep_jump -> shorts.to_block b branches.jump n to
+    | on_test (last, invert, taken, rest)  -> (
+      let (condition, next) := compute.compare b (last - 6) to;
+      let w      := branches.jump_if condition;
+      let branch := match invert with
+        | false -> w
+        | true  -> branches.unless w;
+      dispatch.case_edge b branch taken next |> plain_last_edge b follower rest
+    )
+    | on_value (last, invert, taken, rest) -> (
+      let v := cells.load b (last + 2);
+      let (way, _)   := code.first_edge b last;
+      let next   := dispatch.is_number b v (cells.load4 b (way - 4)) to;
+      let w      := branches.jump_if encoder.equal;
+      let branch := match invert with
+        | false -> w
+        | true  -> branches.unless w;
+      dispatch.case_edge b branch taken next |> plain_last_edge b follower rest
+    )
+
+let head_of : bytes -> u32 -> u32 -> header :=
+  | b follower n -> match jumps.block_place b n with
+    | 0 -> keep_jump
+    | _ when 0 < get (b, places.spends) -> keep_jump
+    | _ -> (
+      let last := flow.ending b n;
+      match code.finish b last with
+        | words.switch   -> (
+          let (way, left) := code.first_edge b last;
+          match left with
+            | 2 -> (
+              let _ := rooms.start_block b n;
+              head_switch b follower n last way
+            )
+            | _ -> keep_jump
+        )
+        | words.return   -> keep_jump
+        | words.jump     -> keep_jump
+        | words.tail     -> keep_jump
+        | words.trap     -> keep_jump
+        | words.tail_ref -> keep_jump
+        | words.endless  -> keep_jump
+    )
+
+let head_switch : bytes -> u32 -> u32 -> u32 -> u32 -> header :=
+  | b follower n last way -> (
+    let list  := flow.start b n;
+    let first := code.after_list b list;
+    let v     := flow.first_value b n + cells.load b list;
+    match witness.subject_of b last with
+      | forms.flags -> match first < last with
+        | false -> keep_jump
+        | true  -> match tests.free_literals b first (last - 6) v with
+          | false -> keep_jump
+          | true  -> (
+            let yes := dispatch.way_for b 1 way 2;
+            let no  := dispatch.way_for b 0 way 2;
+            choose_head b follower true last yes no
+          )
+      | forms.value -> match tests.free_literals b first last v with
+        | false -> keep_jump
+        | true  -> (
+          let (following, _) := code.next_edge b way 2;
+          choose_head b follower false last way following
+        )
+  )
+
+let choose_head : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> header :=
+  | b follower flags last yes no -> match follower with
+    | _ when cells.load b yes = follower -> match back_direct b no with
+      | true  -> make_head b flags last true no yes
+      | false -> keep_jump
+    | _ when cells.load b no = follower  -> match back_direct b yes with
+      | true  -> make_head b flags last false yes no
+      | false -> keep_jump
+    | _ when back_direct b yes -> make_head b flags last false yes no
+    | _ when back_direct b no  -> make_head b flags last true  no  yes
+    | _                        -> keep_jump
+
+// Each copy of the test has the moves and NaN repairs of the edge `rest` behind it.
+let make_head : bytes -> bool -> u32 -> bool -> u32 -> u32 -> header :=
+  | b flags last invert taken rest -> match exceeds b 8 rest with
+    | true  -> keep_jump
+    | false -> match flags with
+      | true  -> on_test  (last, invert, taken, rest)
+      | false -> on_value (last, invert, taken, rest)
+
+let exceeds : bytes -> u32 -> u32 -> bool :=
+  | b few way -> (
+    let first := cells.load b way |> flow.first_value b;
+    has_more b few (way + 4) (code.after_edge b way) first
+  )
+
+let has_more : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b few at stop v -> match at with
+    | _ when at = stop -> false
+    | _ -> match cost b (cells.load b at) v with
+      | n when few < n -> true
+      | n              -> has_more b (few - n) (at + 2) stop (v + 1)
+
+// Putting a float right can take code even where it keeps its spot.
+let cost : bytes -> u32 -> u32 -> u32 :=
+  | b x v -> (
+    let move := match tables.spot b v with
+      | 0 -> 0
+      | to when to = tables.spot b x -> 0
+      | _                            -> 1;
+    match marks.has_late b with
+      | false -> move
+      | true  -> match wides.repairs b x v with
+        | false -> move
+        | true  -> move + 1
+  )
+
+let back_direct : bytes -> u32 -> bool :=
+  | b way -> (
+    let target := cells.load b way;
+    match jumps.block_place b target with
+      | 0 -> false
+      | _ -> match debts.is_level b target with
+        | false -> false
+        | true  -> match rooms.is_level b target with
+          | false -> false
+          | true  -> edge_is_empty b way
+  )
+
+let edge_is_empty : bytes -> u32 -> bool :=
+  | b way -> match code.after_edge b way = way + 4 with
+    | true  -> true
+    | false -> match marks.has_late b with
+      | true  -> false
+      | false -> match exceeds b 0 way with
+        | true  -> false
+        | false -> true
+
+// Take the first edge if the branch w goes, or else the second one.
+let two_ways : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b follower w yes no to -> match follower with
+    | _ when cells.load b yes = follower ->
+      dispatch.case_edge b (branches.unless w) no to |> last_edge b follower yes
+    | _ -> dispatch.case_edge b w yes to |> last_edge b follower no
+
+// Keep range and bit tests when consecutive edges carry identical arguments.
+// Distinct edges can be indexed directly or searched with one loaded key.
+let {pub} cases : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b follower v way left to -> match left with
+    | 2 -> (
+      let next := dispatch.is_number b v (cells.load4 b (way - 4)) to;
+      two_ways b follower encoder.equal way (code.after_edge b way) next
+    )
+    | _ when left < 6 -> grouped b follower v way left to
+    | _ when behind.most_cases < left - 1       -> grouped b follower v way left to
+    | _ when dispatch.repeated b way (left - 1) -> grouped b follower v way left to
+    | _ -> distinct b follower v way (left - 1) to
+
+let grouped : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b follower v way left to -> (
+    let (otherwise, next) := dispatch.cases b v way (left - 1) to;
+    last_edge b follower otherwise next
+  )
+
+// Collect the sorted case offsets once, then emit a jump table or binary search.
+let distinct : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b follower v way count to -> (
+    let default_way := collect_ways b 0 way (count + 1);
+    let r           := table_register b v;
+    let first_key   := case_key b 0;
+    let last_key    := case_key b (count - 1);
+    match can_jump_table b r count first_key last_key with
+      | true  -> jump_table b follower r count last_key default_way to
+      | false -> binary_search b follower v count default_way to
+  )
+
+let collect_ways : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i way left -> match left with
+    | 1 -> way
+    | _ -> (
+      let _ := cells.store4 b (behind.case_ways + 4 * i) way;
+      let (following, rest) := code.next_edge b way left;
+      collect_ways b (i + 1) following rest
+    )
+
+let case_way : bytes -> u32 -> u32 :=
+  | b i -> cells.load4 b (behind.case_ways + 4 * i)
+
+let case_key : bytes -> u32 -> u32 :=
+  | b i -> cells.load4 b (case_way b i - 4)
+
+// The GP register holding v, or 16 if v is a constant, in a slot, rsp or r11.
+let table_register : bytes -> u32 -> u32 :=
+  | b v -> match constants.is_known b v with
+    | true  -> 16
+    | false -> (
+      let r := values.register b v;
+      match r with
+        | _ when r = encoder.stack -> 16
+        | _ when r = bank.spare    -> 16
+        | _                        -> r
+    )
+
+let max_table_key := 255
+
+let can_jump_table : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b r count first_key last_key -> match r < 16 with
+    | false -> false
+    | true  -> match is_dense_range count first_key last_key with
+      | false -> false
+      | true  -> behind.can_table b (last_key + 1)
+
+let is_dense_range : u32 -> u32 -> u32 -> bool :=
+  | count first_key last_key -> match first_key < 2147483648 with
+    | false -> false
+    | true  -> match last_key < max_table_key + 1 with
+      | false -> false
+      | true  -> last_key < 2 * count
+
+// Whether an edge needs no moves, NaN repairs, debt or room changes.
+// Does not mutate order.lyr's reader counts.
+let is_direct_edge : bytes -> u32 -> u32 -> bool :=
+  | b way n -> match dispatch.is_level b n with
+    | false -> false
+    | true  -> edge_is_empty b way
+
+// PC-relative jump table for dense non-negative i32 keys in register r.
+// An i32 in a register has zeros in its upper 32 bits, so r indexes 8-byte
+// signed offsets from the table behind the function directly.
+let jump_table : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b follower r count last_key default_way to -> (
+    let default_n     := cells.load b default_way;
+    let default_empty := is_direct_edge b default_way default_n;
+    let compared      := encoder.compare_number b 0 r last_key to;
+    match default_empty with
+      | false ->
+        table_with_default b follower r count last_key default_way default_n
+          false compared
+      | true  -> match default_n = follower with
+        | true  ->
+          table_with_default b follower r count last_key default_way default_n
+            true compared
+        | false ->
+          table_direct_default b r count last_key default_n compared
+  )
+
+let table_direct_default : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b r count last_key default_n to -> (
+    let after_ja := jumps.to_block b (branches.jump_if encoder.above) default_n to;
+    let (patch, after_jmp) := emit_table_jump b r after_ja;
+    let base := behind.start_table b patch (last_key + 1);
+    let end  := emit_table_cases b base 0 count after_jmp;
+    let _    := behind.fill_unset b base (last_key + 1) (2 * default_n + 1);
+    end
+  )
+
+let table_with_default :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b follower r count last_key default_way default_n default_empty to -> (
+    let go_default := branches.wait b (branches.jump_if encoder.above) 0 to;
+    let (patch, after_jmp) := emit_table_jump b r go_default;
+    let base         := behind.start_table b patch (last_key + 1);
+    let default_here := emit_table_cases b base 0 count after_jmp;
+    let raw_default  := match default_empty with
+      | true  -> 2 * default_n + 1
+      | false -> 2 * default_here;
+    let _ := behind.fill_unset b base (last_key + 1) raw_default;
+    let _ := branches.aim b (go_default - 4) default_here;
+    last_edge b follower default_way default_here
+  )
+
+let emit_table_jump : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b r to -> (
+    let patch     := encoder.address b bank.spare to;
+    let after_lea := encoder.word b 0 patch;
+    let after_add := add_table_offset b r after_lea;
+    (patch, encoder.jump_at b (encoder.register bank.spare) after_add)
+  )
+
+// `add r11, qword ptr [r11 + r*8]`. Never emits an FS prefix because jump tables
+// stand behind the function in shared code memory.
+let add_table_offset : bytes -> u32 -> u32 -> u32 :=
+  | b r to ->
+    encoder.byte b (77 + 2 * (r / 8)) to
+      |> encoder.byte b 3
+      |> encoder.byte b 28
+      |> encoder.byte b (195 + 8 * (r % 8))
+
+let emit_table_cases : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b base i count to -> match i with
+    | _ when i = count -> to
+    | _ -> (
+      let way  := case_way b i;
+      let key  := cells.load4 b (way - 4);
+      let n    := cells.load b way;
+      let next := match is_direct_edge b way n with
+        | true  -> (
+          let _ := behind.set_block_entry b (base + key) n;
+          to
+        )
+        | false -> (
+          let (_, ready) := dispatch.prepare b way to;
+          match ready with
+            | _ when ready = to -> (
+              let _ := behind.set_block_entry b (base + key) n;
+              to
+            )
+            | _ -> (
+              let _ := behind.set_place_entry b (base + key) to;
+              jumps.to_block b branches.jump n ready
+            )
+        );
+      emit_table_cases b base (i + 1) count next
+    )
+
+// Balanced signed binary search over sorted i32 case keys.
+let binary_search : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b follower v count default_way to -> (
+    let (r, start) := values.in_register b v bank.spare to;
+    let default_n := cells.load b default_way;
+    let direct    := match default_n = follower with
+      | true  -> false
+      | false -> is_direct_edge b default_way default_n;
+    let (_, end) := search_range b r follower default_way default_n direct
+      0 (count - 1) true 0 start;
+    end
+  )
+
+let search_range :
+  bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> bool -> u32 -> u32
+  -> (u32, u32) :=
+  | b r follower default_way default_n direct lo hi is_last wait_head to -> (
+    let len := hi - lo + 1;
+    match len < 4 with
+      | true  ->
+        search_leaf b r follower default_way default_n direct lo hi is_last
+          wait_head to
+      | false -> (
+        let mid      := lo + len / 2;
+        let way_mid  := case_way b mid;
+        let compared := encoder.compare_number b 0 r (cells.load4 b (way_mid - 4)) to;
+        let after_eq := dispatch.case_edge b (branches.jump_if encoder.equal) way_mid compared;
+        let go_right := branches.wait b (branches.jump_if encoder.greater) 0 after_eq;
+        let (w1, right_at) := search_range b r follower default_way default_n direct
+          lo (mid - 1) false wait_head go_right;
+        let _ := branches.aim b (go_right - 4) right_at;
+        search_range b r follower default_way default_n direct
+          (mid + 1) hi is_last w1 right_at
+      )
+  )
+
+let search_leaf :
+  bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> bool -> u32 -> u32
+  -> (u32, u32) :=
+  | b r follower default_way default_n direct lo hi is_last wait_head to -> (
+    let way      := case_way b lo;
+    let compared := encoder.compare_number b 0 r (cells.load4 b (way - 4)) to;
+    let w        := branches.jump_if encoder.equal;
+    match lo = hi with
+      | false ->
+        dispatch.case_edge b w way compared
+          |> search_leaf b r follower default_way default_n direct
+            (lo + 1) hi is_last wait_head
+      | true  -> match is_last with
+        | true  -> match wait_head with
+          | 0 -> (0, two_ways b follower w way default_way compared)
+          | _ -> (
+            let def_at := dispatch.case_edge b w way compared;
+            let _      := aim_all b wait_head def_at;
+            (0, last_edge b follower default_way def_at)
+          )
+        | false -> (
+          let after := dispatch.case_edge b w way compared;
+          match direct with
+            | true  -> (wait_head, jumps.to_block b branches.jump default_n after)
+            | false -> (
+              let next := branches.wait b branches.jump wait_head after;
+              (next - 4, next)
+            )
+        )
+  )
+
+let aim_all : bytes -> u32 -> u32 -> u32 :=
+  | b at target -> match at with
+    | 0 -> 0
+    | _ -> aim_all b (branches.aim b at target) target
+
+// A switch on the comparison in front of it, which gives 1 or 0.
+let {pub} on_flags : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b follower at to -> (
+    let (condition, next) := compute.compare b (at - 6) to;
+    let (way, left)       := code.first_edge b at;
+    let yes := dispatch.way_for b 1 way left;
+    let no  := dispatch.way_for b 0 way left;
+    two_ways b follower (branches.jump_if condition) yes no next
+  )

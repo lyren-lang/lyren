@@ -1,5 +1,5 @@
 // What stands behind the code of a function: repairs of floats that are no number,
-// vectors and numbers of 64 bits.
+// vectors, numbers of 64 bits and jump tables for dense switches.
 //
 // A result that is a NaN is rare. The branch to its repair does not go otherwise, so the
 // usual way has nothing to jump over.
@@ -24,6 +24,8 @@ let env.package.arch.bank
 let env.package.arch.encoder
 
 let env.package.arch.branches
+
+let env.package.machine.jumps
 
 // How many numbers there are, and sixteen bytes for each: both halves, and the last
 // instruction that waits for the place. tables.lyr says why the room is free.
@@ -54,14 +56,36 @@ let vector_row : u32 -> u32 :=
 // that have one and could be made in it, see literals.lyr.
 let most_vectors := 2 * tables.most_vectors_read
 
-// The branch logs start just beyond the last possible vector row.
-let {pub} scratch_end := vector_row most_vectors
+// How many jump tables there are, how many entries they hold together, and room for
+// their headers, entries and the case offsets of the switch under examination.
+let table_count := number_count + 8
+
+let entry_count := number_count + 12
+
+let jump_table : u32 -> u32 :=
+  | k -> vector_row most_vectors + 12 * k
+
+let most_tables := 64
+
+let jump_entry : u32 -> u32 :=
+  | k -> jump_table most_tables + 4 * k
+
+let most_entries     := 1024
+
+let {pub} case_ways  := jump_entry most_entries
+
+let {pub} most_cases := 1024
+
+// The branch logs start after the last case offset.
+let {pub} scratch_end := case_ways + 4 * most_cases
 
 let {pub} begin : bytes -> u32 :=
   | b -> (
     let _ := cells.store4 b vector_count 0;
     let _ := cells.store4 b number_count 0;
-    cells.store4 b repair_count 0
+    let _ := cells.store4 b repair_count 0;
+    let _ := cells.store4 b table_count  0;
+    cells.store4 b entry_count 0
   )
 
 // The flags say whether the float in d is a number. If not, it becomes the NaN of the
@@ -153,11 +177,64 @@ let is_vector : bytes -> u32 -> u32 -> u32 -> bool :=
       | true  -> is_vector b (from + 4) (other + 4) (left - 4)
       | false -> false
 
+// Whether room remains for a jump table with so many entries.
+let {pub} can_table : bytes -> u32 -> bool :=
+  | b count -> match cells.load4 b table_count < most_tables with
+    | false -> false
+    | true  -> count < most_entries - cells.load4 b entry_count + 1
+
+// Reserve a jump table patched at `patch` with so many entries, cleared to 0, and
+// return the index of its first entry.
+let {pub} start_table : bytes -> u32 -> u32 -> u32 :=
+  | b patch count -> (
+    let k     := cells.load4 b table_count;
+    let first := cells.load4 b entry_count;
+    let _     := cells.store4 b (jump_table k) patch;
+    let _     := cells.store4 b (jump_table k + 4) first;
+    let _     := cells.store4 b (jump_table k + 8) count;
+    let _     := cells.store4 b table_count (k     + 1);
+    let _     := cells.store4 b entry_count (first + count);
+    let _     := clear_entries b first (first + count);
+    first
+  )
+
+let clear_entries : bytes -> u32 -> u32 -> u32 :=
+  | b i stop -> match i with
+    | _ when i = stop -> 0
+    | _ -> (
+      let _ := cells.store4 b (jump_entry i) 0;
+      clear_entries b (i + 1) stop
+    )
+
+// Set entry i to target a block or an already written code offset.
+let {pub} set_block_entry : bytes -> u32 -> u32 -> u32 :=
+  | b i n -> cells.store4 b (jump_entry i) (2 * n + 1)
+
+let {pub} set_place_entry : bytes -> u32 -> u32 -> u32 :=
+  | b i at -> cells.store4 b (jump_entry i) (2 * at)
+
+// Fill every unset entry of a table with the same raw target word.
+let {pub} fill_unset : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b first count raw -> fill_from b first (first + count) raw
+
+let fill_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i stop raw -> match i with
+    | _ when i = stop -> 0
+    | _ -> (
+      let _ := match cells.load4 b (jump_entry i) with
+        | 0 -> cells.store4 b (jump_entry i) raw
+        | _ -> 0;
+      fill_from b (i + 1) stop raw
+    )
+
 // Write the repairs behind the function, then the vectors at multiples of sixteen, and
-// then the numbers at multiples of eight.
+// then the numbers and jump tables at multiples of eight.
 let {pub} close : bytes -> u32 -> u32 :=
   | b to ->
-    repairs b (cells.load4 b repair_count) 0 to |> vectors b |> numbers b
+    repairs b (cells.load4 b repair_count) 0 to
+      |> vectors b
+      |> numbers b
+      |> jump_tables b
 
 let repairs : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b count k to -> match k with
@@ -213,4 +290,37 @@ let aim : bytes -> u32 -> u32 -> u32 :=
       let earlier := cells.load4 b at;
       let _       := cells.store4 b at (target - at - 4);
       aim b target earlier
+    )
+
+let jump_tables : bytes -> u32 -> u32 :=
+  | b to -> match cells.load4 b table_count with
+    | 0     -> to
+    | count -> apart b 8 to |> write_tables b count 0
+
+let write_tables : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b count k to -> match k with
+    | _ when k = count -> to
+    | _ -> (
+      let patch         := cells.load4 b (jump_table k);
+      let first         := cells.load4 b (jump_table k + 4);
+      let count_entries := cells.load4 b (jump_table k + 8);
+      let _             := cells.store4 b patch (to - patch - 4);
+      write_entries b to first (first + count_entries) to
+        |> write_tables b count (k + 1)
+    )
+
+let write_entries : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b base i stop to -> match i with
+    | _ when i = stop -> to
+    | _ -> (
+      let raw    := cells.load4 b (jump_entry i);
+      let target := match raw % 2 with
+        | 1 -> jumps.block_place b (raw / 2)
+        | _ -> raw / 2;
+      let high := match target < base with
+        | true  -> 4294967295
+        | false -> 0;
+      encoder.word b (target - base) to
+        |> encoder.word b high
+        |> write_entries b base (i + 1) stop
     )
