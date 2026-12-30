@@ -35,7 +35,7 @@ the niche sweep.
 | Representation | Bytes and niche |
 | --- | --- |
 | `fin n` | 0 for n < 2. Otherwise the fewest whole bytes covering n codes, aligned like the fixed scalar of that width or to one byte for three. Codes from n on are spare. |
-| `uint w`, `float w` | w / 8 bytes aligned to their size, no spare code. NaNs are values. |
+| `uint w`, `float w` | ⌈w/8⌉ bytes, aligned to one byte for sizes 3, 5, 6 and 7 and to their size for 1, 2, 4 and 8. No spare code. NaNs are values. |
 | `boolean` | One byte, codes from 2 on are spare. |
 | `reference` | A thin nonnull reference. On sysv64 eight bytes with code 0 spare. On wasm32 four bytes with none, because linear memory admits offset zero. |
 | `box r` | An owning pointer, laid out like a reference. Dropping it releases one allocation. |
@@ -134,9 +134,9 @@ niche of the field it lends. References, boxes, raw pointers, uninit
 storage, atomic cells and pairs have no reader, so no foreign bytes
 become such values. Drops count box releases.
 Destructors of other types, moved places and partial moves are not
-modeled. Integer and floating widths are trusted to be 8, 16, 32 or 64
-bits. Another width still aligns to at least one byte, so no layout
-divides by zero. Spare counts and codes are 32-bit: four-byte fin wraps
+modeled. Integer widths are trusted to be 1 through 64 bits. The layout
+counts a partial byte. Floating widths are trusted to be 32 or 64 bits.
+Spare counts and codes are 32-bit. Four-byte fin wraps
 256^4 - n correctly, and an eight-byte carrier matches a code only when
 its upper bytes are zero. The C verdict names what a binding must supply
 but no foreign codec exists yet. Layout identity for artifacts and the

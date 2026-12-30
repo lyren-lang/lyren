@@ -77,20 +77,28 @@ let main :=
   | () -> mem.offset_of wire_header flags
 ```
 
-The program gives 6. A query answers for `bool`, `u8` to `u64`, `i8` to
-`i64`, `f32`, `f64`, `fin n`, a declared [sum](#layouts-of-sums) whose payloads
+The program gives 6. A query answers for `bool`, signed and unsigned integers
+of 8, 16, 17–24, 32, 33–56 and 64 bits, `f32`, `f64`, `fin n`, an array of
+a measured element with a literal count, a declared [sum](#layouts-of-sums) whose payloads
 have an answer, an option of these, a thin `ref`, `mut`, `ptr` or `ptr_mut`,
 `layout packed t`, `layout c t`, `layout (align n) t` over one of these two,
 and `new t` and aliases of any of them. Over a plain record `mem.align_of`
 alone answers for `layout (align n) t`, since the size and the offsets depend
 on the open order of the fields.
 `mem.size_of wire_header` is 7 and `mem.size_of (option u32)` 8.
+
+[Chapter 24](../.x/spec/24-layout.md#fixed-integer-storage) gives integers
+of three, five, six and seven bytes alignment one. A pair of `u47` elements
+in an array takes twelve bytes. In a packed record the next bit field can
+start in the last byte of a `u47`. A `u48` field starts on a byte boundary
+and can be lent even at an odd offset.
+
 A name means what it means in the rest of the unit, also under the other
 name that an import gave it. Everything else is `unsupported type` rather
 than a number that could be wrong: a record without `layout`, since
 [chapter 40](../.x/spec/40-reflection.md) leaves the order of its fields to the
 layout, integers of other widths outside the bit fields of a packed record, those
-of 128 bits, the offset of a bit field, an array, a plain
+of 128 bits, the offset of a bit field, a plain
 product, a declared sum with type parameters or with a payload of a type in
 this list, text, a slice, an
 owner of storage, a function and a type parameter. A loan has the bytes of a

@@ -11,7 +11,7 @@
 // first native profile of lyren/.x/spec/35-abi.md, sysv64. A type whose
 // layout no chapter fixes has none here, and the query is unsupported: the
 // fields of a plain record, whose order chapter 40 leaves to the layout,
-// integers of a width that no C type has outside of a packed record,
+// integers outside the widths supported below,
 // text, a slice, an owner of storage, a cell, a function, a type
 // parameter and a declared sum with parameters or a payload of these.
 //
@@ -102,6 +102,22 @@ let width_layout : u32 -> (layout, u32) :=
     | 1 -> (boolean_layout 0,     layout_inhabited)
     | _ -> (scalar_layout  width, layout_inhabited)
 
+// Chapter 24 gives these integers byte alignment outside packed bit fields.
+let byte_aligned_integer : u32 -> bool :=
+  | width -> match true with
+    | _ when width < 17 -> false
+    | _ when width < 25 -> true
+    | _ when width < 33 -> false
+    | _                 -> width < 57
+
+let named_layout : bytes -> u32 -> (layout, u32) :=
+  | b node -> (
+    let (_, width) := named_bits b (denoted_name b node);
+    match byte_aligned_integer width with
+      | true  -> width_layout width
+      | false -> word_layout_of (layout_word b node)
+  )
+
 // The layout of a written type. A name of the unit has that of its value: a
 // transparent alias that of the type it names, and new t that of t, which
 // chapter 10 makes its representation.
@@ -115,7 +131,7 @@ let type_layout : bytes -> bytes -> u32 -> u32 -> (layout, u32) :=
       | 1 -> (
         let value := layout_declared b t node;
         match value with
-          | 0 -> word_layout_of (layout_word b node)
+          | 0 -> named_layout b node
           | _ -> type_layout b t value depth
       )
       | 7 when node_kind b head = tree_name -> match layout_declared b t head with
@@ -177,7 +193,8 @@ let codes_layout : u32 -> (layout, u32) :=
     | _ -> (fin_layout n, layout_inhabited)
 
 // The layout of a prelude word applied to what starts at argument: 8 option,
-// 9 ref, 10 mut, 42 layout, 49 ptr, 55 ptr_mut, 56 fin and 57 float.
+// 9 ref, 10 mut, 31 array, 42 layout, 49 ptr, 55 ptr_mut, 56 fin, 57 float,
+// 72 int and 73 uint.
 let applied_layout : bytes -> bytes -> u32 -> u32 -> u32 -> (layout, u32) :=
   | b t word argument depth -> match word with
     | 8  -> (
@@ -191,6 +208,7 @@ let applied_layout : bytes -> bytes -> u32 -> u32 -> u32 -> (layout, u32) :=
     )
     | 9  -> reference_to b t argument
     | 10 -> reference_to b t argument
+    | 31 -> array_layout b t argument depth
     | 42 -> placed_layout b t argument depth
     | 49 -> pointer_to b t argument
     | 55 -> pointer_to b t argument
@@ -208,7 +226,27 @@ let applied_layout : bytes -> bytes -> u32 -> u32 -> u32 -> (layout, u32) :=
         | _  -> 0
       )
     )
-    | _  -> unmeasured 0
+    | _ when word - word_int < 2 -> (
+      let (_, width) := layout_number b argument;
+      match byte_aligned_integer width with
+        | true  -> width_layout width
+        | false -> unmeasured 0
+    )
+    | _                          -> unmeasured 0
+
+// A literal count repeats the complete element stride. Check before multiplying.
+let array_layout : bytes -> bytes -> u32 -> u32 -> (layout, u32) :=
+  | b t element depth -> (
+    let (literal, count) := layout_number b (next_sibling b element);
+    let (item, known) := type_layout b t element (depth - 1);
+    let layout (stride, align, _, _, _, _) := item;
+    match true with
+      | _ when opposite literal -> unmeasured 0
+      | _ when known = 0        -> unmeasured 0
+      | _ when count = 0        -> (bare_layout 0 align, layout_inhabited)
+      | _ when layout_extent_limit / count < stride -> unmeasured 0
+      | _ -> (bare_layout (count * stride) align, known)
+  )
 
 // Chapter 24 gives a thin nonnull reference one pointer word that is never
 // zero, and chapter 35 gives a raw pointer eight bytes. ref {r} t names the
@@ -258,13 +296,15 @@ let thin : bytes -> bytes -> u32 -> bool :=
         | 11 -> thin b t (next_sibling b head)
         | 38 -> true
         | 39 -> true
+        | 31 -> true
         | 42 -> true
         | 49 -> true
         | 55 -> true
         | 56 -> true
         | 57 -> true
-        | _  -> (
-          let (_, known) := word_layout_of (layout_word b head);
+        | _ when layout_word b head - word_int < 2 -> true
+        | _ -> (
+          let (_, known) := named_layout b head;
           0 < known
         )
   )
@@ -295,8 +335,8 @@ let placed_layout : bytes -> bytes -> u32 -> u32 -> (layout, u32) :=
 // The fields from element on after those placed so far, without padding in a packed
 // record. There bits counts those of the bit fields behind the last whole byte, and any
 // other field starts at the next one, also an integer of whole bytes such as a u24.
-// Only a type without a layout of its own is looked at as a bit field, so a walk takes
-// no step twice. A product is empty when a field is.
+// A partial byte in a packed field takes precedence over its standalone layout.
+// A product is empty when a field is.
 let fields_layout :
   bytes -> bytes -> u32 -> bool -> u32 -> u32 -> layout -> u32 -> (layout, u32) :=
   | b t element tight bits depth placed known -> match element with
@@ -304,17 +344,11 @@ let fields_layout :
     | _ -> (
       let written := field_written b element;
       let next    := next_sibling b element;
-      let (field, found) := type_layout b t written (depth - 1);
+      let (field, found, shared) := field_layout b t written tight (depth - 1);
       match found with
-        | 0 -> match tight_bits b t written tight with
-          | 0 -> unmeasured 0
-          | n when 0 < n % 8 ->
-            fields_layout b t next tight (bits + n) depth placed known
-          | n -> (
-            let field := bare_layout (n / 8) 1;
-            let more  := add_field (whole_bytes placed bits) field tight;
-            fields_layout b t next tight 0 depth more known
-          )
+        | 0 -> unmeasured 0
+        | _ when 0 < shared ->
+          fields_layout b t next tight (bits + shared) depth placed known
         | _ -> (
           let more := add_field (whole_bytes placed bits) field tight;
           let (whole, fits) := measured more (joined_knowledge known found);
@@ -324,12 +358,20 @@ let fields_layout :
         )
     )
 
-// The bits of an integer field without a layout of its own, or zero. Only a packed
-// record has such fields. They share their bytes unless the bits are whole bytes.
-let tight_bits : bytes -> bytes -> u32 -> bool -> u32 :=
-  | b t written tight -> match tight with
-    | true  -> packed_bits b t written
-    | false -> 0
+// Only a packed integer with a partial byte shares storage with its neighbor.
+let field_layout : bytes -> bytes -> u32 -> bool -> u32 -> (layout, u32, u32) :=
+  | b t written tight depth -> (
+    let width := match tight with
+      | true  -> packed_bits b t written
+      | false -> 0;
+    match width with
+      | 0 -> (
+        let (field, found) := type_layout b t written depth;
+        (field, found, 0)
+      )
+      | _ when width % 8 = 0 -> (bare_layout (width / 8) 1, layout_inhabited, 0)
+      | _                    -> (bare_layout 0 1, layout_inhabited, width)
+  )
 
 // The width of a field that is an integer, or zero for any other. In a packed record
 // those of no whole number of bytes share their bytes, see chapter 24.
@@ -508,22 +550,16 @@ let labeled_start :
         let written := field_written b element;
         let next    := next_sibling b element;
         let sought  := same_name b label name;
-        let (field, found) := type_layout b t written (layout_depth - 1);
-        let shared := match found with
-          | 0 -> tight_bits b t written tight
-          | _ -> 0;
+        let (field, found, shared) := field_layout b t written tight (layout_depth - 1);
         let before := whole_bytes placed bits;
-        match shared + found with
+        match found with
           | 0 -> 4294967295
-          | _ when 0 < shared % 8 -> match sought with
+          | _ when 0 < shared -> match sought with
             | true  -> 4294967295
             | false -> labeled_start b t next name tight (bits + shared) placed
-          | _ when sought -> field_start before field tight
+          | _ when sought     -> field_start before field tight
           | _ -> (
-            let own := match shared with
-              | 0 -> field
-              | _ -> bare_layout (shared / 8) 1;
-            let more := add_field before own tight;
+            let more := add_field before field tight;
             labeled_start b t next name tight 0 more
           )
       )
