@@ -94,14 +94,16 @@ record even when the function reads only an earlier integer.
 
 [`read_xs` and `read_ys`](array_programs.txt) use the guard of
 [TYP.ARRAY.111](../../../../lyren/.x/tests/types/arrays/proofs.lyr)
-with two arrays of equal length. [The replay](frames.lyr) requires the
-same two P frames from both marked images. Before and
+with two arrays of equal length. For a free `u32`, the guard `i < 3`
+[proves that the sum fits](../../../../lyren/prove/README.md) without
+asking the solver. The index still needs a proof. [The replay](frames.lyr)
+requires exactly one P frame, identical for both marked images. Before and
 after `ranges` removes the check, changing the base of the byte load
 from argument 1 to 0 must give exactly the other verified module.
 The two answers are 4 and 8. [#3986](https://github.com/lyren-lang/lyren/issues/3986)
 tracks this distinction between the index proof and the source operand.
 [paired.lyr](../../../experiments/paired.lyr) reads both arrays in one
-expression. [Suite 73](../../audit/README.md) checks the sum and the two
+expression with a `u8` index. [Suite 73](../../audit/README.md) checks the sum and the two
 index goals on every byte. Here we redirect just the second read to the
 first array. All three proof frames must stay identical. Before and after
 `ranges` removes both checks, the only instruction change is that base.
