@@ -473,3 +473,39 @@ Median peak footprint grew 16 KiB for upper and stayed flat for
 lower and MIME. Executable sizes held at 33,896 bytes for conversion
 and 50,408 for MIME. The AArch64 loop uses a 64-bit load and store,
 with masking and addition on eight independent bytes.
+
+### Scanning CSV cells before quoting
+
+Use the NUL-terminated paths from `git ls-tree -rz --name-only 811145c5d8`
+(22,085 files) as one column, or use only their leaf names. Compare
+the CSV writer at that revision with the long scan, using the same Full
+compiler (here a single-job boot at `ef29317539` with the compact S0
+bindings). Gather the input once. Clear a builder and traverse the input
+with `text.cut_ascii 0`, calling `csv.add csv.comma` and `csv.end_row` for
+each path. Repeat 32 times, summing the lengths of the 32 tables. Check
+the total against Python's `csv.writer` with one cell per row. For paths
+a single table has 941,636 bytes.
+
+On M2 Max, alternate 25 pairs of native processes after two warm-up pairs.
+Medians in milliseconds include input and launch. Changes are medians
+of paired differences relative to the baseline. Use a monotonic clock
+and `/usr/bin/time -l`. For controls replace each path by the given
+number of copies of a, or repeat `ab,c` 32 times for an early comma.
+
+| Cells | Before | After | Time | Cycles | Instructions |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Paths | 41.58 | 35.43 | −14.6% | −15.7% | −24.1% |
+| Leaf names | 31.79 | 32.10 | +1.1% | +1.7% | −1.0% |
+| 4 bytes | 18.17 | 19.27 | +8.2% | +9.1% | +4.7% |
+| 16 bytes | 22.48 | 23.73 | +5.5% | +7.1% | +3.5% |
+| 23 bytes | 25.01 | 26.13 | +4.9% | +5.7% | +3.1% |
+| 24 bytes | 25.36 | 20.91 | −17.3% | −20.6% | −20.3% |
+| 32 bytes | 28.86 | 23.02 | −20.4% | −23.6% | −26.9% |
+| 128 bytes | 76.36 | 32.31 | −57.6% | −60.9% | −50.1% |
+| Early comma | 39.93 | 43.13 | +8.2% | +9.5% | +4.7% |
+
+Short cells pay for the length test. An early match gives the vector
+loop little work. The writer kept its median peak footprint and its
+33,896-byte executable. The mixed `rows` benchmark stayed close at
+133.29 and 132.63 ms (−0.5% paired, −0.6% cycles, −0.9% instructions).
+Its median peak grew by 16 KiB and the executable stayed at 50,408 bytes.
