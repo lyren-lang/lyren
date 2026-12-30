@@ -135,21 +135,21 @@ let either : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // doublewords before choosing a shift with or without a correction.
 let multiplier := (
   | general
-  | power    u32
-  | one_more u32
-  | one_less u32
+  | power      u32
+  | sum        (u32, u32)
+  | difference (u32, u32)
 )
 
 let multiply : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b x y d to -> match factor b y with
-    | power k    -> scale b x d k to
-    | one_more k -> corrected b packed.add x d k to
-    | one_less k -> corrected b packed.sub x d k to
-    | general    -> match factor b x with
-      | power k    -> scale b y d k to
-      | one_more k -> corrected b packed.add y d k to
-      | one_less k -> corrected b packed.sub y d k to
-      | general    -> (
+    | power k           -> scale b x d k to
+    | sum (k, n)        -> corrected b packed.add x d k n to
+    | difference (k, n) -> corrected b packed.sub x d k n to
+    | general -> match factor b x with
+      | power k           -> scale b y d k to
+      | sum (k, n)        -> corrected b packed.add y d k n to
+      | difference (k, n) -> corrected b packed.sub y d k n to
+      | general -> (
         let (r, next) := wides.in_register b x first to;
         match x = y with
           | true  -> square b r d next
@@ -159,25 +159,34 @@ let multiply : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
           )
       )
 
-// Only odd factors can be one away from 2^k for k > 0. Test
-// both words, including the carry for 2^32 - 1. Neither zero nor
-// the all-ones word may turn into a shift by 64.
+// Remove the trailing zeros. The remaining odd factor must be 1
+// or one away from a power of two to use at most two shifts.
 let classify : u32 -> u32 -> multiplier :=
-  | low high -> match constants.power low high with
-    | constants.exactly k -> power k
-    | constants.other     -> match low % 2 with
-      | 0 -> general
-      | _ -> odd_factor low high
+  | low high -> match low with
+    | 0 when high = 0 -> general
+    | 0               -> reduce high 0    32
+    | _               -> reduce low  high 0
 
-let odd_factor : u32 -> u32 -> multiplier :=
-  | low high -> match constants.power (low - 1) high with
-    | constants.exactly k -> one_more k
+let reduce : u32 -> u32 -> u32 -> multiplier :=
+  | low high n -> match low % 2 with
+    | 0 -> reduce (low / 2 + high % 2 * 2147483648) (high / 2) (n + 1)
+    | _ when low = 1 -> match high with
+      | 0 -> power n
+      | _ -> odd_factor low high n
+    | _              -> odd_factor low high n
+
+// A run of ones up to the top bit would require a shift by 64.
+let odd_factor : u32 -> u32 -> u32 -> multiplier :=
+  | low high n -> match constants.power (low - 1) high with
+    | constants.exactly k -> sum (k + n, n)
     | constants.other     -> (
       let upper := match low with
         | 4294967295 -> high + 1
         | _          -> high;
       match constants.power (low + 1) upper with
-        | constants.exactly k -> one_less k
+        | constants.exactly k -> match k + n < 64 with
+          | true  -> difference (k + n, n)
+          | false -> general
         | constants.other     -> general
     )
 
@@ -212,11 +221,14 @@ let scale : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   )
 
 // Keep the input until the final ADD or SUB. It can be the result.
-let corrected : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b op v d k to -> (
+let corrected : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b op v d k n to -> (
     let (r, next) := wides.in_register b v first to;
-    packed.shift b packed.to_left 3 third r k next
-      |> each b 3 op third r d
+    let at := packed.shift b packed.to_left 3 third r k next;
+    match n with
+      | 0 -> each b 3 op third r d at
+      | _ -> packed.shift b packed.to_left 3 second r n at
+        |> each b 3 op third second d
   )
 
 // In each doubleword, only the low product and the low 32 bits of the
