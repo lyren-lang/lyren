@@ -197,7 +197,8 @@ for name in lookup 643 644 645 17x3 16x4 17x4 25x4 33x4 40 41 turn{0,1,8,21,32,_
       V) trace="$u/$name.drafts" ;;
       v) trace="$u/$name.plain" ;;
     esac
-    (printf %s "$mode"; cat "$u/image" "$u/table" "$u/answers") > "$u/request"
+    (printf %s "$mode"; cat "$u/image" "$u/table" "$u/answers") |
+      "$t/next_load" > "$u/request"
     before=0
     after=0
     "$t/next_generate" < "$u/request" > "$u/plain" || before=$?

@@ -208,7 +208,7 @@ to `lyr`, in `workspace-tools`:
 | File | What it is |
 | --- | --- |
 | `next_run` | the evaluator, whose request `K` writes the [values at build time](../interpret/stages.md) into the image. It also names each [owner that lives on](../interpret/stages.md#owners-that-live-on) after its call. A unit without either needs no such step |
-| `next_collect`, `next_generate` | the collect filter and the generator |
+| `next_collect`, `next_load`, `next_generate` | the collect filter and the two parts of the generator |
 | `next_runtime` | the files that such a program joins, in front of what the generator wrote |
 | `next_wasi` | the same with [program_wasi.lyr](program_wasi.lyr) for the files of a [command of WASI](../build/wasm.md#files), from [wasi.files](wasi.files). It and the next two have [wasi_loop.lyr](wasi_loop.lyr) in the place of program_loop.lyr, program_ring.lyr, program_net.lyr and program_talks.lyr |
 | `next_streams` | the same with [program_streams.lyr](program_streams.lyr) for a component of WASI without files, from [streams.files](streams.files) |
@@ -223,7 +223,7 @@ binder reads on only in [those that the program
 uses](../build/native/README.md#a-library-in-front-of-a-unit). Nothing may stand in front
 of them or between them.
 
-The [conformance shards](../../tests/compiler/document/shards.lyr) build both
+The [conformance shards](../../tests/compiler/document/shards.lyr) build these
 filters from the same lists. The
 [tests of these programs](../../tests/compiler/program/) run the packaged files
 themselves:
@@ -235,7 +235,8 @@ printf K | cat - "$work/image" | "$t/next_run" > "$work/plain"
 "$t/next_collect" < "$work/plain" > "$work/table"
 printf C | cat - "$work/image" | "$t/lsp_check" > "$work/known"
 printf E | cat - "$work/known" "$work/image" | "$t/lsp_settle" >> "$work/table"
-printf 'P\034' | cat - "$work/plain" "$work/table" | "$t/next_generate" > "$work/text"
+printf 'P\034' | cat - "$work/plain" "$work/table" | "$t/next_load" |
+  "$t/next_generate" > "$work/text"
 runtime=("$t/next_runtime")
 if head -n 1 "$work/text" | grep -q 'with floats'; then runtime+=("$t/next_floats"); fi
 if head -n 1 "$work/text" | grep -q 'workers$'; then runtime+=("$t/next_workers"); fi

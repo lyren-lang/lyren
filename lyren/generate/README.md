@@ -23,19 +23,23 @@ rest.
 
 ## Filter architecture and pipeline
 
-Generation runs in two filters (fitting C0 limits) over the parse filter's tree image:
-`collect` ([collect.files](collect.files)) writes a declaration table (`LTD6`), and
-`generate` ([generate.files](generate.files)) reads image + table (+ optional `settle`
-`E` answers) to emit S0 ([adding a file](../elaborate/README.md#add-a-file)). Sequential
-bootstrap builds `next_module` first, lowering [hex.lyr](../std/num/words/hex.lyr) and
-[indices/words.lyr](indices/words.lyr) for both filters and
+Generation runs in three filters (fitting C0 limits) over the parse filter's tree image:
+`collect` ([collect.files](collect.files)) writes a declaration table (`LTD6`).
+`next_load` ([load.files](load.files)) reads the request letter, image + table
+(+ optional `settle` `E` answers), checks them and passes its tables on
+([state.lyr](state.lyr), no format to keep). `next_generate`
+([generate.files](generate.files)) restores them and emits S0. It passes on a refusal of
+`next_load` and ends with 1 too, so the pages here say `next_generate` for both
+([adding a file](../elaborate/README.md#add-a-file)). Sequential bootstrap builds `next_module` first, lowering [hex.lyr](../std/num/words/hex.lyr) and
+[indices/words.lyr](indices/words.lyr) for all three filters and
 [phases/phases.lyr](phases/phases.lyr) for `generate` (kept first so their imports
 precede S0 declarations).
 
-The generator list uses `--used` to keep shared helpers that its entry
-point reaches. C0 counts instructions before dropping unused functions.
-After a change to the list, run `./x room` and compare the `c0_wide`
-images with and without that line. The images should be identical.
+The lists of both parts of the generator use `--used` to keep shared helpers that their
+entry points reach. What the generator finds out once from the tables, before it lowers
+the first function, can go into [load.lyr](load.lyr). C0 counts instructions before
+dropping unused functions. After a change to a list, run `./x room` and compare the
+`c0_wide` images with and without `--used`. The images should be identical.
 See [the room check](../coda/README.md#room-for-next_coda).
 
 - **Shared ([shared.files](shared.files)):** parser arena, tree loader,
@@ -51,6 +55,8 @@ See [the room check](../coda/README.md#room-for-next_coda).
   [sums.lyr](sums.lyr) ([sums.md](sums.md)), [reach.lyr](reach.lyr),
   [collect.lyr](collect.lyr), [signed_sets.lyr](signed_sets.lyr),
   [asked.lyr](asked.lyr), [lock_types.lyr](lock_types.lyr).
+- **Load only:** [load.lyr](load.lyr), [load_main.lyr](load_main.lyr). Its list has some
+  of the generator modules as well.
 - **Generator modules:**
   - *Core & control:* [emit.lyr](emit.lyr), [known.lyr](known.lyr),
     [expressions.lyr](expressions.lyr), [locals.lyr](locals.lyr),

@@ -27,7 +27,10 @@ export function testDrafts({ build, bytes, lyr, run }) {
     const known = output('lsp_check', 'C', image)
     const solved = output('lsp_settle', 'E', known, image)
     const table = output('next_collect', '', image)
-    const generate = letter => filter('next_generate', letter, image, table, solved)
+    function generate(letter) {
+      const loaded = filter('next_load', letter, image, table, solved)
+      return loaded.status ? loaded : filter('next_generate', '', loaded.stdout)
+    }
 
     // The resting program reaches the variable limit. Without the S bit
     // the retry used to succeed with a program for a different runtime.

@@ -77,7 +77,8 @@ printf E | cat - marks tree | "$t/lsp_settle" > solved
 printf L | cat - tree solved | "$t/next_run" | "$t/next_observe" |
   grep -Fx 'entries 0 body - drops - value 7'
 "$t/next_collect" < tree > table
-printf 'P\034' | cat - tree table solved | "$t/next_generate" > text
+printf 'P\034' | cat - tree table solved | "$t/next_load" |
+  "$t/next_generate" > text
 awk 1 "$t/next_runtime" text | "$t/bind" | "$t/link" > program
 if test "$(uname)" = Darwin; then
   /usr/bin/ld -arch arm64 -platform_version macos 13.0 13.0 \

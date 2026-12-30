@@ -19,7 +19,7 @@ The [native workspace builder](../../../.x/workspace.lyr) stages the host and fi
 | `lsp_settle` | `elaborate/settle.files` |
 | `next_groups` | `elaborate/groups.files`, for `lyr check`, dependent imports and pattern edits |
 | `next_run`, `next_observe` | `interpret/run.files`, `interpret/observe.files` ([reference evaluator](../../interpret/), `lyr exec` only) |
-| `next_collect`, `next_generate` | `generate/collect.files`, `generate/generate.files` ([generator](../../generate/), `lyr build` only) |
+| `next_collect`, `next_load`, `next_generate` | `generate/collect.files`, `generate/load.files`, `generate/generate.files` ([generator](../../generate/), `lyr build` only) |
 | `next_module` | `modules/module.files` (S0 module [writer](../../modules/) for tools containing a next-dialect module) |
 | `fmt_next` | `fmt/next.files` with imported `std` modules; after `--` is one module with [syntax sources](../../syntax/) excluding `syntax/observe.lyr` |
 | `check` | [C0 sources](../../bootstrap/c0/core/), `compiler/check_entry.lyr` |
