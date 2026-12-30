@@ -78,11 +78,15 @@ input bound without a written type as a shared or exclusive loan. Code 3
 marks the use that moves a whole outer local into a closure or future.
 A zero node ends the list. Any other unit makes `E` write nothing and trap.
 
-The checker records that move once as a pending row of kind 33. Direct
-Coda reads it from `M`. The evaluator and generator receive the same use
-through `E`. Each reader indexes by syntax node, so a shadowing name
-gets no mark. Absence of a mark does not establish a loan. Partial
-moves, copies and places that are lent keep their own rules.
+The checker records that move once as a pending row of kind 33.
+A [field move](field_moves.lyr) has a row of kind 25 on the selection.
+The selection occurs twice if a loan or a destructor needs the remaining
+fields to stay in place. Other nodes with kind 25 can record loans.
+Direct Coda reads both kinds from `M` and marks the selection once.
+The evaluator and generator receive the same uses through `E`, with
+field moves in the list of places above. Each reader indexes by syntax
+node, so a shadowing name gets no mark. Absence of a mark does not
+establish a loan.
 
 ```text
 $ printf I | cat - lyren/.x/tests/guards/log.lyr | parse > log.image

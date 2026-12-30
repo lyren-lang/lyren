@@ -150,11 +150,17 @@ In a program with [workers](suspension.md#6-workers) `arc` counts with atomic op
 
 ### Who owns
 
-The checker marks a use that moves a whole captured local.
-`next_coda` reads that mark from [`M`](../elaborate/requests.md), and
-the evaluator and generator get the same mark from `E`. The absence of
-a mark does not establish a loan. Direct lowering still checks unmarked
-uses, including partial moves. Step 0 below describes a proposed input.
+The checker marks each use that moves a whole captured local or takes
+a field out of a local. `next_coda` reads those marks from
+[`M`](../elaborate/requests.md). The evaluator and generator get them
+from `E`. The absence of a mark does not establish a loan.
+
+For an owned field move, [parts.lyr](parts.lyr) requires a mark on the
+selection and follows its base binding to the drop entry. It removes
+only the leaves of that field. Cancellation before the move drops the
+intact local. After the move the new owner and the remaining fields
+drop separately, as in
+[`req_checked_fields`](../../tests/compiler/coda/next/moved_programs.txt).
 
 Each scope tracks a reverse-drop list of request-owning values (and `defer` / destructor types; frame-only values need no entry unless containing owned fields): bindings, owned inputs (transferred on call), and pending temporaries push entries; moves/returns end entries (partial field moves keep remaining fields); branch-conditional moves add a join-block drop flag; assignments evaluate, store, then drop old if live and reset flag in place; `no_drop` suppresses / `into_inner` restores an entry; `with defer e` adds an exit action (suspending `e` becomes a [state point](suspension.md#4-scopes-and-cancellation)); unconsumed linear values at exit refuse the unit.
 
@@ -334,7 +340,7 @@ given. Its tests are listed in the [suite guide](../../tests/compiler/coda/next/
 
 | Step | Adds | Acceptance | State |
 | --- | --- | --- | --- |
-| 0 | `lsp_settle` `E` input + loop-bound counts ([coverage.md](coverage.md#bounds)) | Suite 75 unchanged; reader test observes partial field move | Not built. Steps 1 to 11 landed without it, and no reader needs it yet; decision wanted in [#8665](https://github.com/lyren-lang/lyren/issues/8665) |
+| 0 | `lsp_settle` `E` input + loop-bound counts ([coverage.md](coverage.md#bounds)) | Suite 75 unchanged; reader test observes partial field move | [Suite 93](../../tests/compiler/coda/next/entry_refusals.lyr) checks partial moves through `M`. The proposed extra inputs remain open in [#8665](https://github.com/lyren-lang/lyren/issues/8665) |
 | 1 | Section 7 failures, `exit` (`send`/`stop`) | Prelude failures match generator text/status; `attempt` catches them | Done |
 | 2a | Layout + frame arrays/cells/`mut`/captures (tail recursion only) | `turn` runs 10M turns in 1 frame; Ch. 24 size/stride parity | Done. A `u24`, `u40`, `u48` or `u56` outside a packed layout still takes 4 or 8 bytes ([#8404](https://github.com/lyren-lang/lyren/issues/8404)) |
 | 2b | Frame recursion | Deep array recursion takes failure edge without trapping | Done as [recursion beside frames](recursion.md): the program ends with status 3. A catchable `fail stack_full` waits for the checker ([#3575](https://github.com/lyren-lang/lyren/issues/3575)) |

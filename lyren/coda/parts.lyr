@@ -14,71 +14,50 @@ let env.s0.mem.(bytes)
 // Select all leaves when closing the scope.
 let part_all := 4294967295
 
-// Take the node of a field whose value owns something. The entry that has it keeps the rest.
-// An element of an array has no entry of its own.
+// Only a checked field move can take leaves out of a local. Resolve
+// the base binding even when two entries refer to the same words.
 let lower_taken_part : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
-  | b e f node tail at -> match node_kind b node with
-    | 30 -> (unsupported e missing_memory at, 0)
+  | b e f node tail at -> match true with
+    | _ when opposite (checked_move b node) -> (unsupported e missing_memory at, 0)
     | _ when exact_watches e f (coda_node_type b e node) at ->
       (unsupported e missing_memory at, 0)
     | _ -> (
       let (vs, vc) := lower_node_wrap b e f node false at;
       match true with
         | _ when opposite (ir_goes_on e f) -> (0, 0)
-        | _ when part_take e f vs vc (load_word f dr_count_off) at ->
-          finish_tail e f (vs, vc) tail
-        | _ when part_take_placed b e f node vc at -> (
-          let own := lower_own_room e f (coda_node_type b e node) vs vc at;
-          finish_tail e f own tail
-        )
-        | _ -> (unsupported e missing_memory at, 0)
+        | _ -> match take_part b e f node vs vc at with
+          | k when k = dr_kind_val   -> finish_tail e f (vs, vc) tail
+          | k when k = dr_kind_place -> (
+            let own := lower_own_room e f (coda_node_type b e node) vs vc at;
+            finish_tail e f own tail
+          )
+          | _                        -> (unsupported e missing_memory at, 0)
     )
 
-// Find the entry whose words have these among them, and take their leaves out of it.
-let part_take : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | e f vs count n at -> match n with
-    | 0 -> false
-    | _ -> (
-      let row  := dr_entry_row (n - 1);
-      let from := load_word f (row + 12);
-      let last := from + load_word f (row + 16);
-      let held := match true with
-        | _ when opposite (load_word f row = dr_kind_val) -> false
-        | _ when load_word f (row + 20) = 0               -> false
-        | _ when vs < from -> false
-        | _                -> vs + count < last + 1;
-      match held with
-        | false -> part_take e f vs count (n - 1) at
-        | true  -> (
-          let leaves := part_fill e f (load_word f (row + 4)) at;
-          let mask   := part_mask f (vs - from) (vs - from + count) 0 leaves;
-          match part_empty mask with
-            | true  -> false
-            | false -> (
-              let _ := part_leave e f row mask (part_full leaves) at;
-              true
-            )
-        )
-    )
-
-// The same for a `mut` local, whose entry has the address of its place. A later write to
-// the whole place goes over what a part that is an address stands for, so
-// lower_taken_part gives such a part memory of its own.
-let part_take_placed : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | b e f node count at -> match part_entry b e f node with
-    | 0    -> false
+// Return the kind of the entry or zero on refusal. A mut local holds
+// an address, so its field needs room of its own before a later write.
+let take_part : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f node vs count at -> match part_entry b e f node with
+    | 0    -> 0
     | slot -> (
-      let row    := dr_entry_row (slot - 1);
-      let from   := part_words b e f node at;
+      let row  := dr_entry_row (slot - 1);
+      let kind := load_word f row;
+      let from := part_words b e f node at;
+      let held := match kind with
+        | k when k = dr_kind_val   -> match load_word f (row + 16) < from + count with
+          | true  -> false
+          | false -> vs = load_word f (row + 12) + from
+        | k when k = dr_kind_place -> true
+        | _                        -> false;
       let leaves := part_fill e f (load_word f (row + 4)) at;
       let mask   := part_mask f from (from + count) 0 leaves;
       match true with
-        | _ when opposite (load_word f row = dr_kind_place) -> false
-        | _ when load_word f (row + 20) = 0                 -> false
-        | _ when part_empty mask -> false
+        | _ when load_word f (row + 20) = 0 -> 0
+        | _ when part_empty mask            -> 0
+        | _ when opposite held              -> 0
         | _ -> (
           let _ := part_leave e f row mask (part_full leaves) at;
-          true
+          kind
         )
     )
 

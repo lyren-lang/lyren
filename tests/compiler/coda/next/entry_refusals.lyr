@@ -1,12 +1,13 @@
-let env.core.bool.(bool, false)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, size)
+let env.s0.mem.(alloc, bytes, get4, put, size)
 
 let copies_head := "let copies : ref string -> string :=\n  | s -> "
 
 // Exercise the instruction limit separately from the size of a joined text.
 let run_entry_refusals : bytes -> u32 :=
   | dir -> (
+    let _  := missing_field_move dir;
     let _  := files_for_a_command dir;
     let _  := wasm_frames dir;
     let _  := kept_holes dir;
@@ -14,6 +15,29 @@ let run_entry_refusals : bytes -> u32 :=
     let at := append_bytes (digits (size copies_head)) "\n";
     expect_entry_refusal dir "many_holes" (copies_program 11 "b")
       (append_bytes "limit steps@" at)
+  )
+
+// The first pending check of this program is the move of p.left. Keep
+// the tree and its types intact but turn that check into a non-move.
+let missing_field_move : bytes -> u32 :=
+  | dir -> (
+    let head := "let main := | () -> (let p := (left := box true, rest := box false); ";
+    let body := append_bytes head "let box n := ";
+    let src  := append_bytes body "p.left; n)\n";
+    let pair := entry_input dir "field_move" "P" src true;
+    let out  := append_bytes dir "field.out";
+    let tool := append_bytes dir "coda-emit";
+    let _    := run dir tool pair out 0;
+    let data := load pair;
+    // P, the M header, types starting at elaborate_type_base, then declarations.
+    let row := 1 + 32 + get4 (data, 17) - 153984 + get4 (data, 21) * 16;
+    let _   := require (get4 (data, row) = 25) "missing takes_field in M";
+    let _   := put (data, row, 24);
+    let _   := save pair data;
+    let _   := run dir tool pair out 1;
+    let at  := append_bytes (digits (size body)) "\n";
+    require (same (load out) (append_bytes "unsupported memory@" at))
+      "a field moved without a check"
   )
 
 // The old 64-hole refusal now runs in one page, including all 64 digit strings.
@@ -110,12 +134,18 @@ let accepts : bytes -> bytes -> bytes -> bytes -> u32 :=
 // Check the exit status and return the complete output of next_coda.
 let lowered_entry : bytes -> bytes -> bytes -> bytes -> u32 -> bool -> bytes :=
   | dir name request source status settle -> (
+    let pair := entry_input dir name request source settle;
+    let out  := append_bytes dir "bad-entry.out";
+    let _    := run dir (append_bytes dir "coda-emit") pair out status;
+    load out
+  )
+
+let entry_input : bytes -> bytes -> bytes -> bytes -> bool -> bytes :=
+  | dir name request source settle -> (
     let src  := append_bytes dir "bad-entry.lyr";
     let pair := append_bytes dir "bad-entry-pair";
     let _    := save src source;
     let _    := prepare_pair dir (alloc 65536) src (append_bytes dir "bad-entry.tree")
       (append_bytes dir "next-checked") request pair settle name;
-    let out := append_bytes dir "bad-entry.out";
-    let _   := run dir (append_bytes dir "coda-emit") pair out status;
-    load out
+    pair
   )
