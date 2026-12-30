@@ -129,10 +129,11 @@ charges, stack requirements and memory effects.
 The first three take the constant in front of the call. No branch may lead to the
 call between them, and the offset of a slot has to be a multiple of four from 16
 to 16,380. `x10` keeps the address of the running frame until a record can change
-the pointer. A move also keeps the new offset in `w9`. Slot helpers that
-compute the address keep both registers, but a cached address alone does
-not imply a live offset. Other operations such as Swap can overwrite
-`w9`, and a new segment starts with neither register known.
+the pointer. Reserve `w13` for the two-byte offset throughout the segment.
+A slot access keeps both registers. A move updates the offset and drops
+the old address. Swap, remainder and checked loads can use `w9` without
+losing the offset. An arbitrary byte or word store or the start of a new
+segment clears both facts.
 
 Two loads in increasing order can use id 67 when the first
 offset is at most 252 and no branch enters at the second constant. The
@@ -356,7 +357,8 @@ stdout and exit status separately.
 
 | Selector | Output | Exit | Probe |
 | --- | --- | --- | --- |
-| I | ABC | Lt across a flush, unsigned EOF and a Jump to Zero |
+| G | AB | 0 | Keep the offset through remainder and reload it after a byte store |
+| I | ABC | 0 | Lt across a flush, unsigned EOF and a Jump to Zero |
 | L | ABCEE | 0 | Read after a pair, a different slot, a skipped store and a matching store, then check address 12 |
 | A | ABA | 0 | Store at 256 and 252 and read the last word at 12 |
 | B | BCB | 0 | Jump to the second store and preserve C at 256 |
