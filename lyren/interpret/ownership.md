@@ -207,6 +207,11 @@ sequentially).
   ([RUN.UNIT.331–342](../.x/tests/evaluation/units/cancellation.lyr),
   [803–815](../.x/tests/evaluation/units/deferred_owners.lyr),
   [891–905](../.x/tests/evaluation/units/deferred_turns.lyr)).
+  [drop_attempt](handlers.lyr) checks only a new failure from closing
+  its protected body. A matching handler drops the abandoned result
+  without resuming the continuation. The synthetic attempt before
+  a transfer only delays propagation. See
+  [RUN.UNIT.937–952](../.x/tests/evaluation/units/cleanup_handlers.lyr).
   A race holds the selected value apart from the losing slots until their
   work ends. [deliver_winner](joins.lyr) drops it on a new cleanup failure.
   When [cancel_task](tasks.lyr) first raises that failure it also marks

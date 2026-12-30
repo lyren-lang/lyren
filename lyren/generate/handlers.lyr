@@ -367,10 +367,17 @@ let attempt_within :
     let _    := store_word g 100 0;
     // Both implicit attempts defer cancellation until unwind_after.
     // In particular a paused cleanup must report its own error first.
-    let delayed := match kept with
-      | true  -> true
-      | false -> node_with b scope 28 scope_works;
-    let (ty, lost, status) := enclose g b protected rest trailing delayed at;
+    let delayed := match true with
+      | _ when kept         -> true
+      | _ when in_cleanup g -> true
+      | _                   -> node_with b scope 28 scope_works;
+    let selected := match true with
+      | _ when delayed -> 0
+      | _ when node_fact b scope = cleanup_prefix -> 0
+      | _ when picked = 0 -> 1
+      | _                 -> failure_code picked + 2;
+    let (ty, lost, status) :=
+      enclose g b protected rest trailing (delayed, selected) at;
     let _      := store_word g 100 last;
     let raised := raised_types g;
     let flags  := load_word g (generate_failure_base + 4);
@@ -413,8 +420,8 @@ let attempt_within :
 // match inside the group moves an outer entry owned by this attempt, replay once
 // with tracking cells allocated before the group.
 let enclose :
-  bytes -> bytes -> u32 -> bool -> bool -> bool -> u32 -> (u32, bool, u32) :=
-  | g b protected rest trailing kept at -> (
+  bytes -> bytes -> u32 -> bool -> bool -> (bool, u32) -> u32 -> (u32, bool, u32) :=
+  | g b protected rest trailing (kept, selected) at -> (
     let pushed      := push_enclose_mark g;
     let inner_floor := unwind_count g;
     let floor       := unwind_floor g;
@@ -427,7 +434,8 @@ let enclose :
     let around      := enter_attempt g inner_floor;
     let outer_floor := around % 65536;
     let (status1, ty1, more1, left1, noted1, gone1, wr1, wp1) :=
-      enclose_once g b protected rest trailing inner_floor floor groups prev_left at;
+      enclose_once g b protected rest trailing inner_floor floor groups prev_left
+        selected at;
     let _          := enter_attempt g around;
     let need_outer := has_needed_watch g from outer_floor 0;
     let need_here  := has_needed_watch g from inner_floor outer_floor;
@@ -449,8 +457,8 @@ let enclose :
         (ty1, false, status1)
       )
       | _ when replay     ->
-        enclose_replay g b protected rest trailing kept from outer_floor inner_floor
-          floor groups prev_left around at
+        enclose_replay g b protected rest trailing (kept, selected) from outer_floor
+          inner_floor floor groups prev_left around at
       | _ when need_here  -> (
         let _ := clear_needed_watch g from outer_floor inner_floor;
         let _ := leave_wrapper g false (opposite kept) status1 (status1 + 1) wr1 wp1;
@@ -471,17 +479,18 @@ let enclose :
   )
 
 let enclose_replay :
-  bytes -> bytes -> u32 -> bool -> bool -> bool -> u32 -> u32 -> u32 -> u32 -> u32 ->
-    u32 -> u32 -> u32 -> (u32, bool, u32) :=
-  | g b protected rest trailing kept from outer_floor inner_floor floor groups prev_left
-    around at -> (
+  bytes -> bytes -> u32 -> bool -> bool -> (bool, u32) -> u32 -> u32 -> u32 -> u32 ->
+    u32 -> u32 -> u32 -> u32 -> (u32, bool, u32) :=
+  | g b protected rest trailing (kept, selected) from outer_floor inner_floor floor
+    groups prev_left around at -> (
     let _ := restore_enclose_mark g;
     let _ := restore_enclose_rows g from;
     let _ := set_given g 24 0;
     let _ := alloc_watched_rows g from outer_floor inner_floor at;
     let _ := enter_attempt g inner_floor;
     let (status2, ty2, more2, left2, noted2, gone2, wr2, wp2) :=
-      enclose_once g b protected rest trailing inner_floor floor groups prev_left at;
+      enclose_once g b protected rest trailing inner_floor floor groups prev_left
+        selected at;
     let _ := enter_attempt g around;
     let _ := leave_wrapper g false (opposite kept) status2 (status2 + 1) wr2 wp2;
     let _ := check_attempt g status2 (node_start b protected);
@@ -503,14 +512,22 @@ let enclose_replay :
   )
 
 let enclose_once :
-  bytes -> bytes -> u32 -> bool -> bool -> u32 -> u32 -> u32 -> u32 -> u32 ->
+  bytes -> bytes -> u32 -> bool -> bool -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
     (u32, u32, u32, u32, u32, bool, u32, u32) :=
-  | g b protected rest trailing inner_floor floor groups prev_left at -> (
+  | g b protected rest trailing inner_floor floor groups prev_left selected at -> (
     let (status, _) := begin_step g at;
     // The status and its two words are one binding, which stays behind the group.
     let flat := load_word g generate_flat_words;
     let _    := emit_byte g 40;
     let (reached, past) := enter_wrapper g false status (status + 1);
+    let _ := match true with
+      | _ when selected = 0               -> 0
+      | _ when opposite (pauses_itself g) -> 0
+      | _ -> (
+        let row := wrapper_record (pause_register g 12 - 1);
+        let _   := store_word g row (status + narrowed_wrapper);
+        store_word g (row + 4) selected
+      );
     let _     := store_word g 32 inner_floor;
     let _     := store_word g 40 (groups + 1);
     let tasks := enter_task_path g;
@@ -527,6 +544,11 @@ let enclose_once :
     let _     := store_word g 36 (status + 2);
     let _     := store_word g generate_flat_words flat;
     let _     := emit_on_line g 0 ");";
+    let _     := match true with
+      | _ when selected = 0 -> 0
+      | _ when past < pause_register g 8 ->
+        emit_on_line g 0 "let _ := cleanup_handler m w 0;"
+      | _                                -> 0;
     (status, ty, more, left, noted, gone, reached, past)
   )
 
@@ -546,21 +568,6 @@ let enter_attempt : bytes -> u32 -> u32 :=
     let _     := store_word g generate_attempt noted;
     outer
   )
-
-// The success payload is in the variables after status. The failure
-// payload, if any, was handled by finish_failures in attempt_within.
-let discard_result : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g inner status at -> match owned inner with
-    | false -> 0
-    | true  -> (
-      let _ := reserve_wildcard g at;
-      let _ := emit_on_line g 0 "let _ := match ";
-      let _ := emit_variable g status;
-      let _ := emit_text     g " with";
-      let _ := emit_on_line g 2 "| 0 -> ";
-      let _ := emit_undoing g (drop_action g inner) (status + 1);
-      emit_on_line g 2 "| _ -> 0;"
-    )
 
 let enclose_mark_base  := 46812
 

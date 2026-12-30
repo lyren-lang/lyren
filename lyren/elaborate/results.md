@@ -339,6 +339,11 @@ It may also [await an immediate local future](../.x/tests/effects/tasks/cleanup_
 whose body follows the same rules, including nested awaits. A wildcard
 binding may discard the result. An indirect wait can need another poll
 from outside the cancelled frame and remains unsupported here.
+An [attempt inside the work](../.x/tests/evaluation/units/cleanup_handlers.lyr)
+can handle a failure and continue the cleanup. Its protected body
+must obey the same restrictions on suspension. A handler around the
+cancelled code instead discards the captured result, as required by
+[chapter 29](../.x/spec/29-concurrency.md#closing-and-publication).
 The work can [acquire a local owner](../.x/tests/effects/tasks/cleanup_locals.lyr)
 through a checked nominal constructor applied to a number. A wildcard
 drops the temporary immediately. Named locals live until transfer or

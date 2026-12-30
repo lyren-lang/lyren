@@ -151,6 +151,13 @@ with the children block as frame.
   by the work](../.x/tests/effects/tasks/cleanup_locals.lyr) in the same
   order on every path. Nested drops finish before the outer work
   restores the saved failure and reports cancellation.
+  On a cancelled poll, [open_wrappers](pauses.lyr) reinstalls the
+  selectors of explicit attempts around the stop. The third cleanup
+  word links the selectors, innermost first. A matching failure stays
+  in the child's unwind entry for destruction. Popping the selector
+  before leaving its group lets an outer defer fail independently.
+  An attempt **inside** the work returns to that work as usual.
+  See [RUN.UNIT.937–952](../.x/tests/evaluation/units/cleanup_handlers.lyr).
   For [fallible work](../.x/tests/evaluation/units/cleanup_failures.lyr)
   a successful race leaves the winner in its slot during a first pass over
   the losers. Only the first cleanup failure can replace that success.

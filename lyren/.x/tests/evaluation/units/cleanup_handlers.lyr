@@ -31,9 +31,10 @@ let caught := (
     """,
   check := (status := pass, checker := next, verdict := accept),
   execute := (
-    status := pending,
+    status := pass,
     trace := ("cleanup", "returned 4"),
-    native := pending,
+    native := pass,
+    heap := "0",
   ),
 )
 
@@ -131,9 +132,10 @@ let outer_cleanup := (
     """,
   check := (status := pass, checker := next, verdict := accept),
   execute := (
-    status := pending,
+    status := pass,
     value := "err false",
-    native := pending,
+    native := pass,
+    heap := "0",
   ),
 )
 
@@ -168,8 +170,464 @@ let during_cleanup := (
     """,
   check := (status := pass, checker := next, verdict := accept),
   execute := (
-    status := pending,
+    status := pass,
     trace := ("begin", "end", "returned 4"),
-    native := pending,
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The discarded result owns its box until the matching attempt ends.
+let caught_box := (
+  id := "RUN.UNIT.942",
+  law := "R022",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let lose : box u32 -> u32 / async, log, fail (box u32) :=
+      | b ->
+        let _ := with defer
+          log "cleanup"
+          fail b
+        give_turn ()
+        u32 1
+
+    let safe : box u32 -> u32 / async, log :=
+      | b ->
+        let _ := with attempt (box u32)
+          lose b
+        log "resumed"
+        u32 2
+
+    let main :=
+      | () -> with attempt
+        let b := box (u32 3)
+        (race (future (safe b), future (u32 4))).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "ok 4",
+    drops := ("safe",),
+    destroys := ("box",),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// A normal resume still reaches the continuation and drops the box.
+let delivered_box := (
+  id := "RUN.UNIT.943",
+  law := "R022",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let lose : box u32 -> u32 / async, log, fail (box u32) :=
+      | b ->
+        let _ := with defer
+          log "cleanup"
+          fail b
+        give_turn ()
+        u32 1
+
+    let safe : box u32 -> u32 / async, log :=
+      | b ->
+        let _ := with attempt (box u32)
+          lose b
+        log "resumed"
+        u32 2
+
+    let main :=
+      | () -> with attempt
+        let b := box (u32 3)
+        (
+          race (
+            future (safe b),
+            future (
+              give_turn ();
+              give_turn ();
+              u32 4
+            )
+          )
+        ).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "ok 2",
+    drops := ("safe",),
+    destroys := ("box",),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// The error moves into the abandoned result during a cleanup poll.
+let caught_file := (
+  id := "RUN.UNIT.944",
+  law := "R022",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let lose : file -> u32 / async, log, fail file :=
+      | b ->
+        let _ := with defer
+          log "cleanup"
+          give_turn ()
+          fail b
+        u32 1
+
+    let safe : u32 -> u32 / async, log :=
+      | n ->
+        let _ := with attempt file
+          let b := file n
+          lose b
+        log "resumed"
+        u32 2
+
+    let main :=
+      | () -> (race (future (safe 3), future (u32 4))).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "4",
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A handled cleanup failure leaves the owning task scope intact.
+let submitted_file := (
+  id := "RUN.UNIT.945",
+  law := "R022",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let lose : file -> u32 / async, log, fail file :=
+      | b ->
+        let _ := with defer
+          log "cleanup"
+          give_turn ()
+          fail b
+        u32 1
+
+    let safe : u32 -> u32 / async, log :=
+      | n ->
+        let _ := with attempt
+          let b := file n
+          lose b
+        log "resumed"
+        u32 2
+
+    let main :=
+      | () -> with scope
+        let t := spawn (future (safe 3))
+        (race (t, future (u32 4))).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "4",
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A different inner selector leaves the failure for the outer attempt.
+let outer_handler := (
+  id := "RUN.UNIT.946",
+  law := "R022",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let lose : file -> u32 / async, log, fail file :=
+      | b ->
+        let _ := with defer
+          log "cleanup"
+          give_turn ()
+          fail b
+        u32 1
+
+    let safe : u32 -> u32 / async, log :=
+      | n ->
+        let _ := with attempt
+          with attempt u32
+            let b := file n
+            lose b
+        log "resumed"
+        u32 2
+
+    let main :=
+      | () -> (race (future (safe 3), future (u32 4))).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "4",
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A later handler cannot take a failure from a sibling.
+let earlier_sibling := (
+  id := "RUN.UNIT.947",
+  law := "R022",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let lose : file -> u32 / async, log, fail file :=
+      | b ->
+        let _ := with defer
+          log "cleanup"
+          give_turn ()
+          fail b
+        u32 1
+
+    let safe : u32 -> u32 / async, log :=
+      | n ->
+        let _ := with attempt file
+          let b := file n
+          lose b
+        log "resumed"
+        u32 2
+
+    let main :=
+      | () -> with attempt
+        let f := file 2
+        (race (future (lose f), future (safe 3), future (u32 4))).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "err (file 2)",
+    drops := ("drop", "drop"),
+    destroys := ("file", "file"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The first handled failure leaves the race open to later failures.
+let later_sibling := (
+  id := "RUN.UNIT.948",
+  law := "R022",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let lose : file -> u32 / async, log, fail file :=
+      | b ->
+        let _ := with defer
+          log "cleanup"
+          give_turn ()
+          fail b
+        u32 1
+
+    let safe : u32 -> u32 / async, log :=
+      | n ->
+        let _ := with attempt file
+          let b := file n
+          lose b
+        log "resumed"
+        u32 2
+
+    let main :=
+      | () -> with attempt
+        let f := file 2
+        (race (future (safe 3), future (lose f), future (u32 4))).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "err (file 2)",
+    drops := ("drop", "drop"),
+    destroys := ("file", "file"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A child that resumes normally can still use its continuation.
+let delivered_file := (
+  id := "RUN.UNIT.949",
+  law := "R022",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let lose : file -> u32 / async, log, fail file :=
+      | b ->
+        let _ := with defer
+          log "cleanup"
+          give_turn ()
+          fail b
+        u32 1
+
+    let safe : u32 -> u32 / async, log :=
+      | n ->
+        let _ := with attempt file
+          let b := file n
+          lose b
+        log "resumed"
+        u32 2
+
+    let main :=
+      | () -> (
+        race (
+          future (safe 3),
+          future (
+            give_turn ();
+            give_turn ();
+            u32 4
+          )
+        )
+      ).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "2",
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// An attempt inside mandatory work returns to that work.
+let within_work := (
+  id := "RUN.UNIT.950",
+  law := "R022",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let outer : u32 -> u32 / async, log :=
+      | n ->
+        let _ := with defer
+          log "begin"
+          let _ := with attempt bool
+            give_turn ()
+            fail true
+          log "finish"
+        n
+
+    let main :=
+      | () -> (race (future (outer 3), future (u32 4))).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("begin", "finish"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Two immediate turns leave the enclosing cleanup active.
+let local_turns := (
+  id := "RUN.UNIT.951",
+  law := "R022",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let outer : u32 -> u32 / async, log :=
+      | n ->
+        let _ := with defer
+          log "begin"
+          let _ := with attempt bool
+            (
+              future (
+                give_turn ();
+                give_turn ()
+              )
+            ).await
+            fail true
+          log "finish"
+        n
+
+    let main :=
+      | () -> (race (future (outer 3), future (u32 4))).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("begin", "finish"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The handler and its defer share a frame across two stops.
+let second_poll := (
+  id := "RUN.UNIT.952",
+  law := "R022",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let safe : u32 -> u32 / async, log :=
+      | n ->
+        let _ := with attempt bool
+          let _ := with defer
+            log "cleanup"
+            fail false
+          give_turn ()
+          give_turn ()
+          n
+        log "resumed"
+        n
+
+    let main :=
+      | () -> (
+        race (
+          future (safe 3),
+          future (
+            give_turn ();
+            u32 4
+          )
+        )
+      ).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("cleanup",),
+    native := pass,
+    heap := "0",
   ),
 )
