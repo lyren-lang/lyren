@@ -1,8 +1,10 @@
 // Source positions are byte offsets into the renderer's packet arena.
 let env.core.(
+  arith.(div, rem),
   array.(slice),
   bool.(bool, decide_bool, false, true),
-  mem.(ref),
+  effect.(state),
+  mem.(mut, ref),
   num.(u8, u32),
 )
 
@@ -11,10 +13,99 @@ let {pub} row := (
   line  : u32
 )
 
+let {pub} source_base : u32 := 132000
+
+let {pub} block_size : u32 := 4096
+
+// Sorted reports can resume from the last row until the first backward jump.
+// The index keeps the absolute start and number of the line at each block.
+let {pub} lint_position : mut (slice u8) -> u32 -> u32 -> row -> u32 -> row / state :=
+  | b index end previous target -> match true with
+    | _ when target < previous.line -> indexed_row b index end end target
+    | _ when read_cell b index = 0  -> line_at b previous end target
+    | _                             -> indexed_row b index end end target
+
+let {pub} byte_position :
+  mut (slice u8) -> u32 -> u32 -> row -> u32 -> u32 -> row / state :=
+  | b index end previous scanned point -> match true with
+    | _ when point < previous.start -> indexed_row b index end point 0
+    | _ when point ≤ scanned        -> previous
+    | _ when read_cell b index = 0  -> advance_row b previous scanned point 0
+    | _                             -> indexed_row b index end point 0
+
+let indexed_row : mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> row / state :=
+  | b index end point target -> (
+    let last  := div (end - source_base) block_size;
+    let first := row (start := source_base, line := 1);
+    let _     := match read_cell b index with
+      | 0 -> index_lines last b index end first source_base 0
+      | _ -> ();
+    let block := match target with
+      | 0 -> div (point - source_base) block_size
+      | _ -> block_for_line 32 b index target 0 last;
+    let cell := index + block * 8;
+    let from := row (start := read_cell b cell, line := read_cell b (cell + 4));
+    advance_row b from (checkpoint b end block) point target
+  )
+
+let index_lines :
+  u32 -> mut (slice u8) -> u32 -> u32 -> row -> u32 -> u32 -> () / state :=
+  | left b index end current at block -> (
+    let cell := index + block * 8;
+    put_cell b cell current.start;
+    put_cell b (cell + 4) current.line;
+    match left with
+      | 0 -> ()
+      | _ -> (
+        let next  := checkpoint b end (block + 1);
+        let found := advance_row b current at next 0;
+        index_lines (left - 1) b index end found next (block + 1)
+      )
+  )
+
+// Never bisect a CRLF pair. A real point between them counts the CR once.
+let checkpoint : ref (slice u8) -> u32 -> u32 -> u32 :=
+  | b end block -> (
+    let at := source_base + block * block_size;
+    match true with
+      | _ when block = 0        -> at
+      | _ when at = end         -> at
+      | _ when split_break b at -> at - 1
+      | _                       -> at
+  )
+
+// A long line can span several blocks. Find its last checkpoint.
+let block_for_line : u32 -> ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | left b index target low high when 0 < left ∧ low < high -> (
+    let mid := div (low + high + 1) 2;
+    match target < read_cell b (index + mid * 8 + 4) with
+      | true  -> block_for_line (left - 1) b index target low (mid - 1)
+      | false -> block_for_line (left - 1) b index target mid high
+  )
+  | _ _ _ _ low _ -> low
+
+let read_cell : ref (slice u8) -> u32 -> u32 :=
+  | b at when 4 ≤ slice.len b ∧ at ≤ slice.len b - 4 -> (
+    let low  := u32 b[at] + 256 * u32 b[at + 1];
+    let high := u32 b[at + 2] + 256 * u32 b[at + 3];
+    low + 65536 * high
+  )
+  | _ _ -> 0
+
+let put_cell : mut (slice u8) -> u32 -> u32 -> () / state :=
+  | b at value when 4 ≤ slice.len b ∧ at ≤ slice.len b - 4 -> (
+    b[at] := u8 (rem value 256);
+    b[at + 1] := u8 (rem (div value 256) 256);
+    b[at + 2] := u8 (rem (div value 65536) 256);
+    b[at + 3] := u8 (div value 16777216);
+    ()
+  )
+  | _ _ _ -> ()
+
 // Resume inside a line without losing its real start. At a point between
 // CR and LF the CR has already counted as a complete break. A later point
 // on the same line must skip the LF without counting another break.
-let {pub} advance_row : ref (slice u8) -> row -> u32 -> u32 -> u32 -> row :=
+let advance_row : ref (slice u8) -> row -> u32 -> u32 -> u32 -> row :=
   | b previous scanned point target -> (
     let line := previous.line;
     match true with
