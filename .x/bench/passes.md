@@ -111,3 +111,51 @@ positions. Both programs ran in turns on one processor:
 | 19 bytes on | 183 | −6.3 % |
 
 A copy of the same program differed by 0.5 % in 141 pairs.
+
+## Tagged lists and disjoint sets
+
+On 2026-12-31, replay the Coda inputs of the [12 programs](awfy/README.md)
+and [components](components.lyr) captured at `10cb414df3` on an M4 Max.
+The latter has an explicit discard on `vec.push` in this checkout.
+Compare the optimizer and lowerer at `1306ef2615` with both changed.
+Use `wide bare lanes aarch64`, verify each result, lower with
+`aarch64_macos` and link with `cc`. Check stdout and exit status every
+time. Time one process at a time, including startup, after a warm run.
+Rotate the order and use medians. No compilation is timed.
+
+[List](awfy/list.lyr) takes 33.23 ms before and 17.80 ms after over
+ten runs each. The [packed test](../../coda/graph/README.md#testing-a-packed-word)
+lets the switch test one word. In three separate `/usr/bin/time -l`
+runs, instructions retired fell by 8% and cycles by 51%. The other
+eleven programs changed by less than 1.5% in either direction.
+
+The graph benchmark repeats union by size and path halving 24 times
+over the same input, starting with a fresh forest each time. Each edge
+occupies four bytes, two little-endian vertex numbers masked to 15 bits.
+Ignore an incomplete edge. For a short check run
+
+```bash
+lyr=$(cat .work/boot-path)
+"$lyr" build --dialect full .x/bench/components.lyr
+printf '\0\0\1\0\1\0\2\0' | .work/next/components
+```
+
+Expect `Edges 1705816960` and `value ()`. The timed inputs use
+65,536 edges and seeds 1729, 6053 and 9277. For each pair in the
+random case draw two independent `randrange(32768)` values from
+Python 3.15 `Random(seed)`. Check the score with separate parent
+and size arrays, walking to roots without shortening paths.
+Each median below pools eight runs at each of the three seeds.
+
+| Shape | Before (ms) | After (ms) |
+| --- | ---: | ---: |
+| Chain, two circuits | 7.78 | 6.03 |
+| Balanced unions, then queries | 9.56 | 7.35 |
+| Groups of 128 vertices | 16.00 | 13.14 |
+| Random | 16.95 | 13.33 |
+
+In a separate staged run, the random case took 18.27 ms before,
+16.82 ms with the common residue of the two increments, 17.32 ms
+after also combining byte loads and 15.30 ms after [inlining the
+root walk](../../coda/graph/embed.md#leaf-loops). The combined loads
+alone lost some of the gain. Treat the weights as a local heuristic.
