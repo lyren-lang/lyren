@@ -290,6 +290,13 @@ word or runs one byte past it in the two boundary cases. The next
 distance of 256 would wrap the marker to the one for the base, so
 that load keeps its addition.
 
+The `relative` entries also exercise [byte loads](../graph/modules/byte_runs.coda),
+word loads and word stores from a field at offset 24. The first sum can
+wrap to 0 or 1. Check the last encodable displacement of 253 or 252,
+a second input with the same literal offset, and stores on both sides
+of the memory limit. Packing the first two bytes with a shifted operand
+makes the byte case enter the pass in [zeros.lyr](../../../../coda/arch/aarch64/zeros.lyr).
+
 [Wide runs](../graph/modules/wide_runs.coda) can start at a field.
 In `relative`, adding 24 to −24 wraps to address 0. Fields at 32 and
 272 then have displacements of 8 and 248. The same addition of 32 to

@@ -363,11 +363,13 @@ other readers. A store that faults must leave earlier stores visible.
 
 ### Wide accesses and ranges
 
-A [run of eight-byte accesses](runs.lyr) can start at `x + m`. Keep
+A [run of byte, word or wide accesses](runs.lyr) can start at `x + m`. Keep
 that i32 sum and the first access. Once it succeeds, an access at
 `x + n` can use the same native base with displacement `n − m` modulo
-2³². Both sums must use the same x and literal offsets. Accept only
-multiples of eight through 248. With at least one page less than 4 GiB
+2³². Both sums must use the same x and literal offsets. Allow byte
+displacements through 253, multiples of four through 252 for words, and
+multiples of eight through 248 for wide accesses. The first address
+need not have the alignment of the displacement. With at least one page less than 4 GiB
 of memory, the displacement cannot wrap after a successful first
 access. Where the code checks bounds, each access still needs its proof.
 
