@@ -212,6 +212,8 @@ keeps five products over a call while the fuel counter occupies r15.
 The factor can be 2, 4 or 8, also as a shift. [scales.lyr](scales.lyr) finds these sums. If the
 other operand is a literal that an instruction holds, it is the displacement of that `lea`. An
 array of words has one for each element with a computed index. This took 6 % to 8 % off
+The factor can be 2, 4 or 8, also as a shift. [scales.lyr](scales.lyr) finds these sums. An
+array of words has one for each element with a computed index. Multiple accesses that share the product use the indexed place when every reader is an access and the bound holds; a copied left shift by a literal 1 to 6 becomes one three-operand `imul` with the same low bits. This took 6 % to 8 % off
 the time of the [engine for the plane](../../../lyren/examples/realworld/physics/README.md).
 
 For an address with one reader, [distances.lyr](distances.lyr) checks that

@@ -29,6 +29,8 @@ let env.package.machine.witness
 
 let env.package.machine.widths.(eight, four, one, sixteen, two, width, is_inside)
 
+let env.package.machine.lasts
+
 let env.package.arch.encoder
 
 let env.package.arch.packed
@@ -384,23 +386,23 @@ let {pub} takes_spare : bytes -> u32 -> bool :=
     | _                                          -> values.register b v = 16
 
 // Allocation may reuse either input as soon as the sum is made. Delay it
-// only across instructions that leave both registers intact.
-let {pub} defer : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b at stop v -> match code.form b at with
-    | words.pair -> defer_pair b at stop v
+// only across instructions that leave both registers intact, up to the last access.
+let {pub} defer : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b at stop v i -> match code.form b at with
+    | words.pair -> match cells.load b (scales.address v) with
+      | 1 -> defer_pair b at stop v i
+      | _ -> false
     | _          -> false
 
-let defer_pair : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b at stop v -> match cells.load b (scales.address v) with
-    | 1 -> (
-      let (x, y, _) := parts b at;
-      match y with
-        | 16 -> false
-        | _  -> match reaches b (at + 6) stop v (v + 1) x y 4 with
-          | false -> false
-          | true  -> (let _ := cells.store b (scales.address v) 2; true)
-    )
-    | _ -> false
+let defer_pair : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b at stop v i -> (
+    let (x, y, _) := parts b at;
+    match y with
+      | 16 -> false
+      | _  -> match reaches b (code.after b at) stop v (v + 1) (x, y) (i + 2) with
+        | false -> false
+        | true  -> (let _ := cells.store b (scales.address v) 2; true)
+  )
 
 let parts : bytes -> u32 -> (u32, u32, u32) :=
   | b at -> (
@@ -422,36 +424,39 @@ let {pub} uses_register : bytes -> u32 -> u32 -> bool :=
     )
     | _ -> values.register b v = d
 
-let reaches : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b at stop v next x y left -> match at with
-    | _ when at = stop            -> false
-    | _ when left = 0             -> false
-    | _ when takes_address b at v -> true
-    | _ when passes b at next x y ->
-      reaches b (code.after b at) stop v (next + 1) x y (left - 1)
-    | _                           -> false
+// The instructions of a block count from 1, see lasts.lyr.
+let reaches : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) -> u32 -> bool :=
+  | b at stop v next held i -> match at with
+    | _ when at = stop        -> false
+    | _ when i = lasts.of b v -> distances.is_access b at
+    | _ when passes b at next held ->
+      reaches b (code.after b at) stop v (next + code.defined b at) held (i + 1)
+    | _                            -> false
 
-let takes_address : bytes -> u32 -> u32 -> bool :=
-  | b at v -> match distances.is_access b at with
-    | true  -> cells.load b (at + 2) = v
+let passes : bytes -> u32 -> u32 -> (u32, u32) -> bool :=
+  | b at v held -> match can_pass b at with
     | false -> false
+    | true  -> match code.defined b at with
+      | 0 -> true
+      | _ -> leaves_alone b v held
 
-let passes : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b at v x y -> match can_pass b at with
-    | false -> false
-    | true  -> match tables.spot b v with
+let leaves_alone : bytes -> u32 -> (u32, u32) -> bool :=
+  | b v held -> (
+    let (x, y) := held;
+    match tables.spot b v with
       | 0 -> true
       | spot when spot < bank.first_wide -> match bank.register_of spot with
         | r when r = x -> false
         | r when r = y -> false
         | _            -> true
       | _                                -> true
+  )
 
 let can_pass : bytes -> u32 -> bool :=
   | b at -> match code.operation b at with
       | 0 -> true
       | 1 -> true
-      | _ when distances.is_access b at -> code.defined b at = 1
+      | _ when distances.is_access b at -> true
       | _                               -> false
 
 // Find the address of an access. The system stops one that is outside of the memory
