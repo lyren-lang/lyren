@@ -176,7 +176,8 @@ run in smaller copies. Each key covers the copy that the suite uses.
 - The [verifier](../coda/graph/verify.lyr) builds the SPIR-V compiler and
   shader examples. Only `DIR/tree-3` has `coda/spirv`, the selected sources
   from `lyren/std/shader`, `verify.lyr`, `team.lyr`, `kernels.txt`, `spirv.txt`
-  and `spirv.hex`.
+  and `spirv.hex`. The [trip controls](../coda/spirv/trips.coda) and their
+  [expected bounds](../coda/spirv/trips.txt) also belong to this copy alone.
 - The [graph runs](../coda/graph/runs.lyr) (51) use `DIR/tree-51`. After
   selecting the same fixtures as `DIR/cases`, the runner adds six tables
   for the scenario audit. It searches the text of `machine/refused.txt`,
