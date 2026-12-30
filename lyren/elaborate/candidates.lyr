@@ -136,8 +136,8 @@ let goal_among : clause_goal -> clause_goal :=
 // what its goal expects, see check_clause, and carries over no effect
 // from another clause. Chapter 42 splits a set at its leftmost input that
 // tells the candidates apart, so while each first input has a head of its
-// own the set splits there, whatever number of inputs follows. A pair
-// may instead split at its second input, see separates_pair. One input whose head
+// own the set splits there, whatever number of inputs follows. A set
+// may instead split at its second input, see separates_second. One input whose head
 // repeats joins that head's group while guards alone reach it, in source
 // order. After an unguarded clause of that head, as when an alias names
 // the same nominal type, it could never be selected, a coverage error. A
@@ -173,9 +173,11 @@ let candidates : bytes -> bytes -> u32 -> clause_goal -> u32 -> u32 -> u32 :=
         | 10 -> constructor_for e list (type_first e arrow)
         | _  -> unsupported e missing_clause_set at;
       let earlier := match shared with
+        | 0 when list = 0            -> 0
+        | 0 when second_split e list -> unsupported e missing_clause_set at
         | 0 -> 0
-        | _ when separates_pair b e clause goal list arrow guard -> 0
-        | _                                                      -> shared;
+        | _ when separates_second b e clause goal list arrow guard -> 0
+        | _                                                        -> shared;
       let _ := match earlier with
         | _ when elaborate_failed e -> unsupported e missing_clause_set at
         | 0 -> 0
@@ -194,31 +196,37 @@ let candidates : bytes -> bytes -> u32 -> clause_goal -> u32 -> u32 -> u32 :=
       candidates b e (next_sibling b clause) goal next (count + 1)
     )
 
-// Admit a second split only for two unguarded clauses of one named
-// declaration. Both must write both input types. The first heads already
-// agree. The second heads must be closed and distinct after alias expansion.
-let separates_pair :
+// The first two clauses determine the split position. A later clause
+// cannot introduce a different first head into a set split at the second.
+let separates_second :
   bytes -> bytes -> u32 -> clause_goal -> u32 -> u32 -> u32 -> bool :=
   | b e clause goal list arrow guard -> match goal with
-    | goal_open -> (
-      let previous := type_first e (list + 16);
-      let value    := declaration_value e (load_word e top_declaration);
-      match true with
-        | _ when 0 < guard                 -> false
-        | _ when 0 < group_guard e list    -> false
-        | _ when 0 < type_second e list    -> false
-        | _ when 0 < next_sibling b clause -> false
-        | _ when opposite (first_child b value = previous) -> false
-        | _ -> (
-          let left  := split_input b e previous (type_first e list);
-          let right := split_input b e clause arrow;
-          match true with
-            | _ when left = 0  -> false
-            | _ when right = 0 -> false
-            | _                -> opposite (same_head e left right)
-        )
-    )
+    | goal_open -> match guard with
+      | 0 -> match split_input b e clause arrow with
+        | 0     -> false
+        | right -> distinct_seconds b e list (first_type e arrow) right
+      | _ -> false
     | _         -> false
+
+// Compare every earlier clause, including nonadjacent aliases. The oldest
+// must start the named declaration, ruling out nested clause sets.
+let distinct_seconds : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e list first right -> (
+    let previous := type_first e (list + 16);
+    let arrow    := type_first e list;
+    let left     := split_input b e previous arrow;
+    match true with
+      | _ when 0 < group_guard e list -> false
+      | _ when left = 0               -> false
+      | _ when opposite (same_head e (first_type e arrow) first) -> false
+      | _ when same_head e left right -> false
+      | _ -> match type_second e list with
+        | 0    -> (
+          let value := declaration_value e (load_word e top_declaration);
+          first_child b value = previous
+        )
+        | next -> distinct_seconds b e next first right
+  )
 
 let split_input : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e clause arrow -> (
@@ -242,7 +250,7 @@ let split_head : bytes -> u32 -> bool :=
     | _ when exact_type e t -> false
     | _                     -> integer_type e t
 
-// Only separates_pair can introduce two candidates with the same first
+// Only separates_second can introduce two candidates with the same first
 // head. No path that sees just the first input may pick one by list order.
 let second_split : bytes -> u32 -> bool :=
   | e list -> match type_second e list with
@@ -264,16 +272,18 @@ let second_candidates : bytes -> u32 -> u32 -> bool -> (u32, u32) :=
     let numeric := match numeral with
       | true  -> true
       | false -> is_open e found;
-    let other := type_second e list;
-    let left  := takes_second e list  found numeric;
-    let right := takes_second e other found numeric;
-    match true with
-      | _ when left  -> match right with
-        | true  -> (0, 2)
-        | false -> (list, 1)
-      | _ when right -> (other, 1)
-      | _            -> (0, 0)
+    select_second e list found numeric 0
   )
+
+let select_second : bytes -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
+  | e list found numeric chosen -> match list with
+    | 0 when chosen = 0 -> (0, 0)
+    | 0                 -> (chosen, 1)
+    | _ -> match takes_second e list found numeric with
+      | false -> select_second e (type_second e list) found numeric chosen
+      | true  -> match chosen with
+        | 0 -> select_second e (type_second e list) found numeric list
+        | _ -> (0, 2)
 
 // A bare set checked against an arrow needs its distinguishing domain
 // too. The chosen arrow will then check the entire expected signature.
