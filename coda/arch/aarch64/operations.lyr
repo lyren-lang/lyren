@@ -3,6 +3,8 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
+let env.package.graph.places
+
 let env.package.graph.cells
 
 let env.package.graph.words
@@ -10,6 +12,8 @@ let env.package.graph.words
 let env.package.graph.code
 
 let env.package.machine.constants
+
+let env.package.machine.lasts
 
 let env.package.machine.tables
 
@@ -103,7 +107,7 @@ let {pub} on_registers : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let type := both % 2;
     match kind_of op with
       | simple   -> match both / 2 with
-        | 0  -> plain b op type d x y to
+        | 0  -> plain b at op type d x y to
         | 64 -> match both with
           | 129 -> encoder.add_and_flag b d x y to
           // subs clears the upper half, so the wide select is safe.
@@ -121,39 +125,85 @@ let {pub} on_registers : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         encoder.compare b type x y to |> encoder.set_if b d (condition b at)
   )
 
-// An adjacent Add or Sub that overwrites the product can use madd or
-// msub. No branch may enter between the two. Check both register uses:
-// p + p and p - p would still need the product as the accumulator.
-let plain : bytes -> words.arithmetic -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b op type d x y to -> match op with
+// An adjacent Add or Sub may overwrite the product or use it for
+// the last time. No branch may enter between the two instructions.
+let plain :
+  bytes -> u32 -> words.arithmetic -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at op type d x y to -> match op with
     | words.mul -> (
       let end := encoder.operation b op type d x y to;
       let _   := cells.store4 b tables.product_end end;
       end
     )
-    | words.add -> accumulate b type d x y false to
-    | words.sub -> accumulate b type d x y true  to
+    | words.add -> accumulate b at type d x y false to
+    | words.sub -> accumulate b at type d x y true  to
     | _         -> encoder.operation b op type d x y to
 
-let accumulate : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
-  | b type d x y subtract to -> (
-    let other := match true with
-      | _ when x = y    -> 31
-      | _ when d = y    -> x
-      | _ when subtract -> 31
-      | _ when d = x    -> y
-      | _               -> 31;
-    let fused := match other with
-      | 31 -> 0
-      | _ when cells.load4 b tables.product_end = to ->
-        encoder.accumulate (cells.load4 b (to - 4)) type d other subtract
-      | _                                            -> 0;
+let accumulate : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b at type d x y subtract to -> (
+    let fused := match cells.load4 b tables.product_end = to with
+      | false -> 0
+      | true  -> combine b at type d x y subtract (cells.load4 b (to - 4));
     match fused with
       | 0 -> match subtract with
         | true  -> encoder.operation b words.sub type d x y to
         | false -> encoder.operation b words.add type d x y to
       | _ -> encoder.word b fused (to - 4)
   )
+
+// p + p and p - p would still need the product as the accumulator.
+// Changing the destination is safe only when the product dies here.
+let combine : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b at type d x y subtract w -> (
+    let p     := w % 32;
+    let other := match true with
+      | _ when x = y    -> 31
+      | _ when p = y    -> x
+      | _ when subtract -> 31
+      | _ when p = x    -> y
+      | _               -> 31;
+    match true with
+      | _ when other = 31 -> 0
+      | _ when d = p      -> encoder.accumulate w type d other subtract
+      | _ -> (
+        let operand := match p = y with
+          | true  -> at + 4
+          | false -> at + 2;
+        match ends_here b at type (cells.load b operand) with
+          | false -> 0
+          | true  -> encoder.accumulate (w - p + d) type d other subtract
+      )
+  )
+
+// Require adjacent SSA instructions too. A conversion can change
+// the value in a register without emitting a word. The witness counts
+// from zero and lasts counts from one, with a later use for each edge.
+let ends_here : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at type v -> match constants.definition b v with
+    | 0 -> false
+    // A register product occupies six bytes, opcode 3 and an unshifted type.
+    | from when from + 6 = at -> match cells.load b from = 3 + 256 * type with
+      | false -> false
+      | true  -> (
+        let _ := lasts.still b (cells.load b places.at_block);
+        match lasts.of b v = cells.load b places.at_index + 1 with
+          | false -> false
+          | true  -> independent b from
+      )
+    | _                       -> false
+
+// A chain through a multiplicand can be slower with madd.
+// Leave the pair alone if a factor comes from the preceding operation.
+let independent : bytes -> u32 -> bool :=
+  | b from -> match true with
+    | _ when follows b from (cells.load b (from + 2)) -> false
+    | _ when follows b from (cells.load b (from + 4)) -> false
+    | _                                               -> true
+
+let follows : bytes -> u32 -> u32 -> bool :=
+  | b from v -> match constants.definition b v with
+    | 0  -> false
+    | op -> code.after b op = from
 
 // The literal at the place `held` is in the instruction, and x is the other operand.
 let {pub} on_number : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=

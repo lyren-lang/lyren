@@ -37,11 +37,18 @@ bits. The [division cases](../../../tests/compiler/coda/graph/modules/quotients.
 include exact multiples of seven and the largest word.
 
 [Register products](operations.lyr) can use `madd` for either order of
-addition and `msub` for accumulator minus product. The next instruction must
-overwrite the product at the same width, with a different accumulator.
+addition and `msub` for accumulator minus product. The next instruction
+must use the same width and a different accumulator. If it overwrites the
+product, the register already tells us that the old value can go. For a
+different destination, require adjacent operations in both SSA and the
+emitted code. Check the [last use](../../machine/lasts.lyr) in this block
+and its successors before redirecting the result. Keep the separate
+instructions when the preceding operation feeds a factor, since a chain
+through that operand can take longer with a fused multiply.
 [Block entries and branch targets](branches.lyr) end the opportunity.
 The [machine cases](../../../tests/compiler/coda/graph/modules/multiply_add.coda)
-cover live products, both subtraction orders and zero extension.
+cover both destinations, products read on return or in a successor, both
+subtraction orders and zero extension.
 
 [Literal products](forms.lyr) split the multiplier into its low bit and
 the remaining even part. For `1 ± 2^k` add or subtract the shifted input
