@@ -5,17 +5,15 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.dependent.arena
 let env.package.dependent.arena.(first, load32, node, second, store32, tag_of, third)
-let env.package.dependent.arithmetic.(
-  by_search, constant, counted, merged, numeral, parts, times_nat
-)
+let env.package.dependent.arithmetic.(counted, merged, numeral, parts, times_nat)
 let env.package.dependent.check.(release_scratch)
-let env.package.dependent.monomials.(
-  all_variables, compare_variables, copies, degree, product_key, same_powers,
-  reversed, small_counts
+let env.package.dependent.factor_keys.(
+  dimensions, index_term, indexed_sums, known_factor, named_sizes
 )
-let env.package.dependent.substitution.(convertible)
+let env.package.dependent.monomials.(
+  copies, degree, product_key, same_powers, small_counts
+)
 let env.package.dependent.syntax.(add_nat)
-let env.package.dependent.terms.(fresh)
 
 // Prefer 2*P+1 slots. If 3*P words for triples would leave fewer
 // than P+1 slots, keep P+1 and check space as each group arrives.
@@ -53,7 +51,7 @@ let collect : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let (inner, more) := match y with
         | 0 -> (x, 2 * a)
         | _ -> (y, a);
-      let hash := product_key b p 1;
+      let hash := product_key b (index_term b p) 1;
       let next := collect_row b table width inner p hash a more end;
       collect b table width xs y next
     )
@@ -68,7 +66,10 @@ let collect_row :
       let count := a * c;
       let next  := match count with
         | 0 -> end
-        | _ -> gather b table width (product_key b q hash % width) p q count end 0;
+        | _ -> (
+          let i := product_key b (index_term b q) hash % width;
+          gather b table width i p q count end 0
+        );
       collect_row b table width ys p hash more more next
     )
 
@@ -191,7 +192,11 @@ let {super} neutral_product : bytes -> u32 -> u32 -> u32 -> u32 :=
         let (ys, _, place)   := packed_terms b y radix keys next 0;
         let end := arena.blocks b;
         let at  := match place with
-          | 0 -> 0
+          | 0 when arena.failed b -> 0
+          | 0 -> (
+            let _ := release_scratch b start;
+            named_groups b x y (m * n) end
+          )
           | _ -> packed_groups b xs ys m n end;
         // Only the original factors and counts survive in the triples.
         let _ := release_scratch b start;
@@ -200,21 +205,42 @@ let {super} neutral_product : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _                         -> 0
   )
 
-// Count nonconstant terms. Multiplication starts at one to reserve a
-// possible constant. A damaged link or count rules out either index.
-let dimensions : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b x n longest -> (
-    let (p, count, rest) := parts b x;
-    match tag_of b x with
-      | 0 when x = 0     -> (n, longest)
-      | 2                -> (n, longest)
-      | _ when count = 0 -> (0, 0)
-      | _ when x < rest + 1 -> (0, 0)
-      | _ -> match degree b p 0 with
-        | 0 -> (0, 0)
-        | d when longest < d -> dimensions b rest (n + 1) d
-        | _                  -> dimensions b rest (n + 1) longest
+// If the digits do not fit, keep a link to each original term and
+// compare the named factors exactly on every hash match. Collect the
+// full rectangle so the first pair still supplies the displayed order.
+let named_groups : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b x y pairs end -> (
+    let (m, n) := named_sizes b x y;
+    match n with
+      | 0 -> 0
+      | _ -> (
+        let (xs, ys) := indexed_sums b x y m n true;
+        let width := 2 * pairs + 1;
+        match arena.scratch_words b width with
+          | _ when arena.failed b -> 0
+          | _ when xs = 0         -> 0
+          | 0     -> 0
+          | table -> (
+            let at := collect b table width xs ys end;
+            let _  := restore_pairs b at end;
+            at
+          )
+      )
   )
+
+// Replace each private link by the source product before rewinding.
+// The empty product is zero, and parts of zero has no product either.
+let restore_pairs : bytes -> u32 -> u32 -> u32 :=
+  | b at end -> match at with
+    | 0               -> 0
+    | _ when at = end -> 0
+    | _ -> (
+      let (p, _, _) := parts b (first b (load32 b (at + 4)));
+      let (q, _, _) := parts b (first b (load32 b (at + 8)));
+      let _ := store32 b (at + 4) p;
+      let _ := store32 b (at + 8) q;
+      restore_pairs b (at + 12) end
+    )
 
 // Both private lists use the position word of a link for a number.
 // Each term keeps its code and the original cell. Each distinct factor
@@ -333,7 +359,11 @@ let gather :
       )
       | _ -> (
         let same := match key with
-          | 0 -> same_powers b p q (load32 b (found + 4)) (load32 b (found + 8))
+          | 0 -> (
+            let x := index_term b (load32 b (found + 4));
+            let y := index_term b (load32 b (found + 8));
+            same_powers b (index_term b p) (index_term b q) x y
+          )
           | _ -> load32 b (slot + 4 * width) = key;
         match same with
           | false -> gather b table width ((i + 1) % width) p q n end key
@@ -373,102 +403,6 @@ let build_groups : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
           build_groups b base (at + 12) end next
         )
     )
-
-// Order powers by variable identity. For an application or projection
-// use one fresh key per conversion class. The environment opens the
-// candidate root before comparison with the original square.
-let {super} square_terms : bytes -> u32 -> (u32, u32) :=
-  | b sum -> match only_variables b sum with
-    | true  -> (sum, 0)
-    | false -> name_terms b sum (numeral b (constant b sum)) 0
-
-let only_variables : bytes -> u32 -> bool :=
-  | b sum -> (
-    let (p, _, rest) := parts b sum;
-    match p with
-      | 0 -> true
-      | _ when all_variables b p -> only_variables b rest
-      | _                        -> false
-  )
-
-// Name both sums in one environment. Each factor can need a fresh key,
-// a binding and a product cell. Budget five more records per term for
-// the link, counted sum, trailing constant and comparison table.
-let {super} compare_calls : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b x y bound -> (
-    let (m, d) := dimensions b x 0 1;
-    let (n, e) := dimensions b y 0 1;
-    let start := load32 b 20;
-    let room  := (arena.blocks b - start) / 20;
-    match true with
-      | _ when m = 0      -> by_search b x y bound
-      | _ when n = 0      -> by_search b x y bound
-      | _ when m + n < 12 -> by_search b x y bound
-      | _ when room / (m + n) < 3 * d + 5 -> by_search b x y bound
-      | _ when room / (m + n) < 3 * e + 5 -> by_search b x y bound
-      | _ -> (
-        let (xs, keys) := comparison_sum b x 0;
-        let (ys, _)    := comparison_sum b y keys;
-        let answer := match arena.failed b with
-          | true  -> false
-          | false -> compare_variables b xs ys bound m n;
-        let _ := release_scratch b start;
-        answer
-      )
-  )
-
-// Preserve the order in which equal products compete for a slot,
-// even if the evidence lists a product twice with different counts.
-let comparison_sum : bytes -> u32 -> u32 -> (u32, u32) :=
-  | b x env -> name_links b (reversed b x 0) (numeral b (constant b x)) env
-
-let name_links : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b link made env -> match link with
-    | _ when arena.failed b -> (0, 0)
-    | 0 -> (made, env)
-    | _ -> (
-      let (p, n, _) := parts b (first b link);
-      let (q, keys) := name_product b p 0 env;
-      name_links b (third b link) (counted b q n made) keys
-    )
-
-let name_terms : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b sum made env -> (
-    let (p, n, rest) := parts b sum;
-    match p with
-      | _ when arena.failed b -> (0, 0)
-      | 0 -> (made, env)
-      | _ -> (
-        let (q, names) := name_product b p 0 env;
-        name_terms b rest (counted b q n made) names
-      )
-  )
-
-let name_product : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b p made env -> match tag_of b p with
-    | _ when arena.failed b -> (0, 0)
-    | 0    -> (made, env)
-    | kind -> (
-      let (x, rest) := match kind with
-        | 69 -> (first b p, second b p)
-        | _  -> (p, 0);
-      let (key, names) := match tag_of b x with
-        | 1 -> (x, env)
-        | _ -> match known_factor b x env with
-          | 0 -> (
-            let v := fresh b;
-            (v, node b 25 0 v x env)
-          )
-          | k -> (first b k, env);
-      name_product b rest (merged b key made) names
-    )
-
-let known_factor : bytes -> u32 -> u32 -> u32 :=
-  | b x env -> match env with
-    | 0 -> 0
-    | _ when arena.failed b                 -> 0
-    | _ when convertible b x (second b env) -> env
-    | _                                     -> known_factor b x (third b env)
 
 // Only multiples of the leading product u can supply a coefficient
 // at u*v. Select them once for all the remaining candidates.

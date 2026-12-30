@@ -191,13 +191,12 @@ cell, its numeral and the numeral's type. Five suffice for an ordered
 linear left sum in a rectangle. Higher degrees and extra limbs use the
 usual arena checks. The table borrows space for the result.
 
-For applications and projections, assign digits by conversion. Calls
-such as `f (a+b)` and `f (b+a)` share one digit. Conversion can allocate,
-so finish both lists before borrowing the table. Keep the first pair's
-original factors in each triple and release scratch before rebuilding.
-Use insertion for fewer than 16 potential pairs, a coefficient bound of
-at least B, a code too large for one word or insufficient space.
-Insertion and long probe chains can be quadratic in the pair count.
+For calls and projections, assign digits by conversion. If they do not fit,
+[name each factor](factor_keys.lyr) and compare exponents on every hash match.
+Restore the first pair's source factors in each triple before freeing the keys.
+Conversion can allocate, so finish naming both sides before borrowing the table.
+Use insertion below 16 potential pairs, for a coefficient bound of at least B,
+or if space runs out. Insertion and long probe chains can take quadratic time.
 
 ### Single multipliers and addition
 
@@ -304,10 +303,11 @@ live table.
 
 At the first mismatch, index the remaining right terms. For calls and
 projections with at least twelve nonconstant terms across both sides,
-[name convertible factors](products.lyr) with shared fresh variables.
-Prepare both sums in their original order before borrowing the table.
-Only the verdict survives. If shape or space prevents indexing, check
-equality by searching in both directions.
+[name convertible factors](factor_keys.lyr) with shared fresh variables.
+Cache each spelling under its key, so `f (a+b)` and `f (b+a)` share one
+key. Check the remaining room before each product. Reuse the source
+coefficients in the original order. Only the verdict survives. If indexing
+is unavailable, check equality by searching in both directions.
 
 Each match consumes a distinct slot, even for a duplicated product.
 `same_number` requires equal lengths, coefficients and constants.
@@ -330,9 +330,9 @@ the constant. A link, a sum cell, its numeral and the type of the
 numeral fit even without sharing. The table borrows the output space.
 Extra limbs of large coefficients still count against the arena limit.
 
-Other factors, nondecreasing links and insufficient room use the original
-search by conversion. That path and a long run of collisions can still
-take quadratic time.
+For calls and projections use the same twelve-term threshold. Clear the key in
+each link's position word after pairing, before rewinding. Small or damaged
+sums and tight arenas use the original search, which can take quadratic time.
 
 ### Numerals
 
@@ -380,7 +380,7 @@ one-limb quotient needs no temporary limbs, even for a large divisor.
   Only `r*r < q < (r+1)*(r+1)` rules out a natural root of the quotient
   `q` (E37). Pair convertible factors in any order. Thus `4*a*b*b*a`
   gives `2*a*b`. In a sum, first try the roots of all square terms.
-  If cross terms overlap, [give convertible factors](products.lyr) such as
+  If cross terms overlap, [give convertible factors](factor_keys.lyr) such as
   `f (a+b)` and `f (b+a)` one fresh key. Try all paired products in
   [descending lexicographic order of exponents](monomials.lyr). For leading
   term `m*u`, subtract earlier pairs at `u*v` and divide by `2*m` to get

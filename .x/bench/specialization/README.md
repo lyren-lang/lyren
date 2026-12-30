@@ -174,7 +174,7 @@ d=lyren/compiler/dependent
 "$lyr" build --dialect full "$b/generate.lyr" --out "$w/generate"
 bash .x/join.sh -- "$b"/{case,operations}.lyr > "$w/verifier-head.lyr"
 bash .x/join.sh "$d"/{arena,syntax,terms,faces,substitution,arithmetic}.lyr \
-  "$d"/{monomials,products,composition,transport,glue,rows,kernel{,_paths,_sums}}.lyr \
+  "$d"/{monomials,factor_keys,products,composition,transport,glue,rows,kernel{,_paths,_sums}}.lyr \
   "$d"/{higher,kernel_{glue,ends,uses,calls},calls,uses,numbers,paths,univalence}.lyr \
   "$d"/{modules,pairs,sums,nested{,_maps,_inductions},groups,written_rows,check}.lyr \
   "$d"/{solutions,evidence,implicits}.lyr \

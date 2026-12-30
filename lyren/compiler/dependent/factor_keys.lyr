@@ -1,0 +1,236 @@
+// Give convertible factors a common variable key before indexing.
+// A private link keeps the source term separate from its key.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.dependent.arena
+let env.package.dependent.arena.(first, load32, node, second, store32, tag_of, third)
+let env.package.dependent.arithmetic.(
+  by_search, constant, counted, merged, numeral, parts
+)
+let env.package.dependent.check.(release_scratch)
+let env.package.dependent.monomials.(
+  all_variables, compare_variables, degree, pair_terms, reversed
+)
+let env.package.dependent.substitution.(convertible)
+let env.package.dependent.terms.(fresh)
+
+// Order powers by variable identity. For an application or projection
+// use one fresh key per conversion class. The environment opens the
+// candidate root before comparison with the original square.
+let {super} square_terms : bytes -> u32 -> (u32, u32) :=
+  | b sum -> match only_variables b sum with
+    | true  -> (sum, 0)
+    | false -> name_terms b sum (numeral b (constant b sum)) 0
+
+let only_variables : bytes -> u32 -> bool :=
+  | b sum -> (
+    let (p, _, rest) := parts b sum;
+    match p with
+      | 0 -> true
+      | _ when all_variables b p -> only_variables b rest
+      | _                        -> false
+  )
+
+// Name both sums in one environment.
+let {super} compare_calls : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b x y bound -> (
+    let (m, n) := named_sizes b x y;
+    let start := load32 b 20;
+    match n with
+      | 0 -> by_search b x y bound
+      | _ -> (
+        let (xs, ys) := indexed_sums b x y m n false;
+        let answer := match xs with
+          | _ when arena.failed b -> false
+          | 0 -> false
+          | _ -> compare_variables b xs ys bound m n;
+        let _ := release_scratch b start;
+        match xs with
+          | 0 -> by_search b x y bound
+          | _ -> answer
+      )
+  )
+
+// Reserve the links and the output before naming any factors.
+let {super} named_sizes : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b x y -> (
+    let (m, _) := dimensions b x 0 1;
+    let (n, _) := dimensions b y 0 1;
+    match true with
+      | _ when m = 0      -> (0, 0)
+      | _ when n = 0      -> (0, 0)
+      | _ when m + n < 12 -> (0, 0)
+      | _ when key_limit b m n < load32 b 20 + 20 * (m + n) -> (0, 0)
+      | _                                                   -> (m, n)
+  )
+
+// Each private sum cell reuses its coefficient. Reserve one record
+// per term, two per final numeral and the comparison slots.
+let key_limit : bytes -> u32 -> u32 -> u32 :=
+  | b m n -> (
+    let end  := arena.blocks b;
+    let need := 20 * (m + n + 4) + 4 * (2 * n + 1);
+    match end < need with
+      | true  -> 0
+      | false -> end - need
+  )
+
+// Count nonconstant terms. Multiplication starts at one to reserve a
+// possible constant. A damaged link or count rules out either index.
+let {super} dimensions : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b x n longest -> (
+    let (p, count, rest) := parts b x;
+    match tag_of b x with
+      | 0 when x = 0     -> (n, longest)
+      | 2                -> (n, longest)
+      | _ when count = 0 -> (0, 0)
+      | _ when x < rest + 1 -> (0, 0)
+      | _ -> match degree b p 0 with
+        | 0 -> (0, 0)
+        | d when longest < d -> dimensions b rest (n + 1) d
+        | _                  -> dimensions b rest (n + 1) longest
+  )
+
+// Preserve the order in which equal products compete for a slot,
+// even if the evidence lists a product twice with different counts.
+// Multiplication needs the original cells as well as their keys.
+let {super} indexed_sums : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> (u32, u32) :=
+  | b x y m n keep -> (
+    let right := reversed b y 0;
+    let both  := reversed b x right;
+    match name_link_keys b both 0 (key_limit b m n) with
+      | false -> (0, 0)
+      | true  -> (
+        let xs := sum_links b both right (numeral b (constant b x)) keep;
+        (xs, sum_links b right 0 (numeral b (constant b y)) keep)
+      )
+  )
+
+let sum_links : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b link stop made keep -> match link with
+    | _ when arena.failed b -> 0
+    | _ when link = stop    -> made
+    | _ -> (
+      let term := first b link;
+      let p    := match keep with
+        | true  -> link
+        | false -> arena.at_pos b link;
+      let next := match tag_of b term with
+        | 68 -> node b 68 0 p (second b term) made
+        | _  -> p;
+      sum_links b (third b link) stop next keep
+    )
+
+// Keep the source cells for addition. Only the position word of a
+// private link holds the product used to probe the table.
+let {super} match_calls : bytes -> u32 -> u32 -> u32 :=
+  | b x y -> (
+    let (m, n) := named_sizes b x y;
+    match n with
+      | _ when n < 4 -> 0
+      | _ when arena.blocks b < load32 b 20 + 80 * (m + n + 1) -> 0
+      | _ -> (
+        let base  := load32 b 20;
+        let left  := reversed b x 0;
+        let both  := reversed b y left;
+        let start := load32 b 20;
+        let limit := arena.blocks b - 4 * (2 * n + 1);
+        match name_link_keys b both 0 limit with
+          | false -> (let _ := release_scratch b base; 0)
+          | true  -> (
+            let links := pair_terms b left both n;
+            let _     := clear_link_keys b both;
+            let _     := release_scratch b start;
+            links
+          )
+      )
+  )
+
+// Check space for one product at a time. A factor can need a key,
+// a binding and a product cell. Later occurrences reuse that binding.
+let name_link_keys : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b link env limit -> match link with
+    | _ when arena.failed b -> false
+    | 0 -> load32 b 20 < limit + 1
+    | _ -> (
+      let (p, _, _) := parts b (first b link);
+      match limit < load32 b 20 + 60 * degree b p 0 with
+        | true  -> false
+        | false -> (
+          let (q, keys) := name_product b p 0 env true;
+          let _ := store32 b (link + 4) q;
+          name_link_keys b (third b link) keys limit
+        )
+    )
+
+let clear_link_keys : bytes -> u32 -> u32 :=
+  | b link -> match link with
+    | 0 -> 0
+    | _ -> (
+      let _ := store32 b (link + 4) 0;
+      clear_link_keys b (third b link)
+    )
+
+// A link from variable-only addition already holds a suitable term.
+let {super} index_term : bytes -> u32 -> u32 :=
+  | b entry -> match tag_of b entry with
+    | 53 -> match arena.at_pos b entry with
+      | 0 -> first b entry
+      | p -> p
+    | _  -> entry
+
+let name_terms : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b sum made env -> (
+    let (p, n, rest) := parts b sum;
+    match p with
+      | _ when arena.failed b -> (0, 0)
+      | 0 -> (made, env)
+      | _ -> (
+        let (q, names) := name_product b p 0 env false;
+        name_terms b rest (counted b q n made) names
+      )
+  )
+
+// A temporary index can remember another spelling of an existing key.
+// Keep just its first spelling when opening an inferred square root.
+let name_product : bytes -> u32 -> u32 -> u32 -> bool -> (u32, u32) :=
+  | b p made env cache -> match tag_of b p with
+    | _ when arena.failed b -> (0, 0)
+    | 0    -> (made, env)
+    | kind -> (
+      let (x, rest) := match kind with
+        | 69 -> (first b p, second b p)
+        | _  -> (p, 0);
+      let (key, names) := match tag_of b x with
+        | 1 -> (x, env)
+        | _ -> match known_factor b x env with
+          | 0 -> (
+            let v := fresh b;
+            (v, node b 25 0 v x env)
+          )
+          | k when x = second b k -> (first b k, env)
+          | k when cache          -> (first b k, node b 25 0 (first b k) x env)
+          | k -> (first b k, env);
+      name_product b rest (merged b key made) names cache
+    )
+
+let {super} known_factor : bytes -> u32 -> u32 -> u32 :=
+  | b x env -> match identical b x env with
+    | 0 -> known_converted b x env
+    | k -> k
+
+// Most factors recur by record identity. Only a new record needs
+// the conversion search, which can allocate when comparing arguments.
+let identical : bytes -> u32 -> u32 -> u32 :=
+  | b x env -> match env with
+    | 0 -> 0
+    | _ when x = second b env -> env
+    | _                       -> identical b x (third b env)
+
+let known_converted : bytes -> u32 -> u32 -> u32 :=
+  | b x env -> match env with
+    | 0 -> 0
+    | _ when arena.failed b                 -> 0
+    | _ when convertible b x (second b env) -> env
+    | _                                     -> known_converted b x (third b env)
