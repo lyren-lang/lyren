@@ -273,36 +273,39 @@ let choose : bytes -> u32 -> u32 -> u32 -> u32 -> wishes.trait -> u32 :=
     | wishes.unneeded -> 0
     | wishes.needed   -> (
       let kind := marks.kind b v;
-      wished b v at kind |> any_beside b v at kind |> better b v kind i 1
-        |> settle_both b v w
+      wished b v at i kind |> any_beside b v at kind |> better b v kind i 1
+        |> displaced b v at i |> settle_both b v w
     )
     | wishes.crossing -> (
       let kind := marks.kind b v;
-      wished b v at kind |> kept_spot b v kind |> better b v kind i bank.first_kept
+      wished b v at i kind |> kept_spot b v kind |> better b v kind i bank.first_kept
         |> settle_both b v w
     )
 
 // The spot that a value wishes. If that is taken and the processor makes the result out of the
 // first operand, then the spot of that one saves a move, if the operand ends here. That of the
 // second one does the same where the two can change sides.
-let wished : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b v at kind -> (
-    let wish := wishes.of b v |> unless_contested b v;
+let wished : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v at i kind -> (
+    let wish := wishes.of b v |> unless_contested b v at i;
     match at * changes_first 0 with
       | 0 -> wish
       | _ when is_free b kind wish -> wish
       | _                          -> of_operand b at kind
   )
 
-// An input of a function or of a block lives through the loop that it starts. It would stay
-// in a register that a product takes, so it gives up the wish for that register and has one
-// move at the start instead of a slot around each product.
-let unless_contested : bytes -> u32 -> u32 -> u32 :=
-  | b v wish -> match is_contested b wish with
+// A value gives up the wish for a register that a product takes if it is an input of a
+// function or of a block, since it lives through the loop that it starts, or if a product
+// stands between its definition and its last use. It has one move to make there, and a
+// slot would put a store and a load into the chain of values around each product.
+let unless_contested : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v at i wish -> match is_contested b wish with
     | false -> wish
     | true  -> match get4 (b, tables.definitions + 4 * v) with
       | 0 -> 0
-      | _ -> wish
+      | _ -> match wishes.crosses_product b at v i with
+        | true  -> 0
+        | false -> wish
 
 let changes_first : u32 -> u32 :=
   | _ -> match bank.changes_first with
@@ -433,6 +436,16 @@ let better : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         // A call leaves none of them alone.
         | _ -> spot
 
+// A value that has to stand in a register that a product takes, and lives through a product,
+// takes the register of a thinner value instead, which moves to a slot. Its own store and load
+// around the product would sit in the chain of what it computes.
+let displaced : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v at i spot -> match is_contested b spot with
+    | false -> spot
+    | true  -> match wishes.crosses_product b at v i with
+      | false -> spot
+      | true  -> from_thinnest b v i 1 (last_kept b) spot
+
 let from_thinnest : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b v i first last spot -> (
     let _ := weights.ensure b;
@@ -444,7 +457,8 @@ let from_thinnest : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // than one that is made there and read twice, but they keep a register all the time.
 let thinnest : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b v i spot last found least -> match spot with
-    | _ when last < spot -> found
+    | _ when last < spot         -> found
+    | _ when is_contested b spot -> thinnest b v i (spot + 1) last found least
     | _ -> match seats.is_home spot with
       | false -> thinnest b v i (spot + 1) last found least
       | true  -> (

@@ -28,6 +28,8 @@ let env.package.arch.forms
 
 let env.package.machine.needs
 
+let env.package.machine.lasts
+
 let env.package.machine.passing
 
 // What a value asks for: no spot, any spot, or one that calls leave alone.
@@ -132,8 +134,22 @@ let carry_operand : bytes -> u32 -> u32 -> u32 -> u32 :=
     | false -> match marks.kind b x = marks.kind b v with
       | false -> 0
       | true  -> match is_ready to x with
-        | true  -> wish b x to
+        | true  -> wish_unless_contested b x to
         | false -> 0
+
+// An operand that gets the spot of its result in a register that a product takes may stand
+// there through that product, and one move saves less than a slot costs there.
+let is_contested : bytes -> u32 -> bool :=
+  | b to -> match to < 256 with
+    | false -> false
+    | true  -> match bank.is_taken_by_products to with
+      | false -> false
+      | true  -> cells.load b tables.products = 1
+
+let wish_unless_contested : bytes -> u32 -> u32 -> u32 :=
+  | b x to -> match is_contested b to with
+    | true  -> 0
+    | false -> wish b x to
 
 let is_ready : u32 -> u32 -> bool :=
   | to x -> match to < 256 with
@@ -317,14 +333,37 @@ let pair : bytes -> u32 -> u32 :=
 
 // The whole product and the quotients are what some processors make in two fixed registers.
 let note_product : bytes -> u32 -> u32 :=
+  | b at -> match is_product b at with
+    | true  -> cells.store b tables.products 1
+    | false -> 0
+
+let {pub} is_product : bytes -> u32 -> bool :=
   | b at -> match code.operation b at with
-    | op when op = words.mul_high_word -> cells.store b tables.products 1
+    | op when op = words.mul_high_word -> true
     | op -> match words.arithmetic_of op with
-      | words.div_u -> cells.store b tables.products 1
-      | words.rem_u -> cells.store b tables.products 1
-      | words.div_s -> cells.store b tables.products 1
-      | words.rem_s -> cells.store b tables.products 1
-      | _           -> 0
+      | words.div_u -> true
+      | words.rem_u -> true
+      | words.div_s -> true
+      | words.rem_s -> true
+      | _           -> false
+
+// Whether a product stands between instruction i, at at, which defines v, and the last use of
+// v in its block. The value would have to leave its register around that product.
+let {pub} crosses_product : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at v i -> (
+    let stop := cells.load4 b tables.lasts_block |> flow.ending b;
+    spans_product b (code.after b at) stop (i + 1) (lasts.of b v)
+  )
+
+let spans_product : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b at stop i last -> match at with
+    | _ when at = stop    -> false
+    | _ when last < i + 1 -> false
+    | _ -> match is_product b at with
+      | true  -> true
+      | false -> match code.after b at with
+        | next when next = at -> false
+        | next                -> spans_product b next stop (i + 1) last
 
 // The operand that an instruction holds needs no spot for it.
 let held_pair : bytes -> u32 -> u32 :=

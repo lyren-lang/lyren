@@ -64,6 +64,12 @@ With `lyr --ai`: `{"plain":"lift unsupported record 1273"}`. Unlike `lower` (whi
 | `r14`, `r15` | Remaining `room` and `units` (`r15` is an extra callee-saved register when units are unused, as in `lyr build`) |
 
 Operands may live in slots or immediates (word literals need no register; float and vector literals sit [behind functions](#large-literals)). Destructive ops move operand 1 into the destination if needed. Variable shifts require `cl`; division and `mul_high_u` require `rax`/`rdx` ([spot selection](../../machine/README.md#how-a-spot-is-chosen) allocates `rax`/`rdx` last in functions using them).
+A value that lives past a product does not wish for them, since a store and a load of its own
+would stand in the chain of what it computes, and it takes the register of a thinner value, which
+moves to a slot, before it takes one of them. See
+[product_pressed](../../../tests/compiler/coda/graph/modules/product_pressed.coda) and, for a
+result that takes the register of a call, whose lowering in turns has to equal the whole one,
+[product_inherit](../../../tests/compiler/coda/graph/modules/product_inherit.coda).
 
 - **Fixed-reg tracking & products:** [products.lyr](products.lyr) tracks liveness in `rax`/`rcx`/`rdx` across blocks to avoid dead saves, fuses adjacent 64-bit `mul`/`mul_high_u` on equal operands into one `mul`, and restores a wrapping `i32` sum in `rax`/`rdx` via 32-bit `lea` if both inputs survive in other registers ([across_product](../../../tests/compiler/coda/graph/modules/bounded.coda)).
 - **Division, zero-extension & flags:** [quotients.lyr](quotients.lyr) turns literal word division into 64-bit magic multiplication + remainder. `i32` values are zero-extended in registers and slots: [zeros.lyr](zeros.lyr) elides `extend_u`, `shr_u ≥ 32` elides `wrap`, a constant mask with a zero upper half also elides `wrap` when the result stays in the same register, and 8/16/32-bit `and` masks become zero-extending moves. [forms.lyr](forms.lyr) omits `test` before zero checks/switches/divisions after `add`/`sub`/`and`/`or`/`xor`/`inc`/`dec` (shifts by 0, `mul`, `lea`, `movzx` do not set `ZF`).
