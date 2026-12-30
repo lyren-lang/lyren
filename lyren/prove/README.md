@@ -140,7 +140,9 @@ end of the type, so it is not one more than `i` until a proof says that the sum 
   an unsigned type. For `b[j + 0]` this saves the search for representability.
   For a free `u32` input `j` and positive literal `d`, a guard `j < n`
   with literal `n` also suffices for `j + d` or `d + j` if `n - 1 < 2^32 - d`.
-  [The test](facts.lyr) checks up to eight of the latest visible facts.
+  For `j ≤ n`, the corresponding test is `n < 2^32 - d`. At equality
+  the sum can wrap. [The test](facts.lyr) checks up to eight of the
+  latest visible facts.
   A negated or out-of-scope guard cannot supply the bound. Other sums
   still go through the ordinary search. The index itself still needs a
   proof at the access, just as for `b[j]`.
