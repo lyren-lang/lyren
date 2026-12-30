@@ -2,7 +2,7 @@
 // Only the spelling is text. Neither the input nor the decoded bytes need UTF-8.
 let env.core.(
   array.(array, slice, vec),
-  bool.(bool, false, true),
+  bool.(bool, decide_bool, false, true),
   effect.(fail, state),
   failure.(oom),
   mem.(alloc, arena, mut, ref, stack),
@@ -130,10 +130,10 @@ let encode_runs :
           | true  -> span
           | false -> rem;
         let bound     := at + cap_run;
-        let end_plain := next_special at bound data;
+        let end_plain := next_special cap_run at data;
         let run       := end_plain - at;
         match end_plain with
-          | n when (16 ≤ run) ∨ ((n = bound) ∧ (0 < run)) -> (
+          | n when (8 ≤ run) ∨ ((n = bound) ∧ (0 < run)) -> (
             append_slice at n data out;
             encode_runs (left - 1) n digits buf data out
           )
@@ -173,6 +173,8 @@ let push_escaped :
       )
   )
 
+// Once a nonempty chunk reaches a plain word, return it so encode_runs
+// can append the next run directly. Always consume input on an empty chunk.
 let fill_chunk :
   u32 -> bytes -> ref (array u8 16) -> mut {s} (slice u8) -> u32 -> u32 ->
     u64 / state s :=
@@ -182,8 +184,16 @@ let fill_chunk :
       ∧ 3 < limit
       ∧ out < limit - 3
       ∧ is_plain data[at] -> (
-        buf[out] := data[at];
-        fill_chunk (at + 1) data digits buf limit (out + 1)
+        match true with
+          | _
+            when 0 < out
+              ∧ 7 < limit - out
+              ∧ 7 < slice.len data - at
+              ∧ plain_word data[at..at + 8] -> ((u64 at << 32) | u64 out)
+          | _ -> (
+            buf[out] := data[at];
+            fill_chunk (at + 1) data digits buf limit (out + 1)
+          )
       )
   | at data digits buf limit out
     when at < slice.len data ∧ limit ≤ slice.len buf ∧ 3 < limit ∧ out < limit - 3 -> (
@@ -374,7 +384,7 @@ let read_runs :
           | true  -> span
           | false -> rem;
         let bound     := at + cap_run;
-        let end_plain := next_special at bound data;
+        let end_plain := next_special cap_run at data;
         let run       := end_plain - at;
         match end_plain with
           | n when (16 ≤ run) ∨ ((n = bound) ∧ (0 < run)) -> (
@@ -509,9 +519,39 @@ let bad_hex : ref (array u8 256) -> u32 -> bytes -> u32 :=
   )
   | _ at _ -> at
 
+// left is the remaining span, bounded by both capacity and unread input.
 let next_special : u32 -> u32 -> bytes -> u32 :=
+  | left at data
+    when 7 < left
+      ∧ at ≤ slice.len data
+      ∧ 7 < slice.len data - at
+      ∧ plain_word data[at..at + 8] -> next_special (left - 8) (at + 8) data
+  | left at data -> scalar_special at (at + left) data
+
+// A plain lane is in 32..126 and differs from both quote and backslash.
+// At the first other byte, subtracting 32 marks 0..31 and 255, adding
+// one marks 127..254, and subtracting one marks a zero XOR. A carry or
+// borrow into later lanes cannot change this first mark. Only test for
+// presence and let the scalar loop locate the byte.
+let plain_word : bytes -> bool :=
+  | data when 7 < slice.len data -> (
+    let low  := pack data[0] data[1] data[2] data[3];
+    let high := pack data[4] data[5] data[6] data[7];
+    let word := u64 low | (u64 high << 32);
+    let ones : u64 := 0x0101010101010101;
+    let range := (word + ones) | (word - 0x2020202020202020);
+    let quote := (word ^ 0x2222222222222222) - ones;
+    let slash := (word ^ 0x5c5c5c5c5c5c5c5c) - ones;
+    decide_bool (((range | quote | slash) & 0x8080808080808080) = 0)
+  )
+  | _                            -> false
+
+let pack : u8 -> u8 -> u8 -> u8 -> u32 :=
+  | a b c d -> (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))
+
+let scalar_special : u32 -> u32 -> bytes -> u32 :=
   | at stop data when at < stop ∧ at < slice.len data ∧ is_plain data[at] ->
-    next_special (at + 1) stop data
+    scalar_special (at + 1) stop data
   | at _ _ -> at
 
 let is_plain : u8 -> bool :=
