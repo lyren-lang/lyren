@@ -84,6 +84,7 @@ entry checks both halves of a repeated doubleword, including a mask
 that has no set bits in its lower word. The `inverted` entry checks
 both byte positions of `mvni .8h` and all four of `mvni .4s` after
 storing the full vector. Each remaining byte must be 255.
+The `ones_below` entry checks both MSL shifts with and without inversion.
 
 [product_lanes.coda](../graph/modules/product_lanes.coda) checks both lanes of
 a wrapping 64-bit product and two squares. It keeps inputs live across calls

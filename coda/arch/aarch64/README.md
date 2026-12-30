@@ -94,6 +94,10 @@ requires the product on the right. Both operations need the same width.
   byte of each lane are 255. Shift the complemented byte into place, then
   invert the entire lane. The two halfwords of a word must match for
   the halfword form. A 64-bit splat cannot be selected by its low word alone.
+- **Ones below a byte** use `movi vD.4s` with `msl #8` or `msl #16`.
+  This fills the low 8 or 16 bits with ones and places the byte above
+  them. For example, `#0x45, msl #16` gives 0x0045ffff in each word.
+  The same operands with `mvni` give 0xffba0000.
 - **Byte masks** use `movi vD.2d` when each byte is zero or 255 and both
   64-bit halves agree. Each immediate bit supplies one byte in each half.
   The same encoding covers a word mask repeated four times.
