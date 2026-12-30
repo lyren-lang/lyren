@@ -210,14 +210,19 @@ let {pub} record := | () -> log "start"
   await assert.rejects(instantiate({ wasm }), error =>
     error instanceof TypeError && /write option/.test(error.message))
   const bytes = []
-  const api = await instantiate({ wasm, write: byte => bytes.push(byte) })
+  function write(byte) {
+    assert.equal(this, undefined)
+    bytes.push(byte)
+  }
+  const api = await instantiate({ wasm, write })
   api.record()
   assert.equal(Buffer.from(bytes).toString(), 'start\n')
   assert.deepEqual(api.sample([7], [0.25]), { ok: true, value: [7, 0.25] })
   assert.throws(() => api.sample(new Uint8Array(9), [0.25]), RangeError)
   assert.deepEqual(api.sample(new Uint8Array(17), []),
     { ok: false, error: { type: 'bounds' } })
-  withSlice(api, 'u8', 1, xs => {
+  withSlice(api, 'u8', 1, function (xs) {
+    assert.equal(this, undefined)
     xs.set(0, 9)
     withSlice(api, 'f64', 1, ys => {
       ys.set(0, 0.5)
@@ -256,7 +261,7 @@ let {pub} empty : () -> () :=
   await library('typed', fixtures + 'fields.lyr')
   const host = dir + '/host.mts'
   writeFileSync(host, `import { instantiate } from './echo.js'
-import { instantiate as fields, withSlice } from './typed.js'
+import { instantiate as fields, withSlice, type Slice } from './typed.js'
 
 const api = await instantiate()
 const p = api.echo({ visible: true, xy: [5n, -1] })
@@ -267,6 +272,18 @@ api.echo({ visible: false, xy: [5, 1] })
 // @ts-expect-error Applications do not see the guest heap.
 api.memory
 const core = await fields({ wasm: new Uint8Array() })
+class Recorder {
+  bytes: number[] = []
+  write(this: Recorder, byte: number) { this.bytes.push(byte) }
+  read(this: Recorder, xs: Slice<'f64'>) { return this.bytes.length + xs.length }
+}
+const recorder = new Recorder()
+// @ts-expect-error Wasm calls write without a receiver.
+fields({ write: recorder.write })
+// @ts-expect-error withSlice calls the callback without a receiver.
+withSlice(core, 'f64', 1, recorder.read)
+fields({ write: recorder.write.bind(recorder) })
+const count: number = withSlice(core, 'f64', 1, recorder.read.bind(recorder))
 // @ts-expect-error The callback must finish before suspension.
 withSlice(core, 'f64', 1, async xs => xs.get(0))
 const price: number = withSlice(core, 'f64', 1, xs => {

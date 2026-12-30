@@ -1,6 +1,6 @@
 export function instantiate(options?: {
   wasm?: ArrayBuffer | Uint8Array
-  write?: (byte: number) => void
+  write?: (this: void, byte: number) => void
 }): Promise<Core>
 
 type Numeric =
@@ -21,5 +21,5 @@ export interface Slice<K extends Numeric> {
 /** Reserve zeroed storage. The slice expires when the synchronous callback exits. */
 export function withSlice<K extends Numeric, R>(
   app: Core, kind: K, length: number,
-  use: (slice: Slice<K>) => R extends PromiseLike<unknown> ? never : R
+  use: (this: void, slice: Slice<K>) => R extends PromiseLike<unknown> ? never : R
 ): R

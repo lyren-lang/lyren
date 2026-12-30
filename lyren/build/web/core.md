@@ -74,6 +74,14 @@ Expect `1 0.625 42`, `55.5`, and `bounds`. In a browser, `await instantiate()` f
 * Read-only slices accept array-like inputs (including typed arrays) and copy into the [host buffer](#choose-a-buffer-size) per call (accounting for all arguments and alignment padding; element integers must be 8, 16, 32, or 64 bits). Wrong shape throws `TypeError`; out-of-range integer or insufficient buffer throws `RangeError`.
 * Use the raw host for imported memory, mutable/nested loans, borrowed results, strings, fixed arrays, or packed-record slices. Unsupported signatures or a public function named `then` fail with `N38` under `--js`. Choose either `--js` or `--types`; add `--abi` to either to inspect the map (generated JS embeds it).
 
+### Bind methods that use `this`
+
+Wasm calls `write` and the generated JS calls the `withSlice` callback as
+plain functions. If a method needs its object, pass `recorder.write.bind(recorder)`
+or `xs => recorder.read(xs)`. The declarations use `this: void` so that
+`tsc --strict` catches unbound methods with an explicit receiver such as
+`write(this: Recorder, byte: number)`. It can miss an implicit receiver.
+
 ## Reuse a numeric slice
 
 Reserve reusable host-buffer space via `withSlice` (below, the buffer holds exactly three `u32`s):
