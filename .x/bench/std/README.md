@@ -323,3 +323,44 @@ Eight, sixteen and 128 bytes stayed within 1%. Nine bytes took 8% longer,
 as did a twelve-byte pair differing only at the last byte. One to three
 remaining bytes pay for an extra check, and a differing four-byte word
 still needs the byte loop.
+
+### ASCII case comparisons in MIME field lookup
+
+Build both versions with the same Full compiler (here `406252ef68` on
+an M2 Max). The baseline is `b5050056ba`. Read a search key, a NUL and
+a CRLF header block via `gather_input`. Use `fields.parse fields.joined`
+once, then `fields.value_of` 750,000 times. In order, the headers are
+From, To, Subject, Date, Message-ID, MIME-Version, Content-Type,
+Content-Disposition and Content-Transfer-Encoding. Each has a colon,
+a space and a five-byte value (`v1vvv` through `v9vvv`). Finish with
+an empty line. Check the total value length, 3,750,000 on a hit and
+zero on a miss.
+
+After two warm-up pairs, alternate order for 25 process pairs per key.
+Times include launch and input. Columns show medians in milliseconds
+and median paired changes using a monotonic clock and
+`/usr/bin/time -l`. Both executables were 33,896 bytes. Median peak
+footprint was unchanged.
+
+| Key | Before | After | Time | Cycles | Instructions |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| to | 14.24 | 14.76 | +3.4% | +3.7% | +3.5% |
+| from | 15.70 | 14.02 | −10.3% | −13.7% | −6.1% |
+| subject | 19.43 | 18.38 | −5.7% | −6.7% | −0.4% |
+| message-id | 23.96 | 18.17 | −24.0% | −28.3% | −9.0% |
+| mime-version | 27.83 | 18.46 | −33.8% | −38.8% | −25.7% |
+| Content-Type | 29.13 | 22.03 | −24.3% | −27.7% | −14.9% |
+| content-type | 29.35 | 22.68 | −22.4% | −26.1% | −12.1% |
+| CONTENT-TYPE | 31.17 | 22.47 | −27.9% | −31.6% | −23.4% |
+| content-disposition | 31.30 | 24.00 | −23.4% | −26.7% | −17.3% |
+| content-transfer-encoding | 36.23 | 23.04 | −36.4% | −41.0% | −25.8% |
+| Content-Base (miss) | 23.61 | 17.85 | −24.4% | −28.9% | −8.0% |
+| Content-Length (miss) | 12.93 | 14.02 | +8.6% | +12.8% | +11.7% |
+
+A miss without any equal length cannot benefit from the packed loop.
+For a direct control, compare two input strings three million times
+with `ascii.same`, swapping the arguments and checking the hit count.
+Repeating x against X took 33%, 49%, 57% and 76% less time at 4, 8, 12
+and 64 bytes. At 1, 2 and 3 bytes time rose 11%, 3% and 6%. Replacing
+the first X with y cost 11% more at 12 bytes. Replacing the last X
+instead saved 62%. Median peak footprint fell by 16 KiB in this control.
