@@ -93,7 +93,8 @@ words of each, which hold its two's complement, so `i16 (-3) & 255` is
 number brings in zeros. A signed right shift copies the sign bit, so
 `i8 (-3) >> 1` is -2, as [chapter 15](../.x/spec/15-numeric.md#shifts-and-numeric-conversions)
 requires. The width comes from `a` alone. A count outside the width at run
-time raises `invalid_shift`. The
+time raises `invalid_shift`. A [vector shift](../.x/spec/35-abi.md#integer-lane-shifts)
+checks its one count against the width of a lane before it visits the lanes. The
 [arithmetic cases](../.x/tests/types/arithmetic/runtime.lyr) and
 [RUN.NUM bits](../.x/tests/evaluation/numbers/bits.lyr) pin these runs, and
 [bits_widths](../../tests/compiler/execution/cases/bits_widths.lyr)

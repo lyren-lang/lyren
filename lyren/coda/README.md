@@ -166,6 +166,7 @@ A handler is for Program mode too, see [links.md](links.md).
 | --- | --- |
 | Arithmetic, `simd.min`, `simd.sqrt`, comparisons | One op per `v128` |
 | `&`, `\|`, `^` on integer vectors | `vand`, `vor`, `vxor` on each pair of words |
+| `<<`, `>>` on integer vectors | `vshl`, `vshr_u` or `vshr_s` with one shared `i32`; a count that is no numeral takes the scalar `lt_u` guard first |
 | `simd.shuffle` | One `shuffle` if `<= 2` source `v128`s, else several |
 | `simd.bitmask` | Join the masked `vbits` results in lane order, low word first |
 | `simd.any`, `simd.all`, `simd.count_true` comparisons | `vbits` masking unused lanes; [lanes.lyr](lanes.lyr) pairwise-adds counts for direct `<= 32`-bit comparisons (returning/storing `nat` unsupported) |
