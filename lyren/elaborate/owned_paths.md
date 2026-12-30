@@ -80,6 +80,10 @@ it at entry. Both the planner and the native generator follow the
 statements before the call and stop at a shadowing binding.
 [EFF.TASK.976–991](../.x/tests/effects/tasks/early_transfers.lyr) exercise
 unpolled futures and cancellation on either side of the call.
+A [nested defer](../.x/tests/effects/tasks/nested_transfers.lyr) introduces
+no source name. Continue through its protected body only when the
+registration resolves to the prelude. The inner work must still have
+its own input on every exit.
 The prelude's `fail f` takes the owner into the failure. The frame
 retains the duty until that step, including during cancellation. An
 attempt receiving the error owns it until discard, a match or rethrow.
