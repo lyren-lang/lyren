@@ -271,6 +271,33 @@ at this shape. Their medians were 551.5 and 512.5 µs forward and 525 µs
 each in reverse. Read the selected path on stderr before attributing a
 change in tuned timings to a particular shader.
 
+### Medium subgroup sums
+
+Use the [subgroup replay](#subgroup-tails) with a control at
+`a8a3fbb934`. For `subgroup`, pair each width below with 2, 13 and 63
+rows in that order. Reverse both lists and swap the files for the
+second sweep.
+
+```text
+4103 4159 4161 4223 4287 4289 4379 4479 4481 4547 5055 5421 6273 6883 7511 7999 8177
+```
+
+At 8,177 words the first 15 batches are full. In the last batch each
+lane reads seven words and the first 49 lanes read an eighth. The
+subgroup reduction and the two barriers stay the same.
+
+With 32 alternating pairs per shape, 48 of 51 direct medians fell
+on M2 Max via MoltenVK in each order. On SwiftShader 51 fell forward
+and 50 in reverse. At 8,177 × 63 the medians in µs went from 307 to
+290.5 and 303 to 289 on M2 Max, and from 521.5 to 413.5 and 623.5 to
+521 on SwiftShader. At 4,161 × 2 the M2 Max median rose from 510.5
+to 664.5 forward and fell from 214 to 205.5 in reverse.
+
+For `tune`, compare 8,191 × 64. On M2 Max both orders switched from
+the subgroup to the unchanged tree. The cached medians went from
+269.5 to 265 and 270 to 268 µs. The second comparison favored the
+new bundle in only 14 of 32 pairs.
+
 ### Three to six stripes before the loop
 
 For widths from 8,192 through 131,071, compare against `abfe4a1d6a`.
