@@ -127,17 +127,17 @@ The allocator is quick. It gives each value one spot, and no code moves it to an
    the two can change sides. If they cannot, any other free register is better than the second
    one, since that has to wait until the first operand is in its place.
 5. The first search for a register to take from another value asks
-   [weights.lyr](weights.lyr) to count definitions and uses for the function.
-   Until then the loop counts of block zero hold the function's address.
-   In visit order each block can give all its values their initial weight
-   before any use adds to it. Each loop multiplies the weight by three up
-   to 81. Blocks between a loop header and its back edge that cannot reach
-   any edge back to or before themselves count as outside the loop.
-   Divide the weight by the estimated lifetime in instructions. The new
-   value can take the register of the one with the lowest weight per
-   instruction if that is less than its own. The displaced value needs a
-   slot for its whole life, so the allocator picks one that has never been
-   used. If there is no such value or slot, the new one gets a slot.
+   [weights.lyr](weights.lyr) to count definitions and uses for the function. Until then
+   the loop counts of block zero hold the function's address. In visit order each block
+   can give all its values their initial weight before any use adds to it. Each loop
+   multiplies the weight by three up to 81. Blocks between a loop header and its back
+   edge that cannot reach any edge back to or before themselves count as outside the
+   loop. The inputs of a loop header start with nine times their weight, since they live
+   through every turn and a slot would store and load them on each way back. Divide the
+   weight by the estimated lifetime in instructions. The new value can take the register
+   of the one with the lowest weight per instruction if that is less than its own. The
+   displaced value needs a slot for its whole life, so the allocator picks one that has
+   never been used. If there is no such value or slot, the new one gets a slot.
 
 A long loop reads many values from outside once or twice, and they keep their registers all
 the time. What it makes itself often has fewer uses, but only needs a register for a moment.

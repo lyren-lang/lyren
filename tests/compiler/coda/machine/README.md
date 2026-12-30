@@ -30,7 +30,8 @@ NAME | MODULE | ANSWER
 
 "; " stands between the lines of the answer. When a line changes, check whether
 a value gets the register that it arrives in or goes to. Only `slots`,
-`lightest_stays`, `loops_weigh`, `exit_not_weighed` and `fresh_weights` use slots.
+`lightest_stays`, `loops_weigh`, `exit_not_weighed`, `carried_weighs` and
+`fresh_weights` use slots.
 
 In [across_words](../graph/modules/across_words.coda), `after` reads its first
 input in a `wrap` and its second on the right of `mul_high_u`. Both have to
@@ -43,6 +44,15 @@ a call and seven registers can keep them. Each word has one definition and
 one use. Returning a word twice raises its weight from two to three. In `left`
 this saves value 0 and sends 1 to the stack. In `right` it saves 1 and sends 0
 to the stack. The intervening function `idle` needs no weights.
+
+In [carried_weight](../graph/modules/carried_weight.coda), a loop counts down
+in value 2, an input of its first block. A rare block keeps eight words across
+a call to `grow`, and the next block reads each of them three times. They all
+outlive their block, so only the weights decide. The counter keeps x19, and so
+does value 50 that it becomes, and words 20 and 22 go to the stack. If the
+inputs of the first block of a loop weighed as little as the other values of
+the loop, the counter would go to the stack and each turn would store and load
+it.
 
 ## Wrong allocators
 
