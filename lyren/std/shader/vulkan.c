@@ -52,7 +52,7 @@ static int variants(struct variant *plans, size_t words) {
 // original candidates still work with old bundles and unsplit rows.
 // module_words already walked and checked every instruction length.
 static int can_split(const struct variant *tree, uint32_t width) {
-  if (width < 32768) return 0;
+  if (width < 16384) return 0;
   const uint32_t *code = tree->code;
   uint32_t id = 0;
   for (size_t i = 5; i < tree->length / 4; i += code[i] >> 16) {

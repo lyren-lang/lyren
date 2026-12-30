@@ -196,7 +196,7 @@ intended shape, separately from first-call latency.
 
 ### Split wide rows
 
-From 32,768 words per row the host looks for a
+From 16,384 words per row the host looks for a
 [width specialization](../../../coda/spirv/teams.md#subgroup-sums-and-device-search)
 with a matching default. Below 65,536 words the compiler offers it only
 for up to four rows. With more rows the workgroups already run in parallel.
@@ -298,6 +298,29 @@ ten pairs of initial searches took medians of 8.12 and 11.32 ms. At
 these rates it takes about 24 more calls to recover the extra search.
 In a separate trial at 49,153 × 16, offering the extra candidate raised
 the cached median from 498.5 to 580 µs. The row limit excludes this case.
+
+For the 16,384 threshold, use the current host with a control compiler
+at `cd4a9b3ade`. Pair each width below with 1, 2, 3 and 4 rows. Reverse
+both lists and swap the files passed to `--tuned` for the second sweep.
+
+```text
+16384 16385 16401 18432 20479 20480 22221 24576 24577 26624 28672 30555 32767
+```
+
+With 32 alternating pairs per shape on M2 Max via MoltenVK, 50 of 52
+cached medians fell forward and 46 in reverse. At 24,576 × 3 the split
+won 31 pairs each way. Medians in µs went from 273 to 188.5 and from
+276 to 194.5. At 16,384 × 1 they went from 185 to 180 and from 200.5
+to 195.5. At 16,401 × 1 they rose from 287.5 to 314.5 forward and fell
+from 208 to 189 in reverse. SwiftShader skipped the split and 23 and 31
+medians fell. The standalone tree also changes because it shares the
+[width specialization](../../../coda/spirv/teams.md#subgroup-sums-and-device-search).
+
+Use `--search` below for the first call. At 24,576 × 3 the median
+of ten pairs on M2 Max rose from 6.47 to 9.64 ms. At the forward
+cached rates it takes about 38 more calls to recover that cost.
+At 16,384 × 1 it rose from 4.82 to 7.63 ms for a cached saving of
+only 5 µs per call.
 
 ### Measure the first search
 
