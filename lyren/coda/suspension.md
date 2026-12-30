@@ -207,7 +207,9 @@ A group that nothing awaits at once is a future: [futures.lyr](futures.lyr) writ
 and one with a name begins at its `await`. If a call makes a child, bind the
 children from left to right before building the group. Only polling waits
 for the await. A failed initializer drops the previous children in reverse
-order. An unused group still makes all its children. See `future_joined`,
+order. An unused group still makes all its children. A future that a child
+names moves into the group, which ends what it holds, as in `capture_grouped`
+of [the captures](../../tests/compiler/coda/next/capture_turns.txt). See `future_joined`,
 `future_partial_join` and `future_unpolled_join` in
 [the future programs](../../tests/compiler/coda/next/future_programs.txt).
 
