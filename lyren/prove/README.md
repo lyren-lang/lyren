@@ -143,10 +143,11 @@ end of the type, so it is not one more than `i` until a proof says that the sum 
   For `j ≤ n`, the corresponding test is `n < 2^32 - d`. At equality
   the sum can wrap. For subtraction, `j - 0` always fits. With a positive
   literal `d`, a guard `n ≤ j` suffices for `j - d` when `d ≤ n`, and
-  `n < j` suffices when `d - 1 ≤ n`. [The test](facts.lyr) checks up to
-  eight of the latest visible facts. The upper bound for the array
-  index still needs a proof.
-  A negated or out-of-scope guard cannot supply the bound. Other sums
+  `n < j` suffices when `d - 1 ≤ n`. A product of two unsigned words
+  fits if either is a literal zero or one. For a literal factor `d ≥ 2`,
+  the greatest allowed `j` must be at most `floor((2^32 - 1) / d)`.
+  [The test](facts.lyr) checks up to eight of the latest visible facts.
+  A negated or out-of-scope guard cannot supply the bound. Other cases
   still go through the ordinary search. The index itself still needs a
   proof at the access, just as for `b[j]`.
 - `x & y` is at most each operand, `x | y` is at least each one and at most their sum, and
