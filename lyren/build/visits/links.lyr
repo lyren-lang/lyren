@@ -3,16 +3,34 @@ let env.core.(
   array.(array),
   bool.(bool, decide_bool, false, true),
   effect.(state),
-  mem.(mut),
+  mem.(mut, ref),
   num.(u8, u32),
   text.(str),
 )
 let env.deps.driver.visits.(
-  add_directory, advance, buffer_size, check_path, graph_room, inherit, link_table,
-  invalid_walk, missing_field, name_node, order, ordered, outer_slash, path_status,
-  positions, read_row, result_table, save, spaced_field, split_label, state_table,
-  table_end, tag_table, traversal, valid_path, word, word_is,
+  add_directory, advance, after_line, buffer_size, check_path, graph_room, inherit,
+  invalid_walk, link_table, missing_field, name_node, order, ordered, outer_slash,
+  path_status, positions, read_request, read_row, request_line, result_table, save,
+  spaced_field, spaced_request, split_label, state_table, table_end, tag_table,
+  traversal, valid_path, word, word_is,
 )
+
+// The first request is mandatory. Only a leading ! extends the batch.
+// Find its end without validating profiles before the graph itself.
+let {pub} graph_start : ref (array u8 buffer_size) -> u32 :=
+  | b -> skip_requests graph_room b 1
+
+let skip_requests : u32 -> ref (array u8 buffer_size) -> u32 -> u32 :=
+  | fuel b i when 0 < fuel -> (
+    match after_line b i with
+      | next when next < graph_room ∧ i < next -> (
+        match b[next] with
+          | 33 -> skip_requests (fuel - 1) b next
+          | _  -> next
+      )
+      | _                                      -> 0
+  )
+  | _ _ _ -> 0
 
 // Index the graph before reading requests. Keep field offsets until
 // the S0 reporter has printed the complete offending name or path.
@@ -133,6 +151,60 @@ let add_profile : mut (array u8 buffer_size) -> u32 -> u32 -> indexing / state :
     save b table_end i;
     indexed 0
   )
+
+// Select profiles before resolving a single label. Request slots precede
+// the graph. Each holds the next request and its backend, or zero.
+let {pub} selection := (
+  | complete
+  | invalid_request
+  | request_space
+  | unknown_profile u32
+  | check_backend   (u32, u32, u32)
+)
+
+// A public writer can borrow only one buffer at the S0 boundary. Return
+// to the driver for the machine names only on first use of a backend.
+// The last offset names a duplicate to report after checking the backend.
+let {pub} profiles : mut (array u8 buffer_size) -> u32 -> u32 -> selection / state :=
+  | b i start -> choose start b i start
+
+let choose : u32 -> mut (array u8 buffer_size) -> u32 -> u32 -> selection / state :=
+  | _ _ i start when i = start -> complete
+  | fuel b i start when 0 < fuel ∧ 0 < i ∧ i < start ∧ start < graph_room -> (
+    match read_request b i with
+      | spaced_request -> request_space
+      | request_line (name, next) when i < next ∧ next ≤ start -> (
+        let slot := link_table + i * 8;
+        save b slot next;
+        match select_profile b (slot + 4) name next with
+          | complete -> choose (fuel - 1) b next start
+          | failure  -> failure
+      )
+      | _                                                      -> invalid_request
+  )
+  | _ _ _ _ -> invalid_request
+
+let select_profile :
+  mut (array u8 buffer_size) -> u32 -> u32 -> u32 -> selection / state :=
+  | b slot 0 _ -> (
+    save b slot 0;
+    complete
+  )
+  | b slot name next -> match named b 1 name with
+    | 0 -> unknown_profile name
+    | row when row < graph_room -> (
+      let mode := word b (graph_room + row * 4 + 8);
+      match mode < graph_room with
+        | false -> invalid_request
+        | true  -> (
+          save b slot mode;
+          match word b (link_table + row * 8 + 4) with
+            | 0 when 0 < b[tag_table + mode] -> complete
+            | 0 -> check_backend (mode, next, 0)
+            | _ -> check_backend (mode, next, name)
+        )
+    )
+    | _                         -> invalid_request
 
 // Return the first non-library edge, if any, for a deferred diagnostic.
 // A later missing target or a cycle in the first traversal takes priority.

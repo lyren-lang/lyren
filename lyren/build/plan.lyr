@@ -28,7 +28,7 @@ let main : u32 -> u32 :=
   | _ -> (
     let b     := alloc visits.buffer_size;
     let _     := ingest b 1;
-    let start := graph_start b (line (b, 1));
+    let start := links.graph_start b;
     let _     := indexed b (links.index_graph b start);
     let _     := read_profiles b start 1;
     let bad   := linked b (links.dependencies b start);
@@ -78,16 +78,6 @@ let ingest : bytes -> u32 -> u32 :=
       ingest b (i + 1)
     )
 
-let graph_start : bytes -> u32 -> u32 :=
-  | b i -> match get (b, i) with
-    | 33 -> graph_start b (line (b, i))
-    | _  -> i
-
-let line : (bytes, u32) -> u32 :=
-  | (b, i) -> match visits.after_line b i with
-    | 0    -> check false malformed
-    | next -> next
-
 let indexed : bytes -> links.indexing -> u32 :=
   | b result -> match result with
     | links.indexed end             -> end
@@ -102,75 +92,40 @@ let indexed : bytes -> links.indexing -> u32 :=
       | visits.reverse_slash -> no_path b start backslash
       | _                    -> check false malformed
 
-// Requests precede all graph rows and trie nodes. Their two link words
-// keep the next request and the selected mode, or zero for no profile.
+// Check the first backend before reporting a duplicate profile.
 let read_profiles : bytes -> u32 -> u32 -> u32 :=
-  | b start i -> match start - i with
-    | 0 -> 0
-    | _ -> (
-      let (name, next) := match visits.read_request b i with
-        | visits.request_line offsets -> offsets
-        | visits.spaced_request       -> (check false has_space, 0)
-        | visits.bad_request          -> (check false malformed, 0);
-      let mode := match name with
-        | 0 -> 0
-        | _ -> select_profile b name;
-      let _ := store b (link_slot  i) next;
-      let _ := store b (place_slot i) mode;
-      read_profiles b start next
+  | b start i -> match links.profiles b i start with
+    | links.complete          -> 0
+    | links.invalid_request   -> check false malformed
+    | links.request_space     -> check false has_space
+    | links.unknown_profile p -> no_profile b p
+    | links.check_backend (mode, next, duplicate) -> (
+      let _ := index_backend b mode;
+      match duplicate with
+        | 0 -> read_profiles b start next
+        | _ -> two_profiles b duplicate
     )
 
-// Only a requested profile needs to be unique. Report a bad first
-// backend before a duplicate, as in a scan in declaration order.
-let select_profile : bytes -> u32 -> u32 :=
-  | b name -> match links.named b 1 name with
-    | 0   -> no_profile b name
-    | row -> (
-      let mode := value b row;
-      let _    := index_backend b mode;
-      match load b (place_slot row) with
-        | 0 -> mode
-        | _ -> two_profiles b name
-    )
-
-// The next sibling of a node, or the next row in the chain of a row.
-let link_slot : u32 -> u32 :=
-  | row -> link_table + row * 8
-
-// The row that a node names, the library of a dependency, the last dependency of a
-// target and at the end its place in the plan.
-let {super} place_slot : u32 -> u32 :=
-  | row -> link_table + 4 + row * 8
-
-let {super} load : bytes -> u32 -> u32 :=
-  | b p -> get4 (b, p)
+// A backend starts inside a profile row, beyond the three owner words
+// at its head. No row starts here. Keep its selector and delimiter at
+// this offset for all requests that name the same profile.
+let index_backend : bytes -> u32 -> u32 :=
+  | b p -> (
+    let (code, end) := visits.backend b p
+      (target_name aarch64_macos) (target_name x64_linux);
+    match code with
+      | 0 -> no_backend b p
+      | _ -> (
+        let _ := put (b, tag_table + p, code);
+        store b (owner_table + p * 4) end
+      )
+  )
 
 let {super} store : bytes -> u32 -> u32 -> u32 :=
   | b p n -> (
     let _ := put4 (b, p, n);
     n
   )
-
-// Read the value of an indexed row that has a name and a value.
-let {super} value : bytes -> u32 -> u32 :=
-  | b p -> load b (owner_table + p * 4 + 8)
-
-// A backend starts inside a profile row, beyond the three owner words
-// at its head. No row starts here. Keep its selector and delimiter at
-// this offset for all requests that name the same profile.
-let index_backend : bytes -> u32 -> u32 :=
-  | b p -> match get (b, tag_table + p) with
-    | 0 -> (
-      let (code, end) := visits.backend b p
-        (target_name aarch64_macos) (target_name x64_linux);
-      match code with
-        | 0 -> no_backend b p
-        | _ -> (
-          let _ := put (b, tag_table + p, code);
-          store b (owner_table + p * 4) end
-        )
-    )
-    | _ -> 0
 
 let linked : bytes -> links.outcome -> u32 :=
   | b result -> match result with
@@ -213,6 +168,13 @@ let plan_rows : bytes -> u32 -> u32 -> u32 :=
       let _    := write 10;
       plan_rows b (i + 1) n
     )
+
+// Read the value of an indexed row that has a name and a value.
+let {super} value : bytes -> u32 -> u32 :=
+  | b p -> load b (owner_table + p * 4 + 8)
+
+let {super} load : bytes -> u32 -> u32 :=
+  | b p -> get4 (b, p)
 
 // Unit i of the plan.
 let {super} planned : bytes -> u32 -> u32 :=
@@ -273,11 +235,16 @@ let answers : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       answers b start next 0 count
     )
 
+// The row that a node names, the library of a dependency, the last dependency of a
+// target and at the end its place in the plan.
+let {super} place_slot : u32 -> u32 :=
+  | row -> link_table + 4 + row * 8
+
 // Eight bytes per row. Targets store their first and last depends row. Each of
 // those stores its successor and the row of its library. Append in input order,
 // including forward references.
 let {super} fields : (bytes, u32) -> u32 :=
-  | (b, i) -> load b (link_slot i)
+  | (b, i) -> load b (link_table + i * 8)
 
 let {super} owner : (bytes, u32) -> u32 :=
   | (b, p) -> load b (owner_table + p * 4)
