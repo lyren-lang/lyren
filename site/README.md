@@ -60,7 +60,7 @@ sessions, and assertions:
 - [Frame checks](tests/sql_wire.lyr): native and Wasm output match byte for byte; native
   exit 1 pairs with a Wasm trap, discarding partial output (including prior descriptors).
 - [SQLite sessions](tests/sqlite.lyr): one in-memory DB per scenario; only trusted plans
-  from [the S0 demo](tests/sql_demo.lyr) (S0 version of [std/sql](../lyren/std/sql/README.md),
+  from [the S0 demo](tests/sql_demo.lyr) (S0 version of [std/sqlite](../lyren/std/sqlite/README.md),
   kept because only S0 builds to Wasm) reach SQLite. [Project operations](tests/sql_projects.lyr)
   bind indexed values separately; hex transport preserves NUL and newlines both ways.
 - [Migration checks](tests/sql_history.lyr): compare ordered DDL prefix and latest schema

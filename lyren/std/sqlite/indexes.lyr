@@ -1,0 +1,166 @@
+// A secondary index stores row positions in key order. Build its replacement
+// while the old rows and positions are still intact, including on failure.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u32),
+  text.(str, string),
+)
+let env.std.(
+  cmp.(equal, less, ordering),
+  sqlite.(value),
+  sqlite.parser.(finish, identifier, need, prepared),
+  sqlite.predicate.(accepts, cell, column_number, compare, eq, ge, term),
+  sqlite.store.(
+    absent, answer, changed, database, duplicate, empty, find, index, no_table, problem,
+    push, table
+  ),
+  text.ascii, vec,
+)
+
+let {package} create_index :
+  mut prepared -> mut database ->
+    answer / alloc, fail oom, fail problem, state, diverge :=
+  | q db ->
+    let name := identifier q
+    free name db
+    need "on" q
+    let source := identifier q
+    match find (string.view source) db.tables 0 with
+      | i when i < vec.len db.tables -> define name q db.tables[i]
+      | _                            -> fail no_table
+
+let {package} free : ref string -> ref database -> () / fail problem, diverge :=
+  | name db -> available 0 (string.view name) db.tables
+
+let available : u32 -> str -> ref (vec table) -> () / fail problem, diverge :=
+  | i name ts when i < vec.len ts ->
+    distinct name (string.view ts[i].name)
+    check 0 name ts[i].indexes
+    available (i + 1) name ts
+  | _ _ _ -> ()
+
+let check : u32 -> str -> ref (vec index) -> () / fail problem, diverge :=
+  | i name xs when i < vec.len xs ->
+    distinct name (string.view xs[i].name)
+    check (i + 1) name xs
+  | _ _ _ -> ()
+
+let distinct : str -> str -> () / fail problem :=
+  | a b when ascii.same a b -> fail duplicate
+  | _ _ -> ()
+
+let define :
+  string -> mut prepared -> mut table ->
+    answer / alloc, fail oom, fail problem, state, diverge :=
+  | name q t ->
+    need "(" q
+    let k := column_number t q
+    need ")" q
+    finish q
+    let ix := build name k t.rows
+    push ix t.indexes
+    changed 0
+
+let {package} replace :
+  vec (vec value) -> mut table -> () / alloc, fail oom, state, diverge :=
+  | rows t ->
+    let indexes := mut (empty ())
+    rebuild 0 t.indexes rows indexes
+    t.indexes := indexes
+    t.rows := rows
+    ()
+
+let rebuild :
+  u32 -> ref (vec index) -> ref (vec (vec value)) -> mut (vec index) ->
+    () / alloc, fail oom, state, diverge :=
+  | i xs rows out when i < vec.len xs ->
+    push (build "${xs[i].name}" xs[i].key rows) out
+    rebuild (i + 1) xs rows out
+  | _ _ _ _ -> ()
+
+let build :
+  string -> u32 -> ref (vec (vec value)) -> index / alloc, fail oom, state, diverge :=
+  | name k rows ->
+    let ids := mut (empty ())
+    enumerate 0 (vec.len rows) ids
+    vec.sort (| a b -> by k rows (a + 0) (b + 0)) ids
+    index (name := name, key := k, ids := ids)
+
+let enumerate : u32 -> u32 -> mut (vec u32) -> () / alloc, fail oom, state, diverge :=
+  | i n ids when i < n ->
+    push i ids
+    enumerate (i + 1) n ids
+  | _ _ _ -> ()
+
+let {package} by : u32 -> ref (vec (vec value)) -> u32 -> u32 -> ordering :=
+  | k rows i j when i < vec.len rows ∧ j < vec.len rows ->
+    compare (cell k rows[i]) (cell k rows[j])
+  | _ _ _ _ -> equal
+
+let {package} ordered :
+  u32 -> bool -> ref (vec term) -> ref table -> mut (vec u32) ->
+    bool / alloc, fail oom, state, diverge :=
+  | _ true _ _ _              -> false
+  | k _ _ _ _ when k = absent -> false
+  | k _ tests t out           -> choose 0 k tests t out
+
+let choose :
+  u32 -> u32 -> ref (vec term) -> ref table -> mut (vec u32) ->
+    bool / alloc, fail oom, state, diverge :=
+  | i k tests t out when i < vec.len t.indexes ∧ (k = t.indexes[i].key) ->
+    let start := seek tests t.indexes[i] t
+    scan start t.indexes[i].ids tests t out
+    true
+  | i k tests t out when i < vec.len t.indexes -> choose (i + 1) k tests t out
+  | _ _ _ _ _ -> false
+
+let seek : ref (vec term) -> ref index -> ref table -> u32 / diverge :=
+  | tests ix t when 0 < vec.len tests ∧ (tests[0].first = ix.key) -> (
+    match tests[0].op with
+      | ge -> lower 0 (vec.len ix.ids) (cell 0 tests[0].args) ix t
+      | eq -> lower 0 (vec.len ix.ids) (cell 0 tests[0].args) ix t
+      | _  -> 0
+  )
+  | _ _ _ -> 0
+
+let lower : u32 -> u32 -> ref value -> ref index -> ref table -> u32 / diverge :=
+  | lo hi x ix t when lo < hi -> (
+    match lo + ((hi - lo) >> 1) with
+      | i when i < vec.len ix.ids -> (
+        match before ix.ids[i] ix.key x t with
+          | true  -> lower (i + 1) hi x ix t
+          | false -> lower lo i x ix t
+      )
+      | _                         -> lo
+  )
+  | lo _ _ _ _ -> lo
+
+let before : u32 -> u32 -> ref value -> ref table -> bool :=
+  | i k x t when i < vec.len t.rows -> (
+    match compare (cell k t.rows[i]) x with
+      | less -> true
+      | _    -> false
+  )
+  | _ _ _ _ -> false
+
+let scan :
+  u32 -> ref (vec u32) -> ref (vec term) -> ref table -> mut (vec u32) ->
+    () / alloc, fail oom, state, diverge :=
+  | j ids tests t out when j < vec.len ids ->
+    collect ids[j] tests t out
+    scan (j + 1) ids tests t out
+  | _ _ _ _ _ -> ()
+
+let collect :
+  u32 -> ref (vec term) -> ref table -> mut (vec u32) ->
+    () / alloc, fail oom, state, diverge :=
+  | i tests t out when i < vec.len t.rows -> (
+    match accepts 0 tests t.rows[i] with
+      | true  -> push i out
+      | false -> ()
+  )
+  | _ _ _ _ -> ()

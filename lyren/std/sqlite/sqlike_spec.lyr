@@ -1,0 +1,140 @@
+// SQLike's compatibility cases at the statement boundary. See LICENSE.sqlike.txt.
+let env.core.(
+  array.(vec),
+  bool.(false, true),
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(f64, i64, u32),
+  text.(str, string),
+)
+let env.std.(
+  num.f64, sqlite,
+  sqlite.(flag, integer, null, real, statement, value, words),
+  sqlite.sqlike.(automatic_id, explicit_id, many, pair, point, range, scalar, update),
+  testing.(expect, it, missed, suite),
+)
+
+let main :=
+  | () -> with suite
+    with it "keeps integer limits, real values and text distinct in a typed insert"
+      let first := typed 1 9223372036854775807 1.25 "日本語😀\u{0}"
+      let last  := typed 2 (-9223372036854775808) (-0.25) ""
+      check first "INSERT INTO typed VALUES(?,?,?,?)" 4
+      check last  "INSERT INTO typed VALUES(?,?,?,?)" 4
+      expect (at 0 first) "integer 1"
+      expect (at 1 first) "integer 9223372036854775807"
+      expect (at 2 first) "real 1.25"
+      expect (at 3 first) "text 日本語😀\u{0}"
+      expect (at 0 last)  "integer 2"
+      expect (at 1 last)  "integer -9223372036854775808"
+      expect (at 2 last)  "real -0.25"
+      expect (at 3 last)  "text "
+    with it "keeps unicode-sort in insertion order before SQLite sorts the rows"
+      let s :=
+        sqlite.of "INSERT INTO words VALUES(${"😀"}),(${"\u{e000}"}),(${"a"}),(${"A"})"
+      check s "INSERT INTO words VALUES(?),(?),(?),(?)" 4
+      expect (at 0 s) "text 😀"
+      expect (at 1 s) "text \u{e000}"
+      expect (at 2 s) "text a"
+      expect (at 3 s) "text A"
+    with it "keeps the four occurrences of a binding across a statement extension"
+      repeated "a\u{0}b"
+      repeated " 1e2x"
+      repeated "1"
+    with it "leaves question marks in quotes and comments out of the bindings"
+      let id := i64 1
+      let s  :=
+        sqlite.of "SELECT '?',\"?\",[?],${id},${id},${f64 1} /* ? returning */ -- ?\n"
+      check s "SELECT '?',\"?\",[?],?,?,? /* ? returning */ -- ?\n" 3
+      expect (at 0 s) "integer 1"
+      expect (at 1 s) "integer 1"
+      expect (at 2 s) "real 1"
+    with it "leaves affinity and null conversion to the database"
+      let s := sqlite.of "SELECT ${null},${false},${true},${i64 1},${"0001"}"
+      check s "SELECT ?,?,?,?,?" 5
+      expect (at 0 s) "null"
+      expect (at 1 s) "flag false"
+      expect (at 2 s) "flag true"
+      expect (at 3 s) "integer 1"
+      expect (at 4 s) "text 0001"
+    with it "uses the same point statement for a hit and a miss"
+      let hit  := point 50
+      let miss := point 101
+      check hit  "SELECT id,n,title FROM t WHERE id=?" 1
+      check miss "SELECT id,n,title FROM t WHERE id=?" 1
+      expect (at 0 hit)  "integer 50"
+      expect (at 0 miss) "integer 101"
+    with it "binds the lower bound before the upper bound and the change before its key"
+      let span   := range 150
+      let change := update (-7) 50
+      check span "SELECT id,n,title FROM t WHERE n>=? AND n<? ORDER BY n" 2
+      check change "UPDATE t SET n=? WHERE id=?" 2
+      expect (at 0 span)   "integer 150"
+      expect (at 1 span)   "integer 180"
+      expect (at 0 change) "integer -7"
+      expect (at 1 change) "integer 50"
+    with it "expands scalar and row IN lists in order without a trailing comma"
+      let numbers := many scalar 0  3
+      let rows    := many pair   15 2
+      check numbers "SELECT count(*) FROM t WHERE n IN (?,?,?)" 3
+      check rows "SELECT count(*) FROM t WHERE (n,s) IN ((?,?),(?,?))" 4
+      expect (at 0 numbers) "integer 0"
+      expect (at 1 numbers) "integer 1"
+      expect (at 2 numbers) "integer 2"
+      expect (at 0 rows)    "integer 15"
+      expect (at 1 rows)    "text V15"
+      expect (at 2 rows)    "integer 16"
+      expect (at 3 rows)    "text V0"
+    with it "writes explicit and automatic keys for a batch after the first"
+      let keys := many explicit_id  100 2
+      let auto := many automatic_id 100 2
+      check keys "INSERT INTO t(id,n) VALUES(?,?),(?,?)" 4
+      check auto "INSERT INTO t(n) VALUES(?),(?)" 2
+      expect (at 0 keys) "integer 101"
+      expect (at 1 keys) "integer 100"
+      expect (at 2 keys) "integer 102"
+      expect (at 3 keys) "integer 101"
+      expect (at 0 auto) "integer 100"
+      expect (at 1 auto) "integer 101"
+    with it "keeps the last binding at each benchmark width"
+      ends (many scalar       0 16)  16  "integer 15"
+      ends (many scalar       0 256) 256 "integer 255"
+      ends (many pair         0 16)  32  "text V15"
+      ends (many pair         0 64)  128 "text V15"
+      ends (many explicit_id  0 100) 200 "integer 99"
+      ends (many automatic_id 0 100) 100 "integer 99"
+
+let typed : i64 -> i64 -> f64 -> str -> statement / alloc, fail oom :=
+  | id n r t -> sqlite.of "INSERT INTO typed VALUES(${id},${n},${r},${t})"
+
+let repeated : str -> () / alloc, fail oom, missed :=
+  | v ->
+    let first := sqlite.of "SELECT typeof(${v}),${v}"
+    let s     := sqlite.then ",${v}+0,CAST(${v} AS TEXT)" first
+    check s "SELECT typeof(?),?,?+0,CAST(? AS TEXT)" 4
+    expect (at 0 s) "text ${v}"
+    expect (at 1 s) "text ${v}"
+    expect (at 2 s) "text ${v}"
+    expect (at 3 s) "text ${v}"
+
+let check : ref statement -> str -> u32 -> () / missed :=
+  | s text count ->
+    expect "${s.text}" "${text}"
+    expect "${vec.len s.values}" "${count}"
+
+let ends : statement -> u32 -> str -> () / alloc, fail oom, missed :=
+  | s count last ->
+    expect "${vec.len s.values}" "${count}"
+    expect (at (count - 1) s) "${last}"
+
+let at : u32 -> ref statement -> string / alloc, fail oom :=
+  | i s when i < vec.len s.values -> shown s.values[i]
+  | _ _ -> "missing"
+
+let shown : ref value -> string / alloc, fail oom :=
+  | null      -> "null"
+  | flag b    -> "flag ${b}"
+  | integer n -> "integer ${n}"
+  | real x    -> "real ${f64.shown x}"
+  | words t   -> "text ${t}"

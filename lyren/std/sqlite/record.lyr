@@ -1,0 +1,134 @@
+// SQLite format 3 records and leaf cells, from SQLike's sqlite_writer.mbt.
+// The INTEGER PRIMARY KEY is in the cell key. Its slot in the record is NULL.
+let env.core.(
+  arith.(bits, ieee),
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(i64, u8, u32, u64),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(
+  sqlite.(integer, null, real, value, words),
+  sqlite.store.(empty, problem, push, unsupported),
+)
+
+let {package} leaf :
+  bool -> i64 -> u32 -> ref (vec value) ->
+    vec u8 / alloc, fail oom, fail problem, state, diverge :=
+  | indexed id key row ->
+    let header := mut (empty ())
+    let body   := mut (empty ())
+    fields 0 key row header body
+    let size := header_size (vec.len header)
+    limit indexed (size + vec.len body)
+    let out := mut (empty ())
+    varint (u64 size + u64 (vec.len body)) out
+    match indexed with
+      | true  -> ()
+      | false -> varint (unsigned id) out
+    varint (u64 size) out
+    append header out
+    append body   out
+    out
+
+// The single-leaf writer has no overflow pages. The index limit is
+// floor((4096 - 12) * 64 / 255) - 23, the table limit is 4096 - 35.
+let limit : bool -> u32 -> () / fail problem :=
+  | true n when n ≤ 1002  -> ()
+  | false n when n ≤ 4061 -> ()
+  | _ _ -> fail unsupported
+
+let header_size : u32 -> u32 / fail problem :=
+  | n when n < 127  -> n + 1
+  | n when n ≤ 4060 -> n + 2
+  | _               -> fail unsupported
+
+let fields :
+  u32 -> u32 -> ref (vec value) -> mut (vec u8) -> mut (vec u8) ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | i key row header body when i < vec.len row -> (
+    let serial := match i with
+      | k when k = key -> 0
+      | _              -> encode row[i] body;
+    varint serial header;
+    limit false (vec.len body);
+    fields (i + 1) key row header body
+  )
+  | _ _ _ _ _ -> ()
+
+let encode :
+  ref value -> mut (vec u8) -> u64 / alloc, fail oom, fail problem, state, diverge :=
+  | null _        -> 0
+  | (integer 0) _ -> 8
+  | (integer 1) _ -> 9
+  | (integer n) body -> (
+    let width := bytes_needed n;
+    big width (unsigned n) body;
+    match width with
+      | 8 -> 6
+      | 6 -> 5
+      | _ -> u64 width
+  )
+  | (real x) body when ieee.equal x x ->
+    big 8 (bits.u64 x) body
+    7
+  | (words s) body ->
+    let text := string.view s
+    limit false (str.len text)
+    text_bytes text body
+    13 + 2 * u64 (str.len text)
+  | _ _ -> fail unsupported
+
+let bytes_needed : i64 -> u32 :=
+  | n when -128        ≤ n ∧ n ≤ 127        -> 1
+  | n when -32768      ≤ n ∧ n ≤ 32767      -> 2
+  | n when -8388608    ≤ n ∧ n ≤ 8388607    -> 3
+  | n when -2147483648 ≤ n ∧ n ≤ 2147483647 -> 4
+  | n when -140737488355328 ≤ n ∧ n ≤ 140737488355327 -> 6
+  | _                                                 -> 8
+
+let unsigned : i64 -> u64 :=
+  | n when 0 ≤ n -> u64 n
+  | n            -> u64 (n & 9223372036854775807) + 9223372036854775808
+
+let big : u32 -> u64 -> mut (vec u8) -> () / alloc, fail oom, state, diverge :=
+  | 0 _ _   -> ()
+  | n x out ->
+    big (n - 1) (x >> 8) out
+    push (u8 (x & 255)) out
+
+let {package} text_bytes : str -> mut (vec u8) -> () / alloc, fail oom, state :=
+  | s out -> match vec.append (str.bytes s) out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let append : ref (vec u8) -> mut (vec u8) -> () / alloc, fail oom, state :=
+  | src out -> match vec.append (vec.view src) out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+// Only the ninth byte carries eight bits. The preceding groups carry seven
+// bits each, most significant first, with bit seven set on every continuation.
+let varint : u64 -> mut (vec u8) -> () / alloc, fail oom, state, diverge :=
+  | x out when 0x100000000000000 ≤ x ->
+    groups 8 (x >> 8) out
+    push (u8 (x & 255)) out
+  | x out ->
+    prefix (x >> 7) out
+    push (u8 (x & 127)) out
+
+let groups : u32 -> u64 -> mut (vec u8) -> () / alloc, fail oom, state, diverge :=
+  | 0 _ _   -> ()
+  | n x out ->
+    groups (n - 1) (x >> 7) out
+    push (u8 ((x & 127) | 128)) out
+
+let prefix : u64 -> mut (vec u8) -> () / alloc, fail oom, state, diverge :=
+  | 0 _   -> ()
+  | x out ->
+    prefix (x >> 7) out
+    push (u8 ((x & 127) | 128)) out

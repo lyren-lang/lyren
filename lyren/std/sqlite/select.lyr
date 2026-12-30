@@ -1,0 +1,323 @@
+// Resolve a projection and its predicates before scanning any rows. SQLike's
+// point, range and aggregate workloads all share this path.
+let env.core.(
+  arith.(checked),
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(i64, u32),
+  option.(none, some),
+  text.(string),
+)
+let env.std.(
+  sqlite.(integer, null, value, words),
+  sqlite.indexes.(by, ordered),
+  sqlite.parser.(
+    at_word, atom, constant, finish, has, identifier, need, prepared, take
+  ),
+  sqlite.predicate.(accepts, cell, column_number, conditions, eq, term),
+  sqlite.store.(
+    absent, answer, database, duplicate_value, empty, find, mismatch, no_table,
+    overflow, problem, push, table, unsupported
+  ),
+  sqlite.write.(lower),
+  text.ascii, vec,
+)
+
+let expression := (
+  | field u32
+  | fixed value
+  | total u32
+  | count u32
+)
+
+let plan := (
+  columns : vec expression,
+  tests   : vec term,
+  order   : u32,
+  reverse : bool,
+  limit   : u32
+)
+
+let {package} select :
+  ref (vec value) -> mut prepared -> ref database ->
+    answer / alloc, fail oom, fail problem, state, diverge :=
+  | args q db ->
+    let start := q.at
+    let from  := locate start q
+    match from with
+      | i when i < vec.len q.tokens ->
+        q.at := i + 1
+        let name := identifier q
+        q.at := start
+        read (find (string.view name) db.tables 0) args q db
+      | _ ->
+        let rows := mut (empty ())
+        push (empty ()) rows
+        let t := table (
+          name    := "",
+          columns := empty (),
+          key     := absent,
+          indexes := empty (),
+          rows    := rows
+        )
+        query false args q t
+
+let locate : u32 -> ref prepared -> u32 / diverge :=
+  | i q when at_word "from" i q   -> i
+  | i q when i < vec.len q.tokens -> locate (i + 1) q
+  | _ _ -> absent
+
+let read :
+  u32 -> ref (vec value) -> mut prepared -> ref database ->
+    answer / alloc, fail oom, fail problem, state, diverge :=
+  | i args q db when i < vec.len db.tables -> query true args q db.tables[i]
+  | _ _ _ _ -> fail no_table
+
+let query :
+  bool -> ref (vec value) -> mut prepared -> ref table ->
+    answer / alloc, fail oom, fail problem, state, diverge :=
+  | from args q t ->
+    let cols := mut (empty ())
+    columns t args q cols
+    match from with
+      | true  ->
+        need "from" q
+        let _ := identifier q
+        ()
+      | false -> ()
+    let tests := conditions t args q
+    let (order, reverse) := ordering_by t q
+    let limit := match take "limit" q with
+      | true  -> maximum (atom args q)
+      | false -> absent
+    finish q
+    let p := plan (
+      columns := cols,
+      tests   := tests,
+      order   := order,
+      reverse := reverse,
+      limit   := limit
+    )
+    materialize p t
+
+let columns :
+  ref table -> ref (vec value) -> mut prepared -> mut (vec expression) ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | t args q cols ->
+    match take "*" q with
+      | true  -> star 0 (vec.len t.columns) cols
+      | false ->
+        push (item t args q) cols
+        alias q
+    match take "," q with
+      | true  -> columns t args q cols
+      | false -> ()
+
+let star :
+  u32 -> u32 -> mut (vec expression) ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | _ 0 _ -> fail no_table
+  | i n cols when i < n ->
+    push (field i) cols
+    star (i + 1) n cols
+  | _ _ _ -> ()
+
+let item :
+  ref table -> ref (vec value) -> mut prepared ->
+    expression / fail problem, state, diverge :=
+  | t _ q when has "count" q ∧ at_word "(" (q.at + 1) q ->
+    need "count" q
+    need "("     q
+    let k := match take "*" q with
+      | true  -> absent
+      | false -> column_number t q
+    need ")" q
+    count k
+  | t _ q when has "sum" q ∧ at_word "(" (q.at + 1) q   ->
+    need "sum" q
+    need "("   q
+    let k := column_number t q
+    need ")" q
+    total k
+  | _ args q when has "upper" q ∧ at_word "(" (q.at + 1) q ->
+    need "upper" q
+    need "("     q
+    let x := upper (atom args q)
+    need ")" q
+    fixed x
+  | _ args q when constant q -> (
+    let x := atom args q;
+    match take "+" q with
+      | true  -> fixed (add x (atom args q))
+      | false -> fixed x
+  )
+  | t _ q -> field (column_number t q)
+
+let upper : value -> value / fail problem :=
+  | words s -> words (ascii.upper (string.view s))
+  | null    -> null
+  | _       -> fail mismatch
+
+let add : value -> value -> value / fail problem :=
+  | null _ -> null
+  | _ null -> null
+  | (integer x) (integer y) -> integer (plus x y)
+  | _ _ -> fail mismatch
+
+let plus : i64 -> i64 -> i64 / fail problem :=
+  | a b -> match checked.add a b with
+    | some n -> n
+    | none   -> fail overflow
+
+let alias : mut prepared -> () / fail problem, state :=
+  | q when has "as" q ->
+    need "as" q
+    let _ := identifier q
+    ()
+  | _                 -> ()
+
+let ordering_by :
+  ref table -> mut prepared -> (u32, bool) / fail problem, state, diverge :=
+  | t q when has "order" q -> (
+    need "order" q;
+    need "by"    q;
+    let k := column_number t q;
+    match take "collate" q with
+      | true  -> need "binary" q
+      | false -> ();
+    match take "desc" q with
+      | true  -> (k, true)
+      | false -> (
+        let _ := take "asc" q;
+        (k, false)
+      )
+  )
+  | _ _ -> (absent, false)
+
+let maximum : value -> u32 / fail problem :=
+  | integer n when 0 ≤ n ∧ n < 4294967295 -> u32 n
+  | integer _ -> absent
+  | _         -> fail mismatch
+
+let materialize :
+  ref plan -> ref table -> answer / alloc, fail oom, fail problem, state, diverge :=
+  | p t ->
+    let ids := mut (empty ())
+    match ordered p.order p.reverse p.tests t ids with
+      | true  -> ()
+      | false ->
+        let (start, end) := bounds p.tests t
+        gather start end p.tests t ids
+        arrange p t ids
+    let rows := mut (empty ())
+    match aggregate 0 false false p.columns with
+      | true when 0 < p.limit ->
+        let row := mut (empty ())
+        summarize 0 p.columns ids t row
+        push row rows
+      | true  -> ()
+      | false -> emit 0 p ids t rows
+    answer (changes := 0, width := vec.len p.columns, rows := rows)
+
+let bounds : ref (vec term) -> ref table -> (u32, u32) / diverge :=
+  | tests t when 0 < vec.len tests ∧ (tests[0].first = t.key) -> (
+    match tests[0].op with
+      | eq ->
+        let k := lower t.key (cell 0 tests[0].args) 0 (vec.len t.rows) t.rows
+        (k, k + 1)
+      | _  -> (0, vec.len t.rows)
+  )
+  | _ t -> (0, vec.len t.rows)
+
+let gather :
+  u32 -> u32 -> ref (vec term) -> ref table -> mut (vec u32) ->
+    () / alloc, fail oom, state, diverge :=
+  | i end tests t ids when i < end ∧ i < vec.len t.rows -> (
+    match accepts 0 tests t.rows[i] with
+      | true  -> push i ids
+      | false -> ();
+    gather (i + 1) end tests t ids
+  )
+  | _ _ _ _ _ -> ()
+
+let arrange : ref plan -> ref table -> mut (vec u32) -> () / state, diverge :=
+  | p _ _ when p.order = absent -> ()
+  | p t ids when p.reverse -> vec.sort (| a b -> by p.order t.rows (b + 0) (a + 0)) ids
+  | p t _ when p.order = t.key -> ()
+  | p t ids -> vec.sort (| a b -> by p.order t.rows (a + 0) (b + 0)) ids
+
+let aggregate :
+  u32 -> bool -> bool -> ref (vec expression) -> bool / fail problem, diverge :=
+  | _ true true _ -> fail unsupported
+  | i group scalar cols when i < vec.len cols -> (
+    match cols[i] with
+      | field _ -> aggregate (i + 1) group true   cols
+      | fixed _ -> aggregate (i + 1) group true   cols
+      | _       -> aggregate (i + 1) true  scalar cols
+  )
+  | _ group _ _ -> group
+
+let emit :
+  u32 -> ref plan -> ref (vec u32) -> ref table -> mut (vec (vec value)) ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | i p ids t rows when i < p.limit ∧ i < vec.len ids ->
+    let row := mut (empty ())
+    project ids[i] p.columns t row
+    push row rows
+    emit (i + 1) p ids t rows
+  | _ _ _ _ _ -> ()
+
+let project :
+  u32 -> ref (vec expression) -> ref table -> mut (vec value) ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | i cols t row when i < vec.len t.rows -> fill 0 cols t.rows[i] row
+  | _ _ _ _ -> fail mismatch
+
+let fill :
+  u32 -> ref (vec expression) -> ref (vec value) -> mut (vec value) ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | i cols source row when i < vec.len cols -> (
+    let v := evaluate cols[i] source;
+    push v row;
+    fill (i + 1) cols source row
+  )
+  | _ _ _ _ -> ()
+
+let evaluate : ref expression -> ref (vec value) -> value / fail problem :=
+  | (field k) source -> cell k source
+  | (fixed x) _      -> duplicate_value x
+  | _ _              -> fail mismatch
+
+let summarize :
+  u32 -> ref (vec expression) -> ref (vec u32) -> ref table -> mut (vec value) ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | i cols ids t row when i < vec.len cols -> (
+    let v := match cols[i] with
+      | count k when k = absent -> integer (i64 (vec.len ids))
+      | count k                 -> accumulate 0 k false 0 false ids t
+      | total k                 -> accumulate 0 k true  0 false ids t
+      | _                       -> fail mismatch;
+    push v row;
+    summarize (i + 1) cols ids t row
+  )
+  | _ _ _ _ _ -> ()
+
+let accumulate :
+  u32 -> u32 -> bool -> i64 -> bool -> ref (vec u32) -> ref table ->
+    value / fail problem, diverge :=
+  | i k sum n seen ids t when i < vec.len ids -> (
+    match get ids[i] k t with
+      | null        -> accumulate (i + 1) k sum n seen ids t
+      | _ when ¬sum -> accumulate (i + 1) k sum (n + 1) true ids t
+      | integer x   -> accumulate (i + 1) k sum (plus n x) true ids t
+      | _           -> fail mismatch
+  )
+  | _ _ true _ false _ _ -> null
+  | _ _ _ n _ _ _        -> integer n
+
+let get : u32 -> u32 -> ref table -> value :=
+  | i k t when i < vec.len t.rows -> cell k t.rows[i]
+  | _ _ _ -> null

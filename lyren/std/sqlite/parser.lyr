@@ -1,0 +1,301 @@
+// SQLike parser.mbt and sql_prepared.mbt. Keep token positions and parameter
+// numbers in the prepared statement. Neither bound values nor rows live here.
+let env.core.(
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(i64, u32),
+  option.(none, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(
+  num.f64, num.i64,
+  sqlite.(integer, null, real, value, words),
+  sqlite.store.(
+    bindings, duplicate_value, empty, problem, push, syntax, unsupported, overflow
+  ),
+  text.ascii,
+)
+
+let {pub} kind := (
+  | plain
+  | quoted
+  | literal
+  | numeric
+  | parameter
+  | symbol
+)
+
+let {pub} token := (
+  spelling : string,
+  form     : kind,
+  start    : u32,
+  number   : u32
+)
+
+let {pub} prepared := (
+  tokens     : vec token,
+  parameters : u32,
+  at         : u32,
+  end        : u32
+)
+
+let {pub} prepare : str -> prepared / alloc, fail oom, fail problem, state, diverge :=
+  | source when str.len source ≤ 1048576 ->
+    let q := mut (
+      prepared (tokens := empty (), parameters := 0, at := 0, end := str.len source)
+    )
+    scan 0 source q
+    q
+  | _                                    -> fail unsupported
+
+let scan :
+  u32 -> str -> mut prepared -> () / alloc, fail oom, fail problem, state, diverge :=
+  | i s q when i < str.len s -> (
+    let c    := byte i s;
+    let j    := i + 1;
+    let stop := match c with
+      | 0 -> fail (syntax i)
+      | _ when (c = 32) ∨ c - 9 < 5 -> j
+      | 45 when byte j s = 45       -> line (j + 1) s
+      | 47 when byte j s = 42       -> comment (j + 1) s
+      | 39 -> quote j i 39 literal "" s q
+      | 34 -> quote j i 34 quoted  "" s q
+      | 96 -> quote j i 96 quoted  "" s q
+      | 91 -> quote j i 93 quoted  "" s q
+      | 63 -> (
+        let end := digits j s;
+        let n   := parameter_number j end s q.parameters;
+        match q.parameters < n with
+          | true  -> (
+            q.parameters := n;
+            ()
+          )
+          | false -> ();
+        save i end parameter "?" n q
+      )
+      | _ when c - 48 < 10 -> (
+        let end := number_end (digits j s) s;
+        save i end numeric "${part i end s}" 0 q
+      )
+      | _ when letter c    -> (
+        let end := name_end j s;
+        save i end plain (ascii.lower (part i end s)) 0 q
+      )
+      | _ -> (
+        let end := operator_end c j (byte j s);
+        save i end symbol "${part i end s}" 0 q
+      );
+    scan stop s q
+  )
+  | _ _ _ -> ()
+
+let byte : u32 -> str -> u32 :=
+  | i s -> match str.get i s with
+    | some x -> u32 x
+    | none   -> 256
+
+let part : u32 -> u32 -> str -> str / fail problem :=
+  | i j s -> match str.slice i j s with
+    | ok t  -> t
+    | err _ -> fail (syntax i)
+
+let line : u32 -> str -> u32 / fail problem, diverge :=
+  | i s when i < str.len s -> (
+    match byte i s with
+      | 0  -> fail (syntax i)
+      | 10 -> i + 1
+      | _  -> line (i + 1) s
+  )
+  | i _ -> i
+
+let comment : u32 -> str -> u32 / fail problem, diverge :=
+  | i s -> match byte i s with
+    | 42 when byte (i + 1) s = 47 -> i + 2
+    | 256 -> fail (syntax i)
+    | 0   -> fail (syntax i)
+    | _   -> comment (i + 1) s
+
+let quote :
+  u32 -> u32 -> u32 -> kind -> string -> str -> mut prepared ->
+    u32 / alloc, fail oom, fail problem, state, diverge :=
+  | i start delimiter form prefix s q ->
+    let end  := delimiter_at i delimiter s
+    let text := "${prefix}${part i end s}"
+    let next := end + 1
+    match byte next s with
+      | c when (c = delimiter) ∧ (c < 93 ∨ 93 < c) ->
+        quote (next + 1) start delimiter form "${text}${part end next s}" s q
+      | _                                          -> save start next form text 0 q
+
+let delimiter_at : u32 -> u32 -> str -> u32 / fail problem, diverge :=
+  | i d s -> match byte i s with
+    | 256          -> fail (syntax i)
+    | 0            -> fail (syntax i)
+    | c when c = d -> i
+    | _            -> delimiter_at (i + 1) d s
+
+let number_end : u32 -> str -> u32 / diverge :=
+  | i s ->
+    let end := match byte i s with
+      | 46 -> digits (i + 1) s
+      | _  -> i
+    match byte end s | 32 with
+      | 101 -> exponent (end + 1) s
+      | _   -> end
+
+let exponent : u32 -> str -> u32 / diverge :=
+  | i s -> match byte i s with
+    | 43 -> digits (i + 1) s
+    | 45 -> digits (i + 1) s
+    | _  -> digits i s
+
+let digits : u32 -> str -> u32 / diverge :=
+  | i s when byte i s - 48 < 10 -> digits (i + 1) s
+  | i _ -> i
+
+let parameter_number : u32 -> u32 -> str -> u32 -> u32 / fail problem :=
+  | i j _ n when (i = j) ∧ n < 32766 -> n + 1
+  | i j s _ -> match i64.parse (part i j s) with
+    | ok n when 0 < n ∧ n ≤ 32766 -> u32 (n & 65535)
+    | _                           -> fail (syntax i)
+
+let letter : u32 -> bool :=
+  | c -> decide_bool ((c | 32) - 97 < 26 ∨ (c = 95) ∨ (128 ≤ c ∧ c < 256))
+
+let name_end : u32 -> str -> u32 / diverge :=
+  | i s when letter (byte i s) ∨ byte i s - 48 < 10 -> name_end (i + 1) s
+  | i _ -> i
+
+let operator_end : u32 -> u32 -> u32 -> u32 :=
+  | 60 j 62 -> j + 1
+  | c j 61 when (c = 33) ∨ (c = 60) ∨ (c = 61) ∨ (c = 62) -> j + 1
+  | _ j _ -> j
+
+let save :
+  u32 -> u32 -> kind -> string -> u32 -> mut prepared -> u32 / alloc, fail oom, state :=
+  | start end form spelling n q ->
+    push (
+      token (spelling := spelling, form := form, start := start, number := n)
+    ) q.tokens
+    end
+
+let {package} need : str -> mut prepared -> () / fail problem, state :=
+  | word q -> match take word q with
+    | true  -> ()
+    | false -> wrong q
+
+let {package} wrong : ref prepared -> a / fail problem :=
+  | q -> fail (syntax (offset q.at q))
+
+let offset : u32 -> ref prepared -> u32 :=
+  | i q when i < vec.len q.tokens -> q.tokens[i].start
+  | _ q -> q.end
+
+let {package} take : str -> mut prepared -> bool / state :=
+  | word q when has word q ->
+    q.at := q.at + 1
+    true
+  | _ _ -> false
+
+let {package} has : str -> ref prepared -> bool :=
+  | word q -> at_word word q.at q
+
+let {package} at_word : str -> u32 -> ref prepared -> bool :=
+  | word i q when i < vec.len q.tokens -> matches word q.tokens[i]
+  | _ _ _ -> false
+
+let matches : str -> ref token -> bool :=
+  | word (spelling := s, form := plain, start := _, number := _)  ->
+    decide_bool (word = string.view s)
+  | word (spelling := s, form := symbol, start := _, number := _) ->
+    decide_bool (word = string.view s)
+  | _ _ -> false
+
+let {package} finish : mut prepared -> () / fail problem, state :=
+  | q ->
+    let _ := take ";" q
+    match q.at < vec.len q.tokens with
+      | true  -> wrong q
+      | false -> ()
+
+let {package} identifier : mut prepared -> string / fail problem, state :=
+  | q -> read_name q.at q
+
+let read_name : u32 -> mut prepared -> string / fail problem, state :=
+  | i q when i < vec.len q.tokens ->
+    let s := name q.tokens[i]
+    q.at := q.at + 1
+    s
+  | _ q -> wrong q
+
+let name : ref token -> string / fail problem :=
+  | (spelling := word, form := plain,  start := _, number := _) -> "${word}"
+  | (spelling := word, form := quoted, start := _, number := _) -> "${word}"
+  | t -> fail (syntax t.start)
+
+let {package} constant : ref prepared -> bool :=
+  | q -> constant_at q.at q
+
+let constant_at : u32 -> ref prepared -> bool :=
+  | i q when i < vec.len q.tokens -> (
+    match q.tokens[i].form with
+      | numeric   -> true
+      | parameter -> true
+      | literal   -> true
+      | _         -> has "-" q ∨ has "null" q ∨ has "true" q ∨ has "false" q
+  )
+  | _ _ -> false
+
+let {package} atom : ref (vec value) -> mut prepared -> value / fail problem, state :=
+  | args q ->
+    let minus := take "-" q
+    match q.at with
+      | i when i < vec.len q.tokens ->
+        let v := read minus args q.tokens[i]
+        q.at := i + 1
+        v
+      | _                           -> wrong q
+
+let read : bool -> ref (vec value) -> ref token -> value / fail problem :=
+  | minus args t -> match t.form with
+    | numeric ->
+      let digits := match minus with
+        | true  -> "-${t.spelling}"
+        | false -> "${t.spelling}"
+      (
+        match i64.parse (string.view digits) with
+          | ok n  -> integer n
+          | err _ -> decimal (string.view digits) t.start
+      )
+    | parameter when minus -> negate (bound (t.number - 1) args)
+    | _ when minus         -> fail (syntax t.start)
+    | literal              -> words "${t.spelling}"
+    | parameter            -> bound (t.number - 1) args
+    | plain -> (
+      match string.view t.spelling with
+        | "null"  -> null
+        | "false" -> integer 0
+        | "true"  -> integer 1
+        | _       -> fail (syntax t.start)
+    )
+    | _     -> fail (syntax t.start)
+
+let decimal : str -> u32 -> value / fail problem :=
+  | s i -> match f64.parse s with
+    | ok x  -> real x
+    | err _ -> fail (syntax i)
+
+let negate : value -> value / fail problem :=
+  | integer n when -9223372036854775808 < n -> integer (0 - n)
+  | integer _ -> fail overflow
+  | real x    -> real (0.0 - x)
+  | null      -> null
+  | _         -> fail unsupported
+
+let bound : u32 -> ref (vec value) -> value / fail problem :=
+  | i args when i < vec.len args -> duplicate_value args[i]
+  | _ _ -> fail bindings

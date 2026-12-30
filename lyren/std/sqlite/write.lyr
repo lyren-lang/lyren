@@ -1,0 +1,265 @@
+// As in SQLike's primary_index and insert_allocation, keep INTEGER PRIMARY KEY
+// rows ordered. A statement stages its changes before replacing the live rows.
+let env.core.(
+  arith.(checked),
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(i64, u32),
+  option.(none, some),
+  result.(err, ok),
+)
+let env.std.(
+  cmp.(less),
+  sqlite.(integer, null, real, value),
+  sqlite.indexes.(replace),
+  sqlite.parser.(atom, finish, need, prepared, take),
+  sqlite.predicate.(
+    accepts, cell, column_number, compare, conditions, is_null, same, term
+  ),
+  sqlite.store.(
+    answer, changed, column, constraint, copy_row, copy_rows, duplicate,
+    duplicate_value, empty, mismatch, overflow, problem, push, table
+  ),
+  vec,
+)
+
+let {package} insert :
+  ref (vec value) -> mut prepared -> mut table ->
+    answer / alloc, fail oom, fail problem, state, diverge :=
+  | args q t ->
+    let order := mut (empty ())
+    match take "(" q with
+      | true  ->
+        names t q order
+        need ")" q
+      | false -> all 0 (vec.len t.columns) order
+    need "values" q
+    let rows := mut (copy_rows t.rows)
+    append order t args q rows
+    finish q
+    let count := vec.len rows - vec.len t.rows
+    replace rows t
+    changed count
+
+let names :
+  ref table -> mut prepared -> mut (vec u32) ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | t q order ->
+    let k := column_number t q
+    unused k 0 order
+    push k order
+    match take "," q with
+      | true  -> names t q order
+      | false -> ()
+
+let unused : u32 -> u32 -> ref (vec u32) -> () / fail problem, diverge :=
+  | k i order when i < vec.len order ∧ (k = order[i]) -> fail duplicate
+  | k i order when i < vec.len order -> unused k (i + 1) order
+  | _ _ _ -> ()
+
+let {package} all :
+  u32 -> u32 -> mut (vec u32) -> () / alloc, fail oom, state, diverge :=
+  | i n order when i < n ->
+    push i order
+    all (i + 1) n order
+  | _ _ _ -> ()
+
+let append :
+  ref (vec u32) -> ref table -> ref (vec value) -> mut prepared ->
+    mut (vec (vec value)) -> () / alloc, fail oom, fail problem, state, diverge :=
+  | order t args q rows ->
+    need "(" q
+    let row := mut (empty ())
+    blank (vec.len t.columns) row
+    values 0 order args q row
+    need ")" q
+    allocate t.key rows row
+    store t row rows
+    match take "," q with
+      | true  -> append order t args q rows
+      | false -> ()
+
+let blank : u32 -> mut (vec value) -> () / alloc, fail oom, state, diverge :=
+  | 0 _   -> ()
+  | n row ->
+    push null row
+    blank (n - 1) row
+
+let values :
+  u32 -> ref (vec u32) -> ref (vec value) -> mut prepared -> mut (vec value) ->
+    () / fail problem, state, diverge :=
+  | i order args q row when i < vec.len order -> (
+    match i with
+      | 0 -> ()
+      | _ -> need "," q;
+    put order[i] (atom args q) row;
+    values (i + 1) order args q row
+  )
+  | _ _ _ _ _ -> ()
+
+let put : u32 -> value -> mut (vec value) -> () / fail problem, state :=
+  | k v row when k < vec.len row ->
+    row[k] := v
+    ()
+  | _ _ _ -> fail mismatch
+
+let allocate :
+  u32 -> ref (vec (vec value)) -> mut (vec value) -> () / fail problem, state :=
+  | k rows row when k < vec.len row ∧ is_null row[k] ->
+    let id := successor (vec.len rows - 1) k rows
+    row[k] := integer id
+    ()
+  | _ _ _ -> ()
+
+let successor : u32 -> u32 -> ref (vec (vec value)) -> i64 / fail problem :=
+  | i k rows when i < vec.len rows -> (
+    match cell k rows[i] with
+      | integer n -> increment n
+      | _         -> fail mismatch
+  )
+  | _ _ _ -> 1
+
+let increment : i64 -> i64 / fail problem :=
+  | n -> match checked.add n 1 with
+    | some m -> m
+    | none   -> fail overflow
+
+let store :
+  ref table -> vec value -> mut (vec (vec value)) ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | t row rows ->
+    validate 0 t row rows
+    let at := slot t.key row rows
+    match vec.insert at row rows with
+      | ok _  -> ()
+      | err _ -> fail (oom ())
+
+let slot :
+  u32 -> ref (vec value) -> ref (vec (vec value)) -> u32 / fail problem, diverge :=
+  | k row rows when k < vec.len row -> (
+    match row[k] with
+      | integer _ -> (
+        let at := lower k row[k] 0 (vec.len rows) rows;
+        match at with
+          | i when i < vec.len rows -> (
+            match same row[k] (cell k rows[i]) with
+              | true  -> fail constraint
+              | false -> i
+          )
+          | i -> i
+      )
+      | _         -> fail mismatch
+  )
+  | _ _ rows -> vec.len rows
+
+let {package} lower :
+  u32 -> ref value -> u32 -> u32 -> ref (vec (vec value)) -> u32 / diverge :=
+  | k x lo hi rows when lo < hi -> (
+    let mid := lo + ((hi - lo) >> 1);
+    match mid with
+      | i when i < vec.len rows -> (
+        match compare (cell k rows[i]) x with
+          | less -> lower k x (i + 1) hi rows
+          | _    -> lower k x lo i rows
+      )
+      | _                       -> lo
+  )
+  | _ _ lo _ _ -> lo
+
+let validate :
+  u32 -> ref table -> ref (vec value) -> ref (vec (vec value)) ->
+    () / fail problem, diverge :=
+  | i t row rows when i < vec.len t.columns ∧ i < vec.len row ->
+    check t.columns[i] row[i]
+    unique i t.key t.columns[i] row[i] rows
+    validate (i + 1) t row rows
+  | _ _ _ _ -> ()
+
+let check : ref column -> ref value -> () / fail problem :=
+  | c null when c.required -> fail constraint
+  | c (integer n) when c.nonnegative ∧ n < 0 -> fail constraint
+  | c (real n) when c.nonnegative ∧ n < 0.0  -> fail constraint
+  | _ _ -> ()
+
+let unique :
+  u32 -> u32 -> ref column -> ref value -> ref (vec (vec value)) ->
+    () / fail problem, diverge :=
+  | i key _ _ _ when i = key -> ()
+  | i _ c v rows when c.unique ∧ ¬(is_null v) -> ensure_new 0 i v rows
+  | _ _ _ _ _ -> ()
+
+let ensure_new :
+  u32 -> u32 -> ref value -> ref (vec (vec value)) -> () / fail problem, diverge :=
+  | j k v rows when j < vec.len rows -> (
+    match same v (cell k rows[j]) with
+      | true  -> fail constraint
+      | false -> ensure_new (j + 1) k v rows
+  )
+  | _ _ _ _ -> ()
+
+let assignment := (
+  index : u32,
+  item  : value
+)
+
+let {package} change :
+  bool -> ref (vec value) -> mut prepared -> mut table ->
+    answer / alloc, fail oom, fail problem, state, diverge :=
+  | delete args q t ->
+    let edits := mut (empty ())
+    match delete with
+      | true  -> ()
+      | false ->
+        need "set" q
+        assignments t args q edits
+    let tests := conditions t args q
+    finish q
+    let rows  := mut (empty ())
+    let count := rebuild 0 0 tests edits t rows
+    replace rows t
+    changed count
+
+let assignments :
+  ref table -> ref (vec value) -> mut prepared -> mut (vec assignment) ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | t args q edits ->
+    let k := column_number t q
+    need "=" q
+    let v := atom args q
+    push (assignment (index := k, item := v)) edits
+    match take "," q with
+      | true  -> assignments t args q edits
+      | false -> ()
+
+let rebuild :
+  u32 -> u32 -> ref (vec term) -> ref (vec assignment) -> ref table ->
+    mut (vec (vec value)) -> u32 / alloc, fail oom, fail problem, state, diverge :=
+  | i count tests edits t rows when i < vec.len t.rows -> (
+    match accepts 0 tests t.rows[i] with
+      | true  ->
+        update edits t t.rows[i] rows
+        rebuild (i + 1) (count + 1) tests edits t rows
+      | false ->
+        store t (copy_row t.rows[i]) rows
+        rebuild (i + 1) count tests edits t rows
+  )
+  | _ count _ _ _ _ -> count
+
+let update :
+  ref (vec assignment) -> ref table -> ref (vec value) -> mut (vec (vec value)) ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | edits t old rows when 0 < vec.len edits ->
+    let row := mut (copy_row old)
+    apply 0 edits row
+    store t row rows
+  | _ _ _ _ -> ()
+
+let apply :
+  u32 -> ref (vec assignment) -> mut (vec value) -> () / fail problem, state, diverge :=
+  | i edits row when i < vec.len edits ->
+    put edits[i].index (duplicate_value edits[i].item) row
+    apply (i + 1) edits row
+  | _ _ _ -> ()

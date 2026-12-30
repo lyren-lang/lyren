@@ -206,7 +206,7 @@ Operations live in each numeric type's module ([Ch. 15](../.x/spec/15-numeric.md
 | --- | --- | --- | --- | --- | --- |
 | `image` | Go `image`, `color`, `palette`, `draw` | None | `integers`, `storage`, `dictionaries` | alloc | medium |
 | `image.png` / `gif` / `jpeg` | Go `image/png`, `gif`, `jpeg` | None | `deflate`+`checksum` / `lzw` / `image` | caller's | medium / medium / large |
-| `database` | Go `database/sql`, `driver` (interface only; drivers are packages) | Library: [statements](sql/README.md#statements), [typed SQLite plans](sql/README.md) (no driver) | `dictionaries`, `parameters`, `tasks`, `destructors` | provider's | medium |
+| `database` | Go `database/sql`, `driver` (interface only; drivers are packages) | Library: [in-memory SQLite subset](sqlite/README.md#in-memory-engine), [SQLite export](sqlite/README.md#sqlite-files) and [typed plans for host SQLite](sqlite/README.md) | `dictionaries`, `parameters`, `tasks`, `destructors` | provider's | medium |
 
 ### Testing, logging and tools
 

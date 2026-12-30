@@ -1,0 +1,259 @@
+// SQLike's in-memory connection and transaction boundary. The text and its
+// positional bindings stay separate through preparation and execution.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mem, mut, ref),
+  num.(u32),
+  text.(string),
+)
+let env.std.(
+  vec,
+  sqlite.(
+    statement, value,
+    indexes.(create_index, free),
+    select.(select),
+    write.(insert, change),
+    parser.(finish, has, identifier, need, take, wrong),
+    store.(
+      bindings, changed, column, duplicate, empty, find, no_table, position, push,
+      table, absent, snapshot, transaction, unsupported
+    )
+  ),
+)
+let {pub} env.std.(
+  sqlite.parser.(prepare, prepared),
+  sqlite.store.(answer, database, message, problem),
+)
+
+let {pub} open : () -> database / alloc :=
+  | () -> database (tables := empty (), saved := empty (), active := false)
+
+let {pub} execute :
+  ref statement -> mut database ->
+    answer / alloc, fail oom, fail problem, state, diverge :=
+  | s db ->
+    let q := mut (prepare (string.view s.text))
+    run s.values q db
+
+let {pub} run :
+  ref (vec value) -> mut prepared -> mut database ->
+    answer / alloc, fail oom, fail problem, state, diverge :=
+  | args q db when vec.len args = q.parameters ->
+    q.at := 0
+    dispatch args q db
+  | _ _ _ -> fail bindings
+
+let dispatch :
+  ref (vec value) -> mut prepared -> mut database ->
+    answer / alloc, fail oom, fail problem, state, diverge :=
+  | args q db when has "select" q ->
+    need "select" q
+    select args q db
+  | _ q db when has "create" q    ->
+    need "create" q
+    define q db
+  | args q db when has "insert" q ->
+    need "insert" q
+    need "into"   q
+    modify inserting args q db
+  | args q db when has "update" q ->
+    need "update" q
+    modify updating args q db
+  | args q db when has "delete" q ->
+    need "delete" q
+    need "from"   q
+    modify deleting args q db
+  | _ q db when has "drop" q     ->
+    need "drop"  q
+    need "table" q
+    drop_table q db
+  | _ q db when has "begin" q    ->
+    need "begin" q
+    end_transaction q
+    begin_transaction db
+  | _ q db when has "rollback" q ->
+    need "rollback" q
+    end_transaction q
+    rollback db
+  | _ q db when has "commit" q   ->
+    need "commit" q
+    end_transaction q
+    commit db
+  | _ _ _ -> fail unsupported
+
+let action := (
+  | inserting
+  | updating
+  | deleting
+)
+
+let modify :
+  action -> ref (vec value) -> mut prepared -> mut database ->
+    answer / alloc, fail oom, fail problem, state, diverge :=
+  | op args q db ->
+    let name := identifier q
+    match find (string.view name) db.tables 0 with
+      | i when i < vec.len db.tables -> (
+        match op with
+          | inserting -> insert args q db.tables[i]
+          | updating  -> change false args q db.tables[i]
+          | deleting  -> change true  args q db.tables[i]
+      )
+      | _                            -> fail no_table
+
+let end_transaction : mut prepared -> () / fail problem, state :=
+  | q ->
+    let _ := take "transaction" q
+    finish q
+
+let begin_transaction :
+  mut database -> answer / alloc, fail oom, fail problem, state, diverge :=
+  | db when db.active -> fail transaction
+  | db ->
+    db.saved := snapshot db.tables
+    db.active := true
+    changed 0
+
+let rollback : mut database -> answer / alloc, fail problem, state :=
+  | db when db.active ->
+    mem.swap db.tables db.saved
+    commit db
+  | _                 -> fail transaction
+
+let commit : mut database -> answer / alloc, fail problem, state :=
+  | db when db.active ->
+    db.saved := empty ()
+    db.active := false
+    changed 0
+  | _                 -> fail transaction
+
+let define :
+  mut prepared -> mut database ->
+    answer / alloc, fail oom, fail problem, state, diverge :=
+  | q db when has "index" q ->
+    need "index" q
+    create_index q db
+  | q db ->
+    need "table" q
+    create q db
+
+let drop_table :
+  mut prepared -> mut database ->
+    answer / alloc, fail oom, fail problem, state, diverge :=
+  | q db ->
+    let optional := take "if" q
+    match optional with
+      | true  -> need "exists" q
+      | false -> ()
+    let name := identifier q
+    finish q
+    match find (string.view name) db.tables 0 with
+      | i when i < vec.len db.tables ->
+        let _ := vec.remove i db.tables
+        changed 0
+      | _ when optional -> changed 0
+      | _               -> fail no_table
+
+let create :
+  mut prepared -> mut database ->
+    answer / alloc, fail oom, fail problem, state, diverge :=
+  | q db ->
+    let optional := take "if" q
+    match optional with
+      | true  ->
+        need "not"    q
+        need "exists" q
+      | false -> ()
+    let name := identifier q
+    need "(" q
+    let cs  := mut (empty ())
+    let key := columns absent false q cs
+    need ")" q
+    finish q
+    let t := table (
+      name    := name,
+      columns := cs,
+      key     := key,
+      indexes := empty (),
+      rows    := empty ()
+    )
+    match find (string.view t.name) db.tables 0 with
+      | i when optional ∧ i < vec.len db.tables -> changed 0
+      | _ ->
+        free t.name db
+        push t db.tables
+        changed 0
+
+let columns :
+  u32 -> bool -> mut prepared -> mut (vec column) ->
+    u32 / alloc, fail oom, fail problem, state, diverge :=
+  | key primary q cs ->
+    let name := identifier q
+    distinct (position (string.view name) cs 0)
+    let kind := identifier q
+    let c    := mut (
+      column (
+        name        := name,
+        kind        := kind,
+        required    := false,
+        unique      := false,
+        primary     := false,
+        nonnegative := false
+      )
+    )
+    constraints q c
+    let next := match c.primary with
+      | true when primary -> fail duplicate
+      | true when string.view c.kind = "integer" -> vec.len cs
+      | _                                        -> key
+    let declared := primary ∨ c.primary
+    push c cs
+    match take "," q with
+      | true  -> columns next declared q cs
+      | false -> next
+
+let distinct : u32 -> () / fail problem :=
+  | i when i = absent -> ()
+  | _                 -> fail duplicate
+
+let constraints : mut prepared -> mut column -> () / state, fail problem, diverge :=
+  | q c when has "primary" q ->
+    need "primary" q
+    need "key"     q
+    c.primary := true
+    c.unique := true
+    constraints q c
+  | q c when has "not" q     ->
+    need "not"  q
+    need "null" q
+    c.required := true
+    constraints q c
+  | q c when has "unique" q  ->
+    need "unique" q
+    c.unique := true
+    constraints q c
+  | q c when has "check" q   ->
+    need "check" q
+    need "("     q
+    let name := identifier q
+    check_column name c
+    need ">=" q
+    zero q
+    need ")" q
+    c.nonnegative := true
+    constraints q c
+  | _ _ -> ()
+
+let check_column : string -> ref column -> () / fail problem :=
+  | name c when string.view name = string.view c.name -> ()
+  | _ _ -> fail unsupported
+
+let zero : mut prepared -> () / fail problem, state :=
+  | q -> match q.at with
+    | i when i < vec.len q.tokens ∧ (string.view q.tokens[i].spelling = "0") ->
+      q.at := i + 1
+      ()
+    | _                                                                      -> wrong q

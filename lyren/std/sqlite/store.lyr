@@ -1,0 +1,205 @@
+// The in-memory store. A new statement publishes its writes only after validation.
+// The transaction snapshot includes the catalog so DDL can roll back too.
+let env.core.(
+  arith.(ieee),
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u32),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(sqlite.(flag, integer, null, real, value, words), text.ascii)
+
+let {pub} problem := (
+  | syntax u32
+  | bindings
+  | no_table
+  | no_column
+  | duplicate
+  | constraint
+  | mismatch
+  | overflow
+  | transaction
+  | unsupported
+)
+
+let {pub} message : problem -> string :=
+  | syntax at   -> "syntax at ${at}"
+  | bindings    -> "wrong number of bindings"
+  | no_table    -> "no such table"
+  | no_column   -> "no such column"
+  | duplicate   -> "duplicate name"
+  | constraint  -> "constraint failed"
+  | mismatch    -> "datatype mismatch"
+  | overflow    -> "integer overflow"
+  | transaction -> "invalid transaction"
+  | unsupported -> "unsupported SQL"
+
+let {pub} answer := (
+  changes : u32,
+  width   : u32,
+  rows    : vec (vec value)
+)
+
+let {pub} column := (
+  name        : string,
+  kind        : string,
+  required    : bool,
+  unique      : bool,
+  primary     : bool,
+  nonnegative : bool
+)
+
+let {pub} index := (
+  name : string,
+  key  : u32,
+  ids  : vec u32
+)
+
+let {pub} table := (
+  name    : string,
+  columns : vec column,
+  key     : u32,
+  indexes : vec index,
+  rows    : vec (vec value)
+)
+
+let {pub} database := (
+  tables : vec table,
+  saved  : vec table,
+  active : bool
+)
+
+let {package} absent : u32 := 0xffffffff
+
+let desk := arena 4294967295
+
+let {package} changed : u32 -> answer / alloc :=
+  | n -> answer (changes := n, width := 0, rows := empty ())
+
+let {package} find : str -> ref (vec table) -> u32 -> u32 / diverge :=
+  | name ts i when i < vec.len ts -> (
+    match ascii.same name (string.view ts[i].name) with
+      | true  -> i
+      | false -> find name ts (i + 1)
+  )
+  | _ _ _ -> absent
+
+let {package} field : str -> ref table -> u32 / fail problem, diverge :=
+  | name t -> match position name t.columns 0 with
+    | i when i < vec.len t.columns -> i
+    | _                            -> fail no_column
+
+let {package} position : str -> ref (vec column) -> u32 -> u32 / diverge :=
+  | name cs i when i < vec.len cs -> (
+    match ascii.same name (string.view cs[i].name) with
+      | true  -> i
+      | false -> position name cs (i + 1)
+  )
+  | _ _ _ -> absent
+
+let {package} snapshot :
+  ref (vec table) -> vec table / alloc, fail oom, state, diverge :=
+  | ts ->
+    let out := mut (empty ())
+    copy_tables 0 ts out
+    out
+
+let copy_tables :
+  u32 -> ref (vec table) -> mut (vec table) -> () / alloc, fail oom, state, diverge :=
+  | i ts out when i < vec.len ts ->
+    let cs := mut (empty ())
+    copy_columns 0 ts[i].columns cs
+    let rows    := copy_rows ts[i].rows
+    let indexes := mut (empty ())
+    copy_indexes 0 ts[i].indexes indexes
+    let t := table (
+      name    := "${ts[i].name}",
+      columns := cs,
+      key     := ts[i].key,
+      indexes := indexes,
+      rows    := rows
+    )
+    push t out
+    copy_tables (i + 1) ts out
+  | _ _ _ -> ()
+
+let {package} copy_rows :
+  ref (vec (vec value)) -> vec (vec value) / alloc, fail oom, state, diverge :=
+  | rows ->
+    let out := mut (empty ())
+    append_rows 0 rows out
+    out
+
+let append_rows :
+  u32 -> ref (vec (vec value)) -> mut (vec (vec value)) ->
+    () / alloc, fail oom, state, diverge :=
+  | i rows out when i < vec.len rows ->
+    push (copy_row rows[i]) out
+    append_rows (i + 1) rows out
+  | _ _ _ -> ()
+
+let {package} copy_row :
+  ref (vec value) -> vec value / alloc, fail oom, state, diverge :=
+  | row ->
+    let out := mut (empty ())
+    append_values 0 row out
+    out
+
+let append_values :
+  u32 -> ref (vec value) -> mut (vec value) -> () / alloc, fail oom, state, diverge :=
+  | i row out when i < vec.len row ->
+    push (duplicate_value row[i]) out
+    append_values (i + 1) row out
+  | _ _ _ -> ()
+
+let copy_columns :
+  u32 -> ref (vec column) -> mut (vec column) -> () / alloc, fail oom, state, diverge :=
+  | i cs out when i < vec.len cs ->
+    let c := column (
+      name        := "${cs[i].name}",
+      kind        := "${cs[i].kind}",
+      required    := cs[i].required,
+      unique      := cs[i].unique,
+      primary     := cs[i].primary,
+      nonnegative := cs[i].nonnegative
+    )
+    push c out
+    copy_columns (i + 1) cs out
+  | _ _ _ -> ()
+
+let copy_indexes :
+  u32 -> ref (vec index) -> mut (vec index) -> () / alloc, fail oom, state, diverge :=
+  | i src out when i < vec.len src ->
+    let ids := mut (empty ())
+    copy_ids 0 src[i].ids ids
+    push (index (name := "${src[i].name}", key := src[i].key, ids := ids)) out
+    copy_indexes (i + 1) src out
+  | _ _ _ -> ()
+
+let {package} empty : () -> vec a / alloc :=
+  | () -> vec.empty_in desk ()
+
+let {package} push : a -> mut (vec a) -> () / alloc, fail oom, state :=
+  | x xs -> match vec.push x xs with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let {package} duplicate_value : ref value -> value :=
+  | integer n -> integer n
+  | words s   -> words "${s}"
+  | real n when ieee.equal n n -> real n
+  | real _     -> null
+  | null       -> null
+  | flag true  -> integer 1
+  | flag false -> integer 0
+
+let copy_ids :
+  u32 -> ref (vec u32) -> mut (vec u32) -> () / alloc, fail oom, state, diverge :=
+  | i src out when i < vec.len src ->
+    push src[i] out
+    copy_ids (i + 1) src out
+  | _ _ _ -> ()

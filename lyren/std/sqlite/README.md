@@ -1,7 +1,10 @@
-# SQL
+# SQLite
 
-`//std/sql` is a package of the full dialect. [sql.lyr](sql.lyr) (`env.std.sql`) keeps
-the values of a statement beside its text. The typed SQLite queries define a model in
+`//std/sqlite` is a package of the full dialect. [sqlite.lyr](sqlite.lyr) builds
+statements with separate bindings. The [in-memory engine](#in-memory-engine) runs a
+SQLite subset entirely in Lyren. It can [export a SQLite file](#sqlite-files).
+
+For host SQLite, the [typed queries](#a-model-as-ordinary-lyren-functions) define a model in
 Lyren, write a prepared statement and its separate arguments into a plan, and run it
 against a connection owned by the host. The [example model](project.lyr) maps a project
 to an unsigned ID, a text name and an active flag. The [plan decoder](plan.lyr)
@@ -9,19 +12,104 @@ validates and indexes each plan before execution. The [SQLite adapter](sqlite_ho
 calls the native decoder and Python's standard `sqlite3` driver. Its example creates an
 in-memory database. SQLite 3.37 or later is required for STRICT tables.
 
+## In-memory engine
+
+Save this as `example.lyr` and run `lyr exec --dialect full example.lyr`. The
+answer is `value ok 1`.
+
+~~~lyren
+let env.core.(
+  array.(vec),
+  effect.(attempt),
+  mem.(mut),
+  num.(i64),
+)
+let env.std.(sqlite, sqlite.engine.(execute, open, problem))
+
+let main :=
+  | () -> with attempt problem
+    let db     := mut (open ())
+    let _      := execute (sqlite.of "CREATE TABLE t(id INTEGER PRIMARY KEY,s TEXT)") db
+    let _      := execute (sqlite.of "INSERT INTO t(s) VALUES(${"hello"})") db
+    let result := execute (sqlite.of "SELECT s FROM t WHERE id=${i64 1}")   db
+    vec.len result.rows
+~~~
+
+Each `open ()` owns a separate database. [execute](engine.lyr) takes one statement
+and returns an `answer` with `changes`, `width` and `rows` in projection order.
+Rows hold [values](#statements). Flags bind as integers 0 and 1. A query with no
+matches retains its width. Use `message` to display a `problem`. A syntax error
+carries a zero-based byte offset.
+
+For repeated SQL, `let q := mut (prepare "SELECT s FROM t WHERE id=?")` tokenizes
+the text once. Pass the bindings of a statement with `run s.values q db`.
+Use trusted SQL for `prepare`. It ignores question marks in quotes and comments,
+numbers anonymous parameters after the highest slot so far and accepts numbered
+parameters from `?1` to `?32766`. Each run checks the binding count, parses the
+tokens and resolves columns against the current schema before reading rows.
+
+This port adapts [SQLike][sqlike] under its [MIT license](LICENSE.sqlike.txt).
+The source modules are in `packages/sqlike/src/full`.
+
+| SQLike source | Lyren implementation |
+| --- | --- |
+| `parser.mbt`, `sql_prepared.mbt` | [Tokens and parameter slots](parser.lyr) |
+| `model.mbt`, `transaction.mbt` | [Tables and snapshots](store.lyr), [catalog and transactions](engine.lyr) |
+| `primary_index.mbt`, `index_plan.mbt` | [Integer keys and writes](write.lyr), [secondary indexes](indexes.lyr) |
+| `in_list_lookup.mbt`, `aggregate_sum.mbt` | [Predicates](predicate.lyr), [selection and aggregation](select.lyr) |
+| `sqlite_writer.mbt` | [Records and varints](record.lyr), [pages and schema](image.lyr) |
+
+The supported subset covers the following operations.
+
+- `CREATE TABLE` and `DROP TABLE` with optional existence checks, a declared type
+  per column, a single-column primary key, `NOT NULL`, `UNIQUE` and
+  `CHECK(column >= 0)`. An omitted or null integer primary key takes the next
+  integer after the largest current key, starting at 1 for an empty table.
+- Multi-row `INSERT ... VALUES`, literal or bound assignments in `UPDATE`, and
+  `DELETE`. A statement publishes rows and rebuilt indexes together after validation.
+  `BEGIN` copies the catalog and rows, `ROLLBACK` restores them and `COMMIT` releases
+  the snapshot. Nested transactions are rejected.
+- Single-table `SELECT`, `*`, column lists, scalar constants, integer addition,
+  ASCII `upper` on constants, integer `sum`, `count`, comparisons joined by `AND`,
+  `IS [NOT] NULL`, scalar or two-column `IN`, one `ORDER BY` key and `LIMIT`.
+  Integer primary keys support binary search. A single-column `CREATE INDEX` can
+  supply ascending order and a lower bound for a range query.
+
+This subset preserves bound storage classes without SQLite's general affinity
+conversions. It has no joins, foreign keys, triggers, BLOB values, file-backed
+connections or synchronization. SQL input is limited to one MiB. Use the host
+adapter for the typed plans described below.
+
+## SQLite files
+
+`env.std.sqlite.image.export db` returns a `vec u8` in SQLite format 3. The writer
+uses one 4096-byte leaf per schema, table and explicit index. Each record must fit
+without overflow pages. Tables without an integer primary key get sequential
+rowids in the file. Larger trees, automatic indexes for other unique keys and
+identifiers containing double quotes fail with `unsupported`. Export leaves the
+connection intact. The writer has no file import path.
+
+~~~sh
+lyr build lyren/std/sqlite/export_demo.lyr --out .work/sqlite_export
+python3 -B lyren/std/sqlite/test_image.py -v
+~~~
+
+The [test](test_image.py) opens the [example](export_demo.lyr) in Python's SQLite
+driver, runs `PRAGMA integrity_check`, reads through the index and checks a constraint.
+
 ## Statements
 
-`env.std.sql` keeps the values of a statement beside its text. The statement is written as
+`env.std.sqlite` keeps the values of a statement beside its text. The statement is written as
 one text with [holes](../../.x/spec/14-data.md#templates), and a `?` stands in the text
 for each of them:
 
 ```text
 $ cat find.lyr
 let env.core.(effect.(fail), failure.(oom), mem.(alloc), num.(i64), text.(str))
-let env.std.(io.(println), sql)
+let env.std.(io.(println), sqlite)
 
-let find : i64 -> str -> sql.statement / alloc, fail oom :=
-  | age name -> sql.of """
+let find : i64 -> str -> sqlite.statement / alloc, fail oom :=
+  | age name -> sqlite.of """
     select id from people
     where age = ${age} and name = ${name}
     """
@@ -52,7 +140,7 @@ value ok 2
 | `null` or another `value` | Itself |
 
 - Both functions take a template and no `str`. So a text that the program has read cannot
-  become a part of the syntax: `sql.of input` is an error of the type check. A statement
+  become a part of the syntax: `sqlite.of input` is an error of the type check. A statement
   that depends on an input chooses between literals.
 - `then` puts a statement together where the number of its values is not known before, as
   for `in (?, ?, ?)`:
@@ -66,16 +154,16 @@ let env.core.(
   mem.(alloc),
   num.(i64, nat, u32),
 )
-let env.std.(sized.(len), sql, sql.(statement))
+let env.std.(sized.(len), sqlite, sqlite.(statement))
 
 let among :
   {n : nat} -> u32 -> array i64 n -> statement -> statement / alloc, fail oom, diverge :=
-  | i ages s when i < len ages -> among (i + 1) ages (sql.then ", ${ages[i]}" s)
-  | _ _ s                      -> sql.then ")" s
+  | i ages s when i < len ages -> among (i + 1) ages (sqlite.then ", ${ages[i]}" s)
+  | _ _ s                      -> sqlite.then ")" s
 
 let main :=
   | () -> with attempt
-    let found := sql.of "select id from people where age in (0" |> among 0 [7, 11, 36]
+    let found := sqlite.of "select id from people where age in (0" |> among 0 [7, 11, 36]
     found.text
 $ lyr exec among.lyr
 value ok "select id from people where age in (0, ?, ?, ?)"
@@ -85,19 +173,17 @@ value ok "select id from people where age in (0, ?, ?, ?)"
   `str`. Without that the next use is an error of the type check.
 - A numeral in a hole needs a type, as in `${i64 7}`, since both an `i64` and an `f64`
   could stand there.
-- A program that writes a `?` of its own into the text has one more `?` than values, also
-  inside of quotes.
-- There is no driver for these statements yet, so a program hands both parts to the
-  database itself. The typed queries below have a plan format and a driver of their own.
+- Place holes where SQL accepts parameters. Quoted or commented question marks
+  remain part of the text. A bare `?` written by hand consumes a binding too.
 
 ## Try it
 
 Run from the repository root after `./x boot`, with `lyr` from `.work/boot-path`.
 
 ~~~sh
-lyr build lyren/std/sql/demo.lyr --out .work/sql_demo
-python3 -B lyren/std/sql/sqlite_host.py .work/sql_demo
-lyr test //std/sql:spec
+lyr build lyren/std/sqlite/demo.lyr --out .work/sql_demo
+python3 -B lyren/std/sqlite/sqlite_host.py .work/sql_demo
+lyr test //std/sqlite:spec
 ~~~
 
 The demonstration prints `+Lyren's orbit`. It applies two migrations,
@@ -108,7 +194,7 @@ Closing the connection discards the example data.
 The [spec](spec.lyr) compares the plans of the example model byte for byte and checks
 the limits, the names and the refusals of the decoder. Its plans of hexadecimal digits
 have the answers of a reader in Python, which agrees with the three answers that the
-spec had before. `lyr test --mutate //std/sql:spec` leaves 46 changes. Two of them move
+spec had before. `lyr test --mutate //std/sqlite:spec` leaves 46 changes. Two of them move
 the limit of one MiB, and the evaluator of that run has no room for such a plan. One
 changes a byte in front of a refused limit, which is no part of a plan. The others give
 the same bytes wherever the arena has room for them. The site keeps the S0 version of
@@ -118,10 +204,78 @@ SQLite statements and check both sides of a type mismatch. They also cover repea
 migrations, partial installation, schema drift, downgrades, rollback, invalid frames and
 duplicate primary keys.
 
+## SQLike cases and benchmarks
+
+These workloads come from [mizchi/sqlike at c786b12][sqlike] under its
+[MIT license](LICENSE.sqlike.txt). They run without a SQLike checkout. From the
+repository root after `./x boot`, run the checks before taking times.
+
+~~~sh
+lyr=$(cat .work/boot-path)
+"$lyr" test //std/sqlite:sqlike_spec
+"$lyr" test //std/sqlite:engine_spec
+"$lyr" test //std/sqlite:changes_spec
+"$lyr" test //std/sqlite:image_spec
+"$lyr" build lyren/std/sqlite/demo.lyr --out .work/sql_demo
+python3 -B lyren/std/sqlite/test_sqlike.py -v
+
+"$lyr" build lyren/std/sqlite/sqlike_bench.lyr --out .work/sqlike_bench
+.work/sqlike_bench
+"$lyr" build lyren/std/sqlite/engine_bench.lyr --out .work/sqlite_bench
+.work/sqlite_bench
+SQLIKE_BENCH=1 python3 -B lyren/std/sqlite/test_sqlike.py SQLiteWorkload
+~~~
+
+The [statement suite](sqlike_spec.lyr) runs in `./x std_tests`. It compares the SQL
+and the type, position and value of each argument in small examples. It also checks
+the count and last argument of the larger [batches](sqlike.lyr). The examples adapt
+`typed-values`, `unicode-sort` and `affinity-and-null` from
+`tests/compatibility/corpus.ts`, repeated bindings from `output-generated-corpus.ts`
+and quoted question marks from `tests/do-types.test.ts`. Each hole has its own
+position, even for a repeated input. The typed insert omits the BLOB column since
+`sqlite.value` has no such case.
+
+The [adapter tests](test_sqlike.py) run separately with Python and in-memory SQLite.
+They send fixture plans through the native decoder and `sqlite_host.execute`. They
+check binary ordering, embedded zero bytes, rollback of a caller's transaction and
+all 11 errors of `tests/compatibility/preparation-cases.ts`. A read after each error
+checks that even a statement that had already changed a row left both rows intact.
+SQLite checks the SQL. The wire format takes unsigned words, so the update binds
+7 in `n=-?` where the statement suite binds −7 in `n=?`.
+
+The [engine](engine_spec.lyr), [changes](changes_spec.lyr) and [image](image_spec.lyr)
+suites run in `./x std_tests`. They exercise the statements against the Lyren
+engine, including failed batches, transaction rollback, index maintenance and
+the maximum-key cases in `insert_allocation_wbtest.mbt`.
+
+The three measurements cover different work. Each line gives the lowest time per
+operation, the median in parentheses and the number of rounds and runs per round.
+
+- [Statement construction](sqlike_bench.lyr) uses [testing.bench](../next/bench.md) to build a
+  statement and consume its text and values. It varies a binding on every run.
+  The point, range and update come from `scripts/bench-sqlite.ts`. The IN lists
+  of 16 or 256 integers and 16 or 64 pairs come from `scripts/bench-in-list.ts`.
+  The 100-row inserts with explicit or automatic keys come from
+  `scripts/bench-bulk-write.ts`.
+- [Engine execution](engine_bench.lyr) seeds 100 rows and creates an index once.
+  Each run builds a statement and consumes the returned rows or change count.
+  It covers the eight queries in `scripts/bench-sqlite.ts` and repeats the point
+  lookup with the SQL already tokenized.
+- `SQLIKE_BENCH=1` times the adapter's eight queries from `scripts/bench-sqlite.ts`
+  on 100, 1,000 and 5,000 rows, then point and update on 100 rows with another
+  5,000 in the unused table `cold`. The normal test checks the 100-row run.
+  Each timed call includes starting the decoder, binding, executing and fetching
+  results. Setup and result checks are outside the timer. The first check warms
+  each query. Seven rounds of five calls follow on the same connection, then
+  another check and a read of the updated row. These times include process startup
+  and cannot be compared directly with SQLike's in-browser engine times.
+
+[sqlike]: https://github.com/mizchi/sqlike/tree/c786b1221b98d4227e2d273be47d1c52edf97af8
+
 ## A model as ordinary Lyren functions
 
 ~~~lyren
-let env.std.(sql.project.(add, project, project_id), vec)
+let env.std.(sqlite.project.(add, project, project_id), vec)
 
 let desk := arena 4096
 

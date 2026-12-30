@@ -91,7 +91,7 @@ joins before its own code.
 | [regex](regex/README.md) | Regular expressions in linear time, and another engine for looks and references |
 | [s0](s0/) | The words that only [S0](../.x/spec/s0/modules.md#the-words-of-the-language) has, as `read` and `alloc` |
 | [shader](shader/README.md) | GLSL ES stages and [Vulkan compute plans](shader/compute.md) |
-| [sql](sql/README.md) | Typed queries and a SQLite model |
+| [sqlite](sqlite/README.md) | In-memory SQL, SQLite file export and typed queries |
 | [sync](sync/README.md) | Word channels and atomic orders |
 | [text](text/README.md) | UTF-8 validation, borrowed text, copying, finding and splitting, and [Unicode](text/unicode/README.md) |
 | [thread](thread/README.md) | Jobs on worker threads |

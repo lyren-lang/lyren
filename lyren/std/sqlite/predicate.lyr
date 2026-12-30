@@ -1,0 +1,222 @@
+// SQLike row filters. Resolve column names once, including for empty tables.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(f64, i64, u32),
+  option.(some),
+  text.(string),
+)
+let env.std.(
+  cmp.(equal, greater, less, ordering, texts),
+  num.f64,
+  sqlite.(integer, null, real, value, words),
+  sqlite.parser.(atom, has, identifier, need, prepared, take, wrong),
+  sqlite.store.(absent, duplicate_value, empty, field, problem, push, table),
+)
+
+let {package} operation := (
+  | eq
+  | ne
+  | lt
+  | gt
+  | le
+  | ge
+  | missing
+  | present
+  | contains
+)
+
+let {package} term := (
+  first  : u32,
+  second : u32,
+  op     : operation,
+  args   : vec value
+)
+
+let {package} conditions :
+  ref table -> ref (vec value) -> mut prepared ->
+    vec term / alloc, fail oom, fail problem, state, diverge :=
+  | t args q ->
+    let terms := mut (empty ())
+    match take "where" q with
+      | true  -> more t args q terms
+      | false -> ()
+    terms
+
+let more :
+  ref table -> ref (vec value) -> mut prepared -> mut (vec term) ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | t args q terms ->
+    let pair   := take "(" q
+    let first  := column_number t q
+    let second := match pair with
+      | true  -> (
+        need "," q;
+        let k := column_number t q;
+        need ")" q;
+        k
+      )
+      | false -> absent
+    let op := operator pair q
+    let xs := mut (empty ())
+    match op with
+      | contains ->
+        need "(" q
+        list pair args q xs
+        need ")" q
+      | missing  -> ()
+      | present  -> ()
+      | _        -> push (atom args q) xs
+    push (term (first := first, second := second, op := op, args := xs)) terms
+    match take "and" q with
+      | true  -> more t args q terms
+      | false -> ()
+
+let {package} column_number :
+  ref table -> mut prepared -> u32 / fail problem, state, diverge :=
+  | t q ->
+    let name := identifier q
+    field (string.view name) t
+
+let list :
+  bool -> ref (vec value) -> mut prepared -> mut (vec value) ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | pair args q xs ->
+    match pair with
+      | true  ->
+        need "(" q
+        push (atom args q) xs
+        need "," q
+        push (atom args q) xs
+        need ")" q
+      | false -> push (atom args q) xs
+    match take "," q with
+      | true  -> list pair args q xs
+      | false -> ()
+
+let operator : bool -> mut prepared -> operation / fail problem, state :=
+  | _ q when has "in" q -> (
+    need "in" q;
+    contains
+  )
+  | true q -> wrong q
+  | _ q when has "is" q ->
+    need "is" q
+    let negative := take "not" q
+    need "null" q
+    (
+      match negative with
+        | true  -> present
+        | false -> missing
+    )
+  | _ q ->
+    let op := match true with
+      | _ when has "=" q ∨ has "==" q  -> eq
+      | _ when has "<>" q ∨ has "!=" q -> ne
+      | _ when has "<" q               -> lt
+      | _ when has ">" q               -> gt
+      | _ when has "<=" q              -> le
+      | _ when has ">=" q              -> ge
+      | _                              -> wrong q
+    q.at := q.at + 1
+    op
+
+let {package} accepts : u32 -> ref (vec term) -> ref (vec value) -> bool / diverge :=
+  | i terms row when i < vec.len terms -> (
+    match holds terms[i] row with
+      | true  -> accepts (i + 1) terms row
+      | false -> false
+  )
+  | _ _ _ -> true
+
+let holds : ref term -> ref (vec value) -> bool / diverge :=
+  | t row ->
+    let x := cell t.first row
+    match t.op with
+      | missing -> is_null x
+      | present -> ¬(is_null x)
+      | contains when t.second = absent -> member 0 x t.args
+      | contains -> paired 0 x (cell t.second row) t.args
+      | op       -> test op x (cell 0 t.args)
+
+let {package} is_null : ref value -> bool :=
+  | null -> true
+  | _    -> false
+
+let member : u32 -> ref value -> ref (vec value) -> bool / diverge :=
+  | i x xs when i < vec.len xs ∧ same x xs[i] -> true
+  | i x xs when i < vec.len xs                -> member (i + 1) x xs
+  | _ _ _ -> false
+
+let paired : u32 -> ref value -> ref value -> ref (vec value) -> bool / diverge :=
+  | i x y xs when i < vec.len xs ∧ i + 1 < vec.len xs -> (
+    match same x xs[i] ∧ same y xs[i + 1] with
+      | true  -> true
+      | false -> paired (i + 2) x y xs
+  )
+  | _ _ _ _ -> false
+
+let {package} same : ref value -> ref value -> bool :=
+  | null _ -> false
+  | _ null -> false
+  | a b    -> match compare a b with
+    | equal -> true
+    | _     -> false
+
+let {package} cell : u32 -> ref (vec value) -> value :=
+  | i row when i < vec.len row -> duplicate_value row[i]
+  | _ _ -> null
+
+let {package} compare : ref value -> ref value -> ordering :=
+  | null null           -> equal
+  | null _              -> less
+  | _ null              -> greater
+  | (words a) (words b) -> texts (string.view a) (string.view b)
+  | (words _) _         -> greater
+  | _ (words _)         -> less
+  | (integer x) (integer y) when x < y -> less
+  | (integer x) (integer y) when y < x -> greater
+  | (integer _) (integer _)            -> equal
+  | (real    x) (real    y)            -> floats x y
+  | (integer x) (real    y)            -> mixed x y
+  | (real    x) (integer y)            -> reverse (mixed y x)
+  | _ _ -> equal
+
+// Comparing two rounded doubles would alias adjacent primary keys above 2^53.
+// Every nonintegral double lies in the range where integers are exact.
+let mixed : i64 -> f64 -> ordering :=
+  | _ y when y ≥ 0x1p63  -> less
+  | _ y when y < -0x1p63 -> greater
+  | x y -> match f64.to_i64 y with
+    | some n when x < n -> less
+    | some n when n < x -> greater
+    | some _            -> equal
+    | _                 -> floats (f64.of_i64 x) y
+
+let reverse : ordering -> ordering :=
+  | less    -> greater
+  | greater -> less
+  | equal   -> equal
+
+let floats : f64 -> f64 -> ordering :=
+  | a b when a < b -> less
+  | a b when b < a -> greater
+  | _ _            -> equal
+
+let test : operation -> ref value -> ref value -> bool :=
+  | _ null _ -> false
+  | _ _ null -> false
+  | op x y   -> match (op, compare x y) with
+    | (eq, equal)   -> true
+    | (ne, equal)   -> false
+    | (ne, _)       -> true
+    | (lt, less)    -> true
+    | (gt, greater) -> true
+    | (le, greater) -> false
+    | (ge, less)    -> false
+    | (le, _)       -> true
+    | (ge, _)       -> true
+    | _             -> false

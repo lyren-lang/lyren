@@ -1,0 +1,252 @@
+// SQLite format 3 export, adapted from SQLike's sqlite_writer.mbt. A file
+// has one schema page and one leaf per table and index. Reject larger trees
+// before returning any bytes. Page numbers start at one, offsets at zero.
+let env.core.(
+  arith.(div),
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(i64, u8, u32),
+  option.(some),
+  result.(ok),
+  text.(str, string),
+)
+let env.std.(
+  sqlite.(integer, value, words),
+  sqlite.predicate.(cell),
+  sqlite.record.(leaf, text_bytes),
+  sqlite.store.(
+    absent, column, database, empty, index, problem, push, table, unsupported
+  ),
+  text.ascii, vec,
+)
+
+let size : u32 := 4096
+
+let page := (
+  base   : u32,
+  header : u32,
+  used   : u32,
+  top    : u32
+)
+
+let {pub} export :
+  ref database -> vec u8 / alloc, fail oom, fail problem, state, diverge :=
+  | db ->
+    let out := mut (empty ())
+    text_bytes "SQLite format 3\u{0}" out
+    vec.fill (u8 0) 84 out
+    let catalog := mut (allocate false out)
+    tables 0 db.tables catalog out
+    file_header (div (vec.len out) size) out
+    out
+
+let tables :
+  u32 -> ref (vec table) -> mut page -> mut (vec u8) ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | i ts catalog out when i < vec.len ts ->
+    write_table ts[i] catalog out
+    tables (i + 1) ts catalog out
+  | _ _ _ _ -> ()
+
+let write_table :
+  ref table -> mut page -> mut (vec u8) ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | t catalog out ->
+    let name   := object_name t.name
+    let fields := declarations 0 "" t.columns
+    let sql    := "CREATE TABLE ${name}(${fields})"
+    schema "table" t.name t.name sql catalog out
+    let p := mut (allocate false out)
+    rows 0 t p out
+    indexes 0 t catalog out
+
+let declarations :
+  u32 -> string -> ref (vec column) -> string / fail problem, diverge :=
+  | i so_far cs when i < vec.len cs -> (
+    let c    := declaration cs[i];
+    let more := match i with
+      | 0 -> c
+      | _ -> "${so_far},${c}";
+    declarations (i + 1) more cs
+  )
+  | _ s _ -> s
+
+// A UNIQUE or non-integer primary key needs a schema autoindex.
+let declaration : ref column -> string / fail problem, diverge :=
+  | c when c.unique ∧ ¬(c.primary ∧ decide_bool (string.view c.kind = "integer")) ->
+    fail unsupported
+  | c ->
+    let name := quoted c.name
+    let kind := quoted c.kind
+    let pk   := match c.primary with
+      | true  -> " PRIMARY KEY"
+      | false -> ""
+    let required := match c.required with
+      | true  -> " NOT NULL"
+      | false -> ""
+    let check := match c.nonnegative with
+      | true  -> " CHECK(${name}>=0)"
+      | false -> ""
+    "${name} ${kind}${pk}${required}${check}"
+
+let object_name : ref string -> string / fail problem, diverge :=
+  | name ->
+    let text := string.view name
+    match str.slice 0 7 text with
+      | ok prefix when ascii.same prefix "sqlite_" -> fail unsupported
+      | _                                          -> quoted name
+
+let quoted : ref string -> string / fail problem, diverge :=
+  | s ->
+    check_name 0 (string.view s)
+    "\"${s}\""
+
+let check_name : u32 -> str -> () / fail problem, diverge :=
+  | i s -> match str.get i s with
+    | some 34 -> fail unsupported
+    | some 0  -> fail unsupported
+    | some _  -> check_name (i + 1) s
+    | _       -> ()
+
+let rows :
+  u32 -> ref table -> mut page -> mut (vec u8) ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | i t p out when i < vec.len t.rows ->
+    let id   := key i t.key t.rows[i]
+    let data := leaf false id t.key t.rows[i]
+    place data p out
+    rows (i + 1) t p out
+  | _ _ _ _ -> ()
+
+let indexes :
+  u32 -> ref table -> mut page -> mut (vec u8) ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | i t catalog out when i < vec.len t.indexes ->
+    write_index t.indexes[i] t catalog out
+    indexes (i + 1) t catalog out
+  | _ _ _ _ -> ()
+
+let write_index :
+  ref index -> ref table -> mut page -> mut (vec u8) ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | ix t catalog out ->
+    let name   := object_name ix.name
+    let source := quoted t.name
+    let field  := column_name ix.key t
+    let sql    := "CREATE INDEX ${name} ON ${source}(${field})"
+    schema "index" ix.name t.name sql catalog out
+    let p := mut (allocate true out)
+    entries 0 ix t p out
+
+let column_name : u32 -> ref table -> string / fail problem, diverge :=
+  | i t when i < vec.len t.columns -> quoted t.columns[i].name
+  | _ _ -> fail unsupported
+
+let entries :
+  u32 -> ref index -> ref table -> mut page -> mut (vec u8) ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | j ix t p out when j < vec.len ix.ids ->
+    entry ix.ids[j] ix.key t p out
+    entries (j + 1) ix t p out
+  | _ _ _ _ _ -> ()
+
+let entry :
+  u32 -> u32 -> ref table -> mut page -> mut (vec u8) ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | i k t p out when i < vec.len t.rows ->
+    let row := mut (empty ())
+    push (cell k t.rows[i]) row
+    push (integer (key i t.key t.rows[i])) row
+    place (leaf true 0 absent row) p out
+  | _ _ _ _ _ -> fail unsupported
+
+let key : u32 -> u32 -> ref (vec value) -> i64 / fail problem :=
+  | i k _ when k = absent -> i64 i + 1
+  | _ k row -> match cell k row with
+    | integer n -> n
+    | _         -> fail unsupported
+
+let schema :
+  string -> ref string -> ref string -> string -> mut page -> mut (vec u8) ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | kind name source sql catalog out ->
+    let root   := div (vec.len out) size + 1
+    let fields := mut (empty ())
+    push (words kind)        fields
+    push (words "${name}")   fields
+    push (words "${source}") fields
+    push (integer (i64 root)) fields
+    push (words sql) fields
+    let record := leaf false (i64 catalog.used + 1) absent fields
+    place record catalog out
+
+let allocate :
+  bool -> mut (vec u8) -> page / alloc, fail oom, fail problem, state, diverge :=
+  | indexed out when vec.len out < 67108864 ->
+    let header := vec.len out
+    let base   := match header with
+      | 100 -> 0
+      | _   -> header
+    vec.fill (u8 0) (base + size - header) out
+    let tag := match indexed with
+      | true  -> 10
+      | false -> 13
+    byte header tag out
+    short (header + 5) size out
+    page (base := base, header := header, used := 0, top := size)
+  | _ _ -> fail unsupported
+
+let place :
+  ref (vec u8) -> mut page -> mut (vec u8) -> () / fail problem, state, diverge :=
+  | data p out when p.header + 10 + 2 * p.used + vec.len data ≤ p.base + p.top ->
+    let top := p.top - vec.len data
+    short (p.header + 8 + 2 * p.used) top out
+    short (p.header + 3) (p.used + 1) out
+    short (p.header + 5) top out
+    copy 0 (p.base + top) data out
+    p.used := p.used + 1
+    p.top := top
+    ()
+  | _ _ _ -> fail unsupported
+
+let copy :
+  u32 -> u32 -> ref (vec u8) -> mut (vec u8) -> () / fail problem, state, diverge :=
+  | i at data out when i < vec.len data ∧ at < vec.len out ->
+    out[at] := data[i]
+    copy (i + 1) (at + 1) data out
+  | i _ data _ when i < vec.len data -> fail unsupported
+  | _ _ _ _ -> ()
+
+// Rollback journal, payload fractions, change counter, schema format 4,
+// UTF-8 and version-valid-for. Like SQLike, leave the library version zero.
+let file_header : u32 -> mut (vec u8) -> () / fail problem, state :=
+  | pages out ->
+    short 16 size out
+    short 18 257  out
+    byte 21 64 out
+    short 22 0x2020 out
+    word 24 1     out
+    word 28 pages out
+    word 40 1     out
+    word 44 4     out
+    word 56 1     out
+    word 92 1     out
+
+let word : u32 -> u32 -> mut (vec u8) -> () / fail problem, state :=
+  | at x out ->
+    short at (x >> 16) out
+    short (at + 2) x out
+
+let short : u32 -> u32 -> mut (vec u8) -> () / fail problem, state :=
+  | at x out ->
+    byte at (x >> 8) out
+    byte (at + 1) x out
+
+let byte : u32 -> u32 -> mut (vec u8) -> () / fail problem, state :=
+  | i x out when i < vec.len out ->
+    out[i] := u8 (x & 255)
+    ()
+  | _ _ _ -> fail unsupported

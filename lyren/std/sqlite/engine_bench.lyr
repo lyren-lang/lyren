@@ -1,0 +1,101 @@
+// scripts/bench-sqlite.ts. Keep the connection across rounds and consume each
+// result inside the measurement. Only the prepared case reuses its tokens.
+let env.core.(
+  arith.(mod),
+  array.(vec),
+  effect.(attempt, diverge, fail),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(i64, u32, u64),
+  text.(string),
+)
+let env.std.(
+  hash, num.i64, sqlite,
+  sqlite.(integer, statement, value, words),
+  sqlite.engine.(execute, open, prepare, problem, run),
+  sqlite.sqlike.(point, range, update),
+  testing.bench, vec,
+)
+
+let main :=
+  | () -> with attempt problem
+    let db := mut (open ())
+    let s  := sqlite.of "CREATE TABLE t(id INTEGER PRIMARY KEY,n INTEGER,"
+    let _  := execute (sqlite.then "grp INTEGER,title TEXT)" s) db
+    let _  := execute (seed 0 (sqlite.of "INSERT INTO t VALUES")) db
+    let _  := execute (sqlite.of "CREATE INDEX ix_t_n ON t(n)") db
+    bench.run "constant" (
+      | n -> (
+        let s := sqlite.of "SELECT ${i64 n}+1 AS n,upper(${"hello"}) AS t";
+        let a := execute s db;
+        consume a.rows
+      )
+    )
+    let query := mut (prepare "SELECT id,n,title FROM t WHERE id=?")
+    bench.run "prepared point" (
+      | n -> (
+        let s := point (i64 (mod n 100) + 1);
+        let a := run s.values query db;
+        consume a.rows
+      )
+    )
+    bench.run "point" (
+      | n -> (
+        let a := execute (point (i64 (mod n 100) + 1)) db;
+        consume a.rows
+      )
+    )
+    bench.run "miss" (
+      | n -> (
+        let a := execute (point (i64 n + 101)) db;
+        consume a.rows
+      )
+    )
+    bench.run "range" (
+      | n -> (
+        let a := execute (range (i64 (mod n 90) * 3)) db;
+        consume a.rows
+      )
+    )
+    bench.run "limit" (
+      | _ -> (
+        let a := execute (sqlite.of "SELECT id,n,title FROM t ORDER BY id LIMIT 10") db;
+        consume a.rows
+      )
+    )
+    bench.run "aggregate" (
+      | _ -> (
+        let a := execute (sqlite.of "SELECT sum(n),count(*) FROM t") db;
+        consume a.rows
+      )
+    )
+    bench.run "scan" (
+      | _ -> (
+        let a := execute (sqlite.of "SELECT id,n,title FROM t ORDER BY id") db;
+        consume a.rows
+      )
+    )
+    bench.run "update" (
+      | n -> (
+        let a := execute (update (i64 n) (i64 (mod n 100) + 1)) db;
+        u64 a.changes
+      )
+    )
+
+let seed : u32 -> statement -> statement / alloc, fail oom, diverge :=
+  | i s when i < 100 -> (
+    let label := "note${i}";
+    let part := sqlite.then "(${i64 (i + 1)},${i64 (i * 3)},${i64 (i & 7)},${label})" s;
+    match i with
+      | 99 -> part
+      | _  -> seed (i + 1) (sqlite.then "," part)
+  )
+  | _ s -> s
+
+let consume : ref (vec (vec value)) -> u64 / diverge :=
+  | rows -> vec.look (| h row -> vec.look add h row) hash.start rows
+
+let add : u64 -> ref value -> u64 :=
+  | h (integer n) -> h * 31 + i64.size n
+  | h (words   t) -> hash.text (string.view t) h
+  | h _           -> h
