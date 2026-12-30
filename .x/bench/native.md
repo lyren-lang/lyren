@@ -44,6 +44,10 @@ operation waits for are the moves between the integer registers and the others.
 
 ## Recursions with a bound · 2026-12-29
 
+The [original experiment](https://github.com/lyren-lang/lyren/pull/5505)
+compared with `155ea1184`, before the [runtime retry](../../lyren/coda/recursion.md).
+These figures do not measure the difference between the two Coda paths.
+
 `permute`, `queens` and `towers` call themselves in a program with frames, which
 [next_coda](../../lyren/coda/README.md) refused, so the generator compiled them. Their
 proofs now bound the calls that nest, and `towers` got one for its disks. One run on

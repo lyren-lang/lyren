@@ -135,7 +135,7 @@ asks for some differences, and a comparison should know them:
   is the proof for the access behind it. `sieve` counts places for that and not numbers. An
   access in Go or in safe Rust has a check unless their compilers find the same.
 - The same proofs bound how many calls of `permute`, `queens` and `move_disks` of
-  `towers` nest, which lets [next_coda](../../../lyren/coda/README.md) compile them.
+  `towers` nest. See [fixed frame bounds](../../../lyren/coda/depth.md).
   `towers` counts the height of a pile along its calls, where the port first added one
   behind each call. The original has no such function.
 - `json` appends a part of its text to a string at once, as the original does.
