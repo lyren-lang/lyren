@@ -71,6 +71,11 @@ Observed on 25 December 2026 at `0a8ec7748`. Repeat observations before building
 - [`hex.lyr`](../lyren/std/num/words/hex.lyr) returns `option u4` ([literal_hex](../tests/compiler/placement/values/literal_hex.lyr)); [reactive library](../lyren/std/reactive/README.md#checked-transitions) runs via `lyr test //std/web:client_spec`.
 
 #### Generator, bootstrap, syntax, and S0 modules
+- [Growable vecs](../lyren/generate/vecs.md#runtime) keep 16 bytes beside
+  the header in generated programs. With `lyr build --dialect full --memory 16`,
+  [inline_vecs](../tests/compiler/program/inline_vecs.lyr) reads 128,000 rows
+  twice. Compare wider rows in the [SQLite benchmark](../lyren/std/sqlite/README.md)
+  to measure the first move to a separate buffer.
 - [Generator local names](../lyren/generate/limits.md#local-names) bound searches by last bucket push (suite 41 [runs_names](../tests/compiler/placement/runs.md)); [C0 module linker](../lyren/bootstrap/c0/core/modules.lyr) resumes at last name alias ([suite 65](../tests/compiler/native/)).
 - [Literal decoder](../lyren/syntax/literals.md#fragments) copies unchanged UTF-8 runs ([literal tests](../tests/compiler/syntax/literals.md)).
 - [Source trimmer](../lyren/build/native/trim_main.lyr) reads pairs through 65,535-byte chunks ([suite 9](../tests/compiler/workspace/build.lyr); [scanner](../lyren/build/trim/trim.lyr) `comment` -> `leading`).

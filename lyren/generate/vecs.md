@@ -318,11 +318,20 @@ inline `boxed_item` with its box slot in word 1, zero when absent), or from `256
 elements lie one after another in the buffer, [as in an
 array](arrays.md#elements-of-less-than-a-word).
 
-A block takes a power of two of words, so three of the eight words of a vec would stay
-unused. A program for a user keeps the first buffer there, if it has 12 bytes at most: up
-to three words, or twelve octets. Then a short vec needs one block instead of two, and
-its elements lie beside its length. The next buffer has room for 32 bytes and serves each
-capacity up to that, so a vec of words that grows to eight elements copies them once.
+A growable vec always needs a header of five words. A program allocates
+an eight-word block and starts the header one word earlier, at the size
+word of the block. While the vec lives, this word holds its buffer pointer.
+After dropping the elements and buffer, `vec_drop` restores the known size
+class before passing the original block to `block_drop`. Fixed storage,
+tail guards and checked handles keep their own headers.
+
+The four words after the header can hold 16 bytes. Growing a vec of
+one-word elements from empty to four still requests 1, 2 and 4 slots.
+[`push_full_word`](runtime_vecs.lyr) asks the provider before writing
+anything. The fifth push moves all four words to a separate 32-byte
+buffer. [Native replay](../../tests/compiler/program/inline_vecs.lyr)
+checks refusal, contents and reuse under a 16 MiB limit.
+
 Blocks lie one below another. So a larger buffer that is the last block takes the words
 below it when it grows, and its elements move down. A vec that grows while nothing
 else asks for a new block leaves no smaller buffers behind. A free block of the new size

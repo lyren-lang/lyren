@@ -43,15 +43,24 @@ let full_order : u32 -> u32 -> bool :=
     | _ when order = 1 -> false
     | _                -> full_order (order / 8) (left - 1)
 
+// A growable header always occupies a block of eight words (power 3).
+// In a program its size word can hold the buffer pointer until vec_drop
+// restores it. Four words after the header then belong to this vec.
+// A checked block is a handle and keeps its own size and identity.
+let vec_power := 3
+
 let vec_new : bytes -> u32 -> u32 :=
   | m provider -> (
-    let vec := block_new m 5;
-    let _   := block_put m vec 0 0;
-    let _   := block_put m vec 1 0;
-    let _   := block_put m vec 2 0;
-    let _   := block_put m vec 3 provider;
-    let _   := block_put m vec 4 0;
-    let _   := vec_opened m provider;
+    let block := bytes_sized m 20 vec_power;
+    let vec   := match machine_checks with
+      | true  -> block
+      | false -> block - 1;
+    let _ := block_put m vec 0 0;
+    let _ := block_put m vec 1 0;
+    let _ := block_put m vec 2 0;
+    let _ := block_put m vec 3 provider;
+    let _ := block_put m vec 4 0;
+    let _ := vec_opened m provider;
     vec
   )
 
@@ -282,8 +291,30 @@ let vec_push : bytes -> u32 -> u32 -> u32 -> u32 :=
         let _ := vec_counted m vec owns length;
         0
       )
-      | false -> vec_push_widened m vec owns 4 word 0
+      | false -> push_full_word m vec owns word length
   )
+
+// The first three full pushes of a word request 1, 2 and 4 slots.
+// They all fit beside a program header. A refusal must leave even
+// the buffer pointer untouched. Other machines allocate on each growth.
+let push_full_word : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m vec owns word length -> match true with
+    | _ when machine_checks -> vec_push_widened m vec owns 4 word 0
+    | _ when 2 < length     -> vec_push_widened m vec owns 4 word 0
+    | _ -> (
+      let count := match length with
+        | 0 -> 1
+        | _ -> length * 2;
+      match grant_room m (block_word m vec 3) count (count * 4) with
+        | false -> 1
+        | true  -> (
+          let _ := block_put m vec 0 (vec + 5);
+          let _ := block_put m vec 2 count;
+          let _ := block_put m vec (length + 5) word;
+          let _ := vec_counted m vec owns length;
+          0
+        )
+    )
 
 // The same for an element of one byte.
 let vec_push_octet : bytes -> u32 -> u32 -> u32 :=
@@ -425,7 +456,12 @@ let vec_drop : bytes -> u32 -> u32 :=
       let _ := vec_cut m vec 0;
       let _ := end_buffer m vec;
       let _ := vec_closed m (block_word m vec 3);
-      block_drop m vec
+      match machine_checks with
+        | true  -> block_drop m vec
+        | false -> (
+          let _ := block_put m vec 0 vec_power;
+          block_drop m (vec + 1)
+        )
     )
 
 // Drop the elements behind the first n, the last one first. The slots stay. Those

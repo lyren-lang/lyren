@@ -190,6 +190,10 @@ Each of these changes makes the suite fail:
 - Texts that do not count the blocks of arrays: shared completes.
 - A block that has the word of its size within its power of two: tables stops before
   its second line.
+- A [four-word row](inline_vecs.lyr) that takes a second block, or a header
+  whose size word was not restored on release, exhausts 16 MiB before both
+  batches of 128,000 rows finish. A three-slot arena must still reject
+  the third push after granting one and then two slots.
 - A buffer that always moves to another block when it grows: tables stops there, too.
 - A buffer that grows in its place although a free block has the new size: regrown says
   that the array space is full.
