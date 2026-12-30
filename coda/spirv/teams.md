@@ -330,6 +330,22 @@ In the [split replay](../../lyren/std/shader/teams.md#split-wide-rows)
 at 349,525 × 3, M2 Max batching took 2,993 → 1,087.5 µs. Handling the
 tail first took 771 → 545 µs in another run. Splitting was faster still.
 
+For a subgroup sum with n ≥ 8,192 and n divisible by 512, each
+batch starts at a multiple of 512 below n. Lane i reads through
+i + 7 × 64 ≤ 511 within that batch. Omit the eight bounds comparisons
+and the two selects per load. Keep them for incomplete batches. A tree
+can run with an overridden width even when its default divides evenly.
+
+Compare `DP subgroup` with `rows --sum` as for [short rows](#short-rows),
+using a compiler at `b9e4db814c` for the control. For the cached choice,
+use [`DP tune` with `rows --tuned`](../../lyren/std/shader/teams.md#split-wide-rows).
+At 1,048,576 × 1 on SwiftShader, the subgroup median of 32 alternating
+pairs fell from 1,069 to 913 µs. The cached choice used subgroups and
+fell from 999 to 845 µs. At 16,384 × 64 the cached choice switched to
+the tree and rose from 398.5 to 406.5 µs. On M2 Max via MoltenVK the
+million-word subgroup median barely changed (1,688 to 1,686 µs).
+Both tuned bundles chose the same two-pass tree there.
+
 ### Matrix schedules
 
 `AP` reports the schedule for `DP`. Use the launch dimensions in the
