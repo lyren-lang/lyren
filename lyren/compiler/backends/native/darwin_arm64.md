@@ -131,6 +131,7 @@ that holds it gets the code in place:
 | 65 | Write a word | Check the last byte, store at 12, copy to the destination, add 4 |
 | 67 | Load consecutive slots | One LDP for two Const and Call pairs |
 | 68, 69 | Store consecutive slots | One STP and, for 68, the last word at 12 |
+| 70 | Check an index and subtract three | Keep the check and fold the adjustment |
 
 A single slot load immediately after a store to the same offset can
 reuse the popped register. A single load after a descending pair can
@@ -176,6 +177,14 @@ until the cache is cleared. Layout counts the segment header after the
 body and emission writes it first. Distances between checks in the
 same body agree in both passes. Header traps use a separate slot.
 TST for large power-of-two memories keeps its own EQ branch.
+
+[C0 word_address](../../../bootstrap/c0/core/image.lyr) follows the index
+helper with `Const 4294967293, Add`. Group 70 consumes those two records
+only if neither is a target. It charges 53 units and keeps the input,
+operand peak and return requirements of the helper. The comparison and
+the store at 4 still use the original last-byte index. For a known index
+from 3 through 4098, add its value minus three to the base with one
+immediate, or keep the base at index 3. Other indices retain both steps.
 
 For a frame increment, the offset and the amount each fit in 16 bits.
 Their sum is at most 131070. `tbz w13,#16` skips the trap exactly when
@@ -426,6 +435,8 @@ stdout and exit status separately.
 | H | X | 1 | Move to 65535, write X and trap on the next increment |
 | h | ABCD | 0 | Change the frame before Lt and Zero, Jump and Read |
 | i | ABC | Extract two fields and jump directly to the modulus |
+| j | ABDC | Check two word offsets, read the saved index and jump to the adjustment |
+| k | A | Reject an index equal to the length before the adjustment |
 | I | ABC | 0 | Lt across a flush, unsigned EOF and a Jump to Zero |
 | K | ABBAABBAEBBEE | 0 | Read both slots again in reverse after each paired load |
 | L | ABCEEE | 0 | Read after a pair, a different slot, a skipped store and twice after a matching store, then check address 12 |
