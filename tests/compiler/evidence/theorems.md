@@ -24,6 +24,7 @@ must fail in its last line:
 | `reject/menger` | E38 at a least set between a and b without a member of a |
 | `reject/dilworth` | E38 at one chain less than there are tasks without an order |
 | `reject/schedule` | E38 at a plan for one worker with no more rounds than a longest chain has tasks |
+| `reject/shortest` | E38 at A* with any expectation, also one that a step can lower by more than it costs |
 | `reject/paxos` | E38 at one value for all if a proposal needs only half of the computers and a value the other half |
 | `reject/paxos_progress` | E38 at a new round that ends although one promise is missing |
 | `reject/chinese` | E38 at a number with two given remainders for divisors that may have a common factor |

@@ -19,6 +19,8 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [menger.lyr](menger.lyr) | followers.lyr | The greatest number of walks from a to b that share no vertex is the size of a least set of vertices that meets each walk from a to b (Menger's theorem). So such a set shows that a network has no more independent routes, and the walks show that no fewer failures cut it |
 | [dilworth.lyr](dilworth.lyr) | followers.lyr | The greatest number of tasks that have no order among them is the least number of chains that hold all tasks (Dilworth's theorem). So it is the least number of workers, if each of them does a chain. For meetings this is the greatest number at one time and the least number of rooms, and for a program without branches the number of registers |
 | [schedule.lyr](schedule.lyr) | pigeonhole.lyr, sets.lyr | If no task needs itself in the end, then p workers can do n tasks in t rounds with `p * t ≤ n + (p - 1) * h`, where h is the length of a longest chain of tasks that need each other. This is less than twice the time of the best plan (Brent, Graham). With n workers h rounds are enough (Mirsky), and one worker gets a topological order |
+| [search.lyr](search.lyr) | sets.lyr | The search for ways with the least costs by which Dijkstra's algorithm and A* (Hart, Nilsson and Raphael) work, as a program that can run. The next file proves that it is right |
+| [shortest.lyr](shortest.lyr) | search.lyr | Dijkstra's algorithm finds a way with the least costs to each number, or there is none. A* is right about each number that it knows, after any number of rounds, if no step makes what it expects of the rest less by more than the step costs. After n rounds it knows its goal, if one can go there |
 | [paxos_rules.lyr](paxos_rules.lyr) | sets.lyr | The messages and the rules of Paxos (Lamport), a protocol by which computers agree on a value. The next two files share this |
 | [paxos.lyr](paxos.lyr) | paxos_rules.lyr | Two values are never both chosen, also if messages get lost, wait or come twice and computers stop. A proposal needs k promises and a value m votes of n computers, where any k and m with `n < k + m` will do, so a majority for both |
 | [paxos_progress.lyr](paxos_progress.lyr) | paxos_rules.lyr | Whatever happened before, a new round can choose a value if enough computers answer |
@@ -135,6 +137,15 @@ The checker must reject the claim on its last line.
   and each comes before the next one only, then two at most have no order, but three
   chains are needed. Where schedule.lyr asks for the time that enough workers need
   (Mirsky), this file asks for the workers. No counterpart in Mathlib was found.
+- **Shortest ways.** search.lyr has a directed graph on the numbers below `n`, and no step
+  costs less than 0. In each round it looks at all open numbers. The files say how many
+  rounds are enough, and nothing about a heap or the running time. The search knows each
+  number once and never comes back to it. For this it is not enough that `h` never
+  exceeds the costs of the rest. Let the steps from 0 to 1 and from 1 to 2 cost 0, from
+  0 to 2 cost 2 and from 2 to 3 cost 3. With 3, 3, 0 and 0 for `h` the search knows 2
+  too early, and finds 5 in place of 3 for the way from 0 to 3. No counterpart in
+  Mathlib was found. Isabelle has
+  [one for Dijkstra's algorithm](https://www.isa-afp.org/entries/Dijkstra_Shortest_Path.html).
 - **Agreement.** paxos_rules.lyr has one history of all messages in the order in which
   they were sent. A rule only asks whether a message is in it, so it may arrive at any
   later time or never. The computers may stop, but they do not lie and they remember
