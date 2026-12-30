@@ -130,6 +130,12 @@ Cases that change the module build the entire input again.
 
 A table whose lines edit a program, as [refused_programs.txt](machine/refused_programs.txt)
 does, edits its text. `\n` in the edit is a line break.
+For [mutations of next_coda](api/wrong.txt), [the suite](suite.lyr) looks
+for the old text in each of the three joined filters. One edit can affect
+more than one filter. A filter with no match keeps its executable, but the
+edit fails if all three miss. The [search](../native/table.lyr) and the
+replacement both take the first complete match, even when it overlaps
+a partial one. [Suite 64](machine/programs.lyr) checks these boundaries.
 
 Outside of these suites, the [workspace fixture](../../../lyren/build/tests/coda.lyr)
 builds the tools as a package, and the
