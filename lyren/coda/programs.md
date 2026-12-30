@@ -223,6 +223,13 @@ The same joining rule applies to `let f := add x; f y` when the call is
 the only remaining step and its arguments do not use `f`. In both cases
 the arguments run once in order without a wrapper or an environment.
 
+When a top-level constant holds a prefix of numeric literals, each call
+can take a copy of the function name and those literals. For example,
+after `let f := digits 1` and `let g := f 2`, the two calls in `g 3 + g 4`
+pass different last inputs. Neither call changes the definition of `g`.
+This avoids a chain of closure dispatchers that can look recursive to
+frame planning. An input that needs computation keeps the closure path.
+
 A prefix holding plain scalars can also serve several calls. For
 `let f := add x` followed by `f (f y)`, the binding holds the value of
 `x` once. Both calls pass that scalar directly. With more inputs, as in

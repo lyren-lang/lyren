@@ -25,23 +25,31 @@ let lift_functions : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 // prefix. A pipe could run y first.
 let lift_saturated : bytes -> bytes -> u32 -> u32 :=
   | b e node -> (
-    let group := first_child b node;
+    let head := first_child b node;
     match true with
       | _ when 0 < node_detail b node -> 0
-      | _ when opposite (node_with b group tree_group 40) -> 0
-      | _ -> (
-        let call := unwrapped b group;
-        match node_with b call tree_apply 0 with
-          | false -> 0
-          | true  -> match partial_target b e call with
-            | 0    -> 0
-            | decl -> lift_prefix b e node call (decl - 1)
-      )
+      | _ when node_with b head tree_group 40 ->
+        lift_join b e node (unwrapped b head) false
+      | _ when node_kind b head = tree_name   -> match marked_meaning e head with
+        | means_declared index -> match declaration_kind e index with
+          | 3 -> lift_join b e node (unwrapped b (declaration_value e index)) true
+          | _ -> 0
+        | means_local _ -> 0
+        | means_prelude -> 0
+        | means_nothing -> 0
+      | _                                     -> 0
   )
 
+let lift_join : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
+  | b e node call shared -> match node_with b call tree_apply 0 with
+    | false -> 0
+    | true  -> match partial_target b e call with
+      | 0    -> 0
+      | decl -> lift_prefix b e node call (decl - 1) shared
+
 // Return one when the direct call replaced the prefix.
-let lift_prefix : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e node call index -> (
+let lift_prefix : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b e node call index shared -> (
     let head  := first_child b call;
     let args  := next_sibling b head;
     let rest  := second_child b node;
@@ -58,12 +66,44 @@ let lift_prefix : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when opposite (n = coda_count_explicit b args) -> 0
       | _ when opposite (m = coda_count_explicit b rest) -> 0
       | _ when opposite (lift_scalar_inputs e (declaration_type e index) held) -> 0
+      | _ when shared -> (
+        let used := (load_word b 20 - syntax_node_base) / 20;
+        match true with
+          | _ when lift_use_budget < n              -> 0
+          | _ when syntax_node_limit < used + n + 1 -> 0
+          | _ when opposite (lift_literals b args)  -> 0
+          | _ -> (
+            let made := lift_literal_call b e head rest;
+            let _    := store_word b (node + 12) made;
+            1
+          )
+      )
       | _ -> (
         let _ := store_word b (last_sibling b args + 16) rest;
         let _ := store_word b (node + 12) head;
         1
       )
   )
+
+// A top-level prefix can have other users. Only repeat literal inputs,
+// and copy the head and its arguments before attaching this call's tail.
+let lift_literals : bytes -> u32 -> bool :=
+  | b node -> match true with
+    | _ when node = 0 -> true
+    | _ when opposite (node_kind b node = tree_number) -> false
+    | _ when 0 < first_child b node -> false
+    | _                             -> lift_literals b (next_sibling b node)
+
+let lift_literal_call : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node rest -> match node with
+    | 0 -> rest
+    | _ -> (
+      let tail := lift_literal_call b e (next_sibling b node) rest;
+      let made := lift_leaf b e node tail;
+      let _    := store_word e (mark_row made) (load_word e (mark_row node));
+      let _    := store_word e (mark_row made + 4) (load_word e (mark_row node + 4));
+      made
+    )
 
 // Do not change how a prefix holds owners, loans or delayed arguments.
 let lift_scalar_inputs : bytes -> u32 -> u32 -> bool :=
@@ -331,7 +371,7 @@ let lift_final_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when dr_ast_mentions_kids b e (second_child b last) name 0    -> 0
       | _ -> match partial_target b e call with
         | 0    -> 0
-        | decl -> lift_prefix b e last call (decl - 1)
+        | decl -> lift_prefix b e last call (decl - 1) false
   )
 
 let lift_mark : bytes -> u32 -> u32 -> u32 :=
@@ -339,12 +379,18 @@ let lift_mark : bytes -> u32 -> u32 -> u32 :=
     | 0 -> 0
     | _ -> mark_type e node ty
 
+let lift_leaf : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node next -> (
+    let made := future_node b e (load_word b node) 0 next;
+    let _    := store_word b (made + 4) (load_word b (node + 4));
+    let _    := store_word b (made + 8) (load_word b (node + 8));
+    made
+  )
+
 // A use of the binder with the spelling of a name.
 let lift_name : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e name binder ty next -> (
-    let made := future_node b e (load_word b name) 0 next;
-    let _    := store_word b (made + 4) (load_word b (name + 4));
-    let _    := store_word b (made + 8) (load_word b (name + 8));
+    let made := lift_leaf b e name next;
     let _    := mark_type e made ty;
     let _    := lift_means e made binder;
     made
