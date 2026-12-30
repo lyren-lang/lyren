@@ -26,7 +26,7 @@ let main :=
 
 let fill : u32 -> mut (vec u64) -> () / alloc, state, diverge :=
   | n xs when n < 1000 -> (
-    vec.push (u64 n) xs;
+    let _ := vec.push (u64 n) xs;
     fill (n + 1) xs
   )
   | _ _ -> ()

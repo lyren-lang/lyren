@@ -17,7 +17,7 @@ let r := arena 9
 let main :=
   | () -> (
     let xs : vec u8 := mut (vec.empty_in r ());
-    vec.push 250 xs;
+    let _ := vec.push 250 xs;
     xs[0] := 7;
     xs[0]
   )
