@@ -175,8 +175,20 @@ static void series(int n, int cold, int reuse) {
     check(db, sqlite3_close(db));
 }
 
-int main(void) {
-    fprintf(stderr, "SQLite %s\n", sqlite3_libversion());
+int main(int argc, char **argv) {
+    const char *source = sqlite3_sourceid();
+    const char *prefix = "bsqlite-compat ";
+    int blood = strncmp(source, prefix, strlen(prefix)) == 0;
+    int expected = argc == 2 && strcmp(argv[1], "--bsqlite") == 0;
+    if (argc != 1 && !expected) {
+        fputs("Usage: native_bench [--bsqlite]\n", stderr);
+        return 1;
+    }
+    if (blood != expected) {
+        fprintf(stderr, "Unexpected SQLite library: %s\n", source);
+        return 1;
+    }
+    fprintf(stderr, "%s %s\n", blood ? "bsqlite" : "SQLite", sqlite3_libversion());
     const int rows[] = {100, 1000, 5000, 100};
     for (int i = 0; i < 4; ++i) {
         series(rows[i], i == 3 ? 5000 : 0, 0);

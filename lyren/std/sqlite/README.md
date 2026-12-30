@@ -394,6 +394,71 @@ percentiles in microseconds per operation over 36 batches. A ratio above
 one means Lyren took longer. The SQLite version goes to standard error.
 Record the machine, compiler, SQLite build and Lyren revision with the CSV.
 
+### Include the Blood implementations
+
+Both comparisons are optional. Use the same Lyren and upstream SQLite binaries
+as above. Build either or both of the following programs with Blood 0.0.25.
+
+#### blood_libs
+
+[Blood's sqlite package](https://github.com/mizchi/blood_libs/tree/1f1ccffc1f07a13d156dfeff0a69b5a48ec14d3d/pkgs/sqlite)
+has a native Blood API. Set `libs` to a checkout of `mizchi/blood_libs`. Stage
+just that package and [the benchmark](blood_bench.blood) in a temporary workspace
+under `.work`, leaving the source checkout untouched.
+
+~~~sh
+stage=$(mktemp -d "$PWD/.work/blood.XXXXXXXX")
+git -C "$libs" archive 1f1ccffc1f07a13d156dfeff0a69b5a48ec14d3d pkgs/sqlite | \
+  tar -x -C "$stage"
+cp lyren/std/sqlite/blood_bench.blood "$stage/main.blood"
+echo 'Workspace { members: [".", "pkgs/sqlite"] }' > "$stage/workspace.blood"
+cat > "$stage/package.blood" <<'EOF'
+Package {
+    name: "comparison"
+    version: "0.1.0"
+    entry: "comparison.main"
+    deps: [Dep { name: "sqlite", caps: [.Fs] }]
+}
+EOF
+(cd "$stage" && blood build --release -o ../blood_bench)
+~~~
+
+`blood` uses `Db.new` in memory. Fresh calls use `Db.execute`. Reuse tokenizes
+once, then clones the initial parser and calls `Db.step` for each execution.
+The timer includes that copy, parsing, execution and reading every cell of the
+materialized answer. The engine still builds a query plan for each call.
+
+#### bsqlite
+
+[bsqlite](https://github.com/anomalyco/blood/tree/v0.0.25/pkg/bsqlite/compat)
+is a separate engine in the Blood repository. Set `blood_src` to a checkout of
+`anomalyco/blood` at `v0.0.25`. Link the same C driver against its compatibility
+library. Use a private prefix so the original SQLite remains the reference.
+
+~~~sh
+prefix="$PWD/.work/bsqlite"
+BLOOD="$(command -v blood)" "$blood_src/pkg/bsqlite/compat/build.sh" --prefix "$prefix"
+cc -std=c11 -O3 -DNDEBUG -I"$prefix/include" lyren/std/sqlite/native_bench.c \
+  -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -lsqlite3 -o .work/bsqlite_bench
+~~~
+
+Both libraries can report the same SQLite version. The runner passes
+`--bsqlite` to the second C binary. The driver checks `sqlite3_sourceid()`
+for the `bsqlite-compat` prefix and rejects a swapped library before timing.
+The measured time includes the C compatibility layer.
+
+#### Run the comparison
+
+~~~sh
+python3 -B lyren/std/sqlite/test_bench.py --blood --bsqlite > .work/all.csv
+~~~
+
+Omit a flag to omit that engine. The runner rotates the starting engine across
+four rounds. With all four enabled each runs once in each position. All
+engines must agree with SQLite on every batch and state check. The original
+CSV columns stay first. Each extra engine adds its median, ratio to SQLite,
+quartiles and Lyren time divided by that engine's time.
+
 [sqlike]: https://github.com/mizchi/sqlike/tree/c786b1221b98d4227e2d273be47d1c52edf97af8
 
 ## A model as ordinary Lyren functions

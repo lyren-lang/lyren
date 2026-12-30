@@ -1,0 +1,139 @@
+namespace comparison
+
+// Same rows, ordered operations and checksums as compare_bench.lyr.
+// A new parser tokenizes once. Each step consumes its own copy of the tokens.
+priv fn seed(mut db: sqlite.Db, table: str, n: u64)
+    needs { std.sys.Fs } fails { sqlite.Error } {
+    let _ = db.execute(
+        "CREATE TABLE $table(id INTEGER PRIMARY KEY,n INTEGER,grp INTEGER,title TEXT)",
+        [])?
+    let _ = db.execute("BEGIN", [])?
+    let sql = "INSERT INTO $table VALUES(?,?,?,?)"
+    for i in 0..n {
+        let v = i.to_i64()
+        let _ = db.execute(sql, [
+            .Int(v + 1), .Int(v * 3), .Int(v % 8),
+            .Text(std.bytes.of_str("note$i").clone()),
+        ])?
+    }
+    let _ = db.execute("COMMIT", [])?
+}
+
+@overflow(wrap)
+priv fn digest(a: sqlite.Answer, changes: i64) -> u64 fails { sqlite.Error } {
+    let h = a.names.len()
+    for row in a.rows {
+        h = h * 31 + 1
+        for value in row {
+            h *= 31
+            match value {
+                .Int(n) => h += n.to_u64()
+                .Text(bytes) => {
+                    h += 2
+                    for b in bytes {
+                        h = (h ^ b.to_u64()) * 0x100000001b3
+                    }
+                }
+                _ => fail sqlite.Error { code: 1, message: "unexpected value" }
+            }
+        }
+    }
+    h * 31 + changes.to_u64()
+}
+
+priv fn run(mut db: sqlite.Db, sql: str, params: [sqlite.Value],
+            template: sqlite.Parser, reuse: bool, write: bool)
+    -> u64 needs { std.sys.Fs } fails { sqlite.Error } {
+    let answer = if reuse {
+        let parser = template.clone()
+        let .Some(a) = db.step(mut parser, params, sql)? else {
+            fail sqlite.Error { code: 1, message: "empty statement" }
+        }
+        move a
+    } else {
+        db.execute(sql, params)?
+    }
+    digest(answer, if write { db.changes } else { 0 })?
+}
+
+@overflow(wrap)
+priv fn measure(mut db: sqlite.Db, id: str, reuse: bool, name: str, runs: u64,
+                sql: str, params: [sqlite.Value])
+    needs { std.sys.Fs, std.sys.Stdio } fails { sqlite.Error, std.sys.IoError } {
+    let template = sqlite.Parser.new(sql)
+    let write = name == "update" || name == "returning" || name == "replace"
+    let count = if runs == 0 { 1u64 } else { runs }
+    for _ in 0..(if runs == 0 { 1u64 } else { 10u64 }) {
+        let sum = 0u64
+        let start = std.perf.now_ns()
+        for _ in 0..count {
+            sum = sum * 31 + run(mut db, sql, params, template, reuse, write)?
+            if name == "alter" {
+                let drop = db.execute("ALTER TABLE t DROP score", [])?
+                sum += digest(drop, 0)?
+            }
+        }
+        let elapsed = std.perf.now_ns() - start
+        let ns = if runs == 0 { 0 } else { elapsed }
+        std.sys.Stdio.write_out("$id $name $count $sum $ns\n")?
+    }
+}
+
+priv fn series(n: u64, cold: u64, reuse: bool)
+    needs { std.sys.Fs, std.sys.Stdio } fails { sqlite.Error, std.sys.IoError } {
+    let db = sqlite.Db.new()
+    seed(mut db, "t", n)?
+    let _ = db.execute("CREATE INDEX ix_t_n ON t(n)", [])?
+    if cold > 0 {
+        seed(mut db, "cold", cold)?
+    }
+    let mode = if reuse { "reuse" } else { "fresh" }
+    let id = "$n $cold $mode"
+    let key = (n / 2).to_i64()
+    let args: Vec<sqlite.Value> = [.Int(key)]
+    let point = "SELECT id,n,title FROM t WHERE id=?"
+    measure(mut db, id, reuse, "point", 5000, point, args)?
+    if cold == 0 {
+        measure(mut db, id, reuse, "constant", 5000,
+                "SELECT ?+1 AS n,upper(?) AS t", [.Int(2), .Text(b"hello".to_vec())])?
+        measure(mut db, id, reuse, "miss", 5000, point, [.Int(n.to_i64() + 1)])?
+        measure(mut db, id, reuse, "range", 1500,
+                "SELECT id,n,title FROM t WHERE n>=? AND n<? ORDER BY n",
+                [.Int(key * 3), .Int(key * 3 + 30)])?
+        measure(mut db, id, reuse, "limit", 1500,
+                "SELECT id,n,title FROM t ORDER BY id LIMIT 10", [])?
+        measure(mut db, id, reuse, "aggregate", 200000 / n,
+                "SELECT sum(n),count(*) FROM t", [])?
+        measure(mut db, id, reuse, "bounds", 100000 / n,
+                "SELECT count(*),sum(n),min(id),max(id) FROM t", [])?
+        measure(mut db, id, reuse, "groups", 20000 / n,
+                "SELECT grp,sum(n),count(*) FROM t GROUP BY grp ORDER BY grp", [])?
+        measure(mut db, id, reuse, "scan", 50000 / n,
+                "SELECT id,n,title FROM t ORDER BY id", [])?
+    }
+    let writes = if n == 100 { 500u64 } else { 200u64 }
+    measure(mut db, id, reuse, "update", writes, "UPDATE t SET n=n+1 WHERE id=?", args)?
+    measure(mut db, id, reuse, "check", 0, point, args)?
+    if cold == 0 {
+        measure(mut db, id, reuse, "returning", writes,
+                "UPDATE t SET n=n+1 WHERE id=? RETURNING id,n,title", args)?
+        measure(mut db, id, reuse, "replace", writes,
+                "REPLACE INTO t VALUES(?,1,0,'new') RETURNING id,n,title", args)?
+        if !reuse {
+            measure(mut db, id, false, "alter", 20,
+                    "ALTER TABLE t ADD score INT DEFAULT 3", [])?
+        }
+        measure(mut db, id, false, "final", 0, "SELECT * FROM t ORDER BY id", [])?
+    }
+}
+
+pub fn main() needs { std.sys.Stdio } fails { sqlite.Error, std.sys.IoError } {
+    provide { std.sys.MemFs } {
+        for n in [100u64, 1000u64, 5000u64] {
+            series(n, 0, false)?
+            series(n, 0, true)?
+        }
+        series(100, 5000, false)?
+        series(100, 5000, true)?
+    }
+}

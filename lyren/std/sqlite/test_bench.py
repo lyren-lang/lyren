@@ -1,8 +1,9 @@
-"""Check compare_bench.lyr against the SQLite C API, then report timings.
+"""Check the implementations against the SQLite C API, then report timings.
 
-Build both programs first as described in README.md. Process startup, database
+Build the programs first as described in README.md. Process startup, database
 setup, the first batch and the untimed state checks do not enter the medians.
 """
+import argparse
 from collections import defaultdict
 import csv
 from statistics import median, quantiles
@@ -11,28 +12,39 @@ import sys
 import unittest
 
 
+PROGRAMS = {"lyren": "lyren_compare", "sqlite": "native_bench"}
+
+
 def run(binary):
-    output = subprocess.check_output([".work/" + binary], text=True)
-    return output.splitlines()
+    cmd = [".work/" + binary]
+    if binary == "bsqlite_bench":
+        cmd.append("--bsqlite")
+    return subprocess.check_output(cmd, text=True).splitlines()
 
 
 class NativeComparison(unittest.TestCase):
-    def compare(self, lyren, sqlite):
-        self.assertEqual(lyren[-1], "value ok ()")
-        self.assertEqual(len(lyren), len(sqlite) + 1)
+    def compare(self, streams):
+        self.assertEqual(streams["lyren"][-1], "value ok ()")
+        records = dict(streams, lyren=streams["lyren"][:-1])
+        reference = records["sqlite"]
+        for engine, lines in records.items():
+            self.assertEqual(len(lines), len(reference), engine)
         samples = defaultdict(list)
         checks = set()
-        for a, b in zip(lyren[:-1], sqlite):
+        for i, line in enumerate(reference):
             # Rows, cold rows, preparation, workload, operations, digest, ns.
-            left, right = a.split(), b.split()
-            self.assertEqual(left[:-1], right[:-1], f"{a} vs {b}")
-            rows, cold, mode, name, runs, _, ns = left
+            expected = line.split()
+            rows, cold, mode, name, runs, _, _ = expected
             key = rows, cold, mode, name
             count = int(runs)
             self.assertGreater(count, 0)
-            times = int(ns), int(right[-1])
+            times = []
+            for engine in PROGRAMS:
+                fields = records[engine][i].split()
+                self.assertEqual(fields[:-1], expected[:-1], f"{engine}, line {i + 1}")
+                times.append(int(fields[-1]))
             if name in ("check", "final"):
-                self.assertEqual(times, (0, 0))
+                self.assertEqual(times, [0] * len(PROGRAMS))
                 self.assertNotIn(key, checks)
                 checks.add(key)
                 continue
@@ -49,22 +61,30 @@ class NativeComparison(unittest.TestCase):
 
     def test_paired_runs(self):
         samples = defaultdict(list)
-        for pair in range(4):
-            if pair % 2:
-                sqlite, lyren = run("native_bench"), run("lyren_compare")
-            else:
-                lyren, sqlite = run("lyren_compare"), run("native_bench")
-            for key, batches in self.compare(lyren, sqlite).items():
+        order = list(PROGRAMS)
+        for _ in range(4):
+            streams = {name: run(PROGRAMS[name]) for name in order}
+            for key, batches in self.compare(streams).items():
                 samples[key].extend(batches)
+            order = order[1:] + order[:1]
+
+        # Preserve the original columns for two-engine CSV consumers.
         out = csv.writer(sys.stdout)
-        out.writerow(["rows", "cold", "mode", "case", "lyren_us", "sqlite_us",
-                      "lyren_over_sqlite", "lyren_p25", "lyren_p75",
-                      "sqlite_p25", "sqlite_p75"])
+        columns = ["rows", "cold", "mode", "case", "lyren_us", "sqlite_us",
+                   "lyren_over_sqlite", "lyren_p25", "lyren_p75",
+                   "sqlite_p25", "sqlite_p75"]
+        for engine in list(PROGRAMS)[2:]:
+            columns.extend([f"{engine}_us", f"{engine}_over_sqlite",
+                            f"{engine}_p25", f"{engine}_p75", f"lyren_over_{engine}"])
+        out.writerow(columns)
         for key, batches in samples.items():
             self.assertEqual(len(batches), 36, key)
-            lyren, sqlite = zip(*batches)
+            lyren, sqlite, *others = zip(*batches)
             a, b = median(lyren), median(sqlite)
             values = [a, b, a / b, *quartiles(lyren), *quartiles(sqlite)]
+            for times in others:
+                c = median(times)
+                values.extend([c, c / b, *quartiles(times), a / c])
             out.writerow([*key, *(f"{v:.4f}" for v in values)])
 
 
@@ -74,4 +94,12 @@ def quartiles(times):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--blood", action="store_true", help="add blood_libs/sqlite")
+    parser.add_argument("--bsqlite", action="store_true", help="add Blood's bsqlite")
+    args, rest = parser.parse_known_args()
+    if args.blood:
+        PROGRAMS["blood"] = "blood_bench"
+    if args.bsqlite:
+        PROGRAMS["bsqlite"] = "bsqlite_bench"
+    unittest.main(argv=[sys.argv[0], *rest])
