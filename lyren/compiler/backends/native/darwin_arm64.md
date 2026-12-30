@@ -63,10 +63,12 @@ are unknown during layout. Call saves the address after B on the
 B0 return stack, and Return branches to the popped address. A trap follows
 the last block, including when returning from a final Call.
 
-The first 336 bytes of code contain the entry, exit and I/O routines,
-the report of exhausted fuel and the instruction setting x14 to x24 minus
-12. Read and Write save and restore x14 with the link register in the
-last 16 bytes of the 96-byte frame.
+The first 348 bytes of code contain the entry, exit and I/O routines,
+the report of exhausted fuel and setup for the operand limits. Entry sets
+x14 to x24 minus 12 and x15 to x24 minus 20. Read and Write save and
+restore x14 with the link register in the last 16 bytes of the 96-byte
+frame. Both return through a shared subtraction that restores x15 from
+the callee-saved x24.
 Only the seven BL instructions calling libSystem have external
 `ARM64_RELOC_BRANCH26` relocations. The object contains no B0 stream or
 dispatch loop. The backend needs no external code generator.
@@ -218,10 +220,11 @@ each nonzero stack requirement with CCMP. For n inputs require
 `x20 + 4 * (n - 1) < x24`, and for a helper require `x21 < x25`.
 Both stacks are aligned and in bounds at entry. A one-slot check uses
 the pointers directly. Three slots fit when `x14 >= x20`, four when
-`x20 < x14`. Both checks save an addition. The process linker uses x14
-as scratch and keeps the general checks. Each comparison requires
-the previous test to pass. The three-slot test succeeds on HS and
-clears carry when skipped. The others succeed on LO and set carry
+`x20 < x14`. Five slots fit when `x15 >= x20`, six when `x20 < x15`.
+Each saves an addition. The process linker keeps the general checks,
+leaving both registers available to host routines. Each comparison requires
+the previous test to pass. The three- and five-slot tests succeed on HS and
+clear carry when skipped. The others succeed on LO and set carry
 when skipped.
 
 The first header branches over BR x26 on success. When that BR is
@@ -395,6 +398,8 @@ stdout and exit status separately.
 | --- | --- | --- | --- |
 | 3, 4 | XY | 0 | Fill the final three or four operand slots after Read |
 | 5, 6 | X | 1 | Repeat with one fewer slot available |
+| d, e | XY | 0 | Fill the final five or six operand slots after Read |
+| f, g | X | 1 | Repeat with one fewer slot available |
 | 7, 8 | X | 0 | Jump forward and back by 2,047 or 2,048 records |
 | G | AB | 0 | Keep the offset through remainder and reload it after a byte store |
 | H | X | 1 | Move to 65535, write X and trap on the next increment |
