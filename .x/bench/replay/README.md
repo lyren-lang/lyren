@@ -197,7 +197,7 @@ let z :=
 let t := z (| (v @ 0 : nat) -> 7)
 ```
 
-Replace the first line by
+Replace the definition of `z` by
 `let z := opaque | (f : nat -> u32) : u32 -> f 1` for the opaque case.
 The transparent export contains just a numeral for the result of the call.
 Removing `@ 0` in that source and running the unchanged producer yielded
@@ -225,7 +225,7 @@ for f in "$dir/small.txt" "$u/large"; do
 done
 ```
 
-There were 547 lines, 475 excluding blank and comment-only lines.
+There were 546 lines, 473 excluding blank and comment-only lines.
 One local run on Darwin arm64 took 0.27 s for 100 fresh processes on the
 small fixture and 0.47 s for the synthetic 15,537-node input. Peak resident
 sizes in individual runs were 1,622,016 and 2,129,920 bytes. These timings
