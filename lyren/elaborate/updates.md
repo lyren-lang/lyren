@@ -349,7 +349,9 @@ let take : mut (option (box u32)) -> option (box u32) / state :=
   `mem.swap ps[i].x ps[j].x` and for any two [paths](paths.lyr) that differ in one index
   alone.
 - A direct call `f xs[i] xs[j]` can lend two elements of an array or vec
-  to exclusive inputs when the prover establishes that the indices differ.
+  when the prover establishes that the indices differ. Both inputs can be
+  exclusive, or one can be shared in either position. Two shared inputs
+  need no such proof and can read the same element.
   The elements can be integers, booleans, characters or floating-point numbers.
   The caller may own the collection or hold a `mut` loan of it.
   This also works within a mutable slice. A disjoint part of the parent
@@ -360,8 +362,9 @@ let take : mut (option (box u32)) -> option (box u32) / state :=
   substitute for a proof of disjointness. A missing proof rejects the loan
   even under `fail bounds`. See
   [MEM.BORROW.681–693](../.x/tests/ownership/borrows/disjoint.lyr),
-  [MEM.BORROW.694–714](../.x/tests/ownership/borrows/collection_indices.lyr) and
-  [MEM.BORROW.715–721](../.x/tests/ownership/borrows/characters.lyr).
+  [MEM.BORROW.694–714](../.x/tests/ownership/borrows/collection_indices.lyr),
+  [MEM.BORROW.715–721](../.x/tests/ownership/borrows/characters.lyr) and
+  [MEM.BORROW.722–733](../.x/tests/ownership/borrows/mixed_indices.lyr).
 - The new contents may not lie in an arena that ends before the place, also where a
   callee puts them there. A swap may put the contents of each place into the other one,
   so both have to end before the arenas of both, as `x` and `y` with an older arena.

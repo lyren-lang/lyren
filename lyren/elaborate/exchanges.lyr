@@ -124,8 +124,8 @@ let open_step : bytes -> bytes -> u32 -> bool :=
       | _                                                           -> true
   )
 
-// A direct call with two exclusive scalar elements and a scalar result can
-// use the same proof as mem.swap. No loan travels out of it. The indices are
+// When at least one scalar input is exclusive and no loan escapes,
+// a direct call can use the same proof as mem.swap. Its indices are
 // names or numerals, so evaluating the second cannot change the first.
 let apply_with_indices : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e node callee given -> (
@@ -137,9 +137,14 @@ let apply_with_indices : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         let around := (load_word e apart_first, load_word e apart_second);
         let _      := store_word e elaborate_unproved 1;
         let _      := defer b e (needs_proof node) given;
-        let _      := set_apart e (given, next_sibling b given);
-        let value  := apply_call b e head callee given 0;
-        let _      := set_apart e around;
+        // Account for both elements at the exclusive argument. The
+        // source order and the order of the proof stay unchanged.
+        let next := next_sibling b given;
+        let _    := match shared_loan e (type_first e (resolve e callee)) with
+          | true  -> set_apart e (next,  given)
+          | false -> set_apart e (given, next);
+        let value := apply_call b e head callee given 0;
+        let _     := set_apart e around;
         value
       )
       | _                                        -> apply_call b e head callee given 0
@@ -173,20 +178,25 @@ let paired_signature : bytes -> u32 -> bool :=
         | false -> false
         | true  -> (
           let result := resolve e (type_second e rest);
+          let shared := shared_loan e (type_first e arrow);
           match true with
-            | _ when opposite (exclusive_scalar e arrow) -> false
-            | _ when opposite (exclusive_scalar e rest)  -> false
-            | _ when result = prim type_unit             -> true
-            | _                                          -> paired_scalar e result
+            | _ when opposite (scalar_loan e arrow false) -> false
+            | _ when opposite (scalar_loan e rest shared) -> false
+            | _ when result = prim type_unit              -> true
+            | _                                           -> paired_scalar e result
         )
     )
 
-let exclusive_scalar : bytes -> u32 -> bool :=
-  | e arrow -> (
+// Two shared inputs can overlap. If the first is shared, require an
+// exclusive second input before asking for a proof of disjointness.
+let scalar_loan : bytes -> u32 -> bool -> bool :=
+  | e arrow exclusive -> (
     let ty := resolve e (type_first e arrow);
-    match type_kind e ty = type_mut with
-      | false -> false
-      | true  -> paired_scalar e (resolve e (type_first e ty))
+    match type_kind e ty with
+      | kind when kind = type_mut -> paired_scalar e (resolve e (type_first e ty))
+      | _ when exclusive          -> false
+      | kind when kind = type_ref -> paired_scalar e (resolve e (type_first e ty))
+      | _                         -> false
   )
 
 let paired_scalar : bytes -> u32 -> bool :=
@@ -224,8 +234,8 @@ let stable_indices : bytes -> u32 -> u32 -> bool :=
       | false -> false
 
 // The two arguments of the current call that need a proof, or zeros. The
-// first one has a loan of the whole local, which meets every other loan of an element,
-// and the second one has none, since that loan stands for both.
+// first slot names an exclusive input with a loan of the whole local.
+// The second slot needs no separate loan, even for a shared input.
 let apart_first  := 41192
 
 let apart_second := 41196
