@@ -34,6 +34,7 @@ A bare name in a pattern or a clause input binds, unless it names a constructor 
 constructor of the subject's sum has, which the module forgot to import:
 
 ```lyren
+let env.core.bool.(bool, true)
 let env.std.cmp.(ordering)
 
 let is_less : ordering -> bool :=

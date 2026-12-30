@@ -139,7 +139,7 @@ store32 p "hell"; store32 (p+4) "o wo"; store16 (p+8) "rl"; store8 (p+10) "d"
 
 ## What a host needs in the memory
 
-[wasi_streams.lyr](wasi_streams.lyr) temporarily borrows 16 bytes at offset 0 (or adjacent to `send` payload) and restores them, avoiding an extra host page and per-access bounds checks. A write that would block does the same with the first 32 bytes for `poll_oneoff`. A host page is added only for [start services](imports.md#services-of-the-process) (`next_coda` imports `args_get` directly, [host.md](../../lyren/coda/host.md#arguments)) or `adapter` (+15 stack pages), which re-enables bounds checks unless `reach.lyr` elides them. With `front`, bytes `0..11` belong to the host, `send` calls `fd_write` directly (`-1` on error), and only `_start`/`memory` are exported.
+[wasi_streams.lyr](wasi_streams.lyr) temporarily borrows 16 bytes at offset 0 (or adjacent to `send` payload) and restores them, avoiding an extra host page and per-access bounds checks. A write that would block does the same with the first 32 bytes for `poll_oneoff`. A host page is added only for [start services](imports.md#services-of-the-process) (`next_coda` imports `args_get` directly, [host.md](../../lyren/coda/host.md#arguments)) or `adapter` (+15 stack pages), which re-enables bounds checks unless `reach.lyr` elides them. With `front`, bytes `0..11` belong to the host, `send` calls the function that waits, which calls `fd_write` and polls after `EAGAIN` (`-1` on another error), and only `_start`/`memory` are exported.
 
 ## A module that is long
 

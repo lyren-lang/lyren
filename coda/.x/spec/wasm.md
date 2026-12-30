@@ -42,8 +42,8 @@ and the rest of F3 (`_at` forms, `min`/`max`, `threads`).
 - Both need WebAssembly 3 with 32-bit addresses. Atomics also need the threads
   proposal, which the build has to permit.
 - Memory with 64-bit addresses and the garbage collector of WebAssembly are not used.
-- The compiler adds only the imports needed by the module (`read`/`write`, `proc_exit`
-  when WASI `main` returns `i32`, and `args_*`/`environ_*` for `start` imports),
+- The compiler adds only the imports needed by the module (`read`/`write`, `poll_oneoff`
+  when a WASI module writes, `proc_exit` when WASI `main` returns `i32`, and `args_*`/`environ_*` for `start` imports),
   deduplicating any import that the module also declares explicitly. Every other import
   comes from the import list of the module.
 
@@ -54,7 +54,7 @@ Sections stand in the order of WebAssembly. One without entries is left out.
 | Section | Contents |
 | --- | --- |
 | Type | A type for each function and import, then one for each signature of a reference |
-| Import | Compiler-added imports (`read`/`write`, WASI `proc_exit`/`args_*`/`environ_*`), optional imported `shared` memory for multi-instance threads, then the import list in its order (deduplicated) |
+| Import | Compiler-added imports (`read`/`write`, WASI `poll_oneoff`/`proc_exit`/`args_*`/`environ_*`), optional imported `shared` memory for multi-instance threads, then the import list in its order (deduplicated) |
 | Function | All functions in the order of the module, as in main, then helpers of the compiler and `_start` |
 | Table | One table of `funcref`, if the module has a signature. It is empty without a `ref` |
 | Memory | One memory, if the module defines one (omitted when importing a `shared` memory). See [section 5](#5-memory) |
