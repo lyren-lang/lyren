@@ -250,7 +250,7 @@ An environment lies in a frame and may not outlive it. So a function whose resul
 - A maker is one with a lambda, a partial application or a call of another maker in its body, and with a function in its result.
 - A constant whose type holds functions is made again where it is named, so what it makes lies in the frame there.
 - One that calls itself, or that is called as a value, has no fixed place for them. It is refused with `unsupported memory`.
-- A tail call that passes functions on stays one as long as the frame holds no environment. They then come from an input, whose places outlive it.
+- A tail call that passes functions on stays one as long as the frame holds no environment. They then come from an input, whose places outlive it. The same holds for a call of a known callee whose own environment lies in the frame.
 
 ### Types without an instance of their own
 
