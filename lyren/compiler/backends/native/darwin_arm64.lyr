@@ -44,7 +44,7 @@ let template : bytes -> u32 -> u32 :=
   | t op -> match op with
     | 0  -> require_carry t op
     | 12 -> require_carry t op
-    | _ when register_zero op -> require_carry t op
+    | _ when cached_zero op -> require_carry t op
     | 13 -> pop t op
     | 14 -> call_template t op
     | 15 -> (
@@ -103,7 +103,9 @@ let charge : bytes -> u32 -> u32 -> u32 :=
 
 let prepare : bytes -> u32 -> u32 :=
   | t op -> match op = 35 with
-    | true  -> 0
+    // SUB x22,x22,#1 / TBZ x22,#63,+8 / BR x26. Keep the flags from
+    // Lt across Zero's charge. Only a failed charge sets the sign bit.
+    | true  -> append t op "\xd6\x06\x00\xd1\x56\x00\xf8\xb6\x40\x03\x1f\xd6"
     | false -> (
       let _ := charge t op (span op);
       let _ := template t op;
@@ -201,12 +203,13 @@ let new_trap : bytes -> u32 -> u32 -> u32 :=
 let cached : u32 -> bool :=
   | id -> 39 < id
 
-let register_zero : u32 -> bool :=
-  | id -> id - 26 < 9
+let cached_zero : u32 -> bool :=
+  | id -> id - 26 < 10
 
 // Ids 26..34 branch on w0..w8 without reloading a saved operand.
-// Another predecessor would not have the same cache. Leave every target
-// on the checked pop path, even a target marked only by a later branch.
+// Id 35 consumes the flags of Lt. A folded Lt has a constant at the
+// top instead. Leave every target on the checked pop path, even a
+// target marked only by a later branch.
 let zero_id : bytes -> bytes -> u32 -> u32 :=
   | t offsets pc -> (
     let top := get (t, 2562);
@@ -214,6 +217,7 @@ let zero_id : bytes -> bytes -> u32 -> u32 :=
       | 1 -> 13
       | _ when get (t, 2561) = top -> 13
       | _ -> match get (t, 2576 + top - 1) with
+        | 1 when get (t, 2565) = 58 -> 35
         | 1 -> 26 + (top - 1) % 9
         | _ -> 13
   )
@@ -226,6 +230,10 @@ let select : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     | 10 when 1 < left -> match get (image, p + 5) with
       | 13 when get (offsets, 4 * (pc + 1)) = 0 -> 52
       | _                                       -> 50
+    // Only an untargeted Zero can consume Lt without a boolean.
+    | 11 when 1 < left -> match get (image, p + 5) with
+      | 13 when get (offsets, 4 * (pc + 1)) = 0 -> 58
+      | _                                       -> 51
     | 7 when 1 < left  -> match get (image, p + 5) - 5 < 2 with
       | true  -> match get (offsets, 4 * (pc + 1)) with
         | 0 -> 55
@@ -272,7 +280,7 @@ let near_zero : u32 -> u32 -> bool :=
 let zero_op : u32 -> bool :=
   | op -> match op with
     | 13 -> true
-    | _  -> register_zero op
+    | _  -> cached_zero op
 
 let extra : bytes -> u32 -> u32 -> u32 :=
   | image p op -> match op with
@@ -322,10 +330,8 @@ let suffix : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ when zero_op op  -> (
       let target := load_word image (p + 1);
       let to     := load_word offsets (target * 4);
-      let (r, reverse) := match op with
-        | 13 -> (9, false)
-        | _  -> (op - 26, get (image, p - 5) = 52);
-      zero_jump pos to r reverse (near_zero p target)
+      let (take, skip) := zero_tests image p op;
+      zero_jump pos to take skip (near_zero p target)
     )
     | _ when op - 12 < 3 -> (
       let target := load_word image (p + 1);
@@ -343,27 +349,29 @@ let suffix : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     )
     | _  -> 0
 
-// Zero branches on a zero boolean or a nonzero difference. For a
-// distant target invert the test to skip a full-range B.
-let zero_jump : u32 -> u32 -> u32 -> bool -> bool -> u32 :=
-  | pos to r reverse near -> (
-    let cbz  := 872415232 + r;
-    let cbnz := 889192448 + r;
-    match near with
-      | true  -> (
-        let op := match reverse with
-          | true  -> cbnz
-          | false -> cbz;
-        word (op + (to - pos) / 4 % 524288 * 32)
-      )
-      | false -> (
-        let skip := match reverse with
-          | true  -> cbz
-          | false -> cbnz;
-        let test := word (skip + 64);
-        test + branch 335544320 (pos + 4) to
-      )
-  )
+// A false unsigned Lt takes B.HS. Eq leaves a difference, so use
+// CBNZ in place of CBZ. The checked pop supplies its value in w9.
+let zero_tests : bytes -> u32 -> u32 -> (u32, u32) :=
+  | image p op -> match op with
+    | 35 -> (1409286146, 1409286147)
+    | 13 -> (872415241, 889192457)
+    | _  -> (
+      let cbz  := 872415232 + (op - 26);
+      let cbnz := 889192448 + (op - 26);
+      match get (image, p - 5) with
+        | 52 -> (cbnz, cbz)
+        | _  -> (cbz, cbnz)
+    )
+
+// CBZ, CBNZ and B.cond all use imm19. For a distant target invert
+// the test to skip a full-range B.
+let zero_jump : u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | pos to take skip near -> match near with
+    | true  -> word (take + (to - pos) / 4 % 524288 * 32)
+    | false -> (
+      let test := word (skip + 64);
+      test + branch 335544320 (pos + 4) to
+    )
 
 let emit_template : bytes -> u32 -> u32 :=
   | t op -> (

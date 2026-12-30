@@ -50,7 +50,7 @@ layout selects variable-length ARM64 blocks and records their byte offsets.
 Emission uses those same blocks in one `__TEXT,__text` section.
 Const uses MOVZ/MOVK. Jump and Call use
 B with signed 26-bit word displacements. A Zero within 2,047 records
-of its target in either direction uses a single CBZ or CBNZ. Each step
+of its target in either direction uses a single CBZ, CBNZ or B.HS. Each step
 emits fewer than 128 instructions, so even 2,048 steps including both
 endpoints fit a signed 19-bit word displacement. Beyond that bound
 the inverted test skips a full-range B. Layout and emission use the
@@ -76,6 +76,11 @@ dispatch loop. The backend needs no external code generator.
   a literal zero on the right, test the register itself. Two folded
   constants keep their boolean and the checked pop. A Zero with any
   other predecessor also needs the ordinary Eq result.
+  For Lt followed by an untargeted Zero, id 58 emits CMP without CSET.
+  If the result was not folded, id 35 uses B.HS for a false unsigned
+  comparison. The flush preserves flags. SUB and TBZ on bit 63 of x22
+  charge Zero separately without changing them. Folded comparisons
+  keep the boolean and the checked pop.
   Zero removes the register slot before
   flushing the rest and still pays its own fuel charge. The preceding
   segment checked the slot. A marked target, constant or empty cache
@@ -83,7 +88,7 @@ dispatch loop. The backend needs no external code generator.
 * Every B0 instruction spends one fuel unit, including Halt. The program has
   5,000,000,000 of them for each MiB of its memory. SUBS leaves carry set
   when the charge succeeds. CCMP checks the stack or sets flags that force a
-  trap on insufficient fuel. Halt, Jump and register Zero only test carry. Blocking I/O has
+  trap on insufficient fuel. Halt, Jump and Zero on a register only test carry. Blocking I/O has
   no timeout.
 * Read and Write use single-byte file descriptor operations. EOF pushes
   0xffffffff. SIGPIPE is ignored so a broken pipe takes the I/O trap.
@@ -351,6 +356,7 @@ stdout and exit status separately.
 
 | Selector | Output | Exit | Probe |
 | --- | --- | --- | --- |
+| I | ABC | Lt across a flush, unsigned EOF and a Jump to Zero |
 | L | ABCEE | 0 | Read after a pair, a different slot, a skipped store and a matching store, then check address 12 |
 | A | ABA | 0 | Store at 256 and 252 and read the last word at 12 |
 | B | BCB | 0 | Jump to the second store and preserve C at 256 |
