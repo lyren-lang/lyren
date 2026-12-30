@@ -322,7 +322,11 @@ include expected/inferred types; lint caps at `200`/file; fuel errors print e.g.
 Renderer build order: (1) optional [memory.lyr](memory.lyr); (2) [common.lyr](../lsp/common.lyr)
 and [spelling.lyr](../lsp/spelling.lyr); (3) [messages.lyr](messages.lyr); (4)
 [utf8.lyr](../std/text/utf8.lyr) and [excerpt.lyr](excerpt.lyr); (5)
-[diagnostic_lines.lyr](diagnostic_lines.lyr) and [diagnostics.lyr](diagnostics.lyr). Reads
+[diagnostic_lines.lyr](diagnostic_lines.lyr) and [diagnostics.lyr](diagnostics.lyr).
+The CLI and Playground both pull in the full-dialect
+[line scanner](positions/positions.lyr) through the index. The index keeps
+checkpoints outside CRLF pairs. A diagnostic between the two bytes counts
+the CR once, and a following position skips the LF. The renderer reads
 `H`/`J` followed by u32-LE length-prefixed path, source (<= `3,000,000` bytes), and
 diagnostic packets.
 

@@ -1,0 +1,95 @@
+// Source positions are byte offsets into the renderer's packet arena.
+let env.core.(
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  mem.(ref),
+  num.(u8, u32),
+)
+
+let {pub} row := (
+  start : u32,
+  line  : u32
+)
+
+// Resume inside a line without losing its real start. At a point between
+// CR and LF the CR has already counted as a complete break. A later point
+// on the same line must skip the LF without counting another break.
+let {pub} advance_row : ref (slice u8) -> row -> u32 -> u32 -> u32 -> row :=
+  | b previous scanned point target -> (
+    let line := previous.line;
+    match true with
+      | _ when line = target   -> previous
+      | _ when point ≤ scanned -> previous
+      | _ when split_break b scanned ->
+        line_at b (row (start := scanned + 1, line := line)) point target
+      | _ -> (
+        let next := line_at b (row (start := scanned, line := line)) point target;
+        let n    := next.line;
+        match decide_bool (n = line) with
+          | true  -> previous
+          | false -> next
+      )
+  )
+
+let split_break : ref (slice u8) -> u32 -> bool :=
+  | b at when 0 < at ∧ at < slice.len b ->
+    decide_bool (b[at - 1] = 13) ∧ decide_bool (b[at] = 10)
+  | _ _ -> false
+
+// Stop at the requested one-based line, or at the byte boundary for zero.
+let {pub} line_at : ref (slice u8) -> row -> u32 -> u32 -> row :=
+  | b current end target -> scan_rows end b current.start current.line end target
+
+// A file of empty lines can have a row for each of the three million
+// source bytes. Advance directly on a break without scanning for its end.
+let scan_rows : u32 -> ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> row :=
+  | left b start line end target when 0 < left ∧ start < end ∧ start < slice.len b -> (
+    match line with
+      | _ when line = target -> row (start := start, line := line)
+      | _ when b[start] = 10 -> scan_rows (left - 1) b (start + 1) (line + 1) end target
+      | _ -> (
+        let stop := match b[start] with
+          | 13 -> start
+          | _  -> line_end b (start + 1) end;
+        match stop with
+          | _ when stop = end -> row (start := start, line := line)
+          | _ -> (
+            let next := match stop + 1 < end ∧ split_break b (stop + 1) with
+              | true  -> stop + 2
+              | false -> stop + 1;
+            scan_rows (left - 1) b next (line + 1) end target
+          )
+      )
+  )
+  | _ _ start line _ _ -> row (start := start, line := line)
+
+// Inspect up to eight bytes per call. The end can fall inside a CRLF.
+let {pub} line_end : ref (slice u8) -> u32 -> u32 -> u32 :=
+  | b i end when i < end -> until_break (end - i) b end
+  | _ _ end              -> end
+
+let until_break : u32 -> ref (slice u8) -> u32 -> u32 :=
+  | left b end when 0 < left ∧ left ≤ end ∧ end ≤ slice.len b -> (
+    let i := end - left;
+    match b[i] with
+      | 10 -> i
+      | 13 -> i
+      | _ when 4 ≤ left -> (
+        match true with
+          | _ when b[i + 1] = 10 -> i + 1
+          | _ when b[i + 1] = 13 -> i + 1
+          | _ when b[i + 2] = 10 -> i + 2
+          | _ when b[i + 2] = 13 -> i + 2
+          | _ when b[i + 3] = 10 -> i + 3
+          | _ when b[i + 3] = 13 -> i + 3
+          | _
+            when 8 ≤ left
+              ∧ 13 < b[i + 4]
+              ∧ 13 < b[i + 5]
+              ∧ 13 < b[i + 6]
+              ∧ 13 < b[i + 7] -> until_break (left - 8) b end
+          | _ -> until_break (left - 4) b end
+      )
+      | _               -> until_break (left - 1) b end
+  )
+  | _ _ end -> end

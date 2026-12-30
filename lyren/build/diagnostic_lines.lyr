@@ -1,7 +1,8 @@
 // Source positions for the diagnostics filter, see diagnostics.lyr.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, get)
+let env.s0.mem.(bytes)
+let env.package.positions.(advance_row, line_at, line_end, row)
 
 let source_base := 132000
 
@@ -31,7 +32,7 @@ let line_index := wide_lines + 8 * blocks
 
 let arena_end  := line_index + 8 * blocks
 
-let row        := new (u32, u32)
+let first_row  := row (start := source_base, line := 1)
 
 // Sorted diagnostics advance from the previous position. On a backward jump
 // remember the start and number of the line at each block of source bytes.
@@ -40,19 +41,19 @@ let indexed_row : bytes -> u32 -> u32 -> row :=
   | b point target -> (
     let last := word b 5 / block_size;
     let _    := match word b line_index with
-      | 0 -> index_lines b (row (source_base, 1)) source_base 0 last
+      | 0 -> index_lines b first_row source_base 0 last
       | _ -> 0;
     let block := match target with
       | 0 -> (point - source_base) / block_size
       | _ -> block_for_line b target 0 last;
     let cell := line_cell block;
-    let from := row (word b cell, word b (cell + 4));
+    let from := row (start := word b cell, line := word b (cell + 4));
     advance_row b from (checkpoint b block) point target
   )
 
 let index_lines : bytes -> row -> u32 -> u32 -> u32 -> u32 :=
   | b current at block last -> (
-    let row (start, line) := current;
+    let row (start := start, line := line) := current;
     let cell := line_cell block;
     let _    := save b cell start;
     let _    := save b (cell + 4) line;
@@ -94,57 +95,3 @@ let checkpoint : bytes -> u32 -> u32 :=
 
 let source_end : bytes -> u32 :=
   | b -> source_base + word b 5
-
-// The bytes between the start of the current line and scanned are
-// already known. Keep the true start unless a break intervenes.
-let advance_row : bytes -> row -> u32 -> u32 -> u32 -> row :=
-  | b previous scanned point target -> (
-    let row (_, line) := previous;
-    match true with
-      | _ when line = target   -> previous
-      | _ when point = scanned -> previous
-      | _ when line_break b (scanned - 1) (scanned + 1) = 2 ->
-        line_at (b, row (scanned + 1, line), point, target)
-      | _ -> (
-        let next := line_at (b, row (scanned, line), point, target);
-        let row (_, n) := next;
-        match n = line with
-          | true  -> previous
-          | false -> next
-      )
-  )
-
-// Stop at a requested line or at the supplied byte boundary (target zero).
-let line_at : (bytes, row, u32, u32) -> row :=
-  | (b, row (start, line), end, target) -> match line with
-      | _ when line = target -> row (start, line)
-      | _ -> (
-        let stop := line_end b start end;
-        match stop with
-          | _ when stop = end -> row (start, line)
-          | _ -> (
-            let next := stop + line_break b stop end;
-            line_at (b, row (next, line + 1), end, target)
-          )
-      )
-
-// Inspect up to four bytes per call. Stop at the first CR or LF, even
-// if the next byte belongs to the same break beyond this search.
-let line_end : bytes -> u32 -> u32 -> u32 :=
-  | b i end -> match i with
-    | _ when i + 3 < end -> match get (b, i) with
-      | 10 -> i
-      | 13 -> i
-      | _  -> match true with
-        | _ when get (b, i + 1) = 10 -> i + 1
-        | _ when get (b, i + 1) = 13 -> i + 1
-        | _ when get (b, i + 2) = 10 -> i + 2
-        | _ when get (b, i + 2) = 13 -> i + 2
-        | _ when get (b, i + 3) = 10 -> i + 3
-        | _ when get (b, i + 3) = 13 -> i + 3
-        | _                          -> line_end b (i + 4) end
-    | _ when i < end     -> match get (b, i) with
-      | 10 -> i
-      | 13 -> i
-      | _  -> line_end b (i + 1) end
-    | _                  -> end
