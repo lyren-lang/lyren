@@ -58,8 +58,9 @@ to four threads visit 65,536 cells at once, and it counts the cells with an answ
 order explains: two threads that both miss the word of the other, a word that comes before
 the text behind it, two readers that see two words in different orders, and a token that
 comes back twice or never. All four counts have to be zero. On x86-64 they were in each of
-200 runs. The run on macOS, whose processors give up more orders, is a part of the
-[suite there](../darwin/README.md) and was not made for this text.
+200 runs. The [suite of the Mac](../darwin/README.md) has the test too, since the processors
+there give up more orders. Its [first run](https://github.com/ubugeeei-prod/lyren/actions/runs/52713457034/job/163141135618)
+on Apple silicon passed.
 
 A count of zero says something only if the threads meet in a cell. With `seen` as its
 argument the program puts the words by a plain copy instead of an exchange. Then 100 to 230
