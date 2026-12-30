@@ -138,6 +138,8 @@ moves. So the lowering counts no owners of digits and asks for no block to copy 
 - What is used 0 times is no input, no capture and no field. Its argument is still
   evaluated if it has effects.
 - Evidence that is known at the use is part of the key, and its methods are direct calls.
+  Today it is passed. Where a type has one dictionary, the dispatcher of a method has one
+  arm, and `optimize` leaves the direct call and drops the input.
 - Evidence that comes as a value is a record of functions, in the tagged form.
 - `dyn` is a [package](programs.md#6-instances) with one `switch` for each method.
 
@@ -169,7 +171,9 @@ as a dictionary. A constant function that captures, as `adds 2`, is refused.
 
 Today the state of a stage and the function that it captures lie in the frame that
 [calls its maker](programs.md#functions-that-a-call-makes), so a pipeline asks for no block
-and `fold` over it is one loop. Each pull still selects the function of its stage by a tag.
+and `fold` over it is one loop. Each pull goes through the dispatcher of its function type.
+Each stage has a type of its own, so its dispatcher has one arm unless two sources share
+the type, and `optimize` leaves direct calls. They are not merged into one body.
 The state of a stage has three times the type of the one before it. A type of 16,384 nodes
 or more is refused with `unsupported generic`, so a chain has five stages at most.
 
