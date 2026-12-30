@@ -18,6 +18,11 @@ Each module loses its words of 64 bits first, through the pass
 - Modules of [grow.lyr](../graph/README.md#generated-modules), 20 of the kind `values` and
   20 of the kind `crowded`, which has many values in slots.
 
+For flat requests that need nonzero initial bytes, use explicit stores
+as in [branch_load](../graph/modules/branch_load.coda). The board
+lowerer rejects [start data](../../../../coda/system/README.md#start-data)
+before the emulator runs, even if the requested export reads no bytes.
+
 ## Check the lane assignment
 
 Each lane keeps [fixed modules](../graph/modules.lyr) in its own directory.
