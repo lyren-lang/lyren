@@ -5,12 +5,13 @@
 // and every other character takes one. An editor counts the columns of a line in units,
 // and a text here is UTF-8, so units and place_of go from one to the other.
 let env.core.(
-  array.(array, slice),
+  array.(slice),
   bool.(false, true),
-  num.(u8, u16, u32),
+  num.(u16, u32, u64),
   option.(none, option, some),
   text.(bytes, str),
 )
+let env.std.text.utf8
 
 // What a character is in units, a pair with its high unit first. The numbers from 55296
 // to 57343 are kept for the halves of a pair, and those from 1114112 on name nothing.
@@ -65,35 +66,74 @@ let {pub} place_of : u32 -> str -> place :=
       | false -> walked_tail 0 0 count data
   )
 
-// The first byte of a character counts all its units. The bytes from 128 to 191, which
-// stand only behind a first byte, count none. Eight-byte steps take an ASCII fast path
-// and fall back to the 16-byte nibble table lead_units.
 let counted : u32 -> u32 -> u32 -> bytes -> u32 :=
   | left at sum data when 0 < left ∧ 7 < slice.len data ∧ at < slice.len data - 7 -> (
-    let b0 := data[at];
-    let b1 := data[at + 1];
-    let b2 := data[at + 2];
-    let b3 := data[at + 3];
-    let b4 := data[at + 4];
-    let b5 := data[at + 5];
-    let b6 := data[at + 6];
-    let b7 := data[at + 7];
-    let m0 := b0 | b1 | b2 | b3;
-    let m1 := b4 | b5 | b6 | b7;
-    let u  := match (m0 | m1) < 128 with
-      | true  -> 8
-      | false ->
-        u32 lead_units[u32 (b0 >> 4) & 15]
-          + u32 lead_units[u32 (b1 >> 4) & 15]
-          + u32 lead_units[u32 (b2 >> 4) & 15]
-          + u32 lead_units[u32 (b3 >> 4) & 15]
-          + u32 lead_units[u32 (b4 >> 4) & 15]
-          + u32 lead_units[u32 (b5 >> 4) & 15]
-          + u32 lead_units[u32 (b6 >> 4) & 15]
-          + u32 lead_units[u32 (b7 >> 4) & 15];
-    counted (left - 1) (at + 8) (sum + u) data
+    let (step, u) := chunk_units (slice.len data - at) at data;
+    counted (left - 1) (at + step) (sum + u) data
   )
   | _ at sum data -> counted_tail at sum data
+
+let chunk_units : u32 -> u32 -> bytes -> (u32, u32) :=
+  | room at data when 63 < room ∧ 63 < slice.len data ∧ at < slice.len data - 63 -> (
+    64,
+    block_units data[at..at + 64]
+  )
+  | room at data when 15 < room ∧ 15 < slice.len data ∧ at < slice.len data - 15 -> (
+    let lo := utf8.byte_word data[at..at + 8];
+    let hi := utf8.byte_word data[at + 8..at + 16];
+    let u  := match (lo | hi) & 0x8080808080808080 with
+      | 0 -> 16
+      | _ -> reduce (unit_lanes lo + unit_lanes hi);
+    (16, u)
+  )
+  | _ at data when 7 < slice.len data ∧ at < slice.len data - 7 -> (
+    8,
+    octet_units (utf8.byte_word data[at..at + 8])
+  )
+  | _ _ _ -> (0, 0)
+
+let block_units : bytes -> u32 :=
+  | part when 63 < slice.len part -> (
+    let w0 := utf8.byte_word part[0..8];
+    let w1 := utf8.byte_word part[8..16];
+    let w2 := utf8.byte_word part[16..24];
+    let w3 := utf8.byte_word part[24..32];
+    let w4 := utf8.byte_word part[32..40];
+    let w5 := utf8.byte_word part[40..48];
+    let w6 := utf8.byte_word part[48..56];
+    let w7 := utf8.byte_word part[56..64];
+    match (w0 | w1 | w2 | w3 | w4 | w5 | w6 | w7) & 0x8080808080808080 with
+      | 0 -> 64
+      | _ -> (
+        let a := unit_lanes w0 + unit_lanes w1;
+        let b := unit_lanes w2 + unit_lanes w3;
+        let c := unit_lanes w4 + unit_lanes w5;
+        let d := unit_lanes w6 + unit_lanes w7;
+        reduce (a + b + c + d)
+      )
+  )
+  | _                             -> 0
+
+let octet_units : u64 -> u32 :=
+  | word when (word & 0x8080808080808080) = 0 -> 8
+  | word -> reduce (unit_lanes word)
+
+// A continuation byte counts zero, a four-byte lead counts two and
+// every other byte counts one. In each lane only bit 7 survives, so
+// a shift from a neighboring lane cannot affect the result.
+let unit_lanes : u64 -> u64 :=
+  | word -> (
+    let ones : u64 := 0x0101010101010101;
+    let cont := word & ~(word << 1);
+    let pair := word & (word << 1);
+    let four := pair & (pair << 2);
+    ones - ((cont >> 7) & ones) + ((four >> 7) & ones)
+  )
+
+// Eight words give at most 16 per lane and 128 in total. Neither the
+// lane sums nor the final prefix sum can carry into an adjacent byte.
+let reduce : u64 -> u32 :=
+  | lanes -> u32 ((lanes * 0x0101010101010101) >> 56)
 
 let counted_tail : u32 -> u32 -> bytes -> u32 :=
   | at sum data when at < slice.len data -> (
@@ -114,29 +154,9 @@ let walked : u32 -> u32 -> u32 -> u32 -> bytes -> place :=
       ∧ 8 < count - seen
       ∧ 7 < slice.len data
       ∧ at < slice.len data - 7 -> (
-        let b0 := data[at];
-        let b1 := data[at + 1];
-        let b2 := data[at + 2];
-        let b3 := data[at + 3];
-        let b4 := data[at + 4];
-        let b5 := data[at + 5];
-        let b6 := data[at + 6];
-        let b7 := data[at + 7];
-        let m0 := b0 | b1 | b2 | b3;
-        let m1 := b4 | b5 | b6 | b7;
-        let u  := match (m0 | m1) < 128 with
-          | true  -> 8
-          | false ->
-            u32 lead_units[u32 (b0 >> 4) & 15]
-              + u32 lead_units[u32 (b1 >> 4) & 15]
-              + u32 lead_units[u32 (b2 >> 4) & 15]
-              + u32 lead_units[u32 (b3 >> 4) & 15]
-              + u32 lead_units[u32 (b4 >> 4) & 15]
-              + u32 lead_units[u32 (b5 >> 4) & 15]
-              + u32 lead_units[u32 (b6 >> 4) & 15]
-              + u32 lead_units[u32 (b7 >> 4) & 15];
+        let (step, u) := chunk_units (count - seen - 1) at data;
         match u < count - seen with
-          | true  -> walked (left - 1) (at + 8) (seen + u) count data
+          | true  -> walked (left - 1) (at + step) (seen + u) count data
           | false -> walked_tail at seen count data
       )
   | _ at seen count data -> walked_tail at seen count data
@@ -154,9 +174,5 @@ let walked_tail : u32 -> u32 -> u32 -> bytes -> place :=
   )
   | at seen count _ when seen = count -> at_offset at
   | _ _ _ _ -> past_end
-
-// UTF-16 code units per top nibble: 0..7 (ASCII) -> 1, 8..11 (continuation) -> 0,
-// 12..14 (2- or 3-byte lead) -> 1, 15 (4-byte surrogate-pair lead) -> 2.
-let lead_units : array u8 16 := [1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 2,]
 
 let env.module := env.std.text.utf16

@@ -34,3 +34,43 @@ At 500,000 iterations on `tag`, NFC took 0.6% longer and NFD took
 0.2% less time. On `日本語のテスト` both changed by less than 0.2%.
 A version with just the 64-byte check slowed short Wasm scans.
 The smaller 16- and 8-byte steps keep a packed path for them.
+
+## UTF-16 counts and positions on Apple M2 Max
+
+The [UTF-16 operations](../../../lyren/std/next/text/utf16.lyr)
+credit all units to a scalar's first UTF-8 byte. A continuation
+contributes zero and a four-byte lead contributes two. The
+[split test](../../../tests/next/text/utf16/cases.lyr) places the
+lead at byte 63. A request for the second half of its pair must
+still return the byte where the scalar starts.
+
+Build against `808c9c462d` and the change with the same packed
+compiler and `lyr build --dialect full`. Use the warmups, 25 pairs,
+process timing and paired changes above. Read the whole file as
+UTF-8 and sum 1,536 calls to `utf16.units`, or make 2,048 calls to
+`utf16.place_of` at the rounded-up half of the unit count. Sum
+byte offsets, adding 100,000 for an interior position. Check the
+sums against the length of the UTF-16LE encoding divided by two and
+a separate scalar walk. The three inputs are `lyren/std/next/text.lyr`,
+`lyren/syntax/lexer.lyr` and `lyren/std/README.md`.
+
+| File | Operation | Before (ms) | After (ms) | Time | Cycles | Retired |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| text | units | 13.59 | 7.54 | −43.6% | −61.7% | −71.5% |
+| lexer | units | 11.72 | 7.07 | −40.3% | −60.5% | −72.0% |
+| guide | units | 8.53 | 6.33 | −25.9% | −46.3% | −64.3% |
+| text | place_of | 11.76 | 7.03 | −41.0% | −59.3% | −71.1% |
+| lexer | place_of | 10.49 | 6.72 | −36.3% | −57.7% | −71.4% |
+| guide | place_of | 8.62 | 6.83 | −17.7% | −40.2% | −62.3% |
+
+Median peak footprint stayed flat for counts and fell 16 KiB for
+positions. For 7 to 63 ASCII bytes, counts ranged from 1.4% faster
+to 2.2% slower. Positions took 4.1% to 12.3% longer in these short
+processes, with retired instructions within 0.5%.
+
+For a streaming control, repeat each file to just under 4,000,000
+bytes, ending each copy with LF. Read with `scan.line` and check
+line, byte and UTF-16 unit totals excluding LF. Paired time changed
+by −2.9%, −1.7% and +12.2% respectively, cycles by −7.8%, −7.3%
+and −12.1%. The whole-file results do not predict a consistent
+elapsed-time gain on streams.
