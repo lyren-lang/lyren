@@ -283,16 +283,26 @@ let run_child : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let around := load_word v run_child_base;
     let _      := share_answers v (load_word v run_handlers) at;
     let _      := store_word v run_child_base (run_binding_count v);
+    let moved  := moved_answers v (load_word v run_handlers);
     let result := match paused v held with
       | true  -> resume_pause b v held at
       | false -> run_future b v held open at;
     let _ := store_word v run_child_base around;
     match paused v result with
       | false -> result
-      | true  -> match shared_answer v (load_word v run_handlers) with
+      | true  -> match moved < moved_answers v (load_word v run_handlers) with
         | false -> result
         | true  -> lacking v lacking_call at
   )
+
+// A child may pause with inputs of its own. Only a handler that
+// can recover its inputs on cancellation may share them across turns.
+// This counts the others around a child whose inputs a clause has.
+let moved_answers : bytes -> u32 -> u32 :=
+  | v frame -> match frame with
+    | 0 -> 0
+    | _ when moved_inputs v frame -> 1 + moved_answers v (value_third v frame)
+    | _                           -> moved_answers v (value_third v frame)
 
 let queue_task : bytes -> u32 -> u32 -> u32 :=
   | v scope task -> (
@@ -483,3 +493,37 @@ let ends_scope : bytes -> u32 -> bool :=
     | 0 -> false
     | _ when has_failed v scope -> true
     | _                         -> ends_scope v (value_third v scope)
+
+// A scope body has no enclosing poller. Give its tasks one round
+// before each retry, including further turns of the clause itself.
+let drive_request : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v result at -> match give_round b v result at with
+    | 0 -> result
+    | pause when run_halted v -> drop_pause b v pause at
+    | pause -> (
+      let _     := store_word v run_turns turns_task;
+      let again := resume_pause b v pause at;
+      let _     := store_word v run_turns turns_body;
+      let _     := match paused v again with
+        | false -> 0
+        | true  -> end_round v;
+      drive_request b v again at
+    )
+
+// The body of a nested scope pauses, too. Its own tasks have a turn first.
+let share_turn : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v result at -> match load_word v run_turns = turns_nested with
+    | false -> result
+    | true  -> match give_round b v result at with
+      | 0 -> result
+      | pause when run_halted v -> drop_pause b v pause at
+      | _                       -> result
+
+// Zero for a request that has its answer, or the pause after a round.
+let give_round : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v result at -> match paused v result with
+    | false -> 0
+    | true  -> (
+      let _ := wait_for_tasks b v (load_word v run_open_tasks) until_round at;
+      result
+    )

@@ -151,6 +151,10 @@ rebuilds tree-walk frames across supported suspension points:
   starts, its call owns the captures. It drops
   [what remains](../../tests/compiler/execution/cases/waiting_box.lyr)
   on return or [cancellation](../../tests/compiler/execution/cases/waiting_turn.lyr).
+  A clause gives up a turn of the computation that asked, so tasks of the scope around
+  the request go on also where the handler stands outside of it; a nested scope gives
+  them a round, then pauses itself
+  ([EFF.HANDLE.941–948](../.x/tests/effects/handlers/bodies.lyr)).
   Shared handlers
   queue waiting requests with copyable inputs
   ([EFF.HANDLE.877–883](../.x/tests/effects/handlers/requests.lyr)) or a single

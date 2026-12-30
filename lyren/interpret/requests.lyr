@@ -391,14 +391,6 @@ let moved_inputs : bytes -> u32 -> bool :=
     | 1 -> value_first v (frame + 16) = 0
     | _ -> false
 
-// A child may pause with inputs of its own. Only a handler that
-// can recover its inputs on cancellation may share them across turns.
-let shared_answer : bytes -> u32 -> bool :=
-  | v frame -> match frame with
-    | 0 -> false
-    | _ when moved_inputs v frame -> true
-    | _                           -> shared_answer v (value_third v frame)
-
 let answer_request : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b v input frame answering open at -> (
     let base    := run_binding_count v;
@@ -409,34 +401,32 @@ let answer_request : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ when queue < 2 -> false
       | _ when value_first v (frame + 16) = 0 -> true
       | _                                     -> 0 < value_second v queue;
+    // The clause gives up the turn of the computation that asked,
+    // wherever the handler stands. No poller stands around a body.
+    let tasks  := load_word v run_open_tasks;
+    let driven := match load_word v run_turns with
+      | 0 when blocked -> 0 < tasks
+      | 0              -> opposite (tasks = value_third v (frame + 16))
+      | _              -> false;
+    // Its tasks have turns before the answer and share what is around the scope.
+    let _ := match tasks with
+      | 0 -> 0
+      | _ when value_first v tasks = 0 -> 0
+      | _ -> share_answers v (value_first v (tasks - 16)) at;
     match true with
-      | _ when run_halted v     -> 0
-      | _ when opposite blocked -> start_answer b v frame answering given open at
-      | _ when 0 < open         -> wait_answer v frame answering given at
-      | _ when load_word v run_open_tasks = 0     -> lacking v lacking_call at
-      | _ when load_word v run_turns = turns_body ->
-        drive_request b v (wait_answer v frame answering given at) at
-      | _                                         -> lacking v lacking_call at
-  )
-
-// A scope body has no enclosing poller. Give its tasks one round
-// before each retry, including further turns of the clause itself.
-let drive_request : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b v pause at -> (
-    let _ := wait_for_tasks b v (load_word v run_open_tasks) until_round at;
-    match run_halted v with
-      | true  -> drop_pause b v pause at
-      | false -> (
+      | _ when run_halted v -> 0
+      | _ when driven -> (
         let _      := store_word v run_turns turns_task;
-        let result := resume_pause b v pause at;
-        let _      := store_word v run_turns turns_body;
-        match paused v result with
-          | false -> result
-          | true  -> (
-            let _ := end_round v;
-            drive_request b v result at
-          )
+        let result := match blocked with
+          | true  -> wait_answer v frame answering given at
+          | false -> start_answer b v frame answering given in_open at;
+        let _ := store_word v run_turns turns_body;
+        drive_request b v result at
       )
+      | _ when opposite blocked ->
+        share_turn b v (start_answer b v frame answering given open at) at
+      | _ when 0 < open -> share_turn b v (wait_answer v frame answering given at) at
+      | _               -> lacking v lacking_call at
   )
 
 // Each waiter keeps the already evaluated arguments. Doubly linked
@@ -582,7 +572,8 @@ let inputs_before : bytes -> u32 -> u32 -> u32 :=
       held
     )
 
-// Enter, resume and unwind a clause in the context around its handler.
+// Enter, resume and unwind a clause in the context around its handler. Below a nested
+// scope it pauses as a child does, and share_turn gives the tasks there their turn.
 let call_outside : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
   | b v callee frame open cancelled at -> (
     let handlers := load_word v run_handlers;
@@ -590,12 +581,16 @@ let call_outside : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
     let tasks    := load_word v run_open_tasks;
     let running  := load_word v 40;
     let sets     := load_word v run_settled;
-    let _        := store_word v run_handlers (value_third v frame);
-    let _        := store_word v 72 (value_second v (frame + 16));
-    let _        := store_word v run_open_tasks (value_third v (frame + 16));
-    let _        := store_word v 40 (value_first v (frame + 32));
-    let _        := store_word v run_settled (value_second v (frame + 32));
-    let result   := match true with
+    let turns    := load_word v run_turns;
+    let _        := match turns with
+      | 3 -> store_word v run_turns turns_task
+      | _ -> 0;
+    let _      := store_word v run_handlers (value_third v frame);
+    let _      := store_word v 72 (value_second v (frame + 16));
+    let _      := store_word v run_open_tasks (value_third v (frame + 16));
+    let _      := store_word v 40 (value_first v (frame + 32));
+    let _      := store_word v run_settled (value_second v (frame + 32));
+    let result := match true with
       | _ when cancelled       -> drop_pause b v callee at
       | _ when paused v callee -> resume_pause b v callee at
       | _                      -> apply_node b v 0 open callee 0 at;
@@ -610,6 +605,7 @@ let call_outside : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
     let _ := store_word v run_open_tasks tasks;
     let _ := store_word v 40 running;
     let _ := store_word v run_settled sets;
+    let _ := store_word v run_turns   turns;
     let _ := match paused v result with
       | false -> 0
       | true  -> check_answer_box v frame result false at;

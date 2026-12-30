@@ -1,0 +1,305 @@
+// EFF.HANDLE - 28, Handlers by clauses: requests of the body of a scope whose handler
+// stands outside of it. A turn that the clause gives up is one of the body, wherever
+// the handler stands. So the tasks of the scope go on in between, and none of them
+// waits for inputs that only a later turn gives back.
+
+// The task has its turn while the clause waits, as it has when the body itself waits.
+let task_during_answer := (
+  id := "EFF.HANDLE.941",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : u32 -> u32 / ask
+
+    let give : (() -> u32 / (ask, e)) -> u32 / (async, log, e) :=
+      | (ask n k) -> (
+        log "asked ${n}";
+        give_turn ();
+        k (n + 1)
+      )
+      | x -> x
+
+    let main :=
+      | () -> with give
+        with scope
+          let t := spawn (future (log "task"))
+          let v := ask 5
+          log "body ${v}"
+          v
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("asked 5", "task", "body 6"),
+    native := pass,
+  ),
+)
+
+// The scope around the request comes first and then the one around the handler.
+let own_scope_first := (
+  id := "EFF.HANDLE.942",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : u32 -> u32 / ask
+
+    let give : (() -> u32 / (ask, e)) -> u32 / (async, log, e) :=
+      | (ask n k) -> (
+        log "asked ${n}";
+        give_turn ();
+        k (n + 1)
+      )
+      | x -> x
+
+    let main :=
+      | () -> with scope
+        let o := spawn (future (log "outer"))
+        with give
+          with scope
+            let t := spawn (future (log "inner"))
+            let v := ask 5
+            log "body ${v}"
+            v
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("asked 5", "inner", "outer", "body 6"),
+    native := pass,
+  ),
+)
+
+// The body of a nested scope waits for inputs that a task of the same scope holds.
+let nested_body_waits := (
+  id := "EFF.HANDLE.943",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : u32 -> u32 / ask
+
+    let keep : u32 -> (() -> u32 / (ask, e)) -> () / (async, log, e) :=
+      | s (ask n k) -> (
+        log "asked ${n} ${s}";
+        give_turn ();
+        k (s + 1) n
+      )
+      | s x -> log "result ${x * 10 + s}"
+
+    let main :=
+      | () -> with keep 1
+        with scope
+          let a := spawn (
+            future (
+              with scope
+                let t := spawn (future (ask 4))
+                give_turn ()
+                let v := ask 5
+                log "body ${v}"
+                v
+            )
+          )
+          let b := spawn (future (log "outer"))
+          a.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("asked 4 1", "outer", "asked 5 2", "body 5", "result 53"),
+    native := pass,
+  ),
+)
+
+// A task that asked meanwhile is served before the next request of the body.
+let task_before_second_request := (
+  id := "EFF.HANDLE.944",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : u32 -> u32 / ask
+
+    let keep : u32 -> (() -> u32 / (ask, e)) -> () / (async, log, e) :=
+      | s (ask n k) -> (
+        log "asked ${n} ${s}";
+        give_turn ();
+        k (s + 1) n
+      )
+      | s x -> log "result ${x * 10 + s}"
+
+    let main :=
+      | () -> with keep 1
+        with scope
+          let t := spawn (future (ask 4))
+          let v := ask 5
+          let w := ask 6
+          v * 10 + w
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("asked 5 1", "asked 4 2", "asked 6 3", "result 564"),
+    native := pass,
+  ),
+)
+
+// The body asks first. The task that asks meanwhile shares the box of the handler.
+let body_shares_box := (
+  id := "EFF.HANDLE.945",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : u32 -> u32 / ask
+
+    let keep : box u32 -> (() -> u32 / (ask, e)) -> () / (async, log, e) :=
+      | s (ask n k) -> (
+        log "asked ${n}";
+        give_turn ();
+        k s (n + 1)
+      )
+      | (box s) x   -> log "result ${x * 10 + s}"
+
+    let main :=
+      | () -> with keep (box 1)
+        with scope
+          let t := spawn (future (ask 4))
+          let v := ask 5
+          let w := ask 6
+          v * 10 + w
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("asked 5", "asked 4", "asked 6", "result 671"),
+    native := pass,
+  ),
+)
+
+// So it is in a nested scope, also for a handler that stands in the task.
+let nested_body_shares_box := (
+  id := "EFF.HANDLE.946",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : u32 -> u32 / ask
+
+    let keep : box u32 -> (() -> u32 / (ask, e)) -> () / (async, log, e) :=
+      | s (ask n k) -> (
+        log "asked ${n}";
+        give_turn ();
+        k s (n + 1)
+      )
+      | (box s) x   -> log "result ${x * 10 + s}"
+
+    let main :=
+      | () -> with scope
+        let a := spawn (
+          future (
+            with (keep (box 1)) (
+              with scope
+                let t := spawn (future (ask 4))
+                let v := ask 5
+                let w := ask 6
+                v * 10 + w
+            )
+          )
+        )
+        let b := spawn (future (log "outer"))
+        a.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("asked 5", "outer", "asked 4", "asked 6", "result 671"),
+    native := pass,
+  ),
+)
+
+// A task fails while the clause sleeps. The clause never goes on, and the body drops
+// what it holds.
+let failure_during_answer := (
+  id := "EFF.HANDLE.947",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let pass_time : u32 -> u32 -> () / async
+
+    let ask : u32 -> u32 / ask
+
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let keep : u32 -> (() -> u32 / (ask, e)) -> u32 / (async, log, e) :=
+      | s (ask n k) -> (
+        log "asked ${n}";
+        pass_time 0 1000000;
+        log "slept";
+        k (s + 1) n
+      )
+      | s x -> x + s
+
+    let main :=
+      | () ->
+        let r := with attempt u8
+          with keep 3
+            with scope
+              let t := spawn (
+                future (
+                  give_turn ();
+                  fail (u8 7)
+                )
+              )
+              let k := token 1
+              ask 5
+        match r with
+          | ok n  -> log "ok ${n}"
+          | err n -> log "err ${n}"
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("asked 5", "closed 1", "err 7"),
+    native := pass,
+  ),
+)
+
+// The work after the rest runs once the scope has ended, so the task has no turn then.
+let body_works_on := (
+  id := "EFF.HANDLE.948",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : u32 -> u32 / ask
+
+    let give : (() -> u32 / (ask, e)) -> u32 / (async, log, e) :=
+      | (ask n k) -> (
+        log "asked ${n}";
+        give_turn ();
+        let r := k (n + 1);
+        log "after ${r}";
+        give_turn ();
+        r + 1
+      )
+      | x -> x
+
+    let main :=
+      | () -> with give
+        with scope
+          let t := spawn (
+            future (
+              log "task";
+              give_turn ();
+              log "again"
+            )
+          )
+          let v := ask 5
+          log "body ${v}"
+          v
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("asked 5", "task", "body 6", "again", "after 6"),
+    native := pass,
+  ),
+)
