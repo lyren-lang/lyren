@@ -89,7 +89,23 @@ On [suite 35 closed arrows](../../../tests/compiler/evidence/rows.lyr) (`a0 := n
 
 In `f a b c`, [calls.lyr](calls.lyr) chains nested-lambda applications into a prefix (`92`) across written arguments (stopping at new implicit lambdas, escaping partials, fn/named args, computed heads, or clause choices) so [check.lyr](check.lyr) opens the body once by key while [implicit inference](implicits.lyr) and [transparent calls](implicits.md#calls-of-transparent-functions) open one domain at a time. [Nested-type](sums.md#nested-types) induction methods live inside the resulting induction behind `nested_maps.lyr` without a call record (`32`), though inner calls keep their own records.
 
-A prefix heads only a call record (`32`). [Replay](kernel_calls.lyr) walks prefixes from the first argument, checks each against its instantiated domain, substitutes one by one, and checks the final reduction by conversion even if discarded ([suite 20](../../../tests/compiler/evidence/mutations.md)).
+A prefix heads only a call record (`32`). [Replay](kernel_calls.lyr) checks
+the open lambda once in the caller's scope, before any argument can erase
+part of the body. It carries the resulting type alongside the value. Each
+step checks the saved body link, checks the argument and substitutes it
+separately in both records. If instantiating the value alone takes more
+than an eighth of the remaining scratch, the next step derives its type
+again. This avoids a second expansion of a large domain such as the
+[21-factor fourth power](../../../tests/compiler/evidence/indices.lyr)
+in suite 92. The two substitutions can introduce different keys.
+[The kernel](kernel.lyr) compares the next domains by conversion
+and checks level arguments as ranks. Neither the elaborator's pending
+environment nor its result type supplies the derivation. The final type
+and reduction must still convert to the recorded ones, even for a discarded
+call ([suite 20](../../../tests/compiler/evidence/mutations.md)).
+[Suite 92](../../../tests/compiler/evidence/theorems.lyr) repeats the state
+monad construction under one fuel budget and rejects a different state
+set for the last adjunction ([#8785](https://github.com/lyren-lang/lyren/issues/8785)).
 
 ## Dependent projections
 

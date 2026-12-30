@@ -6,7 +6,7 @@ let env.package.dependent.arena
 let env.package.dependent.arena.(failed, first, load32, node, second, tag_of, third)
 let env.package.dependent.faces
 let env.package.dependent.kernel
-let env.package.dependent.kernel_uses.(mark_usage)
+let env.package.dependent.kernel_uses.(mark_usage, verify_binder_usage)
 let env.package.dependent.substitution
 let env.package.dependent.substitution.(convertible, instance, project)
 let env.package.dependent.terms.(fresh, primitive_type, same_constant_universe)
@@ -68,10 +68,13 @@ let replay : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // The derived function type and its instance can go after conversion.
 let replay_input : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b scope prior prior_ty redex -> (
-    let head     := replay_head b scope (first b redex) redex;
+    let (head, carried) := replay_head b scope (first b redex) redex;
+    let known := match head = prior with
+      | true  -> prior_ty
+      | false -> carried;
     let arg      := second b redex;
     let start    := load32 b 20;
-    let ty       := kernel.verify_input b scope prior prior_ty head arg;
+    let ty       := kernel.verify_input b scope head arg known;
     let expected := instance b ty arg;
     let entry    := third b redex;
     match true with
@@ -93,31 +96,40 @@ let check_call : bytes -> u32 -> u32 -> u32 -> u32 :=
       | true  -> 0
       | false -> kernel.invalid_evidence b
 
-let replay_head : bytes -> u32 -> u32 -> u32 -> u32 :=
+// A zero type requests a fresh derivation. The first input checks the
+// open lambda, including any discarded body. Instantiate that derivation
+// alongside the value instead of deriving each remaining lambda again.
+let replay_head : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b scope prefix end -> match tag_of b prefix with
-    | 92 when prefix < end -> (
-      let _      := arena.enter b;
-      let result := match failed b with
-        | true  -> 0
-        | false -> replay_step b scope prefix;
-      arena.leave b result
-    )
-    | 92 -> kernel.invalid_evidence b
-    | _  -> prefix
+    | 92 when prefix < end -> match arena.enter b with
+      | _ when failed b -> (0, 0)
+      | _               -> replay_step b scope prefix
+    | 92 -> (kernel.invalid_evidence b, 0)
+    | _  -> (prefix, 0)
 
-let replay_step : bytes -> u32 -> u32 -> u32 :=
+let replay_step : bytes -> u32 -> u32 -> (u32, u32) :=
   | b scope prefix -> (
-    let prev  := first b prefix;
-    let head  := replay_head b scope prev prefix;
-    let arg   := second b prefix;
-    let start := load32 b 20;
-    let _     := kernel.verify_input b scope 0 0 head arg;
-    let _     := release_check b start;
+    let prev := first b prefix;
+    let (head, known) := replay_head b scope prev prefix;
+    let arg := second b prefix;
+    let ty  := kernel.verify_input b scope head arg known;
     match true with
-      | _ when failed b -> 0
+      | _ when failed b -> (0, 0)
       | _ when third b prefix = saved_body b prev ->
-        substitution.instance b head arg
-      | _                                         -> kernel.invalid_evidence b
+        advance b head ty arg
+      | _                                         -> (kernel.invalid_evidence b, 0)
+  )
+
+// A dependent domain can expand to a large polynomial. If the value
+// already used a large share of scratch, let verify_open recover its
+// type at the next step instead of expanding the same domain twice.
+let advance : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b head ty arg -> (
+    let start := load32 b 20;
+    let next  := instance b head arg;
+    match (arena.blocks b - start) / 8 < load32 b 20 - start with
+      | true  -> (next, 0)
+      | false -> (next, instance b ty arg)
   )
 
 // Only the verdict survives these checks. All inputs still needed
@@ -650,17 +662,3 @@ let {super} extend_binder : bytes -> u32 -> u32 -> u32 :=
     let _ := verify_binder_usage b scope term;
     kernel.extend_scope b scope (first b term) (second b term)
   )
-
-let verify_binder_usage : bytes -> u32 -> u32 -> u32 :=
-  | b scope term -> match tag_of b term with
-    | k when k - 11 < 2 -> check_usage b scope (second b (first b term))
-    | 17 -> match second b (first b term) with
-      | 0 -> 0
-      | _ -> kernel.invalid_evidence b
-    | _  -> 0
-
-let check_usage : bytes -> u32 -> u32 -> u32 :=
-  | b scope usage -> match tag_of b usage with
-    | 0 -> 0
-    | 2 -> 0
-    | _ -> kernel.verify_value b scope usage (node b 35 0 0 0 0)
