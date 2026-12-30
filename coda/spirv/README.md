@@ -347,9 +347,14 @@ or memory access.
 For `team`, the [workgroup model](../../tests/compiler/coda/graph/team.lyr)
 executes 64 integer lanes at a time on the generated dispatch. It checks
 barrier agreement, conflicting shared accesses between barriers, bounds,
-unique output ownership and values against independent formulas. Subgroup
-tests use interleaved groups of 4, 32 or 64 lanes. The collective waits
-for operands while retaining the current memory generation. Only atomics
+unique output ownership and values against independent formulas.
+The 257 × 33 × 259 [dense product](teams.md#dense-integer-products)
+runs the last two rows of workgroups to stay within the model's budget.
+Every cell in rows 240 through 256 must have one writer. Earlier rows
+must have none. The [device replay](matrix.md) checks full products.
+
+Subgroup tests use interleaved groups of 4, 32 or 64 lanes. The collective
+waits for operands while retaining the current memory generation. Only atomics
 can update the same word in that generation. The
 [session test](../../tests/compiler/coda/graph/verify.lyr) supplies mock
 replies to the [Lyren pipeline](../../lyren/std/shader/teams.md).

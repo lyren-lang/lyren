@@ -19,8 +19,8 @@ let sizes    := 95000
 
 let bindings := 100000
 
-// Four storage bindings, each large enough for two wide scan rows.
-let binding_bytes := 32768 * 4
+// Four storage bindings, each large enough for a 257 by 259 product.
+let binding_bytes := 66563 * 4
 
 let tile          := bindings + 4 * binding_bytes
 
@@ -28,7 +28,8 @@ let flags         := tile + 512
 
 let lanes         := flags + 512
 
-let writes        := lanes + 64 * 16400
+// The final binding is the only output. Track one flag per output word.
+let writes := lanes + 64 * 16400
 
 // Interleave subgroups. Lane 63 is the first member of group 0.
 let stride  := 65560
@@ -37,7 +38,7 @@ let reduced := 65564
 
 let main : u32 -> u32 :=
   | _ -> (
-    let b    := alloc (writes + 4 * binding_bytes);
+    let b    := alloc (writes + binding_bytes);
     let test := read 0;
     let end  := copy b 0;
     let _    := check (get4 (b, 0)  = 844121932);
@@ -47,7 +48,11 @@ let main : u32 -> u32 :=
     let _    := check (get4 (b, 20) = 1);
     let _    := setup b test;
     let _    := index b 84 end 0 0;
-    let _    := groups b 0 0;
+    // Run the last two tile rows for the dense product within the test budget.
+    let y := match test with
+      | 59 -> 15
+      | _  -> 0;
+    let _ := groups b 0 y;
     results b test (get4 (b, 16) - 1) 0
   )
 
@@ -65,8 +70,9 @@ let copy : bytes -> u32 -> u32 :=
 // Shape, input counts and output count are independent expectations.
 let setup : bytes -> u32 -> u32 :=
   | b test -> match test with
-    | 43 -> shape b 64 1 8513 0 1 // + one word in the sixth stripe
-    | 45 -> shape b 64 1 8577 0 1 // - keep seven stripes in the loop
+    | 59 -> shape b 1088 17 8481 8547 66563 // ; odd corner at depth 33
+    | 43 -> shape b 64   1  8513 0    1 // + one word in the sixth stripe
+    | 45 -> shape b 64   1  8577 0    1 // - keep seven stripes in the loop
     | 72 -> (let _ := put4 (b, stride, 16); shape b 64 2 258 0 2) // H width 4
     | 85 -> (let _ := put4 (b, stride, 2);  shape b 64 2 258 0 2)  // U width 32
     | 80 -> (let _ := put4 (b, stride, 1);  shape b 64 2 14  0 2)   // P width 64
@@ -207,8 +213,13 @@ let results : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ when i = get4 (b, 32 + 4 * k) -> 0
     | _ -> (
       let offset := binding_bytes * k + 4 * i;
-      let _      := check (get4 (b, bindings + offset) = expected test i);
-      let _      := check (get4 (b, writes + offset) = 1);
+      let count  := get4 (b, writes + 4 * i);
+      let _      := match test with
+        | 59 when i < 240 * 259 -> check (count = 0)
+        | _ -> (
+          let _ := check (count = 1);
+          check (get4 (b, bindings + offset) = expected test i)
+        );
       results b test k (i + 1)
     )
 
@@ -250,12 +261,13 @@ let expected : u32 -> u32 -> u32 :=
     | 94 -> dot i 0 67 1 0 0
     | 70 -> dot (i / 63) (i % 63) 7 63 0 0
     | 71 -> 40 * i + 30
-    | 97 -> dot (i / 65) (i % 65) 8  65 0 0
-    | 98 -> dot (i / 4)  (i % 4)  2  4  0 0
-    | 99 -> dot (i / 65) (i % 65) 5  65 0 0
-    | 79 -> dot (i / 2)  (i % 2)  1  2  0 0
-    | 87 -> dot (i / 75) (i % 75) 3  75 0 0
-    | 77 -> dot (i / 17) (i % 17) 11 17 0 0
+    | 97 -> dot (i / 65)  (i % 65)  8  65  0 0
+    | 98 -> dot (i / 4)   (i % 4)   2  4   0 0
+    | 99 -> dot (i / 65)  (i % 65)  5  65  0 0
+    | 79 -> dot (i / 2)   (i % 2)   1  2   0 0
+    | 87 -> dot (i / 75)  (i % 75)  3  75  0 0
+    | 59 -> dot (i / 259) (i % 259) 33 259 0 0
+    | 77 -> dot (i / 17)  (i % 17)  11 17  0 0
     | 55 -> (i + 1) * (i + 1) + 7
     | 56 -> (i + 1) * (i + 1) + i
     | 57 -> (i + 1) * (i + 1) + 7
@@ -564,17 +576,27 @@ let calculate : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let _ := check (j < 4);
         put4 (b, dest, get4 (b, slot b base p + 4 * j))
       )
-      | 83  -> put4 (b, dest, x)
+      | 83  -> move b dest (slot b base p) 0
       | 169 -> put4 (b, dest, choose b base p)
-      | 245 when get4 (b, p + 4) = prev -> put4 (b, dest, x)
+      | 245 when get4 (b, p + 4) = prev -> move b dest (slot b base p) 0
       | 245 -> (
         let _ := check (get4 (b, p + 12) = prev);
-        put4 (b, dest, value b base (p + 8))
+        move b dest (slot b base (p + 8)) 0
       )
       | _   -> match get4 (b, sizes + 4 * get4 (b, p - 8)) with
         | 4 -> vector b dest op (slot b base p) (slot b base (p + 4)) 0
         | _ -> put4 (b, dest, pair op x (value b base (p + 4)))
   )
+
+// Both global and lane registers have 16-byte slots. Copy the entire
+// slot so all four accumulators survive a vector copy or loop phi.
+let move : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b dest src i -> match i with
+    | 16 -> 0
+    | _  -> (
+      let _ := put4 (b, dest + i, get4 (b, src + i));
+      move b dest src (i + 4)
+    )
 
 let access : bytes -> u32 -> u32 -> u32 :=
   | b addr storing -> match addr with
@@ -585,8 +607,10 @@ let access : bytes -> u32 -> u32 -> u32 :=
       match storing with
         | 0 -> 0
         | _ -> (
-          let _ := check (get4 (b, writes + offset) = 0);
-          put4 (b, writes + offset, 1)
+          let _  := check (offset / binding_bytes + 1 = get4 (b, 16));
+          let at := writes + offset % binding_bytes;
+          let _  := check (get4 (b, at) = 0);
+          put4 (b, at, 1)
         )
     )
     | _ when addr < flags    -> (
