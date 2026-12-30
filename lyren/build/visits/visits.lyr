@@ -225,6 +225,128 @@ let sibling : u32 -> ref (array u8 buffer_size) -> u32 -> u32 -> u32 :=
   )
   | _ _ _ _ -> 0
 
+// Directory chains are newest first. A member inherits the chain of its
+// nearest enclosing package, skipping prefixes without a member. The word
+// for the second byte of the member tag keeps this initial head and roots
+// a separate trie for its own directories.
+let {pub} inherit : mut (array u8 buffer_size) -> u32 -> u32 / state :=
+  | b name when 0 < name ∧ name < graph_room -> around (graph_room - name) b 0 0
+  | _ _ -> 0
+
+let around : u32 -> mut (array u8 buffer_size) -> u32 -> u32 -> u32 / state :=
+  | left b node outer when 0 < left ∧ left ≤ graph_room -> (
+    let i := graph_room - left;
+    match u32 b[i] with
+      | x when x < 32 -> (
+        let member := word b (link_table + node * 8 + 4);
+        match true with
+          | _ when (member = 0) ∨ graph_room - 1 ≤ member -> 0
+          | _ when 0 < outer ∧ outer < graph_room -> (
+            let head := word b (link_table + outer * 8);
+            save b (link_table + member * 8 + 8) head;
+            save b (link_table + member * 8) head;
+            member
+          )
+          | _                                     -> member
+      )
+      | x -> (
+        let next := match x with
+          | 47 -> (
+            match word b (link_table + node * 8 + 4) with
+              | 0 -> outer
+              | p -> p
+          )
+          | _  -> outer;
+        match name_child b node x with
+          | 0     -> 0
+          | child -> around (left - 1) b child next
+      )
+  )
+  | _ _ _ _ -> 0
+
+// The member precedes the variants row and its validated path. Compare
+// only against the inherited tail, as local checks ran in configuration.
+let {pub} add_directory :
+  mut (array u8 buffer_size) -> u32 -> u32 -> u32 -> bool / state :=
+  | b member row path
+    when 0 < member ∧ member < row ∧ row < path ∧ path < graph_room -> (
+      let outer := word b (link_table + member * 8 + 8);
+      let start := field_end b member + 1;
+      match outside_all graph_room b start path outer with
+        | false -> false
+        | true  -> (
+          save b (link_table + row * 8) (word b (link_table + member * 8));
+          save b (link_table + member * 8) row;
+          true
+        )
+    )
+  | _ _ _ _ -> false
+
+// Each enclosing name and its slash are a known prefix. Its value
+// offset is just past the tab that ends the name.
+let outside_all :
+  u32 -> mut (array u8 buffer_size) -> u32 -> u32 -> u32 -> bool / state :=
+  | _ _ _ _ 0 -> true
+  | left b package path row when 0 < left ∧ row < graph_room -> (
+    let member := word b (graph_room + row * 4);
+    match true with
+      | _ when 0 < member ∧ member < graph_room - 1 -> (
+        let name  := field_end b member + 1;
+        let root  := member + 1;
+        let next  := word b (link_table + root * 8);
+        let start := package + (word b (graph_room + member * 4 + 8) - name);
+        match index_directories graph_room b root row next with
+          | false -> false
+          | true  -> (
+            match outside graph_room b root start path with
+              | false -> false
+              | true  -> outside_all (left - 1) b package path next
+          )
+      )
+      | _                                           -> false
+  )
+  | _ _ _ _ _ -> false
+
+// A nonzero place marks a directory already indexed with the rest of
+// its chain. The only field of a variants row is also its saved value.
+let index_directories :
+  u32 -> mut (array u8 buffer_size) -> u32 -> u32 -> u32 -> bool / state :=
+  | _ _ _ row end when row = end -> true
+  | left b root row end when 0 < left ∧ 0 < row ∧ row < graph_room - 2 -> (
+    let slot := link_table + row * 8;
+    match word b (slot + 4) with
+      | 0 -> (
+        match name_node b root (word b (graph_room + row * 4 + 8)) true with
+          | 0    -> false
+          | node -> (
+            save b (link_table + node * 8 + 4) row;
+            save b (slot + 4) node;
+            index_directories (left - 1) b root (word b slot) end
+          )
+      )
+      | _ -> true
+  )
+  | _ _ _ _ _ -> false
+
+// Read the relative package name, a slash and the directory as one path.
+// At the final end a slash child means the new path encloses an old one.
+let outside : u32 -> ref (array u8 buffer_size) -> u32 -> u32 -> u32 -> bool :=
+  | left b node i path when 0 < left ∧ i < graph_room -> (
+    let x := u32 b[i];
+    match true with
+      | _ when ((x = 47) ∨ x < 32) ∧ 0 < word b (link_table + node * 8 + 4) -> false
+      | _ when x < 32 ∧ (path = 0) -> decide_bool (name_child b node 47 = 0)
+      | _ -> (
+        let (byte, next, rest) := match x with
+          | c when c < 32 -> (47, path, 0)
+          | c             -> (c, i + 1, path);
+        match name_child b node byte with
+          | 0     -> true
+          | child -> outside (left - 1) b child next rest
+      )
+  )
+  | _ _ _ _ _ -> false
+
 let {pub} path_status := (
   | valid_path
   | bad_segment

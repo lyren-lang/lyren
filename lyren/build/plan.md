@@ -161,7 +161,13 @@ Each row adds tab-separated fields to the path of a unit:
 A nested package inherits variant directories from the nearest enclosing
 member, including those that member inherited. Only a complete member name
 before a slash counts. Intervening directories need no member rows.
+The [full-dialect walk](visits/visits.lyr) stores the inherited head at
+the second byte of the member tag. New local rows go before that head.
 The first comparison indexes the enclosing member's directories in a trie.
+The saved value of a variants row points to its only field. For a member,
+the saved value begins just after the name and tab, so the difference
+from the start of its name skips the same prefix and slash in a nested
+member. Neither operation needs to scan a directory twice to find its start.
 The planner walks each new directory path relative to that member.
 A slash or the end of the path marks a directory boundary,
 so `os` and `os2` are disjoint while `os` and `os/linux` overlap.
