@@ -59,34 +59,70 @@ let returns_input : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
         let result := given_type b (next_sibling b input) 0;
         match same_owner b result input with
           | false -> false
-          | true  -> returns_name b unit (input_place b body) binder
+          | true  -> (
+            let tail := visible_result b unit (input_place b body) binder;
+            match true with
+              | _ when opposite (passes_input b unit input tail binder) -> false
+              | _ when node_kind b tail = tree_apply -> (
+                let _ := put (b, tail + 3, cleanup_value);
+                true
+              )
+              | _                                    -> true
+          )
       )
   )
 
-// A call or a simple binding of a different name leaves the result
-// name visible. Only a function body supplies a unit to resolve defer.
-let returns_name : bytes -> u32 -> u32 -> u32 -> bool :=
+// The final expression while the original binding is still visible.
+// An implicit cleanup introduced by an earlier pass binds no name.
+let visible_result : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b unit part binder -> match true with
-    | _ when same_owner b part binder -> true
-    | _ when opposite (node_kind b part = tree_sequence) -> false
-    | _ when 0 < node_detail b part -> false
+    | _ when opposite (node_kind b part = tree_sequence) -> part
+    | _ when 0 < node_detail b part -> 0
     | _ -> returns_binding b unit (first_child b part) binder
 
-let returns_binding : bytes -> u32 -> u32 -> u32 -> bool :=
+let returns_binding : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b unit step binder -> match true with
-    | _ when step = 0                -> false
-    | _ when next_sibling b step = 0 -> same_owner b (input_place b step) binder
+    | _ when step = 0                -> 0
+    | _ when next_sibling b step = 0 -> input_place b step
+    | _ when planned_cleanup b step ->
+      returns_binding b unit (next_sibling b step) binder
     | _ when node_kind b step = tree_apply ->
       returns_binding b unit (next_sibling b step) binder
     | _ -> match local_owner b step with
-      | 0 when unit = 0 -> false
       | 0 when opens_rest b step unit ->
         match kept_by b (local_source b step) unit with
-          | 0 -> false
+          | 0 -> 0
           | _ -> returns_binding b unit (next_sibling b step) binder
-      | 0 -> false
-      | name when same_owner b name binder -> false
+      | 0 -> 0
+      | name when same_owner b name binder -> 0
       | _ -> returns_binding b unit (next_sibling b step) binder
+
+// A chain of unary calls has no later argument that could fail before
+// entry. Only follow a declared owning input with the same result type.
+// The checker must still resolve every call to a planned factory.
+let passes_input : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b unit ty call owner -> match node_kind b call with
+    | 1 -> same_owner b call owner
+    | 7 -> (
+      let head := first_child b call;
+      let arg  := next_sibling b head;
+      match true with
+        | _ when arg = 0                -> false
+        | _ when 0 < next_sibling b arg -> false
+        | _ when opposite (node_kind b head = tree_name) -> false
+        | _ -> match input_function b (first_child b unit) head ty with
+          | 0     -> false
+          | bound -> (
+            let signature := next_sibling b bound;
+            let input     := cleanup_receiver b signature;
+            match true with
+              | _ when opposite (node_kind b signature = tree_signature) -> false
+              | _ when same_owner b (given_type b (next_sibling b input) 0) ty ->
+                passes_input b unit ty (input_place b arg) owner
+              | _                                                              -> false
+          )
+    )
+    | _ -> false
 
 // An ignored input needs a name until the call of drop. Include the
 // clause's bar and the pattern in its spelling, which no user name has.
@@ -190,7 +226,7 @@ let cleanup_target : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
       | _ when same_binding b head name -> cleanup_call
       | _ -> (
         let owner  := cleanup_receiver b (next_sibling b name);
-        let target := input_target b (first_child b unit) head owner;
+        let target := input_function b (first_child b unit) head owner;
         match target with
           | 0 -> holder_code b head nominal
           | _ -> cleanup_transfer
@@ -212,14 +248,16 @@ let holder_code : bytes -> u32 -> bool -> u32 :=
         | _                          -> 0
     )
 
-let input_target : bytes -> u32 -> u32 -> u32 -> u32 :=
+let input_function : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b node head owner -> match node with
     | 0 -> 0
     | _ -> (
       let bound := bound_pattern b node;
       match same_owner b bound head with
-        | false -> input_target b (next_sibling b node) head owner
-        | true  -> input_clauses b bound owner
+        | false -> input_function b (next_sibling b node) head owner
+        | true  -> match input_clauses b bound owner with
+          | 0 -> 0
+          | _ -> bound
     )
 
 // An intervening call may read the owner. Only cross statements that
@@ -260,10 +298,10 @@ let transfer_after : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let next    := next_sibling b prior;
     let call    := explicit_cleanup b unit next;
     let ty      := cleanup_receiver b (next_sibling b name);
-    let target  := input_target b (first_child b unit) (first_child b call) ty;
+    let target  := input_function b (first_child b unit) (first_child b call) ty;
     let returns := match target with
       | 0 -> false
-      | _ -> node_fact b target = cleanup_factory;
+      | _ -> node_fact b (input_clauses b target ty) = cleanup_factory;
     let start := node_start b first;
     let at    := node_start b call;
     let end   := node_end   b call;

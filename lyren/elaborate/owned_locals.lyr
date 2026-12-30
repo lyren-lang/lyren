@@ -252,7 +252,12 @@ let plan_explicit : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
           | 0 -> 0
           | _ -> (
             let _ := put (b, value + 3, cleanup_value);
-            put (b, call + 3, action)
+            // Keep the destination of a result already planned by a
+            // different declaration, regardless of their source order.
+            match node_fact b call with
+              | 2  -> 0
+              | 16 -> 0
+              | _  -> put (b, call + 3, action)
           )
       )
   )
@@ -363,35 +368,41 @@ let owner_action : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
     )
     | _                                    -> 0
 
-// The binding itself remains on the unwind stack until capture. An
-// earlier failure or cancellation drops it there. Do not search past
-// a binding that could shadow the owner.
-let future_after : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b unit next owner -> match next with
+// Until a call or capture takes the binding, an earlier failure or
+// cancellation drops it on the unwind stack. Stop at any shadowing
+// binding. A generated cleanup introduces no source name.
+let transfer_in_steps : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b unit ty next owner -> match next with
     | 0 -> 0
     | _ -> (
       let call  := explicit_cleanup b unit next;
-      let site  := future_site b call owner;
+      let site  := transfer_site b unit ty call owner;
       let local := local_owner b next;
       match true with
         | _ when 0 < site -> site
+        | _ when planned_cleanup b next ->
+          transfer_in_steps b unit ty (next_sibling b next) owner
         | _ when node_kind b next = tree_apply ->
-          future_after b unit (next_sibling b next) owner
+          transfer_in_steps b unit ty (next_sibling b next) owner
         | _ when local = 0                -> 0
         | _ when same_owner b local owner -> 0
-        | _ -> future_after b unit (next_sibling b next) owner
+        | _ -> transfer_in_steps b unit ty (next_sibling b next) owner
     )
 
-// Look through an immediate await, spawn or group. Mark the inner
-// future so the checker can verify its head and lowering can see the
-// transfer even when no poll ever reaches the future body.
-let future_site : bytes -> u32 -> u32 -> u32 :=
-  | b call owner -> match true with
-    | _ when call = 0 -> 0
-    | _ when node_kind b call = tree_group  -> future_site b (first_child b call) owner
-    | _ when node_kind b call = tree_select -> future_site b (first_child b call) owner
-    | _ when node_kind b call = tree_tuple  -> grouped_site b (first_child b call) owner
-    | _ when node_kind b call = tree_apply  -> (
+// A future takes the input even if never polled. A direct call takes
+// it on entry. The result of each call still needs its own destination
+// in plan_results, verified against the resolved declaration.
+let transfer_site : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b unit ty call owner -> match node_kind b call with
+    | 8  -> transfer_site b unit ty (first_child b call) owner
+    | 26 -> transfer_site b unit ty (first_child b call) owner
+    | 9  -> grouped_site b unit ty (first_child b call) owner
+    | 10 -> transfer_in_steps b unit ty (first_child b call) owner
+    | 28 -> match handler_code b (first_child b call) unit with
+      | 40 -> transfer_site b unit ty (second_child b call) owner // attempt
+      | 79 -> transfer_site b unit ty (second_child b call) owner // scope
+      | _  -> 0
+    | 7  -> (
       let head := first_child b call;
       let arg  := next_sibling b head;
       match true with
@@ -399,25 +410,33 @@ let future_site : bytes -> u32 -> u32 -> u32 :=
         | _ when arg = 0                -> 0
         | _ when 0 < next_sibling b arg -> 0
         | _ -> match denoted_word b head with
-          | 80 -> future_site b arg owner // spawn
-          | 75 -> future_site b arg owner // join
-          | 76 -> future_site b arg owner // race
-          | _ when denoted_word b head = word_future ->
-            captured_by b call (input_place b arg) owner
-          | _                                        -> 0
+          | 80 -> transfer_site b unit ty arg owner // spawn
+          | 75 -> transfer_site b unit ty arg owner // join
+          | 76 -> transfer_site b unit ty arg owner // race
+          | 20 -> captured_by b unit ty call (input_place b arg) owner
+          | _ when passes_input b unit ty call owner -> call
+          | _ -> (
+            let inner := input_place b arg;
+            match node_kind b inner with
+              | 7 when passes_input b unit ty inner owner -> inner
+              | _                                         -> 0
+          )
     )
-    | _                                     -> 0
+    | _  -> 0
 
-let captured_by : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b call arg owner -> match returns_name b 0 arg owner with
-    | true  -> call
-    | false -> 0
+let captured_by : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b unit ty call arg owner -> (
+    let tail := visible_result b unit arg owner;
+    match passes_input b unit ty tail owner with
+      | true  -> call
+      | false -> 0
+  )
 
-let grouped_site : bytes -> u32 -> u32 -> u32 :=
-  | b arg owner -> match arg with
+let grouped_site : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b unit ty arg owner -> match arg with
     | 0 -> 0
-    | _ -> match future_site b arg owner with
-      | 0    -> grouped_site b (next_sibling b arg) owner
+    | _ -> match transfer_site b unit ty arg owner with
+      | 0    -> grouped_site b unit ty (next_sibling b arg) owner
       | site -> site
 
 // link is the address of the first step after acquisition, either the
@@ -431,7 +450,8 @@ let follow_owner : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
     let site   := match true with
       | _ when 0 < action -> 0
       | _ when call = 0   -> 0
-      | _ when nominal    -> future_after b unit next owner
+      | _ when nominal    ->
+        transfer_in_steps b unit (cleanup_receiver b (next_sibling b name)) next owner
       | _                 -> 0;
     let moved := match local with
       | 0 -> false
@@ -439,7 +459,9 @@ let follow_owner : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
       | _                        -> same_owner b (local_source b next) owner;
     match true with
       | _ when 0 < action -> put (b, call + 3, action)
-      | _ when 0 < site   -> put (b, site + 3, cleanup_holder)
+      | _ when 0 < site   -> match denoted_word b (first_child b site) with
+        | 20 -> put (b, site + 3, cleanup_capture)
+        | _  -> 0
       | _ when branches_owner b next ->
         plan_owner_arms b unit name owner
           (first_child b (next_sibling b (first_child b next))) nominal

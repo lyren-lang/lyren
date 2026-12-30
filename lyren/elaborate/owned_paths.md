@@ -40,6 +40,15 @@ at a pause even when the normal path transfers the input.
 [RUN.UNIT.873–890](../.x/tests/evaluation/units/returned_inputs.lyr)
 check both sides of the call and a join of a task and a local future.
 
+The same rule composes through a chain such as `keep (keep f)`. Each
+call must take one owned input and return the same nominal type. A call
+that forwards its own parameter can appear before the callee. A future
+ending in such a call takes the input at capture, even if the first
+poll never happens. Both runtimes follow the protected body of a
+generated cleanup to find the result behind its temporary name.
+[RUN.UNIT.969–984](../.x/tests/evaluation/units/call_chains.lyr) check
+the order of calls, cancellation, failure and reuse after a move.
+
 A local `future` can end with the same construction of a nominal owner.
 The prelude check distinguishes this from a call of a local named `future`.
 An unpolled future owns its captures but has no result to drop. A task can
