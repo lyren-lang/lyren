@@ -248,12 +248,17 @@ Switching devices releases both. This applies to `--run` and `--typed`.
 The queue finishes before the host reads or replaces any data. The
 buffers are host coherent. Every submission refreshes the entire contents
 of each binding, including zeroes for a write-only output. No data is
-implicitly carried to the next call. The two recordings together may
-hold up to 16 MiB of buffer payload (including padding and partial sums)
-and 4 MiB of shader copies, plus driver storage and alignment. A larger
-pair falls back to one recording. On a setup allocation failure with a
-spare, the host releases it and tries setup once more. It never retries
-a submission. Empty calls need no device.
+implicitly carried to the next call. Two single-pass recordings with
+identical binding sizes in order share one set of buffers. Each has its
+own pipeline and commands. Either recording can be evicted first. The
+other retains the buffers. Split reductions keep separate storage.
+
+The two recordings together may hold up to 16 MiB of buffer payload
+(including padding and partial sums) and 4 MiB of shader copies, plus
+driver storage and alignment. Count shared storage once. A larger pair
+falls back to one recording. On a setup allocation failure with a spare,
+the host releases it and tries setup once more. It never retries a
+submission. Empty calls need no device.
 
 Run [repeat.lyr](repeat.lyr) to change the inputs of a four-word sum
 32 times. It checks every result before requesting the next one.
@@ -294,14 +299,33 @@ The replay expects two module creations for 64 submissions. It checks
 output sentinels, eviction after changing one binding size, memory limits
 and cleanup. After reusing a sum recording with a larger output, it
 also checks that the three unwritten words are zero on the next call.
-Four injected errors on stderr are expected. They exercise
-one successful recovery, persistent memory pressure and a device error.
+Six injected errors on stderr are expected. They exercise recovery,
+persistent memory pressure and device errors, including failures after
+the second recording has bound the shared buffers.
 
 To compare hosts, warm each command once and alternate order for 16 pairs.
 On one M2 Max with MoltenVK the median process time fell from 79.91 to
 58.87 ms (32 rounds) and from 174.07 to 103.22 ms (128 rounds). Edit the
 initial count in a private copy to change the rounds. A single round took
 42.55 and 42.77 ms. Both hosts compiled both shaders in that case.
+
+### Alternating large maps
+
+Each of these maps uses 12 MiB across two inputs and one output. The
+replay changes both inputs on each call and checks all words. Eight
+submissions should create two shader modules and share three buffers.
+With separate buffers the pair would exceed the limit and require eight
+module creations.
+
+```bash
+for op in times sum; do
+  { echo "DP vector 1048576 1 1 $op"; cat "$D/ops.cw"; } |
+    "$D/compile_spirv" > "$D/$op.map"
+  tail -c +65 "$D/$op.map" > "$D/$op.map.spv"
+  spirv-val --target-env vulkan1.1 "$D/$op.map.spv"
+done
+"$D/cache" --vectors "$D/times.map.spv" "$D/sum.map.spv"
+```
 
 ### Large replies from a Lyren program
 
