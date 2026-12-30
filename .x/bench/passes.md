@@ -487,3 +487,30 @@ originally, 11.62 for the new code, 12.13 for LLVM and 12.14 with
 MLIR passes. With gap 3 they were 16.65, 13.75, 13.82 and 13.60.
 At 49 bytes and gap 512 the general path still took 14.91 million
 cycles against 11.85 and 12.00 for the two controls.
+
+## Covering the middle of a 64-byte copy
+
+Repeat the preceding experiment with the 48-byte limit as the baseline.
+At 49 through 64 bytes a pair of integer registers covers the remaining
+bytes at offset 32 after the vector pair advances the source. The added
+load reuses the source register. The two versions emit identical objects
+for the same 13 program inputs, and for the 48 and 65 byte loop controls.
+Each affected loop adds 24 object bytes. A single function with seven
+copies of every size from 0 through 65 grew from 81,057 to 84,193 bytes
+relative to the original 32-byte limit.
+
+| Case | Gap | Instructions | Cycles | Elapsed | Original twice, cycles |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 49 | 512 | −38.41% | −13.92% | −5.90% | +0.32% |
+| 64 | 512 | −38.41% | −14.24% | −7.97% | −1.99% |
+| 49 | 3 | −41.64% | −6.74% | −4.11% | −0.84% |
+| 49 | −3 | −38.41% | −6.79% | −3.67% | +0.79% |
+| 64 | 3 | −41.64% | −4.43% | −1.27% | −0.46% |
+| 64 | −3 | −38.41% | −3.83% | −1.98% | +0.60% |
+
+Use the same-run controls since absolute times drifted between runs.
+At 49 bytes and gap 512 the median cycles in millions were 12.77 for
+the range routine, 10.95 with the middle pair, 9.70 for LLVM and 9.84
+with MLIR passes. LLVM could interleave loads and stores in this loop.
+At 64 bytes and gap 3 the corresponding counts were 13.96, 13.32,
+14.10 and 14.22. The unchanged controls varied by +1.09% and +1.12%.

@@ -1,13 +1,13 @@
-// A copy of a known count of up to 48 bytes goes without the routine
+// A copy of a known count of up to 64 bytes goes without the routine
 // of ranges.lyr. Load the whole source before the first store so the
 // target can overlap it in either direction.
 //
 // Only a module whose accesses the system finds does this, see outside.md. The last
 // piece holds the last byte, so it is stored first. If the target leaves the memory,
-// that store faults before any byte changes. A 48-byte copy at the last 32-bit address
-// can fault up to 46 bytes beyond 4 GiB. The reserve and handler of faults.lyr
+// that store faults before any byte changes. A 64-byte copy at the last 32-bit address
+// can fault up to 62 bytes beyond 4 GiB. The reserve and handler of faults.lyr
 // cover every piece, even if the system reports the last byte.
-let env.core.bool.(true)
+let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.arch.bank
@@ -32,7 +32,7 @@ let count  := bank.other
 // The largest count that goes without the routine.
 let {pub} few_most : bytes -> u32 :=
   | b -> match outside.found_by b with
-    | outside.the_system -> 48
+    | outside.the_system -> 64
     | outside.the_code   -> 0
 
 // Copy n bytes from the address in `source` to the one in `target`.
@@ -45,9 +45,10 @@ let {pub} few_copy : bytes -> u32 -> u32 -> u32 :=
       | _             -> vectors b (n - 16) start
   )
 
-// Load the final sixteen bytes before advancing source. At 33 to 48
-// bytes the first pair and last vector cover the whole interval. Both
-// post-indexed instructions can advance their scratch base registers.
+// Load the last sixteen bytes first when the pair advances source.
+// Beyond 48 bytes the gap at offset 32 needs at most two more words.
+// The load of those words can overwrite the advanced source register
+// since it has no writeback and no more loads follow.
 let vectors : bytes -> u32 -> u32 -> u32 :=
   | b rest to -> match rest with
     | 0 -> packed.load b 29 source 0 to |> packed.store b 29 target 0
@@ -55,10 +56,19 @@ let vectors : bytes -> u32 -> u32 -> u32 :=
       |> packed.load_bytes b 30 source rest
       |> packed.store_bytes b 30 target rest
       |> packed.store b 29 target 0
-    | _ -> packed.load_bytes b 29 source rest to
-      |> packed.load_next b 30 31 source
-      |> packed.store_bytes b 29 target rest
-      |> packed.store_next b 30 31 target
+    | _ -> (
+      let middle := 32 < rest;
+      let ends   := packed.load_bytes b 29 source rest to
+        |> packed.load_next b 30 31 source;
+      let all := match middle with
+        | true  -> encoder.load_two b source count source 0 ends
+        | false -> ends;
+      let next := packed.store_bytes b 29 target rest all
+        |> packed.store_next b 30 31 target;
+      match middle with
+        | true  -> encoder.store_two b source count target 0 next
+        | false -> next
+    )
 
 let small : bytes -> u32 -> u32 -> u32 :=
   | b n to -> (
