@@ -65,4 +65,12 @@ In [shortened_window.coda](modules/shortened_window.coda) ([runs](access_actions
 
 ## Guards that wrap
 
-In [guard_pairs.coda](modules/guard_pairs.coda) ([runs](slot_actions.txt), [requests](forwarding.txt)), every function guards a caller window and then a callee window `7 < n` and `i < n - 7`. `fitted` (`8 ≤ n`, `i ≤ n - 8`) and `snug` (`7 < n`, `i < n - 7`) cannot wrap, so [`ranges`](../../../../coda/graph/ranges.lyr) drops both callee guards (4 folds each; a `7 ≤ n` caller, an `i ≤ n - 7` caller or a signed order keeps them). `wrapped` guards with `n ≥ i + 8`, which `i + 8` wraps: `wrapped -4 5` and `wrapped -8 -1` pass the caller (`4 ≤ 5`, `0 ≤ 2^32 - 1`) yet fail the callee, so the callee guards must stay and the result is `0` before and after the passes. [Bounds](../../../../coda/graph/bounds.md#guards-that-wrap) says why no rule can drop them without a bound on `i` or `n`.
+In [guard_pairs.coda](modules/guard_pairs.coda), the callee checks
+`7 < n` and `i < n - 7`. Both checks fold in `fitted` and `snug`. The
+[pass reports](forwarding.txt) also test weaker caller guards and signed order.
+
+The caller in `wrapped` compares the wrapping sum `i + 8` with `n`.
+The [runs](slot_actions.txt) for `wrapped -4 5` and `wrapped -8 -1` pass
+that check but return zero at different callee checks, before and after
+optimization. [Bounds](../../../../coda/graph/bounds.md#guards-that-wrap)
+works through both examples.

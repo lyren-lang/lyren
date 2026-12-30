@@ -134,4 +134,17 @@ The walk tracks one shared middle word `m` (either order; negated unsigned tests
 
 ## Guards that wrap
 
-A caller test `¬(n <u i + c)` for a literal `c` says only that the wrapped sum `s = i + c mod 2^32` is at most `n`. Without wrap, `s ≥ c` gives `c - 1 < n` and `i < n - (c - 1)`, which a callee may test again. With wrap, `s < c` holds for every `n`, and both tests can fail (`c = 8`, `i = 2^32 - 4`, `n = 5`). Under the caller test the callee's pair is equivalent to `c - 1 < s`, so a rule that drops it needs a bound on `i` or `n` that excludes the wrap. A loop that starts at `0` and adds `c` has none: it reaches `2^32 - c` when `n ≥ 2^32 - c`, and no value fact bounds a length. `ranges` keeps the pair in that case, while a caller that tests `c ≤ n` and `i ≤ n - c` (or the callee's own `c - 1 < n` and `i < n - (c - 1)`) leaves nothing to wrap and loses it ([guard_pairs.coda](../../tests/compiler/coda/graph/modules/guard_pairs.coda), [runs.md](../../tests/compiler/coda/graph/runs.md#guards-that-wrap)). For `scan b i sum when 8 ≤ len ∧ i ≤ len - 8` over a loop of 8-byte reads, the x86-64 body is 8 instructions per turn, against 11 for `i + 8 ≤ len`.
+For an eight-byte window the caller tests `s ≤ n`, where `s = (i + 8) mod 2^32`.
+The callee tests `7 < n` and `i < n - 7`. Together those tests say that the
+mathematical sum `i + 8` fits in `n`. Once the caller test passes, the remaining
+question is whether the addition wrapped, equivalently whether `s < 8`.
+
+- At `i = 2^32 - 4` and `n = 5`, the caller sees `4 ≤ 5`. The first callee test fails.
+- At `i = 2^32 - 8` and `n = 2^32 - 1`, the caller sees `0 ≤ n`. The first callee
+  test passes and the second fails. A loop starting at zero and advancing by
+  eight can reach this index.
+
+Without a proof that excludes wrap, `ranges` keeps the callee tests. A caller
+that checks `8 ≤ n` and `i ≤ n - 8` establishes both facts directly. See
+[guard_pairs.coda](../../tests/compiler/coda/graph/modules/guard_pairs.coda)
+and the [run cases](../../tests/compiler/coda/graph/runs.md#guards-that-wrap).
