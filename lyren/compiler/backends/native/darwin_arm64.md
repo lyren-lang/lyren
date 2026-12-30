@@ -212,6 +212,13 @@ one input and two free slots, and leaves one extra word for Zero.
 Zero keeps its own fuel charge. An edge into Const, Eq or Zero disables
 the group.
 
+Group 55 takes `Mul, Add` or `Mul, Sub` only if no branch or call can
+enter the second record. It charges two records, takes three inputs and
+leaves one word. MADD or MSUB uses the low word of the product, so even
+a wrapping multiply gives the same result. With one power of two as a
+factor, ADD or SUB shifts the other register. A known accumulator, two
+known factors or another constant factor use the ordinary steps.
+
 Inside a segment the operand stack lives in registers and constants.
 The stack position p, counted in words from x20, keeps a register value
 in w(p mod 9), so at most nine positions are cached. When two or three
@@ -305,6 +312,9 @@ path and echo just the first. Empty input traps when Store receives EOF.
 | q | Test an input against A and keep it. A gives =A and B gives B |
 | r | Jump into Eq with unequal operands and skip the Write |
 | s, t | Test a duplicate with two or one free slots. Only s reaches Halt |
+| u, v | Store at the end of a one or three MiB memory and reject the next byte |
+| w | Compare, add and subtract at the upper limit of a shifted 12-bit immediate |
+| x | Read seven bytes for a + b*c − d*e + 16*f + g. A Jump enters the last Add |
 | Any other byte | Reject a header with no instructions |
 
 For S through W, the backend itself must fail and the output must be empty.
