@@ -1,10 +1,10 @@
 // The failure of the work of a defer in a function that was cancelled. Such a function
 // tells that it was cancelled, and the first of these failures waits in two words of the
-// request header: which type it has, and its number. A race that has a result looks there
+// request header: its type and scope, and its value. A race that has a result looks there
 // after it cancelled the others, and goes on with that failure instead. Any other group or
 // scope that cancels has a failure of its own, which stays.
 //
-// The checker only lets work fail with a number or a truth value if it gives turns.
+// This lowering keeps a number or a truth value inline. Other payloads use the generator.
 //
 // Only a failure escaping the child's attempts may reach these words.
 // Until cancellation checks those handlers, refuse a stop under an attempt.
@@ -106,6 +106,29 @@ let lost_begin : bytes -> bytes -> u32 -> u32 :=
     | 0 -> 0
     | _ -> emit_store32 e f (lost_word e f 0 at) (emit_const32 e f 0 at) at
 
+// Keep the low two bits for lost_kind. Only the task that filled the empty
+// word owns the failure. All siblings must finish before leaving the race.
+let lost_cancel : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f row at -> match load_word f st_lost_off with
+    | 0 -> group_cancel e f row at
+    | _ -> (
+      let word   := lost_word e f 0 at;
+      let before := emit_load32 e f word at;
+      let _      := group_cancel e f row at;
+      let look   := ir_new_block e f 0 0 at;
+      let tag    := ir_new_block e f 0 0 at;
+      let next   := ir_new_block e f 0 0 at;
+      let _      := ir_end_test e f before next 0 0 look 0 0;
+      let _      := ir_enter_block f look;
+      let kind   := emit_load32 e f word at;
+      let _      := ir_end_test e f kind tag 0 0 next 0 0;
+      let _      := ir_enter_block f tag;
+      let owner  := emit_const32 e f (4 * load_word f (row + 4)) at;
+      let _      := emit_store32 e f word (emit_binary e f op_add kind owner at) at;
+      let _      := ir_end_jump f next 0 0;
+      ir_enter_block f next
+    )
+
 // The others are closed. Go on with what their work failed with, if it did.
 let lost_end :
   bytes -> bytes -> bytes -> (u32, u32, u32) -> u32 -> (u32, u32) -> u32 -> u32 :=
@@ -113,28 +136,60 @@ let lost_end :
     | 0 -> 0
     | _ -> lost_rows b e f first count ty (vs, vc) 0 at
 
-// Each kind that a child can fail with, once.
+// Local failures go to the surrounding attempt. A task belongs to its
+// scope even when the race runs under an inner attempt or scope.
 let lost_rows :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) -> u32 -> u32 -> u32 :=
   | b e f row left ty won seen at -> match left with
     | 0 -> 0
     | _ -> (
       let next := match load_word f row with
-        | 0 -> lost_tasks b e f (load_word f (row + 4) - 1) 0 ty won seen at
+        | 0 -> (
+          let _ := lost_scope e f row ty won at;
+          seen
+        )
         | _ -> lost_types b e f row 0 ty won seen at;
       lost_rows b e f (row + 28) (left - 1) ty won next at
     )
 
-let lost_tasks :
-  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) -> u32 -> u32 -> u32 :=
-  | b e f k i ty won seen at -> match i < load_word f st_tasks_off with
-    | false -> seen
-    | true  -> (
-      let row  := st_task_rows + 32 * i;
-      let next := match load_word f (row + 28) = k with
-        | false -> seen
-        | true  -> lost_types b e f row 0 ty won seen at;
-      lost_tasks b e f k (i + 1) ty won next at
+// Ordinary failures use codes 1 through 256 per task and a slot address.
+// A cleanup code follows all of them and its value fits in that address word.
+let lost_codes := st_child_limit * 256
+
+let lost_scope : bytes -> bytes -> u32 -> u32 -> (u32, u32) -> u32 -> u32 :=
+  | e f row ty (vs, vc) at -> (
+    let gone  := ir_new_block e f 0 0 at;
+    let next  := ir_new_block e f 0 0 at;
+    let word  := emit_load32 e f (lost_word e f 0 at) at;
+    let owner := emit_binary e f op_shr_u word (emit_const32 e f 2 at) at;
+    let here  := emit_const32 e f (load_word f (row + 4)) at;
+    let hit   := emit_binary e f op_eq owner here at;
+    let _     := ir_end_test e f hit gone 0 0 next 0 0;
+    let _     := ir_enter_block f gone;
+    let rec   := scope_get e f (load_word f (row + 20)) 20 at;
+    let kind  := emit_binary e f op_and word (emit_const32 e f 3 at) at;
+    let code  := emit_binary e f op_add kind (emit_const32 e f lost_codes at) at;
+    let value := emit_load32 e f (lost_word e f 4 at) at;
+    let _     := scope_put e f rec scope_failed code  at;
+    let _     := scope_put e f rec scope_want   value at;
+    let _     := dr_drop_value e f ty vs vc at;
+    let _     := eff_raise_error e f (load_word f st_cancel_off) 0 0 at;
+    ir_enter_block f next
+  )
+
+let lost_unpack : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f ty code value at -> match lost_kind e ty with
+    | 0    -> 0
+    | kind -> (
+      let own  := ir_new_block e f 0 0 at;
+      let next := ir_new_block e f 0 0 at;
+      let tag  := emit_const32 e f (lost_codes + kind) at;
+      let hit  := emit_binary e f op_eq code tag at;
+      let _    := ir_end_test e f hit own 0 0 next 0 0;
+      let _    := ir_enter_block f own;
+      let (vs, vc) := ir_vlist_one e f value at;
+      let _ := eff_raise_error e f ty vs vc at;
+      ir_enter_block f next
     )
 
 let lost_types :

@@ -215,9 +215,16 @@ through, see [stop_works.lyr](stop_works.lyr).
 turns, drops and cleanups with the evaluator.
 
 If the work of a cancelled child fails, [two words](lost_works.lyr) of the request header keep
-the first such failure, and the child still tells that it was cancelled. A `race` that has a
-result looks there behind the cleanup, drops the result and goes on with that failure. Who
-cancels for a failure of its own keeps that one. Only a failure that
+the first such failure, and the child still tells that it was cancelled.
+The low two bits identify a truth value or a number. A task that filled
+the empty word also records its scope above them. The other word holds
+the payload, including zero. After all siblings finish, a `race` drops its
+withheld result. A local failure reaches the nearest matching attempt.
+A task failure instead cancels the body up to the owning scope, which
+publishes the saved value. See
+[`scope_cleanup_handler`](../../tests/compiler/coda/next/scope_programs.txt)
+for both orders. A group that already failed keeps its own failure.
+Only a failure that
 [escapes the child's handlers](../.x/spec/29-concurrency.md#closing-and-publication)
 belongs in those words. The lowerer cannot yet distinguish a matching
 `attempt` around a stop in a cancelled child. For units with fallible work
