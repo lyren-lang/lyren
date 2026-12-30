@@ -153,7 +153,10 @@ checks. A closed module uses its own package for `env.package`. Only the
 open module takes its package from the unit header, as in the
 [module rules](../elaborate/modules.md). A bare `let env.package` binds the
 last segment of the package path. Only a grouped import can extend its
-path with the selected name.
+path with the selected name. For a renamed item, the
+[cycle check](../coda/split/cycle.lyr) matches the local name in the
+caller's body and follows the exported name in the provider. A whole
+module import still permits qualified calls.
 
 While selecting declarations
 it records each newly occupied hash key in the unused prefix buffer. Once
