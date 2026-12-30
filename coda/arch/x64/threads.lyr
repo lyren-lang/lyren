@@ -1,0 +1,540 @@
+// The threads of a program for Linux, see graph/threads.md for what the four forms mean. A
+// program without them has nothing from here.
+//
+// All threads share the memory at its address. What the code keeps beside it stands at fixed
+// places of one page, see layout.lyr, and each thread has a page of its own. FS holds how
+// far that is from the one of the first thread, whose distance is zero. So an instruction
+// that names a place in this page has one byte more, see encoder.lyr. The three places of
+// the streams there and the buffers belong to all.
+//
+// A thread has a block with a guard page at its lower end, the stack, that page and a stack
+// for signals. An access below the stack then says the same as in the first thread. The
+// next thread of a row gets the same block again.
+//
+// The first page of the stack for signals of the first thread has the locks and a row of 24
+// bytes for each thread:
+//
+//   0   the handle that a join can take, or 0
+//   4   the number that the system gives the thread. It clears it at the end, and wakes who
+//       waits for that
+//   8   the distance of the block, or 0 before there is one
+//   16  how many threads had this row
+//   20  1 while the row belongs to a thread that nobody has joined
+//
+// A handle is the number of its row and that count behind it, so no two are equal.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.arch.bank
+
+let env.package.machine.tables
+
+let env.package.machine.jumps
+
+let env.package.arch.encoder
+
+let env.package.arch.branches
+
+let env.package.arch.layout
+
+let env.package.arch.copies
+
+let env.package.arch.ranges
+
+let rax         := encoder.rax
+
+let rcx         := encoder.rcx
+
+let rdx         := encoder.rdx
+
+let rsi         := encoder.rsi
+
+let rdi         := encoder.rdi
+
+let r8          := 8
+
+let r9          := 9
+
+let r10         := 10
+
+let r11         := bank.spare
+
+let rbx         := 3
+
+let rbp         := 5
+
+let r12         := 12
+
+let output_lock := layout.last_stack
+
+let input_lock  := layout.last_stack + 4
+
+let table_lock  := layout.last_stack + 8
+
+// How many threads no join has come back from.
+let running := layout.last_stack + 12
+
+// Whether a thread waits for input. Nothing waits in the buffer of the output then.
+let reading := layout.last_stack + 16
+
+// How many bytes the stack of a thread has.
+let stack_size := layout.last_stack + 20
+
+let rows       := layout.last_stack + 64
+
+let row_bytes  := 24
+
+let most       := 128
+
+// So many threads can have one row, and then it stays taken.
+let most_turns := 33554432
+
+let guard      := 65536
+
+let signals    := 32768
+
+// All of a block but the stack and what is below it.
+let beside := 4096 + signals
+
+let {pub} is_one : bytes -> bool :=
+  | b -> copies.has_threads b
+
+let ahead : bytes -> u32 -> u32 -> u32 :=
+  | b condition to -> branches.wait b (branches.jump_if condition) 0 to
+
+let leap : bytes -> u32 -> u32 :=
+  | b to -> branches.wait b branches.jump 0 to
+
+let land : bytes -> u32 -> u32 -> u32 :=
+  | b from to -> (
+    let _ := branches.aim b (from - 4) to;
+    to
+  )
+
+let zero : bytes -> u32 -> u32 -> u32 :=
+  | b x to -> encoder.literal b x 0 0 to
+
+let ask : bytes -> u32 -> u32 -> u32 :=
+  | b n to -> encoder.literal b rax n 0 to |> encoder.system_call b
+
+let call : bytes -> u32 -> u32 -> u32 :=
+  | b routine to -> branches.back b branches.call routine to
+
+// Push the registers whose bits a number has, the lowest one first, and take them back.
+let push_all : bytes -> u32 -> u32 -> u32 :=
+  | b set to -> push_from b set 0 to
+
+let push_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b set x to -> match set with
+    | 0 -> to
+    | _ -> match set % 2 with
+      | 0 -> push_from b (set / 2) (x + 1) to
+      | _ -> encoder.push b x to |> push_from b (set / 2) (x + 1)
+
+let pop_all : bytes -> u32 -> u32 -> u32 :=
+  | b set to -> pop_from b set 0 to
+
+let pop_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b set x to -> match set with
+    | 0 -> to
+    | _ -> (
+      let next := pop_from b (set / 2) (x + 1) to;
+      match set % 2 with
+        | 0 -> next
+        | _ -> encoder.pop b x next
+    )
+
+// What a call of the system can change, and what it takes for a futex.
+// These are rcx, rdx, rsi, rdi, r10 and r11.
+let of_system := 3270
+
+// A lock is 0 if it is free, 1 if a thread has it and 2 if another one may wait for it. Both
+// routines change no register. Return their places and the one behind them.
+let lock_at : bytes -> u32 -> u32 -> (u32, u32, u32) :=
+  | b lock to -> (
+    let place := encoder.fixed lock;
+    let slow  := encoder.push b rax to
+      |> encoder.literal b rax 1 0
+      |> encoder.exchange b 2 rax place
+      |> encoder.compare_zero b 0 rax
+      |> ahead b encoder.different;
+    let again := encoder.pop b rax slow
+      |> encoder.return b
+      |> land b slow
+      |> push_all b of_system;
+    let got := encoder.literal b rax 2 0 again
+      |> encoder.exchange b 2 rax place
+      |> encoder.compare_zero b 0 rax
+      |> ahead b encoder.equal;
+    let open := encoder.literal b rdi lock 0 got
+      |> encoder.literal b rsi 128 0
+      |> encoder.literal b rdx 2 0
+      |> zero b r10
+      |> ask b 202
+      |> branches.back b branches.jump again
+      |> land b got
+      |> pop_all b of_system
+      |> encoder.pop b rax
+      |> encoder.return b;
+    let wakes := encoder.push b rax open
+      |> zero b rax
+      |> encoder.exchange b 2 rax place
+      |> encoder.compare_number b 0 rax 2
+      |> ahead b encoder.equal;
+    let last := encoder.pop b rax wakes
+      |> encoder.return b
+      |> land b wakes
+      |> push_all b of_system
+      |> encoder.literal b rdi lock 0
+      |> encoder.literal b rsi 129 0
+      |> encoder.literal b rdx 1 0
+      |> ask b 202
+      |> pop_all b of_system
+      |> encoder.pop b rax
+      |> encoder.return b;
+    (to, open, last)
+  )
+
+// What the output does at the end of the run: `flush`, but only once. The lock stays taken,
+// so nobody writes behind that.
+let {pub} last_flush : bytes -> u32 :=
+  | b -> match is_one b with
+    | false -> tables.flush
+    | true  -> tables.closing
+
+// What the input does with the output before it asks the system.
+let {pub} first_flush : bytes -> u32 :=
+  | b -> match is_one b with
+    | false -> tables.flush
+    | true  -> tables.prompt
+
+// Both stand behind the plain flush and in front of the routines that call them.
+let {pub} open_streams : bytes -> u32 -> u32 :=
+  | b to -> match is_one b with
+    | false -> to
+    | true  -> (
+      let (take, give, prompt) := lock_at b output_lock to;
+      let _       := cells.store4 b tables.prompt prompt;
+      let closing := call b take prompt
+        |> jumps.to_known b branches.call tables.flush
+        |> encoder.store_number b 0 1 (encoder.fixed reading)
+        |> call b give
+        |> encoder.return b;
+      let _ := cells.store4 b tables.closing closing;
+      call b take closing |> jumps.to_known b branches.jump tables.flush
+    )
+
+// Put a lock around each plain routine. Whoever has the one of the input can ask for the
+// other one, and nobody does so the other way round.
+let {pub} guard_streams : bytes -> u32 -> u32 :=
+  | b to -> match is_one b with
+    | false -> to
+    | true  -> (
+      let (take, give, output) := lock_at b output_lock to;
+      let quiet := call b take output
+        |> jumps.to_known b branches.call tables.output
+        |> encoder.change_number b words.eq 0 (encoder.fixed reading) 0
+        |> ahead b encoder.equal;
+      let send := jumps.to_known b branches.call tables.flush quiet
+        |> land b quiet
+        |> call b give
+        |> encoder.return b;
+      let _     := cells.store4 b tables.output output;
+      let after := call b take send
+        |> jumps.to_known b branches.call tables.send
+        |> call b give
+        |> encoder.return b;
+      let _ := cells.store4 b tables.send send;
+      let (hear, heard, input) := lock_at b input_lock after;
+      let last := call b hear input
+        |> jumps.to_known b branches.call tables.input
+        |> encoder.store_number b 0 0 (encoder.fixed reading)
+        |> call b heard
+        |> encoder.return b;
+      let _ := cells.store4 b tables.input input;
+      last
+    )
+
+// The first thread says how large a stack is, once that is known.
+let {pub} begin : bytes -> u32 -> u32 :=
+  | b to -> match is_one b with
+    | false -> to
+    | true  -> encoder.store_number b 0 (cells.load4 b tables.stack)
+      (encoder.fixed stack_size) to
+
+// The export has returned. That is a trap if a thread is left.
+let {pub} finish : bytes -> u32 -> u32 :=
+  | b to -> match is_one b with
+    | false -> to
+    | true  ->
+      encoder.change_number b words.eq 0 (encoder.fixed running) 0 to
+        |> jumps.to_known b (branches.jump_if encoder.different) tables.trap
+
+// The routines behind the forms. The way out for a trap has its place already.
+let {pub} routines : bytes -> u32 -> u32 :=
+  | b to -> match is_one b with
+    | false -> to
+    | true  -> (
+      let (take, give, next) := lock_at b table_lock to;
+      starter b take give next |> joiner b take give |> sleeper b |> waker b
+    )
+
+// The registers that a new thread gets, with the function in r11 and three for the starter.
+// These are r0 to r12 but for the stack pointer.
+let handed       := 8175
+
+let handed_bytes := 96
+
+// The result of the starter goes where rax waits.
+let result := encoder.at (encoder.stack, 88)
+
+// Start a thread that calls the function in r11. The inputs stand where any call has them.
+// One lock holds until the handle is in the table, so a join finds all of it or nothing.
+// If the table is full or the system refuses something, the handle is 0.
+let starter : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b take give to -> (
+    let none := zero b rax to;
+    let undo := encoder.store b 1 rax result none
+      |> call b give
+      |> pop_all b handed
+      |> encoder.return b;
+    let _    := cells.store4 b tables.spawn undo;
+    let look := push_all b handed undo
+      |> call b take
+      |> encoder.literal b rbx rows 0
+      |> zero b r12;
+    let found := encoder.change_number b words.eq 0 (encoder.at (rbx, 20)) 0 look
+      |> ahead b encoder.equal;
+    let known := encoder.operation_number b words.add 1 rbx row_bytes found
+      |> encoder.operation_number b words.add 0 r12 1
+      |> encoder.compare_number b 0 r12 most
+      |> branches.back b (branches.jump_if encoder.different) look
+      |> branches.back b branches.jump to
+      |> land b found
+      |> encoder.load b 1 rbp (encoder.at (rbx, 8))
+      |> encoder.compare_zero b 1 rbp
+      |> ahead b encoder.different;
+    let left := map b to known
+      |> land b known
+      |> encoder.store_number b 0 1 (encoder.at (rbx, 20))
+      |> encoder.load b 0 rax (encoder.at (rbx, 16))
+      |> encoder.operation_number b words.add 0 rax 1
+      |> encoder.compare_number b 0 rax most_turns
+      |> branches.back b (branches.jump_if encoder.equal) to
+      |> encoder.store b 0 rax (encoder.at (rbx, 16))
+      |> describe b
+      |> clone b
+      |> ahead b encoder.equal;
+    let refused := ahead b encoder.negative left;
+    let child   := encoder.load b 0 rax (encoder.at (rbx, 16)) refused
+      |> encoder.shift_number b encoder.left 0 rax 7
+      |> encoder.operation b words.or 0 rax r12
+      |> encoder.store b 0 rax (encoder.at (rbx, 0))
+      |> branches.back b branches.jump none
+      |> land b refused
+      |> encoder.change_number b words.sub 0 (encoder.fixed running) 1
+      |> encoder.store_number b 0 0 (encoder.at (rbx, 20))
+      |> branches.back b branches.jump to;
+    land b left child |> worker b
+  )
+
+// Ask for the block of a row, and leave its distance in rbp.
+let map : bytes -> u32 -> u32 -> u32 :=
+  | b none to -> (
+    let kept_out := zero b rdi to
+      |> encoder.load b 0 rsi (encoder.fixed stack_size)
+      |> encoder.operation_number b words.add 0 rsi (guard + beside)
+      |> encoder.move b 1 rbp rsi
+      |> zero b rdx
+      |> encoder.literal b r10 16418 0
+      |> encoder.literal b r8 4294967295 4294967295
+      |> zero b r9
+      |> ask b 9
+      |> encoder.compare_number b 1 rax 4294963200
+      |> branches.back b (branches.jump_if encoder.above) none
+      |> encoder.sum_number b 1 rdi rax guard
+      |> encoder.sum_number b 1 rsi rbp (0 - guard)
+      |> encoder.move b 1 rbp rax
+      |> encoder.literal b rdx 3 0
+      |> ask b 10
+      |> encoder.compare_zero b 0 rax
+      |> ahead b encoder.equal;
+    encoder.move b 1 rdi rbp kept_out
+      |> encoder.operation_number b words.add 1 rsi guard
+      |> ask b 11
+      |> branches.back b branches.jump none
+      |> land b kept_out
+      |> encoder.load b 0 rax (encoder.fixed stack_size)
+      |> encoder.operation b words.add 1 rbp rax
+      |> encoder.operation_number b words.sub 1 rbp (layout.numbers - guard)
+      |> encoder.store b 1 rbp (encoder.at (rbx, 8))
+  )
+
+// Copy the page of numbers, which also has the inputs without a register, and what the
+// starter has pushed. The thread counts before it runs.
+let describe : bytes -> u32 -> u32 :=
+  | b to ->
+    encoder.load b 1 rsi (encoder.fixed layout.own_distance) to
+      |> encoder.operation_number b words.add 1 rsi layout.numbers
+      |> encoder.sum_number b 1 rdi rbp layout.numbers
+      |> encoder.literal b rcx 4096 0
+      |> encoder.repeat_move b
+      |> encoder.store b 1 rbp (encoder.at (rbp, layout.own_distance))
+      |> encoder.sum_number b 1 rdi rbp (layout.numbers - handed_bytes)
+      |> encoder.move b 1 rsi encoder.stack
+      |> encoder.literal b rcx handed_bytes 0
+      |> encoder.repeat_move b
+      |> encoder.change_number b words.add 0 (encoder.fixed running) 1
+
+// The thread shares everything that the system has for the process. The system stores its
+// number, clears it at the end, and gives FS the distance.
+let clone : bytes -> u32 -> u32 :=
+  | b to ->
+    encoder.literal b rdi 4001536 0 to
+      |> encoder.sum_number b 1 rsi rbp (layout.numbers - handed_bytes)
+      |> encoder.sum_number b 1 rdx rbx 4
+      |> encoder.move b 1 r10 rdx
+      |> encoder.move b 1 r8 rbp
+      |> ask b 56
+      |> encoder.compare_zero b 0 rax
+
+// A new thread starts here with the distance of its block in rbp. It says where its stack
+// for signals is, and the function starts with an empty stack and all of the room.
+let worker : bytes -> u32 -> u32 :=
+  | b to ->
+    encoder.literal b rax signals 0 to
+      |> encoder.push b rax
+      |> zero b rax
+      |> encoder.push b rax
+      |> encoder.sum_number b 1 rax rbp (layout.numbers + 4096)
+      |> encoder.push b rax
+      |> encoder.move b 1 rdi encoder.stack
+      |> zero b rsi
+      |> ask b 131
+      |> encoder.operation_number b words.add 1 encoder.stack 24
+      |> pop_all b handed
+      |> encoder.literal b bank.room (cells.load4 b places.room) 0
+      |> encoder.call_at b (encoder.register r11)
+      |> zero b rdi
+      |> ask b 60
+
+// rax, rcx, rdx, rbx, rsi, rdi and r10.
+let of_joiner := 1231
+
+// Wait for the thread of the handle in r11. Whoever finds the handle in the table takes it
+// away, so nobody else can. A thread that joins itself waits forever.
+let joiner : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b take give to -> (
+    let _    := cells.store4 b tables.join to;
+    let trap := branches.jump_if encoder.different;
+    let look := push_all b of_joiner to
+      |> encoder.move b 0 rax r11
+      |> encoder.compare_zero b 0 rax
+      |> jumps.to_known b (branches.jump_if encoder.equal) tables.trap
+      |> encoder.move b 0 rcx rax
+      |> encoder.operation_number b words.and 0 rcx (most - 1)
+      |> encoder.operation_number b words.mul 0 rcx row_bytes
+      |> encoder.sum_number b 1 rbx rcx rows
+      |> call b take
+      |> encoder.compare_with b 0 rax (encoder.at (rbx, 0))
+      |> jumps.to_known b trap tables.trap
+      |> encoder.store_number b 0 0 (encoder.at (rbx, 0))
+      |> call b give;
+    let ended := encoder.load b 0 rdx (encoder.at (rbx, 4)) look
+      |> encoder.compare_zero b 0 rdx
+      |> ahead b encoder.equal;
+    // The system wakes a shared futex, so wait on one.
+    encoder.sum_number b 1 rdi rbx 4 ended
+      |> zero b rsi
+      |> zero b r10
+      |> ask b 202
+      |> branches.back b branches.jump look
+      |> land b ended
+      |> call b take
+      |> encoder.store_number b 0 0 (encoder.at (rbx, 20))
+      |> encoder.change_number b words.sub 0 (encoder.fixed running) 1
+      |> call b give
+      |> pop_all b of_joiner
+      |> encoder.return b
+  )
+
+// The operands of `wait` and `wake` stand at fixed places, and the result comes in r11.
+let {pub} parked := layout.request
+
+// The same without rbx.
+let of_parked := 1223
+
+// Leave the place of the word in rdi, or trap.
+let find_word : bytes -> u32 -> u32 :=
+  | b to ->
+    push_all b of_parked to
+      |> encoder.load b 0 rdi (encoder.fixed parked)
+      |> encoder.test_byte b (encoder.register rdi) 3
+      |> jumps.to_known b (branches.jump_if encoder.different) tables.trap
+      |> encoder.sum_number b 1 rax rdi 4
+      |> ranges.against_end b
+      |> jumps.to_known b (branches.jump_if encoder.above) tables.trap
+      |> encoder.operation_number b words.add 1 rdi layout.memory
+
+let answer : bytes -> u32 -> u32 -> u32 :=
+  | b n to ->
+    encoder.literal b r11 n 0 to |> pop_all b of_parked |> encoder.return b
+
+// The system looks at the word once more before the thread sleeps. Its errors are EAGAIN if
+// that is another one now, and ETIMEDOUT.
+let sleeper : bytes -> u32 -> u32 :=
+  | b to -> (
+    let other := answer b 1 to;
+    let late  := answer b 2 other;
+    let _     := cells.store4 b tables.wait late;
+    let ever  := find_word b late
+      |> encoder.load b 0 rdx (encoder.fixed (parked + 4))
+      |> encoder.compare_with b 0 rdx (encoder.at (rdi, 0))
+      |> branches.back b (branches.jump_if encoder.different) to
+      |> encoder.load b 1 rax (encoder.fixed (parked + 8))
+      |> zero b r10
+      |> encoder.compare_zero b 1 rax
+      |> branches.back b (branches.jump_if encoder.equal) other
+      |> ahead b encoder.negative;
+    // Two words of the stack hold the seconds and the rest.
+    zero b rdx ever
+      |> encoder.literal b rcx 1000000000 0
+      |> encoder.divide b 1 (encoder.register rcx)
+      |> encoder.sum_number b 1 r10 encoder.stack (0 - 24)
+      |> encoder.store b 1 rax (encoder.at (r10, 0))
+      |> encoder.store b 1 rdx (encoder.at (r10, 8))
+      |> encoder.load b 0 rdx (encoder.fixed (parked + 4))
+      |> land b ever
+      |> encoder.literal b rsi 128 0
+      |> ask b 202
+      |> encoder.compare_number b 0 rax (0 - 11)
+      |> branches.back b (branches.jump_if encoder.equal) to
+      |> encoder.compare_number b 0 rax (0 - 110)
+      |> branches.back b (branches.jump_if encoder.equal) other
+      |> answer b 0
+  )
+
+// The system takes a number with a sign, and wakes one thread for a zero.
+let waker : bytes -> u32 -> u32 :=
+  | b to -> (
+    let none := answer b 0 to;
+    let _    := cells.store4 b tables.wake none;
+    let fits := find_word b none
+      |> encoder.load b 0 rdx (encoder.fixed (parked + 4))
+      |> encoder.compare_zero b 0 rdx
+      |> branches.back b (branches.jump_if encoder.equal) to
+      |> ahead b (encoder.opposite encoder.negative);
+    encoder.literal b rdx 2147483647 0 fits
+      |> land b fits
+      |> encoder.literal b rsi 129 0
+      |> ask b 202
+      |> encoder.move b 0 r11 rax
+      |> pop_all b of_parked
+      |> encoder.return b
+  )

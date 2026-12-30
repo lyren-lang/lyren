@@ -238,6 +238,30 @@ Modules may import synthetic `linux` syscall numbers answered in-process (all re
 
 A *worker* ([workers.lyr](workers.lyr)) clones stack, state, and non-zero memory pages (using `/proc/self/pagemap` when readable) at a fixed `FS`-relative offset (differs from `spawn` [threads](../../graph/threads.md#workers); [copies.lyr](copies.lyr) adds a 1-byte `FS` prefix only in worker-using binaries). Each worker reserves 5 GB of virtual address space (`ulimit -v` applies; out-of-bounds faults exit the worker with status 1). Main waits for all workers before exit; workers close their file; `fork` (57) works only on main (child has no workers); closed fds 0–2 map to `/dev/null` at startup. Shared memory is 8 MiB on demand (out-of-bounds or unaligned traps; swaps synchronize prior writes). A 16 MiB program spawns and joins a worker in [~0.1 ms](../../../.x/bench/workers.md).
 
+## Threads
+
+A module with [`spawn`, `join`, `wait` or `wake`](../../graph/threads.md#in-a-program-for-linux) gets
+the parts of [threads.lyr](threads.lyr). No other program has a byte of them. All threads share the
+memory at its address, so code that touches it is the same as without threads.
+
+- **Numbers.** The words beside the memory stand in one page, see [layout.lyr](layout.lyr). Each thread
+  has a page of its own for all but the first three, which belong to the streams. FS holds how far
+  that is from the one of the first thread, where it is zero, and an instruction that names such a
+  place has one byte more.
+- **Block.** A thread gets a guard page of 64 KiB, its stack, its page and a stack for signals. The
+  next thread of the same row uses the block again. A full stack ends the run with the usual line.
+- **Table.** 128 rows of 24 bytes stand under a lock. A handle is the number of the row and how many
+  threads it has had. A `join` takes the handle out of its row and then waits until the system has
+  cleared the number of the thread.
+- **Streams.** The output has a lock and the input has one, as on [macOS](../../system/README.md#threads).
+  Each byte asks for one, so a [streak](#streaks) writes its bytes one by one.
+- **End.** An end takes the lock of the output and keeps it, writes what waits and calls
+  `exit_group`.
+- **Sleep.** `wait` and `wake` put their operands into the page of the thread and call the futex of the
+  system.
+
+A module with threads can have neither [workers](#workers) nor symbols of a linker.
+
 ## Places of code
 
 - **32-byte function alignment ([lower.lyr](lower.lyr)):** Avoids decoded-icache layout cliffs (a 72-byte shrink previously slowed downstream code 5%) at 2–3% code-size cost ([measurements](../../../.x/bench/optimizer.md#where-functions-begin--2026-12-27)).

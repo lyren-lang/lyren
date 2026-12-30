@@ -6,8 +6,8 @@
 All threads of a run share the memory. Together with the [atomic forms](atomics.md) this is
 the profile [Flat F3](../.x/spec/extensions.md#flat-f3) without volatile access. The verifier,
 the interpreter and the passes know both forms, and [`wait` and `wake`](#sleep) of Wire v2.
-Programs for [macOS on aarch64](#in-a-program-for-macos) start threads. No compiler and no other
-lowerer does yet.
+Programs for [macOS on aarch64](#in-a-program-for-macos) and for
+[Linux on x86-64](#in-a-program-for-linux) start threads. No compiler and no other lowerer does yet.
 
 ```text
 coda 2 {
@@ -204,13 +204,26 @@ A program can also call [functions of C](../system/README.md#functions-of-c) and
 [services of the process](imports.md#services-of-the-process) in its threads. Two threads can be in
 C at once, so such a function has to allow that.
 
+## In a program for Linux
+
+`//coda/targets:x64_linux` takes a module with threads, also with `wait` and `wake`. The
+[page of x86-64](../arch/x64/README.md#threads) has the parts. This is what a module sees:
+
+| | |
+| --- | --- |
+| Threads at a time | 128 beside the export. With none free, or if Linux refuses the thread or its stack, `spawn` gives 0. An ended thread counts until its join |
+| Handles | 2^25 less 1 for each of the 128 places. A place whose handles are used up starts no thread again, and `spawn` gives 0 when it comes to that one |
+| Stack, input, output, races | As [for macOS](#in-a-program-for-macos) |
+| `wait`, `wake` | The futex of Linux. A `wait` can give 0 without a `wake` |
+| Imports | A module with threads cannot start [workers](#workers) or name symbols of a linker |
+
 ## Workers
 
 A program for Linux on x86-64 can start [workers](../arch/x64/README.md#workers). These are no
 threads of this page. A module asks for them through [imports](imports.md), and each one goes on
 with a copy of the memory. So what a worker stores nobody else sees, while a thread gives its
-results through the memory. No module becomes a program for both systems: x86-64 refuses `spawn`
-and `join`, and macOS refuses those imports.
+results through the memory. No module has both: x86-64 refuses a `spawn` beside those
+imports, and macOS refuses the imports.
 
 | | Threads, on macOS | Workers, on x86-64 |
 | --- | --- | --- |
@@ -228,18 +241,19 @@ and `join`, and macOS refuses those imports.
 | A full stack | Ends the run with status 2 | Ends that worker with status 2 |
 | Size of the stack | That of the export, or more if a thread needs it | That of the program |
 | Input and output | One buffer each, with a lock | A buffer for each worker, without a lock |
-| `wait` and `wake` | Refused | Refused |
+| `wait` and `wake` | Refused | Refused, but not beside threads on x86-64 |
 
 ## The other tools
 
 `compile`, `compile_wasi`, `narrow`, the lowerer for [exports](../arch/aarch64/README.md#object-file)
 and those for all other targets print `unsupported instruction` for a module with one of the four
 forms, also in a block that no path reaches. The one for programs for macOS does so for `wait` and
-`wake`.
+`wake`, and the one for Linux on x86-64 knows all four.
 [kinds.lyr](kinds.lyr) looks for them. The [component compiler](../component/README.md#what-stays)
 checks every function but refuses these forms only in functions the world keeps.
 
-A lowering needs these parts. [threads.lyr](../system/macos/threads.lyr) of macOS has all but the last two:
+A lowering needs these parts. [threads.lyr](../system/macos/threads.lyr) of macOS has all but the last two,
+and [threads.lyr](../arch/x64/threads.lyr) of x86-64 has all but the last one:
 
 - A start for a thread that sets up its stack and its registers and hands over the inputs, and
   the [bound of the stack](../machine/README.md#the-bound-of-the-stack) for each thread.

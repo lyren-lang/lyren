@@ -187,8 +187,11 @@ Where the machine has no AVX2, QEMU can take its place, with `-cpu max` and for 
 with `-cpu Nehalem`. It has to be a new one: 11.1 is right, but 8.2 reads 32 bytes for a
 `vinsertf128` from memory instead of 16. So a load of the last bytes of the memory traps there.
 
-No target here starts [threads](../../../../coda/graph/threads.md) yet, so each has to refuse the
-programs of [threadless.txt](threadless.txt).
+`has_threads` says whether the lowerer starts [threads](../../../../coda/graph/threads.md), as the one
+for x86-64 does. The others have to refuse the programs of [threadless.txt](threadless.txt). With
+threads [threaded.lyr](threaded.lyr) runs each program of [threads.txt](../graph/runs.md) that has no
+race, and those of [threads.txt](threads.txt) here, 13 times before and after all passes. The lines
+have the same form. Ours need more threads or frames than the interpreter has, or sleep.
 
 In the same way `shares` says whether the target knows
 [atomic forms](../../../../coda/graph/atomics.md#on-a-processor). One that does not has to refuse
