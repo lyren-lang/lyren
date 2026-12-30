@@ -36,9 +36,80 @@ let st_fill_sites : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let row   := st_block behind;
       let end   := st_save e f state (load_word f (row + 8)) (load_word f (row + 12))
         frame;
-      let _ := st_return_waits e f;
+      let around := load_word f (st_site_scopes + 4 * k);
+      let own    := load_word f (st_block (ir_cur_blk f) + 4);
+      let _      := st_scope_turns e f around state name own;
+      let _      := st_return_waits e f;
       st_fill_sites e f owner frame (k + 1) (larger most end)
     )
+
+// A place in a scope gives its tasks a turn before the function stops. Then it can go on
+// at once if what it waits for is there, or if a task has failed, which cancels it. If one
+// scope stands in another, the inner one gives the turns, unless the code waits for a task
+// of the other one.
+let st_scope_turns : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f scope state name own -> match scope with
+    | 0 -> 0
+    | _ -> (
+      let row := st_scope_row (scope - 1);
+      let up  := match load_word f (row + 8) with
+        | 0 -> 0
+        | around -> (
+          let turn  := st_new_part e f own;
+          let other := st_new_part e f own;
+          let want  := st_wants_outer e f around state;
+          let _     := ir_end_test e f want other 0 0 turn 0 0;
+          let _     := ir_enter_block f turn;
+          other
+        );
+      let args := ir_vlist_start f;
+      let _    := ir_vlist_push e f (st_record e f row state) 0;
+      let got  := emit_call e f (st_turns_base + scope - 1) args 1 1 0;
+      let on   := st_new_part e f own;
+      let next := st_new_part e f own;
+      let _    := ir_end_test e f got on 0 0 next 0 0;
+      let _    := ir_enter_block f on;
+      let one  := emit_binary e f op_sub got (emit_const32 e f 1 0) 0;
+      let vs   := ir_vlist_start f;
+      let _    := ir_vlist_push e f state 0;
+      let _    := ir_vlist_push e f one   0;
+      let _    := ir_end_tail f name vs 2;
+      let _    := ir_enter_block f next;
+      match load_word f (row + 8) with
+        | 0 -> 0
+        | around -> (
+          let _ := st_return_waits e f;
+          let _ := ir_enter_block f up;
+          st_scope_turns e f around state name own
+        )
+    )
+
+let st_record : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f row state -> heap_addr_at e f state (load_word f (row + 4)) 0
+
+// Not 0 if the code waits for a task of one of the scopes around.
+let st_wants_outer : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f scope state -> (
+    let row  := st_scope_row (scope - 1);
+    let want := scope_get e f (st_record e f row state) scope_want 0;
+    match load_word f (row + 8) with
+      | 0     -> want
+      | outer -> emit_binary e f op_or want (st_wants_outer e f outer state) 0
+  )
+
+// A block for a function whose blocks are known already, or for a new one.
+let st_new_part : bytes -> bytes -> u32 -> u32 :=
+  | e f own -> (
+    let blk := ir_new_block e f 0 0 0;
+    match own with
+      | 0 -> blk
+      | _ -> (
+        let _ := st_list_add e f blk;
+        let _ := store_word f (st_block blk) 0;
+        let _ := store_word f (st_block blk + 4) own;
+        blk
+      )
+  )
 
 // Leave with st_waits and zeros.
 let st_return_waits : bytes -> bytes -> u32 :=
@@ -89,12 +160,13 @@ let st_write_again : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u3
   | b e o f frame own k -> match k < load_word f st_site_off with
     | false -> 0
     | true  -> (
-      let _ := st_again_one b e o f frame own (st_site_rows + 16 * k);
+      let _ := st_again_one b e o f frame own k;
       st_write_again b e o f frame own (k + 1)
     )
 
 let st_again_one : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e o f frame own site -> (
+  | b e o f frame own k -> (
+    let site   := st_site_rows + 16 * k;
     let behind := load_word f (site + 4);
     let after  := ir_blk_row behind;
     let count  := load_word f (after + 4);
@@ -111,8 +183,10 @@ let st_again_one : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 
         let on   := ir_new_block e f 0 0 0;
         let _    := st_end_waits e f got stop on 0 0;
         let _    := ir_enter_block f stop;
-        let _    := st_return_waits e f;
-        let _    := ir_enter_block f on;
+        let _    := st_scope_turns e f (load_word f (st_site_scopes + 4 * k)) state
+          (load_word f (site + 8)) 0;
+        let _ := st_return_waits e f;
+        let _ := ir_enter_block f on;
         got
       );
     let live := st_block behind;
@@ -226,6 +300,7 @@ let st_leave_block : bytes -> bytes -> u32 -> u32 -> u32 :=
         let _ := st_leave_cases e f id at more;
         st_leave_edge e f id (row + 36)
       )
+      | 4 when x - st_fn_base < st_again_base - st_fn_base -> 0
       | 4 -> st_tail_to e f row x 0 0 at more
       | 6 -> unsupported e missing_memory (load_word f ir_place_off)
       | _ -> 0

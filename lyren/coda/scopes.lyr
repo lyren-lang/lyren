@@ -1,0 +1,286 @@
+// The scopes of tasks on one worker, see suspension.md. The body of a scope runs in its
+// place. Its record and the tasks lie in the frame of the function, which is in the state.
+// Each place in the body that stops gives the tasks a turn first, see scope_turns.lyr and
+// st_scope_turns.
+//
+// A record and a task are lists of the same form, so a record stands in front of its first
+// task. The words of a task, whose state and result are those of a child of a group:
+//
+//   -20 record   -16 index   -12 input   -8 place of its state   -4 next one made
+//   0 state      4 handlers   8 provider   12 next one that waits for a turn   16 result
+//
+// Those of a record:
+//
+//   -16 what the body waits for   -12 failure   -8 place for the next state   -4 first made
+//   0 last made   4 handlers   8 provider   12 first that waits   16 last that waits
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let scope_want   := 16
+
+let scope_failed := 12
+
+let scope_place  := 8
+
+// The body waits for all tasks. Any larger number is the address of one.
+let scope_all := 1
+
+let scope_tasks : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
+  | b e f body tail at -> match true with
+    | _ when opposite (ir_goes_on e f) -> (0, 0)
+    | _ when opposite (st_stops f)     -> (unsupported e missing_expression at, 0)
+    | _ -> (
+      let k      := st_next e f st_scopes_off st_scope_limit;
+      let row    := st_scope_row k;
+      let around := load_word f st_scope_off;
+      let start  := round_up (load_word f fr_used_off) 8;
+      let rec    := heap_addr_at e f (fr_alloc_slot e f 40 8 at) 16 at;
+      let _      := store_word f row (inst_cur f);
+      let _      := store_word f (row + 4) (start + 24);
+      let _      := store_word f (row + 8) around;
+      let needs  := st_new_name e f;
+      let _      := store_word f (st_function e f needs + 8) 1;
+      let _      := store_word f (row + 12) needs;
+      let _      := store_word f (row + 16) needs;
+      let _      := scope_open e f rec needs at;
+      let _      := dr_prepare_branch b e f body at;
+      let mark   := dr_mark f;
+      let gone   := ir_new_block e f 0 0 at;
+      let cancel := load_word f st_cancel_off;
+      let _      := eff_push_slot e f 0 cancel gone 1 at;
+      let _      := dr_push_raw e f dr_kind_tasks (prim type_unit) 0 rec k at;
+      let _      := store_word f st_scope_off (k + 1);
+      let res    := lower_expr b e f body false;
+      let _      := scope_wait e f rec (coda_node_type b e body) res at;
+      let _      := store_word f st_scope_off around;
+      let caught := eff_pop_reached f;
+      let _      := dr_set_count f mark;
+      let _      := match caught with
+        | false -> 0
+        | true  -> scope_gone b e f k rec gone at;
+      let _ := st_wait_for e f (load_word f (row + 16));
+      finish_tail e f res tail
+    )
+
+let scope_open : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f rec needs at -> (
+    let none  := emit_const32 e f 0 at;
+    let _     := scope_put e f rec scope_want   none at;
+    let _     := scope_put e f rec scope_failed none at;
+    let _     := scope_put e f rec 4 none at;
+    let _     := emit_store32 e f rec rec at;
+    let _     := emit_store32 e f (heap_addr_at e f rec 12 at) none at;
+    let _     := emit_store32 e f (heap_addr_at e f rec 16 at) rec  at;
+    let _     := turn_note e f rec at;
+    let room  := scope_room e f needs at;
+    let place := emit_binary e f op_add (load_word f st_below_off) room at;
+    scope_put e f rec scope_place place at
+  )
+
+let scope_room : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f id at -> (
+    let room := emit_call e f (st_room_base + st_index e f id) 0 0 1 at;
+    let _    := st_set_type f room coda_i32;
+    room
+  )
+
+// The words in front of a record or a task.
+let scope_front : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f of back at -> emit_binary e f op_sub of (emit_const32 e f back at) at
+
+let scope_put : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f of back value at -> emit_store32 e f (scope_front e f of back at) value at
+
+// The value of the body waits until no task does.
+let scope_wait : bytes -> bytes -> u32 -> u32 -> (u32, u32) -> u32 -> u32 :=
+  | e f rec ty (vs, vc) at -> match ir_goes_on e f with
+    | false -> 0
+    | true  -> (
+      let _    := dr_push_val e f ty 0 vs vc at;
+      let head := ir_new_block e f 0 0 at;
+      let more := ir_new_block e f 0 0 at;
+      let done := ir_new_block e f 0 0 at;
+      let _    := ir_end_jump f head 0 0;
+      let _    := ir_enter_block f head;
+      let left := emit_load32 e f (heap_addr_at e f rec 12 at) at;
+      let _    := ir_end_test e f left more 0 0 done 0 0;
+      let _    := ir_enter_block f more;
+      let _    := scope_put e f rec scope_want (emit_const32 e f scope_all at) at;
+      let _    := turn_give_own e f head at;
+      let _    := eff_raise_error e f (load_word f st_cancel_off) 0 0 at;
+      ir_enter_block f done
+    )
+
+// All tasks are closed. Go on with the failure of the one that ended the scope, or with
+// the cancellation from outside.
+let scope_gone : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f k rec gone at -> (
+    let goes := ir_goes_on e f;
+    let next := ir_new_block e f 0 0 at;
+    let _    := match goes with
+      | false -> 0
+      | true  -> ir_end_jump f next 0 0;
+    let _     := ir_enter_block f gone;
+    let count := dr_mark f;
+    let snap  := dr_save_snap e f count at;
+    let code  := scope_get e f rec scope_failed at;
+    let slot  := scope_get e f rec scope_want   at;
+    let _     := scope_raise b e f k (code, slot) 0 at;
+    let _     := eff_raise_error e f (load_word f st_cancel_off) 0 0 at;
+    let _     := dr_restore_snap f snap count;
+    let _     := dr_pop_snap f snap;
+    match goes with
+      | false -> 0
+      | true  -> ir_enter_block f next
+  )
+
+let scope_get : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f of back at -> emit_load32 e f (scope_front e f of back at) at
+
+let scope_raise :
+  bytes -> bytes -> bytes -> u32 -> (u32, u32) -> u32 -> u32 -> u32 :=
+  | b e f k failed i at -> match i < load_word f st_tasks_off with
+    | false -> 0
+    | true  -> (
+      let row := st_task_rows + 32 * i;
+      let _   := match load_word f (row + 28) = k with
+        | false -> 0
+        | true  -> scope_raise_one b e f row failed (i * 256 + 1) 0 at;
+      scope_raise b e f k failed (i + 1) at
+    )
+
+let scope_raise_one :
+  bytes -> bytes -> bytes -> u32 -> (u32, u32) -> u32 -> u32 -> u32 -> u32 :=
+  | b e f row (code, slot) first j at -> match j < turn_row b e f row at with
+    | false -> 0
+    | true  -> (
+      let ty := load_word f (eff_call_row_base + j * 4);
+      let _  := match link_is_exit e f ty with
+        | true  -> 0
+        | false -> (
+          let own  := ir_new_block e f 0 0 at;
+          let next := ir_new_block e f 0 0 at;
+          let this := emit_const32 e f (first + j) at;
+          let _ := ir_end_test e f (emit_binary e f op_eq code this at) own 0 0 next 0 0;
+          let _ := ir_enter_block f own;
+          let (vs, vc) := heap_load_value e f ty slot turn_result at;
+          let _ := eff_raise_error e f ty vs vc at;
+          ir_enter_block f next
+        );
+      scope_raise_one b e f row (code, slot) first (j + 1) at
+    )
+
+// Give a future to the scope around it. The task is the address of its place.
+let scope_spawn : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg at -> match true with
+    | _ when load_word f st_scope_off = 0 -> (unsupported e missing_expression at, 0)
+    | _ when future_work b arg = 0        -> (unsupported e missing_expression at, 0)
+    | _ -> (
+      let made := turn_made b e f (unwrapped b arg) at;
+      match ir_goes_on e f with
+        | false -> (0, 0)
+        | true  -> ir_vlist_one e f (scope_add b e f made at) at
+    )
+
+let scope_add : bytes -> bytes -> bytes -> (u32, u32, u32, u32) -> u32 -> u32 :=
+  | b e f (id, input, inputs, ty) at -> (
+    let k     := load_word f st_scope_off - 1;
+    let scope := st_scope_row k;
+    let index := st_next e f st_tasks_off st_child_limit;
+    let row   := st_task_rows + 32 * index;
+    let own   := type_second e (resolve e ty);
+    let _     := store_word f row id;
+    let _     := store_word f (row + 8)  inputs;
+    let _     := store_word f (row + 12) own;
+    let _     := store_word f (row + 16) (type_effects e (resolve e ty));
+    let _     := store_word f (row + 28) k;
+    let fc    := turn_row b e f row at;
+    let (room, _) := fr_room_bytes_align e f own eff_call_row_base fc at;
+    let _ := match true with
+      | _ when 0 < room                -> unsupported e missing_memory    at
+      | _ when dr_type_owns e f own at -> unsupported e missing_type_form at
+      | _                              -> 0;
+    let size := scope_size e f 0 fc (heap_type_bytes e f own at) at;
+    let slot := heap_addr_at e f (fr_alloc_slot e f (24 + turn_result + size) 8 at) 24 at;
+    let rec := emit_binary e f op_add (load_word f fr_fvid_off)
+      (emit_const32 e f (load_word f (scope + 4) - 8) at) at;
+    let none := emit_const32 e f 0 at;
+    let _    := scope_put e f slot 20 rec at;
+    let _    := scope_put e f slot 16 (emit_const32 e f index at) at;
+    let _    := match inputs with
+      | 0 -> 0
+      | _ -> scope_put e f slot 12 input at;
+    let _ := scope_put e f slot 4 none at;
+    let _ := emit_store32 e f slot none at;
+    let _ := emit_store32 e f (heap_addr_at e f slot 12 at) none at;
+    let _ := scope_copy e f rec slot 4 at;
+    let _ := match fr_has_scopes f with
+      | false -> 0
+      | true  -> scope_copy e f rec slot 8 at;
+    let _ := scope_put e f (emit_load32 e f rec at) 4 slot at;
+    let _ := emit_store32 e f rec slot at;
+    let _ := scope_queue e f rec slot at;
+    let _ := match turn_stops e f row with
+      | false -> 0
+      | true  -> (
+        let place := scope_get e f rec scope_place at;
+        let _     := scope_put e f slot scope_place place at;
+        let next  := emit_binary e f op_add place (scope_room e f id at) at;
+        let _     := scope_put e f rec scope_place next at;
+        store_word f (scope + 16) (st_need_both e f id (load_word f (scope + 16)))
+      );
+    let _ := turn_give e f row 1 at;
+    slot
+  )
+
+// The largest payload of a failure, or the result.
+let scope_size : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f j fc most at -> match j < fc with
+    | false -> most
+    | true  -> (
+      let own := heap_type_bytes e f (load_word f (eff_call_row_base + j * 4)) at;
+      scope_size e f (j + 1) fc (larger most own) at
+    )
+
+let scope_copy : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f from to off at -> (
+    let word := emit_load32 e f (heap_addr_at e f from off at) at;
+    emit_store32 e f (heap_addr_at e f to off at) word at
+  )
+
+// Put a task behind the others that wait for a turn.
+let scope_queue : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f rec slot at -> (
+    let end  := heap_addr_at e f rec 16 at;
+    let last := emit_load32 e f end at;
+    let _    := emit_store32 e f (heap_addr_at e f last 12 at) slot at;
+    emit_store32 e f end slot at
+  )
+
+// Give turns until the task has its result, and take that.
+let scope_await : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f node at -> (
+    let (vs, _) := lower_expr b e f (first_child b node) false;
+    match true with
+      | _ when opposite (ir_goes_on e f) -> (0, 0)
+      | _ when opposite (st_stops f)     -> (unsupported e missing_expression at, 0)
+      | _ -> (
+        let slot  := ir_vlist_at f vs;
+        let head  := ir_new_block e f 0 0 at;
+        let more  := ir_new_block e f 0 0 at;
+        let done  := ir_new_block e f 0 0 at;
+        let _     := ir_end_jump f head 0 0;
+        let _     := ir_enter_block f head;
+        let state := emit_load32 e f slot at;
+        let ready := emit_binary e f op_eq state (emit_const32 e f turn_done at) at;
+        let _     := ir_end_test e f ready done 0 0 more 0 0;
+        let _     := ir_enter_block f more;
+        let _     := scope_put e f (scope_get e f slot 20 at) scope_want slot at;
+        let _     := turn_give_own e f head at;
+        let _     := eff_raise_error e f (load_word f st_cancel_off) 0 0 at;
+        let _     := ir_enter_block f done;
+        let _     := turn_become e f slot turn_gone at;
+        heap_load_value e f (coda_node_type b e node) slot turn_result at
+      )
+  )

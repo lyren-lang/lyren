@@ -92,9 +92,15 @@ let st_function : bytes -> bytes -> u32 -> u32 :=
 // A name for two states, one behind the other.
 let st_need_both : bytes -> bytes -> u32 -> u32 -> u32 :=
   | e f callee other -> (
+    let id := st_new_name e f;
+    let _  := st_need_add e f id 8 callee other;
+    id
+  )
+
+let st_new_name : bytes -> bytes -> u32 :=
+  | e f -> (
     let id := st_group_base + st_next e f st_group_off st_name_limit;
     let _  := st_function e f id;
-    let _  := st_need_add e f id 8 callee other;
     id
   )
 
@@ -107,26 +113,41 @@ let st_need_add : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     store_word f (row + 12) other
   )
 
+let st_wait_scope := 4194304
+
 // The function at hand waits for a group.
 let st_wait_for : bytes -> bytes -> u32 -> u32 :=
   | e f id -> (
-    let row := st_next e f st_wait_off st_child_limit;
-    store_word f (st_wait_rows + 4 * row) id
+    let row  := st_next e f st_wait_off st_child_limit;
+    let word := id + load_word f st_scope_off * st_wait_scope;
+    store_word f (st_wait_rows + 4 * row) word
   )
 
 let st_need_waits : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | e f id own k -> match k < load_word f st_wait_off with
     | false -> 0
     | true  -> (
-      let _ := st_need_add e f id own (load_word f (st_wait_rows + 4 * k)) st_turn_id;
+      let word := load_word f (st_wait_rows + 4 * k);
+      let _    := st_need_one e f id own (word % st_wait_scope) (word / st_wait_scope);
       st_need_waits e f id own (k + 1)
     )
+
+// The tasks of a scope have their states behind what its calls need.
+let st_need_one : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f id own callee scope -> (
+    let _ := st_need_add e f id own callee st_turn_id;
+    match scope with
+      | 0 -> 0
+      | _ -> st_need_add e f (load_word f (st_scope_row (scope - 1) + 12)) 8 callee
+        st_turn_id
+  )
 
 let st_need_sites : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | e f id own k -> match k < load_word f st_site_off with
     | false -> 0
     | true  -> (
-      let _ := st_need_add e f id own (load_word f (st_site_rows + 16 * k)) st_turn_id;
+      let _ := st_need_one e f id own (load_word f (st_site_rows + 16 * k))
+        (load_word f (st_site_scopes + 4 * k));
       st_need_sites e f id own (k + 1)
     )
 
@@ -205,6 +226,9 @@ let st_add_polls : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
     | true  -> (
       let row := st_size_rows + 20 * k;
       let _   := match load_word f (row + 12) with
+        // Only the code of a scope asks for the size of a name.
+        | 0 when load_word f (row + 8) = 1 ->
+          st_add_room b e o f k (load_word f (row + 4))
         | 0     -> 0
         | count -> (
           let _ := st_add_poll b e o f row k count;

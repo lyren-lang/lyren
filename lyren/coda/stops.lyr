@@ -29,6 +29,11 @@ let st_again_base := 3990000
 // The functions that tell how large the state of another one is.
 let st_room_base := 3995000
 
+// The functions that give the tasks of a scope a turn, and those that close one.
+let st_turns_base := 3978000
+
+let st_close_base := 3979000
+
 // give_turn itself. No module has it, since the cut takes its calls out.
 let st_turn_id := 3999999
 
@@ -91,9 +96,19 @@ let st_owner_off  := st_table + 80
 
 let st_owner_rows := st_table + 84
 
-let st_types_base := st_table + 596
+// The scope of the code at hand plus one, and how many scopes and tasks there are.
+let st_scope_off  := st_table + 596
 
-let st_list_base  := st_types_base + 2 * ir_vid_limit
+let st_scopes_off := st_table + 600
+
+let st_tasks_off  := st_table + 604
+
+// The first scope of the function at hand.
+let st_first_scope_off := st_table + 608
+
+let st_types_base      := st_table + 612
+
+let st_list_base       := st_types_base + 2 * ir_vid_limit
 
 // A place to stop: the function that is called, the block behind it, the block that
 // stops, and the call.
@@ -131,11 +146,26 @@ let st_child_limit := 256
 let st_wait_rows := st_child_rows + 28 * st_child_limit
 
 // A byte for each value in each block.
-let st_live_base   := st_wait_rows + 4 * st_child_limit
+let st_live_base  := st_wait_rows + 4 * st_child_limit
 
-let st_live_bytes  := 2097152
+let st_live_bytes := 2097152
 
-let st_arena_total := st_live_base + st_live_bytes
+// A scope: its instance, where its record is in the state, the scope around it plus one,
+// and names for what its calls need and for that with the states of its tasks behind it.
+let st_scope_rows  := st_live_base + st_live_bytes
+
+let st_scope_limit := 128
+
+// A task has the row of a child and its scope.
+let st_task_rows := st_scope_rows + 20 * st_scope_limit
+
+// The scope of each place to stop plus one.
+let st_site_scopes := st_task_rows + 32 * st_child_limit
+
+let st_arena_total := st_site_scopes + 4 * st_name_limit
+
+let st_scope_row : u32 -> u32 :=
+  | k -> st_scope_rows + 20 * k
 
 let st_reset : bytes -> u32 :=
   | f -> clear_words f st_table st_types_base
@@ -146,7 +176,19 @@ let st_begin_mode : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e f node last -> match true with
     | _ when opposite (node < last)   -> 0
     | _ when st_awaits_group b e node -> store_word f st_mode_off 1
+    | _ when st_opens_scope b e node  -> store_word f st_mode_off 1
     | _                               -> st_begin_mode b e f (node + 20) last
+
+let st_opens_scope : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match node_kind b node with
+    | 28 -> scope_handler b e (unwrapped b (first_child b node))
+    | _  -> false
+
+// scope alone, or with a number of workers.
+let scope_handler : bytes -> bytes -> u32 -> bool :=
+  | b e handler -> match worker_count b handler with
+    | 0 -> coda_handler_is b e handler word_scope
+    | _ -> coda_handler_is b e (first_child b handler) word_scope
 
 // A command whose tasks wait for the clock or a peer has a way of its own, see timers.lyr.
 let st_only_turns : bytes -> bytes -> bytes -> u32 -> bool :=
@@ -172,7 +214,17 @@ let st_asks_host : bytes -> bytes -> u32 -> bool :=
 let st_gives_all : bytes -> bytes -> bytes -> u32 -> bool :=
   | b e f node -> match st_on f with
     | false -> false
-    | true  -> st_awaits_group b e node
+    | true  -> match st_awaits_group b e node with
+      | true  -> true
+      | false -> st_awaits_task b e node
+
+let st_awaits_task : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match node_kind b node with
+    | 26 -> (
+      let given := coda_node_type b e (first_child b node);
+      type_kind e (resolve e given) = type_task
+    )
+    | _  -> false
 
 let st_awaits_group : bytes -> bytes -> u32 -> bool :=
   | b e node -> match node_kind b node with
@@ -211,6 +263,7 @@ let st_begin : bytes -> bytes -> u32 -> u32 :=
     | _ -> (
       let _ := clear_words f st_types_base st_list_base;
       let _ := store_word f st_wait_off 0;
+      let _ := store_word f st_first_scope_off (load_word f st_scopes_off);
       let _ := store_word f st_state_off (ir_alloc_vids e f 1 0);
       let _ := store_word f st_below_off (ir_alloc_vids e f 1 0);
       let _ := store_word f st_fn_off 1;
@@ -228,7 +281,7 @@ let st_mark : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let row  := ir_inst_row (load_word f ir_inst_count_off);
       let mark := match st_calls_one e f count with
         | false -> 0
-        | true  -> st_marked;
+        | true  -> st_marked * (1 + load_word f st_scope_off);
       let _ := store_word f (row + 16) (load_word f (row + 16) + mark);
       vid
     )
@@ -266,7 +319,18 @@ let st_finalize : bytes -> bytes -> u32 -> u32 -> u32 :=
     | _ -> (
       let _ := store_word f fr_any_frame_off 1;
       let _ := ir_use_memory f at;
-      fr_record_func e f fn_id 0 (load_word f fr_stage_off) at
+      let _ := fr_record_func e f fn_id 0 (load_word f fr_stage_off) at;
+      st_note_scopes e f (load_word f st_first_scope_off)
+    )
+
+// The calls of what gives turns to tasks come only with the cut.
+let st_note_scopes : bytes -> bytes -> u32 -> u32 :=
+  | e f k -> match k < load_word f st_scopes_off with
+    | false -> 0
+    | true  -> (
+      let own := load_word f fr_fn_count_off - 1;
+      let _   := fr_add_cg_edge e f own (st_turns_base + k) 0;
+      st_note_scopes e f (k + 1)
     )
 
 let st_add_func : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
@@ -364,9 +428,12 @@ let st_cut_here : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let _    := st_copy_end f own after 20;
     let _    := store_word f (own + 16) idx;
     let _    := store_word f row 0;
-    let _    := store_word f (row + 16) (load_word f (row + 16) - st_marked);
+    let args := load_word f (row + 16);
+    let _    := store_word f (row + 16) (args % st_marked);
     let id   := load_word f (row + 8);
-    let site := st_site_rows + 16 * st_next e f st_site_off st_name_limit;
+    let k    := st_next e f st_site_off st_name_limit;
+    let _    := store_word f (st_site_scopes + 4 * k) (args / st_marked - 1);
+    let site := st_site_rows + 16 * k;
     let _    := store_word f site id;
     let _    := store_word f (site + 4)  behind;
     let _    := store_word f (site + 8)  stop;

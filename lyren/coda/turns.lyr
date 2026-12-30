@@ -143,16 +143,11 @@ let turn_loop :
     let _    := match joins with
       | true  -> turn_ask e f first count stop done at
       | false -> ir_end_jump f stop 0 0;
-    let _    := ir_enter_block f stop;
-    let _    := store_word f eff_call_row_base (load_word f st_cancel_off);
-    let gone := emit_call e f st_turn_id 0 0 1 at;
-    let _    := st_mark e f 1 0 0 gone;
-    let end  := ir_new_block e f 0 0 at;
-    let _    := ir_end_test e f gone end 0 0 head 0 0;
-    let _    := ir_enter_block f end;
-    let _    := turn_clean b e f all 0 at;
-    let _    := eff_raise_error e f (load_word f st_cancel_off) 0 0 at;
-    let _    := ir_enter_block f done;
+    let _ := ir_enter_block f stop;
+    let _ := turn_give_own e f head at;
+    let _ := turn_clean b e f all 0 at;
+    let _ := eff_raise_error e f (load_word f st_cancel_off) 0 0 at;
+    let _ := ir_enter_block f done;
     match joins with
       | true  -> turn_results e f first count 0 0 at
       | false -> (
@@ -160,6 +155,17 @@ let turn_loop :
         let _  := ir_vlist_push_seq e f (ir_blk_args_vstart f done) words at;
         (vs, words)
       )
+  )
+
+// Give the own turn and go on in the block, or behind this if it is cancelled.
+let turn_give_own : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f head at -> (
+    let _    := store_word f eff_call_row_base (load_word f st_cancel_off);
+    let gone := emit_call e f st_turn_id 0 0 1 at;
+    let _    := st_mark e f 1 0 0 gone;
+    let end  := ir_new_block e f 0 0 at;
+    let _    := ir_end_test e f gone end 0 0 head 0 0;
+    ir_enter_block f end
   )
 
 // The state of each child begins where that of the one before it ends.
@@ -211,12 +217,38 @@ let turn_poll :
   bytes -> bytes -> bytes -> (u32, u32, u32) -> u32 -> bool -> u32 -> u32 -> u32 :=
   | b e f all row joins done at -> (
     let (_, _, around) := all;
+    let slot := load_word f (row + 20);
+    let ty   := load_word f (row + 12);
+    let next := ir_new_block e f 0 0 at;
+    let fc   := turn_row b e f row at;
+    let (first, cs, cn) := turn_call b e f row fc around next at;
+    let _ := match fc with
+      | 0 -> 0
+      | _ -> turn_split b e f all row fc (first, cs, cn - 1) next at;
+    let (vs, vc) := turn_gives e f ty fc (first, cs, cn) at;
+    let _ := match joins with
+      | true  -> (
+        let _ := turn_become e f slot turn_done at;
+        let _ := heap_store_value e f ty slot turn_result vs at;
+        ir_end_jump f next 0 0
+      )
+      | false -> (
+        let _ := turn_become e f slot turn_gone at;
+        let _ := turn_clean b e f all 0 at;
+        ir_end_jump f done vs vc
+      );
+    ir_enter_block f next
+  )
+
+// Begin a child or poll it again, unless it is done. Return the first value of what the
+// call gives and the columns of that.
+let turn_call :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b e f row fc around next at -> (
     let slot  := load_word f (row + 20);
     let ty    := load_word f (row + 12);
     let begin := ir_new_block e f 0 0 at;
     let again := ir_new_block e f 0 0 at;
-    let next  := ir_new_block e f 0 0 at;
-    let fc    := turn_row b e f row at;
     let start := load_word f ir_atype_count_off;
     let (cs, cn, words) := match fc with
       | 0 -> (start, 0, coda_flatten_type e f ty at)
@@ -261,29 +293,19 @@ let turn_poll :
     let first := ir_blk_args_vstart f got;
     let _     := turn_note  e f slot   at;
     let _     := turn_enter e f around at;
-    let _     := match fc with
-      | 0 -> 0
-      | _ -> turn_split b e f all row fc (first, cs, cn) next at;
-    let (vs, vc) := match fc with
-      | 0 -> (
-        let own := ir_vlist_start f;
-        let _   := ir_vlist_push_seq e f first words at;
-        (own, words)
-      )
-      | _ -> eff_unpack_cols e f ty (first + 1) cs cn at;
-    let _ := match joins with
-      | true  -> (
-        let _ := turn_become e f slot turn_done at;
-        let _ := heap_store_value e f ty slot turn_result vs at;
-        ir_end_jump f next 0 0
-      )
-      | false -> (
-        let _ := turn_become e f slot turn_gone at;
-        let _ := turn_clean b e f all 0 at;
-        ir_end_jump f done vs vc
-      );
-    ir_enter_block f next
+    (first, cs, words)
   )
+
+// The result among what a call gave.
+let turn_gives :
+  bytes -> bytes -> u32 -> u32 -> (u32, u32, u32) -> u32 -> (u32, u32) :=
+  | e f ty fc (first, cs, words) at -> match fc with
+    | 0 -> (
+      let own := ir_vlist_start f;
+      let _   := ir_vlist_push_seq e f first words at;
+      (own, words)
+    )
+    | _ -> eff_unpack_cols e f ty (first + 1) cs (words - 1) at
 
 let turn_enter : bytes -> bytes -> u32 -> u32 -> u32 :=
   | e f slot at -> (

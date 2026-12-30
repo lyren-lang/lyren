@@ -147,7 +147,7 @@ A handler is for Program mode too, see [links.md](links.md).
 
 ### Futures
 
-`future e`, `x.await` and `give_turn ()` run on the stack of who waits, see [suspension.md](suspension.md#futures-without-a-state). An awaited `join` or `race` gives each child a [state](suspension.md#states-on-one-worker). Program mode refuses `spawn` and waits for a time.
+`future e`, `x.await` and `give_turn ()` run on the stack of who waits, see [suspension.md](suspension.md#futures-without-a-state). An awaited `join` or `race` gives each child a [state](suspension.md#states-on-one-worker). So does [`with scope`](suspension.md#tasks-of-a-scope) with each `spawn` in its text. Program mode refuses waits for a time.
 
 ### Vectors of lanes
 

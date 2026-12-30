@@ -6,8 +6,8 @@
 This proposal uses the [storage design](programs.md) for places, drops,
 instances and failures. Program mode already handles [provider scopes](providers.md),
 `attempt`, [handlers](links.md), [futures](#futures-without-a-state) that need no state, and
-`join` and `race` with [states](#states-on-one-worker). Scopes with `spawn`, requests of the
-host and the worker policy below are proposed for `next_coda`. The available
+`join`, `race` and [scopes](#tasks-of-a-scope) with [states](#states-on-one-worker). Requests
+of the host and the worker policy below are proposed for `next_coda`. The available
 [thread operations](#6-workers) depend on the target.
 
 ## 1. Two mechanisms
@@ -139,8 +139,8 @@ loop and waits for the host if nothing is ready.
 
 ### Futures without a state
 
-Program mode refuses `spawn` and a wait for a time. In a program that awaits no `join` and
-no `race`, no task runs beside another one, and nothing can happen between a stop and the
+Program mode refuses a wait for a time. In a program without a scope that awaits no `join`
+and no `race`, no task runs beside another one, and nothing can happen between a stop and the
 next poll. Such a program needs no state. [futures.lyr](futures.lyr) rewrites the tree and the types before the
 lowering, and [future_programs.txt](../../tests/compiler/coda/next/future_programs.txt)
 compares the results with the evaluator:
@@ -199,6 +199,30 @@ children are made.
 turns, drops and cleanups with the evaluator. Refused are a child that is lent an owner,
 a group that is not awaited where it stands, a group in a group, and work of a `defer` that
 gives turns or can fail.
+
+### Tasks of a scope
+
+The body of [`with scope`](scopes.lyr) runs in its place, so it may use all that the function
+has. The record of the scope and the place of each `spawn` in its text lie in the frame of
+the function. The states of the tasks lie behind all that the body can call, one behind the
+other in the order of the spawns.
+
+- Each point in the body where the function would stop first calls a
+  [function of the scope](scope_turns.lyr), which gives the tasks that wait one turn each, in
+  the order of a queue. If the task that the body awaits has its result then, the body goes
+  on at once. A failure of a task is kept, and cancels the point.
+- So a failure passes each `attempt` in the body, as any cancellation does, and drops what
+  the body has. The end of the scope takes it and goes on with that failure.
+- The scope is an entry of the [list of drops](programs.md#5-drops). Whichever way leaves
+  the body closes its tasks in the order of the spawns. The value of the body waits until
+  no task does.
+- Of two scopes in one function the inner one gives the turns, unless the body awaits a task
+  of the other one.
+
+Refused are a task whose result owns, a `spawn` outside of the text of a scope or of a future
+with a name, and a task in a `join` or `race`.
+[scope_programs.txt](../../tests/compiler/coda/next/scope_programs.txt) has the turns and
+the ways out.
 
 ## 4. Scopes and cancellation
 
@@ -387,7 +411,7 @@ these on x86-64 Linux, so its suites say what to expect.
 | 7, done | [Links](links.md), `with (alloc r)`, `LOST` | The [requests](../.x/tests/effects/handlers/requests.lyr) agree with the evaluator. A function that puts a handler around itself has one instance |
 | 8, done | [`LATER`](links.md#work-behind-k) | A recursion that asks at each level gives the value of the evaluator, and each record goes back, also after a failure |
 | 9, done | [States](#states-on-one-worker), `await` | A loop with an `await` runs 10 million times in one frame. A drop at each point gives back every block |
-| 10, begun | `join`, `race`, scopes on one worker, cancellation. Now `join` and `race` that are awaited in place, and cancellation at `give_turn` | The timelines of [chapter 29](../.x/tests/concurrency.jsonl) without the host. A loser that was not started writes nothing |
+| 10, begun | `join`, `race`, scopes on one worker, cancellation. Now `join` and `race` that are awaited in place, scopes, and cancellation at `give_turn` | The timelines of [chapter 29](../.x/tests/concurrency.jsonl) without the host. A loser that was not started writes nothing |
 | 10b | Time limits, repetition, history, replay | The rest of those timelines. A run gives the same list as its replay |
 | 11 | Requests of the host: clock, sockets, files that block, programs | A task turns beside a connection that waits. A late success is given back |
 | 12 | Workers on supported targets | A test in which each step of the wake and sleep protocols is held up once. Every block is on one list at the end |

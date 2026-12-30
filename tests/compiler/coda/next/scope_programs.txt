@@ -1,0 +1,200 @@
+=== scope_rounds
+// The body begins. A task has its first turn when the body waits, and those that are left
+// have theirs once the body is through.
+let give_turn : () -> () / async
+
+let step : string -> u32 -> u32 / async, log :=
+  | name n -> (
+    log name;
+    give_turn ();
+    log name;
+    n
+  )
+
+let main :=
+  | () -> (
+    let sum := with scope (
+      let a := spawn (future (step "a" 1));
+      let b := spawn (future (step "b" 2));
+      let c := spawn (future (log "c"; u32 4));
+      log "body";
+      let x := c.await;
+      log "between";
+      give_turn ();
+      let _ := spawn (future (step "late" 8));
+      let y := a.await;
+      log "end";
+      x + y
+    );
+    log "after";
+    sum
+  )
+
+=== scope_fails
+// The failure of a task ends the scope, and no attempt in the body takes it. The body
+// drops what it has, then each task goes in the order in which they were made. The last
+// one never begins.
+let give_turn : () -> () / async
+
+let file := new u32
+
+let drop : file -> () / log :=
+  | (file n) -> log "closed ${n}"
+
+let hold : u32 -> u32 / async, log :=
+  | n ->
+    let f := file n
+    let _ := with defer
+      log "left ${n}"
+    give_turn ()
+    give_turn ()
+    log "never"
+    n
+
+let lose : u32 -> u32 / async, fail u32 :=
+  | n -> (
+    give_turn ();
+    fail n
+  )
+
+let body : () -> u32 / async, fail u32, log :=
+  | () -> with scope (
+    let own := file 1;
+    let a := spawn (future (hold 2));
+    let b := spawn (future (lose 7));
+    let c := spawn (future (hold 3));
+    let inner := with attempt (
+      let x := a.await;
+      match x with
+        | 0 -> fail true
+        | _ -> x
+    );
+    log "never";
+    match inner with
+      | ok x  -> x
+      | err _ -> 0
+  )
+
+let main :=
+  | () -> (
+    let r := with attempt (body ());
+    log "after";
+    r
+  )
+
+=== scope_ends
+// A failure of the body closes its tasks as well, and so does a race that the scope loses.
+let give_turn : () -> () / async
+
+let hold : u32 -> u32 / async, log :=
+  | n ->
+    let _ := with defer
+      log "left ${n}"
+    give_turn ()
+    give_turn ()
+    log "never"
+    n
+
+let fails : u32 -> u32 / async, fail u32, log :=
+  | n -> with scope (
+    let a := spawn (future (hold n));
+    let b := spawn (future (hold (n + 1)));
+    let _ := match n with
+      | 10 -> give_turn ()
+      | _  -> ();
+    match n with
+      | 10 -> fail n
+      | 20 -> fail n
+      | _  -> a.await + b.await
+  )
+
+let quick : u32 -> u32 / async :=
+  | n -> (
+    give_turn ();
+    n
+  )
+
+let main :=
+  | () -> (
+    let begun := with attempt (fails 10);
+    let none  := with attempt (fails 20);
+    let won   := with attempt ((race (future (fails 30), future (quick 5))).await);
+    log "after";
+    (begun, none, won)
+  )
+
+=== scope_nested
+// The inner one of two scopes gives the turns. While its body waits for a task of the
+// other one, that one does.
+let give_turn : () -> () / async
+
+let step : string -> u32 -> u32 / async, log :=
+  | name n -> (
+    log name;
+    give_turn ();
+    log name;
+    n
+  )
+
+let pair : u32 -> u32 / async, log :=
+  | n -> with scope
+    let a := spawn (future (step "p" n))
+    let b := spawn (future (step "q" (n + 1)))
+    a.await * b.await
+
+let main :=
+  | () -> with scope
+    let outer := spawn (future (pair 3))
+    let peer := spawn (future (step "peer" 100))
+    let sum := with scope (
+      let x := spawn (future (step "x" 1000));
+      let y := outer.await;
+      log "inner";
+      x.await + y
+    )
+    log "body"
+    sum + peer.await + pair 1
+
+=== scope_loop
+// Each turn of the loop opens a scope whose tasks give turns. A failure ends some of them.
+let give_turn : () -> () / async
+
+let hold : u32 -> u32 / alloc, fail oom, async :=
+  | n -> (
+    let a := box n;
+    let _ := match n & 1 with
+      | 0 -> give_turn ()
+      | _ -> ();
+    give_turn ();
+    let box x := a;
+    x & 7
+  )
+
+let take : box u32 -> u32 / fail u8 :=
+  | (box x) -> match x & 3 with
+    | 0 -> fail (u8 1)
+    | _ -> x & 3
+
+let both : u32 -> u32 / alloc, fail oom, async, fail u8 :=
+  | n -> with scope (
+    let own := box n;
+    let b := box (n + 1);
+    let c := spawn (future (hold n));
+    let d := spawn (future (take b));
+    let e := spawn (future (hold (n + 1)));
+    let box m := own;
+    c.await + d.await + e.await + (m & 1)
+  )
+
+let turn : u32 -> u32 -> u32 / alloc, fail oom, async, diverge :=
+  | n sum -> match n with
+    | 0 -> sum
+    | _ -> (
+      let won := match with (attempt u8) (both n) with
+        | ok x  -> x
+        | err _ -> 9;
+      turn (n - 1) ((sum + won) & 65535)
+    )
+
+let main :=
+  | () -> turn 30 0
