@@ -71,6 +71,18 @@ literal leaves two extra stack values. This, a ninth site at eight frames,
 or a ninth frame at one site must each give `unsupported size` on the
 full table.
 
+In the affine cases use the call at 251 to supply the initial count.
+The leaf at 73,955 saves its one argument to slot zero. First it returns
+`0 + x` with input zero. Then it returns `(0 - 12) + x * 3` with input
+four. Both write `5` on `three.`, spending 1,874 and 1,878 units
+respectively. Compare with the B0 interpreter, also at a budget of 100.
+Seven more distinct callers bring the second case to eight sites.
+A load from the wrong slot, subtraction in place of multiplication or
+a ninth site must each leave the table too large.
+With the caller's sixteen bytes already in use, a leaf requesting all
+64,512 bytes must trap without writing. The module can charge the rest
+of its segment as described in [the lift contract](../../../../coda/lift/README.md#what-stays-the-same).
+
 Replace the final filler with two ten-record functions at 73,937 and
 73,947. Each has a conditional jump to offset six and an unconditional
 jump to offset seven. The second function provides the starting zero

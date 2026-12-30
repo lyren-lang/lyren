@@ -36,6 +36,16 @@ If definitions exceed 4,094, numbering retries once:
 - **Body sharing ([identical.lyr](identical.lyr)):** Deduplicate called bodies of <= 64 records with identical opcodes, operands, frames, and call targets (internal jumps after the two frame records hashed/compared as offsets from the head; exclude external jumps and import stubs). Calls to earlier heads compare final retained numbers so wrappers share transitively; forward/recursive calls stay as written, and hash misses or unused copies stay separate. B0 positions and charges are preserved; the high 12 bits of each head count omitted preceding records, capping sharing if that counter would overflow. Temporary tables reuse empty value and join rows.
 - **Leaf inlining:** On the same retry, a called leaf with one to four literals combined by add/sub/mul between matching frame moves expands at call sites. Reduce a right operand up to its first unconsumed operator, then combine it with the left value in B0 stack order using wrapping word arithmetic. The closing frame literal stops the walk. Require exactly one result there.
 - **Constant wrappers:** The first operand may call an earlier expanded body. Including the leaf, allow at most eight frames. For each wrapper, require at most sixteen direct call sites and at most 64 for its frame count times its direct site count. Thus a four-frame chain fits at sixteen sites and an eight-frame chain at eight. This retry keeps the macOS optimizer within the existing function table. The target-marking byte saturates at seventeen calls. Entry, imports, unused functions and jump targets stay numbered. [body.lyr](body.lyr) preserves frame moves and charges the original records in separate segments. See the [limit cases](../../tests/compiler/coda/lift/README.md#boundary-cases).
+- **Affine leaves:** At one through eight ordinary call sites, expand a
+  single argument used as `base + x` or `base + x * stride` modulo 2^32.
+  Match the complete 11 to 17 records, including the store and load of
+  slot zero and a matching frame release. The base is a literal expression
+  as above. The stride is a single literal. [affine.lyr](affine.lyr)
+  uses the caller's argument directly and charges both slot operations
+  without writing a caller slot. The two frame moves remain, even for a
+  zero stride. On the macOS `next_generate` image at `1776e25227`, this
+  retry takes 4,082 function numbers and 4,084 names, leaving twelve of
+  each free. No table grows.
 
 In [room.lyr](room.lyr), only the 125 system names need separate string-number slots; for defined functions [wire_tables.lyr](wire_tables.lyr) writes string numbers back into function rows, saving 15,884 bytes (see [boundary cases](../../tests/compiler/coda/lift/README.md)). [body.lyr](body.lyr) and [joins.lyr](joins.lyr) skip operand lists on no-op passes (literals take no instruction numbers, and only pass 2 writes operands; pass 1 still compares join values and counts segment work).
 
@@ -214,7 +224,7 @@ On error, the lifter prints no partial module, ends with the line below, and exi
 | [lift_main.lyr](lift_main.lyr), [image.lyr](image.lyr), [imports.lyr](imports.lyr), [runtime.lyr](runtime.lyr) | Entry point (`main`/`alloc`), B0 reader/validator, prefixes and process import tables, 246 C0 runtime records and costs |
 | [bodies.lyr](bodies.lyr), [calls.lyr](calls.lyr), [starts.lyr](starts.lyr), [waits.lyr](waits.lyr), [sockets.lyr](sockets.lyr) | Linux process import lowerings, exec/byte-I/O helpers, waits, and sockets |
 | [reasons.lyr](reasons.lyr), [windows.lyr](windows.lyr), [wasi_files.lyr](wasi_files.lyr), [wasi3_files.lyr](wasi3_files.lyr), [workers.lyr](workers.lyr) | [macOS](#on-macos) `errno`, [Windows](#on-windows) I/O and errors, WASI [Preview 1](wasi.md#files) & [0.3](wasi.md#files-with-wasi-03)/[connections](wasi.md#connections-with-wasi-03), [workers](#workers) |
-| [functions.lyr](functions.lyr), [identical.lyr](identical.lyr), [body.lyr](body.lyr), [joins.lyr](joins.lyr), [values.lyr](values.lyr), [piece.lyr](piece.lyr) | Function discovery/return sweep, body deduplication, two-pass body walk, joins, slots/stack, end-of-memory first allocation |
+| [functions.lyr](functions.lyr), [identical.lyr](identical.lyr), [affine.lyr](affine.lyr), [body.lyr](body.lyr), [joins.lyr](joins.lyr), [values.lyr](values.lyr), [piece.lyr](piece.lyr) | Function discovery/return sweep, body deduplication, affine expansion, two-pass body walk, joins, slots/stack, end-of-memory first allocation |
 | [copies.lyr](copies.lyr), [wide.lyr](wide.lyr), [shapes.lyr](shapes.lyr), [reals.lyr](reals.lyr), [write_reals.lyr](write_reals.lyr) | Copy-loop fast path, [64-bit](#words-of-64-bits) & [float](#floating-numbers) pattern lifting, helper shapes and generator |
 | [out.lyr](out.lyr), [codes.lyr](codes.lyr), [names.lyr](names.lyr), [origins.lyr](origins.lyr), [wire.lyr](wire.lyr), [wire_tables.lyr](wire_tables.lyr), [wire_sections.lyr](wire_sections.lyr), [refusal.lyr](refusal.lyr), [room.lyr](room.lyr) | Instruction emission, opcodes/names/imports, [Wire v2](#wire-v2) buffering, sorting, section layout, refusals, scratch memory layout |
 
