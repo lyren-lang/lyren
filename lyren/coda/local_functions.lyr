@@ -79,11 +79,13 @@ let lift_prefix : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
       | _ when opposite (m = coda_count_explicit b rest) -> 0
       | _ when opposite (lift_scalar_inputs e (declaration_type e index) held) -> 0
       | _ when shared -> (
-        let used := (load_word b 20 - syntax_node_base) / 20;
+        let used   := (load_word b 20 - syntax_node_base) / 20;
+        let needed := match lift_use_budget < n with
+          | true  -> 0
+          | false -> lift_literal_size b e args 1;
         match true with
-          | _ when lift_use_budget < n               -> 0
-          | _ when syntax_node_limit < used + n + 1  -> 0
-          | _ when opposite (lift_literals b e args) -> 0
+          | _ when needed = 0 -> 0
+          | _ when syntax_node_limit < used + needed -> 0
           | _ -> (
             let made := lift_literal_call b e head rest;
             let _    := store_word b (node + 12) made;
@@ -100,17 +102,27 @@ let lift_prefix : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
 // A shared prefix can have other users. Copy its head and arguments
 // before attaching a tail. A name for a literal keeps its own mark and
 // type. Never copy a computation or look up a name at the call site.
-let lift_literals : bytes -> bytes -> u32 -> bool :=
-  | b e node -> match true with
-    | _ when node = 0 -> true
-    | _ when lift_literal b e node lift_use_budget ->
-      lift_literals b e (next_sibling b node)
-    | _                                            -> false
+// Count the head once and the sign and digits of a negative literal
+// separately. Zero declines the rewrite before any node is allocated.
+let lift_literal_size : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node count -> match node with
+    | 0 -> count
+    | _ -> (
+      let arg := unwrapped b node;
+      match lift_literal b e arg lift_use_budget with
+        | false -> 0
+        | true  -> (
+          let size := match node_kind b arg = tree_prefix with
+            | true  -> 2
+            | false -> 1;
+          lift_literal_size b e (next_sibling b node) (count + size)
+        )
+    )
 
 let lift_literal : bytes -> bytes -> u32 -> u32 -> bool :=
   | b e node room -> match true with
-    | _ when 0 < first_child b node         -> false
-    | _ when node_kind b node = tree_number -> true
+    | _ when numeral_node b node    -> true
+    | _ when 0 < first_child b node -> false
     | _ when opposite (node_kind b node = tree_name) -> false
     | _ -> match marked_meaning e node with
       | means_declared index -> match true with
@@ -125,11 +137,21 @@ let lift_literal_call : bytes -> bytes -> u32 -> u32 -> u32 :=
     | 0 -> rest
     | _ -> (
       let tail := lift_literal_call b e (next_sibling b node) rest;
-      let made := lift_leaf b e node tail;
-      let _    := store_word e (mark_row made) (load_word e (mark_row node));
-      let _    := store_word e (mark_row made + 4) (load_word e (mark_row node + 4));
+      let arg  := unwrapped b node;
+      let made := lift_checked_leaf b e arg tail;
+      let _    := match first_child b arg with
+        | 0      -> 0
+        | digits -> store_word b (made + 12) (lift_checked_leaf b e digits 0);
       made
     )
+
+let lift_checked_leaf : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node tail -> (
+    let made := lift_leaf b e node tail;
+    let _    := store_word e (mark_row made) (load_word e (mark_row node));
+    let _    := store_word e (mark_row made + 4) (load_word e (mark_row node + 4));
+    made
+  )
 
 // Do not change how a prefix holds owners, loans or delayed arguments.
 let lift_scalar_inputs : bytes -> u32 -> u32 -> bool :=

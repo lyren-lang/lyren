@@ -225,6 +225,8 @@ the arguments run once in order without a wrapper or an environment.
 
 When a top-level constant holds a prefix of numeric or Boolean literals,
 each call can take a copy of the function name and those literals.
+Parentheses around a literal do not change this rule. A negative numeral
+keeps both its sign and its digits, including the sign of floating zero.
 An input can also name such a literal through up to 128 constant definitions.
 The copy keeps the original binding and type even when a caller uses the
 same spelling for a local. The
