@@ -330,8 +330,12 @@ reduction and row width.
 - A [subgroup sum](rows.md#subgroup-tails) has a fixed width. Below
   131,072 words, emit three to six stripes before the loop. Only the
   last stripe can be partial. At larger widths use a separate tail loop.
-- A tree uses a separate tail loop only for n ≥ 131,072 and r ≥ 2.
-  Otherwise it checks the last stripes inside the main loop.
+- A [fixed-width tree](rows.md#fixed-width-tree-tails) with a 512-word
+  batch reads 129–256 remaining words in three or four stripes before
+  the loop. Only the last stripe can need padding. Every load includes
+  the row offset. Trees with a width specialization cannot rely on the
+  declared remainder. They use a separate tail loop for n ≥ 131,072
+  and r ≥ 2. Other trees check the last stripes inside the main loop.
 
 For either tail loop, round the live width down to a batch boundary.
 For n = 131,073 the second pass must read only 65 partials. Wrapping

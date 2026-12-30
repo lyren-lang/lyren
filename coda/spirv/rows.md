@@ -264,3 +264,41 @@ For `--tuned`, use the same shapes with tails of 129, 257 and 384.
 At 65,665 × 1 both bundles picked the unchanged split tree on M2 Max
 in both orders. The cached medians went from 196 to 188 and from
 194 to 203.5 µs. A faster direct shader need not change the choice.
+
+## Fixed-width tree tails
+
+Use the [subgroup replay](#subgroup-tails) with `sum` in place of
+`subgroup` and a control built at `e65702e4da`. For the direct tree
+use all the shapes below. For `tune` use tails of 130 and 240. Reverse
+the list and swap the two files passed to `rows` for the second sweep.
+
+```bash
+for base in 10240 20480 30720 36864 40960 49152 57344 64512; do
+  rows=3
+  if (( base >= 32768 )); then rows=7; fi
+  for tail in 130 157 192 209 240 256; do
+    n=$((base + tail))
+    printf '%s %s\n' "$n" "$rows" "$n" "$((1048576 / n))"
+  done
+done
+```
+
+At 32,897 × 5 the tree reads three stripes before the loop. Only
+lane zero has a word in the third stripe. The 64 full batches can
+skip all checks. At 32,897 × 4 the host can specialize the width for
+two passes. The tree still checks the live width on every iteration.
+
+Of 96 direct tree shapes, 87 had lower medians on M2 Max via MoltenVK
+and 88 in reverse. SwiftShader had 81 and 82 respectively. At 64,752 × 7
+the M2 Max medians in µs went from 449.5 to 356.5 and 443.5 to 353.
+SwiftShader went from 256 to 238.5 and 321.5 to 317.5. Each comparison
+used 32 alternating pairs with transfers and completion. Some shapes
+lost. At 41,200 × 25 the M2 Max took 607 to 720 µs in the first sweep
+and 635.5 to 600.5 µs in reverse. With five or six stripes a pilot
+regressed in both orders at 49,024 × 5. Keep those inside the loop.
+
+The cached choice can differ. At 64,752 × 7 on M2 Max the original
+bundle chose the tree forward and the subgroup in reverse. The new
+bundle chose the unchanged subgroup twice. The cached medians fell
+on 23 of 32 shapes forward and 11 in reverse. On SwiftShader they
+fell on 15 and 18. These runs show no consistent gain from tuning.
