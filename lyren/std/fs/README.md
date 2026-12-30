@@ -44,7 +44,7 @@ backup: absent.txt: there is no such file
 | `write path data`, `write_text path text` | `fs.write` | The bytes or the text become the whole file |
 | `append path data`, `append_text path text` | `fs.write` | They go to the end of the file, which is new if there is none |
 | `create_new path data`, `create_new_text path text` | `fs.write` | They become a new file, or `taken` if something stands there |
-| `copy from to` | both | Copies a file and its permissions |
+| `copy from to` | both | Copies a file and its permissions. If `to` leads to the same file, by the same path, a link or a hard link, it fails with `failed` and leaves the file as it is, but [not under WASI](../../build/wasm.md#files) |
 | `rename from to` | `fs.write` | Moves a file or a directory on the same disk. A file at `to` is lost |
 | `remove_file path` | `fs.write` | Removes a file or a link |
 | `create_dir path` | `fs.write` | Makes a directory |
@@ -186,7 +186,8 @@ at once.
   makes it fail with `no_text`.
 - `read_into` takes the place of `fs::read`. The bytes end with their vec, and a
   program that clears it reads the next file into the same memory. `copy` takes no memory
-  for a file, so it can copy one of any size.
+  for a file, so it can copy one of any size. It refuses to copy a file onto itself, which
+  `fs::copy` likely truncates.
 - Neither system locks a tree. Another program can change it between two calls.
 
 ## Another program in the same tree
@@ -210,5 +211,5 @@ directory to which others can write, as a cleaner of `/tmp` does.
 Linux on x86-64 and macOS on arm64 have `openat` and `unlinkat` for it, see
 [tree_process.lyr](../../compiler/backends/native/tree_process.lyr). The profiles `wasip1`,
 `wasip2` and `wasip3` also build these programs. As [wasm.md](../../build/wasm.md#files)
-explains, a path starts with the name of a folder that the host opened, and
-`set_permissions` fails.
+explains, a path starts with the name of a folder that the host opened,
+`set_permissions` fails, and `copy` does not see that both paths lead to one file.

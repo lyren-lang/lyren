@@ -290,24 +290,71 @@ let host_save_text : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
     host_save_bytes m how path start length
   )
 
-// Copy a file and its mode, where the system has one. The pieces lie behind the built
-// texts for a while, so a file of any size takes no room.
+// Copy a file and its mode, where the system has one, unless both paths lead to one regular
+// file, which opening it for the copy would empty. The pieces lie behind the built texts for
+// a while, so a file of any size takes no room.
 let host_copy : bytes -> u32 -> u32 -> (u32, u32) :=
   | m from to -> (
     let (tag, facts, _, _, _, _, _) := host_facts m 1 from;
     match tag with
-      | 0 -> (
-        let mode := facts % 4096;
-        let file := open_named m from 0 0;
-        match host_failed file with
-          | true  -> (1, 0 - file)
-          | false -> (
-            let (failed, cause) := copy_opened m file to mode;
-            let _ := host_close file;
-            (failed, cause)
-          )
-      )
+      | 0 -> match facts / 4096 with
+        | 8 when same_file m from to -> (1, 22)
+        | _                          -> copy_named m from to (facts % 4096)
       | _ -> (1, facts)
+  )
+
+let same_file : bytes -> u32 -> u32 -> bool :=
+  | m from to -> match host_tells_files with
+    | false -> false
+    | true  -> (
+      let (found, device, low, high, seconds, nanos) := file_mark m from;
+      let (there, at, under, over, since, part)      := file_mark m to;
+      let alike := both_equal seconds since (both_equal nanos part (high = over));
+      match found with
+        | true  -> match there with
+          | true  -> both_equal device at (both_equal low under alike)
+          | false -> false
+        | false -> false
+    )
+
+// What tells one file from another, if a path leads to one. The first byte of the record
+// names the system, so the rest of the device, the number of the file and the time when its
+// status changed stand for the device and the number. The number lies at 8 on both systems,
+// and that time at 64 on macOS and at 104 on Linux.
+let file_mark : bytes -> u32 -> (bool, u32, u32, u32, u32, u32) :=
+  | m path -> (
+    let (named, second, name) := system_name m path 144;
+    let answer := match named with
+      | true  -> host_stat (second, name)
+      | false -> refused_name;
+    match host_failed answer with
+      | true  -> (false, 0, 0, 0, 0, 0)
+      | false -> (
+        let changed := match get (name, second) with
+          | 4 -> second + 64
+          | _ -> second + 104;
+        let device := word_at name second / 256;
+        let low    := word_at name (second + 8);
+        let high   := word_at name (second + 12);
+        (true, device, low, high, word_at name changed, word_at name (changed + 8))
+      )
+  )
+
+let both_equal : u32 -> u32 -> bool -> bool :=
+  | a b rest -> match a = b with
+    | true  -> rest
+    | false -> false
+
+let copy_named : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | m from to mode -> (
+    let file := open_named m from 0 0;
+    match host_failed file with
+      | true  -> (1, 0 - file)
+      | false -> (
+        let (failed, cause) := copy_opened m file to mode;
+        let _ := host_close file;
+        (failed, cause)
+      )
   )
 
 let copy_opened : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=

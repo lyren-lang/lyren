@@ -36,6 +36,12 @@ let native_short_at  := 160
 
 let native_short_max := 3939
 
+// Behind those words, for a program that copies files: the numbers of the disk and of the
+// file there, 8 bytes each.
+let native_disk_at := 40
+
+let native_node_at := 48
+
 // Eight bytes in the scratch buffer for macOS __getdirentries64's basep out-parameter.
 let native_basep_at := 56
 
@@ -421,8 +427,9 @@ let native_stat_call : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
       | false -> emit_unary e f op_wrap raw 0
   )
 
-// Copy mode, nanoseconds, size (lo, hi) and mtime seconds (lo, hi) from struct stat.
-// All six loads run before any store because buf may alias native_facts_at.
+// Copy mode, nanoseconds, size (lo, hi) and mtime seconds (lo, hi) from struct stat, and
+// what tells one file from another if the program copies one. All loads run before any
+// store because buf may alias native_facts_at.
 let native_store_facts : bytes -> bytes -> bytes -> u32 -> u32 :=
   | o e f buf -> (
     let (mode, size_at, time_at) := match host_on_mac o with
@@ -433,12 +440,26 @@ let native_store_facts : bytes -> bytes -> bytes -> u32 -> u32 :=
     let size_hi := emit_load32 e f (file_plus e f buf (size_at + 4)) 0;
     let sec_lo  := emit_load32 e f (file_plus e f buf time_at) 0;
     let sec_hi  := emit_load32 e f (file_plus e f buf (time_at + 4)) 0;
-    let _       := emit_store32 e f (emit_const32 e f native_facts_at 0) mode 0;
-    let _       := emit_store32 e f (emit_const32 e f (native_facts_at + 4) 0) nanos 0;
+    let _       := match host_is_needed o rt_copy_file with
+      | true  -> native_store_identity o e f buf
+      | false -> 0;
+    let _ := emit_store32 e f (emit_const32 e f native_facts_at 0) mode 0;
+    let _ := emit_store32 e f (emit_const32 e f (native_facts_at + 4)  0) nanos   0;
     let _ := emit_store32 e f (emit_const32 e f (native_facts_at + 8)  0) size_lo 0;
     let _ := emit_store32 e f (emit_const32 e f (native_facts_at + 12) 0) size_hi 0;
     let _ := emit_store32 e f (emit_const32 e f (native_facts_at + 16) 0) sec_lo  0;
     emit_store32 e f (emit_const32 e f (native_facts_at + 20) 0) sec_hi 0
+  )
+
+// The disk has 4 bytes on macOS, and the mode of the file is right behind them.
+let native_store_identity : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | o e f buf -> (
+    let disk := match host_on_mac o with
+      | true  -> emit_unary e f op_extend_u (emit_load32 e f buf 0) 0
+      | false -> emit_load64 e f buf 0;
+    let node := emit_load64 e f (file_plus e f buf 8) 0;
+    let _    := emit_store64 e f (emit_const32 e f native_disk_at 0) disk 0;
+    emit_store64 e f (emit_const32 e f native_node_at 0) node 0
   )
 
 // rt_open(path) -> i32: the number of a file that is open to be read. A path with a zero in

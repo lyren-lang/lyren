@@ -149,6 +149,9 @@ read note.txt -: hello
   and with `--dir .` the paths `note.txt`, `./note.txt` and `/note.txt` are one file.
 - **There are no permissions.** WASI has none, so `permissions` is 0, `copy` copies only
   the bytes, and `set_permissions` fails with `failed`.
+- **A copy does not see its own file.** If both paths of `copy` lead to one file, by the same
+  path, a link or a hard link, the file is empty afterwards. A native program refuses that
+  with `failed`.
 - **Names are text.** Wasmtime gives no name that is no UTF-8, so a folder with one cannot be
   read or removed there.
 - `remove_dir_all` asks what a path stands for before it opens it, since the WASI of Node.js
