@@ -152,9 +152,14 @@ let write_edited_within : u32 -> bytes -> bytes -> [(bytes, bytes)] -> bytes -> 
     let end  := checked (read_file path text) path;
     let cuts := edit_places text 0 end edits;
     let unit := append_bytes dir (append_bytes name ".lyr");
-    let fd   := checked (open_file unit 577 384) unit;
-    let _    := write_pieces fd text 0 end cuts;
-    let _    := checked (host_close fd) unit;
+    write_changes unit text end cuts
+  )
+
+let write_changes : bytes -> bytes -> u32 -> [(u32, bytes, u32)] -> bytes :=
+  | unit text end cuts -> (
+    let fd := checked (open_file unit 577 384) unit;
+    let _  := write_pieces fd text 0 end cuts;
+    let _  := checked (host_close fd) unit;
     unit
   )
 
@@ -239,32 +244,39 @@ let edited_filters :
 let change_step : bytes -> bytes -> bytes -> bytes -> bytes -> bytes -> (bytes, u32) :=
   | dir from old new name step -> (
     let leaf := append_bytes (append_bytes from step) ".lyr";
-    match has_text dir leaf old with
+    let own  := append_bytes name step;
+    let unit := append_bytes dir (append_bytes own ".lyr");
+    match change_filter (append_bytes dir leaf) unit old new with
       | 0 -> (from, 0)
       | _ -> (
-        let own  := append_bytes name step;
-        let unit := write_edited dir leaf old new own;
-        let _    := compile_wide dir unit own;
+        let _ := compile_wide dir unit own;
         (name, 1)
       )
   )
 
-// Search in a process of its own, for the memory.
-let has_text : bytes -> bytes -> bytes -> u32 :=
-  | dir leaf wanted -> (
-    let pid := checked (host_fork 0) "search fork";
+// Search and write from the same read in the child's arena. Exit 2 means
+// no edit, distinct from a failed read or write (exit 1).
+let change_filter : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | path unit old new -> (
+    let pid := checked (host_fork 0) "filter edit fork";
     match pid with
       | 0 -> (
-        let text := append_bytes dir leaf |> load_within wide_unit_room;
-        let code := match has_part text wanted 0 with
-          | true  -> 1
-          | false -> 0;
-        process_exit code
+        let text := alloc wide_unit_room;
+        let end  := checked (read_file path text) path;
+        match part_before text old 0 end with
+          | at when end < at -> process_exit 2
+          | at -> (
+            let _ := write_changes unit text end [(at, new, at + size old)];
+            process_exit 0
+          )
       )
       | _ -> match wait_process pid with
-        | failed _   -> fail "no search for a text\n"
-        | signaled _ -> fail "the search for a text stopped\n"
-        | exited n   -> n
+        | failed n   -> unexpected path " errno "  n
+        | signaled n -> unexpected path " signal " n
+        | exited n   -> match n with
+          | 0 -> 1
+          | 2 -> 0
+          | _ -> unexpected path " exit " n
   )
 
 let has_part : bytes -> bytes -> u32 -> bool :=
