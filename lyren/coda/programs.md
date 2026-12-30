@@ -171,8 +171,13 @@ one of them. All the words needed for display remain in the return
 values. For example, a cancelled child can leave `err (file 2)` for the
 wrapper. It prints the destructor's log before that result, once.
 
-Other returned owners and owners in unhandled failures of `main` still
-give `unsupported memory`. So do an owner that a library gets from its
+An unhandled failure of `main` can also carry a scalar owner. Its
+selected arm drops the owner before reporting the failure on stderr
+and exiting with status 1. Inactive arms have no drop. The result
+registers still hold all the words needed to print the failure.
+
+Other returned owners and wider owned failures of `main` still give
+`unsupported memory`. So do an owner that a library gets from its
 host without making any, a type under `new` with an array or a cell in
 line, and one that is part of its own [cycle](#drops-without-recursion).
 
