@@ -219,9 +219,10 @@ the first such failure, and the child still tells that it was cancelled.
 The low five bits identify the type. Zero means no error, 1 and 2 stand
 for bool and u32, and 3 through 31 name distinct owner types. The compiler
 registers these types before lowering any caller. Names with the same
-representation stay distinct. The second word holds the value, including
-zero, of a box or a nominal owner backed by a u32. A wider payload or an
-owner beyond the table still needs the generator. See the
+representation stay distinct. The second word holds the payload. It can
+be a `bool`, a `u32`, a box or a nominal owner made with `new` over `bool`
+or `u32`. For example, `false` and `flag false` both store zero, but only
+the tag for `flag` calls its destructor. See the
 [mixed cleanup programs](../../tests/compiler/coda/next/owned_cleanup_programs.txt).
 
 Cancellation bypasses attempts. On the way
@@ -567,7 +568,7 @@ these on x86-64 Linux, so its suites say what to expect. A name in "State" is a 
 | --- | --- |
 | Recursive `async` functions, `spawn` in a helper | Decided in [#3582](https://github.com/ubugeeei-prod/lyren/issues/3582): a state that holds itself by value is refused, and a helper may spawn into the scope of its caller once the storage is accounted for. The checker does neither yet |
 | Memory for `LATER` | Decided in [#3575](https://github.com/ubugeeei-prod/lyren/issues/3575): `fail stack_full` in the row, before the request is made. Until a checker infers it, the program ends with status 3 |
-| Owned errors of a cancelled child | The [inline failure](#states-on-one-worker) in `next_coda` holds a `bool` or a `u32`. Other cleanup payloads need the generator |
+| Owned errors of a cancelled child | The generator handles errors that do not fit [in the header](#states-on-one-worker) and programs with more than 29 distinct cleanup owner types |
 | Sockets, programs and files with `async` on macOS; names that need a lookup | Not built in `next_coda`. The sockets have the generator |
 | Size of a state | A state with many children by value can be large, and moving it before the first poll copies it. No measurement yet |
 | Segments as functions | To be measured against one function with a `switch`, where the target allows that |
