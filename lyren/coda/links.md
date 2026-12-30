@@ -138,13 +138,26 @@ type is a cycle for the check of [recursions beside frames](recursion.md), and s
 program is lowered with `PR`, as the driver does after `unsupported recursion`. There
 the functions of requests ask for room in the stack like a function value.
 
+## Operations of the host
+
+A clause may answer an operation of the [host](host.md), as `give_text`. The function that
+looks for the link does not end in a trap then: behind the last link it asks the host, as a
+call without handlers does. Every module may declare the operation, so its code and not its
+name says whether a clause is for it.
+
+`main` tells which requests can get there. An effect of the host that `main` has not is
+answered by some handler each time, so the program needs nothing of that host.
+
+The operation only reads its texts, but a clause has each as a `string` of its own. So the
+arm copies a text in front of the clause, in a program whose texts go back.
+
 ## What is refused
 
 | Program | Verdict |
 | --- | --- |
 | A handler in a library or a world, which has no such header | `unsupported effects` |
 | An owner in a lambda inside of the work behind `k`, as in any other lambda | `unsupported type` |
-| A clause for an operation of the [host](coverage.md#operations-of-the-host) | `unsupported effects` |
+| An operation of the host with `async` that has a clause and still reaches the host | `unsupported effects` |
 | A vec, an array or a cell as an input of a handler or a request, since its elements lie in the frame of the clause | `unsupported memory` |
 
 The [programs](../../tests/compiler/coda/next/handler_programs.txt) of suite 75, also

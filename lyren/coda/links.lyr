@@ -57,9 +57,12 @@ let link_settle_off  := link_lost_rows + link_part_limit * 8
 let link_work_off    := link_settle_off + 4
 
 // 1 while the captures of such work are collected, which may own.
-let link_owning_off  := link_settle_off + 8
+let link_owning_off := link_settle_off + 8
 
-let link_settle_rows := link_settle_off + 12
+// The effects of main, which tell whether a request can reach the host.
+let link_main_off    := link_settle_off + 12
+
+let link_settle_rows := link_settle_off + 16
 
 let link_work_rows   := link_settle_rows + link_part_limit * 8
 
@@ -77,6 +80,45 @@ let link_reset : bytes -> u32 :=
     let _ := store_word f link_owning_off  0;
     store_word f (link_lost_off + 4) 0
   )
+
+// Keep the effects of main.
+let link_note_main : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f node own_mod -> match node with
+    | 0 -> 0
+    | _ -> (
+      let name := coda_bound_name b node;
+      let _    := match true with
+        | _ when selects b name -> 0
+        | _ when opposite (name_module b name = own_mod) -> 0
+        | _ when coda_is_main b name ->
+          store_word f link_main_off (link_effects_of e (find_declaration b e name))
+        | _                          -> 0;
+      link_note_main b e f (next_sibling b node) own_mod
+    )
+
+let link_effects_of : bytes -> u32 -> u32 :=
+  | e found -> match found with
+    | 0 -> 0
+    | _ -> (
+      let ty := resolve e (declaration_type e (found - 1));
+      match type_kind e ty = type_arrow with
+        | false -> 0
+        | true  -> type_effects e ty
+    )
+
+// Whether some handler answers each request with this effect, since main has it not.
+let link_settles : bytes -> bytes -> u32 -> bool :=
+  | e f name -> match links_asked f with
+    | false -> false
+    | true  -> match is_request name with
+      | false -> false
+      | true  -> opposite (link_lists e (names_of (load_word f link_main_off)) name)
+
+let link_lists : bytes -> u32 -> u32 -> bool :=
+  | e names name -> match names with
+    | 0 -> false
+    | _ when first_name e names = name -> true
+    | _                                -> link_lists e (later_names e names) name
 
 // What the rest of the lowering finds in the tree and in the types.
 let link_prepare : bytes -> bytes -> bytes -> u32 -> u32 :=
@@ -166,22 +208,12 @@ let lower_link_word :
     let name := first_child b (first_child b node);
     match true with
       | _ when opposite (links_asked f) -> (unsupported e missing_expression at, 0)
-      | _ when link_names_other b name  -> (unsupported e missing_expression at, 0)
       | _ when code = word_answers      -> lower_answers b e f node tail at
       | _ when code = word_request      -> lower_request b e f node name tail at
       | _ when code = word_lost         -> lower_lost    b e f node tail at
       | _ when code = word_later        -> lower_later   b e f node tail at
       | _                               -> lower_settled b e f node tail at
   )
-
-// Whether one of the names is an operation of the host. LATER and SETTLED have none.
-let link_names_other : bytes -> u32 -> bool :=
-  | b name -> match name with
-    | 0 -> false
-    | _ -> match node_fact b name with
-      | 0   -> link_names_other b (next_sibling b name)
-      | 241 -> link_names_other b (next_sibling b name)
-      | _   -> true
 
 // Run the inputs, make the functions, and run the computation under them. The result
 // has the inputs that are left in front of its value.

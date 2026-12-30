@@ -40,7 +40,8 @@ keeps, the link and the provider around it, and what its clauses capture.
 - The clause runs under the link and the provider around its own link, and so under the
   handlers around the installation. A function that puts a handler around a call of itself
   has one instance.
-- An operation of the host, as one of `io`, has to look at the word before the import.
+- An operation of the host, as one of `io`, looks at the word
+  [before the import](links.md#operations-of-the-host).
   Only the operations that some handler of the unit names need that.
 - The body of a handler ends in no [tail call](programs.md#calls), since the word goes back
   behind it. A state has to keep the word and to put it in place at each poll.

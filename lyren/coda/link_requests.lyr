@@ -18,7 +18,7 @@ let lower_request :
     let (as_, ac) := lower_call_args b e f 0 arg ty at;
     match ir_goes_on e f with
       | false -> (0, 0)
-      | true  -> lower_direct_call b e f (link_fn_base + id) 0 ty n as_ ac
+      | true  -> lower_direct_call b e f (link_fn_base + id) arg ty n as_ ac
         (cl_arrow_after e ty n) 0 tail at
   )
 
@@ -56,13 +56,25 @@ let link_find_asked :
     | false -> n
     | true  -> (
       let row  := link_asked_rows + i * 12;
-      let same := match same_global b (load_word f row) name with
+      let same := match link_same_name b (load_word f row) name with
         | false -> false
         | true  -> cl_same_type e (load_word f (row + 4)) ty;
       match same with
         | true  -> i
         | false -> link_find_asked b e f name ty (i + 1) n
     )
+
+// Every module may declare an operation of the host, and all of them are one.
+let link_same_name : bytes -> u32 -> u32 -> bool :=
+  | b first second -> match link_host_code b first with
+    | 0    -> same_global b first second
+    | code -> code = link_host_code b second
+
+// The code of an operation of the host, or 0.
+let link_host_code : bytes -> u32 -> u32 :=
+  | b name -> match node_fact b name with
+    | code when code < word_request -> code
+    | _                             -> 0
 
 let link_emit_asked : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e o f i -> match true with
@@ -120,7 +132,7 @@ let link_emit_walk :
     let link   := ir_blk_args_vstart f turn_b;
     let _      := ir_end_test e f link look_b 0 0 none_b 0 0;
     let _      := ir_enter_block f none_b;
-    let _      := ir_end_trap f;
+    let _      := link_emit_host b e f name ty n given at;
     let _      := ir_enter_block f look_b;
     let number := emit_load32 e f (heap_addr_at e f link 4 at) at;
     let base   := load_word f ir_scratch_top_off;
@@ -149,6 +161,55 @@ let link_emit_walk :
       )
   )
 
+// No link answers, so the host does. Where main has not the effects of the operation, some
+// handler answers each request, so nothing gets here.
+let link_emit_host :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f name ty n given at -> (
+    let own := link_last_effects e ty n;
+    match link_host_code b name with
+      | 0 -> ir_end_trap f
+      | _ when link_some_settled e f (names_of own)    -> ir_end_trap f
+      | _ when mask_has (effect_bits own) effect_async ->
+        unsupported e missing_effect_set at
+      | code -> (
+        let inputs := link_host_inputs b e f ty n given at;
+        let (vs, vc) := lower_operation b e f code inputs at;
+        match elaborate_failed e with
+          | true  -> 0
+          | false -> ir_end_return f vs vc
+      )
+  )
+
+let link_some_settled : bytes -> bytes -> u32 -> bool :=
+  | e f names -> match names with
+    | 0 -> false
+    | _ when link_settles e f (first_name e names) -> true
+    | _ -> link_some_settled e f (later_names e names)
+
+let link_last_effects : bytes -> u32 -> u32 -> u32 :=
+  | e ty n -> match n < 2 with
+    | true  -> type_effects e (resolve e ty)
+    | false -> link_last_effects e (type_second e (resolve e ty)) (n - 1)
+
+// lower_operation reads its inputs in the tree, so each is a name with the value.
+let link_host_inputs : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f ty n given at -> match n with
+    | 0 -> 0
+    | _ -> (
+      let arrow := resolve e ty;
+      let count := coda_flat_count e f (type_first e arrow) at;
+      let next  := link_host_inputs b e f (type_second e arrow) (n - 1)
+        (given + count) at;
+      let input := future_node b e tree_name 0 next;
+      let _     := mark_type e input (type_first e arrow);
+      let _     := lift_means e input input;
+      let held  := ir_vlist_start f;
+      let _     := ir_vlist_push_seq e f given count at;
+      let _     := ir_bind_node f input held count;
+      input
+    )
+
 // Keep the number of each handler with a clause for the operation, and that clause.
 let link_find_handlers :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -174,9 +235,12 @@ let link_find_handlers :
 let link_clause_of : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b f name first left -> match left with
     | 0 -> 0
-    | _ -> match same_global b (load_word f (link_clause_rows + first * 16)) name with
-      | true  -> first + 1
-      | false -> link_clause_of b f name (first + 1) (left - 1)
+    | _ -> (
+      let own := load_word f (link_clause_rows + first * 16);
+      match link_same_name b own name with
+        | true  -> first + 1
+        | false -> link_clause_of b f name (first + 1) (left - 1)
+    )
 
 let link_push_cases : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f base i count at -> match i < count with
@@ -228,12 +292,16 @@ let link_emit_arm :
         (emit_load32 e f (heap_addr_at e f link (link_envs + 4 * index) at) at) at;
     let (ps, pc) := link_load_states e f link held states 0 0 at;
     let (ss, sc) := ir_finish_parts  e f ps pc;
-    let args := ir_vlist_start f;
-    let _    := ir_vlist_push_range e f es    ec     at;
-    let _    := ir_vlist_push_range e f ss    sc     at;
-    let _    := ir_vlist_push_seq   e f given acount at;
-    let got  := emit_call e f (load_word f (own + 4)) args (ec + sc + acount)
+    let base  := load_word f ir_scratch_top_off;
+    let takes := cl_arrow_after e (load_word f (own + 8)) states;
+    let _     := link_own_texts e f takes ty n given base at;
+    let args  := ir_vlist_start f;
+    let _     := ir_vlist_push_range e f es ec at;
+    let _     := ir_vlist_push_range e f ss sc at;
+    let _     := link_give_inputs e f takes ty n given base at;
+    let got   := emit_call e f (load_word f (own + 4)) args (ec + sc + acount)
       (sc + rcount) at;
+    let _    := store_word f ir_scratch_top_off base;
     let kept := ir_vlist_start f;
     let _    := ir_vlist_push_seq e f got (sc + rcount) at;
     let _    := link_store_states e f link held states kept at;
@@ -243,6 +311,59 @@ let link_emit_arm :
     let _ := emit_store32 e f (link_word e f at) start at;
     ir_end_return f (kept + sc) rcount
   )
+
+// Each text that the clause owns is a copy, which waits in the scratch room.
+let link_own_texts :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f own ty n given slot at -> match n with
+    | 0 -> store_word f ir_scratch_top_off slot
+    | _ -> (
+      let l     := resolve e own;
+      let r     := resolve e ty;
+      let count := coda_flat_count e f (type_first e r) at;
+      let next  := match link_owns_text e l r with
+        | false -> slot
+        | true  -> (
+          let text := match texts_go_back f with
+            | false -> given
+            | true  -> link_copy_text e f given at;
+          let _ := store_word f (ir_scratch_base + slot * 8) text;
+          slot + 1
+        );
+      link_own_texts e f (type_second e l) (type_second e r) (n - 1) (given + count)
+        next at
+    )
+
+let link_copy_text : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f from at -> (
+    let _    := text_take_room f at;
+    let len  := emit_load32 e f from at;
+    let text := emit_rt_call_n e f rt_str_alloc (ir_vlist_push e f len at) 1 1 at;
+    let _    := emit_copy e f (heap_addr_at e f text 4 at) (heap_addr_at e f from 4 at)
+      len at;
+    text
+  )
+
+let link_give_inputs :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f own ty n given slot at -> match n with
+    | 0 -> 0
+    | _ -> (
+      let l     := resolve e own;
+      let r     := resolve e ty;
+      let count := coda_flat_count e f (type_first e r) at;
+      let next  := match link_owns_text e l r with
+        | false -> (
+          let _ := ir_vlist_push_seq e f given count at;
+          slot
+        )
+        | true  -> (
+          let _ := ir_vlist_push e f (load_word f (ir_scratch_base + slot * 8)) at;
+          slot + 1
+        );
+      link_give_inputs e f (type_second e l) (type_second e r) (n - 1) (given + count)
+        next at
+    )
 
 // The same for a clause that is counted from one.
 let link_answers : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
@@ -272,8 +393,24 @@ let link_same_inputs : bytes -> u32 -> u32 -> u32 -> bool :=
         | _ when opposite (type_kind e l = type_arrow) -> false
         | _ when cl_same_type e (type_first e l) (type_first e r) ->
           link_same_inputs e (type_second e l) (type_second e r) (n - 1)
-        | _                                                       -> false
+        | _ when link_owns_text e l r ->
+          link_same_inputs e (type_second e l) (type_second e r) (n - 1)
+        | _                           -> false
     )
+
+// An operation of the host reads a text, and the clause for it owns one.
+let link_owns_text : bytes -> u32 -> u32 -> bool :=
+  | e own asked -> (
+    let lent := resolve e (type_first e asked);
+    match type_kind e lent with
+      | 8 -> (
+        let text := prim type_string;
+        match cl_same_type e (type_first e lent) text with
+          | false -> false
+          | true  -> cl_same_type e (type_first e own) text
+      )
+      | _ -> false
+  )
 
 // The last component of a product behind the first ones.
 let link_behind : bytes -> u32 -> u32 -> u32 :=
