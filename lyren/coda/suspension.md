@@ -191,8 +191,10 @@ their order: one that waits is cancelled, the result of one that is done is drop
 that never began drops what it took along.
 
 [turn_owners.lyr](turn_owners.lyr) finds what a child takes along: an owner that it uses up.
-Its function owns that capture, and whoever makes the group stops owning it when all
-children are made.
+The capture moves when the child is made. The drop stack protects it like any other
+product element while the other children are made. A failure then cleans up the
+[initialized prefix](../.x/spec/29-concurrency.md#inputs-and-effects) in reverse order
+(see `task_partial`). Once all children are ready, the group takes over cleanup.
 
 [`defer`](../elaborate/cleanups.lyr) runs its work on the way of a cancellation too.
 [task_programs.txt](../../tests/compiler/coda/next/task_programs.txt) compares the order of
