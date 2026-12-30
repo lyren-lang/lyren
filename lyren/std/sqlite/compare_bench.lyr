@@ -1,0 +1,190 @@
+// Paired with native_bench.c. Keep setup, output and post-write checks
+// outside the clock. Compare every batch before reporting any ratios.
+let env.core.(
+  arith.(div),
+  bool.(bool, true, false),
+  effect.(attempt, diverge, fail, log, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(i64, u32, u64),
+  text.(string),
+)
+let env.std.(
+  hash,
+  host.(now),
+  sqlite,
+  sqlite.(integer, statement, value, words),
+  sqlite.engine.(answer, database, execute, open, prepare, prepared, problem, run),
+  sqlite.sqlike.(point, range, seed),
+  vec,
+)
+
+let main :=
+  | () -> with attempt problem
+    dataset 100  0
+    dataset 1000 0
+    dataset 5000 0
+    dataset 100  5000
+
+let dataset :
+  u32 -> u32 -> () / clock, log, alloc, fail oom, fail problem, state, diverge :=
+  | n cold ->
+    series n cold false
+    series n cold true
+
+let series :
+  u32 -> u32 -> bool ->
+    () / clock, log, alloc, fail oom, fail problem, state, diverge :=
+  | n cold reuse ->
+    let db := mut (open ())
+    let s  := sqlite.of "CREATE TABLE t(id INTEGER PRIMARY KEY,n INTEGER,"
+    let _  := execute (sqlite.then "grp INTEGER,title TEXT)" s) db
+    load 0 n false db
+    let _ := execute (sqlite.of "CREATE INDEX ix_t_n ON t(n)") db
+    match cold with
+      | 0 -> ()
+      | _ ->
+        let c := sqlite.of "CREATE TABLE cold(id INTEGER PRIMARY KEY,n INTEGER,"
+        let _ := execute (sqlite.then "grp INTEGER,title TEXT)" c) db
+        load 0 cold true db
+    let mode := match reuse with
+      | true  -> "reuse"
+      | false -> "fresh"
+    let key := i64 (div n 2)
+    let id  := "${n} ${cold} ${mode}"
+    measure "${id} point" 5000 reuse (point key) db
+    match cold with
+      | 0 -> reads id n reuse db
+      | _ -> ()
+    let update := sqlite.of "UPDATE t SET n=n+1 WHERE id=${key}"
+    measure "${id} update" (write_count n) reuse update db
+    let after := digest (execute (point key) db)
+    log "${id} check 1 ${after} 0"
+    match cold with
+      | 0 -> writes id key n reuse db
+      | _ -> ()
+
+let load :
+  u32 -> u32 -> bool -> mut database ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | i n cold db when i < n ->
+    let head := match cold with
+      | true  -> sqlite.of "INSERT INTO cold VALUES"
+      | false -> sqlite.of "INSERT INTO t VALUES"
+    let _ := execute (seed i 100 head) db
+    load (i + 100) n cold db
+  | _ _ _ _ -> ()
+
+let reads :
+  ref string -> u32 -> bool -> mut database ->
+    () / clock, log, alloc, fail oom, fail problem, state, diverge :=
+  | id n reuse db when 0 < n ->
+    let constant := sqlite.of "SELECT ${i64 2}+1 AS n,upper(${"hello"}) AS t"
+    measure "${id} constant" 5000 reuse constant db
+    measure "${id} miss" 5000 reuse (point (i64 n + 1)) db
+    measure "${id} range" 1500 reuse (range (i64 (div n 2) * 3)) db
+    let scan  := sqlite.of "SELECT id,n,title FROM t ORDER BY id"
+    let limit := sqlite.of "SELECT id,n,title FROM t ORDER BY id LIMIT 10"
+    measure "${id} limit" 1500 reuse limit db
+    let sum := sqlite.of "SELECT sum(n),count(*) FROM t"
+    measure "${id} aggregate" (div 200000 n) reuse sum db
+    let bounds := sqlite.of "SELECT count(*),sum(n),min(id),max(id) FROM t"
+    measure "${id} bounds" (div 100000 n) reuse bounds db
+    let groups :=
+      sqlite.of "SELECT grp,sum(n),count(*) FROM t GROUP BY grp ORDER BY grp"
+    measure "${id} groups" (div 20000 n) reuse groups db
+    measure "${id} scan"   (div 50000 n) reuse scan   db
+  | _ _ _ _ -> ()
+
+// Keep even the fast prepared SQLite writes well above one clock tick.
+let write_count : u32 -> u32 :=
+  | 100 -> 500
+  | _   -> 200
+
+let writes :
+  string -> i64 -> u32 -> bool -> mut database ->
+    () / clock, log, alloc, fail oom, fail problem, state, diverge :=
+  | id key n reuse db ->
+    let count := write_count n
+    let inc   := sqlite.of "UPDATE t SET n=n+1 WHERE id=${key} RETURNING id,n,title"
+    measure "${id} returning" count reuse inc db
+    let rep := replacement key
+    measure "${id} replace" count reuse rep db
+    finish id reuse db
+
+let replacement : i64 -> statement / alloc, fail oom :=
+  | key -> sqlite.of "REPLACE INTO t VALUES(${key},1,0,'new') RETURNING id,n,title"
+
+let finish :
+  string -> bool -> mut database ->
+    () / clock, log, alloc, fail oom, fail problem, state, diverge :=
+  | id reuse db ->
+    match reuse with
+      | true  -> ()
+      | false ->
+        let add  := sqlite.of "ALTER TABLE t ADD score INT DEFAULT 3"
+        let drop := sqlite.of "ALTER TABLE t DROP score"
+        schema 0 id add drop db
+    let rows := digest (execute (sqlite.of "SELECT * FROM t ORDER BY id") db)
+    log "${id} final 1 ${rows} 0"
+
+// A schema change measures two fresh statements as one operation.
+let schema :
+  u32 -> ref string -> ref statement -> ref statement -> mut database ->
+    () / clock, log, alloc, fail oom, fail problem, state, diverge :=
+  | i id add drop db when i < 10 ->
+    let start := now ()
+    let sum   := changes 20 0 add drop db
+    let ns    := now () - start
+    log "${id} alter 20 ${sum} ${ns}"
+    schema (i + 1) id add drop db
+  | _ _ _ _ _ -> ()
+
+let changes :
+  u32 -> u64 -> ref statement -> ref statement -> mut database ->
+    u64 / alloc, fail oom, fail problem, state, diverge :=
+  | 0 h _ _ _ -> h
+  | n h add drop db ->
+    let a := execute add  db
+    let b := execute drop db
+    changes (n - 1) (h * 31 + digest a + digest b) add drop db
+
+let measure :
+  string -> u32 -> bool -> statement -> mut database ->
+    () / clock, log, alloc, fail oom, fail problem, state, diverge :=
+  | label count reuse s db ->
+    let q := mut (prepare (string.view s.text))
+    rounds 0 label count reuse s q db
+
+let rounds :
+  u32 -> string -> u32 -> bool -> ref statement -> mut prepared -> mut database ->
+    () / clock, log, alloc, fail oom, fail problem, state, diverge :=
+  | i label count reuse s q db when i < 10 ->
+    let start := now ()
+    let sum   := batch count 0 reuse s q db
+    let ns    := now () - start
+    log "${label} ${count} ${sum} ${ns}"
+    rounds (i + 1) label count reuse s q db
+  | _ _ _ _ _ _ _ -> ()
+
+let batch :
+  u32 -> u64 -> bool -> ref statement -> mut prepared -> mut database ->
+    u64 / alloc, fail oom, fail problem, state, diverge :=
+  | 0 h _ _ _ _ -> h
+  | n h reuse s q db ->
+    let a := match reuse with
+      | true  -> run s.values q db
+      | false -> execute s db
+    batch (n - 1) (h * 31 + digest a) reuse s q db
+
+let digest : answer -> u64 / diverge :=
+  | a ->
+    let h := vec.look (
+      | acc row -> vec.look add (acc * 31 + 1) row
+    ) (u64 a.width) a.rows
+    h * 31 + u64 a.changes
+
+let add : u64 -> ref value -> u64 :=
+  | h (integer n) when 0 ≤ n -> h * 31 + u64 n
+  | h (words t)              -> hash.text (string.view t) (h * 31 + 2)
+  | h _ -> h * 31 + 0xffffffff

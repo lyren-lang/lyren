@@ -347,6 +347,53 @@ operation, the median in parentheses and the number of rounds and runs per round
   another check and a read of the updated row. These times include process startup
   and cannot be compared directly with SQLike's in-browser engine times.
 
+### Compare with native SQLite
+
+The [Lyren benchmark](compare_bench.lyr) and [SQLite C program](native_bench.c)
+run the same in-memory queries. To build the reference with the system SQLite,
+install the SQLite development headers and library with support for RETURNING
+and DROP COLUMN (SQLite 3.35 or newer). Run the comparison from the repository
+root after `./x boot`.
+
+~~~sh
+sql=lyren/std/sqlite
+"$(cat .work/boot-path)" build "$sql/compare_bench.lyr" --out .work/lyren_compare
+cc -std=c11 -O3 "$sql/native_bench.c" -lsqlite3 -o .work/native_bench
+python3 -B "$sql/test_bench.py" > .work/sqlite.csv
+~~~
+
+To use the [upstream amalgamation](https://sqlite.org/download.html), set
+`src` to the directory containing `sqlite3.c` and `sqlite3.h`. Replace the C
+build above with the following command.
+
+~~~sh
+cc -std=c11 -O3 -DNDEBUG -I"$src" "$sql/native_bench.c" "$src/sqlite3.c" \
+  -lpthread -ldl -lm -o .work/native_bench
+~~~
+
+Each mode starts with a new connection, 100, 1,000 or 5,000 rows and an index
+on `n`. The last dataset has 100 rows and an untouched table of 5,000 rows.
+`cold` counts those extra rows. All queries run on warm data. Point reads and
+updates target the middle key. The range returns ten rows. Each update increments
+`n`. The replacement writes the same values on every call. One `alter` operation
+adds and drops a column.
+
+- `fresh` includes Lyren's `execute` and SQLite's prepare, bind, step and finalize.
+- `reuse` reuses Lyren's tokens and SQLite's compiled statement. Lyren still
+  resolves columns on each call. SQLite binds each argument again and resets
+  the statement. Only the fresh mode runs schema changes.
+- Both construct the SQL text and argument values before timing. Both read
+  every result cell. Lyren builds a vector of rows and SQLite streams rows to
+  the checksum through its C API. The measurements include these API costs.
+
+The [comparison test](test_bench.py) runs four pairs in alternating order,
+discarding one warm-up batch per case in each pair. It checks batch sizes,
+checksums of results and change counts, the updated row and the final table
+before publishing timings. The CSV reports medians and the 25th and 75th
+percentiles in microseconds per operation over 36 batches. A ratio above
+one means Lyren took longer. The SQLite version goes to standard error.
+Record the machine, compiler, SQLite build and Lyren revision with the CSV.
+
 [sqlike]: https://github.com/mizchi/sqlike/tree/c786b1221b98d4227e2d273be47d1c52edf97af8
 
 ## A model as ordinary Lyren functions
