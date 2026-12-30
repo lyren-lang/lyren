@@ -191,6 +191,15 @@ It charges eight records, needs one input and two free slots and leaves
 the depth unchanged. An edge into any of the last seven records rules
 out the group. The bounds check following the calculation stays in place.
 
+For `Dup, Const k, Eq, Zero` with a 12-bit unsigned k, group 54 reads
+the original operand without changing it. SUB writes the difference
+to a separate register. An uncached input loads directly into that
+register and needs no write back or subtraction for k = 0. A constant
+input folds to a boolean. The group charges three records, requires
+one input and two free slots, and leaves one extra word for Zero.
+Zero keeps its own fuel charge. An edge into Const, Eq or Zero disables
+the group.
+
 Inside a segment the operand stack lives in registers and constants.
 The stack position p, counted in words from x20, keeps a register value
 in w(p mod 9), so at most nine positions are cached. When two or three
@@ -280,6 +289,9 @@ path and echo just the first. Empty input traps when Store receives EOF.
 | m | Add 3 to A to write D. Keep the EOF word on overflow and write its low byte ff |
 | n | Enter the last Sub with X and 3 and write U |
 | o, p | Adjust an index with two or one free slots. Only o reaches Halt |
+| q | Test an input against A and keep it. A gives =A and B gives B |
+| r | Jump into Eq with unequal operands and skip the Write |
+| s, t | Test a duplicate with two or one free slots. Only s reaches Halt |
 | Any other byte | Reject a header with no instructions |
 
 For S through W, the backend itself must fail and the output must be empty.
