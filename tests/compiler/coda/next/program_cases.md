@@ -131,6 +131,10 @@ and [the instance check](frames.lyr) requires exactly four specializations.
 the `u32`, `i32` and `u32` clauses in turn. The three calls must append
 4, 5 and 6. The instance check requires exactly two specializations.
 
+[`inst_selected_value`](instance_programs.txt) binds the same declaration
+at two written arrows with distinct nominal domains. The two values give
+1 and 2, then a direct call gives 1 again. All three uses share two instances.
+
 [`inst_buckets`](instance_programs.txt) reads the last element of each
 array. The length triples (1, 1, 1) and (2, 1, 8) share a bucket because
 their base-32 values differ by 1,031. The third triple (1, 1, 8)
