@@ -213,6 +213,10 @@ sequentially).
   the task's own scope as failed. An attempt inside the scope still
   catches a local sibling's earlier failure. See
   [RUN.UNIT.985–999](../.x/tests/evaluation/units/task_cleanup.lyr).
+  [enter_receiver](frames.lyr) marks the destructor receiver before
+  a tail call moves the bindings into the reused frame. Otherwise its
+  release runs the destructor a second time. See
+  [EFF.TASK.920–923](../.x/tests/effects/tasks/tail_drops.lyr).
   [poll_work](pauses.lyr) saves the continuation before polling a parent
   queue so a failing task still leaves the remaining work to run
   ([906–920](../.x/tests/evaluation/units/cleanup_failures.lyr),
