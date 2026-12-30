@@ -35,7 +35,7 @@ Shared code (~3,170 of 4,780 non-comment/non-blank kernel lines: 980 in number n
 
 ## Kernel-only verification
 
-Kernel-only code ([kernel.lyr](kernel.lyr), [kernel_paths.lyr](kernel_paths.lyr), [kernel_sums.lyr](kernel_sums.lyr), [kernel_glue.lyr](kernel_glue.lyr), [kernel_uses.lyr](kernel_uses.lyr), [kernel_calls.lyr](kernel_calls.lyr), [kernel_ends.lyr](kernel_ends.lyr), `arithmetic.lyr`, `rows.lyr`, `arena.lyr`) guards against damaged records (elaborator also calls `chooses`, `kernel_ends.lyr`, [source-demand hooks](#source-demand), and function/pair eta in `kernel_calls.lyr`). Key invariants: pair eta compares order-typed (`70`) components only against neutral/elim terms; conversion requires shared type and rejects `0`; `derive_point` rejects unreduced heads/endpoints and checks endpoints against carriers; `derive_points` checks constant line on face; `replay` checks normal form and instantiated result conversion before body comparison; `verify_schema` checks level braces; `verify_line` checks equivalence universe; `verify_opened`/`extend_binder` check domain/usages; `same_path` checks carriers first; `kernel_ends.either` refuses unreduced paths (`36`, `64`). Units without `ua`/type-path joins never depend on `glue.lyr`/`kernel_glue.lyr`; [box-of-types](../../.x/spec/47-glued-types.md#boxes-of-types) equivalence soundness rests on [glued.md](../../../tests/compiler/evidence/glued.md#lines-of-types) plus substitution stability.
+Kernel-only code ([kernel.lyr](kernel.lyr), [kernel_paths.lyr](kernel_paths.lyr), [kernel_sums.lyr](kernel_sums.lyr), [kernel_glue.lyr](kernel_glue.lyr), [kernel_names.lyr](kernel_names.lyr), [kernel_uses.lyr](kernel_uses.lyr), [kernel_calls.lyr](kernel_calls.lyr), [kernel_ends.lyr](kernel_ends.lyr), `arithmetic.lyr`, `rows.lyr`, `arena.lyr`) guards against damaged records (elaborator also calls `chooses`, `kernel_ends.lyr`, [source-demand hooks](#source-demand), and function/pair eta in `kernel_calls.lyr`). Key invariants: pair eta compares order-typed (`70`) components only against neutral/elim terms; conversion requires shared type and rejects `0`; `derive_point` rejects unreduced heads/endpoints and checks endpoints against carriers; `derive_points` checks constant line on face; `replay` checks normal form and instantiated result conversion before body comparison; `verify_schema` checks level braces; `verify_line` checks equivalence universe; `verify_opened`/`extend_binder` check domain/usages; `same_path` checks carriers first; `kernel_ends.either` refuses unreduced paths (`36`, `64`). Units without `ua`/type-path joins never depend on `glue.lyr`/`kernel_glue.lyr`; [box-of-types](../../.x/spec/47-glued-types.md#boxes-of-types) equivalence soundness rests on [glued.md](../../../tests/compiler/evidence/glued.md#lines-of-types) plus substitution stability.
 
 | Kernel functions | Verified invariant |
 | --- | --- |
@@ -113,6 +113,22 @@ an inner selector, project from a non-pair or select the wrong dependency.
 * **Required visits** (byte 3 of children): `synthesize` sets `1` on required children (`+`, `*`, orders, equalities, ascriptions, pair components/labels, call heads, projections—excluding module qualifiers—and clause/signature/path-line bodies) and requires all cleared on return (0 extra records). Call arguments are read from source before checking (`id {u := 0}` vs. `id {a := nat}`).
 * **Lookups, multipliers, occurrences**: `kernel_uses.lyr` verifies local lookups by exact length/bytes (1-entry tail cache per cell `18`; inserted vars match exact key), advancing restricted marks `1 -> 2 -> 3` (unchanged in erased positions or order proofs). Active multiplier at byte `56` checks push/restore (ends at `1`); inline clauses save enclosing factor + 1 in fresh key position word and fold on lookup; `uses.multiplier` checks products immediately via `verify_scale`. Each runtime use of a restricted input writes one 20-byte record (`93`) linked from the local's position word; preparation verifies exact 1-to-1 forward/back links (`1` for `@ 1`/`@ q`, `0` for `@ 0`/order proofs). Even with `terms.honoured` stubbed to `true`, `demand` broken, or `uses.demand`/`occurrence`/`scaled` faulted, lookup marks, occurrences, and `verify_scale` still reject `x @ 1` in `0`/`x + x`/`x * 0 + x * 0` and `x @ 0` in `x * 0` (`E38@0`; [usages.md](../../../tests/compiler/evidence/usages.md#source-counts)).
 
+### Local names during replay
+
+[`kernel_names.lyr`](kernel_names.lyr) checks the head of each lexical cell
+before using its position word for a saved answer from the fixed tail.
+Zero means no answer, and a cell address names a match. A set high bit
+records a miss with 11 bits of length and 20 of source offset. A longer
+name or larger offset leaves a miss uncached. The source stays fixed
+even when checking releases temporary records. A hit of either kind
+requires equal lengths and equal bytes. Inserted variables use keys.
+
+After eight saved misses on a walk, a new miss leaves the slot free
+for a local match. This bounds the work added by distinct global names
+without losing reuse for locals later in the same body. A new scope
+checks its head before reaching any old miss. Copies that extend the
+tail with inserted levels start with clear position words.
+
 ## Written quantities
 
 Before extending scope in `bound`, the kernel re-reads each typed clause/function binder so annotations cannot be dropped (e.g., `| (x @ 0 : nat) -> x * 0` counted unrestricted): only annotation (`33`) permits a key usage, numerals match exact records (`@ 0` has a record; null = unrestricted), and names resolve by source bytes to the nearest `usage` local ([usages.md](../../../tests/compiler/evidence/usages.md#written-quantities)). Untyped inputs inherit from signatures verified by `verify_value`.
@@ -174,7 +190,7 @@ hash for one walk. A matching hash still requires `same_name` since
 [`xα` and `x_a`](../../../tests/compiler/evidence/replay.lyr) have the
 same hash and length. The walk retains no hash after lookup because
 [`remember_entry`](terms.lyr) can overwrite it with a value.
-[`kernel_uses.lyr`](kernel_uses.lyr) checks local spellings independently.
+[`kernel_names.lyr`](kernel_names.lyr) checks local spellings independently.
 
 * **Reading & completeness**: parser misreads, omitted levels/implicits/overload arms, and omissions from `read_unit`/`check_unit`/[`finish`](calls.lyr) (delayed calls reconstruct intermediate steps in scratch).
 * **Usage gaps**: parser grouping, binder/domain/arg choice, other fresh-key sites, arena cursor, non-requirement to infer `@ 0`, `same_bytes`/length/position accuracy, module qualifiers, original inserted-level chains, level/dim readers, and unvisited subtrees or reverted temporary multipliers hidden by [normal-form](../../.x/spec/12-kernel.md#usage-in-a-normal-form) computation.

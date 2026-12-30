@@ -1,0 +1,76 @@
+// Replay a local lookup independently of the elaborator's spelling hash.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.dependent.arena
+let env.package.dependent.arena.(first, second, third)
+let env.package.dependent.syntax.(same_bytes)
+
+// A positive entry is a cell address in the checker arena. A miss has
+// the high bit set, then 11 bits of length and 20 of source position.
+// Keep the source span, never a pointer into temporary term storage.
+let miss_bit     := 2147483648
+
+let source_range := 1048576
+
+let {super} nearest : bytes -> u32 -> u32 -> u32 :=
+  | b env term -> match first b term with
+    | 0 -> by_key b env term
+    | n -> second b (named_cell b env (arena.at_pos b term) n 8)
+
+// A lexical chain is fixed once its body starts. Each cell can keep one
+// answer from its tail. Check the head first, even after a miss. Limit
+// new misses to the first eight along a search so distinct globals do
+// not fill the chain. Local matches can still use the remaining slots.
+let named_cell : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b env pos n left -> match env with
+    | 0 -> 0
+    | _ when spells b (first b env) pos n -> env
+    | _ -> match arena.at_pos b env with
+      | 0 -> (
+        let cell  := by_name b (third b env) pos n;
+        let saved := remember cell pos n left;
+        let _     := arena.store32 b (env + 4) saved;
+        cell
+      )
+      | saved when 2147483647 < saved -> match left with
+        | _ when missed b saved pos n -> 0
+        | 0 -> named_cell b (third b env) pos n 0
+        | _ -> named_cell b (third b env) pos n (left - 1)
+      | hit when spells b (first b hit) pos n -> hit
+      | _                                     -> named_cell b (third b env) pos n left
+
+let remember : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | cell pos n left -> match cell with
+    | _ when 0 < cell           -> cell
+    | _ when left = 0           -> 0
+    | _ when 2047 < n           -> 0
+    | _ when pos < source_range -> miss_bit + n * source_range + pos
+    | _                         -> 0
+
+let missed : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b saved pos n -> match (saved - miss_bit) / source_range = n with
+    | true  -> same_bytes b (saved % source_range) pos n
+    | false -> false
+
+let by_key : bytes -> u32 -> u32 -> u32 :=
+  | b env key -> match env with
+    | 0 -> 0
+    | _ when first b (second b env) = key -> second b env
+    | _                                   -> by_key b (third b env) key
+
+let by_name : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b env pos n -> match env with
+    | 0 -> 0
+    | _ when spells b (first b env) pos n -> env
+    | _                                   -> by_name b (third b env) pos n
+
+let {super} same_spelling : bytes -> u32 -> u32 -> bool :=
+  | b id term -> spells b id (arena.at_pos b term) (first b term)
+
+// Keep the query span for the whole search. Compare bytes independently
+// of the hash that lookup uses and that resolution later overwrites.
+let spells : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b id pos n -> match first b id = n with
+    | true  -> same_bytes b pos (arena.at_pos b id) n
+    | false -> false
