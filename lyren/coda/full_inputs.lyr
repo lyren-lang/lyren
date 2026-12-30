@@ -1,0 +1,625 @@
+// Functions that give functions, see programs.md. An environment lies in a frame and ends
+// with it, so in a program a function value takes all of its inputs at once. This rewrites
+// the tree to that form before anything else reads it:
+//
+//   (f a) b            f a b
+//   | x -> (| y -> e)  | x y -> e, also through the arms of a match
+//   f a                (let t := a; | y -> f t y), where f is a value or an input
+//
+// A declared function with such a body is lowered at its calls, see inlined.lyr. It takes
+// the later inputs too where it calls itself or is a value, since neither has a call to
+// lower it at. An arrow with an effect has work to do before the next input comes, so
+// nothing is moved over one.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, put)
+
+let full_inputs : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e first last -> (
+    let _ := full_flatten b e first last;
+    let _ := full_declared b e 0;
+    full_lambdas b e first last
+  )
+
+// (f a) b, where the inner call leaves an input open.
+let full_flatten : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node last -> match node < last with
+    | false -> 0
+    | true  -> (
+      let next := match full_plain_call b node with
+        | false -> node + 20
+        | true  -> match full_opens b e (unwrapped b (first_child b node)) with
+          | false -> node + 20
+          | true  -> (
+            let inner := unwrapped b (first_child b node);
+            let head  := first_child b inner;
+            let _     := store_word b (last_sibling b head + 16)
+              (next_sibling b (first_child b node));
+            let _ := store_word b (node + 12) head;
+            let _ := full_drop b inner;
+            node
+          );
+      full_flatten b e next last
+    )
+
+// The passes read every node in turn, so one that left the tree becomes a ().
+let full_drop : bytes -> u32 -> u32 :=
+  | b node -> store_word b node tree_group
+
+// Whether a node is a call without an input in braces and without a pipeline.
+let full_plain_call : bytes -> u32 -> bool :=
+  | b node -> match node_kind b node = tree_apply with
+    | false -> false
+    | true  -> match node_detail b node with
+      | 0 -> opposite (full_has_braced b (next_sibling b (first_child b node)))
+      | _ -> false
+
+let full_has_braced : bytes -> u32 -> bool :=
+  | b node -> match node with
+    | 0 -> false
+    | _ when braced b node -> true
+    | _                    -> full_has_braced b (next_sibling b node)
+
+// Whether a call gives a function because it has too few inputs, and does nothing else.
+let full_opens : bytes -> bytes -> u32 -> bool :=
+  | b e call -> match full_plain_call b call with
+    | false -> false
+    | true  -> (
+      let head  := first_child b call;
+      let count := cl_count_siblings b (next_sibling b head);
+      let own   := coda_unloan e (marked_type b e head);
+      match true with
+        | _ when opposite (full_is_arrow e (marked_type b e call)) -> false
+        | _ when opposite (full_is_quiet e own count)              -> false
+        | _ -> match node_kind b (unwrapped b head) with
+          | 1  -> full_name_opens b e (unwrapped b head) count
+          | 7  -> true
+          | 12 -> true
+          | 26 -> true
+          | 30 -> true
+          | _  -> false
+    )
+
+let full_name_opens : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e name count -> match marked_meaning e name with
+    | means_local _ -> true
+    | means_prelude -> false
+    | means_nothing -> false
+    | means_declared index -> match declaration_kind e index with
+      | 2 -> count < cl_decl_arity b e index
+      | 5 -> count < cl_decl_arity b e index
+      | 3 -> true
+      | _ -> false
+
+let full_is_arrow : bytes -> u32 -> bool :=
+  | e ty -> type_kind e (resolve e ty) = type_arrow
+
+// Whether the first arrows of a type have no effect.
+let full_is_quiet : bytes -> u32 -> u32 -> bool :=
+  | e ty count -> match count with
+    | 0 -> true
+    | _ -> (
+      let t := resolve e ty;
+      match true with
+        | _ when opposite (type_kind e t = type_arrow) -> false
+        | _ when 0 < type_effects e t -> false
+        | _                           -> full_is_quiet e (type_second e t) (count - 1)
+    )
+
+let full_declared : bytes -> bytes -> u32 -> u32 :=
+  | b e index -> match index < declaration_count e with
+    | false -> 0
+    | true  -> (
+      let value := declaration_value e index;
+      let asked := match declaration_kind e index with
+        | 2 -> 0 < only_clause b value
+        | 5 -> 0 < only_clause b value
+        | _ -> false;
+      let _ := match asked with
+        | false -> 0
+        | true  -> match full_wanted b e index value with
+          | false -> 0
+          | true  -> full_expand b e value (declaration_type e index);
+      full_declared b e (index + 1)
+    )
+
+// Whether a declared function makes a function, and is used where nothing lowers it in
+// the frame of its caller.
+let full_wanted : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e index value -> (
+    let clause := only_clause b value;
+    let arity  := cl_decl_arity b e index;
+    match full_may b e clause arity (declaration_type e index) with
+      | false -> false
+      | true  -> (
+        let mark := declared_mark + index + 1;
+        match full_calls b e (clause_body b clause) mark with
+          | true  -> true
+          | false -> full_named b e mark arity syntax_node_base (load_word b 20) 0
+      )
+  )
+
+let full_calls : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node mark -> match node with
+    | 0 -> false
+    | _ when node_kind b node = tree_name -> load_word e (mark_row node + 4) = mark
+    | _ -> full_list_calls b e (first_child b node) mark
+
+let full_list_calls : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node mark -> match node with
+    | 0 -> false
+    | _ -> match full_calls b e node mark with
+      | true  -> true
+      | false -> full_list_calls b e (next_sibling b node) mark
+
+// Whether a name for a function stands anywhere but in front of all its inputs.
+let full_named : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e mark arity node last open -> match node < last with
+    | false -> 0 < open
+    | true  -> (
+      let head := first_child b node;
+      let use  := match full_means b e node mark with
+        | true  -> 1
+        | false -> 0;
+      let call := match true with
+        | _ when opposite (node_kind b node = tree_apply)            -> 0
+        | _ when opposite (full_means b e head mark)                 -> 0
+        | _ when coda_count_explicit b (next_sibling b head) < arity -> 0
+        | _                                                          -> 1;
+      full_named b e mark arity (node + 20) last (open + use - call)
+    )
+
+let full_means : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node mark -> match node_kind b node = tree_name with
+    | false -> false
+    | true  -> load_word e (mark_row node + 4) = mark
+
+// Each lambda whose body gives a function. The arms of a match are none.
+let full_lambdas : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node last -> match node < last with
+    | false -> 0
+    | true  -> (
+      let clause := only_clause b node;
+      let _      := match clause with
+        | 0 -> 0
+        | _ when full_is_value b e node -> 0
+        | _ -> (
+          let ty    := marked_type b e node;
+          let count := coda_count_explicit b (first_child b (first_child b clause));
+          match full_may b e clause count ty with
+            | false -> 0
+            | true  -> full_expand b e node ty
+        );
+      full_lambdas b e (node + 20) last
+    )
+
+let full_is_value : bytes -> bytes -> u32 -> bool :=
+  | b e node -> full_is_value_of b e node (declaration_count e)
+
+let full_is_value_of : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node left -> match left with
+    | 0 -> false
+    | _ when unwrapped b (declaration_value e (left - 1)) = node -> true
+    | _ -> full_is_value_of b e node (left - 1)
+
+// Whether a clause can take the inputs of the function that it gives.
+let full_may : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e clause count ty -> match true with
+    | _ when count = 0 -> false
+    | _ when opposite (full_is_quiet e ty count) -> false
+    | _ when full_has_guard b clause             -> false
+    | _ when full_count e (cl_arrow_after e ty count) = 0 -> false
+    | _ -> match full_makes b e (clause_body b clause) with
+      | false -> false
+      | true  -> full_takes b e (clause_body b clause)
+        (full_count e (cl_arrow_after e ty count))
+
+// How many inputs a function takes until it does something.
+let full_count : bytes -> u32 -> u32 :=
+  | e ty -> (
+    let t := resolve e ty;
+    match true with
+      | _ when opposite (type_kind e t = type_arrow) -> 0
+      | _ when 0 < type_effects e t -> 1
+      | _                           -> 1 + full_count e (type_second e t)
+  )
+
+let full_has_guard : bytes -> u32 -> bool :=
+  | b clause -> (
+    let slot  := next_sibling b (first_child b clause);
+    let after := match node_kind b slot = tree_result with
+      | true  -> next_sibling b slot
+      | false -> slot;
+    node_kind b after = tree_guard
+  )
+
+// Whether what a body gives comes from a lambda or from a call.
+let full_makes : bytes -> bytes -> u32 -> bool :=
+  | b e node -> (
+    let body := unwrapped b node;
+    match node_kind b body with
+      | 7  -> true
+      | 12 -> true
+      | 10 -> full_makes b e (last_sibling b (first_child b body))
+      | 17 -> full_arm_makes b e (matching_arms b body)
+      | _  -> false
+  )
+
+let full_arm_makes : bytes -> bytes -> u32 -> bool :=
+  | b e arm -> match arm with
+    | 0 -> false
+    | _ -> match full_makes b e (clause_body b arm) with
+      | true  -> true
+      | false -> full_arm_makes b e (next_sibling b arm)
+
+// Whether a body can get inputs. What runs in front of the function must cost nothing,
+// since it runs for each call then.
+let full_takes : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node count -> (
+    let body := unwrapped b node;
+    match node_kind b body with
+      | 1  -> opposite (coda_is_prelude e body)
+      | 7  -> full_plain_call b body
+      | 10 -> full_steps_take b e (first_child b body) (node_detail b body) count
+      | 12 -> full_lambda_takes b e body count
+      | 17 -> match full_is_cheap b e (first_child b body) with
+        | false -> false
+        | true  -> full_arms_take b e (matching_arms b body) count
+      | 26 -> true
+      | _  -> false
+  )
+
+let coda_is_prelude : bytes -> u32 -> bool :=
+  | e name -> match marked_meaning e name with
+    | means_prelude    -> true
+    | means_nothing    -> true
+    | means_local _    -> false
+    | means_declared _ -> false
+
+let full_lambda_takes : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e lambda count -> match only_clause b lambda with
+    | 0 -> false
+    | clause -> (
+      let own := coda_count_explicit b (first_child b (first_child b clause));
+      match true with
+        | _ when full_has_guard b clause -> false
+        | _ when count < own             -> false
+        | _ when own = count             -> true
+        | _ -> full_takes b e (clause_body b clause) (count - own)
+    )
+
+let full_arms_take : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e arm count -> match arm with
+    | 0 -> true
+    | _ -> match full_takes b e (clause_body b arm) count with
+      | false -> false
+      | true  -> full_arms_take b e (next_sibling b arm) count
+
+let full_steps_take : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e step trailing count -> match true with
+    | _ when 0 < trailing            -> false
+    | _ when next_sibling b step = 0 -> full_takes b e step count
+    | _ when opposite (node_kind b step = tree_binding) -> false
+    | _ when opposite (full_is_cheap b e (last_sibling b (first_child b step))) -> false
+    | _ -> full_steps_take b e (next_sibling b step) trailing count
+
+let full_is_cheap : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match node_kind b node with
+    | 1  -> true
+    | 2  -> true
+    | 6  -> full_all_cheap b e (first_child b node)
+    | 7  -> match full_opens b e node with
+      | false -> false
+      | true  -> full_all_cheap b e (first_child b node)
+    | 8  -> full_all_cheap b e (first_child b node)
+    | 9  -> full_all_cheap b e (first_child b node)
+    | 12 -> true
+    | 26 -> full_all_cheap b e (first_child b node)
+    | _  -> false
+
+let full_all_cheap : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match node with
+    | 0 -> true
+    | _ -> match full_is_cheap b e node with
+      | false -> false
+      | true  -> full_all_cheap b e (next_sibling b node)
+
+// Give a function the inputs of the one that its body gives.
+let full_expand : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e lambda ty -> (
+    let clause   := only_clause b lambda;
+    let patterns := first_child b clause;
+    let first    := first_child b patterns;
+    let count    := coda_count_explicit b first;
+    let rest     := cl_arrow_after e ty count;
+    let body     := unwrapped b (clause_body b clause);
+    let same     := match node_kind b body = tree_clauses with
+      | false -> false
+      | true -> cl_count_siblings b (first_child b (first_child b (first_child b body)))
+        = full_count e rest;
+    match same with
+      | true  -> (
+        let inner := only_clause b body;
+        let _     := store_word b (last_sibling b first + 16)
+          (first_child b (first_child b inner));
+        let _ := full_drop b body;
+        store_word b (patterns + 16) (clause_body b inner)
+      )
+      | false -> (
+        let inputs := full_new_inputs b e rest (full_count e rest);
+        let _      := store_word b (last_sibling b first + 16) inputs;
+        store_word b (patterns + 16) (full_give b e body inputs (full_last_type e rest))
+      )
+  )
+
+let full_last_type : bytes -> u32 -> u32 :=
+  | e ty -> cl_arrow_after e ty (full_count e ty)
+
+let full_new_inputs : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e ty count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let arrow := resolve e ty;
+      let next  := full_new_inputs b e (type_second e arrow) (count - 1);
+      let input := full_new_name b e (type_first e arrow) next;
+      let _     := lift_means e input input;
+      input
+    )
+
+let full_new_name : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e ty next -> (
+    let made := future_node b e tree_name 0 next;
+    let _    := mark_type e made ty;
+    made
+  )
+
+// The call of what a body gives with the inputs, whose result has the type.
+let full_give : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e node inputs ty -> (
+    let body := unwrapped b node;
+    match node_kind b body with
+      | 7  -> (
+        let _ := store_word b (last_sibling b (first_child b body) + 16)
+          (full_uses b e inputs);
+        let _ := mark_type e body ty;
+        full_alone b body
+      )
+      | 10 -> (
+        let _ := full_give_last b e body (first_child b body) inputs ty;
+        full_alone b (full_marked e body ty)
+      )
+      | 12 -> full_open_lambda b e body inputs ty
+      | 17 -> (
+        let _ := full_give_arms b e (matching_arms b body) inputs ty;
+        full_alone b (full_marked e body ty)
+      )
+      | _  -> (
+        let start := load_word b (body + 4);
+        let _     := store_word b (body + 16) (full_uses b e inputs);
+        let call  := future_node b e tree_apply body 0;
+        let _     := store_word b (call + 4) start;
+        full_marked e call ty
+      )
+  )
+
+// A use of each input.
+let full_uses : bytes -> bytes -> u32 -> u32 :=
+  | b e input -> match input with
+    | 0 -> 0
+    | _ -> (
+      let next := full_uses b e (next_sibling b input);
+      let use  := full_new_name b e (marked_type b e input) next;
+      let _    := lift_means e use input;
+      use
+    )
+
+let full_marked : bytes -> u32 -> u32 -> u32 :=
+  | e node ty -> (
+    let _ := mark_type e node ty;
+    node
+  )
+
+let full_alone : bytes -> u32 -> u32 :=
+  | b node -> (
+    let _ := store_word b (node + 16) 0;
+    node
+  )
+
+let full_give_last : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e sequence step inputs ty -> match next_sibling b step with
+    | 0    -> store_word b (sequence + 12) (full_give b e step inputs ty)
+    | next -> match next_sibling b next with
+      | 0 -> store_word b (step + 16) (full_give b e next inputs ty)
+      | _ -> full_give_last b e sequence next inputs ty
+
+let full_give_arms : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e arm inputs ty -> match arm with
+    | 0 -> 0
+    | _ -> (
+      let body := clause_body b arm;
+      let _    := store_word b (full_before b (first_child b arm) body + 16)
+        (full_give b e body inputs ty);
+      full_give_arms b e (next_sibling b arm) inputs ty
+    )
+
+let full_before : bytes -> u32 -> u32 -> u32 :=
+  | b part body -> match next_sibling b part = body with
+    | true  -> part
+    | false -> full_before b (next_sibling b part) body
+
+// (let p := y; e) for (| p -> e) y
+let full_open_lambda : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e lambda inputs ty -> (
+    let clause := only_clause b lambda;
+    let first  := first_child b (first_child b clause);
+    let body   := clause_body b clause;
+    let left   := full_after b inputs (cl_count_siblings b first);
+    let last   := match left with
+      | 0 -> body
+      | _ -> full_give b e body left ty;
+    let _ := full_drop b lambda;
+    match full_bindings b e first inputs last with
+      | steps when steps = last -> last
+      | steps -> (
+        let made := future_node b e tree_sequence steps 0;
+        let _    := store_word b (made + 4) (load_word b (body + 4));
+        full_marked e made ty
+      )
+  )
+
+let full_after : bytes -> u32 -> u32 -> u32 :=
+  | b input count -> match count with
+    | 0 -> input
+    | _ -> full_after b (next_sibling b input) (count - 1)
+
+// An input without a name ends with the function, so it needs no binding.
+let full_bindings : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e pattern input last -> match pattern with
+    | 0 -> last
+    | _ -> (
+      let next := next_sibling b pattern;
+      let rest := full_bindings b e next (next_sibling b input) last;
+      let bare := match node_kind b pattern = tree_name with
+        | false -> false
+        | true  -> opposite (coda_binds_name b e pattern);
+      match bare with
+        | true  -> rest
+        | false -> full_let b e (full_alone b pattern)
+          (full_use b e input) rest
+    )
+
+let full_use : bytes -> bytes -> u32 -> u32 :=
+  | b e input -> (
+    let use := full_new_name b e (marked_type b e input) 0;
+    let _   := lift_means e use input;
+    use
+  )
+
+let full_let : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e pattern value next -> (
+    let patterns := future_node b e tree_patterns pattern  value;
+    let step     := future_node b e tree_binding  patterns next;
+    let _        := store_word b (step + 4) (load_word b (value + 4));
+    step
+  )
+
+// A call of a function value with too few inputs makes a lambda for the others. This runs
+// behind local_functions.lyr, which needs no lambda where it knows the function.
+let full_partials : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node last -> match node < last with
+    | false -> 0
+    | true  -> (
+      let _ := match full_opens b e node with
+        | false -> 0
+        | true  -> match true with
+          | _ when full_is_declared b e (first_child b node) -> 0
+          | _ when full_is_unit b (second_child b node)      -> 0
+          | _ when type_first e (resolve e (marked_type b e node)) = prim type_unit -> 0
+          | _ -> full_partial b e node;
+      full_partials b e (node + 20) last
+    )
+
+// A future is a function of () here, and x.await is x (), see futures.lyr. So a call that
+// gives a future has all of its inputs, and what x.await gives must not wait for more.
+let full_is_unit : bytes -> u32 -> bool :=
+  | b given -> match node_with b given tree_group 40 with
+    | false -> false
+    | true  -> first_child b given + next_sibling b given = 0
+
+let full_is_declared : bytes -> bytes -> u32 -> bool :=
+  | b e head -> match node_kind b (unwrapped b head) = tree_name with
+    | false -> false
+    | true  -> match marked_meaning e (unwrapped b head) with
+      | means_declared index -> opposite (declaration_kind e index = 3)
+      | means_local _        -> false
+      | means_prelude        -> true
+      | means_nothing        -> true
+
+let full_partial : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> (
+    let head  := first_child b node;
+    let own   := coda_unloan e (marked_type b e head);
+    let open  := marked_type b e node;
+    let first := next_sibling b head;
+    match full_lends b e first own with
+      | true  -> 0
+      | false -> (
+        let start  := load_word b (node + 4);
+        let inputs := full_new_inputs b e open (full_count e open);
+        let call   := future_node b e tree_apply 0 0;
+        let _      := store_word b (call + 4) start;
+        let _      := mark_type e call (full_last_type e open);
+        let pats   := future_node b e tree_patterns inputs call;
+        let clause := future_node b e tree_clause   pats   0;
+        let made   := future_node b e tree_clauses  clause 0;
+        let _      := store_word b (made + 4) start;
+        let _      := mark_type e made open;
+        let _      := store_word b (head + 16) 0;
+        let (rest, steps) := full_keep_inputs b e first own (full_uses b e inputs) made;
+        let (use, whole)  := full_keep b e head false rest steps;
+        let _ := store_word b (call + 12) use;
+        let _ := store_word b node tree_sequence;
+        store_word b (node + 12) whole
+      )
+  )
+
+// The uses of what a call was given in front of those of the later inputs, and a let for
+// each that is no name.
+let full_keep_inputs :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e given ty uses steps -> match given with
+    | 0 -> (uses, steps)
+    | _ -> (
+      let arrow := resolve e ty;
+      let (rest, later) := full_keep_inputs b e (next_sibling b given)
+        (type_second e arrow) uses steps;
+      full_keep b e given (full_is_loan e (type_first e arrow)) rest later
+    )
+
+let full_keep : bytes -> bytes -> u32 -> bool -> u32 -> u32 -> (u32, u32) :=
+  | b e given lent uses steps -> match full_stays b e given lent with
+    | true  -> (
+      let _ := store_word b (given + 16) uses;
+      (given, steps)
+    )
+    | false -> (
+      let name := full_new_name b e (marked_type b e given) 0;
+      let _    := lift_means e name name;
+      let use  := full_use b e name;
+      let _    := store_word b (use + 16) uses;
+      let _    := full_alone b given;
+      (use, full_let b e name given steps)
+    )
+
+// Whether a node means the same inside of the lambda.
+let full_stays : bytes -> bytes -> u32 -> bool -> bool :=
+  | b e given lent -> match node_kind b given with
+    | 1 when lent -> true
+    | 1 ->
+      opposite (type_kind e (resolve e (marked_type b e given)) = type_mut)
+    | 2 -> true
+    | 8 -> first_child b given = 0
+    | _ -> false
+
+let full_is_loan : bytes -> u32 -> bool :=
+  | e ty -> match type_kind e (resolve e ty) with
+    | 8  -> true
+    | 9  -> true
+    | 28 -> true
+    | _  -> false
+
+// Whether a value that is made here is lent, which would end before the lambda does.
+let full_lends : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e given ty -> match given with
+    | 0 -> false
+    | _ -> (
+      let arrow := resolve e ty;
+      let lent  := match full_is_loan e (type_first e arrow) with
+        | false -> false
+        | true  -> match full_stays b e given true with
+          | true  -> false
+          | false -> opposite (copies_as_read e (marked_type b e given));
+      match lent with
+        | true  -> true
+        | false -> full_lends b e (next_sibling b given) (type_second e arrow)
+    )

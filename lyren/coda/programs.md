@@ -280,7 +280,8 @@ An environment lies in a frame and may not outlive it. So a function whose resul
 
 - A maker is one with a lambda, a partial application or a call of another maker in its body, and with a function in its result.
 - A constant whose type holds functions is made again where it is named, so what it makes lies in the frame there.
-- One that calls itself, or that is called as a value, has no fixed place for them. It is refused with `unsupported memory`.
+- [full_inputs.lyr](full_inputs.lyr) rewrites the tree first, so that a function gets all of its inputs at once where it can: `(f a) b` becomes `f a b`, and `| x -> (| y -> e)` becomes `| x y -> e`, also through the arms of a `match`. A maker that calls itself or is a value takes the later inputs too. A call of a function value with too few inputs becomes a lambda that takes along what it got.
+- Nothing moves over an arrow with an effect, a `let` that does work or a lent value that ends with the call. A maker that calls itself or is called as a value and keeps such a step has no fixed place for its functions. It is refused with `unsupported memory`.
 - A tail call that passes functions on stays one as long as the frame holds no environment. They then come from an input, whose places outlive it. The same holds for a call of a known callee whose own environment lies in the frame.
 
 ### Types without an instance of their own
