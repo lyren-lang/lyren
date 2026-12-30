@@ -66,25 +66,42 @@ let short_row : bytes -> u32 :=
     let n      := plan.a b;
     let active := guard b (less b index (lit b (plan.b_dim b)));
     let first  := multiply b index (lit b n);
-    let _      := fold b first zero 0 n;
+    let sum    := match n with
+      | _ when n < 25 -> fold b first zero 0 n
+      | _             -> batch_row b first active n;
+    let _ := match plan.job b with
+      | 1 -> store_at b 1 index sum
+      | _ -> 0;
     merge b active
   )
 
-// Emit up to 24 terms. A scan stores each partial sum. A
-// reduction stores only the final sum, indexed by row.
+// Keep the shader small for rows of 25 to 64 words. The loop starts
+// inside the active arm of the row guard, so both phis enter from there.
+let batch_row : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b first active n -> (
+    let stop := n - n % 8;
+    let h    := begin_at b (lit b stop) uint zero zero active;
+    let at   := add b first (h + 1);
+    let sum  := fold b at (h + 2) 0 8;
+    let _    := finish b h (lit b 8) sum;
+    match stop = n with
+      | true  -> h + 2
+      | false -> fold b first (h + 2) stop n
+  )
+
+// Emit the terms in order. Only a scan needs every intermediate sum.
 let fold : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b first acc j n -> (
     let pos := add b first (lit b j);
     let x   := read_at b 0 pos;
-    let sum := match j with
-      | 0 -> x
-      | _ -> add b acc x;
+    let sum := match acc = zero with
+      | true  -> x
+      | false -> add b acc x;
     let _ := match plan.job b with
-      | 2                -> store_at b 1 pos   sum
-      | _ when j + 1 = n -> store_at b 1 index sum
-      | _                -> 0;
+      | 2 -> store_at b 1 pos sum
+      | _ -> 0;
     match j + 1 = n with
-      | true  -> 0
+      | true  -> sum
       | false -> fold b first sum (j + 1) n
   )
 

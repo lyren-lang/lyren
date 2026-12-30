@@ -120,10 +120,13 @@ median rose from 815.5 to 822 µs.
 ### Short rows
 
 For plain integer `DP` sums and scans use r × 1 when n ≤ 16 and r ≥ 64.
-Sums also use this grid for 17–24 words and at least 512 rows. Lane x
+Sums also use this grid for 17–64 words and at least 512 rows. Lane x
 owns row x, checks x < r before reading at x × n and adds in order.
-A scan stores every prefix. A sum stores the last total at x. Neither
-needs a loop or shared storage. Other row sums and scans keep 64 × r
+A scan stores every prefix. A sum stores the last total at x. For
+25–64 words, a sum loops over eight words at a time and finishes with
+zero to seven more terms. The loop enters from the active arm of the
+row guard. Shorter rows expand fully. Neither path needs shared storage.
+Other row sums and scans keep 64 × r
 except for [split scans](#four-scan-groups). This includes standalone
 shaders, tuned bundles, subgroups and native floats.
 
@@ -135,8 +138,8 @@ compiler at `459e61e90904`. Only the launch dimensions may differ.
 for op in sum scan; do
   flags=()
   if [[ $op == sum ]]; then flags=(--sum); fi
-  for dims in '16 64' '16 65' '8 8191' '16 65535' '17 61680'; do
-    [[ $op == scan && $dims == '17 61680' ]] && continue
+  for dims in '16 64' '16 65' '8 8191' '16 65535' '17 61680' '32 32768'; do
+    [[ $op == scan && ${dims% *} -gt 16 ]] && continue
     { echo "DP $op $dims 1 sum"; cat "$D/ops.cw"; } > "$D/short.in"
     "$before" < "$D/short.in" > "$D/old.rows"
     "$D/compile_spirv" < "$D/short.in" > "$D/new.rows"
@@ -151,6 +154,13 @@ sums went from 973 to 666.5 and 173,440 to 564. Scans went from 1,299.5
 to 1,191 and 174,390.5 to 841. At 17 × 61,680 sums went from 962.5 to
 670.5 and 164,151.5 to 517.5. Small jobs can lose. At 18 × 512 the
 M2 Max sum took 530 and 531.5.
+
+With `8595f21b5b` as the control, 32 × 32,768 took 706 to 563 µs
+on M2 Max and 87,561 to 480.5 µs on SwiftShader. The M2 Max favored
+the loop in only 16 of 32 pairs, but the medians for both
+[launch positions](../../lyren/std/shader/teams.md#check-the-effect-of-launch-order)
+improved. At 63 × 16,384 the M2 Max median rose from 653.5 to
+694.5 µs. Reversing the initial order gave 763 to 715 µs.
 
 ### Row schedules
 
