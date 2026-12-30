@@ -327,7 +327,9 @@ each with a full tree.
 Integer `sum` and `subgroup` batch 512 words from n ≥ 8,192.
 For shorter rows, batch only when r ≤ 64 and n mod 64 ≠ 0.
 Then [`subgroup`](rows.md#medium-subgroup-sums) batches 512 words
-from n ≥ 2,048 and `sum` batches 256 words from n ≥ 4,096.
+from n ≥ 2,048. From n ≥ 4,096 the [integer tree](rows.md#medium-tree-sums)
+uses 512 words per batch if n mod 512 is 129–256. It can then read
+the tail before the loop. Other eligible short trees batch 256 words.
 Each lane adds every 64th word. Substitute zero for missing terms.
 A specialized tree for 16,384–32,767 words always emits a tail loop.
 It skips that loop for a live width divisible by 512. With a width of

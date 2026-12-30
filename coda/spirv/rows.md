@@ -341,6 +341,40 @@ At 65,665 × 1 both bundles picked the unchanged split tree on M2 Max
 in both orders. The cached medians went from 196 to 188 and from
 194 to 203.5 µs. A faster direct shader need not change the choice.
 
+### Medium tree sums
+
+For fixed-width sums of 4,096–8,191 words, compare against
+`df36e22025` with the [subgroup replay](#subgroup-tails).
+Use `sum` and `--sum` for these shapes. Reverse both the shape order
+and the file arguments for a second sweep.
+
+```bash
+for base in 4096 4608 5120 5632 6144 6656 7168 7680; do
+  for tail in 131 178 195 251; do
+    for rows in 1 13 64; do echo "$((base + tail)) $rows"; done
+  done
+done
+```
+
+At 7,811 words the last 131 words occupy three stripes. All lanes
+read two words and the first three lanes read one more. Fifteen
+iterations of eight reads per lane cover the first 7,680 words.
+Only the third stripe needs a mask. The old loop ran 31 times and
+checked two stripes each time.
+
+In 32 alternating pairs per shape with transfers and completion,
+67 of 96 direct medians fell on M2 Max via MoltenVK and 79 in reverse.
+On SwiftShader 64 and 60 fell. At 7,811 × 13 the M2 Max median in µs
+went from 242 to 227.5 and from 235.5 to 214.5, with 29 wins each way.
+At 5,827 × 64 it rose from 323.5 to 404 and from 329.5 to 331.5.
+Other CPU checks ran during part of the sweep.
+
+For cached choices use `tune` and `--tuned` with 13 rows. M2 Max had
+26 of 32 lower medians forward and 13 in reverse. SwiftShader had 22
+and 9. At 7,811 × 13 the first M2 Max comparison selected two trees
+and went from 229 to 204 µs. In reverse both chose the unchanged
+subgroup and took 204 and 205 µs. There was no consistent cached gain.
+
 ## Fixed-width tree tails
 
 Use the [subgroup replay](#subgroup-tails) with `sum` in place of
