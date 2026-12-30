@@ -115,6 +115,14 @@ contributes an object to `coda_link` after excluding standard modules.
 Each object has its own offset in the shared data area. Large `nat` and
 `int` literals use that offset for their digit blocks just as strings do
 for their bytes. The splitter counts long numerals when reserving space.
+
+A cut with `comptime` expressions uses the solution from `lsp_settle u`,
+which admits the generated foreign declarations. As in a joined unit,
+`next_run S` checks even unreachable expressions. Failures are reported
+at the original source location. A native build passes the valued tree
+from `next_run K` to Coda. A separate object has no generator fallback,
+so its staged values must be [supported by Coda](../coda/README.md).
+
 Both batches use a four-byte little-endian length and the bytes of each
 record in order. The driver [copies the frames](../cli/separate.lyr)
 once from the [record store](native/records.lyr). After the interface
@@ -248,7 +256,7 @@ On filter refusal (`unsupported ...`, `limit ...`, or fuel error of any with exi
 falls back to the [S0 generator](../generate/README.md) (`through the generator`; other
 errors of the three stop with `The direct compiler failed in ...`; later Coda errors
 log `Coda failed in ...` and fall back). Both read `comptime` from the
-[same tree](../interpret/stages.md) (direct path supports `u64`); explicit `--memory` or
+[same tree](../interpret/stages.md) (direct path supports `u32` and `u64`); explicit `--memory` or
 `--stack` alone forces the generator. On Linux, [Coda passes](../generate/program.md#through-coda)
 also speed up generator binaries.
 
