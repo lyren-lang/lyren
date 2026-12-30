@@ -112,6 +112,7 @@ that holds it gets the code in place:
 | 64 | Load a word | Check the last byte, one load |
 | 65 | Write a word | Check the last byte, store at 12, copy to the destination, add 4 |
 | 67 | Load consecutive slots | One LDP for two Const and Call pairs |
+| 68, 69 | Store consecutive slots | One STP and, for 68, the last word at 12 |
 
 The first three take the constant in front of the call. No branch may lead to the
 call between them, and the offset of a slot has to be a multiple of four from 16
@@ -120,10 +121,15 @@ the pointer. Two loads in increasing order can use id 67 when the first
 offset is at most 252 and no branch enters at the second constant. The
 pair charges 72 records and needs five spare operand slots. The second
 load starts one word higher and reuses the first call's return slot.
+Two stores in decreasing order can use id 68 or 69 with the same
+conditions on the lower offset and entry to the second constant.
+They consume two inputs, need three spare slots and one free return
+slot, and charge 120 records. STP writes the second input popped
+to the lower address and the first to the higher address.
 
 A group charges all its records and needs as much room on both stacks as they do.
 It also leaves the lowest 16 bytes of the memory as they do, since a program can
-read them. The word at 12 is the only exception: id 66 leaves it out where a later
+read them. The word at 12 is the only exception: ids 66 and 69 omit it where a later
 store in the same segment replaces it before anything reads it.
 
 Id 65 can store the whole word at addresses from 16 on. Below 16 it copies
@@ -280,6 +286,8 @@ stdout and exit status separately.
 
 | Selector | Output | Exit | Probe |
 | --- | --- | --- | --- |
+| A | ABA | Store at 256 and 252 and read the last word at 12 |
+| B | BCB | Jump to the second store and preserve C at 256 |
 | D | XZ | 0 | Load offsets 252 and 256 after filling the register cache |
 | T | XY | 0 | Jump to the second offset, leaving Y in place of Z |
 | S | X | 0 | Backward Zero into the second half of the store |
