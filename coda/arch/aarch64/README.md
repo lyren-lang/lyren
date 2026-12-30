@@ -374,6 +374,23 @@ and each following store in order. Require a multiple of four through
 Use the same proof requirement on every access and keep additions with
 other readers. A store that faults must leave earlier stores visible.
 
+In a module without threads, [runs.lyr](runs.lyr) can mark the final
+word of a 16-byte group as in bounds. Keep the proof from
+[within.lyr](../../machine/within.lyr) on checked runs. For system faults,
+start with the exclusive bound `memory_bytes - offset - 3` on the base.
+For an addition by a literal, subtract it only if the bound stays positive.
+For a product by a positive literal, divide the largest allowed value by
+that literal. A constant mask can bound the remaining index. Stop after
+four definitions or at an unknown operation.
+
+The marker uses the low bit of a multiple-of-four displacement. Scalar
+stores divide by four as usual. [The emitter](access.lyr) replaces four
+adjacent stores with `dup.4s` and a store from `q29` only when all four
+instructions store the same word register at consecutive offsets from
+`x15`. This checks the full footprint even if another field in the run
+lies beyond it. See the [machine cases](../../../tests/compiler/coda/graph/modules/broadcast_stores.coda)
+and [timings](../../../.x/bench/passes.md#repeated-word-stores).
+
 ### Wide accesses and ranges
 
 A [run of byte, word or wide accesses](runs.lyr) can start at `x + m`. Keep

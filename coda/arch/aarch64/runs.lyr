@@ -5,7 +5,7 @@
 // access in the run. scales.lyr groups byte and word accesses.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, put)
+let env.s0.mem.(bytes, get, put)
 let env.package.graph.places
 
 let env.package.graph.cells
@@ -165,6 +165,53 @@ let {pub} plain : bytes -> u32 -> bool :=
       | forms.lowest _ -> true
       | _              -> false
     | _  -> false
+
+// Word offsets are multiples of four through 252. On the last word of
+// a possible vector, bit zero can carry an in-bounds proof to access.lyr.
+// Even the largest offset then fits with the two added by scales.lyr.
+// All stores in a run have the same proof byte. A one means within.lyr
+// already checked them. Leave the access width alone for threads.
+let {pub} word_offset : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b cell base n -> match n % 16 with
+    | 12 when get (b, places.threads) = 0 -> match cell with
+      | 290 -> n + 1
+      | 34  -> (
+        let end := 65536 * cells.load4 b places.memory;
+        match below b base (end - n - 3) 4 with
+          | true  -> n + 1
+          | false -> n
+      )
+      | _   -> n
+    | _                                   -> n
+
+// With system faults there is no within.lyr walk. Work backwards from
+// the exclusive bound on the base, through plain i32 operations only.
+// The limit is positive because may_run excludes empty and 4 GiB memories.
+let below : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b v limit left -> match constants.definition b v with
+    | 0               -> false
+    | _ when left = 0 -> false
+    | at -> match cells.load b at with
+      | 0 -> cells.load4 b (at + 2) < limit
+      | 1 -> bounded b at limit left 1
+      | 3 -> bounded b at limit left 3
+      | 8 -> bounded b at limit left 8
+      | _ -> false
+
+// For x * k < limit require x <= (limit - 1) / k before multiplying.
+// Likewise prove the sum without relying on wraparound.
+let bounded : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b at limit left op -> match literal b (at + 4) with
+    | false -> false
+    | true  -> (
+      let x := cells.load b (at + 2);
+      let k := constants.low b (cells.load b (at + 4));
+      match op with
+        | 8                -> k < limit
+        | 1 when k < limit -> below b x (limit - k) (left - 1)
+        | 3 when 0 < k     -> below b x ((limit - 1) / k + 1) (left - 1)
+        | _                -> false
+    )
 
 let literal : bytes -> u32 -> bool :=
   | b place -> cells.load b place |> constants.is_known b

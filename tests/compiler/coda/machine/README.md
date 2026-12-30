@@ -321,6 +321,15 @@ a second input with the same literal offset, and stores on both sides
 of the memory limit. Packing the first two bytes with a shifted operand
 makes the byte case enter the pass in [zeros.lyr](../../../../coda/arch/aarch64/zeros.lyr).
 
+[Broadcast stores](../graph/modules/broadcast_stores.coda) repeat the
+four distinct bytes of a word starting at address 1. `page` reaches the
+last byte with the second vector. `last` ends at displacement 252.
+`checked` uses a dominating guard in a counted module. In `gap` the
+second store can fault even when the last one fits. `unproved` and
+`overflow` must leave the byte at 65535 written before the trap.
+The [wrong lowerers](wrong_programs.txt) change the lane size, displace
+the vector, ignore a register or a hole, or assume an unchecked bound.
+
 [Wide runs](../graph/modules/wide_runs.coda) can start at a field.
 In `relative`, adding 24 to −24 wraps to address 0. Fields at 32 and
 272 then have displacements of 8 and 248. The same addition of 32 to

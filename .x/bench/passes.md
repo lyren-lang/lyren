@@ -364,3 +364,29 @@ after warmup for 14 pairs per placement. Across 112 pairs the median
 change was −8.09% for the straight body (8.46 to 7.78 ms) and −5.26%
 for the loop (8.21 to 7.80 ms). Both lost the reload at every placement.
 With 12 words the straight body already lost it before this change.
+
+## Repeated word stores
+
+Repeat the [dependent reload](#longer-store-runs) on the same M4 Max
+with the [AArch64 word run](../../coda/arch/aarch64/README.md) changed
+from `cf48a7c994`. Keep the optimized input fixed. Vary the number of
+payload words and use either the straight helper or its one-trip loop.
+Check the four output bytes on every run. The times include process
+startup. The last column gives the median of the 112 paired changes
+over eight placements.
+
+| Body | Words | Object bytes saved | Before (ms) | After (ms) | Paired |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Straight | 12 | 24 | 6.50 | 4.23 | −35.09% |
+| Straight | 16 | 32 | 7.83 | 4.73 | −39.96% |
+| Straight | 20 | 40 | 9.16 | 5.25 | −42.86% |
+| Loop | 12 | 0 | 6.58 | 6.54 | −0.91% |
+| Loop | 16 | 8 | 7.85 | 7.21 | −7.75% |
+| Loop | 20 | 16 | 9.16 | 7.89 | −13.82% |
+
+For the straight body with 16 words, the lowerer emits four broadcasts
+and four vector stores. Every placement saved time. In the loop the
+first twelve addresses are computed before entry. Their stores still
+use separate registers, and the twelve-word object stayed identical.
+The twelve benchmark programs and the components control also retained
+identical objects. The timing benefit here applies to repeated words.
