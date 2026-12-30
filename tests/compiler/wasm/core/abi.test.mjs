@@ -257,6 +257,10 @@ let {pub} wide : u32 -> u32 -> u32 / alloc, fail oom :=
     wide (n - 1) (acc + size "\${w}")
   )
 
+let {pub} huge : u32 -> u32 -> u32 / alloc, fail oom :=
+  | 0 acc -> acc
+  | n acc -> huge (n - 1) (acc + size "\${18446744073709551616}")
+
 let {pub} joined : u32 -> u32 -> u32 / alloc, fail oom :=
   | 0 acc -> acc
   | n acc -> (
@@ -274,7 +278,7 @@ let {pub} caught : u32 -> u32 / alloc :=
   assert.deepEqual(unpack(map.grow, e.grow(1000)), ['u32', 8893])
   assert.deepEqual(unpack(map.grow, e.grow(1000000)), ['oom'])
   assert.deepEqual(unpack(map.grow, e.grow(10)), ['u32', 71])
-  for (const [name, small] of [['flags', 14], ['wide', 36], ['joined', 18]]) {
+  for (const [name, small] of [['flags', 14], ['wide', 36], ['huge', 60], ['joined', 18]]) {
     assert.deepEqual(unpack(map[name], e[name](3, 0)), ['u32', small])
     assert.deepEqual(unpack(map[name], e[name](1000000, 0)), ['oom'])
   }
