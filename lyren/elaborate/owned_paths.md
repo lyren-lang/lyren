@@ -84,6 +84,13 @@ For a nominal error with a `bool` or `u32` representation, the
 active arm and keeps its word for printing. See
 [EFF.TASK.924–938](../.x/tests/effects/tasks/cleanup_errors.lyr).
 
+When a prefix before a direct transfer can suspend, the original
+binding still owns the nominal on cancellation. A failure resumes
+the generated attempt before matching its error arm. When a written
+defer takes the input, the caller must also cover cancellation before
+registration. [EFF.TASK.939–947](../.x/tests/effects/tasks/transfer_turns.lyr)
+check both sides of registration and transfer.
+
 An owner wrapped directly in a prelude `some`, `ok`, `err`, `inl` or `inr`
 gets `cleanup_holder` in [owned_inputs.lyr](owned_inputs.lyr), and a unary
 function returning a match over nominal owners plans its arms in

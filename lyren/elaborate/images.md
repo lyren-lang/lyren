@@ -81,3 +81,5 @@ generated match have strictly increasing starts, as checked by
 `cleanup_holder` marks an application of `fail`, `some`, `ok`, `err`, `inl`, `inr`
 or `future` around a nominal owner. The checker requires the head to
 resolve to the prelude without local or module shadowing.
+The `nominal_prefix` fact on a sequence retains the ordinary transfer
+checks and permits suspension while the caller still owns its input.
