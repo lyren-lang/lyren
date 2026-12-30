@@ -28,6 +28,7 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [paxos_progress.lyr](paxos_progress.lyr) | paxos_rules.lyr | Whatever happened before, a new round can choose a value if enough computers answer |
 | [proposals.lyr](proposals.lyr) | sets.lyr | The proposals of Gale and Shapley, by which n proposers and n receivers find pairs, and the rules that each step keeps. The next file shares this |
 | [stable.lyr](stable.lyr) | proposals.lyr | The proposals end after n * n steps at most with pairs that are stable: each receiver that a proposer wants more than its own keeps one that it likes no less (Gale and Shapley). So no two of them leave their pairs for each other. Clients and servers or tasks and machines can be such pairs, one for each |
+| [spanning.lyr](spanning.lyr) | sets.lyr | A lightest edge across a cut lies in a minimum spanning tree, also in one that holds the edges chosen so far if none of them crosses the cut (cut property). So the algorithms of Kruskal and Prim build a network of least cost, for cables, pipes or the links of a cluster |
 | [shares.lyr](shares.lyr) | sets.lyr | A word as the sum of what each of n threads has of it, and what a thread knows of a word. The locks and counts share this |
 | [runs.lyr](runs.lyr) | cases.lyr | Runs of threads that take their steps in any order. What the start has and each step keeps holds in all states |
 | [lock_rules.lyr](lock_rules.lyr) | shares.lyr | The steps of a [mutex or an `rw_lock`](../../../lyren/generate/counts.md#shared-mutexes) that native workers share, and what holds in every state. The next two files share this |
@@ -186,6 +187,15 @@ The checker must reject the claim on its last line.
   in which each such receiver likes its own more. The files do not show that each
   proposer gets its best receiver among all stable pairs. No counterpart in Mathlib was
   found. Isabelle has [one](https://www.isa-afp.org/entries/Gale_Shapley.html).
+- **Spanning trees.** In spanning.lyr an edge leads both ways, and two edges may join
+  the same vertices. A spanning tree links each vertex to 0 and has one edge less than
+  there are vertices. For a simple graph Mathlib shows that this makes a tree, in
+  `SimpleGraph.isTree_iff_connected_and_card`. A walk may come to a vertex twice, and
+  the proof looks for no path. It removes edges of the tree until the walk between the
+  ends of e needs the one by which it crosses the cut. The theorems start from a
+  minimum spanning tree and do not show that one exists. They prove the step of Kruskal
+  and Prim, but not that the algorithms stop or how fast they are. Prices are whole
+  numbers. No counterpart in Mathlib was found.
 - **Threads.** The files from shares.lyr to counts.lyr are about the steps of the native
   runtime, with one step for each access to a shared word. They take for granted that a
   step is indivisible, that all threads see the steps in one order and that a worker
