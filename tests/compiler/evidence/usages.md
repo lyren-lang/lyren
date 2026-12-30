@@ -321,6 +321,11 @@ parameters. Even identical spellings can refer to different inputs.
 An omitted mark is unrestricted usage. A visible difference or an
 uncertain binding keeps the two type previews.
 
+Use `@ q` on both inputs to `step` and keep `@ s` on the last input
+of the right type. The second usage parameter now occurs only there.
+The same diagnostic identifies it. Both sides must still refer to
+bound variables for the checker to show their positions.
+
 ### Nested function types
 
 Bytes 188–191 leave 3 records (common var + 2 bindings): `188–189` use outer input as next usage; `190–191` as next domain; odd bytes refer to a free var on the right (`K` on all four, equality on even only). Byte `192` repeats `188` with 2 records (`E39@94`).
