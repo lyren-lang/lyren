@@ -336,7 +336,9 @@ stands [main.lyr](main.lyr) for `next_coda` or [finish.lyr](finish.lyr) for `cod
     from the value in it, reads the value for a use or for a closure, moves arrays and
     cells out of a place, and
     [expressions.lyr](expressions.lyr) lowers expressions, sequences, `let` bindings,
-    tuples and calls. [known_callees.lyr](known_callees.lyr) has names for what can fail.
+    tuples and calls. [node_forms.source.lyr](node_forms.source.lyr) picks what lowers a
+    node by its form in `next_coda`, and
+    [node_forms.names.lyr](node_forms.names.lyr) knows only names in `coda_finish`. [known_callees.lyr](known_callees.lyr) has names for what can fail.
     [field_inputs.lyr](field_inputs.lyr) looks at a direct callee before writing
     the call. For an ordinary or layout record of up to 32 like scalars it tracks
     the fields read by a simple expression, including the arguments of a call.
@@ -382,6 +384,8 @@ stands [main.lyr](main.lyr) for `next_coda` or [finish.lyr](finish.lyr) for `cod
     [wire2_write.lyr](wire2_write.lyr) fills the gaps and writes the sections. A new
     operation of [builder.lyr](builder.lyr) needs a line in `wire2_code.lyr`, or in
     `wire2_lanes.lyr` if it is about vectors.
-44. [state.lyr](state.lyr) hands the tables of `next_coda` to `coda_finish`. A table that
+44. [closing.lyr](closing.lyr) adds the calls of closures and requests, the drops, the
+    entry of a program and the room for frames in `coda_finish`.
+45. [state.lyr](state.lyr) hands the tables of `next_coda` to `coda_finish`. A table that
     [output.lyr](output.lyr) or [builder.lyr](builder.lyr) gives a new place goes along
     without a change there.
