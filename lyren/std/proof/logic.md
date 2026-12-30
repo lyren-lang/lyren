@@ -35,6 +35,9 @@ The law `into_hide` computes on `hide a x` by returning `f x`. A function
 `a -> b` lifts by `map a b` to a function between the two truncations.
 [Trying to return an arbitrary natural](../../../tests/dependent/library/extract.lyr)
 fails at the path case because two naturals can differ.
+In a [tree with a hidden subtree](../../../tests/dependent/library/hidden_tree.lyr)
+the recursive field has type `(exists tree).carrier`. Reading back a closed witness
+computes by `refl`. For a variable witness the proof uses `(exists tree).unique`.
 
 [choice.lyr](choice.lyr) states `set_choice u v` for a family of sets at
 level `v` indexed by a set at level `u`. Given mere existence in each

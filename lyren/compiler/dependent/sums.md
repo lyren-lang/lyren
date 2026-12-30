@@ -260,10 +260,11 @@ let five : total.0 (node (cons (leaf 3, last))) = 5 := refl
   `code bad` is rejected (E58) for a `code a` with a payload `a -> nat`. The same holds
   for the variable f in `f (fix f)`, which has no constructors. Nested types can stand
   in each other, as in `list (option tree)`, in pairs and in the result of a function.
-- **Refused.** The rest are types that the translation below does not reach (E58): the
-  sum at other parameters or in an index, a type that mentions a constructor of the sum
-  or an input of its own constructor, one that a later input mentions and an older sum
-  [with paths](#sums-with-paths). A group has at most 64 nested types (E39).
+- **Refused (E58).** The sum in an index or at other parameters, a nested type that
+  mentions a constructor of the sum or an input of its own constructor, and a nested
+  input that a later input mentions. A group has at most 64 nested types (E39).
+- **[Paths](../../.x/tests/evidence/sums/nested_paths.lyr).** In an older sum each end
+  can be an input or an earlier point with unchanged arguments. Squares get E58.
 - **Older groups.** A `grove` with a `tree grove` can use a motive for the list inside
   the tree. The elaborator follows each stand-in back to its written type. If the
   same list occurs directly too, both use the methods of its first occurrence.
@@ -389,9 +390,8 @@ of a vector that is not empty.
 
 A sum and its constructors are records that conversion compares by identity.
 Both hold a closed type, whose first inputs are the parameters. `elim p`
-elaborates to a function over the methods, the indices and the element, so
-partial application works as for any other function. [The
-mutations](../../../tests/compiler/evidence/mutations.md)
+elaborates to a function over methods, indices and the element, so partial
+application works as usual. [Mutations](../../../tests/compiler/evidence/mutations.md)
 122 to 188 break each premise of the kernel's rules. The cases of
 [sums](../../.x/tests/evidence/sums/declared.lyr),
 [families](../../.x/tests/evidence/sums/families.lyr),

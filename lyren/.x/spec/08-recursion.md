@@ -90,9 +90,16 @@ r            : (∀ (t : tree a) -> p t, ∀ (xs : list (tree a)) -> q xs)
   uses share one motive and one set of methods, in the place of the first use.
   A dependent result comes back along the inverse laws of each translation.
   See the [examples with two and three layers](../tests/evidence/sums/layers.lyr).
+- An older sum can have [paths](12-kernel.md#sums-with-paths) in the sum itself.
+  Each end is an input or an earlier point of that sum with unchanged arguments.
+  An input that needs translation can occur as a whole end. The maps take a path
+  to the corresponding path, point by point. Their inverse laws on a path agree
+  at each end with the law for the input or the earlier point. In an induction,
+  use the hypothesis for an input and the method for an earlier point.
+  See [suspension and truncation](../tests/evidence/sums/nested_paths.lyr).
 - Refused with E58: the group in an index or at other parameters, a nested type that
   mentions a constructor of the group or an input of its own constructor, one that a later
-  input mentions, and an older sum with [paths](12-kernel.md#sums-with-paths).
+  input mentions, and other path constructors in the older sum, including squares.
 
 ## Inductive computation
 

@@ -310,16 +310,57 @@ let over_ends : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         (instance b ty key) (apply b value part) more;
       node b 12 0 key domain (bound_by b 12 claims body)
     )
+    | 36 -> between_inputs b value steps
     | _  -> (
       let start := substitution.subst b (starts b steps 0) value;
       let goal  := node b 36 0 ty start value;
       along b steps 0 goal (node b 36 0 0 start 0)
     )
 
+// At each point of a path show that going there and back gives the
+// point. Its boundaries must be the given proofs for the endpoints.
+// A clause that applies a proof to a dimension need not convert to
+// that proof, so induct on the proofs as well as their endpoints.
+let between_inputs : bytes -> u32 -> u32 -> u32 :=
+  | b value steps -> (
+    let ty    := type_at b (second b (head_of b value)) value;
+    let i     := fresh b;
+    let point := substitution.point b value (ends_of b ty) (atom b i 1);
+    let base  := substitution.subst b (starts b steps 0) point;
+    let start := node b 64 0 i 0 (node b 36 0 0 base 0);
+    match steps with
+      | 0 -> start
+      | _ -> (
+        let left  := boundary b steps (second b ty);
+        let right := boundary b steps (third  b ty);
+        let side  := node b 36 0 (first b ty) base point;
+        let goal  := node b 36 0 (node b 64 0 i 0 side) left right;
+        along b steps 0 goal start
+      )
+  )
+
+// In this fresh list of steps a path at an endpoint gets a key of
+// its own. A point with no translated inputs comes back by refl.
+let boundary : bytes -> u32 -> u32 -> u32 :=
+  | b steps value -> match steps with
+    | 0 -> node b 36 0 0 value 0
+    | _ when first b steps = value -> (
+      let last := third b (second b steps);
+      match third b last with
+        | 0   -> (
+          let key := fresh b;
+          let _   := store32 b (last + 16) key;
+          key
+        )
+        | key -> key
+    )
+    | _                            -> boundary b (third b steps) value
+
 // An input with a variable for each nested value in it, and the steps (14) from the
 // values that come back to these: the variable, what it stands for and the next step.
-// That has the type, the value that comes back and a link (14) to the value itself and
-// the path. A function is one value, whose path has a point for each input.
+// The second field holds the type, the value that comes back and a link (14) to the
+// value itself, the inverse path and its optional key from boundary. A function is
+// one value, whose path has a point for each input.
 let {super} opened : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b task declared ty x steps -> match holds b declared with
     | false -> (x, steps)
@@ -380,12 +421,18 @@ let {super} along : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let moved  := match nested.mentions b key family with
         | false -> value
         | true  -> (
-          let path   := node b 36 0 (first b step) start key;
-          let inner  := node b 12 0 (fresh b) path family;
+          let path := node b 36 0 (first b step) start key;
+          let h    := match third b last with
+            | 0   -> fresh b
+            | law -> law;
+          let inner  := node b 12 0 h path family;
           let motive := node b 12 0 key (first b step) inner;
           substitution.eliminate b motive value (second b last)
         );
-      along b rest (node b 25 0 key (first b last) done) ty moved
+      let next := match third b last with
+        | 0   -> done
+        | law -> node b 25 0 law (second b last) done;
+      along b rest (node b 25 0 key (first b last) next) ty moved
     )
 
 // An environment that has the values that come back for the variables of the steps.
@@ -394,7 +441,10 @@ let {super} starts : bytes -> u32 -> u32 -> u32 :=
     | 0 -> env
     | _ -> (
       let start := second b (second b steps);
-      starts b (third b steps) (node b 25 0 (first b steps) start env)
+      let next  := match third b (third b (second b steps)) with
+        | 0   -> env
+        | law -> node b 25 0 law (node b 36 0 0 start 0) env;
+      starts b (third b steps) (node b 25 0 (first b steps) start next)
     )
 
 // The constructor at the same place of the other sum of a record.
@@ -408,26 +458,8 @@ let {super} twin_of : bytes -> u32 -> u32 -> u32 -> u32 :=
     matching b other item
   )
 
-// Constructors correspond by their place within a single sum, even
-// when a group interleaves the constructors of several sums.
 let {super} matching : bytes -> u32 -> u32 -> u32 :=
-  | b other item -> (
-    let place := place_of b (second b (first b item)) item 0;
-    constructor_at b (second b other) other place
-  )
-
-let place_of : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b other item n -> match true with
-    | _ when other = item                 -> n
-    | _ when first b other = first b item -> place_of b (third b other) item (n + 1)
-    | _                                   -> place_of b (third b other) item n
-
-let constructor_at : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b item former n -> match true with
-    | _ when item = 0 -> 0
-    | _ when 0 < former - first b item -> constructor_at b (third b item) former n
-    | _ when n = 0 -> item
-    | _            -> constructor_at b (third b item) former (n - 1)
+  | b other item -> nested.corresponding b (second b other) other item
 
 // A constructor with a nested value in its inputs becomes a function that takes them as
 // they were written. The mark on its value says that a call of it is one of a
