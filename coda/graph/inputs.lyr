@@ -51,8 +51,11 @@ let {pub} function : bytes -> u32 -> u32 -> u32 :=
     | 1 -> 0
     | _ -> (
       let _     := cells.clear b places.notes (arguments values);
+      let count := code.blocks b (stand.start_of b) |> cells.load b;
+      let _     := cells.clear b stand.numbers (arrivals count);
       let top   := gather b reached 0 bottom;
-      let found := work b top bottom;
+      let kept  := flags b reached 0 0;
+      let found := work b top bottom + kept;
       let _     := paired.forget_uses b values;
       halves b reached values 0 found |> floats b reached values 0
     )
@@ -88,7 +91,9 @@ let edges : bytes -> u32 -> u32 -> u32 :=
     | 0 -> 0
     | _ -> (
       let (following, rest) := code.next_edge b way left;
-      let v := cells.load b way |> flow.first_value b;
+      let n := cells.load b way;
+      let _ := cells.load b (arrivals n) + 1 |> cells.store b (arrivals n);
+      let v := flow.first_value b n;
       let _ := give b (way + 4) (code.after_edge b way) v;
       edges b following rest
     )
@@ -117,6 +122,72 @@ let listen : bytes -> u32 -> u32 -> u32 :=
     let _ := cells.load b (users x) |> cells.store b (row i + 2);
     cells.store b (users x) i
   )
+
+// Block numbers are free until rewrite. Count edges, including parallel arms.
+let arrivals : u32 -> u32 :=
+  | n -> stand.numbers + 2 * n
+
+// A loop can give its flag back unchanged on the nonzero arm. Check before
+// work shortens the argument lists. Self edges omitted by give preserve a bit.
+let flags : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k found -> match k with
+    | _ when k = reached -> found
+    | _ -> (
+      let at   := flow.nth b reached k |> flow.ending b;
+      let more := match code.operation b at with
+        | 24 when cells.load b (at + 4) = 1 -> flag b at
+        | _                                 -> 0;
+      flags b reached (k + 1) (found + more)
+    )
+
+let flag : bytes -> u32 -> u32 :=
+  | b at -> match cells.load4 b (at + 6) with
+    | 0 -> (
+      let n    := code.after_edge b (at + 10) |> cells.load b;
+      let last := flow.ending b n;
+      match n with
+        | 0 -> 0
+        | _ when 1 < cells.load b (arrivals n) -> 0
+        | _ when code.operation b last = 23    ->
+          carry b (cells.load b (at + 2)) (last + 2)
+        | _                                    -> 0
+    )
+    | _ -> 0
+
+let carry : bytes -> u32 -> u32 -> u32 :=
+  | b v edge -> (
+    let h  := cells.load b edge;
+    let k  := v - flow.first_value b h;
+    let at := edge + 4 + 2 * k;
+    match h with
+      | 0 -> 0
+      | _ when k < cells.load b (edge + 2) -> keep_one b v at (cells.load b at)
+      | _                                  -> 0
+  )
+
+let keep_one : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v at x -> match stand.is_i32_literal b x with
+    | false -> 0
+    | true  -> match stand.word_of b x with
+      | 1 when bits b (cells.load b (arguments v)) 16 -> (
+        let _ := stand.settle b at;
+        1
+      )
+      | _                                             -> 0
+
+// Bound repeated walks when many switches test the same input.
+let bits : bytes -> u32 -> u32 -> bool :=
+  | b i left -> match i with
+    | 0               -> true
+    | _ when left = 0 -> false
+    | _ -> (
+      let x := cells.load b (stand.start_of b + 2 * i);
+      match stand.is_i32_literal b x with
+        | false -> false
+        | true  -> match stand.word_of b x < 2 with
+          | true  -> bits b (cells.load b (row i)) (left - 1)
+          | false -> false
+    )
 
 // Decide a whole round before changing any input. If v gets w and w gets
 // a literal in a later round, v must still use w, not emit a second literal.
