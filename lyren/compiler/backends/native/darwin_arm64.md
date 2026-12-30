@@ -167,7 +167,9 @@ Arithmetic folds two constants, except for division and
 remainder by zero. A constant divisor of 2^n gives an unsigned shift
 or a low-bit mask. Division by one keeps the input and remainder by
 one gives zero. A factor of 2^n on either side of Mul gives a 32-bit
-left shift. The result replaces the lower operand. Multiplying by one
+left shift. For 2^n + 1 with n from 1 through 31, ADD reads the same
+word twice, shifting its second input left by n. Both forms replace
+the lower operand and wrap at 32 bits. Multiplying by one
 therefore needs at most a register move. The segment still charges every
 original record. Other operations use a 12-bit immediate where possible
 and registers otherwise. For Add and Sub, a right operand from
@@ -231,7 +233,7 @@ path and echo just the first. Empty input traps when Store receives EOF.
 | V, W | Reject a partial record or 65,537 records |
 | X | Divide and take remainders of an input byte and EOF by constant divisors |
 | Y | Take a remainder of two input bytes and reject a zero divisor |
-| Z | Eight bytes of 01 for products of EOF by 0, 1, 2, 3, 65536 and 2^31, including swapped operands |
+| Z | Twelve bytes of 01 for EOF times 0, 1, 2, 3, 5, 7, 65536, 2^31 and 2^31 + 1, including swapped operands |
 | a | A zero byte gives A and a nonzero byte gives B after Dup |
 | b | A zero byte jumps to an empty Zero and traps. A nonzero byte exits 0 |
 | c | Read A and write GFEDC, two zero bytes and BA across three flushes |
