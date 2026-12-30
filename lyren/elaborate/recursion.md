@@ -4,6 +4,13 @@
 
 The group filter runs after name resolution and before type checking: it checks [binding scopes](README.md#binding-scopes), identifies strongly connected recursive groups, verifies strict positivity of types, and checks termination or stream productivity of functions. Only accepted units proceed to the checker.
 
+When checking an export, [the filter](recursion.lyr) follows names to their
+terminal expression within the declaration count. It shares the shape of
+that expression across exports and checks visibility for each export.
+A [typed constant](../../tests/compiler/inference/cases/long_values.lyr)
+can use private values in its body. A [public alias](../../tests/compiler/inference/cases/long_refinement.lyr)
+still exposes the private refinement it names.
+
 ## Pipeline and requests
 
 [groups.files](groups.files) joins the shared foundation (`lyren/syntax/arena.lyr`, `tree.lyr`, `words.lyr`, `print.lyr`, `arena.lyr`, `allowance.lyr`, `nodes.lyr`, `spellings.lyr`, `scope.lyr`, `declaring.lyr`, `report.lyr`), the passes below, [recursion.lyr](recursion.lyr), and [grouping.lyr](grouping.lyr) (replaced by [occurrences.lyr](../lsp/occurrences.lyr) in the editor to record `note_use`/`note_binder`/`note_label`). Joined size: 254,000 bytes and 49,900 tokens (of the wide compiler's 425,982).
