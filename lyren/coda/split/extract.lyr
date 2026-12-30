@@ -84,16 +84,7 @@ let ex_scan_headers : bytes -> bytes -> u32 -> u32 -> u32 :=
         | true  -> (
           let s := node_start b decl;
           let e := node_end   b decl;
-          let n := e - s;
-          let _ := match n < 4094 with
-            | false -> 0
-            | true  -> (
-              let _ := sp_copy w ex_close_buf b (syntax_source_base + s) n;
-              let _ := put (w, ex_close_buf + n, 10);
-              let _ := store_word w ex_close_len (n + 1);
-              ex_parse_mod_path w ex_close_buf n
-            );
-          0
+          ex_keep_module b w (syntax_source_base + s) (e - s)
         );
       // Expanded declarations can share a source span.
       let end  := node_end b decl;
@@ -117,71 +108,33 @@ let ex_is_env_module : bytes -> u32 -> bool :=
     | true  -> sp_eq_lit b (syntax_source_base + node_start b node)
       (node_end b node - node_start b node) "env.module"
 
+let ex_keep_module : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b w start len -> match len < 4094 with
+    | false -> 0
+    | true  -> (
+      let _ := sp_copy w ex_close_buf b start len;
+      let _ := put (w, ex_close_buf + len, 10);
+      let _ := store_word w ex_close_len (len + 1);
+      ex_parse_mod_path w ex_close_buf len
+    )
+
 let ex_scan_gap : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b w i stop -> match i < stop with
     | false -> 0
     | true  -> (
-      match true with
-        | _ when sp_starts_lit b (syntax_source_base + i) (stop - i) "let env.core" -> (
-          let stmt_end := ex_balanced_end b i stop 0;
-          let len      := stmt_end - i;
-          let to       := ex_alloc_text w (len + 1);
-          let _        := sp_copy w (ex_text_buf + to) b (syntax_source_base + i) len;
-          let _        := put (w, ex_text_buf + to + len, 10);
-          let _        := ex_push_imp w 0 0 0 0 to (len + 1);
-          ex_scan_gap b w (ex_after_nl b stmt_end stop) stop
+      let start := syntax_source_base + i;
+      let (kind, end) := ex_gap_header b start (syntax_source_base + stop);
+      let len := end - start;
+      let _   := match kind with
+        | 1 -> (
+          let to := ex_alloc_text w (len + 1);
+          let _  := sp_copy w (ex_text_buf + to) b start len;
+          let _  := put (w, ex_text_buf + to + len, 10);
+          ex_push_imp w 0 0 0 0 to (len + 1)
         )
-        | _ when sp_starts_lit b (syntax_source_base + i) (stop - i)
-            "let env.module " -> (
-          let end := ex_line_end b i stop;
-          let len := end - i;
-          let _   := match len < 4094 with
-            | false -> 0
-            | true  -> (
-              let _ := sp_copy w ex_close_buf b (syntax_source_base + i) len;
-              let _ := put (w, ex_close_buf + len, 10);
-              let _ := store_word w ex_close_len (len + 1);
-              ex_parse_mod_path w ex_close_buf len
-            );
-          ex_scan_gap b w (ex_after_nl b end stop) stop
-        )
-        | _ -> ex_scan_gap b w (ex_after_nl b (ex_line_end b i stop) stop) stop
-    )
-
-let ex_line_end : bytes -> u32 -> u32 -> u32 :=
-  | b i stop -> match i < stop with
-    | false -> i
-    | true  -> match ex_newline (source_byte b i) with
-      | true  -> i
-      | false -> ex_line_end b (i + 1) stop
-
-let ex_newline : u32 -> bool :=
-  | c -> match c with
-    | 10 -> true
-    | 13 -> true
-    | _  -> false
-
-let ex_after_nl : bytes -> u32 -> u32 -> u32 :=
-  | b i stop -> match i < stop with
-    | false -> i
-    | true  -> match ex_newline (source_byte b i) with
-      | true  -> i + 1
-      | false -> i
-
-let ex_balanced_end : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b i stop depth -> match i < stop with
-    | false -> i
-    | true  -> (
-      let c := source_byte b i;
-      match true with
-        | _ when c = 40 -> ex_balanced_end b (i + 1) stop (depth + 1)
-        | _ when c = 41 -> match 0 < depth with
-          | true  -> ex_balanced_end b (i + 1) stop (depth - 1)
-          | false -> ex_balanced_end b (i + 1) stop 0
-        | _ when ex_newline c -> match depth = 0 with
-          | true  -> i
-          | false -> ex_balanced_end b (i + 1) stop depth
-        | _                   -> ex_balanced_end b (i + 1) stop depth
+        | 2 -> ex_keep_module b w start len
+        | _ -> 0;
+      ex_scan_gap b w (i + len + 1) stop
     )
 
 let ex_walk_decls : bytes -> bytes -> u32 -> bool -> u32 -> u32 :=
