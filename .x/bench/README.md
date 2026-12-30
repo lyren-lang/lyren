@@ -3,6 +3,9 @@
 [Cross-module imports](imports/README.md) compares local optimization, importing
 small functions and optimizing the whole linked program on Apple silicon.
 
+The [independent reader](replay/README.md) checks a fragment of
+`lyren export 1` and measures what survives normalization.
+
 The [translation experiment](finite.md) compares dependent
 definitions with evaluation at every finite input and on a sample of
 natural numbers before checking a law.
