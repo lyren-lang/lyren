@@ -51,7 +51,10 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [adjoints.lyr](adjoints.lyr) | categories.lyr | What functors, left adjoints and monads are. A functor with a left adjoint gives a monad. The monad and list proofs share this |
 | [monads.lyr](monads.lyr) | adjoints.lyr | Each monad comes from a functor with a left adjoint, the one from its programs (Kleisli). So currying gives the monad of programs with a state, whose laws need no proof of their own |
 | [sequence.lyr](sequence.lyr) | none | The list shared by lists and trees at every universe level |
-| [lists.lyr](lists.lyr) | adjoints.lyr, sequence.lyr | Lists are the free monoid, so a sum or another such function gives the same result for each way to cut the list into parts (map-reduce). Each function that a loop from the right and a loop from the left can compute works on parts too (third homomorphism theorem) |
+| [list_sets.lyr](list_sets.lyr) | categories.lyr, sequence.lyr | Lists of a set are a set. The next files share this |
+| [lists.lyr](lists.lyr) | adjoints.lyr, list_sets.lyr | Lists are the free monoid, so a sum or another such function gives the same result for each way to cut the list into parts (map-reduce). Each function that a loop from the right and a loop from the left can compute works on parts too (third homomorphism theorem) |
+| [algebras.lyr](algebras.lyr) | adjoints.lyr | The map of an initial algebra of a functor is an isomorphism (Lambek), and an arrow that keeps the maps of two algebras takes the fold of the initial one to the other fold (fusion). So an inductive type is the same as one step of it |
+| [folds.lyr](folds.lyr) | algebras.lyr, list_sets.lyr | Lists are the initial algebra of one step, which is the end or an element and the rest. So foldr is the only function with its two equations (Hutton), a function that turns each step of one foldr into a step of another passes through it, and a map and then a fold are one loop (deforestation) |
 | [excluded_middle.lyr](excluded_middle.lyr) | propositions.lyr | Proof by contradiction, with excluded middle as an input |
 | [bernstein.lyr](bernstein.lyr) | excluded_middle.lyr | With that input, two sets with a one-to-one function to each other have one that also reaches each element (Schröder and Bernstein) |
 | [small.lyr](small.lyr) | excluded_middle.lyr | With that input, each proposition of `type 1` has an equivalent one in `type 0` |
@@ -61,7 +64,7 @@ checker and are no translations. A comment gives the name in Lean where there is
 The proofs import their dependencies as [modules](../../../lyren/compiler/dependent/modules.md).
 The table shows the main dependencies. Each file lists the names it uses.
 Check any one directly from the repository root. For example, checking lists
-also checks propositions, categories, adjunctions and the shared list.
+also checks propositions, categories, adjunctions, the shared list and its sets.
 The tree proof imports the same list for its nested induction and proves
 composition at three independent levels. In `lifted`, leaves start as
 natural numbers, then carry propositions and finally equations of types.
@@ -189,6 +192,12 @@ The checker must reject the claim on its last line.
   functor are explicit. If each use has to find them, the checker compares whole
   categories. A lemma about a left adjoint then takes 19,000 records for this alone, and
   2,000 with written levels.
+- **Algebras.** In algebras.lyr an initial algebra has exactly one arrow that keeps the
+  maps to each algebra, where Mathlib asks for an initial object in the category of
+  algebras. The functor `endo` has its laws in a sum, as a category has. A type that
+  names a functor of adjoints.lyr unfolds its laws each time, and with such functors
+  the file took a third more steps. folds.lyr works in sets, where two functions are
+  equal if a path joins their values at each input.
 - **Parallel loops.** The third homomorphism theorem in lists.lyr takes one more input:
   a function that gives some list for each result, so that the loop has this result for
   the list again. Classical logic with choice always has one. The operation that joins
