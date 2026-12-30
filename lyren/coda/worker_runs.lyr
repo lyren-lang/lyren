@@ -5,13 +5,15 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
-// The words of the list: the first task, the last link, the number of tasks and the
-// number of turns since a new one began.
+// The words of the list: the first task, the last link, the number of tasks, the number of
+// turns since a new one began, and how many turns are left in this round.
 let list_last  := 4
 
 let list_count := 8
 
 let list_turns := 12
+
+let list_round := 16
 
 // How a worker goes on with a task: it begins, has stopped, or is cancelled.
 let go_begin  := 0
@@ -68,7 +70,7 @@ let workers_emit_run : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
 // others, give a turn to the first task of the list. Without any, sleep for an offer.
 let workers_walk : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e f k rec around -> (
-    let list   := fr_alloc_slot e f 16 4 0;
+    let list   := fr_alloc_slot e f 20 4 0;
     let _      := work_no_list e f list 0;
     let _      := emit_more e f order_release (heap_addr_at e f rec work_here 0) 1 0;
     let loop   := ir_new_i32_block e f 1;
@@ -97,7 +99,7 @@ let workers_walk : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 
 let work_no_list : bytes -> bytes -> u32 -> u32 -> u32 :=
   | e f list at -> match at with
-    | 16 -> 0
+    | 20 -> 0
     | _  -> (
       let _ := emit_store32 e f (heap_addr_at e f list at 0) (emit_const32 e f 0 0) 0;
       work_no_list e f list (at + 4)
@@ -149,6 +151,7 @@ let workers_own :
     let slot  := emit_load32 e f list 0;
     let _     := host_when e f slot some none;
     let _     := ir_enter_block f some;
+    let _     := workers_pace e f list last (offers, seen) loop;
     let next  := emit_load32 e f (scope_front e f slot scope_ready 0) 0;
     let _     := emit_store32 e f list next 0;
     let _     := work_add e f (heap_addr_at e f list list_count 0) 4294967295;
@@ -165,6 +168,29 @@ let workers_own :
     let _   := ir_enter_block f end;
     ir_end_return f (ir_vlist_start f) 0
   )
+
+// In a program that waits for the host, a worker has rounds as main does. In each one every
+// task of its list has a turn.
+let workers_pace :
+  bytes -> bytes -> u32 -> u32 -> (u32, u32) -> u32 -> u32 :=
+  | e f list last offer loop -> match load_word f st_clock_off with
+    | 0 -> 0
+    | _ -> (
+      let fresh := ir_new_block e f 0 0 0;
+      let over  := ir_new_block e f 0 0 0;
+      let goes  := ir_new_block e f 0 0 0;
+      let left  := heap_addr_at e f list list_round 0;
+      let _     := host_when e f (emit_load32 e f left 0) goes fresh;
+      let _     := ir_enter_block f fresh;
+      let count := emit_load32 e f (heap_addr_at e f list list_count 0) 0;
+      let _     := emit_store32 e f left count 0;
+      let _     := clock_turns e f offer over;
+      let _     := ir_end_jump f goes 0 0;
+      let _     := ir_enter_block f over;
+      let _     := ir_end_jump f loop (ir_vlist_push e f last 0) 1;
+      let _     := ir_enter_block f goes;
+      work_add e f left 4294967295
+    )
 
 // Give the task a turn, and put it behind the others if it stops.
 let workers_turn :

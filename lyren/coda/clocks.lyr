@@ -15,6 +15,9 @@ let clock_now_at  := 4120
 
 let clock_span_at := 4128
 
+// How long a round sleeps while a worker has a task, in nanoseconds.
+let clock_span_soon := 1000000
+
 let clock_find : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e f index -> match true with
     | _ when opposite (is_native f)                 -> 0
@@ -43,7 +46,13 @@ let clock_moved : bytes -> bytes -> u32 -> u32 :=
     | _ -> clock_note e f clock_wake_at (emit_const64 e f 0 0 at) at
 
 let clock_note : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e f place value at -> emit_store64 e f (emit_const32 e f place at) value at
+  | e f place value at -> emit_store64 e f (clock_place e f place at) value at
+
+// Each thread of a program with workers has these words in its header.
+let clock_place : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f place at -> match has_workers f with
+    | false -> emit_const32 e f place at
+    | true  -> emit_header e f (work_clock + place - clock_wake_at) at
 
 // Wait for a span in nanoseconds. With no other task the program sleeps at once.
 let clock_pass : bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -81,7 +90,31 @@ let clock_lower : bytes -> bytes -> u32 -> u32 -> u32 :=
   )
 
 let clock_word : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | e f place at -> emit_load64 e f (emit_const32 e f place at) at
+  | e f place at -> emit_load64 e f (clock_place e f place at) at
+
+// Begin a round of a worker. If no task of the last one can go on, sleep until the first of
+// their times, but only for a while, and look for new tasks and the end of the scope.
+let clock_turns : bytes -> bytes -> (u32, u32) -> u32 -> u32 :=
+  | e f (offers, seen) over -> (
+    let wait := ir_new_block e f 0 0 0;
+    let goes := ir_new_block e f 0 0 0;
+    let wake := clock_word e f clock_wake_at 0;
+    let _    := clock_note e f clock_wake_at (work_ever e f) 0;
+    let now  := clock_read e f 0;
+    let _    := clock_note e f clock_now_at now 0;
+    let _    := host_when e f (emit_binary e f op_lt_u now wake 0) wait goes;
+    let _    := ir_enter_block f wait;
+    let soon := emit_const64 e f clock_span_soon 0 0;
+    let rest := emit_binary e f op_sub  wake now  0;
+    let less := emit_binary e f op_lt_u rest soon 0;
+    let mask := emit_binary e f op_sub (emit_const64 e f 0 0 0)
+      (emit_unary e f op_extend_u less 0) 0;
+    let cut := emit_binary e f op_and (emit_binary e f op_sub soon rest 0) mask 0;
+    let _   := emit_wait e f offers seen (emit_binary e f op_sub soon cut 0) 0;
+    let _   := clock_note e f clock_now_at (clock_read e f 0) 0;
+    let _   := ir_end_jump f over 0 0;
+    ir_enter_block f goes
+  )
 
 // End a round of main and begin the next one.
 let clock_round : bytes -> bytes -> u32 -> u32 :=
@@ -95,6 +128,14 @@ let clock_round : bytes -> bytes -> u32 -> u32 :=
         | 0 -> clock_sleep e f wake at
         | _ -> net_round e f wake at
     )
+
+// Begin another round soon, since a worker has a task of this one and may report.
+let clock_soon : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> (
+    let now  := clock_word e f clock_now_at at;
+    let span := emit_const64 e f clock_span_soon 0 at;
+    clock_lower e f (emit_binary e f op_add now span at) at
+  )
 
 // Sleep until a time, read with a sign, and leave the last reading in its word.
 let clock_sleep : bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -133,7 +174,7 @@ let clock_system : bytes -> bytes -> u32 -> u32 :=
       | true  -> 6
       | false -> 1;
     let vl      := ir_vlist_push e f (emit_const32 e f clock at) at;
-    let _       := ir_vlist_push e f (emit_const32 e f clock_span_at at) at;
+    let _       := ir_vlist_push e f (clock_place e f clock_span_at at) at;
     let _       := ir_vlist_push e f (emit_const32 e f 16 at) at;
     let _       := emit_rt_call_n e f native_clock vl 3 1 at;
     let seconds := clock_word e f clock_span_at at;
@@ -169,7 +210,7 @@ let clock_spanned : bytes -> bytes -> u32 -> u32 -> u32 :=
     let rest   := emit_binary e f op_rem_u span second at;
     let _      := clock_note e f clock_span_at long at;
     let _      := clock_note e f (clock_span_at + 8) rest at;
-    emit_const32 e f clock_span_at at
+    clock_place e f clock_span_at at
   )
 
 // Rounded up, and 10 days at most.
