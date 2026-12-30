@@ -125,8 +125,12 @@ header. Otherwise the parser sees the complete cut before checking.
 The [separate compilation test](tests/separate_compile.lyr) places
 large interface-only modules on either side of a mutually recursive pair.
 
-For up to eight module rows at a time, the driver sends the interface
-batch once to [the splitter](../coda/split/batch.lyr). Request `B`
+The driver groups eight module rows at a time for
+[the splitter](../coda/split/batch.lyr). When all eight have no import
+paths and need no package header, their prefixes must be empty. The
+driver shares the same interface batch with the next group, repeating
+until at most one group can have nonempty prefixes. If that longer
+request fails, the driver retries the first group alone. Request `B`
 starts with the module count, the framed package header and the framed
 interfaces. Each non-standard target supplies its index, framed closing
 header and framed source. Interface flag 16 says that every import path

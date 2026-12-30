@@ -290,9 +290,8 @@ let sep_check_one :
     (lti, marked)
   )
 
-// The first non-standard module of each group asks for up to eight
-// prefixes. A failed batch is advisory. Repeat those cuts one at a time
-// in source order so that an earlier type error still wins.
+// A failed batch is advisory. Repeat cuts in source order so that an
+// earlier type error still wins.
 let sep_cut : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | mods mcnt pkg_hdr ifaces_blob m source close -> (
     let at := m * sep_stride + 24;
@@ -313,31 +312,56 @@ let sep_cut : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
 
 let sep_prefixes : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | mods mcnt pkg_hdr ifaces_blob m -> (
-    let stop := m + chunk (8, mcnt - m);
+    let first := m + chunk (8, mcnt - m);
+    let stop  := sep_group_end mods m mcnt (length_only pkg_hdr) first;
+    sep_request mods mcnt pkg_hdr ifaces_blob m first stop
+  )
+
+// A group of eight leaves adds only empty frames. Share the interface
+// table with the next group too. Stop at the end of the first group
+// that could need a prefix, even a package header for an open module.
+let sep_group_end : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | mods m mcnt pkg stop -> match true with
+    | _ when stop = mcnt -> stop
+    | _ when m = stop    ->
+      sep_group_end mods m mcnt pkg (stop + chunk (8, mcnt - stop))
+    | _ when load_word mods (m * sep_stride + 16) / 16 % 2 = 0 -> stop
+    | _ when 0 < pkg -> match length_only (load_word mods (m * sep_stride + 8)) with
+      | 0 -> stop
+      | _ -> sep_group_end mods (m + 1) mcnt pkg stop
+    | _              -> sep_group_end mods (m + 1) mcnt pkg stop
+
+let sep_request : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | mods mcnt pkg_hdr ifaces_blob m first stop -> (
     let mark := sep_u32 mcnt;
-    let rows := sep_targets mods m stop mark;
+    let rows := sep_targets mods m stop first mark;
     let req  := [mark, sep_u32 (length pkg_hdr), pkg_hdr, ifaces_blob, ..rows];
     let err  := scratch_file 0;
     let run  := start_tool_onto "next_split" "B" req err;
     let _    := io_result (host_close err);
     match end_of (finish_tool run) with
       | finished out -> sep_frames mods m stop (out + 4) (out + 4 + length_only out)
-      | stopped _    -> 0
+      | stopped _    -> match first < stop with
+        | true  -> sep_request mods mcnt pkg_hdr ifaces_blob m first first
+        | false -> 0
   )
 
-// Mark each selected row for a single cut until a complete reply arrives.
+// Only mark the first group for single cuts. If a longer batch fails,
+// retry that group and leave the untouched rows for the next batch.
 // The high bit is never part of a record address. A failed group will
 // not restart the same batch for every remaining target.
-let sep_targets : bytes -> u32 -> u32 -> u32 -> [u32] :=
-  | mods m stop mark -> match m with
+let sep_targets : bytes -> u32 -> u32 -> u32 -> u32 -> [u32] :=
+  | mods m stop first mark -> match m with
     | _ when m = stop -> [mark]
     | _ -> (
       let at   := m * sep_stride;
-      let rest := sep_targets mods (m + 1) stop mark;
+      let rest := sep_targets mods (m + 1) stop first mark;
       match load_word mods (at + 16) / 2 % 2 with
         | 1 -> rest
         | _ -> (
-          let _ := store_word mods (at + 24) 2147483648;
+          let _ := match m < first with
+            | true  -> store_word mods (at + 24) 2147483648
+            | false -> 0;
           // Bit 4 means no import paths, bit 5 a complete name index.
           let src := match load_word mods (at + 16) / 16 % 4 with
             | 0 -> load_word mods (at + 4)
