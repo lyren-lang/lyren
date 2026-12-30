@@ -115,6 +115,10 @@ width change or an intervening instruction.
 A single-use negative power product in the same block can also reverse
 the [register add or subtract](scales.lyr) consuming it. Subtraction
 requires the product on the right. Both operations need the same width.
+Classify the multiplier at that width. After [zeros.lyr](zeros.lyr)
+removes a zero extension, an i32 literal such as `-2` in an i64 product
+means `4294967294`. See the
+[extended products](../../../tests/compiler/coda/graph/modules/shift_products.coda).
 
 ## Floats and vectors
 
