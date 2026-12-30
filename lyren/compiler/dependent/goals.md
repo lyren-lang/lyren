@@ -106,8 +106,10 @@ On the last `x` the answer holds the error in `a` and the context in `b`:
   name, so an unknown name elsewhere is not the error of the unit.
 - A unit past the source limit is not checked at all (E39). One that fills the
   arena is checked up to the declaration that does (E39).
-- The reporter is also a WebAssembly module, which has one MiB of memory. So its arena
-  holds 44,557 records, and a large unit that `lyr check` accepts can fill it.
+- The reporter has the arena and the memory of `lyr check`, so a unit that fits there
+  fits here. The tables of that arena also save much repeated work.
+- The WebAssembly module of the [editor](../../goals/README.md#safety-with-untrusted-source)
+  has no fuel. Its host ends a check that takes too long.
 - Every check runs before the first byte of output. A trap, such as the
   checker's fuel, leaves no partial reply.
 

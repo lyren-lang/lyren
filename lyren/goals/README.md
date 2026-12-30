@@ -87,8 +87,8 @@ workspace code or tools.
   and virtual workspaces.
 - **Bounded work.** Source over 65,535 bytes is refused before a worker
   starts. The module must import only `env.read` and `env.write` and
-  export `main`. Its memory is fixed at 1 MiB plus two stacks, and the
-  checker carries its own five-billion-step fuel. Skipping declarations
+  export `main`. Its memory is fixed at 13 MiB. It counts no steps, so only
+  the deadline below ends a check that takes too long. Skipping declarations
   checks again at most eight times and reads at most 98,304 bytes across
   all checks, and nothing is written before the last one. The worker's old
   generation heap is capped at 64 MiB and its reply at 262,144 bytes. A
@@ -110,30 +110,22 @@ and adds no command or setting under `lyren.`.
 
 ## Build the extension
 
-On Linux x86-64 run these commands from the repository root. Stop at the
-first failure.
+On Linux x86-64 run `./x boot` and then these commands from the repository root.
+Stop at the first failure.
 
 ```sh
 set -eo pipefail
+tools=$(dirname "$(cat .work/boot-path)")/workspace-tools
 work=$(mktemp -d)
 ext="$work/lyren-goals"
 mkdir "$ext"
-seed=lyren/bootstrap/b0/native/linux0.static
 dependent=lyren/compiler/dependent
 goals=lyren/goals
-native=lyren/compiler/backends/native
-core=lyren/bootstrap/c0/core
-"$seed" < "$core/compiler.b0" > "$work/c0"
-chmod 700 "$work/c0"
-cat "$native"/{linux_x64,lower_entry}.lyr | "$work/c0" | "$seed" > "$work/lower"
-chmod 700 "$work/lower"
-bash .x/join.sh coda/lift/lift_main.lyr | "$work/c0" | "$work/lower" > "$work/lift"
-bash .x/join.sh coda/graph/compile_main.lyr | "$work/c0" | "$work/lower" > "$work/compile"
-chmod 700 "$work/lift" "$work/compile"
-cat "$core"/{layout_wide,lexer,modules,image,signatures,expressions}.lyr \
-  "$core"/{variants,emit,clauses,b0_entry}.lyr |
-  "$work/c0" | "$work/lower" > "$work/c0_wide"
-chmod 700 "$work/c0_wide"
+build() {
+  bash .x/join.sh "$1" | "$tools/c0_wide" | "$tools/lower" > "$2"
+  chmod 700 "$2"
+}
+build coda/graph/compile_main.lyr "$work/compile"
 bash .x/join.sh "$dependent"/{dialect,arena,syntax,terms,faces,substitution}.lyr \
   "$dependent"/{arithmetic,monomials,factor_keys,products,composition,transport,glue,rows,kernel}.lyr \
   "$dependent"/{kernel_paths,kernel_sums,higher,kernel_glue}.lyr \
@@ -143,13 +135,10 @@ bash .x/join.sh "$dependent"/{dialect,arena,syntax,terms,faces,substitution}.lyr
   "$dependent"/{solutions,evidence,implicits,signatures,declarations}.lyr \
   "$dependent"/{facts,display_rows,display,goals,goals_main}.lyr \
   > "$work/goals.lyr"
-"$work/c0_wide" < "$work/goals.lyr" > "$work/goals.b0"
-"$work/lift" < "$work/goals.b0" > "$work/goals.coda"
+"$tools/c0_wide" < "$work/goals.lyr" > "$work/goals.b0"
+{ printf F; cat "$work/goals.b0"; } | "$tools/lift" > "$work/goals.coda"
 "$work/compile" < "$work/goals.coda" > "$ext/goals.wasm"
-for f in files host session vsix
-do bash .x/join.sh "$goals/${f}_main.lyr" | "$work/c0" | "$work/lower" > "$work/$f"
-done
-chmod 700 "$work/files" "$work/host" "$work/session" "$work/vsix"
+for f in files host session vsix; do build "$goals/${f}_main.lyr" "$work/$f"; done
 printf p | "$work/files" > "$ext/package.json"
 printf w | "$work/files" > "$ext/worker.js"
 "$work/host" < /dev/null > "$ext/extension.js"
@@ -174,14 +163,14 @@ go through the editor's JSON quoting. Each program is one main file, and
 
 | File | Size | Budget |
 | --- | --- | --- |
-| `goals.wasm` | about 385 KB | 1 MiB |
-| `extension.js` | about 10.7 KB | 16 KiB |
+| `goals.wasm` | about 226 KB | 1 MiB |
+| `extension.js` | about 13.5 KB | 16 KiB |
 | `worker.js`, `package.json` | under 1 KB each | 2 KiB each |
 
 ## Package a VSIX
 
 The last two commands pack the directory as `lyren-goals-0.1.0.vsix`,
-about 621 KB, which VS Code, VSCodium, Cursor and Open VSX accept as an
+about 243 KB, which VS Code, VSCodium, Cursor and Open VSX accept as an
 extension package. The packager reads `package.json`, `extension.js`,
 `worker.js` and `goals.wasm` as frames: a decimal byte count, LF and
 exactly that many bytes. It checks every frame against the budgets above
