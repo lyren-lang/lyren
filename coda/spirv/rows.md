@@ -434,6 +434,52 @@ At 1,859 × 2 the tree rose from 195 to 199 and 194 to 197.
 The subgroup at 1,741 × 11 fell from 185.5 to 176.5 forward but
 rose from 758.5 to 924.5 in the reverse sweep on the shared host.
 
+### Up to 128 rows
+
+Use the [subgroup replay](#subgroup-tails) against `0c52a94989`.
+For `subgroup` and then `sum`, pair each width with 65, 96 and
+128 rows in that order. Use `tune` with just 96 and 128 rows.
+Reverse both the shapes and the file arguments in each second run.
+
+```text
+1537 1665 1919 2047 2049 2363 3055 4095
+4097 4225 4479 4571 6145 7423 8035 8191
+```
+
+Each row still occupies one workgroup. At 8,191 × 128 every group
+reads 127 full stripes. Only lanes 0–62 have a word in the last
+stripe. The tree takes four stripes per turn and the subgroup
+takes eight. At 8,128 × 128 there is no partial stripe and both
+shaders keep the original loop.
+
+After six warmups, compare 32 alternating pairs including transfers
+and completion. The table counts shapes with a lower median.
+
+| Dispatch | M2 Max via MoltenVK | Reverse | SwiftShader | Reverse |
+| --- | ---: | ---: | ---: | ---: |
+| Subgroup | 45/48 | 44/48 | 48/48 | 46/48 |
+| Tree | 36/48 | 39/48 | 48/48 | 48/48 |
+| Cached choice | 27/32 | 20/32 | 31/32 | 32/32 |
+
+At 1,665 × 128 the M2 Max subgroup medians in µs went from 237 to
+218.5 and 237.5 to 223. The tree went from 244 to 234 and 247 to
+228.5. At 1,919 × 96 the tree rose from 240.5 to 246 and 235.5 to
+243. At 8,191 × 128 the subgroup rose from 585.5 to 632 forward
+and fell from 613 to 602.5 in reverse. Both runs split the pairs
+16 to 16. SwiftShader favored the new subgroup in all 32 pairs
+each way, from 1,068 to 783 and 993 to 786.
+
+To test removing the row limit, omit the row check in `terms`.
+Pair each width below with 129 rows and then ⌊1,048,576 / width⌋
+rows. The direct tree improved on only 22 of 40 M2 Max shapes
+forward and 27 in reverse. At 5,121 × 129 the subgroup went from
+494.5 to 532 and 485.5 to 527 µs. Keep the limit at 128 rows.
+
+```text
+1551 1681 1793 1917 2039 2055 2237 2561 2911 3347
+3999 4107 4423 4893 5121 5631 5881 6391 7103 8051
+```
+
 ## Fixed-width tree tails
 
 Use the [subgroup replay](#subgroup-tails) with `sum` in place of
