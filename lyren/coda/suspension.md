@@ -234,8 +234,8 @@ alone waits for one after the other. In a mixed one the first task that is not d
 all tasks of the scope a turn. A `race` looks for one that is done and otherwise polls its
 own ones only. So the turn that ends such a round gives the tasks none.
 
-Refused are a `spawn` outside of the text of a scope or of a future with a name, and a group
-in another place than the body of the scope whose tasks it has.
+Refused are a `spawn` outside of the text of a scope, one of a future with a name that can
+fail, and a group in another place than the body of the scope whose tasks it has.
 [scope_programs.txt](../../tests/compiler/coda/next/scope_programs.txt) has the turns and
 the ways out.
 
