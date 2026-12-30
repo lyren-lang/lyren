@@ -83,14 +83,14 @@ C0 compiles each of the three filters as one unit, for which it emits at most [5
 
 ```bash
 ./x room
-# next_coda: 127191 of 555000 instructions, 427809 free
-# coda_lower: 450073 of 555000 instructions, 104927 free
-# coda_finish: 304933 of 555000 instructions, 250067 free
-# next_generate: 543733 of 555000 instructions, 11267 free
-# lsp_check: 539148 of 555000 instructions, 15852 free
+# next_coda: 142257 of 555000 instructions, 412743 free
+# coda_lower: 464422 of 555000 instructions, 90578 free
+# coda_finish: 323463 of 555000 instructions, 231537 free
+# next_generate: 546254 of 555000 instructions, 8746 free
+# lsp_check: 446704 of 555000 instructions, 108296 free
 ```
 
-It takes the tools of the last `./x boot` and the sources as they are, and needs about two seconds. It ends with 1 if fewer than 8,000 are free, also in `./x check`, so main still builds when it warns. Only what `main` reaches counts, since the line `--used` in [coda.files](coda.files), [lower.files](lower.files) and [finish.files](finish.files) lets the [join](../../.x/used.awk) leave out the rest. C0 checks nothing there, so remove what no filter uses.
+It takes the tools of the last `./x boot` and the sources as they are, and needs about two seconds. It ends with 1 if fewer than 8,000 are free, also in `./x check`, so main still builds when it warns. Only what `main` reaches counts, since the line `--used` in [coda.files](coda.files), [lower.files](lower.files) and [finish.files](finish.files) lets the [join](../../.x/used.awk) leave out the rest. C0 checks nothing there, so remove what no filter uses. A unit that reads many words with `load_word` can have the line `--called` too, as [the checker](../elaborate/README.md#add-a-file) does.
 
 A new source needs a line in [parts.files](parts.files), which all three units take. What a filter finds out about the whole program before it lowers the first function belongs in front of `coda_lower`, in `next_coda`: call it in [main.lyr](main.lyr) and leave the answer in a table. Code that only [closing.lyr](closing.lyr), `ir_add_noted` of [added.written.lyr](added.written.lyr), `coda_emit_all_helpers`, `w2_prepare` or the writer calls counts for `coda_finish`. Both have more room left than `coda_lower`. That holds for all that a module gets once the last function of the source is lowered. There [node_forms.names.lyr](node_forms.names.lyr) stands for [node_forms.source.lyr](node_forms.source.lyr), so nothing behind the pipe lowers an expression of the source but a name. So call a runtime helper by its id and let `coda_finish` emit its body, instead of emitting it while a function of the source is lowered.
 
