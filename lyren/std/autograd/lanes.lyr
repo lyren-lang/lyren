@@ -1,0 +1,122 @@
+// Four output columns per vector. A lane owns a complete dot product.
+let env.core.(
+  arith.(ieee),
+  array.(slice),
+  bool.(false, true),
+  effect.(fail, state),
+  failure.(bounds),
+  mem.(mut, ref),
+  num.(f32, u32),
+  simd.(simd),
+)
+let env.std.(autograd.products, autograd.products.(product, strides))
+
+let quad := simd f32 4
+
+let {pub} sgemm :
+  ref product -> slice f32 -> slice f32 -> mut (slice f32) -> () / state, fail bounds :=
+  | p a b c when 3 < p.m ∧ 3 < p.n -> (
+    products.validate p (slice.len a) (slice.len b) (slice.len c);
+    rows p.m p (products.layout p) a b c
+  )
+  | p a b c -> products.sgemm p a b c
+
+let rows :
+  u32 -> ref product -> ref strides -> slice f32 -> slice f32 -> mut (slice f32) ->
+    () / state, fail bounds :=
+  | left p s a b c when 3 < left -> (
+    tiles p.n (p.m - left) p s a b c;
+    rows (left - 4) p s a b c
+  )
+  | left p s a b c -> products.rows left p s a b c
+
+let tiles :
+  u32 -> u32 -> ref product -> ref strides -> slice f32 -> slice f32 ->
+    mut (slice f32) -> () / state, fail bounds :=
+  | 0 _ _ _ _ _ _ -> ()
+  | left i p s a b c when 15 < left ∧ (s.col = 1) -> (
+    let j    := p.n - left;
+    let zero := simd.splat 16 (f32 0);
+    let (u, v, w, z) := wide_block p.k (i * s.row) j s a b zero zero zero zero;
+    let at := i * p.n + j;
+    store_wide at p.beta u c;
+    store_wide (at + p.n) p.beta v c;
+    store_wide (at + 2 * p.n) p.beta w c;
+    store_wide (at + 3 * p.n) p.beta z c;
+    tiles (left - 16) i p s a b c
+  )
+  | left i p s a b c when 3 < left -> (
+    let j    := p.n - left;
+    let zero := simd.splat 4 (f32 0);
+    let (u, v, w, z) := block p.k (i * s.row) (j * s.col) s a b zero zero zero zero;
+    let at := i * p.n + j;
+    store at p.beta u c;
+    store (at + p.n) p.beta v c;
+    store (at + 2 * p.n) p.beta w c;
+    store (at + 3 * p.n) p.beta z c;
+    tiles (left - 4) i p s a b c
+  )
+  | left i p s a b c -> (
+    products.columns left i p.n p.k p.beta s a b c;
+    products.columns left (i + 1) p.n p.k p.beta s a b c;
+    products.columns left (i + 2) p.n p.k p.beta s a b c;
+    products.columns left (i + 3) p.n p.k p.beta s a b c
+  )
+
+let block :
+  u32 -> u32 -> u32 -> ref strides -> slice f32 -> slice f32 -> quad -> quad -> quad ->
+    quad -> (quad, quad, quad, quad) / fail bounds :=
+  | 0 _ _ _ _ _ u v w z    -> (u, v, w, z)
+  | left i j s a b u v w z -> (
+    let weights := load j s.col b;
+    let x0      := simd.splat 4 a[i];
+    let x1      := simd.splat 4 a[i + s.row];
+    let x2      := simd.splat 4 a[i + 2 * s.row];
+    let x3      := simd.splat 4 a[i + 3 * s.row];
+    block (left - 1) (i + s.da) (j + s.db) s a b (u + x0 * weights) (v + x1 * weights) (
+      w + x2 * weights
+    ) (z + x3 * weights)
+  )
+
+let load : u32 -> u32 -> slice f32 -> quad / fail bounds :=
+  | j 1 b -> simd.load b[j..j + 4]
+  | j stride b -> (
+    let x := simd.shuffle (0, 1) (simd.splat 1 b[j]) (simd.splat 1 b[j + stride]);
+    let y := simd.shuffle (0, 1) (simd.splat 1 b[j + 2 * stride]) (
+      simd.splat 1 b[j + 3 * stride]
+    );
+    simd.shuffle (0, 1, 2, 3) x y
+  )
+
+let store : u32 -> f32 -> quad -> mut (slice f32) -> () / state, fail bounds :=
+  | at beta sums c -> (
+    let result := match ieee.equal beta 0 with
+      | true  -> sums
+      | false -> sums + simd.splat 4 beta * simd.load c[at..at + 4];
+    simd.store result c[at..at + 4]
+  )
+
+let wide := simd f32 16
+
+let wide_block :
+  u32 -> u32 -> u32 -> ref strides -> slice f32 -> slice f32 -> wide -> wide -> wide ->
+    wide -> (wide, wide, wide, wide) / fail bounds :=
+  | 0 _ _ _ _ _ u v w z    -> (u, v, w, z)
+  | left i j s a b u v w z -> (
+    let weights := simd.load b[j..j + 16];
+    let x0      := simd.splat 16 a[i];
+    let x1      := simd.splat 16 a[i + s.row];
+    let x2      := simd.splat 16 a[i + 2 * s.row];
+    let x3      := simd.splat 16 a[i + 3 * s.row];
+    wide_block (left - 1) (i + s.da) (j + s.db) s a b (u + x0 * weights) (
+      v + x1 * weights
+    ) (w + x2 * weights) (z + x3 * weights)
+  )
+
+let store_wide : u32 -> f32 -> wide -> mut (slice f32) -> () / state, fail bounds :=
+  | at beta sums c -> (
+    let result := match ieee.equal beta 0 with
+      | true  -> sums
+      | false -> sums + simd.splat 16 beta * simd.load c[at..at + 16];
+    simd.store result c[at..at + 16]
+  )

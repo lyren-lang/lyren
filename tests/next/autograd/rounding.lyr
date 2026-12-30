@@ -1,0 +1,76 @@
+// Compare the public values and gradients with the f64 library formulas.
+// The first two inputs put exp(x) and the sigmoid slope within 130 f64
+// steps of an f32 rounding midpoint. Include both sides of the fast range.
+let env.core.(
+  arith.(bits),
+  array.(slice),
+  bool.(bool, false, true),
+  effect.(attempt, fail, state),
+  failure.(bounds, oom),
+  mem.(alloc, arena, mut, ref),
+  num.(f32, u32),
+)
+let env.std.(autograd, autograd.(tape, variable), math, num.f64)
+
+let main :=
+  | () -> with attempt
+    let room  := arena 2048
+    let t     := mut (autograd.empty_in room)
+    let edges := [
+      0xc233e0f0, 0xc1e27d80, 0, 0x80000000, 1, 0x80000001, 0x429fffff, 0x42a00000,
+      0x42a00001, 0xc29fffff, 0xc2a00000, 0xc2a00001, 0x7f800000, 0xff800000,
+      0x7fc00000, 0x42b20000
+    ]
+    (edge 16 edges[0..16] t, sample 32768 3 t)
+
+let edge : u32 -> slice u32 -> mut tape -> u32 / state, alloc, fail bounds, fail oom :=
+  | 0 _ _  -> 0
+  | n xs t -> match check (bits.f32 xs[n - 1]) t with
+    | true  -> edge (n - 1) xs t
+    | false -> n
+
+// Alternate arbitrary bit patterns and a uniform grid in [-96, 96).
+let sample : u32 -> u32 -> mut tape -> u32 / state, alloc, fail bounds, fail oom :=
+  | 0 _ _    -> 0
+  | n seed t -> (
+    let next := seed * 1664525 + 1013904223;
+    let x    := match n & 1 with
+      | 0 -> bits.f32 next
+      | _ -> (bits.f32 (0x3f800000 + (next >> 9)) - 1.5) * 192;
+    match check x t with
+      | true  -> sample (n - 1) next t
+      | false -> n
+  )
+
+let check : f32 -> mut tape -> bool / state, alloc, fail bounds, fail oom :=
+  | v t -> (
+    autograd.clear t;
+    let x := autograd.scalar   v t;
+    let e := autograd.exp      x t;
+    let s := autograd.sigmoid  x t;
+    let u := autograd.silu     x t;
+    let p := autograd.softplus x t;
+    let a := f64.of_f32 v;
+    let z := match a with
+      | _ when a < 0 -> math.exp a
+      | _            -> math.exp (0 - a);
+    let d := 1 + z;
+    let y := f64.to_f32 (math.exp a);
+    let (sig, soft) := match a with
+      | _ when a < 0 -> (f64.to_f32 (z / d), f64.to_f32 (math.log1p z))
+      | _            -> (f64.to_f32 (1 / d), f64.to_f32 (a + math.log1p z));
+    let slope := f64.to_f32 (z / (d * d));
+    same x e y y t
+      ∧ same x s sig slope t
+      ∧ same x u (v * sig) (sig + v * slope) t
+      ∧ same x p soft sig t
+  )
+
+let same :
+  ref variable -> ref variable -> f32 -> f32 -> mut tape -> bool / state, fail bounds :=
+  | x y value slope t -> (
+    autograd.backward y t;
+    let out  := autograd.value y t;
+    let grad := autograd.grad  x t;
+    bits.equal out[0] value ∧ bits.equal grad[0] (0 + slope)
+  )

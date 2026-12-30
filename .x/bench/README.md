@@ -1,5 +1,8 @@
 # Benchmarks
 
+[Autograd](autograd.md) compares forward and backward passes with portable,
+SIMD and Apple Accelerate kernels against [performance KPIs](autograd.md#performance-kpis).
+
 [Cross-module imports](imports/README.md) compares local optimization, importing
 small functions and optimizing the whole linked program on Apple silicon.
 

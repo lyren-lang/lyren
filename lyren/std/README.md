@@ -63,6 +63,7 @@ joins before its own code.
 | --- | --- |
 | [algebra](algebra/README.md) | Operations with laws, for the dependent checker |
 | [artifact](artifact/README.md) | Compiled containers and their admission |
+| [autograd](autograd/README.md) | Reverse-mode differentiation of `f32` matrices and scalar losses |
 | [build](build/README.md) | The values of a `.config.lyr` |
 | [checksum](checksum/README.md) | CRC-32, Adler-32 and FNV-1a |
 | [cmp](cmp/README.md) | The order of words and texts |

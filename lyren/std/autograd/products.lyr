@@ -1,0 +1,205 @@
+// Row-major matrix products. The dimensions describe A and B after transposition.
+let env.core.(
+  arith.(checked, ieee),
+  array.(slice),
+  bool.(bool, false, true),
+  effect.(fail, state),
+  failure.(bounds),
+  mem.(mut, ref),
+  num.(f32, u32),
+  option.(some),
+)
+
+let {pub} product := (
+  m           : u32,
+  k           : u32,
+  n           : u32,
+  transpose_a : bool,
+  transpose_b : bool,
+  beta        : f32,
+)
+
+let {pub} kernel :=
+  ref product -> slice f32 -> slice f32 -> mut (slice f32) -> () / (state, fail bounds)
+
+// C <- A B + beta C. Check all three lengths before the first write.
+let {pub} sgemm :
+  ref product -> slice f32 -> slice f32 -> mut (slice f32) -> () / state, fail bounds :=
+  | p a b c -> (
+    validate p (slice.len a) (slice.len b) (slice.len c);
+    match p.n with
+      | 0              -> ()
+      | 1 when p.k = 1 -> scaled p.m b[0] p.beta a c
+      | _              -> matrix p a b c
+  )
+
+// A column times a scalar has the same layout under either transpose.
+// Include the initial addition for the sign of a zero product.
+let scaled :
+  u32 -> f32 -> f32 -> slice f32 -> mut (slice f32) -> () / state, fail bounds :=
+  | 0 _ _ _ _     -> ()
+  | n by beta a c -> (
+    let i := n - 1;
+    let x := 0 + a[i] * by;
+    c[i] := match ieee.equal beta 0 with
+      | true  -> x
+      | false -> x + beta * c[i];
+    scaled (n - 1) by beta a c
+  )
+
+let matrix :
+  ref product -> slice f32 -> slice f32 -> mut (slice f32) -> () / state, fail bounds :=
+  | p a b c -> (
+    let s := layout p;
+    match p.n with
+      // A column is also a contiguous row of the transposed product.
+      | 1 when 3 < p.m -> (
+        let swapped := strides (row := 0, col := s.row, da := 1, db := s.da);
+        columns p.m 0 p.m p.k p.beta swapped b a c
+      )
+      | _              -> rows p.m p s a b c
+  )
+
+let {super} validate : ref product -> u32 -> u32 -> u32 -> () / fail bounds :=
+  | p a b c -> (
+    check p.m p.k a;
+    check p.k p.n b;
+    check p.m p.n c
+  )
+
+let check : u32 -> u32 -> u32 -> () / fail bounds :=
+  | x y length -> match checked.mul x y with
+    | some size when size = length -> ()
+    | _                            -> fail (bounds ())
+
+// The start of row i in A is i * row and of column j in B is j * col.
+// Advancing one term along k adds da and db respectively.
+let {super} strides := (
+  row : u32,
+  col : u32,
+  da  : u32,
+  db  : u32,
+)
+
+let {super} layout : ref product -> strides :=
+  | p -> (
+    let (row, next_a) := match p.transpose_a with
+      | false -> (p.k, 1)
+      | true  -> (1, p.m);
+    let (col, next_b) := match p.transpose_b with
+      | false -> (1, p.n)
+      | true  -> (p.k, 1);
+    strides (row := row, col := col, da := next_a, db := next_b)
+  )
+
+let {super} rows :
+  u32 -> ref product -> ref strides -> slice f32 -> slice f32 -> mut (slice f32) ->
+    () / state, fail bounds :=
+  | 0 _ _ _ _ _ -> ()
+  | left p s a b c when 1 < left ∧ 3 < p.n -> (
+    let i := p.m - left;
+    tiles p.n i p s a b c;
+    rows (left - 2) p s a b c
+  )
+  | left p s a b c -> (
+    columns p.n (p.m - left) p.n p.k p.beta s a b c;
+    rows (left - 1) p s a b c
+  )
+
+let tiles :
+  u32 -> u32 -> ref product -> ref strides -> slice f32 -> slice f32 ->
+    mut (slice f32) -> () / state, fail bounds :=
+  | 0 _ _ _ _ _ _ -> ()
+  | left i p s a b c when 3 < left -> (
+    let j := p.n - left;
+    let (top, bottom) := block p.k (i * s.row) (j * s.col) s a b 0 0 0 0 0 0 0 0;
+    store (i * p.n + j) p.beta top c;
+    store ((i + 1) * p.n + j) p.beta bottom c;
+    tiles (left - 4) i p s a b c
+  )
+  | left i p s a b c -> (
+    columns left i p.n p.k p.beta s a b c;
+    columns left (i + 1) p.n p.k p.beta s a b c
+  )
+
+// A 2 by 4 tile reuses six loads for eight products. Each sum still visits
+// k in order and rounds the product and addition separately.
+let block :
+  u32 -> u32 -> u32 -> ref strides -> slice f32 -> slice f32 -> f32 -> f32 -> f32 ->
+    f32 -> f32 -> f32 -> f32 -> f32 ->
+    ((f32, f32, f32, f32), (f32, f32, f32, f32)) / fail bounds :=
+  | 0 _ _ _ _ _ u0 u1 u2 u3 v0 v1 v2 v3    -> ((u0, u1, u2, u3), (v0, v1, v2, v3))
+  | left i j s a b u0 u1 u2 u3 v0 v1 v2 v3 -> (
+    let x  := a[i];
+    let y  := a[i + s.row];
+    let b0 := b[j];
+    let b1 := b[j + s.col];
+    let b2 := b[j + 2 * s.col];
+    let b3 := b[j + 3 * s.col];
+    let t0 := u0 + x * b0;
+    let t1 := u1 + x * b1;
+    let t2 := u2 + x * b2;
+    let t3 := u3 + x * b3;
+    let r0 := v0 + y * b0;
+    let r1 := v1 + y * b1;
+    let r2 := v2 + y * b2;
+    let r3 := v3 + y * b3;
+    block (left - 1) (i + s.da) (j + s.db) s a b t0 t1 t2 t3 r0 r1 r2 r3
+  )
+
+let store :
+  u32 -> f32 -> (f32, f32, f32, f32) -> mut (slice f32) -> () / state, fail bounds :=
+  | at beta (x, y, z, w) c -> match ieee.equal beta 0 with
+    | true  -> (
+      c[at] := x;
+      c[at + 1] := y;
+      c[at + 2] := z;
+      c[at + 3] := w;
+    )
+    | false -> (
+      c[at] := x + beta * c[at];
+      c[at + 1] := y + beta * c[at + 1];
+      c[at + 2] := z + beta * c[at + 2];
+      c[at + 3] := w + beta * c[at + 3];
+    )
+
+// One remaining row uses four accumulators. The last one to three
+// columns of each row use individual dot products.
+let {super} columns :
+  u32 -> u32 -> u32 -> u32 -> f32 -> ref strides -> slice f32 -> slice f32 ->
+    mut (slice f32) -> () / state, fail bounds :=
+  | 0 _ _ _ _ _ _ _ _ -> ()
+  | left i width k beta s a b c when 3 < left -> (
+    let j    := width - left;
+    let sums := four k (i * s.row) (j * s.col) s a b 0 0 0 0;
+    store (i * width + j) beta sums c;
+    columns (left - 4) i width k beta s a b c
+  )
+  | left i width k beta s a b c -> (
+    let j   := width - left;
+    let at  := i * width + j;
+    let sum := dot k (i * s.row) (j * s.col) s a b 0;
+    c[at] := match ieee.equal beta 0 with
+      | true  -> sum
+      | false -> sum + beta * c[at];
+    columns (left - 1) i width k beta s a b c
+  )
+
+let four :
+  u32 -> u32 -> u32 -> ref strides -> slice f32 -> slice f32 -> f32 -> f32 -> f32 ->
+    f32 -> (f32, f32, f32, f32) / fail bounds :=
+  | 0 _ _ _ _ _ u v w z    -> (u, v, w, z)
+  | left i j s a b u v w z -> (
+    let x  := a[i];
+    let c0 := u + x * b[j];
+    let c1 := v + x * b[j + s.col];
+    let c2 := w + x * b[j + 2 * s.col];
+    let c3 := z + x * b[j + 3 * s.col];
+    four (left - 1) (i + s.da) (j + s.db) s a b c0 c1 c2 c3
+  )
+
+let dot :
+  u32 -> u32 -> u32 -> ref strides -> slice f32 -> slice f32 -> f32 ->
+    f32 / fail bounds :=
+  | 0 _ _ _ _ _ acc    -> acc
+  | left i j s a b acc -> dot (left - 1) (i + s.da) (j + s.db) s a b (acc + a[i] * b[j])

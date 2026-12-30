@@ -1,0 +1,115 @@
+// Losses for a batch of row-major matrices.
+let env.core.(
+  array.(slice, vec),
+  bool.(false, true),
+  effect.(fail, state),
+  failure.(bounds),
+  mem.(mut),
+  num.(f32, f64, i64, u32),
+)
+let env.std.(math, num.f64)
+
+// The caller checks that both operands have the same shape. Sum in the
+// same order as autograd.sum. Multiply by the seed before doubling to
+// follow the two gradient contributions of mul even near overflow.
+let {super} squared : slice f32 -> slice f32 -> f32 :=
+  | x y -> residuals 0 0 x y
+
+let residuals : u32 -> f32 -> slice f32 -> slice f32 -> f32 :=
+  | i acc x y when i < slice.len x ∧ i < slice.len y -> (
+    let d := x[i] - y[i];
+    residuals (i + 1) (acc + d * d) x y
+  )
+  | _ acc _ _ -> acc
+
+let {super} pull_squared :
+  slice f32 -> slice f32 -> u32 -> u32 -> f32 -> mut (vec f32) ->
+    () / state, fail bounds :=
+  | x y dx dy seed g -> residual_back (slice.len x) x y dx dy seed g
+
+let residual_back :
+  u32 -> slice f32 -> slice f32 -> u32 -> u32 -> f32 -> mut (vec f32) ->
+    () / state, fail bounds :=
+  | 0 _ _ _ _ _ _ -> ()
+  | n x y dx dy seed g -> (
+    let i     := n - 1;
+    let term  := seed * (x[i] - y[i]);
+    let slope := term + term;
+    g[dx + i] := g[dx + i] + slope;
+    g[dy + i] := g[dy + i] - slope;
+    residual_back (n - 1) x y dx dy seed g
+  )
+
+// Mean cross entropy. The caller reserves the first slot for the loss,
+// followed by one partial derivative per score.
+let {super} classify :
+  u32 -> slice f32 -> slice u32 -> mut (vec f32) -> () / state, fail bounds :=
+  | width scores labels out -> (
+    let count := f64.of_i64 (i64 (slice.len labels));
+    let loss  := rows 0 width scores labels count 0 out;
+    out[0] := f64.to_f32 (loss / count);
+  )
+
+// Subtract the largest score before exponentiation and before adding
+// log(sum). A large common offset then cancels without losing the loss.
+let rows :
+  u32 -> u32 -> slice f32 -> slice u32 -> f64 -> f64 -> mut (vec f32) ->
+    f64 / state, fail bounds :=
+  | i width scores labels count acc out when i < slice.len labels -> (
+    let label := labels[i];
+    match label < width with
+      | true  -> (
+        let start := i * width;
+        let row   := scores[start..start + width];
+        let loss  := row_loss label row count (start + 1) out;
+        rows (i + 1) width scores labels count (acc + loss) out
+      )
+      | false -> fail (bounds ())
+  )
+  | _ _ _ _ _ acc _ -> acc
+
+// Keep the other weights separate. When the target wins by a large margin,
+// adding 1 would erase their sum, and subtracting 1 from its probability
+// would erase the target gradient too.
+let row_loss :
+  u32 -> slice f32 -> f64 -> u32 -> mut (vec f32) -> f64 / state, fail bounds :=
+  | label row count start out -> (
+    let top   := f64.of_f32 (largest 1 row[0] row);
+    let gap   := top - f64.of_f32 row[label];
+    let rest  := others 0 label top row 0 start out;
+    let sum   := rest + math.exp (0 - gap);
+    let scale := 1 / (count * sum);
+    normalize (slice.len row) scale start out;
+    out[start + label] := f64.to_f32 (0 - rest * scale);
+    match gap with
+      | _ when gap ≤ 0 -> math.log1p rest
+      | _              -> gap + math.log sum
+  )
+
+let largest : u32 -> f32 -> slice f32 -> f32 :=
+  | i top row when i < slice.len row -> (
+    match row[i] with
+      | x when top < x -> largest (i + 1) x   row
+      | _              -> largest (i + 1) top row
+  )
+  | _ top _ -> top
+
+let others :
+  u32 -> u32 -> f64 -> slice f32 -> f64 -> u32 -> mut (vec f32) ->
+    f64 / state, fail bounds :=
+  | i label top row sum start out when i < slice.len row -> (
+    let x := match i with
+      | _ when i = label -> f64 0
+      | _                -> math.exp (f64.of_f32 row[i] - top);
+    out[start + i] := f64.to_f32 x;
+    others (i + 1) label top row (sum + x) start out
+  )
+  | _ _ _ _ sum _ _ -> sum
+
+let normalize : u32 -> f64 -> u32 -> mut (vec f32) -> () / state, fail bounds :=
+  | 0 _ _ _ -> ()
+  | n scale start out -> (
+    let i := start + n - 1;
+    out[i] := f64.to_f32 (f64.of_f32 out[i] * scale);
+    normalize (n - 1) scale start out
+  )

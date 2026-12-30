@@ -1,0 +1,619 @@
+// Reverse-mode differentiation of row-major f32 matrices.
+let env.core.(
+  arith.(checked, div, mod),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(fail, state),
+  failure.(bounds, oom),
+  mem.(alloc, mut, provider, ref),
+  num.(f32, u32),
+  option.(some),
+  result.(err, ok),
+)
+let env.std.(
+  autograd.activation, autograd.loss,
+  autograd.products.(kernel, product, sgemm),
+)
+
+let {pub} variable := (
+  id         : u32,
+  generation : u32,
+)
+
+let {pub} arithmetic := (
+  | plus
+  | minus
+  | times
+  | over
+)
+
+// A slope that follows from the output or one constant needs no matrix.
+let {pub} derivative := (
+  | saved
+  | constant f32
+  | rectified
+  | itself
+)
+
+let {pub} operation := (
+  | input
+  | paired         (arithmetic, u32, u32)
+  | projected      (u32, u32)
+  | summed         u32
+  | differentiated (u32, derivative)
+  | squared        (u32, u32)
+)
+
+let {pub} step := (
+  rows  : u32,
+  cols  : u32,
+  start : u32,
+  adj   : u32,
+  op    : operation,
+  live  : bool,
+)
+
+// Only values have saved derivatives. Each step starts at start in values
+// and at adj in grads. Work grows during recording, so pulling gradients
+// takes no new storage.
+let {pub} tape := (
+  steps      : vec step,
+  values     : vec f32,
+  grads      : vec f32,
+  work       : vec f32,
+  active     : u32,
+  generation : u32,
+)
+
+let {pub} empty_in : provider -> tape :=
+  | p ->
+    tape (
+      steps      := vec.empty_in p (),
+      values     := vec.empty_in p (),
+      grads      := vec.empty_in p (),
+      work       := vec.empty_in p (),
+      active     := 0,
+      generation := 0,
+    )
+
+let {pub} clear : mut tape -> () / state :=
+  | t -> (
+    vec.truncate 0 t.steps;
+    vec.truncate 0 t.values;
+    vec.truncate 0 t.grads;
+    t.active := 0;
+    t.generation := t.generation + 1;
+    ()
+  )
+
+let {pub} shape : ref variable -> ref tape -> (u32, u32) / fail bounds :=
+  | x t -> (
+    let i := index x t;
+    (t.steps[i].rows, t.steps[i].cols)
+  )
+
+let index : ref variable -> ref tape -> u32 / fail bounds :=
+  | x t when (x.generation = t.generation) ∧ x.id < vec.len t.steps -> x.id
+  | _ _ -> fail (bounds ())
+
+let {pub} value : ref variable -> ref tape -> slice f32 / fail bounds :=
+  | x t -> part t.steps[index x t] (vec.view t.values)
+
+let {pub} grad : ref variable -> ref tape -> slice f32 / fail bounds :=
+  | x t -> gradient t.steps[index x t] (vec.view t.grads)
+
+let gradient : ref step -> slice f32 -> slice f32 / fail bounds :=
+  | s data -> data[s.adj..s.adj + s.rows * s.cols]
+
+let part : ref step -> slice f32 -> slice f32 / fail bounds :=
+  | s data -> data[s.start..s.start + s.rows * s.cols]
+
+let {pub} scalar : f32 -> mut tape -> variable / alloc, fail oom, fail bounds, state :=
+  | x t -> (
+    let data := [x];
+    record 1 1 input data[0..1] t.steps t.values t.grads t.generation
+  )
+
+let {pub} leaf :
+  u32 -> u32 -> slice f32 -> mut tape ->
+    variable / alloc, fail oom, fail bounds, state :=
+  | rows cols data t -> match size rows cols with
+    | n when n = slice.len data ->
+      record rows cols input data t.steps t.values t.grads t.generation
+    | _                         -> fail (bounds ())
+
+let size : u32 -> u32 -> u32 / fail bounds :=
+  | rows cols -> match checked.mul rows cols with
+    | some n when 0 < n -> n
+    | _                 -> fail (bounds ())
+
+// Publish the step last. Roll back the earlier appends if the provider refuses.
+let record :
+  u32 -> u32 -> operation -> slice f32 -> mut (vec step) -> mut (vec f32) ->
+    mut (vec f32) -> u32 -> variable / alloc, fail oom, state :=
+  | rows cols op data steps values grads generation -> (
+    let id    := vec.len steps;
+    let start := vec.len values;
+    let adj   := vec.len grads;
+    let next  := step (
+      rows  := rows,
+      cols  := cols,
+      start := start,
+      adj   := adj,
+      op    := op,
+      live  := false,
+    );
+    zeros (rows * cols) grads;
+    match vec.append data values with
+      | err _ -> (
+        vec.truncate adj grads;
+        fail (oom ())
+      )
+      | ok _  -> match vec.push next steps with
+        | ok _  -> variable (id := id, generation := generation)
+        | err _ -> (
+          vec.truncate start values;
+          vec.truncate adj   grads;
+          fail (oom ())
+        )
+  )
+
+// Append full tiles as in vec.fill, which has no f32 clause. A failed
+// chunk or tail must restore the length from before the first append.
+let zeros : u32 -> mut (vec f32) -> () / alloc, fail oom, state :=
+  | n xs when n < 16 -> fill n (vec.len xs) xs
+  | n xs -> (
+    let tile : array f32 16 := [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    chunks n (vec.len xs) tile[0..16] xs
+  )
+
+let chunks : u32 -> u32 -> slice f32 -> mut (vec f32) -> () / alloc, fail oom, state :=
+  | n before tile xs when n < 16 -> fill n before xs
+  | n before tile xs -> match vec.append tile xs with
+    | ok _  -> chunks (n - 16) before tile xs
+    | err _ -> (
+      vec.truncate before xs;
+      fail (oom ())
+    )
+
+let fill : u32 -> u32 -> mut (vec f32) -> () / alloc, fail oom, state :=
+  | 0 _ _ -> ()
+  | n before xs -> match vec.push (f32 0) xs with
+    | ok _  -> fill (n - 1) before xs
+    | err _ -> (
+      vec.truncate before xs;
+      fail (oom ())
+    )
+
+// A single row on the right repeats down the left matrix. A shorter row
+// repeats across it an integral number of times.
+let {pub} add :
+  ref variable -> ref variable -> mut tape ->
+    variable / alloc, fail oom, fail bounds, state :=
+  | x y t -> binary plus (index x t) (index y t) t
+
+let {pub} sub :
+  ref variable -> ref variable -> mut tape ->
+    variable / alloc, fail oom, fail bounds, state :=
+  | x y t -> binary minus (index x t) (index y t) t
+
+let {pub} mul :
+  ref variable -> ref variable -> mut tape ->
+    variable / alloc, fail oom, fail bounds, state :=
+  | x y t -> binary times (index x t) (index y t) t
+
+let {pub} divide :
+  ref variable -> ref variable -> mut tape ->
+    variable / alloc, fail oom, fail bounds, state :=
+  | x y t -> binary over (index x t) (index y t) t
+
+let binary :
+  arithmetic -> u32 -> u32 -> mut tape ->
+    variable / alloc, fail oom, fail bounds, state :=
+  | op i j t -> (
+    let a := t.steps[i];
+    let b := t.steps[j];
+    let n := a.rows * a.cols;
+    repeats a.rows a.cols b.rows b.cols;
+    prepare n t.work;
+    combine n op a b (vec.view t.values) t.work;
+    save a.rows a.cols (paired (op, i, j)) n t
+  )
+
+let repeats : u32 -> u32 -> u32 -> u32 -> () / fail bounds :=
+  | rows cols r c when 0 < c ∧ ((r = 1) ∨ (r = rows)) -> (
+    match mod cols c with
+      | 0 -> ()
+      | _ -> fail (bounds ())
+  )
+  | _ _ _ _ -> fail (bounds ())
+
+let combine :
+  u32 -> ref arithmetic -> ref step -> ref step -> slice f32 -> mut (vec f32) ->
+    () / state, fail bounds :=
+  | 0 _ _ _ _ _ -> ()
+  | n op a b data out -> (
+    let i := n - 1;
+    let x := data[a.start + i];
+    let y := data[b.start + repeated i a.cols b.rows b.cols];
+    out[i] := match op with
+      | plus  -> x + y
+      | minus -> x - y
+      | times -> x * y
+      | over  -> x / y;
+    combine (n - 1) op a b data out
+  )
+
+// The right width divides the left, so i mod cols already gives the
+// column within a repeated row, including after a row boundary.
+let repeated : u32 -> u32 -> u32 -> u32 -> u32 / fail bounds :=
+  | _ _ 1 1 -> 0
+  | i _ 1 cols when 0 < cols                 -> mod i cols
+  | i width _ cols when width = cols         -> i
+  | i width _ cols when 0 < width ∧ 0 < cols -> div i width * cols + mod i cols
+  | _ _ _ _ -> fail (bounds ())
+
+let prepare : u32 -> mut (vec f32) -> () / alloc, fail oom, state :=
+  | n xs when vec.len xs < n -> zeros (n - vec.len xs) xs
+  | _ _ -> ()
+
+let save :
+  u32 -> u32 -> operation -> u32 -> mut tape ->
+    variable / alloc, fail oom, fail bounds, state :=
+  | rows cols op length t -> (
+    let data := prefix length t.work;
+    record rows cols op data t.steps t.values t.grads t.generation
+  )
+
+let prefix : u32 -> ref (vec f32) -> slice f32 / fail bounds :=
+  | n xs -> xs[0..n]
+
+// Each row of w is one output channel. The forward product is x w^T.
+let {pub} linear :
+  ref variable -> ref variable -> mut tape ->
+    variable / alloc, fail oom, fail bounds, state :=
+  | x w t -> linear_with sgemm x w t
+
+let {pub} linear_with :
+  kernel -> ref variable -> ref variable -> mut tape ->
+    variable / alloc, fail oom, fail bounds, state :=
+  | backend x w t -> (
+    let i := index x t;
+    let j := index w t;
+    let a := t.steps[i];
+    let b := t.steps[j];
+    let m := a.rows;
+    let k := a.cols;
+    let n := b.rows;
+    match b.cols with
+      | width when width = k -> (
+        let p := product (
+          m           := m,
+          k           := k,
+          n           := n,
+          transpose_a := false,
+          transpose_b := true,
+          beta        := 0,
+        );
+        prepare (size m n) t.work;
+        project backend p a b (vec.view t.values) t.work;
+        save m n (projected (i, j)) (m * n) t
+      )
+      | _                    -> fail (bounds ())
+  )
+
+let project :
+  kernel -> ref product -> ref step -> ref step -> slice f32 -> mut (vec f32) ->
+    () / state, fail bounds :=
+  | backend p x w data out ->
+    backend p (part x data) (part w data) (mut out[0..p.m * p.n])
+
+// Sum (x - y)^2 without two intermediate matrices. Both inputs stay
+// available on the tape, so the reverse pass can recompute each residual.
+let {pub} squared_error :
+  ref variable -> ref variable -> mut tape ->
+    variable / alloc, fail oom, fail bounds, state :=
+  | x y t -> (
+    let i := index x t;
+    let j := index y t;
+    let a := t.steps[i];
+    let b := t.steps[j];
+    match a.rows with
+      | rows when (rows = b.rows) ∧ (a.cols = b.cols) -> (
+        let values := vec.view t.values;
+        let total  := loss.squared (part a values) (part b values);
+        let data   := [total];
+        record 1 1 (squared (i, j)) data[0..1] t.steps t.values t.grads t.generation
+      )
+      | _                                             -> fail (bounds ())
+  )
+
+let {pub} sum :
+  ref variable -> mut tape -> variable / alloc, fail oom, fail bounds, state :=
+  | x t -> (
+    let i    := index x t;
+    let data := [total 0 0 (value x t)];
+    record 1 1 (summed i) data[0..1] t.steps t.values t.grads t.generation
+  )
+
+let total : u32 -> f32 -> slice f32 -> f32 :=
+  | i acc xs when i < slice.len xs -> total (i + 1) (acc + xs[i]) xs
+  | _ acc _ -> acc
+
+// A custom elementwise rule gives the value and its local derivative.
+// Custom derivatives follow the result, outside its public shape.
+let {pub} through :
+  (f32 -> (f32, f32)) -> ref variable -> mut tape ->
+    variable / alloc, fail oom, fail bounds, state :=
+  | rule x t -> unary saved rule x t
+
+let unary :
+  derivative -> (f32 -> (f32, f32)) -> ref variable -> mut tape ->
+    variable / alloc, fail oom, fail bounds, state :=
+  | how rule x t -> (
+    let i      := index x t;
+    let s      := t.steps[i];
+    let n      := s.rows * s.cols;
+    let length := match how with
+      | saved -> size n 2
+      | _     -> n;
+    prepare length t.work;
+    apply n how rule (part s (vec.view t.values)) t.work;
+    save s.rows s.cols (differentiated (i, how)) length t
+  )
+
+let apply :
+  u32 -> ref derivative -> (f32 -> (f32, f32)) -> slice f32 -> mut (vec f32) ->
+    () / state, fail bounds :=
+  | 0 _ _ _ _ -> ()
+  | n how rule data out -> (
+    let i := n - 1;
+    let (y, slope) := rule data[i];
+    out[i] := y;
+    match how with
+      | saved -> (
+        out[slice.len data + i] := slope;
+      )
+      | _     -> ();
+    apply (n - 1) how rule data out
+  )
+
+let {pub} scale :
+  ref variable -> f32 -> mut tape -> variable / alloc, fail oom, fail bounds, state :=
+  | x by t -> unary (constant by) (| (v : f32) -> (v * by, by)) x t
+
+let {pub} relu :
+  ref variable -> mut tape -> variable / alloc, fail oom, fail bounds, state :=
+  | x t -> unary rectified positive x t
+
+let positive : f32 -> (f32, f32) :=
+  | v when v ≤ 0 -> (0, 0)
+  | v            -> (v, 1)
+
+let {pub} exp :
+  ref variable -> mut tape -> variable / alloc, fail oom, fail bounds, state :=
+  | x t -> unary itself activation.exponential x t
+
+let {pub} log :
+  ref variable -> mut tape -> variable / alloc, fail oom, fail bounds, state :=
+  | x t -> through activation.logarithm x t
+
+let {pub} sigmoid :
+  ref variable -> mut tape -> variable / alloc, fail oom, fail bounds, state :=
+  | x t -> through activation.logistic x t
+
+let {pub} silu :
+  ref variable -> mut tape -> variable / alloc, fail oom, fail bounds, state :=
+  | x t -> through activation.swish x t
+
+let {pub} softplus :
+  ref variable -> mut tape -> variable / alloc, fail oom, fail bounds, state :=
+  | x t -> through activation.smooth x t
+
+let {pub} cross_entropy :
+  ref variable -> slice u32 -> mut tape ->
+    variable / alloc, fail oom, fail bounds, state :=
+  | x labels t -> (
+    let i := index x t;
+    let (rows, cols) := shape x t;
+    match checked.add (rows * cols) 1 with
+      | some n when slice.len labels = rows -> (
+        prepare n t.work;
+        let scores := part t.steps[i] (vec.view t.values);
+        loss.classify cols scores labels t.work;
+        save 1 1 (differentiated (i, saved)) n t
+      )
+      | _                                   -> fail (bounds ())
+  )
+
+// A scalar root has seed one. For other shapes supply the entire cotangent.
+let {pub} backward : ref variable -> mut tape -> () / state, fail bounds :=
+  | loss t -> backward_with sgemm loss t
+
+let {pub} backward_with :
+  kernel -> ref variable -> mut tape -> () / state, fail bounds :=
+  | backend loss t -> (
+    let one := [f32 1];
+    pull_with backend loss one[0..1] t
+  )
+
+let {pub} pull : ref variable -> slice f32 -> mut tape -> () / state, fail bounds :=
+  | root seed t -> pull_with sgemm root seed t
+
+let {pub} pull_with :
+  kernel -> ref variable -> slice f32 -> mut tape -> () / state, fail bounds :=
+  | backend root seed t -> (
+    let i     := index root t;
+    let s     := t.steps[i];
+    let n     := s.rows * s.cols;
+    let start := s.adj;
+    match slice.len seed with
+      | count when count = n -> (
+        // Only the prefix ending at the last root can be live. Record the
+        // new limit before a custom kernel can fail with partial gradients.
+        reset t.active t.steps t.grads;
+        t.active := i + 1;
+        copy n seed start t.grads;
+        t.steps[i].live := true;
+        reverse (i + 1) backend t.steps (vec.view t.values) t.grads t.work
+      )
+      | _                    -> fail (bounds ())
+  )
+
+// Only a live step can have a nonzero gradient from the previous pass.
+// New steps start at zero and saved local derivatives never receive gradients.
+let reset : u32 -> mut (vec step) -> mut (vec f32) -> () / state, fail bounds :=
+  | 0 _ _     -> ()
+  | n steps g -> (
+    let i := n - 1;
+    match steps[i].live with
+      | true  -> (
+        reset_one steps[i] g;
+        steps[i].live := false;
+      )
+      | false -> ();
+    reset (n - 1) steps g
+  )
+
+let reset_one : ref step -> mut (vec f32) -> () / state, fail bounds :=
+  | s g -> zero (s.rows * s.cols) s.adj g
+
+let zero : u32 -> u32 -> mut (vec f32) -> () / state, fail bounds :=
+  | 0 _ _ -> ()
+  | n start xs -> (
+    xs[start + n - 1] := 0;
+    zero (n - 1) start xs
+  )
+
+let copy : u32 -> slice f32 -> u32 -> mut (vec f32) -> () / state, fail bounds :=
+  | 0 _ _ _ -> ()
+  | n src start dst -> (
+    dst[start + n - 1] := src[n - 1];
+    copy (n - 1) src start dst
+  )
+
+// Each edge points to an earlier step, so all contributions have arrived
+// when a step runs. Skip unrelated operations even if their values are NaN.
+let reverse :
+  u32 -> kernel -> mut (vec step) -> slice f32 -> mut (vec f32) -> mut (vec f32) ->
+    () / state, fail bounds :=
+  | 0 _ _ _ _ _ -> ()
+  | n backend steps data g work -> (
+    let i   := n - 1;
+    let out := steps[i];
+    match out.live with
+      | false -> ()
+      | true  -> match out.op with
+        | input -> ()
+        | differentiated (x, how) -> (
+          steps[x].live := true;
+          let s := steps[x];
+          local_back (s.rows * s.cols) how out s.adj data g
+        )
+        | squared (x, y) -> (
+          steps[x].live := true;
+          steps[y].live := true;
+          let a := steps[x];
+          let b := steps[y];
+          loss.pull_squared (part a data) (part b data) a.adj b.adj g[out.adj] g
+        )
+        | summed x -> (
+          steps[x].live := true;
+          let s := steps[x];
+          distribute (s.rows * s.cols) s.adj g[out.adj] g
+        )
+        | paired (op, x, y) -> (
+          steps[x].live := true;
+          steps[y].live := true;
+          combine_back (out.rows * out.cols) op out steps[x] steps[y] data g
+        )
+        | projected (x, w)  -> (
+          steps[x].live := true;
+          steps[w].live := true;
+          project_back backend out steps[x] steps[w] data g work
+        );
+    reverse (n - 1) backend steps data g work
+  )
+
+// A reduction uses the one output gradient for every input. An elementwise
+// operation uses the corresponding output gradient at each position.
+let local_back :
+  u32 -> ref derivative -> ref step -> u32 -> slice f32 -> mut (vec f32) ->
+    () / state, fail bounds :=
+  | 0 _ _ _ _ _ -> ()
+  | n how out start data g -> (
+    let i     := n - 1;
+    let count := out.rows * out.cols;
+    let dy    := match count with
+      | 1 -> g[out.adj]
+      | _ -> g[out.adj + i];
+    let slope := match how with
+      | saved       -> data[out.start + count + i]
+      | constant by -> by
+      | itself      -> data[out.start + i]
+      | rectified -> match data[out.start + i] with
+        | v when v ≤ 0 -> f32 0
+        | _            -> f32 1;
+    g[start + i] := g[start + i] + dy * slope;
+    local_back (n - 1) how out start data g
+  )
+
+let distribute : u32 -> u32 -> f32 -> mut (vec f32) -> () / state, fail bounds :=
+  | 0 _ _ _ -> ()
+  | n start by g -> (
+    let i := start + n - 1;
+    g[i] := g[i] + by;
+    distribute (n - 1) start by g
+  )
+
+let combine_back :
+  u32 -> ref arithmetic -> ref step -> ref step -> ref step -> slice f32 ->
+    mut (vec f32) -> () / state, fail bounds :=
+  | 0 _ _ _ _ _ _ -> ()
+  | n op out a b data g -> (
+    let i  := n - 1;
+    let j  := repeated i a.cols b.rows b.cols;
+    let x  := a.adj + i;
+    let y  := b.adj + j;
+    let dy := g[out.adj + i];
+    let (dx, db) := match op with
+      | plus  -> (dy, dy)
+      | minus -> (dy, 0 - dy)
+      | times -> (dy * data[b.start + j], dy * data[a.start + i])
+      | over  -> (
+        let by := data[b.start + j];
+        (dy / by, 0 - dy * (data[out.start + i] / by))
+      );
+    g[x] := g[x] + dx;
+    g[y] := g[y] + db;
+    combine_back (n - 1) op out a b data g
+  )
+
+// Keep G apart from the two destinations, which may even be the same matrix.
+// Accumulate G W into dx and G^T X into dw.
+let project_back :
+  kernel -> ref step -> ref step -> ref step -> slice f32 -> mut (vec f32) ->
+    mut (vec f32) -> () / state, fail bounds :=
+  | backend out x w data g work -> (
+    let n := out.rows * out.cols;
+    copy n (gradient out (vec.view g)) 0 work;
+    let dy := work[0..n];
+    let dx := product (
+      m           := x.rows,
+      k           := w.rows,
+      n           := x.cols,
+      transpose_a := false,
+      transpose_b := false,
+      beta        := 1,
+    );
+    let dw := product (
+      m           := w.rows,
+      k           := x.rows,
+      n           := x.cols,
+      transpose_a := true,
+      transpose_b := false,
+      beta        := 1,
+    );
+    backend dx dy (part w data) (mut g[x.adj..x.adj + x.rows * x.cols]);
+    backend dw dy (part x data) (mut g[w.adj..w.adj + w.rows * w.cols])
+  )

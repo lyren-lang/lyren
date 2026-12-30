@@ -1,0 +1,145 @@
+// Elementwise values and slopes. Keep the expensive wide arithmetic for
+// extreme arguments and points close to an f32 rounding boundary.
+let env.core.(
+  arith.(bits),
+  bool.(bool, false, true),
+  num.(f32, f64, u32),
+)
+let env.std.(math, num.f64)
+
+let {super} exponential : f32 -> (f32, f32) :=
+  | v -> (
+    let x := f64.of_f32 v;
+    let y := match x with
+      | _ when -80 ≤ x ∧ x ≤ 80 -> (
+        let t := reduced_exp x;
+        match near_tie t with
+          | false -> t
+          | true  -> math.exp x
+      )
+      | _                       -> math.exp x;
+    let result := f64.to_f32 y;
+    (result, result)
+  )
+
+let {super} logarithm : f32 -> (f32, f32) :=
+  | v -> (f64.to_f32 (math.log (f64.of_f32 v)), 1 / v)
+
+let {super} swish : f32 -> (f32, f32) :=
+  | v -> (
+    let (s, slope) := logistic v;
+    (v * s, s + v * slope)
+  )
+
+let {super} logistic : f32 -> (f32, f32) :=
+  | v -> (
+    let x   := f64.of_f32 v;
+    let arg := match x with
+      | _ when x < 0 -> x
+      | _            -> 0 - x;
+    let (value, slope) := match arg with
+      | _ when -80 ≤ arg -> (
+        let (y, d) := sigmoid x (reduced_exp arg);
+        match near_tie y ∨ near_tie d with
+          | false -> (y, d)
+          | true  -> sigmoid x (math.exp arg)
+      )
+      | _                -> sigmoid x (math.exp arg);
+    (f64.to_f32 value, f64.to_f32 slope)
+  )
+
+let sigmoid : f64 -> f64 -> (f64, f64) :=
+  | x z -> (
+    let d := 1 + z;
+    let y := match x with
+      | _ when x < 0 -> z / d
+      | _            -> 1 / d;
+    (y, z / (d * d))
+  )
+
+// The guarded results lie within the positive normal range of f32.
+// Dropping 29 bits of an f64 puts ties at 2^28. Retry within 4096 f64
+// steps on either side, checking the slope independently of the value.
+// The subtraction wraps on the low side, outside the interval.
+let near_tie : f64 -> bool :=
+  | y -> u32 (bits.u64 y & 0x1fffffff) - 0x0ffff000 ≤ 8192
+
+// x = n log(2) + r with |r| < 0.347. Adding 1.5 * 2^52 rounds to
+// the nearest integer and keeps its low bits for the exponent of 2^n.
+// The high part of log(2) has enough trailing zeros for an exact product.
+let reduced_exp : f64 -> f64 :=
+  | x -> (
+    let t     := 0x1.8p52 + x * 0x1.71547652b82fep0;
+    let n     := t - 0x1.8p52;
+    let r     := (x - n * 0x1.62e42fefap-1) - n * 0x1.cf79abc9e3b3ap-40;
+    let scale := bits.f64 (0x3ff0000000000000 + (bits.u64 t << 52));
+    scale * series r
+  )
+
+// Horner evaluation of 1 + r + ... + r^13/13!. The omitted tail is
+// bounded by exp(0.347) * 0.347^14 / 14!, before rounding.
+let series : f64 -> f64 :=
+  | r -> (
+    let p12 := 0x1.1eed8eff8d898p-29 + r * 0x1.6124613a86d09p-33;
+    let p11 := 0x1.ae64567f544e4p-26 + r * p12;
+    let p10 := 0x1.27e4fb7789f5cp-22 + r * p11;
+    let p9  := 0x1.71de3a556c734p-19 + r * p10;
+    let p8  := 0x1.a01a01a01a01ap-16 + r * p9;
+    let p7  := 0x1.a01a01a01a01ap-13 + r * p8;
+    let p6  := 0x1.6c16c16c16c17p-10 + r * p7;
+    let p5  := 0x1.1111111111111p-7  + r * p6;
+    let p4  := 0x1.5555555555555p-5  + r * p5;
+    let p3  := 0x1.5555555555555p-3  + r * p4;
+    let p2  := 0.5 + r * p3;
+    1 + r * (1 + r * p2)
+  )
+
+let {super} smooth : f32 -> (f32, f32) :=
+  | v -> (
+    let x   := f64.of_f32 v;
+    let arg := match x with
+      | _ when x < 0 -> x
+      | _            -> 0 - x;
+    let (value, slope) := match arg with
+      | _ when -80 ≤ arg -> (
+        let z := reduced_exp arg;
+        let (y, d) := softplus x z (log_one_plus z);
+        match near_tie y ∨ near_tie d with
+          | false -> (y, d)
+          | true  -> wide_softplus x arg
+      )
+      | _                -> wide_softplus x arg;
+    (f64.to_f32 value, f64.to_f32 slope)
+  )
+
+let wide_softplus : f64 -> f64 -> (f64, f64) :=
+  | x arg -> (
+    let z := math.exp arg;
+    softplus x z (math.log1p z)
+  )
+
+let softplus : f64 -> f64 -> f64 -> (f64, f64) :=
+  | x z y when x < 0 -> (y, z / (1 + z))
+  | x z y            -> (x + y, 1 / (1 + z))
+
+// Here 0 < z ≤ 1. log(1 + z) = 2 atanh(t) with t = z / (2 + z) ≤ 1/3.
+// The odd powers after t^29 contribute at most 2 t^31 / (31 (1 - t^2)).
+let log_one_plus : f64 -> f64 :=
+  | z -> (
+    let t   := z / (2 + z);
+    let q   := t * t;
+    let p27 := 0x1.2f684bda12f68p-5 + q * 0x1.1a7b9611a7b96p-5;
+    let p25 := 0x1.47ae147ae147bp-5 + q * p27;
+    let p23 := 0x1.642c8590b2164p-5 + q * p25;
+    let p21 := 0x1.8618618618618p-5 + q * p23;
+    let p19 := 0x1.af286bca1af28p-5 + q * p21;
+    let p17 := 0x1.e1e1e1e1e1e1ep-5 + q * p19;
+    let p15 := 0x1.1111111111111p-4 + q * p17;
+    let p13 := 0x1.3b13b13b13b14p-4 + q * p15;
+    let p11 := 0x1.745d1745d1746p-4 + q * p13;
+    let p9  := 0x1.c71c71c71c71cp-4 + q * p11;
+    let p7  := 0x1.2492492492492p-3 + q * p9;
+    let p5  := 0x1.999999999999ap-3 + q * p7;
+    let p3  := 0x1.5555555555555p-2 + q * p5;
+    2 * t * (1 + q * p3)
+  )

@@ -1,0 +1,62 @@
+// Repeat a complete forward and backward pass on the same storage.
+// The last pass returns a checksum over each output and both input gradients.
+let env.core.arith.(bits)
+let env.core.array.(slice, vec)
+let env.core.effect.(attempt, fail, state)
+let env.core.failure.(bounds, oom)
+let env.core.mem.(alloc, arena, mut)
+let env.core.num.(f32, u32)
+let env.core.result.(err, ok)
+let env.std.(autograd, autograd.products.(sgemm))
+
+let main :=
+  | () -> with attempt (
+    let room := arena 40000000;
+    let t    := mut (autograd.empty_in room);
+    let xs   := mut (vec.empty_in room ());
+    let ws   := mut (vec.empty_in room ());
+    draw (rows * width) 7  xs;
+    draw (cols * width) 11 ws;
+    repeat (rounds - 1) (vec.view xs) (vec.view ws) t
+  )
+
+let rows : u32 := 64
+
+let width : u32 := 64
+
+let cols : u32 := 64
+
+let rounds : u32 := 160
+
+let draw : u32 -> u32 -> mut (vec f32) -> () / alloc, state, fail oom :=
+  | 0 _ _     -> ()
+  | n seed xs -> (
+    let next := seed * 1664525 + 1013904223;
+    let x    := bits.f32 (0x3f800000 + (next >> 9)) - 1.5;
+    match vec.push x xs with
+      | ok _  -> draw (n - 1) next xs
+      | err _ -> fail (oom ())
+  )
+
+let repeat :
+  u32 -> slice f32 -> slice f32 -> mut autograd.tape ->
+    (u32, u32, u32) / alloc, state, fail oom, fail bounds :=
+  | n xs ws t -> (
+    autograd.clear t;
+    let x    := autograd.leaf        rows  width xs t;
+    let w    := autograd.leaf        cols  width ws t;
+    let y    := autograd.linear_with sgemm x     w  t;
+    let loss := autograd.sum y t;
+    autograd.backward_with sgemm loss t;
+    match n with
+      | 0 -> (
+        digest 0 0 (autograd.value y t),
+        digest 0 0 (autograd.grad  x t),
+        digest 0 0 (autograd.grad  w t),
+      )
+      | _ -> repeat (n - 1) xs ws t
+  )
+
+let digest : u32 -> u32 -> slice f32 -> u32 :=
+  | i h data when i < slice.len data -> digest (i + 1) (h * 31 + bits.u32 data[i]) data
+  | _ h _ -> h

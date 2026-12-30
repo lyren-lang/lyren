@@ -1,0 +1,124 @@
+// Compare every result bit with the scalar dot product, including both
+// transpose flags and beta in {0, 1, -0.75}. Each dimension runs from 0 to
+// 9. Also test widths 14..23 for the 16-column tile and its remainders.
+// Return zero on success or the one-based case number on a mismatch.
+let env.core.(
+  arith.(bits, div, ieee, mod),
+  array.(slice, vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(attempt, fail, state),
+  failure.(bounds),
+  mem.(arena, mut, ref),
+  num.(f32, u32),
+)
+let env.std.(autograd.lanes, autograd.products, autograd.products.(product), vec)
+
+let main :=
+  | () -> with attempt
+    let room := arena 32768
+    let a : vec f32 := mut (vec.empty_in room ())
+    let b : vec f32 := mut (vec.empty_in room ())
+    let c : vec f32 := mut (vec.empty_in room ())
+    let d : vec f32 := mut (vec.empty_in room ())
+    vec.grow 256 (| _ -> f32 0) a
+    vec.grow 256 (| _ -> f32 0) b
+    vec.grow 256 (| _ -> f32 0) c
+    vec.grow 256 (| _ -> f32 0) d
+    run a b c d
+
+let run :
+  mut (vec f32) -> mut (vec f32) -> mut (vec f32) -> mut (vec f32) ->
+    u32 / state, fail bounds :=
+  | a b c d -> (
+    draw 256 7  (mut a[0..256]);
+    draw 256 11 (mut b[0..256]);
+    exercise 24000 (vec.view a) (vec.view b) (mut c[0..256]) (mut d[0..256])
+  )
+
+let draw : u32 -> u32 -> mut (slice f32) -> () / state, fail bounds :=
+  | 0 _ _     -> ()
+  | n seed xs -> (
+    let next := seed * 1664525 + 1013904223;
+    xs[n - 1] := bits.f32 (0x3f800000 + (next >> 9)) - 1.5;
+    draw (n - 1) next xs
+  )
+
+let exercise :
+  u32 -> slice f32 -> slice f32 -> mut (slice f32) -> mut (slice f32) ->
+    u32 / state, fail bounds :=
+  | 0 _ _ _ _     -> 0
+  | count a b c d -> (
+    let i    := mod (count - 1) 12000;
+    let m    := mod i 10;
+    let k    := mod (div i 10) 10;
+    let n    := mod (div i 100) 10 + 14 * div (count - 1) 12000;
+    let beta := match div i 4000 with
+      | 0 -> f32 0
+      | 1 -> f32 1
+      | _ -> f32 (-0.75);
+    let p := product (
+      m           := m,
+      k           := k,
+      n           := n,
+      transpose_a := decide_bool (mod (div i 1000) 2 = 1),
+      transpose_b := decide_bool (mod (div i 2000) 2 = 1),
+      beta        := beta,
+    );
+    draw (m * n) count c;
+    draw (m * n) count d;
+    products.sgemm p a[0..m * k] b[0..k * n] (mut c[0..m * n]);
+    rows m p a b d;
+    match same (m * n) c[0..m * n] d[0..m * n] with
+      | false -> count
+      | true  -> (
+        draw (m * n) count c;
+        lanes.sgemm p a[0..m * k] b[0..k * n] (mut c[0..m * n]);
+        match same (m * n) c[0..m * n] d[0..m * n] with
+          | true  -> exercise (count - 1) a b c d
+          | false -> count
+      )
+  )
+
+let same : u32 -> slice f32 -> slice f32 -> bool / fail bounds :=
+  | 0 _ _ -> true
+  | n a b -> match bits.equal a[n - 1] b[n - 1] with
+    | true  -> same (n - 1) a b
+    | false -> false
+
+let rows :
+  u32 -> ref product -> slice f32 -> slice f32 -> mut (slice f32) ->
+    () / state, fail bounds :=
+  | 0 _ _ _ _    -> ()
+  | left p a b c -> (
+    columns p.n (p.m - left) p a b c;
+    rows (left - 1) p a b c
+  )
+
+let columns :
+  u32 -> u32 -> ref product -> slice f32 -> slice f32 -> mut (slice f32) ->
+    () / state, fail bounds :=
+  | 0 _ _ _ _ _    -> ()
+  | left i p a b c -> (
+    let j   := p.n - left;
+    let at  := i * p.n + j;
+    let sum := dot p.k i j p a b 0;
+    c[at] := match ieee.equal p.beta 0 with
+      | true  -> sum
+      | false -> sum + p.beta * c[at];
+    columns (left - 1) i p a b c
+  )
+
+let dot :
+  u32 -> u32 -> u32 -> ref product -> slice f32 -> slice f32 -> f32 ->
+    f32 / fail bounds :=
+  | 0 _ _ _ _ _ acc    -> acc
+  | left i j p a b acc -> (
+    let h := p.k - left;
+    let x := match p.transpose_a with
+      | false -> i * p.k + h
+      | true  -> h * p.m + i;
+    let y := match p.transpose_b with
+      | false -> h * p.n + j
+      | true  -> j * p.k + h;
+    dot (left - 1) i j p a b (acc + a[x] * b[y])
+  )

@@ -1,0 +1,342 @@
+// Matrix values and derivatives worked out on paper.
+let env.core.(
+  arith.(bits),
+  array.(array, slice),
+  bool.(bool, false, true),
+  effect.(attempt, fail, state),
+  failure.(bounds, oom),
+  mem.(alloc, arena, mut, ref),
+  num.(f32, u32),
+  result.(err, ok, result),
+)
+let env.std.(autograd, autograd.products, testing.(expect, it, missed, suite))
+
+let room := arena 100000
+
+let main :=
+  | () -> with suite
+    with it "sums both paths through a reused square and resets old gradients"
+      let t := mut (autograd.empty_in room)
+      let x := autograd.scalar 3 t
+      let q := autograd.mul x x t
+      let y := autograd.add q x t
+      let z := autograd.mul q y t
+      autograd.backward z t
+      // z = x^4 + x^3. At 3, dz/dx = 4 * 27 + 3 * 9 and dz/dq = 12 + 9.
+      single (autograd.value z t) 108
+      single (autograd.grad  x t) 135
+      single (autograd.grad  q t) 21
+      autograd.backward y t
+      single (autograd.grad x t) 7
+      single (autograd.grad z t) 0
+    with it "multiplies by transposed weights and pulls a matrix seed to both inputs"
+      let t := mut (autograd.empty_in room)
+      let a : array f32 6 := [1, 2, 3, 4, 5, 6]
+      let b : array f32 6 := [1, 0, -1, 0, 2, 1]
+      let x := autograd.leaf 2 3 a[0..6] t
+      let w := autograd.leaf 2 3 b[0..6] t
+      let y := autograd.linear x w t
+      let out  : array f32 4 := [-2, 7, -2, 16]
+      let seed : array f32 4 := [1, 2, -1, 3]
+      let dx   : array f32 6 := [1, 4, 1, -1, 6, 4]
+      let dw   : array f32 6 := [-3, -3, -3, 14, 19, 24]
+      same (autograd.value y t) out[0..4]
+      autograd.pull y seed[0..4] t
+      same (autograd.grad x t) dx[0..6]
+      same (autograd.grad w t) dw[0..6]
+    with it "adds both matrix gradients when the two arguments coincide"
+      let t := mut (autograd.empty_in room)
+      let a : array f32 2 := [2, 3]
+      let x := autograd.leaf 1 2 a[0..2] t
+      let y := autograd.linear x x t
+      let dx : array f32 2 := [4, 6]
+      autograd.backward y t
+      single (autograd.value y t) 13
+      same (autograd.grad x t) dx[0..2]
+    with it "reduces repeated columns and rows into the original bias"
+      let t := mut (autograd.empty_in room)
+      let a : array f32 8 := [1, 2, 3, 4, 5, 6, 7, 8]
+      let b : array f32 2 := [2, 3]
+      let x    := autograd.leaf 2 4 a[0..8] t
+      let bias := autograd.leaf 1 2 b[0..2] t
+      let p    := autograd.mul x bias t
+      let y    := autograd.add p bias t
+      let loss := autograd.sum y t
+      autograd.backward loss t
+      let dx : array f32 8 := [2, 3, 2, 3, 2, 3, 2, 3]
+      let db : array f32 2 := [20, 24]
+      single (autograd.value loss t) 112
+      same (autograd.grad x    t) dx[0..8]
+      same (autograd.grad bias t) db[0..2]
+    with it "uses each row of a narrower input and rejects extra rows"
+      let t := mut (autograd.empty_in room)
+      let a : array f32 4 := [1, 2, 3, 4]
+      let b : array f32 2 := [10, 20]
+      let x := autograd.leaf 2 2 a[0..4] t
+      let y := autograd.leaf 2 1 b[0..2] t
+      let z := autograd.mul x y t
+      let values : array f32 4 := [10, 20, 60, 80]
+      let dy     : array f32 2 := [3, 7]
+      same (autograd.value z t) values[0..4]
+      let s := autograd.sum z t
+      autograd.backward s t
+      same (autograd.grad y t) dy[0..2]
+      refused (with (attempt bounds) (autograd.add s y t))
+    with it "applies a custom derivative, scaling and ReLU including at zero"
+      let t := mut (autograd.empty_in room)
+      let a : array f32 3 := [-2, 0, 2]
+      let x      := autograd.leaf 1 3 a[0..3] t
+      let y      := autograd.relu x t
+      let z      := autograd.through cube y t
+      let scaled := autograd.scale z (-2) t
+      let loss   := autograd.sum scaled t
+      autograd.backward loss t
+      let dx : array f32 3 := [0, 0, -24]
+      single (autograd.value loss t) (-16)
+      same (autograd.grad x t) dx[0..3]
+      let seed : array f32 3 := [1, 1, 1]
+      let dy   : array f32 3 := [0, 0, 1]
+      autograd.pull y seed[0..3] t
+      same (autograd.grad x t) dy[0..3]
+    with it "zeros full chunks and a tail when a large tape is reused"
+      let t := mut (autograd.empty_in room)
+      let a : array f32 18 := [2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 3]
+      let x    := autograd.leaf 2 9 a[0..18] t
+      let y    := autograd.mul x x t
+      let loss := autograd.sum y t
+      autograd.backward loss t
+      let dx : array f32 18 := [4, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 6]
+      same (autograd.grad x t) dx[0..18]
+      autograd.clear t
+      let fresh := autograd.leaf 2 9 a[0..18] t
+      let zero : array f32 18 := [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+      same (autograd.grad fresh t) zero[0..18]
+    with it "keeps saved slopes separate from gradients across pulls and clear"
+      let t := mut (autograd.empty_in room)
+      let a : array f32 2 := [1, 2]
+      let x := autograd.leaf 1 2 a[0..2] t
+      let q := autograd.through cube x t
+      let z := autograd.mul     q    q t
+      let y := autograd.linear  z    x t
+      // y = x[0]^7 + x[1]^7. The weight and the cubed input share x.
+      autograd.backward y t
+      let dx : array f32 2 := [7, 448]
+      single (autograd.value y t) 129
+      same (autograd.grad x t) dx[0..2]
+      same (autograd.grad z t) a[0..2]
+      autograd.pull q a[0..2] t
+      let second : array f32 2 := [3, 24]
+      same (autograd.grad x t) second[0..2]
+      single (autograd.grad y t) 0
+      autograd.clear t
+      let fresh := autograd.scalar 3 t
+      single (autograd.grad fresh t) 0
+    with it "sums squared residuals and differentiates both inputs with a seed"
+      let t := mut (autograd.empty_in room)
+      let a : array f32 4 := [1, 2, -1, 0]
+      let b : array f32 4 := [3, 1, -1, -4]
+      let x := autograd.leaf 2 2 a[0..4] t
+      let y := autograd.leaf 2 2 b[0..4] t
+      let z := autograd.squared_error x y t
+      single (autograd.value z t) 21
+      let seed : array f32 1 := [-0.5]
+      autograd.pull z seed[0..1] t
+      let dx : array f32 4 := [2, -1, 0, -4]
+      same (autograd.grad x t) dx[0..4]
+      let dy : array f32 4 := [-2, 1, 0, 4]
+      same (autograd.grad y t) dy[0..4]
+      let flat := autograd.leaf 1 4 a[0..4] t
+      refused (with (attempt bounds) (autograd.squared_error x flat t))
+      same (autograd.grad y t) dy[0..4]
+      let self := autograd.squared_error x x t
+      autograd.backward self t
+      let zero : array f32 4 := [0, 0, 0, 0]
+      same (autograd.grad x t) zero[0..4]
+    with it "scales the residual before doubling it in the backward pass"
+      let t := mut (autograd.empty_in room)
+      let x := autograd.scalar 0x1p127 t
+      let y := autograd.scalar 0 t
+      let z := autograd.squared_error x y t
+      let seed : array f32 1 := [0.25]
+      autograd.pull z seed[0..1] t
+      single (autograd.grad x t) 0x1p126
+      single (autograd.grad y t) (-0x1p126)
+    with it "subtracts and divides with a repeated denominator"
+      let t := mut (autograd.empty_in room)
+      let a : array f32 2 := [4, 8]
+      let x    := autograd.leaf 1 2 a[0..2] t
+      let b    := autograd.scalar 2 t
+      let y    := autograd.sub    x b t
+      let z    := autograd.divide y b t
+      let loss := autograd.sum z t
+      autograd.backward loss t
+      let dx : array f32 2 := [0.5, 0.5]
+      single (autograd.value loss t) 4
+      same (autograd.grad x t) dx[0..2]
+      single (autograd.grad b t) (-3)
+    with it "rejects mismatched inputs and seeds before changing gradients"
+      let t := mut (autograd.empty_in room)
+      let a : array f32 3 := [1, 2, 3]
+      let x := autograd.leaf 1 3 a[0..3] t
+      let y := autograd.leaf 1 2 a[0..2] t
+      autograd.pull x a[0..3] t
+      refused (with (attempt bounds) (autograd.add    x y t))
+      refused (with (attempt bounds) (autograd.linear x y t))
+      refused (with (attempt bounds) (autograd.backward x t))
+      refused (with (attempt bounds) (autograd.leaf 2     2     a[0..3] t))
+      refused (with (attempt bounds) (autograd.leaf 0     1     a[0..0] t))
+      refused (with (attempt bounds) (autograd.leaf 65536 65536 a[0..0] t))
+      same (autograd.grad x t) a[0..3]
+    with it "rejects a handle after clear even when the slot was reused"
+      let t   := mut (autograd.empty_in room)
+      let old := autograd.scalar 2 t
+      autograd.clear t
+      let x := autograd.scalar 7 t
+      refused (with (attempt bounds) (autograd.backward old t))
+      autograd.backward x t
+      single (autograd.grad x t) 1
+    with it "skips an unrelated nonfinite branch"
+      let t      := mut (autograd.empty_in room)
+      let x      := autograd.scalar 2     t
+      let inf    := autograd.scalar 1e999 t
+      let unused := autograd.mul x inf t
+      let y      := autograd.mul x x   t
+      autograd.backward y t
+      single (autograd.grad x t) 4
+      single (autograd.grad unused t) 0
+    with it "reports a refused allocation and leaves the previous leaf intact"
+      let limited := arena 12
+      let t       := mut (autograd.empty_in limited)
+      let x       := autograd.scalar 3 t
+      let big : array f32 16 := [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+      match with (attempt oom) (autograd.leaf 1 16 big[0..16] t) with
+        | ok _  -> missed ("accepted chunk", "oom")
+        | err _ -> ()
+      match with (attempt oom) (autograd.leaf 1 8 big[0..8] t) with
+        | ok _  -> missed ("accepted", "oom")
+        | err _ -> ()
+      autograd.backward x t
+      single (autograd.grad x t) 1
+    with it "uses the supplied product in both directions"
+      let t := mut (autograd.empty_in room)
+      let x := autograd.scalar 3 t
+      refused (with (attempt bounds) (autograd.linear_with reject x x t))
+      let y := autograd.linear_with products.sgemm x x t
+      refused (with (attempt bounds) (autograd.backward_with reject y t))
+      autograd.backward_with products.sgemm y t
+      single (autograd.grad x t) 6
+    with it "computes one full tile and both tails for all four transpositions"
+      let a  : array f32 9  := [1, 2, 3, -1, 0, 1, 2, 3, -1]
+      let at : array f32 9  := [1, -1, 2, 2, 0, 3, 3, 1, -1]
+      let b  : array f32 15 := [1, 2, 3, 4, 5, 0, -1, 0, 1, 2, -2, 0, 2, 1, 3]
+      let bt : array f32 15 := [1, 0, -2, 2, -1, 0, 3, 0, 2, 4, 1, 1, 5, 2, 3]
+      product false false a[0..9]  b[0..15]
+      product true  false at[0..9] b[0..15]
+      product false true  a[0..9]  bt[0..15]
+      product true  true  at[0..9] bt[0..15]
+    with it "projects to one column and pulls a distinct seed for every row"
+      let t := mut (autograd.empty_in room)
+      let a : array f32 10 := [1, 0, 0, 1, 1, 1, -1, 2, 3, -1]
+      let b : array f32 2  := [2, 3]
+      let x := autograd.leaf 5 2 a[0..10] t
+      let w := autograd.leaf 1 2 b[0..2]  t
+      let y := autograd.linear x w t
+      let want : array f32 5 := [2, 3, 5, 4, 3]
+      let seed : array f32 5 := [1, 2, 3, 4, 5]
+      let dw   : array f32 2 := [15, 8]
+      same (autograd.value y t) want[0..5]
+      autograd.pull y seed[0..5] t
+      same (autograd.grad w t) dw[0..2]
+    with it "writes a zero tile for an empty contraction with beta zero"
+      let p := products.product (
+        m           := 2,
+        k           := 0,
+        n           := 4,
+        transpose_a := true,
+        transpose_b := false,
+        beta        := 0,
+      )
+      let a    : array f32 1 := [0]
+      let c    : array f32 8 := mut [1e999, 1, 2, 3, 4, 5, 6, 7]
+      let zero : array f32 8 := [0, 0, 0, 0, 0, 0, 0, 0]
+      products.sgemm p a[0..0] a[0..0] (mut c[0..8])
+      same c[0..8] zero[0..8]
+    with it "ignores old nonfinite output when beta is zero"
+      let p := products.product (
+        m           := 1,
+        k           := 1,
+        n           := 1,
+        transpose_a := false,
+        transpose_b := false,
+        beta        := 0,
+      )
+      let a : array f32 1 := [3]
+      let c : array f32 1 := mut [1e999]
+      products.sgemm p a[0..1] a[0..1] (mut c[0..1])
+      single c[0..1] 9
+    with it "rejects a short product input before writing the destination"
+      let p := products.product (
+        m           := 1,
+        k           := 2,
+        n           := 1,
+        transpose_a := false,
+        transpose_b := false,
+        beta        := 0,
+      )
+      let a : array f32 2 := [1, 2]
+      let c : array f32 1 := mut [42]
+      let result := with attempt bounds
+        products.sgemm p a[0..2] a[0..1] (mut c[0..1])
+      refused result
+      single c[0..1] 42
+
+let reject :
+  ref products.product -> slice f32 -> slice f32 -> mut (slice f32) ->
+    () / state, fail bounds :=
+  | _ _ _ _ -> fail (bounds ())
+
+let cube : f32 -> (f32, f32) :=
+  | x -> (x * x * x, 3 * x * x)
+
+let refused : result a bounds -> () / missed :=
+  | err _ -> ()
+  | ok _  -> missed ("accepted", "bounds")
+
+let product :
+  bool -> bool -> slice f32 -> slice f32 ->
+    () / missed, state, alloc, fail oom, fail bounds :=
+  | ta tb a b -> (
+    let p := products.product (
+      m           := 3,
+      k           := 3,
+      n           := 5,
+      transpose_a := ta,
+      transpose_b := tb,
+      beta        := 0.5,
+    );
+    let out  : array f32 15 := mut [2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2];
+    let want : array f32 15 := [-4, 1, 10, 10, 19, -2, -1, 0, -2, -1, 5, 2, 5, 11, 14];
+    products.sgemm p a b (mut out[0..15]);
+    same out[0..15] want[0..15]
+  )
+
+let single : slice f32 -> f32 -> () / missed, alloc, fail oom :=
+  | xs want -> (
+    let one := [want];
+    same xs one[0..1]
+  )
+
+let same : slice f32 -> slice f32 -> () / missed, alloc, fail oom :=
+  | xs ys -> (
+    expect "${slice.len xs}" "${slice.len ys}";
+    compare 0 xs ys
+  )
+
+let compare : u32 -> slice f32 -> slice f32 -> () / missed, alloc, fail oom :=
+  | i xs ys when i < slice.len xs ∧ i < slice.len ys -> (
+    match xs[i] - ys[i] with
+      | d when -0.000001 < d ∧ d < 0.000001 -> ()
+      | _ -> missed ("bits at ${i}: ${bits.u32 xs[i]}", "${bits.u32 ys[i]}");
+    compare (i + 1) xs ys
+  )
+  | _ _ _ -> ()

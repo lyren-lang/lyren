@@ -1,0 +1,234 @@
+# Forward and backward passes on Apple M5
+
+[Benchmarks](README.md) · [Autograd](../../lyren/std/autograd/README.md)
+
+[autograd.lyr](autograd.lyr) draws two matrices once and runs 160 passes on
+one tape. Each pass records X and W, computes X Wᵀ, sums its entries and
+differentiates the sum. Clearing the tape keeps the storage. The three checksums
+cover the bits of the output, the input gradient and the weight gradient of the
+last pass, in row order.
+
+Build once from the repository root after `./x boot`. Time the executable alone.
+
+```sh
+lyr=$(cat .work/boot-path)
+work=$(mktemp -d .work/autograd-bench.XXXXXXXX)
+"$lyr" build --dialect full .x/bench/autograd.lyr --out "$work/pass"
+"$work/pass"
+# value ok (3669501937, 1281078912, 1164935680)
+time "$work/pass"
+"$lyr" exec --native tests/next/autograd/products.lyr
+# value ok 0
+```
+
+The [comparison](../../tests/next/autograd/products.lyr) checks every bit of
+both Lyren kernels against a scalar dot product over 24,000 shapes, layouts
+and beta values.
+The first nonzero result identifies a failing case.
+
+## Performance KPIs
+
+The primary KPI is median wall time for a complete forward and backward
+workload with Apple Accelerate. Each time covers all passes in the row,
+including process startup. The next targets are engineering goals for the
+M5. The [reference run](#native-simd-and-apple-accelerate) on 2026-12-31
+used Darwin arm64, native Coda and `da92338deb` with local changes.
+
+| Work | Passes | Portable reference | Accelerate reference | Next target | Speedup at target |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 64 × 64 × 64 | 160 | 18 ms | 5 ms | ≤ 4 ms | ≥ 4.5× |
+| 256 × 256 × 256 | 5 | 36 ms | 4 ms | ≤ 3 ms | ≥ 12× |
+| 512 × 512 × 512 | 1 | 61 ms | 7 ms | ≤ 6 ms | ≥ 10.1× |
+| Classifier, 16 × 64 × 64 | 480 | 27 ms | 17 ms | ≤ 15 ms | ≥ 1.8× |
+
+Divide the fixed portable reference by the candidate Accelerate median.
+The time limit decides each row. Report each result separately. All four
+must meet their targets and the following checks for the milestone to pass.
+
+- **Regressions.** For all seven [native workloads](#native-simd-and-apple-accelerate),
+  each kernel must stay within `ceil(1.10 × its reference median in ms)`.
+  Rounding up allows for the clock's 1 ms resolution. Include the odd shape,
+  single row and single column even when optimizing square matrices.
+- **Peak memory.** For the 64 × 64 × 64 workload, measure maximum resident
+  set size with macOS `/usr/bin/time -l` in a separate warmup. Allow 2 MiB
+  each for portable and SIMD, and 8 MiB for Accelerate. The reference peaks
+  were 1.625 MiB and 6.875 MiB respectively, including loaded libraries.
+- **Accuracy.** Require zero bit mismatches against the scalar reference in
+  all 24,000 [product cases](../../tests/next/autograd/products.lyr) for
+  portable and SIMD. Repeat with Accelerate in place of SIMD and require
+  absolute error below `1e-6` per element. For the seven complete workloads,
+  compare Accelerate to portable on separate tapes. Require maximum absolute
+  error ≤ `3e-6` separately for output, input gradient and weight gradient.
+  A shape mismatch or nonfinite value fails these finite fixtures.
+
+### How to score a change
+
+1. Run `"$lyr" test //std/autograd:spec` and the [Apple checks](../../lyren/std/autograd/README.md#apple-accelerate).
+   Confirm the Accelerate executable imports `_cblas_sgemm`. Check accuracy
+   before timing. A failed build or incorrect answer fails the run.
+2. Use the same M5, native profile, seeds 7 and 11, shapes, losses and pass
+   counts as the reference. Build once. Warm each executable, then run 15
+   rounds, rotating the three kernels and launching one process at a time.
+   Require stable checksums per executable and identical portable and SIMD
+   checksums. Save the samples, revision, macOS and tool versions.
+3. Report median, minimum and maximum for each row. Confirm a target hit
+   or a regression with a second independent 15-round run. If the two
+   verdicts disagree, report the result as inconclusive. A missing kernel,
+   skipped comparison or different host leaves the M5 KPI unverified.
+
+## Local measurements on 2026-12-31
+
+Both builds used the same checkout at `da92338deb` with local changes, the
+default native Coda build for Darwin arm64, one process at a time and no
+external math library. The earlier build was the initial local implementation
+with one dot product per output and gradient slots for saved derivatives.
+It predates the first commit of this package. The second uses 2 × 4 tiles,
+contiguous runs of four for a vector, compact gradients and reused scratch
+space. The order of each dot product stays the same.
+
+One warmup per executable, then 15 pairs alternating which ran first. Each
+run had to succeed and reproduce the earlier output byte for byte. Times
+include process startup on a shared Mac. Each cell shows the median and
+[min, max] in milliseconds from Bash 5.3.20 `time`, with `TIMEFORMAT='%3R %3U'`.
+The machine was also running builds. An earlier 11-pair run varied widely,
+especially for the classifier (125–2312 ms before and 39–355 ms after).
+
+| Work | Passes | Wall before | Wall after | User CPU before | User CPU after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 64 × 64 × 64 | 160 | 126 [113, 134] | 22 [20, 36] | 122 [110, 128] | 20 [19, 31] |
+| 31 × 65 × 47 | 360 | 128 [115, 138] | 20 [18, 26] | 123 [113, 132] | 18 [17, 24] |
+| 1 × 64 × 64 | 6000 | 141 [138, 306] | 32 [29, 49] | 138 [135, 186] | 30 [28, 38] |
+| 64 × 64 × 1 | 6000 | 138 [133, 143] | 30 [29, 32] | 135 [131, 140] | 29 [28, 30] |
+| Classifier | 480 | 107 [99, 141] | 32 [29, 35] | 104 [97, 127] | 30 [28, 33] |
+| Elementwise | 1200 | 170 [151, 201] | 75 [71, 91] | 167 [148, 190] | 73 [70, 80] |
+| Row bias | 1200 | 71 [66, 124] | 37 [35, 44] | 69 [64, 81] | 35 [33, 41] |
+| SiLU | 500 | 89 [87, 108] | 65 [63, 75] | 88 [86, 104] | 64 [61, 73] |
+| Softplus | 80 | 43 [42, 43] | 29 [28, 32] | 41 [41, 42] | 27 [26, 31] |
+| Fit a line | 600000 | 95 [88, 131] | 88 [80, 134] | 92 [87, 121] | 84 [78, 97] |
+
+To repeat a row, change `rounds` and the three dimensions `rows × width × cols`
+in a private copy. Keep the two seeds and the checksum code.
+
+- The classifier uses 16 × 64 × 64 and replaces the sum with mean cross
+  entropy for the 16 labels 0 through 15 in order.
+- Elementwise uses two 64 × 64 inputs and sums `0.5 * relu(X * W + W)`.
+  Row bias uses a single row of W and sums `X * W + W`.
+  SiLU and softplus each apply to `X * W` before summing. These four
+  products multiply corresponding entries.
+- Fit a line uses [train.lyr](../../tests/next/autograd/train.lyr) with
+  `fit 600000 0 t` as its last call. For this table both versions used
+  `sub`, `mul` and `sum` as shown below. The first two calls add 11 steps
+  to both times. The result stays `value ok (0x1.cp+0, 2, 2)`.
+
+A separate `/usr/bin/time -l` warmup of the square case reported 2,485 million
+retired instructions before and 643 million after, with the same peak RSS of
+1,703,936 bytes. The elementwise case used 2,277,376 and 1,949,696 bytes.
+Peak RSS grew by one 16 KiB page for the odd shape, classifier, row bias and
+line fit. Each recorded step now holds one extra offset. The tape saves
+one `f32` gradient slot per stored derivative and needs no derivative matrix
+for ReLU, scaling or the exponential.
+
+## Squared error, activations and short prefixes
+
+A second experiment on the same checkout and machine starts from the tiled
+implementation above. It repeats the warmup and 15 alternating pairs. Compare
+within each row because the machine load varied between runs. The times are
+medians and [min, max] in milliseconds, including process startup. Every
+checksum and exit status matched.
+
+| Work | Passes | Wall before | Wall after | User CPU before | User CPU after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Fit a line | 600000 | 100 [87, 153] | 67 [59, 90] | 95 [85, 103] | 62 [56, 71] |
+| Squared error | 1500 | 51 [47, 58] | 16 [15, 21] | 49 [45, 55] | 14 [13, 18] |
+| Exponential | 500 | 64 [61, 81] | 26 [22, 33] | 62 [59, 73] | 24 [21, 30] |
+| Sigmoid | 500 | 79 [71, 197] | 49 [35, 102] | 74 [68, 115] | 46 [33, 67] |
+| SiLU | 500 | 73 [61, 132] | 44 [36, 52] | 68 [59, 89] | 41 [34, 48] |
+| Softplus | 80 | 27 [26, 37] | 8 [7, 9] | 25 [25, 31] | 6 [6, 7] |
+| Short prefix | 100000 | 56 [53, 68] | 4 [3, 7] | 54 [52, 63] | 2 [2, 3] |
+
+The first two rows switch to `autograd.squared_error`. In the line fit it
+replaces these three calls. Both forms sum the loss over the entire matrix.
+
+```lyren full
+let loss := (
+  let error   := autograd.sub prediction y t;
+  let squared := autograd.mul error error t;
+  autograd.sum squared t
+)
+```
+
+For the second row, use the square benchmark's X and W as prediction and
+target. Hash the scalar loss in place of the matrix output. The checksums
+are `(1143706126, 56225082, 56225082)`. Peak RSS from the separate warmup fell
+from 1,884,160 to 1,671,168 bytes. The two intermediate matrices and their
+gradient slots disappear. The fused operation recalculates the differences
+during the backward pass.
+
+For the activation rows, take the sum of the named function on the elementwise
+product of X and W. These data lie within [−0.25, 0.25]. The
+[rounding check](../../tests/next/autograd/rounding.lyr) covers a wider range
+by comparing values and slopes against the original `f64` formulas. Raising
+`sample 32768 3` to `sample 2000000 3` in a private copy also gave
+`value ok (0, 0)`. This is a sample of binary32 inputs.
+
+[autograd_prefix.lyr](autograd_prefix.lyr) first differentiates the last step
+on a tape with 512 steps after the square of 3. It then differentiates the
+square 100,000 times. The first change of root must reset the longer prefix.
+Each subsequent reset visits only the two steps through the square. Run
+`"$lyr" exec --dialect full .x/bench/autograd_prefix.lyr` for `value ok (6, 0)`.
+Peak RSS rose from 1,523,712 to 1,540,096 bytes in the warmup.
+
+Controls using the earlier calls had mixed results. The wall medians stayed
+at 19 ms for the square product, 17 ms for the odd product and 27 ms for the
+classifier. The row bias took 32 then 30 ms. The line fit with separate
+operations took 72 then 74 ms, the unfused squared error took 42 then 44 ms,
+and the elementwise test took 65 then 67 ms. The time ranges for each of
+those three pairs overlap.
+
+## Native SIMD and Apple Accelerate
+
+The benchmark supplies one product kernel to the forward and reverse passes.
+Build the two other versions in the same scratch directory on Apple silicon.
+
+```sh
+sed 's/autograd.products/autograd.lanes/' .x/bench/autograd.lyr > "$work/simd.lyr"
+"$lyr" build --dialect full "$work/simd.lyr" --out "$work/simd"
+sed 's/autograd.products/autograd.accelerate/' .x/bench/autograd.lyr > "$work/blas.lyr"
+LYREN_LD="$PWD/lyren/std/autograd/darwin/ld.sh" \
+  "$lyr" build --dialect full "$work/blas.lyr" --out "$work/blas"
+nm -u "$work/blas" | grep _cblas_sgemm
+time "$work/simd"
+time "$work/blas"
+```
+
+On the same M5, the native Coda build used the three kernels with the
+same seeds and loss. The classifier uses the labels described above. The
+table gives median wall time and [min, max] in milliseconds, including
+startup. After warmup, 15 runs of each executable rotated which kernel ran
+first. Bash 3.2.57 measured one process at a time with `TIMEFORMAT='%3R %3U'`.
+Each process had to reproduce its own checksums. Other builds shared the Mac.
+
+| Work | Passes | Portable | SIMD | Accelerate |
+| --- | ---: | ---: | ---: | ---: |
+| 64 × 64 × 64 | 160 | 18 [18, 19] | 11 [11, 14] | 5 [5, 6] |
+| 31 × 65 × 47 | 360 | 16 [16, 16] | 11 [11, 11] | 5 [5, 6] |
+| 256 × 256 × 256 | 5 | 36 [35, 38] | 20 [19, 20] | 4 [4, 5] |
+| 512 × 512 × 512 | 1 | 61 [60, 68] | 33 [32, 64] | 7 [7, 7] |
+| 1 × 64 × 64 | 6000 | 26 [25, 31] | 17 [17, 20] | 16 [16, 21] |
+| 64 × 64 × 1 | 6000 | 28 [26, 34] | 18 [17, 22] | 14 [14, 17] |
+| Classifier | 480 | 27 [26, 28] | 21 [20, 22] | 17 [17, 19] |
+
+For the 64 × 64 case, a separate `/usr/bin/time -l` warmup measured
+643, 346 and 58 million retired instructions respectively. Peak RSS was
+1,703,936 bytes for both Lyren kernels and 7,208,960 bytes with Accelerate.
+These short runs include framework startup. The one-row time ranges overlap.
+
+SIMD reproduced every portable checksum. Accelerate's order of operations
+can change the low bits. To measure that difference, run each loss once on
+two tapes with the same inputs and compare corresponding entries before
+hashing them. The maximum absolute differences over these seven workloads
+were 2.39e-6 or less for outputs and 2.27e-6 or less for gradients.
+The classifier alone gave 2.99e-7, 7.46e-9 and 3.73e-9 or less for output,
+input gradients and weight gradients respectively. These are sample results.
+The [Apple test](../../tests/next/autograd/accelerate.lyr) uses exactly
+representable answers and a nonuniform seed.
