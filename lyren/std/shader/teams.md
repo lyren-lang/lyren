@@ -196,10 +196,12 @@ intended shape, separately from first-call latency.
 
 ### Split wide rows
 
-For a tuned row of at least 65,536 words, the host looks for the
+From 32,768 words per row the host looks for a
 [width specialization](../../../coda/spirv/teams.md#subgroup-sums-and-device-search)
-with a matching default. Older bundles and CPU devices keep the original
-search. The extra candidate uses two pipelines in one command buffer.
+with a matching default. Below 65,536 words the compiler offers it only
+for up to four rows. With more rows the workgroups already run in parallel.
+CPU devices and bundles without the specialization keep the original search.
+The extra candidate uses two pipelines in one command buffer.
 
 1. Upload each row into its own span rounded up to 2,048 words. Clear the
    tail on every upload. Each workgroup writes one 2,048-word sum into a
@@ -287,6 +289,15 @@ The extra candidate costs time on the first call even if it loses.
 In ten separate searches with an open device and empty caches, the
 median at 65,537 × 1 rose from 7.55 to 10.19 ms. Use the repeated
 workload to decide whether to request tuning.
+
+To isolate the four-row change, repeat the loop with `before` built at
+`50b9ed5187` and shapes `32768:1 32769:4 32769:5 49152:4 65535:1`.
+At 49,152 × 4 the M2 Max median went from 362 to 226.5 µs and from
+381 to 241.5 µs in reverse order. With the device open and caches empty,
+ten pairs of initial searches took medians of 8.12 and 11.32 ms. At
+these rates it takes about 24 more calls to recover the extra search.
+In a separate trial at 49,153 × 16, offering the extra candidate raised
+the cached median from 498.5 to 580 µs. The row limit excludes this case.
 
 ### Check the effect of launch order
 
