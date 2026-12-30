@@ -1,0 +1,566 @@
+// EFF.TASK - chapters 26, 28 and 29. A failure may own a nominal
+// payload. The selected attempt or the losing child drops it once.
+
+// The result of attempt owns the error after the local loser is gone.
+let returned_failure := (
+  id := "EFF.TASK.924",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let lose : file -> u32 / async, log, fail file :=
+      | b ->
+        let _ := with defer
+          fail b
+        give_turn ()
+        u32 1
+
+    let main :=
+      | () -> with attempt
+        let b := file 3
+        (race (future (lose b), future (u32 4))).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "err (file 3)",
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The outer attempt owns the cancelled task's error.
+let submitted_error := (
+  id := "EFF.TASK.925",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let lose : file -> u32 / async, log, fail file :=
+      | b ->
+        let _ := with defer
+          fail b
+        give_turn ()
+        u32 1
+
+    let main :=
+      | () -> with attempt
+        with scope
+          let b := file 3
+          let t := spawn (future (lose b))
+          (race (t, future (u32 4))).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "err (file 3)",
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A task that resumes in a mixed join can transfer the same error.
+let joined_error := (
+  id := "EFF.TASK.926",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let lose : file -> u32 / async, log, fail file :=
+      | b ->
+        let _ := with defer
+          fail b
+        give_turn ()
+        u32 1
+
+    let main :=
+      | () -> with attempt
+        with scope
+          let b := file 3
+          let t := spawn (future (lose b))
+          (join (t, future (u32 4))).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "err (file 3)",
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The cleanup finishes before the discard and the next log.
+let finish_work := (
+  id := "EFF.TASK.927",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let lose : file -> u32 / async, log, fail file :=
+      | b ->
+        let _ := with defer
+          log "start"
+          give_turn ()
+          log "end"
+          fail b
+        give_turn ()
+        u32 1
+
+    let main :=
+      | () ->
+        let _ := with attempt
+          (
+            race (
+              future (lose (file 3)),
+              future (
+                give_turn ();
+                u32 4
+              )
+            )
+          ).await
+        log "done"
+        u32 2
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("start", "end", "closed 3", "done"),
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A later cleanup drops its error before the outer attempt drops the first.
+let first_owner := (
+  id := "EFF.TASK.928",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let lose : file -> u32 / async, log, fail file :=
+      | b ->
+        let _ := with defer
+          give_turn ()
+          fail b
+        give_turn ()
+        u32 1
+
+    let main :=
+      | () ->
+        let _ := with attempt
+          (race (future (lose (file 3)), future (lose (file 7)), future (u32 4))).await
+        log "done"
+        u32 2
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 7", "closed 3", "done"),
+    drops := ("drop", "drop"),
+    destroys := ("file", "file"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The local body has already failed when the cleanup runs.
+let body_wins := (
+  id := "EFF.TASK.929",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let lose : file -> u32 / async, log, fail file :=
+      | b ->
+        let _ := with defer
+          give_turn ()
+          fail b
+        give_turn ()
+        u32 1
+
+    let main :=
+      | () ->
+        let _ := with attempt
+          (
+            race (
+              future (lose (file 3)),
+              future (
+                fail (file 9);
+                u32 4
+              )
+            )
+          ).await
+        log "done"
+        u32 2
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 3", "closed 9", "done"),
+    drops := ("drop", "drop"),
+    destroys := ("file", "file"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A match on the active arm reads the original payload.
+let open_error := (
+  id := "EFF.TASK.930",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let lose : file -> u32 / async, log, fail file :=
+      | b ->
+        let _ := with defer
+          give_turn ()
+          fail b
+        give_turn ()
+        u32 1
+
+    let main :=
+      | () ->
+        let result := with attempt
+          (race (future (lose (file 3)), future (u32 4))).await
+        match result with
+          | ok n         -> n
+          | err (file n) -> n
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "3",
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The right arm of a captured error owns the file.
+let right_error := (
+  id := "EFF.TASK.931",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let lose : file -> u32 / async, log, fail file, fail bool :=
+      | b ->
+        let _ := with defer
+          give_turn ()
+          fail b
+        give_turn ()
+        fail true
+        u32 1
+
+    let main :=
+      | () -> with attempt
+        (race (future (lose (file 3)), future (u32 4))).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "err (inr (file 3))",
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The left arm wins and the cleanup keeps its own error.
+let left_error := (
+  id := "EFF.TASK.932",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let lose : file -> u32 / async, log, fail file, fail bool :=
+      | b ->
+        let _ := with defer
+          give_turn ()
+          fail b
+        give_turn ()
+        fail true
+        u32 1
+
+    let main :=
+      | () -> with attempt
+        (
+          race (
+            future (lose (file 3)),
+            future (
+              give_turn ();
+              give_turn ();
+              u32 4
+            )
+          )
+        ).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "err (inl true)",
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The cancelled call still owns its input when fail has not run yet.
+let before_transfer := (
+  id := "EFF.TASK.933",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let lose : file -> u32 / async, log, fail file :=
+      | b ->
+        give_turn ()
+        fail b
+        u32 1
+
+    let main :=
+      | () -> with attempt
+        let b := file 3
+        (race (future (lose b), future (u32 4))).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "ok 4",
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A nominal boolean also has a single payload word.
+let boolean_owner := (
+  id := "EFF.TASK.934",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new bool
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed"
+
+    let lose : file -> u32 / async, log, fail file :=
+      | b ->
+        let _ := with defer
+          fail b
+        give_turn ()
+        u32 1
+
+    let main :=
+      | () -> with attempt
+        let b := file true
+        (race (future (lose b), future (u32 4))).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "err (file true)",
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A fresh error is separate from the input owned by the call.
+let fresh_error := (
+  id := "EFF.TASK.935",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let lose : file -> u32 / async, log, fail file :=
+      | b ->
+        let _ := with defer
+          give_turn ()
+          fail (file 7)
+        give_turn ()
+        u32 1
+
+    let main :=
+      | () ->
+        let _ := with attempt
+          (race (future (lose (file 3)), future (u32 4))).await
+        log "done"
+        u32 2
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 3", "closed 7", "done"),
+    drops := ("drop", "drop"),
+    destroys := ("file", "file"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The future already owns the input.
+let already_taken := (
+  id := "EFF.TASK.936",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let lose : file -> u32 / async, log, fail file :=
+      | b ->
+        let _ := with defer
+          fail b
+        give_turn ()
+        u32 1
+
+    let main :=
+      | () -> with attempt
+        let b := file 3
+        let _ := future (lose b)
+        drop b
+        u32 4
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 19, text := "b"),
+    message := "The future already owns the input.",
+  ),
+)
+
+// Dropping the input on cancellation requires log.
+let requires_log := (
+  id := "EFF.TASK.937",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let lose : file -> u32 / async, fail file :=
+      | b ->
+        let _ := with defer
+          give_turn ()
+          fail b
+        give_turn ()
+        u32 1
+
+    let main :=
+      | () ->
+        let _ := with attempt
+          (race (future (lose (file 3)), future (u32 4))).await
+        log "done"
+        u32 2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 8, text := ":"),
+    message := "Dropping the input on cancellation requires log.",
+  ),
+)
+
+// The body has moved the file needed by its cleanup.
+let missing_owner := (
+  id := "EFF.TASK.938",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let lose : file -> u32 / async, log, fail file :=
+      | b ->
+        let _ := with defer
+          give_turn ()
+          fail b
+        give_turn ()
+        drop b
+        u32 1
+
+    let main :=
+      | () ->
+        let _ := with attempt
+          (race (future (lose (file 3)), future (u32 4))).await
+        log "done"
+        u32 2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 12, text := "b"),
+    message := "The body has moved the file needed by its cleanup.",
+  ),
+)

@@ -331,9 +331,10 @@ the entire error, including a sum, as [EFF.FAIL.297](../.x/tests/effects/failure
 shows.
 
 A protected rest may suspend when the cleanup is pure, logs or fails
-with a single `bool`, `u32`, `string` or `box` error. The work itself may yield in a
-sequence of direct `give_turn ()` calls, literal log messages and a
-direct failure with a name or scalar literal.
+with a single `bool`, `u32`, `string`, `box` or nominal error represented
+by a `bool` or `u32`. The work itself may yield in a sequence of direct
+`give_turn ()` calls, literal log messages and a direct failure with a
+name, scalar literal or direct nominal construction from a number.
 Its result or error can carry an owner. Cancellation inside the rest
 finds no result yet. Cancellation inside the cleanup finds the saved
 outcome and must discharge it once the work finishes. A cleanup gets
@@ -345,8 +346,9 @@ race drops the withheld winner. An earlier failure keeps its payload.
 The first error moves to the caller. Each later error stays in its
 own frame for destruction. See
 [RUN.UNIT.906–920](../.x/tests/evaluation/units/cleanup_failures.lyr),
-[921–936](../.x/tests/evaluation/units/cleanup_turns.lyr) and
-[718–733](../.x/tests/evaluation/units/cleanup_payloads.lyr).
+[921–936](../.x/tests/evaluation/units/cleanup_turns.lyr),
+[718–733](../.x/tests/evaluation/units/cleanup_payloads.lyr) and
+[EFF.TASK.924–938](../.x/tests/effects/tasks/cleanup_errors.lyr).
 The [evaluator](../interpret/ownership.md#turns-of-children)
 and [generator](../generate/turns.md#children-that-pause) run the work of
 each active scope before the winner of a race or a sibling's failure is

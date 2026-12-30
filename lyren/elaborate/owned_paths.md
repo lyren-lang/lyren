@@ -74,6 +74,16 @@ check the transfer, including a second use and an omitted log effect.
 the body is unreachable. A nominal literal keeps its words as aliases so
 the drop helper needs no syntax tree to recover its value.
 
+A future can also end in a direct call that consumes its input. It
+takes that input at capture. A call outside a future takes it at entry.
+The prelude's `fail f` takes the owner into the failure. The frame
+retains the duty until that step, including during cancellation. An
+attempt receiving the error owns it until discard, a match or rethrow.
+For a nominal error with a `bool` or `u32` representation, the
+[native report](../generate/raised.lyr) runs the destructor on the
+active arm and keeps its word for printing. See
+[EFF.TASK.924–938](../.x/tests/effects/tasks/cleanup_errors.lyr).
+
 An owner wrapped directly in a prelude `some`, `ok`, `err`, `inl` or `inr`
 gets `cleanup_holder` in [owned_inputs.lyr](owned_inputs.lyr), and a unary
 function returning a match over nominal owners plans its arms in
