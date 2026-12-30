@@ -29,6 +29,7 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [proposals.lyr](proposals.lyr) | sets.lyr | The proposals of Gale and Shapley, by which n proposers and n receivers find pairs, and the rules that each step keeps. The next file shares this |
 | [stable.lyr](stable.lyr) | proposals.lyr | The proposals end after n * n steps at most with pairs that are stable: each receiver that a proposer wants more than its own keeps one that it likes no less (Gale and Shapley). So no two of them leave their pairs for each other. Clients and servers or tasks and machines can be such pairs, one for each |
 | [spanning.lyr](spanning.lyr) | sets.lyr | A lightest edge across a cut lies in a minimum spanning tree, also in one that holds the edges chosen so far if none of them crosses the cut (cut property). So the algorithms of Kruskal and Prim build a network of least cost, for cables, pipes or the links of a cluster |
+| [handshake.lyr](handshake.lyr) | sets.lyr | The degrees of a graph add up to twice its edges, so an even number of vertices have an odd degree (handshake lemma). The lists of neighbours thus have twice as many entries as there are edges, and Christofides' tour can pair the vertices of odd degree in a spanning tree. No graph has 5 vertices with 3 neighbours each |
 | [shares.lyr](shares.lyr) | sets.lyr | A word as the sum of what each of n threads has of it, and what a thread knows of a word. The locks and counts share this |
 | [runs.lyr](runs.lyr) | cases.lyr | Runs of threads that take their steps in any order. What the start has and each step keeps holds in all states |
 | [lock_rules.lyr](lock_rules.lyr) | shares.lyr | The steps of a [mutex or an `rw_lock`](../../../lyren/generate/counts.md#shared-mutexes) that native workers share, and what holds in every state. The next two files share this |
@@ -213,6 +214,10 @@ The checker must reject the claim on its last line.
   minimum spanning tree and do not show that one exists. They prove the step of Kruskal
   and Prim, but not that the algorithms stop or how fast they are. Prices are whole
   numbers. No counterpart in Mathlib was found.
+- **Degrees.** handshake.lyr has the graphs of sets.lyr. `simple r` asks that each edge
+  goes both ways and that none is a loop, as `SimpleGraph` does. `edges r n` counts each
+  edge at its larger end, where Mathlib counts the elements of `edgeFinset`.
+  `needs_symmetry` and `needs_no_loops` show that the sum fails without either rule.
 - **Threads.** The files from shares.lyr to counts.lyr are about the steps of the native
   runtime, with one step for each access to a shared word. They take for granted that a
   step is indivisible, that all threads see the steps in one order and that a worker
