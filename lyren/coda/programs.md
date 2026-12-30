@@ -200,6 +200,24 @@ A pre-pass over the *use graph* detects growing cycles (e.g., `(a, a)`, `box a`,
 
 Unknown-code function inputs carry `(tag, captures)` across reachable closures. If a closure set is self-referential (`sum (n - 1) (| r -> k (r + n))`, or `ping`/`pong`), non-escaping callees take a **lent** `(tag, captures_addr)` (disabling tail calls; stack check bounds depth; owned captures transfer duty while bytes stay in caller frame), whereas escaping into a result/cell/block/task is refused ([28](../.x/spec/28-computation.md#functions) forbids hidden allocation, unlike the [generator](../generate/program.md); use an explicit package). Polymorphic function inputs (`({a} -> a -> a)`) take type descriptions per alternative.
 
+For a declared function, [preparation](local_functions.lyr) turns
+`(add x) y` into `add x y` before planning frames when the prefix holds
+integers and the remaining arguments exactly fill the call. This skips
+the wrapper and the environment. Braced arguments and pipes keep the
+original path. In `z |> (digits x y)`, for instance, `z` must run first.
+[Suite 75](../../tests/compiler/coda/next/partial_programs.txt) compares
+the two unoptimized modules byte for byte and checks evaluation order.
+
+For [#232](https://github.com/ubugeeei-prod/lyren/issues/232), use the
+`direct_sum` and `immediate_sum` sections with the
+[program request](README.md) and the same `aarch64_macos` lowerer.
+At `cef2a692a2` on Darwin arm64 with the packed lowerer (tool ID
+`f6342da17362`), before optimization, the direct call
+took 556 bytes of Wire v2 and 1,678 bytes of Mach-O. The immediate prefix
+took 652 and 2,637 bytes, respectively. Both now produce the direct bytes.
+A stored prefix (`let f := add 13; f 29`) still took 652 and 2,637 bytes
+in this probe. The comparison measures module and object sizes.
+
 ### Values that can fail
 
 In a program whose function values are single words, a value may fail ([fail_values.lyr](fail_values.lyr)). A call of one gives a tag and the shared columns, as a call of a declared function does. The function that selects the callee has the row of the call, and an arm whose callee fails with less brings its tag and columns to that. A callee that is known where a function is called still makes an instance and is no value.
