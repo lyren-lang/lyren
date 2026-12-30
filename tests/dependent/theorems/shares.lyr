@@ -1,0 +1,125 @@
+let env.core.(
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.std.proof.numbers.(joined, at_most, extended)
+let env.cases.(or, void, absurd, same_or_not)
+let env.sets.(changed, changed_at, below)
+
+// Threads that share one word, as the workers of a program share the gate, the state of a
+// mutex and the counts of an arc. The threads are the numbers below n, and each has a share
+// of the word. locks.lyr and counts.lyr build on this.
+//
+// What a thread knows of a word: nothing, or what it was when the thread last looked.
+let {pub} memory : type 0 := (
+  | unread
+  | value nat
+)
+
+let known : memory -> nat := elim (| (m : memory) -> nat) 0 (| (x : nat) -> x)
+
+let is_unread : memory -> type 0 := elim (
+  | (m : memory) -> type 0
+) (0 ≤ 0) (| (x : nat) -> void)
+
+// Who has read nothing has read no value.
+let {pub} nothing_read : ∀ (p : type 0) (x : nat) -> unread = value x -> p := opaque
+  | p x e -> absurd p (elim (| (m : memory) (q : unread = m) -> is_unread m) refl e)
+
+let {pub} one_value : ∀ (x y : nat) -> value x = value y -> x = y := opaque
+  | x y e -> (| i -> known (e i))
+
+let {pub} total : nat -> (nat -> nat) -> nat :=
+  | n f -> elim (| (n : nat) -> nat) 0 (| (i r : nat) -> r + f i) n
+
+let total_same :
+  ∀ (f g : nat -> nat) (n : nat) ->
+    (∀ (i : nat) -> i < n -> f i = g i) -> total n f = total n g := opaque
+      | f g ->
+        elim (
+          | (n : nat) -> (∀ (i : nat) -> i < n -> f i = g i) -> total n f = total n g
+        ) (| (h : ∀ (i : nat) -> i < 0 -> f i = g i) -> refl) (
+          | (n : nat) (r : (∀ (i : nat) -> i < n -> f i = g i) -> total n f = total n g)
+            (h : ∀ (i : nat) -> i < n + 1 -> f i = g i) ->
+              joined (r (| i l -> h i l)) (h n refl)
+        )
+
+let total_next :
+  ∀ (v : nat) (f : nat -> nat) (n : nat) ->
+    total (n + 1) (changed n v f) = total n f + v := opaque
+      | v f n ->
+        joined (
+          total_same (changed n v f) f n (
+            | i l ->
+              changed_at (| (x : nat) -> x = f i) n v f i (
+                | e -> absurd (v = f i) (at_most e + l)
+              ) (| u -> refl)
+          )
+        ) (
+          changed_at (| (x : nat) -> x = v) n v f n (| e -> refl) (
+            | u -> absurd (f n = v) (u refl)
+          )
+        )
+
+// If one thread changes its share, the total changes by the same amount.
+let {pub} total_changed :
+  ∀ (k v : nat) (f : nat -> nat) (n : nat) ->
+    k < n -> total n (changed k v f) + f k = total n f + v := opaque
+      | k v f ->
+        elim (
+          | (n : nat) -> k < n -> total n (changed k v f) + f k = total n f + v
+        ) (| (l : k < 0) -> absurd (f k = v) l) (
+          | (n : nat) (r : k < n -> total n (changed k v f) + f k = total n f + v)
+            (l : k < n + 1) ->
+              elim (
+                | (c : or (k = n) (k = n -> void)) ->
+                  total (n + 1) (changed k v f) + f k = total (n + 1) f + v
+              ) (
+                | (e : k = n) ->
+                  elim (
+                    | (x : nat) (q : k = x) ->
+                      total (x + 1) (changed k v f) + f k = total (x + 1) f + v
+                  ) (extended (total_next v f k) (f k)) e
+              ) (
+                | (u : k = n -> void) ->
+                  joined (r (below k n l u)) (
+                    changed_at (| (x : nat) -> x = f n) k v f n (
+                      | e -> absurd (v = f n) (u e)
+                    ) (| w -> refl)
+                  )
+              ) (same_or_not k n)
+        )
+
+let nothing : nat := 0
+
+let {pub} part_of :
+  ∀ (k : nat) (f : nat -> nat) (n : nat) -> k < n -> f k ≤ total n f := opaque
+    | k f n l -> at_most (total_changed k nothing f n l)
+
+// Two different threads have both of their shares in the total.
+let {pub} two_parts :
+  ∀ (j k : nat) (f : nat -> nat) (n : nat) ->
+    j < n -> k < n -> (k = j -> void) -> f j + f k ≤ total n f := opaque
+      | j k f n l m u ->
+        changed_at (| (x : nat) -> f j ≤ x) k nothing f j (
+          | e -> absurd (f j ≤ 0) (u e)
+        ) (| w -> refl)
+          + part_of j (changed k nothing f) n l
+          + at_most (total_changed k nothing f n m)
+
+// A function that changed at k has the new result there and the old ones elsewhere.
+let {pub} here :
+  ∀ {a : type 0} (k : nat) (v : a) (f : nat -> a) -> changed k v f k = v := opaque
+    | {a : type 0} (k : nat) (v : a) (f : nat -> a) ->
+      changed_at (| (x : a) -> x = v) k v f k (| e -> refl) (
+        | u -> absurd (f k = v) (u refl)
+      )
+
+let {pub} there :
+  ∀ (k v : nat) (f : nat -> nat) (j : nat) ->
+    (k = j -> void) -> changed k v f j = f j := opaque
+      | k v f j u ->
+        changed_at (| (x : nat) -> x = f j) k v f j (
+          | e -> absurd (v = f j) (u e)
+        ) (| w -> refl)

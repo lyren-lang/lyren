@@ -1,0 +1,413 @@
+let env.core.(
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.std.proof.numbers.(same_number, at_most, at_least)
+let env.cases.(or, left, right, void, absurd, by_cases)
+let env.sets.(changed)
+let env.shares.(memory, unread, value, total)
+
+// The lock of a mutex or an rw_lock that several workers use, for any number of workers
+// and of words behind the lock, and for every order of their steps. The steps are those
+// of lyren/generate/program_mutexes.lyr, one for each access to the shared memory. The
+// search of tests/compiler/schedules checks that the program takes no others.
+//
+// Word 0 of a record is the gate. A worker exchanges it for one and may go on if it was
+// zero. Word 4 says who has the mutex: 0 for nobody, 1 for the writer, 3 for a value that
+// a failed writer left, else four times the number of readers. So each worker has a share
+// of either word, and each word is the sum of the shares.
+let {pub} state : type 0 := (
+  gate : nat,
+  word : nat,
+  // One for the worker that has the gate.
+  key : nat -> nat,
+  // One for the writer and four for a reader.
+  share : nat -> nat,
+  // What a worker read in the state word since it has the gate.
+  seen : nat -> memory,
+  data : nat -> nat,
+  // What a worker knows of the words behind the lock since it has the mutex.
+  view : nat -> nat -> memory
+)
+
+let {pub} gate : state -> nat :=
+  | s -> s.0
+
+let {pub} word : state -> nat :=
+  | s -> s.1.0
+
+let {pub} key : state -> nat -> nat :=
+  | s -> s.1.1.0
+
+let {pub} share : state -> nat -> nat :=
+  | s -> s.1.1.1.0
+
+let {pub} seen : state -> nat -> memory :=
+  | s -> s.1.1.1.1.0
+
+let {pub} data : state -> nat -> nat :=
+  | s -> s.1.1.1.1.1.0
+
+let {pub} view : state -> nat -> nat -> memory :=
+  | s -> s.1.1.1.1.1.1
+
+let {pub} one : nat := 1
+
+let {pub} nothing : nat := 0
+
+let {pub} blank : nat -> memory :=
+  | i -> unread
+
+// The states behind the six steps of a worker a.
+//
+// It took the gate.
+let {pub} taken : state -> nat -> state :=
+  | s a -> (
+    1,
+    word s,
+    changed a one (key s),
+    share s,
+    changed a unread (seen s),
+    data s,
+    view s
+  )
+
+// It read the state word.
+let {pub} looked : state -> nat -> state :=
+  | s a -> (
+    gate s,
+    word s,
+    key s,
+    share s,
+    changed a (value (word s)) (seen s),
+    data s,
+    view s
+  )
+
+// It has the share v now, and w is in the state word.
+let {pub} changing : state -> (nat, nat, nat) -> state :=
+  | s p -> (
+    gate s,
+    p.1.1,
+    key s,
+    changed p.0 p.1.0 (share s),
+    changed p.0 unread (seen s),
+    data s,
+    changed p.0 blank (view s)
+  )
+
+// It opened the gate.
+let {pub} opened : state -> nat -> state :=
+  | s a -> (
+    0,
+    word s,
+    changed a nothing (key s),
+    share s,
+    changed a unread (seen s),
+    data s,
+    view s
+  )
+
+// It read word i behind the lock.
+let {pub} loaded : state -> (nat, nat) -> state :=
+  | s p -> (
+    gate s,
+    word s,
+    key s,
+    share s,
+    seen s,
+    data s,
+    changed p.0 (changed p.1 (value (data s p.1)) (view s p.0)) (view s)
+  )
+
+// It stored x in word i behind the lock.
+let {pub} stored : state -> (nat, nat, nat) -> state :=
+  | s p -> (
+    gate s,
+    word s,
+    key s,
+    share s,
+    seen s,
+    changed p.1.0 p.1.1 (data s),
+    changed p.0 (changed p.1.0 (value p.1.1) (view s p.0)) (view s)
+  )
+
+// The table of reserve_mutex and release_mutex_state. The worker has the share m and read
+// x. It gets the share v and writes w.
+let {pub} allowed :=
+  | (r : memory) (m v w : nat) : type 0 -> (
+    | writer_enters  (x : nat, r = value x, or (x = 0) (x = 3), m = 0, v = 1, w = 1)
+    | reader_enters  (
+      x : nat,
+      r = value x,
+      x = 1 -> void,
+      x = 3 -> void,
+      m = 0,
+      v = 4,
+      w = x + 4
+    )
+    | writer_leaves  (m = 1, v = 0, w = 0)
+    | writer_poisons (m = 1, v = 0, w = 3)
+    | reader_leaves  (x : nat, r = value x, x = w + 4, m = 4, v = 0)
+  )
+
+// The steps of worker a. It takes the gate, reads the state word, changes its share to v
+// and the state word to w, or opens the gate. With the mutex it loads word i, and as the
+// writer it stores x there. The last step is for a time when nobody does anything.
+let {pub} step : type 0 := (
+  | take   nat
+  | look   nat
+  | change (nat, nat, nat)
+  | open   nat
+  | load   (nat, nat)
+  | store  (nat, nat, nat)
+  | rest
+)
+
+let {pub} next : state -> step -> state :=
+  | s x ->
+    elim (
+      | (x : step) -> state
+    ) (taken s) (looked s) (changing s) (opened s) (loaded s) (stored s) s x
+
+// When a worker may take a step. It takes the gate only if that was open. It reads and
+// changes the state word and opens the gate only with the gate. A holder may load, and
+// only the writer stores.
+let {pub} rule : nat -> state -> step -> type 0 :=
+  | n s x ->
+    elim (| (x : step) -> type 0) (| (a : nat) -> (a < n, gate s = 0)) (
+      | (a : nat) -> (a < n, 1 ≤ key s a)
+    ) (
+      | (p : (nat, nat, nat)) -> (
+        p.0 < n,
+        1 ≤ key s p.0,
+        allowed (seen s p.0) (share s p.0) p.1.0 p.1.1
+      )
+    ) (| (a : nat) -> (a < n, 1 ≤ key s a)) (
+      | (p : (nat, nat)) -> (p.0 < n, 1 ≤ share s p.0)
+    ) (| (p : (nat, nat, nat)) -> (p.0 < n, share s p.0 = 1)) (0 ≤ 0) x
+
+// The state word and the sum of the shares. Readers count in fours, one writer is alone,
+// and a poisoned mutex has no holder.
+let {pub} mode :=
+  | (w t : nat) : type 0 -> (
+    | calm    (k : nat, w = 4 * k, t = 4 * k)
+    | writing (w = 1, t = 1)
+    | spoiled (w = 3, t = 0)
+  )
+
+// What holds in every state.
+let {pub} safe : nat -> state -> type 0 :=
+  | n s -> (
+    total n (key s) = gate s,
+    gate s ≤ 1,
+    ∀ (a x : nat) -> a < n -> seen s a = value x -> (1 ≤ key s a, x = word s),
+    mode (word s) (total n (share s)),
+    ∀ (a : nat) -> a < n -> share s a = 1 -> word s = 1,
+    ∀ (a i x : nat) -> a < n -> 1 ≤ share s a -> view s a i = value x -> x = data s i
+  )
+
+// No product of four lies between.
+let no_product : ∀ (k : nat) -> 1 ≤ 4 * k -> 4 * k ≤ 3 -> void := opaque (
+  elim (| (k : nat) -> 1 ≤ 4 * k -> 4 * k ≤ 3 -> void) (| l h -> l) (
+    | (k : nat) (r : 1 ≤ 4 * k -> 4 * k ≤ 3 -> void) (l : 1 ≤ 4 * k + 4)
+      (h : 4 * k + 4 ≤ 3) -> h
+  )
+)
+
+let {pub} one_writer : ∀ (w t : nat) -> mode w t -> w = 1 -> t = 1 := opaque
+  | w t m e ->
+    elim (| (m : mode w t) -> t = 1) (
+      | (c : (k : nat, w = 4 * k, t = 4 * k)) ->
+        absurd (t = 1) (
+          no_product c.0 (at_least e + at_most c.1.0) (at_least c.1.0 + at_most e)
+        )
+    ) (| (c : (w = 1, t = 1)) -> c.1) (
+      | (c : (w = 3, t = 0)) -> absurd (t = 1) (at_least c.0 + at_most e)
+    ) m
+
+let {pub} nobody : ∀ (w t : nat) -> mode w t -> or (w = 0) (w = 3) -> t = 0 := opaque
+  | w t m f ->
+    elim (| (m : mode w t) -> t = 0) (
+      | (c : (k : nat, w = 4 * k, t = 4 * k)) ->
+        by_cases (t = 0) f (
+          | e -> same_number t 0 (at_most c.1.1 + at_least c.1.0 + at_most e) refl
+        ) (
+          | e ->
+            absurd (t = 0) (
+              no_product c.0 (at_least e + at_most c.1.0) (at_least c.1.0 + at_most e)
+            )
+        )
+    ) (
+      | (c : (w = 1, t = 1)) ->
+        by_cases (t = 0) f (| e -> absurd (t = 0) (at_least c.0 + at_most e)) (
+          | e -> absurd (t = 0) (at_least e + at_most c.0)
+        )
+    ) (| (c : (w = 3, t = 0)) -> c.1) m
+
+// A reader that leaves takes four of a number that has them.
+let without_four : ∀ (k w : nat) -> 4 * k = w + 4 -> (j : nat, w = 4 * j) := opaque
+  | k w ->
+    elim (
+      | (k : nat) -> 4 * k = w + 4 -> (j : nat, w = 4 * j)
+    ) (| e -> absurd (j : nat, w = 4 * j) (at_least e)) (
+      | (k : nat) (r : 4 * k = w + 4 -> (j : nat, w = 4 * j))
+        (e : 4 * k + 4 = w + 4) -> (k, same_number w (4 * k) (at_least e) (at_most e))
+    ) k
+
+// Each row of the table keeps the state word and the sum of the shares together. The word
+// was o with the sum t before, and the sum is y now.
+let writer_kept :
+  ∀ (x o t y v w : nat) ->
+    mode o t -> x = o -> or (x = 0) (x = 3) -> v = 1 -> w = 1 -> y = t + v ->
+    mode w y := opaque
+      | x o t y v w g e f one w_one sum ->
+        (
+          | (z : t = 0) ->
+            writing (
+              w_one,
+              same_number y 1 (
+                at_most sum + at_most z + at_most one
+              ) (at_least sum + at_least one)
+            )
+        ) (
+          nobody o t g (
+            by_cases (or (o = 0) (o = 3)) f (
+              | q -> left (same_number o 0 (at_least e + at_most q) refl)
+            ) (
+              | q ->
+                right (
+                  same_number o 3 (at_least e + at_most q) (at_least q + at_most e)
+                )
+            )
+          )
+        )
+
+let reader_kept :
+  ∀ (x o t y v w : nat) ->
+    mode o t -> x = o -> (x = 1 -> void) -> (x = 3 -> void) -> v = 4 -> w = x + 4 ->
+    y = t + v -> mode w y := opaque
+      | x o t y v w g e no_writer no_poison four more sum ->
+        elim (| (g : mode o t) -> mode w y) (
+          | (k : (k : nat, o = 4 * k, t = 4 * k)) ->
+            calm (
+              k.0 + 1,
+              same_number w (4 * k.0 + 4) (at_most more + at_most e + at_most k.1.0) (
+                at_least more + at_least e + at_least k.1.0
+              ),
+              same_number y (4 * k.0 + 4) (at_most sum + at_most k.1.1 + at_most four) (
+                at_least sum + at_least k.1.1 + at_least four
+              )
+            )
+        ) (
+          | (k : (o = 1, t = 1)) ->
+            absurd (mode w y) (
+              no_writer (
+                same_number x 1 (at_most e + at_most k.0) (at_least k.0 + at_least e)
+              )
+            )
+        ) (
+          | (k : (o = 3, t = 0)) ->
+            absurd (mode w y) (
+              no_poison (
+                same_number x 3 (at_most e + at_most k.0) (at_least k.0 + at_least e)
+              )
+            )
+        ) g
+
+let readers_left : ∀ (w y : nat) -> (j : nat, w = 4 * j) -> y = w -> mode w y := opaque
+  | w y j e ->
+    calm (
+      j.0,
+      j.1,
+      same_number y (4 * j.0) (at_most e + at_most j.1) (at_least j.1 + at_least e)
+    )
+
+let left_kept :
+  ∀ (x o t y w : nat) -> mode o t -> x = o -> x = w + 4 -> y + 4 = t -> mode w y :=
+  opaque
+    | x o t y w g e more sum ->
+      elim (| (g : mode o t) -> mode w y) (
+        | (k : (k : nat, o = 4 * k, t = 4 * k)) ->
+          readers_left w y (
+            without_four k.0 w (
+              same_number (4 * k.0) (w + 4) (
+                at_least k.1.0 + at_least e + at_most more
+              ) (at_least more + at_most e + at_most k.1.0)
+            )
+          ) (
+            same_number y w (
+              at_most sum + at_most k.1.1 + at_least k.1.0 + at_least e + at_most more
+            ) (
+              at_least more + at_most e + at_most k.1.0 + at_least k.1.1 + at_least sum
+            )
+          )
+      ) (
+        | (k : (o = 1, t = 1)) ->
+          absurd (mode w y) (at_least more + at_most e + at_most k.0)
+      ) (
+        | (k : (o = 3, t = 0)) ->
+          absurd (mode w y) (at_least more + at_most e + at_most k.0)
+      ) g
+
+let {pub} row_keeps :
+  ∀ (r : memory) (m v w o t y : nat) ->
+    mode o t -> (∀ (x : nat) -> r = value x -> x = o) -> (m = 1 -> o = 1) ->
+    y + m = t + v -> allowed r m v w -> mode w y := opaque
+      | r m v w o t y g look own sum c ->
+        elim (| (c : allowed r m v w) -> mode w y) (
+          | (c : (x : nat, r = value x, or (x = 0) (x = 3), m = 0, v = 1, w = 1)) ->
+            writer_kept c.0 o t y v w g (
+              look c.0 c.1.0
+            ) c.1.1.0 c.1.1.1.1.0 c.1.1.1.1.1 (
+              same_number y (t + v) (at_most sum) (at_least sum + at_most c.1.1.1.0)
+            )
+        ) (
+          | (
+            c : (
+              x : nat,
+              r = value x,
+              x = 1 -> void,
+              x = 3 -> void,
+              m = 0,
+              v = 4,
+              w = x + 4
+            )
+          ) ->
+            reader_kept c.0 o t y v w g (
+              look c.0 c.1.0
+            ) c.1.1.0 c.1.1.1.0 c.1.1.1.1.1.0 c.1.1.1.1.1.1 (
+              same_number y (t + v) (at_most sum) (at_least sum + at_most c.1.1.1.1.0)
+            )
+        ) (
+          | (c : (m = 1, v = 0, w = 0)) ->
+            calm (
+              0,
+              c.1.1,
+              same_number y 0 (
+                at_most sum
+                  + at_most (one_writer o t g (own c.0))
+                  + at_most c.1.0
+                  + at_least c.0
+              ) refl
+            )
+        ) (
+          | (c : (m = 1, v = 0, w = 3)) ->
+            spoiled (
+              c.1.1,
+              same_number y 0 (
+                at_most sum
+                  + at_most (one_writer o t g (own c.0))
+                  + at_most c.1.0
+                  + at_least c.0
+              ) refl
+            )
+        ) (
+          | (c : (x : nat, r = value x, x = w + 4, m = 4, v = 0)) ->
+            left_kept c.0 o t y w g (look c.0 c.1.0) c.1.1.0 (
+              same_number (y + 4) t (
+                at_most sum + at_most c.1.1.1.1 + at_least c.1.1.1.0
+              ) (at_least sum + at_most c.1.1.1.0)
+            )
+        ) c

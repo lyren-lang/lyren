@@ -1,0 +1,186 @@
+let env.core.(
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.std.proof.numbers.(same_number, at_most, at_least)
+let env.cases.(or, void, absurd, same_or_not, by_cases)
+let env.sets.(changed)
+let env.shares.(unread, value, nothing_read, total, part_of, here, there)
+let env.runs.(moves, moved, run, always, meets, meets_first, meets_after)
+let env.lock_rules.(
+  state, gate, word, key, share, seen, data, view, one, nothing, step, take, look,
+  change, open, rest, next, rule, reader_enters, calm, safe, nobody,
+)
+let env.lock_steps.(one_inside, alone, moves_keep)
+
+// A mutex starts with the words d behind it and nobody at it.
+let {pub} at_start : (nat -> nat) -> state :=
+  | d -> (
+    0,
+    0,
+    | a -> 0,
+    | a -> 0,
+    | a -> unread,
+    d,
+    | a i -> unread
+  )
+
+// The states f of n workers, one after each step.
+let {pub} locked : nat -> (nat -> nat) -> (nat -> state) -> type 0 :=
+  | n d f -> run (moves (rule n) next) (at_start d) f
+
+let empty : ∀ (n : nat) -> total n (| a -> 0) = 0 := opaque (
+  elim (| (n : nat) -> total n (| a -> 0) = 0) refl (
+    | (n : nat) (r : total n (| a -> 0) = 0) -> r
+  )
+)
+
+let start_safe : ∀ (n : nat) (d : nat -> nat) -> safe n (at_start d) := opaque
+  | n d -> (
+    empty n,
+    refl,
+    | a x l e -> nothing_read (1 ≤ 0, x = 0) x e,
+    calm (0, refl, empty n),
+    | a l e       -> absurd (nothing = 1) (at_least e),
+    | a i x l h e -> absurd (x = d i) h
+  )
+
+let {pub} always_safe :
+  ∀ (n : nat) (d : nat -> nat) (f : nat -> state) ->
+    locked n d f -> ∀ (i : nat) -> safe n (f i) := opaque
+      | n d f ->
+        always (safe n) (
+          moves (rule n) next
+        ) (at_start d) f (start_safe n d) (moves_keep n)
+
+let same_worker : ∀ (a b : nat) -> ((b = a -> void) -> void) -> b = a := opaque
+  | a b h -> by_cases (b = a) (same_or_not b a) (| e -> e) (| u -> absurd (b = a) (h u))
+
+// At most one worker has the gate.
+let {pub} one_at_the_gate :
+  ∀ (n : nat) (d : nat -> nat) (f : nat -> state) ->
+    locked n d f ->
+    ∀ (i a b : nat) -> a < n -> b < n -> 1 ≤ key (f i) a -> 1 ≤ key (f i) b -> b = a :=
+  opaque
+    | n d f r i a b l m p q ->
+      same_worker a b (one_inside n (f i) (always_safe n d f r i) a b l m p q)
+
+// Who has the mutex beside a writer is the writer. So two writers never have it at once,
+// and a reader never has it with a writer.
+let {pub} writer_excludes :
+  ∀ (n : nat) (d : nat -> nat) (f : nat -> state) ->
+    locked n d f ->
+    ∀ (i a b : nat) ->
+    a < n -> b < n -> share (f i) a = 1 -> 1 ≤ share (f i) b -> b = a := opaque
+      | n d f r i a b l m p q ->
+        same_worker a b (alone n (f i) (always_safe n d f r i) a b l m p q)
+
+// What a holder read or wrote behind the lock is what the memory has for as long as it
+// holds the lock. So it never sees a part of the value of another writer, and no other
+// store comes between its load and its store.
+let {pub} words_stay :
+  ∀ (n : nat) (d : nat -> nat) (f : nat -> state) ->
+    locked n d f ->
+    ∀ (i a j x : nat) ->
+    a < n -> 1 ≤ share (f i) a -> view (f i) a j = value x -> x = data (f i) j := opaque
+      | n d f r i -> (always_safe n d f r i).1.1.1.1.1
+
+// A state word of zero or three says that nobody has the mutex.
+let {pub} nobody_has_it :
+  ∀ (n : nat) (d : nat -> nat) (f : nat -> state) ->
+    locked n d f ->
+    ∀ (i : nat) ->
+    or (word (f i) = 0) (word (f i) = 3) -> ∀ (a : nat) -> a < n -> share (f i) a = 0 :=
+  opaque
+    | n d f r i z a l ->
+      same_number (share (f i) a) 0 (
+        part_of a (
+          share (f i)
+        ) n l + at_most (
+          nobody (word (f i)) (total n (share (f i))) (always_safe n d f r i).1.1.1.0 z
+        )
+      ) refl
+
+// The rules let two readers have the lock at the same time, so the theorems above do not
+// hold for want of runs.
+let rested : ∀ (n : nat) (s : state) -> moves (rule n) next s s := opaque
+  | n s -> moved (rest, refl, refl)
+
+let two : nat := 2
+
+// What a reader adds to the state word.
+let reader : nat := 4
+
+let one_more :
+  ∀ (d : nat -> nat) (s : state) (x : step) ->
+    meets (moves (rule two) next) (at_start d) s -> rule two s x ->
+    meets (moves (rule two) next) (at_start d) (next s x) := opaque
+      | d s x -> meets_after (rule two) next (at_start d) s x (rested two)
+
+let entered : state -> nat -> state :=
+  | s a ->
+    next (
+      next (next (next s (take a)) (look a)) (change (a, reader, word s + reader))
+    ) (open a)
+
+let enters :
+  ∀ (d : nat -> nat) (s : state) (a : nat) ->
+    a < two -> gate s = 0 -> (word s = 1 -> void) -> (word s = 3 -> void) ->
+    share s a = 0 -> meets (moves (rule two) next) (at_start d) s ->
+    meets (moves (rule two) next) (at_start d) (entered s a) := opaque
+      | d s a l g no_writer no_poison none m ->
+        one_more d (
+          next (next (next s (take a)) (look a)) (change (a, reader, word s + reader))
+        ) (open a) (
+          one_more d (next (next s (take a)) (look a)) (
+            change (a, reader, word s + reader)
+          ) (
+            one_more d (next s (take a)) (look a) (one_more d s (take a) m (l, g)) (
+              l,
+              at_least (here a one (key s))
+            )
+          ) (
+            l,
+            at_least (here a one (key s)),
+            reader_enters (
+              word s,
+              here a (value (word s)) (changed a unread (seen s)),
+              no_writer,
+              no_poison,
+              none,
+              refl,
+              refl
+            )
+          )
+        ) (l, at_least (here a one (key s)))
+
+let {pub} two_readers :
+  ∀ (d : nat -> nat) ->
+    (
+      s : state,
+      meets (moves (rule two) next) (at_start d) s,
+      share s 0 = 4,
+      share s 1 = 4
+    ) :=
+  opaque
+    | d -> (
+      entered (entered (at_start d) 0) 1,
+      enters d (
+        entered (at_start d) 0
+      ) 1 refl refl (| e -> at_most e) (| e -> at_most e) (
+        there 0 reader (share (at_start d)) 1 (| e -> at_least e)
+      ) (
+        enters d (at_start d) 0 refl refl (| e -> at_least e) (| e -> at_least e) refl (
+          meets_first (moves (rule two) next) (at_start d) (rested two)
+        )
+      ),
+      same_number (share (entered (entered (at_start d) 0) 1) 0) 4 (
+        at_most (there 1 reader (share (entered (at_start d) 0)) 0 (| e -> at_most e))
+          + at_most (here 0 reader (share (at_start d)))
+      ) (
+        at_least (there 1 reader (share (entered (at_start d) 0)) 0 (| e -> at_most e))
+          + at_least (here 0 reader (share (at_start d)))
+      ),
+      here 1 reader (share (entered (at_start d) 0))
+    )

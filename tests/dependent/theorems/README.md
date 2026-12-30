@@ -28,6 +28,12 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [paxos_progress.lyr](paxos_progress.lyr) | paxos_rules.lyr | Whatever happened before, a new round can choose a value if enough computers answer |
 | [proposals.lyr](proposals.lyr) | sets.lyr | The proposals of Gale and Shapley, by which n proposers and n receivers find pairs, and the rules that each step keeps. The next file shares this |
 | [stable.lyr](stable.lyr) | proposals.lyr | The proposals end after n * n steps at most with pairs that are stable: each receiver that a proposer wants more than its own keeps one that it likes no less (Gale and Shapley). So no two of them leave their pairs for each other. Clients and servers or tasks and machines can be such pairs, one for each |
+| [shares.lyr](shares.lyr) | sets.lyr | A word as the sum of what each of n threads has of it, and what a thread knows of a word. The locks and counts share this |
+| [runs.lyr](runs.lyr) | cases.lyr | Runs of threads that take their steps in any order. What the start has and each step keeps holds in all states |
+| [lock_rules.lyr](lock_rules.lyr) | shares.lyr | The steps of a [mutex or an `rw_lock`](../../../lyren/generate/counts.md#shared-mutexes) that native workers share, and what holds in every state. The next two files share this |
+| [lock_steps.lyr](lock_steps.lyr) | lock_rules.lyr, runs.lyr | Each step keeps what holds in every state |
+| [locks.lyr](locks.lyr) | lock_steps.lyr | For any number of workers, a writer has the lock alone, and what a holder read behind it stays as it is for as long as it has the lock. Two readers can have it at once |
+| [counts.lyr](counts.lyr) | shares.lyr, runs.lyr | For any number of workers, the strong count of an [`arc`](../../../lyren/generate/counts.md#workers) is the number of its handles. The value ends exactly once, when the last handle goes, and never before that. A count of zero stays zero, so a later upgrade fails |
 | [irrational.lyr](irrational.lyr) | divisors.lyr | The square of a fraction is no prime, so √2 is irrational |
 | [chinese.lyr](chinese.lyr) | pigeonhole.lyr | A one-to-one function from a finite set to itself reaches each element, so there is one number below `m * n` for any two remainders of `m` and `n` without a common factor (Chinese remainder theorem) |
 | [factors.lyr](factors.lyr) | primes.lyr | Each number above 0 is the product of a list of primes, and any two such lists are permutations of each other |

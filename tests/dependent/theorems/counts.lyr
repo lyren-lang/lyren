@@ -1,0 +1,520 @@
+let env.core.(
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.std.proof.numbers.(back, same_number, at_most, at_least)
+let env.cases.(void, absurd)
+let env.sets.(changed, changed_at)
+let env.shares.(
+  memory, unread, value, nothing_read, one_value, total, total_changed, part_of,
+  two_parts, here,
+)
+let env.runs.(
+  claim, claimed, by_claim, moves, moved, run, always, meets, meets_first, meets_after,
+)
+
+// The strong count of an arc that several workers have, for any number of workers and
+// handles and for every order of their steps. The steps are those of worker_count in
+// lyren/generate/program_counts.lyr. The search of tests/compiler/schedules checks that the
+// program takes no others.
+//
+// Word 0 of a record is the lock and word 4 the count. Whoever takes the count from one to
+// zero calls the destructor.
+let {pub} state : type 0 := (
+  lock   : nat,
+  strong : nat,
+  // One for the worker that has the lock.
+  key : nat -> nat,
+  // What a worker read in the count since it has the lock.
+  seen : nat -> memory,
+  // The number of strong handles of each worker.
+  held : nat -> nat,
+  // How many times a worker took the count from one to zero.
+  ends : nat
+)
+
+let {pub} lock : state -> nat :=
+  | s -> s.0
+
+let {pub} strong : state -> nat :=
+  | s -> s.1.0
+
+let {pub} key : state -> nat -> nat :=
+  | s -> s.1.1.0
+
+let {pub} seen : state -> nat -> memory :=
+  | s -> s.1.1.1.0
+
+let {pub} held : state -> nat -> nat :=
+  | s -> s.1.1.1.1.0
+
+let {pub} ends : state -> nat :=
+  | s -> s.1.1.1.1.1
+
+let one : nat := 1
+
+let nothing : nat := 0
+
+let last : nat -> nat := elim (| (k : nat) -> nat) 1 (| (k r : nat) -> 0)
+
+// The states behind the steps of worker a. It took the lock.
+let taken : state -> nat -> state :=
+  | s a -> (1, strong s, changed a one (key s), seen s, held s, ends s)
+
+// It read the count.
+let looked : state -> nat -> state :=
+  | s a -> (
+    lock s,
+    strong s,
+    key s,
+    changed a (value (strong s)) (seen s),
+    held s,
+    ends s
+  )
+
+// It has one more handle, a copy or an upgrade of a weak one.
+let raised : state -> nat -> state :=
+  | s a -> (
+    lock s,
+    strong s + 1,
+    key s,
+    changed a unread (seen s),
+    changed a (held s a + 1) (held s),
+    ends s
+  )
+
+// It gave up one handle. It has h others, and k are left of all.
+let dropped : state -> (nat, nat, nat) -> state :=
+  | s p -> (
+    lock s,
+    p.1.1,
+    key s,
+    changed p.0 unread (seen s),
+    changed p.0 p.1.0 (held s),
+    ends s + last p.1.1
+  )
+
+// It opened the lock.
+let opened : state -> nat -> state :=
+  | s a -> (
+    0,
+    strong s,
+    changed a nothing (key  s),
+    changed a unread  (seen s),
+    held s,
+    ends s
+  )
+
+let {pub} step : type 0 := (
+  | take  nat
+  | look  nat
+  | raise nat
+  | drop  (nat, nat, nat)
+  | open  nat
+  | rest
+)
+
+let {pub} next : state -> step -> state :=
+  | s x ->
+    elim (
+      | (x : step) -> state
+    ) (taken s) (looked s) (raised s) (dropped s) (opened s) s x
+
+// A worker takes the lock only if it was open and reads and changes the count only behind
+// it. It adds one only to a count that it read and that was not zero. It gives up only a
+// handle that it has.
+let {pub} rule : nat -> state -> step -> type 0 :=
+  | n s x ->
+    elim (| (x : step) -> type 0) (| (a : nat) -> (a < n, lock s = 0)) (
+      | (a : nat) -> (a < n, 1 ≤ key s a)
+    ) (| (a : nat) -> (a < n, 1 ≤ key s a, x : nat, seen s a = value x, 1 ≤ x)) (
+      | (p : (nat, nat, nat)) -> (
+        p.0 < n,
+        1 ≤ key s p.0,
+        seen s p.0 = value (p.1.1 + 1),
+        held s p.0 = p.1.0 + 1
+      )
+    ) (| (a : nat) -> (a < n, 1 ≤ key s a)) (0 ≤ 0) x
+
+// The value lives as long as there is a handle. It ended once if there is none.
+let {pub} life :=
+  | (k e : nat) : type 0 -> (
+    | living (1 ≤ k, e = 0)
+    | over   (k = 0, e = 1)
+  )
+
+// What holds in every state.
+let {pub} safe : nat -> state -> type 0 :=
+  | n s -> (
+    total n (key s) = lock s,
+    lock s ≤ 1,
+    ∀ (a x : nat) -> a < n -> seen s a = value x -> (1 ≤ key s a, x = strong s),
+    total n (held s) = strong s,
+    life (strong s) (ends s)
+  )
+
+let lives : ∀ (k e : nat) -> life k e -> 1 ≤ k -> e = 0 := opaque
+  | k e l h ->
+    elim (| (l : life k e) -> e = 0) (| (c : (1 ≤ k, e = 0)) -> c.1) (
+      | (c : (k = 0, e = 1)) -> absurd (e = 0) (h + at_most c.0)
+    ) l
+
+// Only one worker is behind the lock.
+let one_inside :
+  ∀ (n : nat) (s : state) ->
+    safe n s ->
+    ∀ (a b : nat) ->
+    a < n -> b < n -> 1 ≤ key s a -> 1 ≤ key s b -> (b = a -> void) -> void := opaque
+      | n s g a b l m p q u ->
+        p + q + two_parts a b (key s) n l m u + at_most g.0 + g.1.0
+
+let take_keeps :
+  ∀ (n : nat) (s : state) (a : nat) ->
+    safe n s -> a < n -> lock s = 0 -> safe n (taken s a) := opaque
+      | n s a g l r -> (
+        same_number (total n (changed a one (key s))) 1 (
+          at_most (total_changed a one (key s) n l) + at_most g.0 + at_most r
+        ) (at_least (total_changed a one (key s) n l) + part_of a (key s) n l),
+        refl,
+        | b x m e -> (
+          changed_at (| (y : nat) -> 1 ≤ y) a one (key s) b (| q -> refl) (
+            | u -> (g.1.1.0 b x m e).0
+          ),
+          (g.1.1.0 b x m e).1
+        ),
+        g.1.1.1
+      )
+
+let look_keeps :
+  ∀ (n : nat) (s : state) (a : nat) ->
+    safe n s -> a < n -> 1 ≤ key s a -> safe n (looked s a) := opaque
+      | n s a g l r -> (
+        g.0,
+        g.1.0,
+        | b x m ->
+          changed_at (
+            | (y : memory) -> y = value x -> (1 ≤ key s b, x = strong s)
+          ) a (value (strong s)) (seen s) b (
+            | q e -> (
+              elim (| (c : nat) (q : a = c) -> 1 ≤ key s c) r q,
+              back (one_value (strong s) x e)
+            )
+          ) (| u e -> g.1.1.0 b x m e),
+        g.1.1.1
+      )
+
+// Behind the lock nobody else knows the count, so a worker may change it to k.
+let forgotten :
+  ∀ (n : nat) (s : state) (a k : nat) ->
+    safe n s -> a < n -> 1 ≤ key s a ->
+    ∀ (b x : nat) ->
+    b < n -> changed a unread (seen s) b = value x -> (1 ≤ key s b, x = k) := opaque
+      | n s a k g l r b x m ->
+        changed_at (
+          | (y : memory) -> y = value x -> (1 ≤ key s b, x = k)
+        ) a unread (seen s) b (| q e -> nothing_read (1 ≤ key s b, x = k) x e) (
+          | u e ->
+            absurd (1 ≤ key s b, x = k) (
+              one_inside n s g a b l m r (g.1.1.0 b x m e).0 (| q -> u (back q))
+            )
+        )
+
+let raise_keeps :
+  ∀ (n : nat) (s : state) (a x : nat) ->
+    safe n s -> a < n -> 1 ≤ key s a -> seen s a = value x -> 1 ≤ x ->
+    safe n (raised s a) := opaque
+      | n s a x g l r e h -> (
+        g.0,
+        g.1.0,
+        forgotten n s a (strong s + 1) g l r,
+        same_number (total n (changed a (held s a + 1) (held s))) (strong s + 1) (
+          at_most (total_changed a (held s a + 1) (held s) n l) + at_most g.1.1.1.0
+        ) (at_least (total_changed a (held s a + 1) (held s) n l) + at_least g.1.1.1.0),
+        living (
+          refl,
+          lives (strong s) (ends s) g.1.1.1.1 (h + at_most (g.1.1.0 a x l e).1)
+        )
+      )
+
+// The count goes from k + 1 to k, and the value ends if that is zero.
+let one_less : ∀ (k e : nat) -> e = 0 -> life k (e + last k) := opaque
+  | k e h ->
+    elim (| (k : nat) -> life k (e + last k)) (
+      over (refl, same_number (e + 1) 1 (at_most h) refl)
+    ) (| (k : nat) (r : life k (e + last k)) -> living (refl, h)) k
+
+let drop_keeps :
+  ∀ (n : nat) (s : state) (a h k : nat) ->
+    safe n s -> a < n -> 1 ≤ key s a -> seen s a = value (k + 1) -> held s a = h + 1 ->
+    safe n (dropped s (a, h, k)) := opaque
+      | n s a h k g l r e o -> (
+        g.0,
+        g.1.0,
+        forgotten n s a k g l r,
+        same_number (total n (changed a h (held s))) k (
+          at_most (total_changed a h (held s) n l)
+            + at_most g.1.1.1.0
+            + at_least o
+            + at_least (g.1.1.0 a (k + 1) l e).1
+        ) (
+          at_least (total_changed a h (held s) n l)
+            + at_least g.1.1.1.0
+            + at_most o
+            + at_most (g.1.1.0 a (k + 1) l e).1
+        ),
+        one_less k (ends s) (
+          lives (strong s) (ends s) g.1.1.1.1 (at_most (g.1.1.0 a (k + 1) l e).1)
+        )
+      )
+
+let open_keeps :
+  ∀ (n : nat) (s : state) (a : nat) ->
+    safe n s -> a < n -> 1 ≤ key s a -> safe n (opened s a) := opaque
+      | n s a g l r -> (
+        same_number (total n (changed a nothing (key s))) 0 (
+          at_most (total_changed a nothing (key s) n l) + at_most g.0 + g.1.0 + r
+        ) refl,
+        refl,
+        | b x m ->
+          changed_at (
+            | (y : memory) ->
+              y = value x -> (1 ≤ changed a nothing (key s) b, x = strong s)
+          ) a unread (seen s) b (
+            | q e -> nothing_read (1 ≤ changed a nothing (key s) b, x = strong s) x e
+          ) (
+            | u e ->
+              absurd (1 ≤ changed a nothing (key s) b, x = strong s) (
+                one_inside n s g a b l m r (g.1.1.0 b x m e).0 (| q -> u (back q))
+              )
+          ),
+        g.1.1.1
+      )
+
+let next_keeps :
+  ∀ (n : nat) (s : state) (x : step) ->
+    safe n s -> rule n s x -> claim (safe n) (next s x) := opaque
+      | n s x g ->
+        elim (| (x : step) -> rule n s x -> claim (safe n) (next s x)) (
+          | (a : nat) (r : (a < n, lock s = 0)) -> claimed (take_keeps n s a g r.0 r.1)
+        ) (
+          | (a : nat) (r : (a < n, 1 ≤ key s a)) -> claimed (look_keeps n s a g r.0 r.1)
+        ) (
+          | (a : nat) (r : (a < n, 1 ≤ key s a, x : nat, seen s a = value x, 1 ≤ x)) ->
+            claimed (raise_keeps n s a r.1.1.0 g r.0 r.1.0 r.1.1.1.0 r.1.1.1.1)
+        ) (
+          | (p : (nat, nat, nat)) (
+            r : (
+              p.0 < n,
+              1 ≤ key s p.0,
+              seen s p.0 = value (p.1.1 + 1),
+              held s p.0 = p.1.0 + 1
+            )
+          ) -> claimed (drop_keeps n s p.0 p.1.0 p.1.1 g r.0 r.1.0 r.1.1.0 r.1.1.1)
+        ) (
+          | (a : nat) (r : (a < n, 1 ≤ key s a)) -> claimed (open_keeps n s a g r.0 r.1)
+        ) (| (r : 0 ≤ 0) -> claimed g) x
+
+let moves_keep :
+  ∀ (n : nat) (s t : state) -> safe n s -> moves (rule n) next s t -> safe n t := opaque
+    | n s t g m ->
+      by_claim (safe n) t (
+        elim (| (m : moves (rule n) next s t) -> claim (safe n) t) (
+          | (m : (x : step, rule n s x, next s x = t)) ->
+            elim (
+              | (t : state) (e : next s m.0 = t) -> claim (safe n) t
+            ) (next_keeps n s m.0 g m.1.0) m.1.1
+        ) m
+      )
+
+// The n workers start with the handles h, at least one of them all.
+let {pub} at_start : nat -> (nat -> nat) -> state :=
+  | n h -> (
+    0,
+    total n h,
+    | a -> 0,
+    | a -> unread,
+    h,
+    0
+  )
+
+// The states f of n workers, one after each step.
+let {pub} counted : nat -> (nat -> nat) -> (nat -> state) -> type 0 :=
+  | n h f -> (1 ≤ total n h, run (moves (rule n) next) (at_start n h) f)
+
+let empty : ∀ (n : nat) -> total n (| a -> 0) = 0 := opaque (
+  elim (| (n : nat) -> total n (| a -> 0) = 0) refl (
+    | (n : nat) (r : total n (| a -> 0) = 0) -> r
+  )
+)
+
+let start_safe :
+  ∀ (n : nat) (h : nat -> nat) -> 1 ≤ total n h -> safe n (at_start n h) := opaque
+    | n h l -> (
+      empty n,
+      refl,
+      | a x m e -> nothing_read (1 ≤ 0, x = total n h) x e,
+      refl,
+      living (l, refl)
+    )
+
+let {pub} always_safe :
+  ∀ (n : nat) (h : nat -> nat) (f : nat -> state) ->
+    counted n h f -> ∀ (i : nat) -> safe n (f i) := opaque
+      | n h f r ->
+        always (safe n) (
+          moves (rule n) next
+        ) (at_start n h) f (start_safe n h r.0) (moves_keep n) r.1
+
+// The count is the number of handles of all workers.
+let {pub} all_counted :
+  ∀ (n : nat) (h : nat -> nat) (f : nat -> state) ->
+    counted n h f -> ∀ (i : nat) -> total n (held (f i)) = strong (f i) := opaque
+      | n h f r i -> (always_safe n h f r i).1.1.1.0
+
+// The destructor did not run while a worker has a handle.
+let {pub} no_use_after_the_end :
+  ∀ (n : nat) (h : nat -> nat) (f : nat -> state) ->
+    counted n h f -> ∀ (i a : nat) -> a < n -> 1 ≤ held (f i) a -> ends (f i) = 0 :=
+  opaque
+    | n h f r i a l m ->
+      lives (strong (f i)) (ends (f i)) (always_safe n h f r i).1.1.1.1 (
+        m + part_of a (held (f i)) n l + at_most (all_counted n h f r i)
+      )
+
+let ended : ∀ (k e : nat) -> life k e -> e ≤ 1 := opaque
+  | k e l ->
+    elim (| (l : life k e) -> e ≤ 1) (| (c : (1 ≤ k, e = 0)) -> at_most c.1) (
+      | (c : (k = 0, e = 1)) -> at_most c.1
+    ) l
+
+let gone : ∀ (k e : nat) -> life k e -> k = 0 -> e = 1 := opaque
+  | k e l z ->
+    elim (| (l : life k e) -> e = 1) (
+      | (c : (1 ≤ k, e = 0)) -> absurd (e = 1) (c.0 + at_most z)
+    ) (| (c : (k = 0, e = 1)) -> c.1) l
+
+// No two workers end the value.
+let {pub} ends_once :
+  ∀ (n : nat) (h : nat -> nat) (f : nat -> state) ->
+    counted n h f -> ∀ (i : nat) -> ends (f i) ≤ 1 := opaque
+      | n h f r i -> ended (strong (f i)) (ends (f i)) (always_safe n h f r i).1.1.1.1
+
+// Some worker ended it if no handle is left, so it is not forgotten.
+let {pub} ends_at_zero :
+  ∀ (n : nat) (h : nat -> nat) (f : nat -> state) ->
+    counted n h f -> ∀ (i : nat) -> strong (f i) = 0 -> ends (f i) = 1 := opaque
+      | n h f r i -> gone (strong (f i)) (ends (f i)) (always_safe n h f r i).1.1.1.1
+
+let next_stays :
+  ∀ (n : nat) (s : state) (x : step) ->
+    safe n s -> strong s = 0 -> rule n s x -> strong (next s x) = 0 := opaque
+      | n s x g z ->
+        elim (
+          | (x : step) -> rule n s x -> strong (next s x) = 0
+        ) (| (a : nat) (r : (a < n, lock s = 0)) -> z) (
+          | (a : nat) (r : (a < n, 1 ≤ key s a)) -> z
+        ) (
+          | (a : nat) (r : (a < n, 1 ≤ key s a, x : nat, seen s a = value x, 1 ≤ x)) ->
+            absurd (strong s + 1 = 0) (
+              r.1.1.1.1 + at_most (g.1.1.0 a r.1.1.0 r.0 r.1.1.1.0).1 + at_most z
+            )
+        ) (
+          | (p : (nat, nat, nat)) (
+            r : (
+              p.0 < n,
+              1 ≤ key s p.0,
+              seen s p.0 = value (p.1.1 + 1),
+              held s p.0 = p.1.0 + 1
+            )
+          ) ->
+            absurd (p.1.1 = 0) (
+              at_most (g.1.1.0 p.0 (p.1.1 + 1) r.0 r.1.1.0).1 + at_most z
+            )
+        ) (| (a : nat) (r : (a < n, 1 ≤ key s a)) -> z) (| (r : 0 ≤ 0) -> z) x
+
+let moves_stay :
+  ∀ (n : nat) (s t : state) ->
+    safe n s -> strong s = 0 -> moves (rule n) next s t -> strong t = 0 := opaque
+      | n s t g z m ->
+        elim (| (m : moves (rule n) next s t) -> strong t = 0) (
+          | (m : (x : step, rule n s x, next s x = t)) ->
+            elim (
+              | (t : state) (e : next s m.0 = t) -> strong t = 0
+            ) (next_stays n s m.0 g z m.1.0) m.1.1
+        ) m
+
+// Nobody gets a handle once the count was zero. So an upgrade finds nothing from then on.
+let {pub} zero_stays :
+  ∀ (n : nat) (h : nat -> nat) (f : nat -> state) ->
+    counted n h f ->
+    ∀ (i : nat) -> strong (f i) = 0 -> ∀ (k : nat) -> strong (f (i + k)) = 0 := opaque
+      | n h f r i z ->
+        elim (| (k : nat) -> strong (f (i + k)) = 0) z (
+          | (k : nat) (z : strong (f (i + k)) = 0) ->
+            moves_stay n (f (i + k)) (f (i + k + 1)) (
+              always_safe n h f r (i + k)
+            ) z (r.1.1 (i + k))
+        )
+
+// The rules let one worker copy its handle and give up both, so the theorems above do not
+// hold for want of runs.
+let single : nat -> nat :=
+  | a -> 1
+
+let rested : ∀ (n : nat) (s : state) -> moves (rule n) next s s := opaque
+  | n s -> moved (rest, refl, refl)
+
+let one_more :
+  ∀ (s : state) (x : step) ->
+    meets (moves (rule one) next) (at_start one single) s -> rule one s x ->
+    meets (moves (rule one) next) (at_start one single) (next s x) := opaque
+      | s x -> meets_after (rule one) next (at_start one single) s x (rested one)
+
+let locked : state := next (at_start one single) (take 0)
+
+let has_lock : 1 ≤ key locked 0 := opaque (
+  at_least (here 0 one (key (at_start one single)))
+)
+
+let copied : state := next (next locked (look 0)) (raise 0)
+
+let one_left : state := next (next copied (look 0)) (drop (0, 1, 1))
+
+let {pub} none_left : state := next (next one_left (look 0)) (drop (0, 0, 0))
+
+let {pub} comes_to_an_end :
+  (
+    meets (moves (rule one) next) (at_start one single) none_left,
+    strong none_left = 0,
+    ends none_left = 1
+  ) :=
+  opaque (
+    one_more (next one_left (look 0)) (drop (0, 0, 0)) (
+      one_more one_left (look 0) (
+        one_more (next copied (look 0)) (drop (0, 1, 1)) (
+          one_more copied (look 0) (
+            one_more (next locked (look 0)) (raise 0) (
+              one_more locked (look 0) (
+                one_more (at_start one single) (take 0) (
+                  meets_first (moves (rule one) next) (at_start one single) (rested one)
+                ) (refl, refl)
+              ) (refl, has_lock)
+            ) (refl, has_lock, 1, here 0 (value (strong locked)) (seen locked), refl)
+          ) (refl, has_lock)
+        ) (
+          refl,
+          has_lock,
+          here 0 (value (strong copied)) (seen copied),
+          here 0 (held locked 0 + 1) (held locked)
+        )
+      ) (refl, has_lock)
+    ) (
+      refl,
+      has_lock,
+      here 0 (value (strong one_left)) (seen one_left),
+      here 0 one (held copied)
+    ),
+    refl,
+    refl
+  )
