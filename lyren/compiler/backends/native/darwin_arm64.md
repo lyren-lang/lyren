@@ -160,8 +160,13 @@ and keep their own checks. The header charges at most 4095 records.
 It always subtracts the charge and traps on borrow. A nonzero input
 depth, a nonzero peak above entry or a helper each add one adjustment
 and one conditional comparison. A zero requirement already holds
-because both stacks are in bounds at segment entry. The header takes
-12 bytes plus 8 per comparison. Layout counts it when the segment
+because both stacks are in bounds at segment entry. The first header
+tests HS to skip a BR x26 on success. When that
+BR is at most 1 MiB behind a later header's conditional branch, B.LO
+branches back to it on failure and success falls through. Otherwise
+the header supplies another BR x26. Each pass starts with no such
+address and remembers the most recent one. The header takes 8 bytes
+plus 8 per comparison and 4 for a new BR. Layout counts it when the segment
 closes, before recording the next target. Every branch target starts
 a segment or runs its own checks.
 It requires the deepest input below x20 and the highest transient peak
@@ -257,6 +262,7 @@ path and echo just the first. Empty input traps when Store receives EOF.
 | e | Write Z for zero, A for A and B otherwise, testing two unmarked branches |
 | f | Check folded comparisons and a shared Zero. A zero byte or xA gives A, xB gives B |
 | g | Skip 30,000 Writes in either direction. A zero byte and X give B, other inputs give A |
+| h, i | Write X then trap on Drop at the last backward branch offset and one word beyond |
 | Any other byte | Reject a header with no instructions |
 
 For S through W, the backend itself must fail and the output must be empty.
