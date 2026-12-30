@@ -33,7 +33,7 @@ let position := new (u32, row)
 // on a next-dialect source follow STX.
 let render : bytes -> u32 -> u32 -> u32 :=
   | b path end -> match path with
-    | 0 -> plain b message_base (trimmed b (end - message_base))
+    | 0 -> plain b message_base (message_end b message_base end - message_base)
     | _ when get (b, message_base) = 1  ->
       lint_rows b (message_base + 1) first_row 0 true
     | _ when get (b, message_base) = 2  ->
@@ -43,8 +43,8 @@ let render : bytes -> u32 -> u32 -> u32 :=
     | _ -> (
       // Native tools report the code directly and terminate it with LF.
       // Packed CLI errors can also carry a leading "Byte " label.
-      let limit := message_base + trimmed b (end - message_base);
-      let start := last_line b limit;
+      let limit := message_end b message_base end;
+      let start := last_line b message_base limit;
       let pos   := match get (b, start) with
         | 66 when start + 5 < limit -> start + 5
         | _                         -> start;
@@ -77,15 +77,6 @@ let terminal_byte : u32 -> u32 :=
     | _ when x < 32 -> escape x
     | 127           -> write 63
     | _             -> write x
-
-let trimmed : bytes -> u32 -> u32 :=
-  | b n -> match n with
-    | 0 -> 0
-    | _ -> match get (b, message_base + n - 1) with
-      | 10 -> trimmed b (n - 1)
-      | 13 -> trimmed b (n - 1)
-      | 32 -> trimmed b (n - 1)
-      | _  -> n
 
 // A repository rule may prefix its own finding with ? for an advisory or
 // ! for an error. A complete, validated report of advisories alone ends in
@@ -186,22 +177,7 @@ let explain : record -> explanation :=
     match kind with
       | 76 when title < stop -> rule_advice b (title + 1) stop
       | 78 when title < stop -> rule_advice b (title + 1) stop
-      | _                    -> builtin_advice r kind (number b (i + 1) 0)
-  )
-
-let find : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b i end x -> match i with
-    | _ when i < end -> match x with
-      | _ when get (b, i) = x -> i
-      | _                     -> find b (i + 1) end x
-    | _              -> end
-
-let number : bytes -> u32 -> u32 -> u32 :=
-  | b i n -> (
-    let d := get (b, i) - 48;
-    match d with
-      | _ when d < 10 -> number b (i + 1) (n * 10 + d)
-      | _             -> n
+      | _                    -> builtin_advice r kind (number b (i + 1) at)
   )
 
 // A repository rule writes its own title after the position, then an
@@ -257,9 +233,7 @@ let reach_of : u32 -> u32 -> hint_reach :=
 // ordinary E32 title for a bare offset or any other trailing text.
 let name_advice : record -> (bytes, bytes) :=
   | (record (b, _, at)) -> (
-    let end   := word b 9;
-    let start := find b (at + 1) end 32;
-    let n     := detail_end b start end - start;
+    let (start, n) := detail b (at + 1) (word b 9);
     match true with
       | _ when name_suffix b start n " (dependency cycle)."    -> unresolved_advice 32
       | _ when name_suffix b start n " (pending constructor)." -> unresolved_advice 52
@@ -274,7 +248,7 @@ let name_suffix : bytes -> u32 -> u32 -> bytes -> bool :=
 // C0 puts E1 at its limit, which is higher for what lyr builds.
 let limit_hint : record -> bytes -> bytes :=
   | (record (b, _, at)) hint -> (
-    let limit := number b (at + 1) 0;
+    let limit := number b (at + 1) (word b 9);
     match limit with
       | 2359295 -> "Reduce this unit to at most 2359295 bytes."
       | _       -> hint
@@ -297,7 +271,7 @@ let capacity_hint : record -> bytes -> bytes :=
 // Say which character stands here if it is no ASCII, and how a string spells it.
 let byte_hint : record -> bytes -> (span, hint_reach) :=
   | (record (b, _, at)) general -> (
-    let start := min (source_base + number b (at + 1) 0) (source_end b);
+    let start := min (source_base + number b (at + 1) (word b 9)) (source_end b);
     let end   := behind b start;
     match true with
       | _ when end - start < 2 -> (span (general, 0, size general), for_people)
@@ -309,37 +283,8 @@ let byte_hint : record -> bytes -> (span, hint_reach) :=
 
 let extra : (record, u32) -> (u32, u32) :=
   | (record (b, i, at), n) -> match get (b, i) with
-    | 69 when has_detail n -> (
-      let end   := word b 9;
-      let start := find b (at + 1) end 32;
-      (start, detail_end b start end - start)
-    )
+    | 69 when has_detail n -> detail b (at + 1) (word b 9)
     | _                    -> (0, 0)
-
-// The line feed behind a detail is not part of it.
-let detail_end : bytes -> u32 -> u32 -> u32 :=
-  | b start end -> match end with
-    | _ when end = start           -> end
-    | _ when get (b, end - 1) = 10 -> end - 1
-    | _                            -> end
-
-// E33 can locate the first binding. E39 can carry a dependent checker limit.
-// E37/E38 carry expected and actual types, and E36 where an argument names an input that
-// has no value. E42/E43 carry the candidate signatures, E49 the input that a function never
-// uses, E59/E66 the first file and E67 the import.
-let has_detail : u32 -> bool :=
-  | 33 -> true
-  | 36 -> true
-  | 37 -> true
-  | 38 -> true
-  | 39 -> true
-  | 42 -> true
-  | 43 -> true
-  | 49 -> true
-  | 59 -> true
-  | 66 -> true
-  | 67 -> true
-  | _  -> false
 
 let json_line : (record, position, explanation) -> u32 :=
   | (r, loc, explanation (title, hint, note, detail, reach)) -> (
@@ -363,10 +308,10 @@ let json_code : record -> u32 :=
 // The findings N31 to N33, N35, N36, N38 and N39 on a next-dialect source tell
 // that a tool stopped, not that the source is wrong. N44 stands beside an accepted source.
 let severity : record -> bytes :=
-  | (record (b, i, _)) -> match get (b, i) with
+  | (record (b, i, at)) -> match get (b, i) with
     | 76 when get (b, i - 1) = 33 -> "error"
     | 76 -> "warning"
-    | 78 -> match number b (i + 1) 0 with
+    | 78 -> match number b (i + 1) at with
       | 31 -> "warning"
       | 32 -> "warning"
       | 33 -> "warning"
@@ -475,24 +420,18 @@ let next_rows : bytes -> u32 -> row -> u32 -> u32 :=
       | _ -> (
         let at      := find b i end 64;
         let stop    := source_end b;
-        let point   := min (source_base + number b (at + 1) 0) stop;
+        let point   := min (source_base + number b (at + 1) end) stop;
         let current := byte_position b line_index stop previous scanned point;
         let _       := show (record (b, i, at)) (position (point, current));
         next_rows b (find b at end 10 + 1) current point
       )
   )
 
-let last_line : bytes -> u32 -> u32 :=
-  | b i -> match i with
-    | _ when i = message_base    -> i
-    | _ when get (b, i - 1) = 10 -> i
-    | _                          -> last_line b (i - 1)
-
 let located : bytes -> u32 -> u32 -> u32 :=
   | b i end -> (
     let at := find b i end 64;
     let r  := record (b, i, at);
-    let n  := number b (at + 1) 0;
+    let n  := number b (at + 1) end;
     match get (b, i) with
       | _ when at = end -> plain b message_base (end - message_base)
       | 84              -> by_line r 1 (line_at b first_row (source_end b) n)
