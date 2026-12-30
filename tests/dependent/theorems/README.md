@@ -31,6 +31,7 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [spanning.lyr](spanning.lyr) | sets.lyr | A lightest edge across a cut lies in a minimum spanning tree, also in one that holds the edges chosen so far if none of them crosses the cut (cut property). So the algorithms of Kruskal and Prim build a network of least cost, for cables, pipes or the links of a cluster |
 | [handshake.lyr](handshake.lyr) | sets.lyr | The degrees of a graph add up to twice its edges, so an even number of vertices have an odd degree (handshake lemma). The lists of neighbours thus have twice as many entries as there are edges, and Christofides' tour can pair the vertices of odd degree in a spanning tree. No graph has 5 vertices with 3 neighbours each |
 | [bipartite.lyr](bipartite.lyr) | handshake.lyr | Along a walk a colouring with two colours changes at each step, so a graph with a closed walk of odd length has none, and a triangle has none. Two walks of the same parity from one vertex to the ends of an edge rule out each colouring. So with a walk from one vertex to each other one, as breadth-first search finds them, the parities of the walks colour the graph if any colouring does |
+| [cut_rank.lyr](cut_rank.lyr) | handshake.lyr | An integral matrix that agrees with the identity matrix modulo two sends only zero to zero, so its rank is its order. So an integral approximation of a tensor that differs from it by an error in 2 Z keeps the rank of each identity block across a cut (Theorem 2.1 of arithmetic tensor geometry without the norm error). A wire of d values and an index shared by the corners of a triangle keep rank d across each cut |
 | [regex.lyr](regex.lyr) | sets.lyr, sequence.lyr | The matcher of Brzozowski takes the derivatives of a regular expression by the characters of a word in turn, and says yes exactly for the words of the expression. It reads each character once and does not go back, as a lexer does. It accepts abab for (ab)* and refuses aba by computing alone |
 | [automata.lyr](automata.lyr) | pigeonhole.lyr, sequence.lyr | A finite automaton with n states that accepts a word of at least n characters passes one state twice within the first n of them. So the word splits into a, b and c, where b has a character and a and b have at most n of them together, and the automaton accepts a, any number of copies of b and then c (pumping lemma). The next file shares this |
 | [brackets.lyr](brackets.lyr) | automata.lyr | No finite automaton accepts each word of n opening brackets followed by n closing ones and only words with as many of both, so none accepts exactly the words of n of each. So regular expressions cannot check how brackets, tags or blocks nest, and a parser for them needs a stack |
@@ -246,6 +247,18 @@ fails, the log shows the first line of the reply of the checker below its name.
   `reached` need not be shortest, so each search that records a walk for each vertex
   fits. Mathlib has the colours along a walk as
   `SimpleGraph.Coloring.even_length_iff_congr`.
+- **Cut ranks.** cut_rank.lyr follows Theorem 2.1 of OpenAI's
+  [Arithmetic tensor geometry](https://github.com/openai/math/blob/main/preprints/Arithmetic-tensor-geometry-December-11-2026/paper.pdf)
+  (December 2026) with no norm error. Then `Z = Y - G` is integral whatever its
+  denominators, and the bound of the theorem is the rank r of the cut. An integral
+  matrix is the difference of two matrices of numbers, and a rank of at least r is a
+  square block of order r that sends only zero to zero, over the integers and so over
+  the rationals. The file shows the block of the rank only for a wire and for one index
+  at three points, not for each product of shared indices. It has no norm error, no
+  spectral functionals and no half perimeters, so it reaches neither Theorem 1.1 of the
+  paper nor its lower bound per copy: these need real numbers and the asymptotic
+  spectrum of tensors. The Lean statements of OpenAI do not cover the general tensor
+  bounds either. No counterpart in Mathlib was found.
 - **Regular expressions.** regex.lyr has numbers as characters, where Mathlib allows
   each type with a decidable equality. A word of the star may have empty parts, as in
   `Language.kstar`, and `chunks` drops them. The file does not show that an expression

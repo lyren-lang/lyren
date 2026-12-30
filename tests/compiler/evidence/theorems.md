@@ -58,6 +58,7 @@ must fail in its last line:
 | `reject/stable` | E38 at pairs that no receiver likes as much as a proposer who wants it more, also if it likes two the same |
 | `reject/spanning` | E38 at the cut property for chosen edges of which one may cross the cut, so that e can take its place |
 | `reject/handshake` | E38 at the degrees of a graph as many as its edges, although each edge gives both of its ends a neighbour |
+| `reject/cut_rank` | E38 at each rank kept by a divisible error, although 0 differs by 2 from the matrix with the entry 2 |
 | `reject/bipartite` | E38 at the colours by parity for each graph with walks from one vertex, although a triangle has none |
 | `reject/regex` | E38 at the derivative that keeps the words of its expression, although it drops their first character |
 | `reject/automata` | E38 at a pumped word for each accepted one, although the empty word has no part with a character |
