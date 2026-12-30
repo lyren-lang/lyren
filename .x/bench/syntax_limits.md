@@ -107,14 +107,17 @@ could reach separate backend limits.
 
 ## Small-file cost
 
-Use the following `small.lyr` with `/usr/bin/time -l "$lyr" check --dialect
-full small.lyr`. For the parser alone pipe `printf I` followed by the same
-file into `/usr/bin/time -l "$t/lsp_parse"` and compare both output images.
+Use the exact bytes below for both versions. Keep the CLI output
+and compare the two parser images.
 
-```lyren
+```bash
+cat > small.lyr <<'LYR'
 let env.core.num.(u32)
 let f : u32 -> u32 := | 0 -> 1 | _ -> 7
 let main := | () -> f 42
+LYR
+/usr/bin/time -l "$lyr" check --dialect full small.lyr
+printf I | cat - small.lyr | /usr/bin/time -l "$t/lsp_parse" > small.tree
 ```
 
 One worker on Darwin arm64, unoptimized wide C0 filters, same packed
