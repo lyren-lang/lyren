@@ -19,7 +19,7 @@ This design covers storage, failures, and generic instances in Program mode (see
 | Tail calls reuse frames; trailing cleanup demotes to ordinary call ([ADR-072](../../coda/.x/spec/decisions.md#adr-072)) | See [Calls](#calls) |
 | Target size, alignment, stride, tags ([24](../.x/spec/24-layout.md#a-checked-domain-per-type)) | One [layout](#layout) function |
 
-[Frames](frames.lyr) already hold fixed arrays, cells, and non-escaping captures; [request blocks](requests.lyr) reclaim boxes and vec buffers on drop; Program mode refuses bump-heap uses including escaping captures.
+[Frames](frames.lyr) already hold fixed arrays, cells, and non-escaping captures; [request blocks](requests.lyr) reclaim boxes and vec buffers on drop; Program mode has no bump heap, and what would need one is refused.
 
 ## 2. Two kinds of storage
 
@@ -229,18 +229,22 @@ Memory page count lives in the module: none if unneeded, else 256 MiB (4,096 pag
 
 ## 9. Order of work
 
-Acceptance milestones (parts of 1, 2a, 3, 4 already run in [suite 75](../../tests/compiler/coda/next/README.md); step 2b runs as far as [recursion beside frames](recursion.md) says—ending the program while [chapter 31](../.x/spec/31-cost.md#depth-and-effects)'s `fail stack_full` awaits checker inference; steps 1–4 cover [library benchmarks](../../.x/bench/std/README.md) minus forwarded index proofs; followed by [steps 7–12](suspension.md#8-order-of-work)):
+Steps 1 to 6 are in [Program mode](README.md), followed by
+[steps 7 to 12](suspension.md#8-order-of-work). "Refused" names a row of
+[program_refusals.txt](../../tests/compiler/coda/next/program_refusals.txt) or
+[refusals.txt](../../tests/compiler/coda/next/refusals.txt). The acceptance column is the aim that a step was
+given. Its tests are listed in the [suite guide](../../tests/compiler/coda/next/README.md).
 
-| Step | Adds | Acceptance |
-| --- | --- | --- |
-| 0 | `lsp_settle` `E` input + loop-bound counts ([coverage.md](coverage.md#bounds)) | Suite 75 unchanged; reader test observes partial field move |
-| 1 | Section 7 failures, `exit` (`send`/`stop`) | Prelude failures match generator text/status; `attempt` catches them |
-| 2a | Layout + frame arrays/cells/`mut`/captures (tail recursion only) | `turn` runs 10M turns in 1 frame; Ch. 24 size/stride parity |
-| 2b | Frame recursion | Deep array recursion takes failure edge without trapping |
-| 3 | Reachable instances + growing types/closures/evidence | Evaluator parity for multi-type/row/fn, growing recursion, dual dynamic-size pairs |
-| 4 | Section 4 heap + box/vec drops + const providers | Vec alloc/drop loop outlives heap; arena OOM matches evaluator |
-| 5 | Cyclic drops, [destructors](#destructors) and [counted owners](#counted-owners) (done; other providers/packages once checker accepts) | 1M-node list, box-list, vec-tree drop in small room in recursive order |
-| 6 | Strings, with their [patterns](data.md#text-patterns) and the text library (done: blocks go back; `oom` for a full text space waits for the checker to ask for it, [#3566](https://github.com/ubugeeei-prod/lyren/issues/3566)) | Same reuse/OOM criteria as step 4 |
+| Step | Adds | Acceptance | State |
+| --- | --- | --- | --- |
+| 0 | `lsp_settle` `E` input + loop-bound counts ([coverage.md](coverage.md#bounds)) | Suite 75 unchanged; reader test observes partial field move | Not built. Steps 1 to 11 landed without it, and no reader needs it yet; decision wanted in [#8665](https://github.com/ubugeeei-prod/lyren/issues/8665) |
+| 1 | Section 7 failures, `exit` (`send`/`stop`) | Prelude failures match generator text/status; `attempt` catches them | Done |
+| 2a | Layout + frame arrays/cells/`mut`/captures (tail recursion only) | `turn` runs 10M turns in 1 frame; Ch. 24 size/stride parity | Done. A `u24`, `u40`, `u48` or `u56` outside a packed layout still takes 4 or 8 bytes ([#8404](https://github.com/ubugeeei-prod/lyren/issues/8404)) |
+| 2b | Frame recursion | Deep array recursion takes failure edge without trapping | Done as [recursion beside frames](recursion.md): the program ends with status 3. A catchable `fail stack_full` waits for the checker ([#3575](https://github.com/ubugeeei-prod/lyren/issues/3575)) |
+| 3 | Reachable instances + growing types/closures/evidence | Evaluator parity for multi-type/row/fn, growing recursion, dual dynamic-size pairs | Reachable instances done. Growing polymorphic recursion and sizes known only at run time are refused (`poly_rec_direct`, `unsupported generic`) |
+| 4 | Section 4 heap + box/vec drops + const providers | Vec alloc/drop loop outlives heap; arena OOM matches evaluator | Done. The only provider of a program is an arena |
+| 5 | Cyclic drops, [destructors](#destructors) and [counted owners](#counted-owners) | 1M-node list, box-list, vec-tree drop in small room in recursive order | Done. Refused: `owner_in_its_cycle`, `kept_wide_cycle`, `owner_shown` |
+| 6 | Strings, with their [patterns](data.md#text-patterns) and the text library | Same reuse/OOM criteria as step 4 | Done: blocks go back. `oom` for a full text space waits for the checker to ask for it ([#3566](https://github.com/ubugeeei-prod/lyren/issues/3566)) |
 
 Each step adds cross-checked cases (evaluator, Coda interpreter for small runs, native Linux for long/stderr runs), free-list leak checks after `main`, and negative controls for missed/double drops.
 
@@ -252,7 +256,7 @@ Each step adds cross-checked cases (evaluator, Coda interpreter for small runs, 
 | Heap full, arena not | Decided: `oom` ([#3567](https://github.com/ubugeeei-prod/lyren/issues/3567)). A refused push answers `err`. |
 | Step 2 vs. 4 order | Old [README](README.md) assumed call-end freeing (valid for frames, wrong for `mut` vec buffers outliving calls). |
 | Room exhausted | [Ch. 31](../.x/spec/31-cost.md#depth-and-effects) names `stack_full` where no bound is proved ([#3575](https://github.com/ubugeeei-prod/lyren/issues/3575)), not yet inferred; [recursion beside frames](recursion.md) exits `3` without cleanup, frameless recursion exits `2` (`Out of stack`), [work behind `k`](links.md#work-behind-k) exits `3` too, and dynamic-size exhaustion waits on the same checker. |
-| Copying `nat` | A copy needs bounds ([#3597](https://github.com/ubugeeei-prod/lyren/issues/3597), decided, see [numbers](coverage.md#numbers)). The checker does not ask for them yet, and `next_coda` lowers no `nat`. |
+| Copying `nat` | A copy needs bounds ([#3597](https://github.com/ubugeeei-prod/lyren/issues/3597), decided, see [numbers](coverage.md#numbers)). The checker does not ask for them yet, so `next_coda` refuses a second use of a `nat` (`exact_twice`, `exact_pair`, `ratio_twice`). |
 | `room` vs. `N` | Measure so suite 75 recursion depth does not regress relative to machine stack (`Out of stack`, exit `2`). |
-| macOS | The [system](../../coda/system/README.md#services-of-the-process) side has `send`, `stop` and the bound of the stack. A board has no bound yet. |
+| macOS | The [system](../../coda/graph/imports.md#services-of-the-process) side has `send`, `stop` and the bound of the stack. A board has no bound yet. |
 | Large array arg | Staging copies bytes twice (count both in cost); loans copy nothing. |

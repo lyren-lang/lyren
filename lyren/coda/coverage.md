@@ -30,11 +30,11 @@ first, and what these designs leave out themselves. And a design is no proof tha
 | [40](../.x/spec/40-reflection.md) | Reflection, generated terms | Nothing at run time. They are expanded before, and a rest of `comptime` is an error of the checker |
 | [14](../.x/spec/14-data.md) | Texts | Now in part, then [below](#texts). Design: a text with holes asks for `alloc, fail oom` ([#3566](https://github.com/ubugeeei-prod/lyren/issues/3566), decided). The checker does not ask for them yet |
 | [15](../.x/spec/15-numeric.md) | Integers up to 64 bits | Now |
-| | Floats, wide integers, `nat` and `int` | Now for supported `f32` and `f64` operations. Design for [wider numbers](#numbers), among them `nat` and `int` |
+| | Floats, wide integers, `nat` and `int` | Now for `f32`, `f64` and the `f16` of the checker, integers up to 65,535 bits, and `nat` and `int` in a program. Design for `f128`, `fma` and the fast profile: [below](#numbers) |
 | | `rational`, `decimal`, rounding | Now for `rational` in a program. Design for the others: [below](#numbers) |
 | [17](../.x/spec/17-library.md), [18](../.x/spec/18-interfaces.md) | Evidence, `dyn` | Now for implicit dictionaries, passed as records of functions. Design for direct calls and `dyn`: [below](#erasure-and-evidence) |
-| [19](../.x/spec/19-services.md) | Operations of the host | Design: [below](#operations-of-the-host) |
-| [21](../.x/spec/21-resources.md) | Ownership, cells, `defer`, counted owners | Now for frame storage, owners, [counted owners](programs.md#counted-owners) in one thread and a `with defer` that only logs. Design for `mutex`, `rw_lock` and general cleanup |
+| [19](../.x/spec/19-services.md) | Operations of the host | Now in a program for [output, input and files](host.md), and for [times](suspension.md#waits-for-a-time). On Linux also [connections](suspension.md#waits-for-a-connection) and [programs](suspension.md#waits-for-a-program). Design for the lookup of a name and for the other two on macOS: [below](#operations-of-the-host) |
+| [21](../.x/spec/21-resources.md) | Ownership, cells, `defer`, counted owners | Now for frame storage, owners, [counted owners](programs.md#counted-owners) in one thread and [`with defer`](../elaborate/cleanups.lyr), whose work may log, give turns and fail in a task. Design for `mutex`, `rw_lock` and cleanup that fails in a cancelled child under an `attempt` ([#8366](https://github.com/ubugeeei-prod/lyren/issues/8366)) |
 | | `lazy` | Now as a [function](programs.md#6-instances) without an input that runs at most once. An unforced one [drops](programs.md#functions-that-own) what it took |
 | | `mem.uninit` | Now for a `mut` local, its fields and its drops, not for a cell. See [empty_places.lyr](empty_places.lyr) |
 | | Bit fields | Now for reads. The checker takes no write of one |
@@ -47,13 +47,13 @@ first, and what these designs leave out themselves. And a design is no proof tha
 | [24](../.x/spec/24-layout.md) | Sizes, niches, explicit layouts | Now for [layout](programs.md#layout). Design for [observable native addresses](hosts.md#2-addresses-in-memory) |
 | [25](../.x/spec/25-placement.md) | Providers, construction in place | Now for [provider scopes](providers.md), boxes and vecs. Design for [other providers](programs.md#other-providers), which the checker cannot state yet: an arena is its only one |
 | [26](../.x/spec/26-destruction.md) | Destructors, partial moves, every exit | Now for drops, also of [cycles](programs.md#drops-without-recursion), and failure unwind, and for the [destructor](programs.md#destructors) of a type that `new` makes, inside of any owner. Design for a destructor in the cycle of a type and for the effects other than `log` |
-| [28](../.x/spec/28-computation.md) | Functions, packages, handlers, futures | Now for closures, also ones [that own](programs.md#functions-that-own) what they capture, `attempt`, provider scopes, [handlers](links.md), and futures [without a state](suspension.md#futures-without-a-state) and [with one](suspension.md#states-on-one-worker). Design for futures that own what they name or that a function value gives |
+| [28](../.x/spec/28-computation.md) | Functions, packages, handlers, futures | Now for closures, also ones [that own](programs.md#functions-that-own) what they capture, `attempt`, provider scopes, [handlers](links.md), and futures [without a state](suspension.md#futures-without-a-state) and [with one](suspension.md#states-on-one-worker). A future with a name on the stack of who waits only lends what its body does not use up. Design for packages and for a child that a call makes |
 | [29](../.x/spec/29-concurrency.md) | Scopes on one worker | Now for [`join` and `race`](suspension.md#states-on-one-worker), `give_turn`, [scopes](suspension.md#tasks-of-a-scope) and [times](suspension.md#waits-for-a-time) on Linux and macOS, [connections](suspension.md#waits-for-a-connection) and [programs](suspension.md#waits-for-a-program) on Linux, and [replays](suspension.md#replays). Repetition and history are [programs](../../tests/compiler/coda/next/time_programs.txt) |
 | | Workers | Design for [Lyren scheduling](suspension.md#6-workers) on targets with thread support |
 | [30](../.x/spec/30-execution.md) | Failures, `main` | Now for [printable failures and exit status](README.md). Design for [`stack_full`](recursion.md#what-is-left), which no checker infers yet, and for `net` in the row of `main` on macOS |
 | [31](../.x/spec/31-cost.md) | Bounds that a source states | Design: [below](#bounds). The bound of the stack only on Linux |
 | [35](../.x/spec/35-abi.md), [36](../.x/spec/36-freestanding.md) | C, WebAssembly, processor features, boards | Now for [World mode](README.md#world-mode) and [AVX2 detection](hosts.md#features-of-the-processor). Open for callbacks, interrupts and more features |
-| [43](../.x/spec/43-operations.md) | Vecs | Now for [buffer requests](programs.md#4-requests), the tail guard of `spare` for copy elements and `fixed`, whose slots lie in a frame and move along when it leaves that frame. Design for a guard of `spare` with owners, which the checker does not take yet, and for a `fixed` vec that leaves its frame |
+| [43](../.x/spec/43-operations.md) | Vecs | Now for [buffer requests](programs.md#4-requests), the tail guard of `spare` for copy elements and `fixed`, whose slots lie in a frame and move along when the vec leaves that frame. Design for a guard of `spare` with owners, which the checker does not take yet |
 | | Elements of size 0 | Now: a buffer of zero bytes with its capacity at the largest index |
 | | Iterators | Now for the [stages](programs.md#functions-that-a-call-makes) of `env.std.iter.pull` in a program, also of those [that fail](programs.md#values-that-can-fail). Design for [direct calls](#iterators) between them |
 | | Lanes | Now for [groups of 128 bits](hosts.md#lanes) and scalar accesses at the end of a short buffer |
@@ -82,6 +82,13 @@ waits for code, not for an answer.
 | Recursive `async` functions, `spawn` in a helper | A check of the states that are kept. It accepts a function that awaits itself today | Lyren, the checker. Decided in [#3582](https://github.com/ubugeeei-prod/lyren/issues/3582) |
 | Texts with holes | `alloc, fail oom` in the row | Lyren, the checker. Decided in [#3566](https://github.com/ubugeeei-prod/lyren/issues/3566) |
 | A second owner of a `nat` | The check of its bounds. It accepts `\| x -> (x, x)` on any `nat` today | Lyren, the checker. Decided in [#3597](https://github.com/ubugeeei-prod/lyren/issues/3597) |
+| `dyn` | The type and its packages. A use is rejected | Lyren, the checker |
+| `ref_cell` | The type and its guards | Lyren, the checker |
+| `mem.reserve`, pinned places | The operation and the type of its block | Lyren, the checker |
+| `decimal p s` | The type | Lyren, the checker |
+| Rounding with a mode that the source names | Operations other than `T.round`, which is nearest with ties to even | Lyren, the checker |
+| Conversions of `f16` | A conversion from or to `float 16` | Lyren, the checker |
+| Bounds that a source states, chapter 31 | A contract on a subject | Lyren, the checker |
 | A header in front of a block, with a provider of the program | A place for that state outside of the request, which [may not grow](../.x/spec/25-placement.md#what-the-provider-observes) | The lowering. Decided in [#3598](https://github.com/ubugeeei-prod/lyren/issues/3598) |
 
 These are refused by the designs themselves:
@@ -163,8 +170,7 @@ as a dictionary. A constant function that captures, as `adds 2`, is refused.
 ### Texts
 
 - A literal is `data` and is never given back. `str` and `bytes` are an address and a
-  length, as a slice is, so a part of a text is one too. Today they are one address of a
-  length with bytes behind it.
+  length, as a slice is, so a part of a text is one too.
 - A `string` is a vec of bytes, and `string.view` lends what it holds.
 
 ### Iterators
@@ -175,7 +181,9 @@ and `fold` over it is one loop. Each pull goes through the dispatcher of its fun
 Each stage has a type of its own, so its dispatcher has one arm unless two sources share
 the type, and `optimize` leaves direct calls. They are not merged into one body.
 The state of a stage has three times the type of the one before it. A type of 16,384 nodes
-or more is refused with `unsupported generic`, so a chain has five stages at most.
+or more is refused with `unsupported generic`. [`long_chain`](../../tests/compiler/coda/next/iterator_programs.txt)
+has five stages. With a sixth `map` of the same kind it compiled in a local run and gave
+the value of the source, and with a seventh it was refused.
 
 An `iter a` is a state with a function that pulls. Its type does not show the state, so it
 is treated as a function is: a known one is part of the key, and the state is a product
