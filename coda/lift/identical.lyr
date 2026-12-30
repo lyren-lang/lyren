@@ -58,7 +58,7 @@ let {pub} expanded := room.loop_tag + 1
 let constant : bytes -> u32 -> u32 -> bool :=
   | b i end -> match true with
     | _ when end - i < 6       -> false
-    | _ when 10 < end - i      -> false
+    | _ when 12 < end - i      -> false
     | _ when (end - i) % 2 = 1 -> false
     | _ when runtime.moves_frame b (end - 2) -> match image.code_at b (end - 3) with
       | 1 when image.operand b (end - 3) + image.operand b i = 0 -> (
@@ -70,32 +70,22 @@ let constant : bytes -> u32 -> u32 -> bool :=
       | _                                                        -> false
     | _                                      -> false
 
-// After the first operand, accept a literal and an operation or a
-// pair of literals and two operations. Advance by whole pairs. The
-// matching frame move at end - 2 stops the walk, even on a bad suffix.
-// During recognition only the stopping position matters. During
-// emission x holds the actual literal or the previous call's result.
+// Reduce the postfix expression above x. A literal starts the right
+// operand. Its first unconsumed operator combines the two values.
+// The checked frame literal and move stop the walk even if an operator
+// is missing. At most four operands fit before that pair.
 let {pub} finish : bytes -> u32 -> u32 -> (u32, u32) :=
-  | b p x -> match image.code_at b (p + 1) with
-    | 14 -> (x, p)
-    | op when image.code_at b p = 1 -> (
-      let y := image.operand b p;
-      match op with
-        | _ when op - 5 < 3 -> finish b (p + 2) (combine op x y)
-        | 1 -> (
-          let inner := image.code_at b (p + 2);
-          let outer := image.code_at b (p + 3);
-          match true with
-            | _ when 2 < inner - 5 -> (0, 0)
-            | _ when 2 < outer - 5 -> (0, 0)
-            | _ -> (
-              let z := combine inner y (image.operand b (p + 1));
-              finish b (p + 4) (combine outer x z)
-            )
-        )
-        | _ -> (0, 0)
+  | b p x -> match image.code_at b p with
+    | 1 when image.code_at b (p + 1) = 14 -> (x, p)
+    | 1 -> (
+      let (y, next) := finish b (p + 1) (image.operand b p);
+      match next with
+        | 0 -> (0, 0)
+        | _ -> match image.code_at b next with
+          | op when op - 5 < 3 -> finish b (next + 1) (combine op x y)
+          | _                  -> (0, 0)
     )
-    | _                             -> (0, 0)
+    | _ -> (x, p)
 
 let combine : u32 -> u32 -> u32 -> u32 :=
   | op x y -> match op with
@@ -103,26 +93,28 @@ let combine : u32 -> u32 -> u32 -> u32 :=
     | 6 -> x - y
     | _ -> x * y
 
-// Allow a call in place of the first literal. Limit each wrapper
-// to six sites and the chain to two wrappers and a literal leaf.
+// Allow a call in place of the first literal. Saturated call counts
+// cannot prove that the wrapper has at most six sites.
 let candidate : bytes -> u32 -> u32 -> bool :=
   | b i calls -> match image.code_at b (i + 2) with
     | _ when calls = 0        -> false
     | _ when calls = required -> false
     | 1 -> true
     | 14 when calls < many -> match image.operand b (i + 2) with
-      | x when x < i -> shallow b x
+      | x when x < i -> shallow b x calls 2
       | _            -> false
     | _                    -> false
 
-// An expanded wrapper already proved that its call refers to an
-// earlier expanded body. That next body must start with a literal.
-let shallow : bytes -> u32 -> bool :=
-  | b x -> match cells.load b (room.ways + 2 * x) with
+// Count the caller and callee first. Keep the previous budget of
+// three frames at six sites. A fourth frame fits at up to four sites.
+// Each expanded call points strictly back to an earlier expansion.
+let shallow : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b x calls frames -> match cells.load b (room.ways + 2 * x) with
     | tag when tag = expanded -> match image.code_at b (x + 2) with
-      | 1  -> true
-      | 14 -> image.code_at b (image.operand b (x + 2) + 2) = 1
-      | _  -> false
+      | _ when 18 < frames * calls -> false
+      | 1 -> true
+      | 14 when frames < 4 -> shallow b (image.operand b (x + 2)) calls (frames + 1)
+      | _                  -> false
     | _                       -> false
 
 // A tagged function number, an expansion, or zero to keep this function.

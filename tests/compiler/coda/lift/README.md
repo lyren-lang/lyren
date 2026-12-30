@@ -21,7 +21,11 @@ those for Windows and for WASI, and one with other imports is refused for both. 
 last letter of either [table for files of
 WASI](../../../../coda/lift/wasi.md#files) that one is refused for
 Linux. The [WASI checks](../../../../.x/command_tests.lyr) run both tables. A refusal has to
-stand alone, with no part of a module before it. Copies of the first function of
+stand alone, with no part of a module before it.
+
+## Boundary cases
+
+Copies of the first function of
 [turns.lyr](programs/turns.lyr) fill the table. The module with 4,094 functions
 in its image must verify. One more unused copy must give `unsupported size`.
 Redirect the call at 243 to the first or last appended copy, at record
@@ -55,6 +59,14 @@ In a separate 4,096-function image the leaf at 73,955 computes
 Expanding both at six sites must preserve the output `5` and cost of
 1,831 units. Changing the inner product in the wrapper to division
 or adding a seventh call must give `unsupported size`.
+
+With four frames at four sites, the 4,098-function image starts at
+73,955 with `65537 * 65536 - (65535 + 1)`, zero in the word ring.
+The next three bodies subtract `3 * (7 - 2)`, add 12 and add 3.
+Check output `5` and 1,931 units against the independent B0 interpreter.
+Replacing the last subtraction of the leaf with a literal leaves two
+extra stack values. This, adding a fifth site, or adding a fifth frame
+even at one site must each give `unsupported size` on the full table.
 
 Replace the final filler with two ten-record functions at 73,937 and
 73,947. Each has a conditional jump to offset six and an unconditional
