@@ -1,0 +1,158 @@
+// The failure of the work of a defer in a function that was cancelled. Such a function
+// tells that it was cancelled, and the first of these failures waits in two words of the
+// request header: which type it has, and its number. A race that has a result looks there
+// after it cancelled the others, and goes on with that failure instead. Any other group or
+// scope that cancels has a failure of its own, which stays.
+//
+// The checker only lets work fail with a number or a truth value if it gives turns.
+//
+// Whether an attempt in the cancelled function takes that failure is open, see
+// https://github.com/ubugeeei-prod/lyren/issues/8366. It would pass here, so that is refused.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let lost_word_off := 112
+
+let lost_word : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f off at ->
+    emit_const32 e f (fr_base_addr f - req_hdr_size + lost_word_off + off) at
+
+// What stands in the first word for a type, or 0.
+let lost_kind : bytes -> u32 -> u32 :=
+  | e ty -> match type_kind e (resolve e ty) with
+    | kind when kind = type_bool -> 1
+    | kind when kind = type_u32  -> 2
+    | _                          -> 0
+
+let lost_find : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f node last -> match true with
+    | _ when opposite (st_on f)     -> 0
+    | _ when opposite (node < last) -> 0
+    | _ -> match node_with b node tree_scope scope_works with
+      | false -> lost_find b e f (node + 20) last
+      | true  -> match names_of (st_kept_fails b e f node) with
+        | 0 -> lost_find b e f (node + 20) last
+        | _ -> store_word f st_lost_off 1
+
+let lost_check : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e scope names -> match names with
+    | 0 -> 0
+    | _ -> match lost_kind e (type_second e (resolve e (coda_node_type b e scope))) with
+      | 0 -> unsupported e missing_expression (node_start b (scope_body_of b scope))
+      | _ -> 0
+
+// The declaration of a function that begins, which is the one at hand from here on.
+let lost_enter : bytes -> u32 -> u32 :=
+  | f id -> (
+    let _ := store_word f st_here_off id;
+    inst_decl_of_fn f id
+  )
+
+// Refuse an attempt that a cancellation from outside may pass. Nobody cancels main.
+let lost_refuse : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f body at -> match true with
+    | _ when load_word f st_lost_off = 0 -> 0
+    | _ when opposite (st_stops f)       -> 0
+    | _ when lost_in_main b e (load_word f st_here_off) -> 0
+    | _ -> match mask_has (effect_bits (inst_scan_expr_fails b e f body 0)) effect_async with
+      | false -> 0
+      | true  -> unsupported e missing_effect_set at
+
+let lost_in_main : bytes -> bytes -> u32 -> bool :=
+  | b e id -> match id < declaration_count e with
+    | false -> false
+    | true  -> coda_is_main b (declaration_name e id)
+
+// Note what the work gave if it is the first that failed.
+let lost_keep : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f scope vs vc at -> (
+    let kind := lost_kind e (type_second e (resolve e (coda_node_type b e scope)));
+    match true with
+      | _ when kind = 0 -> 0
+      | _ when opposite (ir_goes_on e f) -> 0
+      | _ -> (
+        let word := lost_word e f 0 at;
+        let look := ir_new_block e f 0 0 at;
+        let note := ir_new_block e f 0 0 at;
+        let next := ir_new_block e f 0 0 at;
+        let _    := ir_end_test e f (ir_vlist_at f vs) next 0 0 look 0 0;
+        let _    := ir_enter_block f look;
+        let _    := ir_end_test e f (emit_load32 e f word at) next 0 0 note 0 0;
+        let _    := ir_enter_block f note;
+        let _    := emit_store32 e f word (emit_const32 e f kind at) at;
+        let own  := ir_vlist_at f (vs + vc - 1);
+        let _    := emit_store32 e f (lost_word e f 4 at) own at;
+        let _    := ir_end_jump f next 0 0;
+        ir_enter_block f next
+      )
+  )
+
+let lost_begin : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> match load_word f st_lost_off with
+    | 0 -> 0
+    | _ -> emit_store32 e f (lost_word e f 0 at) (emit_const32 e f 0 at) at
+
+// The others are closed. Go on with what their work failed with, if it did.
+let lost_end :
+  bytes -> bytes -> bytes -> (u32, u32, u32) -> u32 -> (u32, u32) -> u32 -> u32 :=
+  | b e f (first, count, _) ty (vs, vc) at -> match load_word f st_lost_off with
+    | 0 -> 0
+    | _ -> lost_rows b e f first count ty (vs, vc) 0 at
+
+// Each kind that a child can fail with, once.
+let lost_rows :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) -> u32 -> u32 -> u32 :=
+  | b e f row left ty won seen at -> match left with
+    | 0 -> 0
+    | _ -> (
+      let next := match load_word f row with
+        | 0 -> lost_tasks b e f (load_word f (row + 4) - 1) 0 ty won seen at
+        | _ -> lost_types b e f row 0 ty won seen at;
+      lost_rows b e f (row + 28) (left - 1) ty won next at
+    )
+
+let lost_tasks :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) -> u32 -> u32 -> u32 :=
+  | b e f k i ty won seen at -> match i < load_word f st_tasks_off with
+    | false -> seen
+    | true  -> (
+      let row  := st_task_rows + 32 * i;
+      let next := match load_word f (row + 28) = k with
+        | false -> seen
+        | true  -> lost_types b e f row 0 ty won seen at;
+      lost_tasks b e f k (i + 1) ty won next at
+    )
+
+let lost_types :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) -> u32 -> u32 -> u32 :=
+  | b e f row j ty won seen at -> match j < turn_row b e f row at with
+    | false -> seen
+    | true  -> (
+      let fail := load_word f (eff_call_row_base + j * 4);
+      let kind := lost_kind e fail;
+      let next := match true with
+        | _ when kind = 0           -> seen
+        | _ when mask_has seen kind -> seen
+        | _ -> (
+          let _ := lost_raise e f fail kind ty won at;
+          seen + kind
+        );
+      lost_types b e f row (j + 1) ty won next at
+    )
+
+let lost_raise :
+  bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) -> u32 -> u32 :=
+  | e f fail kind ty (vs, vc) at -> (
+    let gone := ir_new_block e f 0 0 at;
+    let next := ir_new_block e f 0 0 at;
+    let word := emit_load32 e f (lost_word e f 0 at) at;
+    let hit  := emit_binary e f op_eq word (emit_const32 e f kind at) at;
+    let _    := ir_end_test e f hit gone 0 0 next 0 0;
+    let _    := ir_enter_block f gone;
+    let _    := dr_drop_value e f ty vs vc at;
+    let own  := emit_load32 e f (lost_word e f 4 at) at;
+    let (out, count) := ir_vlist_one e f own at;
+    let _ := eff_raise_error e f fail out count at;
+    ir_enter_block f next
+  )

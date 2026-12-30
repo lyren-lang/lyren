@@ -211,8 +211,14 @@ its turns do not give way, as in the evaluator, so nobody polls a child again th
 cancelled. A cancellation at a turn of the work waits in the frame until the work is
 through, see [stop_works.lyr](stop_works.lyr).
 [task_programs.txt](../../tests/compiler/coda/next/task_programs.txt) compares the order of
-turns, drops and cleanups with the evaluator. Refused is work of a `defer` that can fail in a
-function that can stop.
+turns, drops and cleanups with the evaluator.
+
+If the work of a cancelled child fails, [two words](lost_works.lyr) of the request header keep
+the first such failure, and the child still tells that it was cancelled. A `race` that has a
+result looks there behind the cleanup, drops the result and goes on with that failure. Who
+cancels for a failure of its own keeps that one. If the unit has such work, an `attempt`
+around a stop is refused outside of `main`, since it is open whether it takes that failure
+([#8366](https://github.com/ubugeeei-prod/lyren/issues/8366)).
 
 ### Tasks of a scope
 
