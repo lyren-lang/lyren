@@ -113,6 +113,7 @@ they change what runs first, never what runs. Look at the diff all the same.
 | File | Role |
 | --- | --- |
 | [history.lyr](history.lyr) | The format of `lyr.ci` and the chance. The runner of the [native suites](../../tests/compiler/native/README.md#what-runs-first) shares it |
+| [logs/logs.lyr](logs/logs.lyr) | Full reader for log lines and updates to the time and failure rate |
 | [ci.lyr](ci.lyr) | The filter `ci` of the driver: the order of a plan and the lessons of a log |
 | [../cli/ci.lyr](../cli/ci.lyr) | The lanes, the report and the end of a run |
 | [../build/tests/ci.lyr](../build/tests/ci.lyr) | The tests, part of the [CLI driver](../../.x/cli_tests.lyr) |

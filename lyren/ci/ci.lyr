@@ -23,6 +23,7 @@ let env.std.text.copy.(into, slice, take)
 let env.std.text.find
 let env.std.text.scan
 let env.package.history
+let env.package.logs
 
 let main : u32 -> u32 :=
   | _ -> (
@@ -219,69 +220,11 @@ let skip_line : u32 -> u32 :=
     | 4294967295 -> 0
     | _          -> skip_line 0
 
-// A line says "  Passed  NAME in 812 ms" or "  Failed  NAME in 25 ms". CI may put the
-// time in front of it. What stands in the region behind the line is that of an older
-// one.
 let taught : bytes -> u32 -> tree -> tree :=
-  | region n rows -> (
-    let at := said_at region n;
-    match true with
-      | _ when n < at + 10 -> rows
-      | _ when find.is_at passed_mark region at ->
-        moved_by true (slice (at + 10) n region) rows
-      | _ when find.is_at failed_mark region at ->
-        moved_by false (slice (at + 10) n region) rows
-      | _                                       -> rows
-  )
-
-let passed_mark : bytes := "  Passed  "
-
-let failed_mark : bytes := "  Failed  "
-
-// The index behind a time such as 2026-12-28T12:00:01.0000001Z and a space, or 0.
-let said_at : bytes -> u32 -> u32 :=
-  | region n -> match true with
-    | _ when n < 2 -> 0
-    | _ when get (region, 0) - 48 < 10 -> after_zone region n 1
-    | _                                -> 0
-
-// A local log can have no Z at all. Never scan the rest of the 64 KiB buffer.
-let after_zone : bytes -> u32 -> u32 -> u32 :=
-  | region n i -> match true with
-    | _ when 40 < i    -> 0
-    | _ when n < i + 2 -> 0
-    | _ when get (region, i) = 90 -> match get (region, i + 1) with
-      | 32 -> i + 2
-      | _  -> 0
-    | _                           -> after_zone region n (i + 1)
-
-// A log is a text of the branch that CI ran, so a line that does not fit says nothing.
-let moved_by : bool -> bytes -> tree -> tree :=
-  | passed said rows -> match find.last " in " said with
-    | find.missing  -> rows
-    | find.found at -> (
-      let name := take at said;
-      let time := milliseconds said (at + 4);
-      match true with
-        | _ when time = history.number_limit -> rows
-        | _ when can_be_name name            -> moved_in rows name passed time
-        | _                                  -> rows
-    )
-
-let milliseconds : bytes -> u32 -> u32 :=
-  | said at -> (
-    let (time, end) := history.number_at said at 0;
-    match true with
-      | _ when end = at -> history.number_limit
-      | _ when find.is_slice " ms" said end (size said) -> time
-      | _                                               -> history.number_limit
-  )
-
-let can_be_name : bytes -> bool :=
-  | name -> match true with
-    | _ when size name = 0      -> false
-    | _ when get (name, 0) = 35 -> false
-    | _                         -> scan.until 9 name 0 = size name
+  | region n rows -> match logs.read_line region n history.number_limit with
+    | logs.ignored -> rows
+    | logs.sample (passed, start, end, time) ->
+      moved_in rows (slice start end region) passed time
 
 // An existing name changes only its numbers. Insert a new one by
 // copying the search path, never the entire prefix of the history.
@@ -353,20 +296,13 @@ let new_row : bytes -> u32 -> u32 -> row :=
     row (name := name, numbers := values)
   )
 
-// Go a quarter of the way to the new time and a 32nd of the way to the new outcome, so
-// the last 32 runs count about as much as all before them. A task that fails ends
-// early, which says nothing about its time. No task is sure to pass: a pass counts as a
-// thousandth of a failure.
 let move : bytes -> bool -> u32 -> u32 :=
   | values passed time -> (
     let old  := get4 (values, 0);
     let rate := get4 (values, 4);
-    match passed with
-      | true  -> (
-        let _ := put4 (values, 0, (3 * old + time) / 4);
-        put4 (values, 4, (31 * rate + 1000) / 32)
-      )
-      | false -> put4 (values, 4, (31 * rate + 1000000) / 32)
+    let (next, chance) := logs.update passed time old rate;
+    let _ := put4 (values, 0, next);
+    put4 (values, 4, chance)
   )
 
 // The steps from the last one to the first. A step names those that it waits for, all
