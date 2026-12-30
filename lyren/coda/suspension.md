@@ -157,8 +157,9 @@ The compiler adds a shared node for `()` on first use. A program without a
 future can fill the last slot in the syntax tree and still compile, as in
 the [JSPI test](../../tests/compiler/wasm/poll/jspi.test.mjs).
 
-A future with a name keeps the limits of a function value. It is refused if it owns what
-it names, if it can fail, or if it leaves the function whose places it names.
+A future with a name keeps the limits of a function value. An owner that its body does not
+use up is lent to it, so its environment has the words and drops nothing. It is refused if
+the body uses one up, if it can fail, or if it leaves the function whose places it names.
 
 ### States on one worker
 
