@@ -296,7 +296,7 @@ The programs beside the scenarios of the [replay](README.md).
 | [array_write](cases/array_write.lyr) | array_slice_loan | An exclusive loan of an element is accepted, and the write through it is in the array: 3. |
 | [array_owner](cases/array_owner.lyr) | sum_copy | An array of handles owns them, so it moves and drops each of them once: the run gives 2. |
 | [array_twice](cases/array_twice.lyr) | sum_copy | An array copies if its elements do, so a write to one copy does not show in the next use: the run gives 10. |
-| [array_packed](cases/array_packed.lyr) | array_word | An element of an array in a packed record is lent only when its alignment is known, and that of an array is not: unsupported, also where the index reads another field of the record. |
+| [array_packed](cases/array_packed.lyr) | array_word | A packed array of u32 may start at any byte. Reject a loan of an element even when the index reads another field of the record. |
 | [array_in_c](cases/array_in_c.lyr) | layout_forms | Whether a record under `layout c` may hold an array is open: unsupported at the type. |
 | [index_lent](cases/index_lent.lyr) | array_word | As in `convert_lent`, a call that takes `n` as `mut` may change it after the guard, so `xs[n]` needs a check. |
 | [index_lent_before](cases/index_lent_before.lyr) | index_lent | So is `xs[n]` after a guard that follows the loan: a pointer that `set` kept may still write. |

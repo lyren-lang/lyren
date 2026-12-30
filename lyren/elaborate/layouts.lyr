@@ -79,28 +79,31 @@ let layout_word : bytes -> u32 -> u32 :=
 // The layout of a scalar by the code of its prelude word, see words.lyr:
 // 5 bool, 6 u32, 18 u8, 28 u64, 33 to 37 i8, i16, u16, i32 and i64, 58 f32
 // and 59 f64.
-let word_layout_of : u32 -> (layout, u32) :=
-  | word -> width_layout (match word with
-    | 5  -> 1
-    | 6  -> 32
-    | 18 -> 8
-    | 28 -> 64
-    | 33 -> 8
-    | 34 -> 16
-    | 35 -> 16
-    | 36 -> 32
-    | 37 -> 64
-    | 58 -> 32
-    | 59 -> 64
-    | _  -> 0
+let named_layout : bytes -> u32 -> (layout, u32) :=
+  | b node -> (
+    let width := match layout_word b node with
+      | 5  -> 1
+      | 6  -> 32
+      | 18 -> 8
+      | 28 -> 64
+      | 33 -> 8
+      | 34 -> 16
+      | 35 -> 16
+      | 36 -> 32
+      | 37 -> 64
+      | 58 -> 32
+      | 59 -> 64
+      | _  -> (
+        let (_, bits) := named_bits b (denoted_name b node);
+        match byte_aligned_integer bits with
+          | true  -> bits
+          | false -> 0
+      );
+    match width with
+      | 0 -> unmeasured 0
+      | 1 -> (boolean_layout 0,     layout_inhabited)
+      | _ -> (scalar_layout  width, layout_inhabited)
   )
-
-// The layout of a scalar of so many bits, one for a bool, and none for zero.
-let width_layout : u32 -> (layout, u32) :=
-  | width -> match width with
-    | 0 -> unmeasured 0
-    | 1 -> (boolean_layout 0,     layout_inhabited)
-    | _ -> (scalar_layout  width, layout_inhabited)
 
 // Chapter 24 gives these integers byte alignment outside packed bit fields.
 let byte_aligned_integer : u32 -> bool :=
@@ -109,14 +112,6 @@ let byte_aligned_integer : u32 -> bool :=
     | _ when width < 25 -> true
     | _ when width < 33 -> false
     | _                 -> width < 57
-
-let named_layout : bytes -> u32 -> (layout, u32) :=
-  | b node -> (
-    let (_, width) := named_bits b (denoted_name b node);
-    match byte_aligned_integer width with
-      | true  -> width_layout width
-      | false -> word_layout_of (layout_word b node)
-  )
 
 // The layout of a written type. A name of the unit has that of its value: a
 // transparent alias that of the type it names, and new t that of t, which
@@ -208,7 +203,18 @@ let applied_layout : bytes -> bytes -> u32 -> u32 -> u32 -> (layout, u32) :=
     )
     | 9  -> reference_to b t argument
     | 10 -> reference_to b t argument
-    | 31 -> array_layout b t argument depth
+    // Count whole strides and check the bound before multiplying.
+    | 31 -> (
+      let (literal, count) := layout_number b (next_sibling b argument);
+      let (item, known) := type_layout b t argument (depth - 1);
+      let layout (stride, align, _, _, _, _) := item;
+      match true with
+        | _ when opposite literal -> unmeasured 0
+        | _ when known = 0        -> unmeasured 0
+        | _ when count = 0        -> (bare_layout 0 align, layout_inhabited)
+        | _ when layout_extent_limit / count < stride -> unmeasured 0
+        | _ -> (bare_layout (count * stride) align, known)
+    )
     | 42 -> placed_layout b t argument depth
     | 49 -> pointer_to b t argument
     | 55 -> pointer_to b t argument
@@ -220,33 +226,18 @@ let applied_layout : bytes -> bytes -> u32 -> u32 -> u32 -> (layout, u32) :=
     )
     | 57 -> (
       let (_, width) := layout_number b argument;
-      width_layout (match width with
-        | 32 -> 32
-        | 64 -> 64
-        | _  -> 0
-      )
+      match width with
+        | 32 -> (scalar_layout 32, layout_inhabited)
+        | 64 -> (scalar_layout 64, layout_inhabited)
+        | _  -> unmeasured 0
     )
     | _ when word - word_int < 2 -> (
       let (_, width) := layout_number b argument;
       match byte_aligned_integer width with
-        | true  -> width_layout width
+        | true  -> (scalar_layout width, layout_inhabited)
         | false -> unmeasured 0
     )
     | _                          -> unmeasured 0
-
-// A literal count repeats the complete element stride. Check before multiplying.
-let array_layout : bytes -> bytes -> u32 -> u32 -> (layout, u32) :=
-  | b t element depth -> (
-    let (literal, count) := layout_number b (next_sibling b element);
-    let (item, known) := type_layout b t element (depth - 1);
-    let layout (stride, align, _, _, _, _) := item;
-    match true with
-      | _ when opposite literal -> unmeasured 0
-      | _ when known = 0        -> unmeasured 0
-      | _ when count = 0        -> (bare_layout 0 align, layout_inhabited)
-      | _ when layout_extent_limit / count < stride -> unmeasured 0
-      | _ -> (bare_layout (count * stride) align, known)
-  )
 
 // Chapter 24 gives a thin nonnull reference one pointer word that is never
 // zero, and chapter 35 gives a raw pointer eight bytes. ref {r} t names the
@@ -294,9 +285,9 @@ let thin : bytes -> bytes -> u32 -> bool :=
         | 9  -> true
         | 10 -> true
         | 11 -> thin b t (next_sibling b head)
+        | 31 -> true
         | 38 -> true
         | 39 -> true
-        | 31 -> true
         | 42 -> true
         | 49 -> true
         | 55 -> true
