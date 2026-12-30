@@ -130,11 +130,20 @@ declaration records, name buckets, text counts/records/bytes, constructor field 
 types, and sum parameter instantiations (empty table for recovered/empty trees).
 `generate` reads request byte + image + table (+ optional
 [settle.lyr](../elaborate/settle.lyr) `E` output supplying numeral types, expected
-records, conversions/checks, and inferred call lengths; without `E`, untyped numerals
+records, overload choices, conversions/checks, and inferred call lengths;
+without `E`, untyped numerals
 default to `u32`, only identity conversions run, and refined `main` is `unsupported
 declaration`). Malformed inputs report `unsupported tree@0` before emitting code ([Suite
 41](../../tests/compiler/placement/)). On failure either filter prints one verdict line
 and traps.
+
+For a direct call to a declared overload set, [callbacks.lyr](callbacks.lyr)
+uses the clause selected by the checker if it belongs to that set and has
+no guard. Otherwise it keeps the ordinary selection by the first input
+and preserves the group of guarded clauses. In
+[TYP.CLAUSE.255 and 256](../.x/tests/types/clauses/overloads.lyr), the
+checker knows the nominal type of a match or destructured local before
+the arguments run. Without its answer the generator refuses these calls.
 
 | Request | Mode | Runtime joined |
 | --- | --- | --- |
