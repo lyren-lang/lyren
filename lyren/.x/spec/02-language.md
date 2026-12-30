@@ -222,6 +222,8 @@ let origin := coord ()
 
 `,` separates product components (positional or labeled); `|` separates sum alternatives (`(nat | string)` uses `inl`/`inr`; named alternatives carry 0 or 1 payload, possibly a product). Recursive types may self-reference without explicit `box` everywhere. Indexed constructors refine result indices (`nil : ilist a 0`, `cons (a, ilist a n) : ilist a (succ n)`; shortened form requires uniquely recoverable result). Constructor availability and destructuring follow public interfaces.
 
+In a pattern, a sum constructor keeps its constructor meaning. A constructor with a payload needs an explicit payload pattern: `w x` binds it and `w _` ignores it. A bare `w` does not bind the whole input and is ill-formed.
+
 Type constructors take ordinary terms (`uint 64 3` applies width then constructs; resolved typed values do not revert to literals). Public constructors and expected types supply missing type arguments (require annotation if ambiguous). `coord ()` invokes defaults when available; [direct construction and derived defaults](07-defaults.md) distinguish scalars from constructors, and unit constructors provide canonical generic defaults.
 
 ### Constructor patterns
