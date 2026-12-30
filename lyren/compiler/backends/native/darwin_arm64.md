@@ -149,9 +149,10 @@ the old address. Swap, remainder and checked loads can use `w9` without
 losing the offset. An arbitrary byte or word store or the start of a new
 segment clears both facts.
 
-For word helpers 64 and 65 with memory below 16 MiB, compute the last
-byte in 64 bits before comparing it to the memory length. The first
-check skips a local `br x26` on success. Subsequent checks in range use
+Helper 63 compares the unsigned index with its length. Word helpers 64
+and 65 with memory below 16 MiB compute the last byte in 64 bits before
+comparing it to the memory length. These comparisons all pass on LO.
+The first skips a local `br x26` on success. Later checks in range use
 `b.hs` to that trap on failure. The word at byte 2568 holds its offset
 until the cache is cleared. Layout counts the segment header after the
 body and emission writes it first. Distances between checks in the
@@ -411,6 +412,9 @@ stdout and exit status separately.
 | 0 | X | 0 | Two word stores and a load ending at the last byte of memory |
 | 1 | empty | 1 | The load starts one byte too late |
 | 2 | empty | 1 | The second store starts one byte too late |
+| 9 | X | 0 | Index 4095 of 4096 reaches the last word after an earlier load |
+| E | empty | 1 | Index 4095 of 4095 fails after a valid word access |
+| J | empty | 1 | A valid index points one byte past the last word start |
 | P | empty | 1 | Last-byte calculation at 0xffffffff |
 | U, X | X | 0 | Exactly the five billion records of 1 MiB, including Halt |
 | V, Y | X | 1 | Fuel runs out before Halt |
