@@ -49,7 +49,8 @@ let main :=
 - **Owning literals & drops.** For [owning array
   literals](../elaborate/owned_paths.md#array-elements), `lower_array_slot` reads one
   scalar per generated destructor call and releases the block afterward (no source index
-  requests this; the evaluator clears the slot first). For boxes/cells, finished
+  requests this; the evaluator clears the slot first). An array of other values with a destructor, as `[6, 7]` of
+  numerals, is unsupported. For boxes/cells, finished
   elements wait on the unwind stack so failure or cancellation drops only constructed
   elements right-to-left (matching [evaluator task
   resumption](../interpret/ownership.md#turns-of-tasks)). Block header drop kinds:
