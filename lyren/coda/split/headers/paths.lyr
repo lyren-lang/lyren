@@ -377,3 +377,47 @@ let ct_probe_name :
       | _ -> ct_probe_name ibuf c base off key (hash + step) step (left - 1)
   )
   | _ _ _ _ _ _ _ _ -> 0
+
+// Both C and B use the idle output buffer to record newly occupied keys.
+// Each of two tables has at most 65,536 entries. One word per nonzero
+// key therefore needs at most the first 512 KiB of the MiB available.
+let {pub} ct_keys_end : u32 := 68
+
+let {pub} ct_insert_key : mut (slice u8) -> u32 -> u32 -> u32 / state :=
+  | c key value when 0 < value -> (
+    let end := ct_word c ct_keys_end;
+    ct_put_word c key value;
+    ct_put_word c end key;
+    ct_put_word c ct_keys_end (end + 4);
+    0
+  )
+  | _ _ _ -> 0
+
+// After selection only the row marks and order are live. Clear each
+// occupied key before the cycle walk reuses the output buffer.
+let {pub} ct_clear_keys : mut (slice u8) -> u32 -> u32 -> u32 / state :=
+  | c start end when start < end ∧ 4 ≤ end -> (
+    let key := ct_word c (end - 4);
+    ct_put_word c key 0;
+    ct_clear_keys c start (end - 4)
+  )
+  | c start _ -> (
+    ct_put_word c ct_keys_end start;
+    0
+  )
+
+// After several changing passes, index the first name of each declaration.
+// Every row has one link. Grouped declarations can still be reached by any
+// of their other names in the ordinary pass. Zero ends each bucket.
+let {pub} ct_link_binding : mut (slice u8) -> u32 -> u32 -> u32 -> u32 / state :=
+  | c head link tag -> (
+    let next := ct_word c head;
+    ct_put_word c link next;
+    ct_put_word c head tag;
+    0
+  )
+
+let {pub} ct_binding_bucket : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | ibuf heads slots off len when 0 < slots ->
+    heads + rem (ct_hash_path ibuf off len 0) slots * 4
+  | _ heads _ _ _ -> heads

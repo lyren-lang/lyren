@@ -22,6 +22,7 @@ let run_cut : u32 -> u32 :=
     let pos1 := ct_read_blob ibuf c ct_tclose_off ct_tclose_len pos0;
     let pos2 := ct_read_ifaces ibuf c 0 mcnt pos1;
     let _    := ct_read_blob ibuf c ct_tsrc_off ct_tsrc_len pos2;
+    let _    := store_word c ct_keys_end ct_out_buf;
     let _    := ct_prepare ibuf c tid mcnt;
     ct_emit_cut ibuf c tid
   )
@@ -37,10 +38,11 @@ let ct_prepare : bytes -> bytes -> u32 -> u32 -> bool :=
     match ct_has_provider ibuf c tid base count mcnt with
       | false -> false
       | true  -> (
+        let _ := store_word c ct_indexed 0;
         let _ := ct_seed_target ibuf c tid;
-        let _ := ct_fixpoint ibuf c tid mcnt true;
+        let _ := ct_fixpoint ibuf c tid mcnt true 0;
         let _ := ct_topo_sort ibuf c tid mcnt;
-        let _ := ct_clear_keys c (load_word c ct_keys_end);
+        let _ := ct_clear_keys c ct_out_buf (load_word c ct_keys_end);
         let _ := ct_check_nd_cycles ibuf c tid mcnt;
         true
       )
@@ -325,22 +327,6 @@ let ct_name_op :
         | _ -> opposite ins
   )
 
-// An empty bucket becomes occupied once per cut. Save only its key
-// address, because clearing it hides the other words. During selection
-// the output buffer is idle. Both tables together have at most 131,072
-// nonzero keys, so their addresses occupy at most 512 KiB of its MiB.
-let ct_insert_key : bytes -> u32 -> u32 -> u32 :=
-  | c key value -> (
-    let _ := store_word c key value;
-    match load_word c ct_keys_end with
-      | 0                -> 0
-      | _ when value = 0 -> 0
-      | end -> (
-        let _ := store_word c end key;
-        store_word c ct_keys_end (end + 4)
-      )
-  )
-
 // Scan all identifier tokens in `ibuf[i..stop)` and add them to `global_used`.
 let ct_scan_idents : bytes -> bytes -> u32 -> u32 -> u32 :=
   | ibuf c i stop -> match i < stop with
@@ -361,11 +347,87 @@ let ct_scan_idents : bytes -> bytes -> u32 -> u32 -> u32 :=
 // pass limit can silently omit the head of a long dependency chain.
 // Look backwards first for dependencies declared before their users.
 // Alternating direction also handles forward references in one sweep.
-let ct_fixpoint : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
-  | ibuf c tid mcnt back ->
+let ct_fixpoint : bytes -> bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | ibuf c tid mcnt back pass -> (
+    let start := load_word c ct_keys_end;
     match ct_fixpoint_pass ibuf c tid 0 mcnt back false with
-      | true  -> ct_fixpoint ibuf c tid mcnt (opposite back)
       | false -> 0
+      | true  -> (
+        let _ := match true with
+          | _ when pass < 2 -> 0
+          | _ when load_word c ct_decl_used = 0    -> 0
+          | _ when start = load_word c ct_keys_end -> 0
+          | _                                      -> ct_follow_keys ibuf c tid start;
+        ct_fixpoint ibuf c tid mcnt (opposite back) (pass + 1)
+      )
+  )
+
+// The first half of the output buffer holds the key log. In the second
+// half put one bucket and one link per declaration (at most 256 KiB).
+// Build this index only for long chains, then reuse it until emission.
+let ct_binding_heads := ct_out_buf + ct_name_limit * 8
+
+let ct_follow_keys : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | ibuf c tid start -> (
+    let count := load_word c ct_decl_used;
+    let _     := match load_word c ct_indexed with
+      | 0 -> (
+        let _ := ct_clear_column c ct_binding_heads count 4;
+        let _ := ct_binding_index ibuf c count count;
+        store_word c ct_indexed 1
+      )
+      | _ -> 0;
+    ct_drain_keys ibuf c tid count start
+  )
+
+let ct_binding_index : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | ibuf c count left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let i    := left - 1;
+      let base := load_word c (ct_decl_row i + 4);
+      let _    := match load_word ibuf (base - 4) with
+        | 0 -> 0
+        | _ -> (
+          let head := ct_binding_bucket ibuf ct_binding_heads count (base + 4)
+            (load_word ibuf base);
+          ct_link_binding c head (ct_binding_heads + (count + i) * 4) left
+        );
+      ct_binding_index ibuf c count i
+    )
+
+// New references append their keys to the same log. Only a fresh key
+// extends the walk. Always finish with a normal pass for imports, new
+// modules and declarations with more than one bound name.
+let ct_drain_keys : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | ibuf c tid count pos -> match pos < load_word c ct_keys_end with
+    | false -> 0
+    | true  -> (
+      let key  := load_word c pos;
+      let off  := load_word c (key - 4);
+      let len  := load_word c key % cut_ibuf_limit;
+      let head := ct_binding_bucket ibuf ct_binding_heads count off len;
+      let _    := ct_candidates ibuf c tid count (load_word c head) 16;
+      ct_drain_keys ibuf c tid count (pos + 4)
+    )
+
+// A hash hit is only a hint. Use the same visibility and spelling checks
+// as a normal pass and never pull from the target or an unreached module.
+// Bound work on frequent names. A longer bucket falls back to the scan.
+let ct_candidates : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | ibuf c tid count link left -> match link with
+    | 0               -> 0
+    | _ when left = 0 -> 0
+    | _ -> (
+      let i := link - 1;
+      let m := load_word c (ct_decl_row i) / 256;
+      let _ := match true with
+        | _ when m = tid -> false
+        | _ when load_word c (ct_mod_row m + 40) = 0 -> false
+        | _ -> ct_pull_decls_from ibuf c m i 1 1 false;
+      let next := load_word c (ct_binding_heads + (count + i) * 4);
+      ct_candidates ibuf c tid count next (left - 1)
+    )
 
 let ct_fixpoint_pass :
   bytes -> bytes -> u32 -> u32 -> u32 -> bool -> bool -> bool :=

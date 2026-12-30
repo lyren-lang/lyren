@@ -185,9 +185,14 @@ The [splitter](../coda/split/cut.lyr) scans referenced modules and their
 declarations backwards first, then alternates direction until a complete
 pass keeps no new declaration or import. These marks only accumulate.
 A chain can cross more than 65 passes, especially when it alternates
-between earlier and later definitions. Emission still follows source
-order within each interface. [The cut test](tests/separate_compile.lyr)
-checks the entire prefix against a hand-built dependency chain.
+between earlier and later definitions. From the third changing pass, new
+names also drive a worklist. A temporary index maps the first name of
+each declaration to possible matches. Each lookup tries at most 16 rows
+with the same visibility and spelling checks as a scan. A final stable
+pass is still required, including for other bound names, long collision
+chains and newly reached modules. Emission still follows source
+order within each interface. [The cut test](tests/separate_declarations.lyr)
+checks the entire prefix against a chain of 4,092 alternating dependencies.
 
 The splitter keeps the parsed interface tables. It [resolves each import](../coda/split/imports.lyr)
 once per table and reuses the result for reachability, ordering and cycle
@@ -203,9 +208,11 @@ module import still permits qualified calls.
 While selecting declarations
 it records each newly occupied hash key in the unused prefix buffer. Once
 the row marks and order are final, it clears just those keys before writing
-the prefix over the list. Across both tables the list takes at most 320 KiB
-of the existing MiB. Each target starts with fresh reachability marks,
-cycle colors, output length and topological order. If a batch stops, the
+the prefix over the list. Across both tables the list takes at most 512 KiB
+of the existing MiB. The temporary index takes at most another 256 KiB.
+Each target starts with fresh reachability marks, output length and
+topological order. Completed cycle walks depend only on the interfaces
+and survive across targets. If a batch stops, the
 driver discards the whole reply and asks for single cuts (`C`) in check
 order. A later error cannot hide a type error in an earlier target.
 [The CLI test](tests/separate_compile.lyr) compares prefixes for alternating
