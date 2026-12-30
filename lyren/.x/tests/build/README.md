@@ -7,9 +7,9 @@ from a fresh copy of the [package example](package/) with no cache. The
 example is written in the C0 dialect of
 [env.std.build](../../../std/build/), which the
 [configuration evaluator](../../../compiler/build/) accepts. A scenario's
-files under [cases](cases/) overlay that copy. The example and replacement
-package roots select S0 explicitly because the copies run outside this
-repository. A baseline dialect error would mask unrelated observations
+files under [cases](cases/) overlay that copy. The example and executable
+replacement packages select S0 explicitly because the copies run outside
+this repository. A baseline dialect error would mask unrelated observations
 as unsupported. A sibling `ID.valid`
 holds the adjacent valid case. A sibling `ID.second` holds the edit made
 between paired runs.
@@ -90,6 +90,13 @@ the spelling here when the driver and build library settle it.
 Negative scenarios gate each spelling with an adjacent valid case.
 Positive scenarios gate it with `lyr check .config.lyr`. An unknown spelling
 therefore makes a scenario unsupported, never passed or failed.
+
+The configurations for `helper_cycle`, `collision`, `escape`, their adjacent
+controls and `absence` still fail configuration evaluation with E19. They
+inherit S0 in the repository. A dialect field would force evaluation even
+during repository-wide formatting (see [found_rows](../../../build/dialect.lyr)).
+When a spelling becomes executable, select S0 in its standalone copies and
+check both the replay and `lyr task layout`.
 
 ## Run it
 
