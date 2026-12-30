@@ -107,7 +107,7 @@ that holds it gets the code in place:
 | --- | --- | --- |
 | 60 | Load a slot | One load |
 | 61, 66 | Store in a slot | One store, and for 61 another one for the word at 12 |
-| 62 | Move the frame pointer | Load it, add or subtract, check for two bytes, store it |
+| 62 | Move the frame pointer | Reuse or load it, adjust, check two bytes, store |
 | 63 | Check an index | Compare with the length, store the index at 4, add the base |
 | 64 | Load a word | Check the last byte, one load |
 | 65 | Write a word | Check the last byte, store at 12, copy to the destination, add 4 |
@@ -117,7 +117,12 @@ that holds it gets the code in place:
 The first three take the constant in front of the call. No branch may lead to the
 call between them, and the offset of a slot has to be a multiple of four from 16
 to 16,380. `x10` keeps the address of the running frame until a record can change
-the pointer. Two loads in increasing order can use id 67 when the first
+the pointer. A move also keeps the new offset in `w9`. Slot helpers that
+compute the address keep both registers, but a cached address alone does
+not imply a live offset. Other operations such as Swap can overwrite
+`w9`, and a new segment starts with neither register known.
+
+Two loads in increasing order can use id 67 when the first
 offset is at most 252 and no branch enters at the second constant. The
 pair charges 72 records and needs five spare operand slots. The second
 load starts one word higher and reuses the first call's return slot.
@@ -321,8 +326,10 @@ stdout and exit status separately.
 
 | Selector | Output | Exit | Probe |
 | --- | --- | --- | --- |
-| A | ABA | Store at 256 and 252 and read the last word at 12 |
-| B | BCB | Jump to the second store and preserve C at 256 |
+| A | ABA | 0 | Store at 256 and 252 and read the last word at 12 |
+| B | BCB | 0 | Jump to the second store and preserve C at 256 |
+| M | XAAAB | 0 | Move after slots, a register swap and another move |
+| R | X | 1 | Move below zero after reading a slot |
 | D | XZ | 0 | Load offsets 252 and 256 after filling the register cache |
 | T | XY | 0 | Jump to the second offset, leaving Y in place of Z |
 | S | X | 0 | Backward Zero into the second half of the store |

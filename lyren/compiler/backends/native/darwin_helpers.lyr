@@ -191,11 +191,13 @@ let hides : bytes -> u32 -> u32 -> bool :=
         | false -> false
       | _                         -> false
 
-// Generate one cached op and return its bytes. Only an access to a slot knows
-// what to do with the frame pointer in x9.
+// Generate one cached op and return its bytes. Slot accesses and frame moves
+// leave w9 intact or set it to the new offset. Other operations can borrow
+// it, even a swap of two live registers.
 let cache_body : bytes -> bytes -> u32 -> u32 -> u32 :=
   | t image p id -> match id with
     | 60 -> slot_load t (load_word image (p + 1))
+    | 62 -> frame_move t (load_word image (p + 1))
     | 67 -> slot_pair t (load_word image (p + 1))
     | 61 -> slot_store t (load_word image (p + 1)) + word_left t
     | 66 -> slot_store t (load_word image (p + 1))
@@ -204,6 +206,7 @@ let cache_body : bytes -> bytes -> u32 -> u32 -> u32 :=
     | _  -> (
       let _ := match get (t, 2564) with
         | 2 -> put (t, 2564, 0)
+        | 3 -> put (t, 2564, 1)
         | _ -> 0;
       cache_plain t image p id
     )
@@ -213,11 +216,16 @@ let cache_body : bytes -> bytes -> u32 -> u32 -> u32 :=
 let frame_address : bytes -> u32 :=
   | t -> (
     let known := get (t, 2564);
-    let _     := put (t, 2564, 1);
     match known with
       | 1 -> 0
-      | 2 -> gen (t, 2332623466)
-      | _ -> gen (t, 2034238057) + gen (t, 2332623466)
+      | 3 -> 0
+      | _ -> (
+        let _    := put (t, 2564, 3);
+        let load := match known with
+          | 2 -> 0
+          | _ -> gen (t, 2034238057);
+        load + gen (t, 2332623466)
+      )
   )
 
 // ldr w,[x10,#k]
@@ -278,7 +286,10 @@ let gen_trap_unless : bytes -> u32 -> u32 :=
 // Move the frame pointer in w9 by n, where it has to keep its 16 bits.
 let frame_move : bytes -> u32 -> u32 :=
   | t n -> (
-    let load  := gen (t, 2034238057);
+    let load := match get (t, 2564) with
+      | 2 -> 0
+      | 3 -> 0
+      | _ -> gen (t, 2034238057);
     let moved := match n < 65536 with
       | true  -> (
         let sum := step t 285212672 184549376 n;
