@@ -103,6 +103,12 @@ decimal     = [0-9]+
 
 ## Checking rules
 
+For a duplicate input (`E33`), the CLI and editor point to the repeated name
+and give the first declaration's one-based index in the same input list.
+Count written inputs, including unnamed arrows and explicit braces. Skip
+implicit arguments inserted by the checker. Pair labels and top-level names
+have no input index. See the [replay cases](../../../tests/compiler/evidence/replay.lyr).
+
 * **Order & transparency**: top level parses whole first (forward refs allowed; declarations shadow built-ins everywhere) and checks/submits in dependency order. Definitions are transparent (unless [opaque](#opaque-definitions)) and nonrecursive; only [sums](sums.md#groups) allow recursion (other cycles report `E32` on the closing use). Params may shadow definitions; duplicate binders/top-level names report `E33`. Errors reject only their declaration (reporting earliest error in text; dependent uses and post-parse-error unknown names are suppressed; `E39` reports at parse site, declaration name, or end of file).
 * **Levels & literals**: leading `level` params form a prenex schema ([09-types](../../.x/spec/09-types.md#levels-and-dependent-terms); ordinary Pis cannot quantify over or return schemas). Numerals against `nat` keep exact value (`4294967296 : nat`); unconstrained numerals default to `u32` if `<= 4294967295` (despite [14-data](../../.x/spec/14-data.md#literal-elaboration)), else `nat`, and never wrap (`E70` at `u32`). Suffixes like `42u32` give `E31`. `type u : type (u + 1)`, `u32`/`bool : type 0`; Pis take `max` of domain/codomain levels (canonicalized: subsumed terms dropped, `(max u v) + 1 = max (u + 1) (v + 1)`, constant first then binder order). Universes are non-cumulative (`id 0 (type 0)` and `id 1 u32` fail).
 * **Checking & eta**: arguments check against domains and substitute with freshening; Pi conversion uses a shared fresh var, and clauses use [function eta](../../.x/spec/12-kernel.md#eta-for-functions). Untyped clause params inherit types/usages/levels/dimensions from expected function/path types (else `E36`; `E38` at mismatched body; bare names without `->` start a [sum](sums.md)). Clauses skip unbound [implicit inputs](implicits.md) (in braces) while keeping them in scope and checking their [usage](#usage-annotations) (`E49` at next clause input).
