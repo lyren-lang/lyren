@@ -21,8 +21,9 @@ frame ended.
 A capture shares its value, so it may own no resource and hold no
 future, which `.await` consumes. The checker moves into a clause value,
 where it is made, each owner that its body consumes, and lends the
-owners that it only lends. The image does not carry that decision, so
-the evaluator finds it again where it can. Returning a captured owner by
+owners that it only lends. The [resolution stream](../elaborate/requests.md)
+marks uses that move a whole outer local. An unmarked use still needs
+the walk below, as does a run without resolutions. Returning a captured owner by
 name moves it out, as in `(| () -> x)` and `future x`. For each clause
 the walk checks the guard too, but looks for the result in the body alone.
 It follows the last expression of a sequence, as in `future (give_turn (); x)`
