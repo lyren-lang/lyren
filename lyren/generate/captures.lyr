@@ -13,28 +13,30 @@ let env.s0.io.(read)
 let env.s0.mem.(bytes)
 
 // Read the rows up to a zero. Then come the inputs that lend without a written type, up
-// to a zero, and the end of the input. This filter passes over them, since it matches a
-// function value with the arrow that is written for its place, see arrows.lyr.
+// to a zero, and the end of the input. Keep the moves. For loans the generator
+// matches a function value with the arrow written for its place, see arrows.lyr.
 let load_captures : bytes -> bytes -> bool :=
   | g b -> (
     let row  := told_words g;
     let from := read_image_word 0;
     match from with
-      | 0 -> match pass_rows b with
-        | true  -> read 0 = 4294967295
-        | false -> false
+      | 0 -> load_capture_moves b
+      | _ when opposite (keep_told g from 0 0) -> false
+      | _ when opposite (load_part g b 64)     -> false
       | _ -> (
-        let read_all := match keep_told g from 0 0 with
-          | true  -> load_part g b 64
-          | false -> false;
-        match read_all with
-          | false -> false
-          | true  -> (
-            let _ := store_word g (told_place (row + 2)) (told_words g);
-            load_captures g b
-          )
+        let _ := store_word g (told_place (row + 2)) (told_words g);
+        load_captures g b
       )
   )
+
+let load_capture_moves : bytes -> bool :=
+  | b -> match read_image_word 0 with
+    | 0    -> read 0 = 4294967295
+    | name -> match read_image_word 0 with
+      | 3 when record_capture_move b name -> load_capture_moves b
+      | k when 1 < k - 1          -> false
+      | _ when image_place b name -> load_capture_moves b
+      | _                         -> false
 
 // The type of the error of the attempt that starts at from, or zero if it catches no
 // failures of several types. The search starts at row i.
@@ -53,38 +55,31 @@ let captured_error : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         | _                                  -> lacking g lacking_handler at
     )
 
-// How many types a sum has. No type in it is a sum itself.
-let captured_count : bytes -> u32 -> u32 :=
+// Walk the right spine once. The last type has no tag of its own.
+let captured_head : bytes -> u32 -> (u32, u32) :=
   | g ty -> match is_either g ty with
-    | false -> 1
-    | true  -> 1 + captured_count g (part_type g ty 1)
-
-let captured_at : bytes -> u32 -> u32 -> u32 :=
-  | g ty index -> match is_either g ty with
-    | false -> ty
-    | true  -> match index with
-      | 0 -> part_type g ty 0
-      | _ -> captured_at g (part_type g ty 1) (index - 1)
+    | false -> (ty, 0)
+    | true  -> (part_type g ty 0, part_type g ty 1)
 
 let holds_capture : bytes -> u32 -> u32 -> bool :=
-  | g ty wanted -> match is_either g ty with
-    | false -> ty = wanted
-    | true  -> match part_type g ty 0 = wanted with
-      | true  -> true
-      | false -> holds_capture g (part_type g ty 1) wanted
+  | g ty wanted -> (
+    let (own, rest) := captured_head g ty;
+    match rest with
+      | 0 -> own = wanted
+      | _ when own = wanted -> true
+      | _                   -> holds_capture g rest wanted
+  )
 
 // The set of the types in a sum that a value has.
-let captured_values : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g ty found index -> (
-    let own  := captured_at g ty index;
-    let more := match index = captured_count g ty with
+let captured_values : bytes -> u32 -> u32 -> u32 :=
+  | g ty found -> (
+    let (own, rest) := captured_head g ty;
+    let more := match fixed_failure own with
       | true  -> found
-      | false -> match fixed_failure own with
-        | true  -> found
-        | false -> with_failure g found own;
-    match index = captured_count g ty with
-      | true  -> found
-      | false -> captured_values g ty more (index + 1)
+      | false -> with_failure g found own;
+    match rest with
+      | 0 -> more
+      | _ -> captured_values g rest more
   )
 
 // Whether a sum has a place for all that the program can raise in the attempt. A
@@ -114,8 +109,8 @@ let captures_reasons : bytes -> u32 -> u32 -> u32 -> bool :=
 // One word of the sum, by the code of the failure that the machine kept.
 let emit_captured_word : bytes -> u32 -> u32 -> u32 -> u32 :=
   | g ty word index -> (
-    let last := index + 1 = captured_count g ty;
-    let own  := captured_at g ty index;
+    let (own, rest) := captured_head g ty;
+    let last := rest = 0;
     let tags := match last with
       | true  -> index
       | false -> index + 1;
@@ -133,7 +128,7 @@ let emit_captured_word : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _                   -> emit_kept_word g (word - tags) (words_of own);
     match last with
       | true  -> emit_byte g 41
-      | false -> emit_captured_word g ty word (index + 1)
+      | false -> emit_captured_word g rest word (index + 1)
   )
 
 // Invert emit_captured_word at a generated cleanup. The tag selects

@@ -70,9 +70,19 @@ if its value is of such a type and leaves a part open or ends in arms, and so ha
 `comptime e` of such a type or of an array of them under its own node. `write_type` in
 [answers.lyr](answers.lyr) lists the three words of each part of a type.
 
-Last come the attempts around [several failures](results.md#several-failures), each by
-where it starts and the type of its error, and a zero. Any other unit makes `E` write
-nothing and trap.
+Next come the attempts around [several failures](results.md#several-failures), each by
+where it starts and the type of its error, and a zero.
+
+The last list pairs a name node with its access. Codes 1 and 2 mark an
+input bound without a written type as a shared or exclusive loan. Code 3
+marks the use that moves a whole outer local into a closure or future.
+A zero node ends the list. Any other unit makes `E` write nothing and trap.
+
+The checker records that move once as a pending row of kind 33. Direct
+Coda reads it from `M`. The evaluator and generator receive the same use
+through `E`. Each reader indexes by syntax node, so a shadowing name
+gets no mark. Absence of a mark does not establish a loan. Partial
+moves, copies and places that are lent keep their own rules.
 
 ```text
 $ printf I | cat - lyren/.x/tests/guards/log.lyr | parse > log.image
