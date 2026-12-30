@@ -111,7 +111,8 @@ A value is one of seven kinds, so a `match` over it is complete:
   through the names, so for thousands of them make the list with `cons`.
 - **Pointers.** `/tags/1` leads to the second item of `tags`, `""` to the whole value,
   and `~1` and `~0` in a name stand for `/` and `~`. An index has no `0` in front, and
-  `-` finds nothing. A part without `~` borrows its text from the pointer.
+  `-` finds nothing. A `~` must be followed by `0` or `1`; an invalid escape makes
+  `find` return `none`. A part without `~` borrows its text from the pointer.
   Only parts with a tilde need decoding. See the
   [JSON Lines probe](../../../.x/bench/json_lines.md).
 
