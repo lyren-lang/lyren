@@ -6,7 +6,7 @@ let env.core.(
   effect.(diverge, fail, state),
   failure.(oom),
   mem.(alloc, arena, mut, ref),
-  num.(u8, u32),
+  num.(u8, u32, u64),
   result.(err, ok),
   text.(str),
 )
@@ -40,7 +40,8 @@ let files :
     | err _ -> failure 1
     | ok 0  -> finish part
     | ok _  -> (
-      let next := scan (vec.view input) 0 tail part;
+      let b    := vec.view input;
+      let next := scan (slice.len b) b 0 tail part;
       vec.truncate 0 input;
       files input tail next
     )
@@ -52,17 +53,53 @@ let finish : progress -> exit / io :=
     | failed -> failure 1
     | _      -> success
 
+// A NUL anywhere in the next word can change the field. In that case
+// take just the first byte and reconsider the remaining input.
 let scan :
-  ref (slice u8) -> u32 -> mut (slice u8) -> progress -> progress / io, state :=
-  | _ _ _ failed -> failed
-  | _ _ _ done   -> done
-  | b i tail part when i < slice.len b -> (
-    let next := match part with
-      | name (cursor, n) -> read_name tail cursor n b[i]
-      | _                -> read_body part b[i];
-    scan b (i + 1) tail next
+  u32 -> ref (slice u8) -> u32 -> mut (slice u8) -> progress -> progress / io, state :=
+  | _ _ _ _ failed -> failed
+  | _ _ _ _ done   -> done
+  | left b i tail (name (cursor, n)) when 0 < left ∧ i < slice.len b -> (
+    let next := read_name tail cursor n b[i];
+    scan (left - 1) b (i + 1) tail next
   )
-  | _ _ _ part -> part
+  | left b i tail part when 7 < left ∧ i < slice.len b ∧ 7 < slice.len b - i -> (
+    let low  := pack b[i] b[i + 1] b[i + 2] b[i + 3];
+    let high := pack b[i + 4] b[i + 5] b[i + 6] b[i + 7];
+    let word := u64 low | (u64 high << 32);
+    match zeros word with
+      | 0 -> scan (left - 8) b (i + 8) tail (eight part word)
+      | _ -> scan (left - 1) b (i + 1) tail (read_body part (u8 (low & 255)))
+  )
+  | left b i tail part when 0 < left ∧ i < slice.len b ->
+    scan (left - 1) b (i + 1) tail (read_body part b[i])
+  | _ _ _ _ part -> part
+
+let pack : u8 -> u8 -> u8 -> u8 -> u32 :=
+  | a b c d -> (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))
+
+// Mark zero bytes independently. The sum is at most 254 in each
+// byte, so a carry cannot affect the next one.
+let zeros : u64 -> u64 :=
+  | word -> (
+    let low  : u64 := 0x7f7f7f7f7f7f7f7f;
+    let high : u64 := 0x8080808080808080;
+    let nonzero := ((word & low) + low) | word;
+    high ^ (high & nonzero)
+  )
+
+// A word without a delimiter belongs entirely to this file. Count
+// LFs and remember whether the last byte left an unfinished line.
+let eight : progress -> u64 -> progress :=
+  | (body (n, _)) word -> (
+    let marks := zeros (word ^ 0x0a0a0a0a0a0a0a0a) >> 7;
+    let add   := u32 ((marks * 0x0101010101010101) >> 56);
+    let more  := 1 - u32 (marks >> 56);
+    match n + add with
+      | count when 1000 < count + more -> blocked
+      | count -> body (count, more)
+  )
+  | part _ -> part
 
 let archive := "lyren/.x/book/language-design.html"
 
