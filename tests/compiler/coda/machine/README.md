@@ -29,7 +29,7 @@ Add a refusal row for every new allocator rule.
 
 ## Instructions
 
-Encoding tables (`REQUEST | ASSEMBLY | CODE`, answered by [encode.lyr](encode.lyr), covering min/max immediates, all register slots, and branch wait numbers): [words.txt](words.txt) (AArch64 [encoder](../../../../coda/arch/aarch64/README.md#encoder)), [words.riscv64.txt](words.riscv64.txt), [words.loongarch64.txt](words.loongarch64.txt), [words.ppc64le.txt](words.ppc64le.txt), [bytes.txt](bytes.txt) (x86-64, `@` = line label), [words.s390x.txt](words.s390x.txt), and [words.thumbv7m.txt](words.thumbv7m.txt) (Cortex-M3, `.n`/`.w` sizes).
+Encoding tables (`REQUEST | ASSEMBLY | CODE`, answered by [encode.lyr](encode.lyr), covering min/max immediates, all register slots, and branch wait numbers): [words.txt](words.txt) and [words.aarch64.txt](words.aarch64.txt) (AArch64 [encoder](../../../../coda/arch/aarch64/README.md#encoder)), [words.riscv64.txt](words.riscv64.txt), [words.loongarch64.txt](words.loongarch64.txt), [words.ppc64le.txt](words.ppc64le.txt), [bytes.txt](bytes.txt) (x86-64, `@` = line label), [words.s390x.txt](words.s390x.txt), and [words.thumbv7m.txt](words.thumbv7m.txt) (Cortex-M3, `.n`/`.w` sizes).
 
 On riscv64, ppc64le, and loongarch64, `repeat_if` ([repeat.lyr](repeat.lyr)) emits two conditionals and reports the second, reaching a prior jump up to 4, 32, or 128 KiB back (1 instruction further requires a fresh jump; inputs: distance back, second target distance, first target offset, mode `0` write / `1` measure / `2` fresh fn / `3` leave). On s390x, `short_if` takes condition, origin, destination, and link gap in halfwords and verifies the prior link before reporting patched bytes. Reference bytes come from LLVM 22.1.8 (`repeat_if` & s390x branch boundaries), Apple clang 17.0.0, GNU as 2.42 (non-Apple targets + floats/indirect calls), GNU as 2.38 (AArch64/x86-64 floats, indirect calls, 2-byte/register-indexed accesses, `rep movsb`/`rep stosb`), `llvm-mc` 18.1.3 (whole AArch64 `v` registers), and Apple clang 21.0.0 (writeback pairs).
 
@@ -37,10 +37,10 @@ Re-verify against system assemblers (`binutils-{riscv64,loongarch64,powerpc64le,
 
 ```bash
 # arm64 (macOS clang)
-cut -d'|' -f2 $here/words.txt | tr ';' '\n' > "$work/a.s"
+cut -d'|' -f2 $here/words.txt $here/words.aarch64.txt | tr ';' '\n' > "$work/a.s"
 clang -c -arch arm64 "$work/a.s" -o "$work/a.o"
 otool -X -t "$work/a.o" | cut -d' ' -f2- | tr -s ' ' '\n' | grep . > "$work/clang"
-cut -d'|' -f3 $here/words.txt | tr -s ' ' '\n' | grep . > "$work/table" && diff "$work/clang" "$work/table"
+cut -d'|' -f3 $here/words.txt $here/words.aarch64.txt | tr -s ' ' '\n' | grep . > "$work/table" && diff "$work/clang" "$work/table"
 
 # x86_64 (macOS clang)
 { echo .intel_syntax noprefix; awk -F'|' '{ gsub(/@/, "s" NR, $2); print "s" NR ":" $2 }' $here/bytes.txt; } > "$work/b.s"
