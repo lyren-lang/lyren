@@ -332,7 +332,8 @@ shows.
 
 A protected rest may suspend when the cleanup is pure, logs or fails
 with a single `bool`, `u32`, `string`, `box` or nominal error represented
-by a `bool` or `u32`. The work itself may yield in a sequence of direct
+by a `bool`, a `u32` or a flat product of up to 14 of these scalars.
+The work itself may yield in a sequence of direct
 `give_turn ()` calls, literal log messages and a direct failure with a
 name, scalar literal or direct nominal construction from a number.
 It may also [await an immediate local future](../.x/tests/effects/tasks/cleanup_await.lyr)
@@ -360,7 +361,8 @@ The first error moves to the caller. Each later error stays in its
 own frame for destruction. See
 [RUN.UNIT.906–920](../.x/tests/evaluation/units/cleanup_failures.lyr),
 [921–936](../.x/tests/evaluation/units/cleanup_turns.lyr),
-[718–733](../.x/tests/evaluation/units/cleanup_payloads.lyr) and
+[718–733](../.x/tests/evaluation/units/cleanup_payloads.lyr),
+[737–748](../.x/tests/evaluation/units/wide_cleanup.lyr) and
 [EFF.TASK.924–938](../.x/tests/effects/tasks/cleanup_errors.lyr).
 The [evaluator](../interpret/ownership.md#turns-of-children)
 and [generator](../generate/turns.md#children-that-pause) run the work of
@@ -400,7 +402,7 @@ checker reports unsupported `effects` in these cases, see
 | --- | --- |
 | An unknown failure type or a single anonymous sum payload | Cleanup cannot distinguish it from the sum that `attempt` builds |
 | An `e` that may suspend outside the sequence above | The parent cannot wait for an external wake during cancellation |
-| Other cleanup errors or effects when the rest may suspend | A race saves one payload word until its losers finish |
+| Other cleanup errors or effects when the rest may suspend | A race reserves 14 payload words for the first failure |
 | A non-resuming request outside the direct case above | It passes every `attempt` |
 | A fallible `e` before such a request | Its failure would replace the pending request |
 | A rest or an `e` with the effects of a callback | They may be any of these |

@@ -152,7 +152,7 @@ with the children block as frame.
   order on every path. Nested drops finish before the outer work
   restores the saved failure and reports cancellation.
   On a cancelled poll, [open_wrappers](pauses.lyr) reinstalls the
-  selectors of explicit attempts around the stop. The third cleanup
+  selectors of explicit attempts around the stop. The last cleanup
   word links the selectors, innermost first. Only an attempt entered
   with an empty race slot can take a new failure. The first error stays
   in that slot until every child of the protected group has finished.
@@ -164,7 +164,10 @@ with the children block as frame.
   For [fallible work](../.x/tests/evaluation/units/cleanup_failures.lyr)
   a successful race leaves the winner in its slot during a first pass over
   the losers. Only the first cleanup failure can replace that success.
-  The two words at `machine_cleanup` hold the decision and one payload word.
+  The decision at `machine_cleanup` is followed by the 14 payload words
+  allowed by [lower_fail](failures.lyr) and the selector link. The type
+  determines how many words the destructor reads. See
+  [RUN.UNIT.737–748](../.x/tests/evaluation/units/wide_cleanup.lyr).
   When [an owned error](../.x/tests/evaluation/units/cleanup_payloads.lyr)
   moves there, `restore_work` returns a success tag for the child's cleanup
   result. Its unwind action then sees unit. Later errors keep their failure
