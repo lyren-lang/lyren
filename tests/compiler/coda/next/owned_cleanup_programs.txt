@@ -252,3 +252,178 @@ let open : u32 -> result u32 file :=
 
 let main : () -> result u32 file / log :=
   | () -> open 4
+
+=== cleanup_nominal_types
+// The two errors have the same layout. Their sum arms and the order
+// of file drops distinguish which child failed first.
+let give_turn : () -> () / async
+
+let file := new u32
+
+let drop : file -> () / log :=
+  | (file n) -> log "file ${n}"
+
+let token := new u32
+
+let first : file -> u32 / async, log, fail file :=
+  | f ->
+    let _ := with defer
+      log "first"
+      fail f
+    give_turn ()
+    u32 1
+
+let second : token -> u32 / async, log, fail token :=
+  | t ->
+    let _ := with defer
+      log "second"
+      give_turn ()
+      fail t
+    u32 2
+
+let main :=
+  | () ->
+    let a := with attempt
+      (race (future (first (file 0)), future (second (token 7)), future (u32 4))).await
+    let b := with attempt
+      (race (future (second (token 8)), future (first (file 2)), future (u32 4))).await
+    let x := match a with
+      | ok _ -> u32 1
+      | err (inl _) -> 2
+      | err (inr _) -> 3
+    let y := match b with
+      | ok _ -> u32 1
+      | err (inl _) -> 2
+      | err (inr _) -> 3
+    (x, y)
+
+=== cleanup_tagged_join
+// Register the box before file. An inner join must untag the file
+// for the matching handler without losing the task's earlier error.
+let give_turn : () -> () / async
+
+let file := new u32
+
+let drop : file -> () / log :=
+  | (file n) -> log "file ${n}"
+
+let second : box u32 -> u32 / async, log, fail (box u32) :=
+  | t ->
+    let _ := with defer
+      log "second"
+      give_turn ()
+      fail t
+    u32 2
+
+let first : file -> u32 / async, log, fail file :=
+  | f ->
+    let _ := with defer
+      log "first"
+      fail f
+    give_turn ()
+    u32 1
+
+let safe : u32 -> u32 / async, log :=
+  | n ->
+    let _ := with attempt file
+      let a := file n
+      let b := file 1
+      (join (future (first a), future (first b))).await
+    log "resumed"
+    u32 2
+
+let main :=
+  | () ->
+    let a := (race (future (safe 0), future (u32 4))).await
+    let b := with attempt
+      with scope
+        let t := spawn (future (first (file 6)))
+        (race (t, future (safe 7), future (u32 8))).await
+    let _ := with attempt
+      let c := box (u32 9)
+      (race (future (second c), future (u32 5))).await
+    match b with
+      | ok n -> n
+      | err (file n) -> a + n
+
+=== cleanup_tagged_scope
+// When the task fails, drop the unclaimed file before the task error.
+// The next scope passes a box through the same two header words.
+let give_turn : () -> () / async
+
+let file := new u32
+
+let drop : file -> () / log :=
+  | (file n) -> log "file ${n}"
+
+let second : box u32 -> u32 / async, log, fail (box u32) :=
+  | t ->
+    let _ := with defer
+      log "second"
+      give_turn ()
+      fail t
+    u32 2
+
+let first : file -> u32 / async, log, fail file :=
+  | f ->
+    let _ := with defer
+      log "first"
+      give_turn ()
+      fail f
+    give_turn ()
+    u32 1
+
+let main :=
+  | () ->
+    let _ := with attempt
+      with scope
+        let _ := spawn (
+          future (
+            give_turn ();
+            fail (file 9);
+            u32 4
+          )
+        )
+        first (file 3)
+    let _ := with attempt
+      with scope
+        let t := spawn (future (second (box (u32 7))))
+        (race (t, future (u32 8))).await
+    log "done"
+    u32 2
+
+=== cleanup_owner_turns
+// A box is first a secondary error and then the primary one. The
+// one-page replay must recover both blocks on every turn.
+let give_turn : () -> () / async
+
+let file := new u32
+
+let second : box u32 -> u32 / async, fail (box u32) :=
+  | t ->
+    let _ := with defer
+      give_turn ()
+      fail t
+    u32 2
+
+let first : file -> u32 / async, fail file :=
+  | f ->
+    let _ := with defer
+      fail f
+    give_turn ()
+    u32 1
+
+let turn : u32 -> u32 -> u32 / alloc, fail oom, async, diverge :=
+  | n sum -> match n with
+    | 0 -> sum
+    | _ ->
+      let a := box n
+      let _ := with attempt
+        (race (future (first (file n)), future (second a), future (u32 4))).await
+      let b := box n
+      let _ := with attempt
+        (race (future (second b), future (first (file n)), future (u32 4))).await
+      turn (n - 1) (sum + 1)
+
+let main :=
+  | () -> turn 30 0

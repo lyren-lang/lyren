@@ -216,9 +216,15 @@ turns, drops and cleanups with the evaluator.
 
 If the work of a cancelled child fails, [two words](lost_works.lyr) of the request header keep
 the first such failure, and the child still tells that it was cancelled.
-The low two bits identify a truth value, a u32 or an owner. All functions
-agree on one owner type before lowering starts. A box or a nominal owner
-backed by a u32 fits the other word, including a payload of zero. Cancellation bypasses attempts. On the way
+The low five bits identify the type. Zero means no error, 1 and 2 stand
+for bool and u32, and 3 through 31 name distinct owner types. The compiler
+registers these types before lowering any caller. Names with the same
+representation stay distinct. The second word holds the value, including
+zero, of a box or a nominal owner backed by a u32. A wider payload or an
+owner beyond the table still needs the generator. See the
+[mixed cleanup programs](../../tests/compiler/coda/next/owned_cleanup_programs.txt).
+
+Cancellation bypasses attempts. On the way
 out it discards a matching failure at an explicit attempt and continues
 to unwind. The attempts introduced by `defer` only transport results.
 An attempt in the cleanup itself returns to that cleanup as usual.
