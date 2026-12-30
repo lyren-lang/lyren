@@ -107,10 +107,10 @@ Sharing a loan across workers requires [both send and sync](sharing.md)
 of the payload.
 
 No request has priority. Readers that overlap without a gap can keep a
-writer waiting for as long as they go on. The wait of a native program has
-a limit, as that for a mutex has. Behind it the program ends with
-`Not completed: mutex stalled`. A long computation under a lock can reach
-that limit, so do it before you take the guard.
+writer waiting for as long as they go on. A wait has no limit of time, as that
+for a mutex has none. If a worker [ends with the lock](../generate/counts.md#a-holder-that-ends),
+the program ends as well. All others wait while a holder computes, so do
+long work before you take the guard.
 
 ## Recovery
 

@@ -5,18 +5,22 @@
 //
 // The search ends with every state that can come up. It says what the program can print, and
 // it fails if a step breaks a rule or a state is left from which no end can follow.
+//
+// With "refuse" behind the program the system may refuse any thread. With "trap" a worker
+// may end in front of any step, without a result and with all that it holds.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get)
 let env.deps.compiler.backends.native.host_process.(host_arg)
 let env.deps.compiler.backends.native.process.(argc, process_exit, select_output)
 let env.std.io.print
-let env.package.compiler.schedules.attempts.(next_node, start_program)
+let env.package.compiler.schedules.attempts.(next_node, start_program, trapped_node)
 let env.package.compiler.schedules.rules.(
   broken, check_meeting, check_step, check_words
 )
 let env.package.compiler.schedules.rules.(count_lock, count_pins, count_strong)
-let env.package.compiler.schedules.rules.(count_weak, elsewhere, finding, mutex_gate)
+let env.package.compiler.schedules.rules.(count_weak, elsewhere, ending, finding)
+let env.package.compiler.schedules.rules.(mutex_gate)
 let env.package.compiler.schedules.rules.(mutex_length, mutex_payload, mutex_pins)
 let env.package.compiler.schedules.rules.(mutex_state, respected, spot, spot_of)
 let env.package.compiler.schedules.tables.(asks_leave)
@@ -25,9 +29,8 @@ let env.package.compiler.schedules.tables.(blob_draft, blob_of_draft, copy_words
 let env.package.compiler.schedules.tables.(
   draft_state, most_threads, new_region, not_completed
 )
-let env.package.compiler.schedules.tables.(
-  node_a, node_at, node_b, node_from, node_kind
-)
+let env.package.compiler.schedules.tables.(node_a, node_at, node_b, node_from)
+let env.package.compiler.schedules.tables.(node_gate, node_kind, node_modes)
 let env.package.compiler.schedules.tables.(
   node_more, node_root, outcome_count, place_of
 )
@@ -41,8 +44,10 @@ let outcomes      := 512
 
 let most_outcomes := 64
 
-// Whether the system may refuse a thread.
+// Whether the system may refuse a thread, and whether a worker may trap.
 let refuses := 10
+
+let traps   := 11
 
 let main : u32 -> u32 :=
   | _ -> (
@@ -50,8 +55,16 @@ let main : u32 -> u32 :=
     let w    := new_region ();
     let path := alloc (host_arg (1, "") + 1);
     let _    := host_arg (1, path);
-    let _    := set w refuses (argc 0 - 2);
-    let _    := start_vectors w;
+    let _    := match argc 0 with
+      | 2 -> 0
+      | _ -> (
+        let option := alloc (host_arg (2, "") + 1);
+        let _      := host_arg (2, option);
+        match get (option, 0) with
+          | 114 -> set w refuses 1
+          | _   -> set w traps   1
+      );
+    let _ := start_vectors w;
     // State zero is the start.
     let _ := set w (draft_state + state_nodes) (start_program w path);
     let _ := state_of w 0 0;
@@ -78,7 +91,22 @@ let all_steps : bytes -> u32 -> u32 -> u32 :=
     | true  -> (
       let _ := heed w state (check_step w state thread);
       let _ := step w state thread;
+      let _ := fall w state thread;
       all_steps w state (thread + 1)
+    )
+
+let fall : bytes -> u32 -> u32 -> u32 :=
+  | w state thread -> match word w traps * thread with
+    | 0 -> 0
+    | _ -> (
+      let node := word w (state_at state + state_nodes + thread);
+      match word w (node_at node + node_kind) with
+        | 0 -> 0
+        | 6 -> 0
+        | _ -> (
+          let _ := drafted w state thread (trapped_node w node);
+          arrived w state thread
+        )
     )
 
 // Take a step in each way that it can go, and count those from which an end is known.
@@ -88,13 +116,13 @@ let step : bytes -> u32 -> u32 -> u32 :=
     let place := node_at node;
     let a     := word w (place + node_a);
     match word w (place + node_kind) with
-      | 0 -> 0
-      | 1 -> (
+      | 0  -> 0
+      | 1  -> (
         let answer := word_now w state a;
         let _      := drafted w state thread (next_node w node answer);
         arrived w state thread
       )
-      | 2 -> (
+      | 2  -> (
         let answer := word_now w state a;
         let _      := drafted w state thread (next_node w node answer);
         let vector := word w (state_at state + state_vector);
@@ -102,12 +130,15 @@ let step : bytes -> u32 -> u32 -> u32 :=
         let _      := set w (draft_state + state_vector) after;
         arrived w state thread
       )
-      | 4 -> spawned w state thread node (free_handle w state 1)
-      | 5 -> joined w state thread node a
-      | 7 -> waited w state thread node a
-      | 8 -> ended w state place
-      | 9 -> trapped w state a
-      | _ -> 0
+      | 4  -> spawned w state thread node (free_handle w state 1)
+      | 5  -> joined w state thread node a
+      | 7  -> waited w state thread node a
+      | 8  -> match others_left w state 1 with
+        | false -> 0
+        | true  -> ended w state place
+      | 9  -> trapped w state a
+      | 10 -> looked w state thread node a
+      | _  -> 0
   )
 
 // Status 3 comes from trial.txt, which has no room for a result, a text or an output.
@@ -154,7 +185,20 @@ let spawned : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       )
   )
 
-// A join waits for the worker. It gets the status and what the worker left.
+// The place in the file of a worker that has ended.
+let looked : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | w state thread node handle -> (
+    let worker := node_at (word w (state_at state + state_nodes + handle));
+    match word w (worker + node_kind) - asks_leave with
+      | 0 -> (
+        let _ := drafted w state thread (next_node w node (word w (worker + node_b)));
+        arrived w state thread
+      )
+      | _ -> heed w state (broken "the file of a worker is still in use")
+  )
+
+// A join waits for the worker. It gets the status and what the worker left. A worker that
+// ended with a lock has it for good, so its place stays taken.
 let joined : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | w state thread node handle -> (
     let worker := match handle < most_threads with
@@ -168,7 +212,10 @@ let joined : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let _     := set w draft (word w (worker + node_a));
         let _     := copy_words w (left + 1) (draft + 1) count;
         let _     := drafted w state thread (next_node w node (blob_of_draft w));
-        let _     := set w (draft_state + state_nodes + handle) 0;
+        let held  := word w (worker + node_gate) + word w (worker + node_modes);
+        let _     := match held with
+          | 0 -> set w (draft_state + state_nodes + handle) 0
+          | _ -> 0;
         arrived w state thread
       )
       | 0 -> heed w state (broken "a join names no worker")
@@ -213,7 +260,20 @@ let worker_ended : bytes -> u32 -> u32 -> u32 -> bool :=
         | _ -> worker_ended w state file (handle + 1)
     )
 
-// The end of the main thread ends the program.
+// The main thread ends the program once all workers have ended.
+let others_left : bytes -> u32 -> u32 -> bool :=
+  | w state thread -> match thread < most_threads with
+    | false -> true
+    | true  -> (
+      let node := word w (state_at state + state_nodes + thread);
+      let left := match node with
+        | 0 -> asks_leave
+        | _ -> word w (node_at node + node_kind);
+      match left - asks_leave with
+        | 0 -> others_left w state (thread + 1)
+        | _ -> false
+    )
+
 let ended : bytes -> u32 -> u32 -> u32 :=
   | w state place -> (
     let _ := set w (state_at state + state_ends) 1;
@@ -386,14 +446,15 @@ let tell_step : bytes -> u32 -> u32 -> bool -> u32 :=
             print.text " "
           );
         let _ := match kind with
-          | 1 -> tell_access w state a "loads" happened 0
-          | 2 -> tell_access w state a "swaps" happened (1 + word w (place + node_b))
-          | 4 -> print.text "spawns"
-          | 5 -> tell_number "joins " a
-          | 6 -> print.text "has left"
-          | 7 -> print.text "waits"
-          | 8 -> tell_number "ends with " a
-          | _ -> print.text "trapped";
+          | 1  -> tell_access w state a "loads" happened 0
+          | 2  -> tell_access w state a "swaps" happened (1 + word w (place + node_b))
+          | 4  -> print.text "spawns"
+          | 5  -> tell_number "joins " a
+          | 6  -> print.text "has left"
+          | 7  -> print.text "waits"
+          | 8  -> tell_number "ends with " a
+          | 10 -> tell_number "looks at the file of " a
+          | _  -> print.text "trapped";
         print.line ""
       )
   )
@@ -427,4 +488,5 @@ let tell_spot : u32 -> spot -> u32 :=
     | count_strong _       -> tell_number " strong count "  at
     | count_weak _         -> tell_number " weak count "    at
     | count_pins _         -> tell_number " count pins "    at
+    | ending               -> print.text " the end"
     | elsewhere            -> tell_number " word " at

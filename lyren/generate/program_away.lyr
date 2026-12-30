@@ -64,14 +64,59 @@ let away_over : bytes -> u32 -> u32 -> bool :=
     | _ when 0 < block_word m request 8 - scope      -> false
     | _ when away_again < block_word m request 7 + 1 -> false
     | _ when block_word m request 7 = 0              -> false
-    | _ when block_word m request 6 = 0              -> true
-    | _ -> (
+    | _                                              -> away_ends m request 0
+
+// Whether the thread has ended, or does so within limit.
+let away_ends : bytes -> u32 -> u32 -> bool :=
+  | m request limit -> match block_word m request 6 with
+    | 0    -> true
+    | file -> (
       let record := waiting_records 1;
-      let _      := set_word record 0 (block_word m request 6 - 1);
+      let _      := set_word record 0 (file - 1);
       let _      := set_word record 4 1;
       let _      := clear_rest record 8;
-      host_poll (0, record) = 1
+      host_poll (limit, record) = 1
     )
+
+// A worker that shares locks can have ended with one of them. Then the others wait for
+// nothing, and its join ends the program.
+let heed_workers : bytes -> u32 -> u32 :=
+  | m request -> match request with
+    | 0 -> 0
+    | _ -> (
+      let _ := match away_lost m request with
+        | false -> 0
+        | true  -> away_join m request false;
+      heed_workers m (block_word m request 4)
+    )
+
+// A worker with a result waits for its turn in the loop. Its captures stay pinned until
+// then, so the thread that waits here may not join it.
+let away_lost : bytes -> u32 -> bool :=
+  | m request -> (
+    let block := block_word m request 9;
+    match true with
+      | _ when 0 < block_word m request 5 - away_kind  -> false
+      | _ when away_again < block_word m request 7 + 1 -> false
+      | _ when block_word m request 7 = 0              -> false
+      | _ when block_word m block 4 = 0                -> false
+      | _ -> match away_ends m request 0 with
+        | false -> false
+        | true  -> 0 < host_seek (block_word m block 3, 0, 1) - away_done
+  )
+
+// Where a worker that shares locks leaves its file if it ended with a result. No log is
+// that long. The place says so only once the pipe is closed.
+let away_done := 2147483647
+
+let away_leaves : bytes -> bytes -> u32 :=
+  | m words -> (
+    let away := word_at m machine_away;
+    let _    := match away < away_once with
+      | true  -> 0
+      | false -> host_seek (away - away_once - 1, away_done, 0);
+    host_finish words
+  )
 
 // The file for texts and one more, 1 if there are none, or zero without a file. The reason
 // of a task that cannot run again is one.
@@ -181,7 +226,7 @@ let away_alone : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
           let (_, _, _) := resume m value 1;
           let _ := away_leave m ticket;
           let _ := end_worker_output m (word_at m machine_away);
-          host_finish ""
+          away_leaves m ""
         )
         | _ -> (
           let (after, given, other) := resume m value 0;
@@ -231,7 +276,7 @@ let away_end : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
       | true  -> 0
       | false -> end_worker_output m away;
     let _ := away_give m words 0 (further + 1) texts held;
-    (host_finish words, 0, 0)
+    (away_leaves m words, 0, 0)
   )
 
 let away_words : bytes -> bytes -> u32 -> u32 :=
@@ -277,9 +322,6 @@ let away_join : bytes -> u32 -> bool -> u32 :=
   | m request cancel -> (
     let scope := block_word m request 8;
     let block := block_word m request 9;
-    let _     := match block_word m request 6 with
-      | 0 -> 0
-      | _ -> end_wait m request;
     // Closing the stop pipe clears word 4. Keep its old value so the
     // caller still reads the log when nobody wants the result.
     let once := block_word m block 4;
@@ -287,8 +329,12 @@ let away_join : bytes -> u32 -> bool -> u32 :=
       | false -> 0
       | true  -> (
         let _ := close_stop m block;
-        block_put m block 2 0
+        let _ := block_put m block 2 0;
+        await_end m request 1
       );
+    let _ := match block_word m request 6 with
+      | 0 -> 0
+      | _ -> end_wait m request;
     let words := waiting_records away_records;
     let (ended, _) := host_join (block_word m request 7, words);
     let mask := block_word m block 5;
@@ -327,6 +373,16 @@ let away_join : bytes -> u32 -> bool -> u32 :=
       | 2 -> block_put m request 7 away_again
       | _ -> machine_stop m "A task ended on its worker without a result" "" "" 1
   )
+
+// This worker can wait for a lock of another one that has ended with it. So look at the
+// others from time to time, less often the longer it takes.
+let await_end : bytes -> u32 -> u32 -> u32 :=
+  | m request limit -> match away_ends m request limit with
+    | true  -> 0
+    | false -> (
+      let _ := heed_workers m (word_at m machine_loop_base);
+      await_end m request (limit + 1)
+    )
 
 // Join transfers the log once and leaves the cursor at the result.
 let take_worker_output : bytes -> u32 -> u32 :=
@@ -512,10 +568,10 @@ let away_cancel : bytes -> u32 -> u32 :=
     | _ -> driver_cancel m request
 
 // The program ends once all its workers have. One that waits for a connection does so
-// when this pipe closes, see program_away.lyr.
+// when this pipe closes, and one that waits for a lock when it sees the word.
 let stop_workers : bytes -> u32 -> u32 :=
   | m request -> match request with
-    | 0 -> 0
+    | 0 -> shared_put program_ends 1
     | _ -> (
       let _ := match block_word m request 5 = away_kind with
         | false -> 0

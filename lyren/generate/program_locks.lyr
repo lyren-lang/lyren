@@ -3,45 +3,68 @@ let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
+// 1 once the caller ends the program. The last record that fits below counts_start ends 64
+// octets before it, and this word is the last of them.
+let program_ends := 8355836
+
+// A wait has so many turns before it sleeps, about 0.1 ms in a program of Coda. Four tasks
+// that all want one mutex were no faster with more.
+let lock_spins := 4096
+
+// One turn of a wait for a lock, and the number of the next one. Nobody who waits holds a
+// guard, so the holder needs only time. But a thread can end with a lock that it will never
+// open: a table is full, or it has no fuel left. The caller looks for such workers, and
+// ends the program if there is one. The workers look whether it does.
+let lock_turn : bytes -> u32 -> u32 :=
+  | m turn -> match turn < lock_spins with
+    | true  -> turn + 1
+    | false -> (
+      let _ := match word_at m machine_away with
+        | 0 -> heed_workers m (word_at m machine_loop_base)
+        | _ -> match shared_word program_ends with
+          | 0 -> 0
+          | _ -> process_exit 1;
+      let _ := host_poll (1, "");
+      // Many short holders can follow each other, so one look for each sleep is not enough.
+      lock_spins - 64
+    )
+
 // The gate protects just the state word. No copying or user code under
-// the gate. A worker may run out of fuel, so even this wait is bounded.
+// the gate.
 let lock_state_word : bytes -> u32 -> u32 -> u32 :=
-  | m record left -> match true with
-    | _ when left = 0 -> machine_stop m "Not completed: mutex stalled" "" "" 3
+  | m record turn -> match true with
     | _ when shared_word record = 0 -> match shared_put record 1 with
       | 0 -> 0
-      | _ -> lock_state_word m record (left - 1)
-    | _                             -> lock_state_word m record (left - 1)
+      | _ -> lock_state_word m record (lock_turn m turn)
+    | _                             -> lock_state_word m record (lock_turn m turn)
 
 // Reserve a reader only in a clean state. Seeing poison and reserving
 // the writer are one decision, so no shared guard ever owns recovery.
 // A waiting reader rechecks the state after every competing writer.
 let reserve_mutex : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | m record request left -> match left with
-    | 0 -> machine_stop m "Not completed: mutex stalled" "" "" 3
-    | _ -> (
-      let _     := lock_state_word m record 16777216;
-      let state := shared_word (record + 4);
-      let (status, next) := match state with
-        | 1 -> (1, state)
-        | 3 -> (3, 1)
-        | _ when 1 < request -> (0, state + 4)
-        | 0 -> (0, 1)
-        | _ -> (1, state);
-      let _ := match status with
-        | 1 -> 0
-        | _ -> shared_put (record + 4) next;
-      let _ := shared_put record 0;
-      match status with
-        | 1 when request % 2 = 1 -> reserve_mutex m record request (left - 1)
-        | _                      -> status
-    )
+  | m record request turn -> (
+    let _     := lock_state_word m record 0;
+    let state := shared_word (record + 4);
+    let (status, next) := match state with
+      | 1 -> (1, state)
+      | 3 -> (3, 1)
+      | _ when 1 < request -> (0, state + 4)
+      | 0 -> (0, 1)
+      | _ -> (1, state);
+    let _ := match status with
+      | 1 -> 0
+      | _ -> shared_put (record + 4) next;
+    let _ := shared_put record 0;
+    match status with
+      | 1 when request % 2 = 1 -> reserve_mutex m record request (lock_turn m turn)
+      | _                      -> status
+  )
 
 // The writer publishes all words before making the lock available.
 // Readers only retire their own reservation. They never write back.
 let release_mutex_state : bytes -> u32 -> u32 -> u32 :=
   | m record op -> (
-    let _    := lock_state_word m record 16777216;
+    let _    := lock_state_word m record 0;
     let next := match op with
       | 6 -> shared_word (record + 4) - 4
       | 5 -> 3

@@ -77,8 +77,7 @@ count reaches zero every later upgrade returns `none`, even before the join.
 The thread that took the count to zero unlocks before calling the
 destructor or releasing a nested handle. Only the parent reclaims private
 box and row storage at the last join.
-If a thread exhausts its fuel inside the lock, a bounded wait lets the
-other workers report a stalled lock and exit.
+If a thread ends inside the lock, the program [ends](#a-holder-that-ends).
 
 If the system refuses the thread, the parent undoes the pins and runs
 the original frame locally. Once started, a task that can change shared
@@ -177,9 +176,11 @@ The local header detects reentry before taking the gate. Each `try_`
 operation checks the state once under the gate and reports
 [busy](../../tests/compiler/program/mutex_busy.lyr) on a conflict.
 Waiting operations release the gate between checks.
-The worker spins synchronously. If the holder stops with no fuel, the wait
-must also end. After 16,777,216 unsuccessful iterations the program stops
-with `Not completed: mutex stalled`. There is no fairness guarantee.
+The worker waits synchronously. It checks 4,096 times without a pause. Then it
+sleeps for a millisecond at a time and checks 64 times after each. The wait has no
+limit, so a holder can compute for as long as it needs. Nobody who waits
+[holds a guard](../elaborate/mutexes.md), so no circle of waiting threads can
+form. There is no fairness guarantee.
 
 The holder copies the words into its own block after reserving access.
 Dropping a dirty guard publishes the new words before releasing the writer
@@ -199,6 +200,27 @@ the mutex poisoned for the next worker and the parent.
 [Repair across workers](../../tests/compiler/program/mutex_repair.lyr)
 checks that the next holder sees both the edits and the new poison flag.
 
+### A holder that ends
+
+A thread can end with a lock that it will never open. A table of its worker is full, it
+traps or it has no fuel left. No task that waits for this lock can go on, so the
+[whole program ends](../../tests/compiler/schedules/stopped.lyr) with the reason of the
+holder.
+
+- The pipe of a worker closes with its thread, whatever ends it. The parent looks at these
+  pipes while it waits for a lock, and also while it waits for the end of a
+  [cancelled task](../../tests/compiler/schedules/left.lyr).
+- A worker with a result moves the place in its file behind the end of every log. So the
+  parent sees without a join which worker ended with one. It must not join that one
+  early, since the last join takes the mutex out of the shared memory.
+- The parent joins a worker without a result and ends the program. First it puts a word in
+  the shared memory. Each waiting worker reads that word before it sleeps, and ends too.
+
+Nobody looks after the parent. If it traps or spends its fuel with a lock, a worker that
+waits for this lock goes on until its own fuel ends. That took five minutes in a program
+of the process linker without a `--memory` of its own. A program of Coda counts no fuel.
+After a trap of its parent, only a signal ends such a wait.
+
 ## What confirms the workers
 
 The [corpus](../../tests/compiler/program/) runs each program with real threads, which
@@ -208,7 +230,8 @@ about the others.
 - **Every order.** A [search](../../tests/compiler/schedules/README.md) runs the generated
   programs, as the process linker and Coda make them, in all orders of their accesses to the
   shared words. It compares each answer and checks each step against the rules above. The
-  same search has to find fourteen changes of the runtime with one mistake each.
+  same search has to find twenty changes of the runtime with one mistake each. It also lets
+  a worker end in front of any step, and the program still comes to an end.
 - **Any number.** The dependent checker accepts proofs that these rules are enough for any
   number of workers. A [writer has the lock alone](../../tests/dependent/theorems/locks.lyr)
   and no holder sees a part of another value. The
@@ -217,7 +240,7 @@ about the others.
 - **One order for all threads.** The search and the proofs take this for granted. The
   [litmus test](../../tests/compiler/files/README.md) tries it with real threads.
 
-None of them says that a waiting worker gets the lock. The bound on its turns is a time in
-practice. On an x86-64 machine with four processors, a worker that kept a mutex for a loop
-of 100,000,000 rounds, about 0.4 seconds, let the other one in. With 200,000,000 rounds the
-program stopped with `Not completed: mutex stalled`, although no worker was stuck.
+None of them says that a waiting worker gets the lock, since others can come before it each
+time. One [program](../../tests/compiler/schedules/patient.lyr) keeps a mutex for about a
+second, and its caller waits. When a wait ended after 16,777,216 turns, this program always
+stopped with `Not completed: mutex stalled`, although no worker was stuck.

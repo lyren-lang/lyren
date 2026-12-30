@@ -20,7 +20,7 @@ let main : u32 -> u32 :=
       | _ -> (
         let bound := hooked place workers (arg 3);
         let _     := save_subject place bound;
-        out (searched work "")
+        out (must_run (search_command work "subject" "") 0 0)
       )
   )
 
@@ -44,43 +44,114 @@ let unmarked : u32 -> bytes -> u32 :=
 
 let search_all : tried -> u32 -> u32 :=
   | place workers -> (
-    let _ := search_each place workers [
-      "busy", "pairs", "poisoned", "crowd", "owners", "closed",
+    let (spent, patient) := start_long place workers;
+    let _ := search_each place workers true [
+      "busy", "pairs", "poisoned", "beside", "stopped", "left", "owners", "closed",
     ];
-    let _ := search_each place workers [
+    // With traps this one has more states than the search can hold.
+    let _ := search_each place workers false ["crowd"];
+    let _ := search_each place workers true [
       "mutex_tasks", "mutex_busy", "mutex_poison", "mutex_repair", "rw_tasks",
       "rw_repair", "shared_mutex", "shared_counts", "count_cleanup", "count_drop",
       "count_logs", "count_cancel", "count_submitted",
     ];
     let count := object_each place workers (mistakes ()) 0;
+    let _     := end_long "spent"   spent;
+    let _     := end_long "patient" patient;
     out (append (digits count) (literal " broken runtimes were found.\n"))
   )
 
+// Two programs of one source run beside the searches. That of Coda counts no fuel, so its
+// task gives the mutex back in the end. In that of the process linker it never does.
+let start_long : tried -> u32 -> ((u32, u32, u32), (u32, u32, u32)) :=
+  | place workers -> (
+    let tried (tools, work, _) := place;
+    let bound := unhooked place workers (program_named "patient");
+    let _     := save_process work "spent" (run_filter (under tools "link") bound);
+    let spent := begun (under work "spent");
+    match has_lowerer tools with
+      | false -> (spent, (0, 0, 0))
+      | true  -> (
+        let _ := save_process work "patient" (through_coda tools bound);
+        (spent, begun (under work "patient"))
+      )
+  )
+
+let end_long : bytes -> (u32, u32, u32) -> u32 :=
+  | name child -> (
+    let (pid, _, _) := child;
+    match pid with
+      | 0 -> 0
+      | _ -> (
+        let folder := literal "tests/compiler/schedules/";
+        let want   := file (cat folder (literal name) (literal ".out"));
+        said want (end_child child)
+      )
+  )
+
 // The program has to print what its .out says in each order, and so does the one that Coda
-// makes of it. One more search lets the system refuse any of the threads. Then the program
-// runs as it is, and what its real threads print has to be one of these answers.
-let search_each : tried -> u32 -> [bytes] -> u32 :=
-  | place workers names -> match names with
+// makes of it. One more search lets the system refuse any of the threads, and one lets any
+// worker trap. The program also runs as it is, and what its real threads print has to be
+// one of these answers.
+let search_each : tried -> u32 -> bool -> [bytes] -> u32 :=
+  | place workers traps names -> match names with
     | [] -> 0
     | [name, ..rest] -> (
       let tried (tools, work, _) := place;
-      let path  := program_named name;
-      let want  := file (append path (literal ".out"));
-      let _     := raced place workers path want;
-      let bound := hooked place workers (append path (literal ".lyr"));
-      let _     := save_subject place bound;
-      let plain := agreed name want (searched work "");
-      let _     := agreed name want (searched work "\trefuse");
-      let _     := match has_lowerer tools with
-        | false -> 0
+      let path   := program_named name;
+      let want   := file (append path (literal ".out"));
+      let _      := raced place workers path want;
+      let bound  := hooked place workers (append path (literal ".lyr"));
+      let _      := save_subject place bound;
+      let whole  := begun (search_command work "subject" "");
+      let some   := begun (search_command work "subject" "\trefuse");
+      let fallen := match traps with
+        | false -> (0, 0, 0)
+        | true  -> begun (search_command work "subject" "\ttrap");
+      let lowers := has_lowerer tools;
+      let coda   := match lowers with
+        | false -> (0, 0, 0)
         | true  -> (
-          let _    := save_process work "subject" (through_coda tools bound);
-          let coda := agreed name want (searched work "");
-          ensure (same plain coda) "The program of Coda has other states.\n"
+          let _ := save_process work "subject_coda" (through_coda tools bound);
+          begun (search_command work "subject_coda" "")
         );
+      let plain := agreed name want (ended whole);
+      let _     := agreed name want (ended some);
+      let _     := match traps with
+        | false -> 0
+        | true  -> agreed name want (without_traps (ended fallen) 0);
+      let _ := match lowers with
+        | false -> 0
+        | true  -> ensure (same plain (agreed name want (ended coda)))
+          "The program of Coda has other states.\n";
       let _ := out (cat (literal name) (literal ": ") plain);
-      search_each place workers rest
+      search_each place workers traps rest
     )
+
+let begun : u32 -> (u32, u32, u32) :=
+  | command ->
+    begin_child (arguments command 0) (io_result (host_open (0, 0, "/dev/null\x00")))
+
+let ended : (u32, u32, u32) -> u32 :=
+  | child -> checked_output (literal "A search") (end_child child)
+
+// A trap ends the program with one line behind what it printed before. Leave out all that
+// end so. Each answer ends with its status.
+let without_traps : u32 -> u32 -> u32 :=
+  | found from -> (
+    let b    := buffer found;
+    let last := part_after b (buffer (literal "\n[")) from;
+    match get (b, last) with
+      | 0 -> slice found from (length found)
+      | _ -> (
+        let stop := part_after b (buffer (literal "\n")) (last + 1) + 1;
+        let line := literal "A task ended on its worker without a result\n[1]\n";
+        let rest := without_traps found stop;
+        match part_after b (buffer line) from < stop with
+          | true  -> rest
+          | false -> append (slice found from stop) rest
+      )
+  )
 
 // A program of this folder, or one of the programs of a user.
 let program_named : bytes -> u32 :=
@@ -111,30 +182,40 @@ let generated : u32 -> u32 -> u32 :=
     cat (literal "P\x18") image whole |> run_filter (under tools "next_generate")
   )
 
-// The same program without the calls of trial.txt.
 let raced : tried -> u32 -> u32 -> u32 -> u32 :=
-  | (tried (tools, work, runtime)) workers path want -> (
-    let text  := generated tools (file (append path (literal ".lyr")));
-    let bound := bind_unit tools "raced" (cat runtime workers text);
+  | place workers path want -> (
+    let tried (tools, work, _) := place;
+    let bound := unhooked place workers path;
     let _     := save_process work "raced" (run_filter (under tools "link") bound);
     run_often (under work "raced") want 40
+  )
+
+// The same program without the calls of trial.txt.
+let unhooked : tried -> u32 -> u32 -> u32 :=
+  | (tried (tools, _, runtime)) workers path -> (
+    let text := generated tools (file (append path (literal ".lyr")));
+    bind_unit tools "raced" (cat runtime workers text)
   )
 
 let run_often : u32 -> u32 -> u32 -> u32 :=
   | command want left -> match left with
     | 0 -> 0
     | _ -> (
-      let status := capture_in command 0 0;
-      let ending := cat (literal "[") (digits status) (literal "]\n");
-      let found  := cat (stream 1) (stream 2) ending;
-      let _      := match one_of (buffer want) (buffer found) 0 with
-        | true  -> 0
-        | false -> (
-          let _ := log found;
-          fail "Real threads have an answer that the search does not know.\n"
-        );
+      let _ := said want (capture_in command 0 0);
       run_often command want (left - 1)
     )
+
+let said : u32 -> u32 -> u32 :=
+  | want status -> (
+    let ending := cat (literal "[") (digits status) (literal "]\n");
+    let found  := cat (stream 1) (stream 2) ending;
+    match one_of (buffer want) (buffer found) 0 with
+      | true  -> 0
+      | false -> (
+        let _ := log found;
+        fail "Real threads have an answer that the search does not know.\n"
+      )
+  )
 
 // Whether some answer of the .out starts at a line from i on and is this one.
 let one_of : bytes -> bytes -> u32 -> bool :=
@@ -150,12 +231,9 @@ let save_subject : tried -> u32 -> u32 :=
   | (tried (tools, work, _)) bound ->
     save_process work "subject" (run_filter (under tools "link") bound)
 
-let searched : u32 -> bytes -> u32 :=
-  | work options -> must_run (search_command work options) 0 0
-
-let search_command : u32 -> bytes -> u32 :=
-  | work options -> (
-    let both := cat (under work "explore") (literal "\t") (under work "subject");
+let search_command : u32 -> bytes -> bytes -> u32 :=
+  | work name options -> (
+    let both := cat (under work "explore") (literal "\t") (under work name);
     append both (literal options)
   )
 
@@ -190,7 +268,7 @@ let object_each : tried -> u32 -> [mistake] -> u32 -> u32 :=
       let other := changed workers old other;
       let bound := hooked place other (append path (literal ".lyr"));
       let _     := save_subject place bound;
-      let code  := capture_in (search_command work "") 0 0;
+      let code  := capture_in (search_command work "subject" "") 0 0;
       let found := stream 1;
       let noted := match size finding with
         | 0 -> match code with
