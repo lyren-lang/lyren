@@ -207,6 +207,8 @@ answers the operation, that is called instead.
   state *moved out*. The first write makes an [entry](programs.md#who-owns) and drops
   nothing. Where two paths meet and only one wrote, a word says so. An exit drops the
   fields that are live, and no destructor of the whole runs before all are there.
+- A match, a block or an unsafe scope that lends a place gives its address: each end is
+  lowered as a place, and the ends join in one word ([lent_ends.lyr](lent_ends.lyr)).
 - A bit field has a word that holds it, a shift and a width. A read is a shift and a mask.
   A write reads the word, puts the bits in and stores it, so the neighbors keep theirs. It
   has no address, and a loan of it is refused. In a register of a device the declared
