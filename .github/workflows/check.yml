@@ -2,7 +2,7 @@ name: checks
 on:
   push: {branches: [main]}
   pull_request:
-  # Exercise a clean checkout without a shared disk or saved suite results.
+  # Exercise a clean checkout without reusing saved suite results.
   schedule: [{cron: '17 18 * * 0'}]
 permissions: {contents: read}
 # A new push to a pull request ends the run of the push before it. Each push to
@@ -10,12 +10,10 @@ permissions: {contents: read}
 concurrency:
   group: checks-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-# A run should take about a minute, so what a job does runs at the same time on its 32
-# processors, see .x/ci/README.md.
 jobs:
   bootstrap:
-    runs-on: blacksmith-32vcpu-ubuntu-2404
-    timeout-minutes: 8
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - {uses: actions/checkout@v7, with: {persist-credentials: false}}
       - shell: bash
@@ -60,28 +58,14 @@ jobs:
           done
           exit "$failed"
   check:
-    runs-on: blacksmith-32vcpu-ubuntu-2404
-    timeout-minutes: 8
-    env:
-      B0_WRITER: >-
-        ${{ github.event_name == 'push' && github.ref == 'refs/heads/main'
-            && 'true' || 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - {uses: actions/checkout@v7, with: {persist-credentials: false}}
       # What a new contributor runs. The other steps take their tools from this boot.
       - run: ./x boot
       # The bytes of each tool and its limit in .x/tool_sizes.lyr. A boot only names one above it.
       - run: awk '{ print } $1 > $2 { over = over " " $3 } END { if (over) { print "Above the limit:" over; exit 1 } }' "$(dirname "$(cat .work/boot-path)")/workspace-tools.sizes.tsv"
-      # Enable Sticky Disk branch protection before setting the key (CONTRIBUTING.md).
-      - name: Mount the shared B0 cache
-        id: b0
-        if: github.event_name != 'schedule' && vars.LYREN_B0_STICKY_KEY != ''
-        uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c # v1
-        continue-on-error: true
-        with:
-          key: lyren-b0-v1-${{ runner.os }}-${{ runner.arch }}-${{ vars.LYREN_B0_STICKY_KEY }}
-          path: ${{ runner.temp }}/lyren-b0
-          commit: ${{ env.B0_WRITER }}
       # The task ci of .config.lyr, see .x/ci/README.md. In a pull request the first failure
       # ends it, so its author knows of it soon. Main runs every step, and so does a run
       # again with debug logging.
@@ -89,37 +73,9 @@ jobs:
         shell: bash
         env:
           ALL: ${{ (github.event_name != 'pull_request' || runner.debug == '1') && '--all' || '' }}
-          B0_MOUNT: ${{ steps.b0.outcome }}
         run: |
-          # The inline replay reads the boot tools and works in a private directory.
-          # Keep the shared cache options and any verification flag in the checks.
-          (
-            lyr=$(cat .work/boot-path)
-            cache="$RUNNER_TEMP/lyren-b0"
-            if [[ "$B0_MOUNT" != success ]] || ! mountpoint -q "$cache"; then
-              exec "$lyr" ci ${ALL:+"$ALL"}
-            fi
-            mode=--shared-cache
-            if [[ "$B0_WRITER" == true ]]; then mode=--write-shared-cache; fi
-            # Main and debug reruns compare every report hit with a fresh execution.
-            if [[ -n "$ALL" ]]; then export LYREN_VERIFY_TEST_CACHE=1; fi
-            traces=$(mktemp -d)
-            "$lyr" "$mode" "$cache" --build-trace "$traces/tasks" ci ci_checks ${ALL:+"$ALL"}
-            "$lyr" "$mode" "$cache" --build-trace "$traces/build" build
-            # Only aggregate the private traces. They never decide whether a job passed.
-            awk -F '"' '
-              function show(k) {
-                printf "%s lookups: %d hits, %d misses\n", k, count[k ".hit"], count[k ".miss"]
-              }
-              $4 == "event" { count[$6]++ }
-              END {
-                if (count["run.end"] != 2) exit 1
-                show("cache")
-                show("module")
-                show("report")
-              }
-            ' "$traces/tasks" "$traces/build" || echo "Shared build trace incomplete"
-          ) &
+          # Replay inline cache decisions in a private directory beside the cold checks.
+          "$(cat .work/boot-path)" ci ${ALL:+"$ALL"} &
           checks=$!
           (
             work=$(dirname "$(cat .work/boot-path)")
@@ -145,7 +101,7 @@ jobs:
   # This decision runs beside the checks, so the Mac starts at once.
   slot:
     if: github.event_name == 'push'
-    runs-on: blacksmith-32vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
       - {id: slot, run: 'echo "$GITHUB_RUN_ID" > mac-slot; echo "key=mac-slot-$(($(date +%s) / 1800))" >> "$GITHUB_OUTPUT"'}
@@ -159,8 +115,8 @@ jobs:
     concurrency: {group: main-on-a-mac, cancel-in-progress: false}
     uses: ./.github/workflows/mac.yml
   native:
-    runs-on: blacksmith-32vcpu-ubuntu-2404
-    timeout-minutes: 8
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - {uses: actions/checkout@v7, with: {persist-credentials: false}}
       # The passes of earlier runs on main. A pull request takes them for suites that would
@@ -429,8 +385,8 @@ jobs:
   # Programs for processors that this machine does not have run in QEMU, as any other
   # program of this user.
   processors:
-    runs-on: blacksmith-32vcpu-ubuntu-2404
-    timeout-minutes: 5
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       # This needs nothing of the checkout, so it runs beside that and the first tools.
       - name: Start to install the emulator
@@ -475,8 +431,8 @@ jobs:
     if: github.event_name == 'push'
     uses: ./.github/workflows/differential.yml
   components:
-    runs-on: blacksmith-32vcpu-ubuntu-2404
-    timeout-minutes: 15
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
     steps:
       - {uses: actions/checkout@v7, with: {persist-credentials: false}}
       - uses: actions/setup-node@v4
@@ -574,7 +530,7 @@ jobs:
   nightly:
     needs: [bootstrap, check, slot, native, processors, main-on-a-mac, report, differential, components]
     if: >-
-      ${{ !cancelled() && github.repository == 'ubugeeei-prod/lyren' &&
+      ${{ !cancelled() && github.repository == 'lyren-lang/lyren' &&
           github.event_name == 'push' && github.ref == 'refs/heads/main' &&
           needs.bootstrap.result == 'success' && needs.check.result == 'success' &&
           needs.slot.result == 'success' &&
@@ -584,7 +540,7 @@ jobs:
           (needs.main-on-a-mac.result == 'success' ||
            (needs.main-on-a-mac.result == 'skipped' && needs.slot.outputs.mac != github.run_id)) }}
     permissions: {contents: write, actions: read}
-    runs-on: blacksmith-32vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - {uses: actions/checkout@v7, with: {persist-credentials: false}}

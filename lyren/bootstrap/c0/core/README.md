@@ -237,11 +237,11 @@ the extended compiler with the old runtime. That image rebuilt the same
 source with the new payload helpers. The next two generations agree.
 The change in the embedded runtime is expected at the first rebuild.
 
-LYREN_JOBS selects up to 64 workers. The runner forks a batch at a time,
-sharing one immutable rebuilt compiler. The main
-workflow runs 512 pairs on 16 cores when bootstrap or Lyren tooling changes.
-Dispatch S0 differential replay with a starting seed for 8,192 pairs on
-32 cores. A failing seed replays unchanged with a single worker.
+The runner forks a batch at a time, sharing one immutable rebuilt compiler.
+The [workflow](../../../../.github/workflows/differential.yml) uses the
+available processors up to the runner's limit of 64 workers. Each push to
+main runs 512 pairs. Dispatch S0 differential replay with a starting seed
+for 8,192 pairs. A failing seed replays unchanged with a single worker.
 
 See the [C0 calling convention](calling-convention.md) for argument order, layouts, tail calls and frame limits.
 

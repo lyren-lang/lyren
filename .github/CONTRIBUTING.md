@@ -108,28 +108,12 @@ conflict therefore gets no run at all, and its page may still show the results
 of an older push. Rebase it, push it again and wait for the new run. A branch
 without a pull request gets no run either. Open a draft to try something in CI.
 
-### Shared B0 builds on Blacksmith
+### The Linux check job
 
-The Linux `check` job can use a [shared directory](../lyren/build/shared_cache.md)
-for eligible S0 tests and the workspace build. Boot and local `.work` files stay
-on the runner. Leave the Actions variable `LYREN_B0_STICKY_KEY` unset for a normal build.
-
-1. Enable [Sticky Disk branch protection](https://docs.blacksmith.sh/blacksmith-caching/dependencies-sticky-disks#branch-protection)
-   in Blacksmith first. A pull request can change the workflow itself.
-   Trust every job allowed to save a snapshot. Only cache public artifacts.
-2. Set `LYREN_B0_STICKY_KEY` to a fresh suffix in the repository's Actions
-   variables. Keep it stable across commits. A successful push to `main`
-   seeds the disk with newly built images and eligible reports. Pull requests read a clone
-   with `--shared-cache` and discard it at job end. Main and debug reruns
-   [verify each report hit](../lyren/build/shared_results.md#checking-reuse)
-   by execution. The weekly Linux checks start without the shared disk.
-3. Compare `Built`, `Restored` and `Reused` in **Run the checks**.
-   A missing mount falls back to `lyr ci`. Include mount and save time
-   when comparing jobs. Monitor disk usage in Blacksmith. The local cache
-   budget does not evict shared images.
-
-Unset the variable to disable reuse. After a change of trust, start with
-a new suffix so earlier snapshots cannot supply executable code.
+On a GitHub-hosted Ubuntu runner, `check` boots from the checkout and runs
+`lyr ci` without a shared B0 cache. The [inline cache replay](../lyren/build/tests/cache_inline.md)
+runs alongside it in a private directory. Both must pass. See the
+[CI guide](../.x/ci/README.md) for how the jobs divide the work.
 
 ### A Mac in CI
 

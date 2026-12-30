@@ -90,8 +90,7 @@ Set `LYREN_VERIFY_TEST_CACHE=1` to execute even on a report hit. The command
 shows the actual output once and prints `Verified  test result` on agreement.
 If the run fails or stdout differs, the command fails. A writer attempts to
 replace the disputed entry with an empty slot. Readers leave the store alone.
-On Blacksmith, a failed job may discard the whole disk snapshot. Rotate the
-key or disable reuse if a bad entry persists.
+If a bad entry persists, switch to a fresh store or disable reuse.
 
 ```sh
 LYREN_VERIFY_TEST_CACHE=1 lyr --shared-cache "$store" test "$suite"

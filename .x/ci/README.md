@@ -20,9 +20,9 @@ here the tests of the command line:
 
 ## Keep a run short
 
-All jobs run at the same time, so the slowest one decides how long a run takes. The aim is
-a minute. Each job has a machine with 32 processors, and a step that does one thing after
-the other leaves 31 of them idle. So the long ones do several things at a time:
+The longest jobs overlap on separate GitHub-hosted runners. Linux replay
+uses `nproc` to size its worker pool. The groups below can run concurrently
+even when they outnumber the available processors.
 
 | Job | What runs at the same time |
 | --- | --- |
@@ -109,11 +109,9 @@ checks writes a separate result. A missing or empty result fails the run.
 To compare timings, use the `Passed  coda_tools` line, the duration of
 `check` and the last job to finish.
 
-With [Sticky Disk](../../.github/CONTRIBUTING.md#shared-b0-builds-on-blacksmith)
-the job counts hits and misses in the two private [build traces](../../lyren/build/distributed.md#trace-a-local-build)
-for `ci ci_checks` and `build`. A module hit can save a compilation even when a
-test runs again. Missing traces mean unknown counts. Only the command exit
-statuses decide success. Without a mount, the job still runs `lyr ci`.
+The `check` job runs the full `ci` task without a shared B0 directory.
+It waits for both the task and the inline replay. If both fail, the job
+returns the exit status of the task.
 
 The [paired trial](https://github.com/ubugeeei-prod/lyren/blob/768a7b5a6938c174f22bae2a4236835b1c94527bd711fac2dce08f761fdbe087/.github/workflows/ci-paired.yml)
 used one 32-vCPU Linux runner per job. Each ran four fresh copies of

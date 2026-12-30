@@ -165,9 +165,8 @@ shared lookup; libraries/dependent programs require exact match; see
 Shared/distributed features: [shared B0 cache](shared_cache.md) (`--shared-cache`,
 `--write-shared-cache`, `--batch-shared-cache`),
 [save/resume B0](distributed.md#save-and-resume-b0),
-[delegate compilation](distributed.md#delegate-a-b0-compilation),
-[trace local builds](distributed.md#trace-a-local-build), and
-[Blacksmith CI](../../.github/CONTRIBUTING.md#shared-b0-builds-on-blacksmith).
+[delegate compilation](distributed.md#delegate-a-b0-compilation), and
+[trace local builds](distributed.md#trace-a-local-build).
 
 Plan and lint caches:
 - `.work/.config/plans.key` caches request/plan pairs newest-first up to `512` KiB when

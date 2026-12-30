@@ -159,7 +159,7 @@ checks the same cases before and after folding on both Wasm targets.
 ### Measurement
 
 The [native fold suite](../../tests/compiler/fold/) runs under the
-[Blacksmith replay](../../.github/workflows/check.yml). It checks the
+[native replay](../../.github/workflows/check.yml). It checks the
 65,536-record limit and compares the output, four memory bytes and unread
 input at every fuel budget from 0 through 14 using a test-only lowerer.
 

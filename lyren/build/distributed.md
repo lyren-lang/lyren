@@ -144,7 +144,7 @@ IDs out of semantic keys; separate planning host, worker platform, and product t
 
 Permitted handoff cuts (never checkpoint [optimizer](optimize.lyr) continuations, fallbacks,
 arenas, handles, partial files, credentials, or `.work`; keep HTTP v1 B0-only and separate
-new services; never let PRs write to main's [Blacksmith disk](../../.github/CONTRIBUTING.md#shared-b0-builds-on-blacksmith)):
+new services; never let pull requests write to a cache trusted by main):
 
 | Boundary | Handoff rule |
 | --- | --- |
