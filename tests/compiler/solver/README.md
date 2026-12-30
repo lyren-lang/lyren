@@ -70,7 +70,7 @@ After `./x boot`, run `"$(cat .work/boot-path)" exec tono/tests/inequalities.lyr
 Expect `47 proofs and 17 models, fresh and after pop` for the 64 graphs.
 These counts cover one goal on four naturals with forward edges only.
 
-The extra checks for [#3985](https://github.com/ubugeeei-prod/lyren/issues/3985)
+The extra checks for [#3985](https://github.com/lyren-lang/lyren/issues/3985)
 give the facts of graph 7 in reverse order. With `x2 < x3` first and
 `x0 < x1` last, one [pass](../../../tono/README.md#differences) reaches
 only `x1`. The next reaches `x2`. After seven candidates and two passes

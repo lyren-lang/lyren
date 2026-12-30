@@ -1,6 +1,6 @@
 # Count passes over a unit
 
-Use this [#6847](https://github.com/ubugeeei-prod/lyren/issues/6847)
+Use this [#6847](https://github.com/lyren-lang/lyren/issues/6847)
 probe to tell why a [returned group](../../lyren/generate/turns.md#returned-groups)
 needed another pass. The same `unsupported expression` can mean that the
 next match needs a 33rd retry record or that a single group needs 41 words.

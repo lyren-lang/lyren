@@ -88,7 +88,7 @@ let next : nat -> odd :=
 ## 参照資料 {#sources}
 
 :::sources
-[number.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/site/guide/examples/proofs/number.lyr) ·
-[依存型の検査器](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/README.md) ·
-[数の比べ方](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/numbers.md)
+[number.lyr](https://github.com/lyren-lang/lyren/blob/main/site/guide/examples/proofs/number.lyr) ·
+[依存型の検査器](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/dependent/README.md) ·
+[数の比べ方](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/dependent/numbers.md)
 :::

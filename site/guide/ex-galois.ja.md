@@ -6,7 +6,7 @@
 自己同型は積を保ちます．符号を選ぶ前に √6 を積で書いてみてください．
 :::
 
-別の S0 プロジェクトでは，各部分群の固定体を求めます．[プロジェクトを開く](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/galois)
+別の S0 プロジェクトでは，各部分群の固定体を求めます．[プロジェクトを開く](https://github.com/lyren-lang/lyren/tree/main/lyren/examples/galois)
 
 ```lyren
 let env.core.(
@@ -182,5 +182,5 @@ minimal polynomial, leading first: 1 0 -10 0 1
 :::
 
 :::sources
-[Lyren · Arithmetic](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/14-data.md#arithmetic)
+[Lyren · Arithmetic](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/spec/14-data.md#arithmetic)
 :::

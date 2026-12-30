@@ -294,7 +294,7 @@ fails, the log shows the first line of the reply of the checker below its name.
   2,000 with written levels.
 - **Adjunctions.** Checking the proofs of free_objects.lyr and adjunctions.lyr
   together used to exhaust the checker at the last declaration
-  ([#8637](https://github.com/ubugeeei-prod/lyren/issues/8637)).
+  ([#8637](https://github.com/lyren-lang/lyren/issues/8637)).
   [Suite 92](../../compiler/evidence/theorems.lyr) checks and exports them
   together through `free_at`, which computes the free object of the composite
   by applying the two left adjoints in turn.
@@ -306,7 +306,7 @@ fails, the log shows the first line of the reply of the checker below its name.
   shows that the proof does not matter. The laws of a kept product and equalizer are
   opaque, so that a use does not open their proofs. Even so, suite 92 checks the file
   behind the modules before it with request K, since one budget does not cover them
-  all ([#8785](https://github.com/ubugeeei-prod/lyren/issues/8785)).
+  all ([#8785](https://github.com/lyren-lang/lyren/issues/8785)).
 - **Algebras.** In algebras.lyr an initial algebra has exactly one arrow that keeps the
   maps to each algebra, where Mathlib asks for an initial object in the category of
   algebras. The functor `endo` has its laws in a sum, as a category has. A type that

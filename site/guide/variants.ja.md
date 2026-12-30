@@ -84,7 +84,7 @@ let main :=
     println "${name long.pitch} for ${long.beats} beats"
 ```
 
-`(..short, beats := 4)` は，`short` の部分をすべて引き継ぎ，一つだけ置き換えます．ここまでをまとめたファイルが [sounds.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/sounds.lyr) です．`lyr run lyren/compiler/examples/next/sounds.lyr` で実行すると，次のように表示されます．
+`(..short, beats := 4)` は，`short` の部分をすべて引き継ぎ，一つだけ置き換えます．ここまでをまとめたファイルが [sounds.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/sounds.lyr) です．`lyr run lyren/compiler/examples/next/sounds.lyr` で実行すると，次のように表示されます．
 
 ```text
 so
@@ -164,7 +164,7 @@ let opening : ref tune -> option note :=
 
 ## 演奏する {#play}
 
-[tune.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/tune.lyr) には，ここまでの宣言と，曲を文字で書き表す関数 `score` があります．
+[tune.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/tune.lyr) には，ここまでの宣言と，曲を文字で書き表す関数 `score` があります．
 
 ```lyren
 let env.core.(io.(println), option.(none, some))
@@ -195,7 +195,7 @@ value ()
 
 繰り返しの部分は二度演奏します．`tune` に `| twice tune` を足し，ほかは何も変えないでおきます．検査器は `length` について何と言うでしょうか．
 
-[小さくしたファイル](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/tune.lyr)で確かめると，次のようになります．
+[小さくしたファイル](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/reject/tune.lyr)で確かめると，次のようになります．
 
 ```text
 reject/tune.lyr:15:3  error[N30] Some values match nothing here, such as twice _. Add | twice _ -> and its result

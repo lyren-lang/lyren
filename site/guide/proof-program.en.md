@@ -106,7 +106,7 @@ Only the checker uses the proof. The compiled program holds a plain `u32`, and `
 ## Sources {#sources}
 
 :::sources
-[share.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/site/guide/examples/proofs/share.lyr) ·
-[Refinements](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/refinements.md) ·
-[The prover](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/prove/README.md)
+[share.lyr](https://github.com/lyren-lang/lyren/blob/main/site/guide/examples/proofs/share.lyr) ·
+[Refinements](https://github.com/lyren-lang/lyren/blob/main/lyren/elaborate/refinements.md) ·
+[The prover](https://github.com/lyren-lang/lyren/blob/main/lyren/prove/README.md)
 :::

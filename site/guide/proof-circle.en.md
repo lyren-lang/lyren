@@ -80,7 +80,7 @@ let there : undone = once := refl
 ## Sources {#sources}
 
 :::sources
-[circle.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/site/guide/examples/proofs/circle.lyr) ·
-[Sums in the checker](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/sums.md) ·
-[More about the circle](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/circle.lyr)
+[circle.lyr](https://github.com/lyren-lang/lyren/blob/main/site/guide/examples/proofs/circle.lyr) ·
+[Sums in the checker](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/dependent/sums.md) ·
+[More about the circle](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/circle.lyr)
 :::

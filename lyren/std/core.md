@@ -64,7 +64,7 @@ Four repairs come next in Lyren itself, those that more programs would notice fi
    see [Speed](#speed).
 3. The upper 64 bits of a product in Coda, for `num.big`.
 4. Destructors that run, so that a file closes itself. That is
-   [issue 3114](https://github.com/ubugeeei-prod/lyren/issues/3114).
+   [issue 3114](https://github.com/lyren-lang/lyren/issues/3114).
 
 A step ends with a page, laws and a transcript for the module, as the
 [skill for the library](../../.agents/skills/lyren-stdlib/SKILL.md) says. Then a program in

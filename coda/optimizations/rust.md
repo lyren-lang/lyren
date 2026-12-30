@@ -1,7 +1,7 @@
 # Rust MIR and the handoff to LLVM
 
 Where should Lyren try an optimization from Rust? For
-[#3829](https://github.com/ubugeeei-prod/lyren/issues/3829), consider a slice
+[#3829](https://github.com/lyren-lang/lyren/issues/3829), consider a slice
 of two items from an array of five. The producer knows which length to use.
 If only an address reaches Coda, the optimizer needs evidence connecting it
 to that particular view. Without it the bounds check stays.

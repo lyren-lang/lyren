@@ -62,5 +62,5 @@ The original prints `.UU.LL.` and a newline. With the smaller bound, `Z` reaches
 ## Sources {#section-4}
 
 :::sources
-[Lyren · Indexing](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/30-execution.md#indexing)
+[Lyren · Indexing](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/spec/30-execution.md#indexing)
 :::

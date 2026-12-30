@@ -10,7 +10,7 @@ Follow [std](/learn/std/) to use the library, [Coda](/learn/coda/) to trace a lo
 
 The six chapters on [soundness](/learn/soundness/) explain what holds for a program that passes the checker, and how we test that optimization keeps its result. They cover the specification and the implementation.
 
-The next seven chapters run larger programs in the browser. To boot the OS or inspect instructions emitted by the JIT, follow the build and test instructions in the [project directory](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples).
+The next seven chapters run larger programs in the browser. To boot the OS or inspect instructions emitted by the JIT, follow the build and test instructions in the [project directory](https://github.com/lyren-lang/lyren/tree/main/lyren/examples).
 
 [An OS kernel in miniature](/learn/ex-os/) · [Build a browser](/learn/ex-browser/) · [A JavaScript engine](/learn/ex-js/) · [A compiler with a proof](/learn/ex-compiler/) · [An HTTP server](/learn/ex-server/) · [Galois theory](/learn/ex-galois/) · [An interactive frontend](/learn/ex-frontend/)
 
@@ -180,7 +180,7 @@ In the browser the `wasm1` module imports `env.read` and `env.write` for this ex
 ## Sources {#references}
 
 :::sources
-[S0](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md) ·
-[Playground](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/playground/README.md) ·
-[Full dialect](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/build/next.md)
+[S0](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/spec/s0/README.md) ·
+[Playground](https://github.com/lyren-lang/lyren/blob/main/lyren/playground/README.md) ·
+[Full dialect](https://github.com/lyren-lang/lyren/blob/main/lyren/build/next.md)
 :::

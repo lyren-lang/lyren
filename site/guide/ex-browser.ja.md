@@ -6,7 +6,7 @@
 各ページの最初のリンクに注目しましょう．ブラウザはページを描くたびにリンクに番号を振り直します．
 :::
 
-CSS の宣言がレイアウトを経てピクセルになるまでを追います．[プロジェクトを開く](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/browser)
+CSS の宣言がレイアウトを経てピクセルになるまでを追います．[プロジェクトを開く](https://github.com/lyren-lang/lyren/tree/main/lyren/examples/browser)
 
 ```lyren
 let env.core.(
@@ -356,5 +356,5 @@ No later page.
 ## 参照資料 {#sources}
 
 :::sources
-[env.std.text](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/text.md)
+[env.std.text](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/text.md)
 :::

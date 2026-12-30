@@ -59,7 +59,7 @@ import contract. No stable compiler release exists.
 
 The [rule index](38-rules.md) links to a finite [test corpus](../../../tests/).
 The [audit](../../../.x/audit.lyr) checks identities and data shape, not semantic
-equivalence between prose and tests. [Issue 22](https://github.com/ubugeeei-prod/lyren/issues/22)
+equivalence between prose and tests. [Issue 22](https://github.com/lyren-lang/lyren/issues/22)
 tracks independent positive and negative evidence. The book contains proposals
 that have no rule ID. No artifact claims to reconstruct every historical vote.
 

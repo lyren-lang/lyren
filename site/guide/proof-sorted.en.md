@@ -121,12 +121,12 @@ All values in the rest of the list are at least `y.0`, so inserting `x` there ne
 
 ## The limits of this type {#open}
 
-An `insert` that drops the new value and returns the old list also has this type, because the old list is sorted too. To exclude it, put the length into the type as well, as on the page about [lists with their length in the type](/learn/proof-length/). The larger example [insert.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/insert.lyr) does both.
+An `insert` that drops the new value and returns the old list also has this type, because the old list is sorted too. To exclude it, put the length into the type as well, as on the page about [lists with their length in the type](/learn/proof-length/). The larger example [insert.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/insert.lyr) does both.
 
 ## Sources {#sources}
 
 :::sources
-[sorted.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/site/guide/examples/proofs/sorted.lyr) ·
-[insert.lyr of this page](https://github.com/ubugeeei-prod/lyren/blob/main/site/guide/examples/proofs/insert.lyr) ·
-[Sums with an index](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/sums.md)
+[sorted.lyr](https://github.com/lyren-lang/lyren/blob/main/site/guide/examples/proofs/sorted.lyr) ·
+[insert.lyr of this page](https://github.com/lyren-lang/lyren/blob/main/site/guide/examples/proofs/insert.lyr) ·
+[Sums with an index](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/dependent/sums.md)
 :::

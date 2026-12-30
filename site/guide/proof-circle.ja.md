@@ -80,7 +80,7 @@ let there : undone = once := refl
 ## 参照資料 {#sources}
 
 :::sources
-[circle.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/site/guide/examples/proofs/circle.lyr) ·
-[検査器での直和型](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/sums.md) ·
-[円周についてのほかのプログラム](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/circle.lyr)
+[circle.lyr](https://github.com/lyren-lang/lyren/blob/main/site/guide/examples/proofs/circle.lyr) ·
+[検査器での直和型](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/dependent/sums.md) ·
+[円周についてのほかのプログラム](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/circle.lyr)
 :::

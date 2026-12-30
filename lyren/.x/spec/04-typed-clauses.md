@@ -2,7 +2,7 @@
 
 [03 · Source profile 1](03-syntax.md) · [Contents](README.md) · [05 · Clause boundaries and bitwise OR](05-bars.md)
 
-[Next-dialect decisions](10-elaboration.md) and remaining work for [#223](https://github.com/ubugeeei-prod/lyren/issues/223). The [checked subset](#checked-subset) implements typed variable clauses, and the [next-dialect checker](../../elaborate/declarations.md) reads more forms; remaining examples are acceptance criteria. The [current draft](02-language.md), S0, and C0 retain their meanings (see [S0 revision 7](s0/#uniform-definitions-in-revision-7)).
+[Next-dialect decisions](10-elaboration.md) and remaining work for [#223](https://github.com/lyren-lang/lyren/issues/223). The [checked subset](#checked-subset) implements typed variable clauses, and the [next-dialect checker](../../elaborate/declarations.md) reads more forms; remaining examples are acceptance criteria. The [current draft](02-language.md), S0, and C0 retain their meanings (see [S0 revision 7](s0/#uniform-definitions-in-revision-7)).
 
 ## One name, one expression
 

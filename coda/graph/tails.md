@@ -64,7 +64,7 @@ get 2.8 and 3.7 percent smaller by what goes to its only call, and most of them 
 ## Values over a call
 
 A caller can keep 120 loads until after a call, and the callee can have 120 of
-its own ([#4559](https://github.com/ubugeeei-prod/lyren/issues/4559)). Each
+its own ([#4559](https://github.com/lyren-lang/lyren/issues/4559)). Each
 function fits by itself. Together they can run a lowerer out of slots.
 
 For an ordinary call, `move` asks whether the sum of the two peaks fits the

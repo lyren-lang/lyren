@@ -7,7 +7,7 @@ Look at the first link on each page. The browser assigns numbers again every tim
 :::
 
 Follow a CSS declaration through layout to the painted pixels.
-[Open the project](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/browser)
+[Open the project](https://github.com/lyren-lang/lyren/tree/main/lyren/examples/browser)
 
 ```lyren
 let env.core.(
@@ -357,5 +357,5 @@ You reach the market on page `C`. Going forward restores the ferry page and rebu
 ## Sources {#sources}
 
 :::sources
-[env.std.text](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/text.md)
+[env.std.text](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/text.md)
 :::

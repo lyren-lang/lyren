@@ -1,6 +1,6 @@
 # Trip bounds for the example kernels
 
-[Experiment #8196](https://github.com/ubugeeei-prod/lyren/issues/8196) asks
+[Experiment #8196](https://github.com/lyren-lang/lyren/issues/8196) asks
 how often an input bounds a loop. The [trips filter](trips_main.lyr)
 found a bound for **12 of 13** reachable natural loops and direct self
 tail calls across the seven GPU graph modules at `20301302f502`.

@@ -19,7 +19,7 @@ Apply [operation preconditions](30-execution.md#operation-preconditions) to shif
 | `nat 5 - 3` / `nat 2 - 3` | `2` / reject the negative [natural difference](15-numeric.md#natural-subtraction) |
 | `u8 255 + 1` | `0` (unsigned wraps mod `2^w`) |
 | `div (-7) 3`, `mod (-7) 3` / `quot (-7) 3`, `rem (-7) 3` | `-3`, `2` (floor) / `-2`, `-1` (truncate toward 0) |
-| `i8` min divided by `-1` / `/` on resolved integers | `-128` / reject in full Lyren ([S0 rev 7](s0/) has unsigned `/` [#64](https://github.com/ubugeeei-prod/lyren/issues/64)) |
+| `i8` min divided by `-1` / `/` on resolved integers | `-128` / reject in full Lyren ([S0 rev 7](s0/) has unsigned `/` [#64](https://github.com/lyren-lang/lyren/issues/64)) |
 | `0.1 + 0.2` / fixed-width shift by width | `3/10` (`rational`), `0.30000000000000004` (`f64`) / reject static, check dynamic |
 
 Preserve results across optimization levels and `comptime`; preserve dividend reconstruction (`q*d + r = n`), reject static zero rational denominators, keep dynamic exact-divisor failures without nonzero proofs, follow IEEE division for floats, normalize rationals to coprime numerator + positive denominator, avoid heap when immediate intermediates fit, and account for arbitrary-precision growth.
@@ -104,9 +104,9 @@ Evaluate holes once left to right, retaining rendered data, then check full UTF-
 
 ### Reusing a text prefix
 
-In `"${out}!"`, even at `out`'s last use, the [provider request](25-placement.md#what-the-provider-observes) covers the full result (appending `"a"`, `"é"`, `"!"` requests `1`, `3`, `4` bytes in order; a refusing arena must observe request 3 and deliver `fail oom` on every target including [Wasm](https://github.com/ubugeeei-prod/lyren/issues/7542), never succeeding or trapping via spare space).
+In `"${out}!"`, even at `out`'s last use, the [provider request](25-placement.md#what-the-provider-observes) covers the full result (appending `"a"`, `"é"`, `"!"` requests `1`, `3`, `4` bytes in order; a refusing arena must observe request 3 and deliver `fail oom` on every target including [Wasm](https://github.com/lyren-lang/lyren/issues/7542), never succeeding or trapping via spare space).
 
-In-place prefix reuse requires proving: (1) old owner has no further use on success, all dependent reads/holes finish before overwrite, no live view/pin/address/cleanup distinguishes reuse, and range evidence is rechecked; (2) provider, request order, refusals, releases, and [budget charges](31-cost.md#composition) are preserved (only private storage may over-allocate; never write past grants; failures preserve live prefixes). Under private geometric growth, `k` appends reaching `B` bytes must take `O(k + B)` byte work (not `k(k + 1)/2`, [#7507](https://github.com/ubugeeei-prod/lyren/issues/7507)). For `O(k + B)` under observable providers, use a [builder](46-library-laws.md#texts-in-place) reserving per [vec rules](43-operations.md#reserve-and-relocation) (default vec requests `1`, `3`, `6` bytes; [`prefix.lyr`](../tests/ownership/text/prefix.lyr)).
+In-place prefix reuse requires proving: (1) old owner has no further use on success, all dependent reads/holes finish before overwrite, no live view/pin/address/cleanup distinguishes reuse, and range evidence is rechecked; (2) provider, request order, refusals, releases, and [budget charges](31-cost.md#composition) are preserved (only private storage may over-allocate; never write past grants; failures preserve live prefixes). Under private geometric growth, `k` appends reaching `B` bytes must take `O(k + B)` byte work (not `k(k + 1)/2`, [#7507](https://github.com/lyren-lang/lyren/issues/7507)). For `O(k + B)` under observable providers, use a [builder](46-library-laws.md#texts-in-place) reserving per [vec rules](43-operations.md#reserve-and-relocation) (default vec requests `1`, `3`, `6` bytes; [`prefix.lyr`](../tests/ownership/text/prefix.lyr)).
 
 ### Operations of the prelude
 
@@ -171,7 +171,7 @@ Captures are shared subviews carrying [range evidence](#views-and-evidence) for 
 
 ### Matching path segments
 
-`env.std.http` provides `segment : ref {r} str -> option (ref {r} str)` (pure, `O(n)` time, `O(1)` space): matches **nonempty** views without `U+002F` (`/`). `(get "/notes/${segment id}")` matches `/notes/7` and rejects `/notes/` and `/notes/7/edit` (`${id}` captures tails). `segment` inspects exact input: [URL parser](../../std/next/url.md#the-parts) keeps `%2F` (`segment "a%2Fb"` succeeds), while current [HTTP reader](../../std/next/http.md#requests) pre-decodes `/notes/a%2Fb` to `/notes/a/b` (split raw segments before single decoding per [RFC 3986 §2.4](https://www.rfc-editor.org/rfc/rfc3986#section-2.4), [§3.3](https://www.rfc-editor.org/rfc/rfc3986#section-3.3); never treat segments as safe file paths). See [#4555](https://github.com/ubugeeei-prod/lyren/issues/4555), [`patterns.lyr`](../tests/types/text/patterns.lyr), [`decomposition.lyr`](../tests/operations/unicode/decomposition.lyr), and [current stage](../../elaborate/guards.md#text-patterns).
+`env.std.http` provides `segment : ref {r} str -> option (ref {r} str)` (pure, `O(n)` time, `O(1)` space): matches **nonempty** views without `U+002F` (`/`). `(get "/notes/${segment id}")` matches `/notes/7` and rejects `/notes/` and `/notes/7/edit` (`${id}` captures tails). `segment` inspects exact input: [URL parser](../../std/next/url.md#the-parts) keeps `%2F` (`segment "a%2Fb"` succeeds), while current [HTTP reader](../../std/next/http.md#requests) pre-decodes `/notes/a%2Fb` to `/notes/a/b` (split raw segments before single decoding per [RFC 3986 §2.4](https://www.rfc-editor.org/rfc/rfc3986#section-2.4), [§3.3](https://www.rfc-editor.org/rfc/rfc3986#section-3.3); never treat segments as safe file paths). See [#4555](https://github.com/lyren-lang/lyren/issues/4555), [`patterns.lyr`](../tests/types/text/patterns.lyr), [`decomposition.lyr`](../tests/operations/unicode/decomposition.lyr), and [current stage](../../elaborate/guards.md#text-patterns).
 
 ## Quotation and interpolation
 
@@ -243,6 +243,6 @@ let read : (t : template u32 1) -> {p @ 0 : str.len t.last = 1} -> u32 :=
 
 For literals, `t.pieces[i].text` and `t.last` reduce statically without running, copying, or moving effectful holes (`read "${n}!"` passes; `read "${n}é"` fails because `str.len "é" = 2`). Resolve the callee before checking predicates via [proof search](13-solver.md#automatic-search) and kernel checking (data templates need explicit fragment evidence; unresolved proofs reject calls without re-dispatching or inserting runtime checks; dynamic validators return checked witnesses; see [`templates.lyr`](../tests/syntax/literals/templates.lyr)).
 
-[lex]: https://github.com/ubugeeei-prod/lyren/issues/77
-[loans]: https://github.com/ubugeeei-prod/lyren/issues/4502
-[text]: https://github.com/ubugeeei-prod/lyren/issues/4869#issuecomment-8181309863
+[lex]: https://github.com/lyren-lang/lyren/issues/77
+[loans]: https://github.com/lyren-lang/lyren/issues/4502
+[text]: https://github.com/lyren-lang/lyren/issues/4869#issuecomment-8181309863

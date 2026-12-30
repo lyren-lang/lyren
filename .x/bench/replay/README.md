@@ -5,7 +5,7 @@ Sometimes. The most informative counterexample below has the **same bytes**
 as a correct program.
 
 This is a full-dialect experiment for
-[#8198](https://github.com/ubugeeei-prod/lyren/issues/8198).
+[#8198](https://github.com/lyren-lang/lyren/issues/8198).
 No compiler command depends on its verdict. The rule sources were
 [the format](../../../lyren/compiler/dependent/export.md) and
 [chapter 12](../../../lyren/.x/spec/12-kernel.md), with small exports as

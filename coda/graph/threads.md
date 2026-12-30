@@ -272,7 +272,7 @@ and [threads.lyr](../arch/x64/threads.lyr) of x86-64 has all but the last one:
 - **A start through a reference.** `spawn` takes a name.
 - **Volatile access and the four forms of a minimum and a maximum.** They stay
   [open](atomics.md#not-yet).
-- **Other orders of the threads.** [Issue 3537](https://github.com/ubugeeei-prod/lyren/issues/3537)
+- **Other orders of the threads.** [Issue 3537](https://github.com/lyren-lang/lyren/issues/3537)
   has the open questions of the profile.
 
 ## In the cells

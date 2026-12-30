@@ -1,6 +1,6 @@
 # Does the proof use the function that ran?
 
-[This experiment](https://github.com/ubugeeei-prod/lyren/issues/8195) uses
+[This experiment](https://github.com/lyren-lang/lyren/issues/8195) uses
 the same checked [tree](../../lyren/elaborate/tree.lyr) for evaluation and
 [translation](finite.lyr). The translator runs outside the trusted path.
 Nothing here authorizes a build to erase a check or to assume a theorem.

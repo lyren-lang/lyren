@@ -70,5 +70,5 @@ table has only four entries, so `child` reports `expected an earlier row`.
 ## Sources {#section-4}
 
 :::sources
-[Lyren · Output](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/30-execution.md#output)
+[Lyren · Output](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/spec/30-execution.md#output)
 :::

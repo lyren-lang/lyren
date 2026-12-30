@@ -6,7 +6,7 @@
 `x 2 -`も`2 x -`も答えは0です．記号のままスタックに積んで，どちらを先に取り出したか覚えておくとどうでしょうか．
 :::
 
-式をスタック命令に変換し，計算結果が保たれることの証明を読みます．[プロジェクトを開く](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/compiler)
+式をスタック命令に変換し，計算結果が保たれることの証明を読みます．[プロジェクトを開く](https://github.com/lyren-lang/lyren/tree/main/lyren/examples/compiler)
 
 ```lyren
 let env.core.(
@@ -375,14 +375,14 @@ test ok peak=2 value=22
 
 ## 定理を Lyren で検査する {#kernel}
 
-[依存型で書いたモデル](https://github.com/ubugeeei-prod/lyren/blob/main/tests/dependent/stack_compiler.lyr)をリポジトリルートから`lyr check --dependent tests/dependent/stack_compiler.lyr`で検査できます．`run_compiled`は任意の初期スタック`s`から後続命令なしで`e`をコンパイルして実行すると，`s`の上に値が1つ積まれて成功することを，値の型や葉・演算子の解釈について量化して述べます（引き算の交換法則は不要）．
+[依存型で書いたモデル](https://github.com/lyren-lang/lyren/blob/main/tests/dependent/stack_compiler.lyr)をリポジトリルートから`lyr check --dependent tests/dependent/stack_compiler.lyr`で検査できます．`run_compiled`は任意の初期スタック`s`から後続命令なしで`e`をコンパイルして実行すると，`s`の上に値が1つ積まれて成功することを，値の型や葉・演算子の解釈について量化して述べます（引き算の交換法則は不要）．
 
 枝の証明では`correct`で後続命令列`k`を導入し（`k`のアンダーフローも含め両辺が一致），`compile (branch (op, l, r)) k = compile l (compile r (apply_op (op, k)))`を用います．`for_branch`は左の仮定を右の子・演算子・`k`に，右の仮定を左の結果が積まれた状態に適用し，`chain`でつないで2回のポップを元の順序の演算に簡約します．
 
-[却下される例](https://github.com/ubugeeei-prod/lyren/blob/main/tests/dependent/reject/stack_compiler.lyr)は左右を逆にした主張を加え，[証明のテスト](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/evidence/library.lyr)は`correct`適用位置での拒否を確認します（補題`exchange`が交換法則の前提を明示）．モデルは帰納的な命令列とスタックを使い，バイト位置や可変メモリとの対応は別の課題です．[実行テスト](https://github.com/ubugeeei-prod/lyren/blob/main/site/tests/compiler_project.lyr)は葉3個の2通りの括り方，3演算子，葉`{x, 0, 2}`，`x ∈ {0, 2, 9}`の両モード計2,916件と個別30件で実際の命令列・深さ・値を照合します．カーネルが検査するのはモデルの定理で，最適化の最小性は前の節の紙上証明です．
+[却下される例](https://github.com/lyren-lang/lyren/blob/main/tests/dependent/reject/stack_compiler.lyr)は左右を逆にした主張を加え，[証明のテスト](https://github.com/lyren-lang/lyren/blob/main/tests/compiler/evidence/library.lyr)は`correct`適用位置での拒否を確認します（補題`exchange`が交換法則の前提を明示）．モデルは帰納的な命令列とスタックを使い，バイト位置や可変メモリとの対応は別の課題です．[実行テスト](https://github.com/lyren-lang/lyren/blob/main/site/tests/compiler_project.lyr)は葉3個の2通りの括り方，3演算子，葉`{x, 0, 2}`，`x ∈ {0, 2, 9}`の両モード計2,916件と個別30件で実際の命令列・深さ・値を照合します．カーネルが検査するのはモデルの定理で，最適化の最小性は前の節の紙上証明です．
 
 ## 参照資料 {#sources}
 
 :::sources
-[Lyren · Arithmetic](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/14-data.md#arithmetic)
+[Lyren · Arithmetic](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/spec/14-data.md#arithmetic)
 :::

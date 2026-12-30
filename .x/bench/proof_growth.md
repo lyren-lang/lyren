@@ -1,6 +1,6 @@
 # How a unit grows under `lyr check --dependent`
 
-The [generator](proof_growth.lyr) for [#8199](https://github.com/ubugeeei-prod/lyren/issues/8199)
+The [generator](proof_growth.lyr) for [#8199](https://github.com/lyren-lang/lyren/issues/8199)
 writes one declaration per line. For a zero-based index i, k starts at 17
 and advances by three. Doubling a sample preserves its entire prefix.
 

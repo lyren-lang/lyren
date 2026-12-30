@@ -45,5 +45,5 @@ Use `convert hours + extra`. Multiplying 2 by 60 gives 120, then adding 15 gives
 ## Sources {#sources}
 
 :::sources
-[Lyren · Output](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/30-execution.md#output)
+[Lyren · Output](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/spec/30-execution.md#output)
 :::

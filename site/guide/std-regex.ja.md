@@ -218,7 +218,7 @@ let told : str -> string / alloc, fail oom, state, diverge :=
 | `(x)`, `(?:x)` | グループ，数えないグループ |
 | `^`, `$`, `\b` | テキストの先頭と末尾，単語の境目 |
 
-すべての書き方は[リファレンス](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/regex/README.md#what-an-expression-can-say)にあります．どんな式でも，検索が各バイトを読むのは 2 回までです．
+すべての書き方は[リファレンス](https://github.com/lyren-lang/lyren/blob/main/lyren/std/regex/README.md#what-an-expression-can-say)にあります．どんな式でも，検索が各バイトを読むのは 2 回までです．
 
 ## 正規表現の関数 {#functions}
 
@@ -237,8 +237,8 @@ let told : str -> string / alloc, fail oom, state, diverge :=
 | `regex.replace` | `str -> str -> mut regex -> mut builder -> () / alloc, fail oom, state, diverge` | 一致した所を置き換えたテキストを書く |
 | `regex.escape` | `str -> mut builder -> () / alloc, fail oom, state, diverge` | このテキストだけに一致する式を書く |
 
-`env.std.regex` と一緒に `env.std.text` や `env.std.encoding.json` をインポートしたプログラムは，[今のところ](https://github.com/ubugeeei-prod/lyren/issues/3129)長すぎてコンパイルできません．
+`env.std.regex` と一緒に `env.std.text` や `env.std.encoding.json` をインポートしたプログラムは，[今のところ](https://github.com/lyren-lang/lyren/issues/3129)長すぎてコンパイルできません．
 
 :::sources
-[env.std.regex](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/regex/README.md) · [env.std.text.builder](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/builder.md)
+[env.std.regex](https://github.com/lyren-lang/lyren/blob/main/lyren/std/regex/README.md) · [env.std.text.builder](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/builder.md)
 :::

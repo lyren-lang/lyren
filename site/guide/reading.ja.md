@@ -10,7 +10,7 @@ Lyren は，関数型のシステムプログラミング言語です．たと�
 
 [健全性の 6 章](/ja/learn/soundness/)では，型検査に通ったプログラムについて何が保証されるか，最適化しても結果が変わらないことをどう確かめているかを，仕様と実装の両方から説明します．
 
-次の 7 つの章では，少し大きなプログラムをブラウザで動かします．実際に OS を起動したり，JIT が生成した命令を調べたりするには，[プロジェクト一覧](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples) から，ビルド手順とテストを開いてください．
+次の 7 つの章では，少し大きなプログラムをブラウザで動かします．実際に OS を起動したり，JIT が生成した命令を調べたりするには，[プロジェクト一覧](https://github.com/lyren-lang/lyren/tree/main/lyren/examples) から，ビルド手順とテストを開いてください．
 
 [小さな OS カーネル](/ja/learn/ex-os/) · [ブラウザを作る](/ja/learn/ex-browser/) · [JavaScript エンジン](/ja/learn/ex-js/) · [証明付きコンパイラ](/ja/learn/ex-compiler/) · [Web サーバー](/ja/learn/ex-server/) · [ガロア理論](/ja/learn/ex-galois/) · [フロントエンドを作る](/ja/learn/ex-frontend/)
 
@@ -177,7 +177,7 @@ S0 の `read 0` は標準入力から 1 バイトを読みます．引数は無�
 ## 参照資料 {#references}
 
 :::sources
-[S0](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md) ·
-[Playground](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/playground/README.md) ·
-[Full dialect](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/build/next.md)
+[S0](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/spec/s0/README.md) ·
+[Playground](https://github.com/lyren-lang/lyren/blob/main/lyren/playground/README.md) ·
+[Full dialect](https://github.com/lyren-lang/lyren/blob/main/lyren/build/next.md)
 :::

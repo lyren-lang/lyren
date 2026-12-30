@@ -4,7 +4,7 @@
 
 ## 表の各位置に番号を振る {#days}
 
-[arrays.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/arrays.lyr) を開き，`main` の下にある表を書き写します．それぞれの数の上に，左端を 0 として順に位置を書き込んでください．
+[arrays.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/arrays.lyr) を開き，`main` の下にある表を書き写します．それぞれの数の上に，左端を 0 として順に位置を書き込んでください．
 
 ```lyren
 let env.core.(
@@ -34,7 +34,7 @@ let in_month : u32 -> option u8 :=
 
 引数 `m` は符号なし整数なので，負の数にはなりません．もう一方の上限をガードで確かめます．この節の右辺に進めた時点で，`m` は大きくても 11 です．位置 1 から読み出した 28 を `some` で包むので，答えは `some 28` です．
 
-次に 12 を渡します．条件が成り立たないので，ワイルドカードの節に進み，配列を読まずに `none` を返します．条件を `m ≤ 12` にすると，末尾をちょうど 1 つ越えた位置まで通してしまいます．[配列の規則](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/arrays.md)には，符号付きの添字を使う場合に，添字が 0 以上であることも示す必要がある理由が書かれています．
+次に 12 を渡します．条件が成り立たないので，ワイルドカードの節に進み，配列を読まずに `none` を返します．条件を `m ≤ 12` にすると，末尾をちょうど 1 つ越えた位置まで通してしまいます．[配列の規則](https://github.com/lyren-lang/lyren/blob/main/lyren/elaborate/arrays.md)には，符号付きの添字を使う場合に，添字が 0 以上であることも示す必要がある理由が書かれています．
 
 ## マスクで読む位置を変える {#mask}
 
@@ -62,7 +62,7 @@ let main :=
       | none   -> 0
 ```
 
-手元のツールチェーンを準備し，リポジトリのルートで `lyr run --interpret lyren/compiler/examples/next/arrays.lyr` を実行します．[実行記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt#L54-L57)の最初の `28` は，9 にマスクをかけて調べた日数を `println` で表示したものです．次に評価器が `value 28` と表示するのは，ガードを使う関数に 1 を渡すと `some 28` が得られ，`match` がその中の数を取り出して返すからです．
+手元のツールチェーンを準備し，リポジトリのルートで `lyr run --interpret lyren/compiler/examples/next/arrays.lyr` を実行します．[実行記録](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/transcript.txt#L54-L57)の最初の `28` は，9 にマスクをかけて調べた日数を `println` で表示したものです．次に評価器が `value 28` と表示するのは，ガードを使う関数に 1 を渡すと `some 28` が得られ，`match` がその中の数を取り出して返すからです．
 
 手元のコピーで `in_month 1` だけを `in_month 12` に変えます．最初の表示は 28 のままで，戻り値は 0 に変わります．この 0 を用意したのは `main` の中の `match` です．表の中には 0 が入っている場所は一つもありません．
 
@@ -74,6 +74,6 @@ let main :=
 
 ## 練習　範囲を確かめずに読む関数を直す {#bounds}
 
-[検査に通らない例](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/arrays.lyr)で，呼び出し側が渡すのは 1 だけです．それでも `lyr check lyren/compiler/examples/next/reject/arrays.lyr` で [N30](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt#L58-L62) が出るのはなぜでしょうか．
+[検査に通らない例](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/reject/arrays.lyr)で，呼び出し側が渡すのは 1 だけです．それでも `lyr check lyren/compiler/examples/next/reject/arrays.lyr` で [N30](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/transcript.txt#L58-L62) が出るのはなぜでしょうか．
 
 この関数はどの `u32` にも 1 バイトの値を返すと宣言して，直接 `days[m]` を読んでいます．本体には 12 を除外する条件がありません．ガードを戻し，戻り値の型を `option u8` に変え，範囲外なら `none` を返します．呼び出し側も先ほどの例に合わせて両方の場合を扱います．診断には，実行時の検査で失敗する可能性を型に書く `/ fail bounds` という選択肢も示されています．該当する月がないときの値を呼び出し側で決めたいなら，今回のように `option` を使いましょう．

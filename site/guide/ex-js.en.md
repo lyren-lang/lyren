@@ -10,7 +10,7 @@ the second one. Where is the final call to `console.log`?
 :::
 
 For a version with a JIT, compare its generated WebAssembly with the interpreter.
-[Open the project](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/js)
+[Open the project](https://github.com/lyren-lang/lyren/tree/main/lyren/examples/js)
 
 ```lyren
 let env.core.(
@@ -547,5 +547,5 @@ Numbers are unsigned 32-bit integers wrapping modulo 2^32; `<` yields `1` or `0`
 ## Sources {#sources}
 
 :::sources
-[Lyren · Arithmetic](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/14-data.md#arithmetic)
+[Lyren · Arithmetic](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/spec/14-data.md#arithmetic)
 :::

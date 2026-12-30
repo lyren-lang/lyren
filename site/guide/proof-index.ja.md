@@ -92,6 +92,6 @@ single.lyr:26:19  error[E37] Argument type mismatch. Expected (2 ≤ (n + 1)), f
 ## 参照資料 {#sources}
 
 :::sources
-[index.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/site/guide/examples/proofs/index.lyr) ·
-[検査器での大小関係の扱い](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/numbers.md)
+[index.lyr](https://github.com/lyren-lang/lyren/blob/main/site/guide/examples/proofs/index.lyr) ·
+[検査器での大小関係の扱い](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/dependent/numbers.md)
 :::

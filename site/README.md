@@ -108,7 +108,7 @@ answers, and citations; keep `guide/examples/` in sync (verified by the suite).
   `input` so `lessonProgram` quotes it initially while edits/shared links use source
   alone. [Reader journey](tests/journey.mjs) retries failed requests with alternate text;
   [S0 loop](guide/s0/streams.lyr) still reads stdin for [s0.en.md#eof](guide/s0.en.md#eof).
-  For [#4409](https://github.com/ubugeeei-prod/lyren/issues/4409), verify outputs before
+  For [#4409](https://github.com/lyren-lang/lyren/issues/4409), verify outputs before
   switching; run `node --test --test-name-pattern=lesson site/tests/worker*.cjs`
   ([worker client](tests/worker/client.cjs) handles one request at a time;
   [worker tests](tests/worker.cjs) check `.out`, dialect, and repair starters/fixes

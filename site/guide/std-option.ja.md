@@ -179,5 +179,5 @@ option が最後の引数なので，どの関数も `|>` の後ろに置けま�
 `/ e` は，渡した関数が持つエフェクトを表します．出力する関数を `option.map` に渡せば，`option.map` も出力します．
 
 :::sources
-[env.std.option](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/option.lyr) · [env.std.result](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/result.lyr) · [テキストから数を読む](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/parse.md)
+[env.std.option](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/option.lyr) · [env.std.result](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/result.lyr) · [テキストから数を読む](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/parse.md)
 :::

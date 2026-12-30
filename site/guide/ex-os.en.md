@@ -11,7 +11,7 @@ at ticks 6 and 15.
 
 Boot the disk in QEMU, type in Notes and press Tab. Which task reads the key?
 In which order does the compositor redraw the two windows?
-[Open the project](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/os)
+[Open the project](https://github.com/lyren-lang/lyren/tree/main/lyren/examples/os)
 
 ```lyren
 let env.core.(
@@ -344,5 +344,5 @@ state of each task.
 ## Sources {#sources}
 
 :::sources
-[env.std.slice](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/slice.md)
+[env.std.slice](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/slice.md)
 :::

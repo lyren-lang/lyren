@@ -24,9 +24,9 @@ let length : ref (slice u8) -> option u16 :=
 
 ## スライスの開始位置をずらす {#offset}
 
-[frames.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/frames.lyr) で `told` を呼ぶ 2 か所を探します．`packet[0..4]` は位置 0 から位置 4 の直前までを含みます．2 回目に貸し出すのは `packet[0..1]` です．配列にはまだ 4 バイトありますが，スライスに含まれるのは値が 1 の先頭バイトだけです．ガードが成り立たず，`length` が `none` を返すので，`told` は入力が短いことを伝える文を選びます．
+[frames.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/frames.lyr) で `told` を呼ぶ 2 か所を探します．`packet[0..4]` は位置 0 から位置 4 の直前までを含みます．2 回目に貸し出すのは `packet[0..1]` です．配列にはまだ 4 バイトありますが，スライスに含まれるのは値が 1 の先頭バイトだけです．ガードが成り立たず，`length` が `none` を返すので，`told` は入力が短いことを伝える文を選びます．
 
-では `packet[2..4]` ならどうでしょうか．[スライスの規則](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/slices.md)から，長さは `4 - 2` です．関数の中では `xs[0]` が `packet[2]` を，`xs[1]` が `packet[3]` を指します．7 を 256 倍して 9 を足すので，答えは `some 1801` です．7 を読むつもりで `xs[2]` と書くと，開始位置のずれを二重に数えてスライスの外に出てしまいます．
+では `packet[2..4]` ならどうでしょうか．[スライスの規則](https://github.com/lyren-lang/lyren/blob/main/lyren/elaborate/slices.md)から，長さは `4 - 2` です．関数の中では `xs[0]` が `packet[2]` を，`xs[1]` が `packet[3]` を指します．7 を 256 倍して 9 を足すので，答えは `some 1801` です．7 を読むつもりで `xs[2]` と書くと，開始位置のずれを二重に数えてスライスの外に出てしまいます．
 
 ## バイト順の取り違えを見抜く {#byte-order}
 
@@ -66,9 +66,9 @@ lyr=$(cat .work/boot-path)
 
 ## 実習　月別の日数表を点検する {#calendar-audit}
 
-予約画面で，選んだ月に何日あるかを表示します．[日数表の例](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/arrays.lyr)には，同じ表を引く関数が二つあります．この表では 1 月が添字 0，2 月が添字 1 で，うるう年は扱いません．まず 10 月を選んだときに期待する値を，表の先頭から数えて書いておきましょう．添字 9 の値は 31 です．
+予約画面で，選んだ月に何日あるかを表示します．[日数表の例](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/arrays.lyr)には，同じ表を引く関数が二つあります．この表では 1 月が添字 0，2 月が添字 1 で，うるう年は扱いません．まず 10 月を選んだときに期待する値を，表の先頭から数えて書いておきましょう．添字 9 の値は 31 です．
 
-ところが，[実行記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt)の `arrays.lyr` の直後には `28`，`value 28`，`[0]` と並びます．最初の 28 は `log` で表示した `in_some_month 9` の結果です．次の 28 は `in_month 1` が返した `some 28` から `main` が取り出した値です．最後の 0 は終了ステータスです．なぜ違う月を指定して同じ値になったのでしょうか．
+ところが，[実行記録](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/transcript.txt)の `arrays.lyr` の直後には `28`，`value 28`，`[0]` と並びます．最初の 28 は `log` で表示した `in_some_month 9` の結果です．次の 28 は `in_month 1` が返した `some 28` から `main` が取り出した値です．最後の 0 は終了ステータスです．なぜ違う月を指定して同じ値になったのでしょうか．
 
 ## マスクで残る月を列挙する {#calendar-mask}
 
@@ -78,7 +78,7 @@ lyr=$(cat .work/boot-path)
 
 ## 表の外と選択範囲の外を分ける {#calendar-window}
 
-`in_month` は `m < 12` が成り立つときに元の添字を使います．9 なら `some 31`，12 なら `none` です．[ガードを省いた例](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/arrays.lyr)は，呼び出しが `in_month 1` だけでも，定義の `days[m]` で N30 になります．引数の型だけでは 12 以上の値も渡せるからです．
+`in_month` は `m < 12` が成り立つときに元の添字を使います．9 なら `some 31`，12 なら `none` です．[ガードを省いた例](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/reject/arrays.lyr)は，呼び出しが `in_month 1` だけでも，定義の `days[m]` で N30 になります．引数の型だけでは 12 以上の値も渡せるからです．
 
 ここで 10 月から 12 月だけを選べる画面を紙の上で設計します．`days[9..12]` を借りた関数には，月の代わりに画面の何番目かを 0 から数えて渡します．このときの上限はビューの長さ 3 です．元の表の条件を流用すると，画面にない 4 番目の選択肢まで通してしまいます．
 
@@ -94,13 +94,13 @@ lyr=$(cat .work/boot-path)
 
 型から，借りた列の要素が 1 バイトずつだと分かります．さらにガードを通過した枝では長さが 2 以上です．添字 0 と 1 はどちらも長さより小さいので，この二つの境界検査は消えます．短い入力を区別する最初の判定はプログラムの意味に含まれるため残ります．
 
-別の例が [コンパイル時の表](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/tables.lyr) です．`comptime` で 4 個のグレイコードを計算しておけば，実行時に必要なのは 0，1，3，2 という結果です．表を作る計算のコストを払うのはビルド時です．
+別の例が [コンパイル時の表](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/tables.lyr) です．`comptime` で 4 個のグレイコードを計算しておけば，実行時に必要なのは 0，1，3，2 という結果です．表を作る計算のコストを払うのはビルド時です．
 
 ## 有限モデルを検査する {#model}
 
 容量 3 バイトの受信バッファを考え，状態を現在のバイト数だけで表します．初期状態は 0 です．空きがあれば 1 バイト受信し，ガードが許せば 2 バイト消費します．判定したい性質は「消費するときに 2 バイト揃っている」です．
 
-[トップページのモデル検査器](https://github.com/ubugeeei-prod/lyren/blob/main/site/ui/header_model.lyr) は，状態 0 から 3 をビット 0 から 3 に対応させ，読み取り不足をビット 4 に記録します．既知の状態からすべての操作を試し，新しいビットが立たなくなるまで繰り返します．容量も操作も固定しているので，調べる対象は有限です．
+[トップページのモデル検査器](https://github.com/lyren-lang/lyren/blob/main/site/ui/header_model.lyr) は，状態 0 から 3 をビット 0 から 3 に対応させ，読み取り不足をビット 4 に記録します．既知の状態からすべての操作を試し，新しいビットが立たなくなるまで繰り返します．容量も操作も固定しているので，調べる対象は有限です．
 
 ガードが 2 以上なら，状態集合は 0 から始まり，1，2，3 が順に加わります．消費しても 2 から 0，3 から 1 に戻るだけです．結果は 15 です．ガードを 1 以上に変えると，受信を 1 回した直後に消費できてしまいます．不足を示す 16 が加わり結果は 31 です．[トップの条件を切り替えて](/ja/#idea)，ビルド時に計算した両方の結果を比べてください．
 
@@ -138,15 +138,15 @@ Playground で[ヘッダのモデル](/ja/playground/?example=full/header_model)
 
 ## 任意の区間に対して証明する {#theorem}
 
-容量を変えるたびに検査し直さずに済む問いもあります．[bounds.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/bounds.lyr) の `in_chunk` は，`i < stop` と `stop ≤ size` を受け取り，`i < size` を示します．例では 1，3，5 ですが，証明は任意の自然数が対象です．
+容量を変えるたびに検査し直さずに済む問いもあります．[bounds.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/bounds.lyr) の `in_chunk` は，`i < stop` と `stop ≤ size` を受け取り，`i < size` を示します．例では 1，3，5 ですが，証明は任意の自然数が対象です．
 
 これは添字に関する定理です．受信の順序やパーサ全体の正しさまで証明したわけではありません．トップページのマスクは S0 で計算します．編集できるモデルとスライスの例は full で実行し，定理は依存型検査器に渡します．
 
 ## 参照資料 {#section-3}
 
 :::sources
-[frames.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/frames.lyr) ·
-[N30](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/frames.lyr) ·
-[Transcript](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt) ·
-[Full dialect](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/build/next.md)
+[frames.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/frames.lyr) ·
+[N30](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/reject/frames.lyr) ·
+[Transcript](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/transcript.txt) ·
+[Full dialect](https://github.com/lyren-lang/lyren/blob/main/lyren/build/next.md)
 :::

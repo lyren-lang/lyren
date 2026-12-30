@@ -44,5 +44,5 @@ Use `n < 9`. Both 7 and 8 pass the guard, while 9 reaches the last arm. All thre
 ## Sources {#sources}
 
 :::sources
-[Lyren · Output](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/30-execution.md#output)
+[Lyren · Output](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/spec/30-execution.md#output)
 :::

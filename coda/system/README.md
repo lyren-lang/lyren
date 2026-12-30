@@ -372,7 +372,7 @@ another import says why that one failed.
 | `unsupported size` | The names of the functions take more than 64 KiB |
 
 Files, arguments, the environment, the clock and other processes are
-[not there yet](https://github.com/ubugeeei-prod/lyren/issues/4868).
+[not there yet](https://github.com/lyren-lang/lyren/issues/4868).
 
 ## A board
 

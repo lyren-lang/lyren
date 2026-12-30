@@ -126,7 +126,7 @@ uneven.lyr:50:45  error[E37] Argument type mismatch. Expected vec u32 2, found v
 ## 参照資料 {#sources}
 
 :::sources
-[head.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/site/guide/examples/proofs/head.lyr) ·
-[zip.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/site/guide/examples/proofs/zip.lyr) ·
-[省略できる引数](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/implicits.md)
+[head.lyr](https://github.com/lyren-lang/lyren/blob/main/site/guide/examples/proofs/head.lyr) ·
+[zip.lyr](https://github.com/lyren-lang/lyren/blob/main/site/guide/examples/proofs/zip.lyr) ·
+[省略できる引数](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/dependent/implicits.md)
 :::

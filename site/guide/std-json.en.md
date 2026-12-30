@@ -228,5 +228,5 @@ A cell is a text, so `pieces` is a text in the JSON too. [Texts](/learn/std-text
 Each row must have as many cells as the first one. `csv.fold_uneven` takes tables with rows of different lengths. [CSV and text tables](/learn/std-data/) uses `csv.fold` to add up expenses.
 
 :::sources
-[env.std.encoding.json](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/json.md) · [env.std.encoding.csv](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/csv.md)
+[env.std.encoding.json](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/json.md) · [env.std.encoding.csv](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/csv.md)
 :::

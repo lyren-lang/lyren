@@ -95,7 +95,7 @@ of 17 with `limit nesting`.
 
 A unit that ends the second reading with `limit nesting` or `limit depth` is read a third
 time, in the same order. This time the members of a group wait
-([#7636](https://github.com/ubugeeei-prod/lyren/issues/7636)): a use of a member whose
+([#7636](https://github.com/lyren-lang/lyren/issues/7636)): a use of a member whose
 check has not started takes its signature and leaves the body for later, and
 [callees.lyr](callees.lyr) starts the check of each member outside of all others. So a
 group nests nothing, whatever its size, and [ring](../../tests/compiler/guards/cases/ring.lyr)

@@ -4,13 +4,13 @@ Turn `Hé` into six hexadecimal digits and read it back. Then unpack compressed 
 
 ## Find the module behind the import {#dialect}
 
-Open [read.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/encoding/hex/read.lyr). It says `let env.std.encoding.hex`. The definition of `hex.encode` depends on the dialect of the file that calls it.
+Open [read.lyr](https://github.com/lyren-lang/lyren/blob/main/tests/next/encoding/hex/read.lyr). It says `let env.std.encoding.hex`. The definition of `hex.encode` depends on the dialect of the file that calls it.
 
-The directory of the file decides the dialect. The [configuration for tests/next](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/.config.lyr) selects the full dialect. Its [hex module](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/encoding/hex.lyr) takes a choice of letter case followed by bytes. A program in S0 with the same import gets [another module](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/encoding/hex.lyr) until the library has moved.
+The directory of the file decides the dialect. The [configuration for tests/next](https://github.com/lyren-lang/lyren/blob/main/tests/next/.config.lyr) selects the full dialect. Its [hex module](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/encoding/hex.lyr) takes a choice of letter case followed by bytes. A program in S0 with the same import gets [another module](https://github.com/lyren-lang/lyren/blob/main/lyren/std/encoding/hex.lyr) until the library has moved.
 
-A module that has moved has one version. `env.std.compress.deflate` is [one of them](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/compress/deflate.lyr), and its [configuration](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/compress/.config.lyr) says `dialect := full`.
+A module that has moved has one version. `env.std.compress.deflate` is [one of them](https://github.com/lyren-lang/lyren/blob/main/lyren/std/compress/deflate.lyr), and its [configuration](https://github.com/lyren-lang/lyren/blob/main/lyren/std/compress/.config.lyr) says `dialect := full`.
 
-Keep the files in place for the first run. The [driver](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/build/next.md) consults the enclosing configuration unless you explicitly select a dialect.
+Keep the files in place for the first run. The [driver](https://github.com/lyren-lang/lyren/blob/main/lyren/build/next.md) consults the enclosing configuration unless you explicitly select a dialect.
 
 ## Run the round trip {#run}
 
@@ -24,7 +24,7 @@ lyr=$(cat .work/boot-path)
 "$lyr" run --interpret tests/next/encoding/hex/read.lyr
 ```
 
-Compare the first four lines with the [recorded run](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/encoding/hex/transcript.txt). The evaluator and the native program print the same lines.
+Compare the first four lines with the [recorded run](https://github.com/lyren-lang/lyren/blob/main/tests/next/encoding/hex/transcript.txt). The evaluator and the native program print the same lines.
 
 ```text
 48c3a9
@@ -78,11 +78,11 @@ let read : str -> string / alloc :=
 
 The signature of `hex.text` lists `alloc` and `fail problem`. The handler `with attempt hex.problem` gives the match an `ok` or an `err`. Both arms produce a string, so only `alloc` remains in the signature of `read`.
 
-Count from zero in the input digits. In `48c3a`, the final `a` is at position 4 and needs a partner at 5. In `48 c3 a9`, the reader finds a space where the next digit should be, at 2. The [test cases](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/encoding/hex/cases.lyr) also try `0x66`. The reader accepts the first zero and stops at the `x` at 1.
+Count from zero in the input digits. In `48c3a`, the final `a` is at position 4 and needs a partner at 5. In `48 c3 a9`, the reader finds a space where the next digit should be, at 2. The [test cases](https://github.com/lyren-lang/lyren/blob/main/tests/next/encoding/hex/cases.lyr) also try `0x66`. The reader accepts the first zero and stops at the `x` at 1.
 
 ## Reproduce a type error {#check}
 
-In the same shell, check the deliberately invalid [text.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/encoding/hex/text.lyr).
+In the same shell, check the deliberately invalid [text.lyr](https://github.com/lyren-lang/lyren/blob/main/tests/next/encoding/hex/text.lyr).
 
 ```text
 "$lyr" check tests/next/encoding/hex/text.lyr
@@ -100,7 +100,7 @@ The next example holds three packed texts of its own.
 "$lyr" run tests/next/compress/page.lyr
 ```
 
-[page.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/compress/page.lyr) gives each of them to this function.
+[page.lyr](https://github.com/lyren-lang/lyren/blob/main/tests/next/compress/page.lyr) gives each of them to this function.
 
 ```lyren full
 let env.core.(
@@ -129,7 +129,7 @@ let text_of : bytes -> string :=
     | err at  -> "no text from byte ${at} on"
 ```
 
-The first text is `a rose is a rose is a rose`. The second one is the same without its last bytes, and the third one is not packed text at all. The program says so and goes on. Compare its lines with the [recorded run](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/compress/transcript.txt).
+The first text is `a rose is a rose is a rose`. The second one is the same without its last bytes, and the third one is not packed text at all. The program says so and goes on. Compare its lines with the [recorded run](https://github.com/lyren-lang/lyren/blob/main/tests/next/compress/transcript.txt).
 
 The number in `deflate.into 1000` is the maximum number of bytes the program accepts. A thousand packed bytes can stand for a million, so the function asks for that number. If the data is longer, the error is `too_large`.
 
@@ -143,7 +143,7 @@ A vec already holds the byte `0a`. Append the digits `0b0` with `hex.into`. Ther
 
 The first pair adds `0b`. The last zero needs a digit at offset 3 of the new input. The vec now holds two bytes, so encoding it gives `0a0b`. If there is room, retrying the entire corrected input on this same vec will append a second copy of `0b`.
 
-Check the `vecs` function in [cases.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/encoding/hex/cases.lyr) or run `"$lyr" run tests/next/encoding/hex/cases.lyr`. The [reader contract](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/encoding.md) explains which changes survive a failure. If the caller needs all or nothing, decode into a fresh vec and use it only on success.
+Check the `vecs` function in [cases.lyr](https://github.com/lyren-lang/lyren/blob/main/tests/next/encoding/hex/cases.lyr) or run `"$lyr" run tests/next/encoding/hex/cases.lyr`. The [reader contract](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/encoding.md) explains which changes survive a failure. If the caller needs all or nothing, decode into a fresh vec and use it only on success.
 
 ## Finish a pair on the next line {#fragments}
 

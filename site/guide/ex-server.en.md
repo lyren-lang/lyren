@@ -6,7 +6,7 @@ This program is a web server that counts votes for tea and coffee. The function 
 The reply to a vote contains the new count, and the library gives this count to `app` with the next request. The program mutates no variables.
 :::
 
-[Open the project](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/server)
+[Open the project](https://github.com/lyren-lang/lyren/tree/main/lyren/examples/server)
 
 ```lyren full
 // A poll that anybody can ask over HTTP. app says what each request means, and main puts
@@ -56,7 +56,7 @@ no milk here
 
 ## Test it without a network {#script}
 
-`app` opens no port and writes no file, so a test can call it too. With this `main` in place of the first one, the program reads its requests from plain text, one per line. [script.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/examples/server/script.lyr) is that program:
+`app` opens no port and writes no file, so a test can call it too. With this `main` in place of the first one, the program reads its requests from plain text, one per line. [script.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/examples/server/script.lyr) is that program:
 
 ```lyren
 let env.std.(http, io.(print))
@@ -126,5 +126,5 @@ A vote builds the next `votes` from the old one. `http.keeping v` puts it into t
 | Defenses | Refuses requests that two parsers could interpret differently, and replies whose header fields contain a line break |
 
 :::sources
-[env.std.http](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/http.md) · [The attacks that it is tested with](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/http/attacks.lyr)
+[env.std.http](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/http.md) · [The attacks that it is tested with](https://github.com/lyren-lang/lyren/blob/main/tests/next/http/attacks.lyr)
 :::

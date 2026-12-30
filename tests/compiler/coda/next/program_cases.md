@@ -43,7 +43,7 @@ as source files. Keep them separate from the runner so that the joined
 Linux suite stays within the ordinary C0 source limit of 122,879 bytes.
 The frame tests also lower the destruction case
 [whole_loan](../../destruction/cases/whole_loan.lyr) in Library mode.
-For [#3915](https://github.com/ubugeeei-prod/lyren/issues/3915), passing both
+For [#3915](https://github.com/lyren-lang/lyren/issues/3915), passing both
 fields to `inspect` instead of the address gave `G3@grow.0.4`. In `read_stream`
 only the input changes from `ref (mut file_stream)` to `ref file_stream`.
 Now both fields are required. The verifier distinguishes the calls even
@@ -98,7 +98,7 @@ with two arrays of equal length. [The replay](frames.lyr) requires the
 same two P frames from both marked images. Before and
 after `ranges` removes the check, changing the base of the byte load
 from argument 1 to 0 must give exactly the other verified module.
-The two answers are 4 and 8. [#3986](https://github.com/ubugeeei-prod/lyren/issues/3986)
+The two answers are 4 and 8. [#3986](https://github.com/lyren-lang/lyren/issues/3986)
 tracks this distinction between the index proof and the source operand.
 [paired.lyr](../../../experiments/paired.lyr) reads both arrays in one
 expression. [Suite 73](../../audit/README.md) checks the sum and the two

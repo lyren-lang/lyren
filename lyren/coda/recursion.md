@@ -34,7 +34,7 @@ Suite 93 exercises both [core exports and commands](../../tests/compiler/coda/ne
 With [large frames](../../tests/compiler/coda/next/stress/deep_wide.txt),
 the first nine calls sum to 45. The longer run exits with status 3 on
 WASI Preview 1. Exhaustion of the engine stack and a catchable
-`stack_full` remain separate from this check ([#8206](https://github.com/ubugeeei-prod/lyren/issues/8206)).
+`stack_full` remain separate from this check ([#8206](https://github.com/lyren-lang/lyren/issues/8206)).
 
 ## Choosing the room
 
@@ -120,4 +120,4 @@ The language wants more than this. A growth without a bound has to be
 [`fail stack_full` in the row](../.x/spec/31-cost.md#depth-and-effects), which a caller can
 handle, and a proved bound needs no question. No checker finds either one yet, so the program
 ends here, as with the other two ways. Issue
-[#3575](https://github.com/ubugeeei-prod/lyren/issues/3575) has the decision.
+[#3575](https://github.com/lyren-lang/lyren/issues/3575) has the decision.

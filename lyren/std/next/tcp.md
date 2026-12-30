@@ -103,7 +103,7 @@ such as a `string` or a number. `fs.open` and `channel.open` ask for the same.
 **A number is no proof.** The constructors `listening` and `connected` are public, so
 `tcp.connected 5` stands for whatever connection has that number. A `body` that takes the
 number out of its stream can make another one after the close. To hide them needs
-[opaque types](https://github.com/ubugeeei-prod/lyren/issues/72).
+[opaque types](https://github.com/lyren-lang/lyren/issues/72).
 
 **No scope gives its stream away.** A program that wants to keep one needs a form that
 moves the stream out, and one close when its new owner ends. That needs

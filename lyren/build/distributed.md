@@ -1,7 +1,7 @@
 # Distributed builds and resuming a build
 
 Extends [shared B0 reuse](shared_cache.md) for
-[#3948](https://github.com/ubugeeei-prod/lyren/issues/3948): a second machine finishes a
+[#3948](https://github.com/lyren-lang/lyren/issues/3948): a second machine finishes a
 build from verified outputs, a worker compiles one missing output, and traces explain
 decisions over the same action graph. Implemented today: [B0 handoff](#save-and-resume-b0),
 [local worker](#delegate-a-b0-compilation), [local trace](#trace-a-local-build), and

@@ -31,7 +31,7 @@ Playground で開く
 
 ## 戻り値と出力の違い {#section-2}
 
-実行は `main` から始まります．矢印の左側にある `()` は，この節が受け取る単位型の値です．右側の `println letter` は文字列を出力して改行し，`()` を返します．引数，戻り値，効果は [println の宣言](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/core/io.lyr) で確認できます．
+実行は `main` から始まります．矢印の左側にある `()` は，この節が受け取る単位型の値です．右側の `println letter` は文字列を出力して改行し，`()` を返します．引数，戻り値，効果は [println の宣言](https://github.com/lyren-lang/lyren/blob/main/lyren/std/core/io.lyr) で確認できます．
 
 ## 書き換えて試す {#section-3}
 
@@ -96,6 +96,6 @@ A と B の間の空白を二つにします．検査結果は `2 3 7` です．
 ## 参照資料 {#section-4}
 
 :::sources
-[Lyren · Output](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/30-execution.md#output) ·
-[Playground](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/playground/README.md#programs-of-the-full-dialect)
+[Lyren · Output](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/spec/30-execution.md#output) ·
+[Playground](https://github.com/lyren-lang/lyren/blob/main/lyren/playground/README.md#programs-of-the-full-dialect)
 :::

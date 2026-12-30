@@ -79,5 +79,5 @@ The new pair `EF` becomes `FE`, giving `BADCFE`. Swapping `BA` and `DC` internal
 ## Sources {#section-4}
 
 :::sources
-[Lyren · Indexing](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/30-execution.md#indexing)
+[Lyren · Indexing](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/spec/30-execution.md#indexing)
 :::

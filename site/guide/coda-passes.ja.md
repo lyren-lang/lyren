@@ -4,7 +4,7 @@ Coda は分岐の行き先を逆転させずに比較を消せます．関数を
 
 ## 元の分岐を読む {#branch}
 
-最適化パスはモジュールを調べ，その一部を書き換えます．まず [turned.coda](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/turned.coda) の `@is_zero` を読みます．[Coda の中間表現](/ja/learn/coda/)では，`%` は値を，`^` はブロックを表します．
+最適化パスはモジュールを調べ，その一部を書き換えます．まず [turned.coda](https://github.com/lyren-lang/lyren/blob/main/tests/compiler/coda/graph/modules/turned.coda) の `@is_zero` を読みます．[Coda の中間表現](/ja/learn/coda/)では，`%` は値を，`^` はブロックを表します．
 
 ```text
   @is_zero(%0: i32) → i32 {
@@ -26,7 +26,7 @@ Coda は分岐の行き先を逆転させずに比較を消せます．関数を
 
 ## 比較を分岐に任せる {#fold}
 
-`fold` は，この判定を[短く書ける形](https://github.com/ubugeeei-prod/lyren/blob/main/coda/graph/shorter.md)だと見抜きます．分岐の行き先を入れ替えれば，`%0` を直接調べられます．比較の結果を使う命令がなくなるので，次の `dead` で比較と定数のゼロを両方とも消せます．[turned_less.coda](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/turned_less.coda) では次のようになります．
+`fold` は，この判定を[短く書ける形](https://github.com/lyren-lang/lyren/blob/main/coda/graph/shorter.md)だと見抜きます．分岐の行き先を入れ替えれば，`%0` を直接調べられます．比較の結果を使う命令がなくなるので，次の `dead` で比較と定数のゼロを両方とも消せます．[turned_less.coda](https://github.com/lyren-lang/lyren/blob/main/tests/compiler/coda/graph/modules/turned_less.coda) では次のようになります．
 
 ```text
   @is_zero(%0: i32) → i32 {
@@ -44,7 +44,7 @@ Coda は分岐の行き先を逆転させずに比較を消せます．関数を
 
 ## 変更の記録とモジュールを取り出す {#report}
 
-Linux x86-64 または Apple シリコン搭載の Mac で[ツールの準備手順](https://github.com/ubugeeei-prod/lyren/blob/main/coda/README.md#try-it)に従い，ツールのディレクトリを `P` に設定します．引き続きリポジトリのルートで Bash を使います．Wire v2 のテキスト（`.coda`）を一度アセンブルし，`report` と `write` の両方に同じバイナリ（`.cw`）を渡します．パスの順序は [passes.txt](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/passes.txt) の `turned` と `turned_counted` に合わせます．
+Linux x86-64 または Apple シリコン搭載の Mac で[ツールの準備手順](https://github.com/lyren-lang/lyren/blob/main/coda/README.md#try-it)に従い，ツールのディレクトリを `P` に設定します．引き続きリポジトリのルートで Bash を使います．Wire v2 のテキスト（`.coda`）を一度アセンブルし，`report` と `write` の両方に同じバイナリ（`.cw`）を渡します．パスの順序は [passes.txt](https://github.com/lyren-lang/lyren/blob/main/tests/compiler/coda/graph/passes.txt) の `turned` と `turned_counted` に合わせます．
 
 ```text
 M=tests/compiler/coda/graph/modules
@@ -60,7 +60,7 @@ D=$(mktemp -d .work/passes.XXXXXXXX)
 
 `report` の出力から `fold is_zero 1` と `dead is_zero 2` を探します．分岐が 1 つ変わり，値が 2 つ消えました．最終行の `cells 492 436` は，処理の前後でグラフ全体が占める領域を 2 バイト単位のセルで数えたものです．実行速度を知るには別途計測が必要です．
 
-`write` の出力は新しいバイナリです．2 回の検証と，逆アセンブルした結果を `turned_less.coda` と照合する `cmp` は，成功すると何も出力しません．アセンブルに失敗したら，出力先のファイルで診断を確認してからやり直します．予想した変更が見当たらなければ，記録に `refused` が出ていないか確かめましょう．[最適化器](https://github.com/ubugeeei-prod/lyren/blob/main/coda/graph/optimize_main.lyr)は書き換えた関数の検証に失敗すると元の関数を残します．
+`write` の出力は新しいバイナリです．2 回の検証と，逆アセンブルした結果を `turned_less.coda` と照合する `cmp` は，成功すると何も出力しません．アセンブルに失敗したら，出力先のファイルで診断を確認してからやり直します．予想した変更が見当たらなければ，記録に `refused` が出ていないか確かめましょう．[最適化器](https://github.com/lyren-lang/lyren/blob/main/coda/graph/optimize_main.lyr)は書き換えた関数の検証に失敗すると元の関数を残します．
 
 ## 分岐の両側で比べる {#compare}
 
@@ -74,7 +74,7 @@ for x in 9 0; do
 done
 ```
 
-[runs.txt](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/runs.txt) にあるとおり，`return 18` が 2 回，次に `return 7` が 2 回出ます．この 2 例で行き先の取り違えを検出できます．すべての入力で成り立つ理由を考えるには，入力をゼロとそれ以外に分けます．どちらの場合でも，書き換えの前後で同じ入力に同じ処理を施します．
+[runs.txt](https://github.com/lyren-lang/lyren/blob/main/tests/compiler/coda/graph/runs.txt) にあるとおり，`return 18` が 2 回，次に `return 7` が 2 回出ます．この 2 例で行き先の取り違えを検出できます．すべての入力で成り立つ理由を考えるには，入力をゼロとそれ以外に分けます．どちらの場合でも，書き換えの前後で同じ入力に同じ処理を施します．
 
 ## 比較の結果を使う別の箇所を探す {#uses}
 
@@ -84,7 +84,7 @@ done
 
 ## メモリに書いた 1 バイトを追う {#loads}
 
-[loads.coda](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/loads.coda) と [loads_after.coda](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/loads_after.coda) を開きます．`@forward_byte` は指定されたアドレスに 65 を書き込み，そこから 2 回読みます．途中の `write` は出力に 1 バイトを送り，メモリの内容は変えません．そこで [loads パス](https://github.com/ubugeeei-prod/lyren/blob/main/coda/graph/loads.lyr)は，どちらの読み込みにも 65 を再利用できます．アドレス 0 なら `A` を出力して 130 を返します．
+[loads.coda](https://github.com/lyren-lang/lyren/blob/main/tests/compiler/coda/graph/modules/loads.coda) と [loads_after.coda](https://github.com/lyren-lang/lyren/blob/main/tests/compiler/coda/graph/modules/loads_after.coda) を開きます．`@forward_byte` は指定されたアドレスに 65 を書き込み，そこから 2 回読みます．途中の `write` は出力に 1 バイトを送り，メモリの内容は変えません．そこで [loads パス](https://github.com/lyren-lang/lyren/blob/main/coda/graph/loads.lyr)は，どちらの読み込みにも 65 を再利用できます．アドレス 0 なら `A` を出力して 130 を返します．
 
 次は `@trunc_byte` です．`st8` に渡す値は 300 ですが，メモリに残るのは下位 1 バイトです．最初に読み出す値は 300 から 256 を引いた 44 です．300 をそのまま 2 回使うと答えが 600 になってしまいます．そこで最初の読み込みを残し，その結果を `%2 := %1 + %1` で 2 回使って 88 を得ます．
 
@@ -121,6 +121,6 @@ done
 
 ## 解答　トラップする経路を残す {#solution}
 
-アドレス 0 なら `return 7` です．65536 では最初の 1 バイトからページの外に出るので `trap` になります．読み込みを消すと，この呼び出しまで 7 を返してしまいます．[メモリ操作のテスト](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/actions.txt)で両方の結果を確認できます．
+アドレス 0 なら `return 7` です．65536 では最初の 1 バイトからページの外に出るので `trap` になります．読み込みを消すと，この呼び出しまで 7 を返してしまいます．[メモリ操作のテスト](https://github.com/lyren-lang/lyren/blob/main/tests/compiler/coda/graph/actions.txt)で両方の結果を確認できます．
 
-最後に使える開始位置は 65532 です．そこから 65535 までの 4 バイトを読みます．開始位置を 1 バイトでも後ろにずらすと，4 バイト目がページの外に出ます．[実行規則](https://github.com/ubugeeei-prod/lyren/blob/main/coda/.x/spec/semantics.md)によれば，結果をどこからも参照しない命令でも実行を止めることがあります．命令を消せるかどうかは，結果を使う箇所の数だけでは決まりません．
+最後に使える開始位置は 65532 です．そこから 65535 までの 4 バイトを読みます．開始位置を 1 バイトでも後ろにずらすと，4 バイト目がページの外に出ます．[実行規則](https://github.com/lyren-lang/lyren/blob/main/coda/.x/spec/semantics.md)によれば，結果をどこからも参照しない命令でも実行を止めることがあります．命令を消せるかどうかは，結果を使う箇所の数だけでは決まりません．

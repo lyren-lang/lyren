@@ -1,7 +1,7 @@
 # F2 verifier obligations
 
 [Owned memory](memory.md) · [Verifier scenarios](../tests/ownership.md)
-· [Implementation work](https://github.com/ubugeeei-prod/lyren/issues/3297)
+· [Implementation work](https://github.com/lyren-lang/lyren/issues/3297)
 
 The F2 design uses the [grant modes](memory.md#3-grants-states-and-owners),
 [split and join rules](memory.md#5-splitting-merging-and-joins) and

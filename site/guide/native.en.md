@@ -24,9 +24,9 @@ For the bytes `[1, 44, 7, 9]`, the first two positions are available. Shift 1 le
 
 ## Move the start of the view {#offset}
 
-Find the two calls to `told` in [frames.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/frames.lyr). The range `packet[0..4]` includes position 0 and stops just before 4. The second call lends `packet[0..1]`. The array still holds four bytes, but the view contains only the first byte, 1. The guard fails, `length` returns `none` and `told` chooses the short-packet message.
+Find the two calls to `told` in [frames.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/frames.lyr). The range `packet[0..4]` includes position 0 and stops just before 4. The second call lends `packet[0..1]`. The array still holds four bytes, but the view contains only the first byte, 1. The guard fails, `length` returns `none` and `told` chooses the short-packet message.
 
-Predict the result for `packet[2..4]`. The [slice rules](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/slices.md) give a length of `4 - 2`. Inside the function, `xs[0]` now names `packet[2]` and `xs[1]` names `packet[3]`. The result is `some 1801` because 7 times 256 plus 9 is 1801. Using `xs[2]` to reach the 7 would count the offset twice and go past the view.
+Predict the result for `packet[2..4]`. The [slice rules](https://github.com/lyren-lang/lyren/blob/main/lyren/elaborate/slices.md) give a length of `4 - 2`. Inside the function, `xs[0]` now names `packet[2]` and `xs[1]` names `packet[3]`. The result is `some 1801` because 7 times 256 plus 9 is 1801. Using `xs[2]` to reach the 7 would count the offset twice and go past the view.
 
 ## Detect a reversed header {#byte-order}
 
@@ -66,9 +66,9 @@ For a stream, accept a declaration at most as large as the remainder. Consume tw
 
 ## Workshop — audit a calendar lookup {#calendar-audit}
 
-A booking form needs to display the number of days in the selected month. The [calendar example](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/arrays.lyr) has two functions that read the same table. January has index 0, February has index 1 and the table covers a non-leap year. Count from the start of the table and write down what to expect for October. The value at index 9 is 31.
+A booking form needs to display the number of days in the selected month. The [calendar example](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/arrays.lyr) has two functions that read the same table. January has index 0, February has index 1 and the table covers a non-leap year. Count from the start of the table and write down what to expect for October. The value at index 9 is 31.
 
-Yet the [transcript](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt) shows `28`, `value 28` and `[0]` after `arrays.lyr`. The first 28 comes from logging `in_some_month 9`. The next is the value that `main` extracts from the `some 28` returned by `in_month 1`. The final zero records the exit status. How did two different month indices yield the same value?
+Yet the [transcript](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/transcript.txt) shows `28`, `value 28` and `[0]` after `arrays.lyr`. The first 28 comes from logging `in_some_month 9`. The next is the value that `main` extracts from the `some 28` returned by `in_month 1`. The final zero records the exit status. How did two different month indices yield the same value?
 
 ## List the months a mask can reach {#calendar-mask}
 
@@ -78,7 +78,7 @@ Every one of those positions is readable in an `array u8 12`. The cost is that S
 
 ## Separate the table bounds from the available choices {#calendar-window}
 
-The function `in_month` keeps the original index when `m < 12` holds. With 9 it gives `some 31` and with 12 it gives `none`. In the [example without the guard](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/arrays.lyr), the only call is `in_month 1`. The definition still gets N30 at `days[m]` because the argument type also admits values of 12 and above.
+The function `in_month` keeps the original index when `m < 12` holds. With 9 it gives `some 31` and with 12 it gives `none`. In the [example without the guard](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/reject/arrays.lyr), the only call is `in_month 1`. The definition still gets N30 at `days[m]` because the argument type also admits values of 12 and above.
 
 Now sketch a form that offers only October through December. Give a function borrowing `days[9..12]` the zero-based position of the choice on screen. Its upper bound is the length of the view, 3. Reusing the condition from the full table would admit a fourth choice that the form never offered.
 
@@ -94,13 +94,13 @@ A hand-written parser needs one decision about short input, two loads, a shift a
 
 The type tells us that each element occupies one byte. The guard establishes that the length is at least two on this branch. Both index zero and index one are therefore in range. The two per-load checks disappear. The original branch remains because the parser needs to distinguish short input.
 
-For another example, use [a compile-time table](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/tables.lyr). With `comptime`, the four Gray codes survive as the values 0, 1, 3 and 2. The build pays for computing the table.
+For another example, use [a compile-time table](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/tables.lyr). With `comptime`, the four Gray codes survive as the values 0, 1, 3 and 2. The build pays for computing the table.
 
 ## Check a finite model {#model}
 
 Consider a buffer that holds three bytes. Its state is the number of bytes present, initially zero. Receive one byte if there is room. Consume two if the guard permits it. The safety property says that every consumption has two bytes available.
 
-The [model checker used on the homepage](https://github.com/ubugeeei-prod/lyren/blob/main/site/ui/header_model.lyr) records occupancies zero through three in bits zero through three. Bit four records a short read. Try every enabled action from each known state until no new bit appears. This finite model fixes both the capacity and the operations.
+The [model checker used on the homepage](https://github.com/lyren-lang/lyren/blob/main/site/ui/header_model.lyr) records occupancies zero through three in bits zero through three. Bit four records a short read. Try every enabled action from each known state until no new bit appears. This finite model fixes both the capacity and the operations.
 
 With a threshold of two, we discover states zero, one, two and three. Consumption takes two back to zero and three back to one. The final mask is 15. Change the threshold to one and a single arrival followed by a read violates the property. Bit four adds 16, giving 31. [Switch the guard on the homepage](/#idea) to compare the two results computed at build time.
 
@@ -138,15 +138,15 @@ room for occupancies 0 through 30 and one flag.
 
 ## Prove a fact for every chunk size {#theorem}
 
-Some questions need no new run for a different capacity. In [bounds.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/bounds.lyr), `in_chunk` takes evidence for `i < stop` and `stop ≤ size` and derives `i < size`. The example instantiates the theorem at 1, 3 and 5. Its proof works for arbitrary natural numbers.
+Some questions need no new run for a different capacity. In [bounds.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/bounds.lyr), `in_chunk` takes evidence for `i < stop` and `stop ≤ size` and derives `i < size`. The example instantiates the theorem at 1, 3 and 5. Its proof works for arbitrary natural numbers.
 
 This proves an index bound. Arrival order and overall parser correctness remain separate questions. The homepage computes its masks in S0. The editable model and the slice example run in the full dialect. The theorem goes to the dependent checker.
 
 ## Sources {#section-3}
 
 :::sources
-[frames.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/frames.lyr) ·
-[N30](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/frames.lyr) ·
-[Transcript](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt) ·
-[Full dialect](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/build/next.md)
+[frames.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/frames.lyr) ·
+[N30](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/reject/frames.lyr) ·
+[Transcript](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/transcript.txt) ·
+[Full dialect](https://github.com/lyren-lang/lyren/blob/main/lyren/build/next.md)
 :::

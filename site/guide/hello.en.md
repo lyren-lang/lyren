@@ -31,7 +31,7 @@ The first line brings in `println` from `env.core.io` and `string` from `env.cor
 
 ## Return values and output {#section-2}
 
-Execution starts at `main`. Its one clause takes `()`, the unit value. To the right of the arrow, `println letter` writes the text and a line break, then returns `()`. You can read the [declaration of println](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/core/io.lyr) to see its input, result and effect.
+Execution starts at `main`. Its one clause takes `()`, the unit value. To the right of the arrow, `println letter` writes the text and a line break, then returns `()`. You can read the [declaration of println](https://github.com/lyren-lang/lyren/blob/main/lyren/std/core/io.lyr) to see its input, result and effect.
 
 ## Try a change {#section-3}
 
@@ -95,6 +95,6 @@ In [Functions and cases](/learn/functions/), a function chooses which text to pr
 ## Sources {#section-4}
 
 :::sources
-[Lyren · Output](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/30-execution.md#output) ·
-[Playground](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/playground/README.md#programs-of-the-full-dialect)
+[Lyren · Output](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/spec/30-execution.md#output) ·
+[Playground](https://github.com/lyren-lang/lyren/blob/main/lyren/playground/README.md#programs-of-the-full-dialect)
 :::

@@ -44,7 +44,7 @@ one directly. The expected answer follows from the rule and the constants
 Two schemas accept 8 pairs each and three accept 36 each, giving 124
 acceptances and 196 refusals. A wrong refusal code or an unknown answer
 fails the run. The suite keeps the last batch in `bounded-frames` and
-`bounded-answers`. This checks [#3990](https://github.com/ubugeeei-prod/lyren/issues/3990)
+`bounded-answers`. This checks [#3990](https://github.com/lyren-lang/lyren/issues/3990)
 for these five schemas. Completeness for arbitrary proofs remains open.
 
 At last the suite builds the [settling filter](../../../lyren/elaborate/README.md) of
@@ -66,7 +66,7 @@ certificate must be rejected by the kernel.
 
 Both replays [read the same translation](../../../lyren/audit/README.md#what-it-cannot-see).
 [translation.lyr](translation.lyr) checks five more programs for
-[#4070](https://github.com/ubugeeei-prod/lyren/issues/4070), following the distinction
+[#4070](https://github.com/lyren-lang/lyren/issues/4070), following the distinction
 between reformulation and proof checking in [LeanCSP](https://arxiv.org/abs/2607.28459).
 It takes the same frames that passed kernel replay. A missing or extra frame fails
 the test. Without calling the prover, it evaluates the natural terms, assumptions

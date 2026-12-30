@@ -142,6 +142,6 @@ else and check which words precede 7 and 9.
 ## Sources {#section-4}
 
 :::sources
-[Lyren · Declarations](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/declarations.md) ·
-[Typed identifiers](https://github.com/ubugeeei-prod/lyren/blob/main/site/guide/examples/std/identifiers.lyr)
+[Lyren · Declarations](https://github.com/lyren-lang/lyren/blob/main/lyren/elaborate/declarations.md) ·
+[Typed identifiers](https://github.com/lyren-lang/lyren/blob/main/site/guide/examples/std/identifiers.lyr)
 :::

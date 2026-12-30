@@ -44,5 +44,5 @@ Use `n`. The pattern binds it to 0, 1 and 12 in turn. All three counts come back
 ## Sources {#sources}
 
 :::sources
-[Lyren · Output](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/30-execution.md#output)
+[Lyren · Output](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/spec/30-execution.md#output)
 :::

@@ -322,5 +322,5 @@ juice is new
 このマップと集合は中身が書き換わりません．`put` や `insert` は古いものを使い切り，新しいものを返します．キーがとても多いときのために，その場で書き換わるマップが 2 つあります．`env.std.hash_map` はキーを速く見つけ，`env.std.sorted_map` は次のキーも見つけます．
 
 :::sources
-[env.std.map と env.std.set](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/map.md) · [env.std.hash_map](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/hash_map.md) · [env.std.sorted_map](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/sorted_map.md) · [順序](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/cmp.lyr)
+[env.std.map と env.std.set](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/map.md) · [env.std.hash_map](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/hash_map.md) · [env.std.sorted_map](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/sorted_map.md) · [順序](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/cmp.lyr)
 :::

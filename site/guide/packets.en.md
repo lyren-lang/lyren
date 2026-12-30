@@ -88,7 +88,7 @@ A complete pair of bytes can be just one character. In UTF-8, `"é"` contains `C
 
 ## Locate the missing comma {#frame-end}
 
-The [frame parser](https://github.com/ubugeeei-prod/lyren/blob/main/site/guide/examples/std/frames.lyr) reads a decimal length, a colon, the data and a comma. Count positions from zero in `2:AZ,`. The payload starts at 2 and the comma belongs at 4. In `payload_at`, the three remaining bytes cover two data bytes and one delimiter. The parser prints `AZ` and resumes at 5.
+The [frame parser](https://github.com/lyren-lang/lyren/blob/main/site/guide/examples/std/frames.lyr) reads a decimal length, a colon, the data and a comma. Count positions from zero in `2:AZ,`. The payload starts at 2 and the comma belongs at 4. In `payload_at`, the three remaining bytes cover two data bytes and one delimiter. The parser prints `AZ` and resumes at 5.
 
 Remove the comma. Only two bytes remain, so the parser reports `frame past the input` at byte 2, where the payload starts. Replace the comma with `!` instead. Now three bytes remain and the parser can inspect byte 4. It reports `no comma` there. The different offsets tell you which check ran first.
 
@@ -133,6 +133,6 @@ Continue to [Borrowed slices](/learn/native/) to check for two available bytes b
 ## Sources {#section-4}
 
 :::sources
-[Lyren · Indexing](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/30-execution.md#indexing) ·
-[Frame parser](https://github.com/ubugeeei-prod/lyren/blob/main/site/guide/examples/std/frames.lyr)
+[Lyren · Indexing](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/spec/30-execution.md#indexing) ·
+[Frame parser](https://github.com/lyren-lang/lyren/blob/main/site/guide/examples/std/frames.lyr)
 :::

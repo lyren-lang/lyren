@@ -4,7 +4,7 @@
 
 ## 計算を 2 つの関数に分ける {#grow}
 
-[functions.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/functions.lyr) を開いて，`main` の中で最初に名前を付けている行を探しましょう．まずはここまでを書き写します．`grow` の下には，後で 2 通りの入力を試すための場所を空けておきます．
+[functions.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/functions.lyr) を開いて，`main` の中で最初に名前を付けている行を探しましょう．まずはここまでを書き写します．`grow` の下には，後で 2 通りの入力を試すための場所を空けておきます．
 
 ```lyren
 let env.core.(num.(u32), option.(none, option, some))
@@ -66,13 +66,13 @@ let main :=
     four + nothing
 ```
 
-[パイプラインの規則](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/rules.md)では，左から来た値を最後の引数に入れます．最初の受け渡しを普通の呼び出しに直すと `map grow (some 4)` です．その結果を次に渡すと `or 0 (some 41)` になります．`map (some 4) grow` と書くと，関数を渡す位置に `option` が来てしまいます．
+[パイプラインの規則](https://github.com/lyren-lang/lyren/blob/main/lyren/elaborate/rules.md)では，左から来た値を最後の引数に入れます．最初の受け渡しを普通の呼び出しに直すと `map grow (some 4)` です．その結果を次に渡すと `or 0 (some 41)` になります．`map (some 4) grow` と書くと，関数を渡す位置に `option` が来てしまいます．
 
 下のパイプラインも追ってみましょう．こちらでは一度も `grow` を呼ばず，既定値の 7 を取り出します．`four` と `nothing` という名前からは意外に思えるかもしれませんが，足し算の時点で入っている数は 41 と 7 です．
 
 ## 合計を確認し，違いの原因を探す {#sum}
 
-手元のツールチェーンを準備して，リポジトリのルートで `lyr run --interpret lyren/compiler/examples/next/functions.lyr` を実行します．[実行記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt#L11-L13)にある出力は `value 48` です．`println` の呼び出しはありません．評価器が `main` の返した合計を表示しています．
+手元のツールチェーンを準備して，リポジトリのルートで `lyr run --interpret lyren/compiler/examples/next/functions.lyr` を実行します．[実行記録](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/transcript.txt#L11-L13)にある出力は `value 48` です．`println` の呼び出しはありません．評価器が `main` の返した合計を表示しています．
 
 手元のコピーで最後の式を `four` だけにし，次に `nothing` だけにすると，それぞれの値を調べられます．前者が 50 なら，先に 1 を足してから 10 倍していないかを確かめましょう．後者が 71 なら，既定値まで計算にかけている可能性があります．
 

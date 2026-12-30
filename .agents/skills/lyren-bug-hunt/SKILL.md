@@ -15,7 +15,7 @@ in any language there. A tool that stays in the repository is in Lyren.
    and the limits that the README of the component names.
 
    ```bash
-   gh api -X GET repos/ubugeeei-prod/lyren/issues -f labels=bug -f state=all \
+   gh api -X GET repos/lyren-lang/lyren/issues -f labels=bug -f state=all \
      -f per_page=100 --paginate --jq '.[] | "\(.number) \(.state) \(.title)"'
    ```
 
@@ -28,8 +28,8 @@ in any language there. A tool that stays in the repository is in Lyren.
    | One program in both backends | the value, the log, the failure or the exit differs |
    | Owners whose [destructor](../../../lyren/.x/spec/26-destruction.md) logs | one is not closed exactly once, or the backends close in another order |
    | A program rewritten without a change in meaning: declarations in reverse, other names, more parentheses, a local for a part | the verdict or the value changes |
-   | Two accepted programs in one file, their names kept apart | the verdict or a value is not what each has alone, as in [#6707](https://github.com/ubugeeei-prod/lyren/issues/6707) |
-   | A program behind 0 to 200 unused declarations | the verdict depends on their number, as in [#6502](https://github.com/ubugeeei-prod/lyren/issues/6502) |
+   | Two accepted programs in one file, their names kept apart | the verdict or a value is not what each has alone, as in [#6707](https://github.com/lyren-lang/lyren/issues/6707) |
+   | A program behind 0 to 200 unused declarations | the verdict depends on their number, as in [#6502](https://github.com/lyren-lang/lyren/issues/6502) |
    | A program that a rule refuses, with one place changed | it is accepted and still breaks the rule |
    | A function of the [library](../../../lyren/std/README.md) | an independent implementation or all small inputs say something else |
    | A text through `lyr fmt`, `lyr expand` or `lyr fix` | a second run changes it, or the result checks or runs otherwise |
@@ -77,7 +77,7 @@ in any language there. A tool that stays in the repository is in Lyren.
      the person you represent if the private way is closed.
 
    ```bash
-   gh api repos/ubugeeei-prod/lyren/issues -f title="$title" -f 'labels[]=bug' \
+   gh api repos/lyren-lang/lyren/issues -f title="$title" -f 'labels[]=bug' \
      -F body=@"$body" --jq .html_url
    ```
 

@@ -6,7 +6,7 @@
 受信箱に入るのは 1 バイトだけです．6 ティック目と 15 ティック目で，C が実行する命令のアドレスを比べてみましょう．
 :::
 
-実機に近い例では，QEMU でディスクから起動し，Notes に文字を打ってから Tab を押してみてください．どのタスクがキーを読み，どの順番で 2 枚のウィンドウを描き直すでしょうか．[プロジェクトを開く](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/os)
+実機に近い例では，QEMU でディスクから起動し，Notes に文字を打ってから Tab を押してみてください．どのタスクがキーを読み，どの順番で 2 枚のウィンドウを描き直すでしょうか．[プロジェクトを開く](https://github.com/lyren-lang/lyren/tree/main/lyren/examples/os)
 
 ```lyren
 let env.core.(
@@ -312,5 +312,5 @@ C が 7 を送った直後の 5 ティック目に A が 7 を取り出します
 ## 参照資料 {#sources}
 
 :::sources
-[env.std.slice](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/slice.md)
+[env.std.slice](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/slice.md)
 :::

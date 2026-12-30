@@ -183,7 +183,7 @@ hold. All other checks belong to the validation of the rewrite.
 #### Observing a stored NaN
 
 The abstract arithmetic result still has the exact bits in
-[ADR-076](decisions.md#adr-076). For [#6398](https://github.com/ubugeeei-prod/lyren/issues/6398)
+[ADR-076](decisions.md#adr-076). For [#6398](https://github.com/lyren-lang/lyren/issues/6398)
 a lowering may carry another NaN representation through a private temporary
 when it proves that the difference cannot be observed. Apply this per byte
 range and per lane, through every alias, copy, join and loop until overwritten
@@ -207,7 +207,7 @@ Check scalar and vector paths with NaN-producing operations, distinct input
 payloads, partial aliases and exported memory. Compare output bytes and
 trap behavior with the interpreter. Measure time, code size and the remaining
 corrections on the same inputs before considering
-[#6408](https://github.com/ubugeeei-prod/lyren/issues/6408). An input that
+[#6408](https://github.com/lyren-lang/lyren/issues/6408). An input that
 never produces a NaN can measure cost but cannot test this rule.
 
 ### 5.2 Memory

@@ -8,15 +8,15 @@ From the root on Apple silicon or Linux x86-64, run `./x boot`, then:
 
 Pass issue numbers after `--` (e.g., `-- 4072 4076`) to select experiments; CI runs all of them and expects `PASS` lines and exit 0. [long.lyr](run/long.lyr) runs slower suites (`tags`, `history`, `sharing`) the same way. Each experiment writes `.work/experiments/report.txt` and diffs it against [reports/](reports/); these experiments alter no compiler policy or library implementation.
 
-## [3988](https://github.com/ubugeeei-prod/lyren/issues/3988) · Growth failures
+## [3988](https://github.com/lyren-lang/lyren/issues/3988) · Growth failures
 
 Run `-- 3988`. [grow.lyr](grow.lyr) starts with 0 or 1 item in a 7-slot arena (capacities 1, 2, 4 exhaust it; 5th push fails, or `make` fails at zero-based `stop`, both returning `oom`). The model intersects the weak-rule length interval with each guarantee: a [refused push](../../lyren/.x/spec/46-library-laws.md#items-in-place) drops new items, while a [failed callback](../../lyren/std/next/vec.md) keeps earlier items. In [reports/3988.txt](reports/3988.txt), 5 inputs are `uncovered` by the weak rule alone; forcing rollback on every `oom` yields 3 `conflict`s (none on 1st-call failure). Evaluator and native code agree on all 8 inputs with 0 `violation`s (status and length only).
 
-## [3992](https://github.com/ubugeeei-prod/lyren/issues/3992) · Owners across grow
+## [3992](https://github.com/lyren-lang/lyren/issues/3992) · Owners across grow
 
 Run `-- 3988 3992`. [releases.lyr](releases.lyr) starts with item 9 and grows by 3 or 4 items in a 7-slot vec arena; each item owns a strong ticket whose destructor prints its number. Across 6 trials ([reports/3992.txt](reports/3992.txt)): on push failure at index 4, the vec releases 3, 2, 1 then the failed push releases 4 (caller keeps 9); on `make` failure (`fail make 4`), caller keeps 9, 1, 2, 3 ([vec.md](../../lyren/std/next/vec.md)). On [scope exit](../../lyren/.x/spec/26-destruction.md#exit-paths), tickets drop in reverse order; evaluator and native runs must match exactly (payload destruction only).
 
-## [4071](https://github.com/ubugeeei-prod/lyren/issues/4071) · Search contracts
+## [4071](https://github.com/lyren-lang/lyren/issues/4071) · Search contracts
 
 [search.lyr](search.lyr) compares `vec.search` against a backwards scan across all 35 sorted rows of lengths 0–4 over `{0, 1, 2}` (3 keys each). Both satisfy the weak law; the backwards scan violates the [first-match law](../../lyren/.x/spec/46-library-laws.md#items-in-place) 30 times (first witness: key `0` in `[0, 0]`, indices 0 vs 1). Evaluator and native runs must agree.
 
@@ -32,7 +32,7 @@ Run `tags`. [tags.lyr](tags.lyr) encodes item `i` as `3 * i + key` so operations
 
 Output columns are length, base-3 input code (LSB first), sort, unstable sort, dedup, retain; length 2 code 0 exposes all three mutations (unstable sort reordered ties on 21 inputs, intentionally unconstrained). [edges.lyr](../next/vecs/edges.lyr) pins the [first-in-run rule](../../lyren/std/next/vec.md) using tens digits (`10, 20, 12` for `10, 11, 20, 21, 12, 13`).
 
-## [4072](https://github.com/ubugeeei-prod/lyren/issues/4072) · Window validation
+## [4072](https://github.com/lyren-lang/lyren/issues/4072) · Window validation
 
 [run/window.lyr](run/window.lyr) feeds [run/graphs.lyr](run/graphs.lyr) 5-block graphs (`G`, `M`, `J`, `W`) proposing to replace `x + 3 < n` with `1`: `G` dominates with both tests; `M` branches on a flag instead of `3 < n`; `J` lets the flag bypass `3 < n`; `W` replaces `x < n - 3` with the flag. Over all byte pairs, `x < n - 3` has 759 counterexamples unguarded and 0 guarded.
 
@@ -42,7 +42,7 @@ The runner `cmp`s 32-bit `ranges` output byte-for-byte (proposal in `G`, input i
 "$(cat .work/boot-path)" exec --native tests/experiments/run/window_cases.lyr
 ```
 
-## [4073](https://github.com/ubugeeei-prod/lyren/issues/4073) · Mutation of library laws
+## [4073](https://github.com/lyren-lang/lyren/issues/4073) · Mutation of library laws
 
 Run `-- 4073`. Taking prefixes of [numbers.lyr](../../lyren/std/proof/numbers.lyr), 14 single-part mutations yield 3 ill-typed statements (`E37`) and 11 well-formed statements, of which 7 pass with the unchanged proof (3 equivalent, 4 weaker). [law_witnesses.lyr](law_witnesses.lyr) models each law over `0..8` (divisors from `1`) in both evaluator and native runs:
 
@@ -55,13 +55,13 @@ Run `-- 4073`. Taking prefixes of [numbers.lyr](../../lyren/std/proof/numbers.ly
 
 The 3 equivalent changes (`r < k` ↔ `r + 1 ≤ k`, `a ≤ b` ↔ `a < b + 1`) are proved equivalent by the dependent checker. All 3 stronger statements fail (`y ≤ x + 1` -> `E37`; `r + 1 < k` and `k * q < n` -> `E38`); dropping `k` (`q ≤ n`) also fails (`E38`) despite being weaker (`n = 1, k = 2, q = 1`; proved from `1 ≤ k`). [run/witnesses.lyr](run/witnesses.lyr) diffs `.work/experiments/law_cases.txt` against [reports/law_cases.txt](reports/law_cases.txt) (223 rows, 215 distinct; the 8 rows of row 3 overlap row 2).
 
-## [4074](https://github.com/ubugeeei-prod/lyren/issues/4074) · Timing of corrective feedback
+## [4074](https://github.com/lyren-lang/lyren/issues/4074) · Timing of corrective feedback
 
 [phases.lyr](phases.lyr) (full dialect, input `I` immediate / `D` deferred) checks 4 bit-triple proposals (0: id, 1: swap 0-1, 2: swap 1-2, 3: outer swap correction) against a reversal table (8 checks + 8 replays each). `I` runs `0313` (10 distinct witnesses); `D` runs `0123` (16 witnesses, including those 10); both have 0 misses.
 
 Run `-- 4073 4074` (or `-- 4074` using saved cases) to verify saved witnesses analytically (e.g., relaxed `quotient_most` admits `floor(n / k) + 1`). Replacing `r ≤ k` with `r < k + quotient n 8` eliminates `n = 0, k = 1, r = 1` but leaves 8 passing witnesses at `n = 8`; the 3 equivalent successor forms reject all 223 saved answers.
 
-## [4075](https://github.com/ubugeeei-prod/lyren/issues/4075) · Reuse a checked rotation
+## [4075](https://github.com/lyren-lang/lyren/issues/4075) · Reuse a checked rotation
 
 [rotation.lyr](rotation.lyr) proves 1-turn triple rotation; [run/rotations.lyr](run/rotations.lyr) extends it to 2–5 turns (trying 1 turn too few -> `E38`, then retrying). Restarting from seed takes 19 dependent checker calls; resuming keeps checked source and saves `1+2+3+4 = 10` calls (9 total), producing byte-identical outputs (`1P` is also checked separately outside both budgets).
 
@@ -74,7 +74,7 @@ printf 3P | "$lyr" exec --dialect full --native tests/experiments/turns.lyr
 
 [split.lyr](split.lyr) checks each executable and `vec.rotate 2` against [Ch. 46](../../lyren/.x/spec/46-library-laws.md#items-in-place) on all 8 bit triples + `(2, 5, 7)`: 1/3/4 turns miss 7 cases, 2/5 turns match all 9; evaluator and native agree.
 
-## [4076](https://github.com/ubugeeei-prod/lyren/issues/4076) · Costs of a sum of facts
+## [4076](https://github.com/lyren-lang/lyren/issues/4076) · Costs of a sum of facts
 
 [facts.lyr](facts.lyr) (full dialect) emits little-endian frames (e.g. `16DT` = rule-2 sum of 16 distinct `xᵢ ≤ 1`, tight bound; inspect with `printf 16DT | "$lyr" exec --dialect full --native tests/experiments/facts.lyr | od -tx1`). Both replays accept 13, 14, and 16 inputs. `history` builds the `17dec0c9f` adapter ([kernel.md](../../tono/kernel.md#what-the-kernel-lacks)), which checks 13 and hits `E39` at 14/16 (current adapter checks all 3; 1 node cited 16× passes both; bound 15 fails replays `51` and kernel `E37`).
 
@@ -100,7 +100,7 @@ Run `sharing` (short 4076 checks [weight_cases.lyr](weight_cases.lyr) + [solver.
 
 `fuel` = 20B steps; `U8` = source buffer full; at depth 12 the [second replay](../../lyren/audit/nodes.lyr) hits its 4,096-visit limit (8,191 needed). Lowering the bound by 1 or changing the first weight to 2 fails all checks at depths 1–13. Citing the initial fact directly with weight `2ᵈ` takes 1,221 bytes at depth 12 and passes all 31 powers `2..2³¹` (all 31 lowered bounds fail). Across 153 [solver scenarios](../solver/README.md), all 93 phase-B adapter results were identical in both builds, so production printing remains ungrouped.
 
-## [4077](https://github.com/ubugeeei-prod/lyren/issues/4077) · Reuse under changes of contract
+## [4077](https://github.com/lyren-lang/lyren/issues/4077) · Reuse under changes of contract
 
 [reuse.lyr](reuse.lyr) compares 6 guarantees on total functions `{0, 1, 2} -> {0, 1, 2}`: identity, `+1` identity, `y ≤ x`, `y ≥ x`, identity on `{0, 1}`, and unconstrained (first two equivalent; bounds incomparable; restricting preserves identity). Run `-- 4077` across all 32 [withdrawal masks](../../lyren/.x/runner/artifacts/withdrawals.lyr), cross-checking incremental intersection against fresh search over all 27 functions (subject/observation mismatches always miss; unknown traces stay unresolved).
 
@@ -114,7 +114,7 @@ Same guarantee on both routes: 20/36 implications × 5 surviving masks = 100 reu
 
 10 of 652 valid reuses require both proofs (e.g., `y ≤ x` ∧ `x ≤ y` -> identity; losing kernel allows constant 0 at `x = 1`). Naive single-route survival would permit `172 × 5 = 860` reuses (208 unsound). [Suite 59](../compiler/models/README.md) runs [contracts.lyr](contracts.lyr) with the [cache model](../../lyren/.x/tests/models.md#cache-model) via the [native replay](../compiler/native/README.md#run-chosen-suites) (`--only "59" 1` on Linux x86-64; [artifacts.txt](../compiler/models/artifacts.txt) records 6 leases in 64 queries; dropping the 2nd arithmetic check corrupts masks 4 and 12).
 
-## [4078](https://github.com/ubugeeei-prod/lyren/issues/4078) · What a certificate proves
+## [4078](https://github.com/lyren-lang/lyren/issues/4078) · What a certificate proves
 
 Run `-- 4078`. Sends [handwritten frames](facts.lyr) to [Tono](../../tono/README.md#certificates), [second replay](../../lyren/audit/), and [kernel adapter](../../tono/kernel.md). [reports/4078.txt](reports/4078.txt) lists both replay verdicts (`0` = accept) and the kernel verdict.
 
@@ -139,6 +139,6 @@ Mode `S` sends all 512 disjunctions to Tono under signature version 10 with only
 
 - **Result-type refinements** ([run/refinements.lyr](run/refinements.lyr)): checks 512 full-dialect programs returning `n` if `n < 100` else `9` under `x < m` ∨ `k ≤ w*x` (decided by `k ≤ w*m`): 366 succeed, 7 error `N30` (`w = m = 0`, `k > 0`), and 139 warn `N31` ([open](../../lyren/prove/README.md#answers); 90 valid at `9`, 49 fail at `9` too with `w = 0`, first diagnostic on `n`). Replacing the first return with `m` on all 146 gaps yields `N30` (compare `C252-n.lyr` and `C252-2.lyr`).
 
-## [8200](https://github.com/ubugeeei-prod/lyren/issues/8200) · Goals for agents
+## [8200](https://github.com/lyren-lang/lyren/issues/8200) · Goals for agents
 
 Run `-- 8200`. An agent wrote proofs for 10 tasks and heard `lyr check`, in some groups also the goal and inputs at open places and errors, or types with the names of the source. In 250 attempts from nothing and 576 behind 48 failed answers, neither changed how many laws it proved or how many checks it used. Only a first answer that must have an open goal cost 1.06 checks more (p = 0.002). [goals/](goals/README.md) has the plan, the tasks, the programs, all answers and the limits. The runner builds the programs, checks the 20 solutions and the display of a goal, and compares the tables of [attempts.txt](goals/attempts.txt) with [reports/8200.txt](reports/8200.txt). It calls no model.

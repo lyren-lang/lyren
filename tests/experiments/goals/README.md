@@ -1,12 +1,12 @@
 # Goals for agents
 
-The experiment of [#8200](https://github.com/ubugeeei-prod/lyren/issues/8200). An agent
+The experiment of [#8200](https://github.com/lyren-lang/lyren/issues/8200). An agent
 writes proofs and hears what a check says. Does it prove more laws, or need fewer
 checks, if it also sees the goal at an open place and at an error?
 
 No difference was found. [plan.md](plan.md) was fixed before the runs,
 [reports/8200.txt](../reports/8200.txt) has all tables, and the result with its
-discussion is [in the issue](https://github.com/ubugeeei-prod/lyren/issues/8200).
+discussion is [in the issue](https://github.com/lyren-lang/lyren/issues/8200).
 
 ## Setup
 

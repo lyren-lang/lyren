@@ -36,7 +36,7 @@ This design covers storage, failures, and generic instances in Program mode (see
 * **Frame storage**: scope-lived, no request/effect/failure; fixed size from type or [runtime-sized region](#places-of-a-size-that-is-an-input).
 * **Requested storage**: provider-backed, single owner, freed on drop.
 * Sums, failures, and function values share typed columns (`i32`, `i64`, `f32`, `f64` max across alternatives). Coda lists cap at 128 entries, so types > 16 words pass by address (purely by type; functions still exceeding limits refuse by name).
-* Recursive sums follow [chapter 25](../.x/spec/25-placement.md#finite-representation-and-costs) (recursion only through `box`/`vec`/function stays inline, as [#3588](https://github.com/ubugeeei-prod/lyren/issues/3588) decided). Arrays inside boxes/fields/elements lie inline ([copying](../.x/spec/21-resources.md#copying); only big `nat`/`int` needs [more](coverage.md#numbers)); moves write into the new place (no loans live). `mut e` creates a memory-laid-out frame place so every `mut t` is one address.
+* Recursive sums follow [chapter 25](../.x/spec/25-placement.md#finite-representation-and-costs) (recursion only through `box`/`vec`/function stays inline, as [#3588](https://github.com/lyren-lang/lyren/issues/3588) decided). Arrays inside boxes/fields/elements lie inline ([copying](../.x/spec/21-resources.md#copying); only big `nat`/`int` needs [more](coverage.md#numbers)); moves write into the new place (no loans live). `mut e` creates a memory-laid-out frame place so every `mut t` is one address.
 
 ### Layout
 
@@ -96,7 +96,7 @@ Runtime-sized values (e.g. `array u8 n` per [ch. 10](../.x/spec/10-elaboration.m
 Parallel tail-call swap (preventing sequential `copy` clobbering `a = [1, 2], b = [3, 4, 5]` into `[3, 4, 5, 3, 4]`): (1) evaluate args, save addresses/sizes, compute aligned destination offsets with overflow checks; (2) check disjoint staging range fits below upper end minus cleanup reserve (else [full-room](#the-address-of-a-frame) edge before ownership transfer); (3) copy args to staging, drop remaining caller owners, move staged values to final slots, fix addresses, release scratch and vacated upper slots without double-dropping (charge scratch to [bounds](coverage.md#bounds)). Five spare bytes succeed (`[3, 4, 5, 1, 2]`); four fail cleanly before mutation (fixed control: `frame_swap_widths` in [frame_programs.txt](../../tests/compiler/coda/next/frame_programs.txt)).
 
 * Doubling bounds single-place upper-end waste to `< cap`, though nested outer growth can pin inner slots until the outer place ends. A 20,000-random-program model confirmed zero overlap and empty final stack (catching dead-entry leaks).
-* Size checks precede writes and use the [full-room](#the-address-of-a-frame) edge even outside cycles ([#3575](https://github.com/ubugeeei-prod/lyren/issues/3575)). Cleanups take values in place without allocating (or reserve `max` destructor/`defer` dynamic size upfront; uncomputable cleanup sizes are refused). Machine stack stays bounded. [States](suspension.md#3-the-state-of-a-computation) allow dynamic sizes derivable from captures only (else refused; use a `vec`).
+* Size checks precede writes and use the [full-room](#the-address-of-a-frame) edge even outside cycles ([#3575](https://github.com/lyren-lang/lyren/issues/3575)). Cleanups take values in place without allocating (or reserve `max` destructor/`defer` dynamic size upfront; uncomputable cleanup sizes are refused). Machine stack stays bounded. [States](suspension.md#3-the-state-of-a-computation) allow dynamic sizes derivable from captures only (else refused; use a `vec`).
 * Hand-written test nested 400 places (1..400 bytes) cleanly and cleanly tripped the failure edge at 700 (not testing upper end/tail calls).
 
 #### Replaying the swap
@@ -134,7 +134,7 @@ Program-supplied providers implement [chapter 43](../.x/spec/43-operations.md) `
 
 ### Headers
 
-Unit/type-determined words preceding the user address (innermost to outermost, invisible to views): (1) destructor-consumed mask, if the type is in a [cycle](#drops-without-recursion); (2) arena prev/next links (if unit has reset + `no_drop`/`rc`); (3) provider word (if unit has user provider); (4) raw block start (`align > 8`). Types needing headers with user providers (or exact-slot `vec`s) are refused. [#3598](https://github.com/ubugeeei-prod/lyren/issues/3598) decided that a private header may not [enlarge a request](../.x/spec/25-placement.md#what-the-provider-observes), so such a lowering has to keep that state elsewhere.
+Unit/type-determined words preceding the user address (innermost to outermost, invisible to views): (1) destructor-consumed mask, if the type is in a [cycle](#drops-without-recursion); (2) arena prev/next links (if unit has reset + `no_drop`/`rc`); (3) provider word (if unit has user provider); (4) raw block start (`align > 8`). Types needing headers with user providers (or exact-slot `vec`s) are refused. [#3598](https://github.com/lyren-lang/lyren/issues/3598) decided that a private header may not [enlarge a request](../.x/spec/25-placement.md#what-the-provider-observes), so such a lowering has to keep that state elsewhere.
 
 ### Operations on raw blocks
 
@@ -222,7 +222,7 @@ In `z |> (digits x y)`, for instance, `z` must run first.
 [Suite 75](../../tests/compiler/coda/next/partial_programs.txt) compares
 the three unoptimized modules byte for byte and checks evaluation order.
 
-For [#232](https://github.com/ubugeeei-prod/lyren/issues/232), use the
+For [#232](https://github.com/lyren-lang/lyren/issues/232), use the
 `direct_sum` and `immediate_sum` sections with the
 [program request](README.md) and the same `aarch64_macos` lowerer.
 At `cef2a692a2` on Darwin arm64 with the packed lowerer (tool ID
@@ -281,14 +281,14 @@ given. Its tests are listed in the [suite guide](../../tests/compiler/coda/next/
 
 | Step | Adds | Acceptance | State |
 | --- | --- | --- | --- |
-| 0 | `lsp_settle` `E` input + loop-bound counts ([coverage.md](coverage.md#bounds)) | Suite 75 unchanged; reader test observes partial field move | Not built. Steps 1 to 11 landed without it, and no reader needs it yet; decision wanted in [#8665](https://github.com/ubugeeei-prod/lyren/issues/8665) |
+| 0 | `lsp_settle` `E` input + loop-bound counts ([coverage.md](coverage.md#bounds)) | Suite 75 unchanged; reader test observes partial field move | Not built. Steps 1 to 11 landed without it, and no reader needs it yet; decision wanted in [#8665](https://github.com/lyren-lang/lyren/issues/8665) |
 | 1 | Section 7 failures, `exit` (`send`/`stop`) | Prelude failures match generator text/status; `attempt` catches them | Done |
-| 2a | Layout + frame arrays/cells/`mut`/captures (tail recursion only) | `turn` runs 10M turns in 1 frame; Ch. 24 size/stride parity | Done. A `u24`, `u40`, `u48` or `u56` outside a packed layout still takes 4 or 8 bytes ([#8404](https://github.com/ubugeeei-prod/lyren/issues/8404)) |
-| 2b | Frame recursion | Deep array recursion takes failure edge without trapping | Done as [recursion beside frames](recursion.md): the program ends with status 3. A catchable `fail stack_full` waits for the checker ([#3575](https://github.com/ubugeeei-prod/lyren/issues/3575)) |
+| 2a | Layout + frame arrays/cells/`mut`/captures (tail recursion only) | `turn` runs 10M turns in 1 frame; Ch. 24 size/stride parity | Done. A `u24`, `u40`, `u48` or `u56` outside a packed layout still takes 4 or 8 bytes ([#8404](https://github.com/lyren-lang/lyren/issues/8404)) |
+| 2b | Frame recursion | Deep array recursion takes failure edge without trapping | Done as [recursion beside frames](recursion.md): the program ends with status 3. A catchable `fail stack_full` waits for the checker ([#3575](https://github.com/lyren-lang/lyren/issues/3575)) |
 | 3 | Reachable instances + growing types/closures/evidence | Evaluator parity for multi-type/row/fn, growing recursion, dual dynamic-size pairs | Reachable instances done. Growing polymorphic recursion and sizes known only at run time are refused (`poly_rec_direct`, `unsupported generic`) |
 | 4 | Section 4 heap + box/vec drops + const providers | Vec alloc/drop loop outlives heap; arena OOM matches evaluator | Done. The only provider of a program is an arena |
 | 5 | Cyclic drops, [destructors](#destructors) and [counted owners](#counted-owners) | 1M-node list, box-list, vec-tree drop in small room in recursive order | Done. Refused: `owner_in_its_cycle`, `kept_wide_cycle`, `owner_shown_text` |
-| 6 | Strings, with their [patterns](data.md#text-patterns) and the text library | Same reuse/OOM criteria as step 4 | Done: blocks go back. `oom` for a full text space waits for the checker to ask for it ([#3566](https://github.com/ubugeeei-prod/lyren/issues/3566)) |
+| 6 | Strings, with their [patterns](data.md#text-patterns) and the text library | Same reuse/OOM criteria as step 4 | Done: blocks go back. `oom` for a full text space waits for the checker to ask for it ([#3566](https://github.com/lyren-lang/lyren/issues/3566)) |
 
 Each step adds cross-checked cases (evaluator, Coda interpreter for small runs, native Linux for long/stderr runs), free-list leak checks after `main`, and negative controls for missed/double drops.
 
@@ -296,11 +296,11 @@ Each step adds cross-checked cases (evaluator, Coda interpreter for small runs, 
 
 | Subject | State |
 | --- | --- |
-| Interpolated `string` | [Ch. 14](../.x/spec/14-data.md) asks for `alloc, fail oom` ([#3566](https://github.com/ubugeeei-prod/lyren/issues/3566), decided), yet the checker accepts `u32 -> string := \| n -> "${n}"` without them, and a full text space exits `3`. |
-| Heap full, arena not | Decided: `oom` ([#3567](https://github.com/ubugeeei-prod/lyren/issues/3567)). A refused push answers `err`. |
+| Interpolated `string` | [Ch. 14](../.x/spec/14-data.md) asks for `alloc, fail oom` ([#3566](https://github.com/lyren-lang/lyren/issues/3566), decided), yet the checker accepts `u32 -> string := \| n -> "${n}"` without them, and a full text space exits `3`. |
+| Heap full, arena not | Decided: `oom` ([#3567](https://github.com/lyren-lang/lyren/issues/3567)). A refused push answers `err`. |
 | Step 2 vs. 4 order | Old [README](README.md) assumed call-end freeing (valid for frames, wrong for `mut` vec buffers outliving calls). |
-| Room exhausted | [Ch. 31](../.x/spec/31-cost.md#depth-and-effects) names `stack_full` where no bound is proved ([#3575](https://github.com/ubugeeei-prod/lyren/issues/3575)), not yet inferred; [recursion beside frames](recursion.md) exits `3` without cleanup, frameless recursion exits `2` (`Out of stack`), [work behind `k`](links.md#work-behind-k) exits `3` too, and dynamic-size exhaustion waits on the same checker. |
-| Copying `nat` | A copy needs bounds ([#3597](https://github.com/ubugeeei-prod/lyren/issues/3597), decided, see [numbers](coverage.md#numbers)). The checker does not ask for them yet, so `next_coda` refuses a second use of a `nat` (`exact_twice`, `exact_pair`, `ratio_twice`). |
+| Room exhausted | [Ch. 31](../.x/spec/31-cost.md#depth-and-effects) names `stack_full` where no bound is proved ([#3575](https://github.com/lyren-lang/lyren/issues/3575)), not yet inferred; [recursion beside frames](recursion.md) exits `3` without cleanup, frameless recursion exits `2` (`Out of stack`), [work behind `k`](links.md#work-behind-k) exits `3` too, and dynamic-size exhaustion waits on the same checker. |
+| Copying `nat` | A copy needs bounds ([#3597](https://github.com/lyren-lang/lyren/issues/3597), decided, see [numbers](coverage.md#numbers)). The checker does not ask for them yet, so `next_coda` refuses a second use of a `nat` (`exact_twice`, `exact_pair`, `ratio_twice`). |
 | `room` vs. `N` | Measure so suite 75 recursion depth does not regress relative to machine stack (`Out of stack`, exit `2`). |
 | macOS | The [system](../../coda/graph/imports.md#services-of-the-process) side has `send`, `stop` and the bound of the stack. A board has no bound yet. |
 | Large array arg | Staging copies bytes twice (count both in cost); loans copy nothing. |

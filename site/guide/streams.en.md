@@ -162,6 +162,6 @@ Only 9, 10 and 32 map to `gap` in `place_of`. The dot is 46, so the two single w
 ## Sources {#section-4}
 
 :::sources
-[S0 · Nested calls](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md#nested-calls) ·
-[Lines, words and bytes](https://github.com/ubugeeei-prod/lyren/blob/main/site/guide/examples/std/count.lyr)
+[S0 · Nested calls](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/spec/s0/README.md#nested-calls) ·
+[Lines, words and bytes](https://github.com/lyren-lang/lyren/blob/main/site/guide/examples/std/count.lyr)
 :::

@@ -232,5 +232,5 @@ twice.lyr:9:45  error[N30] An earlier use moved pays, and a value of type list u
 `alloc` は関数がメモリを求めることを，`fail oom` は足りないかもしれないことを表します．`slice.map` 以外のスライスの関数には，どちらもありません．
 
 :::sources
-[env.std.slice](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/slice.md) · [env.std.list](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/list.md) · [伸びる配列](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/vec.md)
+[env.std.slice](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/slice.md) · [env.std.list](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/list.md) · [伸びる配列](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/vec.md)
 :::

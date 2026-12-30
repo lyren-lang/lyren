@@ -97,7 +97,7 @@ The left side has level 1, and `nat` has level 0. The larger one is 1. `twice` t
 ## Sources {#sources}
 
 :::sources
-[twice.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/site/guide/examples/proofs/twice.lyr) ·
-[Levels in the checker](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/polymorphism.md) ·
-[More programs with levels](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/levels.lyr)
+[twice.lyr](https://github.com/lyren-lang/lyren/blob/main/site/guide/examples/proofs/twice.lyr) ·
+[Levels in the checker](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/dependent/polymorphism.md) ·
+[More programs with levels](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/levels.lyr)
 :::

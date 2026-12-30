@@ -97,7 +97,7 @@ all.lyr:3:21  error[E38] Declared result mismatch. Expected type 0, found type 1
 ## 参照資料 {#sources}
 
 :::sources
-[twice.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/site/guide/examples/proofs/twice.lyr) ·
-[検査器でのレベルの扱い](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/polymorphism.md) ·
-[レベルを使うほかのプログラム](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/levels.lyr)
+[twice.lyr](https://github.com/lyren-lang/lyren/blob/main/site/guide/examples/proofs/twice.lyr) ·
+[検査器でのレベルの扱い](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/dependent/polymorphism.md) ·
+[レベルを使うほかのプログラム](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/levels.lyr)
 :::

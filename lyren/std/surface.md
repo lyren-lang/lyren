@@ -1,6 +1,6 @@
 # Plan of the standard library
 
-Roadmap and current status of the Lyren standard library covering ISO C23, POSIX.1-2024, and Go's standard library, except cryptography which remains [an interface](#cryptography). Normative semantics live in [Chapter 19](../.x/spec/19-services.md); work is tracked in [#74](https://github.com/ubugeeei-prod/lyren/issues/74).
+Roadmap and current status of the Lyren standard library covering ISO C23, POSIX.1-2024, and Go's standard library, except cryptography which remains [an interface](#cryptography). Normative semantics live in [Chapter 19](../.x/spec/19-services.md); work is tracked in [#74](https://github.com/lyren-lang/lyren/issues/74).
 
 Related docs: [Inventory](#inventory), [Out of scope](#out-of-scope), [Replaced shapes](#replaced-shapes), [Order of work](#order-of-work), [Open questions](#open-questions), [Functional library](functional.md), [Header/package index](surface_index.md), [Core library benchmarks](core.md), [Tool helpers replaced](helpers.md).
 
@@ -14,22 +14,22 @@ Verdicts observed on 2026-12-25 from checker (or `eval` / `gen` where noted):
 
 | Name | Missing capability | Observed | Issue |
 | --- | --- | --- | --- |
-| `base` | Multi-clause generics without patterns; in gen: options/sums beyond `u32`, unmentioned type params | `unsupported generic`, gen `unsupported instance` | [#239](https://github.com/ubugeeei-prod/lyren/issues/239) |
-| `parameters` | Generic records in gen (multi-param sums like `map k v` run) | gen `unsupported expression` | [#10](https://github.com/ubugeeei-prod/lyren/issues/10) |
-| `closures` | Closures capturing owners alongside others in gen | checker/eval run; gen `unsupported expression` | [#232](https://github.com/ubugeeei-prod/lyren/issues/232) |
-| `dictionaries` | Generic records of operations (e.g. `option a`); [monomorphic ones](../elaborate/dictionaries.md) work | `unsupported binder` | [#72](https://github.com/ubugeeei-prod/lyren/issues/72) |
-| `failure` | Multi-type failure rows (`fail oom, fail closed`); `result`/`fail`/`?` in gen | `unsupported effects`, gen `unsupported name` | [#11](https://github.com/ubugeeei-prod/lyren/issues/11) |
-| `integers` | Computed/guard-proven divisors, non-literal shifts; non-8/16/32/64 widths in gen | `div a (b + 1)`/`a << n` `unsupported expression`; gen `u128` `unsupported name` | [#64](https://github.com/ubugeeei-prod/lyren/issues/64), [#16](https://github.com/ubugeeei-prod/lyren/issues/16) |
-| `storage` | Guard-checked array indexing, slice construction; [arrays](../elaborate/arrays.md), byte literals, [vecs](../elaborate/vecs.md) in gen | `xs[i]` `unsupported expression`; gen `array`/`bytes` `unsupported name` | [#70](https://github.com/ubugeeei-prod/lyren/issues/70) |
-| `views` | Returned values borrowing from inputs (like text slices) | [11/30 cases](../.x/tests/inference/views/) pass | [#3294](https://github.com/ubugeeei-prod/lyren/issues/3294) |
-| `destructors` | Releasing/closing resources and must-close values | [not yet](../elaborate/README.md#not-yet) | [#70](https://github.com/ubugeeei-prod/lyren/issues/70) |
-| `floats` | Float/int conversions; in gen (which lowers [`f32`/`f64` ops](../generate/lowering.md)): `float 16`, floats in options/fields | [Direct holes](next/fmt.md) support strict `f32`/`f64`; gen `unsupported input` on `float 16` | [#71](https://github.com/ubugeeei-prod/lyren/issues/71) |
-| `exact` | `rational`, `nat` subtraction; `nat`/`int` in gen ([checker](../elaborate/rules.md)+eval support `+`, `*`, orders, `int` `-`) | `rational` `unsupported type`, `nat` `-` `unsupported expression`, gen `nat` `unsupported name` | [#71](https://github.com/ubugeeei-prod/lyren/issues/71) |
-| `services` | Host effects/providers: [host ops](../elaborate/host.md) cover `io`/`fs.read`/`fs.write`/`process`/`clock`/`random`, no user handlers | `io.write_all` `rejected scope` ([Q19](#open-questions)) | [#74](https://github.com/ubugeeei-prod/lyren/issues/74) |
-| `foreign` | System library calls from next dialect | S0 only ([C boundary](../../tests/compiler/abi/README.md)) | [#75](https://github.com/ubugeeei-prod/lyren/issues/75) |
-| `tasks` | Tasks in options/records/functions, caller-scoped spawn, written future types, `send`/`sync` | `future`/`.await`/`join`/`race`/`with scope`/`spawn` run in [eval](../interpret/ownership.md)+[gen](../generate/turns.md) | [#73](https://github.com/ubugeeei-prod/lyren/issues/73) |
-| `pointers` | Raw pointers in eval/gen; [atomics](../elaborate/atomics.md) in gen | gen `unsupported name` | [#75](https://github.com/ubugeeei-prod/lyren/issues/75) |
-| `comptime` | Code generation from [type descriptions](../.x/spec/40-reflection.md) | Nothing runs it | [#336](https://github.com/ubugeeei-prod/lyren/issues/336) |
+| `base` | Multi-clause generics without patterns; in gen: options/sums beyond `u32`, unmentioned type params | `unsupported generic`, gen `unsupported instance` | [#239](https://github.com/lyren-lang/lyren/issues/239) |
+| `parameters` | Generic records in gen (multi-param sums like `map k v` run) | gen `unsupported expression` | [#10](https://github.com/lyren-lang/lyren/issues/10) |
+| `closures` | Closures capturing owners alongside others in gen | checker/eval run; gen `unsupported expression` | [#232](https://github.com/lyren-lang/lyren/issues/232) |
+| `dictionaries` | Generic records of operations (e.g. `option a`); [monomorphic ones](../elaborate/dictionaries.md) work | `unsupported binder` | [#72](https://github.com/lyren-lang/lyren/issues/72) |
+| `failure` | Multi-type failure rows (`fail oom, fail closed`); `result`/`fail`/`?` in gen | `unsupported effects`, gen `unsupported name` | [#11](https://github.com/lyren-lang/lyren/issues/11) |
+| `integers` | Computed/guard-proven divisors, non-literal shifts; non-8/16/32/64 widths in gen | `div a (b + 1)`/`a << n` `unsupported expression`; gen `u128` `unsupported name` | [#64](https://github.com/lyren-lang/lyren/issues/64), [#16](https://github.com/lyren-lang/lyren/issues/16) |
+| `storage` | Guard-checked array indexing, slice construction; [arrays](../elaborate/arrays.md), byte literals, [vecs](../elaborate/vecs.md) in gen | `xs[i]` `unsupported expression`; gen `array`/`bytes` `unsupported name` | [#70](https://github.com/lyren-lang/lyren/issues/70) |
+| `views` | Returned values borrowing from inputs (like text slices) | [11/30 cases](../.x/tests/inference/views/) pass | [#3294](https://github.com/lyren-lang/lyren/issues/3294) |
+| `destructors` | Releasing/closing resources and must-close values | [not yet](../elaborate/README.md#not-yet) | [#70](https://github.com/lyren-lang/lyren/issues/70) |
+| `floats` | Float/int conversions; in gen (which lowers [`f32`/`f64` ops](../generate/lowering.md)): `float 16`, floats in options/fields | [Direct holes](next/fmt.md) support strict `f32`/`f64`; gen `unsupported input` on `float 16` | [#71](https://github.com/lyren-lang/lyren/issues/71) |
+| `exact` | `rational`, `nat` subtraction; `nat`/`int` in gen ([checker](../elaborate/rules.md)+eval support `+`, `*`, orders, `int` `-`) | `rational` `unsupported type`, `nat` `-` `unsupported expression`, gen `nat` `unsupported name` | [#71](https://github.com/lyren-lang/lyren/issues/71) |
+| `services` | Host effects/providers: [host ops](../elaborate/host.md) cover `io`/`fs.read`/`fs.write`/`process`/`clock`/`random`, no user handlers | `io.write_all` `rejected scope` ([Q19](#open-questions)) | [#74](https://github.com/lyren-lang/lyren/issues/74) |
+| `foreign` | System library calls from next dialect | S0 only ([C boundary](../../tests/compiler/abi/README.md)) | [#75](https://github.com/lyren-lang/lyren/issues/75) |
+| `tasks` | Tasks in options/records/functions, caller-scoped spawn, written future types, `send`/`sync` | `future`/`.await`/`join`/`race`/`with scope`/`spawn` run in [eval](../interpret/ownership.md)+[gen](../generate/turns.md) | [#73](https://github.com/lyren-lang/lyren/issues/73) |
+| `pointers` | Raw pointers in eval/gen; [atomics](../elaborate/atomics.md) in gen | gen `unsupported name` | [#75](https://github.com/lyren-lang/lyren/issues/75) |
+| `comptime` | Code generation from [type descriptions](../.x/spec/40-reflection.md) | Nothing runs it | [#336](https://github.com/lyren-lang/lyren/issues/336) |
 | `lanes` | Full SIMD (load/store/sum/shuffle, gen); [`simd t n`, `splat`, ops, masks, `select_lanes`](../elaborate/lanes.md) exist | Generator refuses SIMD | none |
 
 ## Inventory
@@ -322,7 +322,7 @@ Assumptions used in the tables until decided:
 | --- | --- | --- | --- |
 | 1 | Final module paths beyond those named in Ch. 17/20/43 (`default`, `function`, `iter`, `io`, `random`, `slice`, `vec`, `deque`, `map`, `set`, `text`, `mem`, `net`, `sync`, `simd`, `math`, `proof`, `option`, `result`, `num`, `ptr`, `reflect`, `syntax`, plus Ch. 20 `cmp`, `error`, `fmt`, `hash`, `process`, `os`, `task`) | [17](../.x/spec/17-library.md#discovery-and-scope), [20](../.x/spec/20-std-crosswalk.md), [43](../.x/spec/43-operations.md) | Table names |
 | 2 | File-path module name (`path` is equality path in `env.core`/`env.std`) | [17](../.x/spec/17-library.md#discovery-and-scope) | `fs.path` |
-| 3 | Module owning text operations | [14](../.x/spec/14-data.md#text-operations), [43](../.x/spec/43-operations.md#storage-text-and-services) | Decided ([#4502](https://github.com/ubugeeei-prod/lyren/issues/4502)): `env.std.str` ([remaining](../.x/tests/operations/README.md#text-operations)) |
+| 3 | Module owning text operations | [14](../.x/spec/14-data.md#text-operations), [43](../.x/spec/43-operations.md#storage-text-and-services) | Decided ([#4502](https://github.com/lyren-lang/lyren/issues/4502)): `env.std.str` ([remaining](../.x/tests/operations/README.md#text-operations)) |
 | 4 | Growing array name (`vector` vs `vec`) | [19](../.x/spec/19-services.md#required-operation-contracts), [43](../.x/spec/43-operations.md#collection-storage), [vecs](../elaborate/vecs.md) | Decided: `vec` everywhere |
 | 5 | `map`: hashed vs sorted, and HashDoS resistance without implicit entropy | [43](../.x/spec/43-operations.md#storage-text-and-services) | One `map` with explicit policy |
 | 6 | Test root: `env.test` (S0 runner) vs `env.std` (Ch. 19) | [test](../test/README.md), [19](../.x/spec/19-services.md) | [`env.std.testing`](next/testing.md) in full dialect |

@@ -4,7 +4,7 @@ Compute two squares and add them. Keep a separate record of what each task print
 
 ## Start with the worker {#work}
 
-Open [tasks.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/tasks.lyr) in the full dialect. Cover the top half and read the last declaration first.
+Open [tasks.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/tasks.lyr) in the full dialect. Cover the top half and read the last declaration first.
 
 ```lyren full
 let env.core.(
@@ -40,19 +40,19 @@ Follow the last line of the body. Each `.await` retrieves the number from its ow
 
 ## Check the order of the messages {#trace}
 
-With a driver from this revision, run `lyr run --interpret lyren/compiler/examples/next/tasks.lyr` at the repository root. Compare the three lines with the [transcript](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt). It shows `left works`, `right works` and `value 25`, then status 0.
+With a driver from this revision, run `lyr run --interpret lyren/compiler/examples/next/tasks.lyr` at the repository root. Compare the three lines with the [transcript](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/transcript.txt). It shows `left works`, `right works` and `value 25`, then status 0.
 
-In a copy, try `right.await + left.await`. The [reference evaluator](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/interpret/ownership.md) lets the body continue after each spawn. Awaiting an unfinished task runs the pending tasks of this scope in spawn order. Neither worker pauses here. The left message still comes first, even when you ask for the right result first. This trace measures no parallel speedup.
+In a copy, try `right.await + left.await`. The [reference evaluator](https://github.com/lyren-lang/lyren/blob/main/lyren/interpret/ownership.md) lets the body continue after each spawn. Awaiting an unfinished task runs the pending tasks of this scope in spawn order. Neither worker pauses here. The left message still comes first, even when you ask for the right result first. This trace measures no parallel speedup.
 
 ## Exercise — distinguish the two results {#order}
 
-Addition hides a swapped pair. In [scope_value](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/tests/evaluation/units/tasks.lyr), find the task holding 9 and the one holding 4. Collect the second result in `least` first. What does `first.await - least` give?
+Addition hides a swapped pair. In [scope_value](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/tests/evaluation/units/tasks.lyr), find the task holding 9 and the one holding 4. Collect the second result in `least` first. What does `first.await - least` give?
 
 The answer is 5. The second wait retrieves 9 even though you have already collected 4. For a second test, follow `scope_order` in that file. Only the second task has a name you use. The trace is `body`, `a`, `b`, `end`. Discarding the first handle leaves its work scheduled.
 
 ## Repair an escaping task {#escape}
 
-Run `lyr check lyren/compiler/examples/next/reject/tasks.lyr`. The [rejected program](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/tasks.lyr) depends on where the block of its scope ends.
+Run `lyr check lyren/compiler/examples/next/reject/tasks.lyr`. The [rejected program](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/reject/tasks.lyr) depends on where the block of its scope ends.
 
 ```lyren
 let env.core.(num.(u32), task.(future, scope, spawn))
@@ -68,6 +68,6 @@ The scope would return the task itself. N30 points to `with` on line 7 and the c
 
 ## Exercise — catch a failed task {#failure}
 
-In [failed_task](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/tests/evaluation/units/tasks.lyr), the first task produces 1, the second propagates `err 9` and the third holds a handle. The body awaits only the first. Predict the result of the outer `attempt` and whether the third task starts.
+In [failed_task](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/tests/evaluation/units/tasks.lyr), the first task produces 1, the second propagates `err 9` and the third holds a handle. The body awaits only the first. Predict the result of the outer `attempt` and whether the third task starts.
 
-The evaluator ends the scope on the second task's failure. It drops the waiting third task's capture without starting it. The outer result is `err 9`. The [checker rules](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/rules.md) assign task failures to the scope. Wrapping just the await inside it misses this failure. To deliver a failure as one worker's data, put `with attempt` inside that worker's future.
+The evaluator ends the scope on the second task's failure. It drops the waiting third task's capture without starting it. The outer result is `err 9`. The [checker rules](https://github.com/lyren-lang/lyren/blob/main/lyren/elaborate/rules.md) assign task failures to the scope. Wrapping just the await inside it misses this failure. To deliver a failure as one worker's data, put `with attempt` inside that worker's future.

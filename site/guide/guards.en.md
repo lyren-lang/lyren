@@ -124,6 +124,6 @@ The rule gives `Ax 3x4 3xA`. The target is `AX 3x4 3XA`. The last two items shar
 ## Sources {#section-4}
 
 :::sources
-[Lyren · Indexing](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/30-execution.md#indexing) ·
-[Part labels](https://github.com/ubugeeei-prod/lyren/blob/main/site/guide/examples/std/uppercase.lyr)
+[Lyren · Indexing](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/spec/30-execution.md#indexing) ·
+[Part labels](https://github.com/lyren-lang/lyren/blob/main/site/guide/examples/std/uppercase.lyr)
 :::

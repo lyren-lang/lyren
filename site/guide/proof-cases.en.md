@@ -86,6 +86,6 @@ There are infinitely many natural numbers, so a proof cannot list them all. [Ind
 ## Sources {#sources}
 
 :::sources
-[cases.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/site/guide/examples/proofs/cases.lyr) ·
-[Sums in the checker](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/sums.md)
+[cases.lyr](https://github.com/lyren-lang/lyren/blob/main/site/guide/examples/proofs/cases.lyr) ·
+[Sums in the checker](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/dependent/sums.md)
 :::

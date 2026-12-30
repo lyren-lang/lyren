@@ -51,5 +51,5 @@ Playground で開く
 ## 参照資料 {#sources}
 
 :::sources
-[Lyren · 出力](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/30-execution.md#output)
+[Lyren · 出力](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/spec/30-execution.md#output)
 :::

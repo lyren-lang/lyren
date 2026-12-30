@@ -1,6 +1,6 @@
 # When a stored word can replace a byte load
 
-The `byte_forward` rows of [suite 52](README.md#passes) extend [#4072](https://github.com/ubugeeei-prod/lyren/issues/4072) to [`loads`](../../../../coda/graph/loads.lyr). After `store8` of `x & mask`, a [load from the same address](../../../../coda/.x/spec/semantics.md) returns only the low byte; returning the full word diverges once any higher bit survives `mask`.
+The `byte_forward` rows of [suite 52](README.md#passes) extend [#4072](https://github.com/lyren-lang/lyren/issues/4072) to [`loads`](../../../../coda/graph/loads.lyr). After `store8` of `x & mask`, a [load from the same address](../../../../coda/.x/spec/semantics.md) returns only the low byte; returning the full word diverges once any higher bit survives `mask`.
 
 The [full Lyren model](masks/masks.lyr) clears the low byte of `mask` and finds the lowest remaining set bit. The input with only that bit set loses it on reload; any smaller unsigned input has only lower bits set, which the mask clears above the byte. If no bit remains, forwarding is `safe` for every input. The last column of [passes.txt](passes.txt) records this first differing input or `safe`, and [forward.lyr](forward.lyr) verifies observed words bit by bit.
 

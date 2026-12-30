@@ -129,7 +129,7 @@ done
 
 ## A finite wait for one submission
 
-For [#8196](https://github.com/ubugeeei-prod/lyren/issues/8196), the
+For [#8196](https://github.com/lyren-lang/lyren/issues/8196), the
 optional host accepts `--timeout-ms N FILE` for one LGP1 or LGP2 dispatch.
 N is an unsigned decimal from 0 to 4294967295. Zero polls once. The
 ordinary command and both session modes keep their original queue wait.

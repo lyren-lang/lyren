@@ -86,6 +86,6 @@ let undone : ∀ (x : light) -> next (before x) = x :=
 ## 参照資料 {#sources}
 
 :::sources
-[cases.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/site/guide/examples/proofs/cases.lyr) ·
-[検査器での直和型](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/sums.md)
+[cases.lyr](https://github.com/lyren-lang/lyren/blob/main/site/guide/examples/proofs/cases.lyr) ·
+[検査器での直和型](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/dependent/sums.md)
 :::

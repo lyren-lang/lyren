@@ -6,7 +6,7 @@
 `rate`の宣言を2か所探し，2つ目の宣言を囲む波括弧の範囲を確認しましょう．最後の`console.log`はその範囲に入っていますか？
 :::
 
-JIT付きのバージョンでは，生成されたWebAssemblyを調べ，インタプリタだけで走らせたときと結果を比較します．[プロジェクトを開く](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/js)
+JIT付きのバージョンでは，生成されたWebAssemblyを調べ，インタプリタだけで走らせたときと結果を比較します．[プロジェクトを開く](https://github.com/lyren-lang/lyren/tree/main/lyren/examples/js)
 
 ```lyren
 let env.core.(
@@ -543,5 +543,5 @@ atom      = integer | name | "(" expr ")"
 ## 参照資料 {#sources}
 
 :::sources
-[Lyren · Arithmetic](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/14-data.md#arithmetic)
+[Lyren · Arithmetic](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/spec/14-data.md#arithmetic)
 :::

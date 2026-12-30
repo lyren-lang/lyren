@@ -77,7 +77,7 @@ program writes to a pipe that nobody reads.
 Suite 69 also gives [literals.lyr](../wire/literals.lyr) the request `s50000`
 and [wraps](../machine/wrap.lyr) the result with `1 f0 0`. The x86-64 lowerer
 used to run out of fuel while writing the program
-([#4066](https://github.com/ubugeeei-prod/lyren/issues/4066)). It now finds the
+([#4066](https://github.com/lyren-lang/lyren/issues/4066)). It now finds the
 end of each [streak](../../../../coda/arch/x64/README.md#streaks) once and counts
 values and instructions while measuring its cost. The test lets the lowerer
 choose its turns. Only `f0` runs, so the output must be the low bytes of 1 through 4,096.
@@ -88,7 +88,7 @@ sums. All sums in a group are live before the first xor.
 Once all 128 slots for moving a word out of a register have been used,
 [the allocator](../../../../coda/machine/spots.lyr) used to search the registers
 and those slots again for each spill. That exhausted the lowerer in the other
-case of [#4066](https://github.com/ubugeeei-prod/lyren/issues/4066). Only
+case of [#4066](https://github.com/lyren-lang/lyren/issues/4066). Only
 `f0` runs. The xor of 1 through 100 is 100, so every check must pass and the
 program must return without writing anything.
 

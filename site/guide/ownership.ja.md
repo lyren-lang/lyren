@@ -67,7 +67,7 @@ lyr=$(cat .work/boot-path)
 
 実行用の `title` を使って `let label := title novel` と束縛し，`shred novel` を呼んでから `label` を表示するとします．`title` の呼び出しは終わっているのに，なぜ本をムーブできないのでしょうか．
 
-`label` を作ったところから最後に読むところまで線を引いてみましょう．この間は `str` を通じて[借用が続きます](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/loans.md#what-keeps-a-loan)．途中で本を手放すと，最後に文字列を読むときに所有者がいなくなります．そこで先に `label` を表示します．最後の読み取りを済ませれば，まだ `label` がスコープ内にあっても本を渡せます．
+`label` を作ったところから最後に読むところまで線を引いてみましょう．この間は `str` を通じて[借用が続きます](https://github.com/lyren-lang/lyren/blob/main/lyren/elaborate/loans.md#what-keeps-a-loan)．途中で本を手放すと，最後に文字列を読むときに所有者がいなくなります．そこで先に `label` を表示します．最後の読み取りを済ませれば，まだ `label` がスコープ内にあっても本を渡せます．
 
 ## 一冊の本からページ数の 2 倍を求める {#double-pages}
 
@@ -79,7 +79,7 @@ lyr=$(cat .work/boot-path)
 
 ## 実習　左右のボックスを入れ替える {#turn-boxes}
 
-左右に一つずつ数を入れたボックスを置き，入れ替えるたびに回数を記録する装置を考えます．[MEM.OWN.203](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/tests/ownership/owners/refilled_parts.lyr#L51-L96) の `pair` は，二つの `box u32` と数値 `n` を持つレコードです．左の中身，右の中身，回数の順に紙に書くと，初めは `(1, 2, 3)` です．
+左右に一つずつ数を入れたボックスを置き，入れ替えるたびに回数を記録する装置を考えます．[MEM.OWN.203](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/tests/ownership/owners/refilled_parts.lyr#L51-L96) の `pair` は，二つの `box u32` と数値 `n` を持つレコードです．左の中身，右の中身，回数の順に紙に書くと，初めは `(1, 2, 3)` です．
 
 `p := turn p` を一回行うと `(2, 1, 4)`，二回で `(1, 2, 5)`，三回で `(2, 1, 6)` です．最後に `eat` が左を 100 倍，右を 10 倍して回数を足すと，期待値の 216 になります．各欄が一桁のうちは，百の位を見るだけで左右が入れ替わったかどうかを確認できます．
 
@@ -93,7 +93,7 @@ lyr=$(cat .work/boot-path)
 
 ## 代入の途中で失敗したら {#replacement-failure}
 
-[MEM.OWN.204](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/tests/ownership/owners/refilled_parts.lyr#L99-L143) では `p := bad p` を `with attempt` で囲みます．`bad` は古いレコードを受け取ってから，エラーコード 2 で失敗します．続く `u32 1` には到達せず，`r` は `err 2` になります．失敗を受け取った時点で，古いレコードと二つのボックスはすでに `bad` が破棄しています．
+[MEM.OWN.204](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/tests/ownership/owners/refilled_parts.lyr#L99-L143) では `p := bad p` を `with attempt` で囲みます．`bad` は古いレコードを受け取ってから，エラーコード 2 で失敗します．続く `u32 1` には到達せず，`r` は `err 2` になります．失敗を受け取った時点で，古いレコードと二つのボックスはすでに `bad` が破棄しています．
 
 そこで空いた場所に `(4, 5, 6)` を表すレコードを書き込みます．この代入で古いボックスをもう一度破棄すると，二重に破棄したことになります．新しい組を `eat` に渡した結果は `(err 2, 456)` で，破棄の記録には `bad` と `eat` が三回ずつ並びます．
 
@@ -101,13 +101,13 @@ lyr=$(cat .work/boot-path)
 
 失敗する処理を丸ごと省き，初めのレコードを直接上書きします．`eat` の答え，破棄するボックスの総数，最初の組を破棄する関数のうち，変わるのはどれでしょうか．
 
-[MEM.OWN.205](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/tests/ownership/owners/refilled_parts.lyr#L146-L183) でも答えは 456，ボックスは合計四つです．今度は上書きの直前まで `p` に古い値が残っています．代入を行う `main` がその組を破棄するため，`drops` の先頭三つだけが `bad` から `main` に変わります．
+[MEM.OWN.205](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/tests/ownership/owners/refilled_parts.lyr#L146-L183) でも答えは 456，ボックスは合計四つです．今度は上書きの直前まで `p` に古い値が残っています．代入を行う `main` がその組を破棄するため，`drops` の先頭三つだけが `bad` から `main` に変わります．
 
 ## 参照資料 {#section-4}
 
 :::sources
-[owners.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/owners.lyr) ·
-[N30](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/owners.lyr) ·
-[Transcript](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt) ·
-[Full dialect](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/build/next.md)
+[owners.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/owners.lyr) ·
+[N30](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/reject/owners.lyr) ·
+[Transcript](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/transcript.txt) ·
+[Full dialect](https://github.com/lyren-lang/lyren/blob/main/lyren/build/next.md)
 :::

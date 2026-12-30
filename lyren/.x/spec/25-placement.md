@@ -202,7 +202,7 @@ all three for the promised range.
    a reserve within existing capacity, cannot fail for lack of backing.
 2. If the provider runs out of quota, bytes or records needed to serve the
    request, refuse with `oom` even with quota left
-   ([#3567](https://github.com/ubugeeei-prod/lyren/issues/3567)).
+   ([#3567](https://github.com/lyren-lang/lyren/issues/3567)).
    Restore any tentative debit before reporting refusal. No new origin or
    release duty escapes. Keep earlier grants and observable effects, including
    the attempted request. Never abort, switch providers or retry implicitly.
@@ -225,7 +225,7 @@ before the retry.
 The provider sees exactly the operation's layout and request sequence.
 For a vec of stride eight and alignment four, growth from two full slots
 to four asks once for 32 bytes aligned to four. A private header
-([#3598](https://github.com/ubugeeei-prod/lyren/issues/3598)) cannot enlarge
+([#3598](https://github.com/lyren-lang/lyren/issues/3598)) cannot enlarge
 that request, raise its alignment, add a second request or change
 [type layout](24-layout.md#a-checked-domain-per-type). The provider
 can round up internally. No caller gains access to the extra bytes.

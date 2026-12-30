@@ -71,5 +71,5 @@ ASCII の 1 バイトで表せるので，`A` と表示されます．
 ## 参照資料 {#section-4}
 
 :::sources
-[Lyren · Output](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/30-execution.md#output)
+[Lyren · Output](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/spec/30-execution.md#output)
 :::

@@ -63,7 +63,7 @@ The workflow retains each artifact for 30 days and needs only read access.
 Add one case ID or rule ID and one issue number per line to
 [issues.txt](issues.txt). Use a single space. A target can have several
 issues and an issue can cover several targets. For example, the three
-cases named in [#3114](https://github.com/ubugeeei-prod/lyren/issues/3114)
+cases named in [#3114](https://github.com/lyren-lang/lyren/issues/3114)
 include `RUN.PROG.142 #3114`. Unknown IDs and invalid numbers fail collection.
 
 The collector writes the case rows once, in manifest order. After the case

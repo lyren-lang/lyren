@@ -4,7 +4,7 @@
 
 ## 偶数だけを半分にする {#halve}
 
-[failures.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/failures.lyr) の末尾を開き，いちばん小さな操作から書き写します．まずは 6 と 3 を二進数で紙に並べて，どちらが半分にできるかを調べます．
+[failures.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/failures.lyr) の末尾を開き，いちばん小さな操作から書き写します．まずは 6 と 3 を二進数で紙に並べて，どちらが半分にできるかを調べます．
 
 ```lyren
 let env.core.(
@@ -54,7 +54,7 @@ let main :=
     println (told six)
 ```
 
-[結果の型に関する規則](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/results.md)から，どちらの `with attempt` の式も型は `result u32 string` です．`told` に渡している 2 行の横に，`twelve` と `six` の値を書き出しましょう．最初は `ok 3`，次は `err "3 is odd"` です．ここまで来れば，呼び出し側ではどちらの結果もパターンで場合分けできます．
+[結果の型に関する規則](https://github.com/lyren-lang/lyren/blob/main/lyren/elaborate/results.md)から，どちらの `with attempt` の式も型は `result u32 string` です．`told` に渡している 2 行の横に，`twelve` と `six` の値を書き出しましょう．最初は `ok 3`，次は `err "3 is odd"` です．ここまで来れば，呼び出し側ではどちらの結果もパターンで場合分けできます．
 
 試しに紙の上で，内側の `halve` だけを `with attempt` で囲んでみましょう．すると内側の式の型は `result` になりますが，外側の `halve` が受け取るのは数です．計算全体を囲むと，途中の 2 回の割り算では数をそのまま受け渡せます．
 
@@ -72,7 +72,7 @@ let told : result u32 string -> string :=
 
 ## 出力の中の 2 つの 3 を読み分ける {#output}
 
-手元のツールチェーンを準備し，リポジトリのルートで `lyr run lyren/compiler/examples/next/failures.lyr` を実行します．[実行記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt#L14-L18)の先頭は `a quarter is 3` と `3 is odd` です．同じ 3 が，最初の計算では最後に得られた答え，次の計算では先に進めなくなった原因を表しています．
+手元のツールチェーンを準備し，リポジトリのルートで `lyr run lyren/compiler/examples/next/failures.lyr` を実行します．[実行記録](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/transcript.txt#L14-L18)の先頭は `a quarter is 3` と `3 is odd` です．同じ 3 が，最初の計算では最後に得られた答え，次の計算では先に進めなくなった原因を表しています．
 
 最後の行は `value ()` です．`main` の最後の処理は文を表示することです．答えの 3 は最初の文を作るところで使ったので，最後の行に `value 3` を探しても，割り算に成功したことは確認できません．
 
@@ -84,6 +84,6 @@ let told : result u32 string -> string :=
 
 ## 練習　型の宣言を直す {#signature}
 
-[検査に通らない例](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/failures.lyr)で `main` が呼ぶのは `halve 12` です．入力は偶数です．`lyr check lyren/compiler/examples/next/reject/failures.lyr` を実行すると，この定義は検査を通るでしょうか．
+[検査に通らない例](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/reject/failures.lyr)で `main` が呼ぶのは `halve 12` です．入力は偶数です．`lyr check lyren/compiler/examples/next/reject/failures.lyr` を実行すると，この定義は検査を通るでしょうか．
 
-[N30 の診断](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt#L19-L23)は `halve` の型を指しています．ほかの入力に対して本体が実行し得る `fail "odd"` が残っているからです．戻り値の型の後ろに `/ fail string` を戻すと，関数に起こり得る失敗を表せます．失敗したときに何を表示するかは，先ほどのように呼び出し側で `with attempt` と `told` を使って決めます．
+[N30 の診断](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/transcript.txt#L19-L23)は `halve` の型を指しています．ほかの入力に対して本体が実行し得る `fail "odd"` が残っているからです．戻り値の型の後ろに `/ fail string` を戻すと，関数に起こり得る失敗を表せます．失敗したときに何を表示するかは，先ほどのように呼び出し側で `with attempt` と `told` を使って決めます．

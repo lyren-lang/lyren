@@ -113,7 +113,7 @@ the other execution tables.
 [Suite 66](../../requests/README.md) shares [scaled.txt](scaled.txt); for `x / n < k`,
 [suite 52](scaled.lyr) checks exact `fold dead` graphs and [scales.lyr](scales/scales.lyr)
 checks literals/decisions/quotients at 0, 2, 13, 14, last 3 words, `k * n`, and `k * n - 1`
-(at `k * n`, `x < k * n` -> 0, `zero` traps, `overflow` -> 1; [#3987](https://github.com/ubugeeei-prod/lyren/issues/3987)).
+(at `k * n`, `x < k * n` -> 0, `zero` traps, `overflow` -> 1; [#3987](https://github.com/lyren-lang/lyren/issues/3987)).
 
 [Suite 52](passes.lyr) runs [passes.txt](passes.txt), [bounds.txt](bounds.txt),
 [remaining.txt](remaining.txt), and [forwarding.txt](forwarding.txt) on the

@@ -64,7 +64,7 @@ at address 128 and its event at 176. All this is in the room of the frames.
 monotonic clock again, even if the program makes no clock call of its own.
 Return 0 for a deadline already reached. Otherwise pass the remaining nanoseconds
 as a relative timeout. This also works with hosts that read an absolute time as a
-delay ([#6970](https://github.com/ubugeeei-prod/lyren/issues/6970)).
+delay ([#6970](https://github.com/lyren-lang/lyren/issues/6970)).
 The answer is the error of the poll or 0. The [event
 loop](../../lyren/generate/turns.md#tasks-that-wait-for-the-host) of a program with files needs
 no more, for WASI has every file at once and no descriptor for which a task could wait.

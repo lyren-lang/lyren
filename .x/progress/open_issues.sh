@@ -6,7 +6,7 @@ set -euo pipefail
 # shellcheck disable=SC2016
 gh api graphql --paginate -f query='
   query($endCursor: String) {
-    repository(owner: "ubugeeei-prod", name: "lyren") {
+    repository(owner: "lyren-lang", name: "lyren") {
       issues(first: 100, states: OPEN, after: $endCursor) {
         totalCount
         pageInfo { hasNextPage endCursor }

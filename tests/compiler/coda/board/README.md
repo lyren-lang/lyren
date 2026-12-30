@@ -67,7 +67,7 @@ The suite reads only that word until it sees an end. It then reads the mailbox
 and the word together before stopping the emulator. A program on a board waits
 after its end.
 
-For [#5437](https://github.com/ubugeeei-prod/lyren/issues/5437), the suite waits
+For [#5437](https://github.com/lyren-lang/lyren/issues/5437), the suite waits
 in [host_poll](../../../../lyren/compiler/backends/native/poll_process.lyr) with
 no descriptors. Starting a sleep process for every check also made the eight
 lanes compete to start thousands of extra processes. The first 50 ms use steps

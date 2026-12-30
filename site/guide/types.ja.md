@@ -49,11 +49,11 @@ lyr=$(cat .work/boot-path)
 
 ## 数を選ぶ側 {#witness}
 
-[最初の組](#section-1)と，[logic.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/logic.lyr) の `below` を比べましょう．`own_double` では組を作る人が数を選び，その数について証明を添えます．条件を満たす数が一つ見つかれば組は完成します．1 を選ぶと失敗するのは，この選択が証明の内容を決めるからです．
+[最初の組](#section-1)と，[logic.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/logic.lyr) の `below` を比べましょう．`own_double` では組を作る人が数を選び，その数について証明を添えます．条件を満たす数が一つ見つかれば組は完成します．1 を選ぶと失敗するのは，この選択が証明の内容を決めるからです．
 
 `below` では呼び出す人が `n` を選びます．どの自然数を渡されても `n < n + 1` が成り立つと約束する関数です．0 なら `0 < 1`，4 なら `4 < 5` を証明することになります．この二つは具体例です．関数を定義する時点では `n` がいくつか分からないまま証明する必要があります．
 
-`2 * n = n` についても同じ約束ができるでしょうか．呼び出す人が 1 を渡すと，`2 = 1` の証明が必要になります．[検査に通らない例](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/reject/logic.lyr)がそのまま反例になります．
+`2 * n = n` についても同じ約束ができるでしょうか．呼び出す人が 1 を渡すと，`2 = 1` の証明が必要になります．[検査に通らない例](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/reject/logic.lyr)がそのまま反例になります．
 
 ## 要素が一つ足りない場所を探す {#count-cons}
 
@@ -63,13 +63,13 @@ lyr=$(cat .work/boot-path)
 
 ## 入力を決める前に長さを確かめる {#symbolic-length}
 
-[doubled の定義](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/numbers.lyr)を開きます．`xs` の長さを `m`，`ys` の長さを `n` とします．`append` は二つの長さを足すので，外側の呼び出しで得る長さは `(m + n) + (n + m)` です．文字を数えると `m` も `n` も 2 回ずつ現れ，`2 * (n + m)` と一致します．検査器は長さが未知の段階で[和と積を同じ形に整理](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/numbers.md#normal-form)できます．
+[doubled の定義](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/numbers.lyr)を開きます．`xs` の長さを `m`，`ys` の長さを `n` とします．`append` は二つの長さを足すので，外側の呼び出しで得る長さは `(m + n) + (n + m)` です．文字を数えると `m` も `n` も 2 回ずつ現れ，`2 * (n + m)` と一致します．検査器は長さが未知の段階で[和と積を同じ形に整理](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/dependent/numbers.md#normal-form)できます．
 
 誤って `2 * m + n` と書いた場合を考えます．二つ目のベクトルが空だと，どちらの式も `2 * m` になり，間違いが隠れます．[元の入力](#reduce)で `m` に 2，`n` に 1 を入れると，誤った式では 5 です．二つの連結結果にそれぞれ現れる 9 を，片方でしか数えていません．
 
 ## 実習　予約時刻を順に差し込む {#schedule-entry}
 
-開始時刻を分で表し，早い順に並んだ予約表に一件追加します．[insert.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/insert.lyr) の `le` には，ここでは「左の時刻が右の時刻以前」という意味を与えます．ファイルの定義はもっと一般的で，二つの `u32` をどんな関係で比べるかを引数に取ります．
+開始時刻を分で表し，早い順に並んだ予約表に一件追加します．[insert.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/insert.lyr) の `le` には，ここでは「左の時刻が右の時刻以前」という意味を与えます．ファイルの定義はもっと一般的で，二つの `u32` をどんな関係で比べるかを引数に取ります．
 
 受付開始を 10 分とします．20 分を表す `entry le 10` の値を作るには，数と一緒に `le 10 20` の証明を渡します．`sorted le n 10` の先頭にこの組を置くと，残りのリストの下限は 20 に変わります．`cons` の型にある `x.0` は，今置いた組から時刻を取り出す式です．次の予約を 15 にすると，受付開始には間に合っても，直前の 20 との関係を証明できません．
 
@@ -81,9 +81,9 @@ lyr=$(cat .work/boot-path)
 
 ## 診断から比較の向きを復元する {#schedule-direction}
 
-[失敗例](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/reject/insert.lyr)の 38 行目では，先頭を残す処理が逆の節に入っています．新しい時刻を `x.0`，今の先頭を `y.0.0` と読んでください．`r` に渡すには先頭が新しい時刻以前だという証明が必要ですが，`h` が示すのは新しい時刻が先頭以前だということです．
+[失敗例](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/reject/insert.lyr)の 38 行目では，先頭を残す処理が逆の節に入っています．新しい時刻を `x.0`，今の先頭を `y.0.0` と読んでください．`r` に渡すには先頭が新しい時刻以前だという証明が必要ですが，`h` が示すのは新しい時刻が先頭以前だということです．
 
-たとえば 15 を 20 の後ろに入れようとして，15 が 20 以前だと説明しても役に立ちません．[検査記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/transcript.txt#L113-L119)では元の定義が終了ステータス 0，失敗例はその `h` を指す E37 が出て終了ステータス 1 になります．二つの節の本体を入れ替えれば，それぞれ必要な向きの証明が手に入ります．
+たとえば 15 を 20 の後ろに入れようとして，15 が 20 以前だと説明しても役に立ちません．[検査記録](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/transcript.txt#L113-L119)では元の定義が終了ステータス 0，失敗例はその `h` を指す E37 が出て終了ステータス 1 になります．二つの節の本体を入れ替えれば，それぞれ必要な向きの証明が手に入ります．
 
 ## 練習　同じ時刻の予約を扱う {#schedule-ties}
 
@@ -94,7 +94,7 @@ lyr=$(cat .work/boot-path)
 ## 参照資料 {#section-4}
 
 :::sources
-[Logic](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/logic.lyr) ·
-[Numbers](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/numbers.lyr) ·
-[Dependent checker](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/README.md)
+[Logic](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/logic.lyr) ·
+[Numbers](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/numbers.lyr) ·
+[Dependent checker](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/dependent/README.md)
 :::

@@ -250,8 +250,8 @@ schedule can make a different choice.
 
 | Schedule | Required observation |
 | --- | --- |
-| [#7797](https://github.com/ubugeeei-prod/lyren/issues/7797) Cancel a receive between header and body of `"1000000002hi"`, followed by `"8"` and finish | Retry gives `"1000000002hi"`, `"8"`, then `none`. The inner digits are data |
-| [#7807](https://github.com/ubugeeei-prod/lyren/issues/7807) Cancel a send of 65,536 x bytes after 60,000 bytes but before rendezvous, then send `"after"` and finish | The waiting receiver sees just `"after"` then `none` |
+| [#7797](https://github.com/lyren-lang/lyren/issues/7797) Cancel a receive between header and body of `"1000000002hi"`, followed by `"8"` and finish | Retry gives `"1000000002hi"`, `"8"`, then `none`. The inner digits are data |
+| [#7807](https://github.com/lyren-lang/lyren/issues/7807) Cancel a send of 65,536 x bytes after 60,000 bytes but before rendezvous, then send `"after"` and finish | The waiting receiver sees just `"after"` then `none` |
 | Same send, with commitment first | The receiver owns all 65,536 bytes, followed by `"after"` then `none` |
 | Cancel a send while the queue is full and the peer idle | Cleanup returns. Finish can seal the unchanged queue immediately |
 | Cancel after a partial UTF-8 scalar or just before the final acknowledgement | No partial text. Decide by commitment, independently of the cut |

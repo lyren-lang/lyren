@@ -30,7 +30,7 @@ to ELF, use `lyr build //compiler:example --profile release`.
 [native]: backends/native/compile_entry.lyr
 [darwin]: backends/native/darwin_arm64.md
 
-No target writes LLVM IR. [One did](https://github.com/ubugeeei-prod/lyren/issues/3094)
+No target writes LLVM IR. [One did](https://github.com/lyren-lang/lyren/issues/3094)
 until December 2026, but no build needed it. [Coda](../../coda/README.md) makes the
 programs without LLVM, and LLVM IR says less about traps and memory than a module of
 Coda does.

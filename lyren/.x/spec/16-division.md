@@ -2,7 +2,7 @@
 
 [15 · Numeric profile 1](15-numeric.md) · [Contents](README.md) · [17 · Modules and library contracts](17-library.md)
 
-This resolves [#64](https://github.com/ubugeeei-prod/lyren/issues/64)
+This resolves [#64](https://github.com/lyren-lang/lyren/issues/64)
 for [S0](s0/) and the [full language](14-data.md).
 The compilation unit selects its dialect before parsing. Never infer the
 dialect from a token, operand type, file location or failed check.

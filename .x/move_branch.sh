@@ -69,7 +69,7 @@ words() {
         # The names that editors give the language, and the extension.
         s/${start}lyren(?=\.(?:lyren|vim|lua|el|tmLanguage)$end)/$keep/g;
         s/(?<=[a-z]\.|$keep\.)lyren$end/$keep/g;
-        s/((?:ubugeeei-prod\/|pack\/|start\/|\.emacs\.d\/|setfiletype ))lyren$end/$1$keep/g;
+        s/((?:ubugeeei-prod\/|lyren-lang\/|pack\/|start\/|\.emacs\.d\/|setfiletype ))lyren$end/$1$keep/g;
         s/\x27lyren\x27/\x27$keep\x27/g;
         s/((?:name|publisher|id|language|owner|source|Publisher)(?:\\")?(?:: ?|=| = )\\")lyren(?=\\")/$1$keep/g;
         s/((?:language-servers = \[|\bend ")\\")lyren(?=\\")/$1$keep/g;

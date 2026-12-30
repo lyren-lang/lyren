@@ -28,7 +28,7 @@ first, and what these designs leave out themselves. And a design is no proof tha
 | [12](../.x/spec/12-kernel.md) | Paths and transport | Design: code comes only from terms without paths. A map that computes is an ordinary call |
 | [20](../.x/spec/20-std-crosswalk.md), [46](../.x/spec/46-library-laws.md) | The library | Library code. It asks for no form of its own. Its laws are tests |
 | [40](../.x/spec/40-reflection.md) | Reflection, generated terms | Nothing at run time. They are expanded before, and a rest of `comptime` is an error of the checker |
-| [14](../.x/spec/14-data.md) | Texts | Now in part, then [below](#texts). Design: a text with holes asks for `alloc, fail oom` ([#3566](https://github.com/ubugeeei-prod/lyren/issues/3566), decided). The checker does not ask for them yet |
+| [14](../.x/spec/14-data.md) | Texts | Now in part, then [below](#texts). Design: a text with holes asks for `alloc, fail oom` ([#3566](https://github.com/lyren-lang/lyren/issues/3566), decided). The checker does not ask for them yet |
 | [15](../.x/spec/15-numeric.md) | Integers up to 64 bits | Now |
 | | Floats, wide integers, `nat` and `int` | Now for `f32`, `f64` and the `f16` of the checker, integers up to 65,535 bits, and `nat` and `int` in a program. Design for `f128`, `fma` and the fast profile: [below](#numbers) |
 | | `rational`, `decimal`, rounding | Now for `rational` in a program. Design for the others: [below](#numbers) |
@@ -43,7 +43,7 @@ first, and what these designs leave out themselves. And a design is no proof tha
 | [22](../.x/spec/22-memory.md) | Atomic access | Now for [atomic operations](../../coda/graph/atomics.md). A cell lies where a `cell` does |
 | [23](../.x/spec/23-provenance.md) | Pointers into the own memory | Design: an address with the bounds of its origin, compared as the chapter says |
 | | Pointers of C | Design: [by copies](hosts.md#3-pointers-of-the-program-and-of-c), so not without a copy |
-| | Devices | Open: [#3537](https://github.com/ubugeeei-prod/lyren/issues/3537), then [one form each](hosts.md#devices) |
+| | Devices | Open: [#3537](https://github.com/lyren-lang/lyren/issues/3537), then [one form each](hosts.md#devices) |
 | [24](../.x/spec/24-layout.md) | Sizes, niches, explicit layouts | Now for [layout](programs.md#layout). Design for [observable native addresses](hosts.md#2-addresses-in-memory) |
 | [25](../.x/spec/25-placement.md) | Providers, construction in place | Now for [provider scopes](providers.md), boxes and vecs. Design for [other providers](programs.md#other-providers), which the checker cannot state yet: an arena is its only one |
 | [26](../.x/spec/26-destruction.md) | Destructors, partial moves, every exit | Now for drops, also of [cycles](programs.md#drops-without-recursion), and failure unwind, and for the [destructor](programs.md#destructors) of a type that `new` makes, inside of any owner. Design for a destructor in the cycle of a type and for the effects other than `log` |
@@ -78,10 +78,10 @@ waits for code, not for an answer.
 | Exports with a signature, native libraries with a memory | A tool that reads the first. The object files for C refuse a memory | Coda, [proposed](../../coda/.x/spec/host.md#32-exports-with-a-signature) |
 | Bound of the stack on a board | The lowerer does not ask for it | Coda |
 | Two libraries linked into one memory | Data that can move, and a convention | Coda, gap 3. Until then each has its own memory, and they meet at exports |
-| A recursion without a bound, memory for work behind `k`, a place of run-time size | The inferred [`fail stack_full`](../.x/spec/31-cost.md#depth-and-effects) | Lyren, the checker. Decided in [#3575](https://github.com/ubugeeei-prod/lyren/issues/3575) |
-| Recursive `async` functions, `spawn` in a helper | A check of the states that are kept. It accepts a function that awaits itself today | Lyren, the checker. Decided in [#3582](https://github.com/ubugeeei-prod/lyren/issues/3582) |
-| Texts with holes | `alloc, fail oom` in the row | Lyren, the checker. Decided in [#3566](https://github.com/ubugeeei-prod/lyren/issues/3566) |
-| A second owner of a `nat` | The check of its bounds. It accepts `\| x -> (x, x)` on any `nat` today | Lyren, the checker. Decided in [#3597](https://github.com/ubugeeei-prod/lyren/issues/3597) |
+| A recursion without a bound, memory for work behind `k`, a place of run-time size | The inferred [`fail stack_full`](../.x/spec/31-cost.md#depth-and-effects) | Lyren, the checker. Decided in [#3575](https://github.com/lyren-lang/lyren/issues/3575) |
+| Recursive `async` functions, `spawn` in a helper | A check of the states that are kept. It accepts a function that awaits itself today | Lyren, the checker. Decided in [#3582](https://github.com/lyren-lang/lyren/issues/3582) |
+| Texts with holes | `alloc, fail oom` in the row | Lyren, the checker. Decided in [#3566](https://github.com/lyren-lang/lyren/issues/3566) |
+| A second owner of a `nat` | The check of its bounds. It accepts `\| x -> (x, x)` on any `nat` today | Lyren, the checker. Decided in [#3597](https://github.com/lyren-lang/lyren/issues/3597) |
 | `dyn` | The type and its packages. A use is rejected | Lyren, the checker |
 | `ref_cell` | The type and its guards | Lyren, the checker |
 | `mem.reserve`, pinned places | The operation and the type of its block | Lyren, the checker |
@@ -89,7 +89,7 @@ waits for code, not for an answer.
 | Rounding with a mode that the source names | Operations other than `T.round`, which is nearest with ties to even | Lyren, the checker |
 | Conversions of `f16` | A conversion from or to `float 16` | Lyren, the checker |
 | Bounds that a source states, chapter 31 | A contract on a subject | Lyren, the checker |
-| A header in front of a block, with a provider of the program | A place for that state outside of the request, which [may not grow](../.x/spec/25-placement.md#what-the-provider-observes) | The lowering. Decided in [#3598](https://github.com/ubugeeei-prod/lyren/issues/3598) |
+| A header in front of a block, with a provider of the program | A place for that state outside of the request, which [may not grow](../.x/spec/25-placement.md#what-the-provider-observes) | The lowering. Decided in [#3598](https://github.com/lyren-lang/lyren/issues/3598) |
 
 These are refused by the designs themselves:
 
@@ -129,7 +129,7 @@ alone.
 A use of a `nat` that reads borrows the digits, and the last use takes them. A second
 owner, as for both parts of `(x, x)`, needs checked bounds that give each copy a fixed
 inline form, see [chapter 15](../.x/spec/15-numeric.md#ownership-of-digits), decided in
-[#3597](https://github.com/ubugeeei-prod/lyren/issues/3597). Without them the value
+[#3597](https://github.com/lyren-lang/lyren/issues/3597). Without them the value
 moves. So the lowering counts no owners of digits and asks for no block to copy them.
 
 | Type or operation | Lowering |

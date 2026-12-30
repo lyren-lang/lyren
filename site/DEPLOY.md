@@ -1,8 +1,9 @@
 # Publish lyren.cc with Workers Builds
 
-The GitHub App already connects main to Workers Builds. The settings below
-describe a proposed replacement for the existing commands. The offline
-suite does not change the dashboard, the Worker or DNS.
+After the repository transfer, verify that the GitHub App connects Workers
+Builds to main in `lyren-lang/lyren`. The settings below describe a proposed
+replacement for the existing commands. The offline suite does not change
+the dashboard, the Worker or DNS.
 
 ## Configuration
 
@@ -15,7 +16,7 @@ Wrangler. Its own custom build hook would run again during deployment.
 
 | Workers Builds setting | Proposed value |
 | --- | --- |
-| GitHub | `ubugeeei-prod/lyren` |
+| GitHub | `lyren-lang/lyren` |
 | Worker | `lyren-cc` |
 | Production branch | `main` |
 | Preview builds | Off |

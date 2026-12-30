@@ -100,6 +100,7 @@ for (const [root, label] of [['', 'Core Team'], ['ja/', 'コアチーム']]) {
 }
 
 const team = ['ubugeeei', 'mizchi', 'wogikaze', 't3tra-dev']
+const repository = 'https://github.com/lyren-lang/lyren'
 const contributors = ['ryoppippi', 'kazupon', 'wattanx', 'naokihaba', 'takymt', 'tanahiro2010']
 const handles = { 't3tra-dev': 't3tra_x', wattanx: 'pontaxx', takymt: 'tarte_engineer' }
 const photo = 'https://pbs.twimg.com/profile_images/2507664307/viccruw2m1zb0xkkisil_400x400.jpeg'
@@ -152,12 +153,14 @@ for (const ja of [false, true]) {
         const body = details.split('</details>')[0]
         assert.ok(body.includes(`<summary aria-label="${work} · ${name}">${work}</summary>`))
         assert.match(body, /<p>[^<]+<\/p>\s*<ul class="work">/)
-        assert.ok(body.includes(`/commits/main/?author=${name}"`))
+        assert.ok(body.includes(`href="${repository}/commits/main/?author=${name}"`))
         assert.ok(body.match(/\/lyren\/commit\/[a-f0-9]{12}"/g).length >= 4)
       }
     }
     assert.equal(html.match(/href="https:\/\/github.com\/sponsors\//g).length, 9)
-    assert.equal(html.match(/\/lyren\/commit\/[a-f0-9]{12}"/g).length, 59)
+    const commits = [...html.matchAll(/href="([^"]+\/lyren\/commit\/[a-f0-9]{12})"/g)]
+    assert.equal(commits.length, 59)
+    for (const [, url] of commits) assert.ok(url.startsWith(repository + '/commit/'))
   })
 }
 

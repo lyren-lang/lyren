@@ -88,7 +88,7 @@ Playground で開く
 
 ## コンマの欠落を検出する位置 {#frame-end}
 
-[フレームの解析例](https://github.com/ubugeeei-prod/lyren/blob/main/site/guide/examples/std/frames.lyr)では，長さを表す十進数，コロン，本文，コンマの順に読みます．`2:AZ,` の先頭を位置 0 とすると，本文は位置 2 から始まり，コンマは位置 4 に来ます．`payload_at` で数える残り 3 バイトは，本文 2 バイトと区切り 1 バイトにぴったりです．`AZ` を出力し，位置 5 から処理を続けます．
+[フレームの解析例](https://github.com/lyren-lang/lyren/blob/main/site/guide/examples/std/frames.lyr)では，長さを表す十進数，コロン，本文，コンマの順に読みます．`2:AZ,` の先頭を位置 0 とすると，本文は位置 2 から始まり，コンマは位置 4 に来ます．`payload_at` で数える残り 3 バイトは，本文 2 バイトと区切り 1 バイトにぴったりです．`AZ` を出力し，位置 5 から処理を続けます．
 
 コンマを消すと残りは 2 バイトです．本文の先頭の位置 2 で `frame past the input` と報告されます．今度はコンマを `!` に置き換えます．残りが 3 バイトあるので位置 4 を調べることができ，そこで `no comma` と報告されます．報告された位置の違いから，どちらの検査が先かを読み取れます．
 
@@ -133,6 +133,6 @@ Playground で開く
 ## 参照資料 {#section-4}
 
 :::sources
-[Lyren · Indexing](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/30-execution.md#indexing) ·
-[Frame parser](https://github.com/ubugeeei-prod/lyren/blob/main/site/guide/examples/std/frames.lyr)
+[Lyren · Indexing](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/spec/30-execution.md#indexing) ·
+[Frame parser](https://github.com/lyren-lang/lyren/blob/main/site/guide/examples/std/frames.lyr)
 :::

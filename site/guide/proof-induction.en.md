@@ -92,6 +92,6 @@ let squares : ∀ (n : nat) -> odds n = n * n :=
 ## Sources {#sources}
 
 :::sources
-[induction.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/site/guide/examples/proofs/induction.lyr) ·
-[Numbers in the checker](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/numbers.md)
+[induction.lyr](https://github.com/lyren-lang/lyren/blob/main/site/guide/examples/proofs/induction.lyr) ·
+[Numbers in the checker](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/dependent/numbers.md)
 :::

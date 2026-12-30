@@ -2,7 +2,7 @@
 
 [09 · Elaboration, computation and proof](09-types.md) · [Contents](README.md) · [11 · Universe schemas and conversion](11-levels.md)
 
-**Accepted direction for the next dialect.** Resolves definition and free-name choices in [#223](https://github.com/ubugeeei-prod/lyren/issues/223) and [#66](https://github.com/ubugeeei-prod/lyren/issues/66). The [dependent checker](../../compiler/dependent/) inserts [one-letter levels and type parameters in unnamed arrows](../../compiler/dependent/implicits.md#levels-without-a-binder); the [next checker](../../elaborate/) implements more of this contract (see [cases](../tests/README.md); no edition number or release date is implied).
+**Accepted direction for the next dialect.** Resolves definition and free-name choices in [#223](https://github.com/lyren-lang/lyren/issues/223) and [#66](https://github.com/lyren-lang/lyren/issues/66). The [dependent checker](../../compiler/dependent/) inserts [one-letter levels and type parameters in unnamed arrows](../../compiler/dependent/implicits.md#levels-without-a-binder); the [next checker](../../elaborate/) implements more of this contract (see [cases](../tests/README.md); no edition number or release date is implied).
 
 ## Binding and identity
 
@@ -263,4 +263,4 @@ For direct forwarding (`let apply := | f x -> f x`), infer a shared usage parame
 
 ## Acceptance and trust
 
-Rederive explicit types pre-erasure (implicits, branch evidence, levels), verify usage/effects/loans pre-lowering, preserve calls/effect order/cleanup through specialization, and ensure check, build, preview, and hover agree. Current checker shares conversion/substitution with its rechecker; independent kernel ([#12](https://github.com/ubugeeei-prod/lyren/issues/12)), metatheory proofs (substitution, preservation, conversion soundness, erasure simulation, resource safety), and cubical/resource-transport rules ([#68](https://github.com/ubugeeei-prod/lyren/issues/68)) remain open — reject unsupported cases until checkable.
+Rederive explicit types pre-erasure (implicits, branch evidence, levels), verify usage/effects/loans pre-lowering, preserve calls/effect order/cleanup through specialization, and ensure check, build, preview, and hover agree. Current checker shares conversion/substitution with its rechecker; independent kernel ([#12](https://github.com/lyren-lang/lyren/issues/12)), metatheory proofs (substitution, preservation, conversion soundness, erasure simulation, resource safety), and cubical/resource-transport rules ([#68](https://github.com/lyren-lang/lyren/issues/68)) remain open — reject unsupported cases until checkable.

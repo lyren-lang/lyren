@@ -67,7 +67,7 @@ Follow the first call. The view refers to the letters in the book. The log messa
 
 Suppose you bind `let label := title novel` using the file's version, call `shred novel`, then print `label`. The call to `title` has finished. Why does moving the book still fail?
 
-Draw a line from the creation of `label` to its last read. The view [keeps the loan](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/loans.md#what-keeps-a-loan) across that whole interval. Moving the book in the middle would leave the final read without its owner. Print the label first. Once its last read is over, you can move the book even if the name is still in scope.
+Draw a line from the creation of `label` to its last read. The view [keeps the loan](https://github.com/lyren-lang/lyren/blob/main/lyren/elaborate/loans.md#what-keeps-a-loan) across that whole interval. Moving the book in the middle would leave the final read without its owner. Print the label first. Once its last read is over, you can move the book even if the name is still in scope.
 
 ## Double the page count with one book {#double-pages}
 
@@ -79,7 +79,7 @@ If the book must stay on the shelf, use a reader of type `ref book -> u32` with 
 
 ## Swap two boxes and record each turn {#turn-boxes}
 
-Imagine a device with one boxed number on each side and a counter that advances with every swap. In [MEM.OWN.203](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/tests/ownership/owners/refilled_parts.lyr#L51-L96), the record `pair` holds two values of type `box u32` and a number `n`. Write down the left number, the right number and the counter, in that order. Start with `(1, 2, 3)`.
+Imagine a device with one boxed number on each side and a counter that advances with every swap. In [MEM.OWN.203](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/tests/ownership/owners/refilled_parts.lyr#L51-L96), the record `pair` holds two values of type `box u32` and a number `n`. Write down the left number, the right number and the counter, in that order. Start with `(1, 2, 3)`.
 
 One assignment of `p := turn p` gives `(2, 1, 4)`, two give `(1, 2, 5)` and three give `(2, 1, 6)`. Finally `eat` multiplies the left number by 100 and the right by 10, then adds the counter. That gives the expected 216. While each field fits in one digit, the hundreds digit tells you whether the sides have switched.
 
@@ -93,7 +93,7 @@ Count the initial two boxes and six more from three turns. That makes eight. Spl
 
 ## Follow an assignment that fails halfway through {#replacement-failure}
 
-[MEM.OWN.204](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/tests/ownership/owners/refilled_parts.lyr#L99-L143) wraps `p := bad p` in `with attempt`. The function `bad` takes the old record and fails with code 2. Execution skips the following `u32 1`, so `r` holds `err 2`. By the time the caller sees the failure, `bad` has already destroyed the old record and its two boxes.
+[MEM.OWN.204](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/tests/ownership/owners/refilled_parts.lyr#L99-L143) wraps `p := bad p` in `with attempt`. The function `bad` takes the old record and fails with code 2. Execution skips the following `u32 1`, so `r` holds `err 2`. By the time the caller sees the failure, `bad` has already destroyed the old record and its two boxes.
 
 Write a record representing `(4, 5, 6)` into the vacant place. Destroying the old boxes during this assignment would destroy them twice. After `eat` takes the new record, the program returns `(err 2, 456)`. The drop sequence lists `bad` three times and `eat` three times.
 
@@ -101,13 +101,13 @@ Write a record representing `(4, 5, 6)` into the vacant place. Destroying the ol
 
 Omit the entire failing step and overwrite the initial record directly. Which changes will you see in the answer from `eat`, the total number of boxes destroyed and the function responsible for the first group?
 
-In [MEM.OWN.205](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/tests/ownership/owners/refilled_parts.lyr#L146-L183), the answer is still 456 and the total is still four boxes. This time `p` holds the old value right up to the overwrite. The function doing the assignment, `main`, destroys that group. Only the first three entries in `drops` change from `bad` to `main`.
+In [MEM.OWN.205](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/tests/ownership/owners/refilled_parts.lyr#L146-L183), the answer is still 456 and the total is still four boxes. This time `p` holds the old value right up to the overwrite. The function doing the assignment, `main`, destroys that group. Only the first three entries in `drops` change from `bad` to `main`.
 
 ## Sources {#section-4}
 
 :::sources
-[owners.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/owners.lyr) ·
-[N30](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/owners.lyr) ·
-[Transcript](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt) ·
-[Full dialect](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/build/next.md)
+[owners.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/owners.lyr) ·
+[N30](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/reject/owners.lyr) ·
+[Transcript](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/transcript.txt) ·
+[Full dialect](https://github.com/lyren-lang/lyren/blob/main/lyren/build/next.md)
 :::

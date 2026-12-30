@@ -6,7 +6,7 @@ This program shows a web page with two buttons and counts votes for tea and coff
 A click sends a form to the program. The program counts the vote and answers with the new page.
 :::
 
-[Open the project](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/frontend)
+[Open the project](https://github.com/lyren-lang/lyren/tree/main/lyren/examples/frontend)
 
 ```lyren
 // A poll as a web page. view says what stands on it, and change what a click does.
@@ -78,7 +78,7 @@ Two buttons appear, each with a bar and a count. Click one, and the page shows t
 
 ## Test it without a browser {#script}
 
-`view` and `change` do not need a browser, so a test can call them too. With this `main` in place of the first one, a script clicks the buttons. [script.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/examples/frontend/script.lyr) is that program:
+`view` and `change` do not need a browser, so a test can call them too. With this `main` in place of the first one, a script clicks the buttons. [script.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/examples/frontend/script.lyr) is that program:
 
 ```lyren
 let env.std.(html, io.(print))
@@ -148,5 +148,5 @@ The type `() / html message` says that a page can send a `message` and nothing e
 | Defenses | Refuses clicks that another site sends and requests for a foreign host name |
 
 :::sources
-[env.std.html](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/html.md) · [The attacks that it is tested with](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/html/attacks.lyr) · [An HTTP server](/learn/ex-server/)
+[env.std.html](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/html.md) · [The attacks that it is tested with](https://github.com/lyren-lang/lyren/blob/main/tests/next/html/attacks.lyr) · [An HTTP server](/learn/ex-server/)
 :::

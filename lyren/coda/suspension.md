@@ -122,7 +122,7 @@ with `tail`, so a loop with an `await` in it runs in one frame.
 | How large is it? | The number, and the largest set over all points. Two places share bytes if no point has both alive, with the loans and drops that wait for them |
 | A child that is awaited | Lies in the state by value, in the bytes of its point. The same holds for a call of a function with `async` in its row |
 | A child in tail position | Replaces the state if nothing is left to drop, and if no loan, link, provider or registration leads into it |
-| A state that would hold itself | Has no finite size and is refused. [#3582](https://github.com/ubugeeei-prod/lyren/issues/3582) decided that the checker refuses it. It accepts such a function today |
+| A state that would hold itself | Has no finite size and is refused. [#3582](https://github.com/lyren-lang/lyren/issues/3582) decided that the checker refuses it. It accepts such a function today |
 | A future from one of several places | The type does not say which. It is a tag and the columns or bytes of the largest, like a [function](programs.md#6-instances) |
 | Making a future | Evaluates and stores the captures, and the number 0. No code of the body runs |
 | Which handlers and provider answer | Those around the `await`, not those where the future was made. The first poll gets their links and stores them in the state. A task gets those around its scope |
@@ -430,7 +430,7 @@ scope. A failure of e or of a task ends the scope.
 
 A `fork` stands in the text of its scope and runs at most once for each entry of it. So
 each one has a fixed place in the state of the scope, and the scope needs no request. A
-`fork` elsewhere is refused. [#3582](https://github.com/ubugeeei-prod/lyren/issues/3582) decided that a helper may
+`fork` elsewhere is refused. [#3582](https://github.com/lyren-lang/lyren/issues/3582) decided that a helper may
 spawn into the scope of its caller once the checker accounts for the storage. This
 design does not cover that yet. What `fork` gives is the
 address of that place. `job.await` waits for its report and moves the value out. If the
@@ -487,7 +487,7 @@ by `fork` and `execve`, and its end is seen at a pipe, as in the generator.
 **Files.** io_uring could take a request for a file, and its rings can lie in flat memory, as
 the [older backend](../compiler/backends/native/ring_process.lyr) has them. But the kernel
 writes there after the call has returned, which the reach `"args"` rules out.
-The reach `!memory` allows it since [#3599](https://github.com/ubugeeei-prod/lyren/issues/3599) was decided. Until the lowering uses it:
+The reach `!memory` allows it since [#3599](https://github.com/lyren-lang/lyren/issues/3599) was decided. Until the lowering uses it:
 
 - A path is opened so that the opening does not wait (`O_NONBLOCK`), and `fstat` says what
   it is.
@@ -577,7 +577,7 @@ these on x86-64 Linux, so its suites say what to expect. A name in "State" is a 
 | --- | --- | --- | --- |
 | 7 | [Links](links.md), `with (alloc r)`, `LOST` | The [requests](../.x/tests/effects/handlers/requests.lyr) agree with the evaluator. A function that puts a handler around itself has one instance | Done. Refused: `chosen_handler`, `owning_handler` |
 | 8 | [`LATER`](links.md#work-behind-k) | A recursion that asks at each level gives the value of the evaluator, and each record goes back, also after a failure | Done. Refused: `links_vec_later` |
-| 9 | [States](#states-on-one-worker), `await` | A loop with an `await` runs 10 million times in one frame. A drop at each point gives back every block | Done. A state that holds itself is refused (`task_recursion`, [#3582](https://github.com/ubugeeei-prod/lyren/issues/3582)) |
+| 9 | [States](#states-on-one-worker), `await` | A loop with an `await` runs 10 million times in one frame. A drop at each point gives back every block | Done. A state that holds itself is refused (`task_recursion`, [#3582](https://github.com/lyren-lang/lyren/issues/3582)) |
 | 10 | `join`, `race`, scopes on one worker, cancellation at `give_turn` | The timelines of [chapter 29](../.x/tests/concurrency.jsonl) without the host. A loser that was not started writes nothing | Done. Refused: overlapping submissions at one site (`scope_repeated_spawn`), `task_hidden` |
 | 10b | Time limits, repetition, history and [replays](#replays) | The rest of those timelines. A run gives the same list as its replay | Done, the first three as [programs](../../tests/compiler/coda/next/time_programs.txt) in the language. |
 | 11 | Requests of the host: the clock, sockets, files and [programs](#waits-for-a-program) | A task turns beside a connection that waits. A late success is given back | Done on Linux x86-64. macOS has the clock only ([`net_on_macos`](../../tests/compiler/coda/next/net_refusals.txt), [`reads_and_runs_macos`](../../tests/compiler/coda/next/read_macos_refusals.txt)). The lookup of a name (`find_host`) is refused with `unsupported expression` |
@@ -587,8 +587,8 @@ these on x86-64 Linux, so its suites say what to expect. A name in "State" is a 
 
 | Subject | State |
 | --- | --- |
-| Recursive `async` functions, `spawn` in a helper | Decided in [#3582](https://github.com/ubugeeei-prod/lyren/issues/3582): a state that holds itself by value is refused, and a helper may spawn into the scope of its caller once the storage is accounted for. The checker does neither yet |
-| Memory for `LATER` | Decided in [#3575](https://github.com/ubugeeei-prod/lyren/issues/3575): `fail stack_full` in the row, before the request is made. Until a checker infers it, the program ends with status 3 |
+| Recursive `async` functions, `spawn` in a helper | Decided in [#3582](https://github.com/lyren-lang/lyren/issues/3582): a state that holds itself by value is refused, and a helper may spawn into the scope of its caller once the storage is accounted for. The checker does neither yet |
+| Memory for `LATER` | Decided in [#3575](https://github.com/lyren-lang/lyren/issues/3575): `fail stack_full` in the row, before the request is made. Until a checker infers it, the program ends with status 3 |
 | Owned errors of a cancelled child | The generator handles errors that do not fit [in the header](#states-on-one-worker) and programs with more than 29 distinct cleanup owner types |
 | Sockets, programs and files with `async` on macOS; names that need a lookup | Not built in `next_coda`. The sockets have the generator |
 | Size of a state | A state with many children by value can be large, and moving it before the first poll copies it. No measurement yet |

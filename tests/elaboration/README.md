@@ -101,7 +101,7 @@ Replacing `read msg` with `read (project msg)` lets the checker accept 015,
 checker examines the evidence independently of these ordinary checks.
 
 INF.VIEW.001 to 030 are all required for publication. See
-[#3294](https://github.com/ubugeeei-prod/lyren/issues/3294).
+[#3294](https://github.com/lyren-lang/lyren/issues/3294).
 
 ## Higher-rank parameters
 

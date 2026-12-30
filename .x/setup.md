@@ -18,7 +18,7 @@ and its standard library on Apple silicon and Linux x86-64. On a Mac, native bui
 need the Command Line Tools of Xcode. From any directory:
 
 ```sh
-lyren=tarball+https://github.com/ubugeeei-prod/lyren/archive/refs/heads/main.tar.gz
+lyren=tarball+https://github.com/lyren-lang/lyren/archive/refs/heads/main.tar.gz
 nix run "$lyren" -- --help
 nix shell "$lyren" -c lyr new hello
 cd hello
@@ -40,12 +40,12 @@ Replace `COMMIT` in the following `flake.nix` with all 64 hexadecimal digits of
 the commit ID. The first field of this command's output gives the tip of `main`.
 
 ```sh
-git ls-remote https://github.com/ubugeeei-prod/lyren.git refs/heads/main
+git ls-remote https://github.com/lyren-lang/lyren.git refs/heads/main
 ```
 
 ```nix
 {
-  inputs.lyren.url = "tarball+https://github.com/ubugeeei-prod/lyren/archive/COMMIT.tar.gz";
+  inputs.lyren.url = "tarball+https://github.com/lyren-lang/lyren/archive/COMMIT.tar.gz";
 
   outputs = { lyren, ... }: {
     packages.aarch64-darwin.default = lyren.packages.aarch64-darwin.lyren;
@@ -96,7 +96,7 @@ examples below. Run this command to get the hash of the unpacked source.
 
 ```sh
 nix-prefetch-url --unpack \
-  https://github.com/ubugeeei-prod/lyren/archive/COMMIT.tar.gz
+  https://github.com/lyren-lang/lyren/archive/COMMIT.tar.gz
 ```
 
 Save the following as `lyren.nix` in your project. Replace `HASH` with the hash
@@ -107,7 +107,7 @@ printed by the command. When you change the commit, fetch the new hash too.
 
 let
   source = builtins.fetchTarball {
-    url = "https://github.com/ubugeeei-prod/lyren/archive/COMMIT.tar.gz";
+    url = "https://github.com/lyren-lang/lyren/archive/COMMIT.tar.gz";
     sha256 = "HASH";
   };
 in

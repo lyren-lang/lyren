@@ -182,7 +182,7 @@ operations_skip case without an emission.
 for words in a caller's region, for push.lyr and split.lyr. Nothing in it
 allocates, and no vec grows. It was the module `storage` of the S0 package
 `//std/collections` until
-[#4409](https://github.com/ubugeeei-prod/lyren/issues/4409). Programs of the
+[#4409](https://github.com/lyren-lang/lyren/issues/4409). Programs of the
 language take [env.std.vec](../../../std/next/vec.md) and
 [env.std.slice](../../../std/next/slice.md) instead.
 
@@ -222,7 +222,7 @@ yet.
 
 The [text contract](../../spec/14-data.md#text-operations) and
 [Unicode algorithms](../../spec/49-unicode.md) settle the target of
-[#4869](https://github.com/ubugeeei-prod/lyren/issues/4869).
+[#4869](https://github.com/lyren-lang/lyren/issues/4869).
 Each row below names the next observation to enable. Work on offset
 width and on traversal can proceed independently. Keep the executable
 stage cases until their replacements observe the same behavior.
@@ -259,7 +259,7 @@ Update the [text](../../../../tests/next/text/blanks.lyr),
 [size](../../../../tests/next/text/sizes.lyr) and
 [place](../../../../tests/next/text/place/) transcripts at that transition.
 The [callback controls](unicode/line_callbacks.lyr) also require direct
-`lyr exec --native` runs for [#7765](https://github.com/ubugeeei-prod/lyren/issues/7765).
+`lyr exec --native` runs for [#7765](https://github.com/lyren-lang/lyren/issues/7765).
 The corpus and CLI have different native entry points.
 
 For an independent finite model, match the longest separator from the

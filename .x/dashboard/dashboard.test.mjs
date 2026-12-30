@@ -357,7 +357,7 @@ test('Issues lead to the exact cases, rules and work areas', async t => {
   await page.getByRole('searchbox').fill('#3114')
   const row = page.getByRole('row').filter({hasText: '#3114'})
   assert.equal(await row.locator('a.external').first().getAttribute('href'),
-    'https://github.com/ubugeeei-prod/lyren/issues/3114')
+    'https://github.com/lyren-lang/lyren/issues/3114')
   await row.locator('a[href^="#cases?"]').first().click()
   await page.locator('tbody code').filter({hasText:'RUN.PROG.142'}).waitFor()
   await page.getByRole('navigation').getByText('Rules').click()

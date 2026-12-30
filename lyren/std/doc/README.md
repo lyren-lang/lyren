@@ -159,6 +159,6 @@ The output is `L` followed by a newline.
 :::
 
 :::sources
-[S0](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md)
+[S0](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/spec/s0/README.md)
 :::
 ~~~

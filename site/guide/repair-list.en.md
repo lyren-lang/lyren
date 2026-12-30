@@ -51,5 +51,5 @@ Use `1 + count rest`. Each nonempty list adds 1 to the count of the rest. The le
 ## Sources {#sources}
 
 :::sources
-[Lyren · Output](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/30-execution.md#output)
+[Lyren · Output](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/spec/30-execution.md#output)
 :::

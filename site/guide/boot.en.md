@@ -20,7 +20,7 @@ The bootstrap starts from the compiler image and a native translator. It builds 
 
 ## Check which dialect the driver chose {#dialect}
 
-Start beside `frames.lyr` to see how `check` chooses a dialect for the example. The [package configuration](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/.config.lyr) declares `full`. The examples under `reject/` inherit that setting too. Moving a copy into an S0 package can change the diagnosis even when every byte of the file stays the same.
+Start beside `frames.lyr` to see how `check` chooses a dialect for the example. The [package configuration](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/.config.lyr) declares `full`. The examples under `reject/` inherit that setting too. Moving a copy into an S0 package can change the diagnosis even when every byte of the file stays the same.
 
 If a copy fails, repeat the check with `--dialect full` immediately after `check`, before the filename. If it now passes, look for the nearest configuration that specifies a dialect. An explicit option wins over that setting. With several files in one command, start the search at the last file.
 
@@ -65,9 +65,9 @@ The compiler is pre-alpha. Use the checkout’s own examples and driver together
 
 ## Account for every line {#transcript}
 
-Compare the [example](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/frames.lyr) with its [recorded run](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt#L44-L53). The first `println` receives `the frame has 300 bytes` because the first view includes both header bytes. The second receives `the packet is too short` because its view ends after one byte. Both calls use the same array. Typing extra input cannot change either message.
+Compare the [example](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/frames.lyr) with its [recorded run](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/transcript.txt#L44-L53). The first `println` receives `the frame has 300 bytes` because the first view includes both header bytes. The second receives `the packet is too short` because its view ends after one byte. Both calls use the same array. Typing extra input cannot change either message.
 
-The line `value ()` reports the unit result. There is no third `println`. The transcript puts `[0]` after that line to record the exit status. Leave it out when comparing output. Likewise, `Built` or `Reused` comes from the [build command](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/build/next.md#native-programs). Run `.work/next/frames` separately to capture just the program's output.
+The line `value ()` reports the unit result. There is no third `println`. The transcript puts `[0]` after that line to record the exit status. Leave it out when comparing output. Likewise, `Built` or `Reused` comes from the [build command](https://github.com/lyren-lang/lyren/blob/main/lyren/build/next.md#native-programs). Run `.work/next/frames` separately to capture just the program's output.
 
 ## Locate a failing stage {#diagnose}
 
@@ -81,23 +81,23 @@ Continue to [Borrowed slices](/learn/native/). A one-character change to the gua
 
 Use the [weaker guard](/learn/native/#section-2) as a control. Checking `reject/frames.lyr` should give N30 at `xs[1]` and status 1. Its `main` simply returns zero. The driver checks the definition of `length` even though this entry never calls it. A successful run of the original binary tells you nothing about that rejected definition.
 
-Now compare [two evaluator reports](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/transcript.txt#L84-L94). For `wide.lyr`, N35 and status 2 mean the evaluator lacks support for the expression. For `budget.lyr`, N36 and status 3 mean it ran out of steps. In the latter case a smaller input can help you investigate. Reducing the number of steps cannot teach the evaluator a missing operation.
+Now compare [two evaluator reports](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L84-L94). For `wide.lyr`, N35 and status 2 mean the evaluator lacks support for the expression. For `budget.lyr`, N36 and status 3 mean it ran out of steps. In the latter case a smaller input can help you investigate. Reducing the number of steps cannot teach the evaluator a missing operation.
 
 ## Assemble a program from two files {#scale-unit}
 
-Use the driver you built to see whether a second file can use a small arithmetic library. At the end of [scale.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/scale.lyr), the declaration `let env.module := env.demo.scale` names the module. Back at the top, `{pub}` marks `double` as a name other files can use.
+Use the driver you built to see whether a second file can use a small arithmetic library. At the end of [scale.lyr](https://github.com/lyren-lang/lyren/blob/main/tests/next/scale.lyr), the declaration `let env.module := env.demo.scale` names the module. Back at the top, `{pub}` marks `double` as a name other files can use.
 
-Split the first line of [uses.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/uses.lyr) into the module path `env.demo.scale` and the selection `(double)`. Match each part to its declaration. Then check that 21 in the call fits the argument type `u32` of `double`. You can now predict how far checking will get if you change just one of those three details.
+Split the first line of [uses.lyr](https://github.com/lyren-lang/lyren/blob/main/tests/next/uses.lyr) into the module path `env.demo.scale` and the selection `(double)`. Match each part to its declaration. Then check that 21 in the call fits the argument type `u32` of `double`. You can now predict how far checking will get if you change just one of those three details.
 
 ## Tell two programs with the same result apart {#scale-control}
 
-Using [the driver from earlier](#section-2), run `"$lyr" run tests/next/scale.lyr tests/next/uses.lyr` from the repository root. The first line says `twice` because `main` logs it. Then `double` adds 21 to 21, giving `value 42` on the next line. The [transcript](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/transcript.txt#L136-L149) omits the shared `tests/next/` prefix from the filenames.
+Using [the driver from earlier](#section-2), run `"$lyr" run tests/next/scale.lyr tests/next/uses.lyr` from the repository root. The first line says `twice` because `main` logs it. Then `double` adds 21 to 21, giving `value 42` on the next line. The [transcript](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L136-L149) omits the shared `tests/next/` prefix from the filenames.
 
 Now substitute `steps.lyr` and `climb.lyr` from the same directory, in that order. Adding one to 40 twice also gives `value 42`. This time there is no `twice`. Keep the first line in any test that needs to distinguish these programs. The file `steps.lyr` omits the module declaration and takes the name `env.steps` from its filename.
 
 ## Remove one piece of import information at a time {#scale-import}
 
-First leave out the library with `"$lyr" run tests/next/uses.lyr`. The [entry at line 175](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/transcript.txt#L175-L180) records N31 and status 2. Even though `scale.lyr` sits in the same directory, the driver cannot locate it from `env.demo.scale`. Naming the file explicitly lets the driver use its closing declaration without moving the file.
+First leave out the library with `"$lyr" run tests/next/uses.lyr`. The [entry at line 175](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L175-L180) records N31 and status 2. Even though `scale.lyr` sits in the same directory, the driver cannot locate it from `env.demo.scale`. Naming the file explicitly lets the driver use its closing declaration without moving the file.
 
 Next try `"$lyr" check tests/next/stray.lyr tests/next/scale.lyr`. This time the driver finds the module, but it exports no `triple`. Expect N30 at line 1, column 21 and status 1. Compare the requested name with the public declarations before looking for another file.
 
@@ -105,7 +105,7 @@ Next try `"$lyr" check tests/next/stray.lyr tests/next/scale.lyr`. This time the
 
 The command `"$lyr" check tests/next/scale.lyr tests/next/misuse.lyr` also gives N30. Would adding a public name to the library help?
 
-The [diagnostic](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/transcript.txt#L160-L164) points to `true` at line 4, column 18 of `misuse.lyr`. By now the checker knows the type of `double`. It needs a `u32` and received a `bool`. Replace the argument in the caller with 21 and the calculation will give 42. This file has no log statement, so running that version will produce no `twice`.
+The [diagnostic](https://github.com/lyren-lang/lyren/blob/main/tests/next/transcript.txt#L160-L164) points to `true` at line 4, column 18 of `misuse.lyr`. By now the checker knows the type of `double`. It needs a `u32` and received a `bool`. Replace the argument in the caller with 21 and the calculation will give 42. This file has no log statement, so running that version will produce no `twice`.
 
 ## Build time and storage on Blacksmith {#blacksmith}
 
@@ -117,12 +117,12 @@ With no source changes, the resulting driver ran `lyr build` again in about 21 m
 
 ## The first compiler {#seeds}
 
-On Linux x86-64 this revision starts with a 183,714-byte compiler image and a 70,696-byte translator, plus the source and the host tools described above. The bootstrap needs no other language compiler. Read the [rebuild procedure](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/bootstrap/c0/core/README.md) to see how the new compiler reproduces its original image byte for byte.
+On Linux x86-64 this revision starts with a 183,714-byte compiler image and a 70,696-byte translator, plus the source and the host tools described above. The bootstrap needs no other language compiler. Read the [rebuild procedure](https://github.com/lyren-lang/lyren/blob/main/lyren/bootstrap/c0/core/README.md) to see how the new compiler reproduces its original image byte for byte.
 
 ## Sources {#section-4}
 
 :::sources
-[Setup](https://github.com/ubugeeei-prod/lyren/blob/main/.x/setup.md) ·
-[Dialect selection](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/build/next.md#dialects) ·
-[Examples](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/README.md)
+[Setup](https://github.com/lyren-lang/lyren/blob/main/.x/setup.md) ·
+[Dialect selection](https://github.com/lyren-lang/lyren/blob/main/lyren/build/next.md#dialects) ·
+[Examples](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/README.md)
 :::

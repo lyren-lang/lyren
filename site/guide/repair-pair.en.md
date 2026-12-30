@@ -42,5 +42,5 @@ Use `w`. The widths are 3, 8 and 6, so the program prints `P`. Both positions ha
 ## Sources {#sources}
 
 :::sources
-[Lyren · Output](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/30-execution.md#output)
+[Lyren · Output](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/spec/30-execution.md#output)
 :::

@@ -198,6 +198,6 @@ Both dimensions use ordinary path points (65) with their own ends (66).
 The kernel's [mutations](../../../tests/compiler/evidence/mutations.md)
 reverse the paths in the constructor and in the method independently.
 For each new record, change every field in the generator of damaged
-evidence for [#12](https://github.com/ubugeeei-prod/lyren/issues/12) in
+evidence for [#12](https://github.com/lyren-lang/lyren/issues/12) in
 the same pull request. Each premise should have a mutation that prints
 K once that premise is removed.

@@ -2,8 +2,8 @@
 
 [Base execution](semantics.md) · [Pending scenarios](../tests/extensions.md)
 
-[Flat memory and calls](https://github.com/ubugeeei-prod/lyren/issues/3092)
-and [numeric, worker and stack profiles](https://github.com/ubugeeei-prod/lyren/issues/3093)
+[Flat memory and calls](https://github.com/lyren-lang/lyren/issues/3092)
+and [numeric, worker and stack profiles](https://github.com/lyren-lang/lyren/issues/3093)
 extend the base additively. These are requirements for each reader.
 Base modules keep their grammar and observations. Infer required support
 from the complete graph before execution. Reject unknown fields and
@@ -180,7 +180,7 @@ The [atomic forms](../../graph/atomics.md) and fences work on flat memory
 except for minimum and maximum, which remain planned. See
 [threads](../../graph/threads.md) for interpreter and target support.
 Handles remain checked `i32` values. The current tools refuse volatile
-access. These decisions continue [#3537](https://github.com/ubugeeei-prod/lyren/issues/3537).
+access. These decisions continue [#3537](https://github.com/lyren-lang/lyren/issues/3537).
 
 ## M2
 

@@ -236,7 +236,7 @@ The evaluator and the direct Coda compiler both give 21 for these examples when
 also select the generator with `--memory 256`. It reports N38
 `unsupported expression` at `swapped m.combine`. The expression lowering sends a
 function-valued result to [`function_at`](arrows.lyr), which marks it unsupported when
-it cannot match the result to a stored arrow. [#232](https://github.com/ubugeeei-prod/lyren/issues/232)
+it cannot match the result to a stored arrow. [#232](https://github.com/lyren-lang/lyren/issues/232)
 tracks the broader work on higher-order and escaping applications.
 
 A function that captures another place which contains a function stays unsupported on

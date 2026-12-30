@@ -1,6 +1,6 @@
 # Dependent conversion
 
-[These inputs](conversion.lyr) for [#6847](https://github.com/ubugeeei-prod/lyren/issues/6847)
+[These inputs](conversion.lyr) for [#6847](https://github.com/lyren-lang/lyren/issues/6847)
 separate three kinds of work. The [nested pair](../../tests/compiler/evidence/usages.md#nested-pair-types)
 has 128 fields of type a between a and z. The negative case changes only
 the last type from a to t. Each level of the path body uses the same value

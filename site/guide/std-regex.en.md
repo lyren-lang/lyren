@@ -218,7 +218,7 @@ let told : str -> string / alloc, fail oom, state, diverge :=
 | `(x)`, `(?:x)` | A group, and one that does not count |
 | `^`, `$`, `\b` | The start and the end of the text, the edge of a word |
 
-The [reference](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/regex/README.md#what-an-expression-can-say) has all forms. A search reads each byte at most twice, whatever the expression is.
+The [reference](https://github.com/lyren-lang/lyren/blob/main/lyren/std/regex/README.md#what-an-expression-can-say) has all forms. A search reads each byte at most twice, whatever the expression is.
 
 ## Functions for regular expressions {#functions}
 
@@ -237,8 +237,8 @@ The [reference](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/regex
 | `regex.replace` | `str -> str -> mut regex -> mut builder -> () / alloc, fail oom, state, diverge` | Writes the text with something else in place of each match |
 | `regex.escape` | `str -> mut builder -> () / alloc, fail oom, state, diverge` | Writes the expression that matches this text alone |
 
-A program that imports `env.std.regex` and also `env.std.text` or `env.std.encoding.json` is too long for the compiler [at the moment](https://github.com/ubugeeei-prod/lyren/issues/3129).
+A program that imports `env.std.regex` and also `env.std.text` or `env.std.encoding.json` is too long for the compiler [at the moment](https://github.com/lyren-lang/lyren/issues/3129).
 
 :::sources
-[env.std.regex](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/regex/README.md) · [env.std.text.builder](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/builder.md)
+[env.std.regex](https://github.com/lyren-lang/lyren/blob/main/lyren/std/regex/README.md) · [env.std.text.builder](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/builder.md)
 :::

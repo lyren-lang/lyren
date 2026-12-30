@@ -6,7 +6,7 @@
 クリックするとフォームがプログラムに届きます．プログラムは票を数え，新しいページを返します．
 :::
 
-[プロジェクトを開く](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/frontend)
+[プロジェクトを開く](https://github.com/lyren-lang/lyren/tree/main/lyren/examples/frontend)
 
 ```lyren
 // A poll as a web page. view says what stands on it, and change what a click does.
@@ -78,7 +78,7 @@ http://127.0.0.1:8080/
 
 ## ブラウザを使わないテスト {#script}
 
-`view` と `change` にはブラウザが要らないので，テストからも呼び出せます．`main` を次のものに替えると，スクリプトがボタンをクリックします．そのプログラムが [script.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/examples/frontend/script.lyr) です．
+`view` と `change` にはブラウザが要らないので，テストからも呼び出せます．`main` を次のものに替えると，スクリプトがボタンをクリックします．そのプログラムが [script.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/examples/frontend/script.lyr) です．
 
 ```lyren
 let env.std.(html, io.(print))
@@ -148,5 +148,5 @@ no button has this name
 | 防御 | 別のサイトが送るクリックを拒み，自分のものでないホスト名には答えない |
 
 :::sources
-[env.std.html](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/html.md) · [攻撃を想定したテスト](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/html/attacks.lyr) · [Web サーバー](/ja/learn/ex-server/)
+[env.std.html](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/html.md) · [攻撃を想定したテスト](https://github.com/lyren-lang/lyren/blob/main/tests/next/html/attacks.lyr) · [Web サーバー](/ja/learn/ex-server/)
 :::

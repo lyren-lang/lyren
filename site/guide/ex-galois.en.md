@@ -7,7 +7,7 @@ An automorphism preserves multiplication. Write √6 as a product before choosin
 :::
 
 The separate S0 project computes fixed fields for every subgroup.
-[Open the project](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/galois)
+[Open the project](https://github.com/lyren-lang/lyren/tree/main/lyren/examples/galois)
 
 ```lyren
 let env.core.(
@@ -183,5 +183,5 @@ Both ++ and -- fix √6. Their common fixed field is ℚ(√6), with basis 1 and
 :::
 
 :::sources
-[Lyren · Arithmetic](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/14-data.md#arithmetic)
+[Lyren · Arithmetic](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/spec/14-data.md#arithmetic)
 :::

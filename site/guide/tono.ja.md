@@ -4,7 +4,7 @@ Tono は，証明を出力するソルバです．ここでは，添字 `i + 1` 
 
 ## 配列の読み取りで示すこと {#index}
 
-[Lyren の証明器の例](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/prove/README.md)にある 4 バイトの配列から始めます．この関数は位置 `i` の一つ先のバイトを返します．
+[Lyren の証明器の例](https://github.com/lyren-lang/lyren/blob/main/lyren/prove/README.md)にある 4 バイトの配列から始めます．この関数は位置 `i` の一つ先のバイトを返します．
 
 ```lyren
 let env.core.(array.(array), num.(u8, u32))
@@ -22,7 +22,7 @@ let after : u32 -> u8 :=
 
 ## 一つ先の添字から今の添字を推論する {#weaken}
 
-同じ分岐で `xs[i]` も読むとしましょう．先ほど示した不等式を前提にして，長さ 4 を任意の長さ `n` に置き換えます．これが[ソルバのテスト](https://github.com/ubugeeei-prod/lyren/blob/main/tests/elaboration/solver.jsonl)にある `weaken` です．
+同じ分岐で `xs[i]` も読むとしましょう．先ほど示した不等式を前提にして，長さ 4 を任意の長さ `n` に置き換えます．これが[ソルバのテスト](https://github.com/lyren-lang/lyren/blob/main/tests/elaboration/solver.jsonl)にある `weaken` です．
 
 ```text
 nat
@@ -37,7 +37,7 @@ Tono はこの推論を証明書に記録します．最初のノードで前提
 
 ## セッションを手で読み解く {#session}
 
-[単体で Tono を呼ぶ例](https://github.com/ubugeeei-prod/lyren/blob/main/tono/README.md#calling-tono-from-a-checker)の命令を 1 行ずつ並べました．ここでは読みやすいように数を文字で表しています．実際に[セッションの読み取り処理](https://github.com/ubugeeei-prod/lyren/blob/main/tono/session.lyr)に渡すのはバイナリです．
+[単体で Tono を呼ぶ例](https://github.com/lyren-lang/lyren/blob/main/tono/README.md#calling-tono-from-a-checker)の命令を 1 行ずつ並べました．ここでは読みやすいように数を文字で表しています．実際に[セッションの読み取り処理](https://github.com/lyren-lang/lyren/blob/main/tono/session.lyr)に渡すのはバイナリです．
 
 ```text
 1 1 1
@@ -63,7 +63,7 @@ Tono はこの推論を証明書に記録します．最初のノードで前提
 
 反例の候補を受け取ったら，必ず両方の式を確かめます．たとえば `i = 1` と `n = 1` でも目標は成り立ちませんが，前提まで崩れるので反例には使えません．
 
-冒頭の例でも `i` の型は `u32` です．[証明器の算術規則](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/prove/README.md#machine-numbers-and-exact-ones)では，和を自然数の和として扱う前に，結果が型の範囲に収まると示す必要があります．ここでは `i < 3` から和が最大でも 3 だとわかります．収まると示せない場合でも，結果の型が定める範囲は使えます．
+冒頭の例でも `i` の型は `u32` です．[証明器の算術規則](https://github.com/lyren-lang/lyren/blob/main/lyren/prove/README.md#machine-numbers-and-exact-ones)では，和を自然数の和として扱う前に，結果が型の範囲に収まると示す必要があります．ここでは `i < 3` から和が最大でも 3 だとわかります．収まると示せない場合でも，結果の型が定める範囲は使えます．
 
 ## 手元で月の日数を引く {#try}
 
@@ -75,13 +75,13 @@ lyr=$(cat .work/boot-path)
 "$lyr" check lyren/compiler/examples/next/reject/arrays.lyr
 ```
 
-[最初のプログラム](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/arrays.lyr)は 28 を出力し，戻り値も 28 になります．2 か所の配列参照のうち，一方は 9 と 7 のビットごとの論理積を取って 1 を得ます．もう一方は `m < 12` を確かめてから添字 1 を使います．どちらも 2 月の日数を読みます．
+[最初のプログラム](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/arrays.lyr)は 28 を出力し，戻り値も 28 になります．2 か所の配列参照のうち，一方は 9 と 7 のビットごとの論理積を取って 1 を得ます．もう一方は `m < 12` を確かめてから添字 1 を使います．どちらも 2 月の日数を読みます．
 
-次のコマンドは[実行記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt)のとおり，`days[m]` で N30 を報告し，終了ステータス 1 で終わります．[拒否される関数](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/arrays.lyr)を呼ぶ箇所では 1 を渡していますが，引数の型は 12 も許します．ガードを戻して範囲外の場合も処理すれば，どの呼び出しでも安全に読めます．
+次のコマンドは[実行記録](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/transcript.txt)のとおり，`days[m]` で N30 を報告し，終了ステータス 1 で終わります．[拒否される関数](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/reject/arrays.lyr)を呼ぶ箇所では 1 を渡していますが，引数の型は 12 も許します．ガードを戻して範囲外の場合も処理すれば，どの呼び出しでも安全に読めます．
 
 ## 未解決の目標とテストの失敗を見分ける {#budget}
 
-[クライアントの報告](https://github.com/ubugeeei-prod/lyren/blob/main/tests/solver/report.txt)から次の行を見比べます．
+[クライアントの報告](https://github.com/lyren-lang/lyren/blob/main/tests/solver/report.txt)から次の行を見比べます．
 
 ```text
 weaken checked 2 pass

@@ -5,7 +5,7 @@
 The printer shares [runtime_marks.lyr](../generate/runtime_marks.lyr) with the
 observer. Both consume validated text. Joining the UTF-8 scanner and pattern
 search here exhausted the wide C0 instruction table after
-[#8228](https://github.com/ubugeeei-prod/lyren/pull/8228), since C0 counts unused
+[#8228](https://github.com/lyren-lang/lyren/pull/8228), since C0 counts unused
 functions too. The line `--used` in [coda.files](coda.files),
 [lower.files](lower.files) and [finish.files](finish.files) leaves them out of each
 unit now, see [Room for next_coda](README.md#room-for-next_coda).

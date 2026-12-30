@@ -84,7 +84,7 @@ let main :=
     println "${name long.pitch} for ${long.beats} beats"
 ```
 
-`(..short, beats := 4)` takes every part of `short` and replaces one. These pieces are the file [sounds.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/sounds.lyr). `lyr run lyren/compiler/examples/next/sounds.lyr` prints this:
+`(..short, beats := 4)` takes every part of `short` and replaces one. These pieces are the file [sounds.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/sounds.lyr). `lyr run lyren/compiler/examples/next/sounds.lyr` prints this:
 
 ```text
 so
@@ -164,7 +164,7 @@ let opening : ref tune -> option note :=
 
 ## Play it {#play}
 
-[tune.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/tune.lyr) has all of these and a function `score` that writes a tune down.
+[tune.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/tune.lyr) has all of these and a function `score` that writes a tune down.
 
 ```lyren
 let env.core.(io.(println), option.(none, some))
@@ -195,7 +195,7 @@ The upper voice takes 1 + 1 + 2 beats and the lower one takes 4, so the whole tu
 
 A refrain is played twice. Add `| twice tune` to `tune` and change nothing else. What will the checker say about `length`?
 
-[The smaller file](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/tune.lyr) shows it:
+[The smaller file](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/reject/tune.lyr) shows it:
 
 ```text
 reject/tune.lyr:15:3  error[N30] Some values match nothing here, such as twice _. Add | twice _ -> and its result

@@ -106,7 +106,7 @@ For the bootstrap compiler, go directly to the [S0 revision 7 contract](s0/).
 4. Check the [decision queue](39-open.md). Within the full draft use specific revisions and recorded rules over earlier illustrative examples. Where requirements conflict, keep both examples, document the conflict and settle it explicitly before treating one as normative. A recommendation, performance target or open algorithm is not a stable promise.
 5. For a change, update the English chapter, affected rule and evidence together. Retain prior observations for supported editions. Run [the checks](../../../.x/checks.md). Record unsupported cases rather than inferring success from the absence of a diagnostic.
 
-The [core](core.lyr) and [contract](contracts.lyr) fragments express part of the specification in Lyren. Independent checking and full positive and negative coverage are ongoing [work](https://github.com/ubugeeei-prod/lyren/issues/22).
+The [core](core.lyr) and [contract](contracts.lyr) fragments express part of the specification in Lyren. Independent checking and full positive and negative coverage are ongoing [work](https://github.com/lyren-lang/lyren/issues/22).
 
 ## Source coverage
 

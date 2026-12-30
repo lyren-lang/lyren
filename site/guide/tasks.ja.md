@@ -4,7 +4,7 @@
 
 ## 仕事の内容から読む {#work}
 
-`full` dialect の [tasks.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/tasks.lyr) を開きます．上半分を隠して，最後の宣言から読んでみましょう．
+`full` dialect の [tasks.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/tasks.lyr) を開きます．上半分を隠して，最後の宣言から読んでみましょう．
 
 ```lyren full
 let env.core.(
@@ -40,19 +40,19 @@ let main :=
 
 ## メッセージの順番を確かめる {#trace}
 
-このリビジョンのドライバを使い，リポジトリのルートで `lyr run --interpret lyren/compiler/examples/next/tasks.lyr` を実行します．出力の三行を[実行記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt) と比べてください．`left works`，`right works`，`value 25` の順で，終了コードは 0 です．
+このリビジョンのドライバを使い，リポジトリのルートで `lyr run --interpret lyren/compiler/examples/next/tasks.lyr` を実行します．出力の三行を[実行記録](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/transcript.txt) と比べてください．`left works`，`right works`，`value 25` の順で，終了コードは 0 です．
 
-複製を作り，和を `right.await + left.await` に変えてみましょう．[参照評価器](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/interpret/ownership.md) では，タスクを登録した後も本体の処理が進みます．待機中のタスクに対して結果を求めると，同じスコープで待機しているタスクが登録順に動きます．今回は途中で休止する仕事がありません．右の結果を先に求めても，最初のログは左です．この記録だけでは並列実行による速度の差は分かりません．
+複製を作り，和を `right.await + left.await` に変えてみましょう．[参照評価器](https://github.com/lyren-lang/lyren/blob/main/lyren/interpret/ownership.md) では，タスクを登録した後も本体の処理が進みます．待機中のタスクに対して結果を求めると，同じスコープで待機しているタスクが登録順に動きます．今回は途中で休止する仕事がありません．右の結果を先に求めても，最初のログは左です．この記録だけでは並列実行による速度の差は分かりません．
 
 ## 演習　二つの結果を見分ける {#order}
 
-足し算では左右を取り違えても同じ答えになります．[scope_value](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/tests/evaluation/units/tasks.lyr) で，9 を返すタスクと 4 を返すタスクを探してください．二つ目の結果を先に `least` に入れます．`first.await - least` はいくつでしょうか．
+足し算では左右を取り違えても同じ答えになります．[scope_value](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/tests/evaluation/units/tasks.lyr) で，9 を返すタスクと 4 を返すタスクを探してください．二つ目の結果を先に `least` に入れます．`first.await - least` はいくつでしょうか．
 
 答えは 5 です．先に 4 を受け取っても，次に待つ一つ目のタスクからは 9 が得られます．続いて同じファイルの `scope_order` を追います．名前を使って待つのは二つ目だけです．記録は `body`，`a`，`b`，`end` の順です．一つ目のタスクを指す名前を残さなくても，その仕事は実行されます．
 
 ## スコープを出てしまうタスクを直す {#escape}
 
-`lyr check lyren/compiler/examples/next/reject/tasks.lyr` を実行します．[拒否される例](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/tasks.lyr) では，スコープのブロックがどこで終わるかに注目してください．
+`lyr check lyren/compiler/examples/next/reject/tasks.lyr` を実行します．[拒否される例](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/reject/tasks.lyr) では，スコープのブロックがどこで終わるかに注目してください．
 
 ```lyren
 let env.core.(num.(u32), task.(future, scope, spawn))
@@ -68,6 +68,6 @@ let main :=
 
 ## 演習　タスクの失敗を受け止める {#failure}
 
-[failed_task](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/tests/evaluation/units/tasks.lyr) では，一つ目が 1 を返し，二つ目が `err 9` を伝え，三つ目がハンドルを持っています．本体が待つのは一つ目だけです．外側の `attempt` の結果と，三つ目の仕事が始まるかを予想しましょう．
+[failed_task](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/tests/evaluation/units/tasks.lyr) では，一つ目が 1 を返し，二つ目が `err 9` を伝え，三つ目がハンドルを持っています．本体が待つのは一つ目だけです．外側の `attempt` の結果と，三つ目の仕事が始まるかを予想しましょう．
 
-評価器は二つ目の失敗でスコープを終了します．待機中の三つ目は開始せず，取り込んでいたハンドルを破棄します．外側の結果は `err 9` です．[検査規則](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/rules.md) ではタスクの失敗はスコープの効果に含まれます．スコープ内で `await` の式だけを `with attempt` で囲んでも，この失敗は捕捉できません．個別の仕事の結果として失敗を受け取りたい場合は，その仕事の `future` の中に `with attempt` を置きます．
+評価器は二つ目の失敗でスコープを終了します．待機中の三つ目は開始せず，取り込んでいたハンドルを破棄します．外側の結果は `err 9` です．[検査規則](https://github.com/lyren-lang/lyren/blob/main/lyren/elaborate/rules.md) ではタスクの失敗はスコープの効果に含まれます．スコープ内で `await` の式だけを `with attempt` で囲んでも，この失敗は捕捉できません．個別の仕事の結果として失敗を受け取りたい場合は，その仕事の `future` の中に `with attempt` を置きます．

@@ -59,7 +59,7 @@ What if the first message shows 620 for a rate of 5? Work backwards. The extra 4
 
 ## Find the boundary that needs a rate {#missing-rate}
 
-The [rejected program](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/effects.lyr) already wraps its call in `with taxed 10`. Why does N30 point to the signature of `total`?
+The [rejected program](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/reject/effects.lyr) already wraps its call in `with taxed 10`. Why does N30 point to the signature of `total`?
 
 Read from the request outwards. The multiplication needs a number, so `rate ()` must run before the multiplication finishes. Nothing inside `total` answers it. A caller reading `u32 -> u32` would have no warning that it needed a handler. Restore `/ rate` there. Only after crossing the [handler](#section-2) can the caller leave that request out of its own row.
 
@@ -67,11 +67,11 @@ Read from the request outwards. The multiplication needs a number, so `rate ()` 
 
 Price two items at 200 each. Put the whole sum under `taxed 10` and wrap just the second `total 200` in `with taxed 19`. Which of the two handlers sees the second request?
 
-The [nearest matching handler](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/tests/effects/handlers/requests.lyr) answers. The first item costs 220. The inner handler supplies 19 for the second, so 238 enters the sum and the bill is 458. The outer handler receives no further request for that item. Remove the inner handler and the two separate requests both get 10, giving 440. One entry in the effect row can cover several requests.
+The [nearest matching handler](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/tests/effects/handlers/requests.lyr) answers. The first item costs 220. The inner handler supplies 19 for the second, so 238 enters the sum and the bill is 458. The outer handler receives no further request for that item. Remove the inner handler and the two separate requests both get 10, giving 440. One entry in the effect row can cover several requests.
 
 ## Count an interrupted import as an attempt {#count-attempts}
 
-An importer uses the number of attempts to decide whether to retry a row. If it stops on the first row, the caller needs both the failure and a record of that first attempt. Open [the ordered case in EFF.HANDLE.016](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/tests/effects/handlers/requests.lyr#L91-L130). Which function gives the caller enough information, `main` or `other`?
+An importer uses the number of attempts to decide whether to retry a row. If it stops on the first row, the caller needs both the failure and a record of that first attempt. Open [the ordered case in EFF.HANDLE.016](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/tests/effects/handlers/requests.lyr#L91-L130). Which function gives the caller enough information, `main` or `other`?
 
 Both call `work`. It reads the current count with `get ()`, adds one, sends the new count to `put` and always interrupts the job with `stop ()`. Its effect row lists all three operations. The handler `keep` handles the two counter operations and `caught` handles the interruption.
 
@@ -103,7 +103,7 @@ Replace `?` with `3` and run again. Both reports now give 30 units for four rows
 
 ## Read a long effect row {#named-rows}
 
-The [HTTP server](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/http/app.lyr) can refuse a request or run out of memory. Only the first failure becomes an HTTP error reply. In this smaller example, input 0 reports a missing note with code 4. Input 1 deliberately raises a memory failure. Which failure leaves the handler in `respond`?
+The [HTTP server](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/http/app.lyr) can refuse a request or run out of memory. Only the first failure becomes an HTTP error reply. In this smaller example, input 0 reports a missing note with code 4. Input 1 deliberately raises a memory failure. Which failure leaves the handler in `respond`?
 
 ```lyren
 let env.core.(
@@ -145,13 +145,13 @@ Try two edits separately. Remove only `fail oom` from `reply`. The diagnostic na
 Calling respond can raise oom. Handle it here or include fail oom in the result row
 ```
 
-Restore that entry. Now import `log` from `env.core.effect` and add it to `note_store`. Leave every function body alone. Why does the checker point at `reply` again? The signature of `read` now permits logging. The handler in `respond` still handles only `fail u8`, so the new effect reaches the public boundary. Compare [the four cases](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/tests/effects/rows/named.lyr) in EFF.ROW.832–835.
+Restore that entry. Now import `log` from `env.core.effect` and add it to `note_store`. Leave every function body alone. Why does the checker point at `reply` again? The signature of `read` now permits logging. The handler in `respond` still handles only `fail u8`, so the new effect reaches the public boundary. Compare [the four cases](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/tests/effects/rows/named.lyr) in EFF.ROW.832–835.
 
 ## Sources {#section-4}
 
 :::sources
-[effects.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/effects.lyr) ·
-[N30](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/effects.lyr) ·
-[Transcript](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt) ·
-[Handlers](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/handlers.md)
+[effects.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/effects.lyr) ·
+[N30](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/reject/effects.lyr) ·
+[Transcript](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/transcript.txt) ·
+[Handlers](https://github.com/lyren-lang/lyren/blob/main/lyren/elaborate/handlers.md)
 :::

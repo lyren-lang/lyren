@@ -7,7 +7,7 @@ Status: proposed, step F0, and step F3 for threads. The graph package reads
 [`data`](../../graph/data.md) and [`imports`](../../graph/imports.md), also with `choose`
 and [owned memory](../../graph/owned.md#imports), and [threads](../../graph/threads.md).
 No tool has an export with a signature of C or the two services for the environment
-([#5418](https://github.com/ubugeeei-prod/lyren/issues/5418)). The instructions stand in
+([#5418](https://github.com/lyren-lang/lyren/issues/5418)). The instructions stand in
 the [table for flat memory](instructions.md#5-flat-memory-and-other-actions).
 
 With this page a Lyren program can keep all of its data in flat memory and still talk to

@@ -191,7 +191,7 @@ move a pointer. So for most of them the right column names the rule that has to 
 | A sum of lengths wraps before it is tested. 47 advisories | #48006, #72624, #122760, RUSTSEC-2021-0003, RUSTSEC-2026-0007 | An access of a wrong index stops the program. So a wrap gives a wrong answer and no access outside |
 | The length that an iterator promises is wrong | #48006, #82282, #135103, #167048, RUSTSEC-2021-0048 | No function trusts a promised length |
 | A name or an argument is taken for a part of a command | CVE-2024-24576, CVE-2024-43402 | A program starts with `execve`, so no shell reads the words, and a NUL inside one is an error. `host.tool` gave a name to `env` that could be an option, which is mended |
-| A tree is removed along a link that another program puts there | CVE-2022-21658 | Open: [3007](https://github.com/ubugeeei-prod/lyren/issues/3007) |
+| A tree is removed along a link that another program puts there | CVE-2022-21658 | Open: [3007](https://github.com/lyren-lang/lyren/issues/3007) |
 | The size of a repeated text wraps | CVE-2018-1000810 | `text.repeat` adds one text after the other and computes no size |
 | Text that reorders itself hides what the source does | CVE-2021-42574 | The lexer refuses the characters everywhere, and a text writes them with an escape: `code/reorders_comment`, `reorders_doc_comment`, `reorders_text`, `reorders_raw_text`, `reorders_lines`, `reorders_hole`, `reorders_name`, `reorders_label`, `reorders_code`, `kernel/reorders_comment` |
 | A safe function trusts an address that it was given. 14 advisories | RUSTSEC-2021-0152 | `ptr.read` has the effect `unsafe`, and only `with unsafe` ends it |
@@ -211,9 +211,9 @@ move a pointer. So for most of them the right column names the rule that has to 
 
 | Hole | Issue |
 | --- | --- |
-| Tasks share a cell through an option, a pair, an array, a future or a callback | [2923](https://github.com/ubugeeei-prod/lyren/issues/2923) |
-| Tasks share a cell for which an unknown constructor stands | [2964](https://github.com/ubugeeei-prod/lyren/issues/2964) |
-| A declared divisor changes after its test | [2932](https://github.com/ubugeeei-prod/lyren/issues/2932) |
-| A function that lends a value stays in a cell after that value is gone | [2976](https://github.com/ubugeeei-prod/lyren/issues/2976) |
-| A callback gives a loan of another region than its type says | [2992](https://github.com/ubugeeei-prod/lyren/issues/2992), [3000](https://github.com/ubugeeei-prod/lyren/issues/3000) |
-| A function lends another argument than its type says | [2934](https://github.com/ubugeeei-prod/lyren/issues/2934) |
+| Tasks share a cell through an option, a pair, an array, a future or a callback | [2923](https://github.com/lyren-lang/lyren/issues/2923) |
+| Tasks share a cell for which an unknown constructor stands | [2964](https://github.com/lyren-lang/lyren/issues/2964) |
+| A declared divisor changes after its test | [2932](https://github.com/lyren-lang/lyren/issues/2932) |
+| A function that lends a value stays in a cell after that value is gone | [2976](https://github.com/lyren-lang/lyren/issues/2976) |
+| A callback gives a loan of another region than its type says | [2992](https://github.com/lyren-lang/lyren/issues/2992), [3000](https://github.com/lyren-lang/lyren/issues/3000) |
+| A function lends another argument than its type says | [2934](https://github.com/lyren-lang/lyren/issues/2934) |

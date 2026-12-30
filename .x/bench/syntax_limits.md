@@ -3,7 +3,7 @@
 The [generator](syntax_limits.lyr) exercises the
 [parser limits](../../lyren/syntax/README.md#limits-and-cost) and
 [pattern clauses](../../lyren/elaborate/arms.lyr) together. In
-[issue 4949](https://github.com/ubugeeei-prod/lyren/issues/4949), the
+[issue 4949](https://github.com/lyren-lang/lyren/issues/4949), the
 node limit includes the nodes that the checker adds. The ordinary parser
 must also be able to write that many nodes to the image.
 

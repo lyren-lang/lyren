@@ -71,7 +71,7 @@ value (some 252, some (player (name "Ada", score 90)))
   partial application in `reversed`: `swapped m.combine` reads a function from an input
   record and stores the resulting closure in the returned record. It runs in the
   evaluator; see [the generator's stored-function limits](../../generate/stored.md#not-yet)
-  and [#232](https://github.com/ubugeeei-prod/lyren/issues/232).
+  and [#232](https://github.com/lyren-lang/lyren/issues/232).
 
 [answers.lyr](../../../tests/next/algebra/answers.lyr) gathers lists with each of them,
 and Python's `sum`, `prod`, `all`, `any`, `min` and `max` give the same lines. Four

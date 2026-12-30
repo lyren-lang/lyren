@@ -4,7 +4,7 @@
 
 ## モジュールを外側から読む {#module}
 
-Coda は，コンパイラが検証器やインタプリタ，コード生成器に渡せる中間表現（IR）です．モジュールを手で書くこともできます．次の例は [Wire v2 のテキスト形式](https://github.com/ubugeeei-prod/lyren/blob/main/coda/.x/spec/wire-v2-text.md)で書いた [sum.coda](https://github.com/ubugeeei-prod/lyren/blob/main/coda/examples/sum.coda) の全文です．
+Coda は，コンパイラが検証器やインタプリタ，コード生成器に渡せる中間表現（IR）です．モジュールを手で書くこともできます．次の例は [Wire v2 のテキスト形式](https://github.com/lyren-lang/lyren/blob/main/coda/.x/spec/wire-v2-text.md)で書いた [sum.coda](https://github.com/lyren-lang/lyren/blob/main/coda/examples/sum.coda) の全文です．
 
 ```text
 coda 2 {
@@ -48,7 +48,7 @@ coda 2 {
 
 ## ループを検証して実行する {#run}
 
-Linux x86-64 または Apple シリコン搭載の Mac で，[Coda の導入手順](https://github.com/ubugeeei-prod/lyren/blob/main/coda/README.md#try-it)に従って `coda_asm`，`verify`，`evaluate` をビルドします．リポジトリのルートで同じ Bash セッションを使い，ツールのディレクトリを変数 `P` に設定したまま進めます．
+Linux x86-64 または Apple シリコン搭載の Mac で，[Coda の導入手順](https://github.com/lyren-lang/lyren/blob/main/coda/README.md#try-it)に従って `coda_asm`，`verify`，`evaluate` をビルドします．リポジトリのルートで同じ Bash セッションを使い，ツールのディレクトリを変数 `P` に設定したまま進めます．
 
 アセンブラはテキストを検査し，Wire v2 のバイナリモジュール（`.cw`）を書き出します．失敗したら，出力先のファイルにある診断を読み，テキストを直してからやり直します．
 
@@ -62,7 +62,7 @@ D=$(mktemp -d .work/coda.XXXXXXXX)
 
 検証に成功すると `verify` は何も表示しません．`evaluate` は最初の行から燃料の上限，公開関数名，引数を読み，続いてバイナリモジュールを読みます．1 回目の結果は `return 15`，2 回目は `inconclusive fuel` です．
 
-命令とブロックの終端をそれぞれ 1 ステップと数え，1 ステップごとに[燃料](https://github.com/ubugeeei-prod/lyren/blob/main/coda/.x/spec/semantics.md#fuel)を 1 消費します．入口のジャンプで 1 ステップです．ループ 1 周につき分岐，加算 2 回，戻るジャンプで 4 ステップかかります．リテラルはジャンプや加算の引数なので，それ自体では燃料を消費しません．5 周した後の分岐とリターンを含めると `1 + 5 × 4 + 2 = 23` です．22 ステップ目で合計はすでに 15 ですが，まだ値を返せません．
+命令とブロックの終端をそれぞれ 1 ステップと数え，1 ステップごとに[燃料](https://github.com/lyren-lang/lyren/blob/main/coda/.x/spec/semantics.md#fuel)を 1 消費します．入口のジャンプで 1 ステップです．ループ 1 周につき分岐，加算 2 回，戻るジャンプで 4 ステップかかります．リテラルはジャンプや加算の引数なので，それ自体では燃料を消費しません．5 周した後の分岐とリターンを含めると `1 + 5 × 4 + 2 = 23` です．22 ステップ目で合計はすでに 15 ですが，まだ値を返せません．
 
 ## 参照できない値を見つける {#visibility}
 
@@ -75,11 +75,11 @@ sed 's/← %2/← %3/' coda/examples/sum.coda | "$P/coda_asm"
 
 元のモジュールの実行結果は `return 0` です．経路は `^0 → ^1 → ^2` なので，`^3` で `%3` を計算する機会がありません．テキストの中でこの 2 つのブロックの順序を入れ替えても，この経路では加算を通りません．`^1` の入力を経由すれば，どの経路でも合計を参照できます．
 
-書き換えたテキストを読むと，[アセンブラ](https://github.com/ubugeeei-prod/lyren/blob/main/coda/graph/asm.md#answers)は最初に見つけた問題を `T8@147` と表示し，終了ステータス 1 で止まります．ファイルの先頭を 0 として数えたバイト位置 147 で，リターンが定義前の `%3` を参照しています．
+書き換えたテキストを読むと，[アセンブラ](https://github.com/lyren-lang/lyren/blob/main/coda/graph/asm.md#answers)は最初に見つけた問題を `T8@147` と表示し，終了ステータス 1 で止まります．ファイルの先頭を 0 として数えたバイト位置 147 で，リターンが定義前の `%3` を参照しています．
 
 ## 課題　2 つの入力を入れ替える {#swap}
 
-[moves.coda](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/moves.coda) の `@swap` は，残りの回数と，1 と 2 の組を持って `^1` に入ります．`%2` と `%3` がこの組で，`%4` は回数を 1 減らした結果です．次のジャンプを読んで，1 周後と 2 周後に返す組を予想してください．
+[moves.coda](https://github.com/lyren-lang/lyren/blob/main/tests/compiler/coda/graph/modules/moves.coda) の `@swap` は，残りの回数と，1 と 2 の組を持って `^1` に入ります．`%2` と `%3` がこの組で，`%4` は回数を 1 減らした結果です．次のジャンプを読んで，1 周後と 2 周後に返す組を予想してください．
 
 ```text
 → ^1(%4, %3, %2)
@@ -97,6 +97,6 @@ M=tests/compiler/coda/graph/modules/moves.coda
 
 ## 解答　先に両方の値を読む {#solution}
 
-[実行規則](https://github.com/ubugeeei-prod/lyren/blob/main/coda/.x/spec/semantics.md#execution)では，行き先の入力に値を割り当てる前に，渡す引数をすべて読み取ります．最初に戻るときは元の 2 と 1 を取り出し，次に戻るときはもう一度順序を逆にします．[インタプリタのテスト](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/runs.txt)の期待値は順に `return 2 1` と `return 1 2` です．
+[実行規則](https://github.com/lyren-lang/lyren/blob/main/coda/.x/spec/semantics.md#execution)では，行き先の入力に値を割り当てる前に，渡す引数をすべて読み取ります．最初に戻るときは元の 2 と 1 を取り出し，次に戻るときはもう一度順序を逆にします．[インタプリタのテスト](https://github.com/lyren-lang/lyren/blob/main/tests/compiler/coda/graph/runs.txt)の期待値は順に `return 2 1` と `return 1 2` です．
 
 紙の上で両方とも 2 になったら，`%2` を読む前に上書きしています．コンパイラがレジスタ間で値を移すときにも，同じ誤りに注意が必要です．次の [Coda の最適化](/ja/learn/coda-passes/)では，引数を渡す分岐先が変わる例を追います．

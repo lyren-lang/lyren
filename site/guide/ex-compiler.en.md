@@ -7,7 +7,7 @@ Both `x 2 -` and `2 x -` give zero. Imagine pushing the symbols themselves onto 
 :::
 
 Trace an expression to stack instructions and inspect the correctness proof.
-[Open the project](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/compiler)
+[Open the project](https://github.com/lyren-lang/lyren/tree/main/lyren/examples/compiler)
 
 ```lyren
 let env.core.(
@@ -376,14 +376,14 @@ Compiler output also checks predicted vs measured peak, whereas a candidate afte
 
 ## Check the theorem in Lyren {#kernel}
 
-Open the [dependent model](https://github.com/ubugeeei-prod/lyren/blob/main/tests/dependent/stack_compiler.lyr) and check it with `lyr check --dependent tests/dependent/stack_compiler.lyr`. In `run_compiled`, compiling `e` with no trailing instructions from any stack `s` succeeds with one new value above `s`, quantified over value type and leaf/operator interpretations (subtraction need not commute).
+Open the [dependent model](https://github.com/lyren-lang/lyren/blob/main/tests/dependent/stack_compiler.lyr) and check it with `lyr check --dependent tests/dependent/stack_compiler.lyr`. In `run_compiled`, compiling `e` with no trailing instructions from any stack `s` succeeds with one new value above `s`, quantified over value type and leaf/operator interpretations (subtraction need not commute).
 
 To prove the branch case, `correct` generalizes to a continuation `k` (even when `k` underflows): executing `compile e k` equals pushing `e`'s value then running `k`, with `compile (branch (op, l, r)) k = compile l (compile r (apply_op (op, k)))`. In `for_branch`, instantiating the left hypothesis with `r`, `op`, and `k` and the right hypothesis with the left result pushed meets at one state; `chain` composes them and the two pops apply `op` in order.
 
-The [negative case](https://github.com/ubugeeei-prod/lyren/blob/main/tests/dependent/reject/stack_compiler.lyr) reverses operands and [the evidence suite](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/evidence/library.lyr) expects rejection at `correct`; lemma `exchange` makes the commutativity premise explicit. The model uses inductive code and stacks (linking to byte offsets and mutable storage is separate); the [executable suite](https://github.com/ubugeeei-prod/lyren/blob/main/site/tests/compiler_project.lyr) runs 2,916 generated cases (both 3-leaf groupings, 3 operators per node, leaves in `{x, 0, 2}`, `x` in `{0, 2, 9}`, both modes) plus 30 focused checks comparing bytes, peak, and value. The kernel verifies the model theorem; the optimizer's minimality proof above is on paper.
+The [negative case](https://github.com/lyren-lang/lyren/blob/main/tests/dependent/reject/stack_compiler.lyr) reverses operands and [the evidence suite](https://github.com/lyren-lang/lyren/blob/main/tests/compiler/evidence/library.lyr) expects rejection at `correct`; lemma `exchange` makes the commutativity premise explicit. The model uses inductive code and stacks (linking to byte offsets and mutable storage is separate); the [executable suite](https://github.com/lyren-lang/lyren/blob/main/site/tests/compiler_project.lyr) runs 2,916 generated cases (both 3-leaf groupings, 3 operators per node, leaves in `{x, 0, 2}`, `x` in `{0, 2, 9}`, both modes) plus 30 focused checks comparing bytes, peak, and value. The kernel verifies the model theorem; the optimizer's minimality proof above is on paper.
 
 ## Sources {#sources}
 
 :::sources
-[Lyren · Arithmetic](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/14-data.md#arithmetic)
+[Lyren · Arithmetic](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/spec/14-data.md#arithmetic)
 :::

@@ -4,7 +4,7 @@ Coda can remove a comparison without reversing a branch. Follow `fold` and `dead
 
 ## Read the original branch {#branch}
 
-A pass examines a module and rewrites parts of it. Start with `@is_zero` in [turned.coda](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/turned.coda). In [Coda IR](/learn/coda/), `%` names a value and `^` names a block.
+A pass examines a module and rewrites parts of it. Start with `@is_zero` in [turned.coda](https://github.com/lyren-lang/lyren/blob/main/tests/compiler/coda/graph/modules/turned.coda). In [Coda IR](/learn/coda/), `%` names a value and `^` names a block.
 
 ```text
   @is_zero(%0: i32) → i32 {
@@ -26,7 +26,7 @@ The argument is `%0`. The comparison with the literal `0:i32` produces `%1`. The
 
 ## Let the switch do the comparison {#fold}
 
-The `fold` pass recognizes a [shorter test](https://github.com/ubugeeei-prod/lyren/blob/main/coda/graph/shorter.md). It can branch directly on `%0` if it swaps the two destinations. Then `dead` removes the unused comparison and its zero constant. Here is the result in [turned_less.coda](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/turned_less.coda).
+The `fold` pass recognizes a [shorter test](https://github.com/lyren-lang/lyren/blob/main/coda/graph/shorter.md). It can branch directly on `%0` if it swaps the two destinations. Then `dead` removes the unused comparison and its zero constant. Here is the result in [turned_less.coda](https://github.com/lyren-lang/lyren/blob/main/tests/compiler/coda/graph/modules/turned_less.coda).
 
 ```text
   @is_zero(%0: i32) → i32 {
@@ -44,7 +44,7 @@ The blocks have been renumbered. Follow what they do. Zero now goes to `^1`, whi
 
 ## Ask for a report and a module {#report}
 
-Follow [Try it](https://github.com/ubugeeei-prod/lyren/blob/main/coda/README.md#try-it) for Linux x86-64 or Apple silicon. Stay in Bash at the repository root with `P` set to the directory of tools. Assemble the Wire v2 text (`.coda`) once, then give the binary module (`.cw`) to both requests. The pass order comes from `turned` and `turned_counted` in [passes.txt](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/passes.txt).
+Follow [Try it](https://github.com/lyren-lang/lyren/blob/main/coda/README.md#try-it) for Linux x86-64 or Apple silicon. Stay in Bash at the repository root with `P` set to the directory of tools. Assemble the Wire v2 text (`.coda`) once, then give the binary module (`.cw`) to both requests. The pass order comes from `turned` and `turned_counted` in [passes.txt](https://github.com/lyren-lang/lyren/blob/main/tests/compiler/coda/graph/passes.txt).
 
 ```text
 M=tests/compiler/coda/graph/modules
@@ -60,7 +60,7 @@ D=$(mktemp -d .work/passes.XXXXXXXX)
 
 Look for `fold is_zero 1` and `dead is_zero 2` in the report. One branch changed and two values disappeared. The last line, `cells 492 436`, counts two-byte cells in the whole graph before and after the passes. Measuring execution speed takes a separate test.
 
-`write` saves a new binary module. Both verifier runs and the comparison of the disassembly with `turned_less.coda` succeed silently. If assembly fails, read the diagnostic in the redirected file before trying again. If a change is missing, look for `refused` in the report. The [optimizer](https://github.com/ubugeeei-prod/lyren/blob/main/coda/graph/optimize_main.lyr) keeps the previous function when a rewrite fails verification.
+`write` saves a new binary module. Both verifier runs and the comparison of the disassembly with `turned_less.coda` succeed silently. If assembly fails, read the diagnostic in the redirected file before trying again. If a change is missing, look for `refused` in the report. The [optimizer](https://github.com/lyren-lang/lyren/blob/main/coda/graph/optimize_main.lyr) keeps the previous function when a rewrite fails verification.
 
 ## Compare both paths {#compare}
 
@@ -74,7 +74,7 @@ for x in 9 0; do
 done
 ```
 
-Expect `return 18` twice, then `return 7` twice, as in [runs.txt](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/runs.txt). These inputs catch reversed edges. To see why the rewrite works for all words, split them into zero and every other word. In each group the two versions perform the same operation on the same input.
+Expect `return 18` twice, then `return 7` twice, as in [runs.txt](https://github.com/lyren-lang/lyren/blob/main/tests/compiler/coda/graph/runs.txt). These inputs catch reversed edges. To see why the rewrite works for all words, split them into zero and every other word. In each group the two versions perform the same operation on the same input.
 
 ## Find a second use {#uses}
 
@@ -84,7 +84,7 @@ The comparison has lost its role in choosing a destination, but it still supplie
 
 ## Follow a byte through memory {#loads}
 
-Open [loads.coda](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/loads.coda) and [loads_after.coda](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/loads_after.coda). In `@forward_byte`, a store puts 65 at the given address. Two loads read it, with a `write` between them. That action sends a byte to output and leaves memory alone. The [loads pass](https://github.com/ubugeeei-prod/lyren/blob/main/coda/graph/loads.lyr) can reuse 65 twice. At address 0 the function prints `A` and returns 130.
+Open [loads.coda](https://github.com/lyren-lang/lyren/blob/main/tests/compiler/coda/graph/modules/loads.coda) and [loads_after.coda](https://github.com/lyren-lang/lyren/blob/main/tests/compiler/coda/graph/modules/loads_after.coda). In `@forward_byte`, a store puts 65 at the given address. Two loads read it, with a `write` between them. That action sends a byte to output and leaves memory alone. The [loads pass](https://github.com/lyren-lang/lyren/blob/main/coda/graph/loads.lyr) can reuse 65 twice. At address 0 the function prints `A` and returns 130.
 
 Now read `@trunc_byte`. The store takes 300, but only its low byte reaches memory. The first load gives 44 because 300 minus 256 is 44. Reusing 300 twice would give 600. The pass keeps the first load and uses its result twice in `%2 := %1 + %1`, giving 88.
 
@@ -121,6 +121,6 @@ done
 
 ## Solution — preserve the trap {#solution}
 
-Address 0 gives `return 7`. At 65536 the first byte already lies outside the page, so the result is `trap`. Removing the read would let that call return 7. The [action tests](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/actions.txt) check both outcomes.
+Address 0 gives `return 7`. At 65536 the first byte already lies outside the page, so the result is `trap`. Removing the read would let that call return 7. The [action tests](https://github.com/lyren-lang/lyren/blob/main/tests/compiler/coda/graph/actions.txt) check both outcomes.
 
-The last valid start is 65532. It spans bytes 65532 through 65535. Starting just one byte later puts the fourth byte outside the page. Under the [execution rules](https://github.com/ubugeeei-prod/lyren/blob/main/coda/.x/spec/semantics.md), even an instruction whose result nobody reads can end the run. That is why counting uses alone cannot decide which instructions to delete.
+The last valid start is 65532. It spans bytes 65532 through 65535. Starting just one byte later puts the fourth byte outside the page. Under the [execution rules](https://github.com/lyren-lang/lyren/blob/main/coda/.x/spec/semantics.md), even an instruction whose result nobody reads can end the run. That is why counting uses alone cannot decide which instructions to delete.

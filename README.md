@@ -11,7 +11,7 @@
   <a href="#get-started">Get started</a> ·
   <a href="lyren/examples/README.md">Examples</a> ·
   <a href="https://lyren.cc/playground/">Web Playground</a> ·
-  <a href="https://github.com/ubugeeei-prod/lyren/releases">Nightlies</a> ·
+  <a href="https://github.com/lyren-lang/lyren/releases">Nightlies</a> ·
   <a href="lyren/.x/spec/README.md">Specification</a> ·
   <a href=".github/START_HERE.md">Contribute</a>
 </p>
@@ -299,7 +299,7 @@ With [Nix](https://nixos.org/download/) on Apple silicon or Linux x86-64, try
 the Xcode Command Line Tools first.
 
 ```sh
-lyren=tarball+https://github.com/ubugeeei-prod/lyren/archive/refs/heads/main.tar.gz
+lyren=tarball+https://github.com/lyren-lang/lyren/archive/refs/heads/main.tar.gz
 nix run "$lyren" -- new hello
 cd hello
 nix shell "$lyren" -c lyr check

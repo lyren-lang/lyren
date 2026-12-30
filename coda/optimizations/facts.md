@@ -22,7 +22,7 @@ Unlike compilers that infer or assume properties late, Lyren establishes ownersh
 | [F14](#f14-known-handlers) | Failure and handlers as plain branches | next checker |
 | [F15](#f15-exhaustive-matches-and-empty-types) | No default branch, no `unreachable` | next checker |
 
-The *next checker* is [elaborate](../../lyren/elaborate/README.md) and the *dependent checker* is the [dependent fragment](../../lyren/compiler/dependent/README.md) with a proof kernel. They do not yet share a term language, and neither feeds Coda ([#16](https://github.com/ubugeeei-prod/lyren/issues/16)), so every "Missing" note implicitly includes that bridge. Facts reach Coda in one of [five verifiable forms](rule.md#facts).
+The *next checker* is [elaborate](../../lyren/elaborate/README.md) and the *dependent checker* is the [dependent fragment](../../lyren/compiler/dependent/README.md) with a proof kernel. They do not yet share a term language, and neither feeds Coda ([#16](https://github.com/lyren-lang/lyren/issues/16)), so every "Missing" note implicitly includes that bridge. Facts reach Coda in one of [five verifiable forms](rule.md#facts).
 
 ## F1. Reuse of uniquely owned storage
 
@@ -212,7 +212,7 @@ Accepted by the next checker. `option index` fits in 1 byte (`200` = `none`). La
 ## F9. One version per type and dictionary
 
 - **Fact:** Call types, dictionary, and method definitions are statically known.
-- **Today / Missing:** [Specializer](../../lyren/compiler/dependent/specialize.md) eliminates type, dictionary, and known-function arguments. Missing: next-dialect dictionaries, code sharing, growth budget ([#239](https://github.com/ubugeeei-prod/lyren/issues/239)).
+- **Today / Missing:** [Specializer](../../lyren/compiler/dependent/specialize.md) eliminates type, dictionary, and known-function arguments. Missing: next-dialect dictionaries, code sharing, growth budget ([#239](https://github.com/lyren-lang/lyren/issues/239)).
 - **In Coda / Recheck:** Only plain functions arrive (names encode definition, types, representation); kernel checks reduced terms and Coda verifies each specialization.
 - **If wrong / Prior work:** Wrong type's method executes. [Zig `comptime`][zig].
 

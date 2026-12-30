@@ -4,7 +4,7 @@ Look up the number of days in a month. Two functions in this full-dialect progra
 
 ## Number the positions {#days}
 
-Open [arrays.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/arrays.lyr) and copy the table below `main`. Write a position above each number, starting with 0.
+Open [arrays.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/arrays.lyr) and copy the table below `main`. Write a position above each number, starting with 0.
 
 ```lyren
 let env.core.(
@@ -34,7 +34,7 @@ let in_month : u32 -> option u8 :=
 
 The input `m` is unsigned, so it cannot be negative. The guard establishes the other half of the bound. In this clause `m` is at most 11. The read yields 28 and `some` wraps it, giving `some 28`.
 
-Now try 12. The guard fails and the wildcard clause returns `none` without reading the array. Using `m ≤ 12` would admit the first position past the end. The [array rules](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/arrays.md) also explain why a signed index needs evidence that it is at least zero.
+Now try 12. The guard fails and the wildcard clause returns `none` without reading the array. Using `m ≤ 12` would admit the first position past the end. The [array rules](https://github.com/lyren-lang/lyren/blob/main/lyren/elaborate/arrays.md) also explain why a signed index needs evidence that it is at least zero.
 
 ## Change the position with a mask {#mask}
 
@@ -62,7 +62,7 @@ let main :=
       | none   -> 0
 ```
 
-Run `lyr run --interpret lyren/compiler/examples/next/arrays.lyr` from the repository root with the local toolchain ready. In the [transcript](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt#L54-L57), `28` comes from logging the masked lookup on 9. The evaluator prints `value 28` because the guarded lookup on 1 gives `some 28` and the match extracts its number.
+Run `lyr run --interpret lyren/compiler/examples/next/arrays.lyr` from the repository root with the local toolchain ready. In the [transcript](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/transcript.txt#L54-L57), `28` comes from logging the masked lookup on 9. The evaluator prints `value 28` because the guarded lookup on 1 gives `some 28` and the match extracts its number.
 
 In your copy, change only `in_month 1` to `in_month 12`. The message stays 28 and the return value becomes 0. The match in `main` supplies that zero. No entry in the table contains it.
 
@@ -74,6 +74,6 @@ For 8, the mask gives 0. January and September have 31 and 30 days, so the answe
 
 ## Exercise — repair an unchecked read {#bounds}
 
-In [the rejected version](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/arrays.lyr), the only caller passes 1. Why does `lyr check lyren/compiler/examples/next/reject/arrays.lyr` still report [N30](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt#L58-L62)?
+In [the rejected version](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/reject/arrays.lyr), the only caller passes 1. Why does `lyr check lyren/compiler/examples/next/reject/arrays.lyr` still report [N30](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/transcript.txt#L58-L62)?
 
 The function promises a byte for every `u32` and reads `days[m]` directly. Nothing in its body excludes 12. Restore the guard, change the return type to `option u8` and return `none` outside the range. Update the caller to handle both cases as above. The diagnostic also suggests `/ fail bounds` for a different contract where a run-time check may fail. Choose the option when the caller should decide what a missing month means.

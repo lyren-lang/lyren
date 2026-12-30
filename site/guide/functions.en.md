@@ -120,6 +120,6 @@ are `one byte` and `zero`. Removing the wildcard gives `N30` because
 ## Sources {#section-4}
 
 :::sources
-[Lyren · Output](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/30-execution.md#output) ·
-[Message labels](https://github.com/ubugeeei-prod/lyren/blob/main/site/guide/examples/std/clauses.lyr)
+[Lyren · Output](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/spec/30-execution.md#output) ·
+[Message labels](https://github.com/lyren-lang/lyren/blob/main/site/guide/examples/std/clauses.lyr)
 :::

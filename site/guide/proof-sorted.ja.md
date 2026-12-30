@@ -121,12 +121,12 @@ swapped.lyr:42:55  error[E37] Argument type mismatch. Expected (y.0 ≤ x), foun
 
 ## この型の限界 {#open}
 
-新しい値を捨てて元のリストを返す `insert` も，同じ型になります．元のリストも整列済みだからです．これを防ぐには，[長さを型に書いたリスト](/ja/learn/proof-length/)のように，長さも型に入れます．順序と個数の両方を扱う例は，[insert.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/insert.lyr) にあります．
+新しい値を捨てて元のリストを返す `insert` も，同じ型になります．元のリストも整列済みだからです．これを防ぐには，[長さを型に書いたリスト](/ja/learn/proof-length/)のように，長さも型に入れます．順序と個数の両方を扱う例は，[insert.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/insert.lyr) にあります．
 
 ## 参照資料 {#sources}
 
 :::sources
-[sorted.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/site/guide/examples/proofs/sorted.lyr) ·
-[このページの insert.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/site/guide/examples/proofs/insert.lyr) ·
-[添字の付いた直和型](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/sums.md)
+[sorted.lyr](https://github.com/lyren-lang/lyren/blob/main/site/guide/examples/proofs/sorted.lyr) ·
+[このページの insert.lyr](https://github.com/lyren-lang/lyren/blob/main/site/guide/examples/proofs/insert.lyr) ·
+[添字の付いた直和型](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/dependent/sums.md)
 :::

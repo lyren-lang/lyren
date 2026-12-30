@@ -59,7 +59,7 @@ lyr=$(cat .work/boot-path)
 
 ## 税率の要求を型に書く関数 {#missing-rate}
 
-[エラーになる例](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/effects.lyr)でも，呼び出し側にはすでに `with taxed 10` があります．それでも N30 が `total` の型を指すのはなぜでしょうか．
+[エラーになる例](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/reject/effects.lyr)でも，呼び出し側にはすでに `with taxed 10` があります．それでも N30 が `total` の型を指すのはなぜでしょうか．
 
 要求を出すところから外側へたどります．掛け算を終えるには `rate ()` の答えが必要です．`total` の中には，この要求に応える箇所がありません．型が `u32 -> u32` だけでは，別の場所から呼ぶ人にハンドラが必要だと伝わりません．そこで `total` の型に `/ rate` を戻します．[ハンドラ](#section-2)を通ったところで初めて，この要求を呼び出し側のエフェクトから外せます．
 
@@ -67,11 +67,11 @@ lyr=$(cat .work/boot-path)
 
 税抜き 200 の品を二つ買います．合計を求める式全体を `taxed 10` で囲み，二つ目の `total 200` だけをさらに `with taxed 19` で囲みます．二つ目の要求に応えるのはどちらでしょうか．
 
-要求に応えられる[最も内側のハンドラ](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/tests/effects/handlers/requests.lyr)を探します．一品目は 220 です．二品目には内側のハンドラが 19 を返すので，足し合わせる金額は 238，合計は 458 です．二品目の税率を外側にもう一度尋ねることはありません．内側のハンドラを外すと，二度の要求にそれぞれ 10 が返り，合計は 440 になります．型に書いた一つの `rate` で，何度でも税率を要求できます．
+要求に応えられる[最も内側のハンドラ](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/tests/effects/handlers/requests.lyr)を探します．一品目は 220 です．二品目には内側のハンドラが 19 を返すので，足し合わせる金額は 238，合計は 458 です．二品目の税率を外側にもう一度尋ねることはありません．内側のハンドラを外すと，二度の要求にそれぞれ 10 が返り，合計は 440 になります．型に書いた一つの `rate` で，何度でも税率を要求できます．
 
 ## 実習　中断した処理も一回と数える {#count-attempts}
 
-取り込みに失敗した行を再試行するかどうか，試行回数を見て決めるとします．一行目で中断したとき，呼び出し側には失敗した結果と，すでに一回試したという記録の両方が必要です．[EFF.HANDLE.016 の ordered](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/tests/effects/handlers/requests.lyr#L91-L130) を使って，この条件を満たす関数を `main` と `other` から選びましょう．
+取り込みに失敗した行を再試行するかどうか，試行回数を見て決めるとします．一行目で中断したとき，呼び出し側には失敗した結果と，すでに一回試したという記録の両方が必要です．[EFF.HANDLE.016 の ordered](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/tests/effects/handlers/requests.lyr#L91-L130) を使って，この条件を満たす関数を `main` と `other` から選びましょう．
 
 どちらも `work` を呼びます．`work` は `get ()` で現在の回数を読み，1 を足した数を `put` に渡し，必ず `stop ()` で中断します．型の末尾には三つの操作が並びます．このうち回数を扱う二つを `keep` が，中断を `caught` が引き受けます．
 
@@ -103,7 +103,7 @@ lyr=$(cat .work/boot-path)
 
 ## 長いエフェクト列の読み方 {#named-rows}
 
-[HTTP サーバー](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/http/app.lyr)では，リクエストを拒否したときはエラー応答を返し，メモリが足りなくなったときは呼び出し元に失敗を伝えます．次の小さな例で，二つの失敗をどこで処理するか追ってみましょう．入力が 0 のときはメモが見つからないという失敗を番号 4 で伝え，1 のときはわざとメモリ不足を起こします．
+[HTTP サーバー](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/http/app.lyr)では，リクエストを拒否したときはエラー応答を返し，メモリが足りなくなったときは呼び出し元に失敗を伝えます．次の小さな例で，二つの失敗をどこで処理するか追ってみましょう．入力が 0 のときはメモが見つからないという失敗を番号 4 で伝え，1 のときはわざとメモリ不足を起こします．
 
 ```lyren
 let env.core.(
@@ -145,13 +145,13 @@ let main :=
 Calling respond can raise oom. Handle it here or include fail oom in the result row
 ```
 
-次に，消した箇所を元に戻し，`env.core.effect` から `log` をインポートして `note_store` に加えます．関数の本体は一つも変えていないのに，なぜまた `reply` でエラーになるのでしょうか．`read` の型がログの出力を許すようになったからです．`respond` が処理するのは相変わらず `fail u8` だけなので，追加したエフェクトが公開関数まで伝わります．[四つのテスト](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/tests/effects/rows/named.lyr)（EFF.ROW.832–835）で見比べられます．
+次に，消した箇所を元に戻し，`env.core.effect` から `log` をインポートして `note_store` に加えます．関数の本体は一つも変えていないのに，なぜまた `reply` でエラーになるのでしょうか．`read` の型がログの出力を許すようになったからです．`respond` が処理するのは相変わらず `fail u8` だけなので，追加したエフェクトが公開関数まで伝わります．[四つのテスト](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/tests/effects/rows/named.lyr)（EFF.ROW.832–835）で見比べられます．
 
 ## 参照資料 {#section-4}
 
 :::sources
-[effects.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/effects.lyr) ·
-[N30](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/effects.lyr) ·
-[Transcript](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt) ·
-[Handlers](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/handlers.md)
+[effects.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/effects.lyr) ·
+[N30](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/reject/effects.lyr) ·
+[Transcript](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/transcript.txt) ·
+[Handlers](https://github.com/lyren-lang/lyren/blob/main/lyren/elaborate/handlers.md)
 :::

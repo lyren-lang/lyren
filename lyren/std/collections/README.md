@@ -7,7 +7,7 @@ module `env.std.collections.words`. Its suite is
 Programs of the full dialect take
 [env.std.vec, slice, deque, hash_map, sorted_map and sorted_set](../next/README.md)
 instead. The libraries `storage`, `deque`, `ordered` and `hashed` of this
-package went in [#4409](https://github.com/ubugeeei-prod/lyren/issues/4409),
+package went in [#4409](https://github.com/lyren-lang/lyren/issues/4409),
 after the tests of those modules took the cases of their suite. The CLI suite
 keeps the fixed storage of `storage` for two programs, as
 [fixed_storage.lyr](../../.x/tests/operations/fixed_storage.lyr).

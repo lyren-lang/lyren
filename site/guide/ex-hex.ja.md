@@ -49,5 +49,5 @@ Playground で開く
 ## 参照資料 {#section-4}
 
 :::sources
-[env.std.encoding.hex](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/encoding.md#hexadecimal-digits)
+[env.std.encoding.hex](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/encoding.md#hexadecimal-digits)
 :::

@@ -228,7 +228,7 @@ only when going right. On an M2 Max at `54184becb` that took 230 ms instead
 of 257 ms for [two million searches](../../../.x/bench/std/search.lyr) but
 186 ms instead of 58 ms with the query modulus reduced from 300,000 to 3.
 
-For [#3829](https://github.com/ubugeeei-prod/lyren/issues/3829) the library
+For [#3829](https://github.com/lyren-lang/lyren/issues/3829) the library
 keeps the branches and computes both offsets from the original length.
 At `9c3098166` on the same Mac, this took 251 ms instead of 255 ms and 54 ms
 instead of 57 ms respectively. Build each version from the root with

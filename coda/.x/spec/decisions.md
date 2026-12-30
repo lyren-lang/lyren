@@ -34,7 +34,7 @@ Legend vs [main][graph]: **Main** (implemented), **Partly** (subset on main, not
 
 ### ADR-084
 
-**Wire v2 replaces JSON on pipes and in artifacts with canonical `.cw` and `.coda` dumps.** *(Approved; partly on main)* Maintainer `wogikaze` [approved it](https://github.com/ubugeeei-prod/lyren/pull/3725#issuecomment-8118319031) at `6c2b085f7`; owner `ubugeeei` has recorded no approval. No tool reads/writes Wire v1 since [phase 5](roadmap.md#4-phased-migration-plan). [Extension contracts](extensions.md) hold for Wire v2; lifts the hold on [ADR-037](decisions-old.md#adr-037). `.coda` has no second verifier, and loader [`const` cells](wire-v2-binary.md#constants-in-a-graph) cost no fuel. [Vectors](../tests/wire-v2.md).
+**Wire v2 replaces JSON on pipes and in artifacts with canonical `.cw` and `.coda` dumps.** *(Approved; partly on main)* Maintainer `wogikaze` [approved it](https://github.com/lyren-lang/lyren/pull/3725#issuecomment-8118319031) at `6c2b085f7`; owner `ubugeeei` has recorded no approval. No tool reads/writes Wire v1 since [phase 5](roadmap.md#4-phased-migration-plan). [Extension contracts](extensions.md) hold for Wire v2; lifts the hold on [ADR-037](decisions-old.md#adr-037). `.coda` has no second verifier, and loader [`const` cells](wire-v2-binary.md#constants-in-a-graph) cost no fuel. [Vectors](../tests/wire-v2.md).
 
 ### ADR-075
 

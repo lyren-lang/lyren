@@ -172,7 +172,7 @@ Places support read, write, move and borrow independently; bit fields need not b
 
 Raw pointers carry address-space requirements, scale typed offsets by element size, and require live provenance, bounds, alignment, initialization, valid representation and permission (address reuse never revives dead allocations; device and host pointers do not interchange). Delimit unchecked boundaries with `/ unsafe` and `let _ := with unsafe;`, which neither validate invalid values nor manufacture proofs.
 
-`mem.uninit` gives storage, not a readable value; normal reads require initialization on all incoming paths, and cleanup drops only initialized fields/prefixes. Zeroing and bit casts need explicit validity evidence. `size_of` and `align_of` observe target layout (respecting padding, byte order, packed alignment and explicit layout). Preserve unused volatile accesses; reject assembly contracts declaring a wider result than the instruction defines (see [#70](https://github.com/ubugeeei-prod/lyren/issues/70), [#75](https://github.com/ubugeeei-prod/lyren/issues/75)).
+`mem.uninit` gives storage, not a readable value; normal reads require initialization on all incoming paths, and cleanup drops only initialized fields/prefixes. Zeroing and bit casts need explicit validity evidence. `size_of` and `align_of` observe target layout (respecting padding, byte order, packed alignment and explicit layout). Preserve unused volatile accesses; reject assembly contracts declaring a wider result than the instruction defines (see [#70](https://github.com/lyren-lang/lyren/issues/70), [#75](https://github.com/lyren-lang/lyren/issues/75)).
 
 ## Sharing and asynchronous work
 

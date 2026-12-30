@@ -4,7 +4,7 @@ Divide an unsigned integer into four equal parts. If a division would leave a re
 
 ## Halve only even numbers {#halve}
 
-Start at the bottom of [failures.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/failures.lyr). Copy the smallest operation first. Try 6 and 3 by writing their binary digits side by side.
+Start at the bottom of [failures.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/failures.lyr). Copy the smallest operation first. Try 6 and 3 by writing their binary digits side by side.
 
 ```lyren
 let env.core.(
@@ -54,7 +54,7 @@ let main :=
     println (told six)
 ```
 
-The [rules for results](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/results.md) give each attempt the type `result u32 string`. Write the values of `twelve` and `six` beside the two lines that pass them to `told`. The first is `ok 3`. The second is `err "3 is odd"`. Now the caller can inspect either outcome using ordinary patterns.
+The [rules for results](https://github.com/lyren-lang/lyren/blob/main/lyren/elaborate/results.md) give each attempt the type `result u32 string`. Write the values of `twelve` and `six` beside the two lines that pass them to `told`. The first is `ok 3`. The second is `err "3 is odd"`. Now the caller can inspect either outcome using ordinary patterns.
 
 Try enclosing only the inner `halve` in an attempt on paper. Its output would be a result, while the outer `halve` expects a number. Keeping the attempt around the whole calculation lets both divisions work directly with numbers.
 
@@ -72,7 +72,7 @@ The `ok` clause binds the number to `n` and inserts it into a sentence. The `err
 
 ## Read the recorded output {#output}
 
-From the repository root with the local toolchain ready, run `lyr run lyren/compiler/examples/next/failures.lyr`. The [recorded output](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt#L14-L18) starts with `a quarter is 3` and `3 is odd`. The same number plays two roles here. It finishes the first calculation and prevents the second from finishing.
+From the repository root with the local toolchain ready, run `lyr run lyren/compiler/examples/next/failures.lyr`. The [recorded output](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/transcript.txt#L14-L18) starts with `a quarter is 3` and `3 is odd`. The same number plays two roles here. It finishes the first calculation and prevents the second from finishing.
 
 The last line is `value ()`. The last step of `main` logs a message. The number 3 was consumed while making the first message, so looking for `value 3` would miss the successful division.
 
@@ -84,6 +84,6 @@ Ten halves to 5, so the first message is `5 is odd`. The next request still give
 
 ## Exercise — repair the signature {#signature}
 
-In [the rejected example](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/failures.lyr), `main` calls `halve 12`. That input is even. Predict whether `lyr check lyren/compiler/examples/next/reject/failures.lyr` will accept the definition.
+In [the rejected example](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/reject/failures.lyr), `main` calls `halve 12`. That input is even. Predict whether `lyr check lyren/compiler/examples/next/reject/failures.lyr` will accept the definition.
 
-The [N30 diagnostic](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt#L19-L23) points at the signature of `halve`. Its body still contains `fail "odd"` for other inputs. Restore ` / fail string` after the result type. This describes what the function can do. To decide what to display when it fails, use the caller’s `with attempt` and `told` as above.
+The [N30 diagnostic](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/transcript.txt#L19-L23) points at the signature of `halve`. Its body still contains `fail "odd"` for other inputs. Restore ` / fail string` after the result type. This describes what the function can do. To decide what to display when it fails, use the caller’s `with attempt` and `told` as above.

@@ -183,7 +183,7 @@ if [ "${1-}" = progress ] || [ "${1-}" = tui ]; then
         query=$(jq -r '
             [.issueLinks[].number] | unique |
             map("i\(.):issue(number:\(.)){number title state}") |
-            "query {repository(owner:\"ubugeeei-prod\",name:\"lyren\"){__typename \(join(" "))}}"
+            "query {repository(owner:\"lyren-lang\",name:\"lyren\"){__typename \(join(" "))}}"
         ' "$work/progress.json")
         gh api graphql -f query="$query" --jq '[.data.repository[] | objects]' \
             > "$work/issues.json"

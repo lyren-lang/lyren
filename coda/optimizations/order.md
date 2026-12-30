@@ -28,7 +28,7 @@ the registers, up to whole programs. The rules for choosing instructions are ope
 | 2. Clean-up | Passes on one block. Calls leave only if the calls below them form no cycle. | S1, S2, S4, S5, S8, and I1 for one-block callees | Every rule holds for all 8-bit inputs and has a proof for 32 bits |
 | 3. Control flow | Blocks with parameters, Booleans, checked traps, structured output for Wasm. | C1–C5, C11, K1, K5, K6, S13 | The [graph rules](../.x/spec/semantics.md#execution) run in the interpreter, the scenario `semantics_swap` included |
 | 4. Summaries | Effects, failure, termination and size per function. | I6, I1, I3, I4, I20, C8, C9, F6 | A summary that claims too little is refused |
-| 5. A real producer | The [generator](../../lyren/generate/README.md) writes Coda ([#16](https://github.com/ubugeeei-prod/lyren/issues/16)). | F3, F9, F14, I10, I17, J10 | A program runs through S0 and through Coda with equal output |
+| 5. A real producer | The [generator](../../lyren/generate/README.md) writes Coda ([#16](https://github.com/lyren-lang/lyren/issues/16)). | F3, F9, F14, I10, I17, J10 | A program runs through S0 and through Coda with equal output |
 | 6. Machine path | Selection rules, one-pass register allocation, frames, block order. | G1–G4, G9, G10, G13, G15, G16, G19, J1, J2 | Each allocation passes the witness check, on both processors |
 | 7. More types | Widths, floats, sums, products and their layout. Intervals. | F5, F8, F15, C6, C7, G5, S6, S7, S9–S12, S15–S17, M17, M20 | Interpreter, Wasm and native code agree on each width |
 | 8. Memory | Loads, stores, allocation, state tokens. | F2, F12, F1, M1–M3, M6–M11, M13, M16, M19, M21, I5, I15, S14, J12 | A false loan and a slot used twice are refused |
@@ -36,7 +36,7 @@ the registers, up to whole programs. The rules for choosing instructions are ope
 | 10. Certificates | Fact records with replay. | F4, F10, F11, K7, C10, L9, L11, I19, J11 | A changed certificate, length or definition brings the check back |
 | 11. Better machine code | Global register allocation and scheduling. | G6, G8, G11, G12, G14, G18 | It beats step 6 on the pinned workloads by more than the noise |
 | 12. Profiles | Counts per edge, versions behind guards. | I12, I2, I13, I14, J3–J5 | A wrong profile changes speed, never output |
-| 13. Whole program | Summary index, selected imports, sharing. | I8, I9, I11, I23 | The comparison that [#21](https://github.com/ubugeeei-prod/lyren/issues/21) asks for is published |
+| 13. Whole program | Summary index, selected imports, sharing. | I8, I9, I11, I23 | The comparison that [#21](https://github.com/lyren-lang/lyren/issues/21) asks for is published |
 | 14. Vectors | Vector types and lanes. | V1–V5 | No lane past the last element, equal results to the scalar loop |
 | 15. Large single items | Each needs its own plan. | S3, I18, L12, V6, G7 | – |
 

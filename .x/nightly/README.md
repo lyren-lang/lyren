@@ -8,7 +8,7 @@ reservation order. Nightlies never update the stable Latest pointer.
 
 ## Try a build
 
-Download both files from the same [release](https://github.com/ubugeeei-prod/lyren/releases).
+Download both files from the same [release](https://github.com/lyren-lang/lyren/releases).
 On Linux x86-64 with procfs, in a new directory, run
 
 ```sh

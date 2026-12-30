@@ -58,6 +58,6 @@ Until December 2026 this directory had 43 chapters with about 480,000 words. The
 design of the features that Lyren does not use.
 
 [graph]: ../../graph/README.md
-[i3092]: https://github.com/ubugeeei-prod/lyren/issues/3092
-[i3093]: https://github.com/ubugeeei-prod/lyren/issues/3093
+[i3092]: https://github.com/lyren-lang/lyren/issues/3092
+[i3093]: https://github.com/lyren-lang/lyren/issues/3093
 [old]: https://github.com/ubugeeei-prod/lyren/tree/683260f6e/coda/.x/spec

@@ -78,7 +78,7 @@ human review of the bootstrap trust base remains outstanding.
 
 There are two Mac objects. `./x boot` links the one in this directory and
 first checks it against [darwin.sha256](darwin.sha256). The release
-[bootstrap-v1](https://github.com/ubugeeei-prod/lyren/releases/tag/bootstrap-v1)
+[bootstrap-v1](https://github.com/lyren-lang/lyren/releases/tag/bootstrap-v1)
 has an older one. Each object can be rebuilt from the sources of one revision.
 
 | Object | Sources | SHA-256 |
@@ -280,7 +280,7 @@ trusted checkout. Run this from the root of that checkout.
 ```bash
 sums=$PWD/lyren/bootstrap/b0/native/bootstrap-v1.sha256
 w=$(mktemp -d)
-gh release download bootstrap-v1 -R ubugeeei-prod/lyren -D "$w"
+gh release download bootstrap-v1 -R lyren-lang/lyren -D "$w"
 (cd "$w" && shasum -a 256 -c "$sums")
 ```
 

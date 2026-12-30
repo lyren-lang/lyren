@@ -235,8 +235,8 @@ An `io_error` says why something did not work, such as `missing`, `denied` or `f
 | `host.warn` | `ref string -> () / io` | Writes a line to the error stream |
 | `host.reason` | `io_error -> string` | What went wrong, in words |
 
-`env.std.flags` reads options such as `--seed 4`. A file that is too large for memory can be read line by line with [`env.std.text.scan`](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/scan.md).
+`env.std.flags` reads options such as `--seed 4`. A file that is too large for memory can be read line by line with [`env.std.text.scan`](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/scan.md).
 
 :::sources
-[env.std.fs](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/fs/README.md) · [env.std.fs.path](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/fs/path.md) · [env.std.host](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/host.md) · [env.std.process](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/process.md)
+[env.std.fs](https://github.com/lyren-lang/lyren/blob/main/lyren/std/fs/README.md) · [env.std.fs.path](https://github.com/lyren-lang/lyren/blob/main/lyren/std/fs/path.md) · [env.std.host](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/host.md) · [env.std.process](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/process.md)
 :::

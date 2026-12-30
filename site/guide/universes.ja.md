@@ -4,13 +4,13 @@
 
 ## 宇宙への所属と type u {#membership}
 
-`7 : u32` から始めます．次の二段は `u32 : type 0` と `type 0 : type 1` です．一般に `type u` は `type (u + 1)` に属します．[依存型検査器](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/README.md)の宇宙には累積性がありません．`type 1` を要求する場所に，一段下の宇宙に属するという理由だけで `u32` を渡すことはできません．
+`7 : u32` から始めます．次の二段は `u32 : type 0` と `type 0 : type 1` です．一般に `type u` は `type (u + 1)` に属します．[依存型検査器](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/dependent/README.md)の宇宙には累積性がありません．`type 1` を要求する場所に，一段下の宇宙に属するという理由だけで `u32` を渡すことはできません．
 
-[reject/levels.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/reject/levels.lyr) の `let all : type 0 := type 0` は宇宙をそれ自身に所属させようとします．E38 が示す期待型は `type 0`，実際の型は `type 1` です．右辺を残すなら宣言した型のレベルを一段上げます．宣言をレベル 0 に保つなら，右辺には `bool` のような小さい型を置きます．
+[reject/levels.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/reject/levels.lyr) の `let all : type 0 := type 0` は宇宙をそれ自身に所属させようとします．E38 が示す期待型は `type 0`，実際の型は `type 1` です．右辺を残すなら宣言した型のレベルを一段上げます．宣言をレベル 0 に保つなら，右辺には `bool` のような小さい型を置きます．
 
 ## レベル引数と暗黙の引数 {#implicit}
 
-[levels.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/levels.lyr) では同じ操作を二度適用し，一度目の結果を二度目の入力にします．このため `step` の入力と出力はともに `a` である必要があります．
+[levels.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/levels.lyr) では同じ操作を二度適用し，一度目の結果を二度目の入力にします．このため `step` の入力と出力はともに `a` である必要があります．
 
 ```lyren
 let env.core.universe.(level, type)
@@ -24,7 +24,7 @@ let pair : type 0 -> type 0 :=
 
 波括弧は暗黙の引数を示します．`twice pair u32` で最初に明示した引数 `pair` の型は `type 0 -> type 0` です．これを `a -> a` と照合すると，`a` は `type 0` に決まります．この宇宙は `type 1` に属するので `u` は 1 です．これで次の引数 `u32` が要求に合います．
 
-[推論規則](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/polymorphism.md)では，直後の明示的な引数から，その前に省略した引数を決める必要があります．決められない引数が残ると E36 が出ます．レベルを位置で指定して渡すには，宣言側で `(u : level)` と丸括弧を使います．
+[推論規則](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/dependent/polymorphism.md)では，直後の明示的な引数から，その前に省略した引数を決める必要があります．決められない引数が残ると E36 が出ます．レベルを位置で指定して渡すには，宣言側で `(u : level)` と丸括弧を使います．
 
 ## 型構築子と値への適用 {#square}
 
@@ -47,7 +47,7 @@ let grid : square := ((1, 2), (3, 4))
 
 ## 高ランク多相と ∀ の作用域 {#rank}
 
-[ranks.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/ranks.lyr) では呼び出し側が選択関数を渡し，受け取った側がどの型に適用するかを決めます．
+[ranks.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/ranks.lyr) では呼び出し側が選択関数を渡し，受け取った側がどの型に適用するかを決めます．
 
 ```lyren
 let env.core.(
@@ -68,6 +68,6 @@ let pick : choice -> (u32, bool) -> (u32, bool) -> (u32, bool) :=
 
 `pick second (7, true) (9, false)` を紙の上で計算してください．結果の最初の成分しか使わない場合，二つの整数を受け取って 0 を返す関数で `second` を置き換えられるでしょうか．
 
-整数の呼び出しは 9 を，真偽値の呼び出しは `false` を選ぶので，答えは `(9, false)` です．`first` に変えると `(7, true)` になります．例ではどちらの等式も `refl` で確かめています．[整数専用の関数](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/reject/ranks.lyr)には型引数がなく，真偽値も扱えません．`pick` に渡した時点で E37 が出ます．後から結果の一部だけを取り出しても，引数への要求は変わりません．
+整数の呼び出しは 9 を，真偽値の呼び出しは `false` を選ぶので，答えは `(9, false)` です．`first` に変えると `(7, true)` になります．例ではどちらの等式も `refl` で確かめています．[整数専用の関数](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/reject/ranks.lyr)には型引数がなく，真偽値も扱えません．`pick` に渡した時点で E37 が出ます．後から結果の一部だけを取り出しても，引数への要求は変わりません．
 
-[検査記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/transcript.txt)では，正しい二つのファイルは `lyr check --dependent` で何も表示せず終了状態 0 になります．組の値は等式の宣言の中で検査するため，画面に組が表示されることはありません．
+[検査記録](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/transcript.txt)では，正しい二つのファイルは `lyr check --dependent` で何も表示せず終了状態 0 になります．組の値は等式の宣言の中で検査するため，画面に組が表示されることはありません．

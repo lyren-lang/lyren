@@ -90,7 +90,7 @@ On this page `h` is an input. A function that compares two numbers can return su
 ## Sources {#sources}
 
 :::sources
-[rewrite.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/site/guide/examples/proofs/rewrite.lyr) ·
-[path.lyr in std](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/proof/path.lyr) ·
-[Paths in the checker](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/paths.md)
+[rewrite.lyr](https://github.com/lyren-lang/lyren/blob/main/site/guide/examples/proofs/rewrite.lyr) ·
+[path.lyr in std](https://github.com/lyren-lang/lyren/blob/main/lyren/std/proof/path.lyr) ·
+[Paths in the checker](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/dependent/paths.md)
 :::

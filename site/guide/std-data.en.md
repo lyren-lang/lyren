@@ -4,7 +4,7 @@ Add up three expenses by category. Keep the comma in `train, bus` inside one cel
 
 ## Run two S0 programs {#run}
 
-The examples use the S0 modules [encoding.csv](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/encoding/csv.lyr) and [text.table](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/text/table.lyr). The full dialect’s `env.std.table` supports hash collections. For a comparison of the two dialects, see [Using std](/learn/std/).
+The examples use the S0 modules [encoding.csv](https://github.com/lyren-lang/lyren/blob/main/lyren/std/encoding/csv.lyr) and [text.table](https://github.com/lyren-lang/lyren/blob/main/lyren/std/text/table.lyr). The full dialect’s `env.std.table` supports hash collections. For a comparison of the two dialects, see [Using std](/learn/std/).
 
 After [building the toolchain](/learn/boot/), run these commands in Bash from the repository root. Both programs carry their own input. Redirecting from `/dev/null` lets them finish without waiting for the terminal.
 
@@ -14,7 +14,7 @@ lyr=$(cat .work/boot-path)
 "$lyr" run lyren/std/examples/s0/notes.lyr < /dev/null
 ```
 
-Find the first program’s two lines in the [transcript](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/examples/s0/transcript.txt). Both runs have exit status zero. Save the second program’s output for the comparison below.
+Find the first program’s two lines in the [transcript](https://github.com/lyren-lang/lyren/blob/main/lyren/std/examples/s0/transcript.txt). Both runs have exit status zero. Save the second program’s output for the comparison below.
 
 ```text
 tea         1280
@@ -23,7 +23,7 @@ train, bus   340
 
 ## Read a comma inside a cell {#quotes}
 
-Here is the input from [expenses.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/examples/s0/expenses.lyr). The backslashes belong to the Lyren string literal. The CSV reader sees an ordinary double quote on either side of `train, bus`.
+Here is the input from [expenses.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/std/examples/s0/expenses.lyr). The backslashes belong to the Lyren string literal. The CSV reader sees an ordinary double quote on either side of `train, bus`.
 
 ```lyren
 let env.std.text.copy
@@ -38,7 +38,7 @@ let spent := copy.concat [
 
 Trace `csv.parse csv.comma spent`. The first row sets the width to three cells. On December 3 the first comma ends the date. The next comma lies inside quotes, so it and the following space belong to the category. The comma after the closing quote starts the amount. Splitting at every comma would give four cells and put ` bus"` in the amount column.
 
-The [CSV tests](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/encoding/csv_spec.lyr) include a quoted cell spanning two lines. Splitting the file into lines before parsing would cut that cell in half. To include a literal quote inside a quoted cell, double it. The CSV field `"b""bb"` reads as `b"bb`.
+The [CSV tests](https://github.com/lyren-lang/lyren/blob/main/lyren/std/encoding/csv_spec.lyr) include a quoted cell spanning two lines. Splitting the file into lines before parsing would cut that cell in half. To include a literal quote inside a quoted cell, double it. The CSV field `"b""bb"` reads as `b"bb`.
 
 ## Choose how to handle uneven rows {#width}
 
@@ -75,7 +75,7 @@ let cell : bytes -> [bytes] -> [bytes] -> bytes :=
   | name names cells -> csv.under name names cells |> maybe.or_value ""
 ```
 
-For the middle purchase, `cell "yen" names cells` gives the text `340`. The [decimal reader](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/num/README.md) checks the entire field. On `digits.spells`, the program adds the parsed number to the category found under `for`. The first tea purchase opens a total of 1200, the trip opens a second total of 340 and the last purchase changes the first total to 1280.
+For the middle purchase, `cell "yen" names cells` gives the text `340`. The [decimal reader](https://github.com/lyren-lang/lyren/blob/main/lyren/std/num/README.md) checks the entire field. On `digits.spells`, the program adds the parsed number to the category found under `for`. The first tea purchase opens a total of 1200, the trip opens a second total of 340 and the last purchase changes the first total to 1280.
 
 Watch the two ways data can disappear. A missing column becomes the empty string in `cell`. Then `total` skips a row on either `digits.no_digit` or `digits.too_large`. A misspelled `yen` heading can therefore leave a perfectly rectangular file with no totals. To report that mistake once, check the header before processing purchases. Keep `csv.missing` distinct from `csv.found ""` until you decide what each should mean.
 
@@ -83,11 +83,11 @@ Watch the two ways data can disappear. A missing column becomes the empty string
 
 The helper `lines` converts each sum back to decimal text. In `table.aligned "  " [table.left, table.right]`, the two spaces separate columns. The category `train, bus` occupies ten positions, so `tea` needs seven spaces after it. The widest amount has four digits, so `340` needs one extra space before it. That puts both final digits in the same position.
 
-The [layout tests](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/text/table_spec.lyr) put a second column beside `抹` and beside `abc`. The first takes two display positions and the second three, although each occupies three UTF-8 bytes. Padding by byte count would move the second column one place to the left beside `抹`.
+The [layout tests](https://github.com/lyren-lang/lyren/blob/main/lyren/std/text/table_spec.lyr) put a second column beside `抹` and beside `abc`. The first takes two display positions and the second three, although each occupies three UTF-8 bytes. Padding by byte count would move the second column one place to the left beside `抹`.
 
 ## Write the same rows two ways {#output}
 
-In [notes.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/examples/s0/notes.lyr), the input is one JSON object per line. The program looks up `name` and `cups` in that order, even when the count comes first in the object. It adds a heading and passes the same rows to two writers.
+In [notes.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/std/examples/s0/notes.lyr), the input is one JSON object per line. The program looks up `name` and `cups` in that order, even when the count comes first in the object. It adds a heading and passes the same rows to two writers.
 
 ```lyren
 let env.core.num.(u32)
@@ -112,7 +112,7 @@ Mio,3
 Aki,
 ```
 
-The quotes protect the comma in the name. The final comma preserves the empty count that the example supplied for Aki. The [CSV writer](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/encoding/README.md) ends each row with CR LF. The example’s `show` helper changes the line endings for the terminal. Use the encoded bytes directly when you need the file form.
+The quotes protect the comma in the name. The final comma preserves the empty count that the example supplied for Aki. The [CSV writer](https://github.com/lyren-lang/lyren/blob/main/lyren/std/encoding/README.md) ends each row with CR LF. The example’s `show` helper changes the line endings for the terminal. Use the encoded bytes directly when you need the file form.
 
 ## Exercise — find the lost purchase {#exercise}
 
@@ -127,4 +127,4 @@ Replace only the last purchase in `spent` with each line below in turn. The firs
 
 The first row still has three cells. CSV preserves the space, so the decimal reader sees a non-digit at position zero. The example skips that purchase. Tea stays at 1200 and the trip still costs 340.
 
-The second row has only two cells. Parsing the whole file fails with `csv.uneven_row` before `total` runs, so neither total appears. Now put a comma after `tea` and leave the amount blank. The row has three cells again. The [number tests](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/num/spec.lyr) confirm that the empty field fails at position zero. This last change brings back the two totals while still losing the purchase.
+The second row has only two cells. Parsing the whole file fails with `csv.uneven_row` before `total` runs, so neither total appears. Now put a comma after `tea` and leave the amount blank. The row has three cells again. The [number tests](https://github.com/lyren-lang/lyren/blob/main/lyren/std/num/spec.lyr) confirm that the empty field fails at position zero. This last change brings back the two totals while still losing the purchase.

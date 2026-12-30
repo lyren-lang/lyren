@@ -4,7 +4,7 @@ Tono is a solver that writes a proof for its answer. In this example it gets the
 
 ## Turn a read into a question {#index}
 
-Start with the four bytes in the [Lyren prover example](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/prove/README.md). The function returns the byte just after position `i`.
+Start with the four bytes in the [Lyren prover example](https://github.com/lyren-lang/lyren/blob/main/lyren/prove/README.md). The function returns the byte just after position `i`.
 
 ```lyren
 let env.core.(array.(array), num.(u8, u32))
@@ -22,7 +22,7 @@ The guard supplies a fact in the first arm. The read creates a goal, `i + 1 < 4`
 
 ## Use the next index to bound this one {#weaken}
 
-Suppose we also want to read `xs[i]` in the same arm. Keep the bound we just established and replace 4 by an arbitrary length `n`. This is the `weaken` problem in the [solver scenarios](https://github.com/ubugeeei-prod/lyren/blob/main/tests/elaboration/solver.jsonl).
+Suppose we also want to read `xs[i]` in the same arm. Keep the bound we just established and replace 4 by an arbitrary length `n`. This is the `weaken` problem in the [solver scenarios](https://github.com/lyren-lang/lyren/blob/main/tests/elaboration/solver.jsonl).
 
 ```text
 nat
@@ -37,7 +37,7 @@ Tono records the argument in a certificate. Its first node cites the fact. Its s
 
 ## Read a session by hand {#session}
 
-Here are the command words from the [standalone example](https://github.com/ubugeeei-prod/lyren/blob/main/tono/README.md#calling-tono-from-a-checker), one command per line. This is a transcription for reading. The [session reader](https://github.com/ubugeeei-prod/lyren/blob/main/tono/session.lyr) takes binary words.
+Here are the command words from the [standalone example](https://github.com/lyren-lang/lyren/blob/main/tono/README.md#calling-tono-from-a-checker), one command per line. This is a transcription for reading. The [session reader](https://github.com/lyren-lang/lyren/blob/main/tono/session.lyr) takes binary words.
 
 ```text
 1 1 1
@@ -63,7 +63,7 @@ The `wrap` scenario changes the arithmetic to `u8_wrapping`. Try `i = 255` and `
 
 A candidate counterexample only helps if you check both comparisons. For instance, `i = 1` and `n = 1` also falsify the goal, but they fail the premise too.
 
-This matters even in the first example, where `i` has type `u32`. The [prover's arithmetic rules](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/prove/README.md#machine-numbers-and-exact-ones) require evidence that the sum fits before treating it as exact. Here `i < 3` bounds the sum by 3. Without that evidence the prover can still use the range of the result type.
+This matters even in the first example, where `i` has type `u32`. The [prover's arithmetic rules](https://github.com/lyren-lang/lyren/blob/main/lyren/prove/README.md#machine-numbers-and-exact-ones) require evidence that the sum fits before treating it as exact. Here `i < 3` bounds the sum by 3. Without that evidence the prover can still use the range of the result type.
 
 ## Try two array lookups locally {#try}
 
@@ -75,13 +75,13 @@ lyr=$(cat .work/boot-path)
 "$lyr" check lyren/compiler/examples/next/reject/arrays.lyr
 ```
 
-The [first program](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/arrays.lyr) logs 28 and returns 28. One lookup masks 9 with 7, giving 1. The other checks `m < 12` before reading month 1. Both reach February.
+The [first program](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/arrays.lyr) logs 28 and returns 28. One lookup masks 9 with 7, giving 1. The other checks `m < 12` before reading month 1. Both reach February.
 
-Expect the second command to exit with status 1 and N30 at `days[m]`, as in the [transcript](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt). The [rejected function](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/arrays.lyr) happens to be called with 1. Its parameter still admits 12. Restore the guard and handle the other arm to give the read a bound for every call.
+Expect the second command to exit with status 1 and N30 at `days[m]`, as in the [transcript](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/transcript.txt). The [rejected function](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/reject/arrays.lyr) happens to be called with 1. Its parameter still admits 12. Restore the guard and handle the other arm to give the read a bound for every call.
 
 ## Tell an open goal from a failed test {#budget}
 
-Compare these lines of the [client report](https://github.com/ubugeeei-prod/lyren/blob/main/tests/solver/report.txt).
+Compare these lines of the [client report](https://github.com/lyren-lang/lyren/blob/main/tests/solver/report.txt).
 
 ```text
 weaken checked 2 pass

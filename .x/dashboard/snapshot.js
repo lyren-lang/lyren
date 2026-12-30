@@ -1,7 +1,7 @@
 // Shared by the browser and terminal. No I/O or markup.
 'use strict'
 
-const repo = 'https://github.com/ubugeeei-prod/lyren'
+const repo = 'https://github.com/lyren-lang/lyren'
 const phases = {
   syntax: 'Syntax', check: 'Type checking', execute: 'Evaluation',
   native: 'Native code', editor: 'Editor', model: 'Model'

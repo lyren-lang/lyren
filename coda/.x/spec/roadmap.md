@@ -8,7 +8,7 @@ Status: approved. Phases 1 to 5 of [section 4](#4-phased-migration-plan) are on 
 apart from the parts that wait there, and Wire v2 is the only format. Phase 6 has begun.
 This page has the measurements, the first user and the migration plan of
 [ADR-084](decisions.md#adr-084). Maintainer wogikaze
-[approved](https://github.com/ubugeeei-prod/lyren/pull/3725#issuecomment-8118319031)
+[approved](https://github.com/lyren-lang/lyren/pull/3725#issuecomment-8118319031)
 them at `6c2b085f7`. ubugeeei, the owner, has recorded no approval. The gates of section 4
 were settled after that commit.
 
@@ -148,7 +148,7 @@ maintain two formats ([ADR-069](decisions.md#adr-069)).
 
 | Phase | Owner / entry point | Concrete deliverable | Exit gate |
 | --- | --- | --- | --- |
-| **0. Decision** (done) | Maintainer (`wogikaze`) | Review decision on [ADR-084](decisions.md#adr-084) | [Approval](https://github.com/ubugeeei-prod/lyren/pull/3725#issuecomment-8118319031) of `6c2b085f7` recorded on PR #3725; `ubugeeei` has recorded none |
+| **0. Decision** (done) | Maintainer (`wogikaze`) | Review decision on [ADR-084](decisions.md#adr-084) | [Approval](https://github.com/lyren-lang/lyren/pull/3725#issuecomment-8118319031) of `6c2b085f7` recorded on PR #3725; `ubugeeei` has recorded none |
 | **1. Core reader + tools** (done) | `coda/graph` | Add `.cw` reader (format-detected on byte 0: `0x43` `"CODA\r\n\x1a\n"` vs `0x7B` `"{"`) and `.cw` writer in `coda/graph`, plus `coda_asm` and `coda_dis`, for the profiles that `coda/graph` has, with [constants in the graph](wire-v2-binary.md#constants-in-a-graph). F2, F3 owned sync, F4, F5, `wait` and `wake` answered `unsupported` in this phase. All 17 downstream tools inherit `.cw` input automatically | [CW01, CW03, CW05–CW12, CW15–CW19 and CW21](../tests/wire-v2.md) pass; `coda_asm`/`coda_dis` round-trip byte-identical; all existing Wire v1 suites stay green |
 | **2. First user (`next_coda`)** (done) | `lyren/coda`, `lyren/build/optimize.lyr`, `lyren/cli/{program,world}.lyr` | Switch `next_coda` to emit `.cw`; update driver turn detection (`0x43` vs `"["`/`"some"`), still taking JSON from `lift`. Up to 0.3 ms more for a small program is accepted | Suite 75, Suite 84, and `coda_native` pass on Linux and Apple silicon over `.cw`. Suites 75 and 84 ran on Apple silicon [only later](#the-order-of-phase-5) |
 | **3. Bootstrap producer (`lift`)** (done) | `coda/lift` | Emit `.cw` from `lift`, which writes [nothing else](../../lift/README.md#wire-v2) | Bit-identical or differentially verified native/Wasm outputs across all compiler filters and drawn programs |
@@ -159,9 +159,9 @@ maintain two formats ([ADR-069](decisions.md#adr-069)).
 ### The order of phase 5
 
 The steps were the fixtures, one suite at a time, then the documents, and last
-[the reader and the printer](https://github.com/ubugeeei-prod/lyren/pull/5411). A rule
+[the reader and the printer](https://github.com/lyren-lang/lyren/pull/5411). A rule
 that only a JSON case covered got a case of Wire v2 before the JSON one went.
-[#3819](https://github.com/ubugeeei-prod/lyren/issues/3819) has the list of each step.
+[#3819](https://github.com/lyren-lang/lyren/issues/3819) has the list of each step.
 
 The gate of phase 2 names suites 75 and 84 on Apple silicon. Neither had run there when
 the phase landed. Both [passed](https://github.com/ubugeeei-prod/lyren/actions/runs/52401659025)
@@ -175,8 +175,8 @@ changes `next_coda` or the lowerer for macOS should start the job for the branch
 
 ### Remaining forms
 
-Phase 5 of [#3819](https://github.com/ubugeeei-prod/lyren/issues/3819) is complete.
-The decisions below settle the scope of [#5418](https://github.com/ubugeeei-prod/lyren/issues/5418).
+Phase 5 of [#3819](https://github.com/lyren-lang/lyren/issues/3819) is complete.
+The decisions below settle the scope of [#5418](https://github.com/lyren-lang/lyren/issues/5418).
 Planning an addition does not allocate an opcode or change the answer of a current reader.
 
 | Form | Wire v2 decision |
@@ -187,7 +187,7 @@ Planning an addition does not allocate an opcode or change the answer of a curre
 | [Environment](host.md#5-programs) | Implement both start services together over one host-supplied snapshot. |
 | [Feature queries](vectors.md#4-processor-features) | Return zero for a known feature of another architecture. Refuse unknown names. |
 | [Thread inputs](memory.md#7-sharing-and-atomic-access) | Allow flat threads beside owned code. Defer F2/F4 transfer until every grant is accounted for on every exit. |
-| [Flat F3](extensions.md#flat-f3) | Follow [#3537](https://github.com/ubugeeei-prod/lyren/issues/3537#issuecomment-8151509229) for mapped volatile access, atomic min/max, threads and races. A protocol declaration confers no device access. |
+| [Flat F3](extensions.md#flat-f3) | Follow [#3537](https://github.com/lyren-lang/lyren/issues/3537#issuecomment-8151509229) for mapped volatile access, atomic min/max, threads and races. A protocol declaration confers no device access. |
 
 [Wire v1 refusals](later.md#8-refused-modules) are a migration inventory.
 Retire them only after accounting for every old ID.
@@ -196,12 +196,12 @@ Retire them only after accounting for every old ID.
 
 Once one module can serve several programs, as when `next_coda` makes one for each library
 module or for each unit of a workspace. An unchanged part then hits after every ordinary
-edit. [Items 54 to 59 of #3819](https://github.com/ubugeeei-prod/lyren/issues/3819#issuecomment-8130591299)
+edit. [Items 54 to 59 of #3819](https://github.com/lyren-lang/lyren/issues/3819#issuecomment-8130591299)
 stay the design for how: a bare `.cw` before `optimize`, without a target, whose key has the
 source and the tools up to `next_coda`, and the container only once Kind 1 has a codec.
 
-With one module for each program it does not pay. [#4184](https://github.com/ubugeeei-prod/lyren/pull/4184)
+With one module for each program it does not pay. [#4184](https://github.com/lyren-lang/lyren/pull/4184)
 measured 3 ms saved per program, and only after a change of `optimize` or a lowerer. A pass
 that changes code widely changes the tools in the key too, so then nothing hits. The
 implementation is on the branch
-[feat/kept-coda-modules](https://github.com/ubugeeei-prod/lyren/tree/feat/kept-coda-modules).
+[feat/kept-coda-modules](https://github.com/lyren-lang/lyren/tree/feat/kept-coda-modules).

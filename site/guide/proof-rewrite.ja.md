@@ -90,7 +90,7 @@ against.lyr:25:23  error[E37] Argument type mismatch. Expected vec a m, found ve
 ## 参照資料 {#sources}
 
 :::sources
-[rewrite.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/site/guide/examples/proofs/rewrite.lyr) ·
-[std の path.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/proof/path.lyr) ·
-[検査器でのパス](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/paths.md)
+[rewrite.lyr](https://github.com/lyren-lang/lyren/blob/main/site/guide/examples/proofs/rewrite.lyr) ·
+[std の path.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/std/proof/path.lyr) ·
+[検査器でのパス](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/dependent/paths.md)
 :::

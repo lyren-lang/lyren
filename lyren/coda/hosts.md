@@ -49,7 +49,7 @@ by the lowerers. So the import grants more:
 | Code that keeps an address after it returns | Refused by this lowering so far |
 
 Coda has a reach that says it directly since
-[#3599](https://github.com/ubugeeei-prod/lyren/issues/3599) was decided:
+[#3599](https://github.com/lyren-lang/lyren/issues/3599) was decided:
 [`!memory`](../../coda/graph/imports.md#what-a-module-promises). This lowering does not
 use it yet.
 
@@ -64,7 +64,7 @@ use it yet.
 A unit can see it if it asks for the size, alignment or offset of a type that holds an
 address, views its bytes, or gives it to C. Then *all* addresses in memory have 8 bytes
 there, also handles, slices, texts and vecs. So one unit has one layout, and it is that
-of the [native profile](https://github.com/ubugeeei-prod/lyren/issues/3320). A store adds
+of the [native profile](https://github.com/lyren-lang/lyren/issues/3320). A store adds
 the base and a load subtracts it. The list beside the module says which of the two a unit
 has, so `inspect layout` never reports a native size for the short form.
 
@@ -126,7 +126,7 @@ address that is used again finds no old bounds.
 | Bytes of a record that leave the program | The padding is written with zeros |
 
 A Linux unit with a frame can import a function of C, since each import states
-the [stack that it needs](https://github.com/ubugeeei-prod/lyren/issues/3560), which
+the [stack that it needs](https://github.com/lyren-lang/lyren/issues/3560), which
 `next_coda` sets to 32 KiB.
 
 ### Records by value
@@ -264,6 +264,6 @@ header of ELF and a map of the addresses are missing in the board of Coda.
 Reading a register takes one access of the declared width at a fixed address, which is
 outside of flat memory. A copy by the system is no such access. This waits for the mapping
 and `volatile_load` and `volatile_store`
-([#3537](https://github.com/ubugeeei-prod/lyren/issues/3537)). The lowering is then one form
+([#3537](https://github.com/lyren-lang/lyren/issues/3537)). The lowering is then one form
 for one operation: never joined, never dropped, in the order of the source. Before that
 the unit is refused, as [chapter 23](../.x/spec/23-provenance.md#device-access) demands.

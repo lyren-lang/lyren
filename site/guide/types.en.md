@@ -49,11 +49,11 @@ Predict the type of `doubled pair pair` next. Reduce `2 * (2 + 2)` to get `vec u
 
 ## The side that chooses the number {#witness}
 
-Compare [the pair](#section-1) with `below` in [logic.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/logic.lyr). In `own_double` the author supplies a number and a proof about it. Finding one suitable number completes the pair. The failure at 1 tells you why that choice matters.
+Compare [the pair](#section-1) with `below` in [logic.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/logic.lyr). In `own_double` the author supplies a number and a proof about it. Finding one suitable number completes the pair. The failure at 1 tells you why that choice matters.
 
 In `below` the caller supplies `n`. The function promises `n < n + 1` for every natural number. At 0 the goal is `0 < 1`, and at 4 it is `4 < 5`. These checks illustrate the claim. The definition has to work with `n` still unknown.
 
-Could you make the same promise for `2 * n = n`? A caller could supply 1 and demand a proof of `2 = 1`. The [rejected example](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/reject/logic.lyr) gives exactly that counterexample.
+Could you make the same promise for `2 * n = n`? A caller could supply 1 and demand a proof of `2 = 1`. The [rejected example](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/reject/logic.lyr) gives exactly that counterexample.
 
 ## Locate a missing element {#count-cons}
 
@@ -63,13 +63,13 @@ Imagine deleting the outer `cons` and keeping `cons (8, nil)`. The first mismatc
 
 ## Check the length before choosing inputs {#symbolic-length}
 
-Open [the definition of doubled](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/numbers.lyr). Call the lengths of `xs` and `ys` in that file `m` and `n`. Each `append` adds its two lengths. The outer call therefore gives `(m + n) + (n + m)`. Count the terms. There are two copies of each variable, exactly as in `2 * (n + m)`. The checker can [normalize these sums and products](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/numbers.md#normal-form) before either length is known.
+Open [the definition of doubled](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/numbers.lyr). Call the lengths of `xs` and `ys` in that file `m` and `n`. Each `append` adds its two lengths. The outer call therefore gives `(m + n) + (n + m)`. Count the terms. There are two copies of each variable, exactly as in `2 * (n + m)`. The checker can [normalize these sums and products](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/dependent/numbers.md#normal-form) before either length is known.
 
 Try the mistaken formula `2 * m + n`. An empty second vector hides the mistake because both formulas give `2 * m`. Use [the original inputs](#reduce) instead. With `m` equal to 2 and `n` equal to 1, the shorter formula gives 5. It counts the 9 in only one of the two concatenations.
 
 ## Insert a booking into a schedule {#schedule-entry}
 
-Represent start times in minutes and add a booking to a schedule in chronological order. For this exercise, read `le` in [insert.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/insert.lyr) as “the time on the left is at or before the time on the right”. The definition itself takes the relation between two `u32` values as an argument.
+Represent start times in minutes and add a booking to a schedule in chronological order. For this exercise, read `le` in [insert.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/insert.lyr) as “the time on the left is at or before the time on the right”. The definition itself takes the relation between two `u32` values as an argument.
 
 Bookings open at minute 10. An `entry le 10` for minute 20 pairs the number with a proof of `le 10 20`. Put that pair at the head of a `sorted le n 10` list and the lower bound for the tail becomes 20. The expression `x.0` in the type of `cons` extracts the time from the pair just placed. A second booking at 15 meets the opening time but cannot satisfy the new bound set by 20.
 
@@ -81,9 +81,9 @@ Comparing 30 with 40 gives the branch that inserts at the front a proof of `le 3
 
 ## Recover the comparison direction from a diagnostic {#schedule-direction}
 
-Line 38 of the [rejected example](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/reject/insert.lyr) keeps the head in the wrong branch. Read `x.0` as the new time and `y.0.0` as the current head. Passing the entry to `r` requires proof that the head comes at or before the new time. The proof `h` establishes the reverse.
+Line 38 of the [rejected example](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/reject/insert.lyr) keeps the head in the wrong branch. Read `x.0` as the new time and `y.0.0` as the current head. Passing the entry to `r` requires proof that the head comes at or before the new time. The proof `h` establishes the reverse.
 
-For example, knowing 15 comes before 20 cannot justify inserting 15 after 20. The [checker transcript](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/transcript.txt#L113-L119) records status 0 for the original definition and status 1 with E37 pointing at that `h` for the rejected one. Swap the two branch bodies to put each proof where its direction is needed.
+For example, knowing 15 comes before 20 cannot justify inserting 15 after 20. The [checker transcript](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/transcript.txt#L113-L119) records status 0 for the original definition and status 1 with E37 pointing at that `h` for the rejected one. Swap the two branch bodies to put each proof where its direction is needed.
 
 ## Break a tie between bookings {#schedule-ties}
 
@@ -94,7 +94,7 @@ Keep the existing head and insert into the tail. Both directions give `le 20 20`
 ## Sources {#section-4}
 
 :::sources
-[Logic](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/logic.lyr) ·
-[Numbers](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/numbers.lyr) ·
-[Dependent checker](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/README.md)
+[Logic](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/logic.lyr) ·
+[Numbers](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/numbers.lyr) ·
+[Dependent checker](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/dependent/README.md)
 :::

@@ -113,7 +113,7 @@ file is opened. A program should use [`env.std.host`](../std/next/host.md) and
 At [program entry](../.x/spec/30-execution.md#program-entry), `main` may leave
 `net` to the host. [EFF.HOST.057, 069 and 070](../.x/tests/effects/host/waits.lyr)
 show a port lookup, a row missing `net` and a request only the program can
-answer. See [#3589](https://github.com/ubugeeei-prod/lyren/issues/3589).
+answer. See [#3589](https://github.com/lyren-lang/lyren/issues/3589).
 
 A port and a connection are numbers, which the system gives. A program should use
 [`env.std.net.tcp`](../std/next/tcp.md) instead, which does not forget to close them.

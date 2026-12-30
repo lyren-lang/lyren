@@ -106,7 +106,7 @@ nobody.lyr:15:30  error[N30] This value does not meet the condition of its type
 ## 参照資料 {#sources}
 
 :::sources
-[share.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/site/guide/examples/proofs/share.lyr) ·
-[条件の付いた型](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/refinements.md) ·
-[証明の探し方](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/prove/README.md)
+[share.lyr](https://github.com/lyren-lang/lyren/blob/main/site/guide/examples/proofs/share.lyr) ·
+[条件の付いた型](https://github.com/lyren-lang/lyren/blob/main/lyren/elaborate/refinements.md) ·
+[証明の探し方](https://github.com/lyren-lang/lyren/blob/main/lyren/prove/README.md)
 :::

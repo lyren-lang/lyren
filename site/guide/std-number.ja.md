@@ -214,5 +214,5 @@ let told : option duration -> string :=
 処理にかかった時間を測るには `env.std.host.now` を使います．今日の日付を返す関数は，まだありません．
 
 :::sources
-[小数と分数](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/exact.md) · [日付と時刻](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/time/README.md) · [env.std.math](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/math.md) · [整数](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/README.md)
+[小数と分数](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/exact.md) · [日付と時刻](https://github.com/lyren-lang/lyren/blob/main/lyren/std/time/README.md) · [env.std.math](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/math.md) · [整数](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/README.md)
 :::

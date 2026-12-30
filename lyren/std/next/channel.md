@@ -84,8 +84,8 @@ framing for byte scripts. Those scripts cannot model these cancellation points.
 
 The [scheduled probes](../../.x/tests/effects/tasks/channel.lyr) compare
 each interrupted run with its uninterrupted partner. On Linux x86-64 at
-7423a516 the first receive after [#7797](https://github.com/ubugeeei-prod/lyren/issues/7797)
-gave `"hi"` in place of `"1000000002hi"`. In the [#7807](https://github.com/ubugeeei-prod/lyren/issues/7807)
+7423a516 the first receive after [#7797](https://github.com/lyren-lang/lyren/issues/7797)
+gave `"hi"` in place of `"1000000002hi"`. In the [#7807](https://github.com/lyren-lang/lyren/issues/7807)
 program the first 60,000 bytes and `"after"` arrived as one text of 60,005
 bytes. Both controls delivered the original texts.
 

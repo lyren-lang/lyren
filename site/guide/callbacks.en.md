@@ -4,7 +4,7 @@ Build a calculation that multiplies a number by ten and adds one. Then give that
 
 ## Split the calculation into two functions {#grow}
 
-Open [functions.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/functions.lyr) and find the first local name in `main`. Copy this much of the file to start. Leave room below `grow` for the two inputs.
+Open [functions.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/functions.lyr) and find the first local name in `main`. Copy this much of the file to start. Leave room below `grow` for the two inputs.
 
 ```lyren
 let env.core.(num.(u32), option.(none, option, some))
@@ -66,13 +66,13 @@ let main :=
     four + nothing
 ```
 
-The [pipeline rule](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/rules.md) places the incoming value last. Read the first two stages together as `map grow (some 4)`. Passing the result on gives `or 0 (some 41)`. Writing `map (some 4) grow` would put the option where the function belongs.
+The [pipeline rule](https://github.com/lyren-lang/lyren/blob/main/lyren/elaborate/rules.md) places the incoming value last. Read the first two stages together as `map grow (some 4)`. Passing the result on gives `or 0 (some 41)`. Writing `map (some 4) grow` would put the option where the function belongs.
 
 Now trace the lower pipeline. Nothing calls `grow` here, and the fallback is 7. Despite their names, `four` and `nothing` hold the numbers 41 and 7 by the time the addition runs.
 
 ## Check the sum and isolate a mistake {#sum}
 
-With the full toolchain ready, run `lyr run --interpret lyren/compiler/examples/next/functions.lyr` at the repository root. The [transcript](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt#L11-L13) shows `value 48`. There are no calls to `println`. The evaluator displays the sum returned by `main`.
+With the full toolchain ready, run `lyr run --interpret lyren/compiler/examples/next/functions.lyr` at the repository root. The [transcript](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/transcript.txt#L11-L13) shows `value 48`. There are no calls to `println`. The evaluator displays the sum returned by `main`.
 
 To see just one contribution, replace the last expression of your copy with `four` and then with `nothing`. A first answer of 50 suggests you added one before multiplying. A second answer of 71 suggests you transformed the fallback itself.
 

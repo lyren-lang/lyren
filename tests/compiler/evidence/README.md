@@ -69,7 +69,7 @@ Suite 37 builds the [goal reporter](../../../lyren/compiler/dependent/goals.md) 
 | `mismatch`, `within_error`, `unparsed`, `comment` | Partial state after `E38`/`E31`/`E30` in cursor's declaration. |
 | `skipped`, `cascade`, `unparsed_before`, `skipped_byte`, `skipped_depth`, `later_error`, `duplicate`, `unread_name` | Earlier (`E38`/`E32`/`E31`/`E30`/`E39`) or later errors, duplicates (`E33`), unknown names leave goal complete. |
 | `skipped_reference`, `mutual`, `own_first`, `eight_skips`, `ninth_skip`, `full_arena`, `s0` | Cursor decl's error follows others; 8 skips listed (9th omitted); full-arena `E39` stops recovery; S0 reports no goals. |
-| `many_steps`, `many_records`, `long_proof` | Proofs that end a reporter with one MiB: without fuel, at `E39` and without memory ([#8669](https://github.com/ubugeeei-prod/lyren/issues/8669)). |
+| `many_steps`, `many_records`, `long_proof` | Proofs that end a reporter with one MiB: without fuel, at `E39` and without memory ([#8669](https://github.com/lyren-lang/lyren/issues/8669)). |
 
 65,535 bytes checks, 65,536 reports `E39@65535` without scope; 3-byte request or past-EOF cursor exits 1 with empty stdout; at limit `let b := u32` keeps header after earlier error, at 65,600 bytes nothing checks.
 
@@ -91,7 +91,7 @@ Suite 37 builds the [goal reporter](../../../lyren/compiler/dependent/goals.md) 
 
 ## Theorems
 
-Suite 92 runs [indices.lyr](indices.lyr), [library.lyr](library.lyr) and [theorems.lyr](theorems.lyr) ([theorems](../../dependent/theorems/README.md) + [false claims](theorems.md)) together via [proofs.lyr](proofs.lyr) (`./replay LOWER0 DIR --only "35 92" 1` after [native build](../native/README.md#build); split due to C0 instruction limit, [#6933](https://github.com/ubugeeei-prod/lyren/issues/6933)). [library.lyr](library.lyr) also tests [long equality errors](../../../lyren/compiler/dependent/paths.md#reading-a-long-equality-error) (hidden constants/coefficients in `E38`, swaps/rotations, neutral-application guard).
+Suite 92 runs [indices.lyr](indices.lyr), [library.lyr](library.lyr) and [theorems.lyr](theorems.lyr) ([theorems](../../dependent/theorems/README.md) + [false claims](theorems.md)) together via [proofs.lyr](proofs.lyr) (`./replay LOWER0 DIR --only "35 92" 1` after [native build](../native/README.md#build); split due to C0 instruction limit, [#6933](https://github.com/lyren-lang/lyren/issues/6933)). [library.lyr](library.lyr) also tests [long equality errors](../../../lyren/compiler/dependent/paths.md#reading-a-long-equality-error) (hidden constants/coefficients in `E38`, swaps/rotations, neutral-application guard).
 
 For [implicit inputs](../../../lyren/compiler/dependent/implicits.md) of the form
 `p (d * n + k)`, check the recovered value, including a divisor

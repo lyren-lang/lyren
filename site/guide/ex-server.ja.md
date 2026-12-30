@@ -6,7 +6,7 @@
 投票への応答には新しい票数が入っています．ライブラリは次のリクエストと一緒に，その票数を `app` に渡します．プログラムが書き換える変数はありません．
 :::
 
-[プロジェクトを開く](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/server)
+[プロジェクトを開く](https://github.com/lyren-lang/lyren/tree/main/lyren/examples/server)
 
 ```lyren full
 // A poll that anybody can ask over HTTP. app says what each request means, and main puts
@@ -56,7 +56,7 @@ no milk here
 
 ## ネットワークを使わないテスト {#script}
 
-`app` はポートを開かず，ファイルにも書き込まないので，テストからも呼び出せます．`main` を次のものに替えると，テキストの 1 行を 1 つのリクエストとして読みます．そのプログラムが [script.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/examples/server/script.lyr) です．
+`app` はポートを開かず，ファイルにも書き込まないので，テストからも呼び出せます．`main` を次のものに替えると，テキストの 1 行を 1 つのリクエストとして読みます．そのプログラムが [script.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/examples/server/script.lyr) です．
 
 ```lyren
 let env.std.(http, io.(print))
@@ -126,5 +126,5 @@ nothing is here
 | 防御 | 二通りに読めるリクエストと，フィールドに改行が入った応答を拒む |
 
 :::sources
-[env.std.http](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/http.md) · [テストに使っている攻撃](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/http/attacks.lyr)
+[env.std.http](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/http.md) · [テストに使っている攻撃](https://github.com/lyren-lang/lyren/blob/main/tests/next/http/attacks.lyr)
 :::

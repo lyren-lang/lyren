@@ -6,8 +6,8 @@ are welcome, especially if the problem may affect current builds.
 
 ## Report a concern privately
 
-Use **Report a vulnerability** on the [repository advisories page](https://github.com/ubugeeei-prod/lyren/security/advisories)
-when the option is available. If it is unavailable, open a [contact request](https://github.com/ubugeeei-prod/lyren/issues/new)
+Use **Report a vulnerability** on the [repository advisories page](https://github.com/lyren-lang/lyren/security/advisories)
+when the option is available. If it is unavailable, open a [contact request](https://github.com/lyren-lang/lyren/issues/new)
 asking only how to reach a maintainer privately. A suitable public message
 is “Please provide a private security contact.” Wait for a private channel
 before sharing details. See [GitHub's reporting guide](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/report-privately).

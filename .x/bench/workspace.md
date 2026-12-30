@@ -68,11 +68,11 @@ Three alternating macOS arm64 pairs (`8bd004a5d`, `lyr build --jobs 4` + 54-suit
 | Local edit | 3.69 (2.78–10.05) | 3.18 (2.78–6.23) |
 | Scan edit / Repeat after | 5.21 (4.11–18.08) / 3.52 (2.49–13.14) | 6.42 (4.56–16.34) / 4.89 (4.78–5.15) |
 
-### History replay for [#3326](https://github.com/ubugeeei-prod/lyren/issues/3326)
+### History replay for [#3326](https://github.com/lyren-lang/lyren/issues/3326)
 
 Replaying `git rev-list --reverse --first-parent 139c4b84b..641dc1208` (100 commits, 92 binaries + 54 suites = 14,600 requests, booted once at `641dc1208` on macOS arm64; copying `.work/dev` per step and comparing rebuilt B0 images with `cmp` and the final `.work/dev` against a clean build): 23 commits triggered 149 rebuilds (144 changed images, 5 byte-identical rewrites totaling 1,030,460 bytes: `//coda/lift:lift` at `9eedd5aaf`/`125303614` 96,514 B, `//coda/component:compile_component` at `756502b76`/`a324dda37` 302,824 B, `//coda/graph:evaluate` at `66d01f09a` 231,784 B). All 146 final images/keys matched clean builds and all 54 suites passed. Drivers from `499744f95` and consumer-key `8bd004a5d` matched every commit's counts because those 5 commits changed declarations/dependencies. (The 21 same-image rebuilds in [#19][replay] used older commits/syntax and are not directly comparable.)
 
-[replay]: https://github.com/ubugeeei-prod/lyren/issues/19#issuecomment-8048457024
+[replay]: https://github.com/lyren-lang/lyren/issues/19#issuecomment-8048457024
 
 ## Earlier measurements
 

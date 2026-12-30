@@ -86,7 +86,7 @@ These built-ins read a value or its shared loan once per demanded operand, lasti
 - Guard/`decide_bool` equality compares values (never addresses) in ordinary domains: `char` by scalar, [text](14-data.md#text-representations) by exact bytes (including owner vs view), granting no new arithmetic or Path rules.
 - Ordinary [interpolation](14-data.md#literal-ownership) reads numbers, Booleans (`true`/`false`), `char` (UTF-8 scalar) and text (exact bytes, unquoted) into an owned result; template holes follow declared types.
 
-See [shown cases](../tests/inference/operators/shown.lyr) ([#3650](https://github.com/ubugeeei-prod/lyren/issues/3650)).
+See [shown cases](../tests/inference/operators/shown.lyr) ([#3650](https://github.com/lyren-lang/lyren/issues/3650)).
 
 ### Numbers behind a loan
 

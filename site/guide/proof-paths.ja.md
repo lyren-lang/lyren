@@ -80,7 +80,7 @@ let moved : ∀ (p : (nat -> nat) -> type 0) -> p counted -> p direct :=
 ## 参照資料 {#sources}
 
 :::sources
-[same.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/site/guide/examples/proofs/same.lyr) ·
-[検査器でのパス](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/paths.md) ·
-[パスを使うほかのプログラム](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/paths.lyr)
+[same.lyr](https://github.com/lyren-lang/lyren/blob/main/site/guide/examples/proofs/same.lyr) ·
+[検査器でのパス](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/dependent/paths.md) ·
+[パスを使うほかのプログラム](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/dependent/paths.lyr)
 :::

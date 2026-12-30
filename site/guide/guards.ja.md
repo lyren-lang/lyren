@@ -124,6 +124,6 @@ Playground で開く
 ## 参照資料 {#section-4}
 
 :::sources
-[Lyren · Indexing](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/30-execution.md#indexing) ·
-[Part labels](https://github.com/ubugeeei-prod/lyren/blob/main/site/guide/examples/std/uppercase.lyr)
+[Lyren · Indexing](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/spec/30-execution.md#indexing) ·
+[Part labels](https://github.com/lyren-lang/lyren/blob/main/site/guide/examples/std/uppercase.lyr)
 :::

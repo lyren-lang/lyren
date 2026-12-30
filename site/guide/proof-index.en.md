@@ -92,6 +92,6 @@ For `cons` there are two cases. Index 0 takes the first value. Index `j + 1` rea
 ## Sources {#sources}
 
 :::sources
-[index.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/site/guide/examples/proofs/index.lyr) ·
-[Orders in the checker](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/numbers.md)
+[index.lyr](https://github.com/lyren-lang/lyren/blob/main/site/guide/examples/proofs/index.lyr) ·
+[Orders in the checker](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/dependent/numbers.md)
 :::

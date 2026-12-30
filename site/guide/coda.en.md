@@ -4,7 +4,7 @@ Follow a loop that adds the numbers from 5 down to 1. Each time the loop starts 
 
 ## Read a module from the outside in {#module}
 
-Coda is an intermediate representation (IR) that a compiler can hand to a verifier, an interpreter or a code generator. You can also write a module by hand. Here is [sum.coda](https://github.com/ubugeeei-prod/lyren/blob/main/coda/examples/sum.coda) in [Wire v2 text](https://github.com/ubugeeei-prod/lyren/blob/main/coda/.x/spec/wire-v2-text.md).
+Coda is an intermediate representation (IR) that a compiler can hand to a verifier, an interpreter or a code generator. You can also write a module by hand. Here is [sum.coda](https://github.com/lyren-lang/lyren/blob/main/coda/examples/sum.coda) in [Wire v2 text](https://github.com/lyren-lang/lyren/blob/main/coda/.x/spec/wire-v2-text.md).
 
 ```text
 coda 2 {
@@ -48,7 +48,7 @@ The final branch takes us to `^2`, where `← %2` returns 15. Every path from th
 
 ## Verify and run the loop {#run}
 
-Follow [Try it](https://github.com/ubugeeei-prod/lyren/blob/main/coda/README.md#try-it) to build `coda_asm`, `verify` and `evaluate` on Linux x86-64 or Apple silicon. Keep the same Bash session at the repository root with `P` set to the directory of those tools.
+Follow [Try it](https://github.com/lyren-lang/lyren/blob/main/coda/README.md#try-it) to build `coda_asm`, `verify` and `evaluate` on Linux x86-64 or Apple silicon. Keep the same Bash session at the repository root with `P` set to the directory of those tools.
 
 The assembler checks the text and writes a binary Wire v2 module (`.cw`). If assembly fails, read the diagnostic in the redirected file and fix the text before continuing.
 
@@ -62,7 +62,7 @@ D=$(mktemp -d .work/coda.XXXXXXXX)
 
 The verifier succeeds silently. The interpreter reads one line giving the fuel allowance, export name and argument, followed by the binary module. The first run prints `return 15`. The second prints `inconclusive fuel`.
 
-Count one [unit of fuel](https://github.com/ubugeeei-prod/lyren/blob/main/coda/.x/spec/semantics.md#fuel) for each instruction and each block ending. The entry jump costs one. Each of five rounds costs four for the branch, two additions and the jump back. The literals are operands, so they cost no extra fuel. The last branch and return bring the cost to `1 + 5 × 4 + 2 = 23`. At 22 the total is already 15, but the interpreter cannot take the return step.
+Count one [unit of fuel](https://github.com/lyren-lang/lyren/blob/main/coda/.x/spec/semantics.md#fuel) for each instruction and each block ending. The entry jump costs one. Each of five rounds costs four for the branch, two additions and the jump back. The literals are operands, so they cost no extra fuel. The last branch and return bring the cost to `1 + 5 × 4 + 2 = 23`. At 22 the total is already 15, but the interpreter cannot take the return step.
 
 ## Diagnose a missing value {#visibility}
 
@@ -75,11 +75,11 @@ sed 's/← %2/← %3/' coda/examples/sum.coda | "$P/coda_asm"
 
 The original gives `return 0`. The path `^0 → ^1 → ^2` skips `^3`, so there is no `%3` to return. Even if you listed the two blocks in the opposite order, the path would still skip the addition. Passing the total through `^1` supplies a value on every path.
 
-For the edited text the [assembler](https://github.com/ubugeeei-prod/lyren/blob/main/coda/graph/asm.md#answers) stops at the first problem. It prints `T8@147` and exits with status 1. At byte offset 147 in this file, counting from zero, the return refers to `%3` before its definition.
+For the edited text the [assembler](https://github.com/lyren-lang/lyren/blob/main/coda/graph/asm.md#answers) stops at the first problem. It prints `T8@147` and exits with status 1. At byte offset 147 in this file, counting from zero, the return refers to `%3` before its definition.
 
 ## Exercise — swap two inputs {#swap}
 
-In [moves.coda](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/moves.coda), `@swap` enters `^1` with a count and the pair 1 and 2. The block receives the pair in `%2` and `%3`. The decremented count is `%4`. Read the jump back and predict the pair after one round and after two.
+In [moves.coda](https://github.com/lyren-lang/lyren/blob/main/tests/compiler/coda/graph/modules/moves.coda), `@swap` enters `^1` with a count and the pair 1 and 2. The block receives the pair in `%2` and `%3`. The decremented count is `%4`. Read the jump back and predict the pair after one round and after two.
 
 ```text
 → ^1(%4, %3, %2)
@@ -97,6 +97,6 @@ M=tests/compiler/coda/graph/modules/moves.coda
 
 ## Solution — read both values first {#solution}
 
-The [execution rules](https://github.com/ubugeeei-prod/lyren/blob/main/coda/.x/spec/semantics.md#execution) take all the arguments of an edge before binding any destination input. The first jump back takes the old 2 and the old 1. The second reverses them again. The [interpreter cases](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/runs.txt) expect `return 2 1` and `return 1 2`.
+The [execution rules](https://github.com/lyren-lang/lyren/blob/main/coda/.x/spec/semantics.md#execution) take all the arguments of an edge before binding any destination input. The first jump back takes the old 2 and the old 1. The second reverses them again. The [interpreter cases](https://github.com/lyren-lang/lyren/blob/main/tests/compiler/coda/graph/runs.txt) expect `return 2 1` and `return 1 2`.
 
 If you get two copies of 2 on paper, you overwrote `%2` before reading it. A compiler moving these values between registers has to avoid the same mistake. In [Coda optimization](/learn/coda-passes/), follow a rewrite that changes which edge carries an argument.

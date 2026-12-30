@@ -19,7 +19,7 @@ What the [checker](README.md) asks of effect rows, handlers and failures.
   result can grow as in a join.
   See [chapter 28](../.x/spec/28-computation.md#effects), the
   [written rows](../.x/tests/effects/rows/written.lyr) and
-  [#3612](https://github.com/ubugeeei-prod/lyren/issues/3612).
+  [#3612](https://github.com/lyren-lang/lyren/issues/3612).
 - **Effect rows.** A row is a union: its order and a repeated effect mean
   nothing, and `state, state r` is `state`. `diverge` counts anywhere in
   it. Effects named beside a variable are not part of what the variable

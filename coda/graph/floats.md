@@ -119,7 +119,7 @@ Each operand must dominate that jump or move there first. A call in the loop
 prevents the move. Each pass moves at most twelve instructions per loop,
 including the literals that they need. The [cases](../../tests/compiler/coda/graph/README.md#passes)
 compare results, traps and units spent. Loads still need a proof that they can
-move safely ([L2](../optimizations/loops.md), [#3829](https://github.com/ubugeeei-prod/lyren/issues/3829)).
+move safely ([L2](../optimizations/loops.md), [#3829](https://github.com/lyren-lang/lyren/issues/3829)).
 
 ## In WebAssembly
 

@@ -14,8 +14,8 @@ If so, link the approval with reviewer, scope and revision before landing.
 
 Use [Conventional Commits and Rebase and merge][landing]. No merge commits.
 
-[review]: https://github.com/ubugeeei-prod/lyren/blob/main/.github/CONTRIBUTING.md#roles-and-review
-[landing]: https://github.com/ubugeeei-prod/lyren/blob/main/.github/CONTRIBUTING.md#commit-and-merge-policy
-[principles]: https://github.com/ubugeeei-prod/lyren/blob/main/.github/ENGINEERING.md
-[security]: https://github.com/ubugeeei-prod/lyren/blob/main/.github/SECURITY.md
-[quality]: https://github.com/ubugeeei-prod/lyren/blob/main/.github/CONTRIBUTING.md
+[review]: https://github.com/lyren-lang/lyren/blob/main/.github/CONTRIBUTING.md#roles-and-review
+[landing]: https://github.com/lyren-lang/lyren/blob/main/.github/CONTRIBUTING.md#commit-and-merge-policy
+[principles]: https://github.com/lyren-lang/lyren/blob/main/.github/ENGINEERING.md
+[security]: https://github.com/lyren-lang/lyren/blob/main/.github/SECURITY.md
+[quality]: https://github.com/lyren-lang/lyren/blob/main/.github/CONTRIBUTING.md

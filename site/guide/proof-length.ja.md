@@ -119,7 +119,7 @@ let longer : add morning 15 = cons (9, cons (11, cons (15, nil))) := refl
 ## 参照資料 {#sources}
 
 :::sources
-[length.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/site/guide/examples/proofs/length.lyr) ·
-[添字の付いた直和型](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/sums.md) ·
-[検査器での数の扱い](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/numbers.md)
+[length.lyr](https://github.com/lyren-lang/lyren/blob/main/site/guide/examples/proofs/length.lyr) ·
+[添字の付いた直和型](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/dependent/sums.md) ·
+[検査器での数の扱い](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/dependent/numbers.md)
 :::

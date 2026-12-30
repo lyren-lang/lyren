@@ -367,7 +367,7 @@ For example, if a losing child is suspended in `with attempt (keep n)`
 and a defer in `keep` fails with `true` on cancellation, the winner stands.
 With `attempt u32` instead, the failure escapes as `fail bool` and replaces
 the success. See [the paired cases](../tests/evaluation/units/cleanup_handlers.lyr)
-and [#8366](https://github.com/ubugeeei-prod/lyren/issues/8366).
+and [#8366](https://github.com/lyren-lang/lyren/issues/8366).
 
 Publish once, only after all non-delivered slots and cleanup obligations
 have been accounted for. A parent receives either a fully initialized

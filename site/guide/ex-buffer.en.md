@@ -87,5 +87,5 @@ Try `"0123456789abcdeé"`. The first 15 bytes leave one slot for `é`. Only `C3`
 ## Sources {#section-4}
 
 :::sources
-[Lyren · Indexing](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/30-execution.md#indexing)
+[Lyren · Indexing](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/spec/30-execution.md#indexing)
 :::
