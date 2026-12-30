@@ -169,3 +169,28 @@ whole-file parsing. The parser object grew from 534,638 to 534,850 bytes.
 The linked executable stayed at 562,072 bytes and median peak footprint
 was unchanged for each pair of builds. The [token cases](../../tests/compiler/syntax/tokens.md)
 cover line endings, malformed bytes, reordering controls and embedded NUL.
+
+## Reusing the keyword load for names · 31 December 2026
+
+Repeat the comment experiment above on Apple M2 Max with bc1ef75204
+and the name scan. The keyword classifier already needs the first word
+of a name. Reuse its upper three bytes to skip lowercase letters, and
+stop the scalar scanner early on bytes below the digit `0` (48). The native
+code now shifts the result of `ldr w` by eight, subtracts `0x616161` and
+compares successive bytes with 25. The first failure goes through the
+ordinary scanner, including at the source terminator.
+
+| Source | Lexer time | Lexer cycles | Parser time | Parser cycles |
+| --- | ---: | ---: | ---: | ---: |
+| encoding/json.lyr | −4.0% | −4.2% | +0.2% | −1.1% |
+| text/normal.lyr | −2.5% | −3.5% | −0.8% | +0.3% |
+| net/url.lyr | −3.8% | −4.1% | +0.7% | +1.0% |
+| num/f64_bytes.lyr | −1.0% | −1.2% | +0.3% | +0.5% |
+| text.lyr | −3.8% | −4.6% | −0.5% | −1.8% |
+| fit | −2.2% | −2.2% | −0.1% | −0.2% |
+| fit with padding | −2.3% | −1.4% | +0.8% | −0.1% |
+
+The lexer retired 0.7% to 6.4% fewer instructions. Whole-file parsing
+again showed no clear time gain. The parser object grew from 534,850
+to 534,854 bytes. Median peak footprint fell by 16 KiB in the lexer
+driver and stayed the same in the parser.
