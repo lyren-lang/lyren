@@ -353,14 +353,20 @@ the normal build from main.
 
 ## Current production configuration
 
-The GitHub App connects main to Workers Builds. The table describes the
-existing automatic pipeline. [Deployment notes](DEPLOY.md) describe a
-proposed native replacement and the remaining Linux prerequisites.
+The GitHub App connects main to Workers Builds, and a
+[schedule](#publish-once-an-hour) starts one build an hour. The table gives
+the settings production should have. They live in the Cloudflare dashboard,
+which no test here can read, so compare the two before relying on the table.
+[Deployment notes](DEPLOY.md) describe a proposed native replacement and the
+remaining Linux prerequisites.
 
 | Setting | Value |
 | --- | --- |
 | Worker name | `lyren-cc` |
-| Production branch | `main`, automatic deployments on every push |
+| Production branch | `main` |
+| Build watch paths | Include `*` and exclude `*`, so a push starts no build |
+| Deploy Hook | `hourly`, for the branch `main` |
+| Schedule | `7 * * * *` in the separate Worker `lyren-cc-hourly` |
 | Enable Preview Builds | Off under [Branch control](https://developers.cloudflare.com/workers/ci-cd/builds/build-branches/) |
 | Root directory | `/` (repository root) |
 | Build variable | `NODE_VERSION=24` |
@@ -375,13 +381,83 @@ the independent [GitHub checks](../.github/workflows/check.yml). No Cloudflare
 secrets are needed in GitHub Actions.
 
 For a failed build, open **Deployments → View build history** in Cloudflare,
-inspect the log and retry after correcting the problem. After deployment,
+inspect the log and correct the problem. The next hour builds main again. A
+build that ends in the second it started never ran, so look at the
+[build minutes](#when-the-build-minutes-run-out) first. After deployment,
 use **Run workflow** in [Smoke test lyren.cc](../.github/workflows/lyren-cc.yml)
 to check the live Japanese functions chapter and Playground. This manual
 workflow only reads public URLs.
 
 Verify both languages, the first interactive tutorial and the x86-64 listing.
 Inspect the `X-Lyren-Cache` response header on chapter URLs.
+
+### Publish once an hour
+
+The free plan of Workers Builds has [3,000 build minutes a month](https://developers.cloudflare.com/workers/ci-cd/builds/limits-and-pricing/)
+and runs one build at a time. A build for every push to main does not fit. A
+build takes about 102 seconds, the mean of the last 50 on 29 December 2026.
+One an hour uses about 1,500 minutes in a month of 31 days when each is
+rounded up to two minutes. A mean above four minutes would not fit either.
+
+These steps need a person who can edit the `lyren-cc` Worker in Cloudflare.
+
+1. In **Settings → Builds → Deploy Hooks** of `lyren-cc`, create the
+   [Deploy Hook](https://developers.cloudflare.com/workers/ci-cd/builds/deploy-hooks/)
+   `hourly` for the branch `main`. Anyone who has its URL can start a build.
+   Keep the URL out of the repository, issues and logs. If it leaks, delete
+   the hook and create another.
+2. In **Settings → Build → Build watch paths**, exclude `*`. Pushes then start
+   no build. Cloudflare [still builds](https://developers.cloudflare.com/workers/ci-cd/builds/build-watch-paths/)
+   a push with no changed file, 20 or more commits, or 3,000 or more files.
+3. Start one build through the hook. Paste the URL when the command waits. It
+   does not show the URL or leave it in the shell history.
+
+   ```bash
+   read -rs hook && curl --fail --silent --show-error --request POST "$hook"
+   ```
+
+   The reply has `"success": true` and a `build_uuid`. Find that build in the
+   build history, labeled `deploy hook`. Cloudflare documents watch paths for
+   pushes and does not say whether they affect a hook. If no build appears,
+   remove the exclusion and do not go on.
+4. Create the Worker `lyren-cc-hourly` with the module below. It needs no
+   route. Save the URL as its [secret](https://developers.cloudflare.com/workers/configuration/secrets/)
+   `DEPLOY_HOOK_URL` and add the [Cron Trigger](https://developers.cloudflare.com/workers/configuration/cron-triggers/)
+   `7 * * * *`. A new trigger can take 15 minutes to start.
+
+   ```js
+   export default {
+     async scheduled(_event, env) {
+       const reply = await fetch(env.DEPLOY_HOOK_URL, { method: "POST" });
+       if (!reply.ok) throw new Error(`Deploy Hook answered ${reply.status}`);
+     },
+   };
+   ```
+
+5. At ten past the next hour, check that the build history has one more build
+   from the hook and that it took the newest commit of main.
+
+The separate Worker keeps the URL away from the public one, whose
+configuration is generated and tested here. To publish without waiting for
+the hour, repeat step 3. To return to a build for every push, remove the
+exclusion and the Cron Trigger.
+
+A GitHub Actions schedule is not a substitute. From 26 to 29 December 2026
+the [Mac workflow](../.github/workflows/mac.yml), due every three hours,
+started only three or four times a day.
+
+### When the build minutes run out
+
+From 26 to 29 December 2026 a build for every push took 2,026 minutes in
+1,498 builds, or 2,888 with each build rounded up to a full minute. From
+10:45 UTC on 29 December every build failed in the second it started, and
+lyren.cc stayed at the last deployed commit. This fits a used-up allowance.
+The build log in Cloudflare has the final word.
+
+`GET /accounts/{account_id}/builds/account/limits` of the
+[Builds API](https://developers.cloudflare.com/api/resources/workers_builds/methods/get_account_limits/)
+answers whether the limit is reached and when the minutes return. No setting
+above brings them back earlier. The site stays online in the meantime.
 
 [Worker routing](https://developers.cloudflare.com/workers/static-assets/routing/worker-script/) ·
 [Cache API](https://developers.cloudflare.com/workers/runtime-apis/cache/) ·

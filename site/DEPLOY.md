@@ -27,8 +27,10 @@ Wrangler. Its own custom build hook would run again during deployment.
 
 The [monorepo root](https://developers.cloudflare.com/workers/ci-cd/builds/advanced-setups/)
 puts both commands in `site/`, alongside the configuration matching the
-dashboard Worker name. Leave watch paths unrestricted. Changes to the
-compiler, library and workspace outside `site/` can change the output.
+dashboard Worker name. Do not limit the watch paths to `site/`. Changes to
+the compiler, library and workspace outside it can change the output. Keep
+the exclusion of every path, with which production
+[builds once an hour](README.md#publish-once-an-hour) and not on a push.
 
 [Wrangler bundles](https://developers.cloudflare.com/workers/wrangler/bundling/)
 the generated `worker.js` and its imports, including private Wasm modules in
@@ -52,9 +54,10 @@ is bound as `VERSION`. The sole custom domain is `lyren.cc`. Both
    this prerequisite. Check that all tests, including SQLite and browser
    integration, can run in the selected environment. The site launcher
    currently runs native checks only.
-3. Keep a single publisher. Workers Builds starts on a push to main.
-   Verify revision ordering and required checks independently. Keep the
-   legacy Actions publisher inactive.
+3. Keep a single publisher. Workers Builds starts from the
+   [hourly Deploy Hook](README.md#publish-once-an-hour). Verify revision
+   ordering and required checks independently. Keep the legacy Actions
+   publisher inactive.
 
 ## Offline verification
 
