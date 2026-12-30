@@ -279,6 +279,25 @@ A time limit is a `race` of the work with such a wait.
 [time_programs.txt](../../tests/compiler/coda/next/time_programs.txt) compares both with the
 evaluator. A command with more than [these forms](command.md#timers) needs the generator.
 
+### Replays
+
+On one worker the clock is all that a program with tasks learns from outside of itself while
+it decides which one goes on. A `W` behind the `PE` or `PM` of the request makes a program
+that writes the list of its [decisions](replays.lyr) to its error output, and a `G` makes one
+that gets such a list as its input. An ordinary build has neither.
+
+| Kind | Entry of 16 bytes: kind, position in the source, value |
+| --- | --- |
+| 1 | A reading of the clock in nanoseconds |
+| 2, 3 | The result of a task is there, or the task is gone. The value is its place in the memory, which is the same in both programs |
+| 4 | A task that waits gets a cancellation |
+
+The replay takes each reading from the list and never sleeps. It ends with a trap at an entry
+that is not its own or if one is missing, so a replay that ends well gives the same list. It
+does not look for entries behind its last one. Such a build takes no input of its own:
+`pour_input` is refused. What else comes from the system, such as files and random bytes, is
+not in the list.
+
 ## 4. Scopes and cancellation
 
 ### Wakes
@@ -453,7 +472,7 @@ These are library code over scopes, but the lowering has to give them what they 
 | History | Storage of the caller for N entries, 16 if it says nothing. The scope has a loan of it, so N can be an input: number, number of the parent, position, kind. The first N − 1 entries stay, and the last one is written over. A count of what was left out has 64 bits, stops at its largest value and then sets a flag |
 | N = 0 | No entry is stored, but the count and its flag stay. A scope whose history nobody can read has neither |
 | All failures wanted | They are typed results and no history. The slots of the children hold them, so the space is known before the scope begins |
-| Record for a replay | A second build of the unit, with a call at each place where a scope decides: members of the batch, the clock, signals, reports, cleanups and what became of each value. It goes to a sink that the test supplies. The other build reads the same list in place of the clock and the host. An ordinary build has neither |
+| Record for a replay | A second build of the unit, with a call at each place where a scope decides: members of the batch, the clock, signals, reports, cleanups and what became of each value. It goes to a sink that the test supplies. The other build reads the same list in place of the clock and the host. [Done](#replays) for the clock |
 | Locks across a stop | The checker rejects a guard that lives over a point. The lowering refuses the unit if it finds one in a state |
 
 ## 8. Order of work
@@ -467,7 +486,7 @@ these on x86-64 Linux, so its suites say what to expect.
 | 8, done | [`LATER`](links.md#work-behind-k) | A recursion that asks at each level gives the value of the evaluator, and each record goes back, also after a failure |
 | 9, done | [States](#states-on-one-worker), `await` | A loop with an `await` runs 10 million times in one frame. A drop at each point gives back every block |
 | 10, done | `join`, `race`, scopes on one worker, cancellation at `give_turn`. Still refused is a group with a name that has tasks | The timelines of [chapter 29](../.x/tests/concurrency.jsonl) without the host. A loser that was not started writes nothing |
-| 10b | Time limits, repetition and history are done, as [programs](../../tests/compiler/coda/next/time_programs.txt) in the language. A replay is open, and so is a cleanup that fails (#8366) | The rest of those timelines. A run gives the same list as its replay |
+| 10b | Time limits, repetition and history are done, as [programs](../../tests/compiler/coda/next/time_programs.txt) in the language, and so are [replays](#replays). A cleanup that fails is open (#8366) | The rest of those timelines. A run gives the same list as its replay |
 | 11 | Requests of the host: the clock is done, then sockets, files that block, programs | A task turns beside a connection that waits. A late success is given back |
 | 12 | Workers on supported targets | A test in which each step of the wake and sleep protocols is held up once. Every block is on one list at the end |
 

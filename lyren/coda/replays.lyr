@@ -1,0 +1,94 @@
+// The list of what a program with tasks decided, see "Replays" in suspension.md. A 'W'
+// behind the system of the request makes a program that writes the list to its error
+// output. A 'G' makes one that gets the list as its input: it takes each reading of the
+// clock from there, and ends with a trap where it decides something else.
+//
+//   0   kind of the entry
+//   4   position in the source, 0 for the turns of a scope
+//   8   the reading, or the place of the task in the memory
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let replay_writes := 1
+
+let replay_reads  := 2
+
+// A reading of the clock, and a task that gets a cancellation. The other kinds are
+// turn_done and turn_gone.
+let replay_clock    := 1
+
+let replay_canceled := 4
+
+// The one entry that is on its way, behind the words of clocks.lyr.
+let replay_at   := 4144
+
+let replay_size := 16
+
+let replay_mode : bytes -> u32 :=
+  | f -> load_word f st_replay_off
+
+// Note what became of the task at `slot`.
+let replay_task : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f kind slot at -> match replay_mode f with
+    | 0 -> 0
+    | _ -> replay_note e f kind (emit_unary e f op_extend_u slot at) at
+
+// Write an entry, or compare it with the next one of the list.
+let replay_note : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f kind value at -> match replay_mode f = replay_reads with
+    | false -> (
+      let place := emit_const32 e f replay_at at;
+      let _     := emit_store64 e f place (emit_const64 e f kind at at) at;
+      let _     := emit_store64 e f (emit_const32 e f (replay_at + 8) at) value at;
+      let part  := match native_on_mac f with
+        | true  -> host_c_write
+        | false -> file_write;
+      let _ := replay_moves e f part 2 at;
+      0
+    )
+    | true  -> (
+      let told := replay_next e f kind at;
+      replay_holds e f (emit_binary e f op_eq told value at) at
+    )
+
+// The value of the next entry, which has to be of that kind and position.
+let replay_next : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f kind at -> (
+    let came := replay_moves e f native_read 0 at;
+    let _    := replay_holds e f
+      (emit_binary e f op_eq came (emit_const64 e f replay_size 0 at) at) at;
+    let head := clock_word e f replay_at at;
+    let _    := replay_holds e f
+      (emit_binary e f op_eq head (emit_const64 e f kind at at) at) at;
+    clock_word e f (replay_at + 8) at
+  )
+
+// Give the entry to a descriptor or take it from there.
+let replay_moves : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f part file at -> (
+    let size := match true with
+      | _ when native_on_mac f    -> emit_const64 e f replay_size 0 at
+      | _ when part = native_read -> emit_const32 e f replay_size at
+      | _                         -> emit_const64 e f replay_size 0 at;
+    let vl := ir_vlist_push e f (emit_const32 e f file at) at;
+    let _  := ir_vlist_push e f (emit_const32 e f replay_at at) at;
+    let _  := ir_vlist_push e f size at;
+    emit_rt_call_n e f part vl 3 1 at
+  )
+
+let replay_holds : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f test at -> (
+    let lost := ir_new_block e f 0 0 at;
+    let good := ir_new_block e f 0 0 at;
+    let _    := host_when e f test good lost;
+    let _    := ir_enter_block f lost;
+    let _    := ir_end_trap f;
+    ir_enter_block f good
+  )
+
+// The input of a program with such a list is taken.
+let replay_input : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg at -> match replay_mode f with
+    | 0 -> lower_filled b e f fill_input arg at
+    | _ -> (unsupported e missing_effect_set at, 0)

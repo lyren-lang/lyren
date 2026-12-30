@@ -1,6 +1,6 @@
 let env.core.bool.(false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, size)
+let env.s0.mem.(alloc, bytes, get, put, size)
 
 // Programs that read. A section of read_programs.txt states the output and the status as one
 // of host_programs.txt does. `//< ` is a line of its input, which `//* ` repeats so many
@@ -39,8 +39,13 @@ let run_read_program : bytes -> bytes -> u32 :=
 let reader_built : bytes -> bytes -> bytes -> bytes :=
   | dir src name -> (
     // The program for the other system passes the verifier.
-    let _      := made_entry dir src other_readers name;
-    let module := made_entry dir src own_readers   name;
+    let _ := made_entry dir src other_readers name;
+    reader_for dir src own_readers name
+  )
+
+let reader_for : bytes -> bytes -> bytes -> bytes -> bytes :=
+  | dir src front name -> (
+    let module := made_entry dir src front name;
     let _      := optimized_whole dir "all" module "entry-opt.cw";
     let opt    := append_bytes dir "entry-opt.cw";
     let _      := verified dir opt;
@@ -52,11 +57,42 @@ let reader_built : bytes -> bytes -> bytes -> bytes :=
 // The clock of the evaluator is a number, so the times of such a program lie well apart.
 let run_timed_program : bytes -> bytes -> u32 :=
   | dir name -> (
-    let exe  := reader_built dir (section_source dir "read-" name) name;
+    let src  := section_source dir "read-" name;
+    let exe  := reader_built dir src name;
     let out  := append_bytes dir "timed-stdout";
     let err  := append_bytes dir "timed-stderr";
     let code := run_exe exe no_args out err;
-    compare_entry_outcome dir "" name (evaluated dir "") (load out) (load err) code
+    let _    := compare_entry_outcome dir "" name (evaluated dir "") (load out)
+      (load err) code;
+    replayed dir src name (load out) code
+  )
+
+// The build that writes the list of its decisions has the same output, and so has the one
+// that gets the list. That one stops at an entry that is not its own.
+let replayed : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | dir src name told code -> (
+    let _    := made_entry dir src (append_bytes other_readers "W") name;
+    let exe  := reader_for dir src (append_bytes own_readers "W") name;
+    let out  := append_bytes dir "timed-stdout";
+    let list := append_bytes dir "timed-list";
+    let _    := require (run_exe exe no_args out list = code)
+      (append_bytes "another status with a list: " name);
+    let _ := require (same (load out) told)
+      (append_bytes "another output with a list: " name);
+    let _   := made_entry dir src (append_bytes other_readers "G") name;
+    let exe := reader_for dir src (append_bytes own_readers "G") name;
+    let err := append_bytes dir "timed-stderr";
+    let _   := require (run_with exe no_args list out err = code)
+      (append_bytes "another status in the replay: " name);
+    let _ := require (same (load out) told)
+      (append_bytes "another output in the replay: " name);
+    let wrong := load list;
+    let last  := size wrong - 16;
+    let _     := put (wrong, last, 255 - get (wrong, last));
+    let _     := save list wrong;
+    match run_with exe no_args list out err = code with
+      | true  -> unexpected name " replays a wrong list, status " code
+      | false -> 0
   )
 
 let repeated : bytes -> u32 -> bytes :=
