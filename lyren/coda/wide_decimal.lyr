@@ -1,0 +1,124 @@
+// The decimal text of an integer of 129 to 1024 bits in a hole of a text. Two loops stand
+// in the function and divide the magnitude by 10 in each turn. The first counts the
+// digits, and the second writes them from the end of the exact allocation.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let lower_wide_hole :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f expr ty at -> (
+    let n := coda_word_count e ty;
+    let x := lower_wide b e f expr n at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let zero := emit_const64 e f 0 0 at;
+        let sign := match coda_int_signed e ty with
+          | false -> zero
+          | true  -> (
+            let by := emit_const64 e f 63 0 at;
+            emit_binary e f op_shr_s (ir_vlist_at f (x + n - 1)) by at
+          );
+        let size := wide_signed_by  e f x sign n zero at;
+        let len  := wide_digit_count e f size n zero at;
+        let one  := emit_const64 e f 1 0 at;
+        let less := emit_binary e f op_and sign one at;
+        let all  := emit_binary e f op_add len  less at;
+        // A later hole can fail before the outer text requests any space.
+        let _     := text_need f 512;
+        let _     := text_take_room f at;
+        let total := ir_vlist_push e f (emit_unary e f op_wrap all at) at;
+        let addr  := emit_rt_call_n e f rt_str_alloc total 1 1 at;
+        let _     := text_push_made e f addr at;
+        let four  := emit_const32 e f 4 at;
+        let base  := emit_binary e f op_add addr four at;
+        // With no sign the last digit written replaces this byte.
+        let _    := emit_store8 e f base (emit_const32 e f 45 at) at;
+        let past := emit_binary e f op_add base (emit_unary e f op_wrap all at) at;
+        let _    := wide_write_digits e f size n past zero at;
+        text_parts e f addr at
+      )
+  )
+
+// How many digits the number of n words has, as an i64.
+let wide_digit_count : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f x n zero at -> (
+    let turn := long_new_block e f (n + 1);
+    let done := long_new_block e f 1;
+    let from := ir_vlist_start f;
+    let _    := ir_vlist_push e f zero at;
+    let _    := ir_vlist_push_range e f x n at;
+    let _    := ir_end_jump f turn from (n + 1);
+    let _    := ir_enter_block f turn;
+    let args := ir_blk_args_vstart f turn;
+    let w    := wide_block_values e f (args + 1) n at;
+    let (q, _) := wide_tenth e f w n zero at;
+    let len  := emit_binary e f op_add (args) (emit_const64 e f 1 0 at) at;
+    let more := emit_binary e f op_ne (wide_any e f q n at) zero at;
+    let next := ir_vlist_start f;
+    let _    := ir_vlist_push e f len at;
+    let _    := ir_vlist_push_range e f q n at;
+    let last := ir_vlist_push e f len at;
+    let _    := ir_end_test e f more turn next (n + 1) done last 1;
+    let _    := ir_enter_block f done;
+    ir_blk_args_vstart f done
+  )
+
+// Write the digits of the number of n words so that the last one stands before `past`.
+let wide_write_digits :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f x n past zero at -> (
+    let turn := long_new_block e f (n + 1);
+    let done := ir_new_block e f 0 0 0;
+    let from := ir_vlist_start f;
+    let _    := ir_vlist_push e f (emit_unary e f op_extend_u past at) at;
+    let _    := ir_vlist_push_range e f x n at;
+    let _    := ir_end_jump f turn from (n + 1);
+    let _    := ir_enter_block f turn;
+    let args := ir_blk_args_vstart f turn;
+    let w    := wide_block_values e f (args + 1) n at;
+    let (q, digit) := wide_tenth e f w n zero at;
+    let p    := emit_binary e f op_sub (args) (emit_const64 e f 1  0 at) at;
+    let char := emit_binary e f op_add digit  (emit_const64 e f 48 0 at) at;
+    let _    := emit_store8 e f (emit_unary e f op_wrap p at)
+      (emit_unary e f op_wrap char at) at;
+    let more := emit_binary e f op_ne (wide_any e f q n at) zero at;
+    let next := ir_vlist_start f;
+    let _    := ir_vlist_push e f p at;
+    let _    := ir_vlist_push_range e f q n at;
+    let _    := ir_end_test e f more turn next (n + 1) done 0 0;
+    ir_enter_block f done
+  )
+
+// The quotient of a number of n words by 10, as a list, and the digit that stays over.
+let wide_tenth : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f x n zero at -> (
+    let start := ir_vlist_start f;
+    let _     := product_zeros e f n zero at;
+    let digit := wide_tenth_from e f x start n zero at;
+    (start, digit)
+  )
+
+// From the highest of the i words that are left, in halves of 32 bits. The rest before
+// each half is at most 9, so the part that is divided fits in 36 bits.
+let wide_tenth_from :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f x to i rest at -> match i with
+    | 0 -> rest
+    | _ -> (
+      let word := ir_vlist_at f (x + i - 1);
+      let by   := emit_const64 e f 32 0 at;
+      let ten  := emit_const64 e f 10 0 at;
+      let top  := emit_binary e f op_shr_u word by at;
+      let low  := emit_unary e f op_extend_u (emit_unary e f op_wrap word at) at;
+      let a    := emit_binary e f op_or (emit_binary e f op_shl rest by at) top at;
+      let high := emit_binary e f op_div_u a ten at;
+      let over := emit_binary e f op_rem_u a ten at;
+      let c    := emit_binary e f op_or (emit_binary e f op_shl over by at) low at;
+      let last := emit_binary e f op_div_u c ten at;
+      let next := emit_binary e f op_rem_u c ten at;
+      let q := emit_binary e f op_or (emit_binary e f op_shl high by at) last at;
+      let _    := ir_vlist_set f (to + i - 1) q;
+      wide_tenth_from e f x to (i - 1) next at
+    )
