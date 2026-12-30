@@ -242,6 +242,7 @@ A lambda takes along each owner that its body uses up and is lent the others. A 
 - The environment begins with the tag. The code of the function takes over what lies behind it. The drop of a value that nobody called switches over the tags of its type and drops the captures, the one that the body uses first last.
 - An owner that is only lent stays with the scope around. The body cannot give it away, which is refused with `unsupported memory`.
 - The unit has no [P2](../../coda/graph/references.md) pairs, whose words do not tell a drop what the environment holds.
+- A [known callee](known_callees.lyr) has no value, and its name stands for its environment. That word has the type of the function wherever it goes: whoever takes it along owns the environment, and a drop goes directly to the code for its tag.
 
 ### Functions that a call makes
 
