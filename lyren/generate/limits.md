@@ -11,7 +11,7 @@
 | 5 | depth 64: nested expressions, scopes and parts, also of functions typed within one another |
 | 6 | 57 words of names per generated function, including the inputs it receives |
 | 7 | 43 levels per generated function: its bindings and open groups, with the places that a decision tests |
-| 8 | 524,288 bytes of output |
+| 8 | 655,360 bytes of output |
 | 9 | 15 providers |
 | 10 | 24 functions typed within one another, including cycles and their callers, generic instances and [selected overloads](../../tests/compiler/placement/cycles.md) |
 | 11 | 16 local providers per function |
@@ -135,17 +135,19 @@ checks. The marks take 4,096 bytes in the existing arena.
 
 ## Space and fuel
 
-[memory.lyr](memory.lyr) asks for 10 MiB, which bring 50 billion instructions. Three
-programs took 55 to 77 million of them for each kilobyte of code that they became, so
-the 20 billion of 4 MiB ended at 270 KB, and a program of limit 8 needs up to 40. With
-15 MiB the [interpreter of Coda](../../coda/graph/README.md), which has as much itself,
-could not hold the generator. The arena takes 2.1 MB, as much as the syntax arena beside
-it, with room for the program, and what [known.lyr](known.lyr) remembers of the nodes
-1.4 MB behind it. The [drafts](drafts.lyr) of the functions take 0.5 MB, as much as the
-program. One that finds no room there is lowered again instead. [A second
-run](taken.lyr) keeps the tables as far as they are in use and a byte of each node, up
-to 0.4 MB. The generator copies each text that goes into the program, so one as large as
-limit 8 allows takes at most 1 MiB for them. A unit of 240
+[memory.lyr](memory.lyr) asks for 10 MiB, which bring 50 billion instructions.
+The syntax arena and the first part of the generation arena take about 2.1 MB
+each. The generator uses the 512 KiB after the unwind stack for
+[drafts](drafts.lyr). A function that finds no room for its draft is lowered
+again. The [collector](payloads.lyr) uses that same range to locate match arms
+in a separate process. After the marks for [known types](known.lyr) and the draft
+records, the generator keeps 640 KiB for the program, including pending parts.
+This puts 128 KiB more in the arena while leaving the draft budget unchanged.
+[A second run](taken.lyr) keeps the tables as far as they are in use and a byte
+of each node, up to 0.4 MB. The generator also copies the text that goes into
+the program. The [driver test](../build/tests/limits.lyr) checks that the tree
+with ten calls per leaf builds while fourteen reaches limit 8.
+A unit of 240
 small functions gives 98 KB of code. One that reads and writes JSON gives 203 and takes
 297 of the rows of limit 1, and
 [one with CSV, base64, sums and a map](../../tests/next/units/many.lyr)
