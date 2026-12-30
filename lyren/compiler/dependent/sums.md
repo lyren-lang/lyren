@@ -281,21 +281,21 @@ let five : total.0 (node (cons (leaf 3, last))) = 5 := refl
   [PRF.SUM.058](../../.x/tests/evidence/sums/nested.lyr) has the induction that shows
   it for each list, and PRF.SUM.063 is the refusal without it.
 
-The kernel has no such type. The elaborator adds a sum to the group for each nested one,
-here a list of trees with a `nil` and a `cons` of its own. [nested.lyr](nested.lyr)
-makes these sums, and [nested_maps.lyr](nested_maps.lyr) the functions between
-`list (tree a)` and the new sum with a proof for each way back. So `node` becomes a
-function that takes a list to the new sum first, and an induction of
-[nested_inductions.lyr](nested_inductions.lyr) goes back along these proofs. All of it is
-checked like the terms of a source. Types that the checker prints show the source's
-names, with ` ...` in place of the parameters of a new sum.
+[nested.lyr](nested.lyr) adds a sum for each nested type, here a list of trees with
+its own `nil` and `cons`. [nested_maps.lyr](nested_maps.lyr) maps between the two
+lists and proves both inverse laws. A [square](#set-quotients) connects any two
+proofs of the law at a point. [nested_squares.lyr](nested_squares.lyr) uses the
+square to match all four edges, then path induction to recover the two given paths
+from their points. See [the methods](../../.x/tests/evidence/sums/copied_squares.lyr).
+`node` maps the list in and [induction](nested_inductions.lyr) uses the laws on
+the way back. The kernel checks all these terms. Printed types use the source's
+names and ` ...` for the parameters of a new sum.
 
 [trees.lyr](../../../tests/dependent/theorems/trees.lyr) imports its list
 and proves composition of maps between trees at three independent levels.
-An earlier version with all three levels fixed to zero took 146,000 of
-the 191,557 [records](README.md#diagnostics-and-tests) of a unit. The
-same proof over a tree and a forest written as [a group](#groups) took
-69,000.
+An earlier proof at level zero took 146,000 of the 191,557
+[records](README.md#diagnostics-and-tests) of a unit. The same proof over
+a tree and a forest written as [a group](#groups) took 69,000.
 
 ## Sums with paths
 

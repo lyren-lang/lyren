@@ -133,9 +133,16 @@ r            : (∀ (t : tree a) -> p t, ∀ (xs : list (tree a)) -> q xs)
   uses the step for `xs`. At `node (cons (node xs, xs))`, the two uses of
   `xs` supply `n xs h` and `h` to `c`. See
   [lists with variable tails](../tests/evidence/sums/tail_ends.lyr).
+- The older sum can have a [square](12-kernel.md#sums-with-paths)
+  `flat {x y : t} {p q : x = y} : p = q`. Both maps act on the two paths
+  point by point. With a motive for the nested type, the method takes
+  each of `x`, `y`, `p`, `q` followed by its hypothesis. Its result runs
+  from the hypothesis for `p` to that for `q` over the rows of the square.
+  With no such motive there is no method for the square. See
+  [squares in a copy](../tests/evidence/sums/copied_squares.lyr).
 - Refused with E58: the group in an index or at other parameters, a nested type that
   mentions a constructor of the group or an input of its own constructor, one that a later
-  input mentions, and other path constructors in the older sum, including squares.
+  input mentions, and other path constructors in the older sum.
 
 ## Inductive computation
 

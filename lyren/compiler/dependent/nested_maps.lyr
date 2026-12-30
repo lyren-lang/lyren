@@ -16,6 +16,8 @@ let env.s0.mem.(bytes)
 let env.package.dependent.arena
 let env.package.dependent.arena.(at_pos, first, node, second, store32, tag_of, third)
 let env.package.dependent.faces.(atom)
+let env.package.dependent.nested_squares
+let env.package.dependent.higher
 let env.package.dependent.kernel_sums
 let env.package.dependent.kernel_sums.(arguments, bound_by, declared_after, head_of)
 let env.package.dependent.kernel_sums.(indices, motive_for, parameters, renewed)
@@ -77,9 +79,54 @@ let image : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // A function of nested types at the parameters of the group and at x of type ty.
 let {super} mapped : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b fn own ty x -> (
-    let start := with_last b fn own (arguments b own);
-    apply b (with_last b start ty (indices b ty)) x
+    let (base, env) := map_args b fn 0 own (arguments b own);
+    let (body, all) := map_args b base env ty (indices b ty);
+    substitution.subst b (node b 25 0 (first b body) x all) (third b body)
   )
+
+// The maps abstract the group's parameters, then the indices, then
+// the element. Substitute for all of them at once so a large proof
+// is never copied once for each parameter.
+let map_args : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b fn env args n -> match n with
+    | 0 -> (fn, env)
+    | _ when arena.failed b -> (0, 0)
+    | _ -> (
+      let (head, rest) := map_args b fn env (first b args) (n - 1);
+      let key  := first b head;
+      let arg  := second b args;
+      let next := match tag_of b arg with
+        | _ when key = arg -> rest
+        | 15 when first b arg = key -> match second b arg with
+          | 0 -> rest
+          | _ -> node b 25 0 key arg rest
+        | _                         -> node b 25 0 key arg rest;
+      (third b head, next)
+    )
+
+// Apply each map back before calling a motive from the source.
+let {super} to_surface : bytes -> u32 -> u32 -> u32 :=
+  | b ty x -> match record_of b (head_of b ty) with
+    | _ when arena.failed b -> 0
+    | 0 -> x
+    | record -> (
+      let own  := kernel_sums.without b ty (indices b ty);
+      let part := mapped b (map_of b own record 1) own ty x;
+      to_surface b (nested.written b ty) part
+    )
+
+// Each link pairs a value with the previous representation it came from.
+let {super} to_inner : bytes -> u32 -> u32 -> u32 :=
+  | b ty key -> match record_of b (head_of b ty) with
+    | _ when arena.failed b -> 0
+    | 0 -> node b 14 0 key 0 0
+    | record -> (
+      let own   := kernel_sums.without b ty (indices b ty);
+      let older := nested.written b ty;
+      let rest  := to_inner b older key;
+      let value := mapped b (map_of b own record 0) own older (first b rest);
+      node b 14 0 value rest 0
+    )
 
 // Both functions one after the other.
 let {super} round : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -261,23 +308,31 @@ let method_of : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let places   := declared_after b (second b inner) (arguments b own);
     let declared := declared_after b (second b item)  (arguments b stem);
     let ty       := type_at b (second b item) stem;
-    match mode < 2 with
-      | true  -> (
-        let target := source_at b own record (1 - mode);
-        let value  := with_last b twin target (arguments b target);
-        let goal   := type_at b (second b twin) target;
-        over_inputs b task motives places declared ty goal value
+    let (target, pick) := match mode < 2 with
+      | true  -> (source_at b own record (1 - mode), twin)
+      | false -> (stem, item);
+    let value := with_last b pick target (arguments b target);
+    match true with
+      | _ when higher.square b stem ty -> (
+        let how := match mode < 2 with
+          | true  -> nested_squares.mapping
+          | false -> nested_squares.inverse;
+        nested_squares.method b how motives stem item value
       )
-      | false -> (
-        let value := with_last b item stem (arguments b stem);
-        over_ends b task motives places declared ty value 0
+      | _ -> (
+        let goal := match mode < 2 with
+          | true  -> type_at b (second b twin) target
+          | false -> 0;
+        over_inputs b task motives places declared ty goal value 0
       )
   )
 
-// The method over the inputs of its constructor and the hypotheses about them. The
-// value is the constructor of the result at the inputs so far.
-let over_inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b task motives places declared ty goal value -> match tag_of b ty with
+// Bind each input and its hypotheses in the order of the declaration.
+// For a map, goal is the type of the other constructor applied so far.
+// For an inverse law it is zero. Accumulate the steps for each field.
+let over_inputs :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b task motives places declared ty goal value steps -> match tag_of b ty with
     | _ when arena.failed b -> 0
     | 11 -> (
       let domain := second b ty;
@@ -286,34 +341,23 @@ let over_inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 
       let (claims, known) :=
         kernel_sums.hypotheses b motives 0 (second b declared) domain key start;
       let inner := task_of b (at_pos b task) (first b task) known (third b task);
-      let part  := carried b inner (second b places) domain (second b goal) key;
-      let next  := instance b goal part;
-      let rest  := instance b ty   key;
-      let made  := apply b value part;
-      let body  := over_inputs b inner motives
-        (third b places) (third b declared) rest next made;
+      let place := second b places;
+      let (part, next, more) := match goal with
+        | 0 -> (
+          let (x, rest) := opened b inner place domain key steps;
+          (x, 0, rest)
+        )
+        | _ -> (
+          let x := carried b inner place domain (second b goal) key;
+          (x, instance b goal x, 0)
+        );
+      let body := over_inputs b inner motives (third b places) (third b declared)
+        (instance b ty key) next (apply b value part) more;
       node b 12 0 key domain (bound_by b 12 claims body)
     )
-    | _  -> value
-
-// The proof for a constructor: a path to it from the one at the values that come back.
-let over_ends : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b task motives places declared ty value steps -> match tag_of b ty with
-    | _ when arena.failed b -> 0
-    | 11 -> (
-      let domain := second b ty;
-      let key    := renewed b (first b ty);
-      let start  := (0, second b task);
-      let (claims, known) :=
-        kernel_sums.hypotheses b motives 0 (second b declared) domain key start;
-      let inner := task_of b (at_pos b task) (first b task) known 0;
-      let (part, more) := opened b inner (second b places) domain key steps;
-      let body := over_ends b inner motives (third b places) (third b declared)
-        (instance b ty key) (apply b value part) more;
-      node b 12 0 key domain (bound_by b 12 claims body)
-    )
-    | 36 -> between_inputs b motives value steps
-    | _  -> point_law b ty value steps
+    | _ when 0 < goal -> value
+    | 36              -> between_inputs b motives value steps
+    | _               -> point_law b ty value steps
 
 // The same law at a point and at an application of it in a path boundary.
 let point_law : bytes -> u32 -> u32 -> u32 -> u32 :=
