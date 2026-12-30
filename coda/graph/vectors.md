@@ -73,7 +73,7 @@ When no loop vectorizes, [slp.lyr](slp.lyr) packs 4-store `st32` runs in one blo
 
 ### Target profiles
 
-Appending a target to `all lanes` or `bare lanes` substitutes [plan](fusion.md#when-to-keep-a-map-separate) + target pass for `fuse` + `abreast`, and for `x64` also [`seek_x64`](reduction.md#sixteen-bytes-in-a-vector) for `seek` (preserved across resumed requests and [memo](memo.md); [program.lyr](../../lyren/cli/program.lyr) uses `bare lanes aarch64` on macOS and `all lanes x64` on Linux):
+Appending a target to `all lanes` or `bare lanes` substitutes [plan](fusion.md#when-to-keep-a-map-separate) + target pass for `fuse` + `abreast`, and on x64 and AArch64 also [`seek_x64` or `seek_a64`](reduction.md#sixteen-bytes-in-a-vector) for `seek` (preserved across resumed requests and [memo](memo.md); [program.lyr](../../lyren/cli/program.lyr) uses `bare lanes aarch64` on macOS and `all lanes x64` on Linux):
 
 | Target | Pass | Pressure budget | Max vectors/test |
 | --- | --- | ---: | ---: |

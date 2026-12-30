@@ -127,7 +127,7 @@ last:       → ^1(i + leading_zero_bytes(some))
 
 ### Sixteen bytes in a vector
 
-`seek_x64` finds the same loops and lets [eight.lyr](eight.lyr) write four more blocks in front of those above:
+`seek_x64` and `seek_a64` find the same loops and let [eight.lyr](eight.lyr) write four more blocks in front of those above:
 
 ```text
 first (i):  end' = end - 15; room' = room - 15; mark = splat_byte(10)
@@ -138,7 +138,8 @@ vector:     some = vbits.i8 (veq.i8 (load128(base + start + i), mark))
 last:       → ^1(i + lowest_bit(some))
 ```
 
-- `some` has one exact bit per byte. `< n` flips bit 7 of both sides and compares signed (`pcmpgtb`), and `vbits.i8` is `pmovmskb`: one SSE2 instruction each. Other processors take several for `vbits.i8`, so their lists keep `seek` until measured.
+- `some` has one exact bit per byte. On x86-64, `< n` flips bit 7 of both sides and compares signed (`pcmpgtb`), and `vbits.i8` is `pmovmskb`: one SSE2 instruction each.
+- AArch64 compares unsigned bytes directly with `vlt_u.i8` (NEON `cmhi` with reversed operands). Gathering the high bits takes seven instructions. [Long JSON strings](../../.x/bench/json_lines.md#unsigned-byte-scans-on-apple-silicon) still gain. Wasm and untuned profiles keep `seek`.
 - `lowest_bit` needs no new instruction: `(some & -some) * 0x09af` has a different number in bits 12 to 15 for each of the 16 places, which picks half a byte of an `i64` literal.
 - The three tests of a JSON string take 27 instructions per 16 bytes, against 35 per 8. The test vectors stand [behind the function](../arch/x64/README.md#large-literals), so no turn makes them again. See the [times](../../.x/bench/json_lines.md#sixteen-bytes-at-a-time--30-december-2026).
 - Each loop adds about 300 cells. A tiny module can exceed the growth limit of a pass, answers `too large` and keeps the loop as it is.

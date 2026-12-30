@@ -258,3 +258,37 @@ printed the same text and took:
 | `json_lines`, 20,000 lines | 27.5 | 25.5 | −7.5 % |
 
 Such a command grows by about 180 bytes.
+
+## Unsigned byte scans on Apple silicon
+
+On an Apple M2 Max, [the 16-byte scan](../../coda/graph/reduction.md#sixteen-bytes-in-a-vector)
+helps longer strings. The 100,000 records above show no clear time change.
+For the other inputs repeat the following compact line 18,000 times, replacing
+the single `q` with the number of copies in the table. Expect 18,000 rows,
+234,000 input tokens, 54,000 output tokens and no skipped lines.
+
+```json
+{"message":{"usage":{"input_tokens":13,"output_tokens":3},"content":"q"}}
+```
+
+The Full program above went through the same frontend once. Replay its Coda
+module with `wide bare lanes aarch64` on 5d5750dd06 and with `seek_a64`
+in that profile. Verify both modules, lower with the same `aarch64_macos`
+and link with `cc`. Run one process at a time with stdin from a file and
+check the counters on every run. After two warmup pairs, 25 pairs alternated
+which ran first. Times include launch. Changes are medians of paired differences
+relative to the old run. Cycles come from `/usr/bin/time -l`.
+
+| Input | Median before (ms) | Median after (ms) | Time | Cycles |
+| --- | ---: | ---: | ---: | ---: |
+| 100,000 records | 134.47 | 137.34 | +0.6% | +0.3% |
+| 4 bytes | 16.10 | 15.20 | −4.2% | +1.8% |
+| 16 bytes | 14.53 | 14.48 | −0.1% | +0.4% |
+| 64 bytes | 14.96 | 14.74 | −1.3% | −1.3% |
+| 256 bytes | 16.91 | 16.24 | −4.2% | −6.2% |
+| 1,000 bytes | 24.69 | 20.55 | −16.4% | −20.4% |
+
+For four bytes elapsed time and cycles disagree. At 1,000 bytes 24 of 25
+pairs took less time and all took fewer cycles. The executable grew from
+99,920 to 116,432 bytes (object from 80,022 to 81,718 bytes). The median
+peak footprint stayed at 1,425,816 bytes.
