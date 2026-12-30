@@ -99,6 +99,7 @@ Range-restricted integer conversions ([spec](../.x/spec/30-execution.md#operatio
 | Next dialect | Coda lowering |
 | --- | --- |
 | `bool` / `()` | `i32` (`0`/`1`) / 0 words |
+| `char` | `i32`, its scalar. Literals, patterns, comparisons, conversions to integers, and the result or failure of `main` |
 | `u1`..`u32`, `fin n` / `i1`..`i32` | `i32` zero-extended / sign-extended |
 | `u33`..`u64` / `i33`..`i64` | `i64` zero-extended / sign-extended |
 | `u65`..`u128`, `i65`..`i128` | Two `i64`s (low first, zero/sign extended above width; packed layout refuses `< 128`-bit fields, and stores `u24`, `u40`, `u48` and `u56` in 3 to 7 bytes; constants hold them, also in arrays, records, tuples and options); [unsigned magnitude division](long_divide.lyr) for [4 roundings](../.x/spec/16-division.md); [checked/saturating](long_bounded.lyr) test both halves; `~` flips both; `f32.round`/`f64.round` [take all 128 bits](long_float.lyr) |
