@@ -146,8 +146,17 @@ records, the generator keeps 640 KiB for the program, including pending parts.
 This puts 128 KiB more in the arena while leaving the draft budget unchanged.
 [A second run](taken.lyr) keeps the tables as far as they are in use and a byte
 of each node, up to 0.4 MB. The generator also copies the text that goes into
-the program. The [driver test](../build/tests/limits.lyr) checks that the tree
-with ten calls per leaf builds while fourteen reaches limit 8.
+the program.
+
+[Frame checks](functions.lyr) occupy one line each. The [driver
+test](../build/tests/limits.lyr) builds a tree of 449 forks with twelve
+calls per leaf. Its 899 checks save nine bytes each, bringing the text
+from 658,465 to 650,374 bytes. With 439 forks, ten calls per leaf build
+while fourteen reach limit 8. On Apple silicon, `./x std#sqlite_run`
+also exercises the [SQLite engine](../std/sqlite/engine_spec.lyr).
+After the packed ASCII comparison its 521 checks took the output from
+659,673 to 654,984 bytes with the same tokens.
+
 A unit of 240
 small functions gives 98 KB of code. One that reads and writes JSON gives 203 and takes
 297 of the rows of limit 1, and
