@@ -153,8 +153,10 @@ let main : u32 -> u32 :=
 
 Here 249 is the word of -7, so this writes 253, the word of -3.
 `div` and `mod` round the quotient down, `quot` and `rem` truncate it.
-The library divides magnitudes for both signed and unsigned formats,
-then gives the results their signs. The minimum divided by
+[Full word arithmetic](words/magnitudes.lyr) checks widths and literals,
+splits words into signed magnitudes and returns both pairs together.
+The S0 interface retains the evidence wrapper and traps when Full returns
+no result for a width or operand. The minimum divided by
 -1 gives the minimum and remainder zero for both pairs, without a
 trapping division.
 

@@ -20,3 +20,102 @@ let {pub} divide_magnitudes : u32 -> u32 -> u32 -> option (u32, u32) :=
 
 let divide_positive : u32 -> positive -> (u32, u32) :=
   | x y -> (div x y, mod x y)
+
+let {pub} integer := (
+  | signed_top   u32
+  | unsigned_top u32
+)
+
+// A literal never wraps into range. -128 fits int 8 and 128 does not.
+let {pub} integer_literal := (
+  | in_range u32
+  | out_of_range
+)
+
+// The sign in front of a magnitude. A word of zero has a plus.
+let {pub} number_sign := (
+  | plus
+  | minus
+)
+
+// Subtracting one maps width zero outside the 32 valid bit indices.
+let {pub} top_bit : u32 -> option u32 :=
+  | bits -> match bits - 1 with
+    | index when index < 32 -> some (double_weight index 1)
+    | _                     -> none
+
+// Use the same weight doubling as the S0 interface. A variable shift
+// would define a second word_power in the flat standard library suite.
+let double_weight : u32 -> u32 -> u32 :=
+  | 0 weight    -> weight
+  | left weight -> double_weight (left - 1) (weight * 2)
+
+let division_weight : integer -> u32 :=
+  | signed_top top   -> top
+  | unsigned_top top -> top
+
+// The negative words have magnitude 2 * top - word. At width 32,
+// twice the top bit wraps to zero, which still gives the right magnitude.
+let split_word : integer -> u32 -> (number_sign, u32) :=
+  | (signed_top top) word when top ≤ word -> (minus, top * 2 - word)
+  | _ word -> (plus, word)
+
+let {pub} parts : integer -> u32 -> option (number_sign, u32) :=
+  | format word when word ≤ division_weight format * 2 - 1 ->
+    some (split_word format word)
+  | _ _ -> none
+
+// Divisor validation is already part of divide_magnitudes. A signed
+// word above the format has magnitude zero or a magnitude above the limit.
+let {pub} rounded : integer -> u32 -> u32 -> option (u32, u32, u32, u32) :=
+  | format x y -> (
+    let top := division_weight format;
+    match parts format x with
+      | none -> none
+      | some (sx, mx) -> (
+        let (sy, my) := split_word format y;
+        match divide_magnitudes (top * 2 - 1) mx my with
+          | none        -> none
+          | some (q, r) -> some (round_pairs top sx sy my q r)
+      )
+  )
+
+// Return (div, mod, quot, rem). Floor differs from truncation only
+// when the signs differ and the remainder is nonzero. Then move one
+// step down and give the complementary remainder the divisor's sign.
+let round_pairs :
+  u32 -> number_sign -> number_sign -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) :=
+  | top sx sy y q r -> (
+    let sign      := division_sign sx sy;
+    let quotient  := division_word top sign q;
+    let remainder := division_word top sx   r;
+    match sign with
+      | minus when 0 < r -> (
+        let floor   := division_word top minus (q + 1);
+        let modulus := division_word top sy (y - r);
+        (floor, modulus, quotient, remainder)
+      )
+      | _                -> (quotient, remainder, quotient, remainder)
+  )
+
+let division_sign : number_sign -> number_sign -> number_sign :=
+  | plus sign   -> sign
+  | minus plus  -> minus
+  | minus minus -> plus
+
+// The minimum divided by -1 wraps to the minimum. Its positive
+// magnitude is already the word for the minimum in that format.
+let division_word : u32 -> number_sign -> u32 -> u32 :=
+  | top minus n when 0 < n -> top * 2 - n
+  | _ _ n -> n
+
+let {pub} literal_word : integer -> number_sign -> u32 -> integer_literal :=
+  | format sign magnitude when division_limit format sign < magnitude -> out_of_range
+  | format sign magnitude ->
+    in_range (division_word (division_weight format) sign magnitude)
+
+let division_limit : integer -> number_sign -> u32 :=
+  | (signed_top   top) plus  -> top - 1
+  | (signed_top   top) minus -> top
+  | (unsigned_top top) plus  -> top * 2 - 1
+  | (unsigned_top _)   minus -> 0
