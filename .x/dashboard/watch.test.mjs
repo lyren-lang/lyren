@@ -225,11 +225,16 @@ wait
   // corpus puts them. Their links must still follow the order of issues.txt.
   const ids = corpus.shards.flatMap(shard => shard.cases.map(c => c.id)).reverse()
   const links = 'R001 #123456\n' + ids.map(id => id + ' #1\n').join('')
+  // Only the measured revision has this Full source. The local root is unfinished.
+  restore('.x/languages/extra.lyr', '// Count this path without running it.\n')
   const fresh = publish(issues, links, 'test: link a rule and every case')
   const body = await snapshot(fresh)
   assert.equal(readFileSync(config, 'utf8'), unfinished)
   writeFileSync(config, original)
-  const {issueLinks} = JSON.parse(body)
+  const {issueLinks, sourceDialects} = JSON.parse(body)
+  assert.deepEqual(sourceDialects, {
+    ...corpus.sourceDialects, full:corpus.sourceDialects.full + 1
+  })
   assert.deepEqual(issueLinks[0], {number:123456, kind:'rule', target:'R001'})
   assert.deepEqual(issueLinks.slice(1, ids.length + 1),
     ids.map(target => ({number:1, kind:'case', target})))

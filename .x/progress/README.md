@@ -23,8 +23,8 @@ for a free port. Stop the server with Ctrl-C.
 
 The host updates only the remote-tracking branch `origin/main`. It reads
 the corpus, rules and handoff from one commit at a time in a private
-directory. The watcher builds the collector, case reader and coverage
-program from local sources once at startup. A refresh does not load the
+directory. The watcher builds the collector, dialect counter, case reader
+and coverage program from local sources once at startup. A refresh does not load the
 checkout's `.config.lyr` again. The host refuses a commit with symbolic
 links in this data or an unexpected path in a manifest. Your
 current branch, index, edits and saved files in `.work` stay in place. The
@@ -57,6 +57,20 @@ The [resources workflow](../../.github/workflows/resources.yml) runs the
 collector on pushes to main, on its daily schedule and on manual runs.
 Download `progress.json` and `dashboard.html` from the same resources artifact.
 The workflow retains each artifact for 30 days and needs only read access.
+
+### Full dialect share
+
+Overview shows the share of tracked `.lyr` files that select Full at the
+snapshot revision. The [counter](../languages/README.md#tracked-lyren-dialects)
+reads the commit in both modes, even when a local snapshot reads unstaged
+corpus changes. A watcher supplies the same revision it archived. The counter
+never evaluates configurations from that revision.
+
+The optional `sourceDialects` object partitions those files into `full`,
+`s0`, `configurations` and `unresolved`. The denominator includes all four
+counts, including test fixtures. The last two keep S0 configuration files
+and uncertain selections visible. Command overrides, embedded programs and
+boot units need separate checks. Older snapshots omit this panel.
 
 ### Link GitHub issues
 
@@ -456,7 +470,7 @@ node --test .x/dashboard/terminal.test.mjs
 env -u NO_COLOR expect .x/dashboard/terminal.test.exp
 ./x dashboard
 node --test .x/dashboard/watch.test.mjs
-node --test .x/dashboard/{dashboard,issues,performance}.test.mjs
+node --test .x/dashboard/{dashboard,dialects,issues,performance}.test.mjs
 ```
 
 The tests recount claims, check the manifest, exercise linked issues,

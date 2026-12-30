@@ -121,6 +121,7 @@ function claimChanges() {
 function overview() {
   return `${previous ? claimChanges() : ''}
     ${openIssuesPanel()}
+    ${dialectPanel()}
     ${performancePanel(data.performance)}
     <div class="grid shares">${phaseRings()}${topicRings()}</div>
     ${ruleSky()}
@@ -132,6 +133,23 @@ function overview() {
       <b>${esc(plain(a.area))}</b>
       <span>${esc(plain(a.next).replaceAll('`', ''))}</span></a>`).join('')}
       </div></section></div>`
+}
+
+function dialectPanel() {
+  const counts = data.sourceDialects
+  if (!counts) return ''
+  const { full, s0, configurations, unresolved } = counts
+  const files = full + s0 + configurations + unresolved
+  const row = (label, key) =>
+    `<span>${label} <b>${fmt(counts[key])}${delta(counts[key], previous?.sourceDialects?.[key])}</b></span>`
+  return `<section class="panel dialects" aria-label="Lyren dialects">
+    <div class="panel-head"><h2>Full dialect <b>${percent(full, files)}</b></h2>
+    <small>${fmt(files)} tracked .lyr files including fixtures ·
+      ${source('.x/languages/README.md#tracked-lyren-dialects', 'How we count')}</small></div>
+    <div class="breakdown">
+      ${row('Full', 'full')}${row('S0 sources', 's0')}
+      ${row('S0 configurations', 'configurations')}${row('Unresolved', 'unresolved')}
+    </div></section>`
 }
 
 function openIssuesPanel() {

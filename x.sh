@@ -173,11 +173,23 @@ if [ "${1-}" = progress ] || [ "${1-}" = tui ]; then
     progress_program cases "$tools/c0_wide" "$tools/darwin_arm64" "$tools/filter"
     bash .x/join.sh .x/laws.lyr .x/coverage.lyr > "$work/coverage.lyr"
     progress_program coverage "$tools/c0_wide" "$tools/darwin_arm64" "$tools/filter"
+    # Keep the Full compiler's cache inside the private collector directory.
+    # A watcher outlives the boot and only runs this local copy of the counter.
+    mkdir -p "$work/counter"
+    cp .x/languages/.config.lyr .x/languages/selection.lyr .x/languages/dialects.lyr \
+        "$work/counter/"
+    case $lyr in /*) compiler=$lyr ;; *) compiler=$PWD/$lyr ;; esac
+    if ! (cd "$work/counter" && "$compiler" build dialects.lyr --out ../dialects) \
+        > "$work/dialects.log" 2>&1; then
+        cat "$work/dialects.log" >&2
+        exit 1
+    fi
     if [ -n "$watch" ]; then
         dashboard > "$work/index.html"
         exit
     fi
-    "$work/report" "$work" > "$work/progress.json"
+    revision=$(git rev-parse --verify HEAD)
+    "$work/report" "$work" "$revision" . > "$work/progress.json"
     if [ "${2-}" = --github ]; then
         # Look up titles and states only for the linked numbers.
         query=$(jq -r '

@@ -109,6 +109,13 @@ function readSnapshot(json) {
   requireField(d?.schemaVersion === 1, 'schemaVersion')
   requireField(typeof d.revision === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(d.revision), 'revision')
   requireField(typeof d.generatedAt === 'string' && Number.isFinite(Date.parse(d.generatedAt)), 'generatedAt')
+  if (has(d, 'sourceDialects')) {
+    const counts = d.sourceDialects
+    for (const key of ['full', 's0', 'configurations', 'unresolved']) {
+      const n = counts?.[key]
+      requireField(Number.isSafeInteger(n) && n >= 0 && n <= 0xffffffff, 'sourceDialects')
+    }
+  }
   if (has(d, 'performance')) checkPerformance(d.performance, d.revision)
   if (has(d, 'performanceHistory')) {
     requireField(Array.isArray(d.performanceHistory) && d.performanceHistory.length <= 30,

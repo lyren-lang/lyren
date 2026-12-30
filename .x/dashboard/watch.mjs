@@ -77,7 +77,7 @@ async function collect(revision) {
   await run('git', ['archive', '--format=tar', '--output', archive, revision, '--', ...inputs])
   await run('tar', ['-xf', archive, '-C', tree])
   await checkTree()
-  const body = await run(resolve(work, 'report'), [work, revision], { cwd: tree })
+  const body = await run(resolve(work, 'report'), [work, revision, root], { cwd: tree })
   if (model.readSnapshot(body).revision !== revision) throw new Failure('Wrong revision')
   return { body, revision, tag: model.watchTag({ revision }) }
 }
