@@ -1,0 +1,151 @@
+// Suite 35 checks the interface of the usage fixture and 22 rejections
+// beside the TYP.USAGE cases in lyren/.x/tests/types/usage.
+let env.core.num.(u32)
+let env.s0.mem.(bytes, size)
+
+// Fork so these buffers stay out of the arena that the corpus cases
+// inherit. The largest case needs most of it.
+let verify_binders : bytes -> u32 :=
+  | dir -> (
+    let pid := checked (host_fork 0) "binder fork";
+    match pid with
+      | 0 -> (
+        let _ := binder_replay dir;
+        process_exit 0
+      )
+      | _ -> expect_exit pid 0 "binder rows"
+  )
+
+let binder_replay : bytes -> u32 :=
+  | dir -> (
+    let cli := append_bytes dir "evidence-cli";
+    let _   := usage_rejections dir cli 0;
+    let _   := usage_facts dir cli;
+    clause_results dir cli
+  )
+
+// A clause below a signature takes its inputs from there. The error stands at the body
+// and shows the results alone, under the names of the clause.
+let clause_results : bytes -> bytes -> u32 :=
+  | dir cli -> (
+    let sum   := "let t : forall (x y : nat) -> x + y = y + x + 1 := ";
+    let wrong := append_bytes sum "| a b -> refl";
+    let ends  := "Expected ((a + b) = (b + a + 1)), found ((a + b) = (a + b)).\n";
+    let _     := explained dir cli wrong "E38@60 " ends;
+    let few   := "let t : nat -> nat -> nat := | x -> x";
+    let _     := explained dir cli few "E38@36 " "Expected nat -> nat, found nat.\n";
+    let many  := "let t : nat -> nat := | x y -> x";
+    let _     := explained dir cli many "E36@26" "\n";
+    let inner := "let t : nat -> nat -> bool := | x -> (| y -> x)";
+    explained dir cli inner "E38@45 " "Expected bool, found nat.\n"
+  )
+
+let usage_rejections : bytes -> bytes -> u32 -> u32 :=
+  | dir cli i -> (
+    let (source, code) := usage_rejection i;
+    match size code with
+      | 0 -> 0
+      | _ -> (
+        let status := cli_status dir cli "D" source;
+        let _      := rejected_as dir source status code;
+        usage_rejections dir cli (i + 1)
+      )
+  )
+
+// Adjacent to the cases: an argument inherits the usage of its input,
+// usage takes part in conversion and positional arguments skip nothing. After
+// a bar names alone are inputs, and an alternative has one payload.
+let usage_rejection : u32 -> (bytes, bytes) :=
+  | 0  -> ("let u := | (n : nat) -> n\nlet t := | (k @ 0 : nat) -> u k", "E49@")
+  | 1  -> ("let t := | (f : nat -> nat -> nat) (k @ 1 : nat) -> f k k",  "E49@")
+  | 2  -> (
+    let input := "let t := | {q : usage} (f : forall (v @ q : nat) -> nat) ";
+    (append_bytes input "(x @ 1 : nat) -> f x", "E49@")
+  )
+  | 3  -> ("let t := | (x @ 1 : u32) -> 0 | (b : bool) -> 1", "E49@")
+  | 4  -> (
+    let apply := "let e := forall (v @ 0 : nat) -> u32\nlet z := | (f : e) ";
+    let call  := "(n : nat) -> f n\nlet t := z (| (v : nat) -> 7)";
+    (append_bytes apply call, "E37@")
+  )
+  | 5  -> ("let i := | {n : u32} -> n\nlet t := i 7", "E36@")
+  | 6  -> ("let t := | {x : u32} -> x | {b : bool} -> 1", "E41@")
+  | 7  -> ("let t := | (u @ 0 : level) -> type u", "E48@")
+  | 8  -> ("let q := nat\nlet t := | (x @ q : nat) -> x", "E48@")
+  | 9  -> ("let t := | (x @ 2 : nat) -> x", "E31@")
+  | 10 -> ("let t : nat -> nat := | x : nat -> x", "E31@32")
+  | 11 -> ("let t : nat -> nat -> nat := | x (y : nat) -> x", "E31@41")
+  | 12 -> ("let t : type 0 := ( | a b c d | e )", "E31@26")
+  // The kernel must not look at the theorem beside a declaration that nobody could read.
+  | 13 -> (
+    let shut := "let l := opaque | (n : nat) : n = n -> refl\n";
+    (append_bytes shut "let t := | (x : nat) : nat -> (x", "E31@76")
+  )
+  // Nor beside a second declaration of a name, whose error is a record of its own.
+  | 14 -> (
+    let shut := "let l := opaque | (n : nat) : n = n -> refl\n";
+    (append_bytes shut "let t := 1\nlet t := 2", "E33@59")
+  )
+  | 15 -> ("let x := 42u32", "E31@9")
+  // The input that fails can belong to the inline clause or an outer
+  // one. Check the exact binder, even when the kernel would also refuse.
+  | 16 -> (
+    let start := "let target :=\n  | {q : usage} ";
+    let takes := "(h : forall (k @ q : forall (z @ q : nat) -> nat) -> nat) ->\n";
+    let call  := "    h (| (z @ q : nat) -> z)";
+    (append_bytes start (append_bytes takes call), "E49@101")
+  )
+  | 17 -> (
+    let start := "let target :=\n  | (x @ 1 : nat) -> ";
+    let call  := "twice (| (n @ 1 : nat) -> n + x) 3";
+    (append_bytes (twice_source 0) (append_bytes start call), "E49@92")
+  )
+  | 18 -> (
+    let start := "let target :=\n  | {q : usage} ";
+    let takes := "(h : forall (k @ q : forall (z @ 1 : nat) -> nat) -> nat) ";
+    let call  := "(x @ 1 : nat) ->\n    h (| (z @ 1 : nat) -> z + x)";
+    (append_bytes start (append_bytes takes call), "E49@89")
+  )
+  | 19 -> (
+    let defs  := append_bytes (twice_source 0) (drop_source 0);
+    let start := "let target :=\n  | (x @ 0 : nat) ->\n    drop (| (n @ 1 : nat) -> ";
+    let call  := "twice (| (z @ 1 : nat) -> z + n + x) 3)";
+    (append_bytes defs (append_bytes start call), "E49@187")
+  )
+  | 20 -> (
+    let call := "let target := drop (| (z @ 1 : nat) -> z + z)";
+    (append_bytes (drop_source 0) call, "E49@89")
+  )
+  | 21 -> (
+    let start := "let target :=\n  | {q r : usage} ";
+    let outer := "(h : forall (k @ q : forall (z @ 1 : nat) -> nat) -> nat)\n";
+    let inner := "    (g : forall (k @ r : forall (z @ 1 : nat) -> nat) -> nat) ";
+    let x     := "(x @ q : nat) ->\n";
+    let call  := "    h (| (a @ 1 : nat) -> a + g (| (b @ 1 : nat) -> b + x))";
+    let args  := append_bytes outer (append_bytes inner x);
+    (append_bytes start (append_bytes args call), "E49@153")
+  )
+  | _  -> ("", "")
+
+let twice_source : u32 -> bytes :=
+  | _ -> append_bytes "let twice :=\n"
+    "  | (f : forall (n @ 1 : nat) -> nat) (n : nat) -> f (f n)\n\n"
+
+let drop_source : u32 -> bytes :=
+  | _ -> append_bytes "let drop :=\n"
+    "  | (f @ 0 : forall (v @ 1 : nat) -> nat) : nat -> 7\n\n"
+
+// The checked interface keeps braces and each usage on its own binder.
+let usage_facts : bytes -> bytes -> u32 :=
+  | dir cli -> (
+    let source   := read_text "tests/dependent/usage.lyr";
+    let _        := require (cli_status dir cli "D" source = 0) "usage fixture failed";
+    let domain   := "\xe2\x88\x80 (f : \xe2\x88\x80 (v @ q : nat) -> nat) -> ";
+    let tail     := append_bytes domain "\xe2\x88\x80 (x @ q : nat) -> nat";
+    let shared   := append_bytes "\xe2\x88\x80 {q : usage} -> " tail;
+    let actual   := fact_type dir cli source "\tshared\t";
+    let _        := require (same_text actual shared) "wrong usage interface";
+    let implicit := "\xe2\x88\x80 {x : nat} -> \xe2\x88\x80 (y @ 0 : u32) -> nat";
+    let visible  := fact_type dir cli source "\tvisible\t";
+    require (same_text visible implicit) "wrong implicit interface"
+  )
