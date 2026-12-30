@@ -50,6 +50,19 @@ Rule R086 does not say which vector a true lane takes. The checker and the
 evaluator follow the select that the [crosswalk](../.x/spec/20-std-crosswalk.md)
 maps from Rust, where it is the first.
 
+## Rotating integer lanes
+
+For an unsigned vector `v` with 32-bit lanes and a count `n` from 1 to 31, rotate
+right with `((v >> n) | (v << (32 - n)))`. Exchange the shift directions to rotate
+left. Each shift needs a count below 32, as [chapter 35](../.x/spec/35-abi.md#integer-lane-shifts)
+says. A literal count in that range passes without a check and gives one shift
+instruction for each register. For a count that is no literal, a rotation by zero
+would shift by 32, which the program has to exclude, as for a
+[scalar rotation](../.x/tests/evaluation/numbers/shifts.lyr). Bind an effectful input
+or count once before using it twice.
+[RUN.LANE.078](../.x/tests/evaluation/lanes/bits.lyr) rotates by 16, 12, 8 and 7 and
+checks all eight lanes after one BLAKE3 G round.
+
 ## Loads and stores
 
 The evidence that a load or a store stays inside its owner is the length in the type
