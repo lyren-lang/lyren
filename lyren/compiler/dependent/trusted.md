@@ -133,7 +133,9 @@ After eight saved misses on a walk, a new miss leaves the slot free
 for a local match. This bounds the work added by distinct global names
 without losing reuse for locals later in the same body. A new scope
 checks its head before reaching any old miss. Copies that extend the
-tail with inserted levels start with clear position words.
+tail with inserted levels start with clear position words. The
+[replay test](../../../tests/compiler/evidence/editor.lyr) uses nine
+distinct globals, then repeats an older local before shadowing it.
 
 ## Written quantities
 
