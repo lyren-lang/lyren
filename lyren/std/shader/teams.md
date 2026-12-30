@@ -288,6 +288,49 @@ In ten separate searches with an open device and empty caches, the
 median at 65,537 × 1 rose from 7.55 to 10.19 ms. Use the repeated
 workload to decide whether to request tuning.
 
+### Check the effect of launch order
+
+In the [row replay](../../../tests/compiler/coda/spirv/rows.c), the host
+updates the input and computes the reference before the first launch.
+It checks the first result before the second launch. The second call
+can be faster even for identical bundles. Keep the alternating pairs
+and also compare first with first and second with second in adjacent
+rounds. The latter comparison uses different input values. Check the
+selected plans in stderr because the two searches are independent.
+
+For a control, use the current bundle twice. To include the effect of
+all the row changes, set `before` to a trusted compiler at `2d537927ef`,
+before split sums, and keep the same host for both.
+
+```bash
+set -eo pipefail
+for shape in 65536:16 349525:3 1048575:1 1048576:1; do
+  { echo "DP tune ${shape%:*} ${shape#*:} 1 sum"; cat "$D/ops.cw"; } > "$D/in"
+  "$before" < "$D/in" > "$D/old.rows"
+  "$D/compile_spirv" < "$D/in" > "$D/new.rows"
+  for left in new old; do
+    "$D/rows" --tuned "$D/$left.rows" "$D/new.rows" |
+      awk -F, -v label="$left" '
+        $3 != NR - 1 { exit 1 }
+        NR % 2 { first = $4; second = $5; later += $5 < $4; next }
+        { a += $5 < first; b += second < $4; later += $4 < $5 }
+        END {
+          if (NR != 32) exit 1
+          print $1, $2, label, later, a, b
+        }
+      '
+  done
+done
+```
+
+After width, row count and left bundle, the counts are times the second
+launch won out of 32, then times the new bundle won in each position
+out of 16. On an M2 Max via MoltenVK at `50b9ed5187`, two identical
+split plans at 65,536 × 16 gave 32 second-launch wins. Against the old
+bundle, the new one won only 8 and 7 position comparisons. At 349,525 × 3,
+1,048,575 × 1 and 1,048,576 × 1 it won all 16 in both positions, also
+when reversing the sweep. These are observations, never timing gates.
+
 ### Repeated calls
 
 The host opens the device on the first nonempty launch in a session.
