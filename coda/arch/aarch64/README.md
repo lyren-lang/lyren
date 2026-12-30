@@ -152,8 +152,9 @@ shifts read the input before the result can overwrite its register.
 
 Remove trailing zeros across the two words, then test whether the odd
 part differs from a power of two by one. Account for the carry from
-0xffffffff. If subtraction would require shifting by 64, keep the
-general product.
+0xffffffff. If subtraction would require shifting by 64, the high
+term vanishes modulo 2⁶⁴. Use `neg.2d` on the shifted input. For −1
+use `neg.2d` directly since incrementing that factor wraps to zero.
 
 Otherwise, for each `vmul.i64` lane, split the inputs into 32-bit halves `(a, b)`
 and `(c, d)`, low first. The result modulo 2⁶⁴ is

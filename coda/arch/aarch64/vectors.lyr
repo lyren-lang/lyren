@@ -136,6 +136,7 @@ let either : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let multiplier := (
   | general
   | power      u32
+  | negative   u32
   | sum        (u32, u32)
   | difference (u32, u32)
 )
@@ -143,10 +144,12 @@ let multiplier := (
 let multiply : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b x y d to -> match factor b y with
     | power k           -> scale b x d k to
+    | negative k        -> negate_product b x d k to
     | sum (k, n)        -> corrected b packed.add x d k n to
     | difference (k, n) -> corrected b packed.sub x d k n to
     | general -> match factor b x with
       | power k           -> scale b y d k to
+      | negative k        -> negate_product b y d k to
       | sum (k, n)        -> corrected b packed.add y d k n to
       | difference (k, n) -> corrected b packed.sub y d k n to
       | general -> (
@@ -163,6 +166,7 @@ let multiply : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // or one away from a power of two to use at most two shifts.
 let classify : u32 -> u32 -> multiplier :=
   | low high -> match low with
+    | 4294967295 when high = 4294967295 -> negative 0
     | 0 when high = 0 -> general
     | 0               -> reduce high 0    32
     | _               -> reduce low  high 0
@@ -175,7 +179,9 @@ let reduce : u32 -> u32 -> u32 -> multiplier :=
       | _ -> odd_factor low high n
     | _              -> odd_factor low high n
 
-// A run of ones up to the top bit would require a shift by 64.
+// A run of ones through the top bit represents -2^n. Negate the
+// shifted input instead of trying to shift by 64. The all-ones
+// factor was handled before reduction since adding one wraps.
 let odd_factor : u32 -> u32 -> u32 -> multiplier :=
   | low high n -> match constants.power (low - 1) high with
     | constants.exactly k -> sum (k + n, n)
@@ -186,7 +192,7 @@ let odd_factor : u32 -> u32 -> u32 -> multiplier :=
       match constants.power (low + 1) upper with
         | constants.exactly k -> match k + n < 64 with
           | true  -> difference (k + n, n)
-          | false -> general
+          | false -> negative n
         | constants.other     -> general
     )
 
@@ -212,6 +218,15 @@ let literal_factor : bytes -> u32 -> multiplier :=
       | true  -> match high = cells.load4 b (at + 14) with
         | false -> general
         | true  -> classify low high
+  )
+
+let negate_product : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v d k to -> (
+    let (r, at) := wides.in_register b v first to;
+    match k with
+      | 0 -> packed.on_one b packed.negate_lanes d r at
+      | _ -> packed.shift b packed.to_left 3 d r k at
+        |> packed.on_one b packed.negate_lanes d d
   )
 
 let scale : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=

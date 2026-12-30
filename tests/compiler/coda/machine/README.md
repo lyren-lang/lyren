@@ -93,10 +93,11 @@ executes the individual vector instructions, including in-place narrowing.
 A power of two in both lanes can occur on either side. Check shifts by 0,
 3, 32 and 63. Test the neighboring factors with a shifted add or
 subtract, including 2³² ± 1 and 2⁶³ ± 1. Changing either half of the
-second lane, repeating a smaller lane, zero, all ones and a factor
+second lane, repeating a smaller lane, zero and a factor
 of 11 exercise the general product. For two shifts, test 10, 2³² − 2,
-2⁴⁰ + 2³², 2⁶³ + 2 and 2⁶³ − 2³¹. Include −2 to rule out shifting by 64
-and 22 to check a remaining odd factor of 11.
+2⁴⁰ + 2³², 2⁶³ + 2 and 2⁶³ − 2³¹. Include 22 to check a remaining
+odd factor of 11. The negative factors −1, −2, −2³² and −2⁶¹ exercise
+both direct and in-place negation without a shift by 64.
 
 [simulate.lyr](simulate.lyr) lowers modules to [C entries](../../../../coda/arch/aarch64/README.md#object-file) and runs [requests](../../../../coda/graph/README.md#run-a-module) without fuel (C entries lack a `check` budget; e.g., `checks_swap` in [longer.coda](../graph/modules/longer.coda) branches to `trap`):
 
