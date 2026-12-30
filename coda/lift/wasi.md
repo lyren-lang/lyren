@@ -128,6 +128,11 @@ The module imports what it calls from
 [wasi3_files.lyr](wasi3_files.lyr) has the rows. The program looks into these bytes itself, so
 the module needs no blocks for the records of WASI 0.3.
 
+Older component runtimes declare `host_seek` in slot 17. They still bind when
+they omit `wasi3_mark`. A call to the old three-word import still fails with
+`unsupported import 17`. Only the six-word call supplies the path slice for
+`descriptor_metadata_hash_at` in this slot.
+
 ### Connections with WASI 0.3
 
 A program with [connections](../../lyren/generate/turns.md#connections-in-a-command-of-wasi)
