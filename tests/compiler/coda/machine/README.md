@@ -186,6 +186,12 @@ bitwise use and an immediate add. `minus` folds a shift by 33. The
 
 ## Programs
 
+For [wrong_programs.txt](wrong_programs.txt) pick a unique source
+fragment without a vertical bar on either side of `=>`. The
+[table reader](../../native/table.lyr) splits on every bar, including
+the one in a pipeline operator. Check that each row has five fields
+before replaying the edited lowerer.
+
 - **Limits & budgets**: [crowded.lyr](../graph/crowded.lyr) (`x93` fits without overflowing slots from [sharing](../../../../coda/graph/tails.md#values-kept-by-sharing)); [loop_budget.lyr](loop_budget.lyr) (61 back edges = 64 visits, +1 keeps check; switch 1 vs. 1,024 cases).
 - **Instruction selection**: [scales.lyr](../../../../coda/arch/aarch64/scales.lyr) fuses `i64` carry (`adds`/`adc` with zero rhs; [carry_words.coda](../graph/modules/carry_words.coda) tests bit 63, bit 31, high wrap, dead low word, and control cases), shifted [register_literals.coda](../graph/modules/register_literals.coda) (add/bitwise/mul/udiv/rem `4097` & `4294967297`, `differences`, `wraps` via [operations.lyr](../../../../coda/arch/aarch64/operations.lyr) for `lsr ≥ 32` / low-32 mask vs. 31/95/variable/high/signed/`joined`, `pieces` shifts 16 & 8, `chains`), base-displacement runs in `x15` ([byte_runs.coda](../graph/modules/byte_runs.coda) `0x87654321` -> `21 62 f8` in `shift_bytes`, [word_runs.coda](../graph/modules/word_runs.coda) mult of 4 up to 252 vs. 256 / marker starts 3 / float reg, [wide_runs.coda](../graph/modules/wide_runs.coda) mult of 8 up to 248 vs. 256/12; remainder ends runs and dead end-of-memory loads still fault, [memory.lyr](memory.lyr)), [paged_places.coda](../graph/modules/paged_places.coda) (`≥ 65536` split into `x16` pages + offset), and [room_compared.coda](../graph/modules/room_compared.coda) ([room.lyr](../../../../coda/machine/room.lyr) direct `room_left` literal compare vs. reused/`enter`/sum).
 - **System model**: [system.lyr](system.lyr) simulates macOS [programs](../../../../coda/arch/aarch64/README.md#programs) (memory, guard page, 7-byte stdin / 5-byte stdout chunks, caller-clobbered regs, read-only code holding [start data](../../../../coda/system/README.md#start-data)); [signals.lyr](signals.lyr) dispatches reserved-range faults to handlers. Answers report output and end (`return`, `trap`, `exhausted`, `inconclusive room`).
