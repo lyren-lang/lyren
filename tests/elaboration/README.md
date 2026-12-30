@@ -93,7 +93,14 @@ untested. Only the registration distinguishes 010 from 009. Cases 010 to 014
 still need an environment for registrations. In 014 the checker also refuses
 the second clause of `dispatch` before it reaches the call. The eight
 [evidence cases](../../lyren/.x/tests/inference/views/certificates.lyr)
-still need their programs. INF.VIEW.001 to 030 are all required for publication. See
+also declare their own programs. Their environments must designate `project`
+and supply or withhold its certificate. Case 015 shares its source with 010.
+Replacing `read msg` with `read (project msg)` lets the checker accept 015,
+017 to 019 and 021. It already rejects the local escape in 016, the move in
+020 and the range in 022 inside the body. All eight remain pending until the
+checker examines the evidence independently of these ordinary checks.
+
+INF.VIEW.001 to 030 are all required for publication. See
 [#3294](https://github.com/ubugeeei-prod/lyren/issues/3294).
 
 ## Higher-rank parameters
