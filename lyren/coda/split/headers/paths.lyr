@@ -1,9 +1,11 @@
 // Header paths and the source scan for old interfaces share a byte
 // alphabet. The parser owns the validity of each non-ASCII spelling.
 let env.core.(
+  arith.(div, rem),
   array.(slice),
   bool.(bool, decide_bool, false, true),
-  mem.(ref),
+  effect.(state),
+  mem.(mut, ref),
   num.(u8, u32),
   text.(str),
 )
@@ -33,15 +35,6 @@ let scan_end : ref (slice u8) -> u32 -> u32 -> bool -> u32 :=
       | _                          -> i
   )
   | _ i _ _ -> i
-
-// Find the end of the owner in env.deps.owner.module.
-let {pub} ct_find_dot : ref (slice u8) -> u32 -> u32 -> u32 :=
-  | data i stop when i < stop ∧ i < slice.len data -> (
-    match data[i] with
-      | 46 -> i
-      | _  -> ct_find_dot data (i + 1) stop
-  )
-  | _ _ stop -> stop
 
 // Return a half-open range in the caller's buffer. A missing assignment
 // returns (0, 0). A present one starts at least two bytes into the field.
@@ -127,3 +120,229 @@ let import_end : ref (slice u8) -> u32 -> u32 -> u32 -> u32 :=
       | _                 -> import_end data (i + 1) stop depth
   )
   | _ i _ _ -> i
+
+// The import resolver uses the same row layout as ../arena.lyr.
+// One program and up to 300 modules from cli/unit.lyr.
+let {pub} cut_mod_limit : u32 := 301
+
+let {pub} ct_pkg_pfx_off : u32 := 16
+
+let {pub} ct_pkg_pfx_len : u32 := 20
+
+let ct_buckets : u32 := 256
+
+let {pub} ct_links : u32 := ct_buckets + 512 * 4
+
+let {pub} ct_mod_rows : u32 := ct_links + cut_mod_limit * 4
+
+let {pub} ct_mod_row : u32 -> u32 :=
+  | m -> ct_mod_rows + m * 48
+
+// Follow package_path in elaborate/modules.lyr. Other paths name no package.
+let {pub} ct_trim_pkg_root : ref (slice u8) -> u32 -> u32 -> u32 :=
+  | b s e -> match true with
+    | _ when sp_starts_lit b s (e - s) (str.bytes "env.deps.") ->
+      ct_find_dot b (s + 9) e
+    | _ when sp_starts_lit b s (e - s) (str.bytes "env.std.")  -> s + 7
+    | _ when sp_starts_lit b s (e - s) (str.bytes "env.core.") -> s + 8
+    | _ when sp_eq_lit b s (e - s) (str.bytes "env.std")  -> e
+    | _ when sp_eq_lit b s (e - s) (str.bytes "env.core") -> e
+    | _                                                   -> s
+
+// Find the end of the owner in env.deps.owner.module.
+let ct_find_dot : ref (slice u8) -> u32 -> u32 -> u32 :=
+  | data i stop when i < stop ∧ i < slice.len data -> (
+    match data[i] with
+      | 46 -> i
+      | _  -> ct_find_dot data (i + 1) stop
+  )
+  | _ _ stop -> stop
+
+// Push in reverse so the first matching module in interface order wins.
+// The same zeroed cutter arena serves every target of one B request.
+// Heads and links hold module indices plus one. Zero ends the chain.
+let {pub} ct_index_paths : mut (slice u8) -> u32 -> u32 / state :=
+  | c left when 0 < left -> (
+    let m    := left - 1;
+    let head := ct_word c (ct_links + m * 4);
+    let next := ct_word c head;
+    ct_put_word c (ct_links + m * 4) next;
+    ct_put_word c head left;
+    ct_index_paths c (left - 1)
+  )
+  | _ _ -> 0
+
+// Read a little-endian word from an interface or a module row.
+let ct_word : ref (slice u8) -> u32 -> u32 :=
+  | b at when 4 ≤ slice.len b ∧ at ≤ slice.len b - 4 -> (
+    let low  := u32 b[at] + 256 * u32 b[at + 1];
+    let high := u32 b[at + 2] + 256 * u32 b[at + 3];
+    low + 65536 * high
+  )
+  | _ _ -> 0
+
+let ct_put_word : mut (slice u8) -> u32 -> u32 -> () / state :=
+  | b at value when 4 ≤ slice.len b ∧ at ≤ slice.len b - 4 -> (
+    b[at] := u8 (rem value 256);
+    b[at + 1] := u8 (rem (div value 256) 256);
+    b[at + 2] := u8 (rem (div value 65536) 256);
+    b[at + 3] := u8 (div value 16777216);
+    ()
+  )
+  | _ _ _ -> ()
+
+// Each link starts as the address of its bucket in the cutter arena.
+let {pub} ct_path_head : ref (slice u8) -> u32 -> u32 -> u32 :=
+  | ibuf off len -> ct_bucket (ct_hash_path ibuf off len 0)
+
+let ct_bucket : u32 -> u32 :=
+  | hash -> ct_buckets + rem hash 512 * 4
+
+let ct_hash_path : ref (slice u8) -> u32 -> u32 -> u32 -> u32 :=
+  | b i left h when 0 < left ∧ i < slice.len b ->
+    ct_hash_path b (i + 1) (left - 1) (h * 31 + u32 b[i])
+  | _ _ _ h -> h
+
+// A closed module takes its package from its own path. Only the open
+// module uses the unit's package header. Compare prefix and suffix in
+// place, even when the expanded path has exactly the original length.
+let {pub} ct_resolve_import :
+  ref (slice u8) -> ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | ibuf c ir owner po pn -> match pn with
+    | 0 -> (cut_mod_limit, 0)
+    | _ when ct_package_path ibuf po pn -> (
+      let (base, size) := ct_owner_package ibuf c owner;
+      match size with
+        | 0 -> (cut_mod_limit, 0)
+        | _ -> ct_lookup ibuf c ir base size (po + 11) (pn - 11)
+    )
+    | _                                 -> ct_lookup ibuf c ir 0 0 po pn
+
+let ct_owner_package : ref (slice u8) -> ref (slice u8) -> u32 -> (u32, u32) :=
+  | ibuf c owner -> (
+    let mr  := ct_mod_row owner;
+    let off := ct_word c (mr + 8);
+    match ct_word c (mr + 12) with
+      | 0   -> (ct_word c ct_pkg_pfx_off, ct_word c ct_pkg_pfx_len)
+      | len -> (off, ct_trim_pkg_root ibuf off (off + len) - off)
+  )
+
+// A whole import binds the final segment of its resolved package path.
+// Keep the original text for emission. A grouped import already has a name.
+let {pub} ct_package_leaf :
+  ref (slice u8) -> ref (slice u8) -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | ibuf c owner ir po -> match true with
+    | _ when ct_not (ct_whole_import ibuf c ir) -> (0, 0)
+    | _ when ct_not (sp_eq_lit ibuf po 11 (str.bytes "env.package")) -> (0, 0)
+    | _ -> (
+      let (base, size) := ct_owner_package ibuf c owner;
+      match size with
+        | 0 -> (0, 0)
+        | _ -> (
+          let skip := match sp_starts_lit ibuf base size (str.bytes "env.deps.") with
+            | true  -> 9
+            | false -> 4;
+          (base + skip, size - skip)
+        )
+    )
+
+let ct_not : bool -> bool :=
+  | true  -> false
+  | false -> true
+
+// Before resolution the path offset is live. ex_add_whole_import emits
+// exactly "let ", the path and LF. A grouped import always takes more.
+let ct_whole_import : ref (slice u8) -> ref (slice u8) -> u32 -> bool :=
+  | ibuf c ir -> (
+    let po := ct_word c (ir + 8);
+    decide_bool (ct_word c (ir + 20) = ct_word ibuf (po - 4) + 5)
+  )
+
+let ct_package_path : ref (slice u8) -> u32 -> u32 -> bool :=
+  | ibuf po pn -> match pn with
+    | 11 -> sp_eq_lit     ibuf po pn (str.bytes "env.package")
+    | _  -> sp_starts_lit ibuf po pn (str.bytes "env.package.")
+
+// A grouped import can also select a module by its leaf (env.std.(vec)).
+// Probe both spellings and keep the earlier index, even on a collision.
+let ct_lookup :
+  ref (slice u8) -> ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | ibuf c ir base size po pn -> (
+    let hash := ct_hash_path ibuf po pn (ct_hash_path ibuf base size 0);
+    let head := ct_word c (ct_bucket hash);
+    let a    := ct_probe ibuf c ir base size pn head cut_mod_limit;
+    match true with
+      | _ when ct_whole_import ibuf c ir -> a
+      | _ -> (
+        let local := ct_word c ir;
+        let len   := ct_word c (ir + 4);
+        let leaf  := ct_hash_path ibuf local len (hash * 31 + 46);
+        let next  := ct_word c (ct_bucket leaf);
+        let b     := ct_probe ibuf c ir base size pn next cut_mod_limit;
+        let (i, _) := a;
+        let (j, _) := b;
+        match j < i with
+          | true  -> b
+          | false -> a
+      )
+  )
+
+// The hash only chooses candidates. Compare all path bytes in place.
+let ct_probe :
+  ref (slice u8) -> ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    (u32, u32) :=
+  | ibuf c ir base size pn tag left when 0 < tag ∧ 0 < left -> (
+    let po := match size with
+      | 0 -> ct_word c (ir + 8)
+      | _ -> ct_word c (ir + 8) + 11;
+    let m    := tag - 1;
+    let mr   := ct_mod_row m;
+    let off  := ct_word c (mr + 8);
+    let len  := ct_word c (mr + 12);
+    let path := size + pn;
+    let hit  := match true with
+      | _ when len < path -> false
+      | _ when ct_not (ct_leaf_matches ibuf c ir (off + path) (len - path)) -> false
+      | _ when ct_not (ct_equal ibuf off base size) -> false
+      | _                                           -> ct_equal ibuf (off + size) po pn;
+    match true with
+      | _ when ct_not hit -> (
+        let next := ct_word c (ct_links + m * 4);
+        ct_probe ibuf c ir base size pn next (left - 1)
+      )
+      | _ when len = path -> (m, ct_remote_length ibuf c ir)
+      | _                 -> (m, 0)
+  )
+  | _ _ _ _ _ _ _ _ -> (cut_mod_limit, 0)
+
+let ct_equal : ref (slice u8) -> u32 -> u32 -> u32 -> bool :=
+  | _ _ _ 0 -> true
+  | data a b left when a < slice.len data ∧ b < slice.len data -> (
+    match true with
+      | _ when data[a] = data[b] -> ct_equal data (a + 1) (b + 1) (left - 1)
+      | _                        -> false
+  )
+  | _ _ _ _ -> false
+
+// ex_add_item_import always ends the text in the exported name and
+// ")\n". Count "let ", ".(" and ")\n" around the path and local name.
+// An alias adds " := " and the remote name. A whole module has no item.
+let ct_remote_length : ref (slice u8) -> ref (slice u8) -> u32 -> u32 :=
+  | ibuf c ir -> (
+    let path  := ct_word ibuf (ct_word c (ir + 8) - 4);
+    let local := ct_word c (ir + 4);
+    match ct_word c (ir + 20) - path with
+      | 5 -> 0
+      | n when n = local + 8 -> local
+      | n -> n - local - 12
+  )
+
+let ct_leaf_matches : ref (slice u8) -> ref (slice u8) -> u32 -> u32 -> u32 -> bool :=
+  | ibuf c ir at left -> match left with
+    | 0 -> true
+    | 1 -> false
+    | _ when ct_not (decide_bool (left = 1 + ct_word c (ir + 4))) -> false
+    | _ when ct_whole_import ibuf c ir -> false
+    | _ when at < slice.len ibuf ∧ (ibuf[at] = 46) ->
+      ct_equal ibuf (at + 1) (ct_word c ir) (left - 1)
+    | _                                            -> false
