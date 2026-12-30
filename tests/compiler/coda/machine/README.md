@@ -154,6 +154,9 @@ bitwise use and an immediate add. `minus` folds a shift by 33. The
 
 [wrong.txt](wrong.txt) (`NAME | OLD => NEW | MODULE | REQUEST | ANSWER`) injects lowerer bugs and checks wrong results, [witness](../../../../coda/machine/README.md#witness) refusals, or model stops:
 
+- [filtered.coda](../graph/modules/filtered.coda) sums the odd numbers below
+  six. Using the old successor after moving the zero path skips all three
+  additions and gives 0 instead of 9.
 - [switch_bounds.coda](../graph/modules/switch_bounds.coda): comparison meets [bounds](../../../../coda/machine/README.md#where-values-live) and moves past sum (`1, 4` -> `5`; `sum_keeps_number` reads value 4 -> `1`).
 - `words_refused` ([lower.lyr](../../../../coda/arch/aarch64/lower.lyr)) & `carried_upper` ([bits_words.coda](../graph/modules/bits_words.coda)): verify [float-bit search](../../../../coda/machine/README.md#words-that-are-bits-of-floats) (`pick -1` -> `11` in [calls.coda](../graph/modules/calls.coda); single float input `upper`).
 - [reloads.coda](../graph/modules/reloads.coda): [steps.lyr](../../../../coda/arch/aarch64/steps.lyr) skips redundant store-reload (`chain` `x16`, `rotate` 12 words/`x17`; `reload_after_other_code`, `reload_of_another_slot`).

@@ -147,6 +147,23 @@ Load/store architectures share [lower.lyr](lower.lyr), [compute.lyr](compute.lyr
 [Switch scheduling](tests.lyr) can sink a comparison past an ordinary
 scalar load whose address does not use the result. Leave the load in
 effect order, carry its bounds information and renumber all uses.
+
+### Branch placement
+
+A filter may skip several blocks on zero. If both paths take no
+arguments and the zero arm jumps back to a dominator after at most
+12 bytes of instructions, [lower](lower.lyr) can place that arm right
+after the test. Require the test to be its immediate dominator and at
+least two blocks to lie between them. The other arm still starts at
+the old successor. This is a layout heuristic, independent of the
+relative frequency of the two paths.
+
+Keep the original flow order for allocation, charge planning and the
+witness. While writing the reordered interval, skip the old position of
+the latch. The physical successor determines every fallthrough, including
+the one before the skipped position. The interval cannot overlap another
+such move. See [filtered](../../tests/compiler/coda/graph/modules/filtered.coda).
+
 When neither successor follows, [heads](heads.lyr) prefers a conditional
 branch to the edge that needs no moves. This saves the extra jump
 around the other edge's moves. [Branch cases](../../tests/compiler/coda/graph/modules/branch_load.coda)

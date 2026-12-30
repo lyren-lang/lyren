@@ -1,7 +1,7 @@
 // Lower the functions of a module for a processor that computes in registers only. The
 // tables of the verifier describe one function. Its values get their spots first, and
-// the witness has to accept those. Then the blocks are written in the order of
-// flow.lyr, so most of them follow a block that leads to them.
+// the witness has to accept those. Walk the order of flow.lyr with
+// a short path back to the loop head placed beside its test.
 //
 // The first inputs, results and operands of calls stand in registers. The others
 // go through words that all functions share, see passing.lyr.
@@ -126,7 +126,7 @@ let write_at : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     jumps.start_function b (cells.load b at) count to
       |> frame.enter b room
       |> arrive b 0 (cells.load b list)
-      |> blocks b room reached 0
+      |> blocks b room reached 0 0
   )
 
 // Take values that a call or a return passes. Those without a register come
@@ -203,26 +203,45 @@ let pass_one : bytes -> u32 -> u32 -> u32 -> u32 :=
       steps.hand_over b (bank.passing + n) x next
     )
 
-let blocks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b room reached k to -> match k with
+// A latch written early leaves one hole in the original order. Skip
+// it when choosing the next *physical* block, including at the end.
+// Both passes of a target with short branches visit the same order.
+let blocks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b room reached k skip to -> match k with
     | _ when k = reached -> to
     | _ -> (
-      let n        := flow.nth b reached k;
-      let list     := flow.start b n;
-      let v        := flow.first_value b n + cells.load b list;
-      let last     := flow.ending b n;
-      let follower := match k with
-        | _ when k + 1 = reached -> no_block
-        | _                      -> flow.nth b reached (k + 1);
-      let _ := charges.start_block b n;
-      jumps.start_block b n to
-        |> body b n (code.after_list b list) last v 0
-        |> charges.finish_block b last
-        |> ending b room n last follower
-        |> blocks b room reached (k + 1)
+      let n := flow.nth b reached k;
+      let (next, hole) := match k + 1 = skip with
+        | true  -> (k + 2, 0)
+        | false -> (k + 1, skip);
+      let follower := match next with
+        | _ when next = reached -> no_block
+        | _                     -> flow.nth b reached next;
+      let early := match skip with
+        | 0 -> heads.latch b n follower
+        | _ -> 0;
+      match early with
+        | 0 ->
+          block b room n follower to |> blocks b room reached next hole
+        | _ ->
+          block b room n early to
+            |> block b room early follower
+            |> blocks b room reached next (reached - flow.order b early)
     )
 
 let no_block := 65535
+
+let block : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b room n follower to -> (
+    let list := flow.start b n;
+    let v    := flow.first_value b n + cells.load b list;
+    let last := flow.ending b n;
+    let _    := charges.start_block b n;
+    jumps.start_block b n to
+      |> body b n (code.after_list b list) last v 0
+      |> charges.finish_block b last
+      |> ending b room n last follower
+  )
 
 let body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b n at stop v i to -> (
