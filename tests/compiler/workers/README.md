@@ -58,8 +58,13 @@ Expect `--nproc=1 --as=5222400` for both `denied` and `mixed 4 2`. A missing
 tools](../../../lyren/generate/program.md#packaged-tools), from the process linker and from
 [Coda](../../../coda/arch/x64/README.md#workers), and teams.lyr, primes.lyr and copy.lyr as
 well. There a worker of [whole.lyr](whole.lyr) finds what the first large request for memory
-got. A shell runs one script after the other with both programs. The status, the streams and
-the files that they leave have to be the same. The modes about fuel and those below a limit
+got. A shell runs each script with both programs. The status, the streams and
+the files that they leave have to be the same. For the six 24-job teams, jobs
+6, 14 and 22 can write concurrently. Each run starts with an empty file opened
+for append on stderr. Check status 0, [stdout](teams/mixed.out) and exactly
+three `lyr: IO error` lines independently for each program. Removing one line
+from both runs must still fail. See [#8802](https://github.com/ubugeeei-prod/lyren/issues/8802).
+The modes about fuel and those below a limit
 on the address space are missing, since a program of Coda [differs
 there](../../../lyren/compiler/backends/native/workers.md#programs-of-coda). It is a part of
 the job `fixtures` and says that there is no lowerer on another system.
