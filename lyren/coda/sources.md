@@ -156,6 +156,7 @@ Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) 
     and `str.from_utf8`.
 17. [str_rt.lyr](str_rt.lyr) emits on-demand `rt_str_*` helpers for
     allocation, copying (more than 32 bytes with `copy`), decimal formatting, byte comparison, and spelled printing.
+    [dec_powers.lyr](dec_powers.lyr) has the powers of ten its digit counts compare with.
     [long_decimal.lyr](long_decimal.lyr) handles 128-bit integer holes.
     [float_text.lyr](float_text.lyr) shares a frame buffer for strict
     floating holes. See [interpolation](data.md) for the helpers.
