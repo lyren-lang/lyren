@@ -40,9 +40,16 @@ Source text never selects a dialect. `lyr check`/`run`/`build`/`fmt` and the
 [LSP](../lsp/README.md) ([imports](../lsp/README.md#imports)) pick the first match:
 1. `--dialect full|s0` right after the command, or after mode + options (`--memory`,
    `--stack`, `--frame-room`, `--js`, `--workers`) for `exec`/`run`/`build`.
-2. Nearest enclosing `.config.lyr` up to workspace root ([std/build](../std/build/README.md));
-   `.config.lyr` itself is always S0 (cached via `.work/.config`, [dialect.lyr](dialect.lyr)).
-3. Outside workspaces: `full`; workspace without `dialect`: `s0`.
+2. The nearest [configuration](../std/build/README.md) that names a dialect,
+   up to and including the workspace root. The search stops there even if
+   that workspace has no dialect. The [driver](dialect.lyr) reads configuration
+   files themselves as S0 and caches them under `.work/.config`.
+3. The full dialect for all other sources, including loose files and packages
+   outside a workspace.
+
+If a workspace or standalone package relied on the old S0 default, import
+`s0` from `env.std.build` and set `dialect := s0` in its configuration. The
+setting applies to descendants until a nearer choice or workspace root.
 
 From the repository root, compare the same [program](tests/dialects/plain/value.lyr)
 in the [dialect tests](tests/dialects.lyr) with and without the override.

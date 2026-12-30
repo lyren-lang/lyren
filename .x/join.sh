@@ -478,9 +478,9 @@ function dir_dialect(dir, cfg, row, text, found) {
     gsub(/raw_text[ \t]*\([^()]*\)/, "", text)
     if (match(text, /dialect[ \t]*:=[ \t]*(full|s0)([^a-zA-Z0-9_]|$)/))
         found = (substr(text, RSTART, RLENGTH) ~ /full/ ? "full" : "s0")
-    if (found == "") found = (dir == "." ? "s0" : dir_dialect(dir_of(dir)))
-    dialect_cache[dir] = found
-    return found
+    else if (dir == "." || text ~ /(^|[^a-zA-Z0-9_])workspace[ \t]*\(/) found = "full"
+    else found = dir_dialect(dir_of(dir))
+    return dialect_cache[dir] = found
 }
 
 function is_full(path) {

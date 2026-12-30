@@ -24,10 +24,12 @@ UTF-16 character offsets.
   For example, it distinguishes a walk over a term from kernel replay. A limit
   with no recorded cause keeps the general advice to reduce nesting or input size.
 - **Dialect selection.** Matches [`lyr check`](../build/next.md#dialects): nearest
-  `.config.lyr` declaring a dialect, defaulting to S0 inside a workspace without one and
-  full outside any workspace (`untitled:` uses server CWD; queried via
-  [editor.lyr](../cli/editor.lyr) on open and invalidated when `.config.lyr` saves;
-  broken config reports its error at the first `let`). Setting
+  `.config.lyr` declaring a dialect up to the workspace root. Other sources
+  use the full dialect. Configuration files use S0. The server resolves
+  `untitled:` from its working directory. It queries the driver via
+  [editor.lyr](../cli/editor.lyr) on open and invalidates the choice when
+  `.config.lyr` saves. A broken configuration reports its error at the first
+  `let`. Setting
   `initializationOptions.dialect` to `"full"` or `"s0"` overrides all documents (other
   values return `InvalidParams`).
 - **Hover, definition, references, highlights, inlay hints.**
