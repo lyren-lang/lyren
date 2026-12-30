@@ -1,4 +1,6 @@
-# Replay integer products
+# Replay matrix products
+
+## Replay integer products
 
 Compare the [dispatch schedule](teams.md#matrix-schedules) with the
 standalone square on the same Vulkan device. From the repository root,
@@ -159,3 +161,44 @@ and from 4,615.5 to 4,524.5 µs on SwiftShader. Swapping dispatch
 order gave 636.5 to 531 µs and 4,596.5 to 4,541.5 µs respectively.
 Short products were mixed. At 240 × 32 × 240, M2 Max took 274.5 to
 284 µs in the first run and 296 to 294.5 µs in the second.
+
+## Replay native float products
+
+Use the same trusted tools and device as above. Put `--f32` first.
+Without this flag the replay expects wrapping integer products. The
+dispatch header alone cannot tell these products apart.
+
+```bash
+while read -r m k n; do
+  for req in KF DF; do
+    { echo "$req matmul $m $k $n real_times"; cat "$D/ops.cw"; } |
+      "$D/compile_spirv" > "$D/$req.bin"
+  done
+  spirv-val --target-env vulkan1.1 "$D/KF.bin"
+  tail -c +65 "$D/DF.bin" | spirv-val --target-env vulkan1.1 -
+  "$D/matrix" --f32 "$m" "$k" "$n" "$D/KF.bin" "$D/DF.bin"
+done > "$D/native.csv" <<'SHAPES'
+1 1 1
+9 11 17
+31 65 47
+1 64 64
+64 64 1
+64 64 64
+256 256 256
+512 512 512
+SHAPES
+```
+
+To compare two dispatches use `--f32 --dispatch` and supply two DF
+records for the same shape. As in the integer replay, both inputs
+must remain unchanged and every output must be written on every call.
+
+The CPU computes the initial reference in quarter units. Inputs are
+multiples of ½ from −1½ to 1½. Each round adds ½ to one left operand
+and half the corresponding right row to the affected output row.
+The sum of absolute products in quarter units is at most
+9 × 1,048,576 + 3 × 38, below 2²⁴. Every partial sum therefore fits
+exactly in binary32 even if the device reorders or fuses operations.
+The replay accepts either sign of zero. This test covers indexing
+and arithmetic on these inputs. It imposes no new rounding rule on
+[native float kernels](teams.md#interface).
