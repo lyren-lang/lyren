@@ -123,6 +123,12 @@ name or larger offset leaves a miss uncached. The source stays fixed
 even when checking releases temporary records. A hit of either kind
 requires equal lengths and equal bytes. Inserted variables use keys.
 
+[`same_bytes`](syntax.lyr) reads a two- or three-byte slice from the
+high bytes of a [little-endian word](../../.x/spec/s0/README.md) ending
+at its last byte. Source starts at byte 64, so the word is in bounds even
+at offset zero. Division discards all bytes preceding the slice. Longer
+slices compare both end words, which can overlap, then any remaining middle.
+
 After eight saved misses on a walk, a new miss leaves the slot free
 for a local match. This bounds the work added by distinct global names
 without losing reuse for locals later in the same body. A new scope
