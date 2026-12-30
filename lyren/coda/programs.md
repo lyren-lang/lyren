@@ -232,7 +232,10 @@ remaining steps before rewriting any of them. Every use must
 head a plain call. If it takes fewer inputs than remain, each newly
 held input must also be an integer. For example, `let f := digits 1`
 followed by `let g := f 2` stores 1 once and builds `g` from the declared
-function with both integers. A nested function, a use as a value, a pipe
+function with both integers. An adjacent alias such as `let g := f` can
+share the same bindings. Check the uses of both names by binder before
+dropping the alias. If either name escapes, keep both bindings.
+A nested function, a use as a value, a pipe
 or an incomplete scan keeps the closure path. In `z |> (digits x y)`, for
 instance, `z` must run first.
 [Suite 75](../../tests/compiler/coda/next/partial_programs.txt) compares
@@ -249,7 +252,9 @@ At `2a876654ac`, the `named_sum` section (`let f := add 13; f 29`) still
 took 652 and 2,637 bytes with the same lowerer. It now produces the
 same 556 and 1,678 bytes as `direct_sum`. At `df5a6e40a1`, `named_nested`
 took 660 and 2,665 bytes. It now matches `direct_nested` at 560 and
-1,718 bytes. The comparison measures module and object sizes.
+1,718 bytes. With the same lowerer, `alias_pair_reuse` took 700 and
+2,725 bytes at `ffd9d17060`. It now matches `direct_pair_reuse` at 584
+and 1,758 bytes. The comparison measures module and object sizes.
 
 ### Values that can fail
 

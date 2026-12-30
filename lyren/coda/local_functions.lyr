@@ -166,7 +166,7 @@ let lift_scalar : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | 0    -> 0
     | decl -> (
       let index := decl - 1;
-      let rest  := next_sibling b step;
+      let after := next_sibling b step;
       let head  := first_child b call;
       let given := next_sibling b head;
       let own   := marked_type b e given;
@@ -180,7 +180,12 @@ let lift_scalar : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | _ when marked_type b e head = 0 -> 0
         | _ when opposite (lift_integer_inputs e (declaration_type e index) held) -> 0
         | _ -> (
-          let (left, n) := lift_direct_uses b e rest name arity lift_use_budget 0;
+          let alias := lift_alias b e after name;
+          let rest  := match alias with
+            | 0 -> after
+            | _ -> next_sibling b after;
+          let names := (name, alias);
+          let (left, n) := lift_direct_uses b e rest names arity lift_use_budget 0;
           // Each extra input needs four nodes from future_bind.
           // Each call needs a head and uses of those extra bindings.
           let needed := (held - 1) * 4 + n * held;
@@ -191,17 +196,17 @@ let lift_scalar : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
             | _ when syntax_node_limit < used + needed -> 0
             | _ -> (
               let extra := next_sibling b given;
-              let (steps, names) := future_bind b e extra rest;
+              let (steps, uses) := future_bind b e extra rest;
               let _ := store_word b (step  + 16) steps;
               let _ := store_word b (given + 16) 0;
               // The old head now carries the uses of the extra bindings.
-              let _ := store_word b (head + 16) names;
+              let _ := store_word b (head + 16) uses;
               let _ := store_word b call (tree_group + 40 * 256);
               let _ := store_word b (call + 12) given;
               let _ := lift_mark e call  own;
               let _ := lift_mark e value own;
               let _ := mark_type e name own;
-              let _ := lift_direct_uses b e rest name arity
+              let _ := lift_direct_uses b e rest names arity
                 lift_use_budget head;
               1
             )
@@ -215,23 +220,41 @@ let lift_marked_args : bytes -> bytes -> u32 -> bool :=
     | _ when coda_int_width e (resolve e (marked_type b e arg)) = 0 -> false
     | _ -> lift_marked_args b e (next_sibling b arg)
 
+// An adjacent let g := f adds no input and runs no code. Skip the
+// binding only after checking every later use of both names.
+let lift_alias : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e step name -> match true with
+    | _ when step = 0 -> 0
+    | _ when opposite (node_with b step tree_binding 0) -> 0
+    | _ -> (
+      let patterns := first_child b step;
+      let binder   := first_child b patterns;
+      let value    := next_sibling b patterns;
+      match true with
+        | _ when opposite (node_kind b binder = tree_name) -> 0
+        | _ when 0 < next_sibling b binder                 -> 0
+        | _ when 0 < next_sibling b value -> 0
+        | _ when lift_is_use b e value (lift_meaning name) name -> binder
+        | _                                                     -> 0
+    )
+
 // Return the remaining budget (zero to decline) and the number of calls.
 // Every use must head a plain call. Descend into its arguments,
 // so f (f n) gives the held value twice but evaluates it only once.
 let lift_direct_uses :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b e node name arity budget head -> match true with
+  bytes -> bytes -> u32 -> (u32, u32) -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e node names arity budget head -> match true with
     | _ when node = 0   -> (budget, 0)
     | _ when budget < 2 -> (0,      0)
-    | _ when node_kind b node = tree_clauses               -> (0,      0)
-    | _ when lift_is_use b e node (lift_meaning name) name -> (0,      0)
+    | _ when node_kind b node = tree_clauses -> (0,      0)
+    | _ when lift_prefix_use b e node names  -> (0,      0)
     | _ -> (
       let child := first_child b node;
       let use   := match node_with b node tree_apply 0 with
         | false -> false
-        | true  -> lift_is_use b e child (lift_meaning name) name;
+        | true  -> lift_prefix_use b e child names;
       let (left, calls) := match use with
-        | false -> lift_direct_uses b e child name arity (budget - 1) head
+        | false -> lift_direct_uses b e child names arity (budget - 1) head
         | true  -> (
           let args  := next_sibling b child;
           let given := cl_count_siblings b args;
@@ -241,15 +264,22 @@ let lift_direct_uses :
             | _ when opposite (given = coda_count_explicit b args) -> (0, 0)
             | _ when opposite (lift_more b e child given arity)    -> (0, 0)
             | _ -> (
-              let (room, n) := lift_direct_uses b e args name arity (budget - 1) head;
+              let (room, n) := lift_direct_uses b e args names arity (budget - 1) head;
+              let (name, _) := names;
               let _ := lift_direct_head b e node name head;
               (room, n + 1)
             )
         );
       let next := next_sibling b node;
-      let (room, later) := lift_direct_uses b e next name arity left head;
+      let (room, later) := lift_direct_uses b e next names arity left head;
       (room, calls + later)
     )
+
+let lift_prefix_use : bytes -> bytes -> u32 -> (u32, u32) -> bool :=
+  | b e node (name, alias) -> match true with
+    | _ when lift_is_use b e node (lift_meaning name) name -> true
+    | _ when alias = 0 -> false
+    | _                -> lift_is_use b e node (lift_meaning alias) alias
 
 // Supplying fewer inputs than remain makes another prefix. Only
 // flatten it if the new captures are also plain integers. Keep the
@@ -266,6 +296,7 @@ let lift_direct_head : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     | 0 -> 0
     | _ -> (
       let first := first_child b call;
+      let _     := lift_means e first name;
       let _     := mark_type e first (marked_type b e name);
       let rest  := lift_give b e (next_sibling b head) (next_sibling b first);
       let _     := store_word b (first + 16) rest;
