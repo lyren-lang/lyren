@@ -53,7 +53,7 @@ first, and what these designs leave out themselves. And a design is no proof tha
 | [30](../.x/spec/30-execution.md) | Failures, `main` | Now for [printable failures and exit status](README.md). Design for [`stack_full`](recursion.md#what-is-left), which no checker infers yet, and for `net` in the row of `main`, which `next_coda` refuses |
 | [31](../.x/spec/31-cost.md) | Bounds that a source states | Design: [below](#bounds). The bound of the stack only on Linux |
 | [35](../.x/spec/35-abi.md), [36](../.x/spec/36-freestanding.md) | C, WebAssembly, processor features, boards | Now for [World mode](README.md#world-mode) and [AVX2 detection](hosts.md#features-of-the-processor). Open for callbacks, interrupts and more features |
-| [43](../.x/spec/43-operations.md) | Vecs | Now for [buffer requests](programs.md#4-requests) and the tail guard of `spare` for copy elements. Design for a guard of `spare` with owners, which the checker does not take yet, and for `fixed` |
+| [43](../.x/spec/43-operations.md) | Vecs | Now for [buffer requests](programs.md#4-requests), the tail guard of `spare` for copy elements and `fixed`, whose slots lie in the frame that makes them. Design for a guard of `spare` with owners, which the checker does not take yet, and for a `fixed` vec that leaves its frame |
 | | Elements of size 0 | Now: a buffer of zero bytes with its capacity at the largest index |
 | | Iterators | Now for the [stages](programs.md#functions-that-a-call-makes) of `env.std.iter.pull` in a program, also of those [that fail](programs.md#values-that-can-fail). Design for [direct calls](#iterators) between them |
 | | Lanes | Now for [groups of 128 bits](hosts.md#lanes) and scalar accesses at the end of a short buffer |

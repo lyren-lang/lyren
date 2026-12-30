@@ -130,7 +130,7 @@ Program-supplied providers implement [chapter 43](../.x/spec/43-operations.md) `
 * **Request/Release**: layout `(size, align)` (`arena` takes 1 slot + free-list block); release reaches the allocating provider ([26](../.x/spec/26-destruction.md#storage-obligations)) via `vec` header or a unit-wide prefix word on non-`vec` blocks.
 * **Align > 8**: over-allocate by `align`, align up, store raw start before payload.
 * **Arena reset**: in units with reset plus `no_drop` or `rc`, link arena blocks doubly in [headers](#headers) so reset reclaims unleaked/cyclic leftovers.
-* **Renewal / `fixed` vec / capacity / returned provider**: providers may grow in place; `fixed` vecs live inline; capacity overflow fails before multiplication ([43](../.x/spec/43-operations.md#reserve-and-relocation)); returned providers use destination passing for their counter.
+* **Renewal / capacity / returned provider**: providers may grow in place; capacity overflow fails before multiplication ([43](../.x/spec/43-operations.md#reserve-and-relocation)); returned providers use destination passing for their counter.
 
 ### Headers
 
