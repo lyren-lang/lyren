@@ -196,6 +196,11 @@ product element while the other children are made. A failure then cleans up the
 [initialized prefix](../.x/spec/29-concurrency.md#inputs-and-effects) in reverse order
 (see `task_partial`). Once all children are ready, the group takes over cleanup.
 
+A group that nothing awaits at once is a future: [futures.lyr](futures.lyr) writes
+`join (…)` as `future ((join (…)).await)`. So a group inside a group has a state of its own,
+and one with a name begins at its `await`. Its children are each `future e`, a name or a
+group, because a call that makes one would run where the group is made.
+
 [`defer`](../elaborate/cleanups.lyr) runs its work on the way of a cancellation too.
 [task_programs.txt](../../tests/compiler/coda/next/task_programs.txt) compares the order of
 turns, drops and cleanups with the evaluator. Refused are a child that is lent an owner,
@@ -416,7 +421,7 @@ these on x86-64 Linux, so its suites say what to expect.
 | 7, done | [Links](links.md), `with (alloc r)`, `LOST` | The [requests](../.x/tests/effects/handlers/requests.lyr) agree with the evaluator. A function that puts a handler around itself has one instance |
 | 8, done | [`LATER`](links.md#work-behind-k) | A recursion that asks at each level gives the value of the evaluator, and each record goes back, also after a failure |
 | 9, done | [States](#states-on-one-worker), `await` | A loop with an `await` runs 10 million times in one frame. A drop at each point gives back every block |
-| 10, begun | `join`, `race`, scopes on one worker, cancellation. Now `join` and `race` that are awaited in place, scopes, and cancellation at `give_turn` | The timelines of [chapter 29](../.x/tests/concurrency.jsonl) without the host. A loser that was not started writes nothing |
+| 10, begun | `join`, `race`, scopes on one worker, cancellation. Now `join` and `race` with a name or in one another, scopes, and cancellation at `give_turn` | The timelines of [chapter 29](../.x/tests/concurrency.jsonl) without the host. A loser that was not started writes nothing |
 | 10b | Time limits, repetition, history, replay | The rest of those timelines. A run gives the same list as its replay |
 | 11 | Requests of the host: clock, sockets, files that block, programs | A task turns beside a connection that waits. A late success is given back |
 | 12 | Workers on supported targets | A test in which each step of the wake and sleep protocols is held up once. Every block is on one list at the end |

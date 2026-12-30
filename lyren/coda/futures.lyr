@@ -14,7 +14,8 @@ let future_prepare : bytes -> bytes -> u32 :=
   | b e -> (
     let last := load_word b 20;
     let _    := future_types e elaborate_type_base (load_word e 12);
-    future_nodes b e syntax_node_base last
+    let _    := future_nodes b e syntax_node_base last;
+    future_groups b e last syntax_node_base
   )
 
 // future t with the row of its body becomes () -> t with that row.
@@ -83,14 +84,21 @@ let future_awaited : bytes -> bytes -> u32 -> u32 -> u32 :=
         let _ := store_word b node (tree_group + 40 * 256);
         store_word b (node + 12) work
       )
-      | _ when 0 < task_argument b e given word_join -> 0
-      | _ when 0 < task_argument b e given word_race -> 0
+      | _ when future_is_group b e given -> (
+        let group := unwrapped b given;
+        store_word b group (load_word b group + future_detail * 256)
+      )
       | _ when opposite (type_kind e (marked_type b e given) = type_arrow) -> 0
       | _ -> (
         let _ := store_word b node tree_apply;
         store_word b (given + 16) (future_unit b e last)
       )
   )
+
+let future_is_group : bytes -> bytes -> u32 -> bool :=
+  | b e given -> match task_argument b e given word_join with
+    | 0 -> 0 < task_argument b e given word_race
+    | _ -> true
 
 // The computation of future e at this place, or 0.
 let future_work : bytes -> u32 -> u32 :=
@@ -117,4 +125,70 @@ let future_node : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         let _ := store_word b 20 (node + 20);
         node
       )
+  )
+
+// A join or a race that nothing awaits at once becomes future (e.await), in its own node.
+// Those of an await have the detail until here.
+let future_groups : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e last node -> match node < last with
+    | false -> 0
+    | true  -> (
+      let word := load_word b node;
+      let _    := match true with
+        | _ when opposite (node_kind b node = tree_apply) -> 0
+        | _ when word % 65536 / 256 = future_detail     ->
+          store_word b node (word - future_detail * 256)
+        | _ when opposite (future_is_group b e node)    -> 0
+        | _ when future_all b e (group_children b node) -> future_group b e last node
+        | _                                             -> 0;
+      future_groups b e last (node + 20)
+    )
+
+let group_children : bytes -> u32 -> u32 :=
+  | b node -> (
+    let given := unwrapped b (next_sibling b (first_child b node));
+    match node_kind b given with
+      | 9 -> first_child b given
+      | _ -> 0
+  )
+
+// Nothing of the children runs where the group is made.
+let future_all : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match node with
+    | 0 -> true
+    | _ -> match true with
+      | _ when 0 < future_work b node -> future_all b e (next_sibling b node)
+      | _ when word_code b (unwrapped b node) = 0 -> future_plain b e node
+      | _                                         -> false
+
+let future_plain : bytes -> bytes -> u32 -> bool :=
+  | b e node -> (
+    let given := unwrapped b node;
+    match true with
+      | _ when node_kind b given = tree_name -> future_all b e (next_sibling b node)
+      | _ when future_is_group b e given     -> future_all b e (next_sibling b node)
+      | _                                    -> false
+  )
+
+let future_group : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e last node -> (
+    let ty    := marked_type b e node;
+    let unit  := future_unit b e last;
+    let word  := future_node b e (tree_name + 21 * 16777216) 0 0;
+    let group := future_node b e (load_word b node) (first_child b node) word;
+    let asked := future_node b e tree_select   group 0;
+    let given := future_node b e tree_patterns unit  asked;
+    let work  := future_node b e tree_clause   given 0;
+    let _     := mark_type e group ty;
+    let _     := mark_type e asked (type_second e ty);
+    let _     := future_place b node group;
+    let _     := future_place b node asked;
+    let _     := store_word b node (tree_clauses + future_detail * 256);
+    store_word b (node + 12) work
+  )
+
+let future_place : bytes -> u32 -> u32 -> u32 :=
+  | b node made -> (
+    let _ := store_word b (made + 4) (load_word b (node + 4));
+    store_word b (made + 8) (load_word b (node + 8))
   )
