@@ -229,6 +229,12 @@ went from 56.0 to 54.6 ms, which is about what two runs of the same tools differ
 
 ## Building the checker
 
+The [checker list](check.files) uses `--used` so the wide compiler does not
+count shared helpers that the checker never calls. To check the directive,
+compare the `c0_wide` images with and without that line. They should match.
+[Suite 45](../../tests/compiler/judgments/numbered.lyr) also joins this
+list with its own entry point. Check both images for that entry as well.
+
 A refusal while building `lsp_check` can precede any check of a source.
 The [lifter](../../coda/lift/README.md#wire-v2) gives functions and imports
 4,096 names together. The entry and allocator take two. C0 emits a function
