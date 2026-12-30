@@ -119,6 +119,13 @@ at `u32` and `u64`. The outer lambda forwards both choices and uses the
 same seed twice. The inner lambda captures the sum computed by the outer
 one. Returning 78 requires the second instance to keep the high word.
 
+[`inst_shared_types`](instance_programs.txt) runs one function at eight integer
+types. It has twelve locals of tuples ten deep, and its tuples are made again for each
+instance. Before `next_coda` shared the types that a substitution makes, such a unit
+used up the 32,768 records of the table at five locals and ended with `limit types`,
+so the generator took it. It returns 8, one for each instance, and the row fails if the
+program does not come from `next_coda`.
+
 [`inst_layout`](instance_programs.txt) keeps 4294967309 in a cell
 while the same lambda selects a string in another instance. It returns
 1 only if the string and both words of the cell survive.
