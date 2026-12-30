@@ -193,6 +193,10 @@ Plain `mov` gives `acquire` loads and `release` stores; `lock` instructions and 
 
 Program segments sit at [fixed addresses](layout.lyr) with unmapped guards below the stack and for 4 GiB + 16 MiB after memory start. Normal accesses emit no bounds or stack checks: out-of-bounds faults run a [Linux signal handler](linux.lyr) on an alternate stack that traps (stack overflow faults only occur without [`room`](../../system/README.md#linux)). Literal addresses are checked at lowering (addresses `≥ 2^31` load via a register).
 
+A comparison of a slot with a register reads the slot as the second operand and turns the
+condition around. Only a sum that takes the carry keeps the order
+([slot_compare](../../../tests/compiler/coda/graph/modules/slot_compare.coda)).
+
 ### Constant offsets
 
 [compute.lyr](compute.lyr) lowers in-place `±1` to `inc`/`dec` (saves immediate byte; preserves carry, so carry-testing arithmetic keeps `add`/`sub`; out-of-place sums use `lea`).
