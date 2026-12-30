@@ -170,6 +170,8 @@ as a dictionary. A constant function that captures, as `adds 2`, is refused.
 Today the state of a stage and the function that it captures lie in the frame that
 [calls its maker](programs.md#functions-that-a-call-makes), so a pipeline asks for no block
 and `fold` over it is one loop. Each pull still selects the function of its stage by a tag.
+The state of a stage has three times the type of the one before it. A type of 16,384 nodes
+or more is refused with `unsupported generic`, so a chain has five stages at most.
 
 An `iter a` is a state with a function that pulls. Its type does not show the state, so it
 is treated as a function is: a known one is part of the key, and the state is a product
