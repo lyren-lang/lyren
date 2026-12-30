@@ -128,7 +128,7 @@ A scan stores every prefix. A sum stores the last total at x. For
 zero to seven more terms. The loop enters from the active arm of the
 row guard. Shorter rows expand fully. Neither path needs shared storage.
 
-For integer `DP` scans of 25–64 words with at least 512 rows, launch
+For integer `DP` scans of 25–96 words with at least 512 rows, launch
 4r × 1. Each group holds up to 16 rows. Four adjacent lanes handle one
 row, each scanning ⌊n/4⌋ consecutive words. After one barrier, each
 lane adds the totals of earlier lanes in its own four to every local

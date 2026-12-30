@@ -52,7 +52,7 @@ were small or absent. At 23 × 8,192 the M2 Max took 328 to 331.5 µs.
 ## Four lanes per row
 
 Repeat the scan comparison with `before` built at `3033becd40`.
-Use these shapes to cover the lower and upper limits, all four
+Use these shapes to cover the original limits, all four
 remainders, partial groups and unchanged neighboring grids.
 
 ```bash
@@ -72,6 +72,32 @@ Reversing both the shape order and the first shader to launch
 gave 1,132.5 to 986 µs and 1,089.5 to 1,105.5 µs respectively
 for those two shapes on M2 Max. Each measurement includes transfers
 and completion. The replay checks every prefix against the CPU.
+
+To isolate scans of 65–96 words, use the same loop with `before`
+built at `32b0acdb61` and these dimensions. A lane now keeps up to
+24 local prefixes before adding the carry.
+
+```text
+65 511
+65 512
+65 513
+66 512
+67 513
+68 512
+71 14768
+95 513
+96 512
+97 512
+127 8256
+```
+
+At 96 × 512 the M2 Max median fell from 357 to 317 µs and SwiftShader
+from 3,243.5 to 437 µs. At 95 × 513 M2 Max rose from 265 to 281.5 µs
+while SwiftShader fell from 2,772.5 to 392.5 µs. At 71 × 14,768 M2 Max
+also rose, from 1,363 to 1,461.5 µs. Extending the range to 127 × 8,256
+in a pilot raised M2 Max from 1,217.5 to 1,349.5 µs
+and from 1,245.5 to 1,413 µs with shape and launch order reversed.
+This wider case keeps the group per row.
 
 For sums, use `41673c0cc0` as the control. Compare the same grids
 just outside the cutoffs and check partial groups and all remainders.

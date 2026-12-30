@@ -142,7 +142,7 @@ static int compare_rows(char **paths, enum operation op) {
                 (header[1][1] == rows ||
                  (rows >= 512 && header[1][1] == 4 * rows &&
                   (sum ? words >= 129 * rows && words <= 512 * rows
-                       : words >= 25 * rows && words <= 64 * rows)));
+                       : words >= 25 * rows && words <= 96 * rows)));
   if (memcmp(h, tuned ? "LGA1" : "LGP2", 4) || memcmp(h, header[1], 4) ||
       memcmp(h + 3, header[1] + 3, 13 * 4) ||
       !rows || rows > 65535 || !row_grid(h, rows, sum) ||
