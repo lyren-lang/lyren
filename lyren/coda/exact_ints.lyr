@@ -1,0 +1,409 @@
+// Numbers without a width: `nat` and the unbounded `int` of a program. Such a value is one
+// i64 word, by the design of chapter 15:
+//
+//   2 * v + 1     a small number v, from -2^62 to 2^62 - 1
+//   address       the block of a larger one, with the highest bit set if it is negative
+//
+// A number has only one of the two forms, so equal small ones are equal words. A block has
+// its class of requests.lyr, how many digits count, and digits of 32 bits from the lowest
+// one on. Those never change. The value is an owner and gives the block back at its end.
+// A numeral of that size is start data, which has no owner.
+//
+// An operation on two small numbers stands in line. The functions of exact_rt.lyr do the
+// rest. An operation reads its inputs and never keeps one.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes)
+
+// Behind the parts of native_files.lyr and sockets.lyr.
+let exact_first      := 131
+
+let rt_exact_room    := 131
+
+let rt_exact_sum     := 132
+
+let rt_exact_order   := 133
+
+let rt_exact_text    := 134
+
+let rt_exact_back    := 135
+
+let rt_exact_full    := 136
+
+let rt_exact_product := 137
+
+let rt_exact_close   := 138
+
+let rt_exact_put     := 139
+
+let rt_exact_view    := 140
+
+let exact_part_name : u32 -> bytes :=
+  | id -> match id with
+    | 131 -> "rt_exact_room"
+    | 132 -> "rt_exact_sum"
+    | 133 -> "rt_exact_order"
+    | 134 -> "rt_exact_text"
+    | 135 -> "rt_exact_back"
+    | 136 -> "rt_exact_full"
+    | 137 -> "rt_exact_product"
+    | 138 -> "rt_exact_close"
+    | 139 -> "rt_exact_put"
+    | _   -> "rt_exact_view"
+
+// Whether the only result of a function is a word of 64 bits.
+let exact_gives_word : u32 -> bool :=
+  | id -> match id with
+    | 132 -> true
+    | 137 -> true
+    | 138 -> true
+    | 139 -> true
+    | _   -> false
+
+let lower_exact_arith :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f left right ty op at -> (
+    let mark := dr_mark f;
+    let x    := lower_exact b e f left  at;
+    let y    := lower_exact b e f right at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let signed := 0 < integer_form e ty / integer_signed % 2;
+        let word   := exact_operate e f x y op signed at;
+        let _      := dr_emit_drops_to e f mark at;
+        ir_vlist_one e f word at
+      )
+  )
+
+// The word of an operand, which keeps its owner.
+let lower_exact : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f node at -> match fr_is_prog f with
+    | false -> unsupported e missing_type_form at
+    | true  -> lower_scalar b e f node at
+
+let exact_operate : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | e f x y op signed at -> (
+    let odd := emit_binary e f op_and x y at;
+    let (short, ok) := match op = op_mul with
+      | true  -> exact_short_product e f x y at
+      | false -> exact_short_sum e f x y op signed at;
+    let test := emit_unary e f op_wrap (emit_binary e f op_and odd ok at) at;
+    let join := exact_join e f 1 at;
+    let slow := ir_new_block e f 0 0 at;
+    let one  := ir_vlist_push e f short at;
+    let _    := ir_end_test e f test join one 1 slow 0 0;
+    let _    := ir_enter_block f slow;
+    let _    := match true with
+      | _ when signed                 -> 0
+      | _ when opposite (op = op_sub) -> 0
+      | _                             -> exact_check_order e f x y at;
+    let many  := emit_const32 e f (op / op_mul) at;
+    let pair  := command_pair e f x y;
+    let _     := ir_vlist_push e f many at;
+    let k     := emit_rt_call_n e f rt_exact_room pair 3 1 at;
+    let block := exact_request e f k at;
+    let args  := command_pair e f x y;
+    let word  := match op = op_mul with
+      | true  -> (
+        let _ := ir_vlist_push e f block at;
+        emit_rt_call_n e f rt_exact_product args 3 1 at
+      )
+      | false -> (
+        let _ := ir_vlist_push e f (emit_const32 e f (op - op_add) at) at;
+        let _ := ir_vlist_push e f block at;
+        emit_rt_call_n e f rt_exact_sum args 4 1 at
+      );
+    let _ := ir_end_jump f join (ir_vlist_push e f word at) 1;
+    let _ := ir_enter_block f join;
+    ir_blk_args_vstart f join
+  )
+
+let exact_join : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f n at -> (
+    let from := load_word f ir_atype_count_off;
+    let _    := coda_push_words e f n at;
+    ir_new_block e f from n at
+  )
+
+// The sum or difference of two small numbers, and whether it is one too. Without the last
+// bit of the second word, the words themselves add up.
+let exact_short_sum :
+  bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
+  | e f x y op signed at -> (
+    let twice := emit_binary e f op_sub y (emit_const64 e f 1 0 at) at;
+    let word  := emit_binary e f op x twice at;
+    let other := match op = op_sub with
+      | true  -> x
+      | false -> word;
+    let one := emit_binary e f op_xor x     word  at;
+    let two := emit_binary e f op_xor other twice at;
+    // A difference overflows only if both inputs have other signs.
+    let far   := emit_binary e f op_and one two at;
+    let wrong := match signed with
+      | true  -> far
+      | false -> emit_binary e f op_or far word at;
+    let bit := emit_binary e f op_shr_u wrong (emit_const64 e f 63 0 at) at;
+    (word, emit_binary e f op_xor bit (emit_const64 e f 1 0 at) at)
+  )
+
+// The product of two numbers from -2^30 to 2^30 - 1.
+let exact_short_product : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f x y at -> (
+    let one  := emit_const64 e f 1 0 at;
+    let a    := emit_binary e f op_shr_s x one at;
+    let b    := emit_binary e f op_sub   y one at;
+    let word := emit_binary e f op_or (emit_binary e f op_mul a b at) one at;
+    let half := emit_const64 e f 2147483648 0 at;
+    let both := emit_binary e f op_or (emit_binary e f op_add x half at)
+      (emit_binary e f op_add y half at) at;
+    let fits := emit_binary e f op_lt_u both (emit_const64 e f 0 1 at) at;
+    (word, emit_unary e f op_extend_u fits at)
+  )
+
+// A `nat` below another one has no difference. Without a handler the checker knows that
+// there is one.
+let exact_check_order : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f x y at -> match eff_has_handler e f (fixed_failure failure_out_of_range) with
+    | false -> 0
+    | true  -> (
+      let order := emit_rt_call_n e f rt_exact_order (command_pair e f x y) 2 1 at;
+      let zero  := emit_const32 e f 0 at;
+      let ok    := emit_bool_not e f (emit_binary e f op_lt_s order zero at) at;
+      eff_guard_failure e f ok (fixed_failure failure_out_of_range) at
+    )
+
+// Ask the provider in place for a block of a class, and note the class there. A bounded
+// number may be made where no failure is allowed, and then no room ends the program.
+let exact_request : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f k at -> (
+    let _     := exact_needs_heap f;
+    let block := req_from_provider e f k 4 at;
+    let made  := ir_new_block e f 0 0 at;
+    let full  := ir_new_block e f 0 0 at;
+    let _     := host_when e f block made full;
+    let _     := ir_enter_block f full;
+    let _     := match eff_has_handler e f (fixed_failure failure_oom) with
+      | true  -> eff_raise_or_trap e f (fixed_failure failure_oom) at
+      | false -> (
+        let _ := emit_rt_call_n e f rt_exact_full 0 0 0 at;
+        ir_end_trap f
+      );
+    let _ := ir_enter_block f made;
+    let _ := emit_store32 e f block k at;
+    block
+  )
+
+// What the functions ask of the request heap, noted where they are called, since the pages
+// of the module are settled before they are written.
+let exact_needs_heap : bytes -> u32 :=
+  | f -> (
+    let _ := text_need f req_bit_alloc;
+    let _ := text_need f req_bit_free;
+    let _ := text_need f req_bit_class;
+    let _ := text_need f 524288;
+    text_need f 1048576
+  )
+
+// Compare two numbers with the modes of lower_order, and 4 for equal ones.
+let lower_exact_compare :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f left right mode at -> (
+    let mark := dr_mark f;
+    let x    := lower_exact b e f left  at;
+    let y    := lower_exact b e f right at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let both := exact_compared e f x y at;
+        let _    := dr_emit_drops_to e f mark at;
+        match mode with
+          | 4 -> ir_vlist_one e f (emit_binary e f op_eq both (both + 1) at) at
+          | _ -> lower_word_order e f both (both + 1) op_lt_s mode at
+      )
+  )
+
+// Two words in the order of two numbers: these themselves if both are small ones.
+let exact_compared : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f x y at -> (
+    let test  := emit_unary e f op_wrap (emit_binary e f op_and x y at) at;
+    let small := emit_binary e f op_and test (emit_const32 e f 1 at) at;
+    let join  := exact_join e f 2 at;
+    let slow  := ir_new_block e f 0 0 at;
+    let _     := ir_end_test e f small join (command_pair e f x y) 2 slow 0 0;
+    let _     := ir_enter_block f slow;
+    let order := emit_rt_call_n e f rt_exact_order (command_pair e f x y) 2 1 at;
+    let way   := emit_unary e f op_extend_s order at;
+    let none  := emit_const64 e f 0 0 at;
+    let _     := ir_end_jump f join (command_pair e f way none) 2;
+    let _     := ir_enter_block f join;
+    ir_blk_args_vstart f join
+  )
+
+let lower_exact_shown : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f expr at -> (
+    let mark := dr_mark f;
+    let word := lower_exact b e f expr at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let _     := text_need      f 512;
+        let _     := text_need      f 16384;
+        let _     := text_take_room f at;
+        let _     := exact_needs_heap f;
+        let word1 := ir_vlist_push e f word at;
+        let shown := emit_rt_call_n e f rt_exact_text word1 1 1 at;
+        let _     := dr_emit_drops_to e f mark at;
+        let _     := text_push_made e f shown at;
+        text_parts e f shown at
+      )
+  )
+
+// Give the block of a number back at its end.
+let exact_drop : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f word at -> (
+    let _     := exact_needs_heap f;
+    let bit   := emit_binary e f op_and word (emit_const64 e f 1 0 at) at;
+    let large := ir_new_block e f 0 0 at;
+    let done  := ir_new_block e f 0 0 at;
+    let _     := host_when e f (emit_unary e f op_wrap bit at) done large;
+    let _     := ir_enter_block f large;
+    let _     := emit_rt_call_n e f rt_exact_back (ir_vlist_push e f word at) 1 0 at;
+    let _     := ir_end_jump f done 0 0;
+    ir_enter_block f done
+  )
+
+// `nat x` and `int x` of an integer with a width of at most 64 bits.
+let lower_exact_convert : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f from node at -> match coda_is_int e from with
+    | false -> (unsupported e missing_expression at, 0)
+    | true  -> (
+      let v := lower_exact b e f node at;
+      match ir_goes_on e f with
+        | false -> (0, 0)
+        | true  -> (
+          let wide := match coda_is_wide e from with
+            | true  -> v
+            | false -> match coda_int_signed e from with
+              | true  -> emit_unary e f op_extend_s v at
+              | false -> emit_unary e f op_extend_u v at;
+          let one  := emit_const64 e f 1 0 at;
+          let word := emit_binary e f op_or (emit_binary e f op_shl wide one at) one at;
+          match coda_int_width e from < 63 with
+            | true  -> ir_vlist_one e f word at
+            | false -> (
+              let signed := coda_int_signed e from;
+              let made   := exact_from_word e f wide word signed at;
+              ir_vlist_one e f made at
+            )
+        )
+    )
+
+let exact_from_word : bytes -> bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | e f v word signed at -> (
+    let one := emit_const64 e f 1 0 at;
+    let ok  := match signed with
+      | true  -> emit_binary e f op_eq (emit_binary e f op_shr_s word one at) v at
+      | false -> emit_binary e f op_lt_u v (emit_const64 e f 0 1073741824 at) at;
+    let join  := exact_join e f 1 at;
+    let slow  := ir_new_block e f 0 0 at;
+    let given := ir_vlist_push e f word at;
+    let _     := ir_end_test e f ok join given 1 slow 0 0;
+    let _     := ir_enter_block f slow;
+    // Two digits and the two words in front of them.
+    let block := exact_request e f (emit_const32 e f 1 at) at;
+    let sign  := match signed with
+      | true  -> 1
+      | false -> 0;
+    let args := command_pair e f v (emit_const32 e f sign at);
+    let _    := ir_vlist_push e f block at;
+    let made := emit_rt_call_n e f rt_exact_put args 3 1 at;
+    let _    := ir_end_jump f join (ir_vlist_push e f made at) 1;
+    let _    := ir_enter_block f join;
+    ir_blk_args_vstart f join
+  )
+
+// Whether the word at vstart is the numeral of a pattern. Equal numbers of the small form
+// are equal words.
+let exact_test_numeral : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node vstart at -> (
+    let (vs, _) := lower_exact_numeral b e f node at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let both := exact_compared e f (ir_vlist_at f vstart) (ir_vlist_at f vs) at;
+        (emit_binary e f op_eq both (both + 1) at, 1)
+      )
+  )
+
+// The word of a numeral. Its digits are read as those of a wide integer are.
+let lower_exact_numeral : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f node at -> (
+    let number := unsigned_number b node;
+    let start  := node_start b number;
+    let stop   := node_end   b number;
+    // A character has four bits at most.
+    let n      := (stop - start) / 8 + 1;
+    let digits := ir_vlist_start f;
+    match true with
+      | _ when opposite (fr_is_prog f) -> (unsupported e missing_type_form  at, 0)
+      | _ when sep_is_object f         -> (unsupported e missing_type_form  at, 0)
+      | _ when 512 < n                 -> (unsupported e missing_expression at, 0)
+      | _ -> (
+        let _  := wide_zeros e f n at;
+        let ok := match numeral_base b start stop with
+          | 10   -> wide_digits b f start stop 10 digits n
+          | base -> wide_digits b f (start + 2) stop base digits n;
+        let below := node_kind b node = tree_prefix;
+        match ok with
+          | false -> (unsupported e missing_expression at, 0)
+          | true  -> ir_vlist_one e f (exact_constant e f digits n below at) at
+      )
+  )
+
+let exact_constant : bytes -> bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | e f digits n below at -> (
+    let used := exact_length f digits n;
+    let low  := ir_vlist_at f digits;
+    let high := match n with
+      | 1 -> 0
+      | _ -> ir_vlist_at f (digits + 1);
+    let small := match true with
+      | _ when 2 < used          -> false
+      | _ when high < 1073741824 -> true
+      | _ when opposite below    -> false
+      | _                        -> low + (high - 1073741824) = 0;
+    match small with
+      | true  -> (
+        let (l, h) := match below with
+          | true  -> coda_negate64 low high
+          | false -> (low, high);
+        emit_const64 e f (l + l + 1) (h + h + l / 2147483648) at
+      )
+      | false -> (
+        // The length in front of the bytes stands where a block has its class.
+        let bytes := alloc (4 * used + 16);
+        let _     := store_word bytes 0 used;
+        let _     := exact_copy_digits f digits bytes 0 used;
+        let addr  := data_intern_string e f bytes 0 (4 * used + 4) at;
+        let sign  := match below with
+          | true  -> 2147483648
+          | false -> 0;
+        emit_const64 e f addr sign at
+      )
+  )
+
+let exact_copy_digits : bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | f digits bytes i n -> match i < n with
+    | false -> 0
+    | true  -> (
+      let _ := store_word bytes (4 + 4 * i) (ir_vlist_at f (digits + i));
+      exact_copy_digits f digits bytes (i + 1) n
+    )
+
+let exact_length : bytes -> u32 -> u32 -> u32 :=
+  | f digits n -> match n with
+    | 0 -> 0
+    | _ -> match ir_vlist_at f (digits + n - 1) with
+      | 0 -> exact_length f digits (n - 1)
+      | _ -> n

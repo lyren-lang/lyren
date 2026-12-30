@@ -1,0 +1,194 @@
+// The product and the decimal text of numbers of any size, see exact_rt.lyr.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// rt_exact_product(a, b, block) -> w: each digit of a times all of b, on top of the sum so
+// far. A product of two digits has room for two more on top.
+let exact_emit_product : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let a     := exact_begin e f "lli" "l";
+    let block := a + 2;
+    let (x, y) := exact_two_views e f a (a + 1) block;
+    let n     := exact_do e f op_add (x + 1) (y + 1);
+    let to    := exact_do e f op_add block (exact_n e f 8);
+    let _     := exact_clear e f to n;
+    let zero  := exact_n     e f 0;
+    let outer := exact_block e f "i";
+    let row   := ir_new_block e f 0 0 0;
+    let done  := ir_new_block e f 0 0 0;
+    let _     := ir_end_jump f outer (ir_vlist_push e f zero 0) 1;
+    let _     := ir_enter_block     f outer;
+    let i     := ir_blk_args_vstart f outer;
+    let _     := host_when e f (exact_do e f op_lt_u i (x + 1)) row done;
+    let _     := ir_enter_block f row;
+    let digit := exact_digit e f x  i;
+    let onto  := exact_at    e f to i;
+    let last  := exact_add_row e f digit y onto;
+    let _     := emit_store32 e f (exact_at e f onto (y + 1)) last 0;
+    let _     := ir_end_jump f outer (ir_vlist_push e f (exact_next e f i) 0) 1;
+    let _     := ir_enter_block f done;
+    let below := exact_do e f op_xor (x + 2) (y + 2);
+    let _     := exact_end_close e f block n below;
+    exact_add b e o f rt_exact_product
+  )
+
+let exact_clear : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f to n -> (
+    let zero  := exact_n     e f 0;
+    let clear := exact_block e f "i";
+    let wipe  := ir_new_block e f 0 0 0;
+    let start := ir_new_block e f 0 0 0;
+    let _     := ir_end_jump f clear (ir_vlist_push e f zero 0) 1;
+    let _     := ir_enter_block     f clear;
+    let c     := ir_blk_args_vstart f clear;
+    let _     := host_when e f (exact_do e f op_lt_u c n) wipe start;
+    let _     := ir_enter_block f wipe;
+    let _     := emit_store32 e f (exact_at e f to c) zero 0;
+    let _     := ir_end_jump f clear (ir_vlist_push e f (exact_next e f c) 0) 1;
+    ir_enter_block f start
+  )
+
+// Add a digit times those of the view y to the digits at `onto`. This gives the next digit
+// on top.
+let exact_add_row : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f digit y onto -> (
+    let inner := exact_block e f "il";
+    let cell  := ir_new_block e f 0 0 0;
+    let end   := ir_new_block e f 0 0 0;
+    let _     := ir_end_jump f inner (exact_list e f (exact_n e f 0) (exact_l e f 0)) 2;
+    let _     := ir_enter_block     f inner;
+    let j     := ir_blk_args_vstart f inner;
+    let _     := host_when e f (exact_do e f op_lt_u j (y + 1)) cell end;
+    let _     := ir_enter_block f cell;
+    let so_far := exact_digit e f onto j;
+    let part   := exact_do e f op_mul digit (exact_digit e f y j);
+    let acc    := exact_do e f op_add (exact_do e f op_add part so_far) (j + 1);
+    let _ := emit_store32 e f (exact_at e f onto j) (emit_unary e f op_wrap acc 0) 0;
+    let carry := exact_do e f op_shr_u acc (exact_l e f 32);
+    let _     := ir_end_jump f inner (exact_list e f (exact_next e f j) carry) 2;
+    let _     := ir_enter_block f end;
+    emit_unary e f op_wrap (j + 1) 0
+  )
+
+let exact_next : bytes -> bytes -> u32 -> u32 :=
+  | e f i -> exact_do e f op_add i (exact_n e f 1)
+
+// The largest power of ten in a word of 32 bits.
+let exact_tens := 1000000000
+
+// rt_exact_text(w) -> text: the decimal digits. A large number is copied to a scratch block
+// first, where each division by 10^9 gives nine more characters from the end on. Ten
+// characters are enough for a digit of 32 bits.
+let exact_emit_text : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let w     := exact_begin e f "l" "i";
+    let small := ir_new_block e f 0 0 0;
+    let large := ir_new_block e f 0 0 0;
+    let _     := host_when e f (exact_is_small e f w) small large;
+    let _     := ir_enter_block f small;
+    let value := exact_do e f op_shr_s w (exact_l e f 1);
+    let shown := emit_rt_call_n e f 15 (ir_vlist_push e f value 0) 1 1 0;
+    let _     := host_return e f shown;
+    let _     := ir_enter_block f large;
+    let from  := emit_unary e f op_wrap w 0;
+    let n     := exact_used e f from;
+    let room  := exact_do e f op_mul n    (exact_n e f 14);
+    let whole := exact_do e f op_add room (exact_n e f 16);
+    let k     := emit_rt_call_n e f req_rt_class (ir_vlist_push e f whole 0) 1 1 0;
+    let work  := emit_rt_call_n e f req_rt_alloc (ir_vlist_push e f k     0) 1 1 0;
+    let made  := ir_new_block e f 0 0 0;
+    let full  := ir_new_block e f 0 0 0;
+    let _     := host_when e f work made full;
+    let _     := ir_enter_block f full;
+    let _     := emit_rt_call_n e f rt_exact_full 0 0 0 0;
+    let _     := ir_end_trap f;
+    let _     := ir_enter_block f made;
+    let bytes := exact_do e f op_shl n (exact_n e f 2);
+    let _     := emit_copy e f work (exact_do e f op_add from (exact_n e f 8)) bytes 0;
+    let end   := exact_do e f op_add work whole;
+    let turn  := exact_block e f "ii";
+    let _     := ir_end_jump f turn (exact_list e f n end) 2;
+    let write := exact_emit_chunks e f work turn;
+    let first := ir_new_block e f 0 0 0;
+    let copy  := exact_block    e f "i";
+    let below := exact_is_below e f w;
+    let plain := ir_vlist_push e f write 0;
+    let _     := ir_end_test e f below first 0 0 copy plain 1;
+    let _     := ir_enter_block f first;
+    let sign  := exact_do e f op_sub write (exact_n e f 1);
+    let _     := emit_store8 e f sign (exact_n e f 45) 0;
+    let _     := ir_end_jump f copy (ir_vlist_push e f sign 0) 1;
+    let _     := ir_enter_block     f copy;
+    let start := ir_blk_args_vstart f copy;
+    let long  := exact_do e f op_sub end start;
+    let text  := emit_rt_call_n e f rt_str_alloc (ir_vlist_push e f long 0) 1 1 0;
+    let onto  := exact_do e f op_add text (exact_n e f 4);
+    let _     := emit_copy e f onto start long 0;
+    let _     := emit_rt_call_n e f req_rt_free (exact_list e f work k) 2 0 0;
+    let _     := host_return e f text;
+    exact_add b e o f rt_exact_text
+  )
+
+// Write the characters of the digits at `work`. The block `turn` has how many of these are
+// left, and where the last character went. This gives where the first one is, in the block
+// behind the loop.
+let exact_emit_chunks : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f work turn -> (
+    let _    := ir_enter_block     f turn;
+    let n    := ir_blk_args_vstart f turn;
+    let part := exact_emit_ninth e f work n;
+    // The highest digit is zero now or after the next turn, and only one is.
+    let top   := exact_do e f op_sub n (exact_n e f 1);
+    let head  := emit_load32 e f (exact_at e f work top) 0;
+    let gone  := exact_do e f op_eq head (exact_n e f 0);
+    let fewer := exact_do e f op_sub n gone;
+    let chars := exact_block e f "iii";
+    let again := ir_new_block e f 0 0 0;
+    let done  := ir_new_block e f 0 0 0;
+    let first := exact_list e f part (exact_n e f 9);
+    let _     := ir_vlist_push e f (n + 1) 0;
+    let _     := ir_end_jump f chars first 3;
+    let _     := ir_enter_block     f chars;
+    let r     := ir_blk_args_vstart f chars;
+    let ten   := exact_n e f 10;
+    let byte  := exact_do e f op_add (exact_do e f op_rem_u r ten) (exact_n e f 48);
+    let at    := exact_do e f op_sub (r + 2) (exact_n e f 1);
+    let _     := emit_store8 e f at byte 0;
+    let tenth := exact_do e f op_div_u r ten;
+    let count := exact_do e f op_sub (r + 1) (exact_n e f 1);
+    // Nine characters in between, and as many as there are for the last part.
+    let more := host_either e f fewer count tenth;
+    let next := exact_list e f tenth count;
+    let _    := ir_vlist_push e f at 0;
+    let _    := ir_end_test e f more chars next 3 again 0 0;
+    let _    := ir_enter_block f again;
+    let _    := ir_end_test e f fewer turn (exact_list e f fewer at) 2 done 0 0;
+    let _    := ir_enter_block f done;
+    at
+  )
+
+// Divide n digits by 10^9 in their place and give the rest.
+let exact_emit_ninth : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f work n -> (
+    let divide := exact_block e f "il";
+    let step   := ir_new_block e f 0 0 0;
+    let rest   := ir_new_block e f 0 0 0;
+    let _      := ir_end_jump f divide (exact_list e f n (exact_l e f 0)) 2;
+    let _      := ir_enter_block     f divide;
+    let i      := ir_blk_args_vstart f divide;
+    let _      := host_when e f i step rest;
+    let _      := ir_enter_block f step;
+    let last   := exact_do e f op_sub i (exact_n e f 1);
+    let place  := exact_at e f work last;
+    let digit  := emit_unary e f op_extend_u (emit_load32 e f place 0) 0;
+    let high   := exact_do e f op_shl (i + 1) (exact_l e f 32);
+    let whole  := exact_do e f op_or high digit;
+    let by     := exact_l e f exact_tens;
+    let part   := emit_unary e f op_wrap (exact_do e f op_div_u whole by) 0;
+    let _      := emit_store32 e f place part 0;
+    let left   := exact_do e f op_rem_u whole by;
+    let _      := ir_end_jump f divide (exact_list e f last left) 2;
+    let _      := ir_enter_block f rest;
+    emit_unary e f op_wrap (i + 1) 0
+  )

@@ -175,6 +175,8 @@ stands [main.lyr](main.lyr) for `next_coda` or [finish.lyr](finish.lyr) for `cod
 22. [ops.lyr](ops.lyr) lowers arithmetic, bitwise, shift (with guards), division,
     comparison, logical and checked conversion operations. [products.lyr](products.lyr) has
     the upper half of a product and the division by a power of two,
+    [exact_ints.lyr](exact_ints.lyr) `nat` and `int`, whose helpers
+    [exact_rt.lyr](exact_rt.lyr) and [exact_digits_rt.lyr](exact_digits_rt.lyr) write,
     [long_ints.lyr](long_ints.lyr) `u128` and `i128`, and [long_divide.lyr](long_divide.lyr)
     division of both. Negating a pair of words wraps, so the least signed value
     has a representable unsigned magnitude. Only a nonzero remainder and different

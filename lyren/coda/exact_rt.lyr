@@ -1,0 +1,459 @@
+// The functions behind `nat` and `int`, see exact_ints.lyr for the form of such a number.
+// Each stands in the module only if something there calls it, behind all of its callers.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, size)
+
+let exact_emit_parts : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let _ := match host_is_needed o rt_exact_text with
+      | true  -> exact_emit_text b e o f
+      | false -> 0;
+    let _ := match host_is_needed o rt_exact_sum with
+      | true  -> exact_emit_sum b e o f
+      | false -> 0;
+    let _ := match host_is_needed o rt_exact_product with
+      | true  -> exact_emit_product b e o f
+      | false -> 0;
+    let _ := match host_is_needed o rt_exact_put with
+      | true  -> exact_emit_put b e o f
+      | false -> 0;
+    let _ := match host_is_needed o rt_exact_close with
+      | true  -> exact_emit_close b e o f
+      | false -> 0;
+    let _ := match host_is_needed o rt_exact_view with
+      | true  -> exact_emit_view b e o f
+      | false -> 0;
+    let _ := match host_is_needed o rt_exact_order with
+      | true  -> exact_emit_order b e o f
+      | false -> 0;
+    let _ := match host_is_needed o rt_exact_room with
+      | true  -> exact_emit_room b e o f
+      | false -> 0;
+    let _ := match host_is_needed o rt_exact_back with
+      | true  -> exact_emit_back b e o f
+      | false -> 0;
+    match host_is_needed o rt_exact_full with
+      | true  -> exact_emit_full b e o f
+      | false -> 0
+  )
+
+// rt_exact_room(a, b, multiplies) -> class: the block that the result of an operation
+// needs. If an input is small, the digits of both have room behind those of the result.
+let exact_emit_room : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let a     := exact_begin e f "lli" "i";
+    let na    := exact_count e f a;
+    let nb    := exact_count e f (a + 1);
+    let sum   := exact_do e f op_add (exact_larger e f na nb) (exact_n e f 1);
+    let n     := host_either e f (a + 2) (exact_do e f op_add na nb) sum;
+    let small := exact_do e f op_or (exact_is_small e f a) (exact_is_small e f (a + 1));
+    let spill := exact_do e f op_shl small (exact_n e f 2);
+    let words := exact_do e f op_add (exact_do e f op_add n spill) (exact_n e f 2);
+    let bytes := exact_do e f op_shl words (exact_n e f 2);
+    let k     := emit_rt_call_n e f req_rt_class (ir_vlist_push e f bytes 0) 1 1 0;
+    let _     := host_return e f k;
+    exact_add b e o f rt_exact_room
+  )
+
+let exact_do : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f op x y -> emit_binary e f op x y 0
+
+let exact_larger : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f x y -> host_either e f (exact_do e f op_lt_u x y) y x
+
+// The number n as a word of 32 bits, and one of 64.
+let exact_n : bytes -> bytes -> u32 -> u32 :=
+  | e f n -> emit_const32 e f n 0
+
+// Whether a number is a small one, as 1 or 0.
+let exact_is_small : bytes -> bytes -> u32 -> u32 :=
+  | e f w -> exact_do e f op_and (emit_unary e f op_wrap w 0) (exact_n e f 1)
+
+// How many digits a number has, two for a small one.
+let exact_count : bytes -> bytes -> u32 -> u32 :=
+  | e f w -> (
+    let large := ir_new_block e f 0 0 0;
+    let join  := exact_block e f "i";
+    let two   := ir_vlist_push e f (exact_n e f 2) 0;
+    let _     := ir_end_test e f (exact_is_small e f w) join two 1 large 0 0;
+    let _     := ir_enter_block f large;
+    let used  := exact_used e f (emit_unary e f op_wrap w 0);
+    let _     := ir_end_jump f join (ir_vlist_push e f used 0) 1;
+    let _     := ir_enter_block f join;
+    ir_blk_args_vstart f join
+  )
+
+let exact_used : bytes -> bytes -> u32 -> u32 :=
+  | e f block -> emit_load32 e f (exact_do e f op_add block (exact_n e f 4)) 0
+
+let exact_block : bytes -> bytes -> bytes -> u32 :=
+  | e f types -> (
+    let from := load_word f ir_atype_count_off;
+    let _    := exact_push_types e f types 0;
+    ir_new_block e f from (size types) 0
+  )
+
+let exact_push_types : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | e f types i -> match i < size types with
+    | false -> 0
+    | true  -> (
+      let _ := match get (types, i) with
+        | 105 -> ir_push_atype e f coda_i32 0
+        | _   -> ir_push_atype e f coda_i64 0;
+      exact_push_types e f types (i + 1)
+    )
+
+// Begin a function. A letter stands for each input and then for each result: i for a word
+// of 32 bits and l for one of 64.
+let exact_begin : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | e f takes gives -> (
+    let _   := ir_reset f;
+    let _   := exact_push_types e f takes 0;
+    let _   := exact_push_types e f gives 0;
+    let _   := store_word f ir_fres_start_off (size takes);
+    let _   := store_word f ir_fres_count_off (size gives);
+    let blk := ir_new_block e f 0 (size takes) 0;
+    let _   := ir_enter_block f blk;
+    ir_blk_args_vstart f blk
+  )
+
+// Add the function at hand and note what it calls.
+let exact_add : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e o f id -> ir_add_func b e o f (rt_fn_base + id)
+
+// rt_exact_view(w, spill) -> (digits, count, negative): the digits of a large number lie in
+// its block. Those of a small one come to `spill`.
+let exact_emit_view : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let w     := exact_begin e f "li" "iii";
+    let below := exact_is_below e f w;
+    let small := ir_new_block e f 0 0 0;
+    let large := ir_new_block e f 0 0 0;
+    let _     := host_when e f (exact_is_small e f w) small large;
+    let _     := ir_enter_block f small;
+    let value := exact_do e f op_shr_s w (exact_l e f 1);
+    let _     := exact_spill e f (exact_without_sign e f value below) (w + 1);
+    let vs    := exact_list e f (w + 1) (exact_n e f 2);
+    let _     := ir_vlist_push e f below 0;
+    let _     := ir_end_return f vs 3;
+    let _     := ir_enter_block f large;
+    let block := emit_unary e f op_wrap w 0;
+    let from  := exact_do e f op_add block (exact_n e f 8);
+    let vs2   := exact_list e f from (exact_used e f block);
+    let _     := ir_vlist_push e f below 0;
+    let _     := ir_end_return f vs2 3;
+    exact_add b e o f rt_exact_view
+  )
+
+let exact_l : bytes -> bytes -> u32 -> u32 :=
+  | e f n -> emit_const64 e f n 0 0
+
+let exact_is_below : bytes -> bytes -> u32 -> u32 :=
+  | e f w -> exact_do e f op_lt_s w (exact_l e f 0)
+
+let exact_list : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f x y -> (
+    let vs := ir_vlist_push e f x 0;
+    let _  := ir_vlist_push e f y 0;
+    vs
+  )
+
+// Turn the sign of v if `below` is 1.
+let exact_without_sign : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f v below -> (
+    let mask := exact_mask e f below;
+    exact_do e f op_sub (exact_do e f op_xor v mask) mask
+  )
+
+let exact_mask : bytes -> bytes -> u32 -> u32 :=
+  | e f bit -> exact_do e f op_sub (exact_l e f 0) (emit_unary e f op_extend_u bit 0)
+
+let exact_spill : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f v from -> (
+    let _    := emit_store32 e f from (emit_unary e f op_wrap v 0) 0;
+    let high := emit_unary e f op_wrap (exact_do e f op_shr_u v (exact_l e f 32)) 0;
+    emit_store32 e f (exact_do e f op_add from (exact_n e f 4)) high 0
+  )
+
+// rt_exact_sum(a, b, turned, block) -> w: the sum, or with `turned` the difference. Each
+// digit comes in with its sign, so the carry has one too. If it is there at the end, the
+// digits are the two's complement of the result.
+let exact_emit_sum : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let a     := exact_begin e f "llii" "l";
+    let block := a + 3;
+    let (x, y) := exact_two_views e f a (a + 1) block;
+    let ma    := exact_mask e f (x + 2);
+    let mb    := exact_mask e f (exact_do e f op_xor (y + 2) (a + 2));
+    let more  := exact_larger e f (x + 1) (y + 1);
+    let n     := exact_do e f op_add more  (exact_n e f 1);
+    let to    := exact_do e f op_add block (exact_n e f 8);
+    let turn  := exact_block e f "il";
+    let body  := ir_new_block e f 0 0 0;
+    let done  := ir_new_block e f 0 0 0;
+    let _     := ir_end_jump f turn (exact_list e f (exact_n e f 0) (exact_l e f 0)) 2;
+    let _     := ir_enter_block     f turn;
+    let i     := ir_blk_args_vstart f turn;
+    let _     := host_when e f (exact_do e f op_lt_u i n) body done;
+    let _     := ir_enter_block f body;
+    let da    := exact_digit_or_none e f x (x + 1) i;
+    let db    := exact_digit_or_none e f y (y + 1) i;
+    let sa    := exact_do e f op_sub (exact_do e f op_xor da ma) ma;
+    let sb    := exact_do e f op_sub (exact_do e f op_xor db mb) mb;
+    let acc   := exact_do e f op_add (exact_do e f op_add (i + 1) sa) sb;
+    let _     := emit_store32 e f (exact_at e f to i) (emit_unary e f op_wrap acc 0) 0;
+    let carry := exact_do e f op_shr_s acc (exact_l e f 32);
+    let next  := exact_do e f op_add   i   (exact_n e f 1);
+    let _     := ir_end_jump f turn (exact_list e f next carry) 2;
+    let _     := ir_enter_block f done;
+    let below := exact_is_below e f (i + 1);
+    let turns := ir_new_block e f 0 0 0;
+    let close := ir_new_block e f 0 0 0;
+    let _     := host_when e f below turns close;
+    let _     := ir_enter_block f turns;
+    let _     := exact_complement e f to n close;
+    let _     := ir_enter_block f close;
+    let _     := exact_end_close e f block n below;
+    exact_add b e o f rt_exact_sum
+  )
+
+// The views of both inputs of an operation, whose small ones go to the end of its block.
+let exact_two_views : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f a b block -> (
+    let k     := emit_load32 e f block 0;
+    let whole := exact_do e f op_shl (exact_n e f 8) k;
+    let end   := exact_do e f op_add block whole;
+    let one   := exact_do e f op_sub end (exact_n e f 8);
+    let two   := exact_do e f op_sub end (exact_n e f 16);
+    let x     := emit_rt_call_n e f rt_exact_view (exact_list e f a one) 2 3 0;
+    let y     := emit_rt_call_n e f rt_exact_view (exact_list e f b two) 2 3 0;
+    (x, y)
+  )
+
+// Where digit i of digits that start at `from` lies.
+let exact_at : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f from i -> exact_do e f op_add from (exact_do e f op_shl i (exact_n e f 2))
+
+// Digit i of `count` digits, and 0 for one behind them.
+let exact_digit_or_none : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f from count i -> (
+    let there := ir_new_block e f 0 0 0;
+    let join  := exact_block e f "l";
+    let none  := ir_vlist_push e f (exact_l e f 0) 0;
+    let _     := ir_end_test e f (exact_do e f op_lt_u i count) there 0 0 join none 1;
+    let _     := ir_enter_block f there;
+    let digit := exact_digit e f from i;
+    let _     := ir_end_jump f join (ir_vlist_push e f digit 0) 1;
+    let _     := ir_enter_block f join;
+    ir_blk_args_vstart f join
+  )
+
+let exact_digit : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f from i ->
+    emit_unary e f op_extend_u (emit_load32 e f (exact_at e f from i) 0) 0
+
+// Turn the sign of n digits in two's complement and go on in `close`.
+let exact_complement : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f to n close -> (
+    let turn  := exact_block e f "il";
+    let body  := ir_new_block e f 0 0 0;
+    let _     := ir_end_jump f turn (exact_list e f (exact_n e f 0) (exact_l e f 1)) 2;
+    let _     := ir_enter_block     f turn;
+    let i     := ir_blk_args_vstart f turn;
+    let _     := host_when e f (exact_do e f op_lt_u i n) body close;
+    let _     := ir_enter_block f body;
+    let ones  := emit_const64 e f 4294967295 0 0;
+    let other := exact_do e f op_xor (exact_digit e f to i) ones;
+    let acc   := exact_do e f op_add other (i + 1);
+    let _     := emit_store32 e f (exact_at e f to i) (emit_unary e f op_wrap acc 0) 0;
+    let carry := exact_do e f op_shr_u acc (exact_l e f 32);
+    let next  := exact_do e f op_add   i   (exact_n e f 1);
+    ir_end_jump f turn (exact_list e f next carry) 2
+  )
+
+let exact_end_close : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f block n below -> (
+    let vl := exact_list e f block n;
+    let _  := ir_vlist_push e f below 0;
+    host_return e f (emit_rt_call_n e f rt_exact_close vl 3 1 0)
+  )
+
+// rt_exact_close(block, n, below) -> w: the number whose n digits are in the block. Zeros in
+// front do not count, and a small number gives its block back.
+let exact_emit_close : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let block := exact_begin e f "iii" "l";
+    let from  := exact_do e f op_add block (exact_n e f 8);
+    let turn  := exact_block e f "i";
+    let look  := ir_new_block e f 0 0 0;
+    let found := ir_new_block e f 0 0 0;
+    let short := ir_new_block e f 0 0 0;
+    let small := exact_block e f "l";
+    let large := ir_new_block e f 0 0 0;
+    let _     := ir_end_jump f turn (ir_vlist_push e f (block + 1) 0) 1;
+    let _     := ir_enter_block     f turn;
+    let n     := ir_blk_args_vstart f turn;
+    let zero  := ir_vlist_push e f (exact_l e f 1) 0;
+    let _     := ir_end_test e f n look 0 0 small zero 1;
+    let _     := ir_enter_block f look;
+    let last  := exact_do e f op_sub n (exact_n e f 1);
+    let top   := emit_load32 e f (exact_at e f from last) 0;
+    let _     := ir_end_test e f top found 0 0 turn (ir_vlist_push e f last 0) 1;
+    let _     := ir_enter_block f found;
+    let _     := host_when e f (exact_do e f op_lt_u n (exact_n e f 3)) short large;
+    let _     := ir_enter_block f short;
+    let low   := exact_digit e f from (exact_n e f 0);
+    let two   := emit_unary e f op_extend_u last 0;
+    let high  := exact_do e f op_mul (exact_digit e f from (exact_n e f 1)) two;
+    let size  := exact_do e f op_or low (exact_do e f op_shl high (exact_l e f 32));
+    let value := exact_without_sign e f size (block + 2);
+    let up    := exact_do e f op_shl   value (exact_l e f 1);
+    let back  := exact_do e f op_shr_s up    (exact_l e f 1);
+    let most  := emit_const64 e f 1 1073741824 0;
+    let less  := exact_do e f op_lt_u size most;
+    let fits  := exact_do e f op_and less (exact_do e f op_eq back value);
+    let word  := ir_vlist_push e f (exact_do e f op_or up (exact_l e f 1)) 0;
+    let _     := ir_end_test e f fits small word 1 large 0 0;
+    let _     := ir_enter_block f small;
+    let _     := exact_free e f block;
+    let _     := ir_end_return f (ir_vlist_push e f (ir_blk_args_vstart f small) 0) 1;
+    let _     := ir_enter_block f large;
+    let _     := emit_store32 e f (exact_do e f op_add block (exact_n e f 4)) n 0;
+    let sign  := exact_do e f op_shl (emit_unary e f op_extend_u (block + 2) 0)
+      (exact_l e f 63);
+    let _ := exact_do e f op_or (emit_unary e f op_extend_u block 0) sign
+      |> host_return e f;
+    exact_add b e o f rt_exact_close
+  )
+
+let exact_free : bytes -> bytes -> u32 -> u32 :=
+  | e f block -> (
+    let k := emit_load32 e f block 0;
+    emit_rt_call_n e f req_rt_free (exact_list e f block k) 2 0 0
+  )
+
+// rt_exact_put(v, signed, block) -> w: the number of a word of 64 bits.
+let exact_emit_put : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let v     := exact_begin e f "lii" "l";
+    let below := exact_do e f op_and (exact_is_below e f v) (v + 1);
+    let to    := exact_do e f op_add (v + 2) (exact_n e f 8);
+    let _     := exact_spill e f (exact_without_sign e f v below) to;
+    let _     := exact_end_close e f (v + 2) (exact_n e f 2) below;
+    exact_add b e o f rt_exact_put
+  )
+
+// rt_exact_order(a, b) -> -1, 0 or 1. A large number is outside of the small ones, so its
+// sign tells the order there.
+let exact_emit_order : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let a     := exact_begin e f "ll" "i";
+    let mixed := ir_new_block e f 0 0 0;
+    let large := ir_new_block e f 0 0 0;
+    let signs := ir_new_block e f 0 0 0;
+    let same  := ir_new_block e f 0 0 0;
+    let sizes := ir_new_block e f 0 0 0;
+    let turn  := exact_block e f "i";
+    let some  := exact_do e f op_or (exact_is_small e f a) (exact_is_small e f (a + 1));
+    let _     := host_when e f some mixed large;
+    let _     := ir_enter_block f mixed;
+    let ka    := exact_key e f a;
+    let kb    := exact_key e f (a + 1);
+    let _     := exact_end_order e f op_lt_s ka kb (exact_n e f 0);
+    let _     := ir_enter_block f large;
+    let sa    := exact_is_below e f a;
+    let sb    := exact_is_below e f (a + 1);
+    let _     := host_when e f (exact_do e f op_eq sa sb) same signs;
+    let _     := ir_enter_block f signs;
+    let _     := host_return e f (exact_do e f op_sub sb sa);
+    let _     := ir_enter_block f same;
+    let pa    := emit_unary e f op_wrap a 0;
+    let pb    := emit_unary e f op_wrap (a + 1) 0;
+    let na    := exact_used e f pa;
+    let nb    := exact_used e f pb;
+    let first := ir_vlist_push e f na 0;
+    let _     := ir_end_test e f (exact_do e f op_eq na nb) turn first 1 sizes 0 0;
+    let _     := ir_enter_block f sizes;
+    let _     := exact_end_order e f op_lt_u na nb sa;
+    let _     := exact_order_digits e f pa pb sa turn;
+    exact_add b e o f rt_exact_order
+  )
+
+let exact_order_digits : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f pa pb below turn -> (
+    let look  := ir_new_block e f 0 0 0;
+    let equal := ir_new_block e f 0 0 0;
+    let other := ir_new_block e f 0 0 0;
+    let _     := ir_enter_block     f turn;
+    let n     := ir_blk_args_vstart f turn;
+    let _     := host_when e f n look equal;
+    let _     := ir_enter_block f look;
+    let last  := exact_do e f op_sub n (exact_n e f 1);
+    let spot  := exact_do e f op_add n (exact_n e f 1);
+    let da    := emit_load32 e f (exact_at e f pa spot) 0;
+    let db    := emit_load32 e f (exact_at e f pb spot) 0;
+    let next  := ir_vlist_push e f last 0;
+    let _     := ir_end_test e f (exact_do e f op_eq da db) turn next 1 other 0 0;
+    let _     := ir_enter_block f equal;
+    let _     := host_return e f (exact_n e f 0);
+    let _     := ir_enter_block f other;
+    exact_end_order e f op_lt_u da db below
+  )
+
+// Give -1, 0 or 1 for x and y, and the other way around if both numbers are below zero.
+let exact_end_order : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f op x y below -> (
+    let less := exact_do e f op     x    y;
+    let more := exact_do e f op     y    x;
+    let way  := exact_do e f op_sub more less;
+    let mask := exact_do e f op_sub (exact_n e f 0) below;
+    host_return e f (exact_do e f op_sub (exact_do e f op_xor way mask) mask)
+  )
+
+// A small number itself, and the end of the words on its side for a large one.
+let exact_key : bytes -> bytes -> u32 -> u32 :=
+  | e f w -> (
+    let large := ir_new_block e f 0 0 0;
+    let join  := exact_block e f "l";
+    let value := exact_do e f op_shr_s w (exact_l e f 1);
+    let own   := ir_vlist_push e f value 0;
+    let _     := ir_end_test e f (exact_is_small e f w) join own 1 large 0 0;
+    let _     := ir_enter_block f large;
+    let sign  := exact_do e f op_shr_s w (exact_l e f 63);
+    let end   := exact_do e f op_xor sign (emit_const64 e f 4294967295 2147483647 0);
+    let _     := ir_end_jump f join (ir_vlist_push e f end 0) 1;
+    let _     := ir_enter_block f join;
+    ir_blk_args_vstart f join
+  )
+
+// rt_exact_back(w) -> (): give the block of a number back. A numeral lies in front of the
+// heap, and a small number has no block.
+let exact_emit_back : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let w      := exact_begin e f "l" "";
+    let large  := ir_new_block e f 0 0 0;
+    let made   := ir_new_block e f 0 0 0;
+    let done   := ir_new_block e f 0 0 0;
+    let _      := host_when e f (exact_is_small e f w) done large;
+    let _      := ir_enter_block f large;
+    let from   := load_word o out_hstart_off;
+    let block  := emit_unary e f op_wrap w 0;
+    let behind := exact_do e f op_sub block (exact_n e f from);
+    let long   := exact_n e f (load_word o out_hend_off - from);
+    let _      := host_when e f (exact_do e f op_lt_u behind long) made done;
+    let _      := ir_enter_block f made;
+    let _      := exact_free e f block;
+    let _      := ir_end_jump f done 0 0;
+    let _      := ir_enter_block f done;
+    let _      := ir_end_return f 0 0;
+    exact_add b e o f rt_exact_back
+  )
+
+// rt_exact_full() -> (): what ends the program where the row of effects has no `fail oom`.
+let exact_emit_full : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let _ := exact_begin e f "" "";
+    let _ := host_stop e f "Not completed: the space for digits is full" 3;
+    exact_add b e o f rt_exact_full
+  )

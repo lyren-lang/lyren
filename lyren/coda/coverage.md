@@ -117,7 +117,7 @@ alone.
 | `f16` | Computed in `f32` and rounded to 16 bits after each `+`, `-`, `*`, `/` and square root. 24 bits are enough for that to be the same as rounding once. Not so for `fma`, and not for a conversion from `f64` or a wide integer, which works on the bits directly |
 | `f128`, `fma` | Library code on words |
 | Integers of 65 to 65,535 bits | [Now up to 1,024 bits](README.md#supported-fragment). Words of 64 bits, the lowest first. Up to 16 words are values, and more are a place in the frame. Products use halves, since Coda has no high half for 64 bits |
-| `nat`, `int` | One word for a small number, else the address of a block with length and digits. The digits never change |
+| `nat`, `int` | [Now in a program](README.md#supported-fragment), without division and conversions to a width. One word for a small number, else the address of a block with length and digits. The digits never change |
 
 A use of a `nat` that reads borrows the digits, and the last use takes them. A second
 owner, as for both parts of `(x, x)`, needs checked bounds that give each copy a fixed

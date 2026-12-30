@@ -1,0 +1,98 @@
+// Whether a `nat` or an `int` is used behind the place that takes it. Chapter 15 moves such
+// a number, and also a product that holds one. The checker still reads both as values that
+// anybody may copy, see TYP.ARITH.121 in lyren/.x/tests, so a second owner is refused here.
+//
+// The table holds a count, for each open match how long the table was in front of it, and
+// for each name that was taken its binder and whether this happened in an earlier arm.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let exact_limit := 256
+
+let exact_table_bytes : u32 := 8 + 4 * dr_snap_limit + 8 * exact_limit
+
+// A program that has such a number watches its names, which the word behind the count tells.
+let exact_owns : bytes -> bool -> bool :=
+  | f cyclic -> match cyclic with
+    | true  -> false
+    | false -> match fr_is_prog f with
+      | false -> false
+      | true  -> (
+        let _ := store_word f (exact_table + 4) 1;
+        true
+      )
+
+let exact_note_read : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f binder ty at -> match exact_watches e f (coda_unloan e ty) at with
+    | false -> 0
+    | true  -> match exact_was_taken f binder (load_word f exact_table) with
+      | true  -> unsupported e missing_memory at
+      | false -> 0
+
+// The checker follows the owners of texts, boxes and vecs.
+let exact_watches : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e f ty at -> match dr_type_owns e f ty at with
+    | false -> false
+    | true  -> match load_word f (exact_table + 4) with
+      | 0 -> false
+      | _ -> match type_kind e (resolve e ty) with
+        | 3  -> false
+        | 29 -> false
+        | 30 -> false
+        | k  -> opposite (is_counted_kind k)
+
+// The owner of a name moves. A loop would take it once more in its next turn, and a name
+// without an entry on the drop stack only lends what somebody else has.
+let exact_note_taken : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f binder ty at -> match exact_watches e f ty at with
+    | false -> dr_mark_moved e f binder at
+    | true  -> (
+      let n     := load_word f exact_table;
+      let entry := dr_find_binder f binder (load_word f dr_count_off);
+      let outer := match load_word f fr_loop_off with
+        | 0 -> false
+        | _ -> entry < load_word f fr_loop_mark_off + 1;
+      match true with
+        | _ when entry = 0 -> unsupported e missing_memory at
+        | _ when outer     -> unsupported e missing_memory at
+        | _ when exact_was_taken f binder n -> unsupported e missing_memory at
+        | _ when opposite (n < exact_limit) -> exhausted e limit_bindings at
+        | _ -> (
+          let _ := store_word f (exact_row n) binder;
+          let _ := store_word f (exact_row n + 4) 0;
+          let _ := store_word f exact_table (n + 1);
+          dr_mark_moved e f binder at
+        )
+    )
+
+let exact_row : u32 -> u32 :=
+  | i -> exact_table + 8 + 4 * dr_snap_limit + 8 * i
+
+let exact_was_taken : bytes -> u32 -> u32 -> bool :=
+  | f binder n -> match n with
+    | 0 -> false
+    | _ -> match load_word f (exact_row (n - 1)) = binder with
+      | false -> exact_was_taken f binder (n - 1)
+      | true  -> match load_word f (exact_row (n - 1) + 4) with
+        | 0 -> true
+        | _ -> exact_was_taken f binder (n - 1)
+
+let exact_begin_arms : bytes -> u32 -> u32 :=
+  | f snap -> store_word f (exact_table + 8 + 4 * snap) (load_word f exact_table)
+
+// Only one arm runs, so the names that one took are there in the next. Behind the match all
+// of them are gone.
+let exact_hide_arm : bytes -> u32 -> u32 -> u32 :=
+  | f snap hidden -> (
+    let from := load_word f (exact_table + 8 + 4 * snap);
+    exact_hide_from f from (load_word f exact_table) hidden
+  )
+
+let exact_hide_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f i n hidden -> match i < n with
+    | false -> 0
+    | true  -> (
+      let _ := store_word f (exact_row i + 4) hidden;
+      exact_hide_from f (i + 1) n hidden
+    )
