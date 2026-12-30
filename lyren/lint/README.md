@@ -60,7 +60,7 @@ workspace. [tabs.lyr](../build/tests/rules/tabs.lyr) reports every TAB byte. One
 that is not for all files looks at the path first, as the three rules of this
 repository do: the [line rule](../../.x/lint/core/lines.lyr) reports L7, the
 [width rule](../../.x/lint/core/code_width.lyr) L8 and the
-[order rule](../../.x/lint/order.lyr) L9. The tasks `lint_file_length`,
+[order rule](../../.x/lint/core/order.lyr) L9. The tasks `lint_file_length`,
 `lint_code_width` and `lint_file_order` run under `lyr run check`. Try a rule
 on one file like this:
 
@@ -222,7 +222,7 @@ and the effect of a blocking finding before or after a warning.
 ### File order in this repository
 
 A file [reads from top to bottom](../../.github/CONTRIBUTING.md#read-a-file-from-top-to-bottom).
-The `lint_file_order` task runs the [order rule](../../.x/lint/order.lyr), which
+The `lint_file_order` task runs the [order rule](../../.x/lint/core/order.lyr), which
 reports L9 for each function that stands above all its callers in the file. It
 says nothing of a function with the scope `{pub}`, of one that the `env.test`
 block calls, of a macro template, of one whose result is a type, and of the first

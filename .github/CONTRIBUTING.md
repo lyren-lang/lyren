@@ -332,7 +332,7 @@ used or explained above.
   checker](../lyren/compiler/dependent/README.md#checking-rules) follow the same
   order. It reads the whole top level first and needs no written result type
   for a use above the declaration.
-- The workspace task `lint_file_order` runs the [order rule](../.x/lint/order.lyr)
+- The workspace task `lint_file_order` runs the [order rule](../.x/lint/core/order.lyr)
   on every source. A list in the rule names the places that have an order of
   their own and those that still wait. When you convert one of the latter, take
   it out of the list.

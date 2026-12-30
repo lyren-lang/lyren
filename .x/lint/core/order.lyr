@@ -1,0 +1,220 @@
+// L9 checks the order of declarations in the sources selected by the
+// repository path table. Keep one arena for the whole stream. Each file
+// gets fresh source bytes and reuses the row and call tables.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u8, u32),
+  result.(err, ok),
+)
+let env.coordinates.(label_byte, line_of)
+let env.edges.(finding_groups, next_finding)
+let env.literals.(mask_text)
+let env.paths.(
+  check_path, drain_source, empty_source, finish_source, inspect_source, path_space,
+  places, short_buffer
+)
+let env.rule_io.(empty_in, emit, number, read, read_path, send, skip, status, stream)
+let env.std.(host.(exit, failure), vec)
+let env.tokens.(caller_label, clear_names, declarations, link_calls, linked, recorded)
+
+let desk := arena 2097152
+
+// At most 32,768 words separated by one byte fit in 65,535 source bytes.
+// Each word opens a row or adds a smaller call pair. Reserve row zero
+// for calls before the first declaration. Each name needs at least four
+// bytes for let and a separator, so 16,384 name slots suffice.
+let row_size    := 24
+
+let source_size := 65536
+
+let slots       := 16384
+
+let at_rows     := source_size + 2 * slots + row_size
+
+let arena_size  := at_rows + row_size * 32768
+
+let main : () -> exit / alloc, fail oom, io, state, diverge :=
+  | () -> (
+    let rows := mut (vec.empty_in desk ());
+    let (total, longest) := places (mut rows[0..0]);
+    vec.fill (u8 0) total rows;
+    let (end, _) := places (mut rows[0..vec.len rows]);
+    match end with
+      | 0 -> failure 1
+      | _ -> (
+        let name := mut (vec.empty_in desk ());
+        vec.fill (u8 0) (path_space longest) name;
+        let data : vec u8 := mut (vec.empty_in desk ());
+        match vec.reserve arena_size data with
+          | err _ -> fail (oom ())
+          | ok _  -> (
+            vec.fill (u8 0) at_rows data;
+            let s := mut (empty_in desk ());
+            files data (mut name[0..vec.len name]) (vec.view rows) (read s) s
+          )
+      )
+  )
+
+let files :
+  mut (vec u8) -> mut (slice u8) -> ref (slice u8) -> u32 -> mut stream ->
+    exit / alloc, fail oom, io, state, diverge :=
+  | _ _ _ 0 s -> status s
+  | data name rows x s -> (
+    let n := read_path name x 0 s;
+    match check_path name n rows with
+      | false -> skip (read s) s
+      | true  -> (
+        let (end, quoted) := read_text (mut data[0..vec.len data]) 0 false s;
+        match finish_source (mut data[0..vec.len data]) end source_size with
+          | inspect_source -> (
+            prepare data end;
+            file (mut data[0..vec.len data]) end quoted s
+          )
+          | empty_source   -> ()
+          | drain_source   -> skip (read s) s
+          | short_buffer   -> invalid s
+      );
+    send "\u{0}" s;
+    files data name rows (read s) s
+  )
+
+// Reserve once, but initialize rows only up to the largest source so far.
+// At most one word starts per byte. At the source limit the separator
+// bound above is tighter. Empty and skipped files need no rows.
+let prepare : mut (vec u8) -> u32 -> () / alloc, fail oom, state, diverge :=
+  | data end -> (
+    let needed := match end with
+      | _ when end < 32768 -> at_rows + row_size * end
+      | _                  -> arena_size;
+    match vec.len data with
+      | n when n < needed -> vec.fill (u8 0) (needed - n) data
+      | _                 -> ()
+  )
+
+// An incomplete row, slot or label is an internal error. Do not let
+// the driver cache a partial report as a successful check.
+let invalid : mut stream -> () / state :=
+  | s -> (
+    s.broken := true;
+    ()
+  )
+
+// Reserve the final byte for NUL. Once the first excess byte arrives,
+// the caller drains this record without inspecting a truncated source.
+let read_text :
+  mut (slice u8) -> u32 -> bool -> mut stream ->
+    (u32, bool) / alloc, fail oom, io, state, diverge :=
+  | data i quoted s -> match read s with
+    | 0 -> (i, quoted)
+    | x when i < source_size - 1 ∧ i < slice.len data ∧ x < 256 -> (
+      data[i] := u8 x;
+      let seen := needs_reader data i x quoted;
+      read_text data (i + 1) seen s
+    )
+    | _                                                         -> (source_size, false)
+
+// Multiline openers, escaped quotes and interpolation need masking.
+let needs_reader : ref (slice u8) -> u32 -> u32 -> bool -> bool :=
+  | _ _ _ true -> true
+  | b i 34 _ when 1 < i ∧ i < slice.len b  -> (
+    match b[i - 1] with
+      | 34 -> decide_bool (b[i - 2] = 34)
+      | 92 -> true
+      | _  -> false
+  )
+  | b i 123 _ when 0 < i ∧ i < slice.len b -> decide_bool (b[i - 1] = 36)
+  | _ _ _ _ -> false
+
+let file : mut (slice u8) -> u32 -> bool -> mut stream -> () / io, state, diverge :=
+  | b end quoted s -> (
+    let _ := match quoted with
+      | true  -> mask_text b end
+      | false -> 0;
+    let layout := (at_rows, row_size, source_size, slots);
+    let tags   := (other, helper, offered, tests);
+    let (result, rows, pairs) := declarations b end layout tags;
+    match result with
+      | recorded -> (
+        match pairs with
+          | 0 -> ()
+          | _ -> link b end rows pairs s;
+        match clear_names b rows (at_rows + to_place) row_size with
+          | 0 -> ()
+          | _ -> invalid s
+      )
+      | _        -> invalid s
+  )
+
+// A helper is a function that is not offered. Its name table slot is
+// the last word of the six-word row.
+let other    := 0
+
+let helper   := 1
+
+let offered  := 2
+
+let tests    := 3
+
+let to_place := 20
+
+let link :
+  mut (slice u8) -> u32 -> u32 -> u32 -> mut stream -> () / io, state, diverge :=
+  | b end rows pairs s -> (
+    let (result, calls, _) :=
+      link_calls b end at_rows row_size source_size slots pairs tests offered;
+    match result with
+      | linked -> (
+        let (before, middle, after) := finding_groups b rows pairs calls;
+        let first  := check b before pairs (0, 1) s;
+        let second := check b middle pairs first  s;
+        let _      := check b after  pairs second s;
+        ()
+      )
+      | _      -> invalid s
+  )
+
+// Carry the last reported position across consecutive groups.
+let check :
+  mut (slice u8) -> (u32, u32, u32) -> u32 -> (u32, u32) -> mut stream ->
+    (u32, u32) / io, state, diverge :=
+  | b (row, rows, calls) pairs (last, line) s -> (
+    let (found, start, first) :=
+      next_finding b row rows calls at_rows row_size pairs helper;
+    match found with
+      | 0 -> (last, line)
+      | _ -> (
+        let here := line_of b start last line;
+        report b here (at_rows + row_size * (first - 1)) s;
+        check b (found + 1, rows, calls) pairs (start, here) s
+      )
+  )
+
+let report : ref (slice u8) -> u32 -> u32 -> mut stream -> () / io, state :=
+  | b line caller s -> (
+    let (ok, start, end, cut) := caller_label b caller 80;
+    match ok with
+      | true when start ≤ end ∧ end ≤ slice.len b -> (
+        send "L9@" s;
+        number line s;
+        send ":1 Function above its first caller\tMove it below " s;
+        say b start end s;
+        match cut with
+          | true  -> send "..." s
+          | false -> ();
+        send ", which calls it first.\n" s
+      )
+      | _                                         -> invalid s
+  )
+
+// The report format accepts printable ASCII only.
+let say : ref (slice u8) -> u32 -> u32 -> mut stream -> () / io, state :=
+  | b i stop s when i < stop ∧ i < slice.len b -> (
+    let one := [u8 (label_byte (u32 b[i]) & 255)];
+    emit one[0..1] s;
+    say b (i + 1) stop s
+  )
+  | _ _ _ _ -> ()

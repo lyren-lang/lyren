@@ -131,7 +131,7 @@ for i in {1..39}; do printf 'notes.md\0%s\0' "$blocks"; done \
 
 ### Core unit checks
 
-Run these separately to fit the default checker budget (covers `u32` streaming coordinates, width/padding transitions, [core/literals.lyr](core/literals.lyr) interpolations for [order.input](../../tests/tooling/order.input), and [order.lyr](order.lyr) token/head/row/edge/path/policy tables):
+Run these separately to fit the default checker budget (covers `u32` streaming coordinates, width/padding transitions, [core/literals.lyr](core/literals.lyr) interpolations for [order.input](../../tests/tooling/order.input), and [core/order.lyr](core/order.lyr) token/head/row/edge/path/policy tables):
 
 ```bash
 for t in coordinates width padding literals tokens heads rows edges paths policy places; do
@@ -140,6 +140,17 @@ done
 ```
 
 ## Declaration order rule (`L9`)
+
+The workspace runs [order](core/order.lyr) in Full. Copy the configuration,
+coordinates, edges, literals, paths, rule_io and tokens modules from
+[core](core/) with it. The [S0 entry](order.lyr) remains the C0 reference
+for the [tooling suite](../../tests/compiler/tooling/layout.lyr).
+Both use the [same path table](core/paths.lyr).
+
+The Full entry reserves space for the largest source and initializes
+rows as needed. It reuses the storage across files. A failed row or slot
+operation stops the task. An oversized source instead drains to the
+next delimiter without exposing a partial declaration.
 
 ### Backward chains and cycles
 
@@ -151,12 +162,12 @@ done
   for tail in '' 'let h := | a -> f a'; do
     printf 'pair.lyr\0let f := | a -> g a\nlet g := | a -> f a\n%s\n\0' "$tail"
   done
-} | "$lyr" exec .x/lint/order.lyr \
+} | "$lyr" exec --native .x/lint/core/order.lyr \
   | cmp - <(for i in {1..175}; do l9_warn "$i" "f$i"; done; printf '\0\0'; l9_warn0 1 g)
 
 chain() { printf 'let f%d := | x -> x\n' "$1"; for ((i=$1+1; i<=$1+90; i++)); do printf 'let f%d := | x -> f%d x\n' "$i" "$((i-1))"; done; }
 { printf 'mixed.lyr\0'; chain 0; printf 'let g := | x -> h x\nlet h := | x -> g x\n'; chain 91; printf 'let k := | x -> g x\n\0'; } \
-  | "$lyr" exec .x/lint/order.lyr \
+  | "$lyr" exec --native .x/lint/core/order.lyr \
   | cmp - <(for i in {1..90}; do l9_warn "$i" "f$i"; done; l9_warn 92 h; for i in {92..181}; do l9_warn "$((i+2))" "f$i"; done; printf '\0')
 ```
 
@@ -168,20 +179,20 @@ Check 79-, 80- and 81-byte names, a split 2-byte `β` (becomes `?` before `...`)
 printf -v start 'a%.0s' {1..79}
 for name in "$start" "${start}x" "${start}xy" "${start}β" after; do
   printf 'a.lyr\0let f := | x -> x\nlet %s := | y -> f y\n\0' "$name"
-done | "$lyr" exec .x/lint/order.lyr \
+done | "$lyr" exec --native .x/lint/core/order.lyr \
   | cmp - <(for label in "$start" "${start}x" "${start}x..." "${start}?..." after; do l9_warn0 1 "$label"; done)
 
 printf -v caller 'm%.0s' {1..80}
 printf -v helpers 'let f%d := | a -> a\n' {0..69}; printf -v calls ' f%d' {0..69}
 for i in {1..74}; do printf 'lyren/document/file.lyr\0%slet %s := | a ->%s a\n\0' "$helpers" "$caller" "$calls"; done \
-  | "$lyr" exec .x/lint/order.lyr \
+  | "$lyr" exec --native .x/lint/core/order.lyr \
   | cmp - <(for i in {1..74}; do for line in {1..70}; do l9_warn "$line" "$caller"; done; printf '\0'; done)
 ```
 
 ### Incomplete declarations, size limits, dense scans, helper-free files and imports
 
 - **Incomplete declarations ([core/tokens.lyr](core/tokens.lyr)):** 16,384 bare `let` keywords in 65,535 bytes + 10,000 bare `let a` before a type builder + a final helper.
-- **65,535-byte limit ([order.lyr](order.lyr)):** Exact fit (reserves last byte for NUL), 65,536-byte oversized file, empty file, and EOF-terminated file.
+- **65,535-byte limit ([core/order.lyr](core/order.lyr)):** Exact fit (reserves last byte for NUL), 65,536-byte oversized file, empty file, and EOF-terminated file.
 - **Dense scan:** 7 × 65,535-byte files with 32,745 `()` pairs before a helper on line 2 (previously stopped at 6 files).
 - **No private helpers:** 80 files of 250 imports + `{pub} f` clear names even when skipping linking, before a final private `f`.
 - **Long imports:** 1,800 ordinary, `{package}` or `{pub}` imports before a helper on line 1,801 (ordinary/`{package}` previously exhausted budget).
@@ -190,26 +201,26 @@ for i in {1..74}; do printf 'lyren/document/file.lyr\0%slet %s := | a ->%s a\n\0
 { printf 'bare.lyr\0'; printf 'let\n%.0s' {1..16383}; printf 'let\0builder.lyr\0'
   printf 'let a\n%.0s' {1..10000}; printf 'let g := | x : type -> x\n\0'
   printf 'last.lyr\0let a := | x -> x\nlet use := | x -> a x\n\0'
-} | "$lyr" exec .x/lint/order.lyr | cmp - <(printf '\0\0'; l9_warn0 1 use)
+} | "$lyr" exec --native .x/lint/core/order.lyr | cmp - <(printf '\0\0'; l9_warn0 1 use)
 
 printf -v head 'let f := | x -> x\nlet m := f\n//'
 printf -v row '%s%*s' "$head" "$((65535 - ${#head}))" ''
 { printf 'fit.lyr\0%s\0over.lyr\0%s!\0empty.lyr\0\0last.lyr\0%s' "$row" "$row" "$head"; } \
-  | "$lyr" exec .x/lint/order.lyr | cmp - <(l9_warn0 1 m; printf '\0\0'; l9_warn0 1 m)
+  | "$lyr" exec --native .x/lint/core/order.lyr | cmp - <(l9_warn0 1 m; printf '\0\0'; l9_warn0 1 m)
 
 printf -v prefix '()%.0s' {1..32745}
 for i in {1..7}; do printf 'lyren/document/full.lyr\0%s\nlet foo := | x -> x\nlet bar := | x -> foo x\n\0' "$prefix"; done \
-  | "$lyr" exec .x/lint/order.lyr | cmp - <(for i in {1..7}; do l9_warn0 2 bar; done)
+  | "$lyr" exec --native .x/lint/core/order.lyr | cmp - <(for i in {1..7}; do l9_warn0 2 bar; done)
 
 printf -v imports 'let env.library.(a, b, c, d, e, f, g)\n%.0s' {1..250}
 { for i in {1..80}; do printf 'imports.lyr\0%slet {pub} f := | x -> x\n\0' "$imports"; done
   printf 'last.lyr\0let f := | x -> x\nlet env.demo.(a)\nlet m := | x -> f x\n\0'
-} | "$lyr" exec .x/lint/order.lyr | cmp - <(printf '\0%.0s' {1..80}; l9_warn0 1 m)
+} | "$lyr" exec --native .x/lint/core/order.lyr | cmp - <(printf '\0%.0s' {1..80}; l9_warn0 1 m)
 
 for scope in '' '{package} ' '{pub} '; do
   { printf 'lyren/document/imports.lyr\0'; printf "let ${scope}env.x%d\n" {1..1800}
     printf 'let foo := | x -> x\nlet bar := | x -> foo x\n\0'
-  } | "$lyr" exec .x/lint/order.lyr | cmp - <(l9_warn0 1801 bar)
+  } | "$lyr" exec --native .x/lint/core/order.lyr | cmp - <(l9_warn0 1801 bar)
 done
 ```
 
@@ -223,18 +234,18 @@ for i in {1..2000}; do
     x.lyr lyren/.x/tests/build/cases/a.lyr tests/compiler/program/replay.lyr; do
     printf '%s\0let f := | x -> x\nlet m := | x -> f x\n\0' "$name"
   done
-done | "$lyr" exec .x/lint/order.lyr | cmp - <(for i in {1..6000}; do printf '\0'; l9_warn0 1 m; done)
+done | "$lyr" exec --native .x/lint/core/order.lyr | cmp - <(for i in {1..6000}; do printf '\0'; l9_warn0 1 m; done)
 
 { printf 'x.lyr\0\0aa.lyr\0\0%.0s' {1..50000}
   printf 'x.lyr\0let f := | x -> x\nlet m := | x -> f x\n\0'
-} | "$lyr" exec .x/lint/order.lyr | cmp - <(printf '\0%.0s' {1..100000}; l9_warn0 1 m)
+} | "$lyr" exec --native .x/lint/core/order.lyr | cmp - <(printf '\0%.0s' {1..100000}; l9_warn0 1 m)
 
 { printf 'lyren/std/text/copy.lyr\0\0%.0s' {1..50000}
   printf 'tests/compiler/program/replay.lyr\0let f := | x -> x\nlet m := | x -> f x\n\0'
-} | "$lyr" exec .x/lint/order.lyr | cmp - <(printf '\0%.0s' {1..50000}; l9_warn0 1 m)
+} | "$lyr" exec --native .x/lint/core/order.lyr | cmp - <(printf '\0%.0s' {1..50000}; l9_warn0 1 m)
 
 dir=tests/compiler/program
 for name in x ab abc "$dir/a.lyr" "$dir/replax.lyr" "$dir/replay.lyr"; do
   printf '%s\0let f := | x -> x\nlet m := | x -> f x\n\0' "$name"
-done | "$lyr" exec .x/lint/order.lyr | cmp - <(printf '\0\0\0\0\0'; l9_warn0 1 m)
+done | "$lyr" exec --native .x/lint/core/order.lyr | cmp - <(printf '\0\0\0\0\0'; l9_warn0 1 m)
 ```
