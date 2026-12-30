@@ -216,11 +216,17 @@ For a declared function, [preparation](local_functions.lyr) turns
 integers and the remaining arguments exactly fill the call. The same
 applies to `let f := add x; f y` when the call is the only remaining
 step and its arguments do not use `f`. In both cases the arguments run
-once in order without a wrapper or an environment. Braced arguments,
-pipes and repeated uses such as `f (f y)` keep the original path.
-In `z |> (digits x y)`, for instance, `z` must run first.
+once in order without a wrapper or an environment.
+
+A prefix holding one integer can also serve several calls. For
+`let f := add x` followed by `f (f y)`, the binding holds the value of
+`x` once. Both calls pass that scalar directly. Preparation first checks
+the remaining steps within a budget of 128 tree visits. Every use must
+head a saturated call. A nested function, a use as a value, a pipe or an
+incomplete scan keeps the closure path. In `z |> (digits x y)`, for
+instance, `z` must run first.
 [Suite 75](../../tests/compiler/coda/next/partial_programs.txt) compares
-the three unoptimized modules byte for byte and checks evaluation order.
+the unoptimized modules byte for byte and checks evaluation order.
 
 For [#232](https://github.com/lyren-lang/lyren/issues/232), use the
 `direct_sum` and `immediate_sum` sections with the
@@ -231,8 +237,9 @@ took 556 bytes of Wire v2 and 1,678 bytes of Mach-O. The immediate prefix
 took 652 and 2,637 bytes, respectively. Both now produce the direct bytes.
 At `2a876654ac`, the `named_sum` section (`let f := add 13; f 29`) still
 took 652 and 2,637 bytes with the same lowerer. It now produces the
-same 556 and 1,678 bytes as `direct_sum`. The comparison measures
-module and object sizes.
+same 556 and 1,678 bytes as `direct_sum`. At `df5a6e40a1`, `named_nested`
+took 660 and 2,665 bytes. It now matches `direct_nested` at 560 and
+1,718 bytes. The comparison measures module and object sizes.
 
 ### Values that can fail
 

@@ -117,8 +117,9 @@ let lift_empty : bytes -> bytes -> u32 -> u32 :=
     mark_type e step (prim type_unit)
   )
 
-// let h := caught 10; where h takes a computation. An input that can fail is known only
-// where it is given, so h names the 10, and each use gives it to caught.
+// In let h := caught 10, keep the 10 under its own name and give it to
+// caught at each call. A failing callback needs this because the callback
+// is known only at the call. For scalar prefixes, try a local rewrite.
 let lift_partial : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e step name value call -> (
     let head  := first_child b call;
@@ -130,8 +131,9 @@ let lift_partial : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ when 0 < lift_final_call b e step name call -> lift_empty b e step
       | _ when 0 < next_sibling b given               -> 0
       | _ when braced b given -> 0
-      | _ when opposite (type_kind e ty = type_arrow)             -> 0
-      | _ when opposite (inst_arrow_has_fail e (type_first e ty)) -> 0
+      | _ when opposite (type_kind e ty = type_arrow) -> 0
+      | _ when opposite (inst_arrow_has_fail e (type_first e ty)) ->
+        lift_scalar b e step name value call
       | _ -> (
         let own := marked_type b e given;
         let _   := store_word b call (tree_group + 40 * 256);
@@ -146,6 +148,90 @@ let lift_partial : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         lift_uses b e name (load_word e (mark_row head + 4)) use
       )
   )
+
+let lift_use_budget := 128
+
+// Reuse the binding to store the scalar once. Check the entire suffix
+// before editing it. Bound the walk per binding so a long block of
+// prefixes does not require a quadratic scan.
+let lift_scalar : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e step name value call -> match partial_target b e call with
+    | 0    -> 0
+    | decl -> (
+      let index := decl - 1;
+      let arity := cl_decl_arity b e index - 1;
+      let rest  := next_sibling b step;
+      let head  := first_child b call;
+      let given := next_sibling b head;
+      let own   := marked_type b e given;
+      match true with
+        | _ when own = 0 -> 0
+        | _ when marked_type b e head = 0 -> 0
+        | _ when opposite (lift_integer_inputs e (declaration_type e index) 1) -> 0
+        | _ -> (
+          let (left, n) := lift_direct_uses b e rest name arity lift_use_budget 0;
+          match true with
+            | _ when left = 0 -> 0
+            | _ when n = 0    -> 0
+            | _ when syntax_node_limit < (load_word b 20 - syntax_node_base) / 20 + n ->
+              0
+            | _ -> (
+              let _ := store_word b call (tree_group + 40 * 256);
+              let _ := store_word b (call + 12) given;
+              let _ := lift_mark e call  own;
+              let _ := lift_mark e value own;
+              let _ := mark_type e name own;
+              let _ := lift_direct_uses b e rest name arity
+                lift_use_budget head;
+              1
+            )
+        )
+    )
+
+// Return the remaining budget (zero to decline) and the number of calls.
+// Every use must head a plain saturated call. Descend into its arguments,
+// so f (f n) gives the held value twice but evaluates it only once.
+let lift_direct_uses :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e node name arity budget head -> match true with
+    | _ when node = 0   -> (budget, 0)
+    | _ when budget < 2 -> (0,      0)
+    | _ when node_kind b node = tree_clauses               -> (0,      0)
+    | _ when lift_is_use b e node (lift_meaning name) name -> (0,      0)
+    | _ -> (
+      let child := first_child b node;
+      let use   := match node_with b node tree_apply 0 with
+        | false -> false
+        | true  -> lift_is_use b e child (lift_meaning name) name;
+      let (left, calls) := match use with
+        | false -> lift_direct_uses b e child name arity (budget - 1) head
+        | true  -> (
+          let args := next_sibling b child;
+          match true with
+            | _ when opposite (arity = cl_count_siblings b args)   -> (0, 0)
+            | _ when opposite (arity = coda_count_explicit b args) -> (0, 0)
+            | _ -> (
+              let (room, n) := lift_direct_uses b e args name arity (budget - 1) head;
+              let _ := lift_direct_head b e node name head;
+              (room, n + 1)
+            )
+        );
+      let next := next_sibling b node;
+      let (room, later) := lift_direct_uses b e next name arity left head;
+      (room, calls + later)
+    )
+
+// The old callee now names the held integer, the first argument.
+let lift_direct_head : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e call name head -> match head with
+    | 0 -> 0
+    | _ -> (
+      let first := first_child b call;
+      let _     := mark_type e first (marked_type b e name);
+      let made  := lift_name b e head name (marked_type b e head) first;
+      let _     := store_word e (mark_row made + 4) (load_word e (mark_row head + 4));
+      store_word b (call + 12) made
+    )
 
 // In let f := add x; f y the call is the entire rest of the block.
 // Keep the binding if f also occurs in y, even in a nested clause.
