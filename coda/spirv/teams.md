@@ -36,7 +36,7 @@ export using 1..96 printable non-space ASCII characters excluding comma.
 | `sum n r 1 name` | addition | r × n | r | [64 × r or r × 1](#short-rows) |
 | `subgroup n r 1 name` | i32 addition | r × n | r | 64 × r |
 | `tune n r 1 name` | i32 addition | r × n | r | 64 × r |
-| `scan n r 1 name` | addition | r × n | r × n | [64 × r or r × 1](#short-rows) |
+| `scan n r 1 name` | addition | r × n | r × n | [64 × r](#wide-integer-scans), [r × 1](#short-rows) or [256/r × r](#four-scan-groups) |
 | `matmul m k n name` | multiplication | m × k, k × n | m × n | [by schedule](#matrix-schedules) |
 | `vector n 1 1 name` | point expression | n per argument | n | ⌈n/4⌉ × 1 |
 | `auto n 1 1 name` | word loop | see below | n or 1 | ⌈n/4⌉ or 64 × 1 |
@@ -72,7 +72,8 @@ operation needs synchronization across workgroups.
   a partial group the peer may be absent even if the destination
   exists. Such a lane writes zero. The checked identity and disjoint
   bindings allow the load to bypass shared storage and barriers.
-- Except for [short rows](#short-rows), one group owns a row. A sum accumulates
+- Except for [short rows](#short-rows) and [split scans](#four-scan-groups),
+  one group owns a row. A sum accumulates
   every 64th element per lane and combines partials at decreasing XOR
   distances down to 1. Only lane zero writes the result. A scan combines
   successively longer prefixes and adds the preceding chunk's carry.
@@ -96,7 +97,8 @@ rows, launch r × 1. Lane x owns row x. Its input starts at x × n.
 Guard the entire row before the first access. A scan writes the running
 total at each column. A sum writes the last total to output x. The
 compiler emits the additions in order with no loop or shared storage.
-No lane needs to wait for a peer. Other row sums and scans keep 64 × r,
+No lane needs to wait for a peer. Outside this case and
+[split scans](#four-scan-groups), row sums and scans keep 64 × r,
 including standalone shaders, tuned bundles, subgroups and native floats.
 
 Use the [row replay](../../tests/compiler/coda/spirv/rows.c) built in
@@ -179,8 +181,8 @@ valid local prefixes precede it. Its sum cancels in the subtraction above,
 and only later lanes would see it in their offset. Those lanes have no
 outputs and no next chunk needs the carry.
 
-All lanes reach all six doubling stages. At 1,048,576 words that takes
-3,072 barriers, down from 4,096 with a separate broadcast. On shorter
+All lanes reach all six doubling stages. With one group per row,
+1,048,576 words take 3,072 barriers, down from 4,096 with a separate broadcast. On shorter
 rows with many workgroups the larger shader can lose, as it did for
 1,024 words × 1,024 rows on an M2 Max.
 
@@ -222,7 +224,34 @@ and include `8224 2`, `12305 2` and `1048575 1`. In 32 pairs the median
 for 349,525 × 3 went from 2,684 to 2,442 µs on M2 Max and 2,090.5 to
 1,763.5 µs on SwiftShader. For 1,048,575 × 1 the M2 Max took 3,635.5
 then 3,719.5 µs while SwiftShader went from 5,037.5 to 3,525.5 µs.
-Rows divisible by 2,048 keep the same shader.
+The tail change alone leaves rows divisible by 2,048 untouched.
+
+### Four scan groups
+
+For `DP scan` with one or two rows of at least 16,384 words each,
+launch four groups in total. A row uses g = 4/r groups. Let C be
+its length in 2,048-word chunks, rounded up. Group j within a row
+owns chunks from ⌊jC/g⌋ up to but excluding ⌊(j+1)C/g⌋. Clip the
+last chunk to the row. Rounding each range length up independently
+can put the fourth group past the end of a nine-chunk row.
+
+Each group sums all earlier chunks of its row to initialize its carry.
+Every earlier chunk is complete. Lanes read 16 words at stride 64 in
+each half chunk, then combine their totals with a six-stage tree.
+The reduction uses the right tile last. The scan writes the left tile
+and reaches a barrier before reusing the right one. Groups share only
+read-only input and write disjoint intervals. No group waits for another.
+
+This trades extra reads for shorter scan chains. Keep one group per row
+for three or more wide rows. In a pilot with four groups per row on
+SwiftShader, 131,073 × 7 took 1,253.5 µs against 962.5 µs with one.
+
+Use [the comparison above](#wide-integer-scans) with a compiler from
+before the split and include `16385 1`, `16384 2`, `524287 2` and
+`349525 3`. In 32 alternating pairs at 1,048,576 × 1 the M2 Max median
+went from 1,946.5 to 1,657 µs and SwiftShader from 3,432 to 2,064 µs.
+At 524,287 × 2 the M2 Max went from 2,388.5 to 2,019 µs. SwiftShader
+went from 2,160 to 2,530.5 µs despite a small win in 17 of 32 pairs.
 
 ### Subgroup sums and device search
 

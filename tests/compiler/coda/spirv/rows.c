@@ -121,6 +121,8 @@ static int compare_rows(char **paths, enum operation op) {
   if (memcmp(h, "LGP2", 4) || memcmp(h, header[1], 4) ||
       memcmp(h + 3, header[1] + 3, 13 * 4) ||
       !((header[1][1] == 64 && header[1][2] == rows) ||
+        (!sum && rows <= 2 && header[1][1] == 256 / rows &&
+         header[1][2] == rows) ||
         (header[1][1] == rows && header[1][2] == 1)) ||
       h[1] != 64 || !rows || rows > 65535 || h[3] != 1 || h[4] != 2 ||
       h[5] != 1 || !words || words > max_count || words % rows ||

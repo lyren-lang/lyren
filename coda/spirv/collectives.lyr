@@ -4,15 +4,16 @@
 let env.core.bool.(bool, true, false)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
-let env.package.spirv.kernel.(index, zero)
+let env.package.spirv.kernel.(index, zero, uint)
 
 let env.package.spirv.integers.(
-  lit, add, sub, flip, less, equal, at_least, select,
+  lit, add, sub, right, common, flip, less, equal, at_least, select,
 )
 
 let env.package.spirv.workgroup.(
   width, row, lane, left_tile, right_tile, synchronize, shared, share, padded, read_at,
-  store_at, guard, merge, write_if, begin, finish, multiply, plus, subgroup_sum,
+  store_at, guard, merge, write_if, begin, begin_at, finish, multiply, plus,
+  subgroup_sum,
 )
 
 let env.package.spirv.plan
@@ -224,13 +225,46 @@ let scan : bytes -> u32 :=
     let n     := lit b (plan.a b);
     let start := multiply b (row b) n;
     let i     := lane b;
-    let h     := begin b n;
-    let at    := add b (h + 1) (multiply b i (lit b per_lane));
+    let h     := match schedule.segments b with
+      | 1 -> begin b n
+      | k -> segment b k start i n;
+    let at := add b (h + 1) (multiply b i (lit b per_lane));
     let (value, _, label) := block b start i at h 0 zero (0, at);
     let _ := match label with
       | 0 -> 0
       | _ -> merge b label;
     advance b i h (width * per_lane) value
+  )
+
+// Divide the number of chunks into equal fractions, then round both
+// endpoints down to chunk boundaries. Rounding the segment length up
+// instead could put the start of the last group beyond the row.
+let segment : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b count start i n -> (
+    let span   := width * per_lane;
+    let chunks := (plan.a b + span - 1) / span;
+    let size   := lit b (chunks * (span / count));
+    let offset := multiply b (right b index (lit b 6)) size;
+    let mask   := lit b (0 - span);
+    let first  := common b offset mask;
+    let end    := common b (add b offset size) mask;
+    let limit  := select b (less b end n) end n;
+    let loop   := begin b first;
+    let x      := add b start (add b (loop + 1) i);
+    let sum    := preceding b x (loop + 2) 16;
+    let _      := finish b loop (lit b (width * 16)) sum;
+    let carry  := tree b i (loop + 2) 32 left_tile;
+    begin_at b limit uint carry first (loop + 5)
+  )
+
+// Each earlier chunk is complete. The last reduction stage reads the
+// right tile and the first scan stage publishes to the left.
+let preceding : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b x sum left -> (
+    let next := add b sum (read_at b 0 x);
+    match left with
+      | 1 -> next
+      | _ -> preceding b (add b x (lit b width)) next (left - 1)
   )
 
 // Unroll at emission time. Keep local prefixes in registers and emit
