@@ -1,0 +1,147 @@
+// A late inlining decision for a small leaf loop. Charge the whole
+// copy at every site, even one that may be the last call. Never
+// duplicate another call.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.names
+
+let env.package.graph.starts
+
+let env.package.graph.code
+
+let env.package.graph.stand
+
+let env.package.graph.pressure
+
+// High bit distinguishes a loop. Then seven bits of cost and eight
+// of block count. All other guest marks use only the low half.
+let {pub} flag := 32768
+
+let {pub} choose : bytes -> u32 -> u32 :=
+  | b left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let at := starts.at b (left - 1);
+      let f  := cells.load b at;
+      let list := code.blocks b at;
+      let count := cells.load b list;
+      let work  := (starts.after b (left - 1) - at) / 2 + 16 * count;
+      let cost := match true with
+        | _ when count < 2  -> 0
+        | _ when 10 < count -> 0
+        | _ when 384 < work -> 0
+        | _ -> blocks b (list + 2) 0 count count 0 false false;
+      let _ := match cost with
+        | 0 -> 0
+        | _ -> (
+          let _ := names.set_values b f work;
+          names.set_mark b f (flag + 256 * cost + count)
+        );
+      choose b (left - 1)
+    )
+
+// Grafting splices block zero into the caller. An edge to zero would
+// repeat caller effects. A return must reach the continuation. Count
+// block inputs too when bounding the additional pressure.
+let blocks :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> bool -> u32 :=
+  | b at n count cost values turns returns -> match true with
+    | _ when 48 < values -> 0
+    | _ when 24 < cost   -> 0
+    | _ when n = count -> match turns with
+      | true -> match returns with
+        | true  -> cost
+        | false -> 0
+      | false -> 0
+    | _ -> (
+      let (last, weight, size) :=
+        body b (code.after_list b at) cost (values + cells.load b at);
+      match last with
+        | 0 -> 0
+        | _ -> (
+          let (edge, left) := code.first_edge b last;
+          match edges b edge left n turns with
+            | 2 -> 0
+            | back -> (
+              let exits := match code.operation b last with
+                | 22 -> true
+                | _  -> returns;
+              blocks b (code.after_ending b last) (n + 1) count weight size
+                (back = 1) exits
+            )
+        )
+    )
+
+let edges : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b edge left n turns -> match left with
+    | 0 -> match turns with
+      | true  -> 1
+      | false -> 0
+    | _ -> match cells.load b edge with
+      | 0 -> 2
+      | t -> (
+        let (next, rest) := code.next_edge b edge left;
+        match n < t with
+          | true  -> edges b next rest n turns
+          | false -> edges b next rest n true
+      )
+
+let body : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b at cost values -> (
+    let op := code.operation b at;
+    let (next, size) := code.step b at values;
+    match true with
+      | _ when next = at -> match op with
+        | 26 -> (at, cost, values)
+        | _ when op - 22 < 3 -> (at, cost, values)
+        | _ -> (0, 0, 0)
+      | _ when op = 0 -> body b next cost size
+      | _ when op < 18 -> body b next (cost + 1) size
+      | _ when op - 27 < 2 -> body b next (cost + 1) size
+      | _ when op - 31 < 7 -> body b next (cost + 1) size
+      | _ when op - 40 < 4 -> body b next (cost + 1) size
+      | _ -> (0, 0, 0)
+  )
+
+// Compare the copy with a call and its argument moves. A constant
+// can specialize a loop. A short load, possibly masked, leaves a
+// compact decode before the call after ranges and gather. Score this
+// only once per site, using the actual graph after both passes.
+// Match the loop call and input weights in embed. Credit at most
+// one more call for specialization, regardless of argument count.
+let {pub} pays : bytes -> u32 -> u32 -> bool :=
+  | b at mark -> (
+    let count := cells.load b (at + 4);
+    let cost := (mark - flag) / 256;
+    let room := pressure.room b;
+    match true with
+      | _ when 5 < count -> false
+      | _ when room < cells.load b places.value_count + 48 -> false
+      | _ -> cost < 6 + 3 * count + bonus b (at + 6) count
+  )
+
+let bonus : bytes -> u32 -> u32 -> u32 :=
+  | b at left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let v := cells.load b at;
+      let d := stand.definition b v;
+      match true with
+        | _ when stand.is_i32_literal b v -> 6
+        | _ when narrow b d -> 6
+        | _ when stand.is_operation b d 8 ->
+          match narrow b (stand.definition b (cells.load b (d + 2))) with
+            | true  -> 6
+            | false -> bonus b (at + 2) (left - 1)
+        | _ -> bonus b (at + 2) (left - 1)
+    )
+
+let narrow : bytes -> u32 -> bool :=
+  | b d -> match stand.is_operation b d 40 with
+    | true  -> true
+    | false -> stand.is_operation b d 27

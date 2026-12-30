@@ -311,8 +311,16 @@ plain stores through those parameters. A read-only callee leaves the
 incoming state intact. Never infer separation from different parameters.
 
 Inspect up to 128 callee instructions and endings per caller and at most
-16 cases per switch. Stop on a local address, an unknown effect, an
-indirect call, synchronization or an exhausted limit. Publish a definition
+16 cases per switch. Track the first 128 local values at each depth in
+the unused block numbering table. A word can hold a literal, or name
+a caller parameter with an i32 displacement from adding or subtracting
+a constant. Compose displacements across calls. Each range keeps its own
+offset, so two calls with the same base may write different bytes.
+A load of width `w` at `x` and a write of `n` bytes at `y + d` may overlap
+if `y + d - x` falls in `[1 - n, w - 1]` modulo `2^32`. Check both ends.
+Use a literal length directly. A displaced nonconstant length loses the
+bound. Stop on an unresolved address, an unknown effect, an indirect
+call, synchronization or an exhausted limit. Publish a definition
 only after every path fits. [Examples](../../tests/compiler/coda/graph/forward.md#calls-through-parameters)
 include a read-only loan after lowering owned memory.
 

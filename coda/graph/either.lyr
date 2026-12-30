@@ -23,6 +23,8 @@ let env.package.graph.stand
 
 let env.package.graph.arms
 
+let env.package.graph.number
+
 let not_equal := words.first_comparison + 1
 
 // Without a sign, and behind it with one.
@@ -107,3 +109,72 @@ let only_case : bytes -> u32 -> u32 -> u32 -> u32 :=
         | _ -> 0
       | _                     -> 0
     | _ -> 0
+
+// Split a word into a low tag and a high payload. A case for each part
+// selects precisely one word. For a one-bit tag the default selects one
+// tag too. Keep both original definitions for any other uses.
+let {pub} parts : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at yes no -> (
+    let d := stand.definition b (cells.load b (at + 2));
+    match stand.is_operation b d 8 with
+      | false -> 0
+      | true  -> (
+        let x := cells.load b (d + 2);
+        let y := cells.load b (d + 4);
+        let k := cells.load4 b (at + 6);
+        match true with
+          | _ when stand.is_i32_literal b y -> tags b x (stand.word_of b y) k yes no
+          | _ when stand.is_i32_literal b x -> tags b y (stand.word_of b x) k yes no
+          | _                               -> 0
+      )
+  )
+
+let tags : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b x mask k yes no -> match true with
+    | _ when mask < k                  -> 0
+    | _ when payload b x mask k yes no -> yes
+    | _ when mask = 1 -> match payload b x mask (1 - k) no yes with
+      | true  -> no
+      | false -> 0
+    | _ -> 0
+
+// The second block admits only literals and a logical shift. It now
+// runs on the first miss too, so it must be total and have no effects.
+let payload : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b x mask k way miss -> (
+    let n   := cells.load b way;
+    let at  := second_at b n;
+    let end := flow.ending b n;
+    match true with
+      | _ when 0 < stand.way b n -> false
+      | _ when stand.is_operation b at 12 -> match true with
+        | _ when code.after b at = end -> match cells.load b (at + 2) = x with
+          | true  -> pieces b x mask k miss at end (cells.load b (at + 4))
+          | false -> false
+        | _ -> false
+      | _ -> false
+  )
+
+let pieces : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b x mask k miss at end shift -> match code.operation b end with
+    | 24 when cells.load b (end + 4) = 1 ->
+      match stand.definition b (cells.load b (end + 2)) = at with
+        | false -> false
+        | true  -> match stand.is_i32_literal b shift with
+          | false -> false
+          | true  -> (
+            let unit := number.power (stand.word_of b shift % 32);
+            let high := cells.load4 b (end + 6);
+            match true with
+              | _ when 4294967295 / unit < high -> false
+              | _ when unit = mask + 1 ->
+                match arms.compare b 0 miss (code.after_edge b (end + 10)) with
+                  | 0 -> false
+                  | _ -> (
+                    let _ := cells.store b (end + 2) x;
+                    let _ := cells.store4 b (end + 6) (high * unit + k);
+                    true
+                  )
+              | _ -> false
+          )
+    | _ -> false

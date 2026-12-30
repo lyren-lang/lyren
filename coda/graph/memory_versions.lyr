@@ -22,11 +22,13 @@ let env.package.graph.expression_bits
 
 let env.package.graph.affine
 
+let env.package.graph.stand
+
 let env.package.graph.bounds
 
 // Only the current loads pass owns these rows. The gap cache uses 256
-// bytes. Each of 32 definitions needs 44 bytes for its two states, the
-// number of grants and at most eight (address, width) pairs.
+// bytes. Each of 32 definitions needs 76 bytes for its two states, the
+// number of grants and at most eight (address, width, offset) triples.
 let gaps        := analyses.scratch
 
 let gap_count   := 32
@@ -35,7 +37,7 @@ let definitions := gaps + 8 * gap_count
 
 let capacity    := 32
 
-let stride      := 44
+let stride      := 76
 
 // Each level holds a pointer to the caller's argument list. The
 // remaining work belongs to the whole caller, including siblings.
@@ -58,12 +60,16 @@ let row : u32 -> u32 :=
 let {pub} define : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b after before addr width -> (
     let at := row after;
-    let _  := range b at 0 addr width;
+    let _  := range b at 0 addr width 0;
     publish b after before 1
   )
 
-let range : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b at k addr width -> cells.store4 b (at + 12 + 4 * k) (addr + 65536 * width)
+let range : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at k addr width offset -> (
+    let p := at + 12 + 8 * k;
+    let _ := cells.store4 b p (addr + 65536 * width);
+    cells.store4 b (p + 4) offset
+  )
 
 let publish : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b after before count -> (
@@ -125,30 +131,35 @@ let summary : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ when 32 < cells.load b list -> 9
       | _ when f < imports.stop b     -> grants b f level to 0 n
       | _ when level = stack + 16     -> 9
-      | _ -> scan b (code.after_list b list) (cells.load b (list - 2)) to level n
+      | _ -> (
+        let _ := cells.clear b (slot level 0) (slot level 128);
+        scan b (code.after_list b list) (cells.load b (list - 2)) to level n
+          (cells.load b list)
+      )
   )
 
-// A store through a local computation, an indirect call, a fence or
+// A store through an unknown address, an indirect call, a fence or
 // an incomplete traversal kills the entire summary. Bound switch lists
 // as well as the number of instructions visited.
-let scan : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b at left to level n -> match cells.load4 b fuel with
+let scan : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at left to level n v -> match cells.load4 b fuel with
     | 0            -> 9
     | _ when n = 9 -> 9
     | budget -> (
       let _    := cells.store4 b fuel (budget - 1);
       let op   := code.operation b at;
-      let next := code.after     b at;
+      let (next, after) := code.step b at v;
       match next = at with
-        | true  -> finish b at op left to level n
+        | true  -> finish b at op left to level n v
         | false -> (
           let more := effect b at op to level n;
-          scan b next left to level more
+          let _ := track b level v at;
+          scan b next left to level more after
         )
     )
 
-let finish : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b at op left to level n -> match op with
+let finish : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at op left to level n v -> match op with
     | _ when 4 < op - 22                 -> 9
     | 24 when 16 < cells.load b (at + 4) -> 9
     | _ -> (
@@ -158,8 +169,9 @@ let finish : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       match left with
         | 1 -> more
         | _ -> (
-          let step := code.after_ending b at |> code.after_list b;
-          scan b step (left - 1) to level more
+          let list := code.after_ending b at;
+          let first := v + cells.load b list;
+          scan b (code.after_list b list) (left - 1) to level more first
         )
     )
 
@@ -172,19 +184,54 @@ let effect : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | false -> n
       | width -> grant b level to n (cells.load b (at + 2)) width
 
-// An entry parameter is its ordinal. Translate it one call at a time.
-// A block parameter or local result has no such ordinal.
-let actual : bytes -> u32 -> u32 -> u32 :=
+// Four internal callees can each name 128 local values in 1 KiB
+// of the unused block-number table. The first word is an outer SSA
+// number plus one, or a literal tag. The second is an i32 displacement.
+// Clear the slice at each call so block parameters, unknown results
+// and definitions not yet seen cannot inherit another call's grant.
+let literal := places.value_room + 1
+
+let slot : u32 -> u32 -> u32 :=
+  | level v -> stand.numbers + 256 * (level - stack) + 8 * v
+
+let actual : bytes -> u32 -> u32 -> (u32, u32) :=
   | b level i -> (
     let args := cells.load4 b level;
-    match i < cells.load b args with
-      | false -> places.value_room
-      | true  -> (
+    match true with
+      | _ when i < cells.load b args -> (
         let v := cells.load b (args + 2 + 2 * i);
         match level = stack with
-          | true  -> v
+          | true  -> (v + 1, 0)
           | false -> actual b (level - 4) v
       )
+      | _ when level = stack + 16 -> (0, 0)
+      | _ when 128 < i + 1        -> (0, 0)
+      | _ -> (cells.load4 b (slot level i), cells.load4 b (slot level i + 4))
+  )
+
+let track : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b level v at -> match v with
+    | _ when 127 < v -> 0
+    | _ -> match cells.load b at with
+      | 0 -> save b level v literal (cells.load4 b (at + 2))
+      | op when op - 1 < 2 -> (
+        let (x, p) := actual b level (cells.load b (at + 2));
+        let (y, q) := actual b level (cells.load b (at + 4));
+        match true with
+          | _ when y = literal -> match op with
+            | 1 -> save b level v x (p + q)
+            | _ -> save b level v x (p - q)
+          | _ when x = literal -> match op with
+            | 1 -> save b level v y (p + q)
+            | _ -> 0
+          | _ -> 0
+      )
+      | _ -> 0
+
+let save : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b level v base offset -> (
+    let _ := cells.store4 b (slot level v) base;
+    cells.store4 b (slot level v + 4) offset
   )
 
 // Invalidate an evicted definition before writing even one range.
@@ -194,13 +241,16 @@ let grant : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | 0 -> n
     | _ when 65535 < width -> 9
     | _ when n = 8         -> 9
-    | _ -> match actual b level i with
-      | v when v = places.value_room -> 9
-      | addr -> (
-        let _ := cells.store4 b to 0;
-        let _ := range b to n addr width;
-        n + 1
-      )
+    | _ -> (
+      let (base, offset) := actual b level i;
+      match base with
+        | 0 -> 9
+        | _ -> (
+          let _ := cells.store4 b to 0;
+          let _ := range b to n (base - 1) width offset;
+          n + 1
+        )
+    )
 
 let grants : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b f level to k n -> match k with
@@ -223,15 +273,21 @@ let extent : bytes -> u32 -> u32 -> u32 -> u32 :=
     match cells.load b (p + 4) with
       | 0 -> scale
       | i when 0 < cells.load b (code.inputs b f + 2 * i) -> 65536
-      | i -> match actual b level (i - 1) with
-        | v when v = places.value_room -> 65536
-        | v -> (
-          let (_, high) := expression_bits.of_value b v;
-          match high with
-            | 0 -> 0
-            | _ when 65535 / high < scale -> 65536
-            | _                           -> high * scale
-        )
+      | i -> (
+        let (base, offset) := actual b level (i - 1);
+        let high := match base with
+          | 0 -> bounds.most
+          | _ when base = literal -> offset
+          | _ when 0 < offset -> bounds.most
+          | _ -> (
+            let (_, last) := expression_bits.of_value b (base - 1);
+            last
+          );
+        match high with
+          | 0 -> 0
+          | _ when 65535 / high < scale -> 65536
+          | _ -> high * scale
+      )
   )
 
 // Walk only for a known value of the requested word on the dominator
@@ -259,9 +315,32 @@ let walk : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
 let apart : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b addr width p n -> match n with
     | 0 -> true
-    | _ -> match separate b addr (cells.load b p) (cells.load b (p + 2) - 1) width with
-      | false -> false
-      | true  -> apart b addr width (p + 4) (n - 1)
+    | _ -> (
+      let base := cells.load b p;
+      let last := cells.load b (p + 2) - 1;
+      let delta := cells.load4 b (p + 4);
+      match disjoint b addr width base last delta with
+        | false -> false
+        | true  -> apart b addr width (p + 8) (n - 1)
+    )
+
+// Do not reuse the cache keyed by two SSA numbers for a shifted
+// grant. Test the gap and the opposite end of the modular interval.
+let disjoint : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b addr width base last delta -> match true with
+    | _ when base < places.value_room -> match delta with
+      | 0 -> separate b addr base last width
+      | _ -> shifted b addr width (affine.address b base) last delta
+    | _ -> shifted b addr width (0, 0, 0) last delta
+
+let shifted : bytes -> u32 -> u32 -> (u32, u32, u32) -> u32 -> u32 -> bool :=
+  | b addr width base last delta -> (
+    let (x, y) := affine.align b base (affine.address b addr);
+    let (low, high) := affine.residues b x y delta;
+    match low < width with
+      | true  -> false
+      | false -> last < bounds.most - high + 1
+  )
 
 // A fact of width w at x and a store through y + last can overlap
 // only when y - x is in [-last, w - 1] modulo 2^32. Test both ends.

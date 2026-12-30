@@ -95,6 +95,18 @@ Specializes affine products for identical operands `r + d*k`: base `r^2`, first 
 
 [affine.lyr](affine.lyr) represents `i32` as `scale * base + offset mod 2^32` (≤ 8 sums, diffs, muls, left shifts, or [bitwise literal offsets](../../tests/compiler/coda/graph/dependences.md#literal-fields); [`x + x`](../../tests/compiler/coda/graph/modules/twice_index.coda) doubles scale; shared by [even.lyr](even.lyr), [abreast](vectors.md#loops-in-lanes), [path differences](../../tests/compiler/coda/graph/loops.md#path-differences)/[fixed gaps](../../tests/compiler/coda/graph/forward.md#fixed-gaps), and [unsigned order](../../tests/compiler/coda/graph/loops.md#unsigned-order) across wraps).
 
+For a header with several latches, [latches.lyr](latches.lyr) links each
+dominated incoming jump using the block numbering space before rewrite.
+The list must account for every unseen edge. Start with the residue of
+the forward inputs. For each input `x`, require each jump to return
+`x + delta` in i32 arithmetic. An unknown step loses the fact for that
+input. Take the gcd of the seed variation, all steps and `2^32`.
+This preserves the low bits through arbitrary choices of latch, including
+wraparound. The other inputs may still evolve independently. This proof
+gives no order or trip count. In [several_steps](../../tests/compiler/coda/graph/modules/several_steps.coda),
+the seed 1 and steps 4 and 8 imply `x % 4 == 1` and `x <= 4294967293`.
+A step of 5 destroys both conclusions.
+
 [evolution.lyr](evolution.lyr) analyzes single-backedge non-entry headers (`seed + k * step`; step `0` keeps seed; nonzero step preserves bits below its lowest set bit). The second half of `stand.grafted` (4,095 slots) stores `(min_seed, step)` per input plus optional seed-interval widths (reusing latch field; dropped if out of slots while fixed seeds and low bits remain).
 - **Cancellation & residues:** Substituting `m*(seed + k*step) + p` cancels equal `k` coefficients even across wraps or unknown trips (e.g., `x` step 1 vs `4*x+3` step 4 keeps diff `3` after `×4`; equal bounds on distinct seeds do not). A gap `d + k*s` keeps residue `d mod 2^v2(s)` (or [stream rule](vectors.md#loops-in-lanes) on non-recurrences, e.g., `19x+7-3x` ends in `0111`, `8x+1-(12y+3)` in `10`). Combine affine suffix with higher [borrow](#borrows) bits; nonzero residue or disjoint `must`/`may` proves `≠` (eliminating exits, though not establishing `<u`); nonzero multiple of `unit` (lowest set bit of `may`) has unsigned min `≥ unit` (never negate `may`; e.g. `11` allows `1`).
 - **Trip counts:** Single-case (`0`/`1`) `i32` comparison switches whose [body edge](../../tests/compiler/coda/graph/forward.md#nested-loop-domains) dominates the sole back-edge and whose limit is literal or header-dominating. Round entry seeds/limits ([stepped inputs](../../tests/compiler/coda/graph/loops.md#stepped-inputs) walk `2^k` via [affine_gaps.lyr](affine_gaps.lyr): e.g., `x & 1027 < 1024` gives ≤ 3 turns from `0` step `1`, or from `1027` step `-1`). False-enters-body swaps operands and increments inclusive limit/gap (rejects `2^32 - 1`). Countdowns reflect `x ↦ most - x`.

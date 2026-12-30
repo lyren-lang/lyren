@@ -144,6 +144,14 @@ Sizes round up to 64 KiB (Linux), 16 KiB (macOS), or 8 bytes (board). Dynamicall
 
 Load/store architectures share [lower.lyr](lower.lyr), [compute.lyr](compute.lyr), and [actions.lyr](actions.lyr), delegating instruction encoding to the [processor module](../arch/README.md#with-the-shared-lowerer), plus optional shared [links.lyr](links.lyr), [frame.lyr](frame.lyr), [streams.lyr](streams.lyr) (querying `decide` for branches), and Linux [steps.lyr](../system/linux/steps.lyr). x86-64 uses its own lowerer for memory operands and two-address ops.
 
+[Switch scheduling](tests.lyr) can sink a comparison past an ordinary
+scalar load whose address does not use the result. Leave the load in
+effect order, carry its bounds information and renumber all uses.
+When neither successor follows, [heads](heads.lyr) prefers a conditional
+branch to the edge that needs no moves. This saves the extra jump
+around the other edge's moves. [Branch cases](../../tests/compiler/coda/graph/modules/branch_load.coda)
+exercise both outcomes, a dependent address and a trapping load.
+
 When a back-edge targets a header containing only a 2-way `switch` (at most one fused comparison, <= 8 unspotted literals, no fuel charges) with one move-free back-to-body edge, [heads.lyr](heads.lyr) duplicates the test after incoming edge moves so each iteration ends with a conditional branch back into the body (skipped if exit moves exceed 8, counting x86-64 NaN repairs; literal inputs fold directly to the taken edge).
 If this edge takes no arguments and reaches another such header, the same
 literal can also decide an equality between that input and a known i32.

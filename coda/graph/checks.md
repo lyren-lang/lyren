@@ -78,6 +78,16 @@ In one block, `x < L1` followed by `x + d < L2` merges into `x < min(L1, L2 - d)
 
 Checks, loads, and stores [project](affine.lyr) addresses at their own scale before extracting `(base, scale, offset)` (e.g., bits 30–31 don't affect `4*x mod 2^32`, unlike bit 0 for byte accesses), keeping width, trap, and memory-state checks. [tagged_bytes.coda](../../tests/compiler/coda/graph/modules/tagged_bytes.coda) ([result](../../tests/compiler/coda/graph/modules/tagged_bytes_less.coda), [calls](../../tests/compiler/coda/graph/data.txt), [steps](../../tests/compiler/coda/graph/steps.txt)): `read`/`write`/`halves` merge; `partial`/`between` stay.
 
+### A shared term in two addresses
+
+[Gather](gather.lyr) and [scatter](scatter.lyr) can also compare two
+unscaled sums. Cancel an identical SSA term on either side, then ask
+[affine](affine.lyr) for the exact modular difference of the other
+terms. For example, `i + base` and `base + (i + 1)` are consecutive.
+Keep the original state, order, alignment and trap checks. A gap,
+a different base or a possible wrap through the end of a 65,536-page
+memory still blocks the rewrite. See [split_index](../../tests/compiler/coda/graph/modules/split_index.coda).
+
 ## A load that nobody reads
 
 An unused load is dropped by `checks` (freeing its address calc for `dead`) if literal or proven in-bounds on every path:

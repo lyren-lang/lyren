@@ -1,0 +1,80 @@
+// A header may have several jumps back. Each latch has a single
+// destination. Link them in the block numbering table, still unused
+// until rewrite. Zero ends a list of block numbers plus one.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.flow
+
+let env.package.graph.homes
+
+let env.package.graph.stand
+
+let env.package.graph.bounds
+
+let env.package.graph.notes
+
+let env.package.graph.affine
+
+let env.package.graph.bit_facts
+
+let env.package.graph.value_facts
+
+let link : u32 -> u32 :=
+  | n -> stand.numbers + 2 * n
+
+let {pub} record : bytes -> u32 -> u32 -> u32 :=
+  | b n head -> (
+    let _ := cells.store b (link n) (cells.load b head);
+    cells.store b head (n + 1)
+  )
+
+// Account for *every* unseen edge. In particular, an unrecorded switch
+// or an irreducible entry must prevent the use of the seed.
+let {pub} header : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b first last head left -> match count b head 0 = left with
+    | false -> 0
+    | true  -> inputs b first last head 0
+
+let count : bytes -> u32 -> u32 -> u32 :=
+  | b head total -> match head with
+    | 0 -> total
+    | _ -> count b (cells.load b (link (head - 1))) (total + 1)
+
+let inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v last head offset -> match v with
+    | _ when v = last -> 1
+    | _ -> (
+      let _ := match homes.type b v with
+        | 0 -> (
+          let seed := value_facts.bits b v;
+          let (r, step) := bit_facts.progression seed;
+          let (a, z) := meet b v offset head r step;
+          let _ := value_facts.save b v (a, z);
+          notes.define b v a z
+        )
+        | _ -> (
+          let _ := value_facts.forget b v;
+          notes.define b v 0 bounds.most
+        );
+      inputs b (v + 1) last head (offset + 2)
+    )
+
+// The modulus divides the seed variation, all increments and 2^32.
+// Different steps do not imply a shared trip count or an ordered span.
+let meet : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b v offset head r step -> match head with
+    | 0 -> bit_facts.residue r step 0
+    | _ when step = 1 -> (0, bounds.most)
+    | _ -> (
+      let n := head - 1;
+      let next := cells.load b (flow.ending b n + 6 + offset);
+      match affine.increment b v next with
+        | affine.unknown -> (0, bounds.most)
+        | affine.fixed delta -> (
+          let (k, unit) := bit_facts.progression (bit_facts.residue r step delta);
+          meet b v offset (cells.load b (link n)) k unit
+        )
+    )

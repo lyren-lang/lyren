@@ -187,7 +187,7 @@ cmp "$D/sum.cw" "$D/passed.cw"
 | `pure` | Dominated CSE of pure total calls (incl. across actions and multi-result) | S4, I6 |
 | `ranges` | Unsigned [bounds & bit facts](bounds.md); folds ops, checks, and switches | S7, S12, C4, K1 |
 | `inputs` | Uniform/self-loop block-param elimination (worklist + reverse-round chain collapse); merges [word halves](shorter.md#halves-that-a-block-gets) and [float bits](shorter.md#floats-that-a-block-gets) | C3 |
-| `line` | Identical [switch arms](arms.lyr) → jump, 0/1 comparison arms, [`x<y`/`y<x` → `x≠y`](either.lyr), single-pred block merge, empty jump-block elision | C1 |
+| `line` | Identical [switch arms](arms.lyr) → jump, 0/1 comparison arms, [`x<y`/`y<x` → `x≠y`](either.lyr), [tag and payload](#testing-a-packed-word), single-pred block merge, empty jump-block elision | C1 |
 | `thread` | Jump threading across blocks decided by edge literals ([thread.md](thread.md)) | C5 |
 | `charges`, `frames`, `once` | Combine `spend`/`enter`/`leave` (≤ 2,147,483,647) per [charge rules](../.x/spec/semantics.md#charges); [defer/cancel room](frames.md); [hoist loop-invariant test](frames.md#a-question-asked-once) | K5, [L7](../optimizations/loops.md) |
 | `loads`, `checks`, `gather` | [Forward/kill stores/loads](checks.md#what-a-load-knows) (`ld16`/`ld64` stay); [elide/merge checks & dead loads](checks.md#one-check-for-two); [merge byte/half loads/stores](checks.md#bytes-that-make-a-word) | [M6](../optimizations/memory.md), K1 |
@@ -209,7 +209,7 @@ ranges halt answers unread inputs inline share thread line absorb uncalled fold 
 uncalled loads given unread wholes fold share ranges dead line absorb uncalled thread line loads checks gather dead
 line absorb move uncalled inline move uncalled jumps move uncalled jumps move uncalled fuse inputs share ranges dead thread
 loads fold share dead absorb uncalled thread line frames fold given wholes once loads inputs fold share ranges line
-checks gather checks dead inputs fold dead hoist ahead seek assured dead share hoist line charges dead uncalled
+checks gather checks dead inputs fold dead nest hoist ahead seek assured dead share hoist line charges dead uncalled
 ```
 
 Exit `1` errors: `D...`/`P...`/`G...`, `malformed request` (bad mode/prefix, `write`/`report` after [`memo`](memo.md), `core` with `memo`/`crew`; [`wide`](groups.md#a-wide-request) may precede any mode), `unknown pass`, `unsupported size`. `optimize` requests 15 MiB (more via `wide`), supports incremental [memo logs](memo.md) and parallel [crew](crew.md).
@@ -228,6 +228,7 @@ Max request price is `72,000,000` (32× with [`wide`](groups.md#a-wide-request))
 | --- | --- | --- |
 | `inline` | Inlines single-block non-calling `return` leaves (≤ 32 instrs, or ≤ 128 literals/charges, plus pure derived words if no inputs) using pre-pass bodies | [I1](../optimizations/program.md) |
 | `given` | Drops unused or constant-across-all-callers params of unreferenced non-exports (chains/rings up to 32,768 module params; also propagates single-export `main` arena-start store→load); re-verifies whole module (`given refused`) | [I3](../optimizations/program.md) |
+| `nest` | Copies a small leaf loop into a loop after [scoring the simplified arguments](embed.md#leaf-loops) | [I1](../optimizations/program.md) |
 | `embed`, `spare`, `absorb` | Inlines acyclic multi-block callees (≤ 20 blocks) using pre-pass bodies ([limits](embed.md); `spare` for [short modules](embed.md#a-module-that-stays-short), `absorb` for [small modules](embed.md#small-modules); `all` runs [4×](../../.x/bench/optimizer.md#a-row-with-two-ends--2026-12-26)) | [I1](../optimizations/program.md) |
 | `move`, `bring` | Inlines sole call/[tail call](tails.md) or trivial return-only tail calls; `bring` keeps [loop functions](webassembly.md#a-loop-that-stays-a-function) separate | [C9](../optimizations/values.md) |
 | `jumps`, `loop` | `jumps`: [polynomial countdown](reduction.md#polynomial-sums) closed form & self tail calls → jumps; `loop`: profitable [Wasm loops](tails.md#loops) | [C9](../optimizations/values.md) |
@@ -242,3 +243,16 @@ Report counts: calls (`inline`/`embed`/`spare`/`absorb`/`move`/`bring`/`jumps`/`
 ## Files
 
 See [files.md](files.md) for module layout and targets, and [graph test suites](../../tests/compiler/coda/graph/README.md) for full coverage.
+
+### Testing a packed word
+
+In [line](line.lyr), a case for `x & (2^s - 1) == t` followed by a
+case for `x >>u s == h` selects the i32 word `h * 2^s + t`. Match the
+masked shift distance and check both fields fit before composing the
+literal. Only a one-bit tag has a unique complement on its default arm.
+
+The payload block needs one predecessor, no inputs and only literals
+and the shift before its switch. Both misses must agree, including
+arguments and charges. Then the first switch becomes a jump and the
+second one tests the full word. Keep any uses of the fields, as in
+[`pair`](../../tests/compiler/coda/graph/modules/tagged_parts.coda).

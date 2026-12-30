@@ -165,6 +165,14 @@ results keep output and units; (2) [sweep.lyr](sweep.lyr) ([sweep.txt](sweep.txt
 negative last line) checks all 8-bit `x` ± 8 values on literal vs input ops for both
 types; (3) every generated module runs before and after.
 
+The last group in [remaining.txt](remaining.txt) pairs exact rewrites
+with edits that invalidate their proofs. [rewrites.txt](rewrites.txt)
+runs [tagged words](modules/tagged_parts.coda), [multiple latches](modules/several_steps.coda),
+[split addresses](modules/split_index.coda), [leaf loops](modules/nested_calls.coda),
+[shifted call grants](modules/shifted_calls.coda) and [load scheduling](modules/branch_load.coda).
+[machine/wrong.txt](../machine/wrong.txt) breaks renumbering and branch
+polarity independently.
+
 ### Bounds, masks, switches, lanes, shelf, and work budgets
 
 - **Interval & bit-fact exhaustive tests**: [bounds.lyr](bounds.lyr) checks

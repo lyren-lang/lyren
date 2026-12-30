@@ -165,3 +165,29 @@ Two such steps were worse until 2026-12-27. `inline` could not stop, so a limit 
 left it out and `lsp_check` took 10 % more instructions. And the calls of a function went
 all together or not at all. Once those of `main` in `lsp_settle` brought more than 96
 blocks, it no longer knew where its tables are, and neither did anything behind it.
+
+## Leaf loops
+
+[`nest`](nest.lyr) runs after the final `ranges`, `gather` and cleanup
+in the usual sequence. It uses the graph at that point. The small
+sequence skips this pass. A candidate has a backward edge, at least one
+return and no calls, including tail calls. Never splice a jump to the
+entry into a caller. The existing [graft](graft.lyr) maps each edge and
+sends returns to the continuation. Keep all effects and frame charges.
+
+The cost is the number of blocks plus nonliteral instructions before
+their endings. Require 2–10 blocks, at most 48 values, 384 work units
+and cost at most 24. Only consider a regular call inside a loop with at
+most five arguments and 48 spare value slots under the [pressure
+bound](pressure.lyr). Require the cost to be strictly below the loop
+call weight `6 + 3 * arguments`. Add six to the threshold once if any
+argument is an i32 literal, a byte or halfword load, or such a load
+under a mask. This models specialization or a short decoder exposed by
+earlier passes. In [nested_calls](../../tests/compiler/coda/graph/modules/nested_calls.coda)
+the cost of 9 breaks even on a plain word. The halfword makes it pay
+inside `hot`. The call in `cold` stays.
+
+Charge the full work at every site. Limit growth to half the incoming
+work, the available space and the request budget. Apply the existing
+block budget as well. Both counting and writing consult
+[guest_marks.regular](guest_marks.lyr) with the same call site.
