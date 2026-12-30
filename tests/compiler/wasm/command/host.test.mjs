@@ -82,8 +82,9 @@ function run(name, functions = {}, onWrite = () => {}) {
   return { out: wrote[1], error: wrote[2], status, trapped, pages: memory.buffer.byteLength / 65536 }
 }
 
-// A host that opened no folder.
+// A host that opened no folder. No program with it gets to a wait for the time.
 const folders = {
+  clock_time_get() { assert.fail('asked for the time') },
   fd_prestat_get: () => 8,
   fd_prestat_dir_name: () => 8,
   path_filestat_get: () => 44,
