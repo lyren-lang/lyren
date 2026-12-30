@@ -66,7 +66,12 @@ dispatch loop. The backend needs no external code generator.
   that memory. Its size fits one MOVZ or CMP immediate up to 15 MiB. For a larger one, a power of two that only the process linker takes, TST with the bits above it stands in the place of the CMP. Arithmetic wraps at 32 bits. Division, remainder and
   less-than use unsigned operands.
 * A Zero reached only by fallthrough with its operand in a cached
-  register uses CBNZ on that register. It removes the slot before
+  register normally uses CBNZ. After Eq, subtract the two words and
+  use CBZ to skip the branch on equality. For a cached register and
+  a literal zero on the right, test the register itself. Two folded
+  constants keep their boolean and the checked pop. A Zero with any
+  other predecessor also needs the ordinary Eq result.
+  Zero removes the register slot before
   flushing the rest and still pays its own fuel charge. The preceding
   segment checked the slot. A marked target, constant or empty cache
   keeps the checked pop from memory.
@@ -238,6 +243,8 @@ path and echo just the first. Empty input traps when Store receives EOF.
 | b | A zero byte jumps to an empty Zero and traps. A nonzero byte exits 0 |
 | c | Read A and write GFEDC, two zero bytes and BA across three flushes |
 | d | Read A and write five ones for unsigned Lt and wrapping Add and Sub at −4095 and −4096 |
+| e | Write Z for zero, A for A and B otherwise, testing two unmarked branches |
+| f | Check folded comparisons and a shared Zero. A zero byte or xA gives A, xB gives B |
 | Any other byte | Reject a header with no instructions |
 
 For S through W, the backend itself must fail and the output must be empty.
