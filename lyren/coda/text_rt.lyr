@@ -3,12 +3,14 @@
 // there are, as a `str` has them.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(alloc, bytes, get)
 
 // Behind the parts of joined_texts.lyr.
 let rt_text_end := 44
 
 let rt_text_cut := 52
+
+let rt_text_split := 53
 
 // `str.slice from to s`. The result has a word for its tag, two for the part and one for
 // the offset that breaks a rule of chapter 14.
@@ -69,6 +71,168 @@ let text_outcome : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u3
     (vs, 4)
   )
 
+// A text pattern with holes. `gap` is the literal between two of them and `mode` says where
+// it has to stand: at the start (1), at the end (2) or at its first place (3). The result
+// is an option of the pieces in front of it and behind it: a tag and two words for each.
+let lower_text_split : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f gap mode at -> (
+    let text := match gap with
+      | 0 -> 0
+      | _ -> next_sibling b gap;
+    match true with
+      | _ when text = 0                           -> (unsupported e missing_expression at, 0)
+      | _ when 0 < next_sibling b text            -> (unsupported e missing_expression at, 0)
+      | _ when opposite (node_kind b gap = tree_text) ->
+        (unsupported e missing_expression at, 0)
+      | _ when 0 < first_child b gap              -> (unsupported e missing_expression at, 0)
+      | _ -> (
+        let part  := lower_text_parts b e f gap  at;
+        let whole := lower_text_parts b e f text at;
+        let table := match mode = 3 with
+          | true  -> text_split_table b e f gap at
+          | false -> emit_const32 e f 0 at;
+        text_give_split e f whole part table mode at
+      )
+  )
+
+// For each prefix of the literal the length of its longest border, so that a search
+// reads each byte of the text once.
+let text_split_table : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f gap at -> (
+    let start := node_start b gap;
+    let stop  := node_end   b gap;
+    let out   := alloc (stop - start + 16);
+    let len   := coda_decode_frag b e out start stop start stop at;
+    match elaborate_failed e with
+      | true  -> 0
+      | false -> (
+        let table := alloc (4 * len + 4);
+        let _     := store_word table 0 0;
+        let _     := text_borders out table 1 0 len;
+        let addr  := data_intern_bytes e f table 0 (4 * len) at;
+        emit_const32 e f addr at
+      )
+  )
+
+// Byte i of the literal lies at out[8 + i], and k bytes are the border in front of it.
+let text_borders : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | out table i k len -> match i < len with
+    | false -> 0
+    | true  -> (
+      let same := get (out, 8 + i) = get (out, 8 + k);
+      match true with
+        | _ when same -> (
+          let _ := store_word table (4 * i) (k + 1);
+          text_borders out table (i + 1) (k + 1) len
+        )
+        | _ when 0 < k -> text_borders out table i (load_word table (4 * k - 4)) len
+        | _ -> (
+          let _ := store_word table (4 * i) 0;
+          text_borders out table (i + 1) 0 len
+        )
+    )
+
+let text_give_split :
+  bytes -> bytes -> (u32, u32) -> (u32, u32) -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f whole part table mode at -> match ir_goes_on e f with
+    | false -> (0, 0)
+    | true  -> (
+      let (start, count) := whole;
+      let (gap, n)       := part;
+      let skip := match mode = 2 with
+        | true  -> emit_binary e f op_sub count n at
+        | false -> emit_const32 e f 0 at;
+      let vl    := ir_vlist_push e f start at;
+      let _     := ir_vlist_push e f count at;
+      let _     := ir_vlist_push e f gap   at;
+      let _     := ir_vlist_push e f n     at;
+      let _     := ir_vlist_push e f table at;
+      let _     := ir_vlist_push e f skip  at;
+      let place := emit_rt_call_n e f rt_text_split vl 6 1 at;
+      let past  := emit_binary e f op_add count (emit_const32 e f 1 at) at;
+      let found := emit_binary e f op_lt_u place past at;
+      let taken := emit_binary e f op_add place n at;
+      let right := emit_binary e f op_add start taken at;
+      let rest  := emit_binary e f op_sub count taken at;
+      let vs    := ir_vlist_push e f found at;
+      let _     := ir_vlist_push e f start at;
+      let _     := ir_vlist_push e f place at;
+      let _     := ir_vlist_push e f right at;
+      let _     := ir_vlist_push e f rest  at;
+      (vs, 5)
+    )
+
+// rt_text_split(start, count, gap, n, table, skip) -> i32: where the n bytes at `gap`
+// first stand at or behind offset `skip`, or count + 1. Without a table they have to stand
+// there. A `skip` past the end, as of a suffix longer than the text, finds nothing.
+let text_emit_split : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let start := ir_begin_words e f 6 1;
+    let count := start + 1;
+    let gap   := start + 2;
+    let n     := start + 3;
+    let table := start + 4;
+    let skip  := start + 5;
+    let loop  := ir_new_i32_block e f 2;
+    let found := ir_new_block e f 0 0 0;
+    let more  := ir_new_block e f 0 0 0;
+    let read  := ir_new_block e f 0 0 0;
+    let same  := ir_new_block e f 0 0 0;
+    let other := ir_new_block e f 0 0 0;
+    let back  := ir_new_block e f 0 0 0;
+    let step  := ir_new_block e f 0 0 0;
+    let look  := ir_new_block e f 0 0 0;
+    let lost  := ir_new_block e f 0 0 0;
+    let none  := emit_const32 e f 0 0;
+    let first := ir_vlist_push e f skip 0;
+    let _     := ir_vlist_push e f none 0;
+    let _     := ir_end_jump f loop first 2;
+    let _     := ir_enter_block f loop;
+    let i     := ir_blk_args_vstart f loop;
+    let k     := i + 1;
+    let _     := host_when e f (emit_binary e f op_eq k n 0) found more;
+    let _     := ir_enter_block f found;
+    let _     := host_return e f (emit_binary e f op_sub i n 0);
+    let _     := ir_enter_block f more;
+    let _     := host_when e f (emit_binary e f op_lt_u i count 0) read lost;
+    let _     := ir_enter_block f read;
+    let c     := emit_load8 e f (emit_binary e f op_add start i 0) 0;
+    let p     := emit_load8 e f (emit_binary e f op_add gap   k 0) 0;
+    let _     := host_when e f (emit_binary e f op_eq c p 0) same other;
+    let _     := ir_enter_block f same;
+    let _     := split_again e f loop (split_next e f i) (split_next e f k);
+    let _     := ir_enter_block f other;
+    let _     := host_when e f table look lost;
+    let _     := ir_enter_block f look;
+    let _     := host_when e f k back step;
+    let _     := text_split_back e f loop back i k table;
+    let _     := ir_enter_block f step;
+    let _     := split_again e f loop (split_next e f i) k;
+    let _     := ir_enter_block f lost;
+    let _     := host_return e f (split_next e f count);
+    host_print b e o f rt_text_split
+  )
+
+// A mismatch behind k equal bytes keeps the longest border of them.
+let text_split_back : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f loop back i k table -> (
+    let _     := ir_enter_block f back;
+    let less  := emit_binary e f op_sub k (emit_const32 e f 1 0) 0;
+    let entry := emit_binary e f op_add table
+      (emit_binary e f op_mul less (emit_const32 e f 4 0) 0) 0;
+    split_again e f loop i (emit_load32 e f entry 0)
+  )
+
+let split_next : bytes -> bytes -> u32 -> u32 :=
+  | e f value -> emit_binary e f op_add value (emit_const32 e f 1 0) 0
+
+let split_again : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f loop i k -> (
+    let both := ir_vlist_push e f i 0;
+    let _    := ir_vlist_push e f k 0;
+    ir_end_jump f loop both 2
+  )
+
 // `str.from_utf8 bytes`, whose error is the offset where they stop being UTF-8.
 let lower_text_check : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | b e f arg at -> match true with
@@ -99,6 +263,9 @@ let text_call_end : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 
 let text_emit_parts : bytes -> bytes -> bytes -> bytes -> u32 :=
   | b e o f -> (
+    let _ := match host_is_needed o rt_text_split with
+      | true  -> text_emit_split b e o f
+      | false -> 0;
     let _ := match host_is_needed o rt_text_cut with
       | true  -> text_emit_cut b e o f
       | false -> 0;

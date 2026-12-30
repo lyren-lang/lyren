@@ -45,6 +45,15 @@ records without one, and `data_intern_bytes` puts as few of them there as it can
   add up to eight bytes to the end, although they stand somewhere else already.
 - The memory of a program starts with zeros, so those at the end are not in the file.
 
+## Text patterns
+
+A [pattern with holes](../.x/spec/14-data.md#text-patterns) reaches the filter as a chain
+of splits, one for each literal between two holes. [text_rt.lyr](text_rt.lyr) lowers each
+to a call that answers where the literal stands: at the start, at the end, or at its first
+place. A first place is searched for with the border table of the literal, which lies in
+the start data, so no byte of the subject is read twice. The pieces are two words each and
+copy nothing.
+
 ## Texts that a program joins
 
 In Program mode a text with holes comes from the request heap, as a box does, see
