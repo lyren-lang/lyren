@@ -381,8 +381,14 @@ or `unit` (also written `()`). The extent is part of the type. A fixed owner sup
 `try_push`, `pop`, `view` and `spare`, and the
 [members](../.x/tests/operations/storage/members.lyr) `vec.len`, `vec.capacity`,
 `vec.view`, `vec.pop`, `vec.truncate` and `vec.turn`. Only a growable vec supports
-`push`, `append`, `pour` and `reserve`. These calls take a named owner whose
+`push`, `append` and `reserve`. These calls take a named owner whose
 elements can copy without keeping a loan or another owner.
+
+`vec.pour n ys xs` [takes elements](../.x/tests/operations/storage/pours.lyr) out of a
+fixed `ys` into a growable `xs`, which gets its element type from `ys` if nothing else
+tells it. A fixed `xs` is a type error, also where the elements would fit. The pour
+leaves the slots with `ys`, and it may shorten `ys`, so a guard from before proves
+no index of either vec.
 
 `xs[i]` reads, writes and lends an [element](../.x/tests/operations/storage/elements.lyr)
 of a fixed owner by the rules of a growable one. A guard on `vec.len xs` proves the
@@ -415,9 +421,11 @@ place under [chapter 21](../.x/spec/21-resources.md).
 
 Each possible insertion or private write spends one slot, even if its
 result is ignored. A `pop`, `view` or `reserve`, an element and the members other than
-`vec.push`, `vec.append` and `vec.pour` spend none. An input in front of the owner
-runs first, so one that finishes the guard or uses the owner loses the bound. The input
-of a pipeline runs before a [`put` in its stage](../../tests/soundness/numbers/room_behind_pipe.lyr).
+`vec.push`, `vec.append` and `vec.pour` spend none. A pour spends those of the vec that
+takes the elements. The other one keeps its bound but gains no slot, since the provider
+may refuse, see [poured batches](../../tests/next/vecs/storage/pours.lyr). An input in
+front of the owner runs first, so one that finishes the guard or uses the owner loses
+the bound. The input of a pipeline runs before a [`put` in its stage](../../tests/soundness/numbers/room_behind_pipe.lyr).
 The guard starts with the owner's bound. Only `finish`
 transfers the remaining bound back. An unfinished guard leaves the owner
 unchanged. See [both exits](../../tests/next/vecs/storage/remaining.lyr).
@@ -446,9 +454,8 @@ is unsupported. No
 chapter lists the alternatives of `alloc_error` or says whether it copies, so
 nothing but a name or `_` matches one, and a second use of it is unsupported.
 
-Elements that own something are unsupported on a fixed owner. A `vec.pour` out of one is
-a type error, although chapter 43 allows it. After a `try_push` or a tail a guard from
-before proves no index and no range any more, on either owner. An owner that a larger
+Elements that own something are unsupported on a fixed owner. After a `try_push` or a
+tail a guard from before proves no index and no range any more, on either owner. An owner that a larger
 expression names, as `vec.len xs + 1` or the bound in `xs[0..vec.len xs]`, keeps no
 free slot for a later `put`.
 

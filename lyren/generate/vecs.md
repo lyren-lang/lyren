@@ -299,6 +299,8 @@ also on a [failed write](../../tests/next/vecs/storage/rollback.lyr).
 The non-growing insertions check room before using the stores of a push.
 Their elements must copy and fit the buffer without a separate block, so a
 [truncate](../../tests/next/vecs/storage/members.lyr) of a fixed owner ends none.
+A [pour](../.x/tests/evaluation/units/vec_turns.lyr) out of one copies the elements but
+not this word, so the vec that takes them still gives its buffer back.
 
 `reserve` uses the growth transaction of `vec.append` with a known element
 size. It checks the [slot and byte limits](../../tests/next/vecs/storage/limits.lyr)

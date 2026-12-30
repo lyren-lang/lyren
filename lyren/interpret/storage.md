@@ -132,7 +132,8 @@ A box is a level of a value, and a value has at most 16, as
 - **Moving.** `vec.turn from middle to xs` and `vec.pour n ys xs`, in
   [vec_turns.lyr](vec_turns.lyr), run their numbers first. A turn reverses both
   parts and then all of it, a step for each trade. A pour asks for the slots of all
-  elements at once and moves them one after another. Neither drops anything.
+  elements at once and moves them one after another. Neither drops anything. `ys` may
+  be [fixed](../../tests/next/vecs/storage/pours.lyr) and keeps its slots.
 - **Views.** `vec.view xs` and `xs[a..b]` are slices of the elements where they lie.
   They copy and drop nothing, and a range that nothing proves raises `bounds` first.
 - **Access.** `xs[i]` compares the index with the length and raises the failure
