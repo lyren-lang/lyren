@@ -3,7 +3,7 @@ let env.core.(
   arith.(div, rem),
   array.(slice),
   bool.(bool, decide_bool, false, true),
-  effect.(state),
+  effect.(diverge, state),
   mem.(mut, ref),
   num.(u8, u32),
 )
@@ -314,3 +314,111 @@ let until_break : u32 -> ref (slice u8) -> u32 -> u32 :=
       | _               -> until_break (left - 1) b end
   )
   | _ _ end -> end
+
+// Walk back only as far as the left edge of a terminal excerpt. Include
+// joining marks there and leave a wide character out if only one cell fits.
+let {pub} window : ref (slice u8) -> u32 -> u32 -> u32 -> (u32, u32) / diverge :=
+  | b start i n when start < i ∧ i ≤ slice.len b -> (
+    match b[i - 1] with
+      | byte when byte < 128 -> (
+        match n with
+          | 72 -> (i, n)
+          | _  -> window b start (i - 1) (n + 1)
+      )
+      | _ -> (
+        let lead := previous b start i (i - 1);
+        let from := match behind b lead with
+          | end when end < i -> i - 1
+          | _                -> lead;
+        let next := behind b from;
+        // A point inside a scalar has the column of its leading byte.
+        let wide := match i < next with
+          | true  -> 0
+          | false -> width (visible (character b from next));
+        match n + wide with
+          | more when 72   < more -> (i, n)
+          | more when from < i    -> window b start from more
+          | _                     -> (i, n)
+      )
+  )
+  | _ _ i n -> (i, n)
+
+// A stray continuation byte can follow a complete scalar. Search no
+// farther than the preceding four bytes for a possible lead.
+let previous : ref (slice u8) -> u32 -> u32 -> u32 -> u32 :=
+  | b start point i when start < i ∧ point - i < 4 ∧ i < slice.len b -> (
+    match u32 b[i] - 128 with
+      | tail when tail < 64 -> previous b start point (i - 1)
+      | _                   -> i
+  )
+  | _ _ _ i -> i
+
+// Decode once for both drawing and measuring. The writer copies the
+// original bytes for a non-ASCII scalar and writes a replacement directly.
+let {pub} glyph : ref (slice u8) -> u32 -> (u32, u32, u32) :=
+  | b i when i < slice.len b -> (
+    match u32 b[i] with
+      | c when c < 128 -> (i + 1, visible c, 1)
+      | _ -> (
+        let next := behind b i;
+        let x    := visible (character b i next);
+        (next, x, width x)
+      )
+  )
+  | _ i -> (i, 63, 1)
+
+// A single non-ASCII byte outside a valid sequence stands for DEL.
+let character : ref (slice u8) -> u32 -> u32 -> u32 :=
+  | b i next when i < slice.len b -> (
+    let lead := u32 b[i];
+    match next - i with
+      | 1 when lead < 128 -> lead
+      | 1                 -> 127
+      | 2                 -> joined b (i + 1) next (lead - 192)
+      | 3                 -> joined b (i + 1) next (lead - 224)
+      | _                 -> joined b (i + 1) next (lead - 240)
+  )
+  | _ _ _ -> 127
+
+let joined : ref (slice u8) -> u32 -> u32 -> u32 -> u32 :=
+  | b i next x when i < next ∧ i < slice.len b ->
+    joined b (i + 1) next (x * 64 + u32 b[i] - 128)
+  | _ _ _ x -> x
+
+// A terminal must not get a control character or a mark that turns the order
+// of the line around. A blank or a question mark stands for them.
+let visible : u32 -> u32 :=
+  | x -> match x with
+    | _ when x < 32        -> 32
+    | _ when x - 127 < 33  -> 63 // to 9F
+    | 1564                 -> 63 // 61C
+    | _ when x - 8206 < 2  -> 63 // 200E, 200F
+    | _ when x - 8232 < 7  -> 63 // 2028 to 202E
+    | _ when x - 8288 < 16 -> 63 // 2060 to 206F
+    | 65279                -> 63 // FEFF
+    | _ when x - 917504 < 128 -> 63 // E0000 to E007F
+    | _                       -> x
+
+// The ranges of Unicode that hold whole blocks of wide or joining characters.
+let width : u32 -> u32 :=
+  | x -> match x with
+    | _ when x < 768             -> 1
+    | _ when x < 880             -> 0 // 300 to 36F
+    | _ when x - 4352 < 96       -> 2 // 1100 to 115F
+    | _ when x - 8203 < 3        -> 0 // 200B to 200D
+    | _ when x - 8400 < 33       -> 0 // 20D0 to 20F0
+    | _ when x - 11904 < 447     -> 2 // 2E80 to 303E
+    | _ when x - 12441 < 2       -> 0 // 3099, 309A
+    | _ when x - 12353 < 7551    -> 2 // 3041 to 4DBF
+    | _ when x - 19968 < 22215   -> 2 // 4E00 to A4C6
+    | _ when x - 44032 < 11172   -> 2 // AC00 to D7A3
+    | _ when x - 63744 < 512     -> 2 // F900 to FAFF
+    | _ when x - 65024 < 16      -> 0 // FE00 to FE0F
+    | _ when x - 65072 < 60      -> 2 // FE30 to FE6B
+    | _ when x - 65281 < 96      -> 2 // FF01 to FF60
+    | _ when x - 65504 < 7       -> 2 // FFE0 to FFE6
+    | _ when x - 127744 < 848    -> 2 // 1F300 to 1F64F
+    | _ when x - 128640 < 128    -> 2 // 1F680 to 1F6FF
+    | _ when x - 129280 < 512    -> 2 // 1F900 to 1FAFF
+    | _ when x - 131072 < 131070 -> 2 // 20000 to 3FFFD
+    | _                          -> 1

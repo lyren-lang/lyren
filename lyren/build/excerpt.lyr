@@ -3,12 +3,11 @@
 // A terminal gives most characters one cell. A letter of East Asia and an
 // emoji take two, and a mark that joins the letter before it takes none. The
 // caret stands below its character when both lines count the same cells.
-let env.core.bool.(true)
 let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(bytes, get)
 let env.deps.editor.common.(emit)
-let env.package.positions.(behind)
+let env.package.positions.(glyph, window)
 
 // Show the line from start to end. A long one begins 72 cells before the
 // point, and at most 144 cells are shown.
@@ -22,62 +21,23 @@ let {pub} excerpt : bytes -> u32 -> u32 -> u32 -> u32 :=
     write 94
   )
 
-// Walk back only as far as the left edge. Include joining marks at the
-// edge and leave a wide character out when just one cell would fit.
-let window : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b start i n -> match i with
-    | _ when i = start -> (i, n)
-    | _ when get (b, i - 1) < 128 -> match n with
-      | 72 -> (i, n)
-      | _  -> window b start (i - 1) (n + 1)
-    | _ -> (
-      let lead := previous b start i (i - 1);
-      let from := match behind b lead with
-        | end when end < i -> i - 1
-        | _                -> lead;
-      let next := behind b from;
-      // A point inside a scalar has the column of its leading byte.
-      let wide := match next with
-        | _ when i < next -> 0
-        | _               -> cells_of b from next;
-      match n + wide with
-        | more when 72 < more -> (i, n)
-        | more                -> window b start from more
-    )
-
-// Look for a lead within four bytes. If its scalar does not reach the
-// point, the last byte stands alone, just as in the forward scan.
-let previous : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b start point i -> match true with
-    | _ when i = start             -> i
-    | _ when point - i = 4         -> i
-    | _ when get (b, i) - 128 < 64 -> previous b start point (i - 1)
-    | _                            -> i
-
-let cells_of : bytes -> u32 -> u32 -> u32 :=
-  | b i next -> character b i next |> visible |> width
-
 let draw : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b i end room -> match i with
     | _ when i < end -> (
-      let next := behind b i;
-      let wide := cells_of b i next;
+      let (next, x, wide) := glyph b i;
       match wide with
         | _ when room < wide -> 0
         | _ -> (
-          let _ := show_character b i next;
+          let _ := show_character b i next x;
           draw b next end (room - wide)
         )
     )
     | _              -> 0
 
-let show_character : bytes -> u32 -> u32 -> u32 :=
-  | b i next -> (
-    let x := character b i next |> visible;
-    match x with
-      | _ when x < 127 -> write x
-      | _              -> copy b i next
-  )
+let show_character : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i next x -> match x with
+    | _ when x < 127 -> write x
+    | _              -> copy b i next
 
 let copy : bytes -> u32 -> u32 -> u32 :=
   | b i end -> match i with
@@ -93,58 +53,3 @@ let blanks : u32 -> u32 :=
     let _ := write 32;
     blanks (n - 1)
   )
-
-// The code of the character between two indices. A stray byte gives DEL.
-let character : bytes -> u32 -> u32 -> u32 :=
-  | b i next -> (
-    let lead := get (b, i);
-    match next - i with
-      | 1 when lead < 128 -> lead
-      | 1                 -> 127
-      | 2                 -> joined b (i + 1) next (lead - 192)
-      | 3                 -> joined b (i + 1) next (lead - 224)
-      | _                 -> joined b (i + 1) next (lead - 240)
-  )
-
-let joined : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b i next x -> match i with
-    | _ when i = next -> x
-    | _               -> joined b (i + 1) next (x * 64 + get (b, i) - 128)
-
-// A terminal must not get a control character or a mark that turns the order
-// of the line around. A blank or a question mark stands for them.
-let visible : u32 -> u32 :=
-  | x -> match x with
-    | _ when x < 32        -> 32
-    | _ when x - 127 < 33  -> 63 // to 9F
-    | 1564                 -> 63 // 61C
-    | _ when x - 8206 < 2  -> 63 // 200E, 200F
-    | _ when x - 8232 < 7  -> 63 // 2028 to 202E
-    | _ when x - 8288 < 16 -> 63 // 2060 to 206F
-    | 65279                -> 63 // FEFF
-    | _ when x - 917504 < 128 -> 63 // E0000 to E007F
-    | _                       -> x
-
-// The ranges of Unicode that hold whole blocks of wide or joining characters.
-let width : u32 -> u32 :=
-  | x -> match x with
-    | _ when x < 768             -> 1
-    | _ when x < 880             -> 0 // 300 to 36F
-    | _ when x - 4352 < 96       -> 2 // 1100 to 115F
-    | _ when x - 8203 < 3        -> 0 // 200B to 200D
-    | _ when x - 8400 < 33       -> 0 // 20D0 to 20F0
-    | _ when x - 11904 < 447     -> 2 // 2E80 to 303E
-    | _ when x - 12441 < 2       -> 0 // 3099, 309A
-    | _ when x - 12353 < 7551    -> 2 // 3041 to 4DBF
-    | _ when x - 19968 < 22215   -> 2 // 4E00 to A4C6
-    | _ when x - 44032 < 11172   -> 2 // AC00 to D7A3
-    | _ when x - 63744 < 512     -> 2 // F900 to FAFF
-    | _ when x - 65024 < 16      -> 0 // FE00 to FE0F
-    | _ when x - 65072 < 60      -> 2 // FE30 to FE6B
-    | _ when x - 65281 < 96      -> 2 // FF01 to FF60
-    | _ when x - 65504 < 7       -> 2 // FFE0 to FFE6
-    | _ when x - 127744 < 848    -> 2 // 1F300 to 1F64F
-    | _ when x - 128640 < 128    -> 2 // 1F680 to 1F6FF
-    | _ when x - 129280 < 512    -> 2 // 1F900 to 1FAFF
-    | _ when x - 131072 < 131070 -> 2 // 20000 to 3FFFD
-    | _                          -> 1

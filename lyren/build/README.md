@@ -318,8 +318,8 @@ profiles, B0, and Wasm offline on Linux (Darwin assertions remain untested there
 ## CLI diagnostics and workspace suites
 
 Use `lyr help CMD` / `lyr CMD --help`. Diagnostics show path, 1-based line/char-column,
-code, <= `144`-cell excerpt (non-UTF-8/control/bidi shown as `?`), caret, and hint; `--ai`
-emits one JSON object per diagnostic on stderr (zero-based byte offset; dependent `E37`/`E38`
+code, an excerpt up to `144` cells, caret and hint. Bytes below 32 become spaces.
+Invalid UTF-8 and bidi controls become `?`. The `--ai` option emits one JSON object per diagnostic on stderr (zero-based byte offset; dependent `E37`/`E38`
 include expected/inferred types; lint caps at `200`/file; fuel errors print e.g.
 `fmt: Out of fuel after 5 billion steps`; missing target files append label e.g.
 `Missing source file app/core.lyr of //app:core`). Exit is `1` on failure except for
@@ -330,8 +330,13 @@ and [spelling.lyr](../lsp/spelling.lyr); (3) [messages.lyr](messages.lyr); (4)
 [excerpt.lyr](excerpt.lyr); (5)
 [diagnostic_lines.lyr](diagnostic_lines.lyr) and [diagnostics.lyr](diagnostics.lyr).
 The CLI and Playground both pull in the full-dialect
-[line scanner and index](positions/positions.lyr). The first backward jump
-starts a row index. It grows in 4 KiB blocks only as far as the requested
+[line scanner and index](positions/positions.lyr). The same module finds
+the left edge of an excerpt and decodes each character for its display
+width and replacement. [The S0 writer](excerpt.lyr) emits the resulting
+bytes and caret. [Native tests](../../tests/compiler/native/tooling.lyr)
+cover offsets inside and after a wide character.
+
+The first backward jump starts a row index. It grows in 4 KiB blocks only as far as the requested
 byte offset or line. Byte offsets select a block directly. Lint findings
 search by line number, keeping the original line start even when several
 blocks share it. The index keeps
