@@ -184,6 +184,12 @@ JS
 
 Expect `value ok 70001`. Cancellation/concurrency rules match [Read a stream](#read-a-stream); each reply owns a fresh `ArrayBuffer` (even from `SharedArrayBuffer`) and keeps unread chunk tails. `chunkSize` defaults to `4096` (valid `1..16384`; leave headroom for `vec` growth, else `err 12`). By default `byteChunks` returns short reads immediately; `{ coalesce: true }` waits for `chunkSize` or EOF (keep off for request/response protocols; losing a race retains partial buffers). By default the [instruction budget](poll.md#long-running-loops) spans the whole run; `fuel: 'per-poll'` renews it per suspension ([write.test.mjs](../../../tests/compiler/wasm/poll/write.test.mjs) combines 32,768 × 256-byte inputs into 2,048 × 4096-byte writes).
 
+If you wrap `byteChunks`, the wrapper can change or transfer the bytes it
+receives. Return an attached array for a successful byte reply. When a request
+loses a race, the next read still gets the original bytes. Install the adapter
+directly as `read_chunk` to avoid the extra
+[copy for the wrapper](../../../.x/bench/wasm_async.md#copying-direct-byte-replies).
+
 A final short batch can still lose a race after EOF. The next read in the
 same run gets that batch once, then EOF. When the run ends, the adapter
 forgets the last reply even if your application keeps its `lifetime` signal.

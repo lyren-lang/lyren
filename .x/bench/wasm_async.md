@@ -346,15 +346,20 @@ Supply 8 MiB in one source chunk, then repeat with 256-byte chunks and
 Count the bytes passed to `new Uint8Array(view)` during the run, plus the
 256-byte inputs to `set` when assembling 4,096-byte batches. Exclude views
 over existing buffers, guest memory traffic and outgoing arguments. On
-Node 24 and 26 both drivers copied 16 MiB before and 8 MiB after, for both
-source shapes. Wrapping the import in `options => read(options)` kept the
-16 MiB total. Timings for 1 MiB showed no consistent speedup.
+Node 24 and 26 both drivers copied 16 MiB before and 8 MiB at `19995d56a9`,
+for both source shapes. Timings for 1 MiB showed no consistent speedup.
 
-The reader already copies each new reply into private storage. A pending
-or settled replay can also go to an earlier caller. The host still snapshots
-that reply before handing control back to the guest. The
-[regression](../../tests/compiler/wasm/poll/write.test.mjs) changes the
-earlier caller's byte between queueing and consumption.
+Repeat against `394b99da56` with the direct import and with a wrapper
+`options => read(options)`. The direct input still costs 8 MiB. A wrapper
+with a separate request signal now costs 24 MiB instead of 16 MiB. The
+reader keeps the original bytes for replay, the caller gets a copy it can
+transfer and the host snapshots the result returned by the wrapper.
+The parent JS grew by 382 bytes. Wasm, declarations and child JS matched.
+
+The [regression](../../tests/compiler/wasm/poll/write.test.mjs) transfers
+an earlier caller's buffer after a retry starts. Both pending and completed
+reads must still deliver 42, followed by 17 on the next pull. Check that
+[expired signals](#repeated-deadlines-on-one-read) can still be collected.
 
 ## Log output
 

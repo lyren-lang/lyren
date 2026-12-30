@@ -49,7 +49,52 @@ test('a direct byte read only copies the source once', async t => {
   assert.equal(copies[0], source)
 })
 
-test('a direct read snapshots a reply already promised to a caller', async () => {
+for (const state of ['pending', 'settled']) {
+  test('replaying a ' + state + ' read preserves transferred bytes', async () => {
+    const run = new AbortController()
+    const first = new AbortController()
+    const lifetime = run.signal
+    let source
+    const stream = new ReadableStream({ start(c) { source = c } })
+    const read = host.byteChunks(() => stream, { chunkSize: 1 })
+    const original = read({ signal: first.signal, lifetime })
+    const supply = () => source.enqueue(Uint8Array.of(42, 17))
+    if (state === 'settled') {
+      supply()
+      await original
+    }
+    first.abort()
+    const retry = read({ signal: lifetime, lifetime })
+    if (state === 'pending') supply()
+    const part = await original
+    assert.equal(part[0], 42)
+    part[0] = 7
+    structuredClone(part, { transfer: [part.buffer] })
+    assert.equal((await retry)[0], 42)
+    assert.equal((await read({ signal: lifetime, lifetime }))[0], 17)
+    run.abort()
+    assert.equal(stream.locked, false)
+  })
+}
+
+test('a cancellable byte read keeps its turn beside a run-wide read', async () => {
+  const run = new AbortController()
+  const lifetime = run.signal
+  const open = () => new ReadableStream({
+    start(c) { c.enqueue(Uint8Array.of(42)); c.close() },
+  })
+  const first = host.byteChunks(open)
+  const second = host.byteChunks(open)
+  const order = []
+  await Promise.all([
+    first({ signal: new AbortController().signal, lifetime }).then(() => order.push(1)),
+    second({ signal: lifetime, lifetime }).then(() => order.push(2)),
+  ])
+  run.abort()
+  assert.deepEqual(order, [1, 2])
+})
+
+test('a direct read isolates a reply already promised to a caller', async () => {
   const prelude = program.slice(0, program.indexOf('let main :='))
     .replace('async, future', 'async, future, race')
   const app = await build('sharedReply', prelude + `

@@ -30,9 +30,25 @@ function streamChunks(open, options) {
     }
     return stream(signal)
   }
-  async function next(options) { return request(options).pending }
+  function next(input) {
+    try {
+      const { signal, lifetime } = input
+      const read = request({ signal, lifetime })
+      // A cancelled caller can still write or transfer its reply. A signal
+      // that ends the entire run leaves no opportunity for another pull.
+      if (options.decodeText || signal === lifetime) return streamReply(read)
+      return read.pending.then(copyChunk)
+    } catch (error) {
+      return Promise.reject(error)
+    }
+  }
   directReaders.set(next, request)
   return next
+}
+
+// Keep the reaction independent of the caller and its request signal.
+function copyChunk(value) {
+  return isByteArray(value) ? new Uint8Array(value) : value
 }
 
 // Preserve the public adapter's Promise adoption step for a new reply.
@@ -193,13 +209,11 @@ function chunkReader(open, lifetime, { chunkSize, decodeText, coalesce }, stream
       // Keep one waiter and replace its owner so old signals can be collected.
       if (!replay) return { pending: Promise.resolve({ errno: 16 }) }
       last.signal = signal
-      last.fresh = false
       return last
     }
     // Reserve the position before the opener can call back synchronously.
     // A completed reply can also lose a race and need replay.
-    // Either kind of replay may also deliver the array to a public caller.
-    const request = { signal, fresh: !replay }
+    const request = { signal }
     last = request
     request.pending = read(request, replay)
     return request
