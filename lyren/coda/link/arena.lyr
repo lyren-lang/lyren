@@ -1,0 +1,367 @@
+// Memory layout, byte/word accessors, varint codecs, and diagnostics for coda_link.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+let env.s0.mem.(bytes, get, put, size)
+
+// Input and output byte buffers are allocated separately in main.lyr.
+let lnk_in_limit  := 4718592
+
+let lnk_out_limit := 4194304
+
+// State buffer `st` layout (all offsets in bytes):
+let st_mod_count      := 0
+
+let st_pages          := 4
+
+let st_room           := 8
+
+let st_profiles       := 12
+
+let st_str_count      := 16
+
+let st_str_used       := 20
+
+let st_str_out_count  := 24
+
+let st_type_count     := 28
+
+let st_type_used      := 32
+
+let st_type_fin_used  := 36
+
+let st_type_out_count := 40
+
+let st_type_max_h     := 44
+
+let st_const_count    := 48
+
+let st_const_out_cnt  := 52
+
+let st_imp_count      := 56
+
+let st_imp_used       := 60
+
+let st_fn_count       := 64
+
+let st_seg_count      := 68
+
+let st_mstr_used      := 72
+
+let st_mtype_used     := 76
+
+let st_mconst_used    := 80
+
+let st_mfn_used       := 84
+
+let st_stub_count     := 88
+
+let st_out_used       := 92
+
+let st_sent           := 96
+
+let st_sec_count      := 100
+
+let st_main_fn        := 104
+
+let st_has_main       := 108
+
+// 5 x u32 counts of output constants by kind (i32, i64, f32, f64, v128).
+let st_ckind_base := 112
+
+// 16 x 12-byte section directory rows for TRAILER (144..336).
+let st_sec_base := 144
+
+// Live-function reachability scalars (336..352).
+let st_fn_out_count := 336
+
+let st_q_head       := 340
+
+let st_q_tail       := 344
+
+// Module headers: max 256 x 48 bytes = 12,288 bytes.
+//   +0  in_start   +4  in_end     +8  str_base   +12 str_cnt
+//   +16 type_base  +20 type_cnt   +24 const_base +28 const_cnt
+//   +32 fn_base    +36 imp_cnt    +40 def_cnt    +44 body_off
+let lnk_mod_limit := 256
+
+let st_mod_base   := 384
+
+// Global string pool: max 16,384 strings, 262,144 bytes text.
+// Row (16 B): +0 off, +4 len, +8 used, +12 final_idx
+let lnk_str_limit := 16384
+
+let lnk_str_room  := 262144
+
+let st_str_rows   := st_mod_base + lnk_mod_limit * 48
+
+let st_str_hash   := st_str_rows + lnk_str_limit * 16
+
+let st_str_order  := st_str_hash + 32768 * 4
+
+let st_str_bytes  := st_str_order + lnk_str_limit * 4
+
+// Global type pool: max 4,096 types, 65,536 B raw + 65,536 B final encoded.
+// Row (24 B): +0 raw_off, +4 raw_len, +8 height, +12 used, +16 final_idx, +20 fin_off
+// (fin_len stored at st_type_flen + 4 * k)
+let lnk_type_limit := 4096
+
+let lnk_type_room  := 65536
+
+let st_type_rows   := st_str_bytes + lnk_str_room
+
+let st_type_flen   := st_type_rows + lnk_type_limit * 24
+
+let st_type_hash   := st_type_flen + lnk_type_limit * 4
+
+let st_type_order  := st_type_hash + 8192 * 4
+
+let st_type_raw    := st_type_order + lnk_type_limit * 4
+
+let st_type_fin    := st_type_raw + lnk_type_room
+
+// Global constant pool: max 32,768 constants.
+// Row (28 B): +0 kind, +4 w0, +8 w1, +12 w2, +16 w3, +20 used, +24 final_idx
+let lnk_const_limit := 32768
+
+let st_const_rows   := st_type_fin + lnk_type_room
+
+let st_const_hash   := st_const_rows + lnk_const_limit * 28
+
+let st_const_order  := st_const_hash + 65536 * 4
+
+// Global host imports: max 256 imports, 16,384 B tail bytes.
+// Row (32 B): +0 name_gstr, +4 origin_kind, +8 s1_gstr, +12 s2_gstr,
+//             +16 raw_val, +20 tail_off, +24 tail_len, +28 pad
+let lnk_imp_limit := 256
+
+let lnk_imp_room  := 16384
+
+let st_imp_rows   := st_const_order + lnk_const_limit * 4
+
+let st_imp_bytes  := st_imp_rows + lnk_imp_limit * 32
+
+// Global defined functions: max 8,192 functions.
+// Row (48 B): +0 name_gstr, +4 gtype, +8 needs_gstr (0=none, else 1+gstr),
+//             +12 mod_idx, +16 body_start, +20 body_end,
+//             +24 out_start, +28 out_len, +32 flags, +36 blocks, +40 values, +44 insts
+let lnk_fn_limit := 8192
+
+let st_fn_rows   := st_imp_bytes + lnk_imp_room
+
+let st_fn_hash   := st_fn_rows + lnk_fn_limit * 48
+
+// Unresolved e__* stubs recorded during Pass 1: max 16,384 x 16 B.
+// Row (16 B): +0 mod_idx, +4 local_fn_idx, +8 target_gstr, +12 gtype
+let lnk_stub_limit := 16384
+
+let st_stub_rows   := st_fn_hash + 16384 * 4
+
+// Data segments: max 512 x 16 B (+0 addr, +4 len, +8 in_off, +12 pad).
+let lnk_seg_limit := 512
+
+let st_seg_rows   := st_stub_rows + lnk_stub_limit * 16
+
+let st_seg_order  := st_seg_rows  + lnk_seg_limit  * 16
+
+// Per-module local-to-global mapping pools.
+let lnk_mstr_limit   := 32768
+
+let lnk_mtype_limit  := 16384
+
+let lnk_mconst_limit := 98304
+
+let lnk_mfn_limit    := 32768
+
+let st_mstr_pool     := st_seg_order   + lnk_seg_limit    * 4
+
+let st_mtype_pool    := st_mstr_pool   + lnk_mstr_limit   * 4
+
+let st_mconst_pool   := st_mtype_pool  + lnk_mtype_limit  * 4
+
+let st_mfn_pool      := st_mconst_pool + lnk_mconst_limit * 4
+
+// Merge-sort scratch: 32,768 x 4 B = 131,072 B.
+let st_sort_tmp := st_mfn_pool + lnk_mfn_limit * 4
+
+// Small scratch buffer for writing sections (32 KiB).
+let st_sec_buf   := st_sort_tmp + 32768 * 4
+
+let st_sec_limit := 32768
+
+// Per-function reachability map (0 = dead, 1 + out_idx = live) and BFS queue.
+let st_fn_live    := st_sec_buf + st_sec_limit
+
+let st_fn_queue   := st_fn_live  + lnk_fn_limit * 4
+
+let st_total_size := st_fn_queue + lnk_fn_limit * 4
+
+// Tag bit in st_mfn_pool distinguishing global import vs global defined function.
+let fn_tag_def := 2147483648
+
+let opposite : bool -> bool :=
+  | x -> match x with
+    | true  -> false
+    | false -> true
+
+let lnk_load2 : bytes -> u32 -> u32 :=
+  | b at -> get (b, at) + get (b, at + 1) * 256
+
+let lnk_copy : bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | dst to src from len -> match true with
+    | _ when 3 < len -> (
+      let _ := lnk_store4 dst to (lnk_load4 src from);
+      lnk_copy dst (to + 4) src (from + 4) (len - 4)
+    )
+    | _ when len = 0 -> 0
+    | _ -> (
+      let _ := put (dst, to, get (src, from));
+      lnk_copy dst (to + 1) src (from + 1) (len - 1)
+    )
+
+let lnk_store4 : bytes -> u32 -> u32 -> u32 :=
+  | b at v -> (
+    let _ := put (b, at, v % 256);
+    let _ := put (b, at + 1, v / 256   % 256);
+    let _ := put (b, at + 2, v / 65536 % 256);
+    put (b, at + 3, v / 16777216)
+  )
+
+let lnk_load4 : bytes -> u32 -> u32 :=
+  | b at ->
+    get (b, at) + get (b, at + 1) * 256 +
+      get (b, at + 2) * 65536 + get (b, at + 3) * 16777216
+
+let lnk_bytes_eq : bytes -> u32 -> bytes -> u32 -> u32 -> bool :=
+  | a ao b bo len -> match true with
+    | _ when 3 < len -> match lnk_load4 a ao = lnk_load4 b bo with
+      | false -> false
+      | true  -> lnk_bytes_eq a (ao + 4) b (bo + 4) (len - 4)
+    | _ when len = 0 -> true
+    | _ -> match get (a, ao) = get (b, bo) with
+      | false -> false
+      | true  -> lnk_bytes_eq a (ao + 1) b (bo + 1) (len - 1)
+
+let lnk_bytes_lt : bytes -> u32 -> u32 -> bytes -> u32 -> u32 -> bool :=
+  | a ao al b bo bl -> match true with
+    | _ when al = 0 -> 0 < bl
+    | _ when bl = 0 -> false
+    | _ when get (a, ao) = get (b, bo) ->
+      lnk_bytes_lt a (ao + 1) (al - 1) b (bo + 1) (bl - 1)
+    | _                                -> get (a, ao) < get (b, bo)
+
+let lnk_hash_bytes : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at left h -> match left with
+    | 0 -> h
+    | _ -> lnk_hash_bytes b (at + 1) (left - 1) (h * 16777619 + get (b, at) + 1)
+
+// Decode a Wire v2 unsigned varint from `buf[at..]`, returning (value, next_at).
+let lnk_get_var : bytes -> u32 -> (u32, u32) :=
+  | b at -> (
+    let c := get (b, at);
+    match true with
+      | _ when c % 2 = 1   -> (c / 2, at + 1)
+      | _ when c % 4 = 2   -> (c / 4 + get (b, at + 1) * 64, at + 2)
+      | _ when c % 8 = 4   ->
+        (c / 8 + get (b, at + 1) * 32 + get (b, at + 2) * 8192, at + 3)
+      | _ when c % 16 = 8  -> (
+        let lo := c / 16 + get (b, at + 1) * 16;
+        let hi := get (b, at + 2) + get (b, at + 3) * 256;
+        (lo + hi * 4096, at + 4)
+      )
+      | _ when c % 32 = 16 -> (
+        let lo := c / 32 + get (b, at + 1) * 8 + get (b, at + 2) * 2048;
+        let hi := get (b, at + 3) + get (b, at + 4) * 256;
+        (lo + hi * 524288, at + 5)
+      )
+      | _                  -> (lnk_fail "coda_link: invalid varint", at + 1)
+  )
+
+let lnk_fail : bytes -> u32 :=
+  | msg -> (
+    let _ := lnk_say_str msg 0;
+    let _ := write 10;
+    write 256
+  )
+
+let lnk_say_str : bytes -> u32 -> u32 :=
+  | s i -> match i < size s with
+    | false -> 0
+    | true  -> (
+      let _ := write (get (s, i));
+      lnk_say_str s (i + 1)
+    )
+
+// Encode a Wire v2 unsigned varint into `buf[at..]`, returning next_at.
+let lnk_put_var : bytes -> u32 -> u32 -> u32 :=
+  | b at n -> match true with
+    | _ when n < 128     -> (
+      let _ := put (b, at, 2 * n + 1);
+      at + 1
+    )
+    | _ when n < 16384   -> (
+      let _ := lnk_store2 b at (4 * n + 2);
+      at + 2
+    )
+    | _ when n < 2097152 -> (
+      let _ := put (b, at, n % 32 * 8 + 4);
+      let _ := lnk_store2 b (at + 1) (n / 32);
+      at + 3
+    )
+    | _ when n < 268435456 -> (
+      let _ := lnk_store2 b at (n % 4096 * 16 + 8);
+      let _ := lnk_store2 b (at + 2) (n / 4096);
+      at + 4
+    )
+    | _ -> (
+      let _ := put (b, at, n % 8 * 32 + 16);
+      let _ := lnk_store2 b (at + 1) (n / 8);
+      let _ := lnk_store2 b (at + 3) (n / 524288);
+      at + 5
+    )
+
+let lnk_store2 : bytes -> u32 -> u32 -> u32 :=
+  | b at v -> (
+    let _ := put (b, at, v % 256);
+    put (b, at + 1, v / 256 % 256)
+  )
+
+let lnk_var_len : u32 -> u32 :=
+  | n -> match true with
+    | _ when n < 128       -> 1
+    | _ when n < 16384     -> 2
+    | _ when n < 2097152   -> 3
+    | _ when n < 268435456 -> 4
+    | _                    -> 5
+
+let lnk_add_bit : u32 -> u32 -> u32 :=
+  | mask bit -> match mask / bit % 2 with
+    | 0 -> mask + bit
+    | _ -> mask
+
+let lnk_has_bit : u32 -> u32 -> bool :=
+  | mask bit -> mask / bit % 2 = 1
+
+let lnk_read4 : u32 -> u32 :=
+  | _ -> (
+    let b0 := read 0;
+    let b1 := read 0;
+    let b2 := read 0;
+    let b3 := read 0;
+    match 255 < b3 with
+      | true  -> lnk_fail "coda_link: unexpected EOF"
+      | false -> b0 + b1 * 256 + b2 * 65536 + b3 * 16777216
+  )
+
+let lnk_read_bytes : bytes -> u32 -> u32 -> u32 :=
+  | dst at stop -> match at < stop with
+    | false -> 0
+    | true  -> (
+      let c := read 0;
+      match 255 < c with
+        | true  -> lnk_fail "coda_link: truncated input"
+        | false -> (
+          let _ := put (dst, at, c);
+          lnk_read_bytes dst (at + 1) stop
+        )
+    )

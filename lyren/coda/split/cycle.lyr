@@ -1,0 +1,158 @@
+// Cross-module non-diverge cycle check for separate compilation.
+//
+// Rejects any cross-module cycle through stubbed `{pub}` functions that omit
+// `diverge`, since `next_groups` cannot see across `foreign (unit := ...,)`
+// stubs on its own.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+let ct_check_nd_cycles : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | ibuf c tid mcnt -> (
+    let mr    := ct_mod_row tid;
+    let dbase := load_word c (mr + 32);
+    let dcnt  := load_word c (mr + 36);
+    ct_nd_roots ibuf c dbase 0 dcnt mcnt
+  )
+
+let ct_nd_roots : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | ibuf c dbase i dcnt mcnt -> match i < dcnt with
+    | false -> 0
+    | true  -> (
+      let d := dbase + i;
+      let _ := match ct_is_nd_stub c d with
+        | false -> 0
+        | true  -> match get (c, ct_nd_color + d) with
+          | 0 -> ct_nd_dfs ibuf c d mcnt
+          | _ -> 0;
+      ct_nd_roots ibuf c dbase (i + 1) dcnt mcnt
+    )
+
+let ct_is_nd_stub : bytes -> u32 -> bool :=
+  | c d -> (
+    let flags := load_word c (ct_decl_row d);
+    match flags / 2 % 2 = 1 with
+      | false -> false
+      | true  -> flags / 4 % 2 = 0
+  )
+
+let ct_nd_dfs : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | ibuf c d mcnt -> (
+    let _      := put (c, ct_nd_color + d, 1);
+    let m      := load_word c (ct_decl_row d + 32);
+    let mr     := ct_mod_row m;
+    let ibase  := load_word c (mr + 24);
+    let icnt   := load_word c (mr + 28);
+    let brbase := load_word c (ct_decl_bref + d * 8);
+    let brcnt  := load_word c (ct_decl_bref + d * 8 + 4);
+    let _      := ct_nd_walk_brefs ibuf c m ibase icnt brbase 0 brcnt mcnt;
+    put (c, ct_nd_color + d, 2)
+  )
+
+let ct_nd_walk_brefs :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | ibuf c m ibase icnt brbase i brcnt mcnt -> match i < brcnt with
+    | false -> 0
+    | true  -> (
+      let roff := load_word c (ct_bref_pool + (brbase + i) * 8);
+      let rlen := load_word c (ct_bref_pool + (brbase + i) * 8 + 4);
+      let _    := ct_nd_match_imps ibuf c m ibase 0 icnt roff rlen mcnt;
+      ct_nd_walk_brefs ibuf c m ibase icnt brbase (i + 1) brcnt mcnt
+    )
+
+// Check every import of module `m` to see if `roff[0..rlen)` names a non-diverge
+// stubbed `{pub}` function in another module `tm != m`.
+let ct_nd_match_imps :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | ibuf c m ibase i icnt roff rlen mcnt -> match i < icnt with
+    | false -> 0
+    | true  -> (
+      let ir := ct_imp_row (ibase + i);
+      let lo := load_word c ir;
+      let ln := load_word c (ir + 4);
+      let po := load_word c (ir + 8);
+      let pn := load_word c (ir + 12);
+      let _  := match ln = rlen with
+        | true  -> ct_nd_match_leaf    ibuf c m po pn lo ln roff rlen mcnt
+        | false -> ct_nd_check_mod_imp ibuf c m po pn lo ln roff rlen mcnt;
+      ct_nd_match_imps ibuf c m ibase (i + 1) icnt roff rlen mcnt
+    )
+
+let ct_nd_match_leaf :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | ibuf c m po pn lo ln roff rlen mcnt -> match sp_eq ibuf lo ibuf roff rlen with
+    | false -> ct_nd_check_mod_imp ibuf c m po pn lo ln roff rlen mcnt
+    | true  -> (
+      let tm := ct_find_mod_sub ibuf c po pn lo ln 0 mcnt;
+      match true with
+        | _ when opposite (tm < mcnt) -> 0
+        | _ when tm = m               -> 0
+        | _                           -> ct_nd_visit_mod_name ibuf c tm roff rlen mcnt
+    )
+
+// Handle module-qualified calls (`other.f`): if the import brings module `tm`
+// itself into scope (its leaf equals the last segment of `tm`'s path), check `roff` in `tm`.
+let ct_nd_check_mod_imp :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | ibuf c m po pn lo ln roff rlen mcnt -> (
+    let tm := ct_find_mod_sub ibuf c po pn lo ln 0 mcnt;
+    match true with
+      | _ when opposite (tm < mcnt) -> 0
+      | _ when tm = m               -> 0
+      | _ -> (
+        let mr   := ct_mod_row tm;
+        let moff := load_word c (mr + 8);
+        let mlen := load_word c (mr + 12);
+        match true with
+          | _ when mlen < ln -> 0
+          | _ when sp_eq ibuf (moff + mlen - ln) ibuf lo ln ->
+            ct_nd_visit_mod_name ibuf c tm roff rlen mcnt
+          | _                                               -> 0
+      )
+  )
+
+let ct_nd_visit_mod_name : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | ibuf c tm roff rlen mcnt -> (
+    let mr    := ct_mod_row tm;
+    let dbase := load_word c (mr + 32);
+    let dcnt  := load_word c (mr + 36);
+    ct_nd_visit_decls ibuf c dbase 0 dcnt roff rlen mcnt
+  )
+
+let ct_nd_visit_decls :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | ibuf c dbase i dcnt roff rlen mcnt -> match i < dcnt with
+    | false -> 0
+    | true  -> (
+      let d := dbase + i;
+      let _ := match ct_is_nd_stub c d with
+        | false -> 0
+        | true  -> ct_nd_visit_one ibuf c d roff rlen mcnt;
+      ct_nd_visit_decls ibuf c dbase (i + 1) dcnt roff rlen mcnt
+    )
+
+let ct_nd_visit_one : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | ibuf c d roff rlen mcnt -> (
+    let dr    := ct_decl_row d;
+    let bbase := load_word c (dr + 4);
+    let bcnt  := load_word c (dr + 8);
+    match ct_bname_has ibuf c bbase 0 bcnt roff rlen with
+      | false -> 0
+      | true  -> match get (c, ct_nd_color + d) with
+        | 1 -> sp_fail "next_split: cross-module non-diverge cycle"
+        | 0 -> ct_nd_dfs ibuf c d mcnt
+        | _ -> 0
+  )
+
+let ct_bname_has : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | ibuf c bbase i bcnt roff rlen -> match i < bcnt with
+    | false -> false
+    | true  -> (
+      let bo := load_word c (ct_bname_pool + (bbase + i) * 8);
+      let bn := load_word c (ct_bname_pool + (bbase + i) * 8 + 4);
+      match bn = rlen with
+        | false -> ct_bname_has ibuf c bbase (i + 1) bcnt roff rlen
+        | true  -> match sp_eq ibuf bo ibuf roff rlen with
+          | true  -> true
+          | false -> ct_bname_has ibuf c bbase (i + 1) bcnt roff rlen
+    )

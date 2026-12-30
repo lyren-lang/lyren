@@ -1,0 +1,631 @@
+// Request 'C' of next_split: build a demand-driven cut unit for compiling
+// `target_id` against minimal interfaces of transitively referenced modules,
+// topologically ordered, with exact diagnostic offset `prefix_len`.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(alloc, bytes, get, put)
+
+let run_cut : u32 -> u32 :=
+  | _ -> (
+    let ibuf := alloc cut_ibuf_limit;
+    let c    := alloc ct_total_size;
+    let tid  := sp_read4 0;
+    let mcnt := sp_read4 0;
+    let _    := match cut_mod_limit < mcnt with
+      | true  -> sp_fail "next_split: too many modules"
+      | false -> 0;
+    let _    := store_word c ct_target_id tid;
+    let _    := store_word c ct_mod_count mcnt;
+    let pos0 := ct_read_blob ibuf c ct_pkg_off ct_pkg_len 0;
+    let _    := ct_extract_pkg_prefix ibuf c;
+    let pos1 := ct_read_blob ibuf c ct_tclose_off ct_tclose_len pos0;
+    let pos2 := ct_read_ifaces ibuf c 0 mcnt pos1;
+    let _    := ct_read_blob ibuf c ct_tsrc_off ct_tsrc_len pos2;
+    let _    := ct_seed_target ibuf c tid;
+    let _    := ct_fixpoint ibuf c tid mcnt 0;
+    let _    := ct_topo_sort ibuf c tid mcnt;
+    let _    := ct_check_nd_cycles ibuf c tid mcnt;
+    ct_emit_cut ibuf c tid
+  )
+
+let ct_read_blob : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | ibuf c off_slot len_slot pos -> (
+    let len := sp_read4 0;
+    match cut_ibuf_limit - pos < len with
+      | true  -> sp_fail "next_split: cut input too large"
+      | false -> (
+        let _ := sp_read_bytes ibuf pos (pos + len);
+        let _ := store_word c off_slot pos;
+        let _ := store_word c len_slot len;
+        pos + len
+      )
+  )
+
+// Extract `env.deps.<pkg>` (or `env.std`) from `let env.package := env.deps.<pkg>[.<root>]\n`.
+let ct_extract_pkg_prefix : bytes -> bytes -> u32 :=
+  | ibuf c -> (
+    let off := load_word c ct_pkg_off;
+    let len := load_word c ct_pkg_len;
+    ct_find_pkg_eq ibuf c off (off + len)
+  )
+
+let ct_find_pkg_eq : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | ibuf c i stop -> match i + 1 < stop with
+    | false -> 0
+    | true  -> match get (ibuf, i) = 58 with
+      | true  -> match get (ibuf, i + 1) = 61 with
+        | true  -> (
+          let s := ct_skip_ws ibuf (i + 2) stop;
+          let e := ct_path_end ibuf s stop;
+          let t := ct_trim_pkg_root ibuf s e;
+          let _ := store_word c ct_pkg_pfx_off s;
+          store_word c ct_pkg_pfx_len (t - s)
+        )
+        | false -> ct_find_pkg_eq ibuf c (i + 1) stop
+      | false -> ct_find_pkg_eq ibuf c (i + 1) stop
+
+// `tell_place` in unit.lyr writes `env.deps.<pkg>.<root>`; keep only `env.deps.<pkg>`.
+let ct_trim_pkg_root : bytes -> u32 -> u32 -> u32 :=
+  | b s e -> match sp_starts_lit b s (e - s) "env.deps." with
+    | true  -> ct_find_dot b (s + 9) e
+    | false -> match sp_starts_lit b s (e - s) "env.std." with
+      | true  -> s + 7
+      | false -> e
+
+let ct_find_dot : bytes -> u32 -> u32 -> u32 :=
+  | b i stop -> match i < stop with
+    | false -> stop
+    | true  -> match get (b, i) = 46 with
+      | true  -> i
+      | false -> ct_find_dot b (i + 1) stop
+
+let ct_skip_ws : bytes -> u32 -> u32 -> u32 :=
+  | b i stop -> match i < stop with
+    | false -> i
+    | true  -> match get (b, i) with
+      | 32 -> ct_skip_ws b (i + 1) stop
+      | 9  -> ct_skip_ws b (i + 1) stop
+      | 10 -> ct_skip_ws b (i + 1) stop
+      | 13 -> ct_skip_ws b (i + 1) stop
+      | _  -> i
+
+let ct_path_end : bytes -> u32 -> u32 -> u32 :=
+  | b i stop -> match i < stop with
+    | false -> i
+    | true  -> (
+      let ch := get (b, i);
+      match true with
+        | _ when ch = 46             -> ct_path_end b (i + 1) stop
+        | _ when sp_is_ident_cont ch -> ct_path_end b (i + 1) stop
+        | _                          -> i
+    )
+
+let ct_read_ifaces : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | ibuf c m mcnt pos -> match m < mcnt with
+    | false -> pos
+    | true  -> (
+      let len := sp_read4 0;
+      match cut_ibuf_limit - pos < len with
+        | true  -> sp_fail "next_split: interfaces too large"
+        | false -> (
+          let _ := sp_read_bytes ibuf pos (pos + len);
+          let _ := ct_parse_iface ibuf c m pos;
+          ct_read_ifaces ibuf c (m + 1) mcnt (pos + len)
+        )
+    )
+
+let ct_parse_iface : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | ibuf c m at -> (
+    let mod_id := load_word ibuf at;
+    let flags  := get (ibuf, at + 4);
+    let _      := match flags / 4 % 2 = 1 with
+      | true  -> sp_fail "next_split: shadowed foreign"
+      | false -> 0;
+    let plen  := load_word ibuf (at + 9);
+    let poff  := at + 13;
+    let p1    := poff + plen;
+    let clen  := load_word ibuf p1;
+    let coff  := p1 + 4;
+    let p2    := coff + clen;
+    let icnt  := load_word ibuf p2;
+    let ibase := load_word c    ct_imp_used;
+    let _     := match cut_imp_limit - ibase < icnt with
+      | true  -> sp_fail "next_split: too many total imports"
+      | false -> store_word c ct_imp_used (ibase + icnt);
+    let p3    := ct_parse_imps ibuf c ibase (p2 + 4) 0 icnt;
+    let dcnt  := load_word ibuf p3;
+    let dbase := load_word c    ct_decl_used;
+    let _     := match cut_decl_limit - dbase < dcnt with
+      | true  -> sp_fail "next_split: too many total declarations"
+      | false -> store_word c ct_decl_used (dbase + dcnt);
+    let _ := ct_parse_decls ibuf c m dbase (p3 + 4) 0 dcnt;
+    let r := ct_mod_row m;
+    let _ := store_word c r mod_id;
+    let _ := store_word c (r + 4)  flags;
+    let _ := store_word c (r + 8)  poff;
+    let _ := store_word c (r + 12) plen;
+    let _ := store_word c (r + 16) coff;
+    let _ := store_word c (r + 20) clen;
+    let _ := store_word c (r + 24) ibase;
+    let _ := store_word c (r + 28) icnt;
+    let _ := store_word c (r + 32) dbase;
+    let _ := store_word c (r + 36) dcnt;
+    let _ := store_word c (r + 40) 0;
+    store_word c (r + 44) 0
+  )
+
+let ct_mod_row : u32 -> u32 :=
+  | m -> ct_mod_rows + m * 48
+
+let ct_parse_imps : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | ibuf c base at i cnt -> match i < cnt with
+    | false -> at
+    | true  -> (
+      let ln := load_word ibuf at;
+      let lo := at + 4;
+      let p1 := lo + ln;
+      let pn := load_word ibuf p1;
+      let po := p1 + 4;
+      let p2 := po + pn;
+      let tn := load_word ibuf p2;
+      let to := p2 + 4;
+      let r  := ct_imp_row (base + i);
+      let _  := store_word c r lo;
+      let _  := store_word c (r + 4)  ln;
+      let _  := store_word c (r + 8)  po;
+      let _  := store_word c (r + 12) pn;
+      let _  := store_word c (r + 16) to;
+      let _  := store_word c (r + 20) tn;
+      let _  := store_word c (r + 24) 0;
+      ct_parse_imps ibuf c base (to + tn) (i + 1) cnt
+    )
+
+let ct_imp_row : u32 -> u32 :=
+  | i -> ct_imp_rows + i * 28
+
+let ct_parse_decls : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | ibuf c m base at i cnt -> match i < cnt with
+    | false -> at
+    | true  -> (
+      let flags := get (ibuf, at);
+      let bcnt  := load_word ibuf (at + 1);
+      let bbase := load_word c ct_bname_used;
+      let _     := match cut_name_limit - bbase < bcnt with
+        | true  -> sp_fail "next_split: too many total bound names"
+        | false -> store_word c ct_bname_used (bbase + bcnt);
+      let p1    := ct_parse_namelist ibuf c ct_bname_pool bbase (at + 5) 0 bcnt;
+      let rcnt  := load_word ibuf p1;
+      let rbase := load_word c    ct_ref_used;
+      let _     := match cut_ref_limit - rbase < rcnt with
+        | true  -> sp_fail "next_split: too many total refs"
+        | false -> store_word c ct_ref_used (rbase + rcnt);
+      let p2 := ct_parse_namelist ibuf c ct_ref_pool rbase (p1 + 4) 0 rcnt;
+      let tn := load_word ibuf p2;
+      let to := p2 + 4;
+      let p3 := to + tn;
+      let p4 := ct_parse_nd_brefs ibuf c flags (base + i) p3;
+      let r  := ct_decl_row (base + i);
+      let _  := store_word c r flags;
+      let _  := store_word c (r + 4)  bbase;
+      let _  := store_word c (r + 8)  bcnt;
+      let _  := store_word c (r + 12) rbase;
+      let _  := store_word c (r + 16) rcnt;
+      let _  := store_word c (r + 20) to;
+      let _  := store_word c (r + 24) tn;
+      let _  := store_word c (r + 28) 0;
+      let _  := store_word c (r + 32) m;
+      ct_parse_decls ibuf c m base p4 (i + 1) cnt
+    )
+
+let ct_parse_nd_brefs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | ibuf c flags idx p3 -> match flags / 2 % 2 = 1 with
+    | false -> p3
+    | true  -> match flags / 4 % 2 = 0 with
+      | false -> p3
+      | true  -> (
+        let brcnt  := load_word ibuf p3;
+        let brbase := load_word c    ct_bref_used;
+        let _      := match ct_bref_limit - brbase < brcnt with
+          | true  -> sp_fail "next_split: too many body refs"
+          | false -> store_word c ct_bref_used (brbase + brcnt);
+        let _ := store_word c (ct_decl_bref + idx * 8) brbase;
+        let _ := store_word c (ct_decl_bref + idx * 8 + 4) brcnt;
+        ct_parse_namelist ibuf c ct_bref_pool brbase (p3 + 4) 0 brcnt
+      )
+
+let ct_decl_row : u32 -> u32 :=
+  | i -> ct_decl_rows + i * 36
+
+let ct_parse_namelist : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | ibuf c pool base at i cnt -> match i < cnt with
+    | false -> at
+    | true  -> (
+      let n := load_word ibuf at;
+      let o := at + 4;
+      let _ := store_word c (pool + (base + i) * 8) o;
+      let _ := store_word c (pool + (base + i) * 8 + 4) n;
+      ct_parse_namelist ibuf c pool base (o + n) (i + 1) cnt
+    )
+
+let ct_find_mod_by_path : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | ibuf c po pn i mcnt -> match i < mcnt with
+    | false -> cut_mod_limit
+    | true  -> match ct_path_matches_mod ibuf c po pn i with
+      | true  -> i
+      | false -> ct_find_mod_by_path ibuf c po pn (i + 1) mcnt
+
+// Match an import path `ibuf[po..po+pn)` against module `m`'s `mod_path`.
+// Handles `env.package.<rest>` matching `<pkg_pfx>.<rest>`.
+let ct_path_matches_mod : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | ibuf c po pn m -> (
+    let r   := ct_mod_row m;
+    let mpo := load_word c (r + 8);
+    let mpl := load_word c (r + 12);
+    match mpl with
+      | 0               -> false
+      | _ when pn = mpl -> sp_eq ibuf po ibuf mpo pn
+      | _ when sp_starts_lit ibuf po pn "env.package." -> (
+        let pfx_o := load_word c ct_pkg_pfx_off;
+        let pfx_l := load_word c ct_pkg_pfx_len;
+        let rest  := pn - 11;
+        match true with
+          | _ when pfx_l = 0 -> false
+          | _ when opposite (mpl = pfx_l + rest)              -> false
+          | _ when opposite (sp_eq ibuf mpo ibuf pfx_o pfx_l) -> false
+          | _ -> sp_eq ibuf (mpo + pfx_l) ibuf (po + 11) rest
+      )
+      | _                                              -> false
+  )
+
+// Seed `global_used` and `referenced` from target module's own imports and source.
+let ct_seed_target : bytes -> bytes -> u32 -> u32 :=
+  | ibuf c tid -> (
+    let mcnt  := load_word c ct_mod_count;
+    let tr    := ct_mod_row tid;
+    let ibase := load_word c (tr + 24);
+    let icnt  := load_word c (tr + 28);
+    let _     := ct_seed_target_imps ibuf c ibase 0 icnt mcnt;
+    let off   := load_word c ct_tsrc_off;
+    let len   := load_word c ct_tsrc_len;
+    ct_scan_idents ibuf c off (off + len)
+  )
+
+let ct_seed_target_imps : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | ibuf c ibase i icnt mcnt -> match i < icnt with
+    | false -> 0
+    | true  -> (
+      let ir := ct_imp_row (ibase + i);
+      let lo := load_word c ir;
+      let ln := load_word c (ir + 4);
+      let po := load_word c (ir + 8);
+      let pn := load_word c (ir + 12);
+      let _  := ct_gused_add ibuf c lo ln;
+      let tm := ct_find_mod_sub ibuf c po pn lo ln 0 mcnt;
+      let _  := match tm < mcnt with
+        | true  -> store_word c (ct_mod_row tm + 40) 1
+        | false -> 0;
+      ct_seed_target_imps ibuf c ibase (i + 1) icnt mcnt
+    )
+
+let ct_find_mod_sub : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | ibuf c po pn lo ln i mcnt -> match i < mcnt with
+    | false -> cut_mod_limit
+    | true  -> match ct_path_sub_matches_mod ibuf c po pn lo ln i with
+      | true  -> i
+      | false -> ct_find_mod_sub ibuf c po pn lo ln (i + 1) mcnt
+
+// Match either `po` or `po + "." + lo` (for grouped module imports like `env.std.(vec)`).
+let ct_path_sub_matches_mod :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | ibuf c po pn lo ln m -> match ct_path_matches_mod ibuf c po pn m with
+    | true  -> true
+    | false -> match ln with
+      | 0 -> false
+      | _ -> (
+        let r   := ct_mod_row m;
+        let mpo := load_word c (r + 8);
+        let mpl := load_word c (r + 12);
+        match true with
+          | _ when opposite (mpl = pn + 1 + ln)         -> false
+          | _ when opposite (sp_eq ibuf mpo ibuf po pn) -> false
+          | _ when opposite (get (ibuf, mpo + pn) = 46) -> false
+          | _ -> sp_eq ibuf (mpo + pn + 1) ibuf lo ln
+      )
+
+// Hash sets: global_used `(off, len)` in `ibuf`, and mod_used `(m+1, off, len)`.
+let ct_gused_add : bytes -> bytes -> u32 -> u32 -> bool :=
+  | ibuf c off len -> (
+    let h := sp_hash ibuf off len 2166136261;
+    ct_gused_probe ibuf c off len (h % 65536) true
+  )
+
+let ct_gused_probe : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> bool :=
+  | ibuf c off len slot ins -> (
+    let at := ct_gused_hash + slot * 8;
+    let ol := load_word c (at + 4);
+    match ol with
+      | 0 -> match ins with
+        | false -> false
+        | true  -> (
+          let _ := store_word c at off;
+          let _ := store_word c (at + 4) len;
+          true
+        )
+      | _ -> (
+        let oo := load_word c at;
+        match ol = len with
+          | false -> ct_gused_probe ibuf c off len ((slot + 1) % 65536) ins
+          | true  -> match sp_eq ibuf oo ibuf off len with
+            | true  -> opposite ins
+            | false -> ct_gused_probe ibuf c off len ((slot + 1) % 65536) ins
+      )
+  )
+
+// Scan all identifier tokens in `ibuf[i..stop)` and add them to `global_used`.
+let ct_scan_idents : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | ibuf c i stop -> match i < stop with
+    | false -> 0
+    | true  -> (
+      let ch := get (ibuf, i);
+      match sp_is_ident_start ch with
+        | false -> ct_scan_idents ibuf c (i + 1) stop
+        | true  -> (
+          let end := ct_ident_end ibuf (i + 1) stop;
+          let _   := ct_gused_add ibuf c i (end - i);
+          ct_scan_idents ibuf c end stop
+        )
+    )
+
+let ct_ident_end : bytes -> u32 -> u32 -> u32 :=
+  | b i stop -> match i < stop with
+    | false -> i
+    | true  -> match sp_is_ident_cont (get (b, i)) with
+      | true  -> ct_ident_end b (i + 1) stop
+      | false -> i
+
+// Demand-driven fixpoint: pull referenced `{pub}` decls from referenced modules,
+// private decls referenced within their own module, and needed flattened imports.
+let ct_fixpoint : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | ibuf c tid mcnt iter -> match 64 < iter with
+    | true  -> 0
+    | false -> match ct_fixpoint_pass ibuf c tid 0 mcnt false with
+      | true  -> ct_fixpoint ibuf c tid mcnt (iter + 1)
+      | false -> 0
+
+let ct_fixpoint_pass : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> bool :=
+  | ibuf c tid m mcnt changed -> match m < mcnt with
+    | false -> changed
+    | true  -> match true with
+      | _ when m = tid -> ct_fixpoint_pass ibuf c tid (m + 1) mcnt changed
+      | _ when load_word c (ct_mod_row m + 40) = 0 ->
+        ct_fixpoint_pass ibuf c tid (m + 1) mcnt changed
+      | _ -> (
+        let c1 := ct_pull_mod_decls ibuf c m mcnt changed;
+        let c2 := ct_pull_mod_imps  ibuf c m mcnt c1;
+        ct_fixpoint_pass ibuf c tid (m + 1) mcnt c2
+      )
+
+let ct_pull_mod_decls : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
+  | ibuf c m mcnt changed -> (
+    let mr    := ct_mod_row m;
+    let dbase := load_word c (mr + 32);
+    let dcnt  := load_word c (mr + 36);
+    ct_pull_decls_from ibuf c m dbase 0 dcnt changed
+  )
+
+let ct_pull_decls_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> bool :=
+  | ibuf c m dbase i dcnt changed -> match i < dcnt with
+    | false -> changed
+    | true  -> (
+      let dr := ct_decl_row (dbase + i);
+      match load_word c (dr + 28) with
+        | 1 -> ct_pull_decls_from ibuf c m dbase (i + 1) dcnt changed
+        | _ -> (
+          let flags  := load_word c dr;
+          let is_pub := flags % 2 = 1;
+          let bbase  := load_word c (dr + 4);
+          let bcnt   := load_word c (dr + 8);
+          let want   := match is_pub with
+            | true  -> ct_any_bname_gused ibuf c bbase 0 bcnt
+            | false -> ct_any_bname_mused ibuf c m bbase 0 bcnt;
+          match want with
+            | false -> ct_pull_decls_from ibuf c m dbase (i + 1) dcnt changed
+            | true  -> (
+              let _ := store_word c (dr + 28) 1;
+              let _ := ct_add_decl_refs ibuf c m (load_word c (dr + 12)) 0
+                (load_word c (dr + 16));
+              ct_pull_decls_from ibuf c m dbase (i + 1) dcnt true
+            )
+        )
+    )
+
+let ct_any_bname_gused : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | ibuf c bbase i bcnt -> match i < bcnt with
+    | false -> false
+    | true  -> (
+      let o := load_word c (ct_bname_pool + (bbase + i) * 8);
+      let n := load_word c (ct_bname_pool + (bbase + i) * 8 + 4);
+      match ct_gused_has ibuf c o n with
+        | true  -> true
+        | false -> ct_any_bname_gused ibuf c bbase (i + 1) bcnt
+    )
+
+let ct_gused_has : bytes -> bytes -> u32 -> u32 -> bool :=
+  | ibuf c off len -> (
+    let h := sp_hash ibuf off len 2166136261;
+    ct_gused_probe ibuf c off len (h % 65536) false
+  )
+
+let ct_any_bname_mused : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | ibuf c m bbase i bcnt -> match i < bcnt with
+    | false -> false
+    | true  -> (
+      let o := load_word c (ct_bname_pool + (bbase + i) * 8);
+      let n := load_word c (ct_bname_pool + (bbase + i) * 8 + 4);
+      match ct_mused_has ibuf c m o n with
+        | true  -> true
+        | false -> ct_any_bname_mused ibuf c m bbase (i + 1) bcnt
+    )
+
+let ct_mused_has : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | ibuf c m off len -> (
+    let h := sp_hash ibuf off len (2166136261 + m * 2654435761);
+    ct_mused_probe ibuf c (m + 1) off len (h % 16384) false
+  )
+
+let ct_mused_probe : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> bool :=
+  | ibuf c tag off len slot ins -> (
+    let at := ct_mused_hash + slot * 12;
+    let ot := load_word c at;
+    match ot with
+      | 0 -> match ins with
+        | false -> false
+        | true  -> (
+          let _ := store_word c at tag;
+          let _ := store_word c (at + 4) off;
+          let _ := store_word c (at + 8) len;
+          true
+        )
+      | _ -> match ot = tag with
+        | false -> ct_mused_probe ibuf c tag off len ((slot + 1) % 16384) ins
+        | true  -> ct_mused_probe_match ibuf c tag off len slot at ins
+  )
+
+let ct_mused_probe_match :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> bool :=
+  | ibuf c tag off len slot at ins -> match load_word c (at + 8) = len with
+    | false -> ct_mused_probe ibuf c tag off len ((slot + 1) % 16384) ins
+    | true  -> match sp_eq ibuf (load_word c (at + 4)) ibuf off len with
+      | true  -> opposite ins
+      | false -> ct_mused_probe ibuf c tag off len ((slot + 1) % 16384) ins
+
+let ct_add_decl_refs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | ibuf c m rbase i rcnt -> match i < rcnt with
+    | false -> 0
+    | true  -> (
+      let o := load_word c (ct_ref_pool + (rbase + i) * 8);
+      let n := load_word c (ct_ref_pool + (rbase + i) * 8 + 4);
+      let _ := ct_gused_add ibuf c o n;
+      let _ := ct_mused_add ibuf c m o n;
+      ct_add_decl_refs ibuf c m rbase (i + 1) rcnt
+    )
+
+let ct_mused_add : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | ibuf c m off len -> (
+    let h := sp_hash ibuf off len (2166136261 + m * 2654435761);
+    ct_mused_probe ibuf c (m + 1) off len (h % 16384) true
+  )
+
+let ct_pull_mod_imps : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
+  | ibuf c m mcnt changed -> (
+    let mr    := ct_mod_row m;
+    let ibase := load_word c (mr + 24);
+    let icnt  := load_word c (mr + 28);
+    ct_pull_imps_from ibuf c m ibase 0 icnt mcnt changed
+  )
+
+let ct_pull_imps_from :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> bool :=
+  | ibuf c m ibase i icnt mcnt changed -> match i < icnt with
+    | false -> changed
+    | true  -> (
+      let ir := ct_imp_row (ibase + i);
+      match load_word c (ir + 24) with
+        | 1 -> ct_pull_imps_from ibuf c m ibase (i + 1) icnt mcnt changed
+        | _ -> (
+          let lo   := load_word c ir;
+          let ln   := load_word c (ir + 4);
+          let want := match ln with
+            | 0 -> ct_mod_has_kept_decl c m
+            | _ -> ct_mused_has ibuf c m lo ln;
+          match want with
+            | false -> ct_pull_imps_from ibuf c m ibase (i + 1) icnt mcnt changed
+            | true  -> (
+              let _ := ct_keep_imp ibuf c ir lo ln mcnt;
+              ct_pull_imps_from ibuf c m ibase (i + 1) icnt mcnt true
+            )
+        )
+    )
+
+let ct_keep_imp : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | ibuf c ir lo ln mcnt -> (
+    let _  := store_word c (ir + 24) 1;
+    let to := load_word c (ir + 16);
+    let tn := load_word c (ir + 20);
+    let _  := match ln with
+      | 0 -> 0
+      | _ -> ct_scan_idents ibuf c to (to + tn);
+    let po := load_word c (ir + 8);
+    let pn := load_word c (ir + 12);
+    let tm := match pn with
+      | 0 -> cut_mod_limit
+      | _ -> ct_find_mod_sub ibuf c po pn lo ln 0 mcnt;
+    match tm < mcnt with
+      | true  -> store_word c (ct_mod_row tm + 40) 1
+      | false -> 0
+  )
+
+let ct_mod_has_kept_decl : bytes -> u32 -> bool :=
+  | c m -> (
+    let mr    := ct_mod_row m;
+    let dbase := load_word c (mr + 32);
+    let dcnt  := load_word c (mr + 36);
+    ct_any_decl_kept c dbase 0 dcnt
+  )
+
+let ct_any_decl_kept : bytes -> u32 -> u32 -> u32 -> bool :=
+  | c dbase i dcnt -> match i < dcnt with
+    | false -> false
+    | true  -> match load_word c (ct_decl_row (dbase + i) + 28) = 1 with
+      | true  -> true
+      | false -> ct_any_decl_kept c dbase (i + 1) dcnt
+
+// Topological sort (post-order DFS) over referenced interface modules (m != tid)
+// following only KEPT imports.
+let ct_topo_sort : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | ibuf c tid mcnt -> ct_topo_all ibuf c tid 0 mcnt
+
+let ct_topo_all : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | ibuf c tid m mcnt -> match m < mcnt with
+    | false -> 0
+    | true  -> (
+      let _ := match true with
+        | _ when m = tid -> 0
+        | _ when load_word c (ct_mod_row m + 40) = 0 -> 0
+        | _ when 0 < load_word c (ct_mod_row m + 44) -> 0
+        | _                                          -> ct_topo_dfs ibuf c tid m mcnt;
+      ct_topo_all ibuf c tid (m + 1) mcnt
+    )
+
+let ct_topo_dfs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | ibuf c tid m mcnt -> (
+    let mr := ct_mod_row m;
+    let _  := store_word c (mr + 44) 1;
+    let _  := ct_topo_edges ibuf c tid (load_word c (mr + 24)) 0
+      (load_word c (mr + 28)) mcnt;
+    let _ := store_word c (mr + 44) 2;
+    let k := load_word c ct_topo_count;
+    let _ := store_word c (ct_topo_order + k * 4) m;
+    store_word c ct_topo_count (k + 1)
+  )
+
+let ct_topo_edges : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | ibuf c tid ibase i icnt mcnt -> match i < icnt with
+    | false -> 0
+    | true  -> (
+      let ir := ct_imp_row (ibase + i);
+      let _  := match load_word c (ir + 24) with
+        | 0 -> 0
+        | _ -> (
+          let tm := ct_find_mod_sub ibuf c (load_word c (ir + 8))
+            (load_word c (ir + 12)) (load_word c ir) (load_word c (ir + 4)) 0 mcnt;
+          match true with
+            | _ when opposite (tm < mcnt) -> 0
+            | _ when tm = tid             -> 0
+            | _ when load_word c (ct_mod_row tm + 40) = 0 -> 0
+            | _ when 0 < load_word c (ct_mod_row tm + 44) -> 0
+            | _ -> ct_topo_dfs ibuf c tid tm mcnt
+        );
+      ct_topo_edges ibuf c tid ibase (i + 1) icnt mcnt
+    )

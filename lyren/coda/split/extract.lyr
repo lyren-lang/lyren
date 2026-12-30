@@ -1,0 +1,611 @@
+// Request 'I' of next_split: extract compact interface summary IFACE_j from
+// one module's parsed LTI4 tree image.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(alloc, bytes, get, put)
+
+let run_extract : u32 -> u32 :=
+  | _ -> (
+    let mod_id    := sp_read4 0;
+    let close_len := sp_read4 0;
+    let b         := alloc syntax_arena_size;
+    let w         := alloc ex_total_size;
+    let _         := match 4095 < close_len with
+      | true  -> sp_fail "next_split: close header too long"
+      | false -> sp_read_bytes w ex_close_buf (ex_close_buf + close_len);
+    let _ := store_word w ex_close_len close_len;
+    let _ := match 0 < close_len with
+      | true  -> ex_parse_mod_path w ex_close_buf close_len
+      | false -> 0;
+    let root := load_tree b;
+    let _    := match root with
+      | 0 -> sp_fail "next_split: invalid tree image"
+      | _ -> 0;
+    let tbound := ex_count_texts b syntax_node_base (load_word b 20) 256;
+    let _      := ex_scan_mod_header b w (first_child b root);
+    let _      := ex_scan_core_imports b w 0 (source_length b);
+    let is_std := sp_starts_lit w ex_path_buf (load_word w ex_mod_path_len) "env.std.";
+    let _      := ex_walk_decls b w mod_id is_std (first_child b root);
+    ex_emit_iface b w mod_id is_std tbound
+  )
+
+// Upper bound on static data pool bytes in this module's tree.
+let ex_count_texts : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b node stop acc -> match node < stop with
+    | false -> acc
+    | true  -> (
+      let add := match node_kind b node = tree_text with
+        | false -> 0
+        | true  -> (
+          let n := node_end b node - node_start b node;
+          4 + (n + 3) / 4 * 4
+        );
+      ex_count_texts b (node + 20) stop (acc + add)
+    )
+
+// Extract module path after "env.module := " from a close header buffer.
+let ex_parse_mod_path : bytes -> u32 -> u32 -> u32 :=
+  | w base len -> ex_find_eq w base (base + len)
+
+let ex_find_eq : bytes -> u32 -> u32 -> u32 :=
+  | w i stop -> match i + 1 < stop with
+    | false -> 0
+    | true  -> match get (w, i) = 58 with
+      | true  -> match get (w, i + 1) = 61 with
+        | true  -> ex_copy_path w (ex_skip_ws w (i + 2) stop) stop
+        | false -> ex_find_eq w (i + 1) stop
+      | false -> ex_find_eq w (i + 1) stop
+
+let ex_skip_ws : bytes -> u32 -> u32 -> u32 :=
+  | w i stop -> match i < stop with
+    | false -> i
+    | true  -> match get (w, i) with
+      | 32 -> ex_skip_ws w (i + 1) stop
+      | 9  -> ex_skip_ws w (i + 1) stop
+      | 10 -> ex_skip_ws w (i + 1) stop
+      | 13 -> ex_skip_ws w (i + 1) stop
+      | _  -> i
+
+let ex_copy_path : bytes -> u32 -> u32 -> u32 :=
+  | w start stop -> (
+    let end := ex_path_end w start stop;
+    let n   := end - start;
+    let _   := sp_copy w ex_path_buf w start n;
+    store_word w ex_mod_path_len n
+  )
+
+let ex_path_end : bytes -> u32 -> u32 -> u32 :=
+  | w i stop -> match i < stop with
+    | false -> i
+    | true  -> (
+      let c := get (w, i);
+      match true with
+        | _ when c = 46             -> ex_path_end w (i + 1) stop
+        | _ when sp_is_ident_cont c -> ex_path_end w (i + 1) stop
+        | _                         -> i
+    )
+
+// If the file itself contains `let env.module := ...`, record its module path & close line.
+let ex_scan_mod_header : bytes -> bytes -> u32 -> u32 :=
+  | b w decl -> match decl with
+    | 0 -> 0
+    | _ -> (
+      let head := ex_decl_head b decl;
+      let _    := match ex_is_env_module b head with
+        | false -> 0
+        | true  -> (
+          let s := node_start b decl;
+          let e := node_end   b decl;
+          let n := e - s;
+          let _ := match n < 4094 with
+            | false -> 0
+            | true  -> (
+              let _ := sp_copy w ex_close_buf b (syntax_source_base + s) n;
+              let _ := put (w, ex_close_buf + n, 10);
+              let _ := store_word w ex_close_len (n + 1);
+              ex_parse_mod_path w ex_close_buf n
+            );
+          0
+        );
+      ex_scan_mod_header b w (next_sibling b decl)
+    )
+
+let ex_decl_head : bytes -> u32 -> u32 :=
+  | b decl -> (
+    let h := first_child b decl;
+    match node_with b h tree_group 123 with
+      | true  -> next_sibling b h
+      | false -> h
+  )
+
+let ex_is_env_module : bytes -> u32 -> bool :=
+  | b node -> match node_kind b node = tree_select with
+    | false -> false
+    | true  -> sp_eq_lit b (syntax_source_base + node_start b node)
+      (node_end b node - node_start b node) "env.module"
+
+// Scan raw source for `let env.core...` imports (which lsp_parse consumes
+// rather than keeping as root children) so kept interface modules retain them.
+let ex_scan_core_imports : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b w i stop -> match i < stop with
+    | false -> 0
+    | true  -> (
+      let end := ex_line_end b i stop;
+      match true with
+        | _ when sp_starts_lit b (syntax_source_base + i) (stop - i) "let env.core" -> (
+          let stmt_end := ex_balanced_end b i stop 0;
+          let len      := stmt_end - i;
+          let to       := ex_alloc_text w (len + 1);
+          let _        := sp_copy w (ex_text_buf + to) b (syntax_source_base + i) len;
+          let _        := put (w, ex_text_buf + to + len, 10);
+          let _        := ex_push_imp w 0 0 0 0 to (len + 1);
+          ex_scan_core_imports b w (ex_after_nl b stmt_end stop) stop
+        )
+        | _ when sp_starts_lit b (syntax_source_base + i) (stop - i)
+            "let env.module " -> (
+          let len := end - i;
+          let _   := match len < 4094 with
+            | false -> 0
+            | true  -> (
+              let _ := sp_copy w ex_close_buf b (syntax_source_base + i) len;
+              let _ := put (w, ex_close_buf + len, 10);
+              let _ := store_word w ex_close_len (len + 1);
+              ex_parse_mod_path w ex_close_buf len
+            );
+          ex_scan_core_imports b w (ex_after_nl b end stop) stop
+        )
+        | _ -> ex_scan_core_imports b w (ex_after_nl b end stop) stop
+    )
+
+let ex_line_end : bytes -> u32 -> u32 -> u32 :=
+  | b i stop -> match i < stop with
+    | false -> i
+    | true  -> match source_byte b i = 10 with
+      | true  -> i
+      | false -> ex_line_end b (i + 1) stop
+
+let ex_after_nl : bytes -> u32 -> u32 -> u32 :=
+  | b i stop -> match i < stop with
+    | false -> i
+    | true  -> match source_byte b i = 10 with
+      | true  -> i + 1
+      | false -> i
+
+let ex_balanced_end : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i stop depth -> match i < stop with
+    | false -> i
+    | true  -> (
+      let c := source_byte b i;
+      match true with
+        | _ when c = 40 -> ex_balanced_end b (i + 1) stop (depth + 1)
+        | _ when c = 41 -> match 0 < depth with
+          | true  -> ex_balanced_end b (i + 1) stop (depth - 1)
+          | false -> ex_balanced_end b (i + 1) stop 0
+        | _ when c = 10 -> match depth = 0 with
+          | true  -> i
+          | false -> ex_balanced_end b (i + 1) stop depth
+        | _             -> ex_balanced_end b (i + 1) stop depth
+    )
+
+let ex_walk_decls : bytes -> bytes -> u32 -> bool -> u32 -> u32 :=
+  | b w mod_id is_std decl -> match decl with
+    | 0 -> 0
+    | _ -> (
+      let head := ex_decl_head b decl;
+      let _    := match true with
+        | _ when ex_is_env_module b head      -> 0
+        | _ when ex_is_env_package_def b head -> 0
+        | _ when node_kind b head = tree_select ->
+          ex_flatten_import b w head 0
+        | _ when node_kind b head = tree_name   ->
+          ex_process_decl b w mod_id is_std decl head
+        | _                                     -> 0;
+      ex_walk_decls b w mod_id is_std (next_sibling b decl)
+    )
+
+let ex_is_env_package_def : bytes -> u32 -> bool :=
+  | b node -> match node_kind b node = tree_select with
+    | false -> false
+    | true  -> sp_eq_lit b (syntax_source_base + node_start b node)
+      (node_end b node - node_start b node) "env.package"
+
+// Flatten `let env.a.b.(x, c.(y, z := w))` into individual single-item imports.
+let ex_flatten_import : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b w node pfx_len -> match node_kind b node with
+    | 26 -> (
+      let left  := first_child b node;
+      let right := next_sibling b left;
+      let p1    := ex_append_path b w left pfx_len;
+      match node_kind b right with
+        | 1 -> (
+          // Whole module import `let env.a.b`: leaf is `right`, path is `p1.right`.
+          let p2 := ex_append_seg b w right p1;
+          ex_add_whole_import b w right p2
+        )
+        | 8 -> ex_flatten_group b w (first_child b right) p1
+        | _ -> 0
+    )
+    | _  -> 0
+
+let ex_append_path : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b w node pfx_len -> match node_kind b node with
+    | 26 -> (
+      let p1 := ex_append_path b w (first_child b node) pfx_len;
+      ex_append_seg b w (next_sibling b (first_child b node)) p1
+    )
+    | 1  -> ex_append_seg b w node pfx_len
+    | _  -> pfx_len
+
+let ex_append_seg : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b w name pfx_len -> (
+    let p1 := match pfx_len with
+      | 0 -> 0
+      | _ -> (
+        let _ := put (w, ex_pref_buf + pfx_len, 46);
+        pfx_len + 1
+      );
+    let s := node_start b name;
+    let n := node_end b name - s;
+    match 2000 < p1 + n with
+      | true  -> sp_fail "next_split: import path too long"
+      | false -> (
+        let _ := sp_copy w (ex_pref_buf + p1) b (syntax_source_base + s) n;
+        p1 + n
+      )
+  )
+
+let ex_flatten_group : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b w inner pfx_len -> match node_kind b inner with
+    | 9 -> ex_flatten_items b w (first_child b inner) pfx_len
+    | _ -> ex_flatten_one b w inner pfx_len
+
+let ex_flatten_items : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b w item pfx_len -> match item with
+    | 0 -> 0
+    | _ -> (
+      let _ := ex_flatten_one b w item pfx_len;
+      ex_flatten_items b w (next_sibling b item) pfx_len
+    )
+
+let ex_flatten_one : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b w item pfx_len -> match node_kind b item with
+    | 26 -> ex_flatten_import b w item pfx_len
+    | 1  -> ex_add_item_import b w item item pfx_len false
+    | 25 -> (
+      let local := first_child b item;
+      let orig  := next_sibling b local;
+      ex_add_item_import b w local orig pfx_len true
+    )
+    | _  -> 0
+
+let ex_alloc_text : bytes -> u32 -> u32 :=
+  | w n -> (
+    let u := load_word w ex_text_used;
+    match ex_text_limit - u < n with
+      | true  -> sp_fail "next_split: extract text buffer full"
+      | false -> (
+        let _ := store_word w ex_text_used (u + n);
+        u
+      )
+  )
+
+let ex_add_whole_import : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b w leaf path_len -> (
+    let ls := node_start b leaf;
+    let ln := node_end b leaf - ls;
+    let lo := ex_alloc_text w ln;
+    let _  := sp_copy w (ex_text_buf + lo) b (syntax_source_base + ls) ln;
+    let po := ex_alloc_text w path_len;
+    let _  := sp_copy w (ex_text_buf + po) w ex_pref_buf path_len;
+    let tl := 4 + path_len + 1;
+    let to := ex_alloc_text w tl;
+    let p1 := sp_put_str w (ex_text_buf + to) "let ";
+    let _  := sp_copy w p1 w ex_pref_buf path_len;
+    let _  := put (w, p1 + path_len, 10);
+    ex_push_imp w lo ln po path_len to tl
+  )
+
+let ex_add_item_import : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b w leaf orig path_len aliased -> (
+    let ls := node_start b leaf;
+    let ln := node_end b leaf - ls;
+    let os := node_start b orig;
+    let on := node_end b orig - os;
+    let lo := ex_alloc_text w ln;
+    let _  := sp_copy w (ex_text_buf + lo) b (syntax_source_base + ls) ln;
+    let po := ex_alloc_text w path_len;
+    let _  := sp_copy w (ex_text_buf + po) w ex_pref_buf path_len;
+    let tl := match aliased with
+      | false -> 4 + path_len + 2 + ln + 2
+      | true  -> 4 + path_len + 2 + ln + 4 + on + 2;
+    let to := ex_alloc_text w tl;
+    let p1 := sp_put_str w (ex_text_buf + to) "let ";
+    let _  := sp_copy w p1 w ex_pref_buf path_len;
+    let p2 := sp_put_str w (p1 + path_len) ".(";
+    let _  := sp_copy w p2 b (syntax_source_base + ls) ln;
+    let p3 := match aliased with
+      | false -> p2 + ln
+      | true  -> (
+        let pa := sp_put_str w (p2 + ln) " := ";
+        let _  := sp_copy w pa b (syntax_source_base + os) on;
+        pa + on
+      );
+    let _ := sp_put_str w p3 ")\n";
+    ex_push_imp w lo ln po path_len to tl
+  )
+
+let ex_push_imp : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | w lo ln po pn to tn -> (
+    let cnt := load_word w ex_imp_count;
+    match cnt < ex_imp_limit with
+      | false -> sp_fail "next_split: too many imports"
+      | true  -> (
+        let r := ex_imp_rows + cnt * 24;
+        let _ := store_word w r lo;
+        let _ := store_word w (r + 4)  ln;
+        let _ := store_word w (r + 8)  po;
+        let _ := store_word w (r + 12) pn;
+        let _ := store_word w (r + 16) to;
+        let _ := store_word w (r + 20) tn;
+        store_word w ex_imp_count (cnt + 1)
+      )
+  )
+
+// Process one normal declaration `let [vis] name [: sig] := val`.
+let ex_process_decl : bytes -> bytes -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | b w mod_id is_std decl name -> (
+    let ns := node_start b name;
+    let nn := node_end b name - ns;
+    let _  := match sp_eq_lit b (syntax_source_base + ns) nn "foreign" with
+      | true  -> store_word w ex_shadows_for 1
+      | false -> 0;
+    let is_pub := ex_is_public b decl;
+    let after  := next_sibling b name;
+    let (sig, val) := match node_kind b after = tree_signature with
+      | true  -> (after, next_sibling b after)
+      | false -> (0, after);
+    let clause := only_clause b val;
+    let arity  := match clause with
+      | 0 -> 0
+      | _ -> ex_clause_arity b (first_child b (first_child b clause)) 0;
+    let can_stub := match true with
+      | _ when is_std          -> false
+      | _ when opposite is_pub -> false
+      | _ when sig = 0         -> false
+      | _ when clause = 0      -> false
+      | _ when arity = 0       -> false
+      | _ when 0 < ex_clause_guard b clause -> false
+      | _ when ex_has_braced b (first_child b (first_child b clause)) -> false
+      | _ when ex_sig_blocked b sig -> false
+      | _                           -> true;
+    let has_div := match sig with
+      | 0 -> false
+      | _ -> ex_subtree_has_word b sig "diverge";
+    let _ := match can_stub with
+      | true  -> store_word w ex_has_pub_fns 1
+      | false -> 0;
+    let bbase := load_word w ex_bname_used;
+    let _     := ex_push_bname w ns nn;
+    let _     := match can_stub with
+      | true  -> 0
+      | false -> ex_collect_sum_ctors b w val;
+    let bcnt  := load_word w ex_bname_used - bbase;
+    let epoch := load_word w ex_epoch_cur + 1;
+    let _     := store_word w ex_epoch_cur epoch;
+    let rbase := load_word w ex_ref_used;
+    let _     := match can_stub with
+      | true  -> ex_collect_refs b w sig  epoch
+      | false -> ex_collect_refs b w decl epoch;
+    let rcnt := load_word w ex_ref_used - rbase;
+    let (brbase, brcnt) := ex_collect_nd_body b w can_stub has_div val;
+    let (to, tn) := match can_stub with
+      | true  -> ex_make_stub_text b w mod_id arity decl name sig
+      | false -> ex_make_raw_text b w decl;
+    let flags := (match is_pub with
+      | true  -> 1
+      | false -> 0) +
+      (match can_stub with
+        | true  -> 2
+        | false -> 0) +
+      (match has_div  with
+        | true  -> 4
+        | false -> 0);
+    let dcnt := load_word w ex_decl_count;
+    match dcnt < ex_decl_limit with
+      | false -> sp_fail "next_split: too many declarations"
+      | true  -> (
+        let r := ex_decl_rows + dcnt * 36;
+        let _ := store_word w r flags;
+        let _ := store_word w (r + 4)  bbase;
+        let _ := store_word w (r + 8)  bcnt;
+        let _ := store_word w (r + 12) rbase;
+        let _ := store_word w (r + 16) rcnt;
+        let _ := store_word w (r + 20) to;
+        let _ := store_word w (r + 24) tn;
+        let _ := store_word w (r + 28) brbase;
+        let _ := store_word w (r + 32) brcnt;
+        store_word w ex_decl_count (dcnt + 1)
+      )
+  )
+
+let ex_is_public : bytes -> u32 -> bool :=
+  | b decl -> (
+    let h := first_child b decl;
+    match node_with b h tree_group 123 with
+      | false -> false
+      | true  -> (
+        let sc := first_child b h;
+        opposite (sp_eq_lit b (syntax_source_base + node_start b sc)
+          (node_end b sc - node_start b sc) "self")
+      )
+  )
+
+let ex_collect_nd_body : bytes -> bytes -> bool -> bool -> u32 -> (u32, u32) :=
+  | b w can_stub has_div val -> match can_stub with
+    | false -> (0, 0)
+    | true  -> match has_div with
+      | true  -> (0, 0)
+      | false -> (
+        let ep   := load_word w ex_epoch_cur + 1;
+        let _    := store_word w ex_epoch_cur ep;
+        let base := load_word w ex_ref_used;
+        let _    := ex_collect_refs b w val ep;
+        (base, load_word w ex_ref_used - base)
+      )
+
+let ex_clause_arity : bytes -> u32 -> u32 -> u32 :=
+  | b pat n -> match pat with
+    | 0 -> n
+    | _ -> match node_with b pat tree_group 123 with
+      | true  -> ex_clause_arity b (next_sibling b pat) n
+      | false -> ex_clause_arity b (next_sibling b pat) (n + 1)
+
+let ex_has_braced : bytes -> u32 -> bool :=
+  | b pat -> match pat with
+    | 0 -> false
+    | _ when node_with b pat tree_group 123 -> true
+    | _                                     -> ex_has_braced b (next_sibling b pat)
+
+let ex_clause_guard : bytes -> u32 -> u32 :=
+  | b clause -> (
+    let slot  := next_sibling b (first_child b clause);
+    let after := match node_kind b slot = tree_result with
+      | true  -> next_sibling b slot
+      | false -> slot;
+    match node_kind b after = tree_guard with
+      | true  -> after
+      | false -> 0
+  )
+
+// Refuse stubbing if signature has braced generics `{t}`, `type`, `comptime`, `effect`.
+let ex_sig_blocked : bytes -> u32 -> bool :=
+  | b node -> match node with
+    | 0 -> false
+    | _ when node_with b node tree_group 123 -> true
+    | _ when node_kind b node = tree_name    -> (
+      let s := syntax_source_base + node_start b node;
+      let n := node_end b node - node_start b node;
+      match true with
+        | _ when sp_eq_lit b s n "type"     -> true
+        | _ when sp_eq_lit b s n "comptime" -> true
+        | _ when sp_eq_lit b s n "effect"   -> true
+        | _                                 -> false
+    )
+    | _ -> ex_sig_blocked_kids b (first_child b node)
+
+let ex_sig_blocked_kids : bytes -> u32 -> bool :=
+  | b kid -> match kid with
+    | 0 -> false
+    | _ when ex_sig_blocked b kid -> true
+    | _                           -> ex_sig_blocked_kids b (next_sibling b kid)
+
+let ex_subtree_has_word : bytes -> u32 -> bytes -> bool :=
+  | b node word -> match node with
+    | 0 -> false
+    | _ when node_kind b node = tree_name ->
+      sp_eq_lit b (syntax_source_base + node_start b node)
+        (node_end b node - node_start b node) word
+    | _ -> ex_subtree_kids_word b (first_child b node) word
+
+let ex_subtree_kids_word : bytes -> u32 -> bytes -> bool :=
+  | b kid word -> match kid with
+    | 0 -> false
+    | _ when ex_subtree_has_word b kid word -> true
+    | _ -> ex_subtree_kids_word b (next_sibling b kid) word
+
+let ex_push_bname : bytes -> u32 -> u32 -> u32 :=
+  | w s n -> (
+    let u := load_word w ex_bname_used;
+    match u < ex_bname_limit with
+      | false -> sp_fail "next_split: too many bound names"
+      | true  -> (
+        let _ := store_word w (ex_bname_pool + u * 8) s;
+        let _ := store_word w (ex_bname_pool + u * 8 + 4) n;
+        store_word w ex_bname_used (u + 1)
+      )
+  )
+
+let ex_collect_sum_ctors : bytes -> bytes -> u32 -> u32 :=
+  | b w node -> (
+    let inner := match node_with b node tree_group 40 with
+      | true  -> first_child b node
+      | false -> node;
+    match node_kind b inner = tree_sum with
+      | false -> 0
+      | true  -> ex_walk_alts b w (first_child b inner)
+  )
+
+let ex_walk_alts : bytes -> bytes -> u32 -> u32 :=
+  | b w alt -> match alt with
+    | 0 -> 0
+    | _ -> (
+      let h     := first_child b alt;
+      let cname := match node_kind b h with
+        | 1 -> h
+        | 7 -> first_child b h
+        | _ -> 0;
+      let _ := match node_kind b cname = tree_name with
+        | true  -> ex_push_bname w (node_start b cname)
+          (node_end b cname - node_start b cname)
+        | false -> 0;
+      ex_walk_alts b w (next_sibling b alt)
+    )
+
+// Collect deduplicated `tree_name` identifiers within a subtree.
+let ex_collect_refs : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b w node epoch -> match node with
+    | 0 -> 0
+    | _ -> (
+      let _ := match node_kind b node = tree_name with
+        | true  -> ex_add_ref b w (node_start b node)
+          (node_end b node - node_start b node) epoch
+        | false -> 0;
+      ex_collect_refs_kids b w (first_child b node) epoch
+    )
+
+let ex_collect_refs_kids : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b w kid epoch -> match kid with
+    | 0 -> 0
+    | _ -> (
+      let _ := ex_collect_refs b w kid epoch;
+      ex_collect_refs_kids b w (next_sibling b kid) epoch
+    )
+
+let ex_add_ref : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b w s n epoch -> (
+    let h := sp_hash b (syntax_source_base + s) n 2166136261;
+    ex_add_ref_probe b w s n epoch (h % 16384)
+  )
+
+let ex_add_ref_probe : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b w s n epoch slot -> (
+    let e_at := ex_ref_epoch + slot * 4;
+    match load_word w e_at = epoch with
+      | false -> (
+        let u := load_word w ex_ref_used;
+        match u < ex_ref_limit with
+          | false -> sp_fail "next_split: too many refs"
+          | true  -> (
+            let _ := store_word w (ex_ref_pool + u * 8) s;
+            let _ := store_word w (ex_ref_pool + u * 8 + 4) n;
+            let _ := store_word w ex_ref_used (u + 1);
+            let _ := store_word w e_at epoch;
+            store_word w (ex_ref_hash + slot * 4) u
+          )
+      )
+      | true  -> (
+        let idx := load_word w (ex_ref_hash + slot * 4);
+        let os  := load_word w (ex_ref_pool + idx  * 8);
+        let on  := load_word w (ex_ref_pool + idx * 8 + 4);
+        match on = n with
+          | false -> ex_add_ref_probe b w s n epoch ((slot + 1) % 16384)
+          | true  -> (
+            let s1 := syntax_source_base + os;
+            let s2 := syntax_source_base + s;
+            match sp_eq b s1 b s2 n with
+              | true  -> 0
+              | false -> ex_add_ref_probe b w s n epoch ((slot + 1) % 16384)
+          )
+      )
+  )

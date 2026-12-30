@@ -1,0 +1,530 @@
+// Global interning, deduplication, resolution, and canonical Wire v2 sorting
+// for strings, types, constants, imports, functions, and data segments.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+let imp_row : u32 -> u32 :=
+  | id -> st_imp_rows + id * 32
+
+// Intern string bytes `src[off..off+len)` into global string table.
+let intern_str : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | st src off len -> (
+    let h := lnk_hash_bytes src off len 2166136261;
+    intern_str_probe st src off len (h % 32768)
+  )
+
+let intern_str_probe : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | st src off len slot -> (
+    let at  := st_str_hash + slot * 4;
+    let cur := lnk_load4 st at;
+    match cur with
+      | 0 -> (
+        let id   := lnk_load4 st st_str_count;
+        let used := lnk_load4 st st_str_used;
+        match true with
+          | _ when opposite (id < lnk_str_limit) -> lnk_fail "coda_link: too many strings"
+          | _ when lnk_str_room - used < len -> lnk_fail "coda_link: string pool full"
+          | _ -> (
+            let _ := lnk_copy st (st_str_bytes + used) src off len;
+            let r := str_row id;
+            let _ := lnk_store4 st r used;
+            let _ := lnk_store4 st (r + 4)  len;
+            let _ := lnk_store4 st (r + 8)  0;
+            let _ := lnk_store4 st (r + 12) 0;
+            let _ := lnk_store4 st st_str_count (id   + 1);
+            let _ := lnk_store4 st st_str_used  (used + len);
+            let _ := lnk_store4 st at (id + 1);
+            id
+          )
+      )
+      | _ -> (
+        let id := cur - 1;
+        let r  := str_row id;
+        match lnk_load4 st (r + 4) = len with
+          | false -> intern_str_probe st src off len ((slot + 1) % 32768)
+          | true  -> (
+            let off2 := st_str_bytes + lnk_load4 st r;
+            match lnk_bytes_eq st off2 src off len with
+              | true  -> id
+              | false -> intern_str_probe st src off len ((slot + 1) % 32768)
+          )
+      )
+  )
+
+let str_row : u32 -> u32 :=
+  | id -> st_str_rows + id * 16
+
+let mark_str_used : bytes -> u32 -> u32 :=
+  | st id -> lnk_store4 st (str_row id + 8) 1
+
+// Intern a raw canonical signature `src[off..off+len)` with height `h`.
+let intern_type : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | st src off len h -> (
+    let hash := lnk_hash_bytes src off len 2166136261;
+    intern_type_probe st src off len h (hash % 8192)
+  )
+
+let intern_type_probe : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | st src off len h slot -> (
+    let at  := st_type_hash + slot * 4;
+    let cur := lnk_load4 st at;
+    match cur with
+      | 0 -> (
+        let id   := lnk_load4 st st_type_count;
+        let used := lnk_load4 st st_type_used;
+        match true with
+          | _ when opposite (id < lnk_type_limit) -> lnk_fail "coda_link: too many types"
+          | _ when lnk_type_room - used < len -> lnk_fail "coda_link: type pool full"
+          | _ -> (
+            let _ := lnk_copy st (st_type_raw + used) src off len;
+            let r := type_row id;
+            let _ := lnk_store4 st r used;
+            let _ := lnk_store4 st (r + 4)  len;
+            let _ := lnk_store4 st (r + 8)  h;
+            let _ := lnk_store4 st (r + 12) 0;
+            let _ := lnk_store4 st (r + 16) 0;
+            let _ := lnk_store4 st (r + 20) 0;
+            let _ := lnk_store4 st st_type_count (id   + 1);
+            let _ := lnk_store4 st st_type_used  (used + len);
+            let _ := match lnk_load4 st st_type_max_h < h with
+              | true  -> lnk_store4 st st_type_max_h h
+              | false -> 0;
+            let _ := lnk_store4 st at (id + 1);
+            id
+          )
+      )
+      | _ -> (
+        let id := cur - 1;
+        let r  := type_row id;
+        match lnk_load4 st (r + 4) = len with
+          | false -> intern_type_probe st src off len h ((slot + 1) % 8192)
+          | true  -> (
+            let off2 := st_type_raw + lnk_load4 st r;
+            match lnk_bytes_eq st off2 src off len with
+              | true  -> id
+              | false -> intern_type_probe st src off len h ((slot + 1) % 8192)
+          )
+      )
+  )
+
+let type_row : u32 -> u32 :=
+  | id -> st_type_rows + id * 24
+
+let mark_type_list : bytes -> u32 -> u32 -> u32 :=
+  | st at left -> match left with
+    | 0 -> at
+    | _ -> (
+      let (t, next) := lnk_get_var st at;
+      let _ := match 15 < t with
+        | true  -> mark_type_used st (t - 16)
+        | false -> 0;
+      mark_type_list st next (left - 1)
+    )
+
+// Recursively mark a global type and any nested signature types it references.
+let mark_type_used : bytes -> u32 -> u32 :=
+  | st id -> (
+    let r := type_row id;
+    match lnk_load4 st (r + 12) with
+      | 1 -> 0
+      | _ -> (
+        let _   := lnk_store4 st (r + 12) 1;
+        let off := st_type_raw + lnk_load4 st r;
+        let (inc, p1) := lnk_get_var st (off + 1);
+        let p2 := mark_type_list st p1 inc;
+        let (outc, p3) := lnk_get_var st (p2 + 1);
+        let _ := mark_type_list st p3 outc;
+        0
+      )
+  )
+
+// Intern a constant `(kind, w0, w1, w2, w3)`.
+let intern_const : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | st kind w0 w1 w2 w3 -> (
+    let h := (kind * 31 + w0 + w1 * 131 + w2 * 16381 + w3 * 65521) * 2654435761;
+    intern_const_probe st kind w0 w1 w2 w3 (h / 65536 % 65536)
+  )
+
+let intern_const_probe : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | st kind w0 w1 w2 w3 slot -> (
+    let at  := st_const_hash + slot * 4;
+    let cur := lnk_load4 st at;
+    match cur with
+      | 0 -> (
+        let id := lnk_load4 st st_const_count;
+        match id < lnk_const_limit with
+          | false -> lnk_fail "coda_link: too many constants"
+          | true  -> (
+            let r := const_row id;
+            let _ := lnk_store4 st r kind;
+            let _ := lnk_store4 st (r + 4)  w0;
+            let _ := lnk_store4 st (r + 8)  w1;
+            let _ := lnk_store4 st (r + 12) w2;
+            let _ := lnk_store4 st (r + 16) w3;
+            let _ := lnk_store4 st (r + 20) 0;
+            let _ := lnk_store4 st (r + 24) 0;
+            let _ := lnk_store4 st st_const_count (id + 1);
+            let _ := lnk_store4 st at (id + 1);
+            id
+          )
+      )
+      | _ -> (
+        let id := cur - 1;
+        let r  := const_row id;
+        let eq := match true with
+          | _ when opposite (lnk_load4 st r = kind)      -> false
+          | _ when opposite (lnk_load4 st (r + 4) = w0)  -> false
+          | _ when opposite (lnk_load4 st (r + 8) = w1)  -> false
+          | _ when opposite (lnk_load4 st (r + 12) = w2) -> false
+          | _                                            -> lnk_load4 st (r + 16) = w3;
+        match eq with
+          | true  -> id
+          | false -> intern_const_probe st kind w0 w1 w2 w3 ((slot + 1) % 65536)
+      )
+  )
+
+let const_row : u32 -> u32 :=
+  | id -> st_const_rows + id * 28
+
+let mark_const_used : bytes -> u32 -> u32 :=
+  | st id -> lnk_store4 st (const_row id + 20) 1
+
+let fn_insert : bytes -> u32 -> u32 -> u32 :=
+  | st name_gstr fn_id ->
+    fn_insert_probe st name_gstr fn_id (name_gstr * 2654435761 / 262144 % 16384)
+
+let fn_insert_probe : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | st name_gstr fn_id slot -> (
+    let at  := st_fn_hash + slot * 4;
+    let cur := lnk_load4 st at;
+    match cur with
+      | 0 -> lnk_store4 st at (fn_id + 1)
+      | _ -> fn_insert_probe st name_gstr fn_id ((slot + 1) % 16384)
+  )
+
+// Resolve every recorded `e__<sym>` stub against the global function table,
+// verifying exact signature equality.
+let resolve_stubs : bytes -> u32 -> u32 -> u32 :=
+  | st i count -> match i < count with
+    | false -> 0
+    | true  -> (
+      let sr    := stub_row i;
+      let m     := lnk_load4 st sr;
+      let loc   := lnk_load4 st (sr + 4);
+      let sym   := lnk_load4 st (sr + 8);
+      let gtype := lnk_load4 st (sr + 12);
+      let found := fn_find st sym;
+      match found with
+        | 0 -> lnk_fail "coda_link: unresolved external symbol"
+        | _ -> (
+          let gfn := found - 1;
+          match lnk_load4 st (fn_row gfn + 4) = gtype with
+            | false -> lnk_fail "coda_link: external signature mismatch"
+            | true  -> (
+              let fbase := lnk_load4 st (mod_row m + 32);
+              let _     := lnk_store4 st (st_mfn_pool + (fbase + loc) * 4)
+                (fn_tag_def + gfn);
+              resolve_stubs st (i + 1) count
+            )
+        )
+    )
+
+let fn_row : u32 -> u32 :=
+  | id -> st_fn_rows + id * 48
+
+// Look up or insert a defined function by its `name_gstr`.
+let fn_find : bytes -> u32 -> u32 :=
+  | st name_gstr -> fn_find_probe st name_gstr (name_gstr * 2654435761 / 262144 % 16384)
+
+let fn_find_probe : bytes -> u32 -> u32 -> u32 :=
+  | st name_gstr slot -> (
+    let cur := lnk_load4 st (st_fn_hash + slot * 4);
+    match cur with
+      | 0 -> 0
+      | _ -> match lnk_load4 st (fn_row (cur - 1)) = name_gstr with
+        | true  -> cur
+        | false -> fn_find_probe st name_gstr ((slot + 1) % 16384)
+  )
+
+let mod_row : u32 -> u32 :=
+  | m -> st_mod_base + m * 48
+
+let stub_row : u32 -> u32 :=
+  | id -> st_stub_rows + id * 16
+
+// Finalize sorted output strings, types (level by level), constants, and data segs.
+let finalize_tables : bytes -> u32 :=
+  | st -> (
+    let _ := finalize_strings st;
+    let _ := finalize_types st 1 (lnk_load4 st st_type_max_h) 0;
+    let _ := finalize_consts st;
+    finalize_segs st
+  )
+
+let finalize_strings : bytes -> u32 :=
+  | st -> (
+    let n := collect_used_strs st 0 (lnk_load4 st st_str_count) 0;
+    let _ := lnk_store4 st st_str_out_count n;
+    let _ := lnk_sort st 0 st_str_order 0 n;
+    assign_str_indices st 0 n
+  )
+
+// Generic top-down merge sort over `order_base[0..count)` using `st_sort_tmp`.
+// `cmp_kind`: 0 = strings, 1 = types (final bytes), 2 = constants, 3 = data segs.
+let lnk_sort : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | st kind base lo hi -> match hi - lo < 2 with
+    | true  -> 0
+    | false -> (
+      let mid := lo + (hi - lo) / 2;
+      let _   := lnk_sort st kind base lo  mid;
+      let _   := lnk_sort st kind base mid hi;
+      let _   := lnk_copy st st_sort_tmp st (base + lo * 4) ((mid - lo) * 4);
+      lnk_merge st kind base 0 (mid - lo) mid hi lo
+    )
+
+let lnk_merge : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | st kind base li lcnt ri hi dst -> match true with
+    | _ when li = lcnt -> 0
+    | _ when ri = hi   ->
+      lnk_copy st (base + dst * 4) st (st_sort_tmp + li * 4) ((lcnt - li) * 4)
+    | _ -> (
+      let x := lnk_load4 st (st_sort_tmp + li * 4);
+      let y := lnk_load4 st (base + ri * 4);
+      match lnk_precedes st kind y x with
+        | true  -> (
+          let _ := lnk_store4 st (base + dst * 4) y;
+          lnk_merge st kind base li lcnt (ri + 1) hi (dst + 1)
+        )
+        | false -> (
+          let _ := lnk_store4 st (base + dst * 4) x;
+          lnk_merge st kind base (li + 1) lcnt ri hi (dst + 1)
+        )
+    )
+
+let lnk_precedes : bytes -> u32 -> u32 -> u32 -> bool :=
+  | st kind x y -> match kind with
+    | 0 -> (
+      let rx := str_row x;
+      let ry := str_row y;
+      lnk_bytes_lt st (st_str_bytes + lnk_load4 st rx) (lnk_load4 st (rx + 4))
+        st (st_str_bytes + lnk_load4 st ry) (lnk_load4 st (ry + 4))
+    )
+    | 1 -> (
+      let ox := lnk_load4 st (type_row x + 20);
+      let lx := lnk_load4 st (st_type_flen + x * 4);
+      let oy := lnk_load4 st (type_row y + 20);
+      let ly := lnk_load4 st (st_type_flen + y * 4);
+      lnk_bytes_lt st (st_type_fin + ox) lx st (st_type_fin + oy) ly
+    )
+    | 2 -> const_precedes st x y
+    | _ -> lnk_load4 st (seg_row x) < lnk_load4 st (seg_row y)
+
+let seg_row : u32 -> u32 :=
+  | id -> st_seg_rows + id * 16
+
+// Canonical Wire v2 constant ordering: kind ascending (i32, i64, f32, f64, v128),
+// then zigzag for i32/i64 and unsigned bits for f32/f64/v128.
+let const_precedes : bytes -> u32 -> u32 -> bool :=
+  | st x y -> (
+    let rx := const_row x;
+    let ry := const_row y;
+    let kx := lnk_load4 st rx;
+    let ky := lnk_load4 st ry;
+    match kx = ky with
+      | false -> kx < ky
+      | true  -> match kx with
+        | 0 -> zigzag32 (lnk_load4 st (rx + 4)) < zigzag32 (lnk_load4 st (ry + 4))
+        | 1 -> (
+          let (xl, xh) := zigzag64 (lnk_load4 st (rx + 4)) (lnk_load4 st (rx + 8));
+          let (yl, yh) := zigzag64 (lnk_load4 st (ry + 4)) (lnk_load4 st (ry + 8));
+          match xh = yh with
+            | true  -> xl < yl
+            | false -> xh < yh
+        )
+        | 2 -> lnk_load4 st (rx + 4) < lnk_load4 st (ry + 4)
+        | 3 -> (
+          let xh := lnk_load4 st (rx + 8);
+          let yh := lnk_load4 st (ry + 8);
+          match xh = yh with
+            | true  -> lnk_load4 st (rx + 4) < lnk_load4 st (ry + 4)
+            | false -> xh < yh
+        )
+        | _ -> vec128_lt st rx ry 16
+  )
+
+let vec128_lt : bytes -> u32 -> u32 -> u32 -> bool :=
+  | st rx ry off -> (
+    let a := lnk_load4 st (rx + off);
+    let b := lnk_load4 st (ry + off);
+    match true with
+      | _ when off = 4 -> a < b
+      | _ when a = b   -> vec128_lt st rx ry (off - 4)
+      | _              -> a < b
+  )
+
+let zigzag64 : u32 -> u32 -> (u32, u32) :=
+  | lo hi -> match hi < 2147483648 with
+    | true  -> (2 * lo, 2 * hi + lo / 2147483648)
+    | false -> (
+      let x := 4294967295 - lo;
+      (2 * x + 1, 2 * (4294967295 - hi) + x / 2147483648)
+    )
+
+let zigzag32 : u32 -> u32 :=
+  | x -> match x < 2147483648 with
+    | true  -> 2 * x
+    | false -> 2 * (4294967295 - x) + 1
+
+let collect_used_strs : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | st i total out -> match i < total with
+    | false -> out
+    | true  -> match lnk_load4 st (str_row i + 8) with
+      | 0 -> collect_used_strs st (i + 1) total out
+      | _ -> (
+        let _ := lnk_store4 st (st_str_order + out * 4) i;
+        collect_used_strs st (i + 1) total (out + 1)
+      )
+
+let assign_str_indices : bytes -> u32 -> u32 -> u32 :=
+  | st i n -> match i < n with
+    | false -> 0
+    | true  -> (
+      let id := lnk_load4 st (st_str_order + i * 4);
+      let _  := lnk_store4 st (str_row id + 12) i;
+      assign_str_indices st (i + 1) n
+    )
+
+// Level-by-level canonicalization of TYPETAB by height.
+let finalize_types : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | st h max_h out_base -> match max_h < h with
+    | true  -> lnk_store4 st st_type_out_count out_base
+    | false -> (
+      let cnt := collect_height_types st 0 (lnk_load4 st st_type_count) h out_base 0;
+      let _   := lnk_sort st 1 st_type_order out_base (out_base + cnt);
+      let _   := assign_type_indices st out_base (out_base + cnt);
+      finalize_types st (h + 1) max_h (out_base + cnt)
+    )
+
+let collect_height_types : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | st i total h out_base cnt -> match i < total with
+    | false -> cnt
+    | true  -> (
+      let r := type_row i;
+      match true with
+        | _ when lnk_load4 st (r + 12) = 0 ->
+          collect_height_types st (i + 1) total h out_base cnt
+        | _ when opposite (lnk_load4 st (r + 8) = h) ->
+          collect_height_types st (i + 1) total h out_base cnt
+        | _ -> (
+          let _ := encode_final_type st i;
+          let _ := lnk_store4 st (st_type_order + (out_base + cnt) * 4) i;
+          collect_height_types st (i + 1) total h out_base (cnt + 1)
+        )
+    )
+
+let encode_final_type : bytes -> u32 -> u32 :=
+  | st id -> (
+    let r    := type_row id;
+    let src  := st_type_raw + lnk_load4 st r;
+    let foff := lnk_load4 st st_type_fin_used;
+    let dst0 := st_type_fin + foff;
+    let _    := put (st, dst0, 0);
+    let (inc, p1) := lnk_get_var st (src + 1);
+    let d1 := lnk_put_var st (dst0 + 1) inc;
+    let (p2, d2) := encode_final_tlist st p1 d1 inc;
+    let _ := put (st, d2, 0);
+    let (outc, p3) := lnk_get_var st (p2 + 1);
+    let d3 := lnk_put_var st (d2 + 1) outc;
+    let (_, d4) := encode_final_tlist st p3 d3 outc;
+    let flen := d4 - dst0;
+    match lnk_type_room < foff + flen with
+      | true  -> lnk_fail "coda_link: final type pool full"
+      | false -> (
+        let _ := lnk_store4 st (r + 20) foff;
+        let _ := lnk_store4 st (st_type_flen + id * 4) flen;
+        lnk_store4 st st_type_fin_used (foff + flen)
+      )
+  )
+
+let encode_final_tlist : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | st src dst left -> match left with
+    | 0 -> (src, dst)
+    | _ -> (
+      let (t, s1) := lnk_get_var st src;
+      let ft := match 15 < t with
+        | true  -> 16 + lnk_load4 st (type_row (t - 16) + 16)
+        | false -> t;
+      let d1 := lnk_put_var st dst ft;
+      encode_final_tlist st s1 d1 (left - 1)
+    )
+
+let assign_type_indices : bytes -> u32 -> u32 -> u32 :=
+  | st i stop -> match i < stop with
+    | false -> 0
+    | true  -> (
+      let id := lnk_load4 st (st_type_order + i * 4);
+      let _  := lnk_store4 st (type_row id + 16) i;
+      assign_type_indices st (i + 1) stop
+    )
+
+let finalize_consts : bytes -> u32 :=
+  | st -> (
+    let n := collect_used_consts st 0 (lnk_load4 st st_const_count) 0;
+    let _ := lnk_store4 st st_const_out_cnt n;
+    let _ := lnk_sort st 2 st_const_order 0 n;
+    assign_const_indices st 0 n
+  )
+
+let collect_used_consts : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | st i total out -> match i < total with
+    | false -> out
+    | true  -> match lnk_load4 st (const_row i + 20) with
+      | 0 -> collect_used_consts st (i + 1) total out
+      | _ -> (
+        let _ := lnk_store4 st (st_const_order + out * 4) i;
+        let k := lnk_load4 st (const_row i);
+        let a := st_ckind_base + k * 4;
+        let _ := lnk_store4 st a (lnk_load4 st a + 1);
+        collect_used_consts st (i + 1) total (out + 1)
+      )
+
+let assign_const_indices : bytes -> u32 -> u32 -> u32 :=
+  | st i n -> match i < n with
+    | false -> 0
+    | true  -> (
+      let id := lnk_load4 st (st_const_order + i * 4);
+      let _  := lnk_store4 st (const_row id + 24) i;
+      assign_const_indices st (i + 1) n
+    )
+
+let finalize_segs : bytes -> u32 :=
+  | st -> (
+    let n := lnk_load4 st st_seg_count;
+    let _ := init_seg_order st 0 n;
+    let _ := lnk_sort st 3 st_seg_order 0 n;
+    verify_segs st 0 n 0
+  )
+
+let init_seg_order : bytes -> u32 -> u32 -> u32 :=
+  | st i n -> match i < n with
+    | false -> 0
+    | true  -> (
+      let _ := lnk_store4 st (st_seg_order + i * 4) i;
+      init_seg_order st (i + 1) n
+    )
+
+let verify_segs : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | st i n prev_end -> match i < n with
+    | false -> 0
+    | true  -> (
+      let id   := lnk_load4 st (st_seg_order + i * 4);
+      let r    := seg_row id;
+      let addr := lnk_load4 st r;
+      let len  := lnk_load4 st (r + 4);
+      match 0 < i with
+        | false -> verify_segs st (i + 1) n (addr + len)
+        | true  -> match addr < prev_end with
+          | true  -> lnk_fail "coda_link: overlapping data segments"
+          | false -> verify_segs st (i + 1) n (addr + len)
+    )

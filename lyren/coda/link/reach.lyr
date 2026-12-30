@@ -1,0 +1,56 @@
+// Reachability dead-function elimination from `main` in coda_link.
+//
+// Walks only functions transitively referenced from `st_main_fn` via `call`,
+// `refer`, `spawn`, or `tail`, then compacts live function indices into
+// `st_fn_live[gid] = 1 + out_idx` so dead exports and helpers are omitted
+// before table finalization and body emission.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let mark_live_funcs : bytes -> bytes -> bytes -> u32 :=
+  | st inp out -> (
+    let _ := match lnk_load4 st st_has_main with
+      | 0 -> lnk_fail "coda_link: missing main function"
+      | _ -> 0;
+    let _        := reach_mark st (lnk_load4 st st_main_fn);
+    let _        := reach_drain st inp out;
+    let n        := compact_live_funcs st 0 (lnk_load4 st st_fn_count) 0;
+    let _        := lnk_store4 st st_fn_out_count n;
+    let old_main := lnk_load4 st st_main_fn;
+    lnk_store4 st st_main_fn (lnk_load4 st (st_fn_live + old_main * 4) - 1)
+  )
+
+let reach_mark : bytes -> u32 -> u32 :=
+  | st gid -> match lnk_load4 st (st_fn_live + gid * 4) with
+    | 0 -> (
+      let tail := lnk_load4 st st_q_tail;
+      let _    := lnk_store4 st (st_fn_live  + gid  * 4) 1;
+      let _    := lnk_store4 st (st_fn_queue + tail * 4) gid;
+      lnk_store4 st st_q_tail (tail + 1)
+    )
+    | _ -> 0
+
+let reach_drain : bytes -> bytes -> bytes -> u32 :=
+  | st inp out -> (
+    let head := lnk_load4 st st_q_head;
+    let tail := lnk_load4 st st_q_tail;
+    match head < tail with
+      | false -> 0
+      | true  -> (
+        let gid := lnk_load4 st (st_fn_queue + head * 4);
+        let _   := lnk_store4 st st_q_head (head + 1);
+        let _   := walk_one_body st inp out gid 0;
+        reach_drain st inp out
+      )
+  )
+
+let compact_live_funcs : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | st gid total out_idx -> match gid < total with
+    | false -> out_idx
+    | true  -> match lnk_load4 st (st_fn_live + gid * 4) with
+      | 0 -> compact_live_funcs st (gid + 1) total out_idx
+      | _ -> (
+        let _ := lnk_store4 st (st_fn_live + gid * 4) (out_idx + 1);
+        compact_live_funcs st (gid + 1) total (out_idx + 1)
+      )

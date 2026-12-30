@@ -169,7 +169,7 @@ let names_source : u32 -> bool :=
 let native_program : u32 -> native_room -> bytes -> (u32, u32, product_state) :=
   | dir room files -> (
     let source := joined_source files;
-    let input  := program_input source room;
+    let input  := program_input files source room;
     let place  := append (literal ".work/next/.cache/") (digest_of input 0);
     let first  := match dir with
       | 0 -> place
@@ -189,17 +189,20 @@ let native_program : u32 -> native_room -> bytes -> (u32, u32, product_state) :=
 // the tools, each by the SHA-256 of its file. The first one is lyr itself, which decides
 // what checks a source. A Mac also has an SDK and a linker, which operation 47 of the
 // tool helper names.
-let program_input : u32 -> native_room -> [u32] :=
-  | source (native_room (memory, stack)) -> (
+let program_input : bytes -> u32 -> native_room -> [u32] :=
+  | files source (native_room (memory, stack)) -> (
     let _      := require_tool "lyr-tools";
     let host   := record_byte (native_selector 0) 0;
     let linker := match host with
       | 77 -> call_tools 47 0 0 0
       | _  -> 0;
-    let direct := match host with
+    let base := match host with
       | 69 -> ["next_coda", "lift", optimize_tool, linux_tool]
       | 77 -> ["next_coda", "lift", optimize_tool, macos_tool]
       | _  -> [];
+    let direct := match should_separate files source with
+      | true  -> ["coda_link", "next_split", ..base]
+      | false -> base;
     let sized := match memory with
       | usual_memory   -> literal ""
       | asked_memory _ -> memory_text memory;
@@ -328,8 +331,13 @@ let names : bytes -> bytes -> u32 -> u32 -> bool :=
     | _                                         -> names b word (i + 1) end
 
 // next_coda gives each program the same memory, so one that asks for a size goes past it.
-// The last argument of this one and of those below is where the log of improved.lyr is.
+// Large multi-file units use separate.lyr. log is where the log of improved.lyr is.
 let native_unit : bytes -> u32 -> native_room -> u32 -> (u32, product_state) :=
+  | files source room log -> match should_separate files source with
+    | true  -> native_separate files source room log
+    | false -> native_single   files source room log
+
+let native_single : bytes -> u32 -> native_room -> u32 -> (u32, product_state) :=
   | files source (native_room (memory, stack)) log -> (
     let unit   := accepted_unit files source (native_aim 0);
     let plain  := valued_image files unit;
@@ -381,13 +389,7 @@ let direct_image : accepted -> u32 -> u32 :=
       image
     )
 
-// Try the direct Coda pipeline (lsp_check M -> next_coda P -> optimize ->
-// host target) on supported hosts. Return direct_skipped with a reason for a unit
-// that one of the filters refuses, and on other hosts, so that native_unit goes on
-// with next_generate.
-// K retains each checked comptime node and appends its value. Only the
-// original node has a type mark. Both paths read the very same valued tree, but
-// next_coda keeps owners without a name itself, so it needs no names for them.
+// Try the direct Coda pipeline on supported hosts; return direct_skipped on refusal.
 let coda_program : accepted -> u32 -> u32 -> direct_result :=
   | unit plain log -> match record_byte (native_selector 0) 0 with
       | 69 -> coda_target "x64_linux"     "PE" unit plain log

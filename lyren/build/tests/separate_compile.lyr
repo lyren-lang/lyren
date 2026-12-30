@@ -1,0 +1,165 @@
+// Separate compilation and native host.variable checks, for .x/cli_tests.lyr.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let separate_compile_checks : u32 -> u32 -> bool -> u32 :=
+  | _ driver on_linux -> (
+    let row := command 0 (literal "mktemp\t-d\t/tmp/lyren-sep.XXXXXXXX");
+    let sub := slice row 0 (length row - 1);
+    let _   := check_unit_extern_rejected sub driver;
+    let _   := check_large_separate sub driver;
+    let _   := match on_linux with
+      | true  -> check_native_env_var sub driver
+      | false -> 0;
+    command 0 (append (literal "rm\t-r\t") sub)
+  )
+
+// User-written `foreign (unit := "...",)` is rejected in normal mode.
+let check_unit_extern_rejected : u32 -> u32 -> u32 :=
+  | dir driver -> (
+    let s1  := literal "let env.core.num.(u32)\n";
+    let s2  := literal "let f : u32 -> u32 := foreign (unit := \"p0_1_f\",)\n";
+    let s3  := literal "let main : () -> u32 := | () -> f 1\n";
+    let _   := save (join dir (literal "bad_unit.lyr")) (cat s1 s2 s3);
+    let cmd := append driver (literal "\tcheck\t--dialect\tfull\tbad_unit.lyr");
+    let out := check_result dir cmd 2;
+    ensure (contains (buffer out) 0 "bad_unit.lyr")
+      "Expected user foreign (unit := ...) to be rejected.\n"
+  )
+
+// Multi-file full-dialect package > 262,143 bytes with mutual recursion across
+// modules builds through separate compilation -> coda_link -> optimize -> host.
+let check_large_separate : u32 -> u32 -> u32 :=
+  | dir driver -> (
+    let c1  := literal "let env.std.build.(full, package)\n";
+    let c2  := literal "let {pub} project := package (dialect := full,)\n";
+    let _   := save (join dir (literal ".config.lyr")) (append c1 c2);
+    let _   := save (join dir (literal "pad1.lyr")) (build_pad_module "p1" "pad1_v" 4);
+    let _   := save (join dir (literal "pad2.lyr")) (build_pad_module "p2" "pad2_v" 6);
+    let _   := save (join dir (literal "even.lyr")) (even_source     0);
+    let _   := save (join dir (literal "odd.lyr"))  (odd_source      0);
+    let _   := save (join dir (literal "main.lyr")) (sep_main_source 0);
+    let chk := append driver (literal "\tcheck\t--dialect\tfull\tmain.lyr");
+    let _   := ensure (length (check_result dir chk 0) = 0)
+      "Separate check of large multi-file unit failed.\n";
+    let args := "main.lyr\t--out\tsep_bin";
+    let _    := program_report dir driver args "   Built  " "sep_bin"
+      |> way_is through_coda;
+    let shown := command dir (join dir (literal "sep_bin"));
+    let _     := ensure (is shown "value \"even\"\n")
+      "Wrong output from separately compiled binary.\n";
+    check_separate_error dir driver
+  )
+
+// A type error in an imported module under separate compilation points to that file.
+let check_separate_error : u32 -> u32 -> u32 :=
+  | dir driver -> (
+    let bad := append (odd_source 0)
+      (literal "\nlet broken : u32 := \"not a u32\"\n");
+    let _   := save (join dir (literal "odd.lyr")) bad;
+    let chk := append driver (literal "\tcheck\t--dialect\tfull\tmain.lyr");
+    let out := check_result dir chk 1;
+    let _   := ensure (contains (buffer out) 0 "odd.lyr")
+      "Separate diagnostic did not name the imported file.\n";
+    save (join dir (literal "odd.lyr")) (odd_source 0)
+  )
+
+// Build a ~150 KiB module with few AST nodes so two pads exceed 262,143 bytes.
+let build_pad_module : bytes -> bytes -> u32 -> u32 :=
+  | pfx pub_name val -> (
+    let head := literal "let env.core.num.(u32)\nlet env.core.text.(str)\n";
+    let body := pad_lines pfx 0 750 (literal "");
+    let t1   := cat (literal "let {pub} ") (literal pub_name) (literal " : u32 := ");
+    let tail := cat t1 (digits val) (literal "\n");
+    cat head body tail
+  )
+
+let pad_lines : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | pfx i stop acc -> match i < stop with
+    | false -> acc
+    | true  -> (
+      let chunk := pad_batch pfx i 25 (literal "");
+      pad_lines pfx (i + 25) stop (append acc chunk)
+    )
+
+let pad_batch : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | pfx i left acc -> match left with
+    | 0 -> acc
+    | _ -> (
+      let s1 := literal "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+      let s3 := cat s1 s1 s1;
+      let p1 := cat (literal "let pad_") (literal pfx) (literal "_");
+      let p2 := cat p1 (digits i) (literal " : str := \"");
+      let ln := cat p2 s3 (literal "\"\n");
+      pad_batch pfx (i + 1) (left - 1) (append acc ln)
+    )
+
+let even_source : u32 -> u32 :=
+  | _ -> (
+    let a := literal "let env.core.bool.(bool, true)\n";
+    let b := literal "let env.core.effect.(diverge, fail)\n";
+    let c := literal "let env.core.num.(u32)\n";
+    let d := literal "let env.package.odd.(is_odd)\n";
+    let e := literal "let {pub} is_even : u32 -> bool / diverge, fail u32 :=\n";
+    let f := literal "  | n -> match n with\n    | 0 -> true\n";
+    let g := literal "    | _ -> is_odd (n - 1)\n";
+    cat (cat a b c) (cat d e f) g
+  )
+
+let odd_source : u32 -> u32 :=
+  | _ -> (
+    let a := literal "let env.core.bool.(bool, false)\n";
+    let b := literal "let env.core.effect.(diverge, fail)\n";
+    let c := literal "let env.core.num.(u32)\n";
+    let d := literal "let env.package.even.(is_even)\n";
+    let e := literal "let {pub} is_odd : u32 -> bool / diverge, fail u32 :=\n";
+    let f := literal "  | n -> match n with\n    | 0 -> false\n";
+    let g := literal "    | _ -> is_even (n - 1)\n";
+    cat (cat a b c) (cat d e f) g
+  )
+
+let sep_main_source : u32 -> u32 :=
+  | _ -> (
+    let a := literal "let env.core.bool.(false, true)\n";
+    let b := literal "let env.core.effect.(attempt, diverge)\n";
+    let c := literal "let env.core.num.(u32)\n";
+    let d := literal "let env.core.result.(err, ok)\n";
+    let e := literal "let env.core.text.(str)\n";
+    let f := literal "let env.package.even.(is_even)\n";
+    let g := literal "let env.package.pad1.(pad1_v)\nlet env.package.pad2.(pad2_v)\n";
+    let h := literal "let main : () -> str / diverge :=\n";
+    let i := literal "  | () -> match with attempt (is_even (pad1_v + pad2_v)) with\n";
+    let j := literal "    | ok true  -> \"even\"\n";
+    let k := literal "    | ok false -> \"odd\"\n";
+    let l := literal "    | err _    -> \"err\"\n";
+    cat (cat (cat a b c) (cat d e f) g) (cat h i j) (append k l)
+  )
+
+// Native Linux `env.std.host.variable` compiles directly through Coda.
+let check_native_env_var : u32 -> u32 -> u32 :=
+  | dir driver -> (
+    let a    := literal "let env.core.effect.(fail)\nlet env.core.failure.(oom)\n";
+    let b    := literal "let env.core.mem.(alloc)\nlet env.core.option.(none, some)\n";
+    let c    := literal "let env.core.result.(err, ok)\n";
+    let d    := literal "let env.core.text.(string)\n";
+    let e    := literal "let env.std.host.(variable)\n";
+    let f    := literal "let main : () -> string / alloc, process, fail oom :=\n";
+    let g    := literal "  | () -> (\n    let k := string.copy \"LYREN_SEP_VAR\";\n";
+    let h    := literal "    match variable k with\n";
+    let i    := literal "      | ok (some v) -> v\n";
+    let j    := literal "      | ok none     -> string.copy \"missing\"\n";
+    let k    := literal "      | err _       -> string.copy \"err\"\n  )\n";
+    let src  := cat (cat (cat a b c) (cat d e f) g) (cat h i j) k;
+    let _    := save (join dir (literal "env_var.lyr")) src;
+    let args := "env_var.lyr\t--out\tenv_var";
+    let _    := program_report dir driver args "   Built  " "env_var"
+      |> way_is through_coda;
+    let bin  := join dir (literal "env_var");
+    let got1 := command dir (append (literal "env\tLYREN_SEP_VAR=hello\t") bin);
+    let _    := ensure (is got1 "value \"hello\"\n")
+      "Wrong value for set env.std.host.variable.\n";
+    let got2 := command dir (append (literal "env\t-u\tLYREN_SEP_VAR\t") bin);
+    ensure (is got2 "value \"missing\"\n")
+      "Wrong value for unset env.std.host.variable.\n"
+  )

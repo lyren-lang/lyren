@@ -1,0 +1,459 @@
+// Wire v2 body scanner (`mode = 0`: reachability from `main`, `mode = 1`: mark
+// used strings/types/constants/profiles) and rewriter (`mode = 2`: remap
+// constant/type/function/feature indices into `out`).
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+let walk_all_bodies : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | st inp out mode -> walk_bodies_from st inp out 0 (lnk_load4 st st_fn_count) mode
+
+let walk_bodies_from : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | st inp out gid count mode -> match gid < count with
+    | false -> 0
+    | true  -> (
+      let _ := match lnk_load4 st (st_fn_live + gid * 4) with
+        | 0 -> 0
+        | _ -> walk_one_body st inp out gid mode;
+      walk_bodies_from st inp out (gid + 1) count mode
+    )
+
+let walk_one_body : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | st inp out gid mode -> (
+    let r      := fn_row gid;
+    let m      := lnk_load4 st (r + 12);
+    let bstart := lnk_load4 st (r + 16);
+    let bend   := lnk_load4 st (r + 20);
+    let _      := match bend = 0 with
+      | true  -> lnk_fail "coda_link: missing function body"
+      | false -> 0;
+    let ostart := lnk_load4 st st_out_used;
+    let flags  := lnk_load2 inp bstart;
+    let (blocks, p1) := lnk_get_var inp (bstart + 2);
+    let (values, p2) := lnk_get_var inp p1;
+    let (insts,  p3) := lnk_get_var inp p2;
+    let _ := match mode with
+      | 0 -> 0
+      | 1 -> (
+        let _     := mark_str_used st (lnk_load4 st r);
+        let _     := mark_type_used st (lnk_load4 st (r + 4));
+        let needs := lnk_load4 st (r + 8);
+        let _     := match needs with
+          | 0 -> 0
+          | _ -> mark_str_used st (needs - 1);
+        let _ := lnk_store4 st (r + 32) flags;
+        let _ := lnk_store4 st (r + 36) blocks;
+        let _ := lnk_store4 st (r + 40) values;
+        let _ := lnk_store4 st (r + 44) insts;
+        note_fn_profiles st flags
+      )
+      | _ -> (
+        let _ := out_u16 st out flags  2;
+        let _ := out_var st out blocks 2;
+        let _ := out_var st out values 2;
+        out_var st out insts 2
+      );
+    let p_end := walk_blocks st inp out m p3 0 blocks mode;
+    let _     := match p_end = bend with
+      | false -> lnk_fail "coda_link: body length mismatch"
+      | true  -> 0;
+    match mode with
+      | 2 -> (
+        let oend := lnk_load4 st st_out_used;
+        let _    := lnk_store4 st (r + 24) ostart;
+        lnk_store4 st (r + 28) (oend - ostart)
+      )
+      | _ -> 0
+  )
+
+let out_var : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | st out n mode -> match mode with
+    | 2 -> (
+      let u   := lnk_load4 st st_out_used;
+      let len := lnk_var_len n;
+      match lnk_out_limit - u < len with
+        | true  -> lnk_fail "coda_link: output body buffer full"
+        | false -> (
+          let next := lnk_put_var out u n;
+          lnk_store4 st st_out_used next
+        )
+    )
+    | _ -> 0
+
+let out_u16 : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | st out v mode -> match mode with
+    | 2 -> (
+      let _ := out_byte st out (v % 256) 2;
+      out_byte st out (v / 256 % 256) 2
+    )
+    | _ -> 0
+
+let out_byte : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | st out b mode -> match mode with
+    | 2 -> (
+      let u := lnk_load4 st st_out_used;
+      match u < lnk_out_limit with
+        | false -> lnk_fail "coda_link: output body buffer full"
+        | true  -> (
+          let _ := put (out, u, b);
+          lnk_store4 st st_out_used (u + 1)
+        )
+    )
+    | _ -> 0
+
+let note_fn_profiles : bytes -> u32 -> u32 :=
+  | st flags -> (
+    let p0 := lnk_load4 st st_profiles;
+    let p1 := match lnk_has_bit flags 2 with
+      | true  -> lnk_add_bit p0 32
+      | false -> p0;
+    let p2 := match lnk_has_bit flags 4 with
+      | true  -> lnk_add_bit p1 256
+      | false -> p1;
+    let p3 := match lnk_has_bit flags 8 with
+      | true  -> lnk_add_bit p2 64
+      | false -> p2;
+    let p4 := match lnk_has_bit flags 32 with
+      | true  -> lnk_add_bit p3 2048
+      | false -> p3;
+    lnk_store4 st st_profiles p4
+  )
+
+let walk_blocks : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | st inp out m at b blocks mode -> match b < blocks with
+    | false -> at
+    | true  -> (
+      let p1 := match b with
+        | 0 -> at
+        | _ -> walk_params st inp out m at mode;
+      let (icnt, p2) := lnk_get_var inp p1;
+      let _  := out_var st out icnt mode;
+      let p3 := walk_insts st inp out m p2 icnt mode;
+      let p4 := walk_ending st inp out m p3 mode;
+      walk_blocks st inp out m p4 (b + 1) blocks mode
+    )
+
+let walk_params : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | st inp out m at mode -> (
+    let (cnt, p1) := lnk_get_var inp at;
+    let _ := out_var st out cnt mode;
+    walk_param_items st inp out m p1 cnt mode
+  )
+
+let walk_param_items : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | st inp out m at left mode -> match left with
+    | 0 -> at
+    | _ -> (
+      let form := get (inp, at);
+      match form with
+        | 0 -> (
+          let _ := out_byte st out 0 mode;
+          let (ty, p1) := lnk_get_var inp (at + 1);
+          let _ := walk_param_type st out m ty mode;
+          walk_param_items st inp out m p1 (left - 1) mode
+        )
+        | _ -> lnk_fail "coda_link: unsupported block param form"
+    )
+
+let walk_param_type : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | st out m ty mode -> match 15 < ty with
+    | false -> out_var st out ty mode
+    | true  -> (
+      let tbase := lnk_load4 st (mod_row m + 16);
+      let gtype := lnk_load4 st (st_mtype_pool + (tbase + ty - 16) * 4);
+      match mode with
+        | 0 -> 0
+        | 1 -> mark_type_used st gtype
+        | _ -> out_var st out (16 + lnk_load4 st (type_row gtype + 16)) 2
+    )
+
+let walk_insts : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | st inp out m at left mode -> match left with
+    | 0 -> at
+    | _ -> (
+      let next := walk_inst st inp out m at mode;
+      walk_insts st inp out m next (left - 1) mode
+    )
+
+let walk_inst : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | st inp out m at mode -> (
+    let op := get (inp, at);
+    let _  := out_byte st out op mode;
+    let p  := at + 1;
+    match op with
+      | _ when op - 16 < 17 -> walk_operands st inp out m p 2 mode
+      | _ when op - 33 < 3  -> walk_operand st inp out m p mode
+      | 42 -> walk_operands st inp out m p  2 mode
+      | _ when op - 48 < 16 -> walk_float    st inp out m op p mode
+      | 80 -> (
+        let p1 := walk_callee st inp out m p mode;
+        walk_op_list st inp out m p1 mode
+      )
+      | 81 -> walk_callee st inp out m p mode
+      | 82 -> (
+        let p1 := walk_operand st inp out m p mode;
+        walk_op_list st inp out m p1 mode
+      )
+      | _ when op - 96 < 4  -> walk_operand st inp out m p mode
+      | _ when op - 100 < 4 -> walk_operands st inp out m p 2 mode
+      | _ when op - 104 < 2 -> walk_operands st inp out m p 3 mode
+      | 112                 -> p
+      | 113                 -> walk_operand st inp out m p mode
+      | 114 -> (
+        let _ := match mode with
+          | 1 -> note_profile st 16
+          | _ -> 0;
+        walk_operands st inp out m p 3 mode
+      )
+      | 115 -> (
+        let _ := match mode with
+          | 1 -> note_profile st 16
+          | _ -> 0;
+        walk_operand st inp out m p mode
+      )
+      | 116 -> walk_operand st inp out m p mode
+      | _ when op - 117 < 3 -> copy_raw_var st inp out p mode
+      | 120                 -> p
+      | 128 -> (
+        let p1 := copy_raw_bytes st inp out p 2 mode;
+        walk_operand st inp out m p1 mode
+      )
+      | 129 -> (
+        let p1 := copy_raw_bytes st inp out p 2 mode;
+        walk_operands st inp out m p1 2 mode
+      )
+      | 130 -> (
+        let p1 := copy_raw_bytes st inp out p 3 mode;
+        walk_operands st inp out m p1 2 mode
+      )
+      | 131 -> (
+        let p1 := copy_raw_bytes st inp out p 3 mode;
+        walk_operands st inp out m p1 3 mode
+      )
+      | 132 -> copy_raw_bytes st inp out p 1 mode
+      | 133 -> (
+        let _ := match mode with
+          | 1 -> note_profile st 512
+          | _ -> 0;
+        let p1 := walk_callee st inp out m p mode;
+        walk_op_list st inp out m p1 mode
+      )
+      | 134 -> (
+        let _ := match mode with
+          | 1 -> note_profile st 512
+          | _ -> 0;
+        walk_operand st inp out m p mode
+      )
+      | 135 -> (
+        let _ := match mode with
+          | 1 -> note_profile st 512
+          | _ -> 0;
+        walk_operands st inp out m p 3 mode
+      )
+      | 136 -> (
+        let _ := match mode with
+          | 1 -> note_profile st 512
+          | _ -> 0;
+        walk_operands st inp out m p 2 mode
+      )
+      | 240 -> walk_lane st inp out m p mode
+      | _   -> lnk_fail "coda_link: unsupported opcode"
+  )
+
+let walk_callee : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | st inp out m at mode -> (
+    let (loc, next) := lnk_get_var inp at;
+    let _ := match mode with
+      | 0 -> (
+        let fbase := lnk_load4 st (mod_row m + 32);
+        let val   := lnk_load4 st (st_mfn_pool + (fbase + loc) * 4);
+        match fn_tag_def - 1 < val with
+          | false -> 0
+          | true  -> reach_mark st (val - fn_tag_def)
+      )
+      | 1 -> 0
+      | _ -> (
+        let fbase := lnk_load4 st (mod_row m + 32);
+        let val   := lnk_load4 st (st_mfn_pool + (fbase + loc) * 4);
+        let idx   := match fn_tag_def - 1 < val with
+          | false -> val
+          | true  -> (
+            let out_fn := lnk_load4 st (st_fn_live + (val - fn_tag_def) * 4) - 1;
+            lnk_load4 st st_imp_count + out_fn
+          );
+        out_var st out idx 2
+      );
+    next
+  )
+
+let walk_operand : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | st inp out m at mode -> (
+    let (v, next) := lnk_get_var inp at;
+    let _ := match v % 2 with
+      | 0 -> out_var st out v mode
+      | _ -> (
+        let cbase := lnk_load4 st (mod_row m + 24);
+        let gc    := lnk_load4 st (st_mconst_pool + (cbase + v / 2) * 4);
+        match mode with
+          | 0 -> 0
+          | 1 -> mark_const_used st gc
+          | _ -> out_var st out (2 * lnk_load4 st (const_row gc + 24) + 1) 2
+      );
+    next
+  )
+
+let walk_operands : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | st inp out m at left mode -> match left with
+    | 0 -> at
+    | _ -> (
+      let next := walk_operand st inp out m at mode;
+      walk_operands st inp out m next (left - 1) mode
+    )
+
+let walk_op_list : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | st inp out m at mode -> (
+    let (cnt, p1) := lnk_get_var inp at;
+    let _ := out_var st out cnt mode;
+    walk_operands st inp out m p1 cnt mode
+  )
+
+let note_profile : bytes -> u32 -> u32 :=
+  | st bit -> lnk_store4 st st_profiles (lnk_add_bit (lnk_load4 st st_profiles) bit)
+
+let copy_raw_var : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | st inp out at mode -> (
+    let (v, next) := lnk_get_var inp at;
+    let _ := out_var st out v mode;
+    next
+  )
+
+let copy_raw_bytes : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | st inp out at left mode -> match left with
+    | 0 -> at
+    | _ -> (
+      let _ := out_byte st out (get (inp, at)) mode;
+      copy_raw_bytes st inp out (at + 1) (left - 1) mode
+    )
+
+let walk_float : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | st inp out m op p mode -> match op with
+    | _ when op - 48 < 4 -> walk_operands st inp out m p 2 mode
+    | _ when op - 53 < 3 -> walk_operands st inp out m p 2 mode
+    | 58 -> (
+      let p1 := copy_raw_bytes st inp out p 1 mode;
+      walk_operand st inp out m p1 mode
+    )
+    | 59 -> (
+      let p1 := copy_raw_bytes st inp out p 1 mode;
+      walk_operand st inp out m p1 mode
+    )
+    | 62 -> (
+      let p1 := copy_raw_bytes st inp out p 1 mode;
+      walk_operand st inp out m p1 mode
+    )
+    | 63 -> (
+      let p1 := copy_raw_bytes st inp out p 1 mode;
+      walk_operand st inp out m p1 mode
+    )
+    | _  -> walk_operand st inp out m p mode
+
+let walk_lane : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | st inp out m at mode -> (
+    let sub := get (inp, at);
+    let _   := out_byte st out sub mode;
+    let p   := at + 1;
+    match sub with
+      | 25 -> (
+        let (fs, next) := lnk_get_var inp p;
+        let sbase := lnk_load4 st (mod_row m + 8);
+        let gs    := lnk_load4 st (st_mstr_pool + (sbase + fs) * 4);
+        let _     := match mode with
+          | 0 -> 0
+          | 1 -> mark_str_used st gs
+          | _ -> out_var st out (lnk_load4 st (str_row gs + 12)) 2;
+        next
+      )
+      | 23 -> walk_operand st inp out m p mode
+      | 24 -> walk_operands st inp out m p 2 mode
+      | 0  -> (
+        let p1 := copy_raw_bytes st inp out p 1 mode;
+        walk_operand st inp out m p1 mode
+      )
+      | 1  -> (
+        let p1 := copy_raw_bytes st inp out p 2 mode;
+        walk_operand st inp out m p1 mode
+      )
+      | 2  -> (
+        let p1 := copy_raw_bytes st inp out p 2 mode;
+        walk_operands st inp out m p1 2 mode
+      )
+      | 3  -> (
+        let p1 := copy_raw_bytes st inp out p 16 mode;
+        walk_operands st inp out m p1 2 mode
+      )
+      | 8  -> (
+        let p1 := copy_raw_bytes st inp out p 1 mode;
+        walk_operand st inp out m p1 mode
+      )
+      | 22 -> (
+        let p1 := copy_raw_bytes st inp out p 1 mode;
+        walk_operand st inp out m p1 mode
+      )
+      | _ when sub - 9 < 3 -> walk_operands st inp out m p 2 mode
+      | 21                 -> walk_operands st inp out m p 3 mode
+      | _ -> (
+        let p1 := copy_raw_bytes st inp out p 1 mode;
+        walk_operands st inp out m p1 2 mode
+      )
+  )
+
+let walk_ending : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | st inp out m at mode -> (
+    let op := get (inp, at);
+    let _  := out_byte st out op mode;
+    let p  := at + 1;
+    match op with
+      | 0 -> p
+      | 1 -> walk_op_list st inp out m p mode
+      | 2 -> walk_edge    st inp out m p mode
+      | 3 -> (
+        let p1 := walk_operand st inp out m p mode;
+        let (cnt, p2) := lnk_get_var inp p1;
+        let _  := out_var st out cnt mode;
+        let p3 := copy_raw_bytes st inp out p2 1   mode;
+        let p4 := copy_raw_vars  st inp out p3 cnt mode;
+        let p5 := walk_edges st inp out m p4 cnt mode;
+        walk_edge st inp out m p5 mode
+      )
+      | 4 -> (
+        let p1 := walk_callee st inp out m p mode;
+        walk_op_list st inp out m p1 mode
+      )
+      | 5 -> (
+        let p1 := walk_operand st inp out m p mode;
+        walk_op_list st inp out m p1 mode
+      )
+      | _ -> lnk_fail "coda_link: unsupported ending"
+  )
+
+let copy_raw_vars : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | st inp out at left mode -> match left with
+    | 0 -> at
+    | _ -> (
+      let next := copy_raw_var st inp out at mode;
+      copy_raw_vars st inp out next (left - 1) mode
+    )
+
+let walk_edge : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | st inp out m at mode -> (
+    let p1 := copy_raw_var st inp out at mode;
+    walk_op_list st inp out m p1 mode
+  )
+
+let walk_edges : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | st inp out m at left mode -> match left with
+    | 0 -> at
+    | _ -> (
+      let next := walk_edge st inp out m at mode;
+      walk_edges st inp out m next (left - 1) mode
+    )

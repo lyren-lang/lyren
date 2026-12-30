@@ -1,0 +1,601 @@
+// Pass 1 of coda_link: read all Wire v2 object modules from stdin into `in_buf`,
+// parse sections 1..12, intern strings/types/constants/imports/functions, detect
+// `e__<sym>` stubs, deduplicate `rt_*` runtime helpers, and record data segments.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+let read_all_modules : bytes -> bytes -> u32 :=
+  | st inp -> (
+    let count := lnk_read4 0;
+    match true with
+      | _ when count = 0             -> lnk_fail "coda_link: zero input modules"
+      | _ when lnk_mod_limit < count -> lnk_fail "coda_link: too many input modules"
+      | _ -> (
+        let _ := lnk_store4 st st_mod_count count;
+        read_modules_from st inp 0 count 0
+      )
+  )
+
+let read_modules_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | st inp m count off -> match m < count with
+    | false -> 0
+    | true  -> (
+      let len := lnk_read4 0;
+      match true with
+        | _ when len < 16                 -> lnk_fail "coda_link: short module"
+        | _ when lnk_in_limit - off < len -> lnk_fail "coda_link: input too large"
+        | _ -> (
+          let _  := lnk_read_bytes inp off (off + len);
+          let mr := mod_row m;
+          let _  := lnk_store4 st mr off;
+          let _  := lnk_store4 st (mr + 4) (off + len);
+          let _  := parse_module st inp m off (off + len);
+          read_modules_from st inp (m + 1) count (off + len)
+        )
+    )
+
+let parse_module : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | st inp m base stop -> (
+    let _ := match true with
+      | _ when opposite (lnk_load4 inp base = 1094995779) ->
+        lnk_fail "coda_link: bad magic"
+      | _ when opposite (lnk_load4 inp (base + 4) = 169478669) ->
+        lnk_fail "coda_link: bad magic"
+      | _ when opposite (lnk_load2 inp (base + 8) = 2) ->
+        lnk_fail "coda_link: bad version"
+      | _                                              -> 0;
+    parse_sections st inp m base (base + 16) stop
+  )
+
+let parse_sections : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | st inp m base at stop -> match at < stop with
+    | false -> 0
+    | true  -> (
+      let id := get (inp, at);
+      let (len, p1) := lnk_get_var inp (at + 2);
+      let start := align_up_rel base p1 (sec_align id);
+      let end   := start + len;
+      match stop < end with
+        | true  -> lnk_fail "coda_link: truncated section"
+        | false -> (
+          let _ := match id with
+            | 1  -> parse_config st inp start end
+            | 2  -> parse_strtab   st inp m start end
+            | 3  -> parse_typetab  st inp m start end
+            | 4  -> parse_consts   st inp m start end
+            | 5  -> parse_imports  st inp m start end
+            | 6  -> parse_funcsigs st inp m start end
+            | 8  -> parse_data st inp start end
+            | 12 -> parse_bodies st inp m start end
+            | _  -> 0;
+          match id = 255 with
+            | true  -> 0
+            | false -> parse_sections st inp m base end stop
+        )
+    )
+
+let align_up_rel : u32 -> u32 -> u32 -> u32 :=
+  | base at step -> (
+    let rel := at - base;
+    let rem := rel % step;
+    match rem with
+      | 0 -> at
+      | _ -> at + (step - rem)
+  )
+
+let sec_align : u32 -> u32 :=
+  | id -> match id with
+    | 4   -> 8
+    | 2   -> 4
+    | 8   -> 4
+    | 12  -> 4
+    | 255 -> 4
+    | _   -> 1
+
+let parse_config : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | st inp at stop -> (
+    let flags := get (inp, at);
+    let (pages, p1) := match flags % 2 with
+      | 0 -> (0, at + 1)
+      | _ -> lnk_get_var inp (at + 1);
+    let (room, _) := match flags / 2 % 2 with
+      | 0 -> (0, p1)
+      | _ -> lnk_get_var inp p1;
+    let _ := match lnk_load4 st st_pages < pages with
+      | true  -> lnk_store4 st st_pages pages
+      | false -> 0;
+    match lnk_load4 st st_room < room with
+      | true  -> lnk_store4 st st_room room
+      | false -> 0
+  )
+
+let parse_strtab : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | st inp m at stop -> (
+    let cnt  := lnk_load4 inp at;
+    let used := lnk_load4 st  st_mstr_used;
+    match lnk_mstr_limit - used < cnt with
+      | true  -> lnk_fail "coda_link: too many module strings"
+      | false -> (
+        let mr        := mod_row m;
+        let _         := lnk_store4 st (mr + 8)  used;
+        let _         := lnk_store4 st (mr + 12) cnt;
+        let _         := lnk_store4 st st_mstr_used (used + cnt);
+        let text_base := at + 4 + (cnt + 1) * 4;
+        parse_strtab_items st inp used (at + 4) text_base 0 cnt
+      )
+  )
+
+let parse_strtab_items : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | st inp base offs text_base i cnt -> match i < cnt with
+    | false -> 0
+    | true  -> (
+      let s0  := lnk_load4 inp (offs + i * 4);
+      let s1  := lnk_load4 inp (offs + (i + 1) * 4);
+      let gid := intern_str st inp (text_base + s0) (s1 - s0);
+      let _   := lnk_store4 st (st_mstr_pool + (base + i) * 4) gid;
+      parse_strtab_items st inp base offs text_base (i + 1) cnt
+    )
+
+let parse_typetab : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | st inp m at stop -> (
+    let (cnt, p1) := lnk_get_var inp at;
+    let used := lnk_load4 st st_mtype_used;
+    match lnk_mtype_limit - used < cnt with
+      | true  -> lnk_fail "coda_link: too many module types"
+      | false -> (
+        let mr := mod_row m;
+        let _  := lnk_store4 st (mr + 16) used;
+        let _  := lnk_store4 st (mr + 20) cnt;
+        let _  := lnk_store4 st st_mtype_used (used + cnt);
+        parse_typetab_items st inp used p1 0 cnt
+      )
+  )
+
+let parse_typetab_items : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | st inp base at i cnt -> match i < cnt with
+    | false -> 0
+    | true  -> (
+      let tag := get (inp, at);
+      match tag with
+        | 0 -> (
+          let _ := put (st, st_sec_buf, 0);
+          let (inc, p1) := lnk_get_var inp (at + 1);
+          let d1 := lnk_put_var st (st_sec_buf + 1) inc;
+          let (p2, d2, h1) := copy_type_list st inp base p1 d1 inc 0;
+          let _ := match get (inp, p2) with
+            | 0 -> put (st, d2, 0)
+            | _ -> lnk_fail "coda_link: unsupported signature outcomes";
+          let (outc, p3) := lnk_get_var inp (p2 + 1);
+          let d3 := lnk_put_var st (d2 + 1) outc;
+          let (p4, d4, h2) := copy_type_list st inp base p3 d3 outc h1;
+          let gid := intern_type st st st_sec_buf (d4 - st_sec_buf) (h2 + 1);
+          let _   := lnk_store4 st (st_mtype_pool + (base + i) * 4) gid;
+          parse_typetab_items st inp base p4 (i + 1) cnt
+        )
+        | _ -> lnk_fail "coda_link: unsupported type entry"
+    )
+
+let copy_type_list :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | st inp base src dst left max_h -> match left with
+    | 0 -> (src, dst, max_h)
+    | _ -> (
+      let (t, s1) := lnk_get_var inp src;
+      let (gt, h) := match 15 < t with
+        | false -> (t, 0)
+        | true  -> (
+          let g := lnk_load4 st (st_mtype_pool + (base + t - 16) * 4);
+          (16 + g, lnk_load4 st (type_row g + 8))
+        );
+      let nh := match max_h < h with
+        | true  -> h
+        | false -> max_h;
+      let d1 := lnk_put_var st dst gt;
+      copy_type_list st inp base s1 d1 (left - 1) nh
+    )
+
+// CONSTPOOL stores values in order: v128, i64, f64, i32, f32,
+// while operand indices are ordered: i32, i64, f32, f64, v128.
+let parse_consts : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | st inp m at stop -> (
+    let c0    := lnk_load4 inp at;
+    let c1    := lnk_load4 inp (at + 4);
+    let c2    := lnk_load4 inp (at + 8);
+    let c3    := lnk_load4 inp (at + 12);
+    let c4    := lnk_load4 inp (at + 16);
+    let total := c0 + c1 + c2 + c3 + c4;
+    let used  := lnk_load4 st st_mconst_used;
+    match lnk_mconst_limit - used < total with
+      | true  -> lnk_fail "coda_link: too many module constants"
+      | false -> (
+        let mr := mod_row m;
+        let _  := lnk_store4 st (mr + 24) used;
+        let _  := lnk_store4 st (mr + 28) total;
+        let _  := lnk_store4 st st_mconst_used (used + total);
+        let p0 := at + 24;
+        let p1 := parse_c_v128 st inp (used + c0 + c1 + c2 + c3) p0 0 c4;
+        let p2 := parse_c_64 st inp 1 (used + c0) p1 0 c1;
+        let p3 := parse_c_64 st inp 3 (used + c0 + c1 + c2) p2 0 c3;
+        let p4 := parse_c_32 st inp 0 used p3 0 c0;
+        let _  := parse_c_32 st inp 2 (used + c0 + c1) p4 0 c2;
+        0
+      )
+  )
+
+let parse_c_v128 : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | st inp dst at i cnt -> match i < cnt with
+    | false -> at
+    | true  -> (
+      let gid := intern_const st 4 (lnk_load4 inp at) (lnk_load4 inp (at + 4))
+        (lnk_load4 inp (at + 8)) (lnk_load4 inp (at + 12));
+      let _ := lnk_store4 st (st_mconst_pool + (dst + i) * 4) gid;
+      parse_c_v128 st inp dst (at + 16) (i + 1) cnt
+    )
+
+let parse_c_64 : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | st inp kind dst at i cnt -> match i < cnt with
+    | false -> at
+    | true  -> (
+      let gid := intern_const st kind (lnk_load4 inp at) (lnk_load4 inp (at + 4)) 0 0;
+      let _   := lnk_store4 st (st_mconst_pool + (dst + i) * 4) gid;
+      parse_c_64 st inp kind dst (at + 8) (i + 1) cnt
+    )
+
+let parse_c_32 : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | st inp kind dst at i cnt -> match i < cnt with
+    | false -> at
+    | true  -> (
+      let gid := intern_const st kind (lnk_load4 inp at) 0 0 0;
+      let _   := lnk_store4 st (st_mconst_pool + (dst + i) * 4) gid;
+      parse_c_32 st inp kind dst (at + 4) (i + 1) cnt
+    )
+
+let parse_imports : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | st inp m at stop -> (
+    let (cnt, p1) := lnk_get_var inp at;
+    let fbase := lnk_load4 st st_mfn_used;
+    let mr    := mod_row m;
+    let _     := lnk_store4 st (mr + 32) fbase;
+    let _     := lnk_store4 st (mr + 36) cnt;
+    match lnk_mfn_limit - fbase < cnt with
+      | true  -> lnk_fail "coda_link: too many module functions"
+      | false -> (
+        let _ := lnk_store4 st st_mfn_used (fbase + cnt);
+        parse_import_items st inp m fbase p1 0 cnt
+      )
+  )
+
+let parse_import_items : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | st inp m fbase at i cnt -> match i < cnt with
+    | false -> 0
+    | true  -> (
+      let sbase := lnk_load4 st (mod_row m + 8);
+      let (name_s, p1) := lnk_get_var inp at;
+      let gname := lnk_load4 st (st_mstr_pool + (sbase + name_s) * 4);
+      let okind := get (inp, p1);
+      let (s1, s2, rval, p2) := match okind with
+        | 0 -> (
+          let (sym, pn) := lnk_get_var inp (p1 + 1);
+          (lnk_load4 st (st_mstr_pool + (sbase + sym) * 4), 0, 0, pn)
+        )
+        | 1 -> (
+          let (num, pn) := lnk_get_var inp (p1 + 1);
+          (0, 0, num, pn)
+        )
+        | 2 -> (
+          let (ms, pa) := lnk_get_var inp (p1 + 1);
+          let (ss, pb) := lnk_get_var inp pa;
+          (lnk_load4 st (st_mstr_pool + (sbase + ms) * 4),
+            lnk_load4 st (st_mstr_pool + (sbase + ss) * 4), 0, pb)
+        )
+        | 3 -> (0, 0, get (inp, p1 + 1), p1 + 2)
+        | _ -> (lnk_fail "coda_link: unsupported import origin", 0, 0, p1 + 1);
+      let p3   := skip_import_tail inp p2;
+      let gimp := intern_import st inp gname okind s1 s2 rval p2 (p3 - p2);
+      let _    := lnk_store4 st (st_mfn_pool + (fbase + i) * 4) gimp;
+      parse_import_items st inp m fbase p3 (i + 1) cnt
+    )
+
+let skip_import_tail : bytes -> u32 -> u32 :=
+  | inp at -> (
+    let (ac, p1) := lnk_get_var inp at;
+    let p2 := skip_foreign_types inp p1 ac;
+    let p3 := p2 + 1;
+    let (rc, p4) := lnk_get_var inp p3;
+    let p5    := skip_foreign_types inp p4 rc;
+    let p6    := p5 + 1;
+    let reach := get (inp, p6);
+    match reach with
+      | 4 -> (
+        let (_, p7) := lnk_get_var inp (p6 + 1);
+        p7
+      )
+      | _ -> p6 + 1
+  )
+
+let skip_foreign_types : bytes -> u32 -> u32 -> u32 :=
+  | inp at left -> match left with
+    | 0 -> at
+    | _ -> (
+      let k    := get (inp, at);
+      let next := match k with
+        | 0 -> (
+          let (_, p1) := lnk_get_var inp (at + 1);
+          p1
+        )
+        | 5 -> skip_foreign_range inp (at + 1)
+        | 6 -> skip_foreign_range inp (at + 1)
+        | 7 -> at + 1
+        | _ -> lnk_fail "coda_link: unsupported foreign type";
+      skip_foreign_types inp next (left - 1)
+    )
+
+let skip_foreign_range : bytes -> u32 -> u32 :=
+  | inp at -> (
+    let mode := get (inp, at);
+    match mode with
+      | 0 -> (
+        let (_, p1) := lnk_get_var inp (at + 1);
+        p1
+      )
+      | _ -> (
+        let (_, p1) := lnk_get_var inp (at + 1);
+        let (_, p2) := lnk_get_var inp p1;
+        p2
+      )
+  )
+
+let intern_import :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | st inp gname okind s1 s2 rval toff tlen ->
+    intern_import_scan st inp gname okind s1 s2 rval toff tlen 0
+      (lnk_load4 st st_imp_count)
+
+let intern_import_scan :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32
+    -> u32 :=
+  | st inp gname okind s1 s2 rval toff tlen i cnt -> match i < cnt with
+    | true  -> (
+      let r := imp_row i;
+      match lnk_load4 st r = gname with
+        | true  -> i
+        | false ->
+          intern_import_scan st inp gname okind s1 s2 rval toff tlen (i + 1) cnt
+    )
+    | false -> (
+      let used := lnk_load4 st st_imp_used;
+      match true with
+        | _ when opposite (cnt < lnk_imp_limit) -> lnk_fail "coda_link: too many imports"
+        | _ when lnk_imp_room - used < tlen -> lnk_fail "coda_link: import pool full"
+        | _ -> (
+          let r := imp_row cnt;
+          let _ := lnk_store4 st r gname;
+          let _ := lnk_store4 st (r + 4)  okind;
+          let _ := lnk_store4 st (r + 8)  s1;
+          let _ := lnk_store4 st (r + 12) s2;
+          let _ := lnk_store4 st (r + 16) rval;
+          let _ := lnk_store4 st (r + 20) used;
+          let _ := lnk_store4 st (r + 24) tlen;
+          let _ := lnk_copy st (st_imp_bytes + used) inp toff tlen;
+          let _ := lnk_store4 st st_imp_count (cnt  + 1);
+          let _ := lnk_store4 st st_imp_used  (used + tlen);
+          let _ := mark_str_used st gname;
+          let _ := match okind with
+            | 0 -> mark_str_used st s1
+            | 2 -> (
+              let _ := mark_str_used st s1;
+              mark_str_used st s2
+            )
+            | _ -> 0;
+          cnt
+        )
+    )
+
+let parse_funcsigs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | st inp m at stop -> (
+    let (cnt, p1) := lnk_get_var inp at;
+    let mr    := mod_row m;
+    let impc  := lnk_load4 st (mr + 36);
+    let fbase := match impc with
+      | 0 -> (
+        let u := lnk_load4 st st_mfn_used;
+        let _ := lnk_store4 st (mr + 32) u;
+        u
+      )
+      | _ -> lnk_load4 st (mr + 32);
+    let _ := lnk_store4 st (mr + 40) cnt;
+    match lnk_mfn_limit - (fbase + impc) < cnt with
+      | true  -> lnk_fail "coda_link: too many module functions"
+      | false -> (
+        let _ := lnk_store4 st st_mfn_used (fbase + impc + cnt);
+        parse_funcsig_items st inp m fbase impc p1 0 cnt
+      )
+  )
+
+let parse_funcsig_items :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | st inp m fbase impc at i cnt -> match i < cnt with
+    | false -> 0
+    | true  -> (
+      let mr    := mod_row m;
+      let sbase := lnk_load4 st (mr + 8);
+      let tbase := lnk_load4 st (mr + 16);
+      let (ns, p1) := lnk_get_var inp at;
+      let (ty, p2) := lnk_get_var inp p1;
+      let gname := lnk_load4 st (st_mstr_pool + (sbase + ns) * 4);
+      let gtype := lnk_load4 st (st_mtype_pool + (tbase + ty - 16) * 4);
+      let (needs, p3) := match get (inp, p2) with
+        | 0 -> (0, p2 + 1)
+        | 1 -> (
+          let (fc, pa) := lnk_get_var inp (p2 + 1);
+          match fc = 1 with
+            | false -> (lnk_fail "coda_link: unsupported feature count", pa)
+            | true  -> (
+              let (fs, pb) := lnk_get_var inp pa;
+              (1 + lnk_load4 st (st_mstr_pool + (sbase + fs) * 4), pb)
+            )
+        )
+        | _ -> (lnk_fail "coda_link: bad needs flag", p2 + 1);
+      let loc := impc + i;
+      let _   := register_func st m fbase loc gname gtype needs;
+      parse_funcsig_items st inp m fbase impc p3 (i + 1) cnt
+    )
+
+// Register a function definition, an `e__<sym>` stub, or a deduplicated `rt_*` helper.
+let register_func : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | st m fbase loc gname gtype needs -> match gstr_starts3 st gname 101 95 95 with
+    | true  -> (
+      // Stub `e__<sym>`: record target `<sym>` for resolution after Pass 1.
+      let sr  := str_row gname;
+      let off := lnk_load4 st sr;
+      let len := lnk_load4 st (sr + 4);
+      let sym := intern_str st st (st_str_bytes + off + 3) (len - 3);
+      let sid := lnk_load4 st st_stub_count;
+      match sid < lnk_stub_limit with
+        | false -> lnk_fail "coda_link: too many stubs"
+        | true  -> (
+          let r := stub_row sid;
+          let _ := lnk_store4 st r m;
+          let _ := lnk_store4 st (r + 4)  loc;
+          let _ := lnk_store4 st (r + 8)  sym;
+          let _ := lnk_store4 st (r + 12) gtype;
+          let _ := lnk_store4 st st_stub_count (sid + 1);
+          // Mark slot 0 temporarily; resolve_stubs fills it.
+          lnk_store4 st (st_mfn_pool + (fbase + loc) * 4) 0
+        )
+    )
+    | false -> (
+      let found := fn_find st gname;
+      match found with
+        | 0 -> add_global_func st m fbase loc gname gtype needs
+        | _ -> register_dup_func st m fbase loc gname gtype found
+    )
+
+let register_dup_func :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | st m fbase loc gname gtype found -> match gstr_starts3 st gname 114 116 95 with
+    | false -> lnk_fail "coda_link: duplicate function symbol"
+    | true  -> (
+      let gfn := found - 1;
+      match lnk_load4 st (fn_row gfn + 4) = gtype with
+        | false -> lnk_fail "coda_link: runtime helper signature mismatch"
+        | true  ->
+          lnk_store4 st (st_mfn_pool + (fbase + loc) * 4) (fn_tag_def + gfn)
+    )
+
+// Check prefix of a global string.
+let gstr_starts3 : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | st gstr c0 c1 c2 -> (
+    let r := str_row gstr;
+    match lnk_load4 st (r + 4) < 3 with
+      | true  -> false
+      | false -> (
+        let p := st_str_bytes + lnk_load4 st r;
+        match get (st, p) = c0 with
+          | false -> false
+          | true  -> match get (st, p + 1) = c1 with
+            | false -> false
+            | true  -> get (st, p + 2) = c2
+      )
+  )
+
+let add_global_func : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | st m fbase loc gname gtype needs -> (
+    let gid := lnk_load4 st st_fn_count;
+    match gid < lnk_fn_limit with
+      | false -> lnk_fail "coda_link: too many functions"
+      | true  -> (
+        let r := fn_row gid;
+        let _ := lnk_store4 st r gname;
+        let _ := lnk_store4 st (r + 4)  gtype;
+        let _ := lnk_store4 st (r + 8)  needs;
+        let _ := lnk_store4 st (r + 12) m;
+        let _ := lnk_store4 st (r + 16) 0;
+        let _ := lnk_store4 st (r + 20) 0;
+        let _ := lnk_store4 st st_fn_count (gid + 1);
+        let _ := fn_insert st gname gid;
+        let _ := lnk_store4 st (st_mfn_pool + (fbase + loc) * 4) (fn_tag_def + gid);
+        match gstr_is_main st gname with
+          | true  -> (
+            let _ := lnk_store4 st st_main_fn gid;
+            lnk_store4 st st_has_main 1
+          )
+          | false -> 0
+      )
+  )
+
+let gstr_is_main : bytes -> u32 -> bool :=
+  | st gstr -> (
+    let r := str_row gstr;
+    match lnk_load4 st (r + 4) = 4 with
+      | false -> false
+      | true  -> (
+        let p := st_str_bytes + lnk_load4 st r;
+        lnk_load4 st p = 1852399981
+      )
+  )
+
+let parse_data : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | st inp at stop -> (
+    let cnt  := lnk_load4 inp at;
+    let base := at + 4 + cnt * 8;
+    parse_data_segs st inp (at + 4) base 0 cnt
+  )
+
+let parse_data_segs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | st inp hdrs data_at i cnt -> match i < cnt with
+    | false -> 0
+    | true  -> (
+      let addr := lnk_load4 inp (hdrs + i * 8);
+      let len  := lnk_load4 inp (hdrs + i * 8 + 4);
+      let sid  := lnk_load4 st st_seg_count;
+      match sid < lnk_seg_limit with
+        | false -> lnk_fail "coda_link: too many data segments"
+        | true  -> (
+          let r := seg_row sid;
+          let _ := lnk_store4 st r addr;
+          let _ := lnk_store4 st (r + 4) len;
+          let _ := lnk_store4 st (r + 8) data_at;
+          let _ := lnk_store4 st st_seg_count (sid + 1);
+          parse_data_segs st inp hdrs (data_at + len) (i + 1) cnt
+        )
+    )
+
+// Record each kept function's body range in `inp`.
+let parse_bodies : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | st inp m at stop -> (
+    let mr    := mod_row m;
+    let fbase := lnk_load4 st (mr + 32);
+    let impc  := lnk_load4 st (mr + 36);
+    let defc  := lnk_load4 st (mr + 40);
+    parse_body_items st inp m fbase impc at 0 defc
+  )
+
+let parse_body_items :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | st inp m fbase impc at i defc -> match i < defc with
+    | false -> 0
+    | true  -> (
+      let (blen, bstart) := lnk_get_var inp at;
+      let bend := bstart + blen;
+      let val  := lnk_load4 st (st_mfn_pool + (fbase + impc + i) * 4);
+      let _    := match fn_tag_def - 1 < val with
+        | false -> 0
+        | true  -> bind_body_if_owner st m (val - fn_tag_def) bstart bend;
+      parse_body_items st inp m fbase impc bend (i + 1) defc
+    )
+
+// Only bind body if this module is the canonical owner of `gid`.
+let bind_body_if_owner : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | st m gid bstart bend -> (
+    let r := fn_row gid;
+    match lnk_load4 st (r + 12) = m with
+      | false -> 0
+      | true  -> match lnk_load4 st (r + 20) with
+        | 0 -> (
+          let _ := lnk_store4 st (r + 16) bstart;
+          lnk_store4 st (r + 20) bend
+        )
+        | _ -> 0
+  )

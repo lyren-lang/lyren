@@ -1,0 +1,417 @@
+// Separate compilation for multi-file full-dialect units exceeding the
+// single-parse limit (262,143 bytes).
+//
+// Extracts compact interface summaries (`next_split 'I'`) per file, builds
+// minimal topologically-ordered cut units (`next_split 'C'`) for each package
+// module, checks each cut unit with `lsp_parse`/`next_groups`/`lsp_check`/
+// `lsp_settle 'U'`, emits per-module Wire v2 objects (`next_coda 'O'`),
+// performs safe local optimization (`optimize`), links them (`coda_link`),
+// and hands the linked module to `lowered_coda` for full optimization and
+// native code generation.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, put)
+
+let sep_parse_limit := 262143
+
+// Trigger separate compilation only when the joined source exceeds the single-
+// parse limit and the unit has at least two source files.
+let should_separate : bytes -> u32 -> bool :=
+  | files source -> match sep_parse_limit < length source with
+    | false -> false
+    | true  -> 1 < sep_count_mods files 0 0
+
+let sep_count_mods : bytes -> u32 -> u32 -> u32 :=
+  | files row n -> match load_word files row with
+    | 0 -> n
+    | _ -> match sep_is_pkg_row files row with
+      | true  -> sep_count_mods files (row + 12) n
+      | false -> sep_count_mods files (row + 12) (n + 1)
+
+// A synthetic package-header row inserted by `name_package` has an empty source
+// and a close line starting with `let env.package := `.
+let sep_is_pkg_row : bytes -> u32 -> bool :=
+  | files row -> match length_only (load_word files (row + 4)) with
+    | 0 -> starts (load_word files (row + 8)) "let env.package := "
+    | _ -> false
+
+let sep_u32 : u32 -> u32 :=
+  | v -> (
+    let b := alloc 4;
+    let _ := store_word b 0 v;
+    record_bytes b 0 4
+  )
+
+let sep_u8 : u32 -> u32 :=
+  | v -> (
+    let b := alloc 1;
+    let _ := put (b, 0, v);
+    record_bytes b 0 1
+  )
+
+let sep_rec_u32 : u32 -> u32 -> u32 :=
+  | h off ->
+    record_byte h off +
+      record_byte h (off + 1) * 256 +
+      record_byte h (off + 2) * 65536 +
+      record_byte h (off + 3) * 16777216
+
+// Populate module table `mods` (20 bytes per module: path, source, close,
+// iface, flags) and return `(mods, mcnt, pkg_hdr)`.
+let sep_collect_mods : bytes -> (bytes, u32, u32) :=
+  | files -> (
+    let mcnt := sep_count_mods files 0 0;
+    let mods := alloc (mcnt * 20);
+    let pkg  := sep_fill_mods files mods 0 0 (literal "");
+    (mods, mcnt, pkg)
+  )
+
+let sep_fill_mods : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | files mods row m pkg -> match load_word files row with
+    | 0    -> pkg
+    | path -> match sep_is_pkg_row files row with
+      | true  ->
+        sep_fill_mods files mods (row + 12) m
+          (append (load_word files (row + 8)) (lf 0))
+      | false -> (
+        let source := load_word files (row + 4);
+        let close  := sep_norm_close (load_word files (row + 8));
+        let at     := m * 20;
+        let _      := store_word mods at path;
+        let _      := store_word mods (at + 4)  source;
+        let _      := store_word mods (at + 8)  close;
+        let _      := store_word mods (at + 12) 0;
+        let _      := store_word mods (at + 16) 0;
+        sep_fill_mods files mods (row + 12) (m + 1) pkg
+      )
+
+let sep_norm_close : u32 -> u32 :=
+  | raw_c -> match length_only raw_c with
+    | 0 -> literal ""
+    | _ -> match record_byte raw_c 0 = 10 with
+      | true  -> append raw_c (lf 0)
+      | false -> cat (lf 0) raw_c (lf 0)
+
+// Extract interface summaries for all modules, returning `(ifaces_blob, text_room)`.
+let sep_extract_all : bytes -> u32 -> (u32, u32) :=
+  | mods mcnt -> sep_extract_from mods 0 mcnt (literal "") 0
+
+let sep_extract_from : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | mods m mcnt blob troom -> match m < mcnt with
+    | false -> (blob, troom * 2 + 32768)
+    | true  -> (
+      let at     := m * 20;
+      let path   := load_word mods at;
+      let source := load_word mods (at + 4);
+      let close  := load_word mods (at + 8);
+      let tree   := match ask next_parser "I" [source] with
+        | finished img -> img
+        | stopped line ->
+          sep_explain_file path source (framed "f" line source) 0;
+      let req   := [sep_u32 m, sep_u32 (length close), close, tree];
+      let iface := match ask "next_split" "I" req with
+        | finished out -> out
+        | stopped why  ->
+          fatal 0 0
+            (append (literal "Separate compilation failed in next_split: ") why);
+      let raw_f := record_byte iface 4;
+      let flags := match m + 1 = mcnt with
+        | true  -> raw_f + 8
+        | false -> raw_f;
+      let tbound := sep_rec_u32 iface 5;
+      let _      := store_word mods (at + 12) iface;
+      let _      := store_word mods (at + 16) flags;
+      let next_b := cat blob (sep_u32 (length iface)) iface;
+      sep_extract_from mods (m + 1) mcnt next_b (troom + tbound)
+    )
+
+// Check every non-std module in a large multi-file unit.
+let check_separate : bytes -> u32 :=
+  | files -> (
+    let (mods, mcnt, pkg_hdr) := sep_collect_mods files;
+    let (ifaces_blob, _)      := sep_extract_all mods mcnt;
+    sep_check_all mods 0 mcnt pkg_hdr ifaces_blob
+  )
+
+let sep_check_all : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | mods m mcnt pkg_hdr ifaces_blob -> match m < mcnt with
+    | false -> 0
+    | true  -> (
+      let flags  := load_word mods (m * 20 + 16);
+      let is_std := flags / 2 % 2 = 1;
+      let _      := match is_std with
+        | true  -> 0
+        | false -> (
+          let (_, _) := sep_check_one mods mcnt pkg_hdr ifaces_blob m false;
+          0
+        );
+      sep_check_all mods (m + 1) mcnt pkg_hdr ifaces_blob
+    )
+
+// Build the cut unit for module `m`, parse, check scopes/types/settle, and
+// return `(lti, marked)`. Any finding is mapped back to module `m`'s file.
+let sep_check_one :
+  bytes -> u32 -> u32 -> u32 -> u32 -> bool -> (u32, u32) :=
+  | mods mcnt pkg_hdr ifaces_blob m for_prog -> (
+    let at      := m * 20;
+    let path    := load_word mods at;
+    let source  := load_word mods (at + 4);
+    let close   := load_word mods (at + 8);
+    let cut_req := [
+      sep_u32 m, sep_u32 mcnt,
+      sep_u32 (length pkg_hdr), pkg_hdr,
+      sep_u32 (length close), close,
+      ifaces_blob,
+      sep_u32 (length source), source
+    ];
+    let cut_out := match ask "next_split" "C" cut_req with
+      | finished out -> out
+      | stopped why  ->
+        fatal 0 0 (append (literal "Separate compilation refused: ") why);
+    let prefix  := sep_rec_u32 cut_out 0;
+    let cut_src := slice cut_out 4 (length cut_out);
+    let lti     := match ask next_parser "I" [cut_src] with
+      | finished tree -> tree
+      | stopped line  ->
+        sep_explain_file path source (framed "f" line cut_src) prefix;
+    let scopes := start_tool "next_groups" "N" [lti];
+    let (types, marked) := sep_checked_types lti for_prog;
+    let decided := finish_tool scopes |> end_of;
+    let _       := sep_accept path source lti prefix (last_line decided);
+    let known   := match end_of types with
+      | finished found -> [found, lti]
+      | stopped _      -> [sep_explain_file path source (framed "v" 0 lti) prefix];
+    let verdict := start_tool next_settler "U" known |> finish_tool |> end_of;
+    let _       := sep_accept path source lti prefix verdict;
+    let _       := sep_check_unimported path source prefix (lines_before decided);
+    (lti, marked)
+  )
+
+let sep_checked_types : u32 -> bool -> (u32, u32) :=
+  | lti for_prog -> match for_prog with
+    | false -> (plain_types lti, 0)
+    | true  -> (
+      let marked := start_tool next_checker "M" [lti] |> finish_tool;
+      match end_of marked with
+        | finished _ -> (marked, marked)
+        | stopped _  -> (plain_types lti, marked)
+    )
+
+let sep_accept : u32 -> u32 -> u32 -> u32 -> filter_end -> u32 :=
+  | path source lti prefix verdict -> match verdict with
+    | stopped _     -> sep_explain_file path source (framed "v" 0 lti) prefix
+    | finished line -> match line with
+      | _ when starts line "accepted" -> line
+      | _ when starts line "unsupported import" ->
+        sep_explain_hint path source (framed "v" line lti) prefix
+          "\tNo file of the full dialect has this module. a/b.lyr is env.a.b."
+      | _ -> sep_explain_file path source (framed "v" line lti) prefix
+
+let sep_check_unimported : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | path source prefix lacks -> match length lacks with
+    | 0 -> 0
+    | n -> (
+      let b     := buffer lacks;
+      let order := alloc (8 * line_feeds b 0 n 1);
+      let _     := order_uses b order 0 8;
+      let rows  := import_findings b order 8 0 (module_lines (0, []));
+      let raw   := line_buffer rows;
+      let moved := sep_shift_rows raw 0 prefix (length source) true;
+      match length moved with
+        | 0 -> 0
+        | _ -> explain (sep_single_files path source) moved
+    )
+
+let sep_explain_hint : u32 -> u32 -> u32 -> u32 -> bytes -> u32 :=
+  | path source rows prefix hint -> (
+    let shifted := sep_shift_rows (buffer rows) 0 prefix (length source) false;
+    match length shifted with
+      | 0 -> explain (sep_single_files path source) 0
+      | _ -> (
+        let end  := stop (buffer shifted) 0;
+        let rest := slice shifted end (length shifted);
+        let full := cat (slice shifted 0 end) (literal hint) rest;
+        explain (sep_single_files path source) full
+      )
+  )
+
+let sep_explain_file : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | path source rows prefix -> (
+    let shifted := sep_shift_rows (buffer rows) 0 prefix (length source) false;
+    explain (sep_single_files path source) shifted
+  )
+
+// Shift `N<code>@<off> <msg>\n` rows from cut-unit coordinates back to the
+// target file by subtracting `prefix`. When `drop_prefix` is true, rows in
+// the interface prefix are omitted; otherwise they clamp to offset 0.
+let sep_shift_rows : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b i prefix slen drop_prefix -> match get (b, i) with
+    | 0 -> literal ""
+    | _ -> (
+      let place := byte_after b i 64;
+      let text  := byte_after b place 32 - 1;
+      let next  := line_end b i + 1;
+      let raw   := row_offset b place text 0;
+      let later := sep_shift_rows b next prefix slen drop_prefix;
+      match true with
+        | _ when drop_prefix -> match raw < prefix with
+          | true  -> later
+          | false -> (
+            let off := chunk (raw - prefix, slen);
+            cat (append (record_bytes b i place) (digits off))
+              (record_bytes b text next) later
+          )
+        | _ -> (
+          let off := match raw < prefix with
+            | true  -> 0
+            | false -> chunk (raw - prefix, slen);
+          cat (append (record_bytes b i place) (digits off))
+            (record_bytes b text next) later
+        )
+    )
+
+let sep_single_files : u32 -> u32 -> bytes :=
+  | path source -> (
+    let f := alloc 24;
+    let _ := store_word f 0 path;
+    let _ := store_word f 4 source;
+    let _ := store_word f 8 (literal "");
+    let _ := store_word f 12 0;
+    f
+  )
+
+// Compile a large multi-file unit through separate compilation -> coda_link ->
+// optimize -> host target.
+let native_separate :
+  bytes -> u32 -> native_room -> u32 -> (u32, product_state) :=
+  | files source (native_room (memory, stack)) log -> (
+    let host := record_byte (native_selector 0) 0;
+    let (target, tbyte) := match host with
+      | 69 -> ("x64_linux", 69)
+      | 77 -> ("aarch64_macos", 77)
+      | _  -> (
+        "",
+        fatal 0 0
+          (literal "Separate compilation requires Linux x86-64 or macOS arm64.")
+      );
+    let pages := match memory with
+      | usual_memory     -> 0
+      | asked_memory mib -> mib * 16;
+    let (mods, mcnt, pkg_hdr) := sep_collect_mods files;
+    let (ifaces_blob, troom)  := sep_extract_all mods mcnt;
+    let (objs_blob, obj_cnt)  := sep_compile_all mods 0 mcnt pkg_hdr ifaces_blob
+      tbyte troom pages 0 (literal "") 0;
+    let linked := match ask "coda_link" "" [sep_u32 obj_cnt, objs_blob] with
+      | finished cw -> cw
+      | stopped why ->
+        fatal 0 0 (append (literal "Separate compilation failed in coda_link: ") why);
+    match lowered_coda target linked stack log with
+      | direct_object obj  -> (obj, made_through_coda)
+      | direct_skipped why -> (
+        let _ := match why with
+          | direct_refused (unit, verdict) ->
+            fatal 0 0 (append (literal "Separate compilation failed in ")
+              (verdict_line unit verdict))
+          | _ -> fatal 0 0 (literal "Separate compilation failed during lowering.");
+        (0, made_through_coda)
+      )
+  )
+
+let sep_compile_all :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32
+    -> (u32, u32) :=
+  | mods m mcnt pkg_hdr ifaces_blob tbyte troom pages data_off objs cnt ->
+    match m < mcnt with
+      | false -> (objs, cnt)
+      | true  -> (
+        let flags   := load_word mods (m * 20 + 16);
+        let is_std  := flags / 2 % 2 = 1;
+        let has_pub := flags % 2 = 1;
+        let is_root := flags / 8 % 2 = 1;
+        match is_std with
+          | true  ->
+            sep_compile_all mods (m + 1) mcnt pkg_hdr ifaces_blob tbyte troom
+              pages data_off objs cnt
+          | false -> (
+            let (lti, marked_end) := sep_check_one mods mcnt pkg_hdr ifaces_blob m true;
+            let emit_obj := match has_pub with
+              | true  -> true
+              | false -> is_root;
+            match emit_obj with
+              | false ->
+                sep_compile_all mods (m + 1) mcnt pkg_hdr ifaces_blob tbyte troom
+                  pages data_off objs cnt
+              | true  -> (
+                let (next_off, opt_obj) := sep_compile_one m is_root tbyte troom pages
+                  data_off marked_end lti;
+                let next_objs := cat objs (sep_u32 (length opt_obj)) opt_obj;
+                sep_compile_all mods (m + 1) mcnt pkg_hdr ifaces_blob tbyte troom
+                  pages next_off next_objs (cnt + 1)
+              )
+          )
+      )
+
+let sep_compile_one :
+  u32 -> bool -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | m is_root tbyte troom pages data_off marked_end lti -> (
+    let marked := match end_of marked_end with
+      | finished m_img -> m_img
+      | stopped _ ->
+        fatal 0 0 (literal "Separate compilation failed in lsp_check.");
+    let root_b := match is_root with
+      | true  -> 1
+      | false -> 0;
+    let req := [
+      sep_u8 tbyte, sep_u32 m, sep_u8 root_b,
+      sep_u32 data_off, sep_u32 troom, sep_u32 pages,
+      marked, lti
+    ];
+    let raw_obj := match ask "next_coda" "O" req with
+      | finished cw -> cw
+      | stopped why -> (
+        let msg := literal "Separate compilation failed in next_coda: ";
+        fatal 0 0 (append msg why)
+      );
+    let data_len := sep_cw_data_len raw_obj;
+    let next_off := (data_off + data_len + 64 + 3) / 4 * 4;
+    let _        := match troom < next_off with
+      | true  -> fatal 0 0 (literal "Separate compilation text room exceeded.")
+      | false -> 0;
+    (next_off, sep_opt_object raw_obj)
+  )
+
+// Safe per-module optimization before linking: inlines local constant/std helpers
+// without touching `e__*` trap stubs or whole-module signatures.
+let sep_opt_object : u32 -> u32 :=
+  | obj -> (
+    let passes := "write inline uncalled fold dead inline uncalled\n";
+    match ask "optimize" passes [obj] with
+      | finished ready -> match starts ready "CODA" with
+        | true  -> ready
+        | false -> obj
+      | stopped _ -> obj
+  )
+
+// Read the DATA section (id 8) payload length from a Wire v2 object's trailer.
+let sep_cw_data_len : u32 -> u32 :=
+  | cw -> (
+    let n := length cw;
+    match n < 24 with
+      | true  -> 0
+      | false -> (
+        let taken    := sep_rec_u32 cw (n - 12);
+        let tr_start := n - 8 - taken;
+        let secs     := sep_rec_u32 cw tr_start;
+        sep_find_data_sec cw (tr_start + 4) 0 secs
+      )
+  )
+
+let sep_find_data_sec : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | cw at i secs -> match i < secs with
+    | false -> 0
+    | true  -> (
+      let sid := sep_rec_u32 cw (at + i * 12);
+      match sid % 256 with
+        | 8 -> sep_rec_u32 cw (at + i * 12 + 8)
+        | _ -> sep_find_data_sec cw at (i + 1) secs
+    )

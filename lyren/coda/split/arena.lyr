@@ -1,0 +1,297 @@
+// Shared byte/word/IO helpers and buffer layouts for next_split.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+let env.s0.mem.(bytes, get, put, size)
+
+let sp_write_slice : bytes -> u32 -> u32 -> u32 :=
+  | b at stop -> match at < stop with
+    | false -> 0
+    | true  -> (
+      let _ := write (get (b, at));
+      sp_write_slice b (at + 1) stop
+    )
+
+let sp_write4 : u32 -> u32 :=
+  | v -> (
+    let _ := write (v % 256);
+    let _ := write (v / 256   % 256);
+    let _ := write (v / 65536 % 256);
+    write (v / 16777216)
+  )
+
+let sp_write_dec : u32 -> u32 :=
+  | n -> (
+    let _ := match n < 10 with
+      | true  -> 0
+      | false -> sp_write_dec (n / 10);
+    write (48 + n % 10)
+  )
+
+let sp_read4 : u32 -> u32 :=
+  | _ -> (
+    let b0 := read 0;
+    let b1 := read 0;
+    let b2 := read 0;
+    let b3 := read 0;
+    match 255 < b3 with
+      | true  -> sp_fail "next_split: unexpected EOF"
+      | false -> b0 + b1 * 256 + b2 * 65536 + b3 * 16777216
+  )
+
+let sp_fail : bytes -> u32 :=
+  | msg -> (
+    let _ := sp_write_str msg 0;
+    let _ := write 10;
+    write 256
+  )
+
+let sp_write_str : bytes -> u32 -> u32 :=
+  | s i -> match i < size s with
+    | false -> 0
+    | true  -> (
+      let _ := write (get (s, i));
+      sp_write_str s (i + 1)
+    )
+
+let sp_read_bytes : bytes -> u32 -> u32 -> u32 :=
+  | dst at stop -> match at < stop with
+    | false -> 0
+    | true  -> (
+      let c := read 0;
+      match 255 < c with
+        | true  -> sp_fail "next_split: truncated input"
+        | false -> (
+          let _ := put (dst, at, c);
+          sp_read_bytes dst (at + 1) stop
+        )
+    )
+
+let sp_eq_lit : bytes -> u32 -> u32 -> bytes -> bool :=
+  | b off len lit -> match len = size lit with
+    | false -> false
+    | true  -> sp_eq b off lit 0 len
+
+let sp_eq : bytes -> u32 -> bytes -> u32 -> u32 -> bool :=
+  | a ao b bo len -> match true with
+    | _ when 3 < len -> match load_word a ao = load_word b bo with
+      | false -> false
+      | true  -> sp_eq a (ao + 4) b (bo + 4) (len - 4)
+    | _ when len = 0 -> true
+    | _ -> match get (a, ao) = get (b, bo) with
+      | false -> false
+      | true  -> sp_eq a (ao + 1) b (bo + 1) (len - 1)
+
+let sp_starts_lit : bytes -> u32 -> u32 -> bytes -> bool :=
+  | b off len lit -> match len < size lit with
+    | true  -> false
+    | false -> sp_eq b off lit 0 (size lit)
+
+let sp_hash : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at left h -> match left with
+    | 0 -> h
+    | _ -> sp_hash b (at + 1) (left - 1) (h * 16777619 + get (b, at) + 1)
+
+let sp_is_ident_cont : u32 -> bool :=
+  | c -> match sp_is_ident_start c with
+    | true  -> true
+    | false -> c - 48 < 10
+
+let sp_is_ident_start : u32 -> bool :=
+  | c -> match true with
+    | _ when c = 95      -> true
+    | _ when c - 97 < 26 -> true
+    | _ when c - 65 < 26 -> true
+    | _                  -> 127 < c
+
+let sp_dec_len : u32 -> u32 :=
+  | n -> match n < 10 with
+    | true  -> 1
+    | false -> 1 + sp_dec_len (n / 10)
+
+let sp_put_dec : bytes -> u32 -> u32 -> u32 :=
+  | dst at n -> (
+    let p := match n < 10 with
+      | true  -> at
+      | false -> sp_put_dec dst at (n / 10);
+    let _ := put (dst, p, 48 + n % 10);
+    p + 1
+  )
+
+let sp_put_str : bytes -> u32 -> bytes -> u32 :=
+  | dst at s -> (
+    let len := size s;
+    let _   := sp_copy dst at s 0 len;
+    at + len
+  )
+
+let sp_copy : bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | dst to src from len -> match true with
+    | _ when 3 < len -> (
+      let _ := store_word dst to (load_word src from);
+      sp_copy dst (to + 4) src (from + 4) (len - 4)
+    )
+    | _ when len = 0 -> 0
+    | _ -> (
+      let _ := put (dst, to, get (src, from));
+      sp_copy dst (to + 1) src (from + 1) (len - 1)
+    )
+
+// Buffers for Request 'I' (interface extraction from one LTI4 tree).
+// Working arena `w`:
+//   [0..4096)        close_header bytes
+//   [4096..8192)     module_path bytes + prefix scratch
+//   [8192..270336)   text pool (256 KiB) for flattened imports & stubbed decls
+//   [270336..335872) import rows (2048 x 24 B): leaf_off, leaf_len, path_off, path_len, text_off, text_len
+//   [335872..466944) decl rows (2048 x 32 B): flags, bname_base, bname_cnt, ref_base, ref_cnt, text_off, text_len, body_ref_base/cnt
+//   [466944..598016) bname pool (16384 x 8 B): off, len (in syntax_source_base)
+//   [598016..1122304) ref pool (65536 x 8 B): off, len (in syntax_source_base)
+//   [1122304..1187840) per-decl ref dedup hash table (16384 x 4 B)
+let ex_close_buf    := 0
+
+let ex_path_buf     := 4096
+
+let ex_pref_buf     := 6144
+
+let ex_text_buf     := 8192
+
+let ex_text_limit   := 524288
+
+let ex_imp_rows     := ex_text_buf + ex_text_limit
+
+let ex_imp_limit    := 4096
+
+let ex_decl_rows    := ex_imp_rows + ex_imp_limit * 24
+
+let ex_decl_limit   := 2048
+
+let ex_bname_pool   := ex_decl_rows + ex_decl_limit * 36
+
+let ex_bname_limit  := 16384
+
+let ex_ref_pool     := ex_bname_pool + ex_bname_limit * 8
+
+let ex_ref_limit    := 65536
+
+let ex_ref_hash     := ex_ref_pool + ex_ref_limit * 8
+
+let ex_ref_epoch    := ex_ref_hash  + 16384 * 4
+
+let ex_meta_base    := ex_ref_epoch + 16384 * 4
+
+let ex_text_used    := ex_meta_base
+
+let ex_imp_count    := ex_meta_base + 4
+
+let ex_decl_count   := ex_meta_base + 8
+
+let ex_bname_used   := ex_meta_base + 12
+
+let ex_ref_used     := ex_meta_base + 16
+
+let ex_epoch_cur    := ex_meta_base + 20
+
+let ex_has_pub_fns  := ex_meta_base + 24
+
+let ex_shadows_for  := ex_meta_base + 28
+
+let ex_mod_path_len := ex_meta_base + 32
+
+let ex_close_len    := ex_meta_base + 36
+
+let ex_total_size   := ex_meta_base + 64
+
+// Buffers for Request 'C' (demand-driven unit cutter).
+// `ibuf` (4 MiB): all IFACE_j blobs + target_src + package_line + target_close
+// `cbuf` (6 MiB): parsed indices, hash sets, topo order, and output buffer
+let cut_ibuf_limit := 4194304
+
+let cut_mod_limit  := 256
+
+let cut_imp_limit  := 32768
+
+let cut_decl_limit := 16384
+
+let cut_name_limit := 65536
+
+let cut_ref_limit  := 262144
+
+// In `cbuf`:
+//   [0..256)          header scalars
+//   mod rows (256 x 48 B):
+//     +0 mod_id, +4 flags, +8 path_off, +12 path_len, +16 close_off, +20 close_len,
+//     +24 imp_base, +28 imp_cnt, +32 decl_base, +36 decl_cnt, +40 referenced, +44 visited
+//   imp rows (32768 x 28 B):
+//     +0 leaf_off, +4 leaf_len, +8 path_off, +12 path_len, +16 text_off, +20 text_len, +24 kept
+//   decl rows (16384 x 36 B):
+//     +0 flags, +4 bname_base, +8 bname_cnt, +12 ref_base, +16 ref_cnt,
+//     +20 text_off, +24 text_len, +28 kept, +32 mod_idx
+//   bname pool (65536 x 8 B): off, len (in ibuf)
+//   ref pool (262144 x 8 B): off, len (in ibuf)
+//   global_used hash table (65536 x 8 B): off, len (in ibuf; 0 = empty)
+//   mod_used hash table (16384 x 12 B): mod_idx+1, off, len (per-module kept_refs for priv decls)
+//   topo_order (256 x 4 B)
+//   output text buffer (2 MiB)
+let ct_target_id   := 0
+
+let ct_mod_count   := 4
+
+let ct_pkg_off     := 8
+
+let ct_pkg_len     := 12
+
+let ct_pkg_pfx_off := 16
+
+let ct_pkg_pfx_len := 20
+
+let ct_tclose_off  := 24
+
+let ct_tclose_len  := 28
+
+let ct_tsrc_off    := 32
+
+let ct_tsrc_len    := 36
+
+let ct_imp_used    := 40
+
+let ct_decl_used   := 44
+
+let ct_bname_used  := 48
+
+let ct_ref_used    := 52
+
+let ct_topo_count  := 56
+
+let ct_out_used    := 60
+
+let ct_bref_used   := 64
+
+let ct_mod_rows    := 256
+
+let ct_imp_rows    := ct_mod_rows + cut_mod_limit * 48
+
+let ct_decl_rows   := ct_imp_rows + cut_imp_limit * 28
+
+let ct_decl_bref   := ct_decl_rows  + cut_decl_limit * 36
+
+let ct_bname_pool  := ct_decl_bref  + cut_decl_limit * 8
+
+let ct_ref_pool    := ct_bname_pool + cut_name_limit * 8
+
+let ct_bref_limit  := 65536
+
+let ct_bref_pool   := ct_ref_pool  + cut_ref_limit * 8
+
+let ct_nd_color    := ct_bref_pool + ct_bref_limit * 8
+
+let ct_gused_hash  := ct_nd_color + cut_decl_limit
+
+let ct_mused_hash  := ct_gused_hash + 65536 * 8
+
+let ct_topo_order  := ct_mused_hash + 16384 * 12
+
+let ct_out_buf     := ct_topo_order + cut_mod_limit * 4
+
+let ct_out_limit   := 1048576
+
+let ct_total_size  := ct_out_buf + ct_out_limit

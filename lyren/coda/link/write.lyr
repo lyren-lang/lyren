@@ -1,0 +1,492 @@
+// Emit the linked canonical Wire v2 module to stdout.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(bytes, get)
+
+let write_linked_module : bytes -> bytes -> bytes -> u32 :=
+  | st inp out -> (
+    let _ := match lnk_load4 st st_has_main with
+      | 0 -> lnk_fail "coda_link: missing main function"
+      | _ -> 0;
+    let _ := emit_header   st;
+    let _ := emit_config   st;
+    let _ := emit_strtab   st;
+    let _ := emit_typetab  st;
+    let _ := emit_consts   st;
+    let _ := emit_imports  st;
+    let _ := emit_funcsigs st;
+    let _ := emit_exports  st;
+    let _ := emit_data   st inp;
+    let _ := emit_bodies st out;
+    emit_trailer st
+  )
+
+let emit_header : bytes -> u32 :=
+  | st -> (
+    let pages := lnk_load4 st st_pages;
+    let room  := lnk_load4 st st_room;
+    let segs  := lnk_load4 st st_seg_count;
+    let imps  := lnk_load4 st st_imp_count;
+    let c2    := lnk_load4 st (st_ckind_base + 8);
+    let c3    := lnk_load4 st (st_ckind_base + 12);
+    let c4    := lnk_load4 st (st_ckind_base + 16);
+    let p0    := lnk_load4 st st_profiles;
+    let p1    := match 0 < pages with
+      | true  -> lnk_add_bit p0 1
+      | false -> p0;
+    let p2 := match 0 < room with
+      | true  -> lnk_add_bit p1 2
+      | false -> p1;
+    let p3 := match 0 < segs with
+      | true  -> lnk_add_bit p2 4
+      | false -> p2;
+    let p4 := match 0 < imps with
+      | true  -> lnk_add_bit p3 8
+      | false -> p3;
+    let p5 := match 0 < c2 + c3 with
+      | true  -> lnk_add_bit p4 32
+      | false -> p4;
+    let prof := match 0 < c4 with
+      | true  -> lnk_add_bit p5 2048
+      | false -> p5;
+    let _ := emit_u32 st 1094995779;
+    let _ := emit_u32 st 169478669;
+    let _ := emit_u32 st (prof * 65536 + 2);
+    emit_u32 st 0
+  )
+
+let emit_u32 : bytes -> u32 -> u32 :=
+  | st v -> (
+    let _ := emit_byte st (v % 256);
+    let _ := emit_byte st (v / 256   % 256);
+    let _ := emit_byte st (v / 65536 % 256);
+    emit_byte st (v / 16777216)
+  )
+
+let emit_byte : bytes -> u32 -> u32 :=
+  | st b -> (
+    let _ := write b;
+    lnk_store4 st st_sent (lnk_load4 st st_sent + 1)
+  )
+
+let emit_config : bytes -> u32 :=
+  | st -> (
+    let pages := lnk_load4 st st_pages;
+    let room  := lnk_load4 st st_room;
+    match pages + room with
+      | 0 -> 0
+      | _ -> (
+        let flags := (match 0 < pages with
+          | true  -> 1
+          | false -> 0) +
+          (match 0 < room with
+            | true  -> 2
+            | false -> 0);
+        let len := 1 +
+          (match 0 < pages with
+            | true  -> lnk_var_len pages
+            | false -> 0) +
+          (match 0 < room  with
+            | true  -> lnk_var_len room
+            | false -> 0);
+        let _ := open_sec st 1 1 len;
+        let _ := emit_byte st flags;
+        let _ := match 0 < pages with
+          | true  -> emit_var st pages
+          | false -> 0;
+        match 0 < room with
+          | true  -> emit_var st room
+          | false -> 0
+      )
+  )
+
+let emit_var : bytes -> u32 -> u32 :=
+  | st n -> (
+    let end := lnk_put_var st st_sec_buf n;
+    emit_slice st st st_sec_buf end
+  )
+
+let emit_slice : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | st src at stop -> match at < stop with
+    | false -> 0
+    | true  -> (
+      let _ := emit_byte st (get (src, at));
+      emit_slice st src (at + 1) stop
+    )
+
+let open_sec : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | st id step len -> (
+    let k   := lnk_load4 st st_sec_count;
+    let row := st_sec_base + k * 12;
+    let _   := lnk_store4 st row (id + 256);
+    let _   := lnk_store4 st (row + 4) (lnk_load4 st st_sent);
+    let _   := lnk_store4 st (row + 8) len;
+    let _   := lnk_store4 st st_sec_count (k + 1);
+    let _   := emit_u16 st (id + 256);
+    let _   := emit_var st len;
+    emit_pad st step
+  )
+
+let emit_u16 : bytes -> u32 -> u32 :=
+  | st v -> (
+    let _ := emit_byte st (v % 256);
+    emit_byte st (v / 256 % 256)
+  )
+
+let emit_pad : bytes -> u32 -> u32 :=
+  | st step -> match lnk_load4 st st_sent % step with
+    | 0 -> 0
+    | _ -> (
+      let _ := emit_byte st 0;
+      emit_pad st step
+    )
+
+let emit_strtab : bytes -> u32 :=
+  | st -> (
+    let n     := lnk_load4 st st_str_out_count;
+    let bytes := sum_str_lens st 0 n 0;
+    let _     := open_sec st 2 4 (4 * n + 8 + bytes);
+    let _     := emit_u32 st n;
+    let _     := emit_str_offs st 0 n 0;
+    emit_str_data st 0 n
+  )
+
+let sum_str_lens : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | st i n acc -> match i < n with
+    | false -> acc
+    | true  -> (
+      let id := lnk_load4 st (st_str_order + i * 4);
+      sum_str_lens st (i + 1) n (acc + lnk_load4 st (str_row id + 4))
+    )
+
+let emit_str_offs : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | st i n acc -> match i < n with
+    | false -> emit_u32 st acc
+    | true  -> (
+      let _  := emit_u32 st acc;
+      let id := lnk_load4 st (st_str_order + i * 4);
+      emit_str_offs st (i + 1) n (acc + lnk_load4 st (str_row id + 4))
+    )
+
+let emit_str_data : bytes -> u32 -> u32 -> u32 :=
+  | st i n -> match i < n with
+    | false -> 0
+    | true  -> (
+      let id  := lnk_load4 st (st_str_order + i * 4);
+      let r   := str_row id;
+      let off := st_str_bytes + lnk_load4 st r;
+      let len := lnk_load4 st (r + 4);
+      let _   := emit_slice st st off (off + len);
+      emit_str_data st (i + 1) n
+    )
+
+let emit_typetab : bytes -> u32 :=
+  | st -> (
+    let n   := lnk_load4 st st_type_out_count;
+    let sum := sum_type_lens st 0 n 0;
+    let _   := open_sec st 3 1 (lnk_var_len n + sum);
+    let _   := emit_var st n;
+    emit_type_items st 0 n
+  )
+
+let sum_type_lens : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | st i n acc -> match i < n with
+    | false -> acc
+    | true  -> (
+      let id := lnk_load4 st (st_type_order + i * 4);
+      sum_type_lens st (i + 1) n (acc + lnk_load4 st (st_type_flen + id * 4))
+    )
+
+let emit_type_items : bytes -> u32 -> u32 -> u32 :=
+  | st i n -> match i < n with
+    | false -> 0
+    | true  -> (
+      let id  := lnk_load4 st (st_type_order + i * 4);
+      let off := st_type_fin + lnk_load4 st (type_row id + 20);
+      let len := lnk_load4 st (st_type_flen + id * 4);
+      let _   := emit_slice st st off (off + len);
+      emit_type_items st (i + 1) n
+    )
+
+let emit_consts : bytes -> u32 :=
+  | st -> (
+    let total := lnk_load4 st st_const_out_cnt;
+    match total with
+      | 0 -> 0
+      | _ -> (
+        let c0  := lnk_load4 st st_ckind_base;
+        let c1  := lnk_load4 st (st_ckind_base + 4);
+        let c2  := lnk_load4 st (st_ckind_base + 8);
+        let c3  := lnk_load4 st (st_ckind_base + 12);
+        let c4  := lnk_load4 st (st_ckind_base + 16);
+        let len := 24 + 16 * c4 + 8 * (c1 + c3) + 4 * (c0 + c2);
+        let _   := open_sec st 4 8 len;
+        let _   := emit_u32 st c0;
+        let _   := emit_u32 st c1;
+        let _   := emit_u32 st c2;
+        let _   := emit_u32 st c3;
+        let _   := emit_u32 st c4;
+        let _   := emit_u32 st 0;
+        let _   := emit_const_kind st (c0 + c1 + c2 + c3) c4 4;
+        let _   := emit_const_kind st c0 c1 1;
+        let _   := emit_const_kind st (c0 + c1 + c2) c3 3;
+        let _   := emit_const_kind st 0 c0 0;
+        emit_const_kind st (c0 + c1) c2 2
+      )
+  )
+
+let emit_const_kind : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | st base cnt kind -> emit_const_from st base 0 cnt kind
+
+let emit_const_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | st base i cnt kind -> match i < cnt with
+    | false -> 0
+    | true  -> (
+      let id := lnk_load4 st (st_const_order + (base + i) * 4);
+      let r  := const_row id;
+      let _  := emit_u32 st (lnk_load4 st (r + 4));
+      let _  := match kind with
+        | 1 -> emit_u32 st (lnk_load4 st (r + 8))
+        | 3 -> emit_u32 st (lnk_load4 st (r + 8))
+        | 4 -> (
+          let _ := emit_u32 st (lnk_load4 st (r + 8));
+          let _ := emit_u32 st (lnk_load4 st (r + 12));
+          emit_u32 st (lnk_load4 st (r + 16))
+        )
+        | _ -> 0;
+      emit_const_from st base (i + 1) cnt kind
+    )
+
+let emit_imports : bytes -> u32 :=
+  | st -> (
+    let cnt := lnk_load4 st st_imp_count;
+    match cnt with
+      | 0 -> 0
+      | _ -> (
+        let len := lnk_var_len cnt + sum_imp_lens st 0 cnt 0;
+        let _   := open_sec st 5 1 len;
+        let _   := emit_var st cnt;
+        emit_imp_items st 0 cnt
+      )
+  )
+
+let sum_imp_lens : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | st i cnt acc -> match i < cnt with
+    | false -> acc
+    | true  -> (
+      let r     := imp_row i;
+      let gname := imp_str_idx st r 0;
+      let okind := lnk_load4 st (r + 4);
+      let olen  := match okind with
+        | 0 -> 1 + lnk_var_len (imp_str_idx st r 8)
+        | 1 -> 1 + lnk_var_len (lnk_load4 st (r + 16))
+        | 2 -> 1 + lnk_var_len (imp_str_idx st r 8) +
+            lnk_var_len (imp_str_idx st r 12)
+        | _ -> 2;
+      let one := lnk_var_len gname + olen + lnk_load4 st (r + 24);
+      sum_imp_lens st (i + 1) cnt (acc + one)
+    )
+
+let emit_imp_items : bytes -> u32 -> u32 -> u32 :=
+  | st i cnt -> match i < cnt with
+    | false -> 0
+    | true  -> (
+      let r     := imp_row i;
+      let gname := imp_str_idx st r 0;
+      let okind := lnk_load4 st (r + 4);
+      let _     := emit_var  st gname;
+      let _     := emit_byte st okind;
+      let _     := match okind with
+        | 0 -> emit_var st (imp_str_idx st r 8)
+        | 1 -> emit_var st (lnk_load4 st (r + 16))
+        | 2 -> (
+          let _ := emit_var st (imp_str_idx st r 8);
+          emit_var st (imp_str_idx st r 12)
+        )
+        | _ -> emit_byte st (lnk_load4 st (r + 16));
+      let toff := st_imp_bytes + lnk_load4 st (r + 20);
+      let tlen := lnk_load4 st (r + 24);
+      let _    := emit_slice st st toff (toff + tlen);
+      emit_imp_items st (i + 1) cnt
+    )
+
+let imp_str_idx : bytes -> u32 -> u32 -> u32 :=
+  | st r off -> lnk_load4 st (str_row (lnk_load4 st (r + off)) + 12)
+
+let emit_funcsigs : bytes -> u32 :=
+  | st -> (
+    let total := lnk_load4 st st_fn_count;
+    let outc  := lnk_load4 st st_fn_out_count;
+    let len   := lnk_var_len outc + sum_fsig_lens st 0 total 0;
+    let _     := open_sec st 6 1 len;
+    let _     := emit_var st outc;
+    emit_fsig_items st 0 total
+  )
+
+let sum_fsig_lens : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | st i cnt acc -> match i < cnt with
+    | false -> acc
+    | true  -> match lnk_load4 st (st_fn_live + i * 4) with
+      | 0 -> sum_fsig_lens st (i + 1) cnt acc
+      | _ -> (
+        let r     := fn_row i;
+        let sidx  := lnk_load4 st (str_row (lnk_load4 st r) + 12);
+        let tidx  := 16 + lnk_load4 st (type_row (lnk_load4 st (r + 4)) + 16);
+        let needs := lnk_load4 st (r + 8);
+        let nlen  := match needs with
+          | 0 -> 1
+          | _ -> 1 + 1 + lnk_var_len (lnk_load4 st (str_row (needs - 1) + 12));
+        sum_fsig_lens st (i + 1) cnt (acc + lnk_var_len sidx + lnk_var_len tidx + nlen)
+      )
+
+let emit_fsig_items : bytes -> u32 -> u32 -> u32 :=
+  | st i cnt -> match i < cnt with
+    | false -> 0
+    | true  -> (
+      let _ := match lnk_load4 st (st_fn_live + i * 4) with
+        | 0 -> 0
+        | _ -> (
+          let r     := fn_row i;
+          let sidx  := lnk_load4 st (str_row (lnk_load4 st r) + 12);
+          let tidx  := 16 + lnk_load4 st (type_row (lnk_load4 st (r + 4)) + 16);
+          let needs := lnk_load4 st (r + 8);
+          let _     := emit_var st sidx;
+          let _     := emit_var st tidx;
+          match needs with
+            | 0 -> emit_byte st 0
+            | _ -> (
+              let _ := emit_byte st 1;
+              let _ := emit_var  st 1;
+              emit_var st (lnk_load4 st (str_row (needs - 1) + 12))
+            )
+        );
+      emit_fsig_items st (i + 1) cnt
+    )
+
+let emit_exports : bytes -> u32 :=
+  | st -> (
+    let idx := lnk_load4 st st_imp_count + lnk_load4 st st_main_fn;
+    let _   := open_sec st 7 1 (1 + lnk_var_len idx + 1);
+    let _   := emit_var st 1;
+    let _   := emit_var st idx;
+    emit_byte st 0
+  )
+
+let emit_data : bytes -> bytes -> u32 :=
+  | st inp -> (
+    let cnt := lnk_load4 st st_seg_count;
+    match cnt with
+      | 0 -> 0
+      | _ -> (
+        let bytes := sum_seg_lens st 0 cnt 0;
+        let _     := open_sec st 8 4 (4 + 8 * cnt + bytes);
+        let _     := emit_u32 st cnt;
+        let _     := emit_seg_hdrs st 0 cnt;
+        emit_seg_bytes st inp 0 cnt
+      )
+  )
+
+let sum_seg_lens : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | st i cnt acc -> match i < cnt with
+    | false -> acc
+    | true  -> (
+      let id := lnk_load4 st (st_seg_order + i * 4);
+      sum_seg_lens st (i + 1) cnt (acc + lnk_load4 st (seg_row id + 4))
+    )
+
+let emit_seg_hdrs : bytes -> u32 -> u32 -> u32 :=
+  | st i cnt -> match i < cnt with
+    | false -> 0
+    | true  -> (
+      let id := lnk_load4 st (st_seg_order + i * 4);
+      let r  := seg_row id;
+      let _  := emit_u32 st (lnk_load4 st r);
+      let _  := emit_u32 st (lnk_load4 st (r + 4));
+      emit_seg_hdrs st (i + 1) cnt
+    )
+
+let emit_seg_bytes : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | st inp i cnt -> match i < cnt with
+    | false -> 0
+    | true  -> (
+      let id  := lnk_load4 st (st_seg_order + i * 4);
+      let r   := seg_row id;
+      let len := lnk_load4 st (r + 4);
+      let at  := lnk_load4 st (r + 8);
+      let _   := emit_slice st inp at (at + len);
+      emit_seg_bytes st inp (i + 1) cnt
+    )
+
+let emit_bodies : bytes -> bytes -> u32 :=
+  | st out -> (
+    let cnt := lnk_load4 st st_fn_count;
+    let len := sum_body_lens st 0 cnt 0;
+    let _   := open_sec st 12 4 len;
+    emit_body_items st out 0 cnt
+  )
+
+let sum_body_lens : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | st i cnt acc -> match i < cnt with
+    | false -> acc
+    | true  -> match lnk_load4 st (st_fn_live + i * 4) with
+      | 0 -> sum_body_lens st (i + 1) cnt acc
+      | _ -> (
+        let blen := lnk_load4 st (fn_row i + 28);
+        sum_body_lens st (i + 1) cnt (acc + lnk_var_len blen + blen)
+      )
+
+let emit_body_items : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | st out i cnt -> match i < cnt with
+    | false -> 0
+    | true  -> (
+      let _ := match lnk_load4 st (st_fn_live + i * 4) with
+        | 0 -> 0
+        | _ -> (
+          let r    := fn_row i;
+          let ooff := lnk_load4 st (r + 24);
+          let blen := lnk_load4 st (r + 28);
+          let _    := emit_var st blen;
+          let _    := lnk_store4 st (r + 24) (lnk_load4 st st_sent);
+          emit_slice st out ooff (ooff + blen)
+        );
+      emit_body_items st out (i + 1) cnt
+    )
+
+let emit_trailer : bytes -> u32 :=
+  | st -> (
+    let secs  := lnk_load4 st st_sec_count;
+    let total := lnk_load4 st st_fn_count;
+    let funcs := lnk_load4 st st_fn_out_count;
+    let taken := 12 + 12 * secs + 32 * funcs;
+    let _     := open_sec st 255 4 (taken + 8);
+    let _     := emit_u32 st secs;
+    let _     := emit_slice st st st_sec_base (st_sec_base + 12 * secs);
+    let _     := emit_u32 st funcs;
+    let _     := emit_trailer_funcs st 0 total;
+    let _     := emit_u32 st taken;
+    let _     := emit_u32 st 218765834;
+    emit_u32 st 1129268289
+  )
+
+let emit_trailer_funcs : bytes -> u32 -> u32 -> u32 :=
+  | st i funcs -> match i < funcs with
+    | false -> 0
+    | true  -> (
+      let _ := match lnk_load4 st (st_fn_live + i * 4) with
+        | 0 -> 0
+        | _ -> (
+          let r    := fn_row i;
+          let sidx := lnk_load4 st (str_row (lnk_load4 st r) + 12);
+          let tidx := 16 + lnk_load4 st (type_row (lnk_load4 st (r + 4)) + 16);
+          let _    := emit_u32 st sidx;
+          let _    := emit_u32 st tidx;
+          let _    := emit_u32 st (lnk_load4 st (r + 32));
+          let _    := emit_u32 st (lnk_load4 st (r + 36));
+          let _    := emit_u32 st (lnk_load4 st (r + 40));
+          let _    := emit_u32 st (lnk_load4 st (r + 44));
+          let _    := emit_u32 st (lnk_load4 st (r + 24));
+          emit_u32 st (lnk_load4 st (r + 28))
+        );
+      emit_trailer_funcs st (i + 1) funcs
+    )

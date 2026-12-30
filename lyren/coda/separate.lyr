@@ -1,0 +1,413 @@
+// Separate-compilation object mode ('O') for next_coda.
+//
+// Lowers one module of a multi-file full-dialect unit into a Program-mode Wire v2
+// object module with shared static memory geometry (`text_room`, `pages`, deep
+// frame room `fr_deep_bytes`), unique per-module data offset `data_off`, canonical
+// exported symbol names `p<mod>_<arity>_<name>` for own `{pub}` monomorphic
+// functions, and typed trap stubs `e__<sym>` for cross-module `foreign (unit := "<sym>",)`
+// declarations. `coda_link` resolves every `e__<sym>` against its defining module,
+// deduplicates shared `rt_*` helpers, and merges data segments into one executable
+// Wire v2 module.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(read)
+let env.s0.mem.(bytes, get, put)
+
+let sep_data_offset : bytes -> u32 :=
+  | f -> load_word f fr_sep_data_off
+
+let sep_text_room : bytes -> u32 :=
+  | f -> load_word f fr_sep_text_room_off
+
+let sep_begin_module : bytes -> bytes -> u32 :=
+  | o f -> (
+    let _ := store_word f fr_sep_off (load_word o out_sep_off);
+    let _ := store_word f fr_sep_data_off (load_word o out_sep_data_off);
+    store_word f fr_sep_text_room_off (load_word o out_sep_text_room_off)
+  )
+
+// Request 'O' header:
+//   [0]     'O' (already consumed by coda_load_input)
+//   [1]     target byte ('E' Linux x64, 'M' macOS arm64, else 0)
+//   [2..5]  u32 LE mod_id
+//   [6]     u8  is_root (0 or 1)
+//   [7..10] u32 LE data_off (4-byte aligned offset inside shared text pool)
+//   [11..14] u32 LE text_room (total shared text pool reservation across modules)
+//   [15..18] u32 LE pages (shared memory pages, 0 = default req_prog_default_pages)
+//   [19..]  marked image (LCM4) + tree image (LTI4)
+let sep_load_input : bytes -> bytes -> bytes -> (u32, u32) :=
+  | b e o -> (
+    let tbyte  := read 0;
+    let target := match tbyte with
+      | 69 -> target_linux
+      | 77 -> target_mac
+      | _  -> 0;
+    let mod_id    := read_image_word 0;
+    let is_root   := read 0;
+    let data_off  := read_image_word 0;
+    let text_room := read_image_word 0;
+    let pages     := read_image_word 0;
+    let _         := store_word o out_target_off   target;
+    let _         := store_word o out_sep_off      1;
+    let _         := store_word o out_sep_mod_off  mod_id;
+    let _         := store_word o out_sep_root_off is_root;
+    let _         := store_word o out_sep_data_off data_off;
+    let _         := store_word o out_sep_text_room_off text_room;
+    let _         := store_word o out_deep_off 1;
+    let _         := match pages with
+      | 0 -> 0
+      | _ -> store_word o out_req_pages_off pages;
+    (mode_program, coda_load_marked_from b e (read 0))
+  )
+
+let sep_unit_extern : bytes -> bytes -> bytes -> u32 -> bool :=
+  | b e f index -> match sep_is_object f with
+    | false -> false
+    | true  -> 0 < sep_unit_text b e index
+
+// The text node of `foreign (unit := "...",)`, or 0 for any other declaration.
+let sep_unit_text : bytes -> bytes -> u32 -> u32 :=
+  | b e index -> match index < elaborate_declaration_limit with
+    | false -> 0
+    | true  -> (
+      let value := declaration_value e index;
+      match foreign_body b e value with
+        | false -> 0
+        | true  -> (
+          let arg := foreign_argument b value;
+          let sym := record_elements b arg;
+          match true with
+            | _ when sym = 0                -> 0
+            | _ when 0 < next_sibling b arg -> 0
+            | _ when 0 < next_sibling b sym -> 0
+            | _ when binds_field b sym "unit" -> sep_text_init b sym
+            | _                               -> 0
+        )
+    )
+
+let sep_text_init : bytes -> u32 -> u32 :=
+  | b sym -> (
+    let init := field_initializer b sym;
+    match node_kind b init = tree_text with
+      | true  -> init
+      | false -> 0
+  )
+
+let sep_is_object : bytes -> bool :=
+  | f -> 0 < load_word f fr_sep_off
+
+let sep_unit_extern_o : bytes -> bytes -> bytes -> u32 -> bool :=
+  | b e o index -> match sep_is_object_o o with
+    | false -> false
+    | true  -> 0 < sep_unit_text b e index
+
+let sep_is_object_o : bytes -> bool :=
+  | o -> 0 < load_word o out_sep_off
+
+// Whether a declaration's final arrow carries `diverge`.
+let sep_decl_diverges : bytes -> u32 -> bool :=
+  | e index -> sep_type_diverges e (declaration_type e index)
+
+let sep_type_diverges : bytes -> u32 -> bool :=
+  | e ty -> (
+    let t := resolve e ty;
+    match type_kind e t = type_arrow with
+      | false -> false
+      | true  -> match row_has (type_effects e t) effect_diverge with
+        | true  -> true
+        | false -> sep_type_diverges e (type_second e t)
+  )
+
+// Plan one top-level declaration in object mode. Own monomorphic `{pub}`
+// functions get canonical names `p<mod>_<arity>_<name>` and are exported roots.
+// External `unit` stubs and all private/imported helpers are registered cleanly.
+let sep_plan_one :
+  bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b e o f node name index own at -> (
+    let kind   := declaration_kind e index;
+    let ty     := resolve e (declaration_type e index);
+    let is_ext := 0 < sep_unit_text b e index;
+    let is_pub := match true with
+      | _ when opposite own        -> false
+      | _ when is_ext              -> false
+      | _ when opposite (kind = 2) -> false
+      | _ when opposite (coda_is_public b node)   -> false
+      | _ when inst_decl_is_poly_cached e f index -> false
+      | _ -> 0 < only_clause b (declaration_value e index);
+    match true with
+      | _ when is_pub -> (
+        let _ := out_set_decl_mode o index 1;
+        let _ := out_set_exported o index;
+        let _ := store_word o out_export_off (load_word o out_export_off + 1);
+        store_word o out_func_off (load_word o out_func_off + 1)
+      )
+      | _ when is_ext -> (
+        let _ := out_set_decl_mode o index 1;
+        store_word o out_func_off (load_word o out_func_off + 1)
+      )
+      | _             -> coda_plan_nonroot b e o name index kind ty false true at
+  )
+
+// Emit an object module: enqueue all own `{pub}` monomorphic functions (and
+// `main` if `is_root = 1`), drain reachable callees and closures, emit drop
+// helpers, and finish with either the `main` wrapper or shared runtime helpers.
+let sep_run_object : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e o f first own_mod -> match elaborate_failed e with
+    | true  -> 0
+    | false -> (
+      let _       := sep_enqueue_exports b e o f first;
+      let is_root := load_word o out_sep_root_off;
+      let (main_idx, res_ty, eff_w) := match is_root with
+        | 0 -> (0, 0, 0)
+        | _ -> coda_find_program_entry b e f first own_mod;
+      let _ := match true with
+        | _ when elaborate_failed e -> 0
+        | _ when is_root = 0        -> 0
+        | _ -> (
+          let _ := inst_enqueue_mono e f main_idx
+            (node_start b (declaration_name e main_idx));
+          w2_add_export o fr_prog_main_id
+        );
+      let _ := coda_drain_worklist b e o f;
+      let _ := match elaborate_failed e with
+        | true  -> 0
+        | false -> coda_finish_closures b e o f;
+      match true with
+        | _ when elaborate_failed e -> 0
+        | _ when 0 < load_word o out_bump_off ->
+          unsupported e missing_memory (load_word o out_bump_off - 1)
+        | _ -> (
+          let _ := dr_emit_all_drop_fns b e o f;
+          let _ := data_keep_room f;
+          match true with
+            | _ when elaborate_failed e -> 0
+            | _ when 0 < is_root ->
+              coda_emit_program_tail b e o f main_idx res_ty eff_w
+            | _                  -> sep_emit_nonroot_tail b e o f
+        )
+    )
+
+let sep_emit_nonroot_tail : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let _ := fr_compute_room e o f true;
+    let _ := fr_emit_full b e o f;
+    match elaborate_failed e with
+      | true  -> 0
+      | false -> coda_emit_all_helpers b e o f
+  )
+
+let sep_enqueue_exports : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e o f node -> match node with
+    | 0 -> 0
+    | _ when elaborate_failed e -> 0
+    | _ -> (
+      let name  := coda_bound_name b node;
+      let found := match selects b name with
+        | true  -> 0
+        | false -> find_declaration b e name;
+      let _ := match found with
+        | 0 -> 0
+        | _ -> (
+          let index := found - 1;
+          match out_decl_exported o index with
+            | false -> 0
+            | true  -> (
+              let _ := inst_enqueue_mono e f index (node_start b name);
+              w2_add_export o index
+            )
+        );
+      sep_enqueue_exports b e o f (next_sibling b node)
+    )
+
+// Lower a `foreign (unit := "<sym>",)` declaration into a typed 1-block `[trap]`
+// stub matching the exact Wire v2 signature that the defining module emits.
+let sep_lower_extern : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e o f index ty at -> (
+    let arity  := sep_extern_arity b e index;
+    let astart := load_word f ir_atype_count_off;
+    let (pcount, res_ty, eff_w) := sep_flatten_arrows e f ty arity 0 at;
+    let (out_b, _) := match elaborate_failed e with
+      | true  -> (0, 1)
+      | false -> fr_signature_room b e f res_ty eff_w true at;
+    let out_n := match out_b with
+      | 0 -> 0
+      | _ -> ir_push_atype e f coda_i32 at;
+    let acount := pcount + out_n;
+    let rstart := load_word f ir_atype_count_off;
+    let rcount := match elaborate_failed e with
+      | true  -> 0
+      | false -> eff_setup_fn b e f res_ty eff_w at;
+    match true with
+      | _ when elaborate_failed e -> 0
+      | _ when arity = 0          -> unsupported e missing_type_form at
+      | _ when 128 < acount       -> exhausted e limit_bindings at
+      | _ when 128 < rcount       -> exhausted e limit_bindings at
+      | _ -> (
+        let _   := store_word f ir_fres_start_off rstart;
+        let _   := store_word f ir_fres_count_off rcount;
+        let blk := ir_new_block e f astart acount at;
+        let _   := ir_enter_block f blk;
+        let _   := ir_end_trap f;
+        let _   := fr_record_func e f index 0 0 at;
+        match elaborate_failed e with
+          | true  -> 0
+          | false -> ir_add_func b e o f index
+      )
+  )
+
+// Parse `<arity>` from `"p<mod>_<arity>_<name>"`, or fall back to counting arrows.
+let sep_extern_arity : bytes -> bytes -> u32 -> u32 :=
+  | b e index -> (
+    let text := sep_unit_text b e index;
+    match text with
+      | 0 -> 0
+      | _ -> (
+        let start  := node_start b text + 1;
+        let stop   := node_end b text - 1;
+        let parsed := sep_parse_symbol_arity b start stop;
+        match parsed with
+          | 0 -> sep_count_arrows e (declaration_type e index) 0
+          | n -> n
+      )
+  )
+
+let sep_count_arrows : bytes -> u32 -> u32 -> u32 :=
+  | e ty n -> (
+    let t := resolve e ty;
+    match type_kind e t = type_arrow with
+      | false -> n
+      | true  -> sep_count_arrows e (type_second e t) (n + 1)
+  )
+
+let sep_parse_symbol_arity : bytes -> u32 -> u32 -> u32 :=
+  | b start stop -> match true with
+    | _ when opposite (start < stop)              -> 0
+    | _ when opposite (source_byte b start = 112) -> 0
+    | _ -> (
+      let u1 := sep_find_underscore b (start + 1) stop;
+      match true with
+        | _ when opposite (u1 < stop) -> 0
+        | _ -> (
+          let u2 := sep_find_underscore b (u1 + 1) stop;
+          match true with
+            | _ when opposite (u2 < stop)   -> 0
+            | _ when opposite (u1 + 1 < u2) -> 0
+            | _ when opposite (decimal_spelling b (u1 + 1) u2) -> 0
+            | _ -> digits_value b (u1 + 1) u2 10 0
+        )
+    )
+
+let sep_find_underscore : bytes -> u32 -> u32 -> u32 :=
+  | b i stop -> match i < stop with
+    | false -> stop
+    | true  -> match source_byte b i = 95 with
+      | true  -> i
+      | false -> sep_find_underscore b (i + 1) stop
+
+let sep_flatten_arrows :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | e f ty left count at -> (
+    let arrow := resolve e ty;
+    match true with
+      | _ when elaborate_failed e -> (0,     0,     0)
+      | _ when left = 0           -> (count, arrow, 0)
+      | _ when opposite (type_kind e arrow = type_arrow) -> (
+        let _ := unsupported e missing_type_form at;
+        (0, 0, 0)
+      )
+      | _ -> (
+        let n     := coda_flatten_type e f (type_first e arrow) at;
+        let eff_w := type_effects e arrow;
+        let next  := type_second  e arrow;
+        match left with
+          | 1 -> (count + n, next, eff_w)
+          | _ -> match eff_word_has_fail e f eff_w at with
+            | true  -> (
+              let _ := unsupported e missing_effect_set at;
+              (0, 0, 0)
+            )
+            | false -> sep_flatten_arrows e f next (left - 1) (count + n) at
+      )
+  )
+
+// Object-mode function names:
+//   - `main`, `rt_calls_full`, `rt_*` (shared runtime): unprefixed
+//   - `foreign (unit := "<sym>",)`: `e__<sym>`
+//   - own `{pub}` monomorphic function: `p<mod>_<arity>_<name>`
+//   - all module-local functions (`fn_*`, `gi_*`, `cl_*`, `rt_drop_*`, ctors): `m<mod>_...`
+let sep_fn_name : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e o index -> (
+    let mod_id := load_word o out_sep_mod_off;
+    match true with
+      | _ when work_fn_base - 1 < index    -> (
+        let _ := out_say o "fn_has_";
+        sep_fn_name b e o (index - work_fn_base)
+      )
+      | _ when dr_fn_base_id 0 - 1 < index -> (
+        let _ := sep_mod_prefix o mod_id;
+        let _ := out_say o "rt_drop_";
+        out_decimal o (index - dr_fn_base_id 0)
+      )
+      | _ when inst_fn_base - 1 < index    -> (
+        let _ := sep_mod_prefix o mod_id;
+        let _ := out_say o "gi_";
+        out_decimal o (index - inst_fn_base)
+      )
+      | _ when index = fr_prog_main_id     -> out_say o "main"
+      | _ when index = fr_full_id     -> out_say o "rt_calls_full"
+      | _ when rt_fn_base - 1 < index ->
+        out_say o (runtime_name o (index - rt_fn_base))
+      | _ when cl_trap_fn_base - 1 < index -> (
+        let _ := sep_mod_prefix o mod_id;
+        let _ := out_say o "cl_trap_";
+        out_decimal o (index - cl_trap_fn_base)
+      )
+      | _ when cl_disp_fn_base - 1 < index -> (
+        let _ := sep_mod_prefix o mod_id;
+        let _ := out_say o "cl_apply_";
+        out_decimal o (index - cl_disp_fn_base)
+      )
+      | _ when cl_fn_base - 1 < index -> (
+        let _ := sep_mod_prefix o mod_id;
+        let _ := out_say o "cl_";
+        out_decimal o (index - cl_fn_base)
+      )
+      | _ when elaborate_declaration_limit - 1 < index -> (
+        let mode := out_ctor_mode o (index - elaborate_declaration_limit) 0;
+        let _    := sep_mod_prefix o mod_id;
+        let _    := out_say o "fn_";
+        out_decimal o (mode - 2)
+      )
+      | _ -> (
+        let ext := sep_unit_text b e index;
+        match ext with
+          | 0 -> (
+            let mode := out_decl_mode o index;
+            match mode with
+              | 1 -> (
+                let _ := out_say     o "p";
+                let _ := out_decimal o mod_id;
+                let _ := out_say     o "_";
+                let _ := out_decimal o (cl_decl_arity b e index);
+                let _ := out_say o "_";
+                out_spelling b e o index
+              )
+              | _ -> (
+                let _ := sep_mod_prefix o mod_id;
+                let _ := out_say o "fn_";
+                out_decimal o (mode - 2)
+              )
+          )
+          | _ -> (
+            let _ := out_say o "e__";
+            out_source o b (node_start b ext + 1) (node_end b ext - 1)
+          )
+      )
+  )
+
+let sep_mod_prefix : bytes -> u32 -> u32 :=
+  | o mod_id -> (
+    let _ := out_say     o "m";
+    let _ := out_decimal o mod_id;
+    out_say o "_"
+  )
