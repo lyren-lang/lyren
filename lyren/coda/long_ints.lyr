@@ -438,13 +438,35 @@ let coda_signs_agree : bytes -> u32 -> u32 -> bool :=
     | true  -> coda_int_signed e right
     | false -> opposite (coda_int_signed e right)
 
+// Memory holds only the bytes that the width needs, see chapter 24. The top word of such
+// a number comes from the last 8 of them, which also hold the end of the word below. They
+// belong to the number, so no access reaches a neighbor.
 let coda_load_words : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | e f t base off at -> (
     let n     := coda_word_count e t;
+    let spare := coda_spare_bits e t;
     let start := ir_vlist_start f;
-    let _     := coda_load_word e f base off 0 n at;
+    let whole := match spare with
+      | 0 -> n
+      | _ -> n - 1;
+    let _ := coda_load_word e f base off 0 whole at;
+    let _ := match spare with
+      | 0 -> 0
+      | _ -> (
+        let end   := heap_addr_at e f base (off + 8 * whole - spare / 8) at;
+        let by    := emit_const64 e f spare 0 at;
+        let shift := long_shift_right (coda_int_signed e t);
+        let top   := emit_binary e f shift (emit_load64 e f end at) by at;
+        ir_vlist_push e f top at
+      );
     (start, n)
   )
+
+// The bits of the top word that have no byte in memory.
+let coda_spare_bits : bytes -> u32 -> u32 :=
+  | e t -> match byte_aligned_integer (coda_int_width e t) with
+    | false -> 0
+    | true  -> 64 * coda_word_count e t - 8 * ((coda_int_width e t + 7) / 8)
 
 let coda_load_word : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f base off i n at -> match i < n with
@@ -457,7 +479,20 @@ let coda_load_word : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 let coda_store_words :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f t base off vs at -> coda_store_word e f base off vs 0 (coda_word_count e t) at
+  | e f t base off vs at -> (
+    let n := coda_word_count e t;
+    match coda_spare_bits e t with
+      | 0     -> coda_store_word e f base off vs 0 n at
+      | spare -> (
+        let _     := coda_store_word e f base off vs 0 (n - 1) at;
+        let end   := heap_addr_at e f base (off + 8 * (n - 1) - spare / 8) at;
+        let by    := emit_const64 e f spare 0 at;
+        let rest  := emit_const64 e f (64 - spare) 0 at;
+        let upper := emit_binary e f op_shl   (ir_vlist_at f (vs + n - 1)) by   at;
+        let lower := emit_binary e f op_shr_u (ir_vlist_at f (vs + n - 2)) rest at;
+        emit_store64 e f end (emit_binary e f op_or upper lower at) at
+      )
+  )
 
 let coda_store_word :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=

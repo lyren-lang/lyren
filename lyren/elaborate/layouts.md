@@ -78,7 +78,8 @@ let main :=
 ```
 
 The program gives 6. A query answers for `bool`, signed and unsigned integers
-of 8, 16, 17–24, 32, 33–56 and 64 bits, `f32`, `f64`, `fin n`, an array of
+of 8, 16, 17–24, 32, 33–56 and 64 bits, longer ones whose count of bytes is no
+power of two, `f32`, `f64`, `fin n`, an array of
 a measured element with a literal count, a declared [sum](#layouts-of-sums) whose payloads
 have an answer, an option of these, a thin `ref`, `mut`, `ptr` or `ptr_mut`,
 `layout packed t`, `layout c t`, `layout (align n) t` over one of these two,
@@ -93,15 +94,14 @@ in an array takes twelve bytes. In a packed record the next bit field can
 start in the last byte of a `u47`. A `u48` field starts on a byte boundary
 and can be lent even at an odd offset.
 
-For larger widths, distinguish a query on a packed record from one on
-its field type. The checker can count a packed `u72` field as nine bytes
-while `mem.size_of u72` still gives `unsupported type`. The
-[wide queries](../.x/tests/types/layout/queries.lyr) cover both paths.
-[Coda](../coda/layout.lyr) currently reserves two words for an ordinary
-`u72` or `u96` element. Its [loads and stores](../coda/long_ints.lyr)
-also use whole words. Both must respect the final partial word before
-the ordinary stride can be nine or twelve bytes. See
-[#9155](https://github.com/lyren-lang/lyren/issues/9155).
+The same holds above 64 bits: a `u72` takes nine bytes and a `u96` twelve, also as
+the stride of an array, see the [wide queries](../.x/tests/types/layout/queries.lyr).
+[Coda](../coda/long_ints.lyr) reads the top word of such a number from its last eight
+bytes, so no access reaches a neighbor. Above 1,024 bits it keeps whole words in the
+[frame](../coda/tall_ints.lyr). No program can see that, since a query reads the
+source and a pointer leads only to integers of 8, 16, 32 and 64 bits. A packed record
+with such a field is refused there. For the sizes 16, 32 and larger powers of two the
+chapter leaves the alignment open, so a query of `u128` gives `unsupported type`.
 
 A name means what it means in the rest of the unit, also under the other
 name that an import gave it. Everything else is `unsupported type` rather
