@@ -64,6 +64,13 @@ checking all incoming edges. A countdown never increases. An ascending
 counter starts at zero and each step from i < limit gives i + 1 <= limit.
 Thus even the final value is bounded by the same input.
 
+Follow up to two operations when looking for this bound. Bitwise AND
+cannot increase either unsigned operand. A logical right shift cannot
+increase the left operand. Neither can unsigned quotient or remainder
+when defined. A zero divisor traps before the result can be used.
+These rules also apply when a limit varies from one turn to the next.
+Every step still leaves the ascending counter within the same bound.
+
 The step can use up to two additions or subtractions of i32 constants.
 Check the net change modulo 2³². For example, sum and fixed add −1.
 Cubic computes (i − 2) + 1. At i = 1 the intermediate wraps and the
@@ -94,6 +101,13 @@ Otherwise continues on one and exits through the default, like the inner
 loop of [pairs](../../tests/compiler/coda/graph/modules/chain_sums.coda).
 Sentinel stops at −1 or zero. In past_zero both −1 and the default exit,
 but zero takes a step to −1. A single turn exceeds its input of zero.
+
+Bucket masks off all but the low byte, then shifts it right by five.
+It mirrors [seven](../../tests/compiler/coda/graph/modules/expression_trips.coda).
+Portions counts down from a remainder divided by a second input. Raised
+uses OR, so an input of zero still takes one turn. Signed shifts
+2147483648 right by 31 with sign extension, producing 4294967295.
+Neither of the last two admits the input as a bound.
 
 The growing control distinguishes the two readings. Starting at (4, 1),
 three self tail calls reach (1, 4). Only this invocation enters ^3. It
@@ -214,6 +228,13 @@ grep -x 'inconclusive fuel' "$D/underflow.out"
   "$D/evaluate" > "$D/past.out"
 printf 'AA\nreturn -1\n' | cmp - "$D/past.out"
 
+{ echo '1000 raised 0'; cat "$D/controls.trace"; } |
+  "$D/evaluate" > "$D/raised.out"
+printf 'AA\nreturn 1\n' | cmp - "$D/raised.out"
+{ echo '1000 portions 16 0'; cat "$D/controls.trace"; } |
+  "$D/evaluate" > "$D/divisor.out"
+printf 'trap\n' | cmp - "$D/divisor.out"
+
 observe() {
   local module=$1 name=$2 n=$3 expected=$4
   shift 4
@@ -267,7 +288,7 @@ extra() {
 extra 16383 return
 for n in 0 1 7 255; do
   extra "$n" return
-  for f in climb commuted triangle otherwise sentinel; do
+  for f in climb commuted triangle otherwise sentinel bucket; do
     observe controls "$f" "$n" return "$n"
   done
   for f in update squares shifted; do observe gpu_auto "$f" "$n" return "$n"; done
@@ -279,6 +300,7 @@ for n in 0 1 7 255; do
   for f in step two; do observe gpu_loops "$f" "$n" return "$n"; done
   observe total_gpu total_gpu "$n" return "$n" 1
   observe controls second "$n" return 0 "$n"
+  observe controls portions "$n" return "$n" 2
 done
 observe gpu_auto update 16384 return 16384
 observe gpu_auto squares 16384 return 16384
@@ -287,6 +309,11 @@ observe gpu_auto shifted 16384 trap 16384
 observe gpu_control escape 4294967295 return 4294967295
 observe controls sentinel 4294967295 return 4294967295
 printf 'A\nreturn -1\n' | cmp - "$D/seen"
+
+observe controls bucket 4294967295 return 4294967295
+printf 'AAAAAAAA\nreturn 7\n' | cmp - "$D/seen"
+observe controls portions 16 return 16 2
+printf 'AAAAAAAAA\nreturn 8\n' | cmp - "$D/seen"
 
 fuel=1000
 max=4294967295
@@ -314,10 +341,10 @@ for args in 'still 1' 'wrap 4294967295' 'written 1' 'reset 1' 'stalled 1 1' \
 done
 ```
 
-On Darwin arm64, 133 paired observations completed with the expected
+On Darwin arm64, 143 paired observations completed with the expected
 return or trap and no underestimates. At 0, 1, 7 and 255 the outer counts
-equaled the input except for escape (0, 1, 1, 6) and trapping (0, 0, 6,
-254). For two the inner totals were 0, 1, 28 and 32640, consistent with
+equaled the input except for escape (0, 1, 1, 6), trapping (0, 0, 6,
+254), bucket (0, 0, 0, 7) and portions (0, 0, 3, 0). For two the inner totals were 0, 1, 28 and 32640, consistent with
 the sum from 1 through the input. For triangle they were 0, 0, 21 and
 32385, the sum of the indices below the input. The largest valid word index in one
 page is 16383. Update and squares completed 16384 turns. Shifted completed
