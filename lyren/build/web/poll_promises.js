@@ -55,27 +55,27 @@ function promiseHost(imports, { wait, signal, readFile, now = () => performance.
   const ready = []
   const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
   let call, winner, selected, receive, notify, timer
-  // The guest sends each name or argument one byte at a time. Reuse the
-  // storage across calls, but never pass a view of it to a callback.
-  let bytes = new Uint8Array(32), used = 0
+  // Keep the short prefix private. A stream often sends the same chunk
+  // size repeatedly, with short import names between chunks.
+  let small = new Uint8Array(32), bytes = small, used = 0, hint = 0
   // Convert synchronously. Each pending reply owns its words across suspensions.
   const bits = new DataView(new ArrayBuffer(8))
 
   function growBytes() {
-    const next = new Uint8Array(2 * used)
+    const next = new Uint8Array(Math.max(2 * used, hint))
     next.set(bytes)
     bytes = next
   }
 
   function takeBytes() {
-    const data = bytes.slice(0, used)
+    // Only hand off an exact-sized buffer. The callback can detach it
+    // immediately, so the private prefix always stays with the host.
+    const full = bytes !== small && used === bytes.length
+    const data = full ? bytes : bytes.slice(0, used)
+    if (used > small.length) hint = used
+    // Keep the previous size across short names when dropping excess capacity.
+    if (full || (bytes.length > 4096 && used * 4 < bytes.length)) bytes = small
     used = 0
-    // A large argument can grow the staging buffer far beyond the next
-    // callback's needs. Drop that capacity after copying a small value out;
-    // pending jobs own `data`, not this reusable input buffer.
-    if (bytes.length > 4096 && data.length * 4 < bytes.length) {
-      bytes = new Uint8Array(Math.max(32, data.length * 2))
-    }
     return data
   }
 
@@ -351,7 +351,7 @@ function promiseHost(imports, { wait, signal, readFile, now = () => performance.
       // A saved signal can retain these closures via its AbortError stack.
       callbacks = imports = readFile = undefined
       wait = now = signal = lifetime = undefined
-      call = bytes = nameBytes = spareText = undefined
+      call = bytes = small = nameBytes = spareText = undefined
     },
   }
 }

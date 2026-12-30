@@ -129,6 +129,36 @@ Four paired runs (both updated drivers faster every pair) and cumulative V8 heap
 | Poll | 98.273, 50.801, 25.108, 24.647 | 88.480, 31.159, 21.312, 20.662 | 3,211,542,200 -> 48,925,032 |
 | Worker parent | 29.435, 32.788, 30.406, 31.021 | 28.057, 28.855, 27.839, 27.361 | 3,215,211,064 -> 79,506,152 |
 
+### Handing off full byte buffers
+
+Repeat the binary comparison with `02b8227210` as the baseline. For a separate
+counting run, add `used` to a counter at each `next.set(bytes)` in `growBytes`
+and each `bytes.slice(0, used)` in `takeBytes` in the generated parent script.
+Include name copies. Exclude the guest byte writes and the JS replies copied
+in the other direction. Record `bytes.length` at the last `send` callback.
+For the other rows, have `read_chunk` supply arrays of the indicated sizes,
+then an empty array. Check every received chunk against its input.
+
+Both hosts gave the same counts on Node 24.24.0 and 26.8.2.
+
+| Input sizes in bytes | Copied before | Copied after | Last scratch size before → after |
+| --- | ---: | ---: | ---: |
+| 256 × 4,096 | 1,056,240 | 15,824 | 4,096 → 32 |
+| 16,384 then three 2s | 32,814 | 16,430 | 32 → 32 |
+| 32 × (13,000 then 1) | 940,208 | 31,288 | 32 → 32 |
+
+If an argument fills the expanded buffer, the host hands it to the callback
+and reuses its private 32 bytes for the next argument. A partial chunk still
+needs an exact-sized copy. Remembering the last long input size across short
+import names lets the next 13,000-byte chunk fill its buffer on the first
+growth. [Transfer tests](../../tests/compiler/wasm/poll/write.test.mjs) detach
+each argument after an await.
+
+Three pairs of Node 24 medians for 1 MiB varied in both directions. Poll took
+20.032, 18.737, 26.156 ms before and 19.422, 19.412, 29.389 ms after. Worker
+parents took 20.963, 44.268, 42.260 ms before and 20.746, 43.764, 39.405 ms
+after. Each parent grew by 111 bytes. Wasm, declarations and child JS matched.
+
 ## Log output
 
 Replacing the byte-number array with a doubling 64-byte transcript buffer decoded once (including on failure) speeds byte-by-byte logging (+469 bytes per JS file incl. child). Emit `program` from [transcript.mjs](../../tests/compiler/wasm/poll/transcript.mjs), build poll and workers with `prior` at `4112e118f1` and current, and run `bench_bytes.mjs --transcript` (identical Wasm per mode, 1,047,563 UTF-8 bytes verified, 1,025 callbacks, 0 children; 3 paired runs of 13 samples after 2 warmups):

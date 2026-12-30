@@ -148,6 +148,29 @@ test('a lost race aborts the sink without retrying', { timeout: 15000 }, async (
 })
 
 for (const mode of ['poll', 'workers']) {
+  test(mode + ' can transfer every byte argument before the next call', async () => {
+    const flags = mode === 'poll' ? [] : ['--workers']
+    const echo = await build(mode + 'Transfer', program, flags)
+    const sizes = [16384, 16384, 13000, 1, 13000, 32, 33, 64, 4096, 4095, 4096]
+    const parts = sizes.map((n, i) => new Uint8Array(n).fill(255 - i))
+    const received = []
+    let index = 0
+    const result = await echo.send({
+      async write(chunk) {
+        await Promise.resolve()
+        const size = chunk.length
+        assert.equal(chunk.buffer.byteLength, size)
+        received.push(structuredClone(chunk, { transfer: [chunk.buffer] }))
+        assert.equal(chunk.byteLength, 0)
+        return size
+      },
+      close() {},
+    }, { read_chunk: () => parts[index++] ?? new Uint8Array() })
+    assert.equal(result, 'value ok ' + sizes.reduce((a, b) => a + b) + '\n')
+    assert.equal(received.length, parts.length)
+    for (const [i, chunk] of received.entries()) assert.deepEqual(chunk, parts[i])
+  })
+
   test(mode + ' stops a sink when a ready write loses at the deadline', async () => {
     const flags = mode === 'poll' ? [] : ['--workers']
     const raced = await build(mode + 'Deadline', race, flags)
