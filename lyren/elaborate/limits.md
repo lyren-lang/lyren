@@ -229,3 +229,13 @@ answer to the original module for the [next run](../../coda/machine/README.md#se
 Even after the last function, choosing the stack can take another run.
 Check for an ELF from each target. The optimized module or a wide turn can
 succeed while the usual turns on the plain module run out of work.
+
+The last run is the tightest one. It reads the whole module again, takes all
+of its code and [chooses the stack](../../coda/system/stack.lyr), and the
+first and the last of these pay for each block by the prices of
+[prices.lyr](../../coda/machine/prices.lyr). On 30 December 2026 this run for
+`s390x_linux` had 643 of its 72,000,000 units left, so any new arm ended with
+`unsupported size`. An arm that repeats the body of another one takes about
+2,000 units. Let such arms share one test, as a range of kinds or a function
+like `lends_anything`. Four functions that did not left about 37,000 units
+once they did.
