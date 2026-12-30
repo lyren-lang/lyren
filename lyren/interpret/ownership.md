@@ -209,6 +209,10 @@ sequentially).
   [891–905](../.x/tests/evaluation/units/deferred_turns.lyr)).
   A race holds the selected value apart from the losing slots until their
   work ends. [deliver_winner](joins.lyr) drops it on a new cleanup failure.
+  When [cancel_task](tasks.lyr) first raises that failure it also marks
+  the task's own scope as failed. An attempt inside the scope still
+  catches a local sibling's earlier failure. See
+  [RUN.UNIT.985–999](../.x/tests/evaluation/units/task_cleanup.lyr).
   [poll_work](pauses.lyr) saves the continuation before polling a parent
   queue so a failing task still leaves the remaining work to run
   ([906–920](../.x/tests/evaluation/units/cleanup_failures.lyr),

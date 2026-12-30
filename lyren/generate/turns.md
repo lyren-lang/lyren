@@ -150,6 +150,11 @@ with the children block as frame.
   moves there, `restore_work` returns a success tag for the child's cleanup
   result. Its unwind action then sees unit. Later errors keep their failure
   tags and the losing frames destroy their own payloads.
+  [task_cancel](tasks.lyr) marks the submitting scope as failed only
+  when its own cleanup fills the waiting slot. The existing task_past
+  check then passes that failure through attempts inside the scope.
+  [RUN.UNIT.985–999](../.x/tests/evaluation/units/task_cleanup.lyr)
+  reverse the order of local and submitted losers and check both owners.
   For a task that fails during a [cleanup turn](../.x/tests/evaluation/units/cleanup_turns.lyr),
   the queue holds the reason and payload in a block until the work ends.
   The following turn skips polling that failed queue. [tasks.lyr](tasks.lyr)
