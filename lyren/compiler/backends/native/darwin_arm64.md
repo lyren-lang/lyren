@@ -136,6 +136,7 @@ that holds it gets the code in place:
 | 67 | Load consecutive slots | One LDP for two Const and Call pairs |
 | 68, 69 | Store consecutive slots | One STP and, for 68, the last word at 12 |
 | 70 | Check an index and subtract three | Keep the check and fold the adjustment |
+| 71 | Store a byte and return it | Keep the value in its register across the index check |
 
 A single slot load immediately after a store to the same offset can
 reuse the popped register. A single load after a descending pair can
@@ -189,6 +190,17 @@ operand peak and return requirements of the helper. The comparison and
 the store at 4 still use the original last-byte index. For a known index
 from 3 through 4098, add its value minus three to the base with one
 immediate, or keep the base at index 3. Other indices retain both steps.
+
+[C0 store_byte](../../../bootstrap/c0/core/expressions.lyr) saves the
+value at byte 2, calls the index helper and loads byte 2 before and after
+the destination store. Group 71 requires all nine records and no entry
+into the last eight. It takes four inputs and needs two free operand
+slots (three after the first store) and one return slot. Its charge is
+51 for the checked call plus eight other records. Check the value before
+saving it. The index helper can only write bytes 4 through 7, so the
+saved register still holds the byte to store and return. This also works
+when the destination is byte 2. Check the wrapping address before STRB
+and invalidate the frame registers because the store can reach 0 or 1.
 
 For a frame increment, the offset and the amount each fit in 16 bits.
 Their sum is at most 131070. `tbz w13,#16` skips the trap exactly when
@@ -311,10 +323,10 @@ input folds directly. Zero divisors keep their traps.
 
 Inside a segment the operand stack lives in registers and constants.
 The stack position p, counted in words from x20, keeps a register value
-in w(p mod 9), so at most nine positions are cached. When two or three
+in w(p mod 9), so at most nine positions are cached. When two or more
 inputs are missing, LDP reads the highest two missing words below the
-cache. A single remaining word uses LDUR. Both use the depth checked
-at segment entry. Const pushes a known value.
+cache. Repeat for four missing words. A single remaining word uses LDUR.
+Both use the depth checked at segment entry. Const pushes a known value.
 Arithmetic folds two constants, except for division and
 remainder by zero. A constant divisor of 2^n gives an unsigned shift
 or a low-bit mask. Division by one keeps the input and remainder by
@@ -449,9 +461,11 @@ stdout and exit status separately.
 | G | AB | 0 | Keep the offset through remainder and reload it after a byte store |
 | H | X | 1 | Move to 65535, write X and trap on the next increment |
 | h | ABCD | 0 | Change the frame before Lt and Zero, Jump and Read |
-| i | ABC | Extract two fields and jump directly to the modulus |
-| j | ABDC | Check two word offsets, read the saved index and jump to the adjustment |
-| k | A | Reject an index equal to the length before the adjustment |
+| i | ABC | 0 | Extract two fields and jump directly to the modulus |
+| j | ABDC | 0 | Check two word offsets, read the saved index and jump to the adjustment |
+| k | A | 1 | Reject an index equal to the length before the adjustment |
+| n | BBAB | 0 | Put B at the last byte, observe the result, scratch, index and destination |
+| o | empty | 1 | Reject a value of 256 before any output |
 | I | ABC | 0 | Lt across a flush, unsigned EOF and a Jump to Zero |
 | K | ABBAABBAEBBEE | 0 | Read both slots again in reverse after each paired load |
 | L | ABCEEE | 0 | Read after a pair, a different slot, a skipped store and twice after a matching store, then check address 12 |
