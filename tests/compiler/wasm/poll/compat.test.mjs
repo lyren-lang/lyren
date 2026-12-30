@@ -435,7 +435,7 @@ test('a mismatched worker never receives guest memory', { timeout: 10000 }, asyn
   assert.equal(await run({ wasm, maxWorkers: 0 }), 'value ((31, 2, 3), (31, 5, 6))\n')
 })
 
-test('a memory snapshot preserves every byte at spawn', async () => {
+test('restoring a spawn snapshot preserves every byte and releases the copy', async () => {
   build('copy', 'workers', source('scopes'))
   // Expose the private helpers only in this temporary test module.
   writeFileSync(dir + '/capture.js', readFileSync(dir + '/copy.js', 'utf8') +
@@ -449,6 +449,8 @@ test('a memory snapshot preserves every byte at spawn', async () => {
     const target = new Uint8Array(sourceBytes.length).fill(55)
     restoreMemory(target.buffer, snapshot)
     assert.deepEqual(target, expected)
+    // The child can keep the message while waiting for a contended lock.
+    assert.ok(!snapshot.memory && !snapshot.offsets, 'still holding the spawn copy')
   }
   check()
   sourceBytes.fill(0)

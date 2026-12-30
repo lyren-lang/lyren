@@ -135,8 +135,9 @@ module the compiler built.
 
 Each task sent to a Worker gets a fresh Wasm instance and a private 17-page
 memory snapshot including both stacks. The generated parent can omit blocks
-of zeros during transfer. The child restores the full contents before it
-runs. Keep the two generated scripts together when updating a build.
+of zeros during transfer. The child restores the full contents and drops its
+reference to the transfer buffer before the task can wait on a lock.
+Keep the two generated scripts together when updating a build.
 The host shares the compiled module and a separate table of lock records.
 No Wasm heap pointer is shared.
 Reusing a Worker saves startup time. Copying still costs time, so use

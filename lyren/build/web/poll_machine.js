@@ -5,7 +5,10 @@ const workerHostId = hostId + ':3'
 // A 4 KiB block divides a Wasm page exactly. Offsets count 32-bit words.
 const blockWords = 1024
 
-function restoreMemory(buffer, { memory, offsets }) {
+function restoreMemory(buffer, snapshot) {
+  // Only this copy needs the payload. The child may park with the message live.
+  const { memory, offsets } = snapshot
+  snapshot.memory = snapshot.offsets = undefined
   const target = new Uint32Array(buffer)
   const source = new Uint32Array(memory)
   if (!offsets) {
