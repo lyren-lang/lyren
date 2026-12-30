@@ -6,6 +6,8 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.graph.cells
 
+let env.package.graph.number
+
 let env.package.graph.words
 
 let env.package.graph.lanes
@@ -131,14 +133,25 @@ let either : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | true  -> each b shape on_floats r s d to
       | false -> each b shape on_words  r s d to
 
-// Multiplication modulo 2^64 is a shift only when both lanes
-// have the same power of two. Either operand can supply it.
+// Either operand can supply a uniform multiplier. Check both
+// doublewords before choosing a shift with or without a correction.
+let multiplier := (
+  | general
+  | power    u32
+  | one_more u32
+  | one_less u32
+)
+
 let multiply : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b x y d to -> match factor b y with
-    | constants.exactly k -> scale b x d k to
-    | constants.other     -> match factor b x with
-      | constants.exactly k -> scale b y d k to
-      | constants.other     -> (
+    | power k    -> scale b x d k to
+    | one_more k -> corrected b packed.add x d k to
+    | one_less k -> corrected b packed.sub x d k to
+    | general    -> match factor b x with
+      | power k    -> scale b y d k to
+      | one_more k -> corrected b packed.add y d k to
+      | one_less k -> corrected b packed.sub y d k to
+      | general    -> (
         let (r, next) := wides.in_register b x first to;
         match x = y with
           | true  -> square b r d next
@@ -148,34 +161,62 @@ let multiply : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
           )
       )
 
-let factor : bytes -> u32 -> constants.bits :=
+// Only odd factors can be one away from 2^k for k > 0. Test
+// both words, including the carry for 2^32 - 1. Neither zero nor
+// the all-ones word may turn into a shift by 64.
+let classify : u32 -> u32 -> multiplier :=
+  | low high -> match constants.power low high with
+    | constants.exactly k -> power k
+    | constants.other     -> match low % 2 with
+      | 0 -> general
+      | _ -> odd_factor low high
+
+let odd_factor : u32 -> u32 -> multiplier :=
+  | low high -> match constants.power (low - 1) high with
+    | constants.exactly k -> one_more k
+    | constants.other     -> (
+      let (l, h) := number.plus low high 1 0;
+      match constants.power l h with
+        | constants.exactly k -> one_less k
+        | constants.other     -> general
+    )
+
+let factor : bytes -> u32 -> multiplier :=
   | b v -> match constants.definition b v with
-    | 0  -> constants.other
+    | 0  -> general
     | at -> match code.operation b at with
       | 72 when code.shape b at = 3 -> (
         let n := cells.load b (code.first_vector b at);
         match constants.is_known b n with
-          | true  -> constants.exponent b n
-          | false -> constants.other
+          | true  -> classify (constants.low b n) (constants.high b n)
+          | false -> general
       )
       | 97 -> literal_factor b at
-      | _  -> constants.other
+      | _  -> general
 
-let literal_factor : bytes -> u32 -> constants.bits :=
+let literal_factor : bytes -> u32 -> multiplier :=
   | b at -> (
     let low  := cells.load4 b (at + 2);
     let high := cells.load4 b (at + 6);
     match low = cells.load4 b (at + 10) with
-      | false -> constants.other
+      | false -> general
       | true  -> match high = cells.load4 b (at + 14) with
-        | false -> constants.other
-        | true  -> constants.power low high
+        | false -> general
+        | true  -> classify low high
   )
 
 let scale : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b v d k to -> (
     let (r, next) := wides.in_register b v first to;
     packed.shift b packed.to_left 3 d r k next
+  )
+
+// Keep the input until the final ADD or SUB. It can be the result.
+let corrected : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b op v d k to -> (
+    let (r, next) := wides.in_register b v first to;
+    packed.shift b packed.to_left 3 third r k next
+      |> each b 3 op third r d
   )
 
 // In each doubleword, only the low product and the low 32 bits of the

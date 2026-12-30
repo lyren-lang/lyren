@@ -105,7 +105,7 @@ requires the product on the right. Both operations need the same width.
 
 | Operation | Lowering |
 | --- | --- |
-| `vmul` (`i64`) | A shift for repeated powers of two, otherwise low and cross products in NEON |
+| `vmul` (`i64`) | Shift for a repeated power of two, add or subtract for its neighbors, otherwise low and cross products in NEON |
 | `vfmin`, `vfmax` | `fcmgt` + select (`fmin` differs on NaN and `±0`) |
 | `vselect` | `bsl`/`bit`/`bif` overwriting a dead operand, or copy mask + `bsl` |
 | Variable shift | `dup` shift count (negated for right shifts) + `ushl`/`sshl` |
@@ -128,6 +128,13 @@ When either operand of `vmul.i64` is the same power of two in both lanes,
 one `shl.2d` gives the wrapping product. Check both halves of each lane in
 a vector literal or the constant input of a 64-bit integer splat. A splat
 with smaller lanes repeats the bits within each doubleword.
+
+When the repeated factor equals 2^k + 1 or 2^k − 1 for 1 ≤ k ≤ 63,
+shift into a scratch vector and add or subtract the input. This works
+modulo 2⁶⁴ even if the result reuses the input register. Multiplying
+by 3 uses the shift by one and addition. Test both words when adding
+one to the factor, including the carry from 0xffffffff. All ones needs
+the general product because its successor wraps to zero.
 
 Otherwise, for each `vmul.i64` lane, split the inputs into 32-bit halves `(a, b)`
 and `(c, d)`, low first. The result modulo 2⁶⁴ is

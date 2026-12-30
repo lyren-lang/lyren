@@ -91,8 +91,10 @@ a wrapping 64-bit product and two squares. It keeps inputs live across calls
 to exercise slot reloads and checks each half against a fixed value. The model
 executes the individual vector instructions, including in-place narrowing.
 A power of two in both lanes can occur on either side. Check shifts by 0,
-3, 32 and 63. Changing either half of the second lane, repeating a smaller
-lane, zero and a non-power of two exercise the general product.
+3, 32 and 63. Test the neighboring factors with a shifted add or
+subtract, including 2³² ± 1 and 2⁶³ ± 1. Changing either half of the
+second lane, repeating a smaller lane, zero, all ones and a factor
+of 11 exercise the general product.
 
 [simulate.lyr](simulate.lyr) lowers modules to [C entries](../../../../coda/arch/aarch64/README.md#object-file) and runs [requests](../../../../coda/graph/README.md#run-a-module) without fuel (C entries lack a `check` budget; e.g., `checks_swap` in [longer.coda](../graph/modules/longer.coda) branches to `trap`):
 
