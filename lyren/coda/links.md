@@ -43,8 +43,9 @@ copies it to the link behind the call. So a clause may give two arrays in anothe
 
 `attempt`, `attempt t` and `alloc p` may be bound, passed and returned before a `with`
 uses them. [handler_values.lyr](handler_values.lyr) rewrites them in the tree before
-anything else reads it. All that an `attempt` says stands in its type, so its value is
-`()`, and that of `alloc p` is the provider `p`. The scope under such a value gets the word
+anything else reads it. An `attempt` occupies no words. Its type still distinguishes
+it from `()` so a program can print `other` for it, as in [RUN.UNIT.651](../.x/tests/evaluation/units/future_results.lyr).
+The value of `alloc p` is the provider `p`. The scope under such a value gets the word
 of its type back. A handler that a call gives runs in front of the scope.
 
 ### Local handlers and second names
