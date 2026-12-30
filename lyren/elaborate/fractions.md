@@ -63,10 +63,10 @@ These stay unsupported and are never accepted with another meaning:
 - `%`, `**`, `fma`, `ieee.equal` and the functions on bits at a rational
 - A decimal pattern such as `| 0.5 ->`
 - Uses of one local binding at two types, as in `let half := 0.5; (half * f64 2, half * f32 3)`
-- Native code for a rational and for a declaration that varies. `lyr run` reports
-  the limitation, for such a declaration as an `unsupported declaration` at its name,
-  as [constant_untyped](../../tests/next/rules/numbers/constant_untyped.lyr) shows. Use
-  `lyr run --interpret` for both
+- Native code for a declaration that varies. `lyr run` reports the
+  limitation as an `unsupported declaration` at its name, as
+  [constant_untyped](../../tests/next/rules/numbers/constant_untyped.lyr) shows. Use
+  `lyr run --interpret` for it
 
 ## Fractions in text
 
@@ -75,5 +75,5 @@ The [evaluator](../interpret/ratio_text.lyr) writes a terminating fraction
 in decimal and any other reduced fraction as numerator/denominator.
 For example, `1 / 8` gives `0.125` and `2 / 6` gives `1/3`.
 [Native holes](../coda/exact_holes.lyr) can copy a decimal literal's
-normalized digits, including through a local name. Computing a general
-rational in native code remains unsupported.
+normalized digits, including through a local name. Native code computes with
+[rationals](../coda/ratios.lyr), but does not write another one in a hole yet.

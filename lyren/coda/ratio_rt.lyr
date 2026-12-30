@@ -1,0 +1,371 @@
+// The functions behind `rational`, see ratios.lyr. A fraction loses the greatest common
+// divisor of its parts. For that both go into a scratch block without their factors of two.
+// There the larger one gives way to the difference until both are the same odd number. An
+// odd divisor that leaves no rest gives its quotient from the lowest digit on.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, size)
+
+let ratio_emit_parts : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let _ := match host_is_needed o rt_ratio_small with
+      | true  -> ratio_emit_small b e o f
+      | false -> 0;
+    let _ := match host_is_needed o rt_ratio_room with
+      | true  -> ratio_emit_room b e o f
+      | false -> 0;
+    match host_is_needed o rt_ratio_reduce with
+      | false -> 0
+      | true  -> (
+        let _ := ratio_emit_reduce b e o f;
+        let _ := ratio_emit_part   b e o f;
+        let _ := digits_emit_load  b e o f;
+        let _ := digits_emit_strip b e o f;
+        let _ := digits_emit_twos  b e o f;
+        let _ := digits_emit_order b e o f;
+        let _ := digits_emit_take  b e o f;
+        digits_emit_over b e o f
+      )
+  )
+
+// rt_ratio_small(n, d) -> (n, d): two small numbers without their common divisor.
+let ratio_emit_small : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let n     := exact_begin e f "ll" "ll";
+    let one   := exact_l e f 1;
+    let x     := exact_do e f op_shr_s n one;
+    let y     := exact_do e f op_shr_s (n + 1) one;
+    let size  := exact_without_sign e f x (exact_is_below e f n);
+    let first := exact_list e f size y;
+    let (turn, body, done, a) := exact_turns e f "ll" first;
+    let _     := host_when e f (exact_do e f op_ne a (exact_l e f 0)) body done;
+    let _     := ir_enter_block f body;
+    let rest  := exact_do e f op_rem_u (a + 1) a;
+    let _     := ir_end_jump f turn (exact_list e f rest a) 2;
+    let _     := ir_enter_block f done;
+    let up    := exact_do e f op_div_s x (a + 1);
+    let down  := exact_do e f op_div_s y (a + 1);
+    let above := exact_do e f op_or (exact_do e f op_shl up   one) one;
+    let below := exact_do e f op_or (exact_do e f op_shl down one) one;
+    let _     := ir_end_return f (exact_list e f above below) 2;
+    exact_add b e o f rt_ratio_small
+  )
+
+// Begin a loop whose values have these types. The caller ends the block that decides.
+let exact_turns : bytes -> bytes -> bytes -> u32 -> (u32, u32, u32, u32) :=
+  | e f types first -> (
+    let turn := exact_block e f types;
+    let body := ir_new_block e f 0 0 0;
+    let done := ir_new_block e f 0 0 0;
+    let _    := ir_end_jump f turn first (size types);
+    let _    := ir_enter_block f turn;
+    (turn, body, done, ir_blk_args_vstart f turn)
+  )
+
+// rt_ratio_room(n, d) -> class: the scratch block for two numbers, or 0 for small ones.
+let ratio_emit_room : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let n     := exact_begin e f "ll" "i";
+    let small := ir_new_block e f 0 0 0;
+    let large := ir_new_block e f 0 0 0;
+    let both := exact_do e f op_and (exact_is_small e f n) (exact_is_small e f (n + 1));
+    let _    := host_when e f both small large;
+    let _    := ir_enter_block f small;
+    let _    := host_return e f (exact_n e f 0);
+    let _    := ir_enter_block f large;
+    let x    := exact_count e f n;
+    let y    := exact_count e f (n + 1);
+    let most := exact_larger e f x y;
+    let all  := exact_do e f op_add (exact_do e f op_add x y) most;
+    let bytes := exact_do e f op_shl (exact_do e f op_add all (exact_n e f 2))
+      (exact_n e f 2);
+    let k := emit_rt_call_n e f req_rt_class (ir_vlist_push e f bytes 0) 1 1 0;
+    let _ := host_return e f k;
+    exact_add b e o f rt_ratio_room
+  )
+
+// rt_ratio_reduce(n, d, scratch) -> (n, d): the same for numbers of any size, whose blocks
+// it takes over.
+let ratio_emit_reduce : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let n    := exact_begin e f "lli" "ll";
+    let d    := n + 1;
+    let none := ir_new_block e f 0 0 0;
+    let some := ir_new_block e f 0 0 0;
+    let _    := host_when e f (exact_do e f op_eq n (exact_l e f 1)) none some;
+    let _    := ir_enter_block f none;
+    let _    := emit_rt_call_n e f rt_exact_back (ir_vlist_push e f d 0) 1 0 0;
+    let _    := exact_free e f (n + 2);
+    let zero := exact_list e f (exact_l e f 1) (exact_l e f 3);
+    let _    := ir_end_return f zero 2;
+    let _    := ir_enter_block f some;
+    let x    := exact_do e f op_add (n + 2) (exact_n e f 8);
+    let nx   := digits_call e f rt_digits_load (exact_list e f n x) 2;
+    let y    := exact_at e f x nx;
+    let ny   := digits_call e f rt_digits_load (exact_list e f d y) 2;
+    let work := exact_at e f y ny;
+    let tx   := digits_call e f rt_digits_twos (ir_vlist_push e f x 0) 1;
+    let ty   := digits_call e f rt_digits_twos (ir_vlist_push e f y 0) 1;
+    let lx   := digits_stripped e f x nx tx;
+    let ly   := digits_stripped e f y ny ty;
+    let by   := host_either e f (exact_do e f op_lt_u tx ty) tx ty;
+    let (turn, differ, done, p) := exact_turns e f "iiii" (exact_four e f x lx y ly);
+    let args  := exact_four e f p (p + 1) (p + 2) (p + 3);
+    let order := digits_call e f rt_digits_order args 4;
+    let _     := host_when e f order differ done;
+    let _     := ir_enter_block f differ;
+    let other := ir_new_block e f 0 0 0;
+    let more  := ir_new_block e f 0 0 0;
+    let _     := host_when e f (exact_do e f op_lt_s order (exact_n e f 0)) other more;
+    let _     := ir_enter_block f other;
+    let _     := ir_end_jump f turn (exact_four e f (p + 2) (p + 3) p (p + 1)) 4;
+    let _     := ir_enter_block f more;
+    let both  := exact_four e f p (p + 1) (p + 2) (p + 3);
+    let _     := emit_rt_call_n e f rt_digits_take both 4 0 0;
+    let twos  := digits_call e f rt_digits_twos (ir_vlist_push e f p 0) 1;
+    let left  := digits_stripped e f p (p + 1) twos;
+    let _     := ir_end_jump f turn (exact_four e f p left (p + 2) (p + 3)) 4;
+    let _     := ir_enter_block f done;
+    let _     := ratio_end_reduce e f n work by p;
+    exact_add b e o f rt_ratio_reduce
+  )
+
+// The two results with the odd divisor at p. Nothing is left to do for a divisor of 1.
+let ratio_end_reduce : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f n work by p -> (
+    let same  := ir_new_block e f 0 0 0;
+    let parts := ir_new_block e f 0 0 0;
+    let long  := exact_do e f op_sub (p + 1) (exact_n e f 1);
+    let low   := exact_do e f op_sub (emit_load32 e f p 0) (exact_n e f 1);
+    let any   := exact_do e f op_or (exact_do e f op_or long low) by;
+    let _     := host_when e f any parts same;
+    let _     := ir_enter_block f parts;
+    let up    := ratio_part e f n work by p;
+    let down  := ratio_part e f (n + 1) work by p;
+    let _     := exact_free e f (n + 2);
+    let _     := ir_end_return f (exact_list e f up down) 2;
+    let _     := ir_enter_block f same;
+    let _     := exact_free e f (n + 2);
+    ir_end_return f (exact_list e f n (n + 1)) 2
+  )
+
+let digits_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f id args count -> emit_rt_call_n e f id args count 1 0
+
+let digits_stripped : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f from count by -> (
+    let args := exact_list e f from count;
+    let _    := ir_vlist_push e f by 0;
+    digits_call e f rt_digits_strip args 3
+  )
+
+let exact_four : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f a b c d -> (
+    let args := exact_list e f a b;
+    let _    := exact_list e f c d;
+    args
+  )
+
+let ratio_part : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f w work by p -> (
+    let args := exact_list e f w  work;
+    let _    := exact_list e f by p;
+    let _    := ir_vlist_push e f (p + 1) 0;
+    digits_call e f rt_ratio_part args 5
+  )
+
+// rt_ratio_part(w, work, by, from, count) -> w: a number divided by 2^by and by the odd
+// number of `count` digits. `work` has room for the digits. A block keeps the result.
+let ratio_emit_part : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let w     := exact_begin e f "liiii" "l";
+    let work  := w + 1;
+    let count := digits_call e f rt_digits_load (exact_list e f w work) 2;
+    let most  := digits_stripped e f work count (w + 2);
+    let _     := emit_rt_call_n e f rt_digits_over
+      (exact_four e f work most (w + 3) (w + 4)) 4 0 0;
+    let len   := digits_stripped e f work most (exact_n e f 0);
+    let below := exact_is_below e f w;
+    let small := ir_new_block e f 0 0 0;
+    let large := ir_new_block e f 0 0 0;
+    let _     := host_when e f (exact_is_small e f w) small large;
+    let _     := ir_enter_block f small;
+    let low   := exact_digit_or_none e f work len (exact_n e f 0);
+    let high  := exact_digit_or_none e f work len (exact_n e f 1);
+    let whole := exact_do e f op_or low (exact_do e f op_shl high (exact_l e f 32));
+    let value := exact_without_sign e f whole below;
+    let one   := exact_l e f 1;
+    let _ := host_return e f (exact_do e f op_or (exact_do e f op_shl value one) one);
+    let _ := ir_enter_block f large;
+    let block := emit_unary e f op_wrap w 0;
+    let _     := digits_copy e f work (exact_do e f op_add block (exact_n e f 8)) len;
+    let _     := exact_end_close e f block len below;
+    exact_add b e o f rt_ratio_part
+  )
+
+let digits_copy : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f from to count -> (
+    let first := ir_vlist_push e f (exact_n e f 0) 0;
+    let (turn, body, done, i) := exact_turns e f "i" first;
+    let _     := host_when e f (exact_do e f op_lt_u i count) body done;
+    let _     := ir_enter_block f body;
+    let digit := emit_load32 e f (exact_at e f from i) 0;
+    let _     := emit_store32 e f (exact_at e f to i) digit 0;
+    let _     := ir_end_jump f turn (ir_vlist_push e f (exact_next e f i) 0) 1;
+    ir_enter_block f done
+  )
+
+// rt_digits_load(w, to) -> count: copy the digits of a number.
+let digits_emit_load : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let w    := exact_begin e f "li" "i";
+    let view := emit_rt_call_n e f rt_exact_view (exact_list e f w (w + 1)) 2 3 0;
+    let _    := digits_copy e f view (w + 1) (view + 1);
+    let _    := host_return e f (view + 1);
+    exact_add b e o f rt_digits_load
+  )
+
+// rt_digits_strip(from, count, by) -> count: move digits down by a number of bits. Zeros in
+// front do not count.
+let digits_emit_strip : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let from  := exact_begin e f "iii" "i";
+    let count := from + 1;
+    let whole := exact_do e f op_shr_u (from + 2) (exact_n e f 5);
+    let some  := exact_do e f op_and   (from + 2) (exact_n e f 31);
+    let by    := emit_unary e f op_extend_u some 0;
+    let n     := exact_do e f op_sub count whole;
+    let first := ir_vlist_push e f (exact_n e f 0) 0;
+    let (turn, body, done, i) := exact_turns e f "i" first;
+    let _     := host_when e f (exact_do e f op_lt_u i n) body done;
+    let _     := ir_enter_block f body;
+    let j     := exact_do e f op_add i whole;
+    let low   := exact_digit e f from j;
+    let high  := exact_digit_or_none e f from count (exact_next e f j);
+    let two   := exact_do e f op_or low (exact_do e f op_shl high (exact_l e f 32));
+    let digit := emit_unary e f op_wrap (exact_do e f op_shr_u two by) 0;
+    let _     := emit_store32 e f (exact_at e f from i) digit 0;
+    let _     := ir_end_jump f turn (ir_vlist_push e f (exact_next e f i) 0) 1;
+    let _     := ir_enter_block f done;
+    let (back, look, end, m) := exact_turns e f "i" (ir_vlist_push e f n 0);
+    let _    := host_when e f m look end;
+    let _    := ir_enter_block f look;
+    let last := exact_do e f op_sub m (exact_n e f 1);
+    let top  := emit_load32 e f (exact_at e f from last) 0;
+    let _    := ir_end_test e f top end 0 0 back (ir_vlist_push e f last 0) 1;
+    let _    := ir_enter_block f end;
+    let _    := host_return e f m;
+    exact_add b e o f rt_digits_strip
+  )
+
+// rt_digits_twos(from) -> how often 2 divides the number of these digits, which is not 0.
+let digits_emit_twos : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let from  := exact_begin e f "i" "i";
+    let first := ir_vlist_push e f (exact_n e f 0) 0;
+    let (turn, body, done, i) := exact_turns e f "i" first;
+    let digit := emit_load32 e f (exact_at e f from i) 0;
+    let _     := host_when e f digit done body;
+    let _     := ir_enter_block f body;
+    let _     := ir_end_jump f turn (ir_vlist_push e f (exact_next e f i) 0) 1;
+    let _     := ir_enter_block f done;
+    let start := exact_list e f (exact_do e f op_shl i (exact_n e f 5)) digit;
+    let (move, more, end, c) := exact_turns e f "ii" start;
+    let odd  := exact_do e f op_and (c + 1) (exact_n e f 1);
+    let _    := host_when e f odd end more;
+    let _    := ir_enter_block f more;
+    let half := exact_do e f op_shr_u (c + 1) (exact_n e f 1);
+    let _    := ir_end_jump f move (exact_list e f (exact_next e f c) half) 2;
+    let _    := ir_enter_block f end;
+    let _    := host_return e f c;
+    exact_add b e o f rt_digits_twos
+  )
+
+// rt_digits_order(p, n, q, m) -> -1, 0 or 1 for two numbers without zeros in front.
+let digits_emit_order : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let p     := exact_begin e f "iiii" "i";
+    let turn  := exact_block e f "i";
+    let sizes := ir_new_block e f 0 0 0;
+    let first := ir_vlist_push e f (p + 1) 0;
+    let same  := exact_do e f op_eq (p + 1) (p + 3);
+    let front := exact_n e f 8;
+    let pa    := exact_do e f op_sub p front;
+    let pb    := exact_do e f op_sub (p + 2) front;
+    let zero  := exact_n e f 0;
+    let _     := ir_end_test e f same turn first 1 sizes 0 0;
+    let _     := ir_enter_block f sizes;
+    let _     := exact_end_order e f op_lt_u (p + 1) (p + 3) zero;
+    let _     := exact_order_digits e f pa pb zero turn;
+    exact_add b e o f rt_digits_order
+  )
+
+// rt_digits_take(p, n, q, m) -> (): take the smaller number q away from p.
+let digits_emit_take : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let p     := exact_begin e f "iiii" "";
+    let first := exact_list e f (exact_n e f 0) (exact_l e f 0);
+    let (turn, body, done, i) := exact_turns e f "il" first;
+    let _     := host_when e f (exact_do e f op_lt_u i (p + 1)) body done;
+    let _     := ir_enter_block f body;
+    let x     := exact_digit e f p i;
+    let y     := exact_digit_or_none e f (p + 2) (p + 3) i;
+    let acc   := exact_do e f op_add (exact_do e f op_sub x y) (i + 1);
+    let _     := emit_store32 e f (exact_at e f p i) (emit_unary e f op_wrap acc 0) 0;
+    let carry := exact_do e f op_shr_s acc (exact_l e f 32);
+    let _     := ir_end_jump f turn (exact_list e f (exact_next e f i) carry) 2;
+    let _     := ir_enter_block f done;
+    let _     := ir_end_return f 0 0;
+    exact_add b e o f rt_digits_take
+  )
+
+// rt_digits_over(p, n, q, m) -> (): divide p by an odd q that leaves no rest. The inverse of
+// the lowest digit of q gives a digit of the quotient, and p loses that multiple of q.
+let digits_emit_over : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let p     := exact_begin e f "iiii" "";
+    let n     := p + 1;
+    let low   := emit_load32 e f (p + 2) 0;
+    let three := exact_do e f op_mul low   (exact_n e f 3);
+    let near  := exact_do e f op_xor three (exact_n e f 2);
+    let by    := digits_inverse e f low near 3;
+    let first := ir_vlist_push e f (exact_n e f 0) 0;
+    let (outer, row, done, i) := exact_turns e f "i" first;
+    let _     := host_when e f (exact_do e f op_lt_u i n) row done;
+    let _     := ir_enter_block f row;
+    let onto  := exact_at e f p i;
+    let digit := exact_do e f op_mul (emit_load32 e f onto 0) by;
+    let wide  := emit_unary e f op_extend_u digit 0;
+    let start := exact_list e f (exact_n e f 0) (exact_l e f 0);
+    let (inner, cell, end, j) := exact_turns e f "il" start;
+    let k    := exact_do e f op_add i j;
+    let open := exact_do e f op_lt_u j (p + 3);
+    let owed := exact_do e f op_ne (j + 1) (exact_l e f 0);
+    let goes := exact_do e f op_and (exact_do e f op_lt_u k n)
+      (exact_do e f op_or open owed);
+    let _     := host_when e f goes cell end;
+    let _     := ir_enter_block f cell;
+    let other := exact_digit_or_none e f (p + 2) (p + 3) j;
+    let part  := exact_do e f op_add (exact_do e f op_mul wide other) (j + 1);
+    let last  := exact_do e f op_and part (emit_const64 e f 4294967295 0 0);
+    let left  := exact_do e f op_sub (exact_digit e f p k) last;
+    let _     := emit_store32 e f (exact_at e f p k) (emit_unary e f op_wrap left 0) 0;
+    let lent  := exact_do e f op_shr_u left (exact_l e f 63);
+    let carry := exact_do e f op_add (exact_do e f op_shr_u part (exact_l e f 32)) lent;
+    let _     := ir_end_jump f inner (exact_list e f (exact_next e f j) carry) 2;
+    let _     := ir_enter_block f end;
+    let _     := emit_store32 e f onto digit 0;
+    let _     := ir_end_jump f outer (ir_vlist_push e f (exact_next e f i) 0) 1;
+    let _     := ir_enter_block f done;
+    let _     := ir_end_return f 0 0;
+    exact_add b e o f rt_digits_over
+  )
+
+// Each step doubles the bits in which `near` is the inverse, 5 at first.
+let digits_inverse : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f low near steps -> match steps with
+    | 0 -> near
+    | _ -> (
+      let rest := exact_do e f op_sub (exact_n e f 2) (exact_do e f op_mul low near);
+      digits_inverse e f low (exact_do e f op_mul near rest) (steps - 1)
+    )

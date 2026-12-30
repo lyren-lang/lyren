@@ -1,0 +1,317 @@
+// Fractions: a `rational` of a program is two words in the form of exact_ints.lyr, the upper
+// number and the lower one. They have no common divisor, and the lower one is positive. So
+// equal fractions have equal parts, and a whole number is over 1.
+//
+// An operation makes both products with the operations of `int` and then divides them by
+// their greatest common divisor, see ratio_rt.lyr. Each number on the way is an owner.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let rt_ratio_small  := 145
+
+let rt_ratio_room   := 146
+
+let rt_ratio_reduce := 147
+
+let rt_ratio_part   := 148
+
+let rt_digits_load  := 149
+
+let rt_digits_twos  := 150
+
+let rt_digits_strip := 151
+
+let rt_digits_order := 152
+
+let rt_digits_take  := 153
+
+let rt_digits_over  := 154
+
+let ratio_part_name : u32 -> bytes :=
+  | id -> match id with
+    | 145 -> "rt_ratio_small"
+    | 146 -> "rt_ratio_room"
+    | 147 -> "rt_ratio_reduce"
+    | 148 -> "rt_ratio_part"
+    | 149 -> "rt_digits_load"
+    | 150 -> "rt_digits_twos"
+    | 151 -> "rt_digits_strip"
+    | 152 -> "rt_digits_order"
+    | 153 -> "rt_digits_take"
+    | _   -> "rt_digits_over"
+
+let is_ratio : bytes -> u32 -> bool :=
+  | e t -> type_kind e t = type_rational
+
+let lower_ratio_arith :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f left right op at -> (
+    let mark := dr_mark f;
+    let x    := lower_ratio b e f left  at;
+    let y    := lower_ratio b e f right at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let (a, b1) := (ir_vlist_at f x, ir_vlist_at f (x + 1));
+        let (c, d1) := (ir_vlist_at f y, ir_vlist_at f (y + 1));
+        match op with
+          | 3 -> ratio_sum e f (a, b1) (c, d1) op_add mark at
+          | 4 -> ratio_sum e f (a, b1) (c, d1) op_sub mark at
+          | 5 -> ratio_product  e f (a, c)  (b1, d1) mark at
+          | _ -> ratio_quotient e f (a, b1) (c,  d1) mark at
+      )
+  )
+
+let lower_ratio : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f node at -> match fr_is_prog f with
+    | false -> unsupported e missing_type_form at
+    | true  -> lower_wide b e f node 2 at
+
+let ratio_sum :
+  bytes -> bytes -> (u32, u32) -> (u32, u32) -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f (a, b) (c, d) op mark at -> (
+    let low   := ratio_operate e f b d op_mul at;
+    let above := dr_mark f;
+    let x     := ratio_operate e f a d op_mul at;
+    let y     := ratio_operate e f c b op_mul at;
+    let sum   := exact_operate e f x y op true at;
+    let _     := dr_emit_drops_to e f above at;
+    let _     := ratio_hold e f sum at;
+    ratio_reduced e f sum low mark at
+  )
+
+// An operation whose result ends with the fraction, also if a later one fails.
+let ratio_operate : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f x y op at -> (
+    let word := exact_operate e f x y op true at;
+    let _    := ratio_hold e f word at;
+    word
+  )
+
+let ratio_hold : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f word at -> (
+    let ty := new_scalar e 41 integer_exact at;
+    dr_push_val e f ty 0 (ir_vlist_push e f word at) 1 at
+  )
+
+let ratio_product :
+  bytes -> bytes -> (u32, u32) -> (u32, u32) -> u32 -> u32 -> (u32, u32) :=
+  | e f (a, c) (b, d) mark at -> (
+    let low := ratio_operate e f b d op_mul at;
+    let up  := ratio_operate e f a c op_mul at;
+    ratio_reduced e f up low mark at
+  )
+
+// The sign of the divisor goes to the lower parts, which only lend their digits here.
+let ratio_quotient :
+  bytes -> bytes -> (u32, u32) -> (u32, u32) -> u32 -> u32 -> (u32, u32) :=
+  | e f (a, b) (c, d) mark at -> (
+    let one  := emit_const64 e f 1 0 at;
+    let some := emit_binary e f op_ne c one at;
+    let _    := eff_guard_failure e f some (fixed_failure failure_zero_divisor) at;
+    let sign := long_sign e f c at;
+    let b1   := ratio_turned e f b sign at;
+    let d1   := ratio_turned e f d sign at;
+    ratio_product e f (a, d1) (b1, c) mark at
+  )
+
+// A positive number, with the other sign if the mask has all bits.
+let ratio_turned : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f w mask at -> (
+    let small := emit_binary e f op_sub (emit_const64 e f 2 0 at) w at;
+    let large := emit_binary e f op_xor w (emit_const64 e f 0 2147483648 at) at;
+    let bit   := emit_binary e f op_and w (emit_const64 e f 1 0 at) at;
+    let odd   := emit_binary e f op_sub (emit_const64 e f 0 0 at) bit at;
+    let other := wide_chosen e f odd small large at;
+    wide_chosen e f mask other w at
+  )
+
+// Both parts, which are the last two owners, without their common divisor.
+let ratio_reduced : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f up low mark at -> (
+    let _     := exact_needs_heap f;
+    let pair  := command_pair e f up low;
+    let k     := emit_rt_call_n e f rt_ratio_room pair 2 1 at;
+    let small := ir_new_block e f 0 0 at;
+    let large := ir_new_block e f 0 0 at;
+    let join  := exact_join e f 2 at;
+    let _     := host_when e f k large small;
+    let _     := ir_enter_block f small;
+    let args  := command_pair e f up low;
+    let short := emit_rt_call_n e f rt_ratio_small args 2 2 at;
+    let _     := ir_end_jump f join (command_pair e f short (short + 1)) 2;
+    let _     := ir_enter_block f large;
+    let block := exact_request e f k at;
+    let more  := command_pair e f up low;
+    let _     := ir_vlist_push e f block at;
+    let long  := emit_rt_call_n e f rt_ratio_reduce more 3 2 at;
+    let _     := ir_end_jump f join (command_pair e f long (long + 1)) 2;
+    let _     := ir_enter_block f join;
+    let _     := dr_set_count f (dr_mark f - 2);
+    let _     := dr_emit_drops_to e f mark at;
+    let made  := ir_blk_args_vstart f join;
+    (command_pair e f made (made + 1), 2)
+  )
+
+// Compare with the modes of lower_order, and 4 for equal ones.
+let lower_ratio_compare :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f left right mode at -> (
+    let mark := dr_mark f;
+    let x    := lower_ratio b e f left  at;
+    let y    := lower_ratio b e f right at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let (a, b1) := (ir_vlist_at f x, ir_vlist_at f (x + 1));
+        let (c, d1) := (ir_vlist_at f y, ir_vlist_at f (y + 1));
+        match mode with
+          | 4 -> (
+            let same := ratio_same e f a c at;
+            let both := emit_binary e f op_and same (ratio_same e f b1 d1 at) at;
+            let _    := dr_emit_drops_to e f mark at;
+            ir_vlist_one e f both at
+          )
+          | _ -> (
+            let one  := ratio_operate e f a d1 op_mul at;
+            let two  := ratio_operate e f c b1 op_mul at;
+            let pair := exact_compared e f one two at;
+            let _    := dr_emit_drops_to e f mark at;
+            lower_word_order e f pair (pair + 1) op_lt_s mode at
+          )
+      )
+  )
+
+let ratio_same : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f x y at -> (
+    let pair := exact_compared e f x y at;
+    emit_binary e f op_eq pair (pair + 1) at
+  )
+
+// The number of a local that names a decimal, see exact_holes.lyr.
+let lower_ratio_named :
+  bytes -> bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
+  | b e f binder tail at -> (
+    let (source, _) := ir_lookup_node f binder;
+    finish_tail e f (lower_ratio_numeral b e f source at) tail
+  )
+
+// A numeral is its digits over a power of ten. The factors of 2 and of 5 that both have go
+// away here, one after the other.
+let lower_ratio_numeral : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f node at -> match decimal_constant b node with
+    | false -> (
+      let (up, _) := lower_exact_numeral b e f node at;
+      match ir_goes_on e f with
+        | false -> (0, 0)
+        | true  ->
+          (command_pair e f (ir_vlist_at f up) (emit_const64 e f 3 0 at), 2)
+    )
+    | true  -> (
+      let number := unsigned_number b node;
+      let start  := node_start b number;
+      let stop   := node_end   b number;
+      let (mark, places) := decimal_mark b start stop 0 0;
+      let (more, down)   := exponent_from b mark stop;
+      let scale := down + places;
+      let zeros := more - fewer more scale;
+      let tens  := scale - fewer more scale;
+      let n     := (mark - start + zeros) / 8 + 1;
+      let m     := tens / 8 + 1;
+      match true with
+        | _ when opposite (fr_is_prog f) -> (unsupported e missing_type_form  at, 0)
+        | _ when 512 < n                 -> (unsupported e missing_expression at, 0)
+        | _ when 512 < m                 -> (unsupported e missing_expression at, 0)
+        | _ -> (
+          let up    := ir_vlist_start f;
+          let _     := wide_zeros e f n at;
+          let _     := ratio_read b f start mark up n;
+          let _     := ratio_times f up n 10 zeros;
+          let low   := ir_vlist_start f;
+          let _     := wide_zeros e f m at;
+          let _     := ir_vlist_set f low 1;
+          let twos  := ratio_shared f up  n 2 tens;
+          let fives := ratio_shared f up  n 5 tens;
+          let _     := ratio_times  f low m 2 twos;
+          let _     := ratio_times  f low m 5 fives;
+          let below := node_kind b node = tree_prefix;
+          let x     := exact_constant e f up  n below at;
+          let y     := exact_constant e f low m false at;
+          (command_pair e f x y, 2)
+        )
+    )
+
+let ratio_read : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b f i stop digits n -> match i < stop with
+    | false -> 0
+    | true  -> (
+      let _ := match source_byte b i - 48 with
+        | digit when digit < 10 -> wide_step f digits 0 n 10 digit
+        | _                     -> 0;
+      ratio_read b f (i + 1) stop digits n
+    )
+
+let ratio_times : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | f digits n by turns -> match turns with
+    | 0 -> 0
+    | _ -> (
+      let _ := wide_step f digits 0 n by 0;
+      ratio_times f digits n by (turns - 1)
+    )
+
+// Divide the digits by `by` as often as it goes, `most` times at most. This gives how many
+// of these factors stay below. Zero loses all of them.
+let ratio_shared : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | f digits n by most -> match most with
+    | 0 -> 0
+    | _ -> match ratio_rest f digits n by 0 false with
+      | 0 -> (
+        let _ := ratio_rest f digits n by 0 true;
+        ratio_shared f digits n by (most - 1)
+      )
+      | _ -> most
+
+// What a small divisor leaves of the digits, from the highest one on. With `keeps` the
+// quotient takes their place.
+let ratio_rest : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | f digits n by rest keeps -> match n with
+    | 0 -> rest
+    | _ -> (
+      let digit := ir_vlist_at f (digits + n - 1);
+      let high  := rest * 65536 + digit / 65536;
+      let low   := high % by * 65536 + digit % 65536;
+      let _     := match keeps with
+        | false -> 0
+        | true  ->
+          ir_vlist_set f (digits + n - 1) (high / by * 65536 + low / by);
+      ratio_rest f digits (n - 1) by (low % by) keeps
+    )
+
+// Write a fraction behind `value`: the upper number, and the lower one if it is not 1.
+let ratio_print : bytes -> bytes -> bool -> u32 -> u32 -> u32 :=
+  | e f to_err word at -> (
+    let _    := ratio_print_part e f to_err (ir_vlist_at f word) at;
+    let low  := ir_vlist_at f (word + 1);
+    let one  := emit_binary e f op_eq low (emit_const64 e f 3 0 at) at;
+    let part := ir_new_block e f 0 0 at;
+    let done := ir_new_block e f 0 0 at;
+    let _    := host_when e f one done part;
+    let _    := ir_enter_block f part;
+    let _    := coda_print_byte e f to_err 47 at;
+    let _    := ratio_print_part e f to_err low at;
+    let _    := ir_end_jump f done 0 0;
+    ir_enter_block f done
+  )
+
+let ratio_print_part : bytes -> bytes -> bool -> u32 -> u32 -> u32 :=
+  | e f to_err word at -> (
+    let shown := exact_shown e f word at;
+    text_parts e f shown at |> coda_print_plain e f to_err at
+  )
+
+let ratio_drop : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f vs at -> (
+    let _ := exact_drop e f (ir_vlist_at f vs) at;
+    exact_drop e f (ir_vlist_at f (vs + 1)) at
+  )
