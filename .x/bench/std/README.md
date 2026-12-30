@@ -1,6 +1,6 @@
 # The speed of the library
 
-[Benchmarks](../README.md)
+[Benchmarks](../README.md) · [XML character validation](xml.md)
 
 Each program here makes its input itself, does its work with
 [env.std.vec](../../../lyren/std/next/vec.md),
