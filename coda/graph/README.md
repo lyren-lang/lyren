@@ -267,6 +267,27 @@ order of definitions, all value numbers and the size of the body.
 See the [result](../../tests/compiler/coda/graph/modules/guarded_float_less.coda)
 and the [CD measurements](../../.x/bench/passes.md#guarding-a-join).
 
+### Early returns
+
+A block input can guard a longer computation if one exit immediately
+returns without a value. Search up to 16 blocks back from a switch with
+one case, no other instructions in its block and no edge arguments.
+The other exit must be the next block and have a single incoming edge.
+
+Between the definition of the input and the test, require total scalar
+work as above and only jumps or single-case switches. Every edge must go
+forward within the interval, possibly to the test itself. Count these
+edges and compare with the sum of all arrivals after the entry through
+the test. Equality excludes outside entries. This proves every path
+reaches the test and the only path to a later use goes through the
+consumer. The return path cannot observe the skipped work.
+
+Keep the input list at the entry and move the test immediately after it.
+Shift intervening targets by one, including both exits of any [guarded
+join](#guarded-joins) strictly inside the interval. The old test inputs
+become the consumer inputs. See [both cases](../../tests/compiler/coda/graph/modules/early_return.coda)
+and [measurements](../../.x/bench/passes.md#returning-before-a-second-window).
+
 ### Conditional increments
 
 When any of two to four comparisons takes the same increment, [line](line.lyr)

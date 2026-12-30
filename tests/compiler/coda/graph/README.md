@@ -170,7 +170,10 @@ with edits that invalidate their proofs. [rewrites.txt](rewrites.txt)
 runs [conditional increments](modules/tally.coda), [filtered loops](modules/filtered.coda),
 [tagged words](modules/tagged_parts.coda), [multiple latches](modules/several_steps.coda),
 [split addresses](modules/split_index.coda), [leaf loops](modules/nested_calls.coda),
-[shifted call grants](modules/shifted_calls.coda) and [load scheduling](modules/branch_load.coda).
+[shifted call grants](modules/shifted_calls.coda), [load scheduling](modules/branch_load.coda)
+and [early returns](modules/early_return.coda). The last example checks a store
+after the join, a nested guard with both branch orders and a division that
+must still trap even when the caller would otherwise return immediately.
 [Program mutations](../machine/wrong_programs.txt) break renumbering and
 branch polarity independently. The exported `checked` function traps if
 either result changes. Use the whole-program model for these cases

@@ -284,3 +284,25 @@ order for 14 pairs per placement gave a lower median at every placement
 and −3.78% across all pairs. The twelve-program total changed by −0.49%
 (−1.12 to +0.27%) in the 36 rounds, too small to establish a saving for
 the suite as a whole.
+
+## Returning before a second window
+
+Repeat the [short path replay](#short-paths-in-loops) on an M4 Max with
+the optimizer and AArch64 lowerer from `8694349b87`. Compare the same
+input graphs with and without [early returns](../../coda/graph/README.md#early-returns).
+In CD, `spread` now checks the first coordinate before computing the
+second window. Both inner guards still apply. The module stayed at
+38,776 bytes and the object at 46,168 bytes. The other eleven programs
+and the components control kept identical modules and objects.
+
+| Program | Before (ms) | After (ms) | Retired | Cycles |
+| --- | ---: | ---: | ---: | ---: |
+| CD | 22.24 | 21.52 | −3.83% | −4.62% |
+| All twelve | 256.03 | 257.28 | −0.33% | +0.52% |
+
+Over 36 additional pairs CD changed by −3.63% (middle half −4.61 to
+−2.99%). An identical copy of the original gave +0.13% (−1.04 to +1.03%).
+Linking zero through seven leading NOPs and alternating order for 14
+pairs at each placement gave −3.68% across all 112 pairs, with a saving
+at every placement. The twelve-program change reversed sign to −0.31%
+in the 36 pairs. Only CD showed a consistent time saving.

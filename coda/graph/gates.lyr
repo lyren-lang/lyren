@@ -21,6 +21,8 @@ let env.package.graph.code
 
 let env.package.graph.flow
 
+let env.package.graph.homes
+
 let env.package.graph.stand
 
 let env.package.graph.arms
@@ -40,13 +42,109 @@ let {pub} find : bytes -> u32 -> u32 :=
   | b count -> (
     let _ := regroup.forget b;
     let _ := cells.clear b chosen (chosen + count + count % 2);
-    match scan b 0 count 0 with
+    match regions b 2 count 0 0 with
       | 0     -> 0
       | found -> (
         let _ := stand.mark_loops b 9;
         found
       )
   )
+
+// An input of A can guard a whole forward region ending in a test C.
+//
+//   A(v) ...                        A(v) if v then B else return
+//        ...                        B    ...
+//   C(x) if v then D else return         ...
+//   D    use x                      D(x) use x
+//
+// The bypass returns without reading any values. All other uses outside
+// the region are reached through D, even if they read values made in A.
+// A mark of one is the diamond below. Larger marks are distances to C.
+let regions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b c count start found -> match c with
+    | _ when count < c + 2 -> scan b start count found
+    | _ -> (
+      let last := flow.ending b c;
+      match region b start c last with
+        | 0     -> regions b (c + 1) count start found
+        | width -> (
+          // Allow disjoint diamonds before and strictly inside the region.
+          let a      := c - width;
+          let _      := put (b, chosen + a, width);
+          let before := scan b start a (found + 1);
+          let inside := scan b (a + 1) c before;
+          regions b (c + 4) count (c + 2) inside
+        )
+    )
+
+// Bound the distance to 2..16 so overlapping candidates take bounded work.
+let region : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b start c last -> match is_switch b last with
+    | false -> 0
+    | true  -> (
+      let key := cells.load b (last + 2);
+      let a   := homes.block b key;
+      match true with
+        | _ when 14 < c - a - 2 -> 0
+        | _ when a < start      -> 0
+        | _ when 0 < stand.definition b key -> 0
+        | _ when 0 < last - code.after_list b (flow.start b c) -> 0
+        | _ when 0 < cells.load b (last + 12)                 -> 0
+        | _ when 0 < cells.load b (last + 16)                 -> 0
+        | _ when 0 < cells.load b (arms.arrivals (c + 1)) - 1 -> 0
+        | _ when exits b c last -> match forward b a c 0 with
+          | true  -> c - a
+          | false -> 0
+        | _                     -> 0
+    )
+
+let exits : bytes -> u32 -> u32 -> bool :=
+  | b c last -> (
+    let left  := cells.load b (last + 10);
+    let right := cells.load b (last + 14);
+    match c + 1 with
+      | d when d = left  -> empty_return b right
+      | d when d = right -> empty_return b left
+      | _                -> false
+  )
+
+let empty_return : bytes -> u32 -> bool :=
+  | b n -> (
+    let end := flow.ending b n;
+    match code.operation b end with
+      | 22 when end = flow.start b n + 2 -> cells.load b (end + 2) = 0
+      | _                                -> false
+  )
+
+// Each edge goes strictly forward and ends at or before C. Subtract
+// all arrivals at A+1 through C. Equality rules out outside entries.
+let forward : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n c balance -> match n with
+    | _ when n = c -> balance = 0
+    | _ -> (
+      let last := flow.ending b n;
+      let more := match code.operation b last with
+        | 23 -> inside b (last + 2) n c
+        | _  -> match is_switch b last with
+          | false -> 0
+          | true  -> (
+            let next := code.after_edge b (last + 10);
+            2 * inside b (last + 10) n c * inside b next n c
+          );
+      match more with
+        | 0 -> false
+        | _ -> match pure b (code.after_list b (flow.start b n)) last with
+          | false -> false
+          | true  -> (
+            let arrivals := cells.load b (arms.arrivals (n + 1));
+            forward b (n + 1) c (balance + more - arrivals)
+          )
+    )
+
+let inside : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at n c -> match cells.load b at - n - 1 < c - n with
+    | true  -> 1
+    | false -> 0
 
 let scan : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b n count found -> match n with
@@ -176,26 +274,77 @@ let emit : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       pen.copy b from (flow.ending b (count - 1) |> code.after_ending b) to
     | _ -> match get (b, chosen + n) with
       | 0 -> emit b (n + 1) count from to
-      | _ -> (
-        let last := flow.ending b (n + 2);
-        let next := flow.start b (n + 3) + 2;
-        let cut  := cells.load b (last + 2) |> stand.definition b |> code.after b;
-        let edge := match cells.load b (last + 10) = n + 3 with
-          | true  -> last + 10
-          | false -> last + 14;
-        let first := flow.ending b n + 10;
-        let other := code.after_edge b first;
-        let jump  := flow.ending b (n + 1) + 2;
+      | width when 1 < width -> (
+        let c    := n + width;
+        let cut  := code.after_list b (flow.start b n);
+        let next := flow.start b (c + 1) + 2;
         pen.copy b from cut to
-          |> pen.copy b last edge
-          |> pen.cell b (n + 1)
-          |> pen.copy b (edge + 2) next
-          |> pen.copy b cut first
-          |> pen.cell b (cells.load b first + 1)
-          |> pen.copy b (first + 2) other
-          |> pen.cell b (cells.load b other + 1)
-          |> pen.copy b (other + 2) jump
-          |> pen.cell b (n + 3)
-          |> pen.copy b (jump + 2) last
-          |> emit b (n + 4) count next
+          |> guard b n c 0
+          |> shift b n c cut
+          |> emit b (c + 2) count next
       )
+      | _ -> (
+        let next := flow.start b (n + 3) + 2;
+        rotate b n 0 from to |> emit b (n + 4) count next
+      )
+
+// Redirect D to the new block after A. In an inner diamond, both
+// destinations also move forward one block with the enclosing region.
+let guard : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b a c by to -> (
+    let last  := flow.ending b c;
+    let next  := flow.start b (c + 1) + 2;
+    let first := cells.load b (last + 10);
+    let other := cells.load b (last + 14);
+    let (x, y) := match first = c + 1 with
+      | true  -> (a + 1, other)
+      | false -> (first, a + 1);
+    pen.copy b last (last + 10) to
+      |> pen.cell b (x + by)
+      |> pen.copy b (last + 12) (last + 14)
+      |> pen.cell b (y + by)
+      |> pen.copy b (last + 16) next
+  )
+
+let rotate : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n by from to -> (
+    let last  := flow.ending b (n + 2);
+    let cut   := cells.load b (last + 2) |> stand.definition b |> code.after b;
+    let first := flow.ending b n + 10;
+    let other := code.after_edge b first;
+    let jump  := flow.ending b (n + 1) + 2;
+    pen.copy b from cut to
+      |> guard b n (n + 2) by
+      |> pen.copy b cut first
+      |> pen.cell b (cells.load b first + 1 + by)
+      |> pen.copy b (first + 2) other
+      |> pen.cell b (cells.load b other + 1 + by)
+      |> pen.copy b (other + 2) jump
+      |> pen.cell b (n + 3 + by)
+      |> pen.copy b (jump + 2) last
+  )
+
+// The old body of A moves one block forward, as do all the targets
+// within the region. The last copy includes the original inputs of C.
+let shift : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n c from to -> (
+    let last := flow.ending b n;
+    match n with
+      | _ when n = c -> pen.copy b from last to
+      | _ when get (b, chosen + n) = 1 -> (
+        let next := flow.start b (n + 3) + 2;
+        rotate b n 1 from to |> shift b (n + 3) c next
+      )
+      | _ -> (
+        let (first, count) := code.first_edge b last;
+        let at := pen.copy b from first to |> pen.cell b (cells.load b first + 1);
+        match count with
+          | 1 -> shift b (n + 1) c (first + 2) at
+          | _ -> (
+            let other := code.after_edge b first;
+            pen.copy b (first + 2) other at
+              |> pen.cell b (cells.load b other + 1)
+              |> shift b (n + 1) c (other + 2)
+          )
+      )
+  )
