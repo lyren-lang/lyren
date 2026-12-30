@@ -62,7 +62,7 @@ The comment behind a sign that goes stays on its line, unless another comment st
 in front of the sign.
 
 A line can pass 88 columns when its step moves. The pass does not break it, so look
-for such lines with the [width rule](../../.x/lint/code_width.lyr).
+for such lines with the [width rule](../../.x/lint/core/code_width.lyr).
 
 ## How it works
 

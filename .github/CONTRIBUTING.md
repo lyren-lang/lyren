@@ -297,7 +297,7 @@ bindings that merely pass a result along.
   request changes since its merge base, excluding `.github`. Fetch that commit
   before your next push. The layout check still covers the whole tree. Repair
   unrelated formatting on the branch that introduced it.
-- The workspace task `lint_code_width` runs the [width rule](../.x/lint/code_width.lyr).
+- The workspace task `lint_code_width` runs the [width rule](../.x/lint/core/code_width.lyr).
   It reads the `lyr` blocks of Markdown too. No source directive is needed.
   Keep new files free of lint headers.
 

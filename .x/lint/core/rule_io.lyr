@@ -1,0 +1,111 @@
+// A bounded input buffer for the repository lint protocol. The caller
+// consumes the first byte of each path to distinguish it from EOF, then
+// calls read_path for the suffix and read for the body, up to the next NUL.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, provider, ref),
+  num.(u8, u32),
+  result.(err, ok),
+  text.(bytes, str),
+)
+let env.coordinates.(first_place, next_digit)
+let env.paths.(roll_path)
+let env.std.(host.(exit, failure, read_input_into, success, write_output), vec)
+
+let {pub} stream := (
+  data   : vec u8,
+  pos    : u32,
+  ended  : bool,
+  broken : bool,
+)
+
+let {pub} empty_in : provider -> () -> stream :=
+  | r () ->
+    stream (data := vec.empty_in r (), pos := 0, ended := false, broken := false)
+
+let {pub} status : ref stream -> exit :=
+  | s when s.broken -> failure 1
+  | _               -> success
+
+// EOF terminates the last field. Save failures so they cannot be
+// mistaken for a successful final read.
+let {pub} read : mut stream -> u32 / alloc, fail oom, io, state, diverge :=
+  | s when s.broken -> 0
+  | s when s.ended  -> 0
+  | s when s.pos < vec.len s.data -> (
+    let x := at (vec.view s.data) s.pos;
+    s.pos := s.pos + 1;
+    x
+  )
+  | s -> (
+    vec.truncate 0 s.data;
+    s.pos := 0;
+    match read_input_into 65536 s.data with
+      | err _ -> (
+        s.broken := true;
+        0
+      )
+      | ok 0  -> (
+        s.ended := true;
+        0
+      )
+      | ok _  -> read s
+  )
+
+let at : ref (slice u8) -> u32 -> u32 :=
+  | data i when i < slice.len data -> u32 data[i]
+  | _ _ -> 0
+
+let {pub} read_path :
+  mut (slice u8) -> u32 -> u32 -> mut stream ->
+    u32 / alloc, fail oom, io, state, diverge :=
+  | _ 0 i _ -> i
+  | name x i s when i < slice.len name ∧ x < 256 -> (
+    name[i] := u8 x;
+    read_path name (read s) (i + 1) s
+  )
+  | name x _ s -> (
+    let n := roll_path name x;
+    read_path name (read s) n s
+  )
+
+let {pub} skip : u32 -> mut stream -> () / alloc, fail oom, io, state, diverge :=
+  | 0 _ -> ()
+  | _ s -> skip (read s) s
+
+let {pub} send : str -> mut stream -> () / io, state :=
+  | text s -> emit (str.bytes text) s
+
+let {pub} emit : bytes -> mut stream -> () / io, state :=
+  | _ s when s.broken -> ()
+  | data s -> match write_output data with
+    | ok _  -> ()
+    | err _ -> (
+      s.broken := true;
+      ()
+    )
+
+// Ten decimal digits suffice for any line or column in a u32.
+let {pub} number : u32 -> mut stream -> () / io, state :=
+  | n s -> (
+    let digits := mut [u8 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let end    := decimal n (first_place n) 0 (mut digits[0..10]);
+    match end with
+      | _ when end ≤ 10 -> emit digits[0..end] s
+      | _ -> (
+        s.broken := true;
+        ()
+      )
+  )
+
+let decimal : u32 -> u32 -> u32 -> mut (slice u8) -> u32 / state :=
+  | _ 0 i _ -> i
+  | n place i digits when i < slice.len digits -> (
+    let (digit, next) := next_digit n place;
+    digits[i] := u8 (digit & 255);
+    decimal n next (i + 1) digits
+  )
+  | _ _ i _ -> i

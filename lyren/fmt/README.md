@@ -121,7 +121,7 @@ regardless of width; a lone operator takes one space.
 Width rules: 1 column per character (including emoji); 2 columns for East Asian Width
 wide/fullwidth (kana, Han, Hangul, fullwidth forms, e.g. `| ユーザー -> 1` aligns with `| id
 -> 2`); 0 columns for combining marks U+0300–U+036F, U+3099–U+309A, and U+FE20–U+FE2F
-(`é` is 1 column in both spellings). Note [code_width.lyr](../../.x/lint/code_width.lyr)
+(`é` is 1 column in both spellings). Note [code_width.lyr](../../.x/lint/core/code_width.lyr)
 checks only the first byte and counts 2 columns from U+3000 on.
 
 ### Columns

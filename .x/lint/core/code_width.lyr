@@ -1,0 +1,311 @@
+// L8 checks sources and Lyren fences in Markdown. Read a bounded chunk
+// at a time so a line, a path or a quoted string may span any number of reads.
+let env.core.(
+  array.(slice),
+  bool.(decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut),
+  num.(u8, u32),
+)
+let env.std.(host.(exit), vec)
+let env.paths.(path_space)
+let env.rule_io.(empty_in, number, read, read_path, send, skip, status, stream)
+let env.width.(
+  source_start, end_file, line_break, padding, finishes_pair, consume, content,
+  fence_start, indent, foreign, foreign_block, open_fence, prose_line, read_tag,
+  markdown, other, program, rule_input, prose_start, end_prose, blank_line,
+  leading_spaces, count_marks, plain_text, mark_column, block_line, check_line,
+  leave_block, skip_line, code, mode, scan_bytes, tail_pair, keep_ahead, read_line,
+  pending_cr, skip_pair, advance, advance_pair, finish_crlf, keep_next, report_here,
+  skip_comment, count_quotes, string, text_width, ends_text, language, lyren_byte, more,
+  opened, interpolation, hole_bytes, check_prefix, prefix_mode, raw_text
+)
+
+let limit := 88
+
+let desk  := arena 262144
+
+let main : () -> exit / alloc, fail oom, io, state, diverge :=
+  | () -> (
+    let name := mut (vec.empty_in desk ());
+    vec.fill (u8 0) (path_space 0) name;
+    let s := mut (empty_in desk ());
+    files (mut name[0..vec.len name]) (read s) s
+  )
+
+// Each path and body ends in NUL. Return one terminated report per file.
+let files :
+  mut (slice u8) -> u32 -> mut stream -> exit / alloc, fail oom, io, state, diverge :=
+  | _ 0 s    -> status s
+  | name x s -> (
+    let n     := read_path name x 0 s;
+    let first := read s;
+    match rule_input name n with
+      | program  -> source first 1 0 s
+      | markdown -> prose first 1 s
+      | other    -> skip first s;
+    send "\u{0}" s;
+    files name (read s) s
+  )
+
+// A run of breaks advances the line number. A run of spaces or tabs
+// advances the column instead. Keep the first different byte in both cases.
+let source :
+  u32 -> u32 -> u32 -> mut stream -> () / alloc, fail oom, io, state, diverge :=
+  | x line delimiter s -> (
+    let step := source_start x;
+    match step with
+      | end_file   -> ()
+      | line_break -> (
+        let (after, count) := run x 1 s;
+        match finishes_pair x after with
+          | true  -> source (read s) (line + count) delimiter s
+          | false -> source after (line + count) delimiter s
+      )
+      | _ -> (
+        let (first, col) := match step with
+          | padding -> run x 2 s
+          | _       -> (x, 1);
+        let (below, column, next) := code_line delimiter first col s;
+        match column with
+          | 0 -> ()
+          | _ -> report line column s;
+        source below (line + 1) next s
+      )
+  )
+
+// Prose needs no column. Count marks from one after skipping any spaces,
+// preserving the first different byte after each run.
+let prose : u32 -> u32 -> mut stream -> () / alloc, fail oom, io, state, diverge :=
+  | x line s -> match prose_start x with
+    | end_prose  -> ()
+    | plain_text -> prose (rest x s) (line + 1) s
+    | blank_line -> (
+      let (after, count) := run x 1 s;
+      prose after (line + count) s
+    )
+    | leading_spaces -> (
+      let (after, _) := run x 1 s;
+      prose after line s
+    )
+    | count_marks    -> (
+      let (after, count) := run x 1 s;
+      match open_fence count after with
+        | prose_line    -> prose (rest after s) (line + 1) s
+        | foreign_block -> block x count foreign (rest after s) (line + 1) 0 s
+        | read_tag -> (
+          let (holds, below) := marked (read s) 1 s;
+          block x count holds below (line + 1) 0 s
+        )
+    )
+
+let block :
+  u32 -> u32 -> language -> u32 -> u32 -> u32 -> mut stream ->
+    () / alloc, fail oom, io, state, diverge :=
+  | mark count holds x line delimiter s -> match x with
+    | 0  -> ()
+    | 10 -> (
+      let (after, lines) := run x 1 s;
+      block mark count holds after (line + lines) delimiter s
+    )
+    | _  -> (
+      let (found, n, first, end) := fence x 1 s;
+      // As in the formatter, spaces alone can follow a closing fence.
+      // Keep both columns in case the line turns out to be code.
+      let (after, col) := match first with
+        | 32 -> run first (end + 1) s
+        | _  -> (first, end);
+      match block_line holds mark count found n after with
+        | leave_block -> prose (rest after s) (line + 1) s
+        | skip_line   -> block mark count holds (rest after s) (line + 1) 0 s
+        | check_line  -> (
+          let (below, column, next) := match n with
+            | 0 -> code_line delimiter after col s
+            | _ when delimiter = 0 ->
+              scan code after col (col - 1) (mark_column n end limit) 0 s
+            | _                    -> (tail after s, 0, delimiter);
+          match column with
+            | 0 -> ()
+            | _ -> report line column s;
+          block mark count holds below (line + 1) next s
+        )
+    )
+
+// Indentation contributes to the column, never to the mark count.
+// Stop at the first different byte, including a space after a mark.
+let fence :
+  u32 -> u32 -> mut stream ->
+    (u32, u32, u32, u32) / alloc, fail oom, io, state, diverge :=
+  | x col s -> match fence_start x with
+    | content -> (0, 0, x, col)
+    | indent  -> (
+      let (after, end) := run x (col + 1) s;
+      fence after end s
+    )
+    | consume -> (
+      let (after, end) := run x (col + 1) s;
+      (x, end - col, after, end)
+    )
+
+// Count only the matching bytes. Keep the first different byte.
+let run :
+  u32 -> u32 -> mut stream -> (u32, u32) / alloc, fail oom, io, state, diverge :=
+  | byte col s -> (
+    let x := read s;
+    match decide_bool (x = byte) with
+      | true  -> run byte (col + 1) s
+      | false -> (x, col)
+  )
+
+// Read the word behind the marks. Return its language and the next line.
+let marked :
+  u32 -> u32 -> mut stream -> (language, u32) / alloc, fail oom, io, state, diverge :=
+  | x i s -> (
+    let (step, at, holds) := lyren_byte i x;
+    match step with
+      | more   -> marked (read s) at s
+      | opened -> (holds, rest x s)
+  )
+
+let rest : u32 -> mut stream -> u32 / alloc, fail oom, io, state, diverge :=
+  | 0 s  -> 0
+  | 10 s -> read s
+  | _ s  -> rest (read s) s
+
+// The file or Markdown fence owns the delimiter. Only a matching
+// run after horizontal indentation resumes code on this same line.
+let code_line :
+  u32 -> u32 -> u32 -> mut stream ->
+    (u32, u32, u32) / alloc, fail oom, io, state, diverge :=
+  | delimiter x col s -> match delimiter with
+    | 0 -> scan code x col (col - 1) 0 0 s
+    | _ -> match x with
+      | 34 -> (
+        let (after, n) := run x 1 s;
+        match ends_text delimiter n after with
+          | true  -> scan code after (col + n) (col + n - 1) 0 34 s
+          | false -> (tail after s, 0, delimiter)
+      )
+      | _  -> match source_start x with
+        | padding -> (
+          let (after, end) := run x (col + 1) s;
+          code_line delimiter after end s
+        )
+        | _       -> (tail x s, 0, delimiter)
+
+// Return the next byte, first offending column and opening width.
+// A multiline string can start even after a finding. Only a comment
+// lets us ignore the rest of the line without checking for quotes.
+let scan :
+  mode -> u32 -> u32 -> u32 -> u32 -> u32 -> mut stream ->
+    (u32, u32, u32) / alloc, fail oom, io, state, diverge :=
+  | state x col before found previous s -> match x with
+    | 0 -> (0, found, 0)
+    | _ -> (
+      let ahead := read s;
+      let (after, width, step) := scan_bytes state x ahead before limit;
+      match step with
+        | advance      -> scan after ahead (col + 1) width found x s
+        | advance_pair -> scan after (read s) (col + 2) width found ahead s
+        | finish_crlf  -> (read s, found, 0)
+        | keep_next    -> (ahead, found, 0)
+        | skip_comment -> (tail (read s) s, found, 0)
+        | count_quotes -> quotes col before found after s
+        | check_prefix  ->
+          scan (prefix_mode previous) (read s) (col + 2) width found ahead s
+        | interpolation -> (
+          let (next, at, used) := hole 32 code (read s) (col + 2) width 1 123 s;
+          scan string next at used found 125 s
+        )
+        | report_here   -> (
+          let first := match found with
+            | 0 -> col
+            | _ -> found;
+          scan code ahead (col + 1) 0 first x s
+        )
+    )
+
+// The syntax reader permits 32 nested interpolations. Keep the
+// line ending for scan even if a comment or an unfinished hole
+// leaves the rest of the line inside the outer string.
+let hole :
+  u32 -> mode -> u32 -> u32 -> u32 -> u32 -> u32 -> mut stream ->
+    (u32, u32, u32) / alloc, fail oom, io, state, diverge :=
+  | room state x col before depth previous s -> match x with
+    | 0               -> (x, col, before)
+    | 10              -> (x, col, before)
+    | 13              -> (x, col, before)
+    | _ when room = 0 -> (until_break x s, col, before)
+    | _ -> (
+      let ahead := read s;
+      let (after, width, step, level) := hole_bytes state x ahead before depth;
+      match level with
+        | 0 -> (ahead, col + 1, width)
+        | _ -> match step with
+          | skip_comment  -> (until_break ahead s, col, before)
+          | interpolation -> (
+            let (next, at, used) := hole (
+              room - 1
+            ) code (read s) (col + 2) width 1 123 s;
+            hole room string next at used level 125 s
+          )
+          | check_prefix  ->
+            hole room (prefix_mode previous) (read s) (col + 2) width level ahead s
+          | advance_pair  -> hole room after (read s) (col + 2) width level ahead s
+          | count_quotes  -> hole room code  (read s) (col + 2) width level ahead s
+          | _             -> hole room after ahead (col + 1) width level x s
+    )
+
+let until_break : u32 -> mut stream -> u32 / alloc, fail oom, io, state, diverge :=
+  | 0 s  -> 0
+  | 10 s -> 10
+  | 13 s -> 13
+  | _ s  -> until_break (read s) s
+
+let quotes :
+  u32 -> u32 -> u32 -> mode -> mut stream ->
+    (u32, u32, u32) / alloc, fail oom, io, state, diverge :=
+  | col before found opening_mode s -> (
+    let (after, n) := run 34 2 s;
+    match after with
+      | 10 -> (read s, found, text_width n after 0)
+      | 13 -> (
+        let ahead   := read s;
+        let opening := text_width n after ahead;
+        match ahead with
+          | 10 -> (read s, found, opening)
+          | _  -> (ahead, found, opening)
+      )
+      | _  -> (
+        let state := match n & 1 with
+          | 0 -> code
+          | _ -> match opening_mode with
+            | raw_text -> raw_text
+            | _        -> string;
+        scan state after (col + n) (before + n) found 34 s
+      )
+  )
+
+// Keep the first byte of the next line unless it finishes a CRLF.
+let tail : u32 -> mut stream -> u32 / alloc, fail oom, io, state, diverge :=
+  | 0 s -> 0
+  | x s -> (
+    let ahead := read s;
+    match tail_pair x ahead with
+      | read_line  -> read s
+      | skip_pair  -> tail (read s) s
+      | keep_ahead -> ahead
+      | pending_cr -> tail ahead s
+  )
+
+let report : u32 -> u32 -> mut stream -> () / io, state :=
+  | line column s -> (
+    send "L8@" s;
+    number line s;
+    send ":" s;
+    number column s;
+    send " Code exceeds " s;
+    number limit s;
+    send " columns\tBreak the expression at an argument boundary.\n" s
+  )

@@ -59,7 +59,7 @@ A rule can [import](../build/packages.md#one-file) from the members of the
 workspace. [tabs.lyr](../build/tests/rules/tabs.lyr) reports every TAB byte. One
 that is not for all files looks at the path first, as the three rules of this
 repository do: the [line rule](../../.x/lint/core/lines.lyr) reports L7, the
-[width rule](../../.x/lint/code_width.lyr) L8 and the
+[width rule](../../.x/lint/core/code_width.lyr) L8 and the
 [order rule](../../.x/lint/order.lyr) L9. The tasks `lint_file_length`,
 `lint_code_width` and `lint_file_order` run under `lyr run check`. Try a rule
 on one file like this:
@@ -262,7 +262,7 @@ The [tooling suite](../../tests/compiler/tooling/layout.lyr) runs the rule on
 
 ### Width feedback
 
-This repository enables [code width](../../.x/lint/code_width.lyr) with
+This repository enables [code width](../../.x/lint/core/code_width.lyr) with
 the `lint_code_width` task in [the workspace](../../.config.lyr). It reports
 L8 without per-file settings, in every `.lyr` file and in the blocks of
 Markdown whose fence names `lyr`. Run `./x lint_code_width` or `./x check`.

@@ -6,7 +6,7 @@ in and breaks each line that passes 88 columns where the tree offers a
 break. It counts columns as the [alignment](README.md#alignment) after it does, two
 for a wide character such as kana or Han, as in
 [columns.in](../../tests/compiler/fmt/columns.in). A trailing comment
-does not count, as in the [width rule](../../.x/lint/code_width.lyr). A
+does not count, as in the [width rule](../../.x/lint/core/code_width.lyr). A
 line ends wherever the layout writes a break, also before a string that
 follows the name `raw`, which the layout keeps on a line of its own. A
 [program in a raw text](README.md#programs-in-raw-texts) and a block of a page that

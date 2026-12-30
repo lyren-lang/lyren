@@ -41,6 +41,14 @@ for i in {1..12000}; do printf 'x\0%sx\0' "$breaks"; done | "$lyr" exec --native
 
 ## Code width rule (`L8`)
 
+The workspace runs the [Full entry](core/code_width.lyr). It reads paths and
+bodies through [rule_io](core/rule_io.lyr) in 64 KiB chunks, keeping the
+lookahead across reads. Copy the configuration, coordinates, paths,
+rule_io and width modules from [core](core/) with the entry.
+The [C0 suite](../../tests/compiler/tooling/layout.lyr) still compiles the
+[S0 adapter](code_width.lyr). The [build requests](../../lyren/build/tests/requests.lyr)
+pass the same source and Markdown fixtures through the Full task.
+
 ### Empty stream and single file with 14,000 findings
 
 Confirm 140,000 empty files still select both scanners (previously allocated two suffix literals per path), and 14,000 findings in one file emit every report plus the terminator (previously stopped after 13,596):
@@ -48,11 +56,11 @@ Confirm 140,000 empty files still select both scanners (previously allocated two
 ```bash
 { printf 'x\0\0%.0s' {1..140000}
   printf 'a.lyr\0%89s\n\0a.md\0~~~lyren\n%89s\n~~~\n\0' x x
-} | "$lyr" exec .x/lint/code_width.lyr | cmp - <(printf '\0%.0s' {1..140000}; l8_warn0 1:89; l8_warn0 2:89)
+} | "$lyr" exec --native .x/lint/core/code_width.lyr | cmp - <(printf '\0%.0s' {1..140000}; l8_warn0 1:89; l8_warn0 2:89)
 
 printf -v row '%89s' x
 { printf 'app.lyr\0'; for i in {1..14000}; do printf '%s\n' "$row"; done; printf '\0'; } \
-  | "$lyr" exec .x/lint/code_width.lyr | cmp - <(for i in {1..14000}; do l8_warn "$i:89"; done; printf '\0')
+  | "$lyr" exec --native .x/lint/core/code_width.lyr | cmp - <(for i in {1..14000}; do l8_warn "$i:89"; done; printf '\0')
 ```
 
 ### Long source prefixes, dense lines, quotes and comments
@@ -67,27 +75,27 @@ for byte in ' ' $'\t' $'\r'; do
   printf -v prefix "$byte%.0s" {1..65535}
   { for i in {1..100}; do printf 'x.lyr\0%s\0' "$prefix"; done
     printf 'after.lyr\0\r\r\r\n\n%87s\tx\0' ''
-  } | "$lyr" exec .x/lint/code_width.lyr | cmp - <(printf '\0%.0s' {1..100}; l8_warn0 5:89)
+  } | "$lyr" exec --native .x/lint/core/code_width.lyr | cmp - <(printf '\0%.0s' {1..100}; l8_warn0 5:89)
 done
 
 printf -v line 'let input := readonly_key item 800\n%.0s' {1..285}
 { for i in {1..420}; do printf 'a.lyr\0%s\0' "$line"; done
   printf 'end.lyr\0%86sxy//ok\n%86sxy/\0' '' ''
-} | "$lyr" exec .x/lint/code_width.lyr | cmp - <(printf '\0%.0s' {1..420}; l8_warn0 2:89)
+} | "$lyr" exec --native .x/lint/core/code_width.lyr | cmp - <(printf '\0%.0s' {1..420}; l8_warn0 2:89)
 
 printf -v marks '(),+-.*%.0s' {1..11}; printf -v rows "$marks\n%.0s" {1..129}
 { for i in {1..450}; do printf 'a.lyr\0%s\0' "$rows"; done
   printf 'end.lyr\0%86sx.//ok\r\n%86sx.\t x\0' '' ''
-} | "$lyr" exec .x/lint/code_width.lyr | cmp - <(printf '\0%.0s' {1..450}; l8_warn0 2:91)
+} | "$lyr" exec --native .x/lint/core/code_width.lyr | cmp - <(printf '\0%.0s' {1..450}; l8_warn0 2:91)
 
 printf -v quoted '"%77s"\n' {1..125}
 { for i in {1..450}; do printf 'a.lyr\0%s\0' "$quoted"; done
   printf 'end.lyr\0"%86s"//ok\r\n"%86s"x\0' '' ''
-} | "$lyr" exec .x/lint/code_width.lyr | cmp - <(printf '\0%.0s' {1..450}; l8_warn0 2:89)
+} | "$lyr" exec --native .x/lint/core/code_width.lyr | cmp - <(printf '\0%.0s' {1..450}; l8_warn0 2:89)
 
 printf -v comments '//%77s\r\n' {1..125}
 for i in {1..1000}; do printf 'app.lyr\0%s%89s\r//last\0' "$comments" x; done \
-  | "$lyr" exec .x/lint/code_width.lyr | cmp - <(for i in {1..1000}; do l8_warn0 126:89; done)
+  | "$lyr" exec --native .x/lint/core/code_width.lyr | cmp - <(for i in {1..1000}; do l8_warn0 126:89; done)
 ```
 
 ### Markdown non-closing marks and long batches
@@ -98,27 +106,27 @@ As in [markdown.lyr](../../lyren/fmt/markdown.lyr) and [layout.lyr](../../tests/
 printf -v marks '~%.0s' {1..89}; printf -v close '`%.0s' {1..89}
 { printf 'in.md\0```lyren\n%87s~~\n%s//ok\r\n%89s~x\r%sx\n%s\n%s\n\0' '' "$marks" '' "$marks" "$close" "$marks"
   printf 'other.md\0```sh\n%s\n%s\n\0last.md\0~~~lyren\n%87s~~\0' "$marks" "$close" ''
-} | "$lyr" exec .x/lint/code_width.lyr \
+} | "$lyr" exec --native .x/lint/core/code_width.lyr \
   | cmp - <(for at in 2:89 3:89 4:90 5:89; do l8_warn "$at"; done; printf '\0\0'; l8_warn0 2:89)
 
 printf -v spaces '%79s\n' {1..125}; printf -v tags '~~~lyren\n~~~\n%.0s' {1..750}
 printf -v limit '%65535s' ''; printf -v ticks '`%.0s' {1..65535}; printf -v tildes '~%.0s' {1..65535}
 for text in "$spaces" "$tags" "$limit" "$ticks" "$tildes"; do
   for i in {1..100}; do printf 'notes.md\0%s\0' "$text"; done \
-    | "$lyr" exec .x/lint/code_width.lyr | cmp - <(printf '\0%.0s' {1..100})
+    | "$lyr" exec --native .x/lint/core/code_width.lyr | cmp - <(printf '\0%.0s' {1..100})
 done
 
 printf -v blanks '\n%.0s' {1..32500}
 for i in {1..100}; do printf 'notes.md\0%s  ~~~lyren\n%s%89s\n~~~\n\0' "$blanks" "$blanks" x; done \
-  | "$lyr" exec .x/lint/code_width.lyr | cmp - <(for i in {1..100}; do l8_warn0 65002:89; done)
+  | "$lyr" exec --native .x/lint/core/code_width.lyr | cmp - <(for i in {1..100}; do l8_warn0 65002:89; done)
 
 printf -v blanks '\n%.0s' {1..65535}
 { for i in {1..200}; do printf 'x.md\0%s\0' "$blanks"; done; printf 'last.md\0~~~lyren\n%87s~~' ''; } \
-  | "$lyr" exec .x/lint/code_width.lyr | cmp - <(printf '\0%.0s' {1..200}; l8_warn0 2:89)
+  | "$lyr" exec --native .x/lint/core/code_width.lyr | cmp - <(printf '\0%.0s' {1..200}; l8_warn0 2:89)
 
 printf -v blocks '~~~other\n~~~\n%.0s' {1..5041}
 for i in {1..39}; do printf 'notes.md\0%s\0' "$blocks"; done \
-  | "$lyr" exec .x/lint/code_width.lyr | cmp - <(printf '\0%.0s' {1..39})
+  | "$lyr" exec --native .x/lint/core/code_width.lyr | cmp - <(printf '\0%.0s' {1..39})
 ```
 
 ### Core unit checks
