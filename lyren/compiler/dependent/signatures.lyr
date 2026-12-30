@@ -73,7 +73,7 @@ let term_under : bytes -> u32 -> u32 -> u32 -> u32 :=
 
 // Keep one word across recursive calls. A second word reduces the depth
 // available to long clauses. Zero means distinct. An ordinary head means
-// search the prefix, including for the final label of a pair (46).
+// search the prefix, including the final label of an unscanned pair.
 // Even arena.wide fits in 22 bits. Above the repeated binder's address,
 // store the original input's one-based index in the high ten bits.
 // If the index does not fit, keep the ordinary head.
@@ -82,6 +82,7 @@ let input_stride : u32 := 4194304
 let {super} input_head : bytes -> u32 -> u32 :=
   | b head -> match tag_of b head with
     | 12 -> scan_inputs b head 12
+    | 46 -> scan_inputs b head 46
     | 11 when 0 < first b head -> scan_inputs b head 11
     | _                        -> head
 
@@ -100,8 +101,17 @@ let scan_inputs : bytes -> u32 -> u32 -> u32 :=
         )
     )
 
+// Only a pair can end in a labeled fiber (81). It keeps its label in
+// the second field, outside the run counted by binder_count. The table
+// has room for this extra name. A bare component ends the group.
 let first_duplicate : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b term left table width -> match left with
+    | 0 when tag_of b term = 81 -> (
+      let id := second b term;
+      match insert_input b table width (third b id % width) id with
+        | 0     -> (0, 0)
+        | prior -> (term, prior)
+    )
     | 0 -> (0, 0)
     | _ -> (
       let id    := first b term;
@@ -245,24 +255,22 @@ let {super} unique_input : bytes -> u32 -> u32 -> u32 -> u32 :=
     | 0               -> 0
     | _ when head = 0 -> id
     | _ when 0 < head / input_stride -> match head % input_stride = term with
-      | true  -> duplicate_name b id (head / input_stride) false
+      | true  -> duplicate_name b id (head / input_stride) term
       | false -> id
     | _ -> match find_name b head term id with
       | 0     -> id
-      | prior -> (
-        let index := input_index b head (first b prior) 1;
-        duplicate_name b id index (tag_of b head = 46)
-      )
+      | prior -> duplicate_name b id (input_index b head (first b prior) 1) term
 
 // Record 63 preserves word 40. Keep the one-based index above a low
 // bit for pair labels. Zero stays reserved for top-level duplicates.
-let duplicate_name : bytes -> u32 -> u32 -> bool -> u32 :=
-  | b id index label -> match arena.failed b with
+let duplicate_name : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b id index term -> match arena.failed b with
     | true  -> 0
     | false -> (
-      let detail := match label with
-        | true  -> 2 * index + 1
-        | false -> 2 * index;
+      let detail := match tag_of b term with
+        | 46 -> 2 * index + 1
+        | 81 -> 2 * index + 1
+        | _  -> 2 * index;
       let _ := arena.store32 b 40 detail;
       reject_at b 33 id
     )
