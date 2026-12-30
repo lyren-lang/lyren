@@ -1,6 +1,4 @@
-// One parse owns one arena. Registers come first, then the source with a
-// zero sentinel, the token table and the node table. Every limit below is
-// checked before the arena changes, so a failed parse publishes nothing.
+// One arena per parse. A failed parse publishes nothing.
 //
 //   0   failure reason, zero while the parse is healthy
 //   4   source offset of the failure
@@ -14,17 +12,14 @@
 //   36  next literal token offset, reused by layout after parsing
 //   48  tokens lexed in holes, which the table drops after each hole
 //   52  the root, which only the checker and the generator keep
-//
-// Readers of finished trees use the layout, source and nodes here.
-// tokens.lyr adds the registers and token table used only during parsing.
+// tokens.lyr adds the registers and token rows used only during parsing.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, get4, put4)
 
-let syntax_source_limit := 262143
+let syntax_source_limit := 524287
 
-// A span end occupies the low bits. See name_number for the high bits.
-let syntax_end_step     := 262144
+let syntax_end_step     := 524288
 
 let name_number_limit   := 16383
 
@@ -32,19 +27,18 @@ let syntax_node_limit   := 65520
 
 let syntax_height_limit := 64
 
-// The source fills 64 up to syntax_table_base with its sentinel. Then come 480,000 bytes
-// that hold no part of the tree. A parse has the tables of fixity.lyr, reread.lyr and
-// scopes.lyr there, and a reader of a tree keeps a table of its own: unsettled_base in the
-// checker, literal_rows and digits_base in the evaluator, cl_mark_addr in next_coda.
-// The nodes of 20 bytes follow, and a parse has its token rows behind them, see
-// tokens.lyr. Every place in these tables counts from one of the names below.
+// The gap before the nodes holds scratch digits and one capture mark per
+// node. Keep node addresses below 2^21. Fixity, reread and scope tables
+// follow the nodes. Readers reuse up to one byte per source byte plus EOF.
 let syntax_source_base := 64
-
-let syntax_table_base  := 262208
 
 let syntax_node_base   := 742208
 
-let syntax_arena_size  := 2052608
+let syntax_node_end    := 2052608
+
+let syntax_table_base  := syntax_node_end
+
+let syntax_arena_size  := 2576896
 
 let load_word : bytes -> u32 -> u32 :=
   | b p -> get4 (b, p)
@@ -109,10 +103,16 @@ let node_height : bytes -> u32 -> u32 :=
     | _ -> load_word b node / 65536 % 256
 
 let node_start : bytes -> u32 -> u32 :=
-  | b node -> load_word b (node + 4)
+  | b node -> load_word b (node + 4) % 2147483648
 
 let node_end : bytes -> u32 -> u32 :=
   | b node -> load_word b (node + 8) % syntax_end_step
+
+// Keep both span words. The start holds the high bit of a name number.
+// The low 13 bits follow the 19-bit end.
+let packed_name_number : bytes -> u32 -> u32 :=
+  | b name -> load_word b (name + 8) / syntax_end_step
+    + load_word b (name + 4) / 2147483648 * 8192
 
 // A generated text binder uses the NFC number bits for its decoded key.
 let text_binder := 127
@@ -120,16 +120,17 @@ let text_binder := 127
 let name_number : bytes -> u32 -> u32 :=
   | b name -> match load_word b name % 65536 = text_binder * 256 + 1 with
     | true  -> 0
-    | false -> load_word b (name + 8) / syntax_end_step
+    | false -> packed_name_number b name
 
 let number_name : bytes -> u32 -> u32 -> u32 :=
   | b name number -> (
-    let place := number * syntax_end_step;
+    let start := node_start b name + number / 8192 * 2147483648;
+    let _     := store_word b (name + 4) start;
+    let place := number % 8192 * syntax_end_step;
     store_word b (name + 8) (node_end b name + place)
   )
 
-// Whether the parse numbered some names. Only a parse uses this word, which stands behind
-// those of fixity.lyr.
+// Whether the parse numbered names. This word follows the fixity registers.
 let names_numbered : u32 := syntax_table_base + 4120
 
 // Whether two names have the same letters or the same number.

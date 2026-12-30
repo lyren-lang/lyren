@@ -176,7 +176,8 @@ types (`| (n : nat) : n = n -> refl`) resolve to clause inputs.
 
 ## Bootstrap interface
 
-B0 router limits: 512 KiB JSON (20,000 values/names, ~1,100 edits/notification), 256 KiB
+The parser accepts [larger units](../syntax/README.md#limits-and-cost) than an editor
+snapshot. B0 router limits: 512 KiB JSON (20,000 values/names, ~1,100 edits/notification), 256 KiB
 UTF-8 snapshot (keeps message, [`encoding.json`](../std/encoding/README.md#json) rows,
 and edit buffer within 2 MiB; a longer open or edit drops the document after a
 `window/showMessage` warning and clears its diagnostics).

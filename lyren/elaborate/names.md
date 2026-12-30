@@ -22,7 +22,9 @@ parse filter numbers the names that need it, in the unit that all its modules ma
    keep their relative order. The next letter or the end of the name ends a run.
    Two names are one if the resulting sequences agree.
 3. A name with several spellings in the unit gets a number, and each node of the name
-   keeps it above the 18 bits of its end. `node_end` leaves it out.
+   keeps the low 13 bits above its 19-bit end and the last bit at the top of its
+   start word. `node_start` and `node_end` return just the offsets. Copy both raw
+   words together to preserve a [numbered name](../syntax/arena.lyr).
 4. `spelled_same` in [arena.lyr](../syntax/arena.lyr) compares the bytes of two names and
    then their numbers. `spelled_sum` gives both spellings one place in a table.
 

@@ -169,7 +169,7 @@ after `,` starts no column. Unlabeled arguments follow [Columns](#columns).
 
 A single [alignment pass](passes.md#one-pass-for-both-dialects) adds spaces in both
 dialects. It is skipped when formatted output is `>= 256 KiB` or `>= 8,192` lines, when
-next-dialect alignment would exceed `lyr fmt`'s 262,143-byte cap, or when a comment
+next-dialect alignment would exceed `lyr fmt`'s 524,287-byte cap, or when a comment
 contains byte `0` or an unparsed declaration contains byte `254` or `255`.
 
 ## Next dialect
@@ -202,8 +202,8 @@ ending each layout); the driver batches [raw texts](#programs-in-raw-texts) in g
   full`).
 - **Limits.** Parser limits (`source`, `token`, `node`, `depth`, `repair`, `step`,
   `height`) abort with exit 1 and one message (`lyr: deep.lyr: Depth limit at byte 16`;
-  a 262,144-byte source stops at byte 262,143). Layouts exceeding 262,143 bytes fail
-  with `The layout exceeds 262143 bytes` (alignment backs off rather than triggering
+  a 524,288-byte source stops at byte 524,287). Layouts exceeding 524,287 bytes fail
+  with `The layout exceeds 524287 bytes` (alignment backs off rather than triggering
   this). See [time and size](passes.md#time-and-size).
 
 ### Imports in a group
@@ -292,7 +292,7 @@ Per [tokens and source spans](../.x/spec/03-syntax.md#tokens-and-source-spans),
 `exist` -> `∃`, `<=` -> `≤`, `>=` -> `≥`, `&&` -> `∧`, `||` -> `∨`, `!` -> `¬`
 ([symbols.in](../../tests/compiler/fmt/symbols.in)). Arrows keep `->` or `→`; comments
 and strings (including interpolation holes) keep original bytes. Because UTF-8 symbols
-can add bytes, a layout may cross 262,143 bytes and fail. S0 leaves all spellings
+can add bytes, a layout may cross 524,287 bytes and fail. S0 leaves all spellings
 unchanged.
 
 ### Multiline strings
@@ -318,7 +318,7 @@ those inside an ordinary string's hole keep their bytes; consecutive strings sha
 line (second opening where first closes) both indent one level past the first opening
 line. Placement depends only on the layout and string bytes (2,027 of 2,030
 representative test sources already matched when written). Implemented via a second
-format pass; exceeding 262,143 bytes fails cleanly.
+format pass; exceeding 524,287 bytes fails cleanly.
 
 ### Line width
 

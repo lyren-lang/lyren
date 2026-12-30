@@ -124,7 +124,7 @@ Each target filter is the one `lyr` uses, installed beside it.
 
 | Target | Passes | Stops at a limit |
 | --- | --- | --- |
-| `lsp_parse` | exits 0 with an `LTI4` tree image | exits nonzero with one `L` line, `L<reason>@<offset>` |
+| `lsp_parse` | exits 0 with an `LTI5` tree image | exits nonzero with one `L` line, `L<reason>@<offset>` |
 | `lsp_check` | the parse passes, and `lsp_check` and `lsp_settle` exit 0 with one verdict line | the parse stops at a limit |
 | `fmt_next` | exits 0, and the layout lays out to itself | exits nonzero with one line that starts with the name of the limit, such as `Depth` |
 | `native` | the evaluator gives a value, and the native program gives the same stdout and status | the evaluator or `lyr check` ends with status 3 |

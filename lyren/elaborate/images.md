@@ -78,8 +78,10 @@ for them either. A `let` that takes a value apart stays an element of its sequen
 [rule](rules.md#bindings-of-a-pattern).
 [integers.lyr](../syntax/integers.lyr) counts the bits, for the editor's
 hover too, and the checker compares them with the width of the type. An
-image starts with `LTI4`, and a reader rejects the `LTI3` images that lack
-these facts.
+image starts with `LTI5`. The [19-bit span end](names.md) lets a unit hold
+524,287 bytes without moving the node records or reducing the 16,383 available
+name numbers. Readers reject earlier images, including `LTI4`, where the low
+bit of the number occupied the new end bit. Rebuild readers and writers together.
 A syntax limit makes the parse filter print only `L<reason>@<offset>`
 and trap.
 Both filters move the image one byte per call: the 54,776-byte unit

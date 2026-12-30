@@ -25,8 +25,8 @@ also checks the image end with only two arms and a syntax-only prefix.
 | Case | Source bytes | Tokens | Nodes | Full check |
 | --- | ---: | ---: | ---: | --- |
 | under | 146,249 | 65,534 | 65,519 | accepted |
-| fit with padding | 262,143 | 65,536 | 65,520 | accepted |
-| bytes | 262,144 | – | – | N21 |
+| fit with padding | 524,287 | 65,536 | 65,520 | accepted |
+| bytes | 524,288 | – | – | N21 |
 | tokens | 146,249 | 65,537 | – | N22 |
 | nodes | 146,255 | 65,534 | 65,521 | N23 |
 
@@ -52,7 +52,7 @@ for kind in fit under tokens nodes; do
   ./make "$kind" > "$kind.lyr"
 done
 test "$(wc -c < fit.lyr)" -eq 146251
-printf '%*s' 115892 '' >> fit.lyr
+printf '%*s' 378036 '' >> fit.lyr
 { cat fit.lyr; printf ' '; } > bytes.lyr
 for src in under fit; do
   "$lyr" check --dialect full "$src.lyr"
@@ -70,7 +70,7 @@ direct Coda lowering on the same accepted image.
 
 ```bash
 printf I | cat - fit.lyr | "$t/lsp_parse" > tree
-test "$(wc -c < tree)" -eq 1572598
+test "$(wc -c < tree)" -eq 1834742
 printf M | cat - tree | "$t/lsp_check" > marks
 printf C | cat - marks tree | "$t/lsp_settle" | grep -Fx accepted
 printf E | cat - marks tree | "$t/lsp_settle" > solved
@@ -87,7 +87,7 @@ else
   chmod 700 native
 fi
 ./native | grep -Fx 'value 7'
-printf P | cat - marks tree | "$t/next_coda" | "$t/coda_finish" > unit.cw
+printf P | cat - marks tree | "$t/next_coda" | "$t/coda_lower" | "$t/coda_finish" > unit.cw
 "$verify" < unit.cw
 { echo front; cat unit.cw; } | "$t/compile_wasi" > direct.wasm
 node --no-warnings <<'JS' | grep -Fx 'value 7'
@@ -100,7 +100,7 @@ if (wasi.start(instance) !== 0) throw new Error('nonzero command exit')
 JS
 ```
 
-On Darwin arm64 all three paths gave 7. The generated S0 was 2,397
+On Darwin arm64 all three paths gave 7. The generated S0 was 2,255
 bytes and the verified Coda program was 712 bytes. These runs lower
 only the reachable part of the unit. A program needing all 634 functions
 could reach separate backend limits.
@@ -120,7 +120,8 @@ LYR
 printf I | cat - small.lyr | /usr/bin/time -l "$t/lsp_parse" > small.tree
 ```
 
-One worker on Darwin arm64, unoptimized wide C0 filters, same packed
+Earlier measurements for the 262,143-byte limit used one worker on Darwin
+arm64, unoptimized wide C0 filters, the same packed
 driver and siblings except for the parser, fresh process each time.
 The first pair took 34 and 118 ms for the CLI and 5.70 and 5.84 ms for
 the parser. Startup varies with the state of the machine. Over 21 more

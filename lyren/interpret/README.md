@@ -230,8 +230,10 @@ failed with "too large"`):
 | Depth | 120 minus `ceil(max_value_levels / 2)` (64 value levels max; direct `cons (n, box (build (n - 1)))` fits 19 boxes, `let rest := ...` fits 31) |
 | Resolutions | 256 `default` / dictionary rows |
 
-Both filters allocate 15 MiB (13,304,224-byte arena + 2,052,608-byte syntax arena; small
-runs touch ~3.6 MiB; observer keeps ~240,000 bytes for output text). Hash-bucket name
+Both filters use 15 MiB, including a 13,304,224-byte run arena and 2,052,608 bytes
+through the last syntax node. The evaluator reserves another 262,080 bytes for its
+[literal index](floats.lyr). The observer keeps about 240,000 bytes for output text.
+Hash-bucket name
 lookup + cached local slots cost ~520,000 B0 records/turn (1,000 function calls: 0.18 s
 user time on `darwin-01`). Joined sizes: `interpret` = 736,600 / 2,359,295 bytes
 (~145,600 / 425,982 [wide C0](../bootstrap/c0/core/README.md#units-with-more-tokens)

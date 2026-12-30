@@ -62,13 +62,13 @@ A provisional error type in an attempt requires a final reading without that
 assumption. A change of order starts row inference again.
 
 S0 keeps allocations until the filter exits. The 7 MiB include 65,536 bytes
-for frames, 2,842,956 for the tree and spellings, 1,856,252 for the checker
+for frames, 3,367,244 for the tree and spellings, 1,856,252 for the checker
 and at most 335,836 for the callee walk. Each pass clears the walk's header
 and declaration rows. Stack entries and hidden names are written before use.
 
 All readings in both orders share one 409,600-byte allowance for multi-word
 sum payloads, dictionary marks and repeated byte literals. Running out gives
-`limit types`. This leaves 1,829,852 bytes for the image tags and spare room.
+`limit types`. This leaves 1,305,564 bytes for the image tags and spare room.
 Charge new allocations to `reserve_reading` before constructing them. A sum
 payload of two or more words takes four bytes per word. A selector step
 reserves 80 bytes for its own temporaries. Combining two periodic operands

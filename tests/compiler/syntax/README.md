@@ -61,7 +61,7 @@ Each mode accepts its boundary input, rejects one step past with its specific re
 | `n` | Function type arrows, right-assoc powers `x ** x ** ...` | 30 | Depth |
 | `n` | Nested matches, handlers `(let x := with ...; x)` | 20 | Height (depth at 64) |
 | `n` | `x + x + ...` / indices `x[0][0]...` | 62 ops / 61 indices | Height |
-| `s` | Source bytes / `f $ $ ...` / `( \| : t ... )` / layout in 1,032B buf | 262,143B / 1,024 errors / 1,024 missing names / 1,024B | Source / Repairs / Repairs / Layout |
+| `s` | Source bytes / `f $ $ ...` / `( \| : t ... )` / layout in 1,032B buf | 524,287B / 1,024 errors / 1,024 missing names / 1,024B | Source / Repairs / Repairs / Layout |
 | `t` / `h` | `(x, x, ...)` / `"${(x, x, ...)}"` | 65,536 tokens / 32,764 commas | Tokens |
 
 Mode `h` also verifies 4 holes × 30 additions stay in the step budget (runs in 0.54 s on Apple silicon, within the ~1.1 s native budget).
