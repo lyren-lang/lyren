@@ -66,6 +66,9 @@ Observed on 25 December 2026 at `0a8ec7748`. Repeat observations before building
 - [S0 module writer](../lyren/modules/README.md#local-field-updates) lowers checked refinements and local/multi-arm match record updates (`//driver:trim`, `//driver:plan`, [visits.lyr](../lyren/build/visits/visits.lyr), [matches.txt](../tests/compiler/modules/cases/matches.txt), [guards.md](../lyren/generate/guards.md), [public border](../lyren/modules/README.md#public-record-updates) `(update := p,)`, suite 67).
 
 #### Next-to-Coda lowering (`lyren/coda/`)
+- [Inlined calls](../lyren/coda/inlined.lyr) restore the caller's known callees
+  on return. In [inlined_callees](../tests/compiler/coda/next/fail_value_programs.txt)
+  two closures from the same body call different targets and give 1 and 5.
 - [Stored functions](../tests/next/stored/transcript.txt) in the [CLI replay](../.x/cli_tests.lyr)
   give 21 for a partial application of a record field in Coda and the evaluator.
   `--memory 256` still selects the generator and reports N38. The [frame limit
