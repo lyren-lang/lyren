@@ -214,21 +214,55 @@ done:
   return status;
 }
 
+// Only the one-shot reader consumes stdin, before opening the device.
+static int input_byte(void) {
+#ifdef LYREN_GPU_SESSION
+  return getchar_unlocked();
+#else
+  return getchar();
+#endif
+}
+
 static int word(uint32_t *out) {
   int c;
-  do c = getchar(); while (isspace(c));
+  do c = input_byte(); while (isspace(c));
   int negative = c == '-';
-  if (negative) c = getchar();
+  if (negative) c = input_byte();
   if (!isdigit(c)) return 0;
   uint64_t n = 0;
   do {
     n = n * 10 + (c - '0');
     if (n > (negative ? UINT32_C(2147483648) : UINT32_MAX)) return 0;
-    c = getchar();
+    c = input_byte();
   } while (isdigit(c));
   if (c != EOF && !isspace(c)) return 0;
   *out = negative ? 0u - (uint32_t)n : (uint32_t)n;
   return 1;
+}
+
+// A u32 needs at most ten decimal digits and a newline. Fill each
+// batch backwards so the digits and the words both emerge in order.
+static int print_words(const uint32_t *data, uint32_t count) {
+  enum { batch = 512 };
+  char block[batch * 11];
+  while (count) {
+    uint32_t n = count < batch ? count : batch;
+    char *end = block + sizeof(block);
+    char *p = end;
+    for (uint32_t i = n; i; --i) {
+      uint32_t x = data[i - 1];
+      *--p = '\n';
+      do {
+        *--p = (char)('0' + x % 10);
+        x /= 10;
+      } while (x);
+    }
+    size_t bytes = (size_t)(end - p);
+    if (fwrite(p, 1, bytes, stdout) != bytes) return 1;
+    data += n;
+    count -= n;
+  }
+  return 0;
 }
 
 // A typed dispatch specializes a seeded reduction to one iteration count.
@@ -346,7 +380,7 @@ static int dispatch(struct gpu_session *gpu, const char *path, FILE *request,
   }
   if (!request && !typed) {
     int c;
-    do c = getchar(); while (isspace(c));
+    do c = input_byte(); while (isspace(c));
     if (c != EOF || ferror(stdin)) goto done;
   }
   status = 1;
@@ -367,10 +401,7 @@ static int dispatch(struct gpu_session *gpu, const char *path, FILE *request,
     const uint32_t *data = tuned ? buffers[i].data : gpu->last.mapped[i];
     if (reply) {
       if (fwrite(data, 4, words[i], reply) != words[i]) goto done;
-    } else {
-      for (uint32_t j = 0; j < words[i]; ++j)
-        printf("%" PRIu32 "\n", data[j]);
-    }
+    } else if (print_words(data, words[i])) goto done;
   }
   FILE *out = reply ? reply : stdout;
   status = fflush(out) || ferror(out);

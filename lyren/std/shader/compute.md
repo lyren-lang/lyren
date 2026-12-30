@@ -84,6 +84,43 @@ The first five words supply x. The last word is y for every element. The
 two stages evaluate `(2*x + 10)²` with no intermediate buffer. The zero
 case returns y directly. The host reports the device on standard error.
 
+### Decimal input and output
+
+A single launch consumes decimal words from standard input before opening
+the device. Only this reader uses the stream, so POSIX builds can skip
+locking it for each byte. Other builds use `getchar`. Results are written
+in batches of 512 words. Binary sessions keep their own framing.
+
+Check a full batch of ten-digit words, another batch in ascending order
+and a one-word tail. The final input has no newline. A negative input
+maps to its unsigned bit pattern. An out-of-range word or an extra word
+must fail before submission and produce no result.
+
+```bash
+"$D/coda_asm" < tests/compiler/coda/graph/modules/gpu_team.coda > "$D/ops.cw"
+{ echo 'D1 1025 e + same'; cat "$D/ops.cw"; } |
+  "$D/compile_spirv" > "$D/identity.gpu"
+tail -c +33 "$D/identity.gpu" | spirv-val --target-env vulkan1.1 -
+awk 'BEGIN {
+  for (i = 0; i < 512; i++) print "-1"
+  for (i = 0; i < 512; i++) print i
+  printf "-2147483648"
+}' > "$D/decimal.in"
+awk 'BEGIN {
+  for (i = 0; i < 512; i++) print "4294967295"
+  for (i = 0; i < 512; i++) print i
+  print "2147483648"
+}' > "$D/decimal.out"
+"$D/vulkan" "$D/identity.gpu" < "$D/decimal.in" | cmp - "$D/decimal.out"
+for suffix in '0' ' 0'; do
+  status=0
+  { cat "$D/decimal.in"; printf '%s' "$suffix"; } |
+    "$D/vulkan" "$D/identity.gpu" > "$D/out" || status=$?
+  test "$status" = 2
+  test ! -s "$D/out"
+done
+```
+
 ## A finite wait for one submission
 
 For [#8196](https://github.com/ubugeeei-prod/lyren/issues/8196), the
