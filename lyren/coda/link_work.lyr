@@ -35,7 +35,6 @@ let lower_settled : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) 
   | b e f node tail at -> (
     let run    := next_sibling b (first_child b node);
     let ty     := coda_node_type b e node;
-    let _      := link_plain e ty at;
     let index  := link_settle_type e f ty at;
     let link   := fr_alloc_slot e f 16 4 at;
     let around := emit_load32 e f (link_word e f at) at;
@@ -58,10 +57,23 @@ let lower_settled : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) 
         let args  := ir_vlist_start f;
         let _     := ir_vlist_push e f first at;
         let _     := ir_vlist_push_range e f vs vc at;
-        let got   := emit_call e f (link_settle_id + index) args (1 + vc) vc at;
+        let more  := link_give_room e f ty at;
+        let got   := emit_call e f (link_settle_id + index) args (1 + vc + more) vc at;
         let own   := ir_vlist_start f;
         let _     := ir_vlist_push_seq e f got vc at;
         finish_tail e f (own, vc) tail
+      )
+  )
+
+// A place in this frame for what a call gives of a type.
+let link_give_room : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f ty at -> (
+    let (room, align) := fr_out_bytes_align e ty at;
+    match room with
+      | 0 -> 0
+      | _ -> (
+        let _ := ir_vlist_push e f (fr_alloc_slot e f room align at) at;
+        1
       )
   )
 
@@ -230,7 +242,9 @@ let link_emit_settles : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
     )
 
 // cl_settle_<i>(first, value) -> value: take a value of a type through a list, the newest
-// record first, and give each block back.
+// record first, and give each block back. A vec, an array or a cell in the value has a
+// place in the frame of the caller, whose address is one more input. The work writes a
+// new one into this frame first, since it reads the old one there.
 let link_emit_settle : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e o f index -> match elaborate_failed e with
     | true  -> 0
@@ -242,6 +256,7 @@ let link_emit_settle : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
       let astart := load_word f ir_atype_count_off;
       let _      := ir_push_atype e f coda_i32 at;
       let count  := coda_flatten_type e f ty at;
+      let out_n  := link_push_room e f ty at;
       let rstart := load_word f ir_atype_count_off;
       let _      := coda_flatten_type e f ty at;
       match true with
@@ -251,17 +266,37 @@ let link_emit_settle : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
           let fn_id := link_settle_id + index;
           let _     := store_word f ir_fres_start_off rstart;
           let _     := store_word f ir_fres_count_off count;
-          let blk   := ir_new_block e f astart (1 + count) at;
+          let blk   := ir_new_block e f astart (1 + count + out_n) at;
           let _     := ir_enter_block     f blk;
           let given := ir_blk_args_vstart f blk;
           let _     := fr_begin_func e f fn_id 0 ty false at;
-          let _     := link_emit_turns e f index astart given count at;
+          let _     := link_take_room f out_n (given + 1 + count);
+          let (room, align) := fr_out_bytes_align e ty at;
+          let place := match room with
+            | 0 -> 0
+            | _ -> fr_alloc_slot e f room align at;
+          let _ := link_emit_turns e f index astart given count place at;
           cl_finish_func b e o f fn_id at
         )
     )
 
-let link_emit_turns : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f index astart given count at -> (
+// The word for a place where the caller wants what a type has in the frame.
+let link_push_room : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f ty at -> match fr_owned_bytes e ty at with
+    | 0 -> 0
+    | _ -> (
+      let _ := ir_push_atype e f coda_i32 at;
+      1
+    )
+
+let link_take_room : bytes -> u32 -> u32 -> u32 :=
+  | f count place -> match count with
+    | 0 -> 0
+    | _ -> fr_set_out_vid f place
+
+let link_emit_turns :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f index astart given count place at -> (
     let turn_b := ir_new_block e f astart (1 + count) at;
     let look_b := ir_new_block e f 0 0 at;
     let done_b := ir_new_block e f 0 0 at;
@@ -290,7 +325,7 @@ let link_emit_turns : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :
       | _ -> ir_end_switch f tag cstart cases none_b 0 0;
     let _ := ir_enter_block f none_b;
     let _ := ir_end_trap f;
-    link_emit_works_of e f index 0 last turn_b (first, count) (later, class) at
+    link_emit_works_of e f index 0 last turn_b (first, count) (later, class, place) at
   )
 
 let link_open_works : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -319,8 +354,8 @@ let link_push_works : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :
     )
 
 let link_emit_works_of :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) -> (u32, u32) -> u32 ->
-    u32 :=
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) -> (u32, u32, u32) ->
+    u32 -> u32 :=
   | e f index i last turn_b value record at -> match i < last with
     | false -> 0
     | true  -> (
@@ -335,8 +370,8 @@ let link_emit_works_of :
     )
 
 let link_emit_work :
-  bytes -> bytes -> u32 -> u32 -> (u32, u32) -> (u32, u32) -> u32 -> u32 :=
-  | e f tag turn_b (first, count) (later, class) at -> (
+  bytes -> bytes -> u32 -> u32 -> (u32, u32) -> (u32, u32, u32) -> u32 -> u32 :=
+  | e f tag turn_b (first, count) (later, class, place) at -> (
     let row  := cl_entry_row tag;
     let held := load_word f (row + 24);
     let (_, align) := cl_caps_room e f (load_half f (row + 16)) 0
@@ -344,16 +379,35 @@ let link_emit_work :
     let env := match held with
       | 0 -> 0
       | _ -> link_environment e f first align at;
+    let ty  := load_word f (row + 8);
+    let raw := ir_vlist_start f;
+    let _   := ir_vlist_push_seq e f (first + 1) count at;
+    let (gs, _) := fr_prepare_call_args e f ty 1 raw count false at;
     let args := ir_vlist_start f;
     let _    := match held with
       | 0 -> 0
       | _ -> ir_vlist_push e f env at;
-    let _    := ir_vlist_push_seq e f (first + 1) count at;
-    let got  := emit_call e f (cl_fn_base + tag) args (held + count) count at;
+    let _    := ir_vlist_push_range e f gs count at;
+    let more := match fr_has_out_vid f with
+      | false -> 0
+      | true  -> (
+        let _ := ir_vlist_push e f place at;
+        1
+      );
+    let got  := emit_call e f (cl_fn_base + tag) args (held + count + more) count at;
+    let made := ir_vlist_start f;
+    let _    := ir_vlist_push_seq e f got count at;
+    let left := match more with
+      | 0 -> made
+      | _ -> (
+        let (moved, _) := fr_materialize_into e f (type_first e ty) made count
+          (fr_fn_out_vid f) 0 false false at;
+        moved
+      );
     let _    := link_free_record e f first class at;
     let next := ir_vlist_start f;
     let _    := ir_vlist_push e f later at;
-    let _    := ir_vlist_push_seq e f got count at;
+    let _    := ir_vlist_push_range e f left count at;
     ir_end_jump f turn_b next (1 + count)
   )
 
