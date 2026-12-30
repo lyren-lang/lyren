@@ -62,8 +62,10 @@ the checker, the formatter and a build do not read it.
 
 For a file that parses, `lyr complete [--steps N] LINE COLUMN FILE` prints the
 same list, with N in place of 1,024. Close the group in the example first.
-LINE and COLUMN count from 1, as in an error message. The column gives the
-first byte behind the name.
+LINE and COLUMN count from 1, as in an error message. The column counts Unicode
+scalar values, so a supplementary character counts once. The CLI converts that
+column to the byte offset used by the completion filter. LSP requests keep their
+zero-based UTF-16 positions. The column gives the first byte behind the name.
 
 ```console
 $ lyr complete 3 42 FILE
