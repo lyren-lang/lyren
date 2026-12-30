@@ -159,6 +159,13 @@ Store checks the value unless it is a known byte and uses WZR for a known
 zero. Division keeps its zero check. A program whose fuel ends inside a segment
 reports exhausted fuel even if one of these checks would have failed first.
 
+When the address is already in a register and the value still needs a
+check, Store tests both before STRB. For a memory of 2^k bytes, ORR
+combines the value with the address shifted right by k - 8. The result
+is below 256 exactly when both operands fit. For other sizes a comparison
+and CSINV substitute all ones for the value if the address is out of
+range. Both paths test w9 and leave the source registers intact.
+
 A segment opens at its first plain record and ends at a Jump, Zero or
 Call target. Halt, Read, Write, Jump, Zero, Call and Return end it too
 and keep their own checks. The header charges at most 4095 records.
