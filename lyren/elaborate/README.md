@@ -465,9 +465,10 @@ at the call and the [whole row](whole_rows.lyr) of the body, as in
 with them, as in `ask u32`. The place is still the signature. [The call](writes.lyr)
 records the effect after substitution. [Nested computations](effects.lyr) save and
 restore that call with their row. A handler can therefore answer a request without its
-argument being blamed for an effect that escapes elsewhere. The checker falls back to
-`row` when it has no such call, for instance for a failure with a payload. A type
-argument without a complete spelling leaves the effect and the row out.
+argument being blamed for an effect that escapes elsewhere. A clause value, as in a
+handler, passes its call on if the row around lacks the effect and keeps no call. The
+checker falls back to `row` when it has no such call, for instance for a failure with a
+payload. A type argument without a complete spelling leaves the effect and the row out.
 
 No row is advised, and `-` stands for it, where the name would not mean the operation:
 the row would hold two operations of one name, the unit declares another of that name,
