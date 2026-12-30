@@ -244,6 +244,24 @@ for (const mode of ['poll', 'workers']) {
     assert.equal(follow.mock.callCount(), 1)
   })
 
+  test(mode + ' can transfer EOF and read again without reopening', async () => {
+    const web = mode === 'poll' ? host : await build('eof', program, ['--workers'])
+    for (const source of [null, new ReadableStream({ start(c) { c.close() } })]) {
+      let opens = 0
+      const next = web.byteChunks(() => { opens++; return source })
+      const result = await web.send({ write: assert.fail, close() {} }, {
+        async read_chunk(options) {
+          const end = await next(options)
+          assert.equal(end.length, 0)
+          structuredClone(end, { transfer: [end.buffer] })
+          return next(options)
+        },
+      })
+      assert.equal(result, 'value ok 0\n')
+      assert.equal(opens, 1)
+    }
+  })
+
   test(mode + ' can transfer every byte argument before the next call', async () => {
     const flags = mode === 'poll' ? [] : ['--workers']
     const echo = await build(mode + 'Transfer', program, flags)

@@ -57,9 +57,13 @@ const byteOffset = typedArrayGetter('byteOffset')
 function chunkReader(open, lifetime, { chunkSize, decodeText, coalesce }, streams) {
   const decoder = decodeText
     ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }) : null
-  const empty = decoder ? '' : new Uint8Array()
   let reader, bytes, last, offset = 0, remaining = 0
   let end = false, wake
+
+  // Even a zero-length buffer can be transferred before the next pull.
+  function empty() {
+    return decoder ? '' : new Uint8Array()
+  }
 
   function close() {
     end = true
@@ -101,23 +105,23 @@ function chunkReader(open, lifetime, { chunkSize, decodeText, coalesce }, stream
   }
 
   async function pull() {
-    if (end) return empty
+    if (end) return empty()
     if (!reader) {
       const source = await open({ signal: lifetime })
       const errno = source?.errno
       if (source === null || errno !== undefined) {
         close()
-        return source === null ? empty : { errno }
+        return source === null ? empty() : { errno }
       }
       if (end) {
         source.cancel(lifetime.reason).catch(() => {})
-        return empty
+        return empty()
       }
       reader = source.getReader()
       // A stream subclass can end the run before returning the lock.
       if (end) {
         close()
-        return empty
+        return empty()
       }
     }
     // A losing race leaves this pull pending, including any bytes already copied.
@@ -128,12 +132,12 @@ function chunkReader(open, lifetime, { chunkSize, decodeText, coalesce }, stream
         // queue. Give timers a turn even before the guest can resume.
         if (reads === 256) {
           await nextTurn(stop, watch)
-          if (end) return empty
+          if (end) return empty()
           reads = 0
         }
         reads++
         const result = await reader.read()
-        if (end) return empty
+        if (end) return empty()
         if (result.done) close()
         else {
           const part = result.value
@@ -147,7 +151,7 @@ function chunkReader(open, lifetime, { chunkSize, decodeText, coalesce }, stream
       const size = Math.min(chunkSize - used, remaining)
       const chunk = end ? undefined : take(size)
       if (!decoder) {
-        if (end) return batch ? batch.slice(0, used) : empty
+        if (end) return batch ? batch.slice(0, used) : empty()
         // A view would also expose the unread part through chunk.buffer.
         if (!coalesce || size === chunkSize) return new Uint8Array(chunk)
         batch ??= new Uint8Array(chunkSize)

@@ -31,7 +31,9 @@ The [project guide](../AGENTS.md#select-the-work) links workflows under `.agents
   the pending observer. Wrapped imports still receive a Promise per call.
   The [byte copy comparison](../.x/bench/wasm_async.md#copying-direct-byte-replies)
   and `node --test tests/compiler/wasm/poll/write.test.mjs` check that only
-  fresh direct replies skip the second copy. Profile wrapped adapters for
+  fresh direct replies skip the second copy. The same tests transfer
+  [binary EOF](../lyren/build/web/promises.md#stream-binary-data) and read
+  again without reopening the source. Profile wrapped adapters for
   [#6388](https://github.com/lyren-lang/lyren/issues/6388).
   With `tsc` on PATH, `node --test tests/compiler/wasm/poll/types.mjs` checks
   [JSPI options](../lyren/build/web/jspi.md#supply-a-host) with and without
