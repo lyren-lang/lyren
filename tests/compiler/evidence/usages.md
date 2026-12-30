@@ -288,6 +288,10 @@ one or unrestricted. Each differs from the first variable even with
 only six records available. Case `215` repeats the change of variable
 from `211` with both pairs of keys bound to the same fresh variable.
 It allows ordinary conversion and requires equality.
+Cases `216–217` compare the two usages in `196` against three
+occurrences of the first one. Both orders must give inequality
+with the same six records, even when only one side uses the second
+variable.
 
 For the larger check use
 `let step := | (q t : usage) (a : type 0) (b : type 0) : type 0 -> ((x @ q : a) -> (y @ t : a) -> b)`.
