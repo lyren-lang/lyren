@@ -1,0 +1,127 @@
+// Short branches forward to blocks, see README.md#short-branches. Such a branch has to
+// choose its form before its target has a place. So the lowerer writes a function twice
+// and keeps where the blocks stood the first time. No instruction may be longer the second
+// time, so whatever chooses by a distance takes its longest form while measuring.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.machine.tables
+
+let env.package.machine.jumps
+
+let env.package.arch.encoder
+
+let env.package.arch.branches
+
+// behind.lyr writes its tables at the start of the ways while a function is written, so
+// these stand further back. Everything else is done with the ways by then.
+let measured := tables.ways + 16384
+
+// How many branches wait, then eight bytes for each: its block, and the place behind it.
+let waiting_count := tables.ways + 12288
+
+let waiting       := waiting_count + 8
+
+// Each one has two bytes and reaches 127 further, so no more than 65 can wait at once.
+let most_waiting := 128
+
+// How much earlier the block that is written now stands than it did while measuring.
+let gain := waiting_count + 4
+
+let {pub} is_measuring : bytes -> bool :=
+  | b -> cells.load4 b tables.measuring = 1
+
+let {pub} measure : bytes -> u32 :=
+  | b -> (
+    let _ := cells.store4 b waiting_count 0;
+    cells.store4 b tables.measuring 1
+  )
+
+// Keep the places of so many blocks. The next time the function is written for good.
+let {pub} keep : bytes -> u32 -> u32 :=
+  | b count -> (
+    let _ := cells.store4 b tables.measuring 0;
+    keep_from b 0 count
+  )
+
+let keep_from : bytes -> u32 -> u32 -> u32 :=
+  | b n count -> match n with
+    | _ when n = count -> 0
+    | _ -> (
+      let _ := jumps.block_place b n |> cells.store4 b (measured + 4 * n);
+      keep_from b (n + 1) count
+    )
+
+let place : bytes -> u32 -> u32 :=
+  | b n -> cells.load4 b (measured + 4 * n)
+
+let {pub} start_block : bytes -> u32 -> u32 -> u32 :=
+  | b n to -> (
+    let _ := jumps.start_block b n to;
+    match is_measuring b with
+      | true  -> to
+      | false -> (
+        let _ := cells.store4 b gain (place b n - to);
+        let _ := land b n 0 to;
+        to
+      )
+  )
+
+// Give the waiting branches to this block their distance. The last one takes the row of
+// each that goes.
+let land : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n k to -> (
+    let count := cells.load4 b waiting_count;
+    match k with
+      | _ when k = count -> 0
+      | _ when cells.load4 b (waiting + 8 * k) = n -> (
+        let _ := encoder.land b (cells.load4 b (waiting + 8 * k + 4)) to;
+        let _ := cells.load4 b (waiting + 8 * count - 8)
+          |> cells.store4 b (waiting + 8 * k);
+        let _ := cells.load4 b (waiting + 8 * count - 4)
+          |> cells.store4 b (waiting + 8 * k + 4);
+        let _ := cells.store4 b waiting_count (count - 1);
+        land b n k to
+      )
+      | _                                          -> land b n (k + 1) to
+  )
+
+// A jump or a branch under a condition to a block.
+let {pub} to_block : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b w n to -> match gets_there b w n to with
+    | false -> jumps.to_block b w n to
+    | true  -> (
+      let next := match w = branches.jump with
+        | true  -> encoder.skip b to
+        | false -> encoder.skip_if b w to;
+      let count := cells.load4 b waiting_count;
+      let _     := cells.store4 b (waiting + 8 * count) n;
+      let _     := cells.store4 b (waiting + 8 * count + 4) next;
+      let _     := cells.store4 b waiting_count (count + 1);
+      next
+    )
+
+// Whether a short branch forward reaches the block. Between it and the block there is at
+// most what there was while measuring, when it took five or six bytes itself.
+let gets_there : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b w n to -> match jumps.block_place b n with
+    | 0 -> match is_measuring b with
+      | true  -> false
+      | false -> match cells.load4 b waiting_count < most_waiting with
+        | false -> false
+        | true  -> place b n - cells.load4 b gain - to < long_size w + 128
+    | _ -> false
+
+let long_size : u32 -> u32 :=
+  | w -> match w = branches.jump with
+    | true  -> 5
+    | false -> 6
+
+// While a function is measured no call waits for its target, since the call stands there
+// again soon.
+let {pub} to_function : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b w f to -> match is_measuring b with
+    | true  -> jumps.like_to_function b w f to
+    | false -> jumps.to_function b w f to
