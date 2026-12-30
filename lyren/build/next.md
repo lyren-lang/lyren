@@ -96,7 +96,8 @@ Pruning and limits ([cli/joined.lyr](../cli/joined.lyr), [cli/named.lyr](../cli/
   comment-only program lines (except malformed UTF-8 / [forbidden controls](../.x/spec/03-syntax.md#tokens-and-source-spans)
   reporting `N15`) and unused coverage decls are pruned ([tests/next/units](../../tests/next/units)).
   Multi-file `check` and native builds [process modules separately](../cli/separate.lyr)
-  above the byte limit, when the joined parse runs out of tokens or nodes, or
+  above the byte limit, when the joined parse runs out of tokens, nodes or
+  [closed module IDs](tests/dialects.lyr), or
   when the group checker exhausts its [4,096 declarations](tests/separate_declarations.lyr).
   Each file and its cut with imported interfaces must still fit, including
   the limit of 126 closed modules per cut. The splitter and linker have 301 slots for
