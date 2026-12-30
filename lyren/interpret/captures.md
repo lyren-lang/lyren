@@ -32,6 +32,12 @@ does the same, even inside another product or a consuming argument such as
 `box (x, y)`. The label in `x := y` names a field. A call in a component
 still follows its input, so `(arc.downgrade x, y)` lends `x` and moves `y`.
 
+A match takes its subject even if its result is only an operand.
+In `future ((match b with | box n -> n) + 1)`, the child owns `b`
+from construction. The [one-page replay](../../tests/compiler/coda/next/owned_cleanup_programs.txt)
+checks a child that never starts, one cancelled at a turn and one that
+resumes to take the box apart. A call with a `ref` input keeps its loan.
+
 In `(| () -> f 7)`, if `f` is a [partial application](calls.md) that owns
 an argument, the call takes that argument. The clause therefore takes `f`
 when it is made. In [INF.USE.032 and 035](../.x/tests/inference/usage/calls.lyr)
