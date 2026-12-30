@@ -44,13 +44,49 @@ let parallel_dot : bytes -> u32 :=
         let column := right b index (lit b 6);
         (multiply b y k, column, add b (multiply b y n) column)
       );
-    let h     := begin b k;
-    let r     := add b (h + 1) i;
-    let term  := product b start x n (less b r k) r;
-    let _     := finish b h (lit b 64) (add b (h + 2) term);
-    let value := collectives.tree b i (h + 2) 32 left_tile;
+    // Peel a partial final round out of a long contraction. Complete
+    // groups of 64 keep the smaller loop.
+    let depth := plan.b_dim b;
+    let tail  := match depth with
+      | _ when depth < 8192   -> 0
+      | _ when depth % 64 = 0 -> 0
+      | _                     -> depth % 512;
+    let total := match tail with
+      | 0 -> (
+        let h    := begin b k;
+        let r    := add b (h + 1) i;
+        let term := product b start x n (less b r k) r;
+        let _    := finish b h (lit b 64) (add b (h + 2) term);
+        h + 2
+      )
+      | _ -> (
+        let end := lit b (depth - tail);
+        let h   := begin b end;
+        let r   := add b (h + 1) i;
+        let sum := stripe b start x n r (h + 2) 512;
+        let _   := finish b h (lit b 512) sum;
+        stripe b start x n (add b end i) (h + 2) tail
+      );
+    let value := collectives.tree b i total 32 left_tile;
     write_if b 2 out (equal b i zero) value
   )
+
+// Emit up to eight rounds at compile time. Each complete round has a
+// term for every lane. Only the final partial round needs guarded loads.
+let stripe : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b start x n r acc remaining -> match remaining with
+    | _ when remaining < 64 -> (
+      let valid := less b r (lit b (plan.b_dim b));
+      add b acc (product b start x n valid r)
+    )
+    | _ -> (
+      let a   := read_at b 0 (add b start r);
+      let d   := read_at b 1 (add b (multiply b r n) x);
+      let sum := add b acc (multiply b a d);
+      match remaining with
+        | 64 -> sum
+        | _  -> stripe b start x n (add b r (lit b 64)) sum (remaining - 64)
+    )
 
 // A lane owns one output. Along a row the left operand is uniform,
 // along a column the right operand is. No intermediate tile escapes.

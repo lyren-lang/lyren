@@ -1,5 +1,5 @@
-// Compare a trusted KP square shader and DP dispatch for the same
-// integer product. Report timings only after checking every word.
+// Compare a trusted KP square or earlier DP dispatch against the same
+// integer product on a new DP dispatch. Check every word before reporting.
 #define main vulkan_main
 #include "../../../../lyren/std/shader/vulkan.c"
 #undef main
@@ -81,13 +81,18 @@ static int compare(struct gpu_session *s, struct product *plans,
 }
 
 int main(int argc, char **argv) {
+  int dispatch = argc == 7 && !strcmp(argv[1], "--dispatch");
+  if (dispatch) {
+    ++argv;
+    --argc;
+  }
   if (argc != 6) return 2;
   uint32_t m, k, n;
   if (sscanf(argv[1], "%u", &m) != 1 || sscanf(argv[2], "%u", &k) != 1 ||
       sscanf(argv[3], "%u", &n) != 1 || !m || !k || !n || m > max_count / k ||
       k > max_count / n || m > max_count / n) return 2;
   struct product plans[2];
-  if (read_product(plans, argv[4], 0, m, k, n) ||
+  if (read_product(plans, argv[4], dispatch, m, k, n) ||
       read_product(plans + 1, argv[5], 1, m, k, n)) return 2;
   struct gpu_session gpu = {0};
   int status = compare(&gpu, plans, m, k, n);

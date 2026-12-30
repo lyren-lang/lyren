@@ -246,6 +246,13 @@ so on. Guard both operands at the tail. Combine the 64 partials with
 the [integer tree](#row-schedules) and let lane zero store the result.
 Each group waits at six barriers regardless of k.
 
+When k ≥ 8,192 and k is not a multiple of 64, the loop processes
+512 terms at a time. Every lane reads eight pairs in bounds, spaced
+64 terms apart. Emit the remaining complete rounds directly, then
+guard both loads in the final partial round. Each lane keeps the
+same order of additions. Shorter or aligned products keep the compact
+loop with one term per lane and iteration.
+
 A vector uses the group row as the only free output index. Longer
 vectors would exceed the height limit and keep the square schedule.
 For a matrix the group row selects the left row and the group column
@@ -364,8 +371,36 @@ and comparison. For 1024 × 4 × 1024 the medians were 525 and 494 µs on
 one M2 Max via MoltenVK, and 47,563.5 and 3,430.5 µs on SwiftShader.
 For 512 × 512 × 512 the medians were 885 and 752 µs on the M2 Max
 (30 of 32 pairs faster), and 72,376 and 13,483 µs on SwiftShader
-(32 of 32). The last three cases compare the shared square with
-itself. No driver timing is required for correctness.
+(32 of 32). At 512 × 511 × 512 both requests use the shared square.
+No driver timing is required for correctness.
+
+To compare two dispatch schedules, set `previous` to the path of a
+`compile_spirv` built at `a428fa43ecd0`. Reuse the same input module and
+host tool as above. With `--dispatch`, the first time column measures
+the older dispatch including transfers and the queue wait.
+
+```bash
+while read -r m k n; do
+  { echo "DP matmul $m $k $n times"; cat "$D/ops.cw"; } > "$D/product.in"
+  "$previous" < "$D/product.in" > "$D/previous.bin"
+  "$D/compile_spirv" < "$D/product.in" > "$D/current.bin"
+  "$D/matrix" --dispatch "$m" "$k" "$n" "$D/previous.bin" "$D/current.bin"
+done <<'SHAPES'
+2 8193 3
+2 8257 1
+1 8703 3
+1 349525 3
+3 349525 1
+1 1048575 1
+2 524288 2
+SHAPES
+```
+
+At 1 × 349,525 × 3 the median fell from 2,320.5 to 884 µs on M2 Max
+and from 1,143 to 864.5 µs on SwiftShader. Reversing the order of
+shapes also favored the new loop. Forcing it at 2 × 524,288 × 2 cost
+about 3% on M2 Max in both runs. This aligned case keeps the original
+shader and serves as a control.
 
 ## Recognizing a loop
 
