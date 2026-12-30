@@ -90,6 +90,33 @@ operation needs synchronization across workgroups.
   256 allows every access to skip the guard. For example, 260 elements
   form 65 whole vectors but leave 63 lanes idle in the second group.
 
+### Partial vectors
+
+For r = n % 4, a vector starting below n has its first r words.
+It has all four if it starts below n − r. Share these tests across
+all inputs and the two runs of stores. With r = 0 only the second
+run is needed. Select index zero for each absent component before
+forming any pointer. Its value cannot affect a live component because
+every point operation acts independently on each component.
+
+For example, compare the byte counts of the trusted records from
+two builds using the [row replay setup](#wide-integer-scans).
+
+```bash
+for n in 1048572 1048575 1048576; do
+  { echo "DP vector $n 1 1 times"; cat "$D/ops.cw"; } |
+    "$D/compile_spirv" > "$D/$n.product"
+  wc -c < "$D/$n.product"
+done
+```
+
+At 1,048,575 elements the two-input product went from 2,552 to
+1,916 bytes and from twelve unsigned comparisons to two. In 32
+alternating pairs on one M2 Max via MoltenVK, the median submission
+and wait with resident buffers fell from 301.5 to 288.5 µs. Including
+host copies gave 1,330.5 and 1,325.5 µs. On SwiftShader the resident
+median rose from 815.5 to 822 µs.
+
 ### Short rows
 
 For a `DP` sum or scan with at most 16 words per row and at least 64

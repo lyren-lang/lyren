@@ -1,6 +1,6 @@
 // Group four scalar elements in each invocation. Scalar loads support
 // the existing stride-four ABI and mask the tail before pointer creation.
-let env.core.bool.(bool, true, false)
+let env.core.bool.(true, false)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.graph.cells
@@ -13,12 +13,12 @@ let env.package.spirv.plan
 
 let env.package.spirv.grid
 
-let env.package.spirv.kernel.(index, uint)
+let env.package.spirv.kernel.(index, uint, zero)
 
-let env.package.spirv.integers.(binary, cast, lit, left, add, less)
+let env.package.spirv.integers.(binary, cast, lit, left, add, less, select)
 
 let env.package.spirv.workgroup.(
-  words, pack, padded, write_if, width, read_at, store_at,
+  words, pack, guard, merge, width, read_at, store_at,
 )
 
 let env.package.spirv.offload
@@ -60,18 +60,32 @@ let bad : u32 -> u32 :=
 
 let {pub} generate : bytes -> u32 -> u32 -> u32 :=
   | b f op -> (
-    let start  := left b index (lit b 2);
-    let limit  := lit b (plan.a b);
+    let start := left b index (lit b 2);
+    let limit := lit b (plan.a b);
+    // A partial vector has exactly n % 4 live components.
+    // Share the two predicates across loads and stores. ID zero
+    // means every lane of every workgroup owns a complete vector.
+    let active := match plan.a b % (4 * width) with
+      | 0 -> 0
+      | _ -> less b start limit;
+    let full := match plan.a b % 4 with
+      | 0    -> active
+      | rest -> less b start (lit b (plan.a b - rest));
+    let rest    := plan.a b % 4;
+    let indices := (
+      safe b start active full 0, safe b start active full 1,
+      safe b start active full 2, safe b start active full 3
+    );
     let n      := grid.buffers b - 1;
     let result := match op with
       | 7 -> (
         let second := offset b start 1;
         let ids    := pack b start second (offset b start 2) (offset b start 3);
-        offload.term b words ids (read_four b 0 start limit)
+        offload.term b words ids (read_four b 0 indices)
       )
       | _ -> (
         let _    := point.reset b;
-        let _    := inputs b n start limit 0;
+        let _    := inputs b n indices 0;
         let at   := code.inputs b f |> code.after_list b;
         let stop := code.ending b at;
         let _    := match code.operation b stop with
@@ -83,7 +97,10 @@ let {pub} generate : bytes -> u32 -> u32 -> u32 :=
           | true  -> cast b words value
           | false -> value
       );
-    stores b n result start limit 0
+    let _ := match rest with
+      | 0 -> 0
+      | _ -> write_part b n result start active 0 rest;
+    write_part b n result start full rest 4
   )
 
 let offset : bytes -> u32 -> u32 -> u32 :=
@@ -91,42 +108,50 @@ let offset : bytes -> u32 -> u32 -> u32 :=
     | 0 -> start
     | _ -> add b start (lit b k)
 
-let inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b n start limit k -> match k with
+let inputs : bytes -> u32 -> (u32, u32, u32, u32) -> u32 -> u32 :=
+  | b n indices k -> match k with
     | _ when k = n -> 0
     | _ -> (
-      let v := read_four b k start limit;
+      let v := read_four b k indices;
       let _ := point.bind b k (point.convert b (point.kind b) v);
-      inputs b n start limit (k + 1)
+      inputs b n indices (k + 1)
     )
 
-let read_four : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b k start limit -> (
-    let a := one b k start limit;
-    let x := one b k (offset b start 1) limit;
-    let y := one b k (offset b start 2) limit;
-    let z := one b k (offset b start 3) limit;
-    pack b a x y z
+let read_four : bytes -> u32 -> (u32, u32, u32, u32) -> u32 :=
+  | b k indices -> (
+    let (a, x, y, z) := indices;
+    pack b (read_at b k a) (read_at b k x) (read_at b k y) (read_at b k z)
   )
 
-let one : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b k i limit -> match complete b with
-    | true  -> read_at b k i
-    | false -> padded b k i (less b i limit)
+// Each component of the point expression uses only that component
+// of each source. An inactive component can read element zero because
+// the result cannot enter another component or reach a store.
+let safe : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b start active full j -> (
+    let i     := offset b start j;
+    let valid := match j < plan.a b % 4 with
+      | true  -> active
+      | false -> full;
+    match valid with
+      | 0 -> i
+      | _ -> select b valid i zero
+  )
 
-// Both vector and offloaded maps launch 64 lanes per group. Even a
-// whole four-word vector can have inactive neighbors in the last group.
-let complete : bytes -> bool :=
-  | b -> plan.a b % (4 * width) = 0
+let write_part : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b k value start valid from end -> match valid with
+    | 0 -> stores b k value start from end
+    | _ -> (
+      let label := guard b valid;
+      let _     := stores b k value start from end;
+      merge b label
+    )
 
 let stores : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b k value start limit j -> match j with
-    | 4 -> 0
-    | _ -> (
+  | b k value start j end -> match j = end with
+    | true  -> 0
+    | false -> (
       let i := offset b start j;
       let x := binary b 81 uint value j;
-      let _ := match complete b with
-        | true  -> store_at b k i x
-        | false -> write_if b k i (less b i limit) x;
-      stores b k value start limit (j + 1)
+      let _ := store_at b k i x;
+      stores b k value start (j + 1) end
     )
