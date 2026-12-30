@@ -8,15 +8,18 @@ async function runModule({
   const module = await hostModule(wasm, signal)
   const output = transcript()
   const requests = promiseHost(imports, { wait, signal, readFile, now })
-  let pending
+  // Each ticket has one wait. Save its operands until poll returns.
+  let seconds, nanos
+  function saveWait(s, ns) {
+    seconds = s >>> 0
+    nanos = ns
+  }
   const instance = await WebAssembly.instantiate(module, {
     env: {
-      wait(s, ns) { pending = () => requests.suspend(s >>> 0, ns) },
+      wait: saveWait,
       control(op, a, b) {
         if (op !== 1) return requests.control(op, a, b)
-        // Capturing a and b in a closure can allocate a context on every
-        // control call, including each byte. Bind them only on suspension.
-        pending = requests.suspend.bind(requests, a >>> 0, b)
+        saveWait(a, b)
         return renew
       },
       write: output.write,
@@ -32,7 +35,7 @@ async function runModule({
     }
     let ticket = output.poll(poll, 0)
     while (ticket > 0) {
-      await suspend(pending())
+      await suspend(requests.suspend(seconds, nanos))
       signal?.throwIfAborted()
       ticket = output.poll(poll, ticket)
     }

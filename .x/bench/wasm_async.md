@@ -164,6 +164,30 @@ after at Worker limits 0, 1 and 16. With a caller signal both versions
 registered 10,000. The parent JS grew by 278 bytes and the other two
 drivers by 31 bytes each. Wasm, declarations and child JS matched.
 
+### Saving a wait in the poll driver
+
+A poll ticket suspends once. Saving the two operands until the Wasm call
+returns removes one bound function per suspension in the control path.
+The [clock test](../../tests/compiler/wasm/poll/clock.mjs) covers unsigned
+seconds and a second wait through both the timer and control imports.
+
+Compare `heartbeat.lyr` with `prior` at `9d46f76f42` using `--hosts` and
+just the old poll prefix. The generated JS shrank by 67 bytes. Wasm,
+declarations and Promise counts matched. Three paired runs showed no
+consistent change in elapsed time for either kind of reply.
+
+For cumulative V8 heap allocation, use the [GC trace](#binary-transfers)
+in a fresh Node 24 process per build. Run the heartbeat three times to
+warm up. Between forced collections run it ten more times, each with
+10,000 calls. Use `next_frame(n) { return Number(n < 9999) }` or its
+`async` equivalent, checking the count and `value 9999\n` each time.
+Medians of three traces per build in bytes follow.
+
+| Reply | Bound function | Saved operands |
+| --- | ---: | ---: |
+| Number | 193,711,336 | 185,710,640 |
+| Ready Promise | 233,841,968 | 225,843,872 |
+
 ### CPU profile of the ready loop
 
 Build `heartbeat.lyr` with `--wasm-poll --js` into a temp `.work` dir with `{"type":"module"}` and run 3 iterations of 10,000 `next_frame` calls (`assert.equal` on `'value 9999\n'` and `calls === 10000`) under `node --cpu-prof --cpu-prof-interval=200 --cpu-prof-name=loop.cpuprofile`. At `f83b340044` (old [B0 emitter](../../lyren/compiler/backends/wasm/README.md#translation-and-checks) with indirect-call dispatch), 12,251 of 12,677 leaf samples (96.6%) ended in Wasm: 4,692 (38.3%) in function 8 (poll dispatcher) and 2,110 (17.2%) in function 2 (operand push). [poll.lyr](../../lyren/cli/poll.lyr) now routes this loop through Coda, removing that dispatcher.

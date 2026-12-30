@@ -5,6 +5,33 @@ import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 
 export function testClock({ build, bytes, file, lyr, readTasks }) {
+  test('poll preserves unsigned seconds and replaces both words on resume', async () => {
+    for (const named of [false, true]) {
+      const name = named ? 'wideControl' : 'wideTimer'
+      writeFileSync(file(name + '.lyr'), `let env.core.(num.(u32), task.(async, future))
+
+let main :=
+  | () -> (future (
+    pass_time 4294967295 17;
+    let n := ${named ? 'step 42' : 'u32 42'};
+    pass_time 0 23;
+    n
+  )).await
+
+let pass_time : u32 -> u32 -> () / async
+${named ? '\nlet step : u32 -> u32 / async, io\n' : ''}`)
+      build(file(name + '.lyr'), name, '--js')
+      const { run } = await import(pathToFileURL(file(name + '.js')))
+      const events = []
+      const imports = { async step(n) { events.push(n); return n } }
+      const wait = (s, ns) => { events.push([s, ns]) }
+      assert.equal(await run({ wasm: bytes(name), imports, wait }), 'value 42\n')
+      assert.deepEqual(events, named
+        ? [[0xffffffff, 17], 42, [0, 23]]
+        : [[0xffffffff, 17], [0, 23]])
+    }
+  })
+
   test('a timer tie follows input order even when the first child yields', async () => {
     await checkTies('tie', 'ties.lyr', 'value (1, 1, 2, (1, 1))\n',
       [[0, 3000000], [0, 3000000], [0, 1000000], [0, 3000000]])
