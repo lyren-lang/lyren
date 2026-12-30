@@ -145,7 +145,10 @@ in its second suite, for which [vectors.lyr](vectors.lyr) sets `only_vectors`:
 - 40 modules of grow.lyr of the kind `lanes`, where vectors, floats and words live side by
   side, also over calls, edges and in slots,
 - the lines of [vectors.txt](vectors.txt) here, in the form of programs.txt. They call the
-  module [packed_lanes](../graph/modules/packed_lanes.coda).
+  modules [packed_lanes](../graph/modules/packed_lanes.coda) and
+  [vectors_behind](../graph/modules/vectors_behind.coda). The second one has a literal in each
+  place where an operation on vectors can read one, also on both sides, and `most` has more
+  of them than x86-64 keeps [behind a function](../../../../coda/arch/x64/README.md#large-literals).
 
 Every target runs [features.txt](../graph/runs.md), whose functions
 [need AVX2](../../../../coda/graph/features.md) behind a test. `asks` says whether the
@@ -158,8 +161,9 @@ take, and [features.lyr](features.lyr) gives them more to do:
 - 60 modules of grow.lyr of the kind `pairs` go through it, and 20 of each of the kinds `lanes`
   and `real`, before and after all passes.
 - The lines of [features.txt](features.txt) here, in the form of programs.txt, call the modules
-  [twos](../graph/modules/twos.coda), [literal_counts](../graph/modules/literal_counts.coda)
-  and [packed_lanes](../graph/modules/packed_lanes.coda) this way. In `literal_counts` each
+  [twos](../graph/modules/twos.coda), [literal_counts](../graph/modules/literal_counts.coda),
+  [packed_lanes](../graph/modules/packed_lanes.coda) and
+  [vectors_behind](../graph/modules/vectors_behind.coda) this way. In `literal_counts` each
   shift has a literal for its count, so the two halves of a pair have one each, which stand
   between the shifts.
 - `TARGET.features.wrong.txt` has [mistakes](#mistakes) in what only such a function has. A

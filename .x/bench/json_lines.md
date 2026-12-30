@@ -176,3 +176,40 @@ Less than 3 percent says nothing here. `samples` took 3 percent less time with t
 number of instructions, only because its code stands elsewhere. For `json_lines` the
 instructions are those for its first 20,000 lines. The executables grow by 160 to 960
 bytes.
+
+## Test vectors behind the function · 30 December 2026
+
+The loop above still made its four test vectors again on every turn, with three
+instructions each. Now they stand
+[behind the function](../../coda/arch/x64/README.md#large-literals), and each comparison
+reads its own from there. A turn takes 27 instructions instead of 37.
+
+Both compilers are `903b4501c`, the second one with that change. The machine and the way
+to measure are those of the last section, so these times come on top of the ones there:
+
+| Strings | Instructions | Median before (ms) | After (ms) | Time |
+| --- | ---: | ---: | ---: | ---: |
+| 4 bytes | −1.4 % | 33.0 | 33.8 | +2.4 % |
+| 16 bytes | −2.4 % | 37.4 | 36.8 | −1.4 % |
+| 64 bytes | −3.9 % | 19.9 | 19.5 | −1.8 % |
+| 256 bytes | −9.5 % | 10.8 | 9.9 | −8.8 % |
+| 1,000 bytes | −13.0 % | 14.7 | 13.2 | −10.3 % |
+| 0 to 15 bytes, drawn | −1.4 % | 38.6 | 38.5 | −0.4 % |
+| 0 to 63 bytes, drawn | −2.6 % | 61.1 | 59.6 | −2.5 % |
+| 0 to 255 bytes, drawn | −4.7 % | 37.7 | 36.2 | −3.9 % |
+
+| Program | Instructions | Median before (ms) | After (ms) | Time |
+| --- | ---: | ---: | ---: | ---: |
+| `json_lines` | −1.7 % | 134.2 | 130.8 | −2.5 % |
+| `documents` | −0.7 % | 185.2 | 186.4 | +0.6 % |
+| [`rows`](std/README.md) | −0.2 % | 147.2 | 147.2 | 0.0 % |
+| `reads` | −39.2 % | 395.0 | 394.6 | −0.1 % |
+
+Less than 3 percent says nothing here either. A second run of the strings of 4 bytes had
+−2.7 percent, and 80 pairs of `json_lines` had −2.0 percent. Executables grow by up to 32
+bytes.
+
+The strings and `documents` were built with `--memory 512`, which leads through the
+generator. Without it `lyr build` now takes the direct way to Coda for them. The loop over
+a string compares no address with the end of the memory there, so `seek_x64` leaves it
+alone, and 1,000 bytes take several times as long.

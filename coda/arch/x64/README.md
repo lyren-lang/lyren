@@ -63,7 +63,7 @@ With `lyr --ai`: `{"plain":"lift unsupported record 1273"}`. Unlike `lower` (whi
 | `r11`, `xmm14`, `xmm15` | Per-operation scratch |
 | `r14`, `r15` | Remaining `room` and `units` (`r15` is an extra callee-saved register when units are unused, as in `lyr build`) |
 
-Operands may live in slots or immediates (word literals need no register; float literals sit [behind functions](#large-literals)). Destructive ops move operand 1 into the destination if needed. Variable shifts require `cl`; division and `mul_high_u` require `rax`/`rdx` ([spot selection](../../machine/README.md#how-a-spot-is-chosen) allocates `rax`/`rdx` last in functions using them).
+Operands may live in slots or immediates (word literals need no register; float and vector literals sit [behind functions](#large-literals)). Destructive ops move operand 1 into the destination if needed. Variable shifts require `cl`; division and `mul_high_u` require `rax`/`rdx` ([spot selection](../../machine/README.md#how-a-spot-is-chosen) allocates `rax`/`rdx` last in functions using them).
 
 - **Fixed-reg tracking & products:** [products.lyr](products.lyr) tracks liveness in `rax`/`rcx`/`rdx` across blocks to avoid dead saves, fuses adjacent 64-bit `mul`/`mul_high_u` on equal operands into one `mul`, and restores a wrapping `i32` sum in `rax`/`rdx` via 32-bit `lea` if both inputs survive in other registers ([across_product](../../../tests/compiler/coda/graph/modules/bounded.coda)).
 - **Division, zero-extension & flags:** [quotients.lyr](quotients.lyr) turns literal word division into 64-bit magic multiplication + remainder. `i32` values are zero-extended in registers and slots: [zeros.lyr](zeros.lyr) elides `extend_u`, `shr_u ≥ 32` elides `wrap`, a constant mask with a zero upper half also elides `wrap` when the result stays in the same register, and 8/16/32-bit `and` masks become zero-extending moves. [forms.lyr](forms.lyr) omits `test` before zero checks/switches/divisions after `add`/`sub`/`and`/`or`/`xor`/`inc`/`dec` (shifts by 0, `mul`, `lea`, `movzx` do not set `ZF`).
@@ -96,6 +96,25 @@ An integer word used only via `from_bits`/`bits` [lives in a float register](../
 ### Large literals
 
 PC-relative loads read float and non-immediate 64-bit word literals from a deduplicated pool [behind the function](behind.lyr) (up to 64 entries; excess fall back to `r11`; zero uses register zeroing). This works at any address including linked binaries and previously saved 2 instructions / 15 bytes per float literal. `feq` literals load into a register first because `cmpsd`/`cmpss` appends an immediate byte after the displacement.
+
+Vector literals stand there too, in front of the numbers and at multiples of 16, as an
+SSE2 instruction demands of an operand in memory. [Wire v2](../../graph/wire.md) repeats a
+literal in front of each use, also in a loop. To make one in a register took `mov`, `movd`
+and `pshufd` on every turn. Now `pcmpeqb xmm0, [rip + x]` reads it where it is needed:
+
+- An operand of a vector operation gets no spot if it is such a literal (`reads_vectors` in
+  [forms.lyr](forms.lyr)). This holds for the first 128 in a function. Any more get a
+  register.
+- A literal that also goes to an edge, a call or the memory has a register, and one `movups`
+  fills it ([literals.lyr](literals.lyr)). These can take rows until there are 128, so each
+  operand without a register finds one of the 256. Later ones are made from two words.
+- Zeros and ones come into a register with one `xorps` or `pcmpeqd` and take no row for it.
+- `cmpps` and `cmppd` load the literal first, since they end in a byte like `cmpss`.
+- A function with [AVX2](#avx2) keeps the register, where one operand can fill both halves of
+  a `ymm`.
+
+The literals stay in the loop instead of moving to registers in front of it. A short string
+leaves after one turn and would pay for all of them.
 
 ### AVX2
 
@@ -249,7 +268,7 @@ Variant lists: [x64_linux.files](../../targets/x64_linux.files), [x64_windows.fi
 | [encoder.lyr](encoder.lyr), [branches.lyr](branches.lyr), [lower.lyr](lower.lyr) | Instruction/branch encoding, function/block/edge lowering |
 | [forms.lyr](forms.lyr), [compute.lyr](compute.lyr), [quotients.lyr](quotients.lyr), [products.lyr](products.lyr), [zeros.lyr](zeros.lyr) | Power-of-two rewrites, ALU/cmp, magic division, `rax`/`rcx`/`rdx` + `mul` fusion, `extend_u` elision |
 | [distances.lyr](distances.lyr), [scales.lyr](scales.lyr), [covers.lyr](covers.lyr), [fused.lyr](fused.lyr) | [Addressing distances](#distances), [scaled sums](#scaled-sums)/rotations, [access-covered checks](#checks-that-an-access-makes), load fusion |
-| [behind.lyr](behind.lyr), [early.lyr](early.lyr) | [Large literals](#large-literals)/NaN repairs behind functions; loop float literal hoisting (`flt`/`fle`) |
+| [behind.lyr](behind.lyr), [literals.lyr](literals.lyr), [early.lyr](early.lyr) | [Large literals](#large-literals)/NaN repairs behind functions; vector literals; loop float literal hoisting (`flt`/`fle`) |
 | [cpu.lyr](cpu.lyr), [joins.lyr](joins.lyr), [vex.lyr](vex.lyr), [wides.lyr](wides.lyr), [packed.lyr](packed.lyr), [floats.lyr](floats.lyr), [vectors.lyr](vectors.lyr), [shuffles.lyr](shuffles.lyr) | [AVX2](#avx2) detection, `ymm` pairing, VEX, SSE2/float/vector/shuffle lowering |
 | [references.lyr](references.lyr), [atomics.lyr](atomics.lyr), [actions.lyr](actions.lyr), [ranges.lyr](ranges.lyr) | Indirect calls, [atomics](#atomic-forms), memory/I/O/check/charge actions, `copy`/`fill` |
 | [debts.lyr](debts.lyr), [rooms.lyr](rooms.lyr), [streaks.lyr](streaks.lyr), [bursts.lyr](bursts.lyr), [streams.lyr](streams.lyr) | Deferred units/room, byte streaks, I/O buffers and `send`/`stop` |

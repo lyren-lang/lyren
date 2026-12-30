@@ -1,5 +1,5 @@
-// What stands behind the code of a function: repairs of floats that are no number, and
-// numbers of 64 bits.
+// What stands behind the code of a function: repairs of floats that are no number,
+// vectors and numbers of 64 bits.
 //
 // A result that is a NaN is rare. The branch to its repair does not go otherwise, so the
 // usual way has nothing to jump over.
@@ -8,6 +8,10 @@
 // its own place. So such a literal takes no register for words and one instruction less.
 // Each number stands there once, however many instructions read it. Until its place is
 // known, the last four bytes of each such instruction hold where the one before it waits.
+//
+// A vector stands there in the same way. In the old form an operation reads only from a
+// multiple of sixteen, so vectors come first and at such places. Each function starts
+// at a multiple of 32 in every kind of file.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -39,8 +43,20 @@ let repair : u32 -> u32 :=
 
 let most_repairs := 1024
 
+// How many vectors there are, and 24 bytes for each: its sixteen bytes, and the last
+// instruction that waits for the place.
+let vector_count := repair most_repairs
+
+let vector_row : u32 -> u32 :=
+  | k -> vector_count + 16 + 24 * k
+
+// Each operand without a register can bring another vector. The rest is for vectors
+// that have one and could be made in it, see literals.lyr.
+let most_vectors := 2 * tables.most_vectors_read
+
 let {pub} begin : bytes -> u32 :=
   | b -> (
+    let _ := cells.store4 b vector_count 0;
     let _ := cells.store4 b number_count 0;
     cells.store4 b repair_count 0
   )
@@ -103,9 +119,42 @@ let is_row : bytes -> u32 -> u32 -> u32 -> bool :=
     | true  -> cells.load4 b (row k + 4) = high
     | false -> false
 
-// Write the repairs behind the function, and then the numbers, at multiples of eight.
+// The same for the sixteen bytes at this place of the module. There is always room for
+// one that an operation reads from here.
+let {pub} vector : bytes -> u32 -> found :=
+  | b from -> find_vector b from (cells.load4 b vector_count) most_vectors 0
+
+// And for one that only comes into a register from here.
+let {pub} spare_vector : bytes -> u32 -> found :=
+  | b from ->
+    find_vector b from (cells.load4 b vector_count) tables.most_vectors_read 0
+
+let find_vector : bytes -> u32 -> u32 -> u32 -> u32 -> found :=
+  | b from count most k -> match k with
+    | _ when k = count -> match count < most with
+      | false -> nowhere
+      | true  -> (
+        let _ := cells.copy b from (from + 16) (vector_row k);
+        let _ := cells.store4 b (vector_row k + 16) 0;
+        let _ := cells.store4 b vector_count (count + 1);
+        there (encoder.near (vector_row k + 16))
+      )
+    | _ when is_vector b from (vector_row k) 16 ->
+      there (encoder.near (vector_row k + 16))
+    | _                                         -> find_vector b from count most (k + 1)
+
+let is_vector : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b from other left -> match left with
+    | 0 -> true
+    | _ -> match cells.load4 b from = cells.load4 b other with
+      | true  -> is_vector b (from + 4) (other + 4) (left - 4)
+      | false -> false
+
+// Write the repairs behind the function, then the vectors at multiples of sixteen, and
+// then the numbers at multiples of eight.
 let {pub} close : bytes -> u32 -> u32 :=
-  | b to -> repairs b (cells.load4 b repair_count) 0 to |> numbers b
+  | b to ->
+    repairs b (cells.load4 b repair_count) 0 to |> vectors b |> numbers b
 
 let repairs : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b count k to -> match k with
@@ -122,12 +171,12 @@ let repairs : bytes -> u32 -> u32 -> u32 -> u32 :=
 let numbers : bytes -> u32 -> u32 :=
   | b to -> match cells.load4 b number_count with
     | 0     -> to
-    | count -> apart b to |> each b count 0
+    | count -> apart b 8 to |> each b count 0
 
-let apart : bytes -> u32 -> u32 :=
-  | b to -> match to % 8 with
+let apart : bytes -> u32 -> u32 -> u32 :=
+  | b size to -> match to % size with
     | 0 -> to
-    | _ -> encoder.byte b 204 to |> apart b
+    | _ -> encoder.byte b 204 to |> apart b size
 
 let each : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b count k to -> match k with
@@ -137,6 +186,20 @@ let each : bytes -> u32 -> u32 -> u32 -> u32 :=
       encoder.word b (cells.load4 b (row k)) to
         |> encoder.word b (cells.load4 b (row k + 4))
         |> each b count (k + 1)
+    )
+
+let vectors : bytes -> u32 -> u32 :=
+  | b to -> match cells.load4 b vector_count with
+    | 0     -> to
+    | count -> apart b 16 to |> each_vector b count 0
+
+let each_vector : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b count k to -> match k with
+    | _ when k = count -> to
+    | _ -> (
+      let _ := cells.load4 b (vector_row k + 16) |> aim b to;
+      let _ := cells.copy b (vector_row k) (vector_row k + 16) to;
+      each_vector b count (k + 1) (to + 16)
     )
 
 // The distance counts from the end of the instruction.

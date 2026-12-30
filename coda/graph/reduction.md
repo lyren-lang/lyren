@@ -140,7 +140,7 @@ last:       → ^1(i + lowest_bit(some))
 
 - `some` has one exact bit per byte. `< n` flips bit 7 of both sides and compares signed (`pcmpgtb`), and `vbits.i8` is `pmovmskb`: one SSE2 instruction each. Other processors take several for `vbits.i8`, so their lists keep `seek` until measured.
 - `lowest_bit` needs no new instruction: `(some & -some) * 0x09af` has a different number in bits 12 to 15 for each of the 16 places, which picks half a byte of an `i64` literal.
-- The three tests of a JSON string take 37 instructions per 16 bytes, against 35 per 8. Twelve of them make the test vectors again each turn, since the x64 lowerer gives such literals no register. See the [times](../../.x/bench/json_lines.md#sixteen-bytes-at-a-time--30-december-2026).
+- The three tests of a JSON string take 27 instructions per 16 bytes, against 35 per 8. The test vectors stand [behind the function](../arch/x64/README.md#large-literals), so no turn makes them again. See the [times](../../.x/bench/json_lines.md#sixteen-bytes-at-a-time--30-december-2026).
 - Each loop adds about 300 cells. A tiny module can exceed the growth limit of a pass, answers `too large` and keeps the loop as it is.
 
 ## Request size
