@@ -150,18 +150,18 @@ Predict which maps fix this primitive element, then inspect `project` and the
 six rows of `compose`. Change it to `1 0 0 0 0 0` for the opposite extreme.
 On invalid input or arithmetic overflow the explorer prints a single error.
 
-The [dependent checker](../../compiler/dependent/README.md) checks ordinary
-source with `lyr check --dependent reflection.lyr` and the same command on
-`rotations.lyr`. With its packaged native `dependent/executable.lyr` filter
-built as `dependent`, check the actual generated files from the session above:
+Each generated unit opens with imports of the names it uses, so the
+[dependent checker](../../compiler/dependent/README.md) accepts the files from
+the session above as they are. Each command prints nothing and exits with
+status 0.
 
 ```text
-printf D >accepted
-printf D | cat - reflection.lyr | dependent >reflection.verdict
-cmp reflection.verdict accepted
-printf D | cat - rotations.lyr | dependent >rotations.verdict
-cmp rotations.verdict accepted
+lyr check --dependent reflection.lyr
+lyr check --dependent rotations.lyr
 ```
+
+The [standalone checker](../../compiler/dependent/README.md#build-the-standalone-checker)
+reads the same unit on stdin, as in `dependent <rotations.lyr`.
 
 To challenge the proof, edit the copy in `rotations.lyr`. In `coset_row1`,
 replace the final two alternatives `c1 c0` with `c1 c1`. This claims that

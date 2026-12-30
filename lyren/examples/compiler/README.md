@@ -97,9 +97,11 @@ For example, `1: true || x` fails at the operator because `x` is numeric.
 
 ## Check the semantic proof
 
-Use the standalone [dependent checker](../../compiler/dependent/README.md)
-built as `//compiler:dependent` on PATH. From the repository root, check the
-proof alone, then append a claim that folding may swap two known operands.
+Build the standalone [dependent checker](../../compiler/dependent/README.md)
+and put it on PATH as `dependent`, as in
+[its build steps](../../compiler/dependent/README.md#build-the-standalone-checker).
+From the repository root, check the proof alone, then append a claim that
+folding may swap two known operands.
 
 ```text
 src=lyren/examples/compiler

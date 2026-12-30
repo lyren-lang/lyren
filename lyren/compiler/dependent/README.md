@@ -14,9 +14,31 @@ lyr build //compiler:dependent
 
 The first three commands check the files without running them. On success
 they print nothing and exit with status 0. The fourth tests overload selection
-and the choice of grammar. The last builds the standalone checker, which reads
-source bytes on stdin. The CLI and LSP share its parser and checker. Start with
-the [examples](../examples/README.md).
+and the choice of grammar. The last builds the
+[standalone checker](#build-the-standalone-checker), which reads source bytes
+on stdin. The CLI and LSP share its parser and checker. Start with the
+[examples](../examples/README.md).
+
+## Build the standalone checker
+
+`lyr build //compiler:dependent` writes B0, not an executable. On Apple silicon,
+lower and link it with the
+[Mac workspace tools](../../build/native_darwin.md#build-a-mac-program)
+on PATH, then add its directory to PATH. Run this from the repository root.
+
+```text
+sdk=$(xcrun --sdk macosx --show-sdk-path)
+mkdir -p .work/bin
+lyr build //compiler:dependent
+darwin_arm64 <.work/dev/compiler/dependent.b0 >.work/bin/dependent.o
+/usr/bin/ld -arch arm64 -platform_version macos 13.0 13.0 \
+  -syslibroot "$sdk" -lSystem -o .work/bin/dependent .work/bin/dependent.o
+export PATH="$PWD/.work/bin:$PATH"
+```
+
+`dependent` reads one unit on stdin. On success it prints nothing and exits
+with status 0. A rejection prints its code and byte offset, such as `E38@6496`,
+and exits with status 1.
 
 ## Checker source order
 
