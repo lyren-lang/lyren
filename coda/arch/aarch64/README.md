@@ -263,7 +263,7 @@ again: ldaxr w0, [x15]
 
 The private Coda convention passes the first 15 words in `x0`–`x14` and first 21 floats/vectors in `v0`–`v7`, `v16`–`v28`; overflow goes in a shared area above the [entry frame](frame.lyr) via `x29` (zero extra stack depth for tail calls; omitted if unused). Tail calls tear down the frame and jump.
 
-[Frames](frame.lyr) hold return address, callee-saved registers, and spill slots (16-byte aligned; omitted for register-only leaf functions; `x30`-only frames may defer to a lone call in a trapping block).
+[Frames](frame.lyr) hold return address, callee-saved registers, and spill slots (16-byte aligned; omitted for register-only leaf functions; `x30`-only frames may defer to a lone call in a trapping block; a self-calling function opens its frame only in the blocks that [need it](../../machine/framing.lyr)).
 
 Exported [entries](entry.lyr) have signature `uint32_t name(const uint64_t *inputs, uint64_t *results)`:
 

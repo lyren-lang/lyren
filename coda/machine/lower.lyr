@@ -74,6 +74,8 @@ let env.package.machine.actions
 
 let env.package.machine.heads
 
+let env.package.machine.framing
+
 let env.package.system.threads
 
 // Nothing has to be decided before the first function, and all ways out are those
@@ -123,12 +125,16 @@ let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
 
 let write_at : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b at room count reached to -> (
-    let _    := charges.plan b reached;
-    let list := code.inputs b at;
+    let _     := charges.plan b reached;
+    let list  := code.inputs b at;
+    let later := framing.plan b at reached room;
+    let first := match later with
+      | true  -> 0
+      | false -> room;
     jumps.start_function b (cells.load b at) count to
-      |> frame.enter b room
+      |> frame.enter b first
       |> arrive b 0 (cells.load b list)
-      |> blocks b room reached 0 0
+      |> blocks b room later reached 0 0
   )
 
 // Take values that a call or a return passes. Those without a register come
@@ -208,8 +214,8 @@ let pass_one : bytes -> u32 -> u32 -> u32 -> u32 :=
 // A latch written early leaves one hole in the original order. Skip
 // it when choosing the next *physical* block, including at the end.
 // Both passes of a target with short branches visit the same order.
-let blocks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b room reached k skip to -> match k with
+let blocks : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b room later reached k skip to -> match k with
     | _ when k = reached -> to
     | _ -> (
       let n := flow.nth b reached k;
@@ -224,26 +230,37 @@ let blocks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | _ -> 0;
       match early with
         | 0 ->
-          block b room n follower to |> blocks b room reached next hole
+          block b room later n follower to |> blocks b room later reached next hole
         | _ ->
-          block b room n early to
-            |> block b room early follower
-            |> blocks b room reached next (reached - flow.order b early)
+          block b room later n early to
+            |> block b room later early follower
+            |> blocks b room later reached next (reached - flow.order b early)
     )
 
 let no_block := 65535
 
-let block : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b room n follower to -> (
+let block : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> u32 :=
+  | b room later n follower to -> (
     let list := flow.start b n;
     let v    := flow.first_value b n + cells.load b list;
     let last := flow.ending b n;
-    let _    := charges.start_block b n;
+    let (opens, own) := frame_of b room later n;
+    let _ := charges.start_block b n;
     jumps.start_block b n to
+      |> frame.enter b opens
       |> body b n (code.after_list b list) last v 0
       |> charges.finish_block b last
-      |> ending b room n last follower
+      |> ending b own n last follower
   )
+
+// What frame a block opens and what frame it leaves, see framing.lyr.
+let frame_of : bytes -> u32 -> bool -> u32 -> (u32, u32) :=
+  | b room later n -> match later with
+    | false -> (0, room)
+    | true  -> match framing.mark_of b n with
+      | 1 -> (0, 0)
+      | 2 -> (room, room)
+      | _ -> (0,    room)
 
 let body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b n at stop v i to -> (

@@ -182,6 +182,7 @@ bitwise use and an immediate add. `minus` folds a shift by 33. The
 - `words_refused` ([lower.lyr](../../../../coda/arch/aarch64/lower.lyr)) & `carried_upper` ([bits_words.coda](../graph/modules/bits_words.coda)): verify [float-bit search](../../../../coda/machine/README.md#words-that-are-bits-of-floats) (`pick -1` -> `11` in [calls.coda](../graph/modules/calls.coda); single float input `upper`).
 - [reloads.coda](../graph/modules/reloads.coda): [steps.lyr](../../../../coda/arch/aarch64/steps.lyr) skips redundant store-reload (`chain` `x16`, `rotate` 12 words/`x17`; `reload_after_other_code`, `reload_of_another_slot`).
 - [trap_calls.coda](../graph/modules/trap_calls.coda): [late frames](../../../../coda/arch/aarch64/README.md#calls-and-frames) before `trap` (`guard 20000` with `late_frame_unchecked`, `twice` with `late_frame_after_a_call`/`late_frame_half`, `pair` at depth 10,000 in 256 KiB / 16-byte frames with `late_frame_per_call`).
+- [framing.coda](../graph/modules/framing.coda): a self-calling function opens its frame only in blocks that [need it](../../../../coda/machine/framing.lyr) (`both` joins two light blocks, `into` passes a kept value, `hop` ends its light path with a tail call; `plain` and `back` keep the frame from the start; `kept_forgotten`, `call_forgotten`).
 - [modes.txt](modes.txt) & [entries.txt](entries.txt): corrupt `fpcr` instructions ([floats-and-vectors](../../../../coda/arch/aarch64/README.md#floats-and-vectors)) and `x19`–`x28` save/restore pairs to verify only needed registers/modes are emitted.
 
 ## Programs
