@@ -68,7 +68,10 @@ Do not make a checker accept legacy syntax solely to turn coverage green.
    Use Lyren for new tool implementations. Follow the existing component
    layout and snake_case. Separate top-level declarations with one blank
    line. Keep related local bindings together. Aim for 88 columns and
-   limit files to 666 lines. Keep exact-byte fixtures intact.
+   666 lines per source file. Split by responsibility. The repository
+   [line rule](lyren/lint/README.md#file-length-in-this-repository)
+   warns above 666 lines and fails above 1,000 for files it counts.
+   Keep exact-byte fixtures intact.
 3. Reproduce the old result. Change the smallest coherent set of sources,
    tests and documents. Check failure behavior as well as success. Keep
    unsupported, rejected, timed out and failed results distinct.
