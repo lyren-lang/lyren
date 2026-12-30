@@ -139,12 +139,18 @@ terms the same loop lost at 3 × 12 × 16,384 on SwiftShader, taking
 
 ### Direct reads
 
-For a `matrix-8x8` dispatch with m, k and n divisible by eight,
-k ≥ 256 and m × n ≤ 16,384, each lane loads its own inputs. No lane
+For a `matrix-8x8` dispatch with k divisible by eight, k ≥ 256 and
+m × n ≤ 16,384, each live lane loads its own inputs. No lane
 depends on another lane's writes, so the shader omits the shared
 arrays and both barriers. Each step still adds two four-term products
 before updating the running sum. The grid and buffer sizes stay the
-same. Standalone shaders and partial tiles keep the padded path.
+same. Standalone shaders and partial groups of eight terms along k
+keep the padded path.
+
+If either output axis ends in a partial tile, one test of both
+coordinates guards the whole loop and its store. Only active lanes
+enter the loop. Both loop parameters start on that branch. For a
+full output tile grid the dispatch needs no guard.
 
 Repeat the dispatch comparison against `df5a6e40a1`. Try these shapes
 with wrapping integers and native floats. The first and last exercise
@@ -173,6 +179,21 @@ Forcing direct reads on M2 Max raised the integer median at
 128 × 16 × 128 from 190 to 203.5 µs. At 1,024 × 1,024 × 1,024 the
 native float median rose from 4,979.5 to 5,259 µs. Large grids can
 recover the cost of the barriers through reuse of shared inputs.
+
+#### Partial output tiles
+
+Repeat the dispatch comparison against `55590a3a14`. Try 15 × 256 × 24,
+16 × 256 × 23 and 15 × 256 × 23 for a partial row, column or both.
+At 15 × 257 × 23 the shader still pads the last group of terms.
+For [native floats](#replay-native-float-products), use DF and
+`real_times` in both requests and pass `--f32 --dispatch`.
+
+At 31 × 4,096 × 31, M2 Max via MoltenVK took 996 to 671.5 µs for
+native floats and 1,036.5 to 708 µs for integers over 32 alternating
+pairs. Reversing the replay arguments gave 1,006.5 to 675 µs and
+1,005 to 668 µs respectively. The change can lose on individual
+runs. At 63 × 2,048 × 63 the integer median fell from 939 to 633 µs
+but rose from 1,047 to 1,184.5 µs in the reverse run.
 
 ### Complete shared tiles
 

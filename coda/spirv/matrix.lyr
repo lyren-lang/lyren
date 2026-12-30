@@ -190,11 +190,11 @@ let complete : bytes -> bool :=
 
 // For larger grids shared input reuse can outweigh the two barriers.
 let {pub} direct_tile : bytes -> bool :=
-  | b -> match complete b with
-    | false -> false
-    | true  -> match plan.b_dim b < 256 with
+  | b -> match request.mode b with
+    | 68 when plan.b_dim b % 8 = 0 -> match plan.b_dim b < 256 with
       | true  -> false
       | false -> plan.product (plan.a b) (plan.c b) < 16385
+    | _                            -> false
 
 let square : bytes -> u32 :=
   | b -> (
@@ -239,23 +239,35 @@ let square : bytes -> u32 :=
       | false -> write_if b 2 at (both b row_ok col_ok) (h + 2)
   )
 
-// Each lane can read both vectors directly when every tile is full.
+// No barrier needs inactive lanes. Guard the entire loop at the edges,
+// using the live block as the first predecessor of both loop phis.
 // Keep the same two four-term dots and the same add order per step.
 let direct_square : bytes -> u32 :=
   | b -> (
-    let k     := lit b (plan.b_dim b);
-    let n     := lit b (plan.c     b);
-    let i     := lane b;
-    let shift := lit b 3;
-    let y     := add b (left b (row b) shift) (right b i shift);
-    let x     := add b (left b (right b index (lit b 6)) shift) (common b i (lit b 7));
+    let k      := lit b (plan.b_dim b);
+    let n      := lit b (plan.c     b);
+    let i      := lane b;
+    let shift  := lit b 3;
+    let y      := add b (left b (row b) shift) (right b i shift);
+    let x      := add b (left b (right b index (lit b 6)) shift) (common b i (lit b 7));
+    let active := match complete b with
+      | true  -> 0
+      | false -> (
+        let m := lit b (plan.a b);
+        guard b (both b (less b y m) (less b x n))
+      );
     let start := multiply b y k;
-    let h     := begin b k;
-    let lo    := direct_dot b start x n (h + 1);
-    let hi    := direct_dot b start x n (add b (h + 1) (lit b 4));
-    let sum   := plus b (h + 2) (plus b lo hi);
-    let _     := finish b h (lit b 8) sum;
-    store_at b 2 (add b (multiply b y n) x) (h + 2)
+    let h     := match active with
+      | 0 -> begin b k
+      | _ -> begin_at b k uint zero zero active;
+    let lo  := direct_dot b start x n (h + 1);
+    let hi  := direct_dot b start x n (add b (h + 1) (lit b 4));
+    let sum := plus b (h + 2) (plus b lo hi);
+    let _   := finish b h (lit b 8) sum;
+    let _   := store_at b 2 (add b (multiply b y n) x) (h + 2);
+    match active with
+      | 0 -> 0
+      | _ -> merge b active
   )
 
 let direct_dot : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
