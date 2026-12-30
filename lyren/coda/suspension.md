@@ -160,7 +160,8 @@ the [JSPI test](../../tests/compiler/wasm/poll/jspi.test.mjs).
 
 A future with a name keeps the limits of a function value. An owner that its body does not
 use up is lent to it, so its environment has the words and drops nothing. It is refused if
-the body uses one up, if it can fail, or if it leaves the function whose places it names.
+the body uses one up, or if it leaves the function whose places it names. One that can fail
+is a [value that can fail](programs.md#values-that-can-fail), also as a task or a child.
 
 ### States on one worker
 
@@ -255,8 +256,8 @@ all tasks of the scope a turn. A `race` looks for one that is done and otherwise
 own ones only. So does a join whose tasks are of two scopes. The turn that ends such a round
 gives the tasks none.
 
-Refused are a `spawn` outside of the text of a scope, one in a loop of the body, whose
-place would hold two tasks, and one of a future with a name that can fail.
+Refused are a `spawn` outside of the text of a scope and one in a loop of the body, whose
+place would hold two tasks.
 [scope_programs.txt](../../tests/compiler/coda/next/scope_programs.txt) has the turns and
 the ways out.
 
@@ -447,7 +448,7 @@ these on x86-64 Linux, so its suites say what to expect.
 | 7, done | [Links](links.md), `with (alloc r)`, `LOST` | The [requests](../.x/tests/effects/handlers/requests.lyr) agree with the evaluator. A function that puts a handler around itself has one instance |
 | 8, done | [`LATER`](links.md#work-behind-k) | A recursion that asks at each level gives the value of the evaluator, and each record goes back, also after a failure |
 | 9, done | [States](#states-on-one-worker), `await` | A loop with an `await` runs 10 million times in one frame. A drop at each point gives back every block |
-| 10, begun | `join`, `race`, scopes on one worker, cancellation. Now `join` and `race` with a name or in one another, scopes, and cancellation at `give_turn` | The timelines of [chapter 29](../.x/tests/concurrency.jsonl) without the host. A loser that was not started writes nothing |
+| 10, done | `join`, `race`, scopes on one worker, cancellation at `give_turn`. Still refused is a group with a name that has tasks | The timelines of [chapter 29](../.x/tests/concurrency.jsonl) without the host. A loser that was not started writes nothing |
 | 10b | Time limits, repetition, history, replay | The rest of those timelines. A run gives the same list as its replay |
 | 11 | Requests of the host: clock, sockets, files that block, programs | A task turns beside a connection that waits. A late success is given back |
 | 12 | Workers on supported targets | A test in which each step of the wake and sleep protocols is held up once. Every block is on one list at the end |
