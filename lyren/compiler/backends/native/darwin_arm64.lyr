@@ -293,6 +293,17 @@ let test_equal : bytes -> u32 :=
 let near_zero : u32 -> u32 -> bool :=
   | p target -> target + 2047 - (p - 4) / 5 < 4095
 
+// For a forward Jump of 1..2047 records, redirect the fuel check
+// to the target and omit the B after the three template words.
+// Subtracting one wraps at a self-jump. Keep loop back edges on B.
+let direct_jump : bytes -> u32 -> u32 -> bool :=
+  | image p op -> match op with
+    | 12 -> (
+      let pc := (p - 4) / 5;
+      load_word image (p + 1) - pc - 1 < 2047
+    )
+    | _  -> false
+
 let zero_op : u32 -> bool :=
   | op -> match op with
     | 13 -> true
@@ -301,6 +312,7 @@ let zero_op : u32 -> bool :=
 let extra : bytes -> u32 -> u32 -> u32 :=
   | image p op -> match op with
     | 25 -> 12
+    | _ when direct_jump image p op -> 0
     | _ when zero_op op -> match near_zero p (load_word image (p + 1)) with
       | true  -> 4
       | false -> 8
@@ -381,9 +393,12 @@ let zero_tests : bytes -> u32 -> u32 -> (u32, u32) :=
 
 // CBZ, CBNZ and B.cond all use imm19. For a distant target invert
 // the test to skip a full-range B.
+let short_branch : u32 -> u32 -> u32 -> u32 :=
+  | op pos to -> word (op + (to - pos) / 4 % 524288 * 32)
+
 let zero_jump : u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
   | pos to take skip near -> match near with
-    | true  -> word (take + (to - pos) / 4 % 524288 * 32)
+    | true  -> short_branch take pos to
     | false -> (
       let test := word (skip + 64);
       test + branch 335544320 (pos + 4) to
@@ -395,6 +410,16 @@ let emit_template : bytes -> u32 -> u32 :=
     let length := get (t, base);
     let _      := emit t (base + 1) (base + 1 + length);
     length
+  )
+
+// SUBS x22,x22,#1 / B.HS target / BR x26.
+let jump_nearby : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | image offsets p pos -> (
+    let target := load_word image (p + 1);
+    let to     := load_word offsets (target * 4);
+    let charge := word 4043310806;
+    let take   := short_branch 1409286146 (pos + 4) to;
+    charge + take + word 3592356672
   )
 
 let lower : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -414,9 +439,10 @@ let lower_from : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       let h     := load_word offsets (heads_at n pc);
       let entry := pos + cache_flush_if t op h;
       let at    := entry + segment_head t h entry;
-      let next  := match cached op with
-        | true  -> at + cache_body t image p op
-        | false -> (
+      let next  := match true with
+        | _ when cached op              -> at + cache_body  t     image   p op
+        | _ when direct_jump image p op -> at + jump_nearby image offsets p at
+        | _ -> (
           let end := at + emit_template t op;
           end + suffix image offsets op p end
         );

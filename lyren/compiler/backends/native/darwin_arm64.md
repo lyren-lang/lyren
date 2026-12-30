@@ -48,8 +48,12 @@ The first pass validates framing, the record count, opcodes, reserved
 operands and absolute branch targets. It marks every target before
 layout selects variable-length ARM64 blocks and records their byte offsets.
 Emission uses those same blocks in one `__TEXT,__text` section.
-Const uses MOVZ/MOVK. Jump and Call use
-B with signed 26-bit word displacements. A Zero within 2,047 records
+Const uses MOVZ/MOVK. Jump charges one record with SUBS. For a target
+1 to 2,047 records ahead, B.HS takes the successful charge directly
+to that target. A failed charge falls through to BR x26. For a
+self-jump, a backward jump or a longer forward jump, B.HS skips the
+trap and a separate B reaches the target. Call also uses B with a
+signed 26-bit word displacement. A Zero within 2,047 records
 of its target in either direction uses a single CBZ, CBNZ or B.HS. Each step
 emits fewer than 128 instructions, so even 2,048 steps including both
 endpoints fit a signed 19-bit word displacement. Beyond that bound
@@ -379,6 +383,7 @@ stdout and exit status separately.
 | --- | --- | --- | --- |
 | 3, 4 | XY | 0 | Fill the final three or four operand slots after Read |
 | 5, 6 | X | 1 | Repeat with one fewer slot available |
+| 7, 8 | X | 0 | Jump forward and back by 2,047 or 2,048 records |
 | G | AB | 0 | Keep the offset through remainder and reload it after a byte store |
 | H | X | 1 | Move to 65535, write X and trap on the next increment |
 | I | ABC | 0 | Lt across a flush, unsigned EOF and a Jump to Zero |
