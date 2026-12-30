@@ -246,10 +246,11 @@ before it is through, a mark tells its scope to drop the result then.
 A task is a child of a [group](group_tasks.lyr) too, in its own place. A `join` of tasks
 alone waits for one after the other. In a mixed one the first task that is not done gives
 all tasks of the scope a turn. A `race` looks for one that is done and otherwise polls its
-own ones only. So the turn that ends such a round gives the tasks none.
+own ones only. So does a join whose tasks are of two scopes. The turn that ends such a round
+gives the tasks none.
 
-Refused are a `spawn` outside of the text of a scope, one of a future with a name that can
-fail, and a group in another place than the body of the scope whose tasks it has.
+Refused are a `spawn` outside of the text of a scope and one of a future with a name that can
+fail.
 [scope_programs.txt](../../tests/compiler/coda/next/scope_programs.txt) has the turns and
 the ways out.
 

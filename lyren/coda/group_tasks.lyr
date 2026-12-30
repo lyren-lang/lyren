@@ -3,7 +3,8 @@
 // the task.
 //
 //   only tasks, join   wait for each one in turn, as an await does
-//   join               the first one that is not done gives all tasks of the scope a turn
+//   join               the first one that is not done gives all tasks of the scope a turn,
+//                      but tasks of two scopes are polled as for a race
 //   race               one that is done wins before any other runs, or else each one is polled
 //                      in its place, and no other task of the scope has a turn
 //
@@ -34,22 +35,25 @@ let group_task : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
       )
   )
 
-// The scope at hand plus one if the task is of that one, or 0. A task that keeps a loan has
-// a region of two parts.
+// The scope of a task plus one, among those that the code at hand stands in, or 0. A task
+// that keeps a loan has a region of two parts.
 let group_scope : bytes -> bytes -> u32 -> u32 :=
   | e f region -> (
     let own := match type_first e region with
       | 0 -> type_second e region
       | _ -> region;
-    match load_word f st_scope_off with
-      | 0     -> 0
-      | scope -> (
-        let body := load_word f (st_scope_row (scope - 1) + 20);
-        match type_first e own = body with
-          | true  -> scope
-          | false -> 0
-      )
+    group_scope_from f (type_first e own) (load_word f st_scope_off)
   )
+
+let group_scope_from : bytes -> u32 -> u32 -> u32 :=
+  | f body scope -> match scope with
+    | 0 -> 0
+    | _ -> (
+      let row := st_scope_row (scope - 1);
+      match load_word f (row + 20) = body with
+        | true  -> scope
+        | false -> group_scope_from f body (load_word f (row + 8))
+    )
 
 // How many of the children are tasks.
 let group_tasks : bytes -> u32 -> u32 -> u32 :=
@@ -112,22 +116,39 @@ let group_ready : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       group_ready e f (row + 28) (left - 1) next at
     )
 
+// Whether no task is of another scope than that one.
+let group_one_scope : bytes -> u32 -> u32 -> u32 -> bool :=
+  | f row left scope -> match true with
+    | _ when left = 0 -> true
+    | _ when 0 < load_word f row ->
+      group_one_scope f (row + 28) (left - 1) scope
+    | _ when load_word f (row + 4) = scope ->
+      group_one_scope f (row + 28) (left - 1) scope
+    | _                                    -> false
+
 let group_poll :
   bytes -> bytes -> bytes -> (u32, u32, u32) -> u32 -> bool -> u32 -> u32 -> u32 :=
   | b e f all row joins done at -> (
     let (_, _, around) := all;
-    let slot := load_word f (row + 20);
-    let ty   := load_word f (row + 12);
-    let take := ir_new_block e f 0 0 at;
-    let look := ir_new_block e f 0 0 at;
-    let run  := ir_new_block e f 0 0 at;
-    let next := ir_new_block e f 0 0 at;
-    let _    := ir_end_test e f (scope_is e f slot turn_done) take 0 0 look 0 0;
-    let _    := ir_enter_block f look;
-    let _    := ir_end_test e f (emit_load32 e f around at) next 0 0 run 0 0;
-    let _    := ir_enter_block f run;
-    let one  := emit_const32 e f 1 at;
-    let who  := match joins with
+    let slot      := load_word f (row + 20);
+    let ty        := load_word f (row + 12);
+    let take      := ir_new_block e f 0 0 at;
+    let look      := ir_new_block e f 0 0 at;
+    let run       := ir_new_block e f 0 0 at;
+    let next      := ir_new_block e f 0 0 at;
+    let _         := ir_end_test e f (scope_is e f slot turn_done) take 0 0 look 0 0;
+    let _         := ir_enter_block f look;
+    let _         := ir_end_test e f (emit_load32 e f around at) next 0 0 run 0 0;
+    let _         := ir_enter_block f run;
+    let one       := emit_const32 e f 1 at;
+    let one_scope := match joins with
+      | false -> false
+      | true  -> (
+        let (first, count, _) := all;
+        let scope := load_word f (group_first f first count + 4);
+        group_one_scope f first count scope
+      );
+    let who := match one_scope with
       | false -> emit_binary e f op_add slot one at
       | true  -> (
         let _ := emit_store32 e f around one at;
@@ -158,16 +179,22 @@ let group_poll :
     ir_enter_block f next
   )
 
-// The tasks have no other turn in this round.
+// The tasks have no other turn in this round. The own turn asks one scope alone, see
+// st_scope_turns.
 let group_skip : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e f row left at -> match left with
-    | 0 -> 0
-    | _ -> match load_word f row with
-      | 0 -> (
-        let rec := scope_get e f (load_word f (row + 20)) 20 at;
-        scope_put e f rec scope_want (emit_const32 e f scope_skip at) at
-      )
-      | _ -> group_skip e f (row + 28) (left - 1) at
+  | e f row left at -> match group_first f row left with
+    | 0    -> 0
+    | task -> (
+      let rec := scope_get e f (load_word f (task + 20)) 20 at;
+      scope_put e f rec scope_want (emit_const32 e f scope_skip at) at
+    )
+
+// The row of the first task, or 0.
+let group_first : bytes -> u32 -> u32 -> u32 :=
+  | f row left -> match true with
+    | _ when left = 0            -> 0
+    | _ when load_word f row = 0 -> row
+    | _                          -> group_first f (row + 28) (left - 1)
 
 // Cancel a task, or drop what it took along.
 let group_cancel : bytes -> bytes -> u32 -> u32 -> u32 :=
