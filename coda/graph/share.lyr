@@ -26,6 +26,8 @@ let env.package.graph.regroup
 
 let env.package.graph.pressure
 
+let env.package.graph.dead
+
 // How often the pass may still compare two instructions that are not equal. Each
 // value brings some, so the whole effort is in proportion to the function, even
 // if all values have one hash.
@@ -526,3 +528,61 @@ let {pub} same_values : bytes -> u32 -> u32 -> u32 -> bool :=
     | _ when operand b at = operand b there ->
       same_values b (at + 2) stop (there + 2)
     | _                                     -> false
+
+// A low product already has both inputs of its high half. Move only the high
+// half, so uses of the low half in between keep their definition.
+// Visit blocks in value order. An earlier block can never have a candidate
+// at or above the first value of the current run of pure instructions.
+let low_product := 259
+
+let {pub} product_steps :
+    bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n count at stop v first found -> match at with
+    | _ when at = stop -> match n = count with
+      | true  -> found
+      | false -> (
+        let list  := flow.start b n;
+        let start := flow.first_value b n + cells.load b list;
+        let here  := code.after_list b list;
+        product_steps b (n + 1) count here (flow.ending b n) start start found
+      )
+    | _ -> (
+      let (next, behind) := code.step b at v;
+      match cells.load b at with
+        | name when name = low_product -> (
+          let place := pair_hash b at |> slot b;
+          let _     := cells.load b place |> cells.store b (stand.spare + 2 * v);
+          let _     := cells.store b place (v + 1);
+          product_steps b n count next stop behind first found
+        )
+        | _ when code.operation b at = words.mul_high_word -> (
+          let more := pair_product b at v first;
+          product_steps b n count next stop behind first (found + more)
+        )
+        | _ when first = v -> product_steps b n count next stop behind behind found
+        | _ when dead.is_silent b at ->
+          product_steps b n count next stop behind first found
+        | _ -> product_steps b n count next stop behind behind found
+    )
+
+// A slot holds a value plus one, so v means they are already adjacent. Limit misses
+// even when all products have the same hash.
+let pair_product : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at v first -> (
+    let place := pair_hash b at |> slot b;
+    let _     := cells.load4 b patience + for_a_value |> cells.store4 b patience;
+    match cells.load b place |> earlier b at low_product with
+      | n when n < first + 1 -> 0
+      | n when n = v         -> 0
+      | n -> (
+        let high := stand.definition b (n - 1);
+        match stand.mark_of b high with
+          | 0 when pressure.can_advance b v -> (
+            let _ := regroup.move_to b high regroup.with_upper;
+            let _ := cells.store b (stand.note_place b high) v;
+            let _ := stand.mark_dead b v;
+            1
+          )
+          | _                               -> 0
+      )
+  )

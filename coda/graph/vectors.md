@@ -83,6 +83,56 @@ Appending a target to `all lanes` or `bare lanes` substitutes [plan](fusion.md#w
 
 - **256-bit AVX2 pairing (`vec_x64`):** For single-stream `x64.avx2` functions, [tiles.lyr](tiles.lyr) prices 2 adjacent halves (even for dynamic lengths since entry checks `≥ 8`), emitting paired loads → paired ops → paired stores in [lanewise.lyr](lanewise.lyr) so [x64 AVX2](../arch/x64/README.md#avx2) fuses them (never reordered across distinct streams; see [lane_widths.coda](../../tests/compiler/coda/graph/modules/lane_widths.coda)).
 - **Multi-vector unrolling:** Priced by [tiles.lyr](tiles.lyr) for known counts `≤ 65,535`, ≤ 2 header inputs, blocks `≤ 96` B, no alias tests (pressure = inputs + streams + `body/12`; ties favor fewer copies; addresses offset `+16` per copy; stores flush before next load group). Checked by [Suite 52](../../tests/compiler/coda/graph/forwarding.txt) on [scheduling.coda](../../tests/compiler/coda/graph/modules/scheduling.coda) → [scheduling_less.coda](../../tests/compiler/coda/graph/modules/scheduling_less.coda) (`update`: 4, `walk`: 2 + 3 scalar, `vary`: 1). On 64-word in-place mul, 2 vectors/test won on M4 Max and 4 won in V8.
+The [native program builder](../../lyren/cli/program.lyr) requests
+`bare lanes aarch64` for macOS and `all lanes x64` for Linux on x86-64.
+Both x86-64 profiles end with [`products`](share.lyr). In
+[the mix function](../../tests/compiler/coda/graph/modules/product_order.coda),
+an XOR reads the low product before `mul_high_u`. The high half uses the same
+inputs in either order, so it can come just after the low half. Both inputs are
+already available and every use of either result still follows its definition.
+The pass stays in one block, crosses only pure operations that cannot trap and
+checks [frame space](pressure.lyr) for the longer life. The
+[lowerer](../arch/x64/products.lyr) can then produce both halves with one `mul`.
+
+The Wasm profile is explicit. The graph keeps 128-bit vectors.
+Four i32 or two f64 lanes form a vector. On a 64-word in-place multiply, two vectors
+per test reduced time on an M4 Max. Four did better in V8.
+
+For a single stream in a function that requires `x64.avx2`, `vec_x64`
+also prices [two halves](tiles.lyr) in one 256-bit register. Use the
+same pressure budget and body limits as below. Charge for a second
+address and load and count the entire scalar remainder. An unknown
+length can use both halves since the entry test requires eight elements.
+The vector test always requires a whole group. No access reaches into
+the tail. [Dispatch](features.md) remains explicit.
+
+The [writer](lanewise.lyr) puts the two loads together, then the two
+copies of each operation, then both stores. A splat supplies both halves.
+The [x64 lowerer](../arch/x64/README.md#avx2) can combine each pair.
+The halves touch disjoint bytes of the same stream. A proof of
+independence over 16 bytes between different streams cannot license this
+reordering. Keep their original order. [This map](../../tests/compiler/coda/graph/modules/lane_widths.coda)
+exercises a 256-bit body, the plain 128-bit path and a scalar tail.
+
+For separate vectors the writer prices copies only for a known initial count
+up to 65,535, at most two header inputs, both blocks at most 96 bytes
+each and no alias tests. It estimates pressure per copy from the input
+and stream counts plus half the body size in six-byte units. The budgets
+are heuristic. The [cost comparison](tiles.lyr) counts vector work,
+shared loop control, the full scalar remainder and a code size penalty.
+A tie favors fewer copies. The full group must fit at run time.
+
+The addresses in each stream advance by one element per lane. Form
+each address from the first vector's address plus 16 bytes per copy.
+Flush all stores before each new group of loads, including when the
+address is a carried pointer. Advance the original loop inputs by the
+total lanes covered. The old scalar loop executes any remainder.
+
+[Suite 52](../../tests/compiler/coda/graph/forwarding.txt) compares
+`all lanes wasm` on [scheduling.coda](../../tests/compiler/coda/graph/modules/scheduling.coda)
+to the [expected graph](../../tests/compiler/coda/graph/modules/scheduling_less.coda).
+`update` takes four vectors per test. `walk` takes two and finishes three
+scalar rounds. `vary` keeps a single vector for its dynamic count.
 
 ### Loops around others
 
