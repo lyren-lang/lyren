@@ -78,8 +78,12 @@ A prefix heads only a call record (`32`). [Replay](kernel_calls.lyr) checks
 the open lambda once in the caller's scope, before any argument can erase
 part of the body. It carries the resulting type alongside the value. Each
 step checks the saved body link, checks the argument and substitutes it
-separately in both records. The two substitutions can introduce different
-keys. [The kernel](kernel.lyr) compares the next domains by conversion
+separately in both records. If instantiating the value alone takes more
+than an eighth of the remaining scratch, the next step derives its type
+again. This avoids a second expansion of a large domain such as the
+[21-factor fourth power](../../../tests/compiler/evidence/indices.lyr)
+in suite 92. The two substitutions can introduce different keys.
+[The kernel](kernel.lyr) compares the next domains by conversion
 and checks level arguments as ranks. Neither the elaborator's pending
 environment nor its result type supplies the derivation. The final type
 and reduction must still convert to the recorded ones, even for a discarded
