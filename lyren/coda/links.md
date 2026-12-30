@@ -33,6 +33,12 @@ of the innermost link in place, and 0 without a handler.
 `with h (e)` for a function `h` is the call of `h` with a function of `e`. The parse
 filter has made that function, and `link_apply_handlers` writes the call into the tree.
 
+### Vecs, arrays and cells as inputs
+
+What such an input has in the frame lies in the link. A clause takes it as any function
+does, and writes the new one to a place in the frame of the function for the request, which
+copies it to the link behind the call. So a clause may give two arrays in another order.
+
 ### Handlers as values
 
 `attempt`, `attempt t` and `alloc p` may be bound, passed and returned before a `with`
@@ -158,7 +164,7 @@ arm copies a text in front of the clause, in a program whose texts go back.
 | A handler in a library or a world, which has no such header | `unsupported effects` |
 | An owner in a lambda inside of the work behind `k`, as in any other lambda | `unsupported type` |
 | An operation of the host with `async` that has a clause and still reaches the host | `unsupported effects` |
-| A vec, an array or a cell as an input of a handler or a request, since its elements lie in the frame of the clause | `unsupported memory` |
+| A vec, an array or a cell as an input of a handler that works behind `k`, or of a request | `unsupported memory` |
 
 The [programs](../../tests/compiler/coda/next/handler_programs.txt) of suite 75, also
 those with [types in a row](../../tests/compiler/coda/next/entry_handler_programs.txt),
