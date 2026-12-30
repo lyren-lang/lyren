@@ -6,7 +6,7 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes, put)
 let env.package.dependent.arena
 let env.package.dependent.arena.(first, load32, node, reject_at, second, tag_of, third)
-let env.package.dependent.check.(annotation, fits)
+let env.package.dependent.check.(annotation, fits, infer)
 let env.package.dependent.declarations.(declare, unused)
 let env.package.dependent.higher
 let env.package.dependent.kernel_sums
@@ -317,22 +317,82 @@ let stated_type : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let implied := node b 19 (arena.at_pos b item) own family 0;
     let term    := with_result b (second b item) implied;
     let entry   := annotation b env term;
-    let ty      := first b entry;
-    let held    := terms.rank_in b (second b entry);
-    let rank    := terms.rank_in b (kernel_sums.last_codomain b family);
+    let tail    := kernel_sums.last_codomain b term;
+    let (result, aliases) := match tag_of b tail with
+      | 96 -> (second b tail, third b tail)
+      | _  -> (tail, 0);
+    let ty   := first b entry;
+    let held := terms.rank_in b (second b entry);
+    let rank := terms.rank_in b (kernel_sums.last_codomain b family);
     match load32 b 28 with
       | 32 -> (
-        let result := kernel_sums.last_codomain b term;
-        let _      := match nested_endpoint b own result (load32 b 32) with
+        let _ := match nested_endpoint b own result (load32 b 32) with
           | true  -> put (b, 28, 58)
           | false -> 0;
         0
       )
       | 0 when terms.below b held rank ->
-        placed b own term (nested.flattened b own ty)
+        match aliases with
+          | 0 -> placed b own term (nested.flattened b own ty)
+          | _ -> placed b own term (nested.at_points b own result aliases ty)
       | 0 -> fits b term (typed b ty (second b entry)) (terms.universe b rank) 38
       | _ -> 0
   )
+
+// Syntax 96 delays these bindings until all inputs are in scope. Its
+// third slot returns the substitutions to the enclosing constructor.
+let {super} point_result : bytes -> u32 -> u32 -> u32 :=
+  | b env term -> (
+    let result := second b term;
+    let (inner, links) := for_endpoints b env (first b term) result;
+    let entry := infer b inner result;
+    let _     := switch_scope b inner env;
+    let _     := arena.store32 b (term + 16) links;
+    entry
+  )
+
+// The maps of the nested types do not exist yet. Give an earlier point
+// used at an end a local key at its written type for this annotation.
+// The bindings (25) replace these keys by the group's constructors.
+let for_endpoints : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b env own result -> (
+    let head := head_of b result;
+    let left := match tag_of b result with
+      | 44 -> first b result
+      | 10 when path_head b env head -> second b (first b result)
+      | _                            -> 0;
+    match left with
+      | 0 -> (env, 0)
+      | _ -> (
+        let (next, one) := alias_at b env own (head_of b left) 0;
+        alias_at b next own (head_of b (second b result)) one
+      )
+  )
+
+let path_head : bytes -> u32 -> u32 -> bool :=
+  | b env id -> match tag_of b id with
+    | 1 when first b id = 4 -> (
+      let entry := terms.denoted b id (terms.lookup b env 0 id);
+      tag_of b (second b entry) = 38
+    )
+    | _                     -> false
+
+let alias_at : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b env own id links -> match tag_of b id with
+    | 1 when terms.lookup b env 0 id = 0 -> (
+      let (item, ty) := nested.pending_point b own id;
+      match item with
+        | 0 -> (env, links)
+        | _ -> (
+          let name  := arena.at_pos b (head_of b item);
+          let key   := node b 1 0 0 0 name;
+          let entry := typed b key ty;
+          let cell  := node b 18 0 name entry env;
+          let _     := enter_binding b env name entry cell;
+          (cell, node b 25 0 key item links)
+        )
+    )
+    | _                                  -> (env, links)
 
 // Only reconsider E32 in the result x = y or path x y. Leave an unknown
 // name in the type of an input alone.
@@ -381,12 +441,23 @@ let with_result : bytes -> u32 -> u32 -> u32 :=
       let _ := arena.store32 b (term + 16) (with_result b (third b term) implied);
       term
     )
-    | 44 when builds b (first b term) implied -> (
-      let left := node b 13 (arena.at_pos b (first b term)) implied (first b term) 0;
-      let _    := arena.store32 b (term + 8) left;
-      term
+    | _  -> (
+      let own  := first b implied;
+      let kind := tag_of b term;
+      let _    := match kind with
+        | 44 when builds b (first b term) implied -> (
+          let end  := first b term;
+          let left := node b 13 (arena.at_pos b end) implied end 0;
+          arena.store32 b (term + 8) left
+        )
+        | _                                       -> 0;
+      let group := second b (head_of b own);
+      match kind with
+        | _ when second b group = 0 -> term
+        | 44 -> node b 96 (arena.at_pos b term) own term 0
+        | 10 -> node b 96 (arena.at_pos b term) own term 0
+        | _  -> term
     )
-    | _                                       -> term
 
 // Whether a written term calls a constructor of the implied type that is not a path.
 let builds : bytes -> u32 -> u32 -> bool :=

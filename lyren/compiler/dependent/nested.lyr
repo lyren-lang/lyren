@@ -21,12 +21,14 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes, put)
 let env.package.dependent.arena
 let env.package.dependent.arena.(first, node, second, store32, tag_of, third)
+let env.package.dependent.higher
 let env.package.dependent.kernel_sums
 let env.package.dependent.kernel_sums.(arguments, head_of, indices, last_codomain)
 let env.package.dependent.kernel_sums.(occurrence, parameters, same_group, type_at)
 let env.package.dependent.kernel_sums.(with_last, without)
 let env.package.dependent.substitution
 let env.package.dependent.substitution.(apply, convertible, instance)
+let env.package.dependent.syntax
 let env.package.dependent.terms
 let env.package.dependent.terms.(fresh)
 
@@ -79,7 +81,7 @@ let flat : bytes -> u32 -> u32 -> u32 -> u32 :=
         | _                                          -> ty
   )
 
-let rebuilt : bytes -> u32 -> u32 -> u32 -> u32 :=
+let {super} rebuilt : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b ty domain rest -> (
     let same := match domain = second b ty with
       | true  -> rest = third b ty
@@ -238,6 +240,48 @@ let new_constructors : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     )
     | _ -> new_constructors b own stem (third b item) start
 
+// Only a point already in this group can acquire a local binding. Instantiate
+// its level parameters here, since the local type cannot be a level schema.
+let {super} pending_point : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b own id -> (
+    let former := head_of b own;
+    let items  := third b (second b former);
+    match named_point b former items id with
+      | 0     -> (0, 0)
+      | point -> (
+        let ty   := written b (second b point);
+        let n    := level_count b ty;
+        let args := without b own (parameters b former - n);
+        (with_last b point args n, type_at b ty args)
+      )
+  )
+
+let named_point : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b former item id -> match item with
+    | 0 -> 0
+    | _ when syntax.same_name b (arena.at_pos b item) id -> match first b item with
+      | sum when sum = former -> match true with
+        | _ when tag_of b (higher.result_of b item) = 36 -> 0
+        | _ when takes_nested b (second b item)          -> item
+        | _                                              -> 0
+      | _                     -> 0
+    | _ -> named_point b former (third b item) id
+
+let level_count : bytes -> u32 -> u32 :=
+  | b ty -> match tag_of b ty with
+    | 17 -> 1 + level_count b (third b ty)
+    | _  -> 0
+
+// A path in the group being declared can also name an earlier point
+// whose input needs translation. Keep the written ends for diagnostics.
+let {super} at_points : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b own result aliases ty -> (
+    let replaced := substitution.subst b aliases ty;
+    match copied_path b own own result 0 0 replaced with
+      | 0    -> arena.reject_at b 58 result
+      | body -> body
+  )
+
 // Copy a path between inputs and earlier points. The scope (30) has all
 // inputs. The bindings (25) give the new types of those that changed.
 // These may occur in the ends, but never in a later input type.
@@ -261,11 +305,24 @@ let copied_path : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let left  := earlier_end b own stem start changed (second b ty);
       let right := earlier_end b own stem start changed (third  b ty);
       match true with
-        | _ when left = 0  -> 0
-        | _ when right = 0 -> 0
+        | _ when left = 0  -> unsupported_end b start 0
+        | _ when right = 0 -> unsupported_end b start 1
         | _                -> node b 36 0 own left right
     )
     | _                                       -> 0
+
+// A copy in an older sum has a constructor list (14). Only a new path
+// has written syntax at which we can report the unsupported point.
+let unsupported_end : bytes -> u32 -> u32 -> u32 :=
+  | b start side -> match tag_of b start with
+    | 14 -> 0
+    | _  -> (
+      let term := match side with
+        | 1 -> second b start
+        | _ when tag_of b start = 44 -> first b start
+        | _                          -> second b (first b start);
+      arena.reject_at b 58 (head_of b term)
+    )
 
 let earlier_end : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b own stem start changed value -> (
@@ -275,8 +332,10 @@ let earlier_end : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | 1 when item = value  -> copied_part b changed own value
       | 48 when item = value -> copied_part b changed own value
       | 50 when first b item = former -> (
-        let next := corresponding b (third b start) (head_of b own) item;
-        let n    := arguments b value - parameters b former;
+        let next := match own = stem with
+          | true  -> item
+          | false -> corresponding b (third b start) (head_of b own) item;
+        let n := arguments b value - parameters b former;
         match next with
           | 0 -> 0
           | _ -> (

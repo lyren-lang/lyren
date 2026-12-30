@@ -31,14 +31,14 @@ let id_path : ∀ (n : nat) -> id n = n :=
   `type u` too, as [spec 11](../../.x/spec/11-levels.md#inference) states,
   so `path nat u32` lives in `type 1`. A bare `path` has no carrier (E36).
 - **Ends in a sum declaration.** A [path constructor](sums.md#sums-with-paths)
-  can name earlier constructors. If `node` takes a [nested](sums.md#nested-types)
-  input such as `list tree`, the checker builds the maps for that input only
-  after the group is complete. An end such as `node nil` therefore gets E58
-  at `node`. A later constructor or a misspelling still gets E32. See
+  can use an earlier point with a [nested input](sums.md#nested-types), as in
+  `loop {xs : list tree} : node xs = leaf`. With a motive for the list,
+  the path method starts at the method for `node` applied to `xs` and its
+  hypothesis. See [PRF.HIGHER.030–039](../../.x/tests/evidence/sums/payload_paths.lyr).
+  The checker can translate a given list before the group is complete.
+  It cannot yet build one here, so `node nil` gets E58 at `node`. A later
+  constructor or a misspelling gets E32. See
   [PRF.HIGHER.019–024](../../.x/tests/evidence/sums/higher.lyr).
-  The path itself can take a nested input, as in `loop (list tree) : leaf = leaf`.
-  Its method gets a hypothesis for the list if the induction has a motive for it.
-  See [PRF.SUM.090–091](../../.x/tests/evidence/sums/nested_paths.lyr).
 - **Introduction.** `refl` takes the left endpoint of the expected path
   type, and its own type `x = x` must convert to that type (E38, or E37
   as an argument). Any other expected type, or none, gives it no type (E38).

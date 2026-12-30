@@ -102,6 +102,13 @@ r            : (∀ (t : tree a) -> p t, ∀ (xs : list (tree a)) -> q xs)
   hypotheses for `y` and then `x`, even when their types agree.
   See [suspension and truncation](../tests/evidence/sums/nested_paths.lyr)
   and [paths that exchange fields](../tests/evidence/sums/nested_ends.lyr).
+- A path in the group being declared can use the same forms of fields at an
+  earlier point. In `loop {xs : list tree} : node xs = leaf`, the two occurrences
+  of `xs` get the same translation. With a motive for the list the induction
+  starts at the method for `node` applied to `xs` and its hypothesis. The method
+  in the group transports this result along the inverse law for the list.
+  Constructing a fresh list here, as in `node nil`, still gets E58. See
+  [paths through a point with a nested input](../tests/evidence/sums/payload_paths.lyr).
 - Refused with E58: the group in an index or at other parameters, a nested type that
   mentions a constructor of the group or an input of its own constructor, one that a later
   input mentions, and other path constructors in the older sum, including squares.
