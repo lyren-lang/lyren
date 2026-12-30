@@ -1,4 +1,4 @@
-// x < 3 proves x + 1 < 4, but not x + 1 < 3 (take x = 2). The prover must
+// x ≤ 2 proves x + 1 < 4, but not x + 1 < 3 (take x = 2). The prover must
 // first show that the sum does not wrap, then compare it with the bound.
 let env.memory := 6
 
@@ -6,6 +6,7 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(bytes, put4)
+let env.package.facts
 let env.package.goals
 let env.package.search
 let env.package.steps
@@ -25,6 +26,7 @@ let main : u32 -> u32 :=
     let _ := retry tools 6144;
     let _ := repeated tools;
     let _ := zero_offset tools;
+    let _ := guarded_offsets tools;
     let _ := required tools 23023 23040;
     let _ := required tools 23032 23032;
     let _ := branch tools 1 false;
@@ -43,7 +45,9 @@ let example : search.prover -> u32 -> (u32, u32, u32) :=
     let one   := steps.add_number p 1 32;
     let three := steps.add_number p 3 32;
     let four  := steps.add_number p 4 32;
-    let _     := steps.hold p (steps.compare p steps.less x three);
+    // A non-strict bound still takes both searches at the budget boundary.
+    let two := steps.add_number p 2 32;
+    let _   := steps.hold p (steps.compare p steps.atmost x two);
     (steps.compute p steps.sum x one 32, three, four)
   )
 
@@ -144,7 +148,7 @@ let repeated : search.prover -> u32 :=
   )
 
 // A zero offset in either position leaves one index proof. A nonzero
-// offset still needs a proof that the sum fits. A free input also has
+// offset behind a non-strict bound needs two. A free input also has
 // zero in its first word, but x + y need not be below four.
 let zero_offset : search.prover -> u32 :=
   | tools -> (
@@ -156,19 +160,26 @@ let zero_offset : search.prover -> u32 :=
     let _     := require (0     < right);
     let _     := require (right < one);
     let _     := offset_cost tools 4;
+    let saved := offset_cost tools 5;
+    let _     := require (0     < saved);
+    let _     := require (saved < one);
     0
   )
 
 let offset_cost : search.prover -> u32 -> u32 :=
   | tools which -> (
-    let _ := goals.restart tools;
-    let p := search.steps_of tools;
-    let _ := put4 (p, 60, 0);
-    let x := steps.add_free p 32;
-    let _ := steps.hold p (steps.compare p steps.less x (steps.add_number p 3 32));
+    let _     := goals.restart tools;
+    let p     := search.steps_of tools;
+    let _     := put4 (p, 60, 0);
+    let x     := steps.add_free p 32;
+    let bound := match which with
+      | 1 -> steps.compare p steps.atmost x (steps.add_number p 2 32)
+      | _ -> steps.compare p steps.less   x (steps.add_number p 3 32);
+    let _ := steps.hold p bound;
     let y := match which with
       | 1 -> steps.add_number p 1 32
       | 4 -> steps.add_free p 32
+      | 5 -> steps.add_number p 1 32
       | _ -> steps.add_number p 0 32;
     let sum := match which with
       | 2 -> steps.compute p steps.sum y x 32
@@ -176,11 +187,48 @@ let offset_cost : search.prover -> u32 -> u32 :=
     let q := steps.ask p steps.index sum (steps.add_number p 4 32) 1;
     let _ := goals.answer_all tools;
     let _ := match steps.answer_of p q with
-      | steps.proved  -> require (which < 4)
+      | steps.proved  -> match which with
+        | 4 -> write 256
+        | _ -> 0
       | steps.open    -> require (which = 4)
       | steps.refuted -> write 256;
     search.spent p
   )
+
+// Under x < 3, adding 2^32 - 3 fits exactly, but one more can wrap.
+let guarded_offsets : search.prover -> u32 :=
+  | tools -> (
+    let _      := goals.restart tools;
+    let p      := search.steps_of tools;
+    let _      := facts.begin p;
+    let x      := steps.add_free p 32;
+    let y      := steps.add_free p 32;
+    let n      := steps.add_number p 3 32;
+    let d      := steps.add_number p (0 - 3) 32;
+    let more   := steps.add_number p (0 - 2) 32;
+    let sum    := steps.compute p steps.sum x d 32;
+    let guard  := steps.compare p steps.less x n;
+    let _      := facts.open_scope p;
+    let _      := facts.know p guard facts.refused;
+    let _      := must_search p sum;
+    let _      := facts.close_scope p;
+    let _      := facts.open_scope  p;
+    let _      := facts.know p guard facts.affirmed;
+    let _      := require (facts.sum_fits p sum);
+    let _      := require (facts.sum_fits p (steps.compute p steps.sum d x 32));
+    let _      := must_search p (steps.compute p steps.sum x more 32);
+    let _      := must_search p (steps.compute p steps.sum y d    32);
+    let before := facts.narrow p;
+    let _      := must_search p sum;
+    let _      := facts.widen p before;
+    let _      := facts.close_scope p;
+    must_search p sum
+  )
+
+let must_search : bytes -> u32 -> u32 :=
+  | p step -> match facts.sum_fits p step with
+    | true  -> write 256
+    | false -> 0
 
 // Rebuild the steps as for a later declaration. A repeated session
 // costs a replay but no new search. Neither the old guard nor the old

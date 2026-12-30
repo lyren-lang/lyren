@@ -138,7 +138,12 @@ end of the type, so it is not one more than `i` until a proof says that the sum 
   the facts at the question have to show that an operand of another type fits.
   Once both operands fit, adding a literal zero on either side cannot overflow
   an unsigned type. For `b[j + 0]` this saves the search for representability.
-  The index still needs a proof at the access, just as for `b[j]`.
+  For a free `u32` input `j` and positive literal `d`, a guard `j < n`
+  with literal `n` also suffices for `j + d` or `d + j` if `n - 1 < 2^32 - d`.
+  [The test](facts.lyr) checks up to eight of the latest visible facts.
+  A negated or out-of-scope guard cannot supply the bound. Other sums
+  still go through the ordinary search. The index itself still needs a
+  proof at the access, just as for `b[j]`.
 - `x & y` is at most each operand, `x | y` is at least each one and at most their sum, and
   `x ^ y` is at most their sum, for numbers that are not below zero. All three are not
   below zero then. If only the mask `k` is proved not to be below zero, `x & k` still
