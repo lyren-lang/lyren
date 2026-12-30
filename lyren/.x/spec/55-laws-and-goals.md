@@ -3,15 +3,18 @@
 [Contents](README.md) · [Foundations](48-mathematical-foundations.md) ·
 [Kernel](12-kernel.md)
 
-**Proposed on 2026-12-30, not adopted.** No command and no parser implements
-this chapter. Its cases are pending, apart from the controls that run today.
-The [decision queue](39-open.md#decisions-still-needed) lists what an
-adoption has to settle. Commands and report formats below are candidates.
+**The gate for laws was proposed on 2026-12-30 and is not adopted. Whether the
+language gets named goals is [undecided](#undecided).** No command and no parser
+implements this chapter. Its cases are pending, apart from the controls that run
+today. The [decision queue](39-open.md#decisions-still-needed) lists what is left
+to settle for each part. Commands and report formats below are candidates.
 
 A checked unit says that every proof in it is right. It leaves two questions
 open. Which claims were supposed to have a proof? What is left to prove in one
-that is not finished? This chapter answers the first with a gate over a module
-of laws and the second with a named goal.
+that is not finished? For the first this chapter proposes a gate over a module of
+laws. For the second it describes a named goal, which is one candidate. The gate
+does not need it. Without named goals no law has the status `open`, and the rows
+below about a goal such as `?p` fall away.
 
 ## The gap
 
@@ -133,6 +136,38 @@ from a law without a proof.
 
 ## Open goals
 
+### Undecided
+
+Does the language need a name for a goal at all? Until that is settled, no parser
+should read `?name`. The other parts of this section describe one candidate and not
+a rule.
+
+The editor already shows the [goal at a cursor](../../compiler/dependent/goals.md)
+without any syntax, also at an unknown name. Write `step` for `?step` in the
+[example below](#what-the-checker-does), and `lyr check` reports E32 there while the
+editor shows the binders in scope and the type of the missing term. A named goal would
+add the same in the output of the command, several goals in one declaration, and a
+name that a later run can refer to.
+
+[An experiment](../../../tests/experiments/goals/README.md) measured whether goals
+help an agent that writes proofs. Some groups saw the goal at `?name` and at errors,
+and others only the errors.
+
+- In 250 attempts from nothing and 576 behind a failed answer, seeing goals made no
+  difference that counts under its plan, neither in the laws proved nor in the checks
+  used.
+- 15 of the 388 attempts that could use `?name` freely did so.
+- When the first answer had to have an open goal, an attempt took 1.06 checks more
+  (p = 0.002).
+
+That gives no reason to add named goals for agents now, and none to rule them out.
+There was one small model, and it solved most tasks at the first check. People in an
+editor, other models and harder proofs were not measured.
+
+Proofs that succeed more often or take fewer checks with a named goal than with an
+unknown name and the cursor would speak for adopting them. If both do equally well,
+the unknown name is enough.
+
 ### Writing an open goal
 
 `?step` stands for a term that nobody has written yet.
@@ -220,12 +255,13 @@ The kernel gets no rule for a goal. None enters
 | [What proves a law](../tests/evidence/claims/proofs.lyr) | PRF.LAW.003–013 |
 | [What a module of laws holds](../tests/evidence/claims/laws.lyr) | PRF.LAW.014–020 |
 | [Axioms below a proof](../tests/evidence/claims/laws.lyr) | PRF.LAW.021–023 |
-| [What the checker does with a goal](../tests/evidence/goals/reports.lyr) | PRF.GOAL.001–013 |
-| [Where a goal stands](../tests/evidence/goals/places.lyr) | PRF.GOAL.014–021 |
+| [What the checker does with a goal](../tests/evidence/goals/reports.lyr), undecided | PRF.GOAL.001–013 |
+| [Where a goal stands](../tests/evidence/goals/places.lyr), undecided | PRF.GOAL.014–021 |
 | [Marks that start no goal](../tests/syntax/goals/boundaries.lyr) | SYN.GOAL.001 and 002, which run |
 
 The corpus observes one verdict for one unit. An implementation also needs tests
-of the driver for these observations.
+of the driver for these observations. Those with a goal apply only if named goals
+are adopted.
 
 | Action | Expected observation |
 | --- | --- |
@@ -245,6 +281,8 @@ of the driver for these observations.
   list of modules says which types are claims.
 - **A law as an `axiom` until its proof exists.** One grant would then turn the
   gate green.
+- **No named goals.** An unfinished term is an unknown name and an error, as today.
+  The editor shows its goal, and the command does not.
 - **An anonymous `_`.** It [discards a value](37-rejected.md#alt003--argument-placeholders-in-pipelines)
   and marks the operands of an operator. A report, a second run and an agent
   need a name to refer to.

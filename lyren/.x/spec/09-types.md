@@ -16,7 +16,7 @@ Infer as much as the context uniquely determines. The output of elaboration must
 2. Synthesize from heads, arguments and patterns. Check against expected results and propagate constructor indices and expected fields inward. Unify constraints before defaulting numbers. Check solved terms again against the resulting type.
 3. Generalize independent variables of eligible pure bindings. `let id := | x -> x` admits unrelated instantiations. A pure fractional expression can specialize independently before its type is fixed. Never generalize a shared mutable cell to allow unrelated writes and reads.
 4. Keep type conversion, dictionary selection and proof search distinct. A larger proof budget cannot disambiguate two equally preferred implementations. If representation or dispatch needs a unique solution, report the smallest unresolved obligation. An unconstrained `none` cannot determine a concrete storage layout.
-5. Reject unresolved executable holes and unproved required contracts. Interactive partial results stay local to the document revision. [Named goals](55-laws-and-goals.md#open-goals) are proposed for a proof that is not finished. The remaining constructor and defaulting cases are tracked in [#66](https://github.com/ubugeeei-prod/lyren/issues/66).
+5. Reject unresolved executable holes and unproved required contracts. Interactive partial results stay local to the document revision. Whether a proof that is not finished can have [named goals](55-laws-and-goals.md#undecided) is undecided. The remaining constructor and defaulting cases are tracked in [#66](https://github.com/ubugeeei-prod/lyren/issues/66).
 
 ```text
 let id : {u : level} -> {a : type u} -> a -> a :=
