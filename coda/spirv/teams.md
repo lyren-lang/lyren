@@ -375,9 +375,10 @@ Use the launch dimensions in the returned record. A standalone
 shader (`KP` or `KF`) always uses the original 8 × 8 mapping.
 
 A [dense native float dispatch](matrix.md#dense-native-float-products)
-uses 16 × 16 tiles when both output axes are multiples of 16 and
-at least 64, m × n ≥ 65,536 and k is a multiple of eight at least 32.
-All other native float dispatches use 8 × 8 tiles.
+uses 16 × 16 tiles when both output axes are at least 64,
+m × n ≥ 65,536 and k ≥ 32. It uses the [integer output mapping](#dense-integer-products)
+with two four-term dots per result and step. All other native float
+dispatches use 8 × 8 tiles.
 
 | Schedule | Width × height | Output per workgroup |
 | --- | --- | --- |

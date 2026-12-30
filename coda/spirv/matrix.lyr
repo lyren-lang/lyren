@@ -371,11 +371,15 @@ let four : bytes -> u32 -> u32 -> u32 -> u32 :=
 let quad : bytes -> u32 :=
   | b -> (
     let depth := plan.b_dim b;
-    let full  := lit b (depth - depth % 4);
-    let k     := lit b depth;
-    let n     := lit b (plan.c b);
-    let id    := lane b;
-    let step  := match plan.a b % 16 + plan.c b % 16 with
+    let width := match plan.fast b with
+      | true  -> 8
+      | false -> 4;
+    let tail := depth % width;
+    let full := lit b (depth - tail);
+    let k    := lit b depth;
+    let n    := lit b (plan.c b);
+    let id   := lane b;
+    let step := match plan.a b % 16 + plan.c b % 16 with
       | 0 -> 8
       | _ -> 1;
     let lo := left b (row b) (lit b 4);
@@ -401,17 +405,14 @@ let quad : bytes -> u32 :=
       | _ -> begin_at b full words initial zero entry;
     let result := match plan.fast b with
       | true  -> (
-        // Add the two half steps before accumulating, as in square.
-        let lo  := dot_block b x y c n (h + 1);
-        let hi  := dot_block b x y c n (add b (h + 1) (lit b 4));
-        let sum := add_block b (h + 2) (add_block b lo hi);
+        let sum := dot_step b x y c n (h + 1) 8 (h + 2);
         let _   := finish_with b h (lit b 8) sum words;
-        h + 2
+        dot_step b x y c n full tail (h + 2)
       )
       | false -> (
         let sum := outer b x y c n (h + 1) 0 4 (h + 2);
         let _   := finish_with b h (lit b 4) sum words;
-        outer b x y c n full 0 (depth % 4) (h + 2)
+        outer b x y c n full 0 tail (h + 2)
       );
     let p      := add b (multiply b a n) c;
     let q      := add b p (multiply b n (lit b step));
@@ -460,15 +461,29 @@ let outer : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32
       outer b x y j n start (step + 1) count next
     )
 
+// Add the two half steps before accumulating, as in square.
+// Pad both halves of an incomplete step, even an empty second dot.
+let dot_step : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b x y j n start count sum -> match count with
+    | 0 -> sum
+    | _ -> (
+      let rest := match 4 < count with
+        | true  -> count - 4
+        | false -> 0;
+      let lo := dot_block b x y j n start count;
+      let hi := dot_block b x y j n (add b start (lit b 4)) rest;
+      add_block b sum (add_block b lo hi)
+    )
+
 // Each left row and right column supplies two dots. Keep the four
 // results in the same row-major order as the integer outer product.
-let dot_block : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b x y j n r -> (
-    let a    := direct_four b 0 (add b x r) (lit b 1) 4;
-    let c    := direct_four b 0 (add b y r) (lit b 1) 4;
+let dot_block : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b x y j n r count -> (
+    let a    := direct_four b 0 (add b x r) (lit b 1) count;
+    let c    := direct_four b 0 (add b y r) (lit b 1) count;
     let base := add b (multiply b r n) j;
-    let d    := direct_four b 1 base n 4;
-    let e    := direct_four b 1 (add b base (lit b 1)) n 4;
+    let d    := direct_four b 1 base n count;
+    let e    := direct_four b 1 (add b base (lit b 1)) n count;
     pack b (dot_product b a d) (dot_product b a e)
       (dot_product b c d) (dot_product b c e)
   )

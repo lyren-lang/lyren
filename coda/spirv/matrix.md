@@ -395,10 +395,11 @@ two vectors with `OpFAdd` before accumulating into the running vector.
 Each component keeps the 8 × 8 shader's addition order. No data
 passes between lanes.
 
-Compare `DF` against `835c8578b2` using `--f32 --dispatch`. Try
-256 × 32 × 256, then increase one output axis to 264 or k to 33.
-Those three changes each restore the 8 × 8 dispatch. Also check
-240 × 32 × 256 below the output threshold and `KF` at all shapes.
+Compare `DF` at `ffd9d17060` against `835c8578b2` using
+`--f32 --dispatch`. Try 256 × 32 × 256, then increase one output
+axis to 264 or k to 33. At those revisions only the first shape
+changed. Also check 240 × 32 × 256 below the output threshold
+and `KF` at all shapes.
 
 Median µs over 32 alternating pairs after six warmups include
 transfers and the queue wait. Reverse runs swap both the order
@@ -412,3 +413,24 @@ old time followed by the new time.
 
 Near the threshold, 1,024 × 32 × 64 on the M2 Max rose from 195.5
 to 205 µs. At 256 × 2,048 × 256 it rose from 960 to 980.5 µs.
+
+#### Incomplete float blocks
+
+When either output axis has a partial tile, use adjacent rows
+and columns with the same [edge guards](teams.md#dense-integer-products)
+as integer blocks. At k mod 8 ≠ 0 the final step reads only the
+remaining one to seven terms from each row and column. Pad both
+operands with positive zero and keep both dots, even when no term
+remains for the second one. Each left row retains stride k.
+
+Compare against `ffd9d17060` with 257 × k × 259 at k = 32 through
+39. Try 255 × 33 × 257 for one output below the threshold and
+257 × 31 × 259 for a short contraction. Both retain 8 × 8 tiles.
+
+With the same replay and timings as above, 513 × 256 × 513 fell
+from 534.5 to 437 µs on M2 Max and 550.5 to 445.5 µs in reverse.
+On SwiftShader it fell from 46,327 to 8,652.5 µs and 54,893.5 to
+9,308.5 µs. At 1,001 × 257 × 1,001 the M2 Max medians fell from
+1,804 to 1,562 µs and from 1,783.5 to 1,552.5 µs. With both axes
+at 1,008 instead, they rose from 1,703.5 to 1,733 µs and from
+1,674 to 1,699 µs.
