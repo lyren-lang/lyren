@@ -465,23 +465,48 @@ let word_load : bytes -> u32 -> u32 :=
     loads + a + (check + gen (t, 3093325824 + r * 65536 + 608 + r))
   )
 
-// The helper leaves the word at 12 and copies it from there byte by byte, which
-// matters where the two overlap. The address behind the word stays.
+// Every memory has at least one MiB. Use STR with a scaled offset
+// or STUR with a byte offset from x19. Below 16 the helper can copy
+// over its own source and needs the ordered path.
+// Keep copies on the register path. A load feeding a store back
+// to the same address took more cycles with the immediate store.
+let direct_store : bytes -> u32 -> u32 :=
+  | t q -> match get (t, 2576 + q) + get (t, 2577 + q) with
+    | 4 -> match constant_at t q with
+      | k when k < 16    -> 0
+      | k when k < 16384 -> match k % 4 with
+        | 0              -> 3103785568 + 256 * k
+        | _ when k < 256 -> 3087008352 + 4096 * k
+        | _              -> 0
+      | _                -> 0
+    | _ -> 0
+
+// Leave the word at 12, then copy to the destination. A direct store
+// cannot change the frame pointer and leaves a known next address.
 let word_store : bytes -> u32 -> u32 :=
   | t pos -> (
     let loads := ensure t 2;
     let q     := get (t, 2562) - 2;
     let _     := put (t, 2562, q + 1);
-    let v     := into_reg t (q + 1);
-    let a     := into_reg t q;
-    let _     := put (t, 2576 + q, 1);
-    let r     := q % 9;
-    let check := word_within t r (pos + loads + v + a);
-    let rv    := (q + 1) % 9;
-    let left  := gen (t, 3103788640 + rv);
-    let moved := write_destination t r rv;
-    let _     := put (t, 2564, 0);
-    loads + (v + a) + (check + left) + moved
+    match direct_store t q with
+      | 0  -> (
+        let v     := into_reg t (q + 1);
+        let rv    := (q + 1) % 9;
+        let a     := into_reg t q;
+        let _     := put (t, 2576 + q, 1);
+        let r     := q % 9;
+        let check := word_within t r (pos + loads + v + a);
+        let left  := gen (t, 3103788640 + rv);
+        let moved := write_destination t r rv;
+        let _     := put (t, 2564, 0);
+        loads + (v + a) + (check + left) + moved
+      )
+      | op -> (
+        let (rv, v) := for_store t (q + 1);
+        let _    := set_entry t q 2 (constant_at t q + 4);
+        let left := gen (t, 3103788640 + rv);
+        loads + v + left + gen (t, op + rv)
+      )
   )
 
 // cmp wR,#16 / b.hs direct. Below 16 the destination may overlap the

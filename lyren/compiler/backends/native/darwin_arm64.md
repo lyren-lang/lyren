@@ -205,6 +205,13 @@ It also leaves the lowest 16 bytes of the memory as they do, since a program can
 read them. The word at 12 is the only exception: ids 66 and 69 omit it where a later
 store in the same segment replaces it before anything reads it.
 
+When both operands are constants, id 65 uses STR from x19 for a
+destination divisible by four below 16,384, or STUR at an unaligned
+address below 256. The entire word fits even the smallest memory.
+Store a zero from WZR. A direct store still writes the word at 12, leaves the address
+plus four and cannot change the frame pointer. It requires an address
+of at least 16.
+
 Id 65 can store the whole word at addresses from 16 on. Below 16 it copies
 one byte at a time from 12 through 15 in order. A destination of 13, 14 or
 15 changes bytes that the helper has yet to read.
@@ -451,6 +458,7 @@ stdout and exit status separately.
 | N | X | 0 | A load with 65792 in place of 256, which differs in the high half |
 | F | X | 1 | Return from a final Const and Call |
 | O | See below | 0 | Copy ABCD to 13, 14, 15 and 16, in order |
+| l, m | 01 XX | 0 | Check the next address, byte 12 and the word at 17 or 16380 |
 | 0 | X | 0 | Two word stores and a load ending at the last byte of memory |
 | 1 | empty | 1 | The load starts one byte too late |
 | 2 | empty | 1 | The second store starts one byte too late |
