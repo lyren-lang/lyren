@@ -13,43 +13,73 @@ let lower_stage_number :
   bytes -> bytes -> bytes -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
   | b e f node inner tail at -> (
     let ty     := noted_type e node;
-    let number := match inner with
+    let scalar := match inner with
       | 0             -> 0
       | _ when ty = 0 -> 0
-      | _ when 0 < next_sibling b inner  -> 0
-      | _ when type_kind e ty = type_u32 -> match node_kind b inner = tree_number with
-        | true  -> inner
-        | false -> 0
-      | _ when type_kind e ty = type_u64 -> stage_digits b inner
-      | _                                -> 0;
-    match number with
+      | _ when 0 < next_sibling b inner   -> 0
+      | _ when type_kind e ty = type_bool -> stage_truth b inner
+      | _ -> stage_digits b inner (stage_integer_word (type_kind e ty));
+    match scalar with
       | 0 -> (unsupported e missing_expression at, 0)
+      | _ when type_kind e ty = type_bool ->
+        finish_tail e f (prelude_value b e f scalar at) tail
       | _ -> (
-        let value := lower_numeral b e f number ty at;
+        let value := lower_numeral b e f scalar ty at;
         finish_tail e f (ir_vlist_one e f value at) tail
       )
   )
 
-// built.lyr writes either the digits or u64 followed by the digits.
-let stage_digits : bytes -> u32 -> u32 :=
-  | b inner -> match true with
+// Only the two prelude words for true and false need no further marks.
+let stage_truth : bytes -> u32 -> u32 :=
+  | b inner -> match node_kind b inner = tree_name with
+    | false -> 0
+    | true  -> match word_code b inner - 3 < 2 with
+      | true  -> inner
+      | false -> 0
+
+// The scalar names of built.lyr through 64 bits. The five types from
+// i8 through i64 have the same order as their prelude words.
+let stage_integer_word : u32 -> u32 :=
+  | kind -> match true with
+    | _ when kind = type_u32    -> 6
+    | _ when kind = type_u8     -> 18
+    | _ when kind = type_u64    -> 28
+    | _ when kind - type_i8 < 5 -> 33 + (kind - type_i8)
+    | _                         -> 0
+
+// A stated scalar gives bare digits. Otherwise the prefix must match
+// the original type exactly. A negative value has a minus node.
+let stage_digits : bytes -> u32 -> u32 -> u32 :=
+  | b inner word -> match true with
+    | _ when word = 0 -> 0
     | _ when node_kind b inner = tree_number -> inner
-    | _ when node_kind b inner = tree_apply  -> (
+    | _ when node_kind b inner = tree_prefix -> stage_negative b inner word
+    | _ when word = 6 -> 0
+    | _ when node_kind b inner = tree_apply -> (
       let head := first_child b inner;
       match head with
         | 0 -> 0
         | _ when opposite (node_kind b head = tree_name) -> 0
-        | _ when word_code b head = 28 -> (
+        | _ when word_code b head = word -> (
           let arg := next_sibling b head;
           match arg with
             | 0 -> 0
             | _ when 0 < next_sibling b arg        -> 0
             | _ when node_kind b arg = tree_number -> arg
-            | _                                    -> 0
+            | _                                    -> stage_negative b arg word
         )
-        | _                            -> 0
+        | _                              -> 0
     )
-    | _                                      -> 0
+    | _                                     -> 0
+
+// Of words 33 through 37, only u16 (35) is unsigned.
+let stage_negative : bytes -> u32 -> u32 -> u32 :=
+  | b node word -> match word with
+    | 35 -> 0
+    | _ when word - 33 < 5 -> match numeral_node b node with
+      | true  -> node
+      | false -> 0
+    | _                    -> 0
 
 // Emit a Coda constant for a numeral node at integer/fin/float type ty.
 let lower_numeral : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
