@@ -76,8 +76,10 @@ chmod 700 "$BUILD/replay"
 "$BUILD/replay" "$LOWER0" "$DIR" --only "0 65" 4
 ```
 
-The runner and the reuse probe use `--used` to stay within the first binder's
-instruction limit. It keeps the host bindings that the native linker needs.
+The runner, the reuse probe and the [suite 73 runner](../audit/README.md)
+use `--used` to stay within the first binder's instruction limit. It keeps
+the host bindings that the native linker needs. Suite 73 still builds both
+proof replays from their full inputs.
 
 For the runner, the binder emits [LRP7](../../../lyren/build/native/README.md#folders-links-and-facts-about-files)
 with 33 little-endian import indices and the B0 image. Finding programs uses
