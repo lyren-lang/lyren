@@ -189,6 +189,11 @@ function promiseHost(imports, { wait, signal, readFile, now = () => performance.
         // Timer waits have their own signals. Only callbacks use the run lifetime.
         lifetime ??= new AbortController()
         const options = { signal: job.controller.signal, lifetime: lifetime.signal }
+        const read = !job.args.length && directReaders.get(fn)
+        if (read) {
+          job.target = observeRead(read(options), finish)
+          return
+        }
         job.target = { finish }
         observe(fn(...job.args, options), job.target)
       } catch (error) {

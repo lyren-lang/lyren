@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { setImmediate } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
+import { promiseHooks } from 'node:v8'
 import { Worker } from 'node:worker_threads'
 
 // The application can keep a Promise pending after its run was cancelled.
@@ -96,6 +97,39 @@ async function finish(prefix) {
   const result = await host.run({ wasm, imports })
   assert.equal(result, prefix.endsWith('jspiHeartbeat') ? 0 : 'value 0\n')
   assert.equal(finished.at(-1).aborted, true)
+}
+
+// Direct stream imports can hand an unfinished pull to the next request.
+// A Promise per expired deadline would accumulate until the first byte.
+async function deadlines(prefix) {
+  const { run, byteChunks } = await import(pathToFileURL(prefix + '.js'))
+  const wasm = readFileSync(prefix + '.wasm')
+  const waiting = Promise.withResolvers()
+  let source, pulls = 0, timers = 0
+  const stream = new ReadableStream({
+    start(c) { source = c },
+    pull() { pulls++ },
+  }, { highWaterMark: 0 })
+  const imports = { read_chunk: byteChunks(() => stream) }
+  const promises = []
+  const stop = promiseHooks.onInit(p => promises.push(new WeakRef(p)))
+  const task = run({ wasm, imports, maxWorkers: 0, fuel: 'per-poll', async wait() {
+    if (++timers === 1000) waiting.resolve()
+  } })
+  try {
+    await Promise.race([waiting.promise, task])
+    await collect()
+    assert.equal(timers, 1000)
+    assert.equal(pulls, 1)
+    const live = promises.filter(ref => ref.deref()).length
+    assert.ok(live < timers, prefix + ' retained ' + live + ' Promises')
+  } finally {
+    stop()
+    source.enqueue(Uint8Array.of(42))
+    source.close()
+  }
+  assert.equal(await task, 'value ok 1\n')
+  assert.equal(stream.locked, false)
 }
 
 // A read can lose many races before its source produces a single byte.
@@ -287,6 +321,10 @@ async function workerFailure(prefix, mode) {
 }
 
 for (const prefix of process.argv.slice(2)) {
+  if (prefix.endsWith('read_deadlines')) {
+    await deadlines(prefix)
+    continue
+  }
   if (prefix.endsWith('text_inputs')) {
     await textInputs(prefix)
     continue

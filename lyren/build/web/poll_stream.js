@@ -12,11 +12,15 @@ export function byteChunks(open, { chunkSize = 4096, coalesce = false } = {}) {
   return streamChunks(open, { chunkSize, coalesce })
 }
 
+// Only a directly installed adapter can hand its pending read to the host.
+// A wrapper owns its Promise and may transform or reject the reply.
+const directReaders = new WeakMap()
+
 // A reader belongs to one run. The host may use the same adapter in
 // simultaneous runs, each of which opens its own source on the first pull.
 function streamChunks(open, options) {
   const streams = new WeakMap()
-  return async ({ signal, lifetime }) => {
+  function request({ signal, lifetime }) {
     lifetime.throwIfAborted()
     signal.throwIfAborted()
     let stream = streams.get(lifetime)
@@ -26,6 +30,25 @@ function streamChunks(open, options) {
     }
     return stream(signal)
   }
+  async function next(options) { return request(options).pending }
+  directReaders.set(next, request)
+  return next
+}
+
+// Preserve the public adapter's Promise adoption step for a new reply.
+async function streamReply(request) {
+  return request.pending
+}
+
+function observeRead(request, finish) {
+  // A pending request is reused only after release cleared its old finish.
+  // Adding another observer on every retry would retain every lost race.
+  if (request.target) request.target.finish = finish
+  else {
+    request.target = { finish }
+    observePromise(streamReply(request), request.target)
+  }
+  return request.target
 }
 
 const byteBuffer = typedArrayGetter('buffer')
@@ -164,15 +187,15 @@ function chunkReader(open, lifetime, { chunkSize, decodeText, coalesce }, stream
     if (last && !last.done) {
       // A cancelled pull can lose several races before the source replies.
       // Keep one waiter and replace its owner so old signals can be collected.
-      if (!replay) return Promise.resolve({ errno: 16 })
+      if (!replay) return { pending: Promise.resolve({ errno: 16 }) }
       last.signal = signal
-      return replay
+      return last
     }
     // Reserve the position before the opener can call back synchronously.
     // A completed reply can also lose a race and need replay.
     const request = { signal }
     last = request
     request.pending = read(request, replay)
-    return request.pending
+    return request
   }
 }

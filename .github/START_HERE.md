@@ -27,7 +27,9 @@ The [project guide](../AGENTS.md#select-the-work) links workflows under `.agents
   can overlap a guest timer. The reader keeps one listener across yields.
   The [retention test](../.x/bench/wasm_async.md#repeated-deadlines-on-one-read)
   checks that a pending pull releases old signals after repeated deadlines.
-  Measure outstanding Promise reactions separately for
+  [Direct reads](../tests/compiler/wasm/poll/read_deadlines.lyr) also reuse
+  the pending observer. Wrapped imports still receive a Promise per call.
+  Compare ordinary and repeated reads when profiling adapters for
   [#6388](https://github.com/lyren-lang/lyren/issues/6388).
   With `tsc` on PATH, `node --test tests/compiler/wasm/poll/types.mjs` checks
   [JSPI options](../lyren/build/web/jspi.md#supply-a-host) with and without

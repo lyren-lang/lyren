@@ -249,6 +249,21 @@ test('a cancelled byte read resumes at the same offset and unlocks', async () =>
   assert.equal(stream.locked, false)
 })
 
+test('a direct retry reports the source error after losing a race', async () => {
+  const started = Promise.withResolvers()
+  const error = new Error('read failed')
+  const stream = new ReadableStream({
+    pull(source) { started.resolve(source) },
+  }, { highWaterMark: 0 })
+  const read = byteRace.byteChunks(() => stream)
+  const task = byteRace.read(read, undefined, async () => {
+    const source = await started.promise
+    setImmediate(() => source.error(error))
+  })
+  await assert.rejects(task, reason => reason === error)
+  assert.equal(stream.locked, false)
+})
+
 test('a coalesced read that loses a race keeps its partial reply', async () => {
   const waiting = Promise.withResolvers()
   let controller

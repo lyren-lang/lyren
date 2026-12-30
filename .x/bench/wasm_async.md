@@ -450,9 +450,9 @@ node --test --test-name-pattern='pending Promises and retained' \
   tests/compiler/wasm/poll/compat.test.mjs
 ```
 
-For a guest comparison, use the first race in `buildByteRace` from the
-[stream tests](../../tests/compiler/wasm/poll/stream.test.mjs). Repeat it
-1,000 times while the result is `err 125`, then await one plain read.
+For a guest comparison, build [read_deadlines.lyr](../../tests/compiler/wasm/poll/read_deadlines.lyr)
+with `--wasm-poll --js` and again with `--workers`. It retries 1,000
+times on `err 125`, then awaits one plain read.
 Use `fuel: 'per-poll'`, a ready Promise for each timer and one stalled
 `byteChunks` source. Save weak references to each losing request signal
 and its reason. Collect as in the retention test while the final read
@@ -462,6 +462,21 @@ At `5c4f869b86`, Node 24 and 26 kept all 1,000 signals and 1,000 reasons
 alive in both poll builds. Replacing the caller of the same pending pull
 reduced both counts to zero. Each adapter call still returns its own
 Promise, which can remain pending until the source replies.
+
+For the direct import, install `byteChunks(open)` as `read_chunk` in the
+same generated module. Use `promiseHooks.onInit` to keep weak references
+to Promises from the start of the run until the last read is pending.
+Collect before supplying the byte. Repeat with 1, 100 and 1,000 deadlines,
+using the same Wasm for the old and new JS at each count. Set
+`maxWorkers: 0` for the Worker build.
+
+At `ec64e6daa1`, each additional deadline retained four more Promises.
+The direct adapter now sends the result of the pending pull to the latest
+request. In Node 24, 100 and 1,000 deadlines both left 14 live Promises
+for poll and 16 for the Worker parent. Node 26 counted 13 and 15. The
+test checks for fewer live Promises than deadlines because the harness
+also creates Promises. A wrapper around the adapter still gets its own
+Promise per call and can transform the result or reject it.
 
 ### Worker snapshots
 
