@@ -58,7 +58,11 @@ Each runs in a child process (as in [destruction](../destruction/README.md)). Mu
   - `holed` / `rendered`: self-linked hole with `true` -> `type` error; ring of 3 rendered holes -> `unsupported tree` (formerly `limit types@0`, or native fuel exhaustion on `"count=${count ()}"`).
 - **Numeral images**: forged 1-bit size on `1e1000000000` (`pattern_image`) and `1e-1000000000` (`pattern_image_small`) -> `unsupported tree` (formerly trapped); 40 numerals sharing one 50,000-byte span (>=64 bytes costs 1 step/byte) -> `limit steps`.
 - **Dense units** (regression stress checks):
-  - `3000 conversions under 64 comparisons are accepted, and under 65 / 1200 different proofs end with a verdict` (64-comparison guard cache; 65th delegates to [prover](../../../lyren/prove/README.md#limits); formerly exhausted fuel at 40×3,000).
+  - `3000 conversions under 64 comparisons are accepted, and under 65 / 1200 different proofs reach the proof limit` (64-comparison guard cache; 65th delegates to [prover](../../../lyren/prove/README.md#limits); formerly exhausted fuel at 40×3,000).
+    Under the same guard `n < 256`, four divisions by distinct positive constants
+    fit in `u8`. Converting `n + 1` needs a check at run time and the row forbids
+    it. The larger batch exhausts the proof budget and reports `limit proofs`
+    because the search did not finish. See [proof limits](../../../lyren/elaborate/limits.md).
   - `a literal of 2001 open numerals is accepted` (union to first numeral; formerly failed at 900).
   - `400 calls that give a sum of nested sums are accepted` (5 deep × 6 wide, memoized; formerly <40) and `a call that gives a record of nested records is accepted` (6 deep × 8 wide).
   - `a box that escapes after 1000 other writes is rejected` ([surely escapes](../../../lyren/elaborate/regions.md#a-write-that-surely-escapes) into vec/cell, single pass; formerly failed at 250).
