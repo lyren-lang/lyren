@@ -30,11 +30,13 @@ first, and what these designs leave out themselves. And a design is no proof tha
 | [40](../.x/spec/40-reflection.md) | Reflection, generated terms | Nothing at run time. They are expanded before, and a rest of `comptime` is an error of the checker |
 | [14](../.x/spec/14-data.md) | Texts | Now in part, then [below](#texts). Design: a text with holes asks for `alloc, fail oom` ([#3566](https://github.com/lyren-lang/lyren/issues/3566), decided). The checker does not ask for them yet |
 | [15](../.x/spec/15-numeric.md) | Integers up to 64 bits | Now |
+| | Refined numbers and tuples | Now in a program as the [value below](bare_types.lyr). A library refuses them with `unsupported type`, since a host could give a value that breaks the condition |
 | | Floats, wide integers, `nat` and `int` | Now for `f32`, `f64` and the `f16` of the checker, integers up to 65,535 bits, and `nat` and `int` in a program. Design for `f128`, `fma` and the fast profile: [below](#numbers) |
 | | `rational`, `decimal`, rounding | Now for `rational` in a program. Design for the others: [below](#numbers) |
 | [17](../.x/spec/17-library.md), [18](../.x/spec/18-interfaces.md) | Evidence, `dyn` | Now for implicit dictionaries, passed as records of functions. Design for direct calls and `dyn`: [below](#erasure-and-evidence) |
 | [19](../.x/spec/19-services.md) | Operations of the host | Now in a program for [output, input and files](host.md), and for [times](suspension.md#waits-for-a-time). On Linux also [connections](suspension.md#waits-for-a-connection) and [programs](suspension.md#waits-for-a-program). Design for the lookup of a name and for the other two on macOS: [below](#operations-of-the-host) |
 | [21](../.x/spec/21-resources.md) | Ownership, cells, `defer`, counted owners | Now for frame storage, owners, [counted owners](programs.md#counted-owners) in one thread and [`with defer`](../elaborate/cleanups.lyr), whose work may log, give turns and fail in a task. [Child attempts](suspension.md#states-on-one-worker) handle `bool` and `u32` cleanup failures during cancellation. Design for `mutex` and `rw_lock` |
+| | `linear` | Now in a program, where a value is what it holds. The checker has seen to its end |
 | | `lazy` | Now as a [function](programs.md#6-instances) without an input that runs at most once. An unforced one [drops](programs.md#functions-that-own) what it took |
 | | `mem.uninit` | Now for a `mut` local, its fields and its drops, not for a cell. See [empty_places.lyr](empty_places.lyr) |
 | | Bit fields | Now for reads. The checker takes no write of one |
