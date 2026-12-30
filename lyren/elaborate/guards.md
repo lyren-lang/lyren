@@ -27,6 +27,25 @@ unsupported. `=` binds loosest, so `n = 0 ∧ ready` equates `n` with
 The body does not see the path that its guard decided yet.
 [PRF.REL](../.x/tests/evidence/relations/guards.lyr) shows each case.
 
+## Names that a constructor has
+
+A bare name in a pattern or a clause input binds, unless it names a constructor in scope.
+[Chapter 6](../.x/spec/06-guards.md#choosing-the-function) rejects one that only a
+constructor of the subject's sum has, which the module forgot to import:
+
+```lyren
+let env.std.cmp.(ordering)
+
+let is_less : ordering -> bool :=
+  | less -> true
+```
+
+`less` would take every `ordering` there. A name with a written type, as in
+`(less : ordering)`, and one that the module also declares both bind.
+[Two rejected modules](../../tests/next/inputs/unimported_input.lyr) and
+[the names that bind](../../tests/next/inputs/unimported_binds.lyr) show the rule.
+A subject whose type is still unknown at the name is not asked.
+
 ## Numeral patterns
 
 A numeral matches the one value it names of an integer type, also under
