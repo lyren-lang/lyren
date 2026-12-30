@@ -298,6 +298,21 @@ the subgroup to the unchanged tree. The cached medians went from
 269.5 to 265 and 270 to 268 µs. The second comparison favored the
 new bundle in only 14 of 32 pairs.
 
+For 2,048–4,095 words, repeat with a control at `e61dd4f795` and
+these widths. For `tune` use only 2 and 63 rows.
+
+```text
+2055 2175 2197 2399 2497 2571 2687 2825 2999 3069
+3079 3135 3221 3415 3555 3585 3771 3871 4009 4089
+```
+
+Of 60 direct comparisons, 56 medians fell on M2 Max and 54 in reverse.
+On SwiftShader 60 and 58 fell. At 4,089 × 63 the M2 Max medians in µs
+went from 241 to 235.5 and 245 to 238.5. SwiftShader went from 375 to
+341.5 and 338 to 305. At 2,055 × 63 M2 Max rose from 208.5 to 212.5
+and 210 to 210.5. Of 40 cached medians on M2 Max, 34 fell forward
+and 25 in reverse. On SwiftShader 29 and 36 fell.
+
 ### Three to six stripes before the loop
 
 For widths from 8,192 through 131,071, compare against `abfe4a1d6a`.
