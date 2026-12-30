@@ -224,9 +224,12 @@ the only remaining step and its arguments do not use `f`. In both cases
 the arguments run once in order without a wrapper or an environment.
 
 When a top-level constant holds a prefix of numeric or Boolean literals,
-each call can take a copy of the function name and those literals. The
-[Boolean cases](../../tests/compiler/coda/next/many_programs.txt)
-compare both choices with direct calls before optimization. A call can
+each call can take a copy of the function name and those literals.
+An input can also name such a literal through up to 128 constant definitions.
+The copy keeps the original binding and type even when a caller uses the
+same spelling for a local. The
+[constant cases](../../tests/compiler/coda/next/many_programs.txt)
+compare these paths with direct calls before optimization. A call can
 follow up to 128 constant definitions, including aliases, to find the
 prefix. For example, after `let f := digits 1`, `let alias := f` and
 `let g := alias 2`, the two calls in `g 3 + g 4` pass different last
