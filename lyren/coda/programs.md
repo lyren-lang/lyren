@@ -223,8 +223,10 @@ The same joining rule applies to `let f := add x; f y` when the call is
 the only remaining step and its arguments do not use `f`. In both cases
 the arguments run once in order without a wrapper or an environment.
 
-When a top-level constant holds a prefix of numeric literals, each call
-can take a copy of the function name and those literals. A call can
+When a top-level constant holds a prefix of numeric or Boolean literals,
+each call can take a copy of the function name and those literals. The
+[Boolean cases](../../tests/compiler/coda/next/constant_programs.txt)
+compare both choices with direct calls before optimization. A call can
 follow up to 128 constant definitions, including aliases, to find the
 prefix. For example, after `let f := digits 1`, `let alias := f` and
 `let g := alias 2`, the two calls in `g 3 + g 4` pass different last
