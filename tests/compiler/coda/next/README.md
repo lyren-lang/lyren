@@ -62,3 +62,8 @@ In `array_extents` ([array_programs.txt](array_programs.txt)), first/last words 
 ### Rows and ranges
 
 In `row_loans` ([row_programs.txt](row_programs.txt)), `a` and two derived rows sum to `5 + 7 + 30 + 0`. [Direct row copies](../../../../lyren/coda/README.md#copies-into-a-fresh-array) and range proofs shrink the frame from 80 to 64 bytes and `main` from 72 to 49 steps; [cases.txt](cases.txt) tests dynamic upper bounds, reversed ranges, negative signed endpoints, and short slices.
+
+In [entry_array_programs.txt](entry_array_programs.txt), `computed_range_bounds`
+reads the same element through `xs[1 + 1..2 + 3]` and `xs[1 + 1]`. The upper bound
+equals the array length. Both reads must give `30` after the compiler converts
+the computed bounds from exact integers to offsets.
