@@ -197,9 +197,7 @@ let coda_emit_rt_str_cmp : bytes -> bytes -> bytes -> bytes -> u32 :=
     let step_blk := ir_new_block e f 0 0 0;
     let diff_blk := ir_new_block e f 0 0 0;
     let lcmp_blk := ir_new_block e f 0 0 0;
-    let cs0      := ir_case_start f;
-    let _        := ir_push_case e f 0 use_lb 0 0 0;
-    let _        := ir_end_switch f a_lt cs0 1 use_la 0 0;
+    let _        := ir_end_test e f a_lt use_la 0 0 use_lb 0 0;
     let _        := ir_enter_block f use_la;
     let _        := ir_end_jump f min_blk (ir_vlist_push e f la 0) 1;
     let _        := ir_enter_block f use_lb;
@@ -208,45 +206,55 @@ let coda_emit_rt_str_cmp : bytes -> bytes -> bytes -> bytes -> u32 :=
     let _        := ir_enter_block f min_blk;
     let _        := ir_end_jump f word_hdr (ir_vlist_push e f (emit_const32 e f 0 0) 0)
       1;
-    let _   := coda_emit_str_cmp_words e f a bv min_blk word_hdr loop_blk;
-    let _   := ir_enter_block     f loop_blk;
-    let i   := ir_blk_args_vstart f loop_blk;
-    let cs1 := ir_case_start f;
-    let _   := ir_push_case e f 0 lcmp_blk 0 0 0;
-    let _   := ir_end_switch f (emit_binary e f op_lt_u i
-      (ir_blk_args_vstart f min_blk) 0) cs1 1 body_blk 0 0;
-    let _   := ir_enter_block f body_blk;
-    let ca  := emit_load8 e f (emit_binary e f op_add a  i 0) 0;
-    let cb  := emit_load8 e f (emit_binary e f op_add bv i 0) 0;
-    let cs2 := ir_case_start f;
-    let _   := ir_push_case e f 0 diff_blk 0 0 0;
-    let _   := ir_end_switch f (emit_binary e f op_eq ca cb 0) cs2 1 step_blk 0 0;
-    let _   := ir_enter_block f step_blk;
-    let _   := ir_end_jump f loop_blk (ir_vlist_push e f
+    let _    := coda_emit_str_cmp_words e f a bv min_blk word_hdr loop_blk lcmp_blk;
+    let _    := ir_enter_block     f loop_blk;
+    let i    := ir_blk_args_vstart f loop_blk;
+    let more := emit_binary e f op_lt_u i (ir_blk_args_vstart f min_blk) 0;
+    let _    := ir_end_test e f more body_blk 0 0 lcmp_blk 0 0;
+    let _    := ir_enter_block f body_blk;
+    let ca   := emit_load8 e f (emit_binary e f op_add a  i 0) 0;
+    let cb   := emit_load8 e f (emit_binary e f op_add bv i 0) 0;
+    let _ := ir_end_test e f (emit_binary e f op_eq ca cb 0) step_blk 0 0 diff_blk 0 0;
+    let _ := ir_enter_block f step_blk;
+    let _ := ir_end_jump f loop_blk (ir_vlist_push e f
       (emit_binary e f op_add i (emit_const32 e f 1 0) 0) 0) 1;
     let _ := coda_emit_str_cmp_end e f ca cb la lb a_lt diff_blk lcmp_blk;
     ir_add_rt_func b e o f "rt_str_cmp"
   )
 
-// Skip the equal words in front, eight bytes at a time. The bytes from the first word
-// that differs, or the last seven, go through the byte loop, which finds the order.
+// Skip equal words, then four more bytes when they fit. A differing
+// word goes to the byte loop at its start to find the order.
 let coda_emit_str_cmp_words :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f a bv min_blk word_hdr loop_blk -> (
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f a bv min_blk word_hdr loop_blk lcmp_blk -> (
     let word_blk := ir_new_block e f 0 0 0;
+    let tail     := ir_new_block e f 0 0 0;
+    let test     := ir_new_block e f 0 0 0;
+    let four     := ir_new_block e f 0 0 0;
     let _        := ir_enter_block     f word_hdr;
     let i        := ir_blk_args_vstart f word_hdr;
     let i_list   := ir_vlist_push e f i 0;
     let rest     := emit_binary e f op_sub (ir_blk_args_vstart f min_blk) i 0;
-    let short    := emit_binary e f op_lt_u rest (emit_const32 e f 8 0) 0;
-    let _        := ir_end_test e f short loop_blk i_list 1 word_blk 0 0;
+    let full     := emit_binary e f op_lt_u (emit_const32 e f 7 0) rest 0;
+    let _        := ir_end_test e f full word_blk 0 0 tail 0 0;
     let _        := ir_enter_block f word_blk;
     let wa       := emit_load64 e f (emit_binary e f op_add a  i 0) 0;
     let wb       := emit_load64 e f (emit_binary e f op_add bv i 0) 0;
     let i_next   := emit_binary e f op_add i (emit_const32 e f 8 0) 0;
     let same     := emit_binary e f op_eq wa wb 0;
     let next     := ir_vlist_push e f i_next 0;
-    ir_end_test e f same word_hdr next 1 loop_blk (ir_vlist_push e f i 0) 1
+    let _        := ir_end_test e f same word_hdr next 1 loop_blk i_list 1;
+    let _        := ir_enter_block f tail;
+    let _        := ir_end_test e f rest test 0 0 lcmp_blk 0 0;
+    let _        := ir_enter_block f test;
+    let width    := emit_const32 e f 4 0;
+    let few      := emit_binary e f op_lt_u rest width 0;
+    let _        := ir_end_test e f few loop_blk i_list 1 four 0 0;
+    let _        := ir_enter_block f four;
+    let x        := emit_load32 e f (emit_binary e f op_add a  i 0) 0;
+    let y        := emit_load32 e f (emit_binary e f op_add bv i 0) 0;
+    let after    := ir_vlist_push e f (emit_binary e f op_add i width 0) 0;
+    ir_end_test e f (emit_binary e f op_eq x y 0) loop_blk after 1 loop_blk i_list 1
   )
 
 let coda_emit_str_cmp_end :
@@ -257,17 +265,13 @@ let coda_emit_str_cmp_end :
     let ret_eq   := ir_new_block e f 0 0 0;
     let ret_gt   := ir_new_block e f 0 0 0;
     let _        := ir_enter_block f diff_blk;
-    let cs3      := ir_case_start f;
-    let _        := ir_push_case e f 0 ret_gt 0 0 0;
-    let _        := ir_end_switch f (emit_binary e f op_lt_u ca cb 0) cs3 1 ret_lt 0 0;
+    let lt       := emit_binary e f op_lt_u ca cb 0;
+    let _        := ir_end_test e f lt ret_lt 0 0 ret_gt 0 0;
     let _        := ir_enter_block f lcmp_blk;
-    let cs4      := ir_case_start f;
-    let _        := ir_push_case e f 0 ldif_blk 0 0 0;
-    let _        := ir_end_switch f (emit_binary e f op_eq la lb 0) cs4 1 ret_eq 0 0;
+    let eq       := emit_binary e f op_eq la lb 0;
+    let _        := ir_end_test e f eq ret_eq 0 0 ldif_blk 0 0;
     let _        := ir_enter_block f ldif_blk;
-    let cs5      := ir_case_start f;
-    let _        := ir_push_case e f 0 ret_gt 0 0 0;
-    let _        := ir_end_switch f a_lt cs5 1 ret_lt 0 0;
+    let _        := ir_end_test e f a_lt ret_lt 0 0 ret_gt 0 0;
     let _        := ir_enter_block f ret_lt;
     let _        := ir_end_return f (ir_vlist_push e f (emit_const32 e f 0 0) 0) 1;
     let _        := ir_enter_block f ret_eq;

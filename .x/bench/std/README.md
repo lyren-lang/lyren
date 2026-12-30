@@ -289,3 +289,37 @@ All executables occupied 33,896 bytes. Median peak footprint from
 `/usr/bin/time -l` stayed unchanged. On lines of eight ASCII letters,
 time rose 0.8% and cycles rose 1.5%. Lines of three and seven letters
 changed by less than 0.5% in both measures.
+
+### Short remainders in text comparisons
+
+After the eight-byte loop, [the string helper](../../../lyren/coda/str_rt.lyr)
+can compare four more bytes at once. A mismatch returns to the original
+byte position so the first differing byte still decides the order.
+[The word tests](../../../tests/compiler/coda/next/string_programs.txt)
+include texts that would compare in the opposite order as integers.
+
+On Apple M2 Max, build [names.lyr](names.lyr) with
+`lyr build --dialect full .x/bench/std/names.lyr --out PROGRAM`.
+Compare f9bcf62cb5 with this change using the packed driver from
+70e8234d63 and rebuilding only `coda_finish`. Check `200000 2326677007`
+on every run. Use two warmup pairs and 31 measured pairs alternating
+the first program. Elapsed time includes launch, counters come from
+`/usr/bin/time -l`, and changes are medians of paired percentages.
+
+| Measure | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| Elapsed ms, min / median / max | 232 / 265 / 342 | 223 / 254 / 347 | −3.8% |
+| Median cycles, millions | 621 | 598 | −1.5% |
+| Median retired instructions, millions | 839 | 814 | −2.9% |
+
+Time and cycles fell in 21 pairs, retired instructions in all 31.
+Median peak footprint fell by 16 KiB. Both executables were 33,896 bytes.
+
+For the controls, read two texts separated by NUL with `gather_input`
+and `text.cut_ascii`. Compare for equality three million times, swapping
+operands each time. Check the number of matches. With identical ASCII
+letters, four and twelve bytes took 32% and 29% less time respectively.
+Eight, sixteen and 128 bytes stayed within 1%. Nine bytes took 8% longer,
+as did a twelve-byte pair differing only at the last byte. One to three
+remaining bytes pay for an extra check, and a differing four-byte word
+still needs the byte loop.
