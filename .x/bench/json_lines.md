@@ -292,3 +292,37 @@ For four bytes elapsed time and cycles disagree. At 1,000 bytes 24 of 25
 pairs took less time and all took fewer cycles. The executable grew from
 99,920 to 116,432 bytes (object from 80,022 to 81,718 bytes). The median
 peak footprint stayed at 1,425,816 bytes.
+
+### Several tests in the last eight bytes
+
+The [AArch64 scan](../../coda/graph/reduction.md#sixteen-bytes-in-a-vector)
+uses the same NEON predicates on a duplicated eight-byte tail. It reads
+only eight bytes with `ldr x`, then uses `dup.2d`. The smaller tail also
+leaves room to test the two halves of the sixteen-byte mask directly.
+
+On Apple M2 Max, compare c3732251d2 with this change using the same
+procedure above. The JSON Lines object shrank from 79,182 to 79,118
+bytes. The executable stayed at 99,928 bytes and median peak footprint
+at 1,425,816 bytes. Over 25 pairs, retired instructions fell 0.5% on
+100,000 records and 2.3% with 1,000 bytes of content. Time fell in only
+14 and 15 pairs respectively. The host was busy and the twelve-byte
+control took 7.7% longer. There is no clear overall time result.
+
+To isolate the scan, call [plain](../../tests/compiler/coda/graph/modules/sought_plain.coda)
+3,000,001 times on bytes of value 65 starting at offset 256 plus the low
+four bits of the call number. Use zero as the first index. Check the low
+byte of the sum of the results, equal to the low byte of the length times
+3,000,001. Use `write seek_a64`, the same lowerer and 25 alternating pairs.
+The table gives the median of paired changes. Each length is a miss.
+
+| Length | Time | Cycles | Instructions |
+| ---: | ---: | ---: | ---: |
+| 7 | +0.1% | −0.1% | +0.0% |
+| 8 | −7.5% | −9.5% | −12.5% |
+| 12 | −4.7% | −5.6% | −7.0% |
+| 15 | −0.3% | +0.0% | −5.3% |
+| 16 | +0.9% | +0.1% | −5.7% |
+| 24 | −7.0% | −9.0% | −12.3% |
+| 32 | −3.4% | +0.3% | −8.2% |
+| 80 | −1.1% | −1.5% | −11.2% |
+| 128 | −10.9% | −10.9% | −12.4% |
