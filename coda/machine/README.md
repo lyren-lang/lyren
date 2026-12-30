@@ -179,6 +179,13 @@ The lowerer looks through at most one extra test and emits the moves on
 the selected exit. [Examples](../../tests/compiler/coda/graph/modules/settled.coda)
 include a different input, a dynamic comparison and an edge that passes a value.
 
+When the result of a comparison has another reader, a two-way switch
+on that value can test for zero and invert the branch for case 1.
+AArch64 can use a single `cbnz`. Keep the original test if both edges
+go to the same block so a conditional move can use the flags.
+[Edge moves](../../tests/compiler/coda/graph/modules/edge_moves.coda)
+checks both results, a value of 2, case 0 and a three-way switch.
+
 ## Without flags
 
 Flagless targets (riscv64, loongarch64) share [flagless/](flagless/):
