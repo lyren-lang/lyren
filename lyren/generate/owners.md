@@ -290,3 +290,10 @@ one through a `mut` of a slot that a field of a sum or the result of a call lend
 function with owners in one of these, in a sum, an option or a result, one that `main`
 gives, and a value of more than 40 words are unsupported. An attempt that a sequence
 discards may give one.
+
+A guarded clause cannot yet move its owned product input into a record spread that
+replaces an owned field. For example, `| b when b.at < 1 -> box (..b, line := "x")`
+is accepted by the evaluator but the native generator reports N38 `rejected ownership`.
+A no-guard control that updates the product with a fresh interpolated line compiles. The
+generator does not yet preserve the ownership state of the input between the guard match
+and the selected clause body.
