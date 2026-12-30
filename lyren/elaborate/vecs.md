@@ -212,7 +212,8 @@ in [soundness tests](../../tests/soundness/README.md).
   `ok`, push adds 1 and append adds slice length ([empty
   slice](../../tests/soundness/numbers/empty_append.lyr),
   [twin](../../tests/soundness/numbers/empty_append_twin.lyr)); discarding the result
-  proves no growth.
+  proves no growth. `push` and `try_push` of `env.std.vec` follow this rule, but
+  `try_push` may find [no slot](../../tests/soundness/numbers/length_after_try_push.lyr).
 - **Checked growth helpers.** A single-clause helper forwarding both inputs to
   `vec.push`/`vec.append`, matching the result, returning `()` on `ok`, and calling
   `fail` on `err` proves growth by
@@ -328,6 +329,10 @@ in [soundness tests](../../tests/soundness/README.md).
   a type error while `xs[3..3]` is an empty checked range
   ([overrun.lyr](../../tests/next/vecs/storage/overrun.lyr)). Live slices block
   `try_push`, `pop`, and `spare`.
+- **Growth.** [`try_push`](../.x/tests/operations/storage/try_pushes.lyr) adds 1 or
+  finds all slots [in use](../../tests/soundness/numbers/length_after_full_push.lyr):
+  `err` proves the last slot, and `xs[0]` needs no guard. For `s` slots, lengths go from
+  `n` to `m` with `s * n + s <= s * m + n`, not with a [`∨`](../prove/README.md#cases).
 - **Tail guards (`spare`, `write`, `put`, `finish`).** `spare` borrows the owner
   exclusively until cleanup or `finish`. Checked `write` may return the element; `put`
   invokes [vec_room.lyr](vec_room.lyr) to prove free capacity:
@@ -367,9 +372,11 @@ in [soundness tests](../../tests/soundness/README.md).
 - Partially applied or first-class primitive members are unsupported. `alloc_error` has
   no specified constructors or copyability, so only a name or `_` matches it and a
   second use is unsupported.
-- Fixed owners do not support owning elements. `try_push` and tail guards invalidate
-  prior index/range proofs on both owners. Owners inside larger expressions (`vec.len xs
-  + 1`, `xs[0..vec.len xs]`) keep no free slots for later `put`.
+- Fixed owners do not support owning elements. Tail guards, `pop` of `env.std.vec` and
+  `?` end prior index/range proofs on both. A guard reaches past seven pushes in a row
+  ([limits](../prove/README.md#limits)); without one, filling four slots by `try_push`
+  does not prove `xs[3]`. Owners inside larger expressions (`vec.len xs + 1`,
+  `xs[0..vec.len xs]`) keep no free slots for later `put`.
 - Nested loans (`mut (mut xs)`) are unsupported. Self-recursive functions must write
   bare `i < vec.len xs` rather than `vec.len (ref xs)` to prove termination.
 - Lengths bound via `let` (`let n := vec.len xs; xs[n]`), behind conversions, or via

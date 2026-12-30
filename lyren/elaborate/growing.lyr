@@ -23,8 +23,8 @@ let read_resizing : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, resize) :=
     let how := match true with
       | _ when target = 0                -> unknown_growth
       | _ when 0 < next_sibling b target -> unknown_growth
-      | _ when 0 < piped_input b node    -> unknown_growth
-      | _ when in_braces b first         -> unknown_growth
+      | _ when runs_first b e (piped_input b node) -> unknown_growth
+      | _ when in_braces b first -> unknown_growth
       | _ when opposite (growing_place b e (place_given b e target)) -> unknown_growth
       | _ when 0 < owed_by b e head   -> unknown_growth
       | _ when 0 < refined_row e head -> unknown_growth
@@ -53,20 +53,22 @@ let read_ordinary : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, resize) :=
 let growing_place : bytes -> bytes -> u32 -> bool :=
   | b e node -> match loose_binder b e node with
     | 0      -> inner_vec b e node
-    | binder -> type_kind e (lent_type e (marked_type b e binder)) = type_vec
+    | binder -> type_kind e (lent_type e (marked_type b e binder)) |> is_vec
 
 let growth_of : bytes -> bytes -> u32 -> growth :=
   | b e head -> match node_kind b head with
-    | 26 -> direct_growth b e head
     | 1 when names_declaration (marked_meaning e head) ->
       helper_growth b e (declared_value e (marked_meaning e head))
-    | _                                                -> unknown_growth
+    | _                                                -> direct_growth b e head
 
 let direct_growth : bytes -> bytes -> u32 -> growth :=
   | b e head -> match vec_member_of b e head with
     | pushes  -> push_result
     | appends -> append_result
-    | _       -> unknown_growth
+    | _ -> match storage_word b e head with
+      | 110 -> push_result
+      | 113 -> push_result
+      | _   -> unknown_growth
 
 // The member that a path selects from the prelude's vec.
 let vec_member_of : bytes -> bytes -> u32 -> vec_member :=
@@ -89,14 +91,18 @@ let read_growth :
     let part   := read_value b e p first;
     let target := place_given b e (next_sibling b first);
     let saved  := known_length b e target;
-    let given  := read_value b e p target;
-    let old    := match load_word e sized_floor < saved with
+    let known  := load_word e sized_floor < saved;
+    let given  := match known with
+      | true  -> pass_target b e p target
+      | false -> read_value b e p target;
+    let old := match known with
       | true  -> saved
       | false -> match how with
         | push_result   -> given
         | append_result -> given
         | _             -> 0;
     let amount := match how with
+      | push_result    -> slots_of e p (lent_type e (marked_type b e target))
       | append_result  -> length_step b e p first part
       | append_or_fail -> length_step b e p first part
       | push_or_fail   -> steps.add_number p 1 steps.exact_form
@@ -107,6 +113,16 @@ let read_growth :
     (step, grow_length (target, old, amount, how, source, length))
   )
 
+// Lend a place whose length is known. A name has nothing more to say, and reading it
+// would take up room for a fact.
+let pass_target : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e p target -> match loose_binder b e target with
+    | 0 -> read_value b e p target
+    | _ -> (
+      let _ := pass_name b e target;
+      forget_current e
+    )
+
 // A push succeeds exactly when the length increases. Use this as its
 // result tag so discarding a result does not split later proofs into cases.
 let note_growth : bytes -> u32 -> u32 -> u32 -> growth -> u32 -> u32 :=
@@ -114,8 +130,12 @@ let note_growth : bytes -> u32 -> u32 -> u32 -> growth -> u32 -> u32 :=
     let _ := steps.as_result p fresh;
     match how with
       | push_result    -> (
-        let _     := steps.hold p (steps.compare p steps.atmost old fresh);
-        let added := steps.compare p steps.less old fresh;
+        let added := match amount with
+          | 0 -> (
+            let _ := steps.hold p (steps.compare p steps.atmost old fresh);
+            steps.compare p steps.less old fresh
+          )
+          | _ -> note_slots p old fresh amount;
         steps.add_pair p added (steps.add_unread p)
       )
       | append_result  -> (
@@ -132,6 +152,19 @@ let note_growth : bytes -> u32 -> u32 -> u32 -> growth -> u32 -> u32 :=
         let _ := note_added p old fresh amount;
         step
       )
+  )
+
+// With a slot left the length grows by one, else it stays at the number of slots. Both
+// are in slots * fresh + old >= slots * old + slots, which needs no cases. The result is
+// the condition of a push that succeeds.
+let note_slots : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | p old fresh slots -> (
+    let grown := steps.compute p steps.product slots fresh steps.exact_form;
+    let above := steps.compute p steps.sum     grown old   steps.exact_form;
+    let kept  := steps.compute p steps.product slots old   steps.exact_form;
+    let below := steps.compute p steps.sum     kept  slots steps.exact_form;
+    let _     := steps.hold p (steps.compare p steps.atmost below above);
+    steps.compare p steps.less old slots
   )
 
 // A helper that returned added the whole amount. Without a previous
