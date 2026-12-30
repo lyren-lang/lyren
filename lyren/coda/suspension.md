@@ -194,7 +194,8 @@ that never began drops what it took along.
 
 [turn_owners.lyr](turn_owners.lyr) finds what a child takes along: an owner that it uses up.
 Any other owner is only lent. The child then has its words, but no entry to drop them, and
-code that would take them all the same is refused.
+code that would take them all the same is refused. A child with a name is a function value,
+which has its owners [in it](programs.md#who-owns) and is dropped as a whole.
 The capture moves when the child is made. The drop stack protects it like any other
 product element while the other children are made. A failure then cleans up the
 [initialized prefix](../.x/spec/29-concurrency.md#inputs-and-effects) in reverse order
