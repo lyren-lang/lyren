@@ -113,6 +113,9 @@ Recover the 36-term square, reject an extra unit in the answer (E38)
 and leave the input open if the fourth power gains one `f 1` (E36).
 In a product with a constant and a projection, swap `f (a+b)` for
 `f (b+a)`, then change the projected field or the argument.
+Compare 1,001 products in reverse order in two fourth powers. Check
+equality, an extra call on either side of an inequality and recovery
+of the 66-term root. Replacing just `f 6` by `f 7` must fail.
 Change or drop a cross term, leave one factor
 unpaired or ask for a cube and the input stays open (E36). Check that a
 type preview marks a missing summand with `+ ...` and omits a final zero.
@@ -138,4 +141,4 @@ Closed-evidence mutations are documented in [mutations.md](mutations.md) and [gl
 
 [arithmetic.lyr](../../../lyren/compiler/dependent/tests/arithmetic.lyr) verifies [numbers.md](../../../lyren/compiler/dependent/numbers.md) by part byte (printing `K`): `0–21` (30 tree pairs each), `22` (60 up-to-7-limb pairs mod `65521`/`251` & successors, `(10^720 - 1)^2` and `* 10^720`), `23` (standalone factor, disjoint sums, `(2x+3y+5)(7x+11y+13)` with `xy` coeff `43` vs. `42`/`44`, 36 diagonals + 630 pairs, 12 squares of 10 / `E39` with 1,000 records left, 324 reversed terms in 325 words, 40-term fallback + 4 doubled in 46 records), `24–27` (12 order-proof pairs each). Checks equality (3 points mod `65521`), below/proofs (64 points `0..3`), order, and damaged non-normal records; validated against 22 hand-written arithmetic faults and 9 proof-rule faults.
 
-Standalone benchmarks (join after core): [identity_bench.lyr](../../../lyren/compiler/dependent/tests/identity_bench.lyr) (200-row form × 10,000 + `+1` rejection) and [product_bench.lyr](../../../lyren/compiler/dependent/tests/product_bench.lyr) (bytes `0–3`: `(a*b + c)*(d + e)` × 5,000 at offsets `70,000`, `3,400,000` + slot `4,181` collision, and `2,000` bytes free; bytes `4–5`: square `x^d + y² + 2z²` without sharing in `34`/`52` records for `d = 2, 8`; byte `6`: `x² + y + z + 7` in 40 words vs. 41 needed, preserving the cursor. Bytes `7–8` check the square of `f y + y + z + 7` with 38 and 39 records free. All nine print `K`). Kernel rules also use [mutations.md](mutations.md#rechecking-closed-evidence) and [PRF.NUMBER](../../../lyren/.x/tests/evidence/numbers/terms.lyr).
+Standalone benchmarks (join after core): [identity_bench.lyr](../../../lyren/compiler/dependent/tests/identity_bench.lyr) (200-row form × 10,000 + `+1` rejection) and [product_bench.lyr](../../../lyren/compiler/dependent/tests/product_bench.lyr) (bytes `0–3`: `(a*b + c)*(d + e)` × 5,000 at offsets `70,000`, `3,400,000` + slot `4,181` collision, and `2,000` bytes free; bytes `4–5`: square `x^d + y² + 2z²` without sharing in `34`/`52` records for `d = 2, 8`; byte `6`: `x² + y + z + 7` in 40 words vs. 41 needed, preserving the cursor. Bytes `7–8` check the square of `f y + y + z + 7` with 38 and 39 records free. Byte `9` checks the order of repeated calls in a damaged sum. All ten print `K`). Kernel rules also use [mutations.md](mutations.md#rechecking-closed-evidence) and [PRF.NUMBER](../../../lyren/.x/tests/evidence/numbers/terms.lyr).

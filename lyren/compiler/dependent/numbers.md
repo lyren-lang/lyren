@@ -260,14 +260,11 @@ offset then strictly decreases. Other links keep the usual depth check.
 
 ### Indexing products
 
-[monomials.lyr](monomials.lyr) indexes products of fresh variables.
-It checks both inputs for that shape and follows strictly older links
-in each sum and product. For n terms on the right it borrows up to
-`2*n+1` words from the unused [arena](arena.lyr) without moving the
-allocation cursor. Comparison can use as few as `n+1` words. One empty
-slot guarantees that a failed search stops. The symmetric hash selects
-a starting slot. A consumed slot
-stays marked so the next search can reach other terms with the same
+[monomials.lyr](monomials.lyr) checks for products of fresh variables
+and follows strictly older links. For n right terms, borrow up to
+`2*n+1` words beyond the [arena](arena.lyr) cursor. Even `n+1` suffice
+for comparison. One empty slot ends a failed search. Mark consumed
+slots so a probe can still reach another term with the same symmetric
 hash. No record can be allocated during this walk.
 
 Each match checks the factors by record identity. For individual
@@ -305,17 +302,18 @@ searches through a long prefix can still take quadratic work. Neither
 comparison allocates a shorter product, which could overwrite the
 live table.
 
-Comparison consumes matching product records in order and indexes
-the remaining right terms at the first mismatch. For `at_most`, each
-right coefficient must be at least as large as its left partner. A
-later occurrence can still match if a damaged sum lists a product twice.
+At the first mismatch, index the remaining right terms. For calls and
+projections with at least twelve nonconstant terms across both sides,
+[name convertible factors](products.lyr) with shared fresh variables.
+Prepare both sums in their original order before borrowing the table.
+Only the verdict survives. If shape or space prevents indexing, check
+equality by searching in both directions.
 
-For `same_number`, both constants and the number of remaining terms
-must agree. Every match consumes a distinct right slot with exactly
-the same factors and coefficient. Equal lengths then leave no right
-term unmatched, so a second index in reverse order would be redundant.
-If the shape or space rules prevent indexing, equality checks both
-directions by search.
+Each match consumes a distinct slot, even for a duplicated product.
+`same_number` requires equal lengths, coefficients and constants.
+`at_most` accepts a larger right coefficient and unused right slots.
+To derive `x ≤ y` from `p ≤ q`, compare `x+q` with `y+p`. Cancel a
+shared record first when `p = q`, `x = p` or `y = q`.
 
 For addition with at least four terms on the right, first make one
 private link per nonconstant term in both sums. Index the right links,

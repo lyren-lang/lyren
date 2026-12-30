@@ -6,11 +6,12 @@ let env.s0.mem.(bytes)
 let env.package.dependent.arena
 let env.package.dependent.arena.(first, load32, node, second, store32, tag_of, third)
 let env.package.dependent.arithmetic.(
-  constant, counted, merged, numeral, parts, times_nat
+  by_search, constant, counted, merged, numeral, parts, times_nat
 )
 let env.package.dependent.check.(release_scratch)
 let env.package.dependent.monomials.(
-  all_variables, copies, degree, product_key, same_powers, small_counts
+  all_variables, compare_variables, copies, degree, product_key, same_powers,
+  reversed, small_counts
 )
 let env.package.dependent.substitution.(convertible)
 let env.package.dependent.syntax.(add_nat)
@@ -173,8 +174,8 @@ let weight : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // products so a successful expansion has the same order as insertion.
 let {super} neutral_product : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b x y tail -> (
-    let (m, d) := dimensions b x 0 1;
-    let (n, e) := dimensions b y 0 1;
+    let (m, d) := dimensions b x 1 1;
+    let (n, e) := dimensions b y 1 1;
     let start := load32 b 20;
     let room  := (arena.blocks b - start) / 20;
     match true with
@@ -199,14 +200,14 @@ let {super} neutral_product : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _                         -> 0
   )
 
-// Count the terminal numeral, even a zero. Reject damaged links and
-// counts instead of dropping a term from the middle of the sum.
+// Count nonconstant terms. Multiplication starts at one to reserve a
+// possible constant. A damaged link or count rules out either index.
 let dimensions : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b x n longest -> (
     let (p, count, rest) := parts b x;
     match tag_of b x with
       | 0 when x = 0     -> (n, longest)
-      | 2                -> (n + 1, longest)
+      | 2                -> (n, longest)
       | _ when count = 0 -> (0, 0)
       | _ when x < rest + 1 -> (0, 0)
       | _ -> match degree b p 0 with
@@ -389,6 +390,47 @@ let only_variables : bytes -> u32 -> bool :=
       | _ when all_variables b p -> only_variables b rest
       | _                        -> false
   )
+
+// Name both sums in one environment. Each factor can need a fresh key,
+// a binding and a product cell. Budget five more records per term for
+// the link, counted sum, trailing constant and comparison table.
+let {super} compare_calls : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b x y bound -> (
+    let (m, d) := dimensions b x 0 1;
+    let (n, e) := dimensions b y 0 1;
+    let start := load32 b 20;
+    let room  := (arena.blocks b - start) / 20;
+    match true with
+      | _ when m = 0      -> by_search b x y bound
+      | _ when n = 0      -> by_search b x y bound
+      | _ when m + n < 12 -> by_search b x y bound
+      | _ when room / (m + n) < 3 * d + 5 -> by_search b x y bound
+      | _ when room / (m + n) < 3 * e + 5 -> by_search b x y bound
+      | _ -> (
+        let (xs, keys) := comparison_sum b x 0;
+        let (ys, _)    := comparison_sum b y keys;
+        let answer := match arena.failed b with
+          | true  -> false
+          | false -> compare_variables b xs ys bound m n;
+        let _ := release_scratch b start;
+        answer
+      )
+  )
+
+// Preserve the order in which equal products compete for a slot,
+// even if the evidence lists a product twice with different counts.
+let comparison_sum : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b x env -> name_links b (reversed b x 0) (numeral b (constant b x)) env
+
+let name_links : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b link made env -> match link with
+    | _ when arena.failed b -> (0, 0)
+    | 0 -> (made, env)
+    | _ -> (
+      let (p, n, _) := parts b (first b link);
+      let (q, keys) := name_product b p 0 env;
+      name_links b (third b link) (counted b q n made) keys
+    )
 
 let name_terms : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b sum made env -> (
