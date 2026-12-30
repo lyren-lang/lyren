@@ -1,5 +1,5 @@
 // Separate compilation for multi-file full-dialect units exceeding the
-// byte, token or node limit of one parse.
+// byte, token, node or declaration limit of a joined unit.
 //
 // Extracts compact interface summaries (`next_split 'I'`) per file, builds
 // minimal topologically ordered cut units (`next_split 'B'` or `'C'`) for each package
@@ -18,6 +18,33 @@ let unit_parse := (
   | joined_tree u32
   | separate_files
 )
+
+let unit_check := (
+  | joined_unit accepted
+  | split_unit
+)
+
+// A small parse can still exhaust the joined declaration table. Only
+// retry that precise group verdict, before reporting it. Preserve the
+// parallel check and reuse both results on the ordinary path.
+let check_or_split : bytes -> u32 -> unit_aim -> unit_check :=
+  | files source aim -> match parse_or_split files source with
+    | separate_files    -> split_unit
+    | joined_tree image -> (
+      let checks := inspect_tree image aim;
+      let tree_checks (_, _, _, ruling) := checks;
+      let retry := match declaration_limit ruling with
+        | true  -> can_separate files
+        | false -> false;
+      match retry with
+        | true  -> split_unit
+        | false -> joined_unit (accepted_tree files image aim checks)
+    )
+
+let declaration_limit : filter_end -> bool :=
+  | ruling -> match ruling with
+    | stopped _     -> false
+    | finished line -> starts line "limit declarations@"
 
 // Check and native builds can retry a dense unit at file boundaries. Only
 // the parser's token and node limits (L2 and L3) allow this retry. A checker
@@ -128,6 +155,21 @@ let sep_norm_close : u32 -> u32 :=
       | true  -> append raw_c (lf 0)
       | false -> cat (lf 0) raw_c (lf 0)
 
+// When one file alone exhausts the table, recover its own diagnostic
+// and source position. Other splitter failures retain their reason.
+let sep_extract_error : sep_origin -> u32 -> u32 -> u32 -> u32 :=
+  | origin source tree why -> (
+    let _ := match is why "next_split: too many declarations\n" with
+      | false -> 0
+      | true  -> (
+        let result := last_line (ask "next_groups" "N" [tree]);
+        match declaration_limit result with
+          | true  -> sep_accept origin source tree 0 result
+          | false -> 0
+      );
+    fatal 0 0 (append (literal "Separate compilation failed in next_split: ") why)
+  )
+
 // Extract interface summaries for all modules, returning `(ifaces_blob, text_room)`.
 let sep_extract_all : bytes -> u32 -> (u32, u32) :=
   | mods mcnt -> (
@@ -150,9 +192,7 @@ let sep_extract_from : bytes -> u32 -> u32 -> u32 -> u32 :=
       let req   := [sep_u32 m, sep_u32 (length close), close, tree];
       let iface := match ask "next_split" "I" req with
         | finished out -> out
-        | stopped why  ->
-          fatal 0 0
-            (append (literal "Separate compilation failed in next_split: ") why);
+        | stopped why  -> sep_extract_error origin source tree why;
       let raw_f := record_byte iface 4;
       let flags := match m + 1 = mcnt with
         | true  -> raw_f + 8
@@ -232,16 +272,13 @@ let sep_check_one :
         | finished tree -> tree
         | stopped line  ->
           sep_explain_file origin source (framed "f" line cut_src) prefix;
-    let scopes := start_tool "next_groups" "N" [lti];
-    let aim    := match for_prog with
+    let aim := match for_prog with
       | true  -> for_program
       | false -> for_verdict;
-    let (types, marked) := checked_types lti aim;
-    let decided := finish_tool scopes |> end_of;
     // Compare the binding and call in cut coordinates before shifting either.
-    let ruling := group_verdict lti (last_line decided) (end_of types);
-    let _      := sep_accept origin source lti prefix ruling;
-    let known  := match end_of types with
+    let tree_checks (types, marked, decided, ruling) := inspect_tree lti aim;
+    let _     := sep_accept origin source lti prefix ruling;
+    let known := match end_of types with
       | finished found -> [found, lti]
       | stopped _      -> [sep_explain_file origin source (framed "v" 0 lti) prefix];
     let verdict := start_tool next_settler "U" known |> finish_tool |> end_of;
