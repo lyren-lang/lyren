@@ -159,6 +159,13 @@ buffer offset. Its address in the record store stays fixed. A zero address
 means the ID was already indexed, so scanning resumes in the claims until
 the next LF.
 
+The [window insertion check](parse/check_window.lyr) follows a split ID,
+a second row and a failed insertion through the same two slots. The
+[reader](parse/cases.lyr) first scans the immutable record window. It passes
+the resulting event to `advance_index` with the writable table. Keeping
+these operations separate lets the [module writer](../../lyren/modules/README.md)
+enforce its rule against passing two potentially aliased buffers from S0.
+
 The [insertion check](parse/check_slots.lyr) places `ABI.EDGE.094` and
 `ABI.EDGE.095` in a five-slot index. Both start at byte 16, so the second
 address wraps to byte zero. Addresses use four little-endian bytes and
