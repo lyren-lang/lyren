@@ -104,6 +104,13 @@ requires the product on the right. Both operations need the same width.
 
 [Floats](../../graph/floats.md) and [vectors](../../graph/vectors.md) live in `v` registers or [slots](../../machine/README.md#where-values-live) (2 words per vector; `f32` upper bits are unspecified). Values live across calls spill to slots (`v8`–`v15` are unused so C calls need no float callee-saves).
 
+- **Comparisons with zero** use `fcmp sN, #0.0` or `fcmp dN, #0.0` for
+  either sign of a literal zero. [floats.lyr](floats.lyr) uses the same
+  flags for a branch and for a word result. With zero on the right the
+  conditions for `=.`, `<.` and `≤.` are EQ, MI and LS. With zero on the
+  left they are EQ, GT and GE. All six reject unordered inputs. See the
+  [edge cases](../../../tests/compiler/coda/graph/modules/float_zero.coda)
+  and [CD measurements](../../../.x/bench/passes.md#comparing-floats-with-zero).
 - **`fpcr` & C ABI:** Standalone Linux programs set `fpcr` at startup; macOS and linked Linux programs save/restore caller `fpcr` in the [frame](frame.lyr) (skipped by [modes.lyr](modes.lyr) if the module has no float/vector ops and no imports). Bit `DN` is set so hardware produces canonical NaNs without extra checks. [C functions](../../system/README.md#functions-of-c) pass the first 8 floats in `s0`/`d0`–`s7`/`d7` (excess packed on stack on macOS, 8-byte slots on Linux) and return in `s0`/`d0`.
 - **Conversions & immediates:** `fcvtzu`/`fcvtzs` saturate out-of-range inputs, so truncated values are bounds-checked first (NaN fails the upper check). `fmov` materializes [short floats](wides.lyr) (e.g., `1.0`, `0.5`) directly.
 - **Byte constants** use `movi vD.16b, #n` for the low byte of a constant
@@ -339,7 +346,7 @@ chmod +x "$P/reverse"
 
 Memory is one zeroed region: stack, 64 KiB of buffers, then module pages (base in `x28`). On macOS [start.lyr](../../system/macos/start.lyr) maps it with `mmap`/`mprotect` leaving a 16 KiB guard page below the stack and unmapped space [behind memory](outside.md); on Linux it is part of the binary plus 64 KiB for the `x29` frame. Both can size the stack [from charges](../../system/README.md#linux).
 
-- **Bounds & flags:** If the module counts units, [access.lyr](access.lyr) bounds-checks addresses unless [proven in-bounds](../../machine/README.md#accesses-that-are-inside) (adding 3 in 64 bits for words; inline up to 255 pages, else size in `x17`; literals checked at lowering). `check`/switches branch directly on zero (including `0 <u x`, `x <u 1`); conditional selects use flags. Float `fcmp` sets `C`/`V` on NaN; branches/words use `EQ`, `MI`, `LS` for `=`, `<`, `≤`.
+- **Bounds & flags:** If the module counts units, [access.lyr](access.lyr) bounds-checks addresses unless [proven in-bounds](../../machine/README.md#accesses-that-are-inside) (adding 3 in 64 bits for words; inline up to 255 pages, else size in `x17`; literals checked at lowering). `check`/switches branch directly on zero (including `0 <u x`, `x <u 1`); conditional selects use flags. [Float comparisons](#floats-and-vectors) reject NaN in either operand order.
 - **Streams & threads:** [streams.lyr](streams.lyr) provides 16 KiB buffered `read`/`write` plus `send`/`stop` routines clobbering only `x15`–`x17`. Output flushes before blocking reads, `send`, and exit; EOF is sticky; `send` leaves `SIGPIPE` unchanged. On macOS, [threads](../../system/README.md#threads) keep state in the 16 KiB between buffers and memory (private `x26`/`x29`, shared `x28`).
 
 ### Wide accesses and ranges

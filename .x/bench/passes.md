@@ -244,3 +244,21 @@ the total changed by −0.09% (−0.35 to +0.58%). Permute changed by
 −0.26% in these pairs, reversing the small increase in the first run.
 Use the deltas within each run. The baseline time itself varies across
 runs.
+
+## Comparing floats with zero
+
+Repeat the [short path replay](#short-paths-in-loops) on an M4 Max from
+`652c4341d7` with and without the [immediate form of
+FCMP](../../coda/arch/aarch64/README.md#floats-and-vectors). Check with
+`llvm-objdump -d` for 24 comparisons with `#0.0` in CD. Its object shrank
+from 46,368 to 46,272 bytes. The other twelve objects and all thirteen
+optimized wire modules were byte-identical.
+
+In CD the median of three counter runs fell 1.96% for retired instructions
+and 0.70% for cycles. Process time was less conclusive. The ten-round
+median rose from 23.40 to 23.51 ms. In 36 further paired rounds the
+median change was −0.88% (middle half −1.76 to +0.25%), compared with
+−0.24% (−0.96 to +0.53%) for an identical copy of the original. Linking
+zero through seven leading NOPs and alternating order for 14 pairs per
+placement gave a pooled median of −0.16%. The evidence supports a saving
+in instructions and code size. A consistent time saving remains uncertain.

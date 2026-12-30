@@ -2,7 +2,7 @@
 // wides.lyr. The operations here have that as their operands and results, and a word where
 // the type says so. An instruction on a float leaves zeros above its result, and the ones
 // here read nothing above their operands.
-let env.core.bool.(false)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.graph.cells
@@ -16,6 +16,8 @@ let env.package.graph.marks
 let env.package.arch.bank
 
 let env.package.machine.tables
+
+let env.package.machine.constants
 
 let env.package.arch.debts
 
@@ -152,16 +154,44 @@ let arithmetic : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     encoder.compute_float b op type d r s next |> wides.keep b v d
   )
 
-// An unordered comparison sets C and V. Both a branch and a word result
-// must say no in that case, so use MI for less and LS for less or equal.
+// Both signs of zero compare alike. Ignore only the sign bit, including
+// when the low word of an f64 contains the only nonzero fraction bit.
+let is_zero : bytes -> u32 -> u32 -> bool :=
+  | b type v -> match constants.is_known b v with
+    | false -> false
+    | true  -> match type with
+      | 0 -> constants.low b v % 2147483648 = 0
+      | _ -> match constants.low b v with
+        | 0 -> constants.high b v % 2147483648 = 0
+        | _ -> false
+
+// FCMP sets C and V alone for unordered inputs. MI and LS reject them,
+// as do GT and GE when a zero on the left moves to the immediate on the
+// right. HI and HS would accept a NaN.
+let conditions : words.floating -> (u32, u32) :=
+  | words.feq -> (encoder.equal,    encoder.equal)
+  | words.flt -> (encoder.negative, encoder.greater)
+  | _         -> (encoder.not_above, encoder.opposite encoder.less)
+
+let against_zero : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b type x condition to -> (
+    let (r, next) := wides.in_register b x first to;
+    (condition, encoder.compare_float_zero b type r next)
+  )
+
 let compare : bytes -> u32 -> u32 -> (u32, u32) :=
   | b at to -> (
-    let condition := match code.operation b at |> words.floating_of with
-      | words.feq -> encoder.equal
-      | words.flt -> encoder.negative
-      | _         -> encoder.not_above;
-    let (r, s, next) := operands b at to;
-    (condition, encoder.compare_floats b (code.input_type b at % 2) r s next)
+    let type := code.input_type b at % 2;
+    let x    := cells.load b (at + 2);
+    let y    := cells.load b (at + 4);
+    let (condition, reversed) := code.operation b at |> words.floating_of |> conditions;
+    match y with
+      | _ when is_zero b type y -> against_zero b type x condition to
+      | _ when is_zero b type x -> against_zero b type y reversed  to
+      | _ -> (
+        let (r, s, next) := wides.both b x y to;
+        (condition, encoder.compare_floats b type r s next)
+      )
   )
 
 let relation : bytes -> u32 -> u32 -> u32 -> u32 :=
