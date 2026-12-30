@@ -31,8 +31,10 @@ async function runModule({ wasm, imports, signal }) {
       const call = requiredImport(imports, name, 'JSPI')
       bindings[name] = new WebAssembly.Suspending(async (...args) => {
         lifetime.throwIfAborted()
-        const inputs = args.map((value, i) => fromWasm(tags[i + 1], value))
-        let reply = call(...inputs, { signal: lifetime, lifetime })
+        // Each invocation owns its rest array, including across suspensions.
+        for (let i = 0; i < args.length; i++) args[i] = fromWasm(tags[i + 1], args[i])
+        args.push({ signal: lifetime, lifetime })
+        let reply = call(...args)
         // A number needs only the scheduling and cancellation checkpoint.
         if (typeof reply === 'number') await suspend()
         else reply = await suspend(reply)

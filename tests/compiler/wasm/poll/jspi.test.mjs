@@ -108,6 +108,33 @@ let exchange : u32 -> u32 / async, net
   await assert.rejects(run({ wasm, imports: {} }), /Missing JSPI import exchange/)
 })
 
+test('mixed JSPI inputs keep their order before the callback options', async () => {
+  writeFileSync(file('mixed.lyr'), `let env.core.(num.(u32, f32, f64), task.(async, future))
+
+let main :=
+  | () -> (
+    let first := (future (blend 0.125 4294967295 0.5)).await;
+    blend 1.25 first 0.75
+  )
+
+let blend : f64 -> u32 -> f32 -> u32 / async, io
+`)
+  const result = compile('--js', file('mixed.lyr'), '--out', file('mixed.wasm'))
+  assert.equal(result.status, 0, result.stderr)
+  const { run } = await import(pathToFileURL(file('mixed.js')))
+  const wasm = readFileSync(file('mixed.wasm'))
+  const seen = []
+  const imports = { async blend(...args) {
+    const options = args.pop()
+    assert.equal(options.signal, options.lifetime)
+    assert.equal(options.signal.aborted, false)
+    seen.push(args)
+    return args[1] - 1
+  } }
+  assert.equal(await run({ wasm, imports }), 0xfffffffd)
+  assert.deepEqual(seen, [[0.125, 0xffffffff, 0.5], [1.25, 0xfffffffe, 0.75]])
+})
+
 test('rejection ends one stack and leaves another instance runnable', async () => {
   const wasm = build('heartbeat', '--js')
   const { run } = await import(pathToFileURL(file('heartbeat.js')))

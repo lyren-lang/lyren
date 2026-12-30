@@ -103,6 +103,33 @@ for the ready replies. To check the interruptible path, supply a fresh
 on the callback lifetime from the first invocation. Both drivers still
 registered 10,000 listeners for those replies on both Node versions.
 
+### JSPI callback arguments
+
+Each call has its own rest array. Convert the Wasm arguments there and
+append the options before invoking the callback. The [mixed input
+test](../../tests/compiler/wasm/poll/jspi.test.mjs) checks the position
+of an unsigned word between two floats and the trailing lifetime.
+
+Use the [poll allocation procedure](#saving-a-wait-in-the-poll-driver)
+with `prior` at `47e3ae631b`, `--wasm-jspi --js` and the numeric result
+`9999`. Median cumulative V8 heap allocation over 100,000 calls in three
+fresh Node 24 processes per build was as follows, in bytes.
+
+| Reply | Map and spread | Convert in place |
+| --- | ---: | ---: |
+| Number | 96,866,032 | 80,876,496 |
+| Ready Promise | 109,707,152 | 93,084,984 |
+
+Repeat the three-host `--hosts` comparison above. The JSPI driver grew by
+105 bytes. Wasm, declarations and Promise counts matched. The time savings
+varied, with one slower pair for numbers. Paired medians in ms follow.
+
+| JSPI workload | Previous | Convert in place |
+| --- | ---: | ---: |
+| 10,000 numbers | 13.150, 8.997, 14.489 | 12.840, 9.276, 13.923 |
+| 10,000 ready Promises | 15.947, 14.296, 13.120 | 15.851, 14.075, 13.108 |
+| 20 timers | 23.958, 23.200, 25.751 | 23.848, 23.283, 23.726 |
+
 ### Synchronous JSPI and poll callbacks
 
 - **JSPI (`prior` `e8929bceee`, `sync` vs `callbacks`, 10,000 calls, 3 paired runs):** [Numeric callbacks](../../lyren/build/web/jspi.md#supply-a-host) yield and check cancellation without registering an abort listener. Number: `13.787, 11.801, 10.939` -> `10.152, 9.428, 9.103` ms (Promises incl. harness: 73,140 -> 20,641); ready Promise control: `17.935, 13.099, 11.078` -> `17.610, 12.828, 11.092` ms (73,140 unchanged). Node 26.8.2 matched counts; JSPI JS +155 bytes; 151-byte Wasm, `.d.ts` and poll unchanged.
