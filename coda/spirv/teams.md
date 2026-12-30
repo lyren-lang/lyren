@@ -348,9 +348,10 @@ original 8 × 8 mapping, as does a native float dispatch.
 | `matrix-64x1` | m × n | 64 adjacent rows |
 | `matrix-2x32`, `matrix-4x16`, `matrix-16x4`, `matrix-32x2` | 64⌈n/w⌉ × ⌈m/h⌉ | h rows × w columns |
 
-For integer products with k ≥ 2,048, assign a group to each scalar
-when the output contains at most 64 words. For a single row or column
-this extends to 65,535 words. Lane i accumulates terms i, i + 64 and
+For integer products with 257 ≤ k < 2,048, assign a group to each
+scalar when the output contains at most ⌊k/64⌋ words. At k ≥ 2,048
+the limit is 64 words. For a single row or column with k ≥ 1,024
+allow up to 65,535 words. Lane i accumulates terms i, i + 64 and
 so on. Guard both operands at the tail. Combine the 64 partials with
 the [integer tree](#row-schedules) and let lane zero store the result.
 Each group waits at six barriers regardless of k.
@@ -450,6 +451,9 @@ done > "$D/products.csv" <<'SHAPES'
 513 4 511
 512 5 512
 1 257 4080
+2 257 2
+1 1024 1024
+2 2047 3
 3 2049 1
 1 2049 3
 256 4096 1
@@ -466,6 +470,12 @@ For 1 × 1,048,576 × 1 the square and dot medians were 44,232.5 and
 SwiftShader. At 256 × 4,096 × 1 they were 981.5 and 404.5 µs on M2 Max.
 A forced dot schedule lost on both drivers at 1 × 257 × 4,080, where
 the extra groups outweighed the savings in synchronization.
+
+At 2 × 2,047 × 3, the square and dot medians were 517.5 and 210 µs
+on M2 Max and 475 and 98 µs on SwiftShader. At 1 × 1,024 × 1,024
+they were 631 and 552.5 µs on M2 Max and 5,917.5 and 3,653 µs on
+SwiftShader. At 8 × 1,024 × 8 the square won all eight SwiftShader
+pilot pairs, so the output limit still excludes that grid.
 
 At 2 × 524,288 × 2 the medians were 30,506.5 and 1,534.5 µs on M2 Max,
 and 102,075 and 1,892 µs on SwiftShader. At 8 × 2,048 × 8 they were
