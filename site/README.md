@@ -113,9 +113,9 @@ answers, and citations; keep `guide/examples/` in sync (verified by the suite).
   ([worker client](tests/worker/client.cjs) handles one request at a time;
   [worker tests](tests/worker.cjs) check `.out`, dialect, and repair starters/fixes
   yielding exact `F` and `P` without newline).
-- **[Header exercise](guide/native.en.md#batches)**: extends [homepage model](ui/header_model.lyr)
+- **[Header exercise](guide/native.en.md#batches)**: extends [homepage model](core/header_model.lyr)
   to batches in full Lyren; test with `node --test --test-name-pattern="header model"
-  site/tests/worker_tutorial.cjs` ([header.cjs](tests/worker/header.cjs)). Keep S0 masks
+  site/tests/worker_tutorial.cjs` ([header.cjs](tests/worker/header.cjs)). Keep the masks
   for thresholds 1–3 in [assets.lyr](tests/assets.lyr).
 - **[Galois workshop](guide/ex-galois.en.md)**: edit the four digits in `main` (checks
   all four sign choices, fixed maps, and orbits of size 1, 2, 4); separate

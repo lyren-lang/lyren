@@ -100,7 +100,7 @@ For another example, use [a compile-time table](https://github.com/lyren-lang/ly
 
 Consider a buffer that holds three bytes. Its state is the number of bytes present, initially zero. Receive one byte if there is room. Consume two if the guard permits it. The safety property says that every consumption has two bytes available.
 
-The [model checker used on the homepage](https://github.com/lyren-lang/lyren/blob/main/site/ui/header_model.lyr) records occupancies zero through three in bits zero through three. Bit four records a short read. Try every enabled action from each known state until no new bit appears. This finite model fixes both the capacity and the operations.
+The [model checker used on the homepage](https://github.com/lyren-lang/lyren/blob/main/site/core/header_model.lyr) records occupancies zero through three in bits zero through three. Bit four records a short read. Try every enabled action from each known state until no new bit appears. This finite model fixes both the capacity and the operations.
 
 With a threshold of two, we discover states zero, one, two and three. Consumption takes two back to zero and three back to one. The final mask is 15. Change the threshold to one and a single arrival followed by a read violates the property. Bit four adds 16, giving 31. [Switch the guard on the homepage](/#idea) to compare the two results computed at build time.
 
