@@ -94,11 +94,11 @@ These laws hold for all functions and lists:
 
 ```text
 reverse (reverse xs) = xs
-take n xs |> append (drop n xs) = xs
-append ys xs |> reverse = append (reverse xs) (reverse ys)
+(take n xs |> append (drop n xs)) = xs
+(append ys xs |> reverse) = append (reverse xs) (reverse ys)
 map (compose f g) = compose (map f) (map g)
-append ys xs |> filter p = append (filter p ys) (filter p xs)
-append ys xs |> fold f z = ys |> fold f (xs |> fold f z)
+(append ys xs |> filter p) = append (filter p ys) (filter p xs)
+(append ys xs |> fold f z) = (ys |> fold f (xs |> fold f z))
 sort o (sort o xs) = sort o xs
 ```
 

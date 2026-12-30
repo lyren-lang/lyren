@@ -76,13 +76,12 @@ group       = "(" binder+ ":" (expr | "level") ")" | implicit
 implicit    = "{" binder+ ":" (expr | "level") "}"
 binder      = name ["@" quantity]
 quantity    = "0" | "1" | name | "(" quantity ")"
-expr        = clause [clause] | ["∀"] group+ "->" codomain | equality ["->" codomain]
-result      = ["∀"] group+ "->" result | equality
-equality    = pipeline ["=" pipeline]
+expr        = clause [clause] | ["∀"] group+ "->" codomain | pipeline ["->" codomain]
+result      = ["∀"] group+ "->" result | pipeline
 pipeline    = join ("|>" application)*
 join        = meet ("∨" meet)*
 meet        = order ("∧" order)*
-order       = total [("≤" | "<" | "≥" | ">") total]
+order       = total [("=" | "≤" | "<" | "≥" | ">") total]
 total       = product ("+" product)*
 product     = negation ("*" negation)*
 negation    = "¬" negation | application

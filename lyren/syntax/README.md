@@ -103,7 +103,11 @@ This stage still parses `=` at the lowest precedence. The
 [full language](../.x/spec/02-language.md#equality-and-comparison-precedence)
 groups it with comparisons. Write parentheses for either reading during migration.
 
-**Stage precedence (loosest to tightest):** `=` (non-associative; `true = true = true` errors), `|>`, `||`, `&&`, comparisons ([chained](../.x/spec/02-language.md#operators-and-extension-scopes): `0 < mark 3 < mark 5` -> `(chain 0 (< (app mark 3)) (< (app mark 5)))`; R229), `|`, `^`, `&`, `<<`/`>>`, `+`/`-`, `*`/`/`/`%`, `**` (right-associative, R232; prefix binds tighter: `-x ** 2` = `(** (- x) 2)`). `->` associates right outside slots.
+**Stage precedence (loosest to tightest):** `|>`, `||`, `&&`, then `=` and comparisons ([chained](../.x/spec/02-language.md#operators-and-extension-scopes): `0 < mark 3 < mark 5` -> `(chain 0 (< (app mark 3)) (< (app mark 5)))`; R229), `|`, `^`, `&`, `<<`/`>>`, `+`/`-`, `*`/`/`/`%`, `**` (right-associative, R232; prefix binds tighter: `-x ** 2` = `(** (- x) 2)`). `->` associates right outside slots.
+
+`a = b ∧ c = d` joins two paths. A path cannot participate in a chain, so
+`a = b = c`, `a < b = c` and `a = b < c` all fail. Parenthesize a pipeline
+used as an endpoint, as in `(a |> f) = b`.
 
 ## Blocks
 

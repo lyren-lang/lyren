@@ -34,7 +34,7 @@ generator. [claims.lyr](claims.lyr) is the checker's part. The settling filter a
 
 `<`, `≤`, `>`, `≥` and `=` between numbers, and `∧`, `∨` and `¬` between such ones. A
 number is a numeral, the name of an input, of an index or of a declared constant, or a
-sum or product of these. `=` binds more loosely than `∨`, so write `(a = b) ∨ a < 9`.
+sum or product of these. `=` binds before `∨`, so `a = b ∨ a < 9` joins two propositions.
 
 `x = y` may also name two inputs of one floating type. It says that they are one value
 with the same bits, by [chapter 15](../.x/spec/15-numeric.md#floating-semantics), so
