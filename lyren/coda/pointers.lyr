@@ -19,8 +19,9 @@
 //     `ptr.write_unaligned` enforce `cur_addr == origin_base` via `check`,
 //     trapping on one-past, straddling, or misaligned accesses rather than
 //     reading or overwriting neighboring fields, elements, or locals.
-//   - `ptr.from_ref` on a by-value `ref t` parameter or `ref t`-returning call
-//     has no caller address in `next_coda`, so it refuses cleanly (`unsupported
+//   - In a program an input `ref t` that `ptr.from_ref` reads takes the place of the
+//     caller, see place_inputs.lyr. Elsewhere, and for a `ref t`-returning call, there
+//     is no caller address in `next_coda`, so it refuses cleanly (`unsupported
 //     expression`) without creating a dangling pointer or reading a scalar as
 //     an address.
 let env.core.bool.(bool, false, true)
@@ -107,24 +108,57 @@ let coda_ptr_mark_apply : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e f node -> (
     let head := first_child b node;
     let arg  := next_sibling b head;
-    match true with
-      | _ when opposite (cl_is_prelude_select b e head) -> 0
-      | _ when opposite (coda_prelude_code b e (first_child b head) = word_ptr) -> 0
-      | _ when arg = 0                -> 0
-      | _ when 0 < next_sibling b arg -> 0
-      | _ -> match pointer_call_of b (first_child b head) with
-        | points_shared -> coda_ptr_mark_target b e f (unwrapped b arg)
-        | _             -> 0
+    match place_points b e head arg with
+      | true  -> coda_ptr_mark_target b e f (unwrapped b arg)
+      | false -> coda_ptr_mark_args b e f (place_callee b e head)
+        (coda_explicit_from b arg)
   )
 
+// A local that a call lends for an input that takes a place, see place_inputs.lyr.
+let coda_ptr_mark_args : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f ty arg -> match true with
+    | _ when arg = 0 -> 0
+    | _ when ty = 0  -> 0
+    | _ -> (
+      let arrow := resolve e ty;
+      let wants := match type_kind e arrow = type_arrow with
+        | false -> false
+        | true  -> type_kind e (resolve e (type_first e arrow)) = type_mut;
+      let _ := match wants with
+        | false -> 0
+        | true  -> coda_ptr_mark_target b e f (unwrapped b arg);
+      match type_kind e arrow = type_arrow with
+        | false -> 0
+        | true  -> coda_ptr_mark_args b e f (type_second e arrow)
+          (coda_next_explicit b arg)
+    )
+
 let coda_ptr_mark_target : bytes -> bytes -> bytes -> u32 -> u32 :=
-  | b e f target -> match node_kind b target = tree_name with
-    | false -> 0
-    | true  -> match marked_meaning e target with
-      | means_local binder -> fr_set_bflag f binder fr_flag_ptr_local
+  | b e f target -> match node_kind b target with
+    | 26 -> coda_ptr_mark_target b e f (unwrapped b (first_child b target))
+    | 1  -> match marked_meaning e target with
+      | means_local binder -> match coda_ptr_holds e (coda_node_type b e binder) with
+        | true  -> fr_set_bflag f binder fr_flag_ptr_local
+        | false -> 0
       | means_declared _   -> 0
-      | means_prelude      -> 0
-      | means_nothing      -> 0
+      | means_prelude -> 0
+      | means_nothing -> 0
+    | _  -> 0
+
+// Whether a type is a scalar that a pointer reads, or a record of nothing else.
+let coda_ptr_holds : bytes -> u32 -> bool :=
+  | e ty -> match 0 < coda_ptr_stride e ty with
+    | true  -> true
+    | false -> match fields_of e (resolve e ty) with
+      | 0     -> false
+      | first -> coda_ptr_holds_all e first
+
+let coda_ptr_holds_all : bytes -> u32 -> bool :=
+  | e field -> match field with
+    | 0 -> true
+    | _ -> match coda_ptr_holds e (field_type e field) with
+      | false -> false
+      | true  -> coda_ptr_holds_all e (next_field e field)
 
 // If `pat` was marked by `coda_ptr_mark_refs` and holds a supported scalar,
 // spill its words into a fresh frame slot and bind `pat` as `fr_flag_mut_local`.
@@ -135,7 +169,7 @@ let coda_ptr_promote_local :
     match true with
       | _ when opposite (coda_binds_name b e pat)                -> false
       | _ when opposite (fr_get_bflag f pat = fr_flag_ptr_local) -> false
-      | _ when coda_ptr_stride e rt = 0 -> false
+      | _ when opposite (coda_ptr_holds e rt) -> false
       | _ -> (
         let sz   := larger 1 (coda_layout_size e rt at);
         let al   := coda_layout_align e rt at;

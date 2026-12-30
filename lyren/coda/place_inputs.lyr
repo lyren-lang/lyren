@@ -1,0 +1,227 @@
+// Inputs whose place a function points to, see links.md. An input `ref u32` is the
+// number itself, which has no address. Where the body makes a pointer to it, or gives it
+// to a function that does, the input takes the place as `mut u32` would. The body reads
+// it all the same. A function that is a value keeps its type, and its pointer stays
+// refused.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Each change can ask for one in a caller that comes earlier, so the walk starts again.
+let place_inputs : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> match node < load_word b 20 with
+    | false -> 0
+    | true  -> match place_node b e node with
+      | true  -> place_inputs b e syntax_node_base
+      | false -> place_inputs b e (node + 20)
+
+let place_node : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match node_kind b node = tree_apply with
+    | false -> false
+    | true  -> (
+      let head := first_child b node;
+      let arg  := coda_explicit_from b (next_sibling b head);
+      match true with
+        | _ when place_points b e head arg -> place_name b e arg
+        | _                                -> place_args b e (place_callee b e head) arg
+    )
+
+// Whether a call is `ptr.from_ref arg`.
+let place_points : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e head arg -> match true with
+    | _ when arg = 0                -> false
+    | _ when 0 < next_sibling b arg -> false
+    | _ when opposite (cl_is_prelude_select b e head) -> false
+    | _ when opposite (coda_prelude_code b e (first_child b head) = word_ptr) -> false
+    | _ -> match pointer_call_of b (first_child b head) with
+      | points_shared -> true
+      | _             -> false
+
+// The type of the declared function that a call names, or zero.
+let place_callee : bytes -> bytes -> u32 -> u32 :=
+  | b e head -> match lift_callee b e head with
+    | false -> 0
+    | true  -> match marked_meaning e head with
+      | means_declared index -> declaration_type e index
+      | means_local _        -> 0
+      | means_prelude        -> 0
+      | means_nothing        -> 0
+
+let place_args : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e ty arg -> match true with
+    | _ when arg = 0 -> false
+    | _ when ty = 0  -> false
+    | _ -> (
+      let arrow := resolve e ty;
+      match true with
+        | _ when opposite (type_kind e arrow = type_arrow) -> false
+        | _ when place_given b e arrow arg                 -> true
+        | _ -> place_args b e (type_second e arrow) (coda_next_explicit b arg)
+    )
+
+let place_given : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e arrow arg -> match type_kind e (resolve e (type_first e arrow)) = type_mut with
+    | false -> false
+    | true  -> place_name b e arg
+
+// Let the input that a name means take its place, and tell whether it does from now on.
+let place_name : bytes -> bytes -> u32 -> bool :=
+  | b e arg -> (
+    let name := unwrapped b arg;
+    match node_kind b name = tree_name with
+      | false -> false
+      | true  -> match marked_meaning e name with
+        | means_local binder -> match place_lent e (marked_type b e binder) with
+          | true  -> place_find b e binder 0
+          | false -> false
+        | means_declared _   -> false
+        | means_prelude -> false
+        | means_nothing -> false
+  )
+
+let place_lent : bytes -> u32 -> bool :=
+  | e ty -> match type_kind e (resolve e ty) = type_ref with
+    | false -> false
+    | true  -> 0 < coda_ptr_stride e (type_first e (resolve e ty))
+
+let place_find : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e binder index -> match index < declaration_count e with
+    | false -> false
+    | true  -> (
+      let clause := match declaration_kind e index with
+        | 2 -> only_clause b (declaration_value e index)
+        | 5 -> only_clause b (declaration_value e index)
+        | _ -> 0;
+      let count := match clause with
+        | 0 -> 0
+        | _ -> place_number b e (first_child b (first_child b clause)) binder 1;
+      match count with
+        | 0 -> place_find b e binder (index + 1)
+        | _ -> place_change b e index (count - 1)
+    )
+
+// Which of the inputs from pat on has the binder, counted from n, or zero.
+let place_number : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e pat binder n -> match coda_explicit_from b pat with
+    | 0   -> 0
+    | cur -> match coda_param_binder b e cur = binder with
+      | true  -> n
+      | false -> place_number b e (next_sibling b cur) binder (n + 1)
+
+let place_change : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e index at -> (
+    let mark  := declared_mark + index + 1;
+    let arity := cl_decl_arity b e index;
+    let last  := load_word b 20;
+    let old   := resolve e (declaration_type e index);
+    match true with
+      | _ when opposite (place_calls b e mark arity syntax_node_base last 0) -> false
+      | _ -> (
+        let ty := place_type e old at;
+        match true with
+          | _ when ty = old           -> false
+          | _ when elaborate_failed e -> false
+          | _ -> (
+            let _ := set_declaration e index (declaration_state e index)
+              (declaration_kind e index) ty;
+            let _ := mark_type e (declaration_value e index) ty;
+            let _ := place_heads b e mark at syntax_node_base last;
+            true
+          )
+      )
+  )
+
+// Whether each name of the declaration is the head of a call with all of the inputs.
+let place_calls : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e mark arity node last open -> match node < last with
+    | false -> open = 0
+    | true  -> (
+      let named := match place_names b e mark node with
+        | true  -> 1
+        | false -> 0;
+      let called := match place_called b e mark arity node with
+        | true  -> 1
+        | false -> 0;
+      place_calls b e mark arity (node + 20) last (open + named - called)
+    )
+
+let place_called : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e mark arity node -> match true with
+    | _ when opposite (node_kind b node = tree_apply)             -> false
+    | _ when opposite (place_names b e mark (first_child b node)) -> false
+    | _ -> opposite (coda_count_explicit b (second_child b node) < arity)
+
+let place_names : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e mark node -> match node_kind b node = tree_name with
+    | false -> false
+    | true  -> load_word e (mark_row node + 4) = mark
+
+let place_heads : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e mark at node last -> match node < last with
+    | false -> 0
+    | true  -> (
+      let _ := match place_names b e mark node with
+        | false -> 0
+        | true  -> mark_type e node (place_type e (marked_type b e node) at);
+      place_heads b e mark at (node + 20) last
+    )
+
+// The type of a function whose input number at takes a place.
+let place_type : bytes -> u32 -> u32 -> u32 :=
+  | e ty at -> (
+    let arrow := resolve e ty;
+    let first := type_first   e arrow;
+    let after := type_second  e arrow;
+    let row   := type_effects e arrow;
+    match true with
+      | _ when opposite (type_kind e arrow = type_arrow) -> ty
+      | _ when 0 < at -> (
+        let rest := place_type e after (at - 1);
+        match rest = after with
+          | true  -> ty
+          | false -> new_type e type_arrow first rest row 0
+      )
+      | _ when opposite (place_lent e first) -> ty
+      | _ -> new_type e type_arrow
+        (new_type e type_mut (type_first e (resolve e first)) 0 0 0) after row 0
+  )
+
+// Whether an argument for such an input is a new value. The call puts that in its frame.
+// The result says that no pointer to it leaves, as `ptr u32` or a function could.
+let place_made : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e arg fn -> (
+    let node := unwrapped b arg;
+    let ty   := resolve e (coda_node_type b e node);
+    let new  := match node_kind b node with
+      | 2  -> true
+      | 6  -> true
+      | 32 -> true
+      | 7  -> opposite (word_code b (first_child b node) = word_mut)
+      | _  -> false;
+    match true with
+      | _ when opposite new             -> false
+      | _ when coda_ptr_stride e ty = 0 -> false
+      | _                               -> place_ends e fn
+  )
+
+let place_ends : bytes -> u32 -> bool :=
+  | e ty -> (
+    let t := resolve e ty;
+    match type_kind e t with
+      | 10 -> place_ends e (type_second e t)
+      | _  -> 0 < coda_ptr_stride e t
+  )
+
+let place_new : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg at -> (
+    let ty := resolve e (coda_node_type b e arg);
+    let (vs, _) := lower_expr b e f arg false;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let addr := fr_alloc_slot e f (larger 1 (coda_layout_size e ty at))
+          (coda_layout_align e ty at) at;
+        let _ := coda_layout_store e f ty addr 0 vs at;
+        ir_vlist_one e f addr at
+      )
+  )

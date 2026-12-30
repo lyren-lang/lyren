@@ -71,6 +71,15 @@ A local function that uses up an owner runs once and stays where it is. Its lett
 the types of that use. An unknown that nothing tells stands for `()`, but in a program
 without letters such as `g` only, where each unknown is one that the checker left open.
 
+### Inputs that a pointer reads
+
+An input `ref u32` is the number itself and has no address. Where the body makes a pointer
+to the input, or hands it on to a function that does, the input takes the place instead,
+as `mut u32` would ([place_inputs.lyr](place_inputs.lyr)). A local that a call lends
+there lies in the frame, and so does a record of scalars with such a part. A new value
+goes into the frame of the caller if the result of the call can hold no pointer to
+it. A function that is a value keeps its numbers, and its pointer is refused.
+
 ### A handler that a match chooses
 
 A request that never comes back needs a handler that is known at the scope. After
