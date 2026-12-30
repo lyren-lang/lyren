@@ -130,10 +130,11 @@ Range-restricted integer conversions ([spec](../.x/spec/30-execution.md#operatio
 | [Implicit dictionaries](../elaborate/dictionaries.md) | A place reads as the name that the checker chose, so the dictionary is an ordinary input: a record of functions with indirect calls. A canonical one is made again at each use |
 | Modules, `main -> exit`, generics, effects | Earlier modules become mangled internal helpers; only final module exports `{pub}`/`main` (`^[a-z][a-z_0-9]{0,95}$`, others get `fn_<index>` in [output.lyr](output.lyr); [core requests](../build/web/core.md#compiler-path) add `host_buffer`). `exit` uses F0 [`start exit`](../../coda/graph/imports.md#services-of-the-process) (Linux + WASI Preview 1 `compile_wasi`). Reachable-only monomorphization from roots specializes types, effect rows, `{n : nat}`, known fallible HOF/[partials](partials.lyr), and non-growing generic recursion (`gi_<k>`, using `cl_apply` only, no P2 refs); exported generics, `mut` type params, `>= 1024`-node types, non-outermost type functions, and growing polymorphic recursion (`nest a -> nest (a, a)`) refuse with `unsupported generic@<offset>`. Effects: pure, `log`, `state`/`state r`, `diverge`, `alloc`, `sync`, `<= 16` `fail E`, plus [`io`](host.md) in Program mode |
 
-Fully applied overloaded calls (e.g. [`vec.fill`](../std/next/vec/fill.lyr))
+Fully and partially applied overloaded calls (e.g. [`vec.fill`](../std/next/vec/fill.lyr))
 and [values with a written arrow](../../tests/compiler/coda/next/program_cases.md)
 [select one clause](selected.lyr). Each candidate needs a single unguarded
-clause and a closed arrow. A value shares the instance of a direct call
+clause and a closed arrow. A partial call must already select one clause
+before it can capture its inputs. All three forms share the instance
 by using the declaration's arrow in the key.
 
 ## Forms for memory

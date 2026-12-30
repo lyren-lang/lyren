@@ -143,6 +143,11 @@ at two written arrows with distinct nominal domains. A top-level alias and
 callback supply the first two digits of 12121. Two local aliases and a
 direct call give the last three. All five uses share two instances.
 
+[`inst_selected_partial`](instance_programs.txt) captures a `u32` in a
+local function and an `i32` in a callback. The first adds 3 to 5, the
+second multiplies 5 by 4, and a full call reuses the first clause to
+add 3 to 6. The result is 8209 and there are two instances.
+
 [`inst_buckets`](instance_programs.txt) reads the last element of each
 array. The length triples (1, 1, 1) and (2, 1, 8) share a bucket because
 their base-32 values differ by 1,031. The third triple (1, 1, 8)
