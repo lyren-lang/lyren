@@ -206,10 +206,13 @@ A group that nothing awaits at once is a future: [futures.lyr](futures.lyr) writ
 and one with a name begins at its `await`. Its children are each `future e`, a name or a
 group, because a call that makes one would run where the group is made.
 
-[`defer`](../elaborate/cleanups.lyr) runs its work on the way of a cancellation too.
+[`defer`](../elaborate/cleanups.lyr) runs its work on the way of a cancellation too. There
+its turns do not give way, as in the evaluator, so nobody polls a child again that it
+cancelled. A cancellation at a turn of the work waits in the frame until the work is
+through, see [stop_works.lyr](stop_works.lyr).
 [task_programs.txt](../../tests/compiler/coda/next/task_programs.txt) compares the order of
-turns, drops and cleanups with the evaluator. Refused are a group with a name that owns what
-it names, and work of a `defer` that gives turns or can fail.
+turns, drops and cleanups with the evaluator. Refused is work of a `defer` that can fail in a
+function that can stop.
 
 ### Tasks of a scope
 

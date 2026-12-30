@@ -1,0 +1,136 @@
+// Functions that can stop and have a defer, see stops.lyr. A cancellation runs the work of
+// a defer too. A turn in the work gives way as any other one, but a cancellation there
+// waits until the work is through, and the turns that are left give way no more.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The work runs since the function was cancelled. Nobody would poll it again.
+let st_work_ends := 1
+
+// The first step of a sequence that is left. A cancellation runs the work of a defer too,
+// so the binding of what the rest gives goes out here, with a second way behind it. That
+// binding is not made there.
+let st_kept_step : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f step at -> match st_stops f with
+    | false -> step
+    | true  -> match protected_rest b step with
+      | 0 -> step
+      | _ -> (
+        // A failure of the work takes the place of the result that a race chose, which is
+        // not possible here yet.
+        let work  := next_sibling b step;
+        let scope := second_child b work;
+        let place := node_start b (scope_body_of b scope);
+        let fails := st_kept_fails b e f scope;
+        let _     := match names_of fails with
+          | 0 -> 0
+          | _ -> unsupported e missing_expression place;
+        let cancel := load_word f st_cancel_off;
+        let _      := dr_prepare_branch b e f step at;
+        let mark   := dr_mark f;
+        let gone   := ir_new_block e f 0 0 at;
+        let _      := eff_push_slot e f 0 cancel gone 1 at;
+        let _      := lower_let_binding b e f step at;
+        let caught := eff_pop_reached f;
+        let _      := match caught with
+          | false -> 0
+          | true  -> st_kept_work b e f work (cancel, mark, gone) at;
+        match fails with
+          | 0 -> work
+          | _ -> st_masked_work b e f work at
+      )
+
+// The work behind a result, with a cancellation behind it if one came until then.
+let st_masked_work : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f work at -> match ir_goes_on e f with
+    | false -> work
+    | true  -> (
+      let slot := fr_alloc_slot e f 4 4 at;
+      let _    := emit_store32 e f slot (emit_const32 e f 0 at) at;
+      let _    := store_word f st_work_off slot;
+      let _    := lower_let_binding b e f work at;
+      let _    := store_word f st_work_off 0;
+      let _    := match ir_goes_on e f with
+        | false -> 0
+        | true  -> (
+          let gone := ir_new_block e f 0 0 at;
+          let next := ir_new_block e f 0 0 at;
+          let _    := ir_end_test e f (emit_load32 e f slot at) gone 0 0 next 0 0;
+          let _    := ir_enter_block f gone;
+          let _    := eff_raise_error e f (load_word f st_cancel_off) 0 0 at;
+          ir_enter_block f next
+        );
+      next_sibling b work
+    )
+
+// What the work of a defer can do beside coming back, without the attempt around it.
+let st_kept_fails : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e f scope -> inst_scan_expr_fails b e f (scope_body_of b scope) 0
+
+let st_kept_work : bytes -> bytes -> bytes -> u32 -> (u32, u32, u32) -> u32 -> u32 :=
+  | b e f step (cancel, mark, gone) at -> (
+    let goes := ir_goes_on e f;
+    let next := ir_new_block e f 0 0 at;
+    let _    := match goes with
+      | false -> 0
+      | true  -> ir_end_jump f next 0 0;
+    let _     := ir_enter_block f gone;
+    let count := dr_mark f;
+    let snap  := dr_save_snap e f count at;
+    let _     := st_leave_owners f mark count;
+    let outer := load_word f st_work_off;
+    let _     := store_word f st_work_off st_work_ends;
+    let _     := lower_attempt b e f (second_child b step) true false at;
+    let _     := store_word f st_work_off outer;
+    let _     := match ir_goes_on e f with
+      | false -> 0
+      | true  -> eff_raise_error e f cancel 0 0 at;
+    let _ := dr_restore_snap f snap count;
+    let _ := dr_pop_snap f snap;
+    match goes with
+      | false -> 0
+      | true  -> ir_enter_block f next
+  )
+
+let st_leave_owners : bytes -> u32 -> u32 -> u32 :=
+  | f i count -> match i < count with
+    | false -> 0
+    | true  -> (
+      let _ := store_word f (dr_entry_row i + 20) 0;
+      st_leave_owners f (i + 1) count
+    )
+
+// Whether the work of a defer calls a function that can stop here. The checker lets it
+// have no turn but its own.
+let st_work_calls : bytes -> bytes -> u32 -> bool :=
+  | e f index -> match load_word f st_work_off with
+    | 0 -> false
+    | _ -> (
+      let row := inst_last_effects e (declaration_type e index);
+      0 < st_stopping f row
+    )
+
+let st_work_turn : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f index at -> (
+    let work := load_word f st_work_off;
+    let turn := match asked_operation (word_code b (request_head b e index)) with
+      | op_give_turn -> true
+      | _            -> false;
+    match true with
+      | _ when opposite turn       -> (unsupported e missing_expression at, 0)
+      | _ when work = st_work_ends -> (0, 0)
+      | _ -> (
+        let stop := ir_new_block e f 0 0 at;
+        let next := ir_new_block e f 0 0 at;
+        let _    := ir_end_test e f (emit_load32 e f work at) next 0 0 stop 0 0;
+        let _    := ir_enter_block f stop;
+        let _    := store_word f eff_call_row_base (load_word f st_cancel_off);
+        let gone := emit_call e f st_turn_id 0 0 1 at;
+        let _    := st_mark e f 1 0 0 gone;
+        let _    := emit_store32 e f work gone at;
+        let _    := ir_end_jump f next 0 0;
+        let _    := ir_enter_block f next;
+        (0, 0)
+      )
+  )
