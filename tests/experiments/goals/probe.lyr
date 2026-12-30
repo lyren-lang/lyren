@@ -1,0 +1,215 @@
+// An answer with open goals in a form that the checker takes. There is no term for
+// `?step` yet, so the declaration gets an input `hole` that has every type and stands
+// for it. A declaration that uses an open one waits for it and gets such an input too.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u32),
+  option.(none, option, some),
+  text.(str, string),
+)
+let env.answers.(among, behind_blanks, declaration, goal_from, has_goal, text_of)
+let env.parts.(
+  before, behind, between, byte_at, continues, name_from, page, word_length
+)
+let env.std.(
+  list,
+  list.(cons, list, nil),
+  text, text.builder,
+  text.builder.(builder),
+  text.utf8, vec,
+)
+
+// An open goal, the declaration it is in and its place in the source for the checker.
+let {pub} mark := (
+  owner : string,
+  name  : string,
+  place : u32,
+)
+
+let {pub} probe := (
+  source : string,
+  marks  : vec mark,
+  // The declarations with a goal, and these with all that wait for one.
+  direct : list string,
+  open   : list string,
+)
+
+let {pub} probe_of :=
+  | (source : str) (all : ref (vec declaration)) -> (
+    let direct := direct_from source all 0;
+    let open   := grown source all (direct_from source all 0);
+    let out    := mut (page ());
+    let marks  := mut (vec.empty ());
+    fill source all open 0 0 out marks;
+    probe (source := builder.text out, marks := marks, direct := direct, open := open,)
+  )
+
+let direct_from :
+  str -> ref (vec declaration) -> u32 -> list string / alloc, fail oom, diverge :=
+  | source all i -> match vec.at i all with
+    | none   -> nil
+    | some d -> (
+      let later := direct_from source all (i + 1);
+      match has_goal (text_of source d) with
+        | true  -> cons ("${d.name}", later)
+        | false -> later
+    )
+
+let grown :
+  str -> ref (vec declaration) -> list string ->
+    list string / alloc, fail oom, diverge :=
+  | source all open -> match next_waiting source all open 0 with
+    | none      -> open
+    | some name -> grown source all (cons (name, open))
+
+let next_waiting :
+  str -> ref (vec declaration) -> ref (list string) -> u32 ->
+    option string / alloc, fail oom, diverge :=
+  | source all open i -> match vec.at i all with
+    | none   -> none
+    | some d -> (
+      let known := among open (string.view d.name);
+      let body  := behind d.body (text_of source d);
+      let uses  := list.any (uses_name body) open;
+      match known with
+        | false when uses -> some "${d.name}"
+        | _               -> next_waiting source all open (i + 1)
+    )
+
+let uses_name : str -> ref string -> bool / diverge :=
+  | body name -> match str.len (string.view name) with
+    | 0 -> false
+    | _ -> match name_from (string.view name) 0 body with
+      | some _ -> true
+      | none   -> false
+
+let fill :
+  str -> ref (vec declaration) -> ref (list string) -> u32 -> u32 -> mut builder ->
+    mut (vec mark) -> () / alloc, fail oom, state, diverge :=
+  | source all open i at out marks -> match vec.at i all with
+    | none   -> builder.add (behind at source) out
+    | some d -> (
+      builder.add (between at d.from source) out;
+      let waits := among open (string.view d.name);
+      let whole := 0 < d.body ∧ 0 < str.len (string.view d.ty);
+      match waits with
+        | true when whole -> declare (text_of source d) d all open out marks
+        | _               -> builder.add (text_of source d) out;
+      fill source all open (i + 1) d.to out marks
+    )
+
+let declare :=
+  | (whole : str) (d : ref declaration) (all : ref (vec declaration))
+    (open : ref (list string)) (out : mut builder) (marks : mut (vec mark)) -> (
+      let head := before d.body whole;
+      let ty   := string.view d.ty;
+      let at   := match text.find_last ty head with
+        | some i -> i
+        | none   -> 0;
+      builder.add (before at head) out;
+      builder.add "(∀ {a : type 0} -> a) -> (" out;
+      builder.add ty  out;
+      builder.add ")" out;
+      builder.add (behind (at + str.len ty) head) out;
+      let body  := behind d.body whole;
+      let first := behind_blanks body 0;
+      builder.add (before first body) out;
+      match byte_at first body with
+        | 124 -> (
+          builder.add "| hole" out;
+          put_body body (first + 1) d all open out marks
+        )
+        | _   -> (
+          builder.add "| hole -> " out;
+          put_body body first d all open out marks
+        )
+    )
+
+// The body with `hole` for each goal, and with the names of open declarations as `hole`
+// of their type. A name in front of a colon is an input and stays.
+let put_body :
+  str -> u32 -> ref declaration -> ref (vec declaration) -> ref (list string) ->
+    mut builder -> mut (vec mark) -> () / alloc, fail oom, state, diverge :=
+  | body at d all open out marks when at < str.len body -> (
+    let rest := behind at body;
+    let n    := step_length body at rest;
+    let part := before n rest;
+    let goal := goal_length body at;
+    let ty   := type_behind body at n part d all open;
+    match ty with
+      | _ when 0 < goal -> (
+        let found := mark (
+          owner := "${d.name}",
+          name  := "${between 1 goal rest}",
+          place := builder.len out,
+        );
+        let _ := vec.push found marks;
+        builder.add "hole" out;
+        put_body body (at + goal) d all open out marks
+      )
+      | some ty -> (
+        builder.add "(hole {a := " out;
+        builder.add (string.view ty) out;
+        builder.add "})" out;
+        put_body body (at + n) d all open out marks
+      )
+      | none    -> (
+        builder.add part out;
+        put_body body (at + n) d all open out marks
+      )
+  )
+  | _ _ _ _ _ _ _ -> ()
+
+// A word or else one character.
+let step_length : str -> u32 -> str -> u32 / diverge :=
+  | body at rest -> match word_length rest with
+    | 0 -> (
+      match utf8.next rest with
+        | some (_, after) -> str.len rest - str.len after
+        | none            -> 1
+    )
+    | n -> n
+
+// The length of `?step`, or 0 if no goal starts here.
+let goal_length : str -> u32 -> u32 / diverge :=
+  | body at -> match byte_at at body with
+    | 63 -> (
+      match goal_from at body with
+        | some i when i = at -> 1 + word_length (behind (at + 1) body)
+        | _                  -> 0
+    )
+    | _  -> 0
+
+let type_behind :=
+  | (body : str) (at : u32) (n : u32) (word : str) (d : ref declaration)
+    (all : ref (vec declaration)) (open : ref (list string)) -> (
+      let tied  := continues at body;
+      let next  := byte_at (behind_blanks body (at + n)) body;
+      let own   := text.equal word (string.view d.name);
+      let waits := among open word;
+      match waits with
+        | true when tied      -> none
+        | true when next = 58 -> none
+        | true when own       -> none
+        | true                -> type_of word all (vec.len all)
+        | false               -> none
+    )
+
+// The type of the last declaration with this name, on one line.
+let type_of :
+  str -> ref (vec declaration) -> u32 -> option string / alloc, fail oom, diverge :=
+  | _ _ 0 -> none
+  | name all i -> match vec.at (i - 1) all with
+    | none   -> none
+    | some d -> (
+      let same  := text.equal name (string.view d.name);
+      let typed := 0 < str.len (string.view d.ty);
+      match same with
+        | true when typed -> some (text.replace "\n" " " (string.view d.ty))
+        | true            -> none
+        | false           -> type_of name all (i - 1)
+    )

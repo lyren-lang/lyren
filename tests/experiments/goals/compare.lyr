@@ -1,0 +1,110 @@
+// The part of replay.lyr that computes. Usage:
+//   compare unpack LOG  make a desk for each check of a log
+//   compare texts       name the desks where the agent would hear another text now
+let env.core.(
+  bool.(true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  option.(none, some),
+  text.(str, string),
+)
+let env.files.(contents, folder, keep, room, say, stop)
+let env.parts.(number_at)
+let env.records.(number_in, text_in)
+let env.tasks.(parsed)
+let env.std.(
+  encoding.json,
+  encoding.json.(items, json),
+  host,
+  host.(success),
+  list.(cons, list, nil),
+  text,
+)
+
+let main :=
+  | () -> match host.argument 0 with
+    | some "texts"  -> (
+      compare ();
+      success
+    )
+    | some "unpack" -> (
+      match host.argument 1 with
+        | some path -> (
+          unpack path;
+          success
+        )
+        | none -> stop "Give the log"
+    )
+    | _             -> stop "Say unpack or texts"
+
+// A desk for each check, by its number in the log, and the number of all.
+let unpack :=
+  | (path : ref string) -> (
+    let log   := contents path;
+    let count := unpack_from (string.view log) 0;
+    keep (room "again/count") "${count}"
+  )
+
+let unpack_from :
+  str -> u32 -> u32 / alloc, fail oom, fail string, diverge, fs.read, fs.write :=
+  | rest i -> match text.cut "\n" rest with
+    | none               -> i
+    | some (line, later) -> unpack_from later (unpack_line line i)
+
+let unpack_line :=
+  | (line : str) (i : u32) -> (
+    let found := parsed line;
+    match json.member "log" found with
+      | some (items checks) -> unpack_checks found checks i
+      | _                   -> stop "The attempt before check ${i} has no checks"
+  )
+
+let unpack_checks :
+  ref json -> ref (list json) -> u32 ->
+    u32 / alloc, fail oom, fail string, diverge, fs.read, fs.write :=
+  | found checks i -> match checks with
+    | nil -> i
+    | cons (check, later) -> (
+      let desk := room "again/${i}";
+      folder desk;
+      keep "${desk}/task"   (text_in "task"   found);
+      keep "${desk}/group"  (text_in "group"  found);
+      keep "${desk}/answer" (text_in "answer" check);
+      keep "${desk}/then"   (text_in "said"   check);
+      keep "${desk}/goals" "${number_in "goals" check}";
+      unpack_checks found later (i + 1)
+    )
+
+// Name each desk where the agent would hear another text now.
+let compare :=
+  | () -> (
+    let written := contents (room "again/count");
+    let (count, _) := number_at (string.view written);
+    let differ := compare_from 0 count 0;
+    say "${count} checks, ${differ} differ"
+  )
+
+let compare_from :
+  u32 -> u32 -> u32 ->
+    u32 / alloc, fail oom, fail string, state, diverge, fs.read, io :=
+  | i count differ when i < count -> compare_from (i + 1) count (differ + differs i)
+  | _ _ differ -> differ
+
+let differs :=
+  | (i : u32) -> (
+    let desk  := room "again/${i}";
+    let then  := contents "${desk}/then";
+    let goals := contents "${desk}/goals";
+    let now   := contents "${desk}/heard";
+    let state := contents "${desk}/state";
+    let same  := text.equal (string.view then) (string.view now);
+    let ends  := " ${goals}\n";
+    match text.ends (string.view ends) (string.view state) with
+      | true when same -> 0
+      | _ -> (
+        say desk;
+        1
+      )
+  )

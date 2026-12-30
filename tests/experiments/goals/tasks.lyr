@@ -1,0 +1,260 @@
+// A task has fixed definitions and laws. An answer is the rest of proofs.lyr behind the
+// imports. The solution of each task is there too and never leaves the repository.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u32),
+  option.(none, some),
+  result.(err, ok, result),
+  text.(str, string),
+)
+let env.answers.(declaration, declarations)
+let env.files.(contents, folder, keep_request, room, stop)
+let env.folds.(fold, weight)
+let env.parts.(before, behind, page)
+let env.shown.(element_length, has_word, inside, lexed, place_of, put, resolved, token)
+let env.std.(
+  cmp, encoding.json,
+  encoding.json.(json, null),
+  list,
+  list.(cons, list, nil),
+  text, text.builder,
+  text.builder.(builder),
+  vec,
+)
+
+let {pub} task := (
+  name        : string,
+  definitions : string,
+  laws        : string,
+  header      : string,
+  // The definitions and the laws as one unit without imports, for the goal reporter.
+  flat      : string,
+  law_names : list string,
+  folds     : list fold,
+)
+
+// Names go back into types only for the groups that see them.
+let {pub} read_task :=
+  | (name : ref string) (named : bool) -> (
+    let place       := "tests/experiments/goals/tasks/${name}";
+    let definitions := contents "${place}/definitions.lyr";
+    let laws        := contents "${place}/laws.lyr";
+    let solution    := contents "${place}/proofs.lyr";
+    let first       := without_imports (string.view definitions);
+    let second      := without_imports (string.view laws);
+    let flat        := "${basis}${first}${second}";
+    let folds       := match named with
+      | false -> nil
+      | true  -> read_folds name (contents "${place}/names.txt");
+    let header := imports_of (string.view solution);
+    let names  := law_names (string.view laws);
+    task (
+      name        := "${name}",
+      definitions := definitions,
+      laws        := laws,
+      header      := header,
+      flat        := flat,
+      law_names   := names,
+      folds       := folds,
+    )
+  )
+
+let basis : str := "let env.core.proof.(elim, refl)\nlet env.core.universe.(type)\n"
+
+let without_imports :=
+  | (source : str) -> (
+    let kept := text.lines (
+      | (all : string) (line : str) -> match text.starts "let env" line with
+        | true  -> all
+        | false -> "${all}${line}\n"
+    ) "" source;
+    text.replace "{pub} " "" (string.view kept)
+  )
+
+// The formatter breaks long imports. Each has one line here, so that the lines of an
+// answer have the same numbers in every task with as many imports.
+let imports_of :=
+  | (source : str) -> match text.cut "\n\n" source with
+    | none -> stop "The solution has no imports"
+    | some (front, _) -> (
+      let a := text.replace "(\n  " "(" front;
+      let b := text.replace "\n)"  ")" (string.view a);
+      let c := text.replace "\n  " " " (string.view b);
+      "${c}\n"
+    )
+
+let law_names :=
+  | (source : str) -> (
+    let all := declarations source;
+    names_from all 0
+  )
+
+let names_from :
+  ref (vec declaration) -> u32 -> list string / alloc, fail oom, diverge :=
+  | all i -> match vec.at i all with
+    | none -> nil
+    | some d when is_import d.name -> names_from all (i + 1)
+    | some d -> cons ("${d.name}", names_from all (i + 1))
+
+let is_import :=
+  | (name : ref string) -> text.equal (string.view name) "env"
+
+// The questions for the goal reporter what the calls in names.txt compute to. A line
+// has a function with its inputs and, behind a bar, a call that is no plain one, as in
+// `times (m n : num) | times m (succ n)`.
+let {pub} keep_calls :=
+  | (name : ref string) -> (
+    let t     := read_task name false;
+    let names := contents "tests/experiments/goals/tasks/${name}/names.txt";
+    folder (room "folds/${name}");
+    keep_call name (string.view t.flat) (string.view names) 0
+  )
+
+let keep_call :
+  ref string -> str -> str -> u32 ->
+    () / alloc, fail oom, fail string, state, diverge, fs.write :=
+  | name flat names i -> match text.cut "\n" names with
+    | none -> ()
+    | some (line, later) -> (
+      let (_, ty, inputs) := call_in line;
+      let front := "${flat}\nlet probe : ${ty} :=\n  | hole ${inputs} -> ";
+      let place := str.len (string.view front);
+      let whole := "${front}hole\n";
+      keep_request (room "folds/${name}/${i}.whole") place (string.view whole);
+      keep_call name flat later (i + 1)
+    )
+
+// The folds with the longest pattern first.
+let read_folds :=
+  | (name : ref string) (names : ref string) -> (
+    let count := mut 0;
+    folds_from name (string.view names) 0 count |> list.sort heavier
+  )
+
+let folds_from :
+  ref string -> str -> u32 -> mut u32 ->
+    list fold / alloc, fail oom, fail string, state, diverge, fs.read :=
+  | name names i count -> match text.cut "\n" names with
+    | none -> nil
+    | some (line, later) -> (
+      let (words, _, _) := call_in line;
+      let reply := contents (room "folds/${name}/${i}.reply");
+      let first := fold_of words (string.view reply) count;
+      cons (first, folds_from name later (i + 1) count)
+    )
+
+let heavier :=
+  | (a : ref fold) (b : ref fold) -> (
+    let m := weight (string.view a.pattern) 1;
+    let n := weight (string.view b.pattern) 1;
+    cmp.words n m
+  )
+
+// The tokens of a call, the type of a probe for it and the names of its inputs.
+let call_in :=
+  | (line : str) -> (
+    let tokens := lexed line;
+    let (function, rest) := token (string.view tokens);
+    let inputs := mut (page ());
+    let names  := mut (page ());
+    let used   := name_inputs rest inputs names;
+    let words  := match token (behind used rest) with
+      | ("|", special) -> with_variables special (builder.view names)
+      | _              -> "${function}\n${builder.view names}";
+    let shown := blanks (string.view words);
+    let hole  := "(∀ {a : type 0} -> a)";
+    let ty    := "${hole} -> ∀ ${blanks (builder.view inputs)} -> ${shown} = ${shown}";
+    (words, ty, blanks (builder.view names))
+  )
+
+let fold_of :=
+  | (words : string) (reply : str) (count : mut u32) -> (
+    let seen := parsed reply;
+    let goal := match json.find "/context/goal" seen with
+      | some (json.text goal) -> lexed (string.view goal)
+      | _                     -> stop "The checker does not show ${words}";
+    let level := unwrapped (string.view goal);
+    let left  := match place_of "=" level with
+      | some i -> unwrapped (before i level)
+      | none   -> stop "No equation for ${words}";
+    let pattern := resolved left count;
+    fold (call := words, pattern := pattern)
+  )
+
+// Give the inputs of a function names that no definition has.
+let name_inputs :
+  str -> mut builder -> mut builder -> u32 / alloc, fail oom, state, diverge :=
+  | rest inputs words -> match token rest with
+    | ("(", _) -> (
+      let n     := element_length rest;
+      let inner := inside (before n rest);
+      let colon := match place_of ":" inner with
+        | some i -> i
+        | none   -> str.len inner;
+      let names := mut (page ());
+      variables (before colon inner) names;
+      put "(" inputs;
+      builder.add (builder.view names) inputs;
+      builder.add (behind colon inner) inputs;
+      put ")" inputs;
+      builder.add (builder.view names) words;
+      n + name_inputs (behind n rest) inputs words
+    )
+    | _        -> 0
+
+let variables : str -> mut builder -> () / alloc, fail oom, state, diverge :=
+  | names out -> match token names with
+    | ("", _) -> ()
+    | (name, rest) -> (
+      builder.add "vv_" out;
+      put name out;
+      variables rest out
+    )
+
+let with_variables :=
+  | (call : str) (words : str) -> (
+    let out := mut (page ());
+    put_call call words out;
+    builder.text out
+  )
+
+let put_call : str -> str -> mut builder -> () / alloc, fail oom, state, diverge :=
+  | call words out -> match token call with
+    | ("", _) -> ()
+    | (word, rest) -> (
+      let variable := "vv_${word}";
+      let mine     := has_word (string.view variable) words;
+      match mine with
+        | true  -> put (string.view variable) out
+        | false -> put word out;
+      put_call rest words out
+    )
+
+let blanks :=
+  | (tokens : str) -> text.replace "\n" " " (text.trim tokens)
+
+let {pub} unwrapped : str -> str / diverge :=
+  | level -> match token level with
+    | ("(", _) -> (
+      let n := element_length level;
+      match str.len level with
+        | m when m = n -> inside level
+        | _            -> level
+    )
+    | _        -> level
+
+// JSON, and null for an empty text, since a reporter can stop without a reply.
+let {pub} parsed :=
+  | (source : str) -> match str.len source with
+    | 0 -> null
+    | _ -> match tried source with
+      | ok found -> found
+      | err _    -> stop "This is not JSON: ${source}"
+
+let {pub} tried : str -> result json (oom | json.problem) / alloc :=
+  | source -> with attempt
+    json.parse source

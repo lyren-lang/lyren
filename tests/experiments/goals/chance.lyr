@@ -1,0 +1,131 @@
+// How a sum of differences compares with what chance gives.
+let env.core.(
+  arith.(div, mod),
+  array.(vec),
+  bool.(false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(i64, u32, u64),
+  option.(none, some),
+)
+let env.std.(cmp, vec)
+
+// The part of all choices of signs whose sum is at least as far from 0, in thousandths.
+// Up to 16 differences have all choices counted. More of them have 20,000 drawn, and
+// the choice at hand counts as one more.
+let {pub} chance :=
+  | (differences : ref (vec i64)) -> (
+    let goal := far (sum_from differences 0 0);
+    match vec.len differences with
+      | n when n < 17 -> (
+        let hits := signs_from differences 0 0 goal;
+        rounded (1000 * hits) (choices n)
+      )
+      | _ -> (
+        let seed := mut (u64 8200);
+        let hits := drawn differences goal 20000 seed;
+        rounded (1000 * (hits + 1)) 20001
+      )
+  )
+
+let choices : u32 -> u32 / diverge :=
+  | n -> match n with
+    | 0 -> 1
+    | _ -> 2 * choices (n - 1)
+
+let rounded : u32 -> u32 -> u32 :=
+  | n by -> match by with
+    | 0 -> 0
+    | _ -> div (n + (by >> 1)) by
+
+let far : i64 -> i64 :=
+  | x when x < 0 -> 0 - x
+  | x            -> x
+
+let sum_from : ref (vec i64) -> u32 -> i64 -> i64 / diverge :=
+  | xs i sum -> match vec.at i xs with
+    | some x -> sum_from xs (i + 1) (sum + x)
+    | none   -> sum
+
+let signs_from : ref (vec i64) -> u32 -> i64 -> i64 -> u32 / diverge :=
+  | xs i sum goal -> match vec.at i xs with
+    | some x ->
+      signs_from xs (i + 1) (sum + x) goal + signs_from xs (i + 1) (sum - x) goal
+    | none   -> match far sum < goal with
+      | true  -> 0
+      | false -> 1
+
+let drawn : ref (vec i64) -> i64 -> u32 -> mut u64 -> u32 / state, diverge :=
+  | xs goal most seed -> drawn_from xs goal most 0 seed
+
+let drawn_from :
+  ref (vec i64) -> i64 -> u32 -> u32 -> mut u64 -> u32 / state, diverge :=
+  | xs goal most hits seed -> match most with
+    | 0 -> hits
+    | _ -> match far (signed_sum xs 0 0 seed) < goal with
+      | true  -> drawn_from xs goal (most - 1) hits seed
+      | false -> drawn_from xs goal (most - 1) (hits + 1) seed
+
+let signed_sum : ref (vec i64) -> u32 -> i64 -> mut u64 -> i64 / state, diverge :=
+  | xs i sum seed -> match vec.at i xs with
+    | none   -> sum
+    | some x -> match next seed & 65536 with
+      | 0 -> signed_sum xs (i + 1) (sum + x) seed
+      | _ -> signed_sum xs (i + 1) (sum - x) seed
+
+// The generator of Lehmer with the multiplier of Park, Miller and Stockmeyer.
+let next : mut u64 -> u64 / state :=
+  | seed -> (
+    seed := mod (seed * 48271) 2147483647;
+    seed + 0
+  )
+
+// The sums behind which 2.5 % of 10,000 drawn sums lie on each side. Each has as many
+// differences as there are, and one can come more than once.
+let {pub} low_and_high :=
+  | (differences : ref (vec i64)) -> (
+    let seed := mut (u64 8200);
+    let sums := mut (vec.empty ());
+    draw_sums differences 10000 seed sums;
+    vec.sort_unstable (| (a : ref i64) (b : ref i64) -> by_size a b) sums;
+    (sum_at 249 sums, sum_at 9750 sums)
+  )
+
+let by_size : ref i64 -> ref i64 -> cmp.ordering :=
+  | a b when a < b -> cmp.less
+  | a b when b < a -> cmp.greater
+  | _ _            -> cmp.equal
+
+let sum_at :=
+  | (i : u32) (sums : ref (vec i64)) -> match vec.at i sums with
+    | some x -> x + 0
+    | none   -> 0
+
+let draw_sums :
+  ref (vec i64) -> u32 -> mut u64 -> mut (vec i64) ->
+    () / alloc, fail oom, state, diverge :=
+  | xs most seed sums -> match most with
+    | 0 -> ()
+    | _ -> (
+      let _ := vec.push (drawn_sum xs (vec.len xs) 0 seed) sums;
+      draw_sums xs (most - 1) seed sums
+    )
+
+let drawn_sum : ref (vec i64) -> u32 -> i64 -> mut u64 -> i64 / state, diverge :=
+  | xs left sum seed -> match left with
+    | 0 -> sum
+    | _ -> (
+      let i := below (vec.len xs) (next seed);
+      match vec.at i xs with
+        | some x -> drawn_sum xs (left - 1) (sum + x) seed
+        | none   -> sum
+    )
+
+// A drawn number as a place among so many.
+let below : u32 -> u64 -> u32 :=
+  | most drawn -> match u64 most with
+    | 0 -> 0
+    | n -> match mod drawn n with
+      | i when i < 4294967296 -> u32 i
+      | _                     -> 0

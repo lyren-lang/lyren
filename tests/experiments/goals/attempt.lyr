@@ -1,0 +1,83 @@
+// Let an agent answer in one attempt until each law has a proof or no check is left.
+// Usage: attempt ATTEMPT COMMAND, see run.lyr
+let env.core.(
+  effect.(diverge, fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  option.(none, some),
+  result.(err, ok),
+  task.(async),
+  text.(string),
+)
+let env.files.(contents, stop)
+let env.programs.(check_desk)
+let env.std.(
+  host,
+  host.(reason, success, tool, with_argument),
+  process,
+  time.(duration),
+)
+
+let main :=
+  | () -> match host.argument 1 with
+    | some command -> (
+      attempt command (first ()) 1;
+      success
+    )
+    | none -> stop "Say attempt ATTEMPT COMMAND"
+
+let first :=
+  | () -> match host.argument 0 with
+    | some path -> path
+    | none      -> stop "Say attempt ATTEMPT COMMAND"
+
+// An attempt from check K on. ATTEMPT/next says what comes next: `ask`, `check`, or
+// `heard` if a reply had no code to check. Anything else is the end.
+let attempt :
+  ref string -> ref string -> u32 ->
+    () / alloc, fail oom, fail string, fs.read, fs.write, process, async, diverge :=
+  | command path k -> (
+    ask_agent command path k;
+    let next := contents "${path}/next";
+    match string.view next with
+      | "check" -> (
+        check_desk "${path}/${k}";
+        attempt command path (k + 1)
+      )
+      | "heard" -> attempt command path (k + 1)
+      | _       -> ()
+  )
+
+let ask_agent :=
+  | (command : ref string) (path : ref string) (k : u32) -> (
+    let asking :=
+      tool "bash"
+        |> with_argument "-c"
+        |> with_argument calling
+        |> with_argument command
+        |> with_argument path
+        |> with_argument "${k}";
+    match process.within (duration (nanoseconds := 600000000000,)) asking with
+      | ok (some ended) when ended.status = 0 -> ()
+      | ok (some _) -> stop "${path} has no question"
+      | ok none     -> ()
+      | err cause   -> stop (reason cause)
+  )
+
+// Up to three calls until there is a reply. The agent runs in an empty directory, so it
+// cannot find the solutions.
+let calling : string := """
+  tools=$PWD/.work/goals
+  attempt=$PWD/$1
+  desk=$attempt/$2
+  export SYSTEM=$attempt/system
+  "$tools/talk" ask "$1" "$2" || exit 1
+  for n in 1 2 3; do
+    [ "$(cat "$attempt/next")" = ask ] || exit 0
+    mkdir -p "$tools/empty"
+    (cd "$tools/empty" && bash -c "$0" < "$desk/prompt" > "$desk/reply")
+    "$tools/talk" answer "$1" "$2" || exit 1
+  done
+
+  """

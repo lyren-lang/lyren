@@ -1,0 +1,294 @@
+// Places in the output of the checker and what the checker knows at a place of an
+// answer.
+let env.core.(
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(i64, u32),
+  option.(none, option, some),
+  text.(str, string),
+)
+let env.files.(contents, stop)
+let env.folds.(folded)
+let env.parts.(before, behind, byte_at, note, number_at, page, word_length)
+let env.shown.(has_word, lexed, resolved, shown, written)
+let env.tasks.(parsed, task, unwrapped)
+let env.std.(
+  encoding.json,
+  encoding.json.(items, json, null),
+  list,
+  list.(cons, list, nil),
+  text, text.builder,
+  text.builder.(builder),
+)
+
+let {pub} group := (
+  // Whether goals are explained to the agent and shown at open places and at errors.
+  goals : bool,
+  // Whether types have the names of the source.
+  names : bool,
+  // Whether the first answer must have an open goal.
+  first : bool,
+)
+
+let {pub} group_of : str -> group / fail string :=
+  | letter -> match letter with
+    | "A" -> group (goals := false, names := false, first := false)
+    | "B" -> group (goals := true,  names := false, first := false)
+    | "C" -> group (goals := true,  names := true,  first := false)
+    | "D" -> group (goals := false, names := true,  first := false)
+    | "E" -> group (goals := true,  names := true,  first := true)
+    | _   -> stop "There is no group ${letter}"
+
+// A line of the checker such as `proofs.lyr:12:3  error[E30] ...`. The gap is what
+// stands between the place and the message.
+let {pub} place := (
+  file    : string,
+  line    : u32,
+  column  : u32,
+  gap     : string,
+  message : string,
+)
+
+let {pub} place_in : str -> option place / alloc, fail oom, diverge :=
+  | line -> (
+    let n    := word_length line;
+    let rest := behind n line;
+    match text.drop_start ".lyr:" rest with
+      | some rest when 0 < n -> place_behind "${before n line}.lyr" rest
+      | _                    -> none
+  )
+
+let place_behind : string -> str -> option place / alloc, fail oom, diverge :=
+  | file rest -> (
+    let (line, n) := number_at rest;
+    let second := behind (n + 1) rest;
+    let (column, m) := number_at second;
+    let third    := behind m second;
+    let message  := text.trim_start third;
+    let gap      := str.len third - str.len message;
+    let is_error := text.starts "error[" message;
+    match is_error with
+      | true when 0 < n ∧ 0 < m ∧ 0 < gap ->
+        some (
+          place (
+            file    := file,
+            line    := line,
+            column  := column,
+            gap     := "${before gap third}",
+            message := "${message}",
+          )
+        )
+      | _                                 -> none
+  )
+
+// How many lines proofs.lyr has in front of the answer.
+let {pub} lines_above :=
+  | (t : ref task) -> text.count "\n" (string.view t.header) + 1
+
+let {pub} in_answer :=
+  | (t : ref task) (p : ref place) ->
+    text.equal (string.view p.file) "proofs.lyr" ∧ lines_above t < p.line
+
+let {pub} line_of : u32 -> str -> str / diverge :=
+  | n source -> match text.cut "\n" source with
+    | some (line, _) when n = 1 -> line
+    | some (_, later)           -> line_of (n - 1) later
+    | none -> source
+
+let {pub} offset_in :=
+  | (t : ref task) (p : ref place) (source : str) ->
+    offset_of (p.line - lines_above t) p.column source
+
+// The offset of a line and column. The first ones are 1, and a column counts bytes.
+let offset_of : u32 -> u32 -> str -> u32 / diverge :=
+  | line column source -> (
+    let rest := behind_lines (line - 1) source;
+    let long := str.len (line_of 1 rest);
+    let at   := str.len source - str.len rest;
+    match column - 1 with
+      | n when n < long -> at + n
+      | _               -> at + long
+  )
+
+let behind_lines : u32 -> str -> str / diverge :=
+  | n source -> match n with
+    | 0 -> source
+    | _ -> match text.cut "\n" source with
+      | some (_, later) -> behind_lines (n - 1) later
+      | none            -> ""
+
+// A message about two types that differ, with both written in the names of the source.
+let {pub} renamed :=
+  | (t : ref task) (desk : ref string) (at : u32) (message : str) -> (
+    match text.find "Expected " message with
+      | none   -> "${message}"
+      | some n -> (
+        let reply := reply_at t desk at;
+        let place := unit_place t at;
+        let types := match two_types place (json.find "/error" reply) with
+          | some types -> some types
+          | none       -> two_types place (json.find "/recovery/error" reply);
+        match types with
+          | none -> "${message}"
+          | some (expected, found) -> (
+            let first := "${before n message}Expected ${folded_text t expected}";
+            match str.len (string.view found) with
+              | 0 -> "${first}."
+              | _ -> "${first}, found ${folded_text t found}."
+          )
+      )
+  )
+
+let two_types :
+  u32 -> option (ref json) -> option (string, string) / alloc, fail oom, state :=
+  | at error -> match error with
+    | none -> none
+    | some error -> (
+      let expected := text_at "expected" error;
+      let found    := text_at "found"    error;
+      let here     := match json.member "offset" error with
+        | some (json.whole n) when n = i64 at -> true
+        | _                                   -> false;
+      match here with
+        | true when 0 < str.len (string.view expected) -> some (expected, found)
+        | _                                            -> none
+    )
+
+let text_at : str -> ref json -> string :=
+  | name found -> match json.member name found with
+    | some (json.text x) -> "${x}"
+    | _                  -> ""
+
+// The place in the unit of the definitions, the laws and the answer.
+let {pub} unit_place :=
+  | (t : ref task) (at : u32) -> str.len (string.view t.flat) + 1 + at
+
+// The reply of the goal reporter about a place of the answer. Its question is a file
+// with the number of the place.
+let reply_at :=
+  | (t : ref task) (desk : ref string) (at : u32) -> (
+    let reply := contents "${desk}/${unit_place t at}.reply";
+    parsed (string.view reply)
+  )
+
+// The inputs in scope at an offset of the answer and the type that a term must have
+// there, or none if the checker does not reach it.
+let {pub} state_at :=
+  | (t : ref task) (g : ref group) (desk : ref string) (at : u32) -> (
+    let reply := reply_at t desk at;
+    match json.member "context" reply with
+      | none      -> none
+      | some null -> none
+      | some seen -> (
+        let out := mut (page ());
+        match json.member "hypotheses" seen with
+          | some (items inputs) -> put_inputs t g inputs out
+          | _                   -> ();
+        let goal := match text_at "goal" seen with
+          | goal when str.len (string.view goal) = 0 -> goal
+          | goal -> written_for t g goal;
+        builder.add "    ⊢ " out;
+        match string.view goal with
+          | "" -> builder.add unknown out
+          | "∀ {a : type 0} -> a" -> builder.add unknown out
+          | goal -> builder.add goal    out;
+        some (builder.text out)
+      )
+  )
+
+let unknown : str := "(no type is known here)"
+
+let put_inputs :
+  ref task -> ref group -> ref (list json) -> mut builder ->
+    () / alloc, fail oom, state, diverge :=
+  | t g inputs out -> match inputs with
+    | nil -> ()
+    | cons (input, later) -> (
+      let names := mut (page ());
+      match json.member "names" input with
+        | some (items found) -> put_names found names
+        | _                  -> ();
+      match builder.is_empty names with
+        | true  -> ()
+        | false -> (
+          let ty := written_for t g (text_at "type" input);
+          builder.add "    " out;
+          builder.add (builder.view names) out;
+          builder.add " : " out;
+          note ty out;
+          builder.add "\n" out
+        );
+      put_inputs t g later out
+    )
+
+// The hole is an input that the agent did not write.
+let put_names :
+  ref (list json) -> mut builder -> () / alloc, fail oom, state, diverge :=
+  | found out -> match found with
+    | nil -> ()
+    | cons (json.text name, later) -> (
+      put_name (string.view name) out;
+      put_names later out
+    )
+    | cons (_, later) -> put_names later out
+
+let put_name :=
+  | (name : str) (out : mut builder) -> match name with
+    | "hole" -> ()
+    | _ -> (
+      match builder.is_empty out with
+        | true  -> ()
+        | false -> builder.add " " out;
+      builder.add name out
+    )
+
+let written_for :=
+  | (t : ref task) (g : ref group) (ty : string) -> match g.names with
+    | true  -> folded_text t ty
+    | false -> "${unpaired (string.view ty)}"
+
+// A type with the calls of the source in place of what they compute to.
+let folded_text :=
+  | (t : ref task) (ty : ref string) -> (
+    let tokens := lexed (string.view ty);
+    let count  := mut 0;
+    let named  := resolved (bare (string.view tokens)) count;
+    let small  := folded t.folds (string.view named);
+    let plain  := written (string.view small);
+    shown (string.view plain)
+  )
+
+// A type without the parentheses around it. Those of a pair stay.
+let bare : str -> str / diverge :=
+  | level -> (
+    let inner := unwrapped level;
+    let pair  := has_word "," inner;
+    match str.len level - str.len inner with
+      | 0           -> level
+      | _ when pair -> level
+      | _           -> bare inner
+  )
+
+// An equation without the parentheses around it.
+let unpaired : str -> str / diverge :=
+  | ty -> match text.drop_start "(" ty with
+    | none -> ty
+    | some rest -> match text.drop_end ")" rest with
+      | none -> ty
+      | some inner -> (
+        let equation := text.has " = " ty;
+        let one      := balanced inner 0 0;
+        match equation with
+          | true when one -> inner
+          | _             -> ty
+      )
+
+let balanced : str -> u32 -> u32 -> bool / diverge :=
+  | inner i depth -> match byte_at i inner with
+    | 0                 -> decide_bool (depth = 0)
+    | 40                -> balanced inner (i + 1) (depth + 1)
+    | 41 when depth = 0 -> false
+    | 41                -> balanced inner (i + 1) (depth - 1)
+    | _                 -> balanced inner (i + 1) depth

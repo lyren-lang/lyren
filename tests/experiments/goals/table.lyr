@@ -1,0 +1,141 @@
+// A row for each attempt of a log. Usage: table LOG TABLE. The columns are the part,
+// the task, the group, the repeat, the failed answer it starts with or `-`, the
+// outcome, the checks, the output tokens, the seconds, and then a word for each check.
+// That is `ok`, or the codes of the errors, how many open goals the answer has, and
+// what the agent saw at its first errors: a goal, `untyped` if the checker knows no
+// type there, or nothing. Flags follow behind a plus sign.
+let env.core.(
+  arith.(div, mod),
+  bool.(false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u32),
+  option.(none, some),
+  text.(str, string),
+)
+let env.files.(contents, keep, stop)
+let env.parts.(note, page)
+let env.records.(number_in, text_in)
+let env.tasks.(parsed)
+let env.std.(
+  encoding.json,
+  encoding.json.(items, json),
+  host,
+  host.(success),
+  list.(cons, list, nil),
+  text, text.builder,
+  text.builder.(builder),
+)
+
+let main :=
+  | () -> (
+    let log := contents (given 0);
+    let out := mut (page ());
+    put_rows (string.view log) out;
+    keep (given 1) (builder.text out);
+    success
+  )
+
+let given :=
+  | (n : u32) -> match host.argument n with
+    | some word -> word
+    | none      -> stop "Say table LOG TABLE"
+
+let put_rows :
+  str -> mut builder -> () / alloc, fail oom, fail string, state, diverge :=
+  | log out -> match text.cut "\n" log with
+    | none -> ()
+    | some (line, later) -> (
+      put_row  line  out;
+      put_rows later out
+    )
+
+let put_row :=
+  | (line : str) (out : mut builder) -> (
+    let found := parsed line;
+    let from  := match text_in "start" found with
+      | from when str.len (string.view from) = 0 -> "-"
+      | from -> from;
+    let tenths := div (number_in "milliseconds" found + 50) 100;
+    note "${number_in "part" found} ${text_in "task" found} " out;
+    note "${text_in "group" found} ${number_in "repeat" found} ${from} " out;
+    note "${text_in "outcome" found} ${number_in "checks" found} "       out;
+    note "${number_in "tokens" found} ${div tenths 10}.${mod tenths 10}" out;
+    match json.member "log" found with
+      | some (items checks) -> put_checks checks out
+      | _                   -> stop "An attempt has no checks";
+    builder.add "\n" out
+  )
+
+let put_checks :
+  ref (list json) -> mut builder -> () / alloc, fail oom, fail string, state, diverge :=
+  | checks out -> match checks with
+    | nil -> ()
+    | cons (check, later) -> (
+      let said  := text_in "said" check;
+      let goals := number_in "goals" check;
+      builder.add " " out;
+      put_said (string.view said) goals out;
+      match json.member "flags" check with
+        | some (items flags) -> put_flags flags out
+        | _                  -> ();
+      put_checks later out
+    )
+
+let put_said :=
+  | (said : str) (goals : u32) (out : mut builder) -> match is_proved said with
+    | true  -> builder.add "ok" out
+    | false -> (
+      let codes := mut (page ());
+      put_codes said codes;
+      match builder.is_empty codes with
+        | true  -> builder.add "-" out
+        | false -> builder.add (builder.view codes) out;
+      note "/${goals}/${seen_in said}" out
+    )
+
+// The lines about the laws stand behind the last empty line.
+let is_proved :=
+  | (said : str) -> match text.cut_last "\n\n" said with
+    | none -> false
+    | some (_, laws) -> (
+      let all  := text.count ": " laws;
+      let good := text.count ": proved" laws;
+      match all - good with
+        | 0 when 0 < all -> true
+        | _              -> false
+    )
+
+let put_codes : str -> mut builder -> () / alloc, fail oom, state, diverge :=
+  | said out -> match text.cut "error[" said with
+    | none -> ()
+    | some (_, rest) -> match text.cut "]" rest with
+      | none -> ()
+      | some (code, later) -> (
+        match builder.is_empty out with
+          | true  -> ()
+          | false -> builder.add "," out;
+        builder.add code out;
+        put_codes later out
+      )
+
+let seen_in :=
+  | (said : str) -> (
+    let places  := text.count "    ⊢ " said;
+    let untyped := text.count "    ⊢ (no type is known here)" said;
+    match places with
+      | 0 -> "nothing"
+      | n when n = untyped -> "untyped"
+      | _                  -> "goal"
+  )
+
+let put_flags :
+  ref (list json) -> mut builder -> () / alloc, fail oom, state, diverge :=
+  | flags out -> match flags with
+    | nil -> ()
+    | cons (json.text flag, later) -> (
+      note "+${flag}" out;
+      put_flags later out
+    )
+    | cons (_, later) -> put_flags later out

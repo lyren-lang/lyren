@@ -1,0 +1,246 @@
+// The checker prints a type with its definitions unfolded, so `plus m n` is an elim
+// there. A fold puts the name back. Its pattern is what the checker prints for a call
+// with the variables `vv_m` and `vv_n`, each of which stands for one element.
+let env.core.(
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u32),
+  option.(none, option, some),
+  text.(str, string),
+)
+let env.parts.(before, behind, page)
+let env.shown.(
+  binds, closing, element_length, inside, opens, pieces, place_of, put, token
+)
+let env.std.(list, list.(list), text, text.builder, text.builder.(builder), vec)
+
+let {pub} fold := (
+  call    : string,
+  pattern : string,
+)
+
+// What the variables of a pattern stand for, or how the binders of two types
+// correspond.
+let pair := (
+  name  : string,
+  value : string,
+)
+
+// Fold a level until nothing in it fits, the largest pattern first, and then what is in
+// it.
+let {pub} folded : ref (list fold) -> str -> string / alloc, fail oom, state, diverge :=
+  | folds level -> match first_fit folds level with
+    | some smaller -> folded folds (string.view smaller)
+    | none -> (
+      let out := mut (page ());
+      fold_inner folds level out;
+      builder.text out
+    )
+
+let fold_inner :
+  ref (list fold) -> str -> mut builder -> () / alloc, fail oom, state, diverge :=
+  | folds level out -> match token level with
+    | ("", _) -> ()
+    | (open, _) when opens open -> (
+      let n     := element_length level;
+      let inner := folded folds (inside (before n level));
+      put open out;
+      builder.add (string.view inner) out;
+      put (closing open) out;
+      fold_inner folds (behind n level) out
+    )
+    | (word, rest) -> (
+      put word out;
+      fold_inner folds rest out
+    )
+
+let first_fit :
+  ref (list fold) -> str -> option string / alloc, fail oom, state, diverge :=
+  | folds level -> first_from folds 0 level
+
+let first_from :
+  ref (list fold) -> u32 -> str -> option string / alloc, fail oom, state, diverge :=
+  | folds i level -> match list.at i folds with
+    | none     -> none
+    | some one -> match fit_from one level 0 with
+      | some made -> some made
+      | none      -> first_from folds (i + 1) level
+
+// Try a fold at each element of a level.
+let fit_from :
+  ref fold -> str -> u32 -> option string / alloc, fail oom, state, diverge :=
+  | one level at -> match behind at level with
+    | ""   -> none
+    | rest -> (
+      let known := mut (vec.empty ());
+      let names := mut (vec.empty ());
+      match fits (string.view one.pattern) rest "" 0 known names with
+        | some n -> (
+          let out := mut (page ());
+          builder.add (before at level) out;
+          fill (string.view one.call) known out;
+          builder.add (behind n rest) out;
+          some (builder.text out)
+        )
+        | none   -> fit_from one level (at + element_length rest)
+    )
+
+// The bytes of a text that a pattern takes from its start.
+let fits :
+  str -> str -> str -> u32 -> mut (vec pair) -> mut (vec pair) ->
+    option u32 / alloc, fail oom, state, diverge :=
+  | pattern rest last taken known names -> match token pattern with
+    | ("", _) -> some taken
+    | (first, after) when is_variable first -> (
+      let n     := element_length rest;
+      let value := before n rest;
+      match str.len rest with
+        | 0 -> none
+        | _ -> match stands first value known names with
+          | true  -> fits after (behind n rest) "(" (taken + n) known names
+          | false -> none
+    )
+    | (open, _) when opens open -> (
+      let (other, _) := token rest;
+      match text.equal open other with
+        | false -> none
+        | true  -> (
+          let m := element_length pattern;
+          let n := element_length rest;
+          let a := inside (before m pattern);
+          let b := inside (before n rest);
+          match group_fits a b last known names with
+            | true  ->
+              fits (behind m pattern) (behind n rest) "(" (taken + n) known names
+            | false -> none
+        )
+    )
+    | (first, after) -> (
+      let (other, behind_it) := token rest;
+      let n := str.len other + 1;
+      match same_word first other names with
+        | true  -> fits after behind_it first (taken + n) known names
+        | false -> none
+    )
+
+let is_variable : str -> bool :=
+  | word -> text.starts "vv_" word
+
+let group_fits :
+  str -> str -> str -> mut (vec pair) -> mut (vec pair) ->
+    bool / alloc, fail oom, state, diverge :=
+  | a b last known names -> match (binds last, place_of ":" a) with
+    | (true, some i) -> bound_fits a i b known names
+    | _              -> fits_whole a b known names
+
+let bound_fits :
+  str -> u32 -> str -> mut (vec pair) -> mut (vec pair) ->
+    bool / alloc, fail oom, state, diverge :=
+  | a i b known names -> match place_of ":" b with
+    | none   -> false
+    | some j -> match pair_names (before i a) (before j b) names with
+      | true  -> fits_whole (behind i a) (behind j b) known names
+      | false -> false
+
+let fits_whole :
+  str -> str -> mut (vec pair) -> mut (vec pair) ->
+    bool / alloc, fail oom, state, diverge :=
+  | a b known names -> match fits a b "" 0 known names with
+    | some n -> decide_bool (n = str.len b)
+    | none   -> false
+
+let pair_names :
+  str -> str -> mut (vec pair) -> bool / alloc, fail oom, state, diverge :=
+  | a b names -> match (token a, token b) with
+    | (("", _), ("", _)) -> true
+    | (("", _), _)       -> false
+    | (_, ("", _))       -> false
+    | ((x, more), (y, others)) -> (
+      add_pair x y names;
+      pair_names more others names
+    )
+
+let add_pair :=
+  | (name : str) (value : str) (to : mut (vec pair)) -> (
+    let _ := vec.push (pair (name := "${name}", value := "${value}")) to;
+    ()
+  )
+
+// Whether a variable can stand for a value. The value must not hold a binder that
+// stands in the pattern, and has to be the same each time.
+let stands :
+  str -> str -> mut (vec pair) -> ref (vec pair) ->
+    bool / alloc, fail oom, state, diverge :=
+  | name value known names -> match holds_bound value names with
+    | true  -> false
+    | false -> match value_of name known with
+      | some before_it -> same_type (string.view before_it) value
+      | none -> (
+        add_pair name value known;
+        true
+      )
+
+let same_type : str -> str -> bool / alloc, fail oom, state, diverge :=
+  | a b -> (
+    let known := mut (vec.empty ());
+    let names := mut (vec.empty ());
+    fits_whole a b known names
+  )
+
+let holds_bound : str -> ref (vec pair) -> bool / diverge :=
+  | value names -> match token value with
+    | ("", _) -> false
+    | (word, rest) -> (
+      let (_, name, _) := pieces word;
+      match vec.any (
+        | (one : ref pair) -> text.equal (string.view one.value) name
+      ) names with
+        | true  -> true
+        | false -> holds_bound rest names
+    )
+
+let value_of :=
+  | (name : str) (known : ref (vec pair)) ->
+    match vec.position (
+      | (one : ref pair) -> text.equal (string.view one.name) name
+    ) known with
+      | none   -> none
+      | some i -> match vec.at i known with
+        | some one -> some "${one.value}"
+        | none     -> none
+
+let same_word :
+  str -> str -> ref (vec pair) -> bool / alloc, fail oom, state, diverge :=
+  | a b names -> (
+    let (m, x, more) := pieces a;
+    let (n, y, others) := pieces b;
+    let other := match value_of x names with
+      | some z -> z
+      | none   -> "${x}";
+    let alike := text.equal (string.view other) y ∧ text.equal more others;
+    alike ∧ decide_bool (m = n)
+  )
+
+let fill :
+  str -> ref (vec pair) -> mut builder -> () / alloc, fail oom, state, diverge :=
+  | call known out -> match token call with
+    | ("", _) -> ()
+    | (word, rest) -> (
+      match value_of word known with
+        | some value -> builder.add (string.view value) out
+        | none       -> put word out;
+      fill rest known out
+    )
+
+// How much a pattern has to say. The largest one goes first, since a smaller one can
+// lie in it.
+let {pub} weight : str -> u32 -> u32 / diverge :=
+  | level n -> match token level with
+    | ("", _)     -> n
+    | ("{", rest) -> weight rest (n + 2)
+    | (")", rest) -> weight rest n
+    | ("}", rest) -> weight rest n
+    | (_,   rest) -> weight rest (n + 1)

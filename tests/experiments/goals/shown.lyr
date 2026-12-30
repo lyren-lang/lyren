@@ -1,0 +1,411 @@
+// A type as the checker prints it, as a row of tokens with a line for each. A level is
+// what stands between two parentheses, and an element of it is a word or a pair of
+// parentheses with all in it. The checker writes `outer k` for a variable behind a
+// nearer binder of the same name. Here each binder gets a name of its own instead, as
+// `k#7`.
+let env.core.(
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32),
+  option.(none, option, some),
+  text.(str, string),
+)
+let env.parts.(
+  before, behind, between, byte_at, in_word, page, starts_word, word_length
+)
+let env.std.(text, text.builder, text.builder.(builder), text.utf8)
+
+let {pub} lexed :=
+  | (source : str) -> (
+    let out := mut (page ());
+    lex source out;
+    builder.text out
+  )
+
+let lex : str -> mut builder -> () / alloc, fail oom, state, diverge :=
+  | rest out -> match utf8.next rest with
+    | none               -> ()
+    | some (32,   after) -> lex after out
+    | some (10,   after) -> lex after out
+    | some (code, _) -> (
+      let n := token_length code rest;
+      put (before n rest) out;
+      lex (behind n rest) out
+    )
+
+let {pub} put :=
+  | (token : str) (out : mut builder) -> (
+    builder.add token out;
+    builder.add "\n"  out
+  )
+
+let token_length : u32 -> str -> u32 / diverge :=
+  | code rest -> match rest with
+    | _ when 47 < code ∧ code < 58  -> digits_length rest 0
+    | _ when in_word code           -> named_length rest
+    | _ when text.starts "->" rest  -> 2
+    | _ when text.starts "..." rest -> 3
+    | _ -> match utf8.next rest with
+      | some (_, after) -> str.len rest - str.len after
+      | none            -> 0
+
+let digits_length : str -> u32 -> u32 / diverge :=
+  | rest i -> match byte_at i rest with
+    | x when 47 < x ∧ x < 58 -> digits_length rest (i + 1)
+    | _                      -> i
+
+let named_length : str -> u32 / diverge :=
+  | rest -> match text.drop_start "outer " rest with
+    | some inner when starts_name inner -> 6 + named_length inner
+    | _                                 -> dotted rest (marked_length rest)
+
+let starts_name : str -> bool :=
+  | rest -> match byte_at 0 rest with
+    | x when 47 < x ∧ x < 58 -> false
+    | _                      -> starts_word rest
+
+// A name may end in crosses.
+let marked_length : str -> u32 / diverge :=
+  | rest -> (
+    let n := word_length rest;
+    match text.drop_start "✝" (behind n rest) with
+      | some after -> n + 3 + marked_length after
+      | none       -> n
+  )
+
+let dotted : str -> u32 -> u32 / diverge :=
+  | rest n -> match text.drop_start "." (behind n rest) with
+    | some after when starts_word after -> dotted rest (n + 1 + word_length after)
+    | _                                 -> n
+
+// The first token of a level and what is behind it.
+let {pub} token : str -> (str, str) :=
+  | level -> match text.cut "\n" level with
+    | some pair -> pair
+    | none      -> ("", "")
+
+let {pub} opens : str -> bool :=
+  | word -> text.equal word "(" ∨ text.equal word "{"
+
+let {pub} element_length : str -> u32 / diverge :=
+  | level -> length_from level 0 0
+
+let length_from : str -> u32 -> u32 -> u32 / diverge :=
+  | level at depth -> (
+    let (word, _) := token (behind at level);
+    let next  := at + str.len word + 1;
+    let inner := match depth with
+      | _ when opens word  -> depth + 1
+      | _ when closes word -> depth - 1
+      | _                  -> depth;
+    match inner with
+      | 0 -> next
+      | _ when str.len word = 0 -> at
+      | _                       -> length_from level next inner
+  )
+
+let closes : str -> bool :=
+  | word -> text.equal word ")" ∨ text.equal word "}"
+
+// The level in an element that has parentheses.
+let {pub} inside : str -> str :=
+  | element -> between 2 (str.len element - 2) element
+
+// The place of a word among the elements of a level.
+let {pub} place_of : str -> str -> option u32 / diverge :=
+  | word level -> place_from word level 0
+
+let place_from : str -> str -> u32 -> option u32 / diverge :=
+  | word level at -> match behind at level with
+    | ""   -> none
+    | rest -> (
+      let (first, _) := token rest;
+      match text.equal first word with
+        | true  -> some at
+        | false -> place_from word level (at + element_length rest)
+    )
+
+let {pub} has_word : str -> str -> bool / diverge :=
+  | word level -> match place_of word level with
+    | some _ -> true
+    | none   -> false
+
+let {pub} binds : str -> bool :=
+  | word -> text.equal word "|" ∨ text.equal word "∀"
+
+// A word as the number of `outer` in front of it, its name and the parts behind a
+// point.
+let {pub} pieces : str -> (u32, str, str) / diverge :=
+  | word -> pieces_from 0 word
+
+let pieces_from : u32 -> str -> (u32, str, str) / diverge :=
+  | n word -> match text.drop_start "outer " word with
+    | some rest -> pieces_from (n + 1) rest
+    | none -> match text.find "." word with
+      | some i when starts_word word -> (n, before i word, behind i word)
+      | _                            -> (n, word, "")
+
+let {pub} resolved :=
+  | (level : str) (count : mut u32) -> (
+    let out := mut (page ());
+    resolve level "" "" count out;
+    builder.text out
+  )
+
+let resolve :
+  str -> str -> str -> mut u32 -> mut builder -> () / alloc, fail oom, state, diverge :=
+  | level scope last count out -> match token level with
+    | ("", _) -> ()
+    | (open, _) when opens open -> (
+      let n     := element_length level;
+      let inner := inside (before n level);
+      let after := behind n level;
+      put open out;
+      match place_of ":" inner with
+        | some i when binds last -> (
+          let made := mut (page ());
+          number (before i inner) count made;
+          builder.add (builder.view made) out;
+          resolve (behind i inner) scope "" count out;
+          put (closing open) out;
+          let wider := "${scope}${builder.view made}";
+          resolve after (string.view wider) "" count out
+        )
+        | _ -> (
+          resolve inner scope "" count out;
+          put (closing open) out;
+          resolve after scope "" count out
+        )
+    )
+    | (word, after) -> (
+      let (n, name, rest) := pieces word;
+      let known := times_in name scope 0;
+      match n < known with
+        | true  -> put_name 0 (nth name scope (known - 1 - n)) rest out
+        | false -> put_name (n - known) name rest out;
+      resolve after scope word count out
+    )
+
+let {pub} closing : str -> str :=
+  | open -> match text.equal open "(" with
+    | true  -> ")"
+    | false -> "}"
+
+let number : str -> mut u32 -> mut builder -> () / alloc, fail oom, state, diverge :=
+  | names count out -> match token names with
+    | ("", _) -> ()
+    | (name, after) -> (
+      count := count + 1;
+      builder.add name out;
+      builder.add "#"  out;
+      let shown := "${count + 0}";
+      put (string.view shown) out;
+      number after count out
+    )
+
+let put_name :=
+  | (outer : u32) (name : str) (rest : str) (out : mut builder) -> (
+    let front := text.repeat outer "outer ";
+    builder.add (string.view front) out;
+    builder.add name out;
+    put rest out
+  )
+
+// How often a name is bound in a scope, whose nearest binder stands last.
+let times_in : str -> str -> u32 -> u32 / diverge :=
+  | name scope n -> match token scope with
+    | ("", _) -> n
+    | (bound, rest) -> match text.equal (base bound) name with
+      | true  -> times_in name rest (n + 1)
+      | false -> times_in name rest n
+
+// The name without its number.
+let base : str -> str :=
+  | name -> match text.cut "#" name with
+    | some (plain, _) -> plain
+    | none            -> name
+
+let nth : str -> str -> u32 -> str / diverge :=
+  | name scope n -> match token scope with
+    | ("", _) -> name
+    | (bound, rest) -> match text.equal (base bound) name with
+      | true when n = 0 -> bound
+      | true            -> nth name rest (n - 1)
+      | false           -> nth name rest n
+
+// The way back: each binder has its plain name again.
+let {pub} written :=
+  | (level : str) -> (
+    let out := mut (page ());
+    write level "" "" out;
+    builder.text out
+  )
+
+let write : str -> str -> str -> mut builder -> () / alloc, fail oom, state, diverge :=
+  | level scope last out -> match token level with
+    | ("", _) -> ()
+    | (open, _) when opens open -> (
+      let n     := element_length level;
+      let inner := inside (before n level);
+      let after := behind n level;
+      put open out;
+      match place_of ":" inner with
+        | some i when binds last -> (
+          plain_names (before i inner) out;
+          write (behind i inner) scope "" out;
+          put (closing open) out;
+          let wider := "${scope}${before i inner}";
+          write after (string.view wider) "" out
+        )
+        | _ -> (
+          write inner scope "" out;
+          put (closing open) out;
+          write after scope "" out
+        )
+    )
+    | (word, after) -> (
+      let (n, name, rest) := pieces word;
+      let plain := base name;
+      let outer := match text.has "#" name with
+        | true  -> nearer name plain scope 0
+        | false -> n + times_in plain scope 0;
+      put_name outer plain rest out;
+      write after scope word out
+    )
+
+let plain_names : str -> mut builder -> () / alloc, fail oom, state, diverge :=
+  | names out -> match token names with
+    | ("", _) -> ()
+    | (name, after) -> (
+      put (base name) out;
+      plain_names after out
+    )
+
+// How many binders of the same plain name are nearer than this one.
+let nearer : str -> str -> str -> u32 -> u32 / diverge :=
+  | name plain scope n -> match token scope with
+    | ("", _) -> n
+    | (bound, rest) -> match text.equal bound name with
+      | true  -> nearer name plain rest 0
+      | false -> match text.equal (base bound) plain with
+        | true  -> nearer name plain rest (n + 1)
+        | false -> nearer name plain rest n
+
+// A level as a text for a reader.
+let {pub} shown :=
+  | (level : str) -> (
+    let out := mut (page ());
+    show level true out;
+    let whole  := builder.text out;
+    let points := joined_points (string.view whole);
+    text.replace " ," "," (string.view points)
+  )
+
+let show : str -> bool -> mut builder -> () / alloc, fail oom, state, diverge :=
+  | level top out -> match alone level with
+    | true  -> show (inside level) top out
+    | false -> (
+      let pair := has_word "," level;
+      match pair with
+        | false when top -> show_elements level level "" out
+        | _ -> (
+          builder.add "(" out;
+          show_elements level level "" out;
+          builder.add ")" out
+        )
+    )
+
+// Whether a level has nothing but one pair of round parentheses.
+let alone : str -> bool / diverge :=
+  | level -> match token level with
+    | ("(", _) -> (
+      let n := element_length level;
+      decide_bool (n = str.len level)
+    )
+    | _        -> false
+
+let show_elements :
+  str -> str -> str -> mut builder -> () / alloc, fail oom, state, diverge :=
+  | level rest last out -> match token rest with
+    | ("", _)    -> ()
+    | (first, _) -> (
+      let n     := element_length rest;
+      let after := behind n rest;
+      match last with
+        | "" -> ()
+        | _  -> builder.add " " out;
+      match first with
+        | "{" -> (
+          builder.add "{" out;
+          show (inside (before n rest)) true out;
+          builder.add "}" out
+        )
+        | "(" -> (
+          let inner := inside (before n rest);
+          let (next, _) := token after;
+          show inner (side level inner last next) out
+        )
+        | _   -> builder.add first out;
+      show_elements level after first out
+    )
+
+// A side of an equation needs no parentheses if it has no other sign.
+let side : str -> str -> str -> str -> bool / diverge :=
+  | level inner last next -> match has_word "=" level with
+    | false -> false
+    | true  -> edge last ∧ edge next ∧ calls_only inner
+
+let edge : str -> bool :=
+  | word -> match word with
+    | ""   -> true
+    | "="  -> true
+    | "->" -> true
+    | _    -> false
+
+let calls_only : str -> bool / diverge :=
+  | level -> match level with
+    | "" -> true
+    | _  -> (
+      let (first, _) := token level;
+      match first with
+        | "="  -> false
+        | "->" -> false
+        | ","  -> false
+        | ":"  -> false
+        | "|"  -> false
+        | "∀"  -> false
+        | _    -> calls_only (behind (element_length level) level)
+    )
+
+// The parts of a pair stand right behind it, as in `(f x).1`.
+let joined_points :=
+  | (whole : str) -> (
+    let out := mut (page ());
+    join_points whole out;
+    builder.text out
+  )
+
+let join_points : str -> mut builder -> () / alloc, fail oom, state, diverge :=
+  | rest out -> match text.find "." rest with
+    | none   -> builder.add rest out
+    | some i -> (
+      let after := text.drop_start " " (behind (i + 1) rest);
+      let next  := match after with
+        | some x -> x
+        | none   -> behind (i + 1) rest;
+      match byte_at 0 next with
+        | x when 47 < x ∧ x < 58 -> (
+          let front := match text.drop_end " " (before i rest) with
+            | some x -> x
+            | none   -> before i rest;
+          builder.add front out;
+          builder.add "."   out;
+          join_points next out
+        )
+        | _ -> (
+          builder.add (before (i + 1) rest) out;
+          join_points (behind (i + 1) rest) out
+        )
+    )

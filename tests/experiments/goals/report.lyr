@@ -1,0 +1,429 @@
+// What a table of attempts shows. Usage: report [TABLE]. The comparisons and the test
+// are those of plan.md: sums of a unit's attempts in two groups, and random signs for
+// the differences. All else in the report came later.
+let env.core.(
+  arith.(div, mod),
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(i64, u32),
+  option.(none, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.chance.(chance, low_and_high)
+let env.files.(contents, stop)
+let env.parts.(between, note, number_at, page)
+let env.std.(
+  fmt, host,
+  host.(print, reason, success),
+  list,
+  list.(cons, list, nil),
+  text, text.builder,
+  text.builder.(builder),
+  vec,
+)
+
+let row := (
+  part : u32,
+  task : string,
+  // The task, and in part 2 also the failed answer that the attempt starts with.
+  unit   : string,
+  group  : string,
+  proved : bool,
+  checks : u32,
+  tokens : u32,
+  tenths : u32,
+  // The words for the checks of the agent, without that for a given answer.
+  words : string,
+  given : string,
+)
+
+let main :=
+  | () -> match host.argument 0 with
+    | none      -> report "tests/experiments/goals/attempts.txt"
+    | some path -> report path
+
+let report :=
+  | (path : ref string) -> (
+    let table := contents path;
+    let rows  := mut (vec.empty ());
+    read_rows (string.view table) rows;
+    let out := mut (page ());
+    put_part 1 6 "A B C D E" rows out;
+    put_part 2 5 "A B C D"   rows out;
+    put_failed rows out;
+    match print (builder.text out) with
+      | ok _      -> success
+      | err cause -> stop (reason cause)
+  )
+
+let read_rows :
+  str -> mut (vec row) -> () / alloc, fail oom, fail string, state, diverge :=
+  | table rows -> match text.cut "\n" table with
+    | none -> ()
+    | some (line, later) -> (
+      let _ := vec.push (read_row line) rows;
+      read_rows later rows
+    )
+
+let read_row :=
+  | (line : str) -> (
+    let words  := text.parts " " line;
+    let part   := number (word 0 words);
+    let task   := word 1 words;
+    let from   := word 4 words;
+    let checks := text.join " " (list.drop 9 (text.parts " " line));
+    let (given, own) := match part with
+      | 1 -> ("", "${checks}")
+      | _ -> split_first (string.view checks);
+    row (
+      part   := part,
+      task   := "${task}",
+      unit   := "${task} ${from}",
+      group  := "${word 2 words}",
+      proved := text.equal (word 5 words) "proved",
+      checks := number (word 6 words),
+      tokens := number (word 7 words),
+      tenths := tenths_of (word 8 words),
+      words  := own,
+      given  := given,
+    )
+  )
+
+let split_first :=
+  | (checks : str) -> match text.cut " " checks with
+    | some (first, later) -> ("${first}", "${later}")
+    | none                -> ("${checks}", "")
+
+let word :=
+  | (n : u32) (words : ref (list string)) -> match list.at n words with
+    | some x -> string.view x
+    | none   -> ""
+
+let number :=
+  | (word : str) -> match number_at word with
+    | (n, _) -> n
+
+let tenths_of :=
+  | (word : str) -> match text.cut "." word with
+    | some (whole, tenth) -> 10 * number whole + number tenth
+    | none                -> 10 * number word
+
+// What a sum over attempts counts.
+let measure := (
+  | attempts
+  | proofs
+  // A failed attempt counts as one check more than there were.
+  | checks_used
+  | output_tokens
+  | time
+  // Attempts proved within so many checks, with an open goal, or with a flag.
+  | within u32
+  | with_goal
+  | flagged
+)
+
+let put_part :=
+  | (part : u32) (most : u32) (groups : str) (rows : ref (vec row))
+    (out : mut builder) -> (
+      let units := units_of rows part false 0 nil;
+      let tasks := units_of rows part true  0 nil;
+      let names := text.parts " " groups;
+      let kind  := match part with
+        | 1 -> "tasks"
+        | _ -> "failed answers";
+      let all := total rows part most "" "A" attempts * i64 (list.size names);
+      note
+        "Part ${part}. ${all} attempts, ${most} checks, ${list.size units} ${kind}.\n\n"
+        out;
+      note
+        "The columns behind proved count those with 1 to ${most} checks at most.\n\n"
+        out;
+      note "group  proved    ${fmt.right (4 * most) ""}" out;
+      note "  checks  tokens  seconds  ?name  flags\n"   out;
+      put_groups rows part most names out;
+      note
+        "\nDifferences of means, and how often random signs give one as large\n\n" out;
+      note "       points proved    checks           95 % lie between  tokens" out;
+      note "           fewer same more\n" out;
+      put_pair "B" "A" rows part most units out;
+      put_pair "D" "A" rows part most units out;
+      put_pair "C" "B" rows part most units out;
+      put_pair "C" "A" rows part most units out;
+      (
+        match part with
+          | 1 -> put_pair "E" "A" rows part most units out
+          | _ -> ()
+      );
+      note "\nMean checks and proofs by task\n\n" out;
+      put_tasks rows part most tasks names out;
+      note "\n" out
+    )
+
+// The units of a part, each once, or its tasks.
+let units_of :
+  ref (vec row) -> u32 -> bool -> u32 -> list string ->
+    list string / alloc, fail oom, diverge :=
+  | rows part tasks i found -> match vec.at i rows with
+    | none   -> list.reverse found
+    | some r -> (
+      let name := match tasks with
+        | true  -> "${r.task} "
+        | false -> "${r.unit}";
+      let known := list.any (
+        | (one : ref string) -> text.equal (string.view one) (string.view name)
+      ) found;
+      match known with
+        | false when r.part = part ->
+          units_of rows part tasks (i + 1) (cons (name, found))
+        | _                        -> units_of rows part tasks (i + 1) found
+    )
+
+// A sum over the attempts of a part in a group whose unit starts with a text.
+let total : ref (vec row) -> u32 -> u32 -> str -> str -> measure -> i64 / diverge :=
+  | rows part most unit group what -> total_from rows part most unit group what 0 0
+
+let total_from :
+  ref (vec row) -> u32 -> u32 -> str -> str -> measure -> u32 -> i64 -> i64 / diverge :=
+  | rows part most unit group what i sum -> match vec.at i rows with
+    | none   -> sum
+    | some r -> (
+      let mine := text.starts unit (string.view r.unit)
+        ∧ text.equal group (string.view r.group);
+      match mine with
+        | true when r.part = part ->
+          total_from rows part most unit group what (i + 1) (
+            sum + i64 (value what most r)
+          )
+        | _ -> total_from rows part most unit group what (i + 1) sum
+    )
+
+let value : measure -> u32 -> ref row -> u32 :=
+  | what most r -> match what with
+    | attempts             -> 1
+    | proofs when r.proved -> 1
+    | proofs               -> 0
+    | checks_used when r.proved -> r.checks
+    | checks_used               -> most + 1
+    | output_tokens             -> r.tokens
+    | time -> r.tenths
+    | within k when r.proved -> one_if_below r.checks (k + 1)
+    | within _               -> 0
+    | with_goal              -> least 1 (open_goals (string.view r.words))
+    | flagged                -> least 1 (text.count "+" (string.view r.words))
+
+let least : u32 -> u32 -> u32 :=
+  | a b -> match a < b with
+    | true  -> a
+    | false -> b
+
+let one_if_below : u32 -> u32 -> u32 :=
+  | a b -> match a < b with
+    | true  -> 1
+    | false -> 0
+
+// A check without open goals has /0/ in its word.
+let open_goals :=
+  | (words : str) -> div (text.count "/" words) 2 - text.count "/0/" words
+
+let put_groups :
+  ref (vec row) -> u32 -> u32 -> ref (list string) -> mut builder ->
+    () / alloc, fail oom, state, diverge :=
+  | rows part most groups out -> match groups with
+    | nil -> ()
+    | cons (name, later) -> (
+      put_group (string.view name) rows part most out;
+      put_groups rows part most later out
+    )
+
+let put_group :=
+  | (g : str) (rows : ref (vec row)) (part : u32) (most : u32) (out : mut builder) -> (
+    let n      := total rows part most "" g attempts;
+    let proved := "${total rows part most "" g proofs} of ${n}";
+    note "${g}      ${fmt.left 10 proved}" out;
+    put_within g rows part most 1 out;
+    let checks  := ratio (total rows part most "" g checks_used)   n 2;
+    let tokens  := ratio (total rows part most "" g output_tokens) n 0;
+    let seconds := ratio (total rows part most "" g time) (10 * n) 0;
+    note "${fmt.right 8 checks}${fmt.right 8 tokens}${fmt.right 9 seconds}" out;
+    note "${fmt.right 7 "${total rows part most "" g with_goal}"}" out;
+    note "${fmt.right 7 "${total rows part most "" g flagged}"}\n" out
+  )
+
+// A quotient with so many digits behind the point.
+let ratio :=
+  | (n : i64) (by : i64) (digits : u32) -> (
+    let scale := power digits;
+    let size  := match n < 0 with
+      | true  -> 0 - n
+      | false -> n;
+    let scaled := match by + by with
+      | twice when 0 < twice -> div (2 * size * scale + by) twice
+      | _                    -> 0;
+    let sign := match n < 0 with
+      | true when 0 < scaled -> "-"
+      | _                    -> "";
+    match digits with
+      | 0 -> "${sign}${scaled}"
+      | _ -> match scale with
+        | s when 0 < s -> "${sign}${div scaled s}.${fmt.zeros digits "${mod scaled s}"}"
+        | _            -> ""
+  )
+
+let power : u32 -> i64 / diverge :=
+  | n -> match n with
+    | 0 -> 1
+    | _ -> 10 * power (n - 1)
+
+let put_within :
+  str -> ref (vec row) -> u32 -> u32 -> u32 -> mut builder ->
+    () / alloc, fail oom, state, diverge :=
+  | g rows part most k out -> match most < k with
+    | true  -> ()
+    | false -> (
+      note (fmt.right 4 "${total rows part most "" g (within k)}") out;
+      put_within g rows part most (k + 1) out
+    )
+
+let put_pair :=
+  | (b : str) (a : str) (rows : ref (vec row)) (part : u32) (most : u32)
+    (units : ref (list string)) (out : mut builder) -> (
+      let n      := total rows part most "" a attempts;
+      let proved := mut (vec.empty ());
+      let checks := mut (vec.empty ());
+      let tokens := mut (vec.empty ());
+      differences b a proofs        rows part most units proved;
+      differences b a checks_used   rows part most units checks;
+      differences b a output_tokens rows part most units tokens;
+      let (low, high) := low_and_high checks;
+      let points := signed (ratio (100 * sum_of proved 0 0) n 1);
+      let used   := signed (ratio (sum_of checks 0 0) n 2);
+      let spent  := signed (ratio (sum_of tokens 0 0) n 0);
+      let range  := "${signed (ratio low n 2)} and ${signed (ratio high n 2)}";
+      note "${b} - ${a}  ${tested points proved 7}  ${tested used checks 7}" out;
+      note "  ${fmt.left 16 range}  ${tested spent tokens 7}" out;
+      note "  ${fmt.right 5 "${signs checks 0 0}"}" out;
+      let zero := vec.len checks - signs checks 0 0 - signs_above checks 0 0;
+      note "${fmt.right 5 "${zero}"}${fmt.right 5 "${signs_above checks 0 0}"}\n" out
+    )
+
+// The differences of the sums of two groups, one for each unit.
+let differences :
+  str -> str -> measure -> ref (vec row) -> u32 -> u32 -> ref (list string) ->
+    mut (vec i64) -> () / alloc, fail oom, state, diverge :=
+  | b a what rows part most units out -> match units with
+    | nil -> ()
+    | cons (unit, later) -> (
+      let one   := total rows part most (string.view unit) b what;
+      let other := total rows part most (string.view unit) a what;
+      let _     := vec.push (one - other) out;
+      differences b a what rows part most later out
+    )
+
+let signed :=
+  | (shown : string) -> match text.starts "-" (string.view shown) with
+    | true  -> shown
+    | false -> "+${shown}"
+
+let tested :=
+  | (shown : string) (xs : ref (vec i64)) (width : u32) ->
+    "${fmt.right width shown} (${ratio (i64 (chance xs)) 1000 3})"
+
+let sum_of : ref (vec i64) -> u32 -> i64 -> i64 / diverge :=
+  | xs i sum -> match vec.at i xs with
+    | some x -> sum_of xs (i + 1) (sum + x)
+    | none   -> sum
+
+let signs : ref (vec i64) -> u32 -> u32 -> u32 / diverge :=
+  | xs i n -> match vec.at i xs with
+    | some x when x < 0 -> signs xs (i + 1) (n + 1)
+    | some _            -> signs xs (i + 1) n
+    | none              -> n
+
+let signs_above : ref (vec i64) -> u32 -> u32 -> u32 / diverge :=
+  | xs i n -> match vec.at i xs with
+    | some x when 0 < x -> signs_above xs (i + 1) (n + 1)
+    | some _            -> signs_above xs (i + 1) n
+    | none              -> n
+
+let put_tasks :
+  ref (vec row) -> u32 -> u32 -> ref (list string) -> ref (list string) ->
+    mut builder -> () / alloc, fail oom, state, diverge :=
+  | rows part most tasks groups out -> match tasks with
+    | nil -> ()
+    | cons (task, later) -> (
+      note (fmt.left 17 "${task}") out;
+      put_task rows part most (string.view task) groups out;
+      note "\n" out;
+      put_tasks rows part most later groups out
+    )
+
+let put_task :
+  ref (vec row) -> u32 -> u32 -> str -> ref (list string) -> mut builder ->
+    () / alloc, fail oom, state, diverge :=
+  | rows part most task groups out -> match groups with
+    | nil -> ()
+    | cons (name, later) -> (
+      let g      := string.view name;
+      let n      := total rows part most task g attempts;
+      let proved := total rows part most task g proofs;
+      let checks := ratio (total rows part most task g checks_used) n 2;
+      note "  ${g} ${checks} ${fmt.right 5 "${proved}/${n}"}" out;
+      put_task rows part most task later out
+    )
+
+// The checks that failed, and what the agent saw at the first errors of those without
+// an open goal. A checker that stops at the syntax knows no goal.
+let put_failed :=
+  | (rows : ref (vec row)) (out : mut builder) -> (
+    note
+      "Failed checks of both parts. The columns after ?name count those with no ?name.\n\n"
+      out;
+    note "group  failed  ?name   E30  goal  untyped  nothing\n" out;
+    let groups := text.parts " " "A B C D E";
+    list.each (| (g : ref string) -> put_failures (string.view g) rows out) groups
+  )
+
+let put_failures :=
+  | (g : str) (rows : ref (vec row)) (out : mut builder) -> (
+    let all := mut (page ());
+    gather g rows 0 all;
+    let words  := builder.view all;
+    let failed := div (text.count "/" words) 2;
+    let asked  := open_goals words;
+    note "${g}      ${fmt.right 6 "${failed}"}${fmt.right 7 "${asked}"}" out;
+    note "${fmt.right 6 "${kind_of "syntax" words 0}"}"    out;
+    note "${fmt.right 6 "${kind_of "goal" words 0}"}"      out;
+    note "${fmt.right 9 "${kind_of "untyped" words 0}"}"   out;
+    note "${fmt.right 9 "${kind_of "nothing" words 0}"}\n" out
+  )
+
+let gather :
+  str -> ref (vec row) -> u32 -> mut builder -> () / alloc, fail oom, state, diverge :=
+  | g rows i out -> match vec.at i rows with
+    | none   -> ()
+    | some r -> (
+      match text.equal g (string.view r.group) with
+        | true  -> note "${r.words} " out
+        | false -> ();
+      gather g rows (i + 1) out
+    )
+
+let kind_of : str -> str -> u32 -> u32 / diverge :=
+  | kind words n -> match text.cut " " words with
+    | none -> n
+    | some (word, later) -> match text.has "/0/" word with
+      | false -> kind_of kind later n
+      | true  -> (
+        let syntax := text.has "E30" word;
+        let wanted := match text.equal kind "syntax" with
+          | true          -> syntax
+          | _ when syntax -> false
+          | false         -> text.ends kind word;
+        match wanted with
+          | true  -> kind_of kind later (n + 1)
+          | false -> kind_of kind later n
+      )

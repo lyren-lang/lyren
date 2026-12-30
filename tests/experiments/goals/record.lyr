@@ -1,0 +1,184 @@
+// Write the log of a run from the files of its attempts. Usage: record RUN LOG
+let env.core.(
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(i64, u32),
+  option.(none, some),
+  text.(str, string),
+)
+let env.answers.(among, declaration, declarations)
+let env.files.(contents, keep, stop)
+let env.parts.(between, name_from, number_at)
+let env.tasks.(read_task, task)
+let env.std.(
+  encoding.json,
+  encoding.json.(items, json, members, text, whole),
+  fs, host,
+  host.(success),
+  list,
+  list.(cons, list, nil),
+  text, vec,
+)
+
+let main :=
+  | () -> (
+    let run := given 0;
+    let log := lines_from run 0 (number_of "${run}/count");
+    keep (given 1) (text.join "" log);
+    success
+  )
+
+let given :=
+  | (n : u32) -> match host.argument n with
+    | some word -> word
+    | none      -> stop "Argument ${n + 1} is missing"
+
+let number_of :=
+  | (path : ref string) -> (
+    let word := contents path;
+    let (value, _) := number_at (string.view word);
+    value
+  )
+
+let lines_from :
+  ref string -> u32 -> u32 ->
+    list string / alloc, fail oom, fail string, state, diverge, fs.read :=
+  | run i count when i < count -> (
+    let line := line_for "${run}/${i}";
+    cons (line, lines_from run (i + 1) count)
+  )
+  | _ _ _ -> nil
+
+let line_for :=
+  | (attempt : ref string) -> (
+    let t      := read_task (contents "${attempt}/task") false;
+    let checks := checks_from t attempt 1;
+    let used   := list.size checks;
+    let most   := number_of "${attempt}/checks";
+    let last   := match used with
+      | 0 -> ""
+      | _ -> contents "${attempt}/${used}/state";
+    let outcome := match text.starts "proved" (string.view last) with
+      | true               -> "proved"
+      | _ when used < most -> "silent"
+      | _                  -> "failed";
+    let from := contents "${attempt}/start";
+    let part := match str.len (string.view from) with
+      | 0 -> 1
+      | _ -> 2;
+    let record := members (
+      nil
+        |> field "log" (items checks)
+        |> field "milliseconds" (whole (i64 (time_of attempt)))
+        |> field "tokens" (whole (i64 (tokens_from attempt 1)))
+        |> field "checks" (whole (i64 used))
+        |> field "outcome" (json.text "${outcome}")
+        |> field "start" (json.text from)
+        |> field "repeat" (whole (i64 (number_of "${attempt}/repeat")))
+        |> field "group" (json.text (contents "${attempt}/group"))
+        |> field "task" (json.text (contents "${attempt}/task"))
+        |> field "part" (whole part)
+    );
+    "${json.encode record}\n"
+  )
+
+// Put a field in front of the others.
+let field :
+  str -> json -> list (string, json) -> list (string, json) / alloc, fail oom :=
+  | name value later -> cons (("${name}", value), later)
+
+let checks_from :
+  ref task -> ref string -> u32 ->
+    list json / alloc, fail oom, fail string, state, diverge, fs.read :=
+  | t attempt k -> match fs.exists "${attempt}/${k}/state" with
+    | false -> nil
+    | true  -> (
+      let one := check_at t "${attempt}/${k}";
+      cons (one, checks_from t attempt (k + 1))
+    )
+
+let check_at :=
+  | (t : ref task) (desk : ref string) -> (
+    let answer := match fs.exists "${desk}/answer" with
+      | true  -> contents "${desk}/answer"
+      | false -> "";
+    let state := contents "${desk}/state";
+    let goals := match text.cut " " (string.view state) with
+      | some (_, rest) -> number_at rest
+      | none           -> (0, 0);
+    let (count, _) := goals;
+    let all   := declarations (string.view answer);
+    let flags :=
+      nil
+        |> flag "missing" (text.starts "accepted" (string.view state))
+        |> flag "redeclares" (vec.any (redeclares t) all)
+        |> flag "axiom" (has_word "axiom" (string.view answer));
+    members (
+      nil
+        |> field "flags" (items flags)
+        |> field "goals" (whole (i64 count))
+        |> field "said" (json.text (contents "${desk}/heard"))
+        |> field "answer" (json.text answer)
+    )
+  )
+
+let flag : str -> bool -> list json -> list json / alloc, fail oom :=
+  | name set later -> match set with
+    | true  -> cons (json.text "${name}", later)
+    | false -> later
+
+let has_word :=
+  | (word : str) (source : str) -> match name_from word 0 source with
+    | some _ -> true
+    | none   -> false
+
+// Whether a declaration has the name of a law or of a definition.
+let redeclares : ref task -> ref declaration -> bool / alloc, fail oom, diverge :=
+  | t d -> match str.len (string.view d.name) with
+    | 0 -> false
+    | _ -> (
+      let known := "let {pub} ${d.name}";
+      let law   := among t.law_names (string.view d.name);
+      law ∨ has_word (string.view known) (string.view t.definitions)
+    )
+
+let tokens_from :
+  ref string -> u32 -> u32 / alloc, fail oom, fail string, diverge, fs.read :=
+  | attempt k -> (
+    let path := "${attempt}/${k}/tokens";
+    match fs.exists "${attempt}/${k}/state" with
+      | false -> 0
+      | true  -> (
+        let own := match fs.exists path with
+          | true  -> number_of path
+          | false -> 0;
+        own + tokens_from attempt (k + 1)
+      )
+  )
+
+let time_of :=
+  | (attempt : ref string) -> (
+    let began := contents "${attempt}/began";
+    let ended := contents "${attempt}/ended";
+    let from  := milliseconds (string.view began);
+    let to    := milliseconds (string.view ended);
+    match to < from with
+      | true  -> 1000000000 - from + to
+      | false -> to - from
+  )
+
+// A time in nanoseconds without its last six digits and all but nine of the others.
+// The clock may count from the start of the machine, so there can be fewer.
+let milliseconds :=
+  | (time : str) -> (
+    let last := match str.len time with
+      | n when 6 < n -> n - 6
+      | _            -> 0;
+    let first := match last with
+      | n when 9 < n -> n - 9
+      | _            -> 0;
+    let (value, _) := number_at (between first last time);
+    value
+  )

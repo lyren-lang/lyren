@@ -1,0 +1,196 @@
+// Lay out the attempts of a run. An attempt is a directory with a desk for each check,
+// by its number. Usage:
+//   starts first RUN CHECKS REPEATS GROUPS TASKS  attempts that start with nothing
+//   starts repair RUN CHECKS REPEATS GROUPS LOG   attempts behind failed first answers
+// GROUPS is a word of letters such as ABCDE, and TASKS one argument with spaces.
+let env.core.(
+  arith.(div, mod),
+  bool.(false, true),
+  effect.(diverge, fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  option.(none, some),
+  text.(str, string),
+)
+let env.files.(contents, folder, keep, lay_desk, stop)
+let env.parts.(between, number_at)
+let env.places.(group_of)
+let env.records.(number_in, text_in)
+let env.tasks.(parsed)
+let env.std.(
+  encoding.json,
+  encoding.json.(json),
+  fs, host,
+  host.(success),
+  list,
+  list.(cons, list, nil),
+  text,
+)
+
+let main :=
+  | () -> (
+    let run := given 1;
+    (
+      match string.view (given 0) with
+        | "first"  -> lay_out run (starts_for (given 5))
+        | "repair" -> lay_out run (starts_in  (given 5))
+        | step     -> stop "There is no step ${step}"
+    );
+    success
+  )
+
+let given :=
+  | (n : u32) -> match host.argument n with
+    | some word -> word
+    | none      -> stop "Argument ${n + 1} is missing"
+
+// What an attempt starts with: a task, and a failed answer to it with the group and the
+// repeat that gave it, or two empty texts.
+let start := (
+  task   : string,
+  from   : string,
+  answer : string,
+)
+
+let starts_for :=
+  | (tasks : ref string) -> starts_from (string.view tasks)
+
+let starts_from : str -> list start / alloc, fail oom, diverge :=
+  | tasks -> match text.cut " " tasks with
+    | none -> cons (start (task := "${tasks}", from := "", answer := ""), nil)
+    | some (task, later) ->
+      cons (start (task := "${task}", from := "", answer := ""), starts_from later)
+
+// The failed first answers of a log without open goals, each once. One that the checker
+// did not finish is left out, since no answer of the agent is wrong there.
+let starts_in :=
+  | (path : ref string) -> (
+    let log := contents path;
+    failed_from (string.view log) nil |> list.reverse
+  )
+
+let failed_from :
+  str -> list start -> list start / alloc, fail oom, fail string, diverge :=
+  | log found -> match text.cut "\n" log with
+    | none               -> found
+    | some (line, later) -> failed_from later (with_failed line found)
+
+let with_failed :=
+  | (line : str) (found : list start) -> (
+    let attempt := parsed line;
+    match json.find "/log/0" attempt with
+      | none -> found
+      | some check -> (
+        let task   := text_in "task"   attempt;
+        let answer := text_in "answer" check;
+        let said   := text_in "said"   check;
+        let from   := text_in "start"  attempt;
+        let proved := text.has    ": proved"   (string.view said);
+        let ended  := text.has    "error[E39]" (string.view said);
+        let fine   := text.starts "Accepted."  (string.view said);
+        let known  := list.any (is_start task answer) found;
+        let goals  := number_in "goals" check;
+        let behind := str.len (string.view from);
+        match proved ∨ fine ∨ ended ∨ known with
+          | false when goals + behind = 0 -> (
+            let group  := text_in "group" attempt;
+            let repeat := number_in "repeat" attempt;
+            cons (
+              start (task := task, from := "${group}${repeat}", answer := answer),
+              found
+            )
+          )
+          | _                             -> found
+      )
+  )
+
+let is_start :=
+  | (task : ref string) (answer : ref string) (one : ref start) ->
+    text.equal (string.view task) (string.view one.task)
+      ∧ text.equal (string.view answer) (string.view one.answer)
+
+// Each repeat has all starts, and each start all groups.
+let lay_out :=
+  | (run : ref string) (starts : list start) -> (
+    match fs.exists run with
+      | true  -> stop "${run} is there already"
+      | false -> ();
+    let checks  := number_in_argument 2;
+    let repeats := number_in_argument 3;
+    let groups  := given 4;
+    let width   := str.len (string.view groups);
+    known_groups 0 (string.view groups);
+    list.each known_task starts;
+    let count := repeats * list.size starts * width;
+    match count with
+      | 0 -> stop "There is nothing to start with"
+      | _ -> ();
+    lay_from run starts (string.view groups) checks 0 count;
+    keep "${run}/count" "${count}"
+  )
+
+let number_in_argument :=
+  | (n : u32) -> (
+    let word := given n;
+    let (value, _) := number_at (string.view word);
+    match value with
+      | 0 -> stop "Argument ${n + 1} is no number above 0"
+      | _ -> value
+  )
+
+let known_groups : u32 -> str -> () / alloc, fail oom, fail string, diverge :=
+  | i groups when i < str.len groups -> (
+    let _ := group_of (between i (i + 1) groups);
+    known_groups (i + 1) groups
+  )
+  | _ _ -> ()
+
+let known_task :=
+  | (one : ref start) -> (
+    let place := "tests/experiments/goals/tasks/${one.task}";
+    match fs.exists place with
+      | true  -> ()
+      | false -> stop "There is no task ${one.task}"
+  )
+
+let lay_from :
+  ref string -> ref (list start) -> str -> u32 -> u32 -> u32 ->
+    () / alloc, fail oom, fail string, diverge, fs.read, fs.write :=
+  | run starts groups checks i count when i < count -> (
+    lay_one run starts groups checks i;
+    lay_from run starts groups checks (i + 1) count
+  )
+  | _ _ _ _ _ _ -> ()
+
+let lay_one :=
+  | (run : ref string) (starts : ref (list start)) (groups : str) (checks : u32)
+    (i : u32) -> (
+      let width := str.len groups;
+      let (row, column) := divided i width;
+      let (round, nth) := divided row (list.size starts);
+      let repeat := round + 1;
+      let group  := between column (column + 1) groups;
+      match list.at nth starts with
+        | none     -> stop "There are no starts"
+        | some one -> (
+          let attempt := "${run}/${i}";
+          folder attempt;
+          keep "${attempt}/task" one.task;
+          keep "${attempt}/group"  "${group}";
+          keep "${attempt}/repeat" "${repeat}";
+          keep "${attempt}/start" one.from;
+          keep "${attempt}/checks" "${checks}";
+          match str.len (string.view one.answer) with
+            | 0 -> ()
+            | _ -> (
+              lay_desk attempt 1;
+              keep "${attempt}/1/answer" one.answer
+            )
+        )
+    )
+
+let divided : u32 -> u32 -> (u32, u32) :=
+  | n by -> match by with
+    | 0 -> (0, 0)
+    | _ -> (div n by, mod n by)

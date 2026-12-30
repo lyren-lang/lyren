@@ -1,0 +1,273 @@
+// The declarations of an answer, which of them prove a law, and the open goals in them.
+let env.core.(
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u32),
+  option.(none, option, some),
+  text.(str, string),
+)
+let env.parts.(behind, between, byte_at, continues, starts_word, word_length)
+let env.std.(list, list.(list), text, vec)
+
+// A declaration from one `let` at the start of a line up to the next one. `ty` is what
+// stands between the first colon and `:=`, and `body` the place behind `:=` or 0.
+let {pub} declaration := (
+  from : u32,
+  to   : u32,
+  name : string,
+  ty   : string,
+  body : u32,
+)
+
+let {pub} text_of : str -> ref declaration -> str :=
+  | source d -> between d.from d.to source
+
+let {pub} declarations :=
+  | (source : str) -> (
+    let found := mut (vec.empty ());
+    match next_let 0 source with
+      | none      -> ()
+      | some from -> declare from source found;
+    found
+  )
+
+let declare :
+  u32 -> str -> mut (vec declaration) -> () / alloc, fail oom, state, diverge :=
+  | from source found -> (
+    let next := next_let (from + 1) source;
+    // The line feed in front of the next one belongs to neither.
+    let to := match next with
+      | some at -> at - 1
+      | none    -> str.len source;
+    let _ := vec.push (read from to (between from to source)) found;
+    match next with
+      | some at -> declare at source found
+      | none    -> ()
+  )
+
+// The next line that starts with the word let.
+let next_let : u32 -> str -> option u32 / diverge :=
+  | from source -> match text.find "let" (behind from source) with
+    | none   -> none
+    | some n -> (
+      let at    := from + n;
+      let first := decide_bool (byte_before at source = 10);
+      let ends  := starts_word (behind (at + 3) source);
+      match ends with
+        | false when first -> some at
+        | _                -> next_let (at + 1) source
+    )
+
+let read : u32 -> u32 -> str -> declaration / alloc, fail oom, diverge :=
+  | from to whole -> (
+    let at := behind_modifiers whole (behind_blanks whole 3);
+    let (name, end) := named whole at;
+    let (colon, body) := signature whole end 0 0;
+    let ty := match body with
+      | _ when colon = 0 -> ""
+      | 0                -> ""
+      | _                -> text.trim (between colon (body - 2) whole);
+    declaration (
+      from := from,
+      to   := to,
+      name := "${name}",
+      ty   := "${ty}",
+      body := body,
+    )
+  )
+
+let {pub} behind_blanks : str -> u32 -> u32 / diverge :=
+  | whole i -> match byte_at i whole with
+    | x when is_blank x -> behind_blanks whole (i + 1)
+    | _                 -> i
+
+let is_blank : u32 -> bool :=
+  | x -> match x with
+    | 32 -> true
+    | 9  -> true
+    | 10 -> true
+    | 13 -> true
+    | _  -> false
+
+let behind_modifiers : str -> u32 -> u32 / diverge :=
+  | whole i -> match byte_at i whole with
+    | 123 -> (
+      match text.find "}" (behind i whole) with
+        | some n when is_blank (byte_at (i + n + 1) whole) ->
+          behind_modifiers whole (behind_blanks whole (i + n + 1))
+        | _                                                -> i
+    )
+    | _   -> i
+
+let named : str -> u32 -> (str, u32) / diverge :=
+  | whole i -> (
+    let start := match byte_at i whole with
+      | 123 -> i + 1
+      | _   -> i;
+    let n := word_length (behind start whole);
+    (between start (start + n) whole, start + n)
+  )
+
+// The places behind the first colon and behind `:=`, both outside of all parentheses.
+let signature : str -> u32 -> u32 -> u32 -> (u32, u32) / diverge :=
+  | whole i depth colon -> match byte_at i whole with
+    | 0   -> (colon, 0)
+    | 40  -> signature whole (i + 1) (depth + 1) colon
+    | 91  -> signature whole (i + 1) (depth + 1) colon
+    | 123 -> signature whole (i + 1) (depth + 1) colon
+    | 41  -> signature whole (i + 1) (depth - 1) colon
+    | 93  -> signature whole (i + 1) (depth - 1) colon
+    | 125 -> signature whole (i + 1) (depth - 1) colon
+    | 58 when depth = 0 -> (
+      match byte_at (i + 1) whole with
+        | 61               -> (colon, i + 2)
+        | _ when colon = 0 -> signature whole (i + 1) depth (i + 1)
+        | _                -> signature whole (i + 1) depth colon
+    )
+    | _                 -> signature whole (i + 1) depth colon
+
+// How far the proof of a law has come.
+let {pub} standing := (
+  | proved
+  | open
+  | unchecked
+  | missing
+)
+
+let {pub} said : standing -> str :=
+  | proved    -> "proved"
+  | open      -> "its proof has an open goal"
+  | unchecked -> "has a proof that is not accepted yet"
+  | missing   -> "has no proof (no declaration has it as its written type)"
+
+// A proof is a declaration whose written type is the name of the law.
+let {pub} standing_of :
+  str -> ref (vec declaration) -> ref (list string) -> bool -> str ->
+    standing / alloc, fail oom, diverge :=
+  | source all waiting accepted law -> (
+    let good := vec.any (proves source waiting law) all;
+    let wait := vec.any (waits waiting law) all;
+    match good with
+      | true when accepted -> proved
+      | _ when wait        -> open
+      | true               -> unchecked
+      | false              -> missing
+  )
+
+let proves : str -> ref (list string) -> str -> ref declaration -> bool / diverge :=
+  | source waiting law d -> (
+    let mine  := text.equal (string.view d.ty) law;
+    let axiom := text.equal (text.trim (body_of source d)) "axiom";
+    let late  := among waiting (string.view d.name);
+    match mine with
+      | true when axiom -> false
+      | true when late  -> false
+      | x               -> x
+  )
+
+let body_of : str -> ref declaration -> str :=
+  | source d -> behind d.body (text_of source d)
+
+let waits : ref (list string) -> str -> ref declaration -> bool / diverge :=
+  | waiting law d ->
+    text.equal (string.view d.ty) law ∧ among waiting (string.view d.name)
+
+let {pub} among : ref (list string) -> str -> bool / diverge :=
+  | names name ->
+    list.any (| (one : ref string) -> text.equal (string.view one) name) names
+
+// The place of the first open goal at or behind another place, as in `?step`.
+let {pub} goal_from : u32 -> str -> option u32 / diverge :=
+  | from source -> match text.find "?" (behind from source) with
+    | none   -> none
+    | some n -> (
+      let at    := from + n;
+      let tied  := continues at source ∨ closes_group (byte_before at source);
+      let named := starts_goal (byte_at (at + 1) source);
+      match tied with
+        | false when named -> some at
+        | _                -> goal_from (at + 1) source
+    )
+
+// The start of a text counts as the start of a line.
+let byte_before : u32 -> str -> u32 :=
+  | 0 _      -> 10
+  | i source -> byte_at (i - 1) source
+
+let closes_group : u32 -> bool :=
+  | x -> match x with
+    | 41  -> true
+    | 93  -> true
+    | 125 -> true
+    | _   -> false
+
+let starts_goal : u32 -> bool :=
+  | x -> match x with
+    | 95 -> true
+    | _ when 96 < x ∧ x < 123 -> true
+    | _                       -> false
+
+let {pub} has_goal : str -> bool / diverge :=
+  | source -> match goal_from 0 source with
+    | some _ -> true
+    | none   -> false
+
+// The code block of a reply. If there are several, the longer one of the last block and
+// of the last block with a declaration counts. The imports are fixed, so they go.
+let {pub} code_block :=
+  | (reply : str) -> (
+    let last := last_block false 0 reply "";
+    let full := last_block true  0 reply "";
+    let best := match str.len last < str.len full with
+      | true  -> full
+      | false -> last;
+    match has_block reply with
+      | false -> none
+      | true  -> (
+        let kept := text.split "\n" without_imports "" best;
+        some "${without_feeds (string.view kept)}\n"
+      )
+  )
+
+let without_imports : string -> str -> string :=
+  | kept line -> match text.starts "let env." line with
+    | true  -> kept
+    | false -> "${kept}${line}\n"
+
+let without_feeds : str -> str / diverge :=
+  | whole -> match text.drop_start "\n" whole with
+    | some rest -> without_feeds rest
+    | none -> match text.drop_end "\n" whole with
+      | some rest -> without_feeds rest
+      | none      -> whole
+
+let has_block : str -> bool / diverge :=
+  | reply -> match block_from 0 reply with
+    | some _ -> true
+    | none   -> false
+
+// The places where the content of a block starts and ends.
+let block_from : u32 -> str -> option (u32, u32) / diverge :=
+  | from reply -> match text.find "```" (behind from reply) with
+    | none   -> none
+    | some n -> match text.find "\n" (behind (from + n + 3) reply) with
+      | none   -> none
+      | some m -> (
+        let start := from + n + 3 + m + 1;
+        match text.find "```" (behind start reply) with
+          | none   -> none
+          | some k -> some (start, start + k)
+      )
+
+let last_block : bool -> u32 -> str -> str -> str / diverge :=
+  | full from reply best -> match block_from from reply with
+    | none -> best
+    | some (start, end) -> (
+      let block := between start end reply;
+      match text.has ":=" block with
+        | false when full -> last_block full (end + 3) reply best
+        | _               -> last_block full (end + 3) reply block
+    )

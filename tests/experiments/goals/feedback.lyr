@@ -1,0 +1,353 @@
+// What an agent hears about an answer. All groups hear the checker and how far each law
+// is. Some also see the types and inputs at a place, or types with the names of the
+// source.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u32),
+  option.(none, some),
+  text.(str, string),
+)
+let env.answers.(among, declaration, declarations, has_goal, proved, said, standing_of)
+let env.files.(contents, keep, keep_request)
+let env.parts.(before, behind, note, page)
+let env.probe.(mark, probe_of)
+let env.tasks.(task)
+let env.std.(
+  cmp, list,
+  list.(cons, list, nil),
+  text, text.builder,
+  text.builder.(builder),
+  text.utf8, vec,
+)
+let env.places.(
+  group, in_answer, line_of, lines_above, offset_in, place, place_in, renamed, state_at,
+  unit_place
+)
+
+let {pub} heard := (
+  text : string,
+  // Whether every law has a proof that the checker accepts.
+  done : bool,
+  // Whether the checker accepts the file, which can lack a law.
+  clean : bool,
+  goals : u32,
+)
+
+// The files that the checker reads. Open goals only have a meaning where they are
+// explained.
+let {pub} keep_source :=
+  | (t : ref task) (g : ref group) (desk : ref string) (answer : str) -> (
+    keep "${desk}/definitions.lyr" t.definitions;
+    keep "${desk}/laws.lyr" t.laws;
+    let open   := has_goal answer;
+    let source := match open with
+      | true when g.goals -> probe_text answer
+      | _                 -> "${answer}";
+    keep "${desk}/proofs.lyr" "${t.header}\n${source}"
+  )
+
+let probe_text :=
+  | (answer : str) -> (
+    let p := probe_of answer (declarations answer);
+    "${p.source}"
+  )
+
+// What the checker said, and whether it accepts the file.
+let {pub} verdict := (
+  said     : string,
+  accepted : bool,
+)
+
+let {pub} verdict_in :=
+  | (desk : ref string) -> (
+    let said   := contents "${desk}/said";
+    let status := contents "${desk}/status";
+    let (told, accepted) := match text.trim (string.view status) with
+      | "0"   -> (text.trim (string.view said), true)
+      | "124" -> ("The check took more than 20 seconds.", false)
+      | _     -> (text.trim (string.view said), false);
+    verdict (said := "${told}", accepted := accepted)
+  )
+
+// The questions for the goal reporter about the errors and the open goals.
+let {pub} keep_questions :=
+  | (t : ref task) (g : ref group) (desk : ref string) (answer : str)
+    (v : ref verdict) -> (
+      let seen := g.goals ∨ g.names;
+      let open := has_goal answer;
+      match open with
+        | true when g.goals -> (
+          let p := probe_of answer (declarations answer);
+          ask_errors t g desk (string.view p.source) (string.view v.said);
+          ask_goals t g desk (string.view p.source) p.marks 0
+        )
+        | _ when seen -> ask_errors t g desk answer (string.view v.said)
+        | _           -> ()
+    )
+
+let ask_errors :
+  ref task -> ref group -> ref string -> str -> str ->
+    () / alloc, fail oom, fail string, state, diverge, fs.write :=
+  | t g desk source told -> match str.len told with
+    | 0 -> ()
+    | _ -> (
+      let line := line_of 1 told;
+      match place_in line with
+        | some p when in_answer t p -> ask_at t g desk source (offset_in t p source)
+        | _                         -> ();
+      ask_errors t g desk source (behind (str.len line + 1) told)
+    )
+
+let ask_goals :
+  ref task -> ref group -> ref string -> str -> ref (vec mark) -> u32 ->
+    () / alloc, fail oom, fail string, state, diverge, fs.write :=
+  | t g desk source marks i -> match vec.at i marks with
+    | none -> ()
+    | some goal -> (
+      ask_at t g desk source goal.place;
+      ask_goals t g desk source marks (i + 1)
+    )
+
+let ask_at :=
+  | (t : ref task) (g : ref group) (desk : ref string) (source : str) (at : u32) -> (
+    let which := match g.names with
+      | true  -> "whole"
+      | false -> "plain";
+    let place := unit_place t at;
+    let unit  := "${t.flat}\n${source}";
+    keep_request "${desk}/${place}.${which}" place (string.view unit)
+  )
+
+let {pub} feedback :=
+  | (t : ref task) (g : ref group) (desk : ref string) (answer : str)
+    (v : ref verdict) -> (
+      let open := has_goal answer;
+      match open with
+        | true when g.goals -> with_goals t g desk answer v
+        | _                 -> without_goals t g desk answer v
+    )
+
+let without_goals :=
+  | (t : ref task) (g : ref group) (desk : ref string) (answer : str)
+    (v : ref verdict) -> (
+      let accepted := v.accepted;
+      let told     := match accepted with
+        | false when g.names -> renamed_lines t desk answer (string.view v.said)
+        | _                  -> "${v.said}";
+      let out := mut (page ());
+      // A message of thousands of characters would fill the memory of the agent.
+      let (shown, _) := utf8.cut 4000 (string.view told);
+      match str.len (string.view told) with
+        | 0 when accepted -> builder.add "Accepted." out
+        | 0               -> builder.add "Rejected." out
+        | _               -> builder.add shown       out;
+      match accepted with
+        | false when g.goals -> put_places 3 t g desk answer (string.view told) out
+        | _                  -> ();
+      let all  := declarations answer;
+      let done := put_laws answer all nil accepted t.law_names out;
+      heard (
+        text  := builder.text out,
+        done  := accepted ∧ done,
+        clean := accepted,
+        goals := 0,
+      )
+    )
+
+let with_goals :=
+  | (t : ref task) (g : ref group) (desk : ref string) (answer : str)
+    (v : ref verdict) -> (
+      let all    := declarations answer;
+      let p      := probe_of answer all;
+      let source := string.view p.source;
+      let out    := mut (page ());
+      put_errors t g desk answer source (string.view v.said) out;
+      let clean := builder.is_empty out;
+      match clean with
+        | true  -> builder.add "No errors beside the open goals." out
+        | false -> ();
+      put_goals t g desk source p.marks 0 out;
+      put_waiting p.direct p.open out;
+      let _ := put_laws answer all p.open clean t.law_names out;
+      heard (
+        text  := builder.text out,
+        done  := false,
+        clean := false,
+        goals := vec.len p.marks,
+      )
+    )
+
+// A line for each law, and whether all are proved.
+let put_laws :
+  str -> ref (vec declaration) -> ref (list string) -> bool -> ref (list string) ->
+    mut builder -> bool / alloc, fail oom, state, diverge :=
+  | answer all open accepted laws out -> (
+    builder.add "\n" out;
+    put_law answer all open accepted laws out
+  )
+
+let put_law :
+  str -> ref (vec declaration) -> ref (list string) -> bool -> ref (list string) ->
+    mut builder -> bool / alloc, fail oom, state, diverge :=
+  | answer all open accepted laws out -> match laws with
+    | nil -> true
+    | cons (law, later) -> (
+      let found := standing_of answer all open accepted (string.view law);
+      builder.add "\n" out;
+      note law out;
+      builder.add ": " out;
+      builder.add (said found) out;
+      let rest := put_law answer all open accepted later out;
+      match found with
+        | proved -> rest
+        | _      -> false
+    )
+
+// The output of a check with the names of the source in its errors.
+let renamed_lines :=
+  | (t : ref task) (desk : ref string) (answer : str) (told : str) -> (
+    let out := mut (page ());
+    put_renamed t desk answer told out;
+    builder.text out
+  )
+
+let put_renamed :
+  ref task -> ref string -> str -> str -> mut builder ->
+    () / alloc, fail oom, fail string, state, diverge, fs.read :=
+  | t desk answer told out -> (
+    let line := line_of 1 told;
+    match place_in line with
+      | some p when in_answer t p -> (
+        let whole := string.view p.message;
+        let at    := offset_in t p answer;
+        let named := renamed t desk at whole;
+        builder.add (before (str.len line - str.len whole) line) out;
+        note named out
+      )
+      | _                         -> builder.add line out;
+    match str.len line < str.len told with
+      | true  -> (
+        builder.add "\n" out;
+        put_renamed t desk answer (behind (str.len line + 1) told) out
+      )
+      | false -> ()
+  )
+
+// What the checker knows at the first errors.
+let put_places :
+  u32 -> ref task -> ref group -> ref string -> str -> str -> mut builder ->
+    () / alloc, fail oom, fail string, state, diverge, fs.read :=
+  | most t g desk answer told out -> match most with
+    | 0 -> ()
+    | _ when str.len told = 0 -> ()
+    | _ -> (
+      let line  := line_of 1 told;
+      let later := behind (str.len line + 1) told;
+      match place_in line with
+        | some p when is_answer p -> (
+          put_place t g desk answer p out;
+          put_places (most - 1) t g desk answer later out
+        )
+        | _                       -> put_places most t g desk answer later out
+    )
+
+let is_answer :=
+  | (p : ref place) -> text.equal (string.view p.file) "proofs.lyr"
+
+let put_place :=
+  | (t : ref task) (g : ref group) (desk : ref string) (answer : str) (p : ref place)
+    (out : mut builder) -> match in_answer t p with
+      | false -> ()
+      | true  -> match state_at t g desk (offset_in t p answer) with
+        | none      -> ()
+        | some seen -> note "\n\nAt line ${p.line}, column ${p.column}:\n${seen}" out
+
+// The errors of a check with goals, each with its line of the answer and what the
+// checker knows there. That the hole of a declaration has no use is no error of the
+// agent.
+let put_errors :
+  ref task -> ref group -> ref string -> str -> str -> str -> mut builder ->
+    () / alloc, fail oom, fail string, state, diverge, fs.read :=
+  | t g desk answer source told out -> match str.len told with
+    | 0 -> ()
+    | _ -> (
+      let line  := line_of 1 told;
+      let later := behind (str.len line + 1) told;
+      match place_in line with
+        | none   -> ()
+        | some p -> put_error t g desk answer source p out;
+      put_errors t g desk answer source later out
+    )
+
+let put_error :=
+  | (t : ref task) (g : ref group) (desk : ref string) (answer : str) (source : str)
+    (p : ref place) (out : mut builder) -> (
+      let gap := match builder.is_empty out with
+        | true  -> ""
+        | false -> "\n";
+      let last := text.count "\n" answer + 1;
+      let mine := in_answer t p;
+      match mine with
+        | true when p.line - lines_above t < last + 1 -> (
+          let at     := offset_in t p source;
+          let unused := text.starts "hole" (behind at source)
+            ∧ text.has "E36" (string.view p.message);
+          match unused with
+            | true  -> ()
+            | false -> (
+              let line    := line_of (p.line - lines_above t) answer;
+              let message := match g.names with
+                | true  -> renamed t desk at (string.view p.message)
+                | false -> "${p.message}";
+              note "${gap}proofs.lyr, line ${p.line}: ${message}\n  | ${line}" out;
+              match state_at t g desk at with
+                | none      -> ()
+                | some seen -> note "\n  At this place:\n${seen}" out
+            )
+        )
+        | _ -> note "${gap}${p.file}:${p.line}:${p.column} ${p.message}" out
+    )
+
+let put_goals :
+  ref task -> ref group -> ref string -> str -> ref (vec mark) -> u32 -> mut builder ->
+    () / alloc, fail oom, fail string, state, diverge, fs.read :=
+  | t g desk source marks i out -> match vec.at i marks with
+    | none -> ()
+    | some goal -> (
+      let line := text.count "\n" (before goal.place source) + 1 + lines_above t;
+      note "\n\nOpen goal ?${goal.name} in ${goal.owner}, line ${line}:\n" out;
+      match state_at t g desk goal.place with
+        | some seen -> note seen out
+        | none      -> builder.add "    (the checker does not reach this place)" out;
+      put_goals t g desk source marks (i + 1) out
+    )
+
+let put_waiting :=
+  | (direct : ref (list string)) (open : ref (list string)) (out : mut builder) -> (
+    let waiting := waiting_from direct open |> list.sort by_text;
+    match waiting with
+      | nil   -> ()
+      | names -> (
+        let all := text.join ", " names;
+        note "\n\nWaiting for an open goal: ${all}" out
+      )
+  )
+
+let by_text :=
+  | (a : ref string) (b : ref string) -> cmp.texts (string.view a) (string.view b)
+
+let waiting_from :
+  ref (list string) -> ref (list string) -> list string / alloc, fail oom, diverge :=
+  | direct open -> match open with
+    | nil -> nil
+    | cons (name, later) -> (
+      let rest := waiting_from direct later;
+      let own  := among direct (string.view name);
+      match own with
+        | false when 0 < str.len (string.view name) -> cons ("${name}", rest)
+        | _                                         -> rest
+    )

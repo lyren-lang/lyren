@@ -1,0 +1,95 @@
+// Small steps through texts. A place is an offset in bytes.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(diverge),
+  mem.(mut, ref),
+  num.(u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(text, text.builder, text.builder.(builder), text.utf8, vec)
+
+let {pub} page :=
+  | () -> builder (octets := vec.empty (),)
+
+let {pub} note :=
+  | (part : ref string) (out : mut builder) -> builder.add (string.view part) out
+
+// The bytes of a text from one place up to another. Both lie between characters.
+let {pub} between : u32 -> u32 -> str -> str :=
+  | from to whole -> match str.slice from to whole with
+    | ok part -> part
+    | err _   -> ""
+
+let {pub} behind : u32 -> str -> str :=
+  | from whole -> between from (str.len whole) whole
+
+let {pub} before : u32 -> str -> str :=
+  | to whole -> between 0 to whole
+
+let {pub} byte_at : u32 -> str -> u32 :=
+  | i whole -> match str.get i whole with
+    | some x -> u32 x
+    | none   -> 0
+
+// Letters, digits and the underscore. Of the characters beyond ASCII those of the usual
+// alphabets count, and the signs of mathematics do not.
+let {pub} in_word : u32 -> bool :=
+  | code -> match code with
+    | 95 -> true
+    | _ when 47 < code ∧ code < 58       -> true
+    | _ when 64 < code ∧ code < 91       -> true
+    | _ when 96 < code ∧ code < 123      -> true
+    | _ when 191 < code ∧ code < 8192    -> true
+    | _ when 12352 < code ∧ code < 65280 -> true
+    | _                                  -> false
+
+let {pub} starts_word : str -> bool :=
+  | rest -> match utf8.next rest with
+    | some (code, _) -> in_word code
+    | none           -> false
+
+// How many bytes the word at the start of a text has.
+let {pub} word_length : str -> u32 / diverge :=
+  | whole -> word_from whole whole
+
+let word_from : str -> str -> u32 / diverge :=
+  | whole rest -> match utf8.next rest with
+    | some (code, after) when in_word code -> word_from whole after
+    | _                                    -> str.len whole - str.len rest
+
+// Whether a word or a point stands in front of a place, so that a name there is a part
+// of a longer one.
+let {pub} continues : u32 -> str -> bool / diverge :=
+  | 0 _     -> false
+  | i whole -> match byte_at (i - 1) whole with
+    | 46             -> true
+    | x when 127 < x -> continued (i - 1) whole
+    | x              -> in_word x
+
+let continued : u32 -> str -> bool / diverge :=
+  | i whole -> match byte_at i whole with
+    | x when 127 < x ∧ x < 192 ∧ 0 < i -> continued (i - 1) whole
+    | _                                -> starts_word (behind i whole)
+
+// The first place of a name at or behind another one.
+let {pub} name_from : str -> u32 -> str -> option u32 / diverge :=
+  | name from whole -> match text.find name (behind from whole) with
+    | none   -> none
+    | some n -> (
+      let at   := from + n;
+      let next := at + str.len name;
+      match continues at whole ∨ starts_word (behind next whole) with
+        | false -> some at
+        | true  -> name_from name next whole
+    )
+
+let {pub} number_at : str -> (u32, u32) / diverge :=
+  | whole -> digits whole 0 0
+
+// A number at the start of a text and its length, which is 0 if there is none.
+let digits : str -> u32 -> u32 -> (u32, u32) / diverge :=
+  | whole i n -> match byte_at i whole with
+    | x when 47 < x ∧ x < 58 ∧ n < 100000000 -> digits whole (i + 1) (10 * n + (x - 48))
+    | _                                      -> (n, i)

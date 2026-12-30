@@ -1,0 +1,193 @@
+// The conversation with an agent. It starts no programs. Usage:
+//   talk ask ATTEMPT K     write the prompt for check K, or that none comes
+//   talk answer ATTEMPT K  take the code out of the reply
+let env.core.(
+  bool.(false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u32),
+  option.(none, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.answers.(code_block)
+let env.files.(contents, keep, lay_desk, stop)
+let env.parts.(note, number_at, page)
+let env.places.(group_of)
+let env.tasks.(read_task, tried)
+let env.std.(
+  encoding.json,
+  encoding.json.(json, null),
+  fs, host,
+  host.(success),
+  text, text.builder,
+  text.builder.(builder),
+)
+
+let main :=
+  | () -> (
+    let step := given 0;
+    let k    := number (given 2);
+    (
+      match string.view step with
+        | "ask"    -> ask (given 1) k
+        | "answer" -> answer (given 1) k
+        | _        -> stop "There is no step ${step}"
+    );
+    success
+  )
+
+let given :=
+  | (n : u32) -> match host.argument n with
+    | some word -> word
+    | none      -> stop "Argument ${n + 1} is missing"
+
+let number :=
+  | (word : ref string) -> match number_at (string.view word) with
+    | (n, _) -> n
+
+// Write what comes next to ATTEMPT/next: `ask` with a prompt for the agent, `check` if
+// there is an answer that nobody checked, or `end`.
+let ask :=
+  | (attempt : ref string) (k : u32) -> (
+    let checks := number (contents "${attempt}/checks");
+    let last   := contents_or "failed" "${attempt}/${k - 1}/state";
+    let given  := fs.exists "${attempt}/${k}/answer";
+    let proved := text.starts "proved" (string.view last);
+    match k with
+      | 1 -> begin attempt
+      | _ -> ();
+    match given with
+      | true -> keep "${attempt}/next" "check"
+      | false when proved ∨ checks < k -> (
+        keep "${attempt}/ended" "${host.now ()}";
+        keep "${attempt}/next"  "end"
+      )
+      | false -> (
+        lay_desk attempt k;
+        keep "${attempt}/${k}/prompt" (prompt attempt k checks);
+        keep "${attempt}/next" "ask"
+      )
+  )
+
+let begin :=
+  | (attempt : ref string) -> (
+    let letter := contents "${attempt}/group";
+    keep "${attempt}/system" (system_for (string.view letter));
+    keep "${attempt}/began" "${host.now ()}"
+  )
+
+// What the agent knows about the language and its task. Goals are only explained to the
+// groups that see them.
+let system_for :=
+  | (letter : str) -> (
+    let g        := group_of letter;
+    let language := contents "tests/experiments/goals/language.txt";
+    match g.goals with
+      | false -> language
+      | true  -> (
+        let goals := contents "tests/experiments/goals/open_goals.txt";
+        "${language}${goals}"
+      )
+  )
+
+let contents_or :=
+  | (usual : ref string) (path : ref string) -> match fs.exists path with
+    | true  -> contents path
+    | false -> "${usual}"
+
+let prompt :=
+  | (attempt : ref string) (k : u32) (checks : u32) -> (
+    let t      := read_task (contents "${attempt}/task") false;
+    let letter := contents "${attempt}/group";
+    let g      := group_of (string.view letter);
+    let out    := mut (page ());
+    note "# definitions.lyr\n\n```lyren\n${t.definitions}```\n\n"   out;
+    note "# laws.lyr\n\n```lyren\n${t.laws}```\n\n# proofs.lyr\n\n" out;
+    note
+      "The file starts with these imports. They are fixed and will be put there " out;
+    note "for you.\n\n```lyren\n${t.header}```\n\nYou have ${checks} checks." out;
+    match g.first with
+      | true  -> demand_goal out
+      | false -> ();
+    note
+      " After each answer the check runs and you see what it says. Answer with the "
+      out;
+    note "whole rest of `proofs.lyr` in one code block, every time.\n" out;
+    put_history attempt 1 k out;
+    note "\nThis is check ${k} of ${checks}." out;
+    match checks - k with
+      | 0 -> note " It is the last one." out
+      | _ -> ();
+    builder.text out
+  )
+
+let demand_goal :=
+  | (out : mut builder) -> (
+    note
+      " Your first answer must have at least one open goal, so that you see what the "
+      out;
+    note "checker expects there before you write the rest." out
+  )
+
+let put_history :
+  ref string -> u32 -> u32 -> mut builder ->
+    () / alloc, fail oom, fail string, state, diverge, fs.read :=
+  | attempt i k out when i < k -> (
+    let answer := contents_or "" "${attempt}/${i}/answer";
+    let heard  := contents "${attempt}/${i}/heard";
+    note "\n# Your answer ${i}\n\n```lyren\n${answer}```\n\n" out;
+    note "# What check ${i} said\n\n```text\n${heard}\n```\n" out;
+    put_history attempt (i + 1) k out
+  )
+  | _ _ _ _ -> ()
+
+// Take the answer out of a reply. A reply without a code block costs a check.
+// ATTEMPT/next becomes `check`, or `heard` if there is nothing to check. It stays
+// without a reply, and the attempt may end here.
+let answer :=
+  | (attempt : ref string) (k : u32) -> (
+    let desk  := "${attempt}/${k}";
+    let reply := contents "${desk}/reply";
+    let next  := match said_in (string.view reply) with
+      | none -> (
+        keep "${attempt}/ended" "${host.now ()}";
+        "ask"
+      )
+      | some (said, tokens) -> (
+        keep "${desk}/tokens" "${tokens}";
+        match code_block (string.view said) with
+          | some code -> (
+            keep "${desk}/answer" code;
+            "check"
+          )
+          | none -> (
+            keep "${desk}/heard" "Your answer had no code block.";
+            keep "${desk}/state" "failed 0\n";
+            "heard"
+          )
+      );
+    keep "${attempt}/next" "${next}"
+  )
+
+// The text and the number of tokens of a reply such as
+// {"result": "...", "usage": {"output_tokens": 812}}.
+let said_in :=
+  | (reply : str) -> match json_or_null reply with
+    | found -> (
+      let bad := match json.member "is_error" found with
+        | some (json.flag x) -> x
+        | _                  -> false;
+      let tokens := match json.find "/usage/output_tokens" found with
+        | some (json.whole n) when 0 - 1 < n ∧ n < 4294967296 -> u32 n
+        | _                                                   -> 0;
+      match json.member "result" found with
+        | some (json.text said) when bad = false -> some ("${said}", tokens)
+        | _                                      -> none
+    )
+
+let json_or_null :=
+  | (reply : str) -> match tried reply with
+    | ok found -> found
+    | err _    -> null
