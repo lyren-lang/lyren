@@ -345,8 +345,9 @@ reduction and row width.
   last stripe can be partial. At larger widths use a separate tail loop.
 - A [fixed-width tree](rows.md#fixed-width-tree-tails) with a 512-word
   batch reads 129–256 remaining words in three or four stripes before
-  the loop. Only the last stripe can need padding. Every load includes
-  the row offset. Trees with a width specialization cannot rely on the
+  the loop. Below 28,672 words it also reads 257–384 remaining words
+  in five or six stripes. Only the last stripe can need padding.
+  Every load includes the row offset. Specialized trees cannot use the
   declared remainder. They use a separate tail loop for n ≥ 131,072
   and r ≥ 2. Other trees check the last stripes inside the main loop.
 

@@ -510,10 +510,50 @@ SwiftShader went from 256 to 238.5 and 321.5 to 317.5. Each comparison
 used 32 alternating pairs with transfers and completion. Some shapes
 lost. At 41,200 × 25 the M2 Max took 607 to 720 µs in the first sweep
 and 635.5 to 600.5 µs in reverse. With five or six stripes a pilot
-regressed in both orders at 49,024 × 5. Keep those inside the loop.
+regressed in both orders at 49,024 × 5. Keep those inside the loop
+at that width.
 
 The cached choice can differ. At 64,752 × 7 on M2 Max the original
 bundle chose the tree forward and the subgroup in reverse. The new
 bundle chose the unchanged subgroup twice. The cached medians fell
 on 23 of 32 shapes forward and 11 in reverse. On SwiftShader they
 fell on 15 and 18. These runs show no consistent gain from tuning.
+
+### Five and six stripes on shorter trees
+
+For a fixed tree at 8,513 words, read the last 321 words before
+the loop. All lanes read five words and lane zero reads one more.
+This leaves 16 batches of 512 with no padding checks. A specialized
+tree at 16,768 × 4 must still use its live width. At 16,768 × 5
+the width is fixed and the last six stripes are complete.
+
+Repeat the [direct tree comparison](#fixed-width-tree-tails) against
+`e9097587d9` with these shapes. For the cached comparison use only
+tails of 258 and 365. Reverse the list and swap arguments as above.
+
+```bash
+for base in 9216 12288 15872 18432 21504 24576 27648; do
+  for tail in 258 301 320 321 365 384; do
+    n=$((base + tail))
+    printf '%s 7\n%s %s\n' "$n" "$n" "$((1048576 / n))"
+  done
+done
+```
+
+Of 84 direct medians, 74 fell on M2 Max via MoltenVK and 72 in
+reverse. SwiftShader had 59 and 57. At 27,906 × 7 the M2 Max median
+fell from 283 to 249 µs and from 312.5 to 265.5 µs in reverse.
+At 16,256 × 7 it rose from 216 to 218.5 µs and from 228 to 231 µs.
+The cached choice gave mixed results. On M2 Max 17 of 28 medians
+fell forward and eight in reverse. SwiftShader had 11 and 19.
+
+A broader pilot included a base of 31,232. Only three of those 12
+M2 Max medians fell forward and two in reverse. At 31,616 × 7 the
+median rose from 265 to 283 µs and from 271 to 287 µs in reverse.
+Keep the previous schedule from 28,672 words. The cutoff is empirical.
+A separate sweep with 5 and 16 rows and tails of 257, 318, 340 and
+383 gave 69 of 80 lower direct medians in both orders on M2 Max
+below the cutoff. It also found wins above it. Of 40 excluded shapes,
+35 improved forward and 34 in reverse. The bases for that sweep were
+8,704, 11,264, 13,312, 14,336, 16,896, 19,456, 23,040, 25,600, 26,624,
+28,160, 28,672, 29,696, 30,208, 30,720 and 32,256.
