@@ -209,7 +209,17 @@ JS
 )
 ```
 
-Expect `received 70001` then `value ok 70001`. Each write resolves with its byte count (empty writes send an empty chunk; only `close` ends the stream). [poll_sink.js](poll_sink.js) opens a fresh `WritableStream<Uint8Array>` on first write/close (opener receives `{ signal }`, returns stream or errno; rejected open/write/close rejects `run`; overlapping call returns `err 16`; call after close/abort returns `err 32`). If an active write loses a race or `run` ends before `close`, the adapter aborts the signal and stream and releases the lock without retrying already-accepted bytes (next write returns `err 32`).
+Expect `received 70001` then `value ok 70001`. Each write resolves with its byte
+count. An empty write sends an empty chunk. Only `close` ends the stream.
+[poll_sink.js](poll_sink.js) opens a fresh `WritableStream<Uint8Array>` on the
+first write or close. The opener receives `{ signal }` and returns a stream or
+errno. A rejected open, write or close rejects `run`. An overlapping call
+returns `err 16` and a call after close or abort returns `err 32`.
+
+If a write loses a race or `run` ends before `close`, the adapter aborts the
+opener's signal. While opening, it drops the unsent chunk and aborts any
+stream that arrives later. If the writer already has the chunk, the adapter
+aborts the stream and releases the lock. It never retries accepted bytes.
 
 ## Stop a run
 

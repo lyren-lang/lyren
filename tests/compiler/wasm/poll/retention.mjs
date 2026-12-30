@@ -179,6 +179,33 @@ async function writeOnce(prefix, outcome) {
   run.abort('finished')
 }
 
+// A slow opener may ignore cancellation. Its first write is still needed
+// before cancellation, but no stream can receive those bytes afterwards.
+async function abortOpening(prefix, target) {
+  const { byteSink } = await import(pathToFileURL(prefix + '.js'))
+  const opening = Promise.withResolvers()
+  const sink = byteSink(() => opening.promise)
+  const request = new AbortController(), run = new AbortController()
+  const options = { signal: request.signal, lifetime: run.signal }
+  let chunk = new Uint8Array(16384)
+  const ref = new WeakRef(chunk.buffer)
+  const write = sink.write(chunk, options)
+  chunk = undefined
+  await collect()
+  assert.ok(ref.deref())
+  const stop = target === 'request' ? request : run
+  stop.abort(target)
+  await collect()
+  assert.ok(!ref.deref(), prefix + ' unsent bytes after ' + target + ' abort')
+  let reason
+  opening.resolve(new WritableStream({
+    write: assert.fail,
+    abort(value) { reason = value },
+  }))
+  assert.deepEqual(await write, { errno: 32 })
+  assert.equal(reason, target)
+}
+
 // Keep a pending request's signals and original error without reading its lazy stack.
 const failures = []
 async function workerFailure(prefix, mode) {
@@ -244,6 +271,8 @@ for (const prefix of process.argv.slice(2)) {
   if (prefix.endsWith('binary')) {
     await readOnce(prefix, false)
     await readOnce(prefix, true)
+    await abortOpening(prefix, 'request')
+    await abortOpening(prefix, 'run')
     for (const outcome of ['closed', 'aborted', 'refused', 'failed']) {
       await writeOnce(prefix, outcome)
     }

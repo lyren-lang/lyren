@@ -24,7 +24,7 @@ export function byteSink(open) {
 
 function sinkWriter(open, lifetime, sinks) {
   const controller = new AbortController()
-  let writer, request, busy = false
+  let writer, request, unsent, busy = false
 
   // A ready write can still lose to a deadline before the guest takes it.
   // Watch it until the next call starts or the sink ends.
@@ -40,7 +40,7 @@ function sinkWriter(open, lifetime, sinks) {
     watch()
     lifetime.removeEventListener('abort', stop)
     writer?.releaseLock()
-    writer = undefined
+    writer = unsent = undefined
   }
 
   // An active write can have external effects even when it loses a race.
@@ -59,7 +59,13 @@ function sinkWriter(open, lifetime, sinks) {
     watch(signal)
     try {
       if (!writer) {
+        // The opener may stay pending after cancellation. Keep the first
+        // chunk where release can drop it while this call is suspended.
+        unsent = chunk
+        chunk = undefined
         const stream = await open({ signal: controller.signal })
+        chunk = unsent
+        unsent = undefined
         const errno = stream?.errno
         if (errno !== undefined) {
           release()
