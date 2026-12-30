@@ -52,6 +52,20 @@ wait of its own, and tells through a pipe that it is about to end. The program w
 both pipes and joins the worker that is first. The last worker finds single bytes in a
 memory that is zero otherwise, since a spawn passes over what is all zero.
 
+[litmus.lyr](litmus.lyr) asks whether all threads see the shared words in one order, on
+which the [locks and counts](../../../lyren/generate/counts.md#workers) of workers rest. Up
+to four threads visit 65,536 cells at once, and it counts the cells with an answer that no
+order explains: two threads that both miss the word of the other, a word that comes before
+the text behind it, two readers that see two words in different orders, and a token that
+comes back twice or never. All four counts have to be zero. On x86-64 they were in each of
+200 runs. The run on macOS, whose processors give up more orders, is a part of the
+[suite there](../darwin/README.md) and was not made for this text.
+
+A count of zero says something only if the threads meet in a cell. With `seen` as its
+argument the program puts the words by a plain copy instead of an exchange. Then 100 to 230
+cells had two threads that missed each other, which x86-64 allows for plain stores. This is
+no part of the suite, since a run may also have none.
+
 [edges.lyr](edges.lyr) asks for one call in each of its cases, at the edge of what the call
 takes: a range that ends behind its bytes, a path without its zero octet or one octet too
 long, and room that is too little. Half of the cases end the program with status 1 in the
@@ -61,8 +75,8 @@ signals, waits, queues, rings and sockets, with a closed file, a number that is 
 a part that ends behind its bytes. In [octets.lyr](octets.lyr) other calls and another
 process read and write between single bytes.
 
-[lifted.lyr](lifted.lyr) runs these four, calls.lyr, trees.lyr, threads.lyr and those from
-signals.lyr to sockets.lyr with the
+[lifted.lyr](lifted.lyr) runs these four, calls.lyr, trees.lyr, threads.lyr, litmus.lyr and
+those from signals.lyr to sockets.lyr with the
 [packaged tools](../../../lyren/generate/program.md#packaged-tools), once from the process
 linker and once from [Coda](../../../coda/lift/README.md#processes), whose lifter writes
 the same calls anew. Both have to say what the text of the same name has, such as

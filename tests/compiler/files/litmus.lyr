@@ -1,0 +1,270 @@
+// What the threads of a program see of their shared words. The mutexes and counts of a
+// program keep their rules if all threads see the words that they put in one order, see
+// tests/compiler/schedules. These are the usual tests for a processor that gives up this
+// order. Several threads visit the same cells at the same time, and the program counts the
+// cells with an answer that no order explains.
+//
+// The suite runs it without arguments. With `seen` it says how often the threads met in a
+// cell, and what comes out if a thread puts its word with a plain copy. The unit declares
+// calls that it does not make, as threads.lyr says.
+let env.memory := 1
+
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, put)
+let env.deps.compiler.backends.native.file_process.(host_stat)
+let env.deps.compiler.backends.native.poll_process.(host_poll)
+let env.deps.compiler.backends.native.process.(argc, arg_is)
+let env.deps.compiler.backends.native.queue_process.(host_queue)
+let env.deps.compiler.backends.native.report_process.(host_monotonic)
+let env.deps.compiler.backends.native.ring_process.(host_ring)
+let env.deps.compiler.backends.native.signal_process.(host_signal)
+let env.deps.compiler.backends.native.socket_process.(host_socket)
+let env.deps.compiler.backends.native.thread_process.(host_finish, host_join)
+let env.deps.compiler.backends.native.thread_process.(host_spawn)
+let env.deps.compiler.backends.native.tree_process.(host_open_below)
+let env.package.compiler.native.checks.(digits, require, show)
+
+// What the threads do in each cell.
+let job := (
+  // Each of two threads puts its own word and then reads that of the other.
+  | crosses
+  // The same with a plain copy to the place of the word.
+  | copies
+  // One thread writes a text and then puts a word. The other waits for that word and then
+  // reads the text.
+  | tells
+  // Two threads put a word each. Two others read both of them, each in another order.
+  | writes
+  // Four threads exchange one word, which comes back to exactly one of them.
+  | swaps
+)
+
+let main : u32 -> u32 :=
+  | _ -> match argc 0 with
+    | 2 when arg_is (1, "seen") -> (
+      let _ := together copies 2;
+      let _ := line "threads that missed each other" (both_missed 0);
+      let _ := together writes 4;
+      let _ := line "one word of two" (cells_with (shown 2) (shown 2) 2 2);
+      line "one word of two" (cells_with (shown 3) (shown 3) 2 2)
+    )
+    | _ -> (
+      let _   := together crosses 2;
+      let _   := line "threads that missed each other" (both_missed 0);
+      let _   := together tells 2;
+      let _   := line "words before their text" (cells_with (told 1) (told 1) 1 1);
+      let _   := together writes 4;
+      let _   := line "readers with two orders" (cells_with (shown 2) (shown 3) 2 2);
+      let _   := together swaps 4;
+      let sum := all_back 0 (word_at token);
+      let _   := line "tokens off by" (sum - all_tokens (4 * cells));
+      show "done\n"
+    )
+
+let both_missed : u32 -> u32 :=
+  | _ -> cells_with (crossed 2) (crossed 3) 0 0
+
+// How many cells have the word a in the first array and b in the second one?
+let cells_with : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | first second a b -> counted first second a b 0 0
+
+let counted : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | first second a b cell n -> match cell < cells with
+    | false -> n
+    | true  -> (
+      let one  := word_at (first  + 4 * cell);
+      let two  := word_at (second + 4 * cell);
+      let more := match true with
+        | _ when one < a -> 0
+        | _ when a < one -> 0
+        | _ when two = b -> 1
+        | _              -> 0;
+      counted first second a b (cell + 1) (n + more)
+    )
+
+// What came back to the four threads and the token that is left.
+let all_back : u32 -> u32 -> u32 :=
+  | me sum -> match me < 4 with
+    | false -> sum
+    | true  -> all_back (me + 1) (sum + word_at (back_to me))
+
+// The sum of 1 to n for an even n.
+let all_tokens : u32 -> u32 :=
+  | n -> n / 2 * (n + 1)
+
+let line : bytes -> u32 -> u32 :=
+  | name count -> (
+    let _ := show name;
+    let _ := show ": ";
+    let _ := show (digits count);
+    show "\n"
+  )
+
+// Every thread does the job with a number of its own. The caller has number zero.
+let together : job -> u32 -> u32 :=
+  | what count -> (
+    let _ := put_word meeting (word_at meeting + 1);
+    let _ := start_from what 1 count;
+    let _ := visit what 0 count (text 0) 0;
+    joined_from 1 count
+  )
+
+let start_from : job -> u32 -> u32 -> u32 :=
+  | what me count -> match me < count with
+    | false -> 0
+    | true  -> (
+      let handle := host_spawn 0;
+      match handle with
+        | 0 -> (
+          let _ := visit what me count (text 0) 0;
+          host_finish ""
+        )
+        | _ -> (
+          let _ := require (handle = me) "a worker has another handle";
+          start_from what (me + 1) count
+        )
+    )
+
+let joined_from : u32 -> u32 -> u32 :=
+  | me count -> match me < count with
+    | false -> 0
+    | true  -> (
+      let (status, _) := host_join (me, alloc 1);
+      let _ := require (status = 0) "a worker failed";
+      joined_from (me + 1) count
+    )
+
+// The octets from 1 to 16.
+let text : u32 -> bytes :=
+  | _ -> (
+    let place := alloc 16;
+    let _     := fill place 0;
+    place
+  )
+
+let fill : bytes -> u32 -> u32 :=
+  | place i -> match i with
+    | 16 -> 0
+    | _  -> (
+      let _ := put (place, i, i + 1);
+      fill place (i + 1)
+    )
+
+// The threads wait for each other at every 1024th cell. In between each goes on as fast as
+// it can, so they come to the same cells at about the same time.
+let visit : job -> u32 -> u32 -> bytes -> u32 -> u32 :=
+  | what me count place cell -> match cell < cells with
+    | false -> 0
+    | true  -> (
+      let _ := match cell % 1024 with
+        | 0 -> meet me count cell
+        | _ -> 0;
+      let _ := act what me place cell;
+      visit what me count place (cell + 1)
+    )
+
+// Each thread puts the numbers of the test and of the cell into a word of its own.
+let meet : u32 -> u32 -> u32 -> u32 :=
+  | me count cell -> (
+    let now := word_at meeting * 1048576 + cell;
+    let _   := put_word (here_is me) now;
+    all_here 0 count now
+  )
+
+let all_here : u32 -> u32 -> u32 -> u32 :=
+  | other count now -> match other < count with
+    | false -> 0
+    | true  -> (
+      let _ := reached (here_is other) now 1;
+      all_here (other + 1) count now
+    )
+
+// Wait until a word is at least least. After many tries another thread needs the
+// processor, so give it away for a millisecond.
+let reached : u32 -> u32 -> u32 -> u32 :=
+  | at least tries -> match word_at at < least with
+    | false -> 0
+    | true  -> (
+      let _ := match tries % 4096 with
+        | 0 -> host_poll (1, "")
+        | _ -> 0;
+      reached at least (tries + 1)
+    )
+
+let act : job -> u32 -> bytes -> u32 -> u32 :=
+  | what me place cell -> match what with
+    | crosses -> (
+      let _ := put_word (crossed me + 4 * cell) 1;
+      put_word (crossed (me + 2) + 4 * cell) (word_at (crossed (1 - me) + 4 * cell))
+    )
+    | copies  -> (
+      let _ := host_socket (2049, crossed me + 4 * cell, 0, 4, place);
+      put_word (crossed (me + 2) + 4 * cell) (word_at (crossed (1 - me) + 4 * cell))
+    )
+    | tells   -> match me with
+      | 0 -> (
+        let _ := host_socket (2049, texts + 16 * cell, 0, 16, place);
+        put_word (told 0 + 4 * cell) 1
+      )
+      | _ -> listen place cell
+    | writes  -> match me with
+      | 0 -> put_word (shown 0 + 4 * cell) 1
+      | 1 -> put_word (shown 1 + 4 * cell) 1
+      | _ -> (
+        let first := word_at (shown (me - 2)  + 4 * cell);
+        let other := word_at (shown (3  - me) + 4 * cell);
+        put_word (shown me + 4 * cell) (2 * first + other)
+      )
+    | swaps   -> (
+      let old := put_word token (4 * cell + me + 1);
+      put_word (back_to me) (word_at (back_to me) + old)
+    )
+
+// The reader leaves 1 for a part of the text and 2 for all of it.
+let listen : bytes -> u32 -> u32 :=
+  | place cell -> (
+    let _ := reached (told 0 + 4 * cell) 1 1;
+    let _ := host_socket (2051, texts + 16 * cell, 0, 16, place);
+    match all_there place 0 with
+      | true  -> put_word (told 1 + 4 * cell) 2
+      | false -> put_word (told 1 + 4 * cell) 1
+  )
+
+let all_there : bytes -> u32 -> bool :=
+  | place i -> match i with
+    | 16 -> true
+    | _  -> match get (place, i) = i + 1 with
+      | true  -> all_there place (i + 1)
+      | false -> false
+
+// Each test has its own arrays in the shared memory, which is zero at the start. Words
+// that different threads put all the time stand 64 octets apart.
+let cells   := 65536
+
+let meeting := 0
+
+let here_is : u32 -> u32 :=
+  | me -> 64 * (me + 1)
+
+let token := 1024
+
+let back_to : u32 -> u32 :=
+  | me -> 1088 + 64 * me
+
+let crossed : u32 -> u32 :=
+  | which -> 1048576 + 4 * cells * which
+
+let told : u32 -> u32 :=
+  | which -> 2097152 + 4 * cells * which
+
+let texts := 3145728
+
+let shown : u32 -> u32 :=
+  | which -> 4194304 + 4 * cells * which
+
+let put_word : u32 -> u32 -> u32 :=
+  | at word -> host_socket (2048, at, word, 0, "")
+
+let word_at : u32 -> u32 :=
+  | at -> host_socket (2050, at, 0, 0, "")
