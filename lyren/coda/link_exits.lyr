@@ -46,31 +46,102 @@ let link_name_arrows : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
       link_name_arrows b e f (t + 16) last
     )
 
-// The name of the failure for such an operation, or any other name as it is.
+// The name of the failure for such an operation, or any other name as it is. An entry
+// with types, as stop u32, is another failure for each of them.
 let link_lost_name : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e f name -> match true with
     | _ when elaborate_failed e      -> name
     | _ when opposite (is_lost name) -> name
-    | _ when is_applied name         -> name
     | _ -> (
-      let count := load_word f link_lost_off;
-      let row   := link_lost_row f name link_lost_rows count;
+      let row := link_lost_row f name link_lost_rows (load_word f link_lost_off);
       match true with
         | _ when 0 < row -> load_word f (row + 4)
-        | _ when opposite (count < link_part_limit) -> exhausted e limit_steps 0
         | _ -> (
-          let index := name - first_lost - 1;
-          let label := declaration_name e index;
-          let given := link_lost_inputs e (resolve e (declaration_type e index));
-          let made  := new_type e type_product given 0 label (node_start b label);
-          let own   := payload_name made;
-          let place := link_lost_rows + count * 8;
-          let _     := store_word f place name;
-          let _     := store_word f (place + 4) own;
-          let _     := store_word f link_lost_off (count + 1);
-          own
+          let plain := plain_entry e name;
+          let index := plain - first_lost - 1;
+          let own   := declaration_type e index;
+          let given := match is_applied name with
+            | false -> link_lost_inputs e (resolve e own)
+            | true  -> link_lost_typed b e f plain own (type_of_name e name);
+          link_lost_add b e f name index given
         )
     )
+
+// Keep the failure of a name, whose inputs are the only component of its product.
+let link_lost_add : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f name index given -> (
+    let count := load_word f link_lost_off;
+    let label := declaration_name e index;
+    match count < link_part_limit with
+      | false -> exhausted e limit_steps 0
+      | true  -> (
+        let made  := new_type e type_product given 0 label (node_start b label);
+        let own   := payload_name made;
+        let place := link_lost_rows + count * 8;
+        let _     := store_word f place name;
+        let _     := store_word f (place + 4) own;
+        let _     := store_word f link_lost_off (count + 1);
+        own
+      )
+  )
+
+// The inputs of an operation for the types of an entry. The first one that is found
+// keeps the parameters of the declaration under its plain name, since the row that has
+// them gets new names too.
+let link_lost_typed :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f plain own types -> (
+    let found := link_lost_row f plain link_lost_rows (load_word f link_lost_off);
+    let kept  := match found with
+      | 0 -> link_lost_add b e f plain (plain - first_lost - 1)
+        (link_row_types e (names_of (link_last_row e own)) plain)
+      | _ -> load_word f (found + 4);
+    let formal := type_first e (named_payload kept);
+    let count  := link_bind_types e formal types 0;
+    let _      := coda_subst_set_active e count 0 0;
+    let given  := coda_subst_type e (link_lost_inputs e (resolve e own));
+    let _      := coda_subst_clear e;
+    given
+  )
+
+// The row behind the last input.
+let link_last_row : bytes -> u32 -> u32 :=
+  | e ty -> (
+    let arrow := resolve e ty;
+    match type_kind e (resolve e (type_second e arrow)) = type_arrow with
+      | true  -> link_last_row e (type_second e arrow)
+      | false -> type_effects e arrow
+  )
+
+let link_row_types : bytes -> u32 -> u32 -> u32 :=
+  | e names plain -> match names with
+    | 0 -> 0
+    | _ -> (
+      let name := first_name e names;
+      match plain_entry e name = plain with
+        | true  -> type_of_name e name
+        | false -> link_row_types e (later_names e names) plain
+    )
+
+// Let each parameter stand for its type. Several of them are a product.
+let link_bind_types : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e formal types count -> (
+    let own   := resolve e formal;
+    let given := resolve e types;
+    match true with
+      | _ when formal = 0 -> count
+      | _ when type_kind e own = type_product -> (
+        let next := link_bind_types e (type_first e own) (type_first e given) count;
+        link_bind_types e (type_second e own) (type_second e given) next
+      )
+      | _ when count < coda_subst_tlimit -> (
+        let row := coda_subst_trow count;
+        let _   := store_word e row own;
+        let _   := store_word e (row + 4) given;
+        count + 1
+      )
+      | _                                -> exhausted e limit_steps 0
+  )
 
 let link_lost_row : bytes -> u32 -> u32 -> u32 -> u32 :=
   | f name row left -> match left with
@@ -153,7 +224,10 @@ let link_open_exits :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e f name run at -> (
     let first := load_word f (link_lost_off + 4);
-    let count := link_push_exits b e f name first 0 at;
+    let word  := coda_call_effects b e
+      (coda_explicit_from b (next_sibling b (first_child b run)))
+      (coda_node_type b e (first_child b run)) at;
+    let count := link_push_exits b e f name (names_of word) first 0 at;
     let _     := match true with
       | _ when elaborate_failed e -> 0
       | _ when count = 0          -> 0
@@ -165,23 +239,38 @@ let link_open_exits :
     (link_exit_rows + first * 12, count)
   )
 
-let link_push_exits : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e f name first count at -> match name with
+let link_push_exits :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f name names first count at -> match name with
     | 0 -> count
     | _ when elaborate_failed e -> count
     | _ when opposite (node_fact b name = word_lost)    ->
-      link_push_exits b e f (next_sibling b name) first count at
+      link_push_exits b e f (next_sibling b name) names first count at
     | _ when opposite (first + count < link_part_limit) -> exhausted e limit_steps at
     | _ -> (
-      let plain := first_lost + find_declaration b e name;
-      let made  := link_lost_name b e f plain |> named_payload;
+      let index := find_declaration b e name - 1;
+      let made  := link_labeled e (declaration_name e index) names |> named_payload;
       let start := load_word f ir_atype_count_off;
       let words := coda_flatten_type e f made at;
       let row   := link_exit_rows + (first + count) * 12;
       let _     := store_word f row made;
       let _     := store_word f (row + 4) (ir_new_block e f start words at);
       let _     := store_word f (row + 8) 0;
-      link_push_exits b e f (next_sibling b name) first (count + 1) at
+      link_push_exits b e f (next_sibling b name) names first (count + 1) at
+    )
+
+// The failure in a row that stands for the operation with this name.
+let link_labeled : bytes -> u32 -> u32 -> u32 :=
+  | e label names -> match names with
+    | 0 -> 0
+    | _ -> (
+      let name := first_name e names;
+      let own  := match is_payload name with
+        | false -> 0
+        | true  -> lost_label e name;
+      match own = label with
+        | true  -> name
+        | false -> link_labeled e label (later_names e names)
     )
 
 let link_close_exits : bytes -> (u32, u32) -> bool :=

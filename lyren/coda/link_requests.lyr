@@ -124,7 +124,13 @@ let link_emit_walk :
     let _      := ir_enter_block f look_b;
     let number := emit_load32 e f (heap_addr_at e f link 4 at) at;
     let base   := load_word f ir_scratch_top_off;
-    let count  := link_find_handlers b e f name 0 base 0 at;
+    let count  := link_find_handlers b e f name ty n 0 base 0 at;
+    let _      := match count with
+      | 0 -> match link_clause_of b f name 0 (load_word f link_clauses_off) with
+        | 0 -> 0
+        // The checker gives a request to a handler for the same type.
+        | _ -> unsupported e missing_generic at
+      | _ -> 0;
     match elaborate_failed e with
       | true  -> 0
       | false -> (
@@ -145,19 +151,22 @@ let link_emit_walk :
 
 // Keep the number of each handler with a clause for the operation, and that clause.
 let link_find_handlers :
-  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e f name k base count at -> match k < load_word f link_count_off with
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f name ty n k base count at -> match k < load_word f link_count_off with
     | false -> count
     | true  -> (
       let row   := link_rows + k * 16;
       let found := link_clause_of b f name (load_word f row) (load_word f (row + 4));
       match found with
-        | 0 -> link_find_handlers b e f name (k + 1) base count at
+        | 0 -> link_find_handlers b e f name ty n (k + 1) base count at
+        // get u8 and get u32 have handlers of their own.
+        | _ when opposite (link_answers e f found (load_word f (row + 12)) ty n) ->
+          link_find_handlers b e f name ty n (k + 1) base count at
         | _ when 2048 < base + count + 1 -> exhausted e limit_steps at
         | _ -> (
           let slot := ir_scratch_base + (base + count) * 8;
           let _    := store_word f slot (k * 65536 + found - 1);
-          link_find_handlers b e f name (k + 1) base (count + 1) at
+          link_find_handlers b e f name ty n (k + 1) base (count + 1) at
         )
     )
 
@@ -204,41 +213,41 @@ let link_emit_arm :
     let index  := clause - load_word f row;
     let held   := load_word f (row + 8);
     let states := load_word f (row + 12);
-    match link_agrees e (load_word f (own + 8)) states ty n with
-      // The checker gives a request to a handler for the same type.
-      | false -> unsupported e missing_generic at
+    let _      := emit_store32 e f (link_word e f at) (emit_load32 e f link at) at;
+    let chosen := match fr_has_scopes f with
+      | false -> 0
       | true  -> (
-        let _      := emit_store32 e f (link_word e f at) (emit_load32 e f link at) at;
-        let chosen := match fr_has_scopes f with
-          | false -> 0
-          | true  -> (
-            let now := emit_load32 e f (emit_scope_word e f at) at;
-            let its := emit_load32 e f (heap_addr_at e f link 8 at) at;
-            let _   := emit_scope_store e f its at;
-            now
-          );
-        let (es, ec) := match load_word f (own + 12) with
-          | 0 -> (0, 0)
-          | _ -> ir_vlist_one e f
-            (emit_load32 e f (heap_addr_at e f link (link_envs + 4 * index) at) at) at;
-        let (ps, pc) := link_load_states e f link held states 0 0 at;
-        let (ss, sc) := ir_finish_parts  e f ps pc;
-        let args := ir_vlist_start f;
-        let _    := ir_vlist_push_range e f es    ec     at;
-        let _    := ir_vlist_push_range e f ss    sc     at;
-        let _    := ir_vlist_push_seq   e f given acount at;
-        let got  := emit_call e f (load_word f (own + 4)) args (ec + sc + acount)
-          (sc + rcount) at;
-        let kept := ir_vlist_start f;
-        let _    := ir_vlist_push_seq e f got (sc + rcount) at;
-        let _    := link_store_states e f link held states kept at;
-        let _    := match fr_has_scopes f with
-          | false -> 0
-          | true  -> emit_scope_store e f chosen at;
-        let _ := emit_store32 e f (link_word e f at) start at;
-        ir_end_return f (kept + sc) rcount
-      )
+        let now := emit_load32 e f (emit_scope_word e f at) at;
+        let its := emit_load32 e f (heap_addr_at e f link 8 at) at;
+        let _   := emit_scope_store e f its at;
+        now
+      );
+    let (es, ec) := match load_word f (own + 12) with
+      | 0 -> (0, 0)
+      | _ -> ir_vlist_one e f
+        (emit_load32 e f (heap_addr_at e f link (link_envs + 4 * index) at) at) at;
+    let (ps, pc) := link_load_states e f link held states 0 0 at;
+    let (ss, sc) := ir_finish_parts  e f ps pc;
+    let args := ir_vlist_start f;
+    let _    := ir_vlist_push_range e f es    ec     at;
+    let _    := ir_vlist_push_range e f ss    sc     at;
+    let _    := ir_vlist_push_seq   e f given acount at;
+    let got  := emit_call e f (load_word f (own + 4)) args (ec + sc + acount)
+      (sc + rcount) at;
+    let kept := ir_vlist_start f;
+    let _    := ir_vlist_push_seq e f got (sc + rcount) at;
+    let _    := link_store_states e f link held states kept at;
+    let _    := match fr_has_scopes f with
+      | false -> 0
+      | true  -> emit_scope_store e f chosen at;
+    let _ := emit_store32 e f (link_word e f at) start at;
+    ir_end_return f (kept + sc) rcount
   )
+
+// The same for a clause that is counted from one.
+let link_answers : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | e f found states ty n ->
+    link_agrees e (load_word f (link_clause_rows + found * 16 - 8)) states ty n
 
 // Whether a clause takes what the request gives behind the inputs of its handler, and
 // gives what the request takes behind them.

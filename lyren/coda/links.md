@@ -48,6 +48,10 @@ end of the list is a trap.
 3. The new inputs go into the link, both words get back what they held, and the request
    returns the answer.
 
+An entry with a type, as `get s`, is matched like any other part of a type when a call
+makes an [instance](programs.md#6-instances), so it can be the only place that tells the
+type. The function of `get u32` has no case for the handlers of `get u8`.
+
 A request costs a step for each link between, and neither a block nor a slot. A second
 operation with the same name in another module is another operation.
 
@@ -57,7 +61,7 @@ A request of an operation without `k` is a failure for the lowering.
 [link_exits.lyr](link_exits.lyr) puts `fail t` in place of `LOST` operations in every row
 of the unit, before anything reads them. The type `t` is a product with the inputs of the
 operation as its one component, and the declaration of the operation as the label, so no
-failure of the source is the same one.
+failure of the source is the same one. `stop u8` and `stop u32` are two such types.
 
 - Each function between has a tag for it in its [results](effects.lyr), and drops what it
   holds on the way. A handler inside puts the word of the link back first, so a drop runs
@@ -120,11 +124,10 @@ the functions of requests ask for room in the stack like a function value.
 | An owner in a lambda inside of the work behind `k`, as in any other lambda | `unsupported type` |
 | A clause for an operation of the [host](coverage.md#operations-of-the-host) | `unsupported effects` |
 | A vec, an array or a cell as an input of a handler or a request, since its elements lie in the frame of the clause | `unsupported memory` |
-| An operation whose row has a type, as `get s`, in a function that is an instance | `unsupported generic` |
-| The same for one that never comes back | `unsupported effects` |
 
-The [programs](../../tests/compiler/coda/next/handler_programs.txt) of suite 75 agree with
-the evaluator, and `deep_links` of [deep_programs.txt](../../tests/compiler/coda/next/deep_programs.txt)
+The [programs](../../tests/compiler/coda/next/handler_programs.txt) of suite 75, also
+those with [types in a row](../../tests/compiler/coda/next/entry_handler_programs.txt),
+agree with the evaluator, and `deep_links` of [deep_programs.txt](../../tests/compiler/coda/next/deep_programs.txt)
 puts a handler around itself. `links_turns` uses up, returns and loses a box in the link
 20,000 times in one page, and `later_turns` does so with 60,000 records, most of which
 no work takes. `later_owners` has boxes and vecs in them.
