@@ -339,6 +339,10 @@ It may also [await an immediate local future](../.x/tests/effects/tasks/cleanup_
 whose body follows the same rules, including nested awaits. A wildcard
 binding may discard the result. An indirect wait can need another poll
 from outside the cancelled frame and remains unsupported here.
+The work can [acquire a local owner](../.x/tests/effects/tasks/cleanup_locals.lyr)
+through a checked nominal constructor applied to a number. A wildcard
+drops the temporary immediately. Named locals live until transfer or
+the end of the block, even if a turn interrupts that block.
 Its result or error can carry an owner. Cancellation inside the rest
 finds no result yet. Cancellation inside the cleanup finds the saved
 outcome and must discharge it once the work finishes. A cleanup gets

@@ -146,6 +146,11 @@ with the children block as frame.
   in this work, [futures.lyr](futures.lyr) emits the body in the same
   frame. Each turn therefore sees the same cancellation state. There is
   no extra child to poll after the parent stops scheduling this frame.
+  A save made for one poll stays out of the frame. On resume, `go_on`
+  saves the current failure again. This keeps the slots of [locals acquired
+  by the work](../.x/tests/effects/tasks/cleanup_locals.lyr) in the same
+  order on every path. Nested drops finish before the outer work
+  restores the saved failure and reports cancellation.
   For [fallible work](../.x/tests/evaluation/units/cleanup_failures.lyr)
   a successful race leaves the winner in its slot during a first pass over
   the losers. Only the first cleanup failure can replace that success.

@@ -149,19 +149,26 @@ let lower_steps :
           | _ -> (
             let next := match protected_rest b element with
               | 0 -> rest
-              | _ -> unwind_after g b rest past mark limit at;
+              // The outer work owns the saved failure and cancellation.
+              // Finish nested attempts and their drops before restoring it.
+              | _ when in_cleanup g -> rest
+              | _                   -> unwind_after g b rest past mark limit at;
             lower_steps g b block next place entry start trailing
           )
       )
   )
+
+let in_cleanup : bytes -> bool :=
+  | g -> match load_word g generate_handoff_end with
+    | 0     -> false
+    | owner -> owner = load_word g 92
 
 // A local future constructed at its await cannot escape. Run its steps
 // in the cleanup frame so cancellation masks each turn, including turns
 // after the first resume. A separate child would need another poll.
 let cleanup_future : bytes -> bytes -> u32 -> u32 :=
   | g b node -> match true with
-    | _ when load_word g generate_handoff_end = 0 -> 0
-    | _ when opposite (load_word g generate_handoff_end = load_word g 92) -> 0
+    | _ when opposite (in_cleanup g) -> 0
     | _ -> (
       let call := unwrapped b (first_child b node);
       let head := first_child b call;
@@ -206,6 +213,10 @@ let unwind_after : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
           | false -> emit_text g "save_work m (0";
         let _ := pass_task_list g mark mark pending limit 0 true at;
         let _ := emit_text g ");";
+        // This save belongs to the current poll. go_on creates a new
+        // one on resume. Keeping this temporary in the frame would
+        // shift every local acquired by the work by one slot.
+        let _ := unbind g saved;
         saved
       );
     let old   := load_word g (generate_handoff_end + 8);
