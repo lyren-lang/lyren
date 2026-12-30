@@ -232,6 +232,11 @@ export async function instantiate({ wasm, write } = {}) {
   if (!matchesSection(module, 'lyren.build', layout.buildId)) {
     throw new Error('Load the JS and Wasm files from the same Lyren build')
   }
+  const needsWrite = WebAssembly.Module.imports(module).some(imp =>
+    imp.module === 'env' && imp.name === 'write' && imp.kind === 'function')
+  if (needsWrite && typeof write !== 'function') {
+    throw new TypeError('Missing write option: expected a function')
+  }
   const instance = await WebAssembly.instantiate(module, { env: { write } })
   const guest = instance.exports
   const [base, size] = guest.host_buffer().map(n => n >>> 0)

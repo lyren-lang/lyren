@@ -207,6 +207,8 @@ let {pub} record := | () -> log "start"
   assert.equal(built.status, 0, built.stderr)
   const { instantiate, withSlice } = await import(pathToFileURL(dir + '/extra.js'))
   const wasm = readFileSync(dir + '/extra.wasm')
+  await assert.rejects(instantiate({ wasm }), error =>
+    error instanceof TypeError && /write option/.test(error.message))
   const bytes = []
   const api = await instantiate({ wasm, write: byte => bytes.push(byte) })
   api.record()

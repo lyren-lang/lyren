@@ -110,7 +110,10 @@ JS
 Expect `1 0.625 42`, `55.5` and `bounds`, each on its own line. In a
 browser, `await instantiate()` fetches the sibling Wasm file relative to
 the module URL. For a library that logs, pass a synchronous `write(byte)`
-callback in the options. A getter or callback cannot reenter the same instance.
+callback in the options. If the module imports `env.write` and the option is
+missing or is not a function, `instantiate()` rejects with a `TypeError` that
+names the missing `write` option before WebAssembly instantiation. A getter or
+callback cannot reenter the same instance.
 
 - `Core` in the generated declarations describes the returned object.
   Tuples use arrays in source order. Records use their field names. A sole
