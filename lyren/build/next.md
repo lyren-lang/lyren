@@ -6,7 +6,9 @@ with `lyr new demo`.
 
 ## Run a project or a file
 
-In a project: `lyr check` checks binary/library sources, `lyr build` builds binaries,
+In a project: `lyr check` checks the sources of every binary and library, also of a library
+that no binary uses (an S0 library only through the binaries that use it, if there are
+any), `lyr build` builds binaries,
 `lyr test` runs [tests](#tests), and `lyr run [--bin NAME | FILE.lyr] [-- args]` builds
 and executes one program in the caller's cwd (forwarding output and exit status).
 
