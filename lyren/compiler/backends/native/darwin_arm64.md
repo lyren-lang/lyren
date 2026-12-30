@@ -63,12 +63,15 @@ are unknown during layout. Call saves the address after B on the
 B0 return stack, and Return branches to the popped address. A trap follows
 the last block, including when returning from a final Call.
 
-The first 348 bytes of code contain the entry, exit and I/O routines,
+The first 348 bytes (364 with frame helpers) contain the entry, exit and I/O routines,
 the report of exhausted fuel and setup for the operand limits. Entry sets
 x14 to x24 minus 12 and x15 to x24 minus 20. Read and Write save and
 restore x14 with the link register in the last 16 bytes of the 96-byte
 frame. Both return through a shared subtraction that restores x15 from
-the callee-saved x24.
+the callee-saved x24. With frame helpers, two instructions at entry
+initialize w13 and x10 from the zeroed memory's offset and base. Two
+more on the shared return path reload the offset and rebuild the
+address. The branch at 104 skips this extra pair on startup.
 Only the seven BL instructions calling libSystem have external
 `ARM64_RELOC_BRANCH26` relocations. The object contains no B0 stream or
 dispatch loop. The backend needs no external code generator.
@@ -148,8 +151,19 @@ to 16,380. `x10` keeps the address of the running frame until a record can chang
 the pointer. Reserve `w13` for the two-byte offset throughout the segment.
 A slot access keeps both registers. A move updates the offset and drops
 the old address. Swap, remainder and checked loads can use `w9` without
-losing the offset. An arbitrary byte or word store or the start of a new
-segment clears both facts.
+losing the offset.
+
+In a standalone image with a recognized frame move or slot access, keep
+both registers valid across branches, calls and returns. Byte 2566 holds
+2 for these images and zero otherwise. A byte or word store to an arbitrary
+address can change either byte of the offset. Forget both registers and
+reload before the next frame use or at the outgoing flush, whichever
+comes first. After a frame move only the address needs rebuilding.
+The repair goes before the next branch target. Every incoming path has
+already restored both registers. LDRH and ADD preserve the flags of Lt.
+The process linker keeps the segment-local convention, since host calls
+can use these registers. Images without frame helpers skip this setup
+and repair entirely.
 
 Helper 63 compares the unsigned index with its length. Word helpers 64
 and 65 with memory below 16 MiB compute the last byte in 64 bits before
@@ -403,6 +417,7 @@ stdout and exit status separately.
 | 7, 8 | X | 0 | Jump forward and back by 2,047 or 2,048 records |
 | G | AB | 0 | Keep the offset through remainder and reload it after a byte store |
 | H | X | 1 | Move to 65535, write X and trap on the next increment |
+| h | ABCD | 0 | Change the frame before Lt and Zero, Jump and Read |
 | I | ABC | 0 | Lt across a flush, unsigned EOF and a Jump to Zero |
 | K | ABBAABBAEBBEE | 0 | Read both slots again in reverse after each paired load |
 | L | ABCEEE | 0 | Read after a pair, a different slot, a skipped store and twice after a matching store, then check address 12 |
