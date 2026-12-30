@@ -17,6 +17,17 @@ its own tools and runs alone. Keeping their joined sources
 separate leaves room below C0's 122,879-byte limit
 ([#8209](https://github.com/lyren-lang/lyren/issues/8209)).
 
+Consecutive requests in the same table for one library share its verified
+optimized module, its verified 32-bit module when requested, and its Wasm
+binary. Each request still runs in its own child with its own expected
+answer. A change of library or table starts a new group. The vector and
+native tables run independently.
+
+To check reuse in [cases.txt](cases.txt), replay `arith_main`, `arith_u8_wrap`,
+`whole_loan_main` and `arith_main` in that order in a private copy. Only the
+second row can reuse the files. Changing its expected result from 4 to 5
+must stop the replay there and leave `arith_u8_wrap` in `case.name`.
+
 [GPU selection](limits.lyr) links [gpu.txt](gpu.txt) with the standard module and a differently named control: ordinary calls produce identical bytes, only the standard operation (including through an import alias) selects exports, and `V` output matches source-order descriptors and the Wire library in [gpu_roots.txt](gpu_roots.txt) (excluding ordinary public functions and `main`).
 
 ## Pipeline stages

@@ -60,17 +60,15 @@ let compare_programs : bytes -> u32 :=
 
 let run_tables : bytes -> u32 :=
   | dir -> (
-    let halves := checked_case true;
-    let whole  := checked_case false;
-    let _      := table_runs dir "cases.txt" halves
+    let _ := case_table dir "cases.txt" true
       " runs agreed in evaluate, optimize, halves and wasm\n";
-    let _ := table_runs dir "float_cases.txt" whole
+    let _ := case_table dir "float_cases.txt" false
       " float runs agreed in evaluate, optimize and wasm\n";
     let _ := table_runs dir "lane_cases.txt" checked_lane_case
       " runs with lanes agreed, also in a program\n";
-    let _ := table_runs dir "ref_cases.txt" whole
+    let _ := case_table dir "ref_cases.txt" false
       " P2 ref runs agreed in evaluate, optimize and wasm\n";
-    let _ := table_runs dir "atomic_cases.txt" whole
+    let _ := case_table dir "atomic_cases.txt" false
       " atomic runs agreed in evaluate, optimize and wasm\n";
     let _ := in_child dir "native" ran_native;
     let _ := in_child dir "native_refs" ran_native_refs;
@@ -80,6 +78,29 @@ let run_tables : bytes -> u32 :=
 
 let table_runs : bytes -> bytes -> task -> bytes -> u32 :=
   | dir leaf use said -> report (every_line dir (next_file leaf) use) said
+
+// The table process has the scratch files to itself. Only the next row
+// of the same library can use them, after the previous child succeeded.
+// Start each table with a fresh group, even if its first name repeats.
+let case_table : bytes -> bytes -> bool -> bytes -> u32 :=
+  | dir leaf halves said -> (
+    let lines := load (next_file leaf);
+    report (case_rows dir lines halves "" 0 0) said
+  )
+
+let case_rows : bytes -> bytes -> bool -> bytes -> u32 -> u32 -> u32 :=
+  | dir lines halves previous at count -> match at < size lines with
+    | false -> count
+    | true  -> (
+      let stop  := find lines 10 at;
+      let line  := slice lines at stop;
+      let name  := part line 1;
+      let reuse := match at with
+        | 0 -> false
+        | _ -> same name previous;
+      let _ := in_child dir line (checked_case (halves, reuse));
+      case_rows dir lines halves name (stop + 1) (count + 1)
+    )
 
 // Keep the saved entry sources in this suite for the frame and release checks.
 let stress_programs : bytes -> u32 :=
@@ -103,7 +124,7 @@ let stress_programs : bytes -> u32 :=
 let task := (
   | built
   | lowered_program
-  | checked_case bool
+  | checked_case (bool, bool)
   | checked_lane_case
   | ran_native
   | ran_native_refs
@@ -127,7 +148,7 @@ let answer_line : bytes -> bytes -> task -> u32 :=
   | dir line use -> match use with
     | built           -> build_tools dir
     | lowered_program -> lower_and_compare dir line
-    | checked_case with_halves -> run_case dir line with_halves
+    | checked_case case_inputs -> run_case dir line case_inputs
     | checked_lane_case        -> run_lane_case dir line
     | ran_native               -> run_native_checks     dir
     | ran_native_refs          -> run_native_ref_checks dir
@@ -286,47 +307,58 @@ let prog_module : bytes -> bytes -> bytes :=
 
 // Check one row of cases.txt against evaluate, optimize + verify + evaluate,
 // halves + verify + evaluate, and compile (Wasm) + engine.
-let run_case : bytes -> bytes -> bool -> u32 :=
-  | dir line with_halves -> (
+let run_case : bytes -> bytes -> (bool, bool) -> u32 :=
+  | dir line (with_halves, reuse) -> (
     let request := part line 2;
     let module  := prog_module dir (part line 1);
     let want    := append_bytes (part line 3) "\n";
-    let _       := stays_same dir line;
+    let _       := stays_same dir line reuse;
     let _       := match with_halves with
-      | true  -> without_i64 dir module request want
+      | true  -> without_i64 dir module request want reuse
       | false -> 0;
-    let _ := compiled dir module;
+    let _ := match reuse with
+      | true  -> 0
+      | false -> compiled dir module;
     must_answer dir request want
   )
 
 // The engine has no vecs, and x86-64 has some.
 let run_lane_case : bytes -> bytes -> u32 :=
   | dir line -> (
-    let _ := stays_same dir line;
+    let _ := stays_same dir line false;
     append_bytes (part line 1) (append_bytes "|" (part line 2)) |> run_native_one dir
   )
 
 // The passes keep the answer.
-let stays_same : bytes -> bytes -> u32 :=
-  | dir line -> (
+let stays_same : bytes -> bytes -> bool -> u32 :=
+  | dir line reuse -> (
     let request := part line 2;
     let module  := prog_module dir (part line 1);
     let want    := append_bytes (part line 3) "\n";
     let _       := observe_file dir (append_bytes dir "run")
       (with_request dir request module) 0 want;
-    let opt := through_passes dir module;
-    let _   := verified dir opt;
+    let opt := match reuse with
+      | true  -> append_bytes dir "new.cw"
+      | false -> (
+        let path := through_passes dir module;
+        let _    := verified dir path;
+        path
+      );
     observe_file dir (append_bytes dir "run") (with_request dir request opt) 0 want
   )
 
 // A sum of 64 bits takes many steps without an i64, so the run gets more fuel: `99` goes
 // in front of the number that the request starts with.
-let without_i64 : bytes -> bytes -> bytes -> bytes -> u32 :=
-  | dir module request want -> (
+let without_i64 : bytes -> bytes -> bytes -> bytes -> bool -> u32 :=
+  | dir module request want reuse -> (
     let narrow := append_bytes dir  "half.cw";
     let more   := append_bytes "99" request;
-    let _      := run dir (append_bytes dir "halves") module narrow 0;
-    let _      := verified dir narrow;
+    let _      := match reuse with
+      | true  -> 0
+      | false -> (
+        let _ := run dir (append_bytes dir "halves") module narrow 0;
+        verified dir narrow
+      );
     observe_file dir (append_bytes dir "run") (with_request dir more narrow) 0 want
   )
 
