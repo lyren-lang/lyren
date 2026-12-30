@@ -13,8 +13,13 @@ let env.package.arch.encoder
 // while both are in use, even when the result goes to its register.
 let {pub} quotient := 15
 
-// The quotient of x and c comes to register d.
-let {pub} divide : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+// The quotient of x and c comes to register d. A word of 64 bits has type 1.
+let {pub} divide : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b type c d x to -> match type with
+    | 0 -> word b c d x to
+    | _ -> wide b c d x to
+
+let word : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b c d x to -> match factor_of c with
     | brief (n, k) -> product b n x to |> encoder.shr_u_number b 1 d quotient k
     | long (n, k)  ->
@@ -23,11 +28,11 @@ let {pub} divide : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         |> encoder.shr_u_number b 1 d quotient k
 
 // What is left of x comes there: x without so many times c.
-let {pub} remain : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b c d x to ->
-    divide b c quotient x to
+let {pub} remain : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b type c d x to ->
+    divide b type c quotient x to
       |> encoder.literal b bank.other c 0
-      |> encoder.multiply_subtract b 0 d quotient bank.other x
+      |> encoder.multiply_subtract b type d quotient bank.other x
 
 let product : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b n x to ->
@@ -69,3 +74,84 @@ let quotient_of : u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
     | _ -> match left < c - left with
       | true  -> quotient_of c (bits - 1) (n * 2) (left * 2)
       | false -> quotient_of c (bits - 1) (n * 2 + 1) (left - (c - left))
+
+// For a word of 64 bits and a divisor c below 2^32, let n be the first number above
+// 2^(64 + s) / c. The upper half of x * n shifted by s is the quotient under the same
+// condition as above, with 64 in the place of 32. Shifting the z zeros at the bottom
+// of an even c away from c and x leaves x below 2^(64 - z), so then n may be above
+// by up to 2^(s + z). Otherwise n has 65 bits, of which the first one stands for x:
+//
+//   brief (n, s)   x * n / 2^(64 + s), after both lost z bits or not
+//   long           (t + (x - t) / 2) / 2^s, where t is the upper half of x * n
+let wide_factor := (
+  | fits (u32, u32, u32)
+  | misses
+)
+
+let wide : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b c d x to -> (
+    let (z, scale, odd) := zeros c 0 1;
+    match fitting c 1 with
+      | fits (low, high, s) ->
+        upper b low high x to |> encoder.shr_u_number b 1 d quotient s
+      | misses -> match z with
+        | 0 -> wide_long b c d x to
+        | _ -> match fitting odd scale with
+          | fits (low, high, s) ->
+            encoder.shr_u_number b 1 quotient x z to
+              |> upper b low high quotient
+              |> encoder.shr_u_number b 1 d quotient s
+          | misses -> wide_long b c d x to
+  )
+
+let wide_long : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b c d x to -> (
+    let (s, power)      := below c 0 1;
+    let (low, high, _)  := halves c 65 0 0 power;
+    let (first, second) := next low high;
+    upper b first second x to
+      |> encoder.operation b words.sub 1 bank.other x quotient
+      |> encoder.shr_u_number b 1 bank.other bank.other 1
+      |> encoder.add b 1 quotient quotient bank.other
+      |> encoder.shr_u_number b 1 d quotient s
+  )
+
+// The factor of c if x below 2^64 / scale needs no 65th bit.
+let fitting : u32 -> u32 -> wide_factor :=
+  | c scale -> (
+    let (s, power)       := below c 0 1;
+    let (low, high, left) := halves c 64 0 0 power;
+    let (first, second)  := next low high;
+    match c - left < power * scale + 1 with
+      | true  -> fits (first, second, s)
+      | false -> misses
+  )
+
+// So many zeros at the bottom of c, two to their power, and the rest of c.
+let zeros : u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | c z scale -> match c % 2 with
+    | 0 -> zeros (c / 2) (z + 1) (scale * 2)
+    | _ -> (z, scale, c)
+
+// As quotient_of, with a quotient of two halves that loses what goes past 64 bits.
+let halves : u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | c bits low high left -> match bits with
+    | 0 -> (low, high, left)
+    | _ -> (
+      let up := high * 2 + low / 2147483648;
+      match left < c - left with
+        | true  -> halves c (bits - 1) (low * 2) up (left * 2)
+        | false -> halves c (bits - 1) (low * 2 + 1) up (left - (c - left))
+    )
+
+// One more than the number of two halves.
+let next : u32 -> u32 -> (u32, u32) :=
+  | low high -> match low with
+    | 4294967295 -> (0, high + 1)
+    | _          -> (low + 1, high)
+
+// The upper half of x times the number of two halves comes to the quotient register.
+let upper : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b low high x to ->
+    encoder.literal b bank.other low high to
+      |> encoder.operation b words.upper 1 quotient x bank.other
