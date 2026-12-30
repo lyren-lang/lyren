@@ -1,0 +1,167 @@
+// Shifts and divisions of integers of more than 1024 bits, see tall_ints.lyr.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The operand lies between n words of zeros and n words of its sign. A shift reads n words
+// of these from a place that the count moves, each from the two words that it crosses.
+let lower_tall_shift :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
+  | b e f left right ty is_left at -> (
+    let x  := lower_wide b e f left 1 at;
+    let by := wide_count b e f right (tall_bits e ty) at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let n      := index_of e ty;
+        let room   := tall_room e f (3 * n) at;
+        let length := exact_n e f (8 * n);
+        let middle := exact_do e f op_add room length;
+        let _      := emit_fill e f room (exact_n e f 0) length at;
+        let _      := emit_copy e f middle (ir_vlist_at f x) length at;
+        let _      := tall_extend e f middle n (2 * n) (tall_signed e ty) at;
+        let to     := tall_slot e f ty at;
+        let count  := emit_unary e f op_wrap by at;
+        let moved  := match is_left with
+          | true  -> exact_do e f op_sub (exact_n e f 0) count
+          | false -> count;
+        let words := exact_do e f op_shl (exact_do e f op_shr_s moved (exact_n e f 6))
+          (exact_n e f 3);
+        let bits := exact_do e f op_and (emit_unary e f op_extend_u moved at)
+          (exact_l e f 63);
+        let _ := tall_moved e f to (exact_do e f op_add middle words) bits n at;
+        let _ := match is_left with
+          | true  -> tall_normalize e f to ty at
+          | false -> 0;
+        ir_vlist_one e f to at
+      )
+  )
+
+let tall_moved : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f to from bits n at -> (
+    let rest  := exact_do e f op_xor bits (exact_l e f 63);
+    let first := ir_vlist_push e f (exact_n e f 0) at;
+    let (turn, body, done, i) := exact_turns e f "i" first;
+    let _     := host_when e f (exact_do e f op_lt_u i (exact_n e f (8 * n))) body done;
+    let _     := ir_enter_block f body;
+    let place := exact_do e f op_add from i;
+    let low   := exact_do e f op_shr_u (tall_word e f place 0 at) bits;
+    let half  := exact_do e f op_shl (tall_word e f place 1 at) (exact_l e f 1);
+    let word  := exact_do e f op_or low (exact_do e f op_shl half rest);
+    let _     := emit_store64 e f (exact_do e f op_add to i) word at;
+    let next  := exact_do e f op_add i (exact_n e f 8);
+    let _     := ir_end_jump f turn (ir_vlist_push e f next at) 1;
+    ir_enter_block f done
+  )
+
+// Lower a division, where `divides` is that of lower_division.
+let lower_tall_division :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node divides left at -> (
+    let ty    := coda_node_type b e node;
+    let right := next_sibling b left;
+    match right with
+      | 0 -> (unsupported e missing_expression at, 0)
+      | _ -> (
+        let (xs, ys) := match node_detail b node = call_piped with
+          | false -> (lower_wide b e f left 1 at, lower_wide b e f right 1 at)
+          | true  -> (
+            let divisor := lower_wide b e f right 1 at;
+            (lower_wide b e f left 1 at, divisor)
+          );
+        match ir_goes_on e f with
+          | false -> (0, 0)
+          | true  -> (
+            let zero := tall_slot e f ty at;
+            let size := exact_n e f (8 * index_of e ty);
+            let _    := emit_fill e f zero (exact_n e f 0) size at;
+            let x    := ir_vlist_at f xs;
+            let y    := ir_vlist_at f ys;
+            let _    := tall_guard_divisor e f y zero (index_of e ty) at;
+            let out  := match tall_signed e ty with
+              | false -> tall_unsigned_division e f divides x y ty at
+              | true  -> tall_signed_division e f divides x y zero ty at;
+            let _ := tall_normalize e f out ty at;
+            ir_vlist_one e f out at
+          )
+      )
+  )
+
+let tall_guard_divisor : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f y zero n at -> (
+    let failure := fixed_failure failure_zero_divisor;
+    match eff_has_handler e f failure with
+      | false -> 0
+      | true  -> (
+        let bad := tall_same e f y zero n at;
+        eff_guard_failure e f (exact_do e f op_xor bad (exact_n e f 1)) failure at
+      )
+  )
+
+// The quotient and behind it the rest, in a slot of 2 n words.
+let tall_unsigned_division :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f divides x y ty at -> (
+    let n    := index_of e ty;
+    let both := tall_room e f (2 * n) at;
+    let _    := emit_copy e f both x (exact_n e f (8 * n)) at;
+    let _    := tall_divided e f both y n at;
+    match divides % 2 with
+      | 1 -> both
+      | _ -> tall_rest e f both n
+  )
+
+let tall_divided : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f both y n at -> (
+    let args := command_pair e f both y;
+    let _    := ir_vlist_push e f (exact_n e f n) at;
+    emit_rt_call_n e f rt_tall_divide args 3 0 at
+  )
+
+let tall_rest : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f both n -> exact_do e f op_add both (exact_n e f (8 * n))
+
+// As in wide_signed_division: the magnitudes divide, and the signs come back.
+let tall_signed_division :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f divides x y zero ty at -> (
+    let n      := index_of e ty;
+    let sx     := tall_sign e f x n at;
+    let sy     := tall_sign e f y n at;
+    let both   := tall_room e f (2 * n) at;
+    let c      := tall_slot e f ty at;
+    let _      := tall_step e f both zero x sx n at;
+    let _      := tall_step e f c    zero y sy n at;
+    let _      := tall_divided e f both c n at;
+    let r      := tall_rest e f both n;
+    let unlike := exact_do e f op_xor sx sy;
+    // What a floor needs beyond a quotient that drops the rest.
+    let some := exact_do e f op_xor (tall_same e f r zero n at) (exact_n e f 1);
+    let more := exact_do e f op_and some unlike;
+    let out  := tall_slot e f ty at;
+    match divides with
+      | 3 -> tall_step e f out zero both unlike n at
+      | 4 -> tall_step e f out zero r    sx     n at
+      | 1 -> (
+        let _ := tall_step e f out zero both unlike n at;
+        let _ := emit_store64 e f zero (emit_unary e f op_extend_u more at) at;
+        tall_step e f out out zero (exact_n e f 4294967295) n at
+      )
+      | _ -> (
+        let _    := tall_step e f out zero r sx n at;
+        let mask := exact_do e f op_sub (exact_n e f 0) more;
+        let away := exact_do e f op_and (exact_do e f op_xor zero y) mask;
+        tall_step e f out out (exact_do e f op_xor zero away) (exact_n e f 0) n at
+      )
+  )
+
+// Store a + c, or a - c where the word `sign` has all bits, and give the place.
+let tall_step : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f to a c sign n at -> (
+    let args := command_pair e f to a;
+    let _    := ir_vlist_push e f c at;
+    let _    := ir_vlist_push e f (exact_n e f n) at;
+    let _    := ir_vlist_push e f (emit_unary e f op_extend_s sign at) at;
+    let _    := emit_rt_call_n e f rt_tall_sum args 5 0 at;
+    to
+  )

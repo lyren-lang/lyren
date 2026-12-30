@@ -1,0 +1,246 @@
+// Conversions from and to integers of more than 1024 bits, see tall_ints.lyr. The source
+// lies in as many words as the longer of the two types has, and so does the lowest part of
+// it, brought back to the width of the target. The number is one of the target if the two
+// are the same, as in wide_convert.lyr.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let lower_tall_convert :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f from to node at -> match true with
+    | _ when exact_type e to   -> lower_tall_to_exact b e f from to node at
+    | _ when exact_type e from -> lower_exact_to_tall b e f to node at
+    | _ -> (
+      let n    := larger (tall_words e from) (tall_words e to);
+      let fits := tall_always_fits e from to;
+      let x    := tall_source b e f from node n fits at;
+      match true with
+        | _ when opposite (ir_goes_on e f) -> (0, 0)
+        | _ when fits -> ir_vlist_one e f x at
+        | _ -> (
+          let out := tall_lowest e f x to n at;
+          let _   := match eff_has_handler e f (fixed_failure failure_out_of_range) with
+            | false -> 0
+            | true  -> (
+              let same := tall_same e f x out n at;
+              let ok   := match tall_signs_agree e from to with
+                | true  -> same
+                | false -> exact_do e f op_and same (tall_not_below e f x n at);
+              eff_guard_failure e f ok (fixed_failure failure_out_of_range) at
+            );
+          tall_given e f out to at
+        )
+    )
+
+let tall_or_int : bytes -> u32 -> bool :=
+  | e t -> match is_tall e t with
+    | true  -> true
+    | false -> words_or_int e t
+
+let tall_words : bytes -> u32 -> u32 :=
+  | e t -> match is_tall e t with
+    | true  -> index_of e t
+    | false -> coda_word_count e t
+
+let tall_always_fits : bytes -> u32 -> u32 -> bool :=
+  | e from to -> match is_tall e to with
+    | false -> false
+    | true  -> (
+      let wide := tall_bits e from;
+      match tall_signs_agree e from to with
+        | true  -> wide < tall_bits e to + 1
+        | false -> match tall_signed e to with
+          | true  -> wide < tall_bits e to
+          | false -> false
+    )
+
+let tall_bits : bytes -> u32 -> u32 :=
+  | e t -> match is_tall e t with
+    | true  -> type_effects e t % integer_signed
+    | false -> coda_int_width e t
+
+// The address of n words that hold the operand. They are a slot of their own if they are
+// to be the result, and else the place of the operand if that has as many.
+let tall_source : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b e f from node n own at -> match is_tall e from with
+    | true  -> (
+      let x     := lower_wide b e f node 1 at;
+      let ns    := index_of e from;
+      let stays := match own with
+        | true  -> false
+        | false -> ns = n;
+      match true with
+        | _ when opposite (ir_goes_on e f) -> 0
+        | _ when stays -> ir_vlist_at f x
+        | _ -> (
+          let from_at := ir_vlist_at f x;
+          let to      := tall_room e f n at;
+          let _       := emit_copy e f to from_at (exact_n e f (8 * ns)) at;
+          let _       := tall_extend e f to ns n (tall_signed e from) at;
+          to
+        )
+    )
+    | false -> match words_or_int e from with
+      | false -> unsupported e missing_expression at
+      | true  -> (
+        let ns    := coda_word_count e from;
+        let words := wide_source b e f from node ns at;
+        match ir_goes_on e f with
+          | false -> 0
+          | true  -> (
+            let to := tall_room e f n at;
+            let _  := exact_store_words e f words to 0 ns at;
+            let _  := tall_extend e f to ns n (coda_int_signed e from) at;
+            to
+          )
+      )
+
+let tall_room : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f n at -> fr_alloc_slot e f (8 * n) 8 at
+
+// Fill the words from `some` up to n with zeros or with the sign of the word below them.
+let tall_extend : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | e f to some n signed at -> match some < n with
+    | false -> 0
+    | true  -> (
+      let fill := match signed with
+        | false -> exact_n e f 0
+        | true  -> tall_sign e f to some at;
+      let rest := exact_do e f op_add to (exact_n e f (8 * some));
+      emit_fill e f rest fill (exact_n e f (8 * (n - some))) at
+    )
+
+// All ones or 0, by the top bit of n words.
+let tall_sign : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f x n at -> (
+    let top := tall_word e f x (n - 1) at;
+    emit_unary e f op_wrap (exact_do e f op_shr_s top (exact_l e f 63)) at
+  )
+
+let tall_word : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f x i at -> emit_load64 e f (exact_do e f op_add x (exact_n e f (8 * i))) at
+
+let tall_not_below : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f x n at -> exact_do e f op_add (tall_sign e f x n at) (exact_n e f 1)
+
+// A slot of n words with the number of type `to` that the lowest words at x make.
+let tall_lowest : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f x to n at -> (
+    let nt     := tall_words e to;
+    let signed := tall_reads_sign e to;
+    let out    := tall_room e f n at;
+    let _      := emit_copy e f out x (exact_n e f (8 * nt)) at;
+    let _      := tall_cut e f out nt (tall_bits e to % 64) signed at;
+    let _      := tall_extend e f out nt n signed at;
+    out
+  )
+
+let tall_reads_sign : bytes -> u32 -> bool :=
+  | e t -> match is_tall e t with
+    | true  -> tall_signed e t
+    | false -> coda_int_signed e t
+
+let tall_signs_agree : bytes -> u32 -> u32 -> bool :=
+  | e left right -> match tall_reads_sign e left with
+    | true  -> tall_reads_sign e right
+    | false -> opposite (tall_reads_sign e right)
+
+let tall_same : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f x y n at -> (
+    let args := command_pair e f x y;
+    let _    := ir_vlist_push e f (exact_n e f n) at;
+    let _    := ir_vlist_push e f (exact_l e f 0) at;
+    let turn := emit_rt_call_n e f rt_tall_order args 4 1 at;
+    exact_do e f op_eq turn (exact_n e f 0)
+  )
+
+let tall_given : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f out to at -> match is_tall e to with
+    | true  -> ir_vlist_one e f out at
+    | false -> (
+      let words := tall_loads e f out (coda_word_count e to) at;
+      wide_given e f words to at
+    )
+
+let tall_loads : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f x n at -> match n with
+    | 0 -> ir_vlist_start f
+    | _ -> (
+      let word  := tall_word  e f x (n - 1) at;
+      let start := tall_loads e f x (n - 1) at;
+      let _     := ir_vlist_push e f word at;
+      start
+    )
+
+// `nat x` and `int x`.
+let lower_tall_to_exact :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f from to node at -> (
+    let vs := lower_wide b e f node 1 at;
+    match true with
+      | _ when opposite (ir_goes_on e f) -> (0, 0)
+      | _ when opposite (fr_is_prog f)   -> (unsupported e missing_type_form at, 0)
+      | _ -> (
+        let n     := index_of e from;
+        let x     := ir_vlist_at f vs;
+        let check := match tall_signed e from with
+          | false -> false
+          | true  -> integer_form e to = integer_exact;
+        let _ := match check with
+          | false -> 0
+          | true  -> (
+            let ok := tall_not_below e f x n at;
+            eff_guard_failure e f ok (fixed_failure failure_out_of_range) at
+          );
+        let class := emit_const32 e f (exact_class (8 * n + 8) 0) at;
+        let block := exact_request e f class at;
+        let args  := command_pair e f block x;
+        let _     := ir_vlist_push e f (emit_const32   e f n    at) at;
+        let _     := ir_vlist_push e f (tall_sign_flag e f from at) at;
+        ir_vlist_one e f (emit_rt_call_n e f rt_tall_int args 4 1 at) at
+      )
+  )
+
+// One word more than the target has shows the sign.
+let lower_exact_to_tall : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f to node at -> (
+    let mark := dr_mark f;
+    let w    := lower_exact b e f node at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let n      := index_of e to + 1;
+        let checks := eff_has_handler e f (fixed_failure failure_out_of_range);
+        let x      := tall_from_exact e f w n at;
+        let few    := match checks with
+          | true  -> exact_do e f op_lt_u (exact_count e f w) (exact_n e f (2 * n - 1))
+          | false -> 0;
+        let _   := dr_emit_drops_to e f mark at;
+        let out := tall_lowest e f x to n at;
+        let _   := match checks with
+          | false -> 0
+          | true  -> (
+            let ok := exact_do e f op_and few (tall_same e f x out n at);
+            eff_guard_failure e f ok (fixed_failure failure_out_of_range) at
+          );
+        ir_vlist_one e f out at
+      )
+  )
+
+let tall_from_exact : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f w n at -> (
+    let to    := tall_room e f n at;
+    let first := ir_vlist_push e f (exact_n e f 0) at;
+    let (turn, body, done, i) := exact_turns e f "i" first;
+    let _    := host_when e f (exact_do e f op_lt_u i (exact_n e f n)) body done;
+    let _    := ir_enter_block f body;
+    let args := command_pair e f w i;
+    let word := emit_rt_call_n e f rt_exact_word args 2 1 at;
+    let onto := exact_do e f op_add to (exact_do e f op_shl i (exact_n e f 3));
+    let _    := emit_store64 e f onto word at;
+    let next := exact_do e f op_add i (exact_n e f 1);
+    let _    := ir_end_jump f turn (ir_vlist_push e f next at) 1;
+    let _    := ir_enter_block f done;
+    to
+  )
