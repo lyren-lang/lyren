@@ -160,6 +160,10 @@ bitwise use and an immediate add. `minus` folds a shift by 33. The
 
 [wrong.txt](wrong.txt) (`NAME | OLD => NEW | MODULE | REQUEST | ANSWER`) injects lowerer bugs and checks wrong results, [witness](../../../../coda/machine/README.md#witness) refusals, or model stops:
 
+- In [made_once.coda](../graph/modules/made_once.coda), `apart`, `trapped`
+  and `called` need two distinct literals that cost more than one instruction
+  on AArch64. Keep the addend at `0x22222223`. The repeated mask `0x22222222`
+  fits one `orr` and bypasses the equality check these mutations exercise.
 - [filtered.coda](../graph/modules/filtered.coda) sums the odd numbers below
   six. Using the old successor after moving the zero path skips all three
   additions and gives 0 instead of 9.
