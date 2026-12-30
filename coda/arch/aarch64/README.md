@@ -122,6 +122,13 @@ lane with `rev64` lets one `mul.4s` form all four cross products.
 input's low halves for `umull`. Both paths stay in the three reserved
 vector registers until the final add.
 
+For a square the two cross products agree. Read the input once even if it
+comes from a slot. `shrn` by 32 takes the high words and `xtn` takes the
+low words. Two `umull` instructions compute `a*b` and `a*a`. Shifting the
+first product left by 33 doubles it and places its surviving bits above
+the low word. The [square cases](../../../tests/compiler/coda/graph/modules/product_lanes.coda)
+keep both inputs across calls.
+
 Lyren `simd f32 8` and `simd f32 16` lower to 2 and 4 vectors (SVE is unused since vector length is runtime-dependent).
 
 ### Words that are the bits of a float
