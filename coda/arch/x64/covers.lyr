@@ -47,15 +47,22 @@ let most_steps := 48
 let {pub} function : bytes -> u32 -> u32 :=
   | b reached -> match cells.load4 b places.memory with
     | 0 -> 0
-    | _ -> (
-      let _ := cells.clear b (readers 0) (cells.load b places.value_count |> readers);
-      let _ := count b reached 0;
-      blocks b reached 0 0
-    )
+    | _ -> match blocks b reached 0 0 with
+      | 0 -> 0
+      | n -> n - 1
 
 // How often a value is an operand. Nobody needs the wishes before the spots.
 let readers : u32 -> u32 :=
   | v -> tables.wishes + 2 * v
+
+// A zero state means no check has been changed. Count all readers just
+// before the first edit, when their original operands are still intact.
+// Then the state is one plus the number of comparisons removed.
+let prepare : bytes -> u32 :=
+  | b -> (
+    let _ := cells.clear b (readers 0) (cells.load b places.value_count |> readers);
+    count b (flow.order b 0) 0
+  )
 
 let count : bytes -> u32 -> u32 -> u32 :=
   | b reached k -> match k with
@@ -75,9 +82,10 @@ let count_body : bytes -> u32 -> u32 -> u32 :=
   | b at stop -> match at with
     | _ when at = stop -> 0
     | _ -> (
-      let (one, from, end) := code.operands b at;
+      let next := code.after b at;
+      let (one, from, end) := code.operands_to b at next;
       let _ := read_all b one from end;
-      count_body b (code.after b at) stop
+      count_body b next stop
     )
 
 let count_edges : bytes -> u32 -> u32 -> u32 :=
@@ -119,41 +127,47 @@ let blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ when k = reached -> gone
     | _ -> (
       let n    := flow.nth b reached k;
-      let more := body b (flow.start b n |> code.after_list b) (flow.ending b n) 0;
-      blocks b reached (k + 1) (gone + more)
+      let more := body b (flow.start b n |> code.after_list b) (flow.ending b n) gone;
+      blocks b reached (k + 1) more
     )
 
 let body : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at stop gone -> match at with
     | _ when at = stop -> gone
     | _ -> (
-      let next := code.after b at;
-      let more := match code.operation b at with
-        | 31 -> check b at next stop
-        | _  -> 0;
-      body b next stop (gone + more)
+      let cell := cells.load b at;
+      let next := code.after_cell b at cell;
+      match cell % 256 with
+        | 31 -> check b at next stop gone |> body b next stop
+        | _  -> body b next stop gone
     )
 
-let check : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b at next stop -> (
+let check : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at next stop gone -> (
     let c    := cells.load b (at + 2);
     let from := constants.definition b c;
     match has_limit b from with
-      | false -> 0
+      | false -> gone
       | true  -> (
         let limit := cells.load b (from + 4);
         let s     := cells.load b (from + 2);
         match is_covered b next stop s (constants.low b limit) most_steps with
           | true  -> (
+            let seen := match gone with
+              | 0 -> (
+                let _ := prepare b;
+                1
+              )
+              | _ -> gone;
             let _ := cells.store b (at + 2) limit;
             match readers c |> cells.load b with
               | 1 -> (
                 let _ := cells.store b (from + 2) limit;
-                1
+                seen + 1
               )
-              | _ -> 0
+              | _ -> seen
           )
-          | false -> 0
+          | false -> gone
       )
   )
 
