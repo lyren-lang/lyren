@@ -109,6 +109,9 @@ Both batches use a four-byte little-endian length and the bytes of each
 record in order. The driver [copies the frames](../cli/separate.lyr)
 once from the [record store](native/records.lyr). After the interface
 batch is complete, the same handle slots hold the objects in link order.
+A separate handle per module keeps the tree from interface extraction.
+The driver reuses it when the batch adds neither a prefix nor a closing
+header. Otherwise the parser sees the complete cut before checking.
 The [separate compilation test](tests/separate_compile.lyr) places
 large interface-only modules on either side of a mutually recursive pair.
 
