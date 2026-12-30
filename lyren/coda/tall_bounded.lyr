@@ -1,0 +1,147 @@
+// Checked operations of integers of more than 1024 bits and the floats next to them, see
+// tall_ints.lyr. As in wide_bounded.lyr, the exact result comes first: a sum or a
+// difference in one word more than the type has, and a product in twice as many.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let lower_tall_bounded :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    (u32, u32) :=
+  | b e f node form op left right ty at -> (
+    let (xs, ys) := match node_detail b node = call_piped with
+      | false -> (lower_wide b e f left 1 at, lower_wide b e f right 1 at)
+      | true  -> (
+        let second := lower_wide b e f right 1 at;
+        (lower_wide b e f left 1 at, second)
+      );
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let n := index_of e ty;
+        let m := match op with
+          | 42 -> 2 * n
+          | _  -> n + 1;
+        let x    := tall_longer e f (ir_vlist_at f xs) ty m at;
+        let y    := tall_longer e f (ir_vlist_at f ys) ty m at;
+        let to   := tall_room e f m at;
+        let out  := tall_exact e f to x y op ty m at;
+        let same := tall_same e f to out m at;
+        match form with
+          | 61 -> ir_vlist_one e f (exact_do e f op_xor same (exact_n e f 1)) at
+          | 60 -> (command_pair e f same out, 2)
+          | _  -> (
+            let _ := tall_end e f out to same op ty m at;
+            ir_vlist_one e f out at
+          )
+      )
+  )
+
+// Store the exact result, and give the number of the type that its lowest words make.
+let tall_exact :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f to x y op ty m at -> (
+    let _ := match op with
+      | 43 -> tall_step e f to x y (exact_n e f 0) m at
+      | 45 -> tall_step e f to x y (exact_n e f 4294967295) m at
+      | _  -> (
+        let args := command_pair e f to x;
+        let _    := ir_vlist_push e f y at;
+        let _    := ir_vlist_push e f (exact_n e f m) at;
+        emit_rt_call_n e f rt_tall_product args 4 0 at
+      );
+    tall_lowest e f to ty m at
+  )
+
+let tall_longer : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f from ty m at -> (
+    let n  := index_of e ty;
+    let to := tall_room e f m at;
+    let _  := emit_copy e f to from (exact_n e f (8 * n)) at;
+    let _  := tall_extend e f to n m (tall_signed e ty) at;
+    to
+  )
+
+// Unless the result is the same number, write the end of the type that it went past. A
+// number without a sign ends at 0 only for a difference, and a product of two may have the
+// top bit.
+let tall_end :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f out to same op ty m at -> (
+    let past   := ir_new_block e f 0 0 at;
+    let done   := ir_new_block e f 0 0 at;
+    let _      := host_when e f same done past;
+    let _      := ir_enter_block f past;
+    let n      := index_of e ty;
+    let signed := tall_signed e ty;
+    let below  := match signed with
+      | true  -> tall_sign e f to m at
+      | false -> match op with
+        | 45 -> exact_n e f 4294967295
+        | _  -> exact_n e f 0;
+    let ones := exact_do e f op_xor below (exact_n e f 4294967295);
+    let _    := emit_fill e f out ones (exact_n e f (8 * n)) at;
+    let some := tall_bits e ty - 64 * (n - 1);
+    let _    := match signed with
+      | false -> tall_cut e f out n (some % 64) false at
+      | true  -> (
+        let (low, high) := wide_ones (some - 1);
+        let turned := exact_do e f op_xor (emit_const64 e f low high at)
+          (emit_unary e f op_extend_s below at);
+        let last := exact_do e f op_add out (exact_n e f (8 * n - 8));
+        emit_store64 e f last turned at
+      );
+    let _ := ir_end_jump f done 0 0;
+    ir_enter_block f done
+  )
+
+// The nearest float, ties to even. The magnitude lies in the frame in the form of a large
+// `int`, see exact_ints.lyr, which the function behind `nat` and `int` reads.
+let lower_float_from_tall :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f ty kind node at -> (
+    let vs := lower_wide b e f node 1 at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let n     := index_of e ty;
+        let x     := ir_vlist_at f vs;
+        let block := tall_room e f (n + 1) at;
+        let from  := exact_do e f op_add block (exact_n e f 8);
+        let size  := exact_n e f (8 * n);
+        let sign  := match tall_signed e ty with
+          | false -> (
+            let _ := emit_copy e f from x size at;
+            exact_n e f 0
+          )
+          | true  -> (
+            let below := tall_sign e f x n at;
+            let zero  := tall_slot e f ty at;
+            let _     := emit_fill e f zero (exact_n e f 0) size at;
+            let _     := tall_step e f from zero x below n at;
+            below
+          );
+        let count := tall_digit_count e f from n at;
+        let _ := emit_store32 e f (exact_do e f op_add block (exact_n e f 4)) count at;
+        let top := exact_do e f op_and (emit_unary e f op_extend_s sign at)
+          (emit_const64 e f 0 2147483648 at);
+        let word := exact_do e f op_or (emit_unary e f op_extend_u block at) top;
+        exact_nearest e f kind word at
+      )
+  )
+
+// How many digits of 32 bits n words have.
+let tall_digit_count : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f from n at -> (
+    let first := ir_vlist_push e f (exact_n e f (2 * n)) at;
+    let (turn, body, done, i) := exact_turns e f "i" first;
+    let _     := host_when e f i body done;
+    let _     := ir_enter_block f body;
+    let below := exact_do e f op_sub i (exact_n e f 1);
+    let place := exact_do e f op_add from (exact_do e f op_shl below (exact_n e f 2));
+    let digit := emit_load32 e f place at;
+    let next  := ir_vlist_push e f below at;
+    let _     := ir_end_test e f digit done 0 0 turn next 1;
+    let _     := ir_enter_block f done;
+    i
+  )
