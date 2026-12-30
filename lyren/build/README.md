@@ -321,7 +321,7 @@ include expected/inferred types; lint caps at `200`/file; fuel errors print e.g.
 
 Renderer build order: (1) optional [memory.lyr](memory.lyr); (2) [common.lyr](../lsp/common.lyr)
 and [spelling.lyr](../lsp/spelling.lyr); (3) [messages.lyr](messages.lyr); (4)
-[utf8.lyr](../std/text/utf8.lyr) and [excerpt.lyr](excerpt.lyr); (5)
+[excerpt.lyr](excerpt.lyr); (5)
 [diagnostic_lines.lyr](diagnostic_lines.lyr) and [diagnostics.lyr](diagnostics.lyr).
 The CLI and Playground both pull in the full-dialect
 [line scanner and index](positions/positions.lyr). The first backward jump
@@ -329,7 +329,10 @@ records the start and number of the line at each 4 KiB boundary. Byte offsets
 select a block directly. Lint findings search by line number, keeping the
 original line start even when several blocks share it. The index keeps
 checkpoints outside CRLF pairs. A diagnostic between the two bytes counts
-the CR once, and a following position skips the LF. The renderer reads
+the CR once, and a following position skips the LF. Column checkpoints
+remember the last complete scalar. A partial scalar resumes at its leading
+byte. The column counter, excerpt and byte hint all advance one byte on
+malformed input. The renderer reads
 `H`/`J` followed by u32-LE length-prefixed path, source (<= `3,000,000` bytes), and
 diagnostic packets.
 

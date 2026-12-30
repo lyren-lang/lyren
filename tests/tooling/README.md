@@ -10,7 +10,7 @@ cp tests/tooling/width.input .work/width/width.lyr
 bash .x/join.sh lyren/lint/lint.lyr > .work/width/lint.lyr
 bash .x/join.sh lyren/fmt/{table,align,fmt}.lyr > .work/width/fmt.lyr
 bash .x/join.sh lyren/build/memory.lyr lyren/lsp/{common,spelling}.lyr \
-  lyren/std/text/utf8.lyr lyren/build/{messages,excerpt,diagnostic_lines,diagnostics}.lyr \
+  lyren/build/{messages,excerpt,diagnostic_lines,diagnostics}.lyr \
   > .work/width/diag.lyr
 bash .x/join.sh lyren/lsp/common.lyr tests/tooling/packet.lyr \
   > .work/width/packet.lyr

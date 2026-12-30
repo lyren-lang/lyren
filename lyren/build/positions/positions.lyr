@@ -84,6 +84,120 @@ let block_for_line : u32 -> ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 :=
   )
   | _ _ _ _ low _ -> low
 
+// One slot per complete block, starting with the block containing the
+// first byte of the line. Lint columns can reach beyond a line break,
+// so check the line start before reusing an entry.
+let {pub} column_of : mut (slice u8) -> u32 -> u32 -> u32 -> u32 / state :=
+  | b columns start point -> (
+    let block := div (point - start) block_size;
+    let base  := columns + div (start - source_base) block_size * 12;
+    let done  := cached_block block b base start;
+    let (at, col) := match done with
+      | 0 -> (start, 1)
+      | _ -> (
+        let cell := base + (done - 1) * 12;
+        (read_cell b (cell + 4), read_cell b (cell + 8))
+      );
+    let first := start + (done + 1) * block_size;
+    fill_columns (block - done) b (base + done * 12) start first at col point
+  )
+
+let cached_block : u32 -> ref (slice u8) -> u32 -> u32 -> u32 :=
+  | 0 _ _ _ -> 0
+  | n b base start -> match read_cell b (base + (n - 1) * 12) with
+    | saved when saved = start -> n
+    | _                        -> cached_block (n - 1) b base start
+
+let fill_columns :
+  u32 -> mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 / state :=
+  | 0 b _ _ _ at col point -> (
+    let (_, n) := characters (point - at) b point col;
+    n
+  )
+  | left b cell start end at col point -> (
+    let (next, n) := characters (end - at) b end col;
+    put_cell b cell start;
+    put_cell b (cell + 4) next;
+    put_cell b (cell + 8) n;
+    fill_columns (left - 1) b (cell + 12) start (end + block_size) next n point
+  )
+
+// A block boundary can fall inside a scalar. Resume at its leading byte
+// and count it once the point reaches the end of the scalar.
+let characters : u32 -> ref (slice u8) -> u32 -> u32 -> (u32, u32) :=
+  | left b end col when 0 < left ∧ left ≤ end ∧ end ≤ slice.len b -> (
+    let i := end - left;
+    match true with
+      // At a scalar boundary only 0xC2..0xF4 can start a longer step.
+      // A stray continuation or invalid lead stands alone, just like ASCII.
+      | _ when 50 < u32 b[i] - 194 -> (
+        match true with
+          | _ when left < 4                -> characters (left - 1) b end (col + 1)
+          | _ when u32 b[i + 1] - 194 < 51 -> characters (left - 1) b end (col + 1)
+          | _ when u32 b[i + 2] - 194 < 51 -> characters (left - 2) b end (col + 2)
+          | _ when u32 b[i + 3] - 194 < 51 -> characters (left - 3) b end (col + 3)
+          | _                              -> characters (left - 4) b end (col + 4)
+      )
+      | _ -> (
+        match behind b i - i with
+          | step when left < step -> (i, col)
+          | 4 when 4 ≤ left       -> characters (left - 4) b end (col + 1)
+          | 3 when 3 ≤ left       -> characters (left - 3) b end (col + 1)
+          | 2 when 2 ≤ left       -> characters (left - 2) b end (col + 1)
+          | _                     -> characters (left - 1) b end (col + 1)
+      )
+  )
+  | left _ end col -> (end - left, col)
+
+// Excerpts, byte hints and column checkpoints agree on malformed input.
+// Advance one byte on damage. Only a complete UTF-8 scalar can span more.
+// Return an offset directly to avoid allocating a result per character.
+let {pub} behind : ref (slice u8) -> u32 -> u32 :=
+  | b i when i < slice.len b -> (
+    let lead := b[i];
+    let left := slice.len b - i;
+    match true with
+      | _ when lead < 194 -> i + 1
+      | _ when 244 < lead -> i + 1
+      | _ when left < 2   -> i + 1
+      | _ -> (
+        let second := b[i + 1];
+        match true with
+          | _ when second < 128 -> i + 1
+          | _ when 191 < second -> i + 1
+          | _ when lead < 224   -> i + 2
+          | _ when decide_bool (lead = 224) ∧ second < 160 -> i + 1
+          | _ when decide_bool (lead = 237) ∧ 159 < second -> i + 1
+          | _ when decide_bool (lead = 240) ∧ second < 144 -> i + 1
+          | _ when decide_bool (lead = 244) ∧ 143 < second -> i + 1
+          | _ when left < 3                -> i + 1
+          | _ when 63 < u32 b[i + 2] - 128 -> i + 1
+          | _ when lead < 240              -> i + 3
+          | _ when left < 4                -> i + 1
+          | _ when 63 < u32 b[i + 3] - 128 -> i + 1
+          | _                              -> i + 4
+      )
+  )
+  | _ i -> i
+
+// Keep the last short line and one long line per block.
+let {pub} shown_end : mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 / state :=
+  | b recent wide_lines start end -> (
+    let wide := wide_lines + div (start - source_base) block_size * 8;
+    match true with
+      | _ when start = read_cell b recent -> read_cell b (recent + 4)
+      | _ when start = read_cell b wide   -> read_cell b (wide   + 4)
+      | _ -> (
+        let stop := line_end b start end;
+        let cell := match stop - start < block_size with
+          | true  -> recent
+          | false -> wide;
+        put_cell b cell start;
+        put_cell b (cell + 4) stop;
+        stop
+      )
+  )
+
 let read_cell : ref (slice u8) -> u32 -> u32 :=
   | b at when 4 ≤ slice.len b ∧ at ≤ slice.len b - 4 -> (
     let low  := u32 b[at] + 256 * u32 b[at + 1];
@@ -155,7 +269,7 @@ let scan_rows : u32 -> ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> row :=
   | _ _ start line _ _ -> row (start := start, line := line)
 
 // Inspect up to eight bytes per call. The end can fall inside a CRLF.
-let {pub} line_end : ref (slice u8) -> u32 -> u32 -> u32 :=
+let line_end : ref (slice u8) -> u32 -> u32 -> u32 :=
   | b i end when i < end -> until_break (end - i) b end
   | _ _ end              -> end
 
