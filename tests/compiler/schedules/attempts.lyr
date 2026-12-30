@@ -1,0 +1,210 @@
+// The threads of the program under test. A node is what one thread can know at one moment:
+// the answers that it got since the start of the program, and the question that it asks
+// next. The program itself says that question, see trial.txt. Each node costs one attempt,
+// and from then on a table has it.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.deps.compiler.backends.native.host_process.(host_close, host_dup, host_exec)
+let env.deps.compiler.backends.native.host_process.(host_fork, host_pipe, host_read)
+let env.deps.compiler.backends.native.host_process.(host_write)
+let env.deps.compiler.backends.native.process.(process_exit)
+let env.std.io.print
+let env.package.compiler.schedules.rules.(mode_after, gate_after)
+let env.package.compiler.schedules.tables.(asks_again, asks_join, asks_spawn)
+let env.package.compiler.schedules.tables.(attempt_count, blob_draft, blob_of_draft)
+let env.package.compiler.schedules.tables.(copy_words, mixed, most_nodes, node_a)
+let env.package.compiler.schedules.tables.(node_answer, node_at, node_b, node_count)
+let env.package.compiler.schedules.tables.(node_depth, node_from, node_gate, node_kind)
+let env.package.compiler.schedules.tables.(node_modes, node_more, node_root, node_words)
+let env.package.compiler.schedules.tables.(require_room, set, word)
+
+let edges        := 3211264
+
+let most_edges   := 1048576
+
+let writer_place := 0
+
+let reader_place := 1
+
+// The words of one attempt go through this part of the region.
+let line_place := 1024
+
+let line_words := 64512
+
+// Start the program, and the first node with it. Node zero stands for none.
+let {super} start_program : bytes -> bytes -> u32 :=
+  | w path -> (
+    let (inside, writer)  := host_pipe 0;
+    let (reader, outside) := host_pipe 0;
+    let pid := host_fork 0;
+    match pid with
+      | 0 -> (
+        let _ := host_dup (inside,  0);
+        let _ := host_dup (outside, 1);
+        let _ := host_exec path;
+        process_exit 127
+      )
+      | _ -> (
+        let _ := host_close inside;
+        let _ := host_close outside;
+        let _ := set w writer_place writer;
+        let _ := set w reader_place reader;
+        let _ := set w node_count   1;
+        answered w (new_node w 0 0 0)
+      )
+  )
+
+// The node behind this one if the question gets this answer. That of a join is a blob with
+// the status, the words and the text of the worker.
+let {super} next_node : bytes -> u32 -> u32 -> u32 :=
+  | w node answer -> find_edge w node answer (mixed (mixed 5 node) answer % most_edges)
+
+let find_edge : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | w node answer at -> (
+    let place := edges + at * 3;
+    match word w (place + 2) with
+      | 0    -> (
+        let next := attempt w node answer;
+        let _    := set w place node;
+        let _    := set w (place + 1) answer;
+        let _    := set w (place + 2) next;
+        next
+      )
+      | next -> (
+        let known := match word w place - node with
+          | 0 -> word w (place + 1) = answer
+          | _ -> false;
+        match known with
+          | true  -> next
+          | false -> find_edge w node answer ((at + 1) % most_edges)
+      )
+  )
+
+// A new attempt with one more answer.
+let attempt : bytes -> u32 -> u32 -> u32 :=
+  | w node answer -> (
+    let next  := new_node w node answer (word w (node_at node + node_depth) + 1);
+    let words := match word w (node_at node + node_kind) - asks_join with
+      | 0 -> word w answer
+      | _ -> 1;
+    let given := word w (node_at node + node_words) + words;
+    let _     := set w (node_at next + node_words) given;
+    let _     := require_room (given + 2 < line_words) "answers";
+    let _     := fill_answers w next (line_place + 2 + given);
+    answered w next
+  )
+
+let new_node : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | w from answer depth -> (
+    let node  := word w node_count;
+    let _     := require_room (node + 1 < most_nodes) "states of a thread";
+    let place := node_at node;
+    let _     := set w (place + node_from)   from;
+    let _     := set w (place + node_answer) answer;
+    let _     := set w (place + node_depth)  depth;
+    let _     := set w (place + node_gate)  (gate_after w (node_at from) answer);
+    let _     := set w (place + node_modes) (mode_after w (node_at from) answer);
+    let first := match word w (node_at from + node_kind) - asks_spawn with
+      | 0 when answer = 0 -> node
+      | _                 -> word w (node_at from + node_root);
+    let _ := set w (place + node_root) first;
+    node
+  )
+
+// From the last answer to the first. The blob of a join begins with its length.
+let fill_answers : bytes -> u32 -> u32 -> u32 :=
+  | w node stop -> match stop - line_place - 2 with
+    | 0 -> 0
+    | _ -> (
+      let answer := word w (node_at node + node_answer);
+      let from   := word w (node_at node + node_from);
+      match word w (node_at from + node_kind) - asks_join with
+        | 0 -> (
+          let count := word w answer;
+          let _     := copy_words w (answer + 1) (stop - count) count;
+          fill_answers w from (stop - count)
+        )
+        | _ -> (
+          let _ := set w (stop - 1) answer;
+          fill_answers w from (stop - 1)
+        )
+    )
+
+// Send the answers and keep the question that comes back.
+let answered : bytes -> u32 -> u32 :=
+  | w node -> (
+    let place := node_at node;
+    let given := word w (place + node_words);
+    let _     := set w attempt_count (word w attempt_count + 1);
+    let _     := set w line_place given;
+    let _     := set w (line_place + 1) (word w (place + node_depth));
+    let _     := send w (word w writer_place) line_place (given + 2);
+    let _     := receive w (word w reader_place) line_place 4;
+    let kind  := word w line_place;
+    let a     := word w (line_place + 1);
+    let _     := set w (place + node_kind) kind;
+    let _     := set w (place + node_a)    a;
+    let _     := set w (place + node_b) (word w (line_place + 2));
+    let count := word w (line_place + 3);
+    let draft := blob_draft w count;
+    let _     := receive w (word w reader_place) draft count;
+    match kind - asks_again with
+      | 0 -> went_back w node (ancestor w (word w (place + node_from)) a)
+      | _ -> (
+        let _ := set w (place + node_more) (blob_of_draft w);
+        let _ := set w node_count (node + 1);
+        node
+      )
+  )
+
+// The thread is where it was before, so the node of this attempt goes. A turn of a waiting
+// loop leaves nothing behind that the thread holds.
+let went_back : bytes -> u32 -> u32 -> u32 :=
+  | w node old -> (
+    let here := node_at node;
+    let then := node_at old;
+    let same := match word w (here + node_gate) - word w (then + node_gate) with
+      | 0 -> word w (here + node_modes) = word w (then + node_modes)
+      | _ -> false;
+    match same with
+      | true  -> old
+      | false -> lost "A thread waits while it holds a gate."
+  )
+
+let ancestor : bytes -> u32 -> u32 -> u32 :=
+  | w node depth -> match depth < word w (node_at node + node_depth) with
+    | true  -> ancestor w (word w (node_at node + node_from)) depth
+    | false -> node
+
+let send : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | w file at count -> send_octets w file (at * 4) (count * 4)
+
+let send_octets : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | w file from rest -> match rest with
+    | 0 -> 0
+    | _ -> (
+      let count := host_write (file, from, rest, w);
+      match count - 1 < rest with
+        | true  -> send_octets w file (from + count) (rest - count)
+        | false -> lost "The program under test reads no more."
+    )
+
+let receive : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | w file at count -> receive_octets w file (at * 4) (count * 4)
+
+let receive_octets : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | w file from rest -> match rest with
+    | 0 -> 0
+    | _ -> (
+      let count := host_read (file, from, rest, w);
+      match count - 1 < rest with
+        | true  -> receive_octets w file (from + count) (rest - count)
+        | false -> lost "The program under test ended."
+    )
+
+let lost : bytes -> u32 :=
+  | why -> (
+    let _ := print.line why;
+    process_exit 1
+  )

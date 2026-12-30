@@ -1,0 +1,169 @@
+// Puts the calls of trial.txt into a program. Stdin is a bound unit in text form: the
+// packaged runtime without its marks, then the generated program. Each row below names
+// what stands there, what takes its place and how often it has to be there. So a change of
+// the runtime that adds or moves a shared access stops the replay instead of passing it by.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, get4, put, put4, size)
+let env.deps.compiler.backends.native.host_process.(host_write)
+let env.deps.compiler.backends.native.process.(process_exit, select_output)
+let env.std.io.input.(all, fill_part, more)
+let env.std.io.print
+
+let main : u32 -> u32 :=
+  | _ -> (
+    let _    := select_output 1;
+    let text := alloc 1048576;
+    let stop := match fill_part text 0 1048575 with
+      | all n  -> n
+      | more _ -> refuse "The unit is too long." "";
+    let rows  := places ();
+    let out   := alloc 2097152;
+    let seen  := alloc 256;
+    let count := scan text stop rows out seen 0 0;
+    let _     := check_rows rows seen 0;
+    send out 0 count
+  )
+
+// Zero stands for any number but none.
+let row := new (bytes, bytes, u32)
+
+let places : () -> [row] :=
+  | () -> [
+    row ("host_socket(2048,at,word,0,\"\")", "trial_put at word", 1),
+    row ("host_socket(2050,at,0,0,\"\")", "trial_look at", 1),
+    row (
+      "lock_state_word m record 16777216",
+      "lock_state_word m record(trial_wait 0)", 2
+    ),
+    row (
+      "lock_state_word m record(left-1)",
+      "lock_state_word m record(trial_again left)", 2
+    ),
+    row (
+      "reserve_mutex m record op 16777216",
+      "reserve_mutex m record op(trial_wait 0)", 1
+    ),
+    row (
+      "reserve_mutex m record request(left-1)",
+      "reserve_mutex m record request(trial_again left)", 1
+    ),
+    row ("lock_counts m record 16777216", "lock_counts m record(trial_wait 0)", 1),
+    row ("lock_counts m record(left-1)", "lock_counts m record(trial_again left)", 1),
+    row ("host_spawn", "trial_spawn", 1),
+    row ("host_join", "trial_join", 1),
+    row ("host_finish", "trial_finish", 2),
+    row ("host_poll", "trial_poll", 0),
+    row ("host_queue", "trial_queue", 0),
+    row ("host_monotonic", "trial_clock", 0),
+    row ("host_pipe", "trial_pipe", 0),
+    row ("host_memfd", "trial_named", 0),
+    row ("host_write", "trial_write", 0),
+    row ("process_exit", "trial_exit", 0),
+    row ("let main :=", "let program_main :=", 1),
+  ]
+
+// Copy the text and answer how long the copy is.
+let scan : bytes -> u32 -> [row] -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | text stop rows out seen i to -> match i < stop with
+    | false -> to
+    | true  -> (
+      let found := match starts_word text i with
+        | true  -> matching text i rows 0
+        | false -> nothing;
+      match found with
+        | nothing -> (
+          let _ := put (out, to, get (text, i));
+          scan text stop rows out seen (i + 1) (to + 1)
+        )
+        | known (at, old, other) -> (
+          let _ := put4 (seen, at * 4, get4 (seen, at * 4) + 1);
+          let _ := copy other 0 out to;
+          scan text stop rows out seen (i + size old) (to + size other)
+        )
+    )
+
+// The declaration of a host call keeps its name, by which the binder knows it. It stands
+// behind {pub} there.
+let starts_word : bytes -> u32 -> bool :=
+  | text i -> match i with
+    | 0 -> true
+    | _ -> match in_name (get (text, i - 1)) with
+      | true  -> false
+      | false -> match i < 5 with
+        | true  -> true
+        | false -> match get (text, i - 1) - 125 with
+          | 0 -> 0 < get (text, i - 5) - 123
+          | _ -> true
+
+let in_name : u32 -> bool :=
+  | byte -> match true with
+    | _ when byte - 97 < 26 -> true
+    | _ when byte - 48 < 10 -> true
+    | _                     -> byte = 95
+
+let place := (
+  | nothing
+  | known (u32, bytes, bytes)
+)
+
+let matching : bytes -> u32 -> [row] -> u32 -> place :=
+  | text i rows at -> match rows with
+    | [] -> nothing
+    | [row (old, other, _), ..rest] -> match stands text i old 0 with
+      | false -> matching text i rest (at + 1)
+      | true  -> match ends_word text (i + size old) old with
+        | true  -> known (at, old, other)
+        | false -> matching text i rest (at + 1)
+
+let ends_word : bytes -> u32 -> bytes -> bool :=
+  | text i old -> match in_name (get (old, size old - 1)) with
+    | false -> true
+    | true  -> match in_name (get (text, i)) with
+      | true  -> false
+      | false -> true
+
+let stands : bytes -> u32 -> bytes -> u32 -> bool :=
+  | text i part j -> match j < size part with
+    | false -> true
+    | true  -> match get (text, i + j) = get (part, j) with
+      | true  -> stands text i part (j + 1)
+      | false -> false
+
+let copy : bytes -> u32 -> bytes -> u32 -> u32 :=
+  | from i out to -> match i < size from with
+    | false -> 0
+    | true  -> (
+      let _ := put (out, to + i, get (from, i));
+      copy from (i + 1) out to
+    )
+
+let check_rows : [row] -> bytes -> u32 -> u32 :=
+  | rows seen i -> match rows with
+    | [] -> 0
+    | [row (old, _, wanted), ..rest] -> (
+      let count := get4 (seen, i * 4);
+      let right := match wanted with
+        | 0 -> 0 < count
+        | _ -> count = wanted;
+      match right with
+        | true  -> check_rows rest seen (i + 1)
+        | false -> refuse "Another number of times than expected: " old
+    )
+
+let refuse : bytes -> bytes -> u32 :=
+  | why what -> (
+    let _ := print.text why;
+    let _ := print.line what;
+    process_exit 1
+  )
+
+let send : bytes -> u32 -> u32 -> u32 :=
+  | out from rest -> match rest with
+    | 0 -> 0
+    | _ -> (
+      let count := host_write (1, from, rest, out);
+      match count - 1 < rest with
+        | true  -> send out (from + count) (rest - count)
+        | false -> process_exit 1
+    )

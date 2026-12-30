@@ -1,0 +1,430 @@
+// Runs a program with workers in every order. The argument is the program that replay.lyr
+// linked with trial.txt. Each step is one load, exchange, spawn, join or wait of one thread,
+// and between two of them a thread sees only its own memory. So the search goes through all
+// that the program can do on a machine that keeps these steps in one order.
+//
+// The search ends with every state that can come up. It says what the program can print, and
+// it fails if a step breaks a rule or a state is left from which no end can follow.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get)
+let env.deps.compiler.backends.native.host_process.(host_arg)
+let env.deps.compiler.backends.native.process.(argc, process_exit, select_output)
+let env.std.io.print
+let env.package.compiler.schedules.attempts.(next_node, start_program)
+let env.package.compiler.schedules.rules.(
+  broken, check_meeting, check_step, check_words
+)
+let env.package.compiler.schedules.rules.(count_lock, count_pins, count_strong)
+let env.package.compiler.schedules.rules.(count_weak, elsewhere, finding, mutex_gate)
+let env.package.compiler.schedules.rules.(mutex_length, mutex_payload, mutex_pins)
+let env.package.compiler.schedules.rules.(mutex_state, respected, spot, spot_of)
+let env.package.compiler.schedules.tables.(asks_leave)
+let env.package.compiler.schedules.tables.(attempt_count)
+let env.package.compiler.schedules.tables.(blob_draft, blob_of_draft, copy_words)
+let env.package.compiler.schedules.tables.(
+  draft_state, most_threads, new_region, not_completed
+)
+let env.package.compiler.schedules.tables.(
+  node_a, node_at, node_b, node_from, node_kind
+)
+let env.package.compiler.schedules.tables.(
+  node_more, node_root, outcome_count, place_of
+)
+let env.package.compiler.schedules.tables.(require_room, set, start_vectors, state_at)
+let env.package.compiler.schedules.tables.(state_before, state_count, state_ends)
+let env.package.compiler.schedules.tables.(state_mover, state_nodes, state_of)
+let env.package.compiler.schedules.tables.(state_vector, step_count, vector_with)
+let env.package.compiler.schedules.tables.(vector_word, word)
+
+let outcomes      := 512
+
+let most_outcomes := 64
+
+// Whether the system may refuse a thread.
+let refuses := 10
+
+let main : u32 -> u32 :=
+  | _ -> (
+    let _    := select_output 1;
+    let w    := new_region ();
+    let path := alloc (host_arg (1, "") + 1);
+    let _    := host_arg (1, path);
+    let _    := set w refuses (argc 0 - 2);
+    let _    := start_vectors w;
+    // State zero is the start.
+    let _ := set w (draft_state + state_nodes) (start_program w path);
+    let _ := state_of w 0 0;
+    let _ := search w 0;
+    let _ := settle_ends w (word w state_count) 0;
+    let _ := each_ends w 0;
+    let _ := tell_outcomes w 0;
+    tell_counts w
+  )
+
+let search : bytes -> u32 -> u32 :=
+  | w state -> match state < word w state_count with
+    | false -> 0
+    | true  -> (
+      let _ := heed w state (check_meeting w state 0 1);
+      let _ := heed w state (check_words w state 0);
+      let _ := all_steps w state 0;
+      search w (state + 1)
+    )
+
+let all_steps : bytes -> u32 -> u32 -> u32 :=
+  | w state thread -> match thread < most_threads with
+    | false -> 0
+    | true  -> (
+      let _ := heed w state (check_step w state thread);
+      let _ := step w state thread;
+      all_steps w state (thread + 1)
+    )
+
+// Take a step in each way that it can go, and count those from which an end is known.
+let step : bytes -> u32 -> u32 -> u32 :=
+  | w state thread -> (
+    let node  := word w (state_at state + state_nodes + thread);
+    let place := node_at node;
+    let a     := word w (place + node_a);
+    match word w (place + node_kind) with
+      | 0 -> 0
+      | 1 -> (
+        let answer := word_now w state a;
+        let _      := drafted w state thread (next_node w node answer);
+        arrived w state thread
+      )
+      | 2 -> (
+        let answer := word_now w state a;
+        let _      := drafted w state thread (next_node w node answer);
+        let vector := word w (state_at state + state_vector);
+        let after  := vector_with w vector (place_of w a) (word w (place + node_b));
+        let _      := set w (draft_state + state_vector) after;
+        arrived w state thread
+      )
+      | 4 -> spawned w state thread node (free_handle w state 1)
+      | 5 -> joined w state thread node a
+      | 7 -> waited w state thread node a
+      | 8 -> ended w state place
+      | 9 -> trapped w state a
+      | _ -> 0
+  )
+
+// Status 3 comes from trial.txt, which has no room for a result, a text or an output.
+let trapped : bytes -> u32 -> u32 -> u32 :=
+  | w state status -> match status with
+    | 768 -> not_completed "a result, a text or an output is too long"
+    | _   -> heed w state (broken "the program trapped")
+
+let word_now : bytes -> u32 -> u32 -> u32 :=
+  | w state at -> vector_word w (word w (state_at state + state_vector)) (place_of w at)
+
+let drafted : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | w state thread node -> (
+    let _ := copy_words w (state_at state) draft_state (most_threads + 1);
+    set w (draft_state + state_nodes + thread) node
+  )
+
+let arrived : bytes -> u32 -> u32 -> u32 :=
+  | w state thread -> (
+    let _ := set w step_count (word w step_count + 1);
+    word w (state_at (state_of w state thread) + state_ends)
+  )
+
+let free_handle : bytes -> u32 -> u32 -> u32 :=
+  | w state handle -> (
+    let _ := require_room (handle < most_threads) "workers";
+    match word w (state_at state + state_nodes + handle) with
+      | 0 -> handle
+      | _ -> free_handle w state (handle + 1)
+  )
+
+let spawned : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | w state thread node handle -> (
+    let worker := next_node w node 0;
+    let _      := drafted w state thread (next_node w node handle);
+    let _      := set w (draft_state + state_nodes + handle) worker;
+    let known  := arrived w state thread;
+    match word w refuses with
+      | 0 -> known
+      | _ -> (
+        // EAGAIN.
+        let _ := drafted w state thread (next_node w node (0 - 11));
+        known + arrived w state thread
+      )
+  )
+
+// A join waits for the worker. It gets the status and what the worker left.
+let joined : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | w state thread node handle -> (
+    let worker := match handle < most_threads with
+      | true  -> node_at (word w (state_at state + state_nodes + handle))
+      | false -> node_at 0;
+    match word w (worker + node_kind) with
+      | 6 -> (
+        let left  := word w (worker + node_more);
+        let count := word w left;
+        let draft := blob_draft w (count + 1);
+        let _     := set w draft (word w (worker + node_a));
+        let _     := copy_words w (left + 1) (draft + 1) count;
+        let _     := drafted w state thread (next_node w node (blob_of_draft w));
+        let _     := set w (draft_state + state_nodes + handle) 0;
+        arrived w state thread
+      )
+      | 0 -> heed w state (broken "a join names no worker")
+      | _ -> 0
+  )
+
+// The files are readers of the pipes that end with a worker. Without one that is ready the
+// thread waits, or gets zero if it only looks. The clock of trial.txt stands still, so the
+// search cannot follow a wait for some time.
+let waited : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | w state thread node limit -> (
+    let files := word w (node_at node + node_more);
+    let ready := ready_files w state (files + 1) (word w files) 1 0;
+    match ready with
+      | 0 when limit = 4294967295 -> 0
+      | 0 when 0 < limit          -> not_completed "a wait has a limit of time"
+      | _ -> (
+        let _ := drafted w state thread (next_node w node ready);
+        arrived w state thread
+      )
+  )
+
+let ready_files : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | w state at count bit sum -> match count with
+    | 0 -> sum
+    | _ -> (
+      let ready := match worker_ended w state (word w at) 1 with
+        | true  -> bit
+        | false -> 0;
+      ready_files w state (at + 1) (count - 1) (bit * 2) (sum + ready)
+    )
+
+let worker_ended : bytes -> u32 -> u32 -> u32 -> bool :=
+  | w state file handle -> match handle < most_threads with
+    | false -> false
+    | true  -> (
+      let place := node_at (word w (state_at state + state_nodes + handle));
+      let root  := node_at (word w (place + node_root));
+      let spawn := node_at (word w (root  + node_from));
+      match word w (place + node_kind) - asks_leave with
+        | 0 when word w (spawn + node_a) = file -> true
+        | _ -> worker_ended w state file (handle + 1)
+    )
+
+// The end of the main thread ends the program.
+let ended : bytes -> u32 -> u32 -> u32 :=
+  | w state place -> (
+    let _ := set w (state_at state + state_ends) 1;
+    let _ := outcome_from w (word w (place + node_more)) (word w (place + node_a))
+      (word w (place + node_b)) 0;
+    1
+  )
+
+let outcome_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | w text status length i -> (
+    let at := outcomes + i * 3;
+    match i < word w outcome_count with
+      | true  -> match word w at - text + (word w (at + 1) - status) with
+        | 0 -> 0
+        | _ -> outcome_from w text status length (i + 1)
+      | false -> (
+        let _ := require_room (i < most_outcomes) "outcomes";
+        let _ := set w at text;
+        let _ := set w (at + 1) status;
+        let _ := set w (at + 2) length;
+        set w outcome_count (i + 1)
+      )
+  )
+
+// From the last state to the first, until nothing changes. A step mostly leads to a later
+// state, so few rounds are enough.
+let settle_ends : bytes -> u32 -> u32 -> u32 :=
+  | w state changed -> match state with
+    | 0 -> match changed with
+      | 0 -> 0
+      | _ -> settle_ends w (word w state_count) 0
+    | _ -> (
+      let place := state_at (state - 1) + state_ends;
+      let fresh := match word w place with
+        | 1 -> 0
+        | _ -> match ends_behind w (state - 1) 0 with
+          | false -> 0
+          | true  -> set w place 1;
+      settle_ends w (state - 1) (changed + fresh)
+    )
+
+let ends_behind : bytes -> u32 -> u32 -> bool :=
+  | w state thread -> match thread < most_threads with
+    | false -> false
+    | true  -> match step w state thread with
+      | 0 -> ends_behind w state (thread + 1)
+      | _ -> true
+
+let each_ends : bytes -> u32 -> u32 :=
+  | w state -> match state < word w state_count with
+    | false -> 0
+    | true  -> match word w (state_at state + state_ends) with
+      | 0 -> heed w state (broken "no end can follow")
+      | _ -> each_ends w (state + 1)
+
+// In the order of their texts, so the order of the search does not show.
+let tell_outcomes : bytes -> u32 -> u32 :=
+  | w told -> match told < word w outcome_count with
+    | false -> 0
+    | true  -> (
+      let least := least_outcome w (told + 1) told;
+      let _     := swap_words w (outcomes + told * 3) (outcomes + least * 3) 3;
+      let at    := outcomes + told * 3;
+      let _     := print.part w (text_start w at) (text_start w at + word w (at + 2));
+      let _     := print.text "[";
+      let _     := print.decimal (word w (at + 1));
+      let _     := print.line "]";
+      tell_outcomes w (told + 1)
+    )
+
+let least_outcome : bytes -> u32 -> u32 -> u32 :=
+  | w i least -> match i < word w outcome_count with
+    | false -> least
+    | true  -> match comes_before w (outcomes + i * 3) (outcomes + least * 3) 0 with
+      | true  -> least_outcome w (i + 1) i
+      | false -> least_outcome w (i + 1) least
+
+let comes_before : bytes -> u32 -> u32 -> u32 -> bool :=
+  | w a b i -> match i < word w (a + 2) with
+    | false -> match word w (a + 2) = word w (b + 2) with
+      | true  -> word w (a + 1) < word w (b + 1)
+      | false -> true
+    | true  -> match i < word w (b + 2) with
+      | false -> false
+      | true  -> (
+        let x := get (w, text_start w a + i);
+        let y := get (w, text_start w b + i);
+        match x = y with
+          | true  -> comes_before w a b (i + 1)
+          | false -> x < y
+      )
+
+let text_start : bytes -> u32 -> u32 :=
+  | w outcome -> (word w outcome + 1) * 4
+
+let swap_words : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | w a b count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let first := word w a;
+      let _     := set w a (word w b);
+      let _     := set w b first;
+      swap_words w (a + 1) (b + 1) (count - 1)
+    )
+
+let tell_counts : bytes -> u32 :=
+  | w -> (
+    let _ := print.decimal (word w state_count);
+    let _ := print.text " states, ";
+    let _ := print.decimal (word w attempt_count);
+    let _ := print.text " attempts, ";
+    let _ := print.decimal (word w outcome_count);
+    print.line " outcomes"
+  )
+
+// The steps from the start to a state that breaks a rule.
+let heed : bytes -> u32 -> finding -> u32 :=
+  | w state found -> match found with
+    | respected   -> 0
+    | broken rule -> (
+      let _ := print.text "Broken rule: ";
+      let _ := print.line rule;
+      let _ := tell_path w state path_place;
+      let _ := print.line "Next:";
+      let _ := tell_next w state 0;
+      process_exit 1
+    )
+
+let path_place := 1024
+
+let tell_path : bytes -> u32 -> u32 -> u32 :=
+  | w state top -> match state with
+    | 0 -> tell_back w (top - 1)
+    | _ -> (
+      let _ := set w top state;
+      tell_path w (word w (state_at state + state_before)) (top + 1)
+    )
+
+let tell_back : bytes -> u32 -> u32 :=
+  | w top -> match top < path_place with
+    | true  -> 0
+    | false -> (
+      let place  := state_at (word w top);
+      let before := word w (place + state_before);
+      let _      := tell_step w before (word w (place + state_mover)) true;
+      tell_back w (top - 1)
+    )
+
+let tell_next : bytes -> u32 -> u32 -> u32 :=
+  | w state thread -> match thread < most_threads with
+    | false -> 0
+    | true  -> (
+      let _ := tell_step w state thread false;
+      tell_next w state (thread + 1)
+    )
+
+let tell_step : bytes -> u32 -> u32 -> bool -> u32 :=
+  | w state thread happened -> (
+    let place := node_at (word w (state_at state + state_nodes + thread));
+    let kind  := word w (place + node_kind);
+    let a     := word w (place + node_a);
+    match kind with
+      | 0 -> 0
+      | _ -> (
+        let _ := match thread with
+          | 0 -> print.text "  caller   "
+          | _ -> (
+            let _ := print.text    "  worker ";
+            let _ := print.decimal thread;
+            print.text " "
+          );
+        let _ := match kind with
+          | 1 -> tell_access w state a "loads" happened 0
+          | 2 -> tell_access w state a "swaps" happened (1 + word w (place + node_b))
+          | 4 -> print.text "spawns"
+          | 5 -> tell_number "joins " a
+          | 6 -> print.text "has left"
+          | 7 -> print.text "waits"
+          | 8 -> tell_number "ends with " a
+          | _ -> print.text "trapped";
+        print.line ""
+      )
+  )
+
+let tell_number : bytes -> u32 -> u32 :=
+  | what n -> (
+    let _ := print.text what;
+    print.decimal n
+  )
+
+let tell_access : bytes -> u32 -> u32 -> bytes -> bool -> u32 -> u32 :=
+  | w state at verb happened next -> (
+    let _ := print.text verb;
+    let _ := tell_spot at (spot_of at);
+    let _ := match next with
+      | 0 -> 0
+      | _ -> tell_number " to " (next - 1);
+    match happened with
+      | true  -> tell_number ", was " (word_now w state at)
+      | false -> 0
+  )
+
+let tell_spot : u32 -> spot -> u32 :=
+  | at which -> match which with
+    | mutex_gate _         -> tell_number " mutex gate "    at
+    | mutex_state _        -> tell_number " mutex state "   at
+    | mutex_length _       -> tell_number " mutex length "  at
+    | mutex_pins _         -> tell_number " mutex pins "    at
+    | mutex_payload record -> tell_number " mutex payload " at
+    | count_lock _         -> tell_number " count lock "    at
+    | count_strong _       -> tell_number " strong count "  at
+    | count_weak _         -> tell_number " weak count "    at
+    | count_pins _         -> tell_number " count pins "    at
+    | elsewhere            -> tell_number " word " at

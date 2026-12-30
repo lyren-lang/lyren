@@ -1,0 +1,337 @@
+// What each step has to respect. The shared memory holds two tables, see
+// lyren/generate/program_mutexes.lyr and lyren/generate/program_counts.lyr. A rule looks at
+// the step, at the words there and at what every thread holds. locks.lyr and counts.lyr of
+// tests/dependent/theorems prove for any number of threads what follows from the changes
+// that these rules allow.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.compiler.schedules.tables.(asks_put, asks_word)
+let env.package.compiler.schedules.tables.(most_threads, node_a, node_at, node_b)
+let env.package.compiler.schedules.tables.(
+  node_gate, node_kind, node_modes, place_count
+)
+let env.package.compiler.schedules.tables.(
+  place_of, places, state_at, state_nodes, state_vector
+)
+let env.package.compiler.schedules.tables.(vector_word, word)
+
+let mutex_start  := 7929856
+
+let mutex_width  := 176
+
+let counts_start := 8355840
+
+let count_width  := 16
+
+let shared_stop  := 8388608
+
+// A word of the shared memory. A record is named by its first word.
+let {super} spot := (
+  | mutex_gate    u32
+  | mutex_state   u32
+  | mutex_length  u32
+  | mutex_pins    u32
+  | mutex_payload u32
+  | count_lock    u32
+  | count_strong  u32
+  | count_weak    u32
+  | count_pins    u32
+  | elsewhere
+)
+
+// The gate that a thread holds behind its question at this place, given the answer.
+let {super} gate_after : bytes -> u32 -> u32 -> u32 :=
+  | w place answer -> (
+    let held := word w (place + node_gate);
+    let at   := word w (place + node_a);
+    match word w (place + node_kind) - asks_put with
+      | 0 -> match is_gate at with
+        | false -> held
+        | true  -> match word w (place + node_b) with
+          | 0 -> 0
+          | _ -> match answer with
+            | 0 -> at
+            | _ -> held
+      | _ -> held
+  )
+
+// Only these words may be used by two threads at once.
+let is_gate : u32 -> bool :=
+  | at -> match spot_of at with
+    | mutex_gate _    -> true
+    | mutex_state _   -> false
+    | mutex_length _  -> false
+    | mutex_pins _    -> false
+    | mutex_payload _ -> false
+    | count_lock _    -> true
+    | count_strong _  -> false
+    | count_weak _    -> false
+    | count_pins _    -> false
+    | elsewhere       -> false
+
+let {super} spot_of : u32 -> spot :=
+  | at -> match true with
+    | _ when at % 4 = 0 -> match true with
+      | _ when at < mutex_start  -> elsewhere
+      | _ when at < counts_start -> (
+        let field := (at - mutex_start) % mutex_width;
+        let start := at - field;
+        match field with
+          | 0  -> mutex_gate    start
+          | 4  -> mutex_state   start
+          | 8  -> mutex_length  start
+          | 12 -> mutex_pins    start
+          | _  -> mutex_payload start
+      )
+      | _ when at < shared_stop  -> (
+        let field := at % count_width;
+        let start := at - field;
+        match field with
+          | 0 -> count_lock   start
+          | 4 -> count_strong start
+          | 8 -> count_weak   start
+          | _ -> count_pins   start
+      )
+      | _                        -> elsewhere
+    | _                 -> elsewhere
+
+let {super} mode_after : bytes -> u32 -> u32 -> u32 :=
+  | w place answer -> (
+    let modes := word w (place + node_modes);
+    match word w (place + node_kind) - asks_put with
+      | 0 -> match spot_of (word w (place + node_a)) with
+        | mutex_gate _ -> modes
+        | mutex_state record -> match word w (place + node_gate) - record with
+          | 0 -> (
+            let next := match mode_of modes record with
+              | 0 -> match word w (place + node_b) with
+                | 1 -> 2
+                | _ -> 1
+              | _ -> 0;
+            modes + (next - mode_of modes record) * mode_unit record
+          )
+          | _ -> modes
+        | mutex_length _     -> modes
+        | mutex_pins _    -> modes
+        | mutex_payload _ -> modes
+        | count_lock _    -> modes
+        | count_strong _  -> modes
+        | count_weak _    -> modes
+        | count_pins _    -> modes
+        | elsewhere       -> modes
+      | _ -> modes
+  )
+
+let mode_of : u32 -> u32 -> u32 :=
+  | modes record -> modes / mode_unit record % 4
+
+// Two bits for each of the first sixteen mutexes.
+let mode_unit : u32 -> u32 :=
+  | record -> power_of_four ((record - mutex_start) / mutex_width % 16) 1
+
+let power_of_four : u32 -> u32 -> u32 :=
+  | i sum -> match i with
+    | 0 -> sum
+    | _ -> power_of_four (i - 1) (sum * 4)
+
+// What a step breaks, or nothing.
+let {super} finding := (
+  | respected
+  | broken bytes
+)
+
+// The step of a thread in a state. Thread zero is the main one.
+let {super} check_step : bytes -> u32 -> u32 -> finding :=
+  | w state thread -> (
+    let place := node_at (word w (state_at state + state_nodes + thread));
+    let kind  := word w (place + node_kind);
+    let at    := word w (place + node_a);
+    match kind - asks_word with
+      | 0 -> check_word w state thread at true 0
+      | 1 -> check_word w state thread at false (word w (place + node_b))
+      | _ -> respected
+  )
+
+let check_word : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> finding :=
+  | w state thread at reads next -> (
+    let place := node_at (word w (state_at state + state_nodes + thread));
+    let held  := word w (place + node_gate);
+    let old   := now w state at;
+    match spot_of at with
+      | elsewhere         -> broken "a step outside of both tables"
+      | mutex_gate record -> check_gate w state thread record held reads next
+      | count_lock record -> check_gate w state thread record held reads next
+      | mutex_pins _      -> must (thread = 0) "only the caller counts tasks"
+      | count_pins _      -> must (thread = 0) "only the caller counts tasks"
+      | mutex_state record   -> match held = record with
+        | true -> match reads with
+          | true  -> respected
+          | false -> check_change w state thread record old next
+        | false -> must (alone w state thread record) "the state changes behind the gate"
+      | mutex_length  record -> check_payload w state thread record reads
+      | mutex_payload record -> check_payload w state thread record reads
+      | count_strong record  -> match held = record with
+        | true -> check_count reads old next old "no strong handle comes back from zero"
+        | false -> must (alone w state thread record) "a count changes behind its lock"
+      | count_weak record    -> match held = record with
+        | true  -> check_count reads old next (now w state (at - 4) + old)
+          "a weak handle needs a living value"
+        | false -> must (alone w state thread record) "a count changes behind its lock"
+  )
+
+let now : bytes -> u32 -> u32 -> u32 :=
+  | w state at -> vector_word w (word w (state_at state + state_vector)) (place_of w at)
+
+let must : bool -> bytes -> finding :=
+  | holds rule -> match holds with
+    | true  -> respected
+    | false -> broken rule
+
+// A gate opens only from within, and nobody waits for one while holding another. A worker
+// uses only what its caller pinned.
+let check_gate : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> finding :=
+  | w state thread record held reads next -> match true with
+    | _ when now w state (record + 12) = 0 -> must (alone w state thread record)
+      "a record has no task"
+    | _ -> match reads with
+      | true  -> respected
+      | false -> match next with
+        | 0 -> match held = record with
+          | true  -> respected
+          | false -> must (alone w state thread record)
+            "a thread opens a gate that it does not hold"
+        | 1 -> must (held = 0) "a thread takes a second gate"
+        | _ -> broken "a gate holds zero or one"
+
+// The changes that locks.lyr of the theorems allows.
+let check_change : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> finding :=
+  | w state thread record old next -> (
+    let node := word w (state_at state + state_nodes + thread);
+    let mode := mode_of (word w (node_at node + node_modes)) record;
+    let (readers, writers) := holders w state record 0 0 0;
+    match mode with
+      | 0 -> match next with
+        | 1 -> match readers + writers with
+          | 0 -> must (old * (3 - old) = 0) "a writer needs a free mutex"
+          | _ -> broken "a writer comes in while another thread holds the mutex"
+        | _ -> match writers with
+          | 0 -> must (next = (readers + 1) * 4) "a reader adds its share"
+          | _ -> broken "a reader comes in while the writer holds the mutex"
+      | 1 -> must (next = (readers - 1) * 4) "a reader takes its share away"
+      | _ -> match next with
+        | 0 -> respected
+        | _ -> must (next = 3) "the writer leaves the mutex free or poisoned"
+  )
+
+let check_payload : bytes -> u32 -> u32 -> u32 -> bool -> finding :=
+  | w state thread record reads -> (
+    let node := word w (state_at state + state_nodes + thread);
+    let mode := mode_of (word w (node_at node + node_modes)) record;
+    match mode with
+      | 0 -> must (alone w state thread record) "the words belong to a holder"
+      | 1 -> must reads "a reader changes nothing"
+      | _ -> respected
+  )
+
+let check_count : bool -> u32 -> u32 -> u32 -> bytes -> finding :=
+  | reads old next living rule -> match true with
+    | _ when reads          -> respected
+    | _ when next = old + 1 -> must (0 < living) rule
+    | _ when next + 1 = old -> must (0 < old)    "a count goes below zero"
+    | _                     -> broken "a count changes by one"
+
+// The caller prepares a record before the first task has it and reads it after the last
+// one. Nobody holds anything of it then.
+let alone : bytes -> u32 -> u32 -> u32 -> bool :=
+  | w state thread record -> match thread with
+    | 0 -> (
+      let (readers, writers) := holders w state record 0 0 0;
+      readers + writers + gates w state record 0 = 0
+    )
+    | _ -> false
+
+let {super} holders : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | w state record thread readers writers -> match thread < most_threads with
+    | false -> (readers, writers)
+    | true  -> (
+      let node := word w (state_at state + state_nodes + thread);
+      let mode := match node with
+        | 0 -> 0
+        | _ -> match record < counts_start with
+          | true  -> mode_of (word w (node_at node + node_modes)) record
+          | false -> 0;
+      holders w state record (thread + 1) (readers + mode % 2) (writers + mode / 2)
+    )
+
+let gates : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | w state record thread -> match thread < most_threads with
+    | false -> 0
+    | true  -> (
+      let node := word w (state_at state + state_nodes + thread);
+      let held := match node with
+        | 0 -> 0
+        | _ -> word w (node_at node + node_gate);
+      match held = record with
+        | true  -> 1 + gates w state record (thread + 1)
+        | false -> gates w state record (thread + 1)
+    )
+
+// Two threads can make their next steps in either order, so both steps meet. Outside of the
+// gates they must not touch one word then, unless both read it.
+let {super} check_meeting : bytes -> u32 -> u32 -> u32 -> finding :=
+  | w state first second -> match second < most_threads with
+    | true  -> match meets w state first second with
+      | true  -> broken "two threads use one word at once"
+      | false -> check_meeting w state first (second + 1)
+    | false -> match first + 2 < most_threads with
+      | true  -> check_meeting w state (first + 1) (first + 2)
+      | false -> respected
+
+let meets : bytes -> u32 -> u32 -> u32 -> bool :=
+  | w state first second -> (
+    let a     := node_at (word w (state_at state + state_nodes + first));
+    let b     := node_at (word w (state_at state + state_nodes + second));
+    let kinds := (word w (a + node_kind), word w (b + node_kind));
+    match writes kinds with
+      | false -> false
+      | true  -> match word w (a + node_a) = word w (b + node_a) with
+        | false -> false
+        | true  -> match is_gate (word w (a + node_a)) with
+          | true  -> false
+          | false -> true
+  )
+
+let writes : (u32, u32) -> bool :=
+  | (a, b) -> match (a - 1) / 2 + (b - 1) / 2 with
+    | 0 -> 2 < a + b
+    | _ -> false
+
+// As long as a task has a mutex, its state word says who holds it.
+let {super} check_words : bytes -> u32 -> u32 -> finding :=
+  | w state i -> match i < word w place_count with
+    | false -> respected
+    | true  -> match spot_of (word w (places + i)) with
+      | mutex_state record -> match now w state (record + 12) with
+        | 0 -> check_words w state (i + 1)
+        | _ -> match says_holders w state record with
+          | true  -> check_words w state (i + 1)
+          | false -> broken "the state word is not what the threads hold"
+      | mutex_gate _    -> check_words w state (i + 1)
+      | mutex_length _  -> check_words w state (i + 1)
+      | mutex_pins _    -> check_words w state (i + 1)
+      | mutex_payload _ -> check_words w state (i + 1)
+      | count_lock _    -> check_words w state (i + 1)
+      | count_strong _  -> check_words w state (i + 1)
+      | count_weak _    -> check_words w state (i + 1)
+      | count_pins _    -> check_words w state (i + 1)
+      | elsewhere       -> check_words w state (i + 1)
+
+let says_holders : bytes -> u32 -> u32 -> bool :=
+  | w state record -> (
+    let (readers, writers) := holders w state record 0 0 0;
+    match now w state (record + 4) with
+      | 1    -> readers * 2 + writers = 1
+      | 3    -> readers + writers = 0
+      | word -> readers * 4 + writers = word
+  )

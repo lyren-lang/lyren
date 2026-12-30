@@ -1,0 +1,355 @@
+// The parts of a program under test that decide which schedule runs. replay.lyr puts them
+// behind the packaged runtime and the generated text, and sends the calls that another
+// thread could notice here. The rest of the program stays as it is.
+//
+// One process makes one attempt. Its first answers are given, and the call behind the last
+// of them is the question that it sends back. So the state of a thread is the list of the
+// answers that it got, and explore.lyr can go on from any state in any order. A worker
+// starts with the answers of its parent, as its memory is a copy.
+//
+// All of this lies in the shared memory, since these calls have no region at hand. Nobody
+// else is there: the program itself reaches that memory only through the two functions that
+// come here.
+let trial_base := 1048576
+
+// The words there: how many answers were used, how many there are, the next word of the
+// history, the file of the task that starts next, the lengths of both outputs, the reader
+// of each pipe, the file of each worker, both outputs and the history.
+let trial_used := 0
+
+let trial_given := 1
+
+let trial_next := 2
+
+let trial_file := 3
+
+let trial_sizes := 4
+
+let trial_worker := 6
+
+let trial_readers := 64
+
+let trial_files := 1088
+
+let trial_outputs := 2048
+
+let trial_output_room := 65536
+
+let trial_history := 135168
+
+let trial_load : u32 -> u32 :=
+  | index -> host_socket (2050, trial_base + index * 4, 0, 0, "")
+
+let trial_store : u32 -> u32 -> u32 :=
+  | index word -> host_socket (2048, trial_base + index * 4, word, 0, "")
+
+// Each attempt has a process of its own. The answers for it lie on stdin.
+let main :=
+  | (_ : u32) -> trial_serve (alloc 16384)
+
+let trial_serve : bytes -> u32 :=
+  | buffer -> match trial_filled 0 buffer 0 8 with
+    | false -> process_exit 0
+    | true  -> (
+      let words := get4 (buffer, 0);
+      let _     := trial_store trial_given (get4 (buffer, 4));
+      let _     := trial_receive buffer words trial_history;
+      let pid   := host_fork 0;
+      match pid with
+        | 0 -> (
+          let _ := trial_store trial_next trial_history;
+          let _ := program_main 0;
+          trial_exit 0
+        )
+        | _ -> (
+          // An attempt ends with a question. Another end is the answer to nothing.
+          let _ := match host_wait pid with
+            | 0      -> 0
+            | status -> trial_send 9 status 0 0;
+          trial_serve buffer
+        )
+    )
+
+let trial_filled : u32 -> bytes -> u32 -> u32 -> bool :=
+  | file buffer from stop -> match stop - from with
+    | 0 -> true
+    | _ -> (
+      let count := host_read (file, from, stop - from, buffer);
+      match count - 1 < stop - from with
+        | true  -> trial_filled file buffer (from + count) stop
+        | false -> false
+    )
+
+let trial_receive : bytes -> u32 -> u32 -> u32 :=
+  | buffer words at -> match words with
+    | 0 -> 0
+    | _ -> (
+      let part := match words < 4096 with
+        | true  -> words
+        | false -> 4096;
+      let _ := match trial_filled 0 buffer 0 (part * 4) with
+        | true  -> trial_spread buffer 0 part at
+        | false -> process_exit 3;
+      trial_receive buffer (words - part) (at + part)
+    )
+
+let trial_spread : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | buffer i stop at -> match i < stop with
+    | false -> 0
+    | true  -> (
+      let _ := trial_store (at + i) (get4 (buffer, i * 4));
+      trial_spread buffer (i + 1) stop at
+    )
+
+// The next word of the history.
+let trial_word : u32 -> u32 :=
+  | _ -> (
+    let at := trial_load trial_next;
+    let _  := trial_store trial_next (at + 1);
+    trial_load at
+  )
+
+// The answer to a question. Without one the attempt ends here.
+let trial_ask : u32 -> u32 -> u32 -> bytes -> u32 :=
+  | kind a b more -> (
+    let used := trial_load trial_used;
+    match used < trial_load trial_given with
+      | true  -> (
+        let _ := trial_store trial_used (used + 1);
+        trial_word 0
+      )
+      | false -> trial_send_all kind a b more
+  )
+
+let trial_send_all : u32 -> u32 -> u32 -> bytes -> u32 :=
+  | kind a b more -> (
+    let _ := trial_send kind a b (size more / 4);
+    let _ := trial_give more 0;
+    process_exit 0
+  )
+
+let trial_send : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | kind a b count -> (
+    let frame := alloc 16;
+    let _     := put4 (frame, 0, kind);
+    let _     := put4 (frame, 4, a);
+    let _     := put4 (frame, 8, b);
+    let _     := put4 (frame, 12, count);
+    trial_give frame 0
+  )
+
+let trial_give : bytes -> u32 -> u32 :=
+  | words from -> match size words - from with
+    | 0    -> 0
+    | rest -> (
+      let count := host_write (1, from, rest, words);
+      match count - 1 < rest with
+        | true  -> trial_give words (from + count)
+        | false -> process_exit 3
+    )
+
+let trial_look : u32 -> u32 :=
+  | at -> trial_ask 1 at 0 ""
+
+let trial_put : u32 -> u32 -> u32 :=
+  | at word -> trial_ask 2 at word ""
+
+// A waiting loop gives up after so many turns. Here it holds the number of the answers at
+// its start plus one instead, and a further turn goes back to that state. So the list stays
+// finite, and a wait that nobody ends shows as a state without an end.
+let trial_wait : u32 -> u32 :=
+  | _ -> trial_load trial_used + 1
+
+let trial_again : u32 -> u32 :=
+  | left -> trial_ask 3 (left - 1) 0 ""
+
+let trial_pipe : u32 -> (u32, u32) :=
+  | _ -> (
+    let (reader, writer) := host_pipe 0;
+    let _ := match writer < 1024 with
+      | true  -> trial_store (trial_readers + writer) reader
+      | false -> process_exit 3;
+    (reader, writer)
+  )
+
+let trial_named : bytes -> u32 :=
+  | name -> (
+    let file := host_memfd name;
+    let _    := trial_store trial_file (file + 1);
+    file
+  )
+
+// The argument is the writer of the pipe that ends with the worker, plus one.
+let trial_spawn : u32 -> u32 :=
+  | writer -> (
+    let handle := trial_ask 4 (trial_load (trial_readers + writer - 1)) 0 "";
+    let _ := match handle with
+      | 0 -> trial_store trial_worker 1
+      | _ -> (
+        let _ := match handle < 64 with
+          | true  -> trial_store (trial_files + handle) (trial_load trial_file)
+          | false -> 0;
+        trial_store trial_file 0
+      );
+    handle
+  )
+
+// The answer is the status, the words and the text of the worker.
+let trial_join : (u32, bytes) -> (u32, u32) :=
+  | (handle, words) -> (
+    let status := trial_ask 5 handle 0 "";
+    let count  := trial_word 0;
+    let _      := trial_fill words 0 count;
+    let length := trial_word 0;
+    let text   := alloc ((length + 3) / 4 * 4);
+    let _      := trial_fill text 0 ((length + 3) / 4);
+    let _ := match length with
+      | 0 -> 0
+      | _ -> (
+        let file := trial_load (trial_files + handle) - 1;
+        match host_write (file, 0, length, text) - length with
+          | 0 -> 0
+          | _ -> process_exit 3
+      );
+    (status, count * 4)
+  )
+
+let trial_fill : bytes -> u32 -> u32 -> u32 :=
+  | words i count -> match i < size words / 4 with
+    | false -> 0
+    | true  -> (
+      let word := match i < count with
+        | true  -> trial_word 0
+        | false -> 0;
+      let _ := put4 (words, i * 4, word);
+      trial_fill words (i + 1) count
+    )
+
+// How many words of a result are left without the zeros at its end.
+let trial_length : bytes -> u32 -> u32 :=
+  | words count -> match count with
+    | 0 -> 0
+    | _ -> match get4 (words, count * 4 - 4) with
+      | 0 -> trial_length words (count - 1)
+      | _ -> count
+
+let trial_finish : bytes -> u32 :=
+  | words -> trial_leave 0 words (trial_length words (size words / 4))
+
+// What a worker leaves: its status, its words and what it wrote to its file.
+let trial_leave : u32 -> bytes -> u32 -> u32 :=
+  | status words count -> (
+    let file := trial_load trial_file;
+    let text := alloc 32768;
+    let length := match file with
+      | 0 -> 0
+      | _ -> (
+        let _ := host_seek (file - 1, 0, 0);
+        host_read (file - 1, 0, 32768, text)
+      );
+    let _ := match length < 32768 with
+      | true  -> 0
+      | false -> process_exit 3;
+    let more := alloc (count * 4 + 8 + (length + 3) / 4 * 4);
+    let _ := put4 (more, 0, count);
+    let _ := trial_copy words 0 (count * 4) more 4;
+    let _ := put4 (more, count * 4 + 4, length);
+    let _ := trial_copy text 0 length more (count * 4 + 8);
+    trial_ask 6 status 0 more
+  )
+
+let trial_copy : bytes -> u32 -> u32 -> bytes -> u32 -> u32 :=
+  | source i count goal at -> match i < count with
+    | false -> 0
+    | true  -> (
+      let _ := put (goal, at + i, get (source, i));
+      trial_copy source (i + 1) count goal at
+    )
+
+// The files that are ready, one bit for each record.
+let trial_poll : (u32, bytes) -> u32 :=
+  | (left, records) -> (
+    let count := trial_records records (size records / 8);
+    let files := alloc (count * 4);
+    let _     := trial_asked records files 0 count;
+    trial_ready records (trial_ask 7 left 0 files) 0 0
+  )
+
+let trial_records : bytes -> u32 -> u32 :=
+  | records count -> match count with
+    | 0 -> 0
+    | _ -> match get4 (records, count * 8 - 8) with
+      | 4294967295 -> trial_records records (count - 1)
+      | _          -> count
+
+let trial_asked : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | records files i count -> match i < count with
+    | false -> 0
+    | true  -> (
+      let _ := put4 (files, i * 4, get4 (records, i * 8));
+      trial_asked records files (i + 1) count
+    )
+
+// A closed pipe is ready with event 16.
+let trial_ready : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | records mask i count -> match mask with
+    | 0 -> count
+    | _ -> (
+      let events := get4 (records, i * 8 + 4) % 65536;
+      let _ := put4 (records, i * 8 + 4, events + mask % 2 * 1048576);
+      trial_ready records (mask / 2) (i + 1) (count + mask % 2)
+    )
+
+// The program falls back to poll without a queue of the system, and time stands still.
+let trial_queue : (u32, u32, u32, bytes) -> u32 :=
+  | (_, _, _, _) -> 0 - 38
+
+let trial_clock : u32 -> (u32, u32) :=
+  | _ -> (0, 0)
+
+let trial_write : (u32, u32, u32, bytes) -> u32 :=
+  | (stream, at, count, m) -> match stream - 1 < 2 with
+    | false -> host_write (stream, at, count, m)
+    | true  -> (
+      let place := trial_sizes + stream - 1;
+      let start := trial_load place;
+      let _     := match start + count < trial_output_room with
+        | true  -> 0
+        | false -> process_exit 3;
+      let _ := trial_keep m at count
+        (trial_outputs + (stream - 1) * trial_output_room + start);
+      let _ := trial_store place (start + count);
+      count
+    )
+
+let trial_keep : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m at count place -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := trial_store place (get (m, at));
+      trial_keep m (at + 1) (count - 1) (place + 1)
+    )
+
+// The end of the main thread, with both outputs, or that of a worker without a result.
+let trial_exit : u32 -> u32 :=
+  | status -> match trial_load trial_worker with
+    | 0 -> trial_end status
+    | _ -> trial_leave status "" 0
+
+let trial_end : u32 -> u32 :=
+  | status -> (
+    let first  := trial_load trial_sizes;
+    let second := trial_load (trial_sizes + 1);
+    let more   := alloc ((first + second + 3) / 4 * 4);
+    let _      := trial_octets more 0 first trial_outputs;
+    let _ := trial_octets more first second (trial_outputs + trial_output_room);
+    trial_ask 8 status (first + second) more
+  )
+
+let trial_octets : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | goal at count place -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := put (goal, at, trial_load place);
+      trial_octets goal (at + 1) (count - 1) (place + 1)
+    )

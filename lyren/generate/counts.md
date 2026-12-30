@@ -198,3 +198,26 @@ exercise the same rule on a pair and check the final weak upgrade.
 the mutex poisoned for the next worker and the parent.
 [Repair across workers](../../tests/compiler/program/mutex_repair.lyr)
 checks that the next holder sees both the edits and the new poison flag.
+
+## What confirms the workers
+
+The [corpus](../../tests/compiler/program/) runs each program with real threads, which
+shows the few orders of their steps that a processor happens to take. Three more checks are
+about the others.
+
+- **Every order.** A [search](../../tests/compiler/schedules/README.md) runs the generated
+  programs, as the process linker and Coda make them, in all orders of their accesses to the
+  shared words. It compares each answer and checks each step against the rules above. The
+  same search has to find fourteen changes of the runtime with one mistake each.
+- **Any number.** The dependent checker accepts proofs that these rules are enough for any
+  number of workers. A [writer has the lock alone](../../tests/dependent/theorems/locks.lyr)
+  and no holder sees a part of another value. The
+  [strong count](../../tests/dependent/theorems/counts.lyr) is the number of handles, and
+  the value ends once, with the last of them.
+- **One order for all threads.** The search and the proofs take this for granted. The
+  [litmus test](../../tests/compiler/files/README.md) tries it with real threads.
+
+None of them says that a waiting worker gets the lock. The bound on its turns is a time in
+practice. On an x86-64 machine with four processors, a worker that kept a mutex for a loop
+of 100,000,000 rounds, about 0.4 seconds, let the other one in. With 200,000,000 rounds the
+program stopped with `Not completed: mutex stalled`, although no worker was stuck.

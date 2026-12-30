@@ -95,9 +95,10 @@ through [52577551524](https://github.com/ubugeeei-prod/lyren/actions/runs/525775
 The [large workspace](../../tests/compiler/workspace/large.lyr) now runs
 after the shared cache suite in `reuse`. The [worker comparisons](../../tests/compiler/workers/lifted.lyr)
 run first in `commands`, before any test changes the tools. A run without
-a group keeps the original order.
+a group keeps the original order. The [search of all orders of workers](../../tests/compiler/schedules/README.md)
+takes about 15 seconds. It runs first in `reuse`, the shortest group of that sample.
 
-Check for `1000-member workspace passed.` and
+Check for `1000-member workspace passed.`, `14 broken runtimes were found.` and
 `the workers of programs kept their rules with Coda` once each in those
 groups on Linux. Compare the largest of the six group times in each log.
 The times include the common preparation step, so do not add them.

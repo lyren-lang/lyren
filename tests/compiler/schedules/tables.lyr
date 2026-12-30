@@ -1,0 +1,281 @@
+// Where explore.lyr keeps what it found. One region holds all of it, and every index
+// counts words of it. Nothing is ever removed.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get4, put4)
+let env.deps.compiler.backends.native.process.(process_exit)
+let env.std.io.print
+
+// The region ends with the blobs. 192 MiB.
+let {super} region_words := 50331648
+
+let {super} new_region : () -> bytes :=
+  | () -> alloc (region_words * 4)
+
+// Counters.
+let {super} node_count    := 2
+
+let blob_top              := 3
+
+let {super} place_count   := 4
+
+let vector_count          := 5
+
+let {super} state_count   := 6
+
+let {super} outcome_count := 7
+
+let {super} step_count    := 8
+
+let {super} attempt_count := 9
+
+// The shared words that some thread touched, in the order in which they came up.
+let {super} places := 64
+
+let most_places    := 64
+
+let {super} place_of : bytes -> u32 -> u32 :=
+  | w at -> place_from w at 0
+
+let place_from : bytes -> u32 -> u32 -> u32 :=
+  | w at i -> match i < word w place_count with
+    | true  -> match word w (places + i) - at with
+      | 0 -> i
+      | _ -> place_from w at (i + 1)
+    | false -> (
+      let _ := require_room (i < most_places) "shared words";
+      let _ := set w (places + i) at;
+      let _ := set w place_count (i + 1);
+      i
+    )
+
+// A search that stops early says nothing about the program.
+let {super} require_room : bool -> bytes -> u32 :=
+  | fits what -> match fits with
+    | true  -> 0
+    | false -> (
+      let _ := print.text "Not completed: too many ";
+      stopped what
+    )
+
+let {super} not_completed : bytes -> u32 :=
+  | why -> (
+    let _ := print.text "Not completed: ";
+    stopped why
+  )
+
+let stopped : bytes -> u32 :=
+  | why -> (
+    let _ := print.line why;
+    process_exit 3
+  )
+
+// A vector holds what these words are at one moment. Equal vectors have one number, so a
+// state needs one word for the memory.
+let vectors      := 6356992
+
+let most_vectors := 131072
+
+let vector_table := 14745600
+
+let {super} start_vectors : bytes -> u32 :=
+  | w -> vector_from w 0
+
+let {super} vector_word : bytes -> u32 -> u32 -> u32 :=
+  | w vector place -> word w (vectors + vector * most_places + place)
+
+// The vector that differs from this one in one place.
+let {super} vector_with : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | w vector place value -> (
+    // The words behind the last vector are a draft.
+    let count := word w vector_count;
+    let draft := vectors + count * most_places;
+    let _     := copy_words w (vectors + vector * most_places) draft most_places;
+    let _     := set w (draft + place) value;
+    vector_from w count
+  )
+
+let vector_from : bytes -> u32 -> u32 :=
+  | w count -> (
+    let draft := vectors + count * most_places;
+    find_vector w draft (hash_words w draft most_places 7 % (2 * most_vectors))
+  )
+
+let find_vector : bytes -> u32 -> u32 -> u32 :=
+  | w draft at -> match word w (vector_table + at) with
+    | 0     -> (
+      let count := word w vector_count;
+      let _     := require_room (count + 1 < most_vectors) "contents of the memory";
+      let _     := set w (vector_table + at) (count + 1);
+      let _     := set w vector_count (count + 1);
+      count
+    )
+    | known -> (
+      let same := same_words w (vectors + (known - 1) * most_places) draft most_places;
+      match same with
+        | true  -> known - 1
+        | false -> find_vector w draft ((at + 1) % (2 * most_vectors))
+    )
+
+let {super} copy_words : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | w from to count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := set w to (word w from);
+      copy_words w (from + 1) (to + 1) (count - 1)
+    )
+
+let same_words : bytes -> u32 -> u32 -> u32 -> bool :=
+  | w a b count -> match count with
+    | 0 -> true
+    | _ -> match word w a - word w b with
+      | 0 -> same_words w (a + 1) (b + 1) (count - 1)
+      | _ -> false
+
+let hash_words : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | w at count sum -> match count with
+    | 0 -> sum
+    | _ -> hash_words w (at + 1) (count - 1) (mixed sum (word w at))
+
+// A state is a vector and the node of each thread, zero for a free handle. Behind them lie
+// the state before it, the thread that made the step and whether an end can follow.
+let {super} most_threads := 6
+
+let {super} state_vector := 0
+
+let {super} state_nodes  := 1
+
+let {super} state_before := 7
+
+let {super} state_mover  := 8
+
+let {super} state_ends   := 9
+
+let states               := 15007744
+
+let most_states          := 2097152
+
+let state_table          := 35979264
+
+// The state that a step leads to stands here first.
+let {super} draft_state := 128
+
+// The state with the words of the draft, and whether it is new.
+let {super} state_of : bytes -> u32 -> u32 -> u32 :=
+  | w before mover -> (
+    let sum := hash_words w draft_state (most_threads + 1) 11 % (2 * most_states);
+    find_state w before mover sum
+  )
+
+let find_state : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | w before mover at -> match word w (state_table + at) with
+    | 0     -> (
+      let count := word w state_count;
+      let _     := require_room (count + 1 < most_states) "states";
+      let _     := set w (state_table + at) (count + 1);
+      let _     := set w state_count (count + 1);
+      let place := state_at count;
+      let _     := copy_words w draft_state place (most_threads + 1);
+      let _     := set w (place + state_before) before;
+      let _     := set w (place + state_mover)  mover;
+      count
+    )
+    | known -> (
+      let same := same_words w (state_at (known - 1)) draft_state (most_threads + 1);
+      match same with
+        | true  -> known - 1
+        | false -> find_state w before mover ((at + 1) % (2 * most_states))
+    )
+
+let {super} state_at : u32 -> u32 :=
+  | state -> states + state * 10
+
+// A blob is a length and as many words. Equal blobs have one number, the index of the
+// length. The draft lies behind the last one.
+let blobs := 40173568
+
+let {super} blob_draft : bytes -> u32 -> u32 :=
+  | w count -> (
+    let top := blobs + word w blob_top;
+    let _   := require_room (top + count + 2 < region_words) "words of results";
+    let _   := set w top count;
+    top + 1
+  )
+
+let {super} blob_of_draft : bytes -> u32 :=
+  | w -> find_blob w blobs (blobs + word w blob_top)
+
+let find_blob : bytes -> u32 -> u32 -> u32 :=
+  | w at draft -> match same_words w at draft (word w draft + 1) with
+    | false -> find_blob w (at + word w at + 1) draft
+    | true  -> (
+      let _ := match at = draft with
+        | false -> 0
+        | true  -> set w blob_top (draft - blobs + word w draft + 1);
+      at
+    )
+
+// What a thread can ask, as trial.txt has it.
+let {super} asks_word    := 1
+
+let {super} asks_put     := 2
+
+let {super} asks_again   := 3
+
+let {super} asks_spawn   := 4
+
+let {super} asks_join    := 5
+
+let {super} asks_leave   := 6
+
+let {super} asks_poll    := 7
+
+let {super} asks_end     := 8
+
+let {super} asks_nothing := 9
+
+// The words of a node.
+let {super} node_from   := 0
+
+let {super} node_answer := 1
+
+let {super} node_depth  := 2
+
+let {super} node_kind   := 3
+
+let {super} node_a      := 4
+
+let {super} node_b      := 5
+
+// A blob with the rest of the question.
+let {super} node_more := 6
+
+// The gate that the thread holds, and two bits for each mutex: one for a reader, two for
+// the writer.
+let {super} node_gate  := 7
+
+let {super} node_modes := 8
+
+// The first node of a worker, which its caller made.
+let {super} node_root  := 9
+
+let {super} node_words := 10
+
+let nodes              := 65536
+
+let {super} most_nodes := 262144
+
+let {super} node_at : u32 -> u32 :=
+  | node -> nodes + node * 12
+
+let {super} mixed : u32 -> u32 -> u32 :=
+  | a b -> (
+    let sum := (a + b * 2654435761) * 2246822519;
+    sum + sum / 32768
+  )
+
+let {super} word : bytes -> u32 -> u32 :=
+  | w at -> get4 (w, at * 4)
+
+let {super} set : bytes -> u32 -> u32 -> u32 :=
+  | w at value -> put4 (w, at * 4, value)

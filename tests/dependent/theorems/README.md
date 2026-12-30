@@ -186,6 +186,14 @@ The checker must reject the claim on its last line.
   in which each such receiver likes its own more. The files do not show that each
   proposer gets its best receiver among all stable pairs. No counterpart in Mathlib was
   found. Isabelle has [one](https://www.isa-afp.org/entries/Gale_Shapley.html).
+- **Threads.** The files from shares.lyr to counts.lyr are about the steps of the native
+  runtime, with one step for each access to a shared word. They take for granted that a
+  step is indivisible, that all threads see the steps in one order and that a worker
+  follows the rules. The [search](../../compiler/schedules/README.md) checks the last one
+  in the generated programs, and the [litmus test](../../compiler/files/litmus.lyr) tries
+  the order with real threads. Numbers have no largest one here, where the runtime stops at
+  the largest `u32`. A run says what never happens, and not that a waiting worker gets the
+  lock at some time. The runtime has no such guarantee either.
 - **Universes.** A statement about all sets of a type lives one universe above them. Take
   a family with an index where that is enough, or excluded middle as in small.lyr.
 - **Categories.** In categories.lyr the arrows between two objects are a set, which

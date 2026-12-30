@@ -1,0 +1,243 @@
+// Programs with workers in every order of their steps, see README.md. The arguments are the
+// folder of the packaged tools and one for the programs that this suite builds. A third one
+// names a program of yours, and then the suite searches only that one.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, size)
+
+let main : u32 -> u32 :=
+  | _ -> (
+    let _       := initialize_driver 0;
+    let tools   := arg 1;
+    let work    := arg 2;
+    let wide    := "let env.memory := 15\n\nlet host_memory := 256\n\n";
+    let _       := build_own tools work "explore" wide;
+    let _       := build_own tools work "hooks"   "let env.memory := 4\n\n";
+    let place   := tried (tools, work, unmarked tools "next_runtime");
+    let workers := unmarked tools "next_workers";
+    match argc 0 with
+      | 3 -> search_all place workers
+      | _ -> (
+        let bound := hooked place workers (arg 3);
+        let _     := save_subject place bound;
+        out (searched work "")
+      )
+  )
+
+// The tools, the folder for the programs of this suite and the runtime in plain text.
+let tried := new (u32, u32, u32)
+
+let build_own : u32 -> u32 -> bytes -> bytes -> u32 :=
+  | tools work name header -> (
+    let own    := append (literal "tests/compiler/schedules/") (literal name);
+    let source := unit_text_with tools (append own (literal ".lyr"));
+    let bound  := append (literal header) source |> bind_unit tools name;
+    save_process work name (run_filter (under tools "link") bound)
+  )
+
+// The tools pack a library with marks in front of its declarations.
+let unmarked : u32 -> bytes -> u32 :=
+  | tools name -> (
+    let packed := file (under tools name);
+    run_filter (literal "/usr/bin/env\tLC_ALL=C\tsed\t/^\\x01/d") packed
+  )
+
+let search_all : tried -> u32 -> u32 :=
+  | place workers -> (
+    let _ := search_each place workers [
+      "busy", "pairs", "poisoned", "crowd", "owners", "closed",
+    ];
+    let _ := search_each place workers [
+      "mutex_tasks", "mutex_busy", "mutex_poison", "mutex_repair", "rw_tasks",
+      "rw_repair", "shared_mutex", "shared_counts", "count_cleanup", "count_drop",
+      "count_logs", "count_cancel", "count_submitted",
+    ];
+    let count := object_each place workers (mistakes ()) 0;
+    out (append (digits count) (literal " broken runtimes were found.\n"))
+  )
+
+// The program has to print what its .out says in each order, and so does the one that Coda
+// makes of it. One more search lets the system refuse any of the threads. Then the program
+// runs as it is, and what its real threads print has to be one of these answers.
+let search_each : tried -> u32 -> [bytes] -> u32 :=
+  | place workers names -> match names with
+    | [] -> 0
+    | [name, ..rest] -> (
+      let tried (tools, work, _) := place;
+      let path  := program_named name;
+      let want  := file (append path (literal ".out"));
+      let _     := raced place workers path want;
+      let bound := hooked place workers (append path (literal ".lyr"));
+      let _     := save_subject place bound;
+      let plain := agreed name want (searched work "");
+      let _     := agreed name want (searched work "\trefuse");
+      let _     := match has_lowerer tools with
+        | false -> 0
+        | true  -> (
+          let _    := save_process work "subject" (through_coda tools bound);
+          let coda := agreed name want (searched work "");
+          ensure (same plain coda) "The program of Coda has other states.\n"
+        );
+      let _ := out (cat (literal name) (literal ": ") plain);
+      search_each place workers rest
+    )
+
+// A program of this folder, or one of the programs of a user.
+let program_named : bytes -> u32 :=
+  | name -> (
+    let own := append (literal "tests/compiler/schedules/") (literal name);
+    match file_exists (append own (literal ".lyr")) with
+      | true  -> own
+      | false -> append (literal "tests/compiler/program/") (literal name)
+  )
+
+// The bound program with the calls of trial.txt.
+let hooked : tried -> u32 -> u32 -> u32 :=
+  | (tried (tools, work, runtime)) workers path -> (
+    let text := generated tools (file path);
+    let unit := run_filter (under work "hooks") (cat runtime workers text);
+    file (literal "tests/compiler/schedules/trial.txt")
+      |> append unit
+      |> bind_unit tools "subject"
+  )
+
+let generated : u32 -> u32 -> u32 :=
+  | tools source -> (
+    let image := run_filter (under tools "lsp_parse") (append (literal "I") source);
+    let known := run_filter (under tools "lsp_check") (append (literal "C") image);
+    let table := run_filter (under tools "next_collect") image;
+    let input := cat (literal "E") known image;
+    let whole := append table (run_filter (under tools "lsp_settle") input);
+    cat (literal "P\x18") image whole |> run_filter (under tools "next_generate")
+  )
+
+// The same program without the calls of trial.txt.
+let raced : tried -> u32 -> u32 -> u32 -> u32 :=
+  | (tried (tools, work, runtime)) workers path want -> (
+    let text  := generated tools (file (append path (literal ".lyr")));
+    let bound := bind_unit tools "raced" (cat runtime workers text);
+    let _     := save_process work "raced" (run_filter (under tools "link") bound);
+    run_often (under work "raced") want 40
+  )
+
+let run_often : u32 -> u32 -> u32 -> u32 :=
+  | command want left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let status := capture_in command 0 0;
+      let ending := cat (literal "[") (digits status) (literal "]\n");
+      let found  := cat (stream 1) (stream 2) ending;
+      let _      := match one_of (buffer want) (buffer found) 0 with
+        | true  -> 0
+        | false -> (
+          let _ := log found;
+          fail "Real threads have an answer that the search does not know.\n"
+        );
+      run_often command want (left - 1)
+    )
+
+// Whether some answer of the .out starts at a line from i on and is this one.
+let one_of : bytes -> bytes -> u32 -> bool :=
+  | want found i -> match part_after want found i with
+    | 0  -> true
+    | at -> match get (want, at) with
+      | 0 -> false
+      | _ -> match get (want, at - 1) with
+        | 10 -> true
+        | _  -> one_of want found (at + 1)
+
+let save_subject : tried -> u32 -> u32 :=
+  | (tried (tools, work, _)) bound ->
+    save_process work "subject" (run_filter (under tools "link") bound)
+
+let searched : u32 -> bytes -> u32 :=
+  | work options -> must_run (search_command work options) 0 0
+
+let search_command : u32 -> bytes -> u32 :=
+  | work options -> (
+    let both := cat (under work "explore") (literal "\t") (under work "subject");
+    append both (literal options)
+  )
+
+// What stands in front of the last line has to be the .out. The answer is that line.
+let agreed : bytes -> u32 -> u32 -> u32 :=
+  | name want found -> (
+    let stop := length found;
+    let at   := last_line (buffer found) (stop - 1);
+    match same want (slice found 0 at) with
+      | true  -> slice found at stop
+      | false -> (
+        let _ := log (append (literal name) (literal ".out does not say:\n"));
+        let _ := log found;
+        fail "A program has another outcome in some order.\n"
+      )
+  )
+
+let last_line : bytes -> u32 -> u32 :=
+  | b i -> match i with
+    | 0 -> 0
+    | _ -> match get (b, i - 1) with
+      | 10 -> i
+      | _  -> last_line b (i - 1)
+
+// The search has to object to each broken runtime.
+let object_each : tried -> u32 -> [mistake] -> u32 -> u32 :=
+  | place workers rows count -> match rows with
+    | [] -> count
+    | [mistake (what, name, old, other, finding), ..rest] -> (
+      let tried (_, work, _) := place;
+      let path  := program_named name;
+      let other := changed workers old other;
+      let bound := hooked place other (append path (literal ".lyr"));
+      let _     := save_subject place bound;
+      let code  := capture_in (search_command work "") 0 0;
+      let found := stream 1;
+      let noted := match size finding with
+        | 0 -> match code with
+          | 0 -> (
+            let at := last_line (buffer found) (length found - 1);
+            match same (slice found 0 at) (file (append path (literal ".out"))) with
+              | true  -> false
+              | false -> true
+          )
+          | _ -> false
+        | n -> is (slice found 0 (chunk (n, length found))) finding;
+      match noted with
+        | true  -> object_each place workers rest (count + 1)
+        | false -> (
+          let _ := log (cat (literal what) (literal " in ") (literal name));
+          let _ := log (append (literal ":\n") found);
+          fail "The search misses a mistake.\n"
+        )
+    )
+
+let changed : u32 -> [bytes] -> [bytes] -> u32 :=
+  | text old other -> (
+    let b    := buffer text;
+    let part := buffer (lines old);
+    let at   := part_after b part 0;
+    let stop := length text;
+    let _    := ensure (at < stop) "The runtime lacks the text of a mistake.\n";
+    let next := part_after b part (at + 1);
+    let _    := ensure (next = stop) "A mistake fits in two places.\n";
+    let rest := slice text (at + length (lines old)) stop;
+    cat (slice text 0 at) (lines other) rest
+  )
+
+let lines : [bytes] -> u32 :=
+  | rows -> match rows with
+    | []              -> literal ""
+    | [first, ..rest] -> append_lines (literal first) rest
+
+let append_lines : u32 -> [bytes] -> u32 :=
+  | text rows -> match rows with
+    | []            -> text
+    | [row, ..rest] -> append_lines (cat text (literal "\n") (literal row)) rest
+
+// Where a part stands from i on, or the end.
+let part_after : bytes -> bytes -> u32 -> u32 :=
+  | b part i -> match get (b, i) with
+    | 0 -> i
+    | _ -> match stands_at b part i 0 with
+      | true  -> i
+      | false -> part_after b part (i + 1)
