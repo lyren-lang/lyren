@@ -13,9 +13,16 @@ the input, malformed digits and a count that would wrap onto a real
 boundary. The next file can neither extend the header path nor supply
 a header under a longer name. A false opaque proof still fails at its body.
 
-For `locks` the 65,375-byte unit also checks on its own with request D.
-Its false claim brings the total to 65,674 bytes, so only the prefixed
-request reaches the last line in that case.
+The `all locks` row in `lock_cases` sends the entire
+[`locks` unit](../../dependent/theorems/locks.lyr) to request D. Its 65,535-byte
+limit includes the shared modules, their closing `env.module` headers and the
+line breaks that join them. If this row reports `E39@65535` after a change to a
+dependency, check the size of the unit that `requested_pair` returns.
+
+Appending the [false claim](../../dependent/theorems/reject/locks.lyr) takes the
+unit over the limit. Request K marks the prefix through `lock_steps` as already
+checked. The checker then reaches `writer_excludes` and reports `E38` on the
+last line.
 
 The [audit and export](../../../lyren/compiler/dependent/modules.md#audit-request)
 requests check a fresh unit through an axiom near the end of a 131,071-byte
