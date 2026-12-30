@@ -27,19 +27,17 @@ let outline_input : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
       | 81 -> false
       | _  -> asks_types server label request query image;
     match true with
+      | _ when kind = 67 -> (28, completion_list server label query slot image)
       | _ when kind = 89 -> (23, rename_input server label query image)
       | _ when types     ->
         (24, typed_input server label request query uri snapshot slot image)
       | _ when kind = 69 ->
         (24, typed_input server label request query uri snapshot slot 0)
       | _ -> (
-        let fd       := io_result (host_memfd label);
-        let _        := send_byte fd request;
-        let _        := packet fd query;
-        let selected := match request with
-          | 67 -> completion_tree server label query image
-          | _  -> image;
-        let _ := emit_data fd selected;
+        let fd := io_result (host_memfd label);
+        let _  := send_byte fd request;
+        let _  := packet fd query;
+        let _  := emit_data fd image;
         (query_mode request, fd)
       )
   )
@@ -224,6 +222,88 @@ let repair_count : u32 -> u32 :=
       let _ := read_all (data_fd 0) b 12 4;
       load_word b 12
     )
+
+// C reads the encoded ID, byte cursor and step limit separated by tabs.
+// Only the last two fields and this snapshot affect the completion list.
+// Preserve the exact key bytes and always supply the current request ID.
+let completion_list : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | server label query slot image -> (
+    let n   := length query;
+    let k   := chunk (n, 32);
+    let at  := window_at (query + 4 + n - k) 16 k;
+    let cut := n - k + before_cursor (scratch 0) at 0 k;
+    match cut with
+      | _ when cut = n -> ask_names server label query image
+      | _ -> (
+        let id       := slice query 0 cut;
+        let head     := cat (token_piece rpc_id) id (token_piece rpc_result);
+        let key      := slice query (cut + 1) n;
+        let b        := scratch 0;
+        let previous := load_word b (slot + 52);
+        match same previous key with
+          | true  -> append head (load_word b (slot + 56))
+          | false -> (
+            let reply := ask_names server label query image;
+            let _     := remember_list b slot key head reply;
+            reply
+          )
+      )
+  )
+
+// Two decimal u32 fields with their tabs take at most 22 bytes.
+// Any tab inside the encoded ID is escaped by the router.
+let before_cursor : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at i k -> match i with
+    | _ when i = k               -> k
+    | _ when get (b, at + i) = 9 -> i
+    | _                          -> before_cursor b at (i + 1) k
+
+let ask_names : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | server label query image -> (
+    let selected := completion_tree server label query image;
+    let fd       := io_result (host_memfd label);
+    let _        := send_byte fd 67;
+    let _        := packet fd query;
+    let _        := emit_data fd selected;
+    required (invoke_next server label next_names_tool fd)
+  )
+
+// Only an object after the exact query_reply prefix is a completion
+// list. A failed proposal or parse can produce null. Retry it next time.
+let remember_list : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b slot key head reply -> (
+    let cut := length head;
+    let n   := length reply;
+    match true with
+      | _ when n < cut + 1      -> 0
+      | _ when tree_of slot = 0 -> 0
+      | _ when equal_data (head + 4) (reply + 4) cut -> (
+        let body := slice reply cut n;
+        match first_byte body with
+          | 123 -> replace_list b slot key body
+          | _   -> 0
+      )
+      | _                                            -> 0
+  )
+
+// Release both previous handles before charging the new pair. Undo
+// and compaction move the key and its ID-free result together.
+let replace_list : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b slot key body -> (
+    let old  := record_size (load_word b (slot + 52));
+    let cost := old + record_size (load_word b (slot + 56));
+    let _    := store_word b 8 (load_word b 8 - cost);
+    let _    := store_word b trees_word (load_word b trees_word - cost);
+    match charge_cache b (record_size key + record_size body) with
+      | true  -> (
+        let _ := store_word b (slot + 52) key;
+        store_word b (slot + 56) body
+      )
+      | false -> (
+        let _ := store_word b (slot + 52) 0;
+        store_word b (slot + 56) 0
+      )
+  )
 
 // Try only the closes at the name being completed. The proposal goes to
 // the parser before C, which still requires a complete tree. Keep neither
