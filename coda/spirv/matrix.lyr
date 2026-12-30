@@ -10,8 +10,8 @@ let env.package.spirv.integers.(
 )
 
 let env.package.spirv.workgroup.(
-  row, lane, left_tile, right_tile, share, shared, synchronize, padded,
-  write_if, read_at, store_at, begin, begin_with, finish, finish_with,
+  row, lane, left_tile, right_tile, share, shared, synchronize, padded, write_if,
+  read_at, store_at, guard, merge, begin, begin_with, begin_at, finish, finish_with,
   multiply, plus, real, words, floats, pack,
 )
 
@@ -80,9 +80,7 @@ let stripe : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       add b acc (product b start x n valid r)
     )
     | _ -> (
-      let a   := read_at b 0 (add b start r);
-      let d   := read_at b 1 (add b (multiply b r n) x);
-      let sum := add b acc (multiply b a d);
+      let sum := add b acc (direct b start x n r);
       match remaining with
         | 64 -> sum
         | _  -> stripe b start x n (add b r (lit b 64)) sum (remaining - 64)
@@ -100,15 +98,53 @@ let strip : bytes -> u32 -> u32 :=
       | 2 -> (index, row b, less b index m)
       | _ -> rectangle b layout m n;
     let start := multiply b i k;
-    let value := match plan.b_dim b with
-      | depth when depth < 5 -> unroll b start j n valid 0 depth zero
-      | _ -> (
-        let h    := begin b k;
-        let term := product b start j n valid (h + 1);
-        let _    := finish b h (lit b 1) (add b (h + 2) term);
-        h + 2
-      );
-    write_if b 2 (add b (multiply b i n) j) valid value
+    match plan.b_dim b with
+      | depth when 63 < depth -> (
+        let label := guard b valid;
+        let value := long_strip b start j n depth label;
+        let _     := store_at b 2 (add b (multiply b i n) j) value;
+        merge b label
+      )
+      | depth -> (
+        let value := match depth < 5 with
+          | true  -> unroll b start j n valid 0 depth zero
+          | false -> (
+            let h    := begin b k;
+            let term := product b start j n valid (h + 1);
+            let _    := finish b h (lit b 1) (add b (h + 2) term);
+            h + 2
+          );
+        write_if b 2 (add b (multiply b i n) j) valid value
+      )
+  )
+
+// A strip has no barriers. Enter the loop only for a live output,
+// using the selection's true block as the first predecessor of both phis.
+let long_strip : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b start j n depth label -> (
+    let tail := depth % 4;
+    let end  := lit b (depth - tail);
+    let h    := begin_at b end uint zero zero label;
+    let sum  := batch b start j n (h + 1) (h + 2) 4;
+    let _    := finish b h (lit b 4) sum;
+    batch b start j n end (h + 2) tail
+  )
+
+let batch : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b start j n r sum left -> match left with
+    | 0 -> sum
+    | _ -> (
+      let next := add b sum (direct b start j n r);
+      match left with
+        | 1 -> next
+        | _ -> batch b start j n (add b r (lit b 1)) next (left - 1)
+    )
+
+let direct : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b start j n r -> (
+    let a := read_at b 0 (add b start r);
+    let d := read_at b 1 (add b (multiply b r n) j);
+    multiply b a d
   )
 
 // Split a local id into row and column. The two edge predicates

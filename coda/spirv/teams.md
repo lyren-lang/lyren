@@ -371,8 +371,11 @@ workgroup counts after rounding up each dimension. Switch to a strip
 along the longer axis only if it halves the number of groups or better.
 Keep the square tile for k above 256, and for strided reads across
 several output columns when k exceeds 8. Strips accumulate one output
-per lane with no shared storage or barriers. Expand up to four terms
-inline. Otherwise use a loop over k.
+per lane without barriers. Inline up to four terms and loop over longer
+products. From k = 64, guard the entire strip lane before either load.
+Accumulate four terms per iteration, then emit the last zero to three
+terms directly. At 1 × 256 × 4,096, 32 alternating pairs including copies
+took 486 → 436.5 µs on M2 Max and 771 → 656.5 µs on SwiftShader.
 
 For a short axis of two to four outputs and k up to eight, also
 compare a [rectangular tile](../graph/tiles.lyr) of 64 lanes. Split the
