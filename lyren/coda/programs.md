@@ -213,15 +213,17 @@ Unknown-code function inputs carry `(tag, captures)` across reachable closures. 
 
 For a declared function, [preparation](local_functions.lyr) turns
 `(add x) y` into `add x y` before planning frames when the prefix holds
-integers and the remaining arguments exactly fill the call. If another
-partial application follows, it can join the prefix when all additional
-captures are integers too. So `(((digits 1) 2) 3) 4` makes the same direct
-call as `digits 1 2 3 4`. A prefix stored before its last call can still
-need an environment. The same joining rule applies to `let f := add x; f y` when the call is the only remaining
-step and its arguments do not use `f`. In both cases the arguments run
-once in order without a wrapper or an environment.
+plain scalars and the remaining arguments exactly fill the call. These
+scalars include fixed integers, booleans and ordinary 16-, 32- and 64-bit
+floats. If another partial application follows, it can join the prefix
+when all additional captures are also plain scalars. So
+`(((digits 1) 2) 3) 4` makes the same direct call as `digits 1 2 3 4`.
+A prefix stored before its last call can still need an environment.
+The same joining rule applies to `let f := add x; f y` when the call is
+the only remaining step and its arguments do not use `f`. In both cases
+the arguments run once in order without a wrapper or an environment.
 
-A prefix holding integers can also serve several calls. For
+A prefix holding plain scalars can also serve several calls. For
 `let f := add x` followed by `f (f y)`, the binding holds the value of
 `x` once. Both calls pass that scalar directly. With more inputs, as in
 `let f := digits x y`, the original binding holds the first and new
@@ -230,7 +232,7 @@ binding, so an effect in `y` runs once even for `f (f z)`. Preparation
 checks that the new nodes fit and walks at most 128 tree nodes in the
 remaining steps before rewriting any of them. Every use must
 head a plain call. If it takes fewer inputs than remain, each newly
-held input must also be an integer. For example, `let f := digits 1`
+held input must also be a plain scalar. For example, `let f := digits 1`
 followed by `let g := f 2` stores 1 once and builds `g` from the declared
 function with both integers. An adjacent alias such as `let g := f` can
 share the same bindings. Check the uses of both names by binder before
