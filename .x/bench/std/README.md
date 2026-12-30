@@ -555,3 +555,47 @@ All 25 pairs favored the change on the full key list. Replacing each path
 with `a` made the `.lyr` filter take 1.1% longer. The suffix executable
 kept its size of 33,896 bytes and median peak footprint grew by 16 KiB.
 The key decoder stayed at 33,896 bytes with median peak 1,130,808 bytes.
+
+## Counting single-byte matches in source files
+
+The [goal feedback tool](../../../tests/experiments/goals/feedback.lyr)
+counts newlines to locate a goal. Compare the Full library at 9786f69def
+with the [packed count](../../../lyren/std/next/text.lyr) on Apple M2 Max.
+Build both with the same packed compiler and `lyr build --dialect full`.
+The original calls the byte search once per match. The new code seeks
+twice before counting blocks. A missing or unique delimiter therefore
+still benefits from the NEON search (`cmeq.16b`). The 32-byte loop uses
+four `ldr x` loads, exact byte masks, shifted adds, a multiply and a shift
+by 56. This loop uses portable integer operations.
+
+Read stdin with `gather_input` and check UTF-8 once. Sum 2,048 calls
+to `text.count "\n"` on the same input. Verify every sum independently
+by counting bytes equal to 10 and multiplying by 2,048. Include process
+startup and output. After two warmup pairs alternate order for 25 pairs.
+Report median elapsed milliseconds and median paired changes, with cycles
+from `/usr/bin/time -l`. The first two files are in `tests/experiments/goals`
+and the others in `lyren/std/next`.
+
+| Input | Before | After | Time | Cycles |
+| --- | ---: | ---: | ---: | ---: |
+| feedback.lyr | 14.74 | 8.22 | −44.5% | −59.3% |
+| report.lyr | 16.97 | 8.92 | −47.3% | −61.3% |
+| encoding/json.lyr | 23.36 | 10.73 | −54.3% | −64.4% |
+| net/url.lyr | 23.29 | 10.88 | −53.3% | −63.6% |
+| 16 KiB without LF | 7.84 | 7.83 | −0.8% | +0.8% |
+| 16 KiB with LF every 256 bytes | 8.52 | 9.11 | +7.0% | +11.0% |
+| 16 KiB with LF every 8 bytes | 17.30 | 9.29 | −47.5% | −60.5% |
+| 16 KiB of LF | 98.85 | 9.80 | −90.1% | −93.8% |
+
+For the controls fill all other bytes with `x`. Both executables were
+33,896 bytes with the same median peak footprint. The search alone can
+still be faster on sparse repeated matches.
+
+For a shorter workload, take the prefixes of `feedback.lyr` of lengths
+0 through 719. Terminate each with NUL. Use `text.split_ascii 0` for
+100 rounds, counting LF in every field. Check the number of fields and
+the sum of the counts. The prefix run fell from 18.50 to 12.69 ms
+(−31.5% paired). With 44,444 copies of seven `x` bytes and one LF,
+each followed by NUL, the run took 4.9% longer. With 779 copies of
+one LF followed by 511 `x` bytes and NUL, time changed by −0.1%.
+The median peak footprint for this driver fell by 16 KiB.

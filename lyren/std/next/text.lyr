@@ -108,13 +108,40 @@ let {pub} count : str -> str -> u32 :=
     | 0 -> 0
     | 1 -> (
       match str.get 0 part with
-        | some b -> count_byte (str.len text) 0 b (str.bytes text)
+        | some b -> count_first b (str.bytes text)
         | none   -> 0
     )
     | _ ->
       count_from (str.len text) 0 (
         search.prepare false (str.bytes part)
       ) (str.bytes text)
+
+// Seek the first two matches so an absent or unique delimiter needs
+// no reduction. A full block after those hits needs at least 34 bytes.
+let count_first : u8 -> bytes -> u32 :=
+  | b data when slice.len data < 34 -> count_byte (slice.len data) 0 b data
+  | b data -> match seek_byte b 0 data with
+    | some at when at < slice.len data -> (
+      match seek_byte b (at + 1) data with
+        | some next when next < slice.len data ->
+          count_words (slice.len data - next - 1) 2 b data[next + 1..slice.len data]
+        | _                                    -> 1
+    )
+    | _                                -> 0
+
+// Move each match to bit zero of its byte before adding the four
+// masks. No lane exceeds four and the sum fits in the highest byte
+// of the product. Count the tail once without overlapping any word.
+let count_words : u32 -> u32 -> u8 -> bytes -> u32 :=
+  | left total b data when 31 < left ∧ 31 < slice.len data -> (
+    let w0   := matches_in b data[0..8]   >> 7;
+    let w1   := matches_in b data[8..16]  >> 7;
+    let w2   := matches_in b data[16..24] >> 7;
+    let w3   := matches_in b data[24..32] >> 7;
+    let hits := u32 (((w0 + w1 + w2 + w3) * 0x0101010101010101) >> 56);
+    count_words (left - 32) (total + hits) b data[32..slice.len data]
+  )
+  | _ total b data -> total + count_byte (slice.len data) 0 b data
 
 // A single byte is a complete match. Keep this common case in the
 // first-byte loop without passing a search plan around each hit.
