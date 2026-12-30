@@ -188,13 +188,16 @@ let complete : bytes -> bool :=
     | 68 -> plan.a b % 8 + plan.b_dim b % 8 + plan.c b % 8 = 0
     | _  -> false
 
-// Require at least four steps. For larger grids shared input reuse
-// can outweigh the two barriers per step.
+// A large shallow float product can emit just the last pair of dots.
+// For deeper products keep shared input reuse on large output grids.
 let {pub} direct_tile : bytes -> bool :=
   | b -> match request.mode b with
-    | 68 -> match plan.b_dim b < 32 with
-      | true  -> false
-      | false -> plan.product (plan.a b) (plan.c b) < 16385
+    | 68 -> match plan.b_dim b with
+      | k when k < 5  -> match plan.fast b with
+        | true  -> 262143 < plan.product (plan.a b) (plan.c b)
+        | false -> false
+      | k when k < 32 -> false
+      | _             -> plan.product (plan.a b) (plan.c b) < 16385
     | _  -> false
 
 let square : bytes -> u32 :=
@@ -256,29 +259,41 @@ let direct_square : bytes -> u32 :=
         guard b (both b (less b y m) (less b x n))
       );
     let start := multiply b y k;
-    let tail  := plan.b_dim b % 8;
-    let end   := lit b (plan.b_dim b - tail);
-    let h     := match active with
-      | 0 -> begin b end
-      | _ -> begin_at b end uint zero zero active;
-    let lo    := direct_dot b start x n (h + 1) 4;
-    let hi    := direct_dot b start x n (add b (h + 1) (lit b 4)) 4;
-    let sum   := plus b (h + 2) (plus b lo hi);
-    let _     := finish b h (lit b 8) sum;
-    let value := match tail with
-      | 0 -> h + 2
-      | _ -> (
-        let first := direct_dot b start x n end tail;
-        let rest  := match 4 < tail with
-          | true  -> tail - 4
-          | false -> 0;
-        let last := direct_dot b start x n (add b end (lit b 4)) rest;
-        plus b (h + 2) (plus b first last)
-      );
+    let value := match plan.b_dim b < 5 with
+      | true  -> finish_square b start x n zero (plan.b_dim b) zero
+      | false -> direct_loop b start x n active;
     let _ := store_at b 2 (add b (multiply b y n) x) value;
     match active with
       | 0 -> 0
       | _ -> merge b active
+  )
+
+let direct_loop : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b start x n active -> (
+    let tail := plan.b_dim b % 8;
+    let end  := lit b (plan.b_dim b - tail);
+    let h    := match active with
+      | 0 -> begin b end
+      | _ -> begin_at b end uint zero zero active;
+    let lo  := direct_dot b start x n (h + 1) 4;
+    let hi  := direct_dot b start x n (add b (h + 1) (lit b 4)) 4;
+    let sum := plus b (h + 2) (plus b lo hi);
+    let _   := finish b h (lit b 8) sum;
+    match tail with
+      | 0 -> h + 2
+      | _ -> finish_square b start x n end tail (h + 2)
+  )
+
+// Pad both vectors even when the entire second dot is zero. Keep the
+// addition to the initial positive zero on the single-step path.
+let finish_square : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b start x n end tail sum -> (
+    let first := direct_dot b start x n end tail;
+    let rest  := match 4 < tail with
+      | true  -> tail - 4
+      | false -> 0;
+    let last := direct_dot b start x n (add b end (lit b 4)) rest;
+    plus b sum (plus b first last)
   )
 
 let direct_dot : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=

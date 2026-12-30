@@ -227,6 +227,27 @@ pairs. Reversing the replay arguments gave 1,006.5 to 675 µs and
 runs. At 63 × 2,048 × 63 the integer median fell from 939 to 633 µs
 but rose from 1,047 to 1,184.5 µs in the reverse run.
 
+### Shallow native float products
+
+For a `DF` dispatch with one to four terms and at least 262,144 outputs,
+each active lane reads its own operands and emits one step without a
+loop, shared arrays or barriers. The second vector pair contains only
+positive zeros. Keep both dot products and the addition to the initial
+zero. The 8 × 8 grid and edge guard still give each output one writer.
+
+Use the [native float replay](#replay-native-float-products) with
+`--f32 --dispatch` against `927eab1747`. Try 511 × 4 × 513 for one
+output below the threshold and 512 × 5 × 512 for one extra term.
+Both keep the shared shader.
+
+Over 32 alternating pairs after six warmups, including transfers and
+completion, 1,024 × 4 × 1,024 went from 800 to 783.5 µs on M2 Max via
+MoltenVK and from 49,193.5 to 4,078.5 µs on SwiftShader. Reversing the
+shape and argument order gave 812.5 to 778 µs and 49,555 to 4,358.5 µs.
+M2 Max results varied on narrower products. At 8 × 1 × 32,768 the
+median fell from 274.5 to 271.5 µs but rose from 422.5 to 534 µs in
+reverse. In a pilot with 128 × 4 × 128 it rose from 198 to 202.5 µs.
+
 ### Complete shared tiles
 
 Compare `e303d8e67b` with `2d4c85f5c2` to isolate load and store guards.
