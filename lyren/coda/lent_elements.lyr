@@ -1,0 +1,86 @@
+// A pattern over a part that owns something and lies in memory which others keep, as in
+// `let (a := q, b := box m) := xs[0]` or `match d.p with`, where d is a loan. The part stays
+// where it is, and the checker lets no owner out of it. So the names get copies, with
+// memory of their own for each array, and nothing of the pattern ends here.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The arms of a match over an element get their names from a copy, too.
+let lent_match : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e f subject -> match lent_element b e f subject with
+    | true  -> store_word f dr_m_owns_off 0
+    | false -> 0
+
+let lent_element : bytes -> bytes -> bytes -> u32 -> bool :=
+  | b e f value -> (
+    let node := unwrapped b value;
+    match dr_takes_part b e f node (node_start b node) with
+      | false -> false
+      | true  -> lent_root b e f node
+  )
+
+// Whether a part is one of an element or of a loan.
+let lent_root : bytes -> bytes -> bytes -> u32 -> bool :=
+  | b e f node -> match node_kind b node with
+    | 26 -> lent_root b e f (unwrapped b (first_child b node))
+    | 30 -> true
+    | 7  -> type_kind e (resolve e (coda_node_type b e node)) - type_ref < 2
+    | 1  -> match marked_meaning e node with
+      | means_local binder -> match fr_get_bflag f binder with
+        | 3 -> true
+        | 2 -> type_kind e (resolve e (coda_node_type b e node)) - type_ref < 2
+        | _ -> false
+      | means_declared _   -> false
+      | means_prelude -> false
+      | means_nothing -> false
+    | _  -> false
+
+let lower_lent_element :
+  bytes -> bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
+  | b e f value copy at -> match copy with
+    | false -> (unsupported e missing_memory at, 0)
+    | true  -> (
+      let prev := load_word f fr_lent_copy_off;
+      let _    := store_word f fr_lent_copy_off 1;
+      let res  := lower_copied_value b e f (unwrapped b value) false at;
+      let _    := store_word f fr_lent_copy_off prev;
+      res
+    )
+
+let lent_arms_copy : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e f arm at -> match arm with
+    | 0 -> true
+    | _ -> match lent_names_copy b e f (first_child b (first_child b arm)) false at with
+      | false -> false
+      | true  -> lent_arms_copy b e f (next_sibling b arm) at
+
+// The names of a pattern behind a box or a constructor read memory of the element, so
+// an array there would change with it. No name may stand for an owner. The list goes on
+// behind the first node.
+let lent_names_copy : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> bool :=
+  | b e f pat deep at -> match pat with
+    | 0 -> true
+    | _ -> (
+      let (head, held) := pattern_parts b (coda_labeled_part b pat);
+      let names := match true with
+        | _ when 0 < held -> lent_names_copy b e f held true at
+        | _ when coda_binds_name b e head ->
+          lent_name_copies b e f head deep at
+        | _ -> match node_kind b head with
+          | 21 -> lent_name_copies b e f (first_child     b head) deep at
+          | _  -> lent_names_copy  b e f (coda_first_part b head) deep at;
+      match names with
+        | false -> false
+        | true  -> lent_names_copy b e f (next_sibling b pat) deep at
+    )
+
+let lent_name_copies : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> bool :=
+  | b e f name deep at -> (
+    let ty := coda_node_type b e name;
+    match true with
+      | _ when ty = 0                 -> false
+      | _ when dr_type_owns e f ty at -> false
+      | _ when deep -> coda_is_words e ty at
+      | _           -> true
+  )

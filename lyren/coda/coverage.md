@@ -209,6 +209,9 @@ answers the operation, that is called instead.
   fields that are live, and no destructor of the whole runs before all are there.
 - A match, a block or an unsafe scope that lends a place gives its address: each end is
   lowered as a place, and the ends join in one word ([lent_ends.lyr](lent_ends.lyr)).
+- A pattern over an element or a field behind a loan that owns something leaves the part
+  there. Each name gets a copy with its own arrays ([lent_elements.lyr](lent_elements.lyr)).
+  A name of an array behind a box or in a case is refused with `unsupported memory`.
 - A letter for `mut t` stands for `ref (mut t)`, the loan as a value of one word
   ([lent_letters.lyr](lent_letters.lyr)). Beside an input with a function it is refused with
   `unsupported generic`, since that function has the type `mut t`.

@@ -348,7 +348,8 @@ Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) 
 33. [loans.lyr](loans.lyr) tells the place that a name or a call of type `mut t` lends
     from the value in it, reads the value for a use or for a closure, moves arrays and
     cells out of a place, [lent_ends.lyr](lent_ends.lyr) does the first for the ends of
-    a match or a block, and
+    a match or a block, [lent_elements.lyr](lent_elements.lyr) copies what a pattern names
+    of an element that owns something, and
     [expressions.lyr](expressions.lyr) lowers expressions, sequences, `let` bindings,
     tuples and calls. [node_forms.source.lyr](node_forms.source.lyr) picks what lowers a
     node by its form in `coda_lower`, and
