@@ -63,6 +63,13 @@ Bytes `31`, `38`, `50`, `51`, `56`, `57`, `59`, `60`, and `62–79` exit `0, K`;
 - **Compositions (`cases.compositions.lyr`, [composition](../../../lyren/.x/spec/12-kernel.md#composition))**: `0–2`, `17` (`0, K`: 0/1/2 sides, `| j -> p j`); `11–14` (`E38@0`: `x` as tube/sides/face/next); `3–10`, `15–16`, `18–21` (`E38@4`: wrong type/base/side/face/domain/claim, `PRF.COMP.010`; 3 unreachable shared guards have no case).
 - **Higher sums (`cases.higher.lyr`, [sums with paths](../../../lyren/.x/spec/12-kernel.md#sums-with-paths))**: `0–1`, `5`, `7`, `9`, `11` (`0, K`: circle map, box on `loop`, rebuilt `loop` method, truncation, square copy); `2–4`, `13` (`E38@4`: bad ctor decl/square ends); `6`, `8` (`E38@66`: `loop` as elem / wrong method); `10` (`E38@78`: reversed truncation hyp); `12` (`E38@70`: reversed square method). At a [level parameter](../../../lyren/.x/tests/evidence/sums/levels.lyr), `14` keeps the motive and `16` erases it in a sum without paths (both `K`). Erasing it in a sum with a path fails at `15` (`E38@71`).
 
+In a [shared constructor list](../../../lyren/compiler/dependent/trusted.md#constructor-order),
+`edge : node leaf = end` uses `leaf` of the other family. Higher cases
+`17` and `18` keep it earlier in the list, first in its original place
+and then immediately before `edge` (`0, K`). In `19` it follows `edge`.
+In `20` the point `node` of the same family follows `edge` instead.
+Both fail at the family declaring the path (`1, E38@49`).
+
 ## Assumption ledgers
 
 [ledger.lyr](../../../lyren/compiler/dependent/tests/ledger.lyr) checks an allowed unit, mutates grant sets or reference events, and rechecks ([cross-checking dependencies](../../../lyren/compiler/dependent/trusted.md#cross-checking-dependencies), verified in [damaged.lyr](damaged.lyr)). Axioms `a`/`b` share a type; opaque `via` uses `a`; `both` needs `a, b`; `erased` passes `via` to `drop` (still requires `a`); `diamond` converges on `a`; `choose` has two level instances; `pick` needs two levels (`done` completes it). Cases `20–28` strip sets and direct refs (kernel still finds seals); `29` keeps the set to ensure logs cannot have gaps; `30` removes `boxed` and its level-0 instance from `mixed` (where `high` supplies grant + level 1); unit 1 shares an anonymous lemma between `uses` (needs `a`) and `free`. Case `31` checks a 400-decl sharing chain (`wide`/`v000` have `f a a`, only `wide` needs `b`) without propagating `b` or overflowing stack.

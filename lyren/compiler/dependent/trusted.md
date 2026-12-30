@@ -62,6 +62,21 @@ many keys in a run need a linear search. The ordinary tail is always intact.
 [Cases 220–229](../../../tests/compiler/evidence/mutations.md) check keys out of
 order, duplicates beyond the nearest input and scratch reuse across declarations.
 
+## Constructor order
+
+The [path rule](../../.x/spec/12-kernel.md#sums-with-paths) allows only earlier
+constructors at an end. For mutually defined sums, earlier means earlier in
+the one list shared by the group. Checking one family at a time could mark a
+point after the path simply because its family came first.
+
+Each sum still owes a closed family of the right arity, independent of the
+group. The oldest sum checks the list once. Every later sum must share the
+oldest sum's list. For each constructor, [the kernel](kernel_sums.lyr) checks
+membership, opens the parameters of its own family and checks its type before
+marking it. A constructor cannot be marked twice in that walk. The replay
+clears those marks before checking the evidence again. See
+[higher cases 17–20](../../../tests/compiler/evidence/mutations.md#paths-numbers-orders-transports-compositions-and-higher-sums).
+
 ## Rechecking closed terms
 
 [kernel.lyr](kernel.lyr) caches closed-term derivations (`1,024` wide slots) and formation judgments (`512` slots) in [arena.lyr](arena.lyr) for permanent records with empty effective scope (indexed by 5-word record word address so all power-of-two slots are hit, vs. 1-in-4 by byte address; full address checked; permanent/constant-universe results last one recheck, scratch types one round; `replay` starts a fresh round if a value check exceeds `1/32` of remaining records).
