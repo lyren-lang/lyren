@@ -209,6 +209,7 @@ A lambda takes along each owner that its body uses up and is lent the others. A 
 An environment lies in a frame and may not outlive it. So a function whose result holds functions that it makes, as `map f source` of an iterator does, has no body of its own in a program: [inlined.lyr](inlined.lyr) lowers it at each call, as if a `let` bound its inputs. What its functions capture then lies in the frame of the caller, who does the same if its own result holds them. A pipeline of stages thus takes a fixed part of one frame.
 
 - A maker is one with a lambda, a partial application or a call of another maker in its body, and with a function in its result.
+- A constant whose type holds functions is made again where it is named, so what it makes lies in the frame there.
 - One that calls itself, or that is called as a value, has no fixed place for them. It is refused with `unsupported memory`.
 - A tail call that passes functions on stays one as long as the frame holds no environment. They then come from an input, whose places outlive it.
 
