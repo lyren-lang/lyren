@@ -198,7 +198,7 @@ where a program names a foreign function, also behind an alias or in an argument
 program that only declares one runs, and an export changes nothing.
 `foreign_head` of [tree.lyr](tree.lyr) finds the body for both, also in the arms for
 targets. The [native Coda path](../coda/README.md#native-calls) selects a matching
-environment for a reachable integer import. A call without a matching arm is
+environment for a reachable integer or Apple silicon slice import. A call without a matching arm is
 `unsupported import`.
 
 A signature that names `unsafe` leaves the assumptions about the foreign code to the

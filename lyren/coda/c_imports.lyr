@@ -22,8 +22,8 @@ let c_import : bytes -> bytes -> u32 -> bool :=
       | 0    -> false
       | head -> prelude_head b e head word_foreign
 
-let c_keep : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e o id ty at -> match true with
+let c_keep : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e o f id ty at -> match true with
     | _ when opposite (host_on_native o) -> unsupported e missing_import at
     | _ when sep_is_object_o o           -> unsupported e missing_import at
     | _ -> match c_body b o (declaration_value e id) with
@@ -46,7 +46,9 @@ let c_keep : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
             let _   := store_word o c_count (count + 1);
             let _   := store_word o row id;
             let _   := store_word o (row + 140) symbol;
-            c_signature e o row ty 0 at
+            match c_has_slice e ty with
+              | false -> c_signature e o row ty 0 at
+              | true  -> c_adapter b e o f id ty count at
           )
       )
 
@@ -124,8 +126,8 @@ let c_symbol : bytes -> bytes -> u32 -> u32 -> u32 :=
       c_symbol b o sym next
     )
 
-// Imports and symbols precede those of the host. As with its C imports,
-// the declaration promises no callbacks and at most host_c_stack bytes.
+// Imports and symbols precede those of the host. An adapter for borrowed
+// slices reserves additional C stack for calls into numerical libraries.
 let c_imports : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | o k symbol i n -> match i = n with
     | true  -> w2_imports_from o k symbol 0 (host_first_import o)
@@ -136,29 +138,38 @@ let c_imports : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let _    := w2_put o 0;
       let _    := w2_number o (w2_func o symbol 12);
       let _    := w2_number o args;
-      let _    := c_words o (row + 9) args;
+      let _    := c_words o (row + 9) 0 args;
       let _    := w2_put o 0;
       let _    := match get (o, row + 8) with
         | 0 -> w2_number o 0
         | _ -> (
           let _ := w2_number o 1;
-          c_words o (row + 8) 1
+          c_words o (row + 8) 0 1
         );
-      let _ := w2_put    o 0;
-      let _ := w2_put    o 4;
-      let _ := w2_number o host_c_stack;
+      let _ := w2_put o 0;
+      let _ := w2_put o 4;
+      let _ := match load_word o row < c_slice_base with
+        | true  -> w2_number o host_c_stack
+        | false -> w2_number o c_slice_stack;
       c_imports o (k + 1) (symbol + 1) (i + 1) n
     )
 
-let c_words : bytes -> u32 -> u32 -> u32 :=
-  | o start count -> match count with
-    | 0 -> 0
-    | _ -> (
-      let tag := get (o, start);
-      let _   := match tag < 5 with
-        | true  -> w2_put o tag
-        | false -> w2_foreign_word o (tag - 5);
-      c_words o (start + 1) (count - 1)
+let c_words : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | o start i count -> match i = count with
+    | true  -> 0
+    | false -> (
+      let tag := get (o, start + i);
+      let _   := match true with
+        | _ when tag < 5      -> w2_put o tag
+        | _ when tag < c_read -> w2_foreign_word o (tag - 5)
+        | _ -> (
+          // The following input counts elements of four bytes.
+          let _ := w2_put o (tag - c_read + 5);
+          let _ := w2_put o 1;
+          let _ := w2_number o (i + 1);
+          w2_number o 4
+        );
+      c_words o start (i + 1) count
     )
 
 // The direct compiler remakes a top-level value at each use. Never replay

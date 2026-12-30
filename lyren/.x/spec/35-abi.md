@@ -199,6 +199,12 @@ Machine-code targets name `<processor>_<system>` (e.g., `aarch64_macos`, `x64_li
 
 Binding keys (like `x86_64-linux-none`) name C environments, not build targets. On `aarch64_macos`, use key `aarch64-macos` and convention `aapcs64` (Apple rules, little-endian LP64; cannot select `sysv64` or bind `x64_linux` without a separate arm). The [hosted integer subset](../../coda/README.md#native-calls) requires infallible, non-callback functions using `<= 32,768` bytes of C stack (vouched by declaration author); selecting an environment adds no library to freestanding builds.
 
+On Apple silicon the [slice adapter](../../coda/README.md#native-calls)
+also admits strict `f32` slices, with pointers followed by `size_t` element
+counts. Here the declaration promises at most 1 MiB of C stack including
+callees, no callbacks and no access to Lyren memory beyond the borrowed
+ranges and their lifetimes. Only mutable slices grant write access.
+
 ### Features of the processor
 
 Optional target instructions require `has f` evidence (`feature` constructors in `env.std.cpu`), obtained via ordinary matching:

@@ -1,0 +1,121 @@
+// The Lyren signature passes each slice as two i32s. Give the import
+// a separate id and widen its counts to size_t in a non-tail call.
+// Only the import sees native pointers. The author promises the stack
+// bound for the whole C call, including callees.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+let c_slice_base  := 5500000
+
+let c_slice_stack := 1048576
+
+// Scalar tags 5, 6 and 7 are the Wire word tag plus five, as in c_words.
+let c_read  := 8
+
+let c_write := 9
+
+let c_has_slice : bytes -> u32 -> bool :=
+  | e ty -> match type_kind e ty = type_arrow with
+    | false -> false
+    | true  -> (
+      let t := resolve e (type_first e ty);
+      match type_kind e (c_input_type e t) = type_slice with
+        | true  -> true
+        | false -> c_has_slice e (resolve e (type_second e ty))
+    )
+
+let c_input_type : bytes -> u32 -> u32 :=
+  | e arg -> match type_kind e arg with
+    | k when k = type_ref -> resolve e (type_first e arg)
+    | k when k = type_mut -> resolve e (type_first e arg)
+    | _                   -> arg
+
+let c_adapter :
+  bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e o f id ty count at -> match host_on_mac o with
+    | false -> unsupported e missing_type_form at
+    | true  -> (
+      let row := import_row count;
+      let n   := c_slice_signature e o f ty (row + 9) 0 at;
+      match elaborate_failed e with
+        | true  -> 0
+        | false -> (
+          let target := c_slice_base + count;
+          let _      := store_word o row target;
+          let _      := store_word o (row + 4) n;
+          let _      := put (o, row + 8, 5);
+          let _      := ir_use_memory f at;
+          let _      := ir_push_atype e f coda_i32 at;
+          let _      := store_word f ir_fres_start_off n;
+          let _      := store_word f ir_fres_count_off 1;
+          let blk    := ir_new_block e f 0 n at;
+          let _      := ir_enter_block f blk;
+          let vl     := ir_vlist_start f;
+          let _      := c_inputs e o f (row + 9) (ir_blk_args_vstart f blk) n at;
+          let res    := emit_call e f target vl n 1 at;
+          let _      := host_return e f res;
+          ir_add_func b e o f id
+        )
+    )
+
+let c_slice_signature : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e o f ty tags n at -> match true with
+    | _ when type_kind e ty = type_u32 -> n
+    | _ when opposite (type_kind e ty = type_arrow) ->
+      unsupported e missing_type_form at
+    | _ when n = 128 -> exhausted e limit_bindings at
+    | _ -> (
+      let arg  := resolve e (type_first  e ty);
+      let next := resolve e (type_second e ty);
+      let tag  := c_slice_tag e arg at;
+      let _    := put (o, tags + n, tag);
+      match true with
+        | _ when elaborate_failed e -> 0
+        | _ when tag < c_read -> (
+          let _ := ir_push_atype e f (tag - 5) at;
+          c_slice_signature e o f next tags (n + 1) at
+        )
+        | _ when n = 127 -> exhausted e limit_bindings at
+        | _ -> (
+          let _ := ir_push_i32_n e f 2;
+          let _ := put (o, tags + n + 1, 6);
+          c_slice_signature e o f next tags (n + 2) at
+        )
+    )
+
+let c_slice_tag : bytes -> u32 -> u32 -> u32 :=
+  | e arg at -> match type_kind e arg with
+    | k when k = type_u32 -> 5
+    | k when k = type_u64 -> 6
+    | k when k = type_f32 -> match type_first e arg with
+      | 0 -> 7
+      | _ -> unsupported e missing_type_form at
+    | k -> (
+      let inner := c_input_type e arg;
+      match type_kind e inner = type_slice with
+        | true  -> (
+          let item := resolve e (type_first e inner);
+          match true with
+            | _ when opposite (type_kind e item = type_f32) ->
+              unsupported e missing_type_form at
+            | _ when 0 < type_first e item -> unsupported e missing_type_form at
+            | _ when k = type_mut          -> c_write
+            | _                            -> c_read
+        )
+        | false -> unsupported e missing_type_form at
+    )
+
+let c_inputs : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e o f tags v n at -> match n with
+    | 0 -> 0
+    | _ -> (
+      let _ := ir_vlist_push e f v at;
+      match get (o, tags) < c_read with
+        | true  -> c_inputs e o f (tags + 1) (v + 1) (n - 1) at
+        | false -> (
+          let len := emit_unary e f op_extend_u (v + 1) at;
+          let _   := ir_vlist_push e f len at;
+          c_inputs e o f (tags + 2) (v + 2) (n - 2) at
+        )
+    )

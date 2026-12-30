@@ -45,7 +45,17 @@ let main :=
   | () -> println "${c_abs (-5)}"
 ```
 
-On Linux x86-64 use `x86_64-linux-none` and `sysv64` ([integers.lyr](../../tests/next/foreign/integers.lyr), run via `lyr exec --dialect full --native tests/next/foreign/integers.lyr`). macOS links system libraries automatically; Linux objects with C symbols need `cc -no-pie` and C startup files (missing symbols fail at link time; programs without C imports stay standalone ELF). [c_imports.lyr](c_imports.lyr) preserves narrow-integer signedness at the [boundary](../../coda/system/README.md#functions-of-c), up to 128 inputs and 128 reachable imports. Imports assume (unchecked) no callbacks and `<= 32 KiB` C stack; mark external effects `unsafe`. Unused declarations need no matching arm; calls require the build environment and cannot be reached by remade values. Unsupported in evaluator, generator, separate objects, and Wasm.
+On Linux x86-64 use `x86_64-linux-none` and `sysv64` ([integers.lyr](../../tests/next/foreign/integers.lyr), run via `lyr exec --dialect full --native tests/next/foreign/integers.lyr`). macOS links system libraries automatically; Linux objects with C symbols need `cc -no-pie` and C startup files (missing symbols fail at link time; programs without C imports stay standalone ELF). [c_imports.lyr](c_imports.lyr) preserves narrow-integer signedness at the [boundary](../../coda/system/README.md#functions-of-c), up to 128 inputs and 128 reachable imports. Integer imports assume (unchecked) no callbacks and `<= 32 KiB` C stack; mark external effects `unsafe`. Unused declarations need no matching arm; calls require the build environment and cannot be reached by remade values. Unsupported in evaluator, generator, separate objects, and Wasm.
+
+On Apple silicon a [slice adapter](c_slices.lyr) handles imports returning
+`u32` that take at least one `slice f32` (plain, `ref` or `mut`). Other inputs
+can be `u32`, `u64` or strict `f32`. Each slice takes two of the 128 input
+slots. The adapter widens its length to `size_t`. The native call checks
+a four-byte range per element and grants write access only for `mut`.
+The [declaration](../.x/spec/35-abi.md#names-of-targets) promises no callbacks,
+no retained addresses and at most 1 MiB of C stack including callees.
+The [Accelerate example](../std/autograd/README.md#apple-accelerate) links
+a system framework for one native build.
 
 ## GPU library mode
 
