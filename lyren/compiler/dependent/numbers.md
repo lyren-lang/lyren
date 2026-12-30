@@ -380,12 +380,14 @@ one-limb quotient needs no temporary limbs, even for a large divisor.
   first. Each pair contributes one base-`10^9` digit to the candidate root
   `r`. Multiplication checks `r*r = q` before supplying it, including zero.
   Only `r*r < q < (r+1)*(r+1)` rules out a natural root of the quotient
-  `q` (E37). In a product, pair convertible factors in any order. Thus
-  `4*a*b*b*a` gives `2*a*b`. For a sum, collect the roots of terms with
-  paired factors and square coefficients, including the constant. Use
-  the result only if squaring it gives the whole sum, cross terms included.
-  An unmatched factor or an extra candidate such as `2*a` from `4*a*a`
-  in the square of `a*a + 2` can still leave the input open (E36).
+  `q` (E37). Pair convertible factors in any order. Thus `4*a*b*b*a`
+  gives `2*a*b`. In a sum, first try the roots of all square terms.
+  If cross terms overlap, try all paired products of fresh variables in
+  [descending lexicographic order of exponents](monomials.lyr). For
+  leading term `m*u`, [subtract earlier pairs](products.lyr) at `u*v`
+  and divide by `2*m` to get the coefficient of `v`. No smaller term can
+  contribute there. Accept either candidate only if its square matches
+  the full sum. Other open expressions can still leave the input open (E36).
 - **Limits.** A numeral is a list of limbs below 10^9 and has no largest value. If the
   arena has no room for one, that is the error E39 and never a smaller number. A
   comparison that needs more room than there is has no answer either.
