@@ -268,11 +268,11 @@ let five : total.0 (node (cons (leaf 3, last))) = 5 := refl
 - **Older groups.** A `grove` with a `tree grove` can use a motive for the list inside
   the tree. The elaborator follows each stand-in back to its written type. If the
   same list occurs directly too, both use the methods of its first occurrence.
-  See [PRF.SUM.075–082](../../.x/tests/evidence/sums/layers.lyr).
-- **Induction.** Nested methods follow the order of the nested types. They come
-  last or just before the first path that builds a nested point. At `node nil`,
-  [the method](../../.x/tests/evidence/sums/fresh_ends.lyr) uses the result for
-  `nil`. With `elim p` alone there is no list motive and `node` gets no hypothesis.
+  See [PRF.SUM.075–082](../../.x/tests/evidence/sums/layers.lyr) and
+  [paths in a copy](../../.x/tests/evidence/sums/copied_ends.lyr).
+- **Induction.** In each family, put the remaining families last or just before
+  its first path that builds a nested point. At [`node nil`](../../.x/tests/evidence/sums/fresh_ends.lyr)
+  use the result for `nil`. With `elim p` alone, `node` gets no list hypothesis.
 - **Computation.** An induction over closed values computes to its methods. For a
   variable `ts` the equations at `node ts` and `cons (t, ts)` hold by `refl` if the
   motives give the same type for each element, as above. Else `refl` fails (E38), since

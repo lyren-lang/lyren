@@ -75,10 +75,11 @@ r            : (∀ (t : tree a) -> p t, ∀ (xs : list (tree a)) -> q xs)
 - The types of node, of the motives and of the methods are those of the source.
 - A motive can be about a nested type at the parameters of the group. Its methods
   are those of the constructors of the older sum. The nested types contribute
-  their methods in the order of their first occurrences. They come last unless
-  a path builds a nested point at an end, in which case they all come just
-  before the first such path. Without that motive a component of the nested
-  type gives no hypothesis, as for any sum of a group.
+  their methods in the order of their first occurrences. In each family,
+  place the remaining families after its methods unless a path builds a
+  nested point at an end. Then insert them just before the first such path.
+  Apply the same rule within each inserted family. A component gives no
+  hypothesis when its family has no motive.
 - `elim (p, q) l n e c` at a constructor of closed lists is its method at the source's
   arguments and at the inductions over the components. At `node xs` and `cons (t, xs)`
   with a variable xs the same holds by conversion if the motives do not depend on their
@@ -95,9 +96,14 @@ r            : (∀ (t : tree a) -> p t, ∀ (xs : list (tree a)) -> q xs)
 - An older sum can have [paths](12-kernel.md#sums-with-paths) in the sum itself.
   Each end is an input, a projection of one or an earlier point of that sum.
   A field that needs translation can be an input, a projection, a pair formed
-  component by component or another earlier point of the same sum. Its type
-  after translation must match the field of the copy. Other fields can stay
-  unchanged.
+  component by component, another earlier point of the same sum or a point
+  of an unindexed nested type. Its type after translation must match the field
+  of the copy. Other fields can stay unchanged.
+- For example, a `tree a` can have `loop : node nil = leaf`. When `grove` takes
+  a `tree grove`, the list methods still precede the method for `loop`. Its first
+  end uses the written `nil` and the result for `nil` in the list motive.
+  The same rule applies to a list built on a variable tail. See
+  [paths in a copied tree](../tests/evidence/sums/copied_ends.lyr).
 - The maps take a path to the corresponding path, point by point. Their inverse
   laws agree at each end with the law for the input or the earlier point.
   In an induction, use the hypothesis for an input and the method for a point.
