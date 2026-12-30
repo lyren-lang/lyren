@@ -401,3 +401,32 @@ for first-dot searches and stayed unchanged for the other rows. With
 setup raised time by 4.7% for the dot and 6.1% for `.ly`. With sixteen
 repetitions of `.l` per name, a search for `.ly` cost 3.4% more. The
 border matcher still handles all candidates after the first.
+
+### Last separator in a directory listing
+
+Use the same 100 passes over NUL-separated names and paths as in the
+capture benchmark, here at `746ffa8dcd` with 22,072 entries. For
+`text.cut_last`, count hits and sum the byte lengths before the last
+separator. For `text.find_last`, sum the offsets instead. Check both
+totals independently with a split from the right. Build both versions
+with the Full compiler at `1502d7d2a2`. After two warm-up pairs,
+alternate order for 25 process pairs on an M2 Max. Times are median
+wall milliseconds including startup and input. Report median paired
+percentage changes and use `/usr/bin/time -l` for counters and peak
+footprint.
+
+| Operation | Input | Before | After | Time | Cycles | Instructions |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Cut at / | Names | 81.66 | 44.70 | −45.5% | −48.0% | −31.5% |
+| Cut at / | Paths | 95.77 | 52.27 | −45.4% | −47.6% | −20.2% |
+| Find . | Names | 38.54 | 39.43 | +2.5% | +2.5% | +10.1% |
+| Find . | Paths | 42.32 | 41.70 | −1.3% | −1.4% | +8.1% |
+| Cut at < | Paths | 159.27 | 59.24 | −62.6% | −64.4% | −46.1% |
+| Find .ly | Paths | 63.29 | 63.02 | −0.4% | −0.3% | 0.0% |
+
+The less-than sign is an absent-byte control. The three-byte needle
+keeps the scalar search. All programs occupied 33,896 bytes with no
+change in median peak footprint on the directory inputs. With 22,072
+identical 16-byte strings, a slash at the beginning took 36.7% less
+time, a slash at the end took 4.1% more, and all slashes took 6.1%
+more. Near the end a scalar search can stop after one byte.

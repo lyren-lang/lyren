@@ -16,7 +16,7 @@ let env.core.(
   effect.(fail),
   failure.(oom),
   mem.(alloc, ref),
-  num.(u8, u32),
+  num.(u8, u32, u64),
   option.(none, option, some),
   result.(err, ok),
   text.(bytes, str, string),
@@ -392,9 +392,53 @@ let seek_byte : u8 -> u32 -> bytes -> option u32 :=
 // The last offset at which part stands.
 let seek_back : bytes -> bytes -> option u32 :=
   | part data when slice.len data < slice.len part -> none
+  | part data when (slice.len part = 1) ∧ 7 < slice.len data ->
+    last_byte (slice.len data) part[0] data
   | part data when 0 < slice.len part ->
     back_on part[0] (slice.len data - slice.len part) part data
   | _ data -> some (slice.len data)
+
+// Only a single ASCII byte can match. The original view is at least
+// eight bytes long. When fewer than eight remain, read its first word.
+// The overlap with the preceding miss cannot contain the target.
+let last_byte : u32 -> u8 -> bytes -> option u32 :=
+  | end b data when 7 < end ∧ end ≤ slice.len data -> (
+    let bits := matches_in b data[end - 8..end];
+    match bits with
+      | 0 -> last_byte (end - 8) b data
+      | _ -> some (end - 8 + last_lane bits)
+  )
+  | 0 _ _    -> none
+  | _ b data -> match matches_in b data with
+    | 0    -> none
+    | bits -> some (last_lane bits)
+
+// Adding 127 to the low seven bits sets bit 7 exactly when they are
+// nonzero and never carries into another byte. Include the original
+// high bits before inverting to mark only the exact byte matches.
+let matches_in : u8 -> bytes -> u64 :=
+  | b data when 7 < slice.len data -> (
+    let low  := pack data[0] data[1] data[2] data[3];
+    let high := pack data[4] data[5] data[6] data[7];
+    let word := u64 low | (u64 high << 32);
+    let diff := word ^ (u64 b * 0x0101010101010101);
+    let seven : u64 := 0x7f7f7f7f7f7f7f7f;
+    ~(((diff & seven) + seven) | diff | seven)
+  )
+  | _ _ -> 0
+
+let pack : u8 -> u8 -> u8 -> u8 -> u32 :=
+  | a b c d -> (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))
+
+// Spread the highest mark to every earlier lane. Multiplying the low
+// bits by repeated ones sums them into the high byte, giving index + 1.
+let last_lane : u64 -> u32 :=
+  | bits -> (
+    let two  := bits | (bits >> 8);
+    let four := two | (two >> 16);
+    let all  := four | (four >> 32);
+    u32 (((all >> 7) * 0x0101010101010101) >> 56) - 1
+  )
 
 let back_on : u8 -> u32 -> bytes -> bytes -> option u32 :=
   | first at part data when at < slice.len data -> (
