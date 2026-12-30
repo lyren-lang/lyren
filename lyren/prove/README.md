@@ -146,6 +146,9 @@ end of the type, so it is not one more than `i` until a proof says that the sum 
   `n < j` suffices when `d - 1 ≤ n`. A product of two unsigned words
   fits if either is a literal zero or one. For a literal factor `d ≥ 2`,
   the greatest allowed `j` must be at most `floor((2^32 - 1) / d)`.
+  A left shift of a word by a literal count `d` from 1 to 31 fits when
+  the guard puts `j` strictly below `2^(32 - d)`. A shift by zero preserves
+  the word. The count must still be in range.
   [The test](facts.lyr) checks up to eight of the latest visible facts.
   A negated or out-of-scope guard cannot supply the bound. Other cases
   still go through the ordinary search. The index itself still needs a

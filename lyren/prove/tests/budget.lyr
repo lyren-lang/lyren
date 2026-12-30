@@ -29,7 +29,9 @@ let main : u32 -> u32 :=
     let _ := guarded_offsets     tools;
     let _ := guarded_differences tools;
     let _ := guarded_products    tools;
-    let _ := require (product_cost    tools 32 < product_cost    tools 16);
+    let _ := guarded_shifts tools 1 2147483648;
+    let _ := cheaper_scale tools steps.shifted 17;
+    let _ := cheaper_scale tools steps.product 7;
     let _ := require (difference_cost tools 32 < difference_cost tools 16);
     let _ := required tools 23023 23040;
     let _ := required tools 23032 23032;
@@ -371,16 +373,70 @@ let needs_product_proof : bytes -> u32 -> u32 :=
     | true  -> write 256
     | false -> 0
 
-let product_cost : search.prover -> u32 -> u32 :=
-  | tools width -> (
+// Halve the first overflowing input at each shift distance. At 31
+// only 0 and 1 fit. The count must still be valid under a strong guard.
+let guarded_shifts : search.prover -> u32 -> u32 -> u32 :=
+  | tools distance limit -> (
+    let _       := goals.restart tools;
+    let p       := search.steps_of tools;
+    let _       := facts.begin p;
+    let x       := steps.add_free p 32;
+    let y       := steps.add_free p 32;
+    let zero    := steps.add_number p 0 32;
+    let last    := steps.add_number p (limit - 1) 32;
+    let next    := steps.add_number p limit    32;
+    let count   := steps.add_number p distance 32;
+    let wide    := steps.add_number p 32       32;
+    let shifted := steps.compute p steps.shifted x count 32;
+    let less    := steps.compare p steps.less x next;
+    let _ := require (facts.shift_fits p (steps.compute p steps.shifted x zero 32));
+    let _ := needs_shift_proof p shifted;
+    let _ := facts.open_scope p;
+    let _ := facts.know p less facts.refused;
+    let _ := needs_shift_proof p shifted;
+    let _ := facts.close_scope p;
+    let _ := facts.open_scope  p;
+    let _ := facts.know p less facts.affirmed;
+    let _ := require (facts.shift_fits p shifted);
+    let _ := needs_shift_proof p (steps.compute p steps.shifted x wide  32);
+    let _ := needs_shift_proof p (steps.compute p steps.shifted x y     32);
+    let _ := needs_shift_proof p (steps.compute p steps.shifted y count 32);
+    let _ := needs_shift_proof p (steps.compute p steps.shifted x count 64);
+    let before := facts.narrow p;
+    let _      := needs_shift_proof p shifted;
+    let _      := facts.widen p before;
+    let _      := facts.close_scope p;
+    let _      := needs_shift_proof p shifted;
+    let _      := facts.know p (steps.compare p steps.atmost x next) facts.affirmed;
+    let _      := needs_shift_proof p shifted;
+    let _      := facts.know p (steps.compare p steps.atmost x last) facts.affirmed;
+    let _      := require (facts.shift_fits p shifted);
+    match distance with
+      | 31 -> 0
+      | _  -> guarded_shifts tools (distance + 1) (limit / 2)
+  )
+
+let needs_shift_proof : bytes -> u32 -> u32 :=
+  | p step -> match facts.shift_fits p step with
+    | true  -> write 256
+    | false -> 0
+
+let cheaper_scale : search.prover -> steps.operation -> u32 -> u32 :=
+  | tools operation limit -> (
+    let word := scale_cost tools operation limit 32;
+    require (word < scale_cost tools operation limit 16)
+  )
+
+let scale_cost : search.prover -> steps.operation -> u32 -> u32 -> u32 :=
+  | tools operation limit width -> (
     let _     := goals.restart tools;
     let p     := search.steps_of tools;
     let _     := put4 (p, 60, 0);
     let x     := steps.add_free p width;
     let d     := steps.add_number p 3 width;
     let _     := steps.hold p (steps.compare p steps.less x d);
-    let times := steps.compute p steps.product x d width;
-    let q     := steps.ask p steps.index times (steps.add_number p 7 width) 1;
+    let value := steps.compute p operation x d width;
+    let q     := steps.ask p steps.index value (steps.add_number p limit width) 1;
     let _     := goals.answer_all tools;
     let _     := match steps.answer_of p q with
       | steps.proved  -> 0
