@@ -69,7 +69,9 @@ Each connection can retain one of the following between reads.
   It records counts, sums and rowid endpoints, optionally grouped by integers
   from 0 to 255. Other projections of the same statistics can reuse them.
   The first read scans the table. Unsupported values or overflow send the
-  query through the general aggregation path.
+  query through the general aggregation path. An unfiltered, ungrouped
+  projection of just `count(*)` and rowid extrema can use the row count
+  and endpoints directly, even on the first read.
 
 Before dispatching a non-SELECT statement the engine discards this entry.
 This includes DDL, failed writes and transaction control. The cache stays
@@ -114,8 +116,18 @@ The supported subset covers the following operations.
   that row and its RETURNING output. Each affected secondary index moves
   one entry, shifting the intervening positions. Changing a UNIQUE value
   can still require a scan. Updates that assign the rowid or may affect
-  multiple rows stage the whole table.
-- `INSERT OR ABORT` is the default. `INSERT OR IGNORE` skips rows that violate
+  multiple rows stage the whole table. A DELETE with a rowid equality
+  also checks at most one row. It computes RETURNING before removing the
+  row and its index entries. Positions after the deleted slot shift down,
+  so fixing a secondary index can still take linear time.
+- `INSERT OR ABORT` is the default. With no other UNIQUE key, a batch of
+  increasing rowids above the current maximum can append its rows without
+  copying the table. This includes automatically assigned rowids. The engine
+  validates the batch and builds RETURNING first. If any vector fails to
+  grow, it truncates the rows and index entries to their previous lengths.
+  A small batch inserts each index entry in order. Larger batches use the
+  stable sort. Other key orders keep the general statement path.
+- `INSERT OR IGNORE` skips rows that violate
   a uniqueness, NOT NULL or CHECK constraint. A key type error still aborts.
   `REPLACE INTO` and `INSERT OR REPLACE INTO` replace an explicit NULL in a
   required column with its default. If the row is valid, all rows conflicting
@@ -307,6 +319,7 @@ lyr=$(cat .work/boot-path)
 "$lyr" test //std/sqlite:sqlike_spec
 "$lyr" test //std/sqlite:engine_spec
 "$lyr" test //std/sqlite:cursor_spec
+"$lyr" test //std/sqlite:access_spec
 "$lyr" test //std/sqlite:changes_spec
 "$lyr" test //std/sqlite:update_spec
 "$lyr" test //std/sqlite:rows_spec
@@ -343,8 +356,8 @@ SQLite checks the SQL. The wire format takes unsigned words, so the update binds
 7 in `n=-?` where the statement suite binds −7 in `n=?`.
 
 The [engine](engine_spec.lyr), [cursor](cursor_spec.lyr), [changes](changes_spec.lyr),
-[update](update_spec.lyr),
-[rows](rows_spec.lyr), [transaction](transaction_spec.lyr), [conflict](conflict_spec.lyr),
+[update](update_spec.lyr), [access](access_spec.lyr), [rows](rows_spec.lyr),
+[transaction](transaction_spec.lyr), [conflict](conflict_spec.lyr),
 [alter](alter_spec.lyr), [aggregate](aggregate_spec.lyr) and [image](image_spec.lyr)
 suites run in `./x std_tests`.
 They exercise the Lyren engine with `constraints-and-rollback` in
@@ -352,6 +365,8 @@ They exercise the Lyren engine with `constraints-and-rollback` in
 `replace-not-null` and `statement-atomicity` cases in `differential-corpus.ts`.
 The maximum-key cases come from `insert_allocation_wbtest.mbt`.
 The rows suite also checks that a late failure discards all row changes.
+The access suite checks duplicate bounds, positions after deletion, summary
+invalidation and the fallback when integer sums overflow.
 The alter suite adapts the column changes from `ddl-and-json` in `corpus.ts`
 and the prepared query across rollback from `sql_prepared_wbtest.mbt`.
 The aggregate suite adapts `aggregate-representative` in `differential-corpus.ts`
@@ -385,6 +400,29 @@ operation, the median in parentheses and the number of rounds and runs per round
   each query. Seven rounds of five calls follow on the same connection, then
   another check and a read of the updated row. These times include process startup
   and cannot be compared directly with SQLike's in-browser engine times.
+
+### Writes and rowid bounds on a populated table
+
+[The growth benchmark](growth_bench.lyr) starts with 5,000 rows. It measures
+a single automatic key, a batch of 100 automatic keys, a missing DELETE, a
+point DELETE with RETURNING and a projection of the row count and both rowid
+endpoints. It runs the cases first without and then with an index on `n`.
+
+~~~sh
+sql=lyren/std/sqlite
+"$(cat .work/boot-path)" build --dialect full "$sql/growth_bench.lyr" --out .work/growth
+.work/growth
+~~~
+
+Each line gives the table layout, operation, statement count, result digest,
+ordered table digest and elapsed nanoseconds. Divide by the statement count
+for time per operation. The batch counts as one statement. Each of ten trials
+restores the same savepoint before starting the clock. Timing includes reading
+results and making the changing key binding for deletes. It excludes restoring
+the table, preparing the SQL and checking every `(id,n)` pair in index order.
+For revision comparisons, build this same driver against both engines and
+compare the first five fields before comparing times. Run four pairs in
+alternating order and discard the first trial of each case in each run.
 
 ### Compare with native SQLite
 

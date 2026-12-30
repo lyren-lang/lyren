@@ -23,6 +23,16 @@ let {package} summarize_all :
     option answer / alloc, fail oom, state, diverge :=
   | target group reverse limit cols t stats -> (
     match measure 0 absent group t.key cols with
+      | some k when (k = absent) ∧ (group = absent) ->
+        // COUNT(*) and rowid extrema need only the length and endpoints.
+        let rows := mut (empty ())
+        match limit with
+          | 0 -> ()
+          | _ ->
+            let row := mut (empty ())
+            project 0 0 cols (whole (vec.len t.rows) 0 0) t row
+            push row rows
+        some (answer (changes := 0, width := vec.len cols, rows := rows))
       | some k when k < absent ->
         let ready := ensure target group k t stats
         (
@@ -75,11 +85,17 @@ let build_stats :
   u32 -> u32 -> u32 -> ref table -> mut (vec cache) ->
     bool / alloc, fail oom, state, diverge :=
   | target group k t stats ->
-    let bins := mut (empty ())
-    match group with
-      | g when g = absent -> push (zero ()) bins
-      | _                 -> ()
-    match build 0 group k t.rows bins with
+    let bins  := mut (empty ())
+    let ready := match group with
+      | g when g = absent -> (
+        match tally 0 0 0 k t.rows with
+          | none   -> false
+          | some b ->
+            push b bins
+            true
+      )
+      | _                 -> build 0 group k t.rows bins
+    match ready with
       | false -> false
       | true  ->
         vec.truncate 0 stats
@@ -87,8 +103,31 @@ let build_stats :
         push (totals s) stats
         true
 
-let zero : () -> bucket :=
-  | () -> bucket (first := absent, last := absent, rows := 0, used := 0, sum := 0)
+// Keep the ungrouped accumulator in the loop. Borrow each value so a
+// non-integer that forces fallback never needs copying.
+let tally :
+  u32 -> u32 -> i64 -> u32 -> ref (vec (vec value)) -> option bucket / diverge :=
+  | i used sum k rows when i < vec.len rows -> (
+    let row := ref rows[i];
+    match k with
+      | j when j < vec.len row -> (
+        match row[j] with
+          | null -> tally (i + 1) used sum k rows
+          | integer n -> (
+            match checked.add sum n with
+              | some next -> tally (i + 1) (used + 1) next k rows
+              | none      -> none
+          )
+          | _         -> none
+      )
+      | _                      -> none
+  )
+  | i used sum _ _ -> some (whole i used sum)
+
+let whole : u32 -> u32 -> i64 -> bucket :=
+  | 0 _ _ -> bucket (first := absent, last := absent, rows := 0, used := 0, sum := 0)
+  | n used sum ->
+    bucket (first := 0, last := n - 1, rows := n, used := used, sum := sum)
 
 // Never surface an error from gathering statistics. For instance, a later
 // group's overflow may be outside LIMIT. Fall back to ordered evaluation.
@@ -96,32 +135,31 @@ let build :
   u32 -> u32 -> u32 -> ref (vec (vec value)) -> mut (vec bucket) ->
     bool / alloc, fail oom, state, diverge :=
   | i group k rows bins when i < vec.len rows -> (
-    let slot := number group rows[i];
-    match slot with
-      | j when j < 256 ->
-        grow j bins
-        (
-          match add j i (cell k rows[i]) bins with
-            | true  -> build (i + 1) group k rows bins
-            | false -> false
-        )
-      | _              -> false
+    let row := ref rows[i];
+    match group with
+      | g when g < vec.len row ∧ k < vec.len row -> (
+        match row[g] with
+          | integer n when 0 ≤ n ∧ n < 256 ->
+            let j := u32 n
+            grow j bins
+            (
+              match add j i row[k] bins with
+                | true  -> build (i + 1) group k rows bins
+                | false -> false
+            )
+          | _                              -> false
+      )
+      | _                                        -> false
   )
   | _ _ _ _ _ -> true
 
-let number : u32 -> ref (vec value) -> u32 :=
-  | g _ when g = absent -> 0
-  | g row -> match cell g row with
-    | integer n when 0 ≤ n ∧ n < 256 -> u32 n
-    | _                              -> absent
-
 let grow : u32 -> mut (vec bucket) -> () / alloc, fail oom, state, diverge :=
   | j bins when vec.len bins ≤ j ->
-    push (zero ()) bins
+    push (whole 0 0 0) bins
     grow j bins
   | _ _ -> ()
 
-let add : u32 -> u32 -> value -> mut (vec bucket) -> bool / state :=
+let add : u32 -> u32 -> ref value -> mut (vec bucket) -> bool / state :=
   | j i x bins when j < vec.len bins -> (
     let b := mut bins[j];
     match b.rows with

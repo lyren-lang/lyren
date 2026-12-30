@@ -14,7 +14,7 @@ let env.core.(
 let env.std.(
   cmp.(less),
   sqlite.(integer, null, real, value),
-  sqlite.indexes.(replace, replace_row),
+  sqlite.indexes.(erase, extend, replace, replace_row),
   sqlite.parser.(atom, finish, need, prepared, take),
   sqlite.predicate.(
     accepts, cell, column_number, compare, conditions, eq, is_null, same, term
@@ -49,7 +49,8 @@ let {package} insert :
   | policy args q counts t ->
     let pending := mut (empty ())
     inputs t args q pending
-    let staged := mut (prepare_batch args q counts t)
+    let staged  := mut (prepare_batch args q counts t)
+    let extends := append_only policy pending t
     match replacement policy pending t with
       | some i ->
         let row := mut (single pending)
@@ -63,7 +64,13 @@ let {package} insert :
         replace_row i row t.rows t.indexes
         let (rows := _, counts := _, columns := _, output := out) := staged
         complete out counts
-      | none   ->
+      | none when extends ->
+        counts.changes := 0
+        check_tail 0 pending t staged counts
+        extend pending t
+        let (rows := _, counts := _, columns := _, output := out) := staged
+        complete out counts
+      | none ->
         staged.rows := copy_rows t.rows
         vec.reverse pending
         let done := with attempt problem
@@ -99,6 +106,55 @@ let sole_key : u32 -> ref table -> bool / diverge :=
       | _                      -> sole_key (i + 1) t
   )
   | _ _ -> true
+
+// With ABORT and no other unique column, strictly increasing keys can
+// only append. Assign implicit keys in order. A later out-of-order key
+// can still use this prefix in the general path, since no row can be skipped.
+let append_only :
+  conflict -> mut (vec (vec value)) -> ref table -> bool / state, diverge :=
+  | abort rows t -> (
+    let last := match vec.len t.rows - 1 with
+      | i when i < vec.len t.rows -> cell t.key t.rows[i]
+      | _                         -> null;
+    match sole_key 0 t with
+      | true  -> ascending 0 t.key last rows
+      | false -> false
+  )
+  | _ _ _ -> false
+
+let ascending : u32 -> u32 -> value -> mut (vec (vec value)) -> bool / state, diverge :=
+  | i k prev rows when i < vec.len rows -> (
+    let row := mut rows[i];
+    match k with
+      | j when j < vec.len row -> (
+        match next_id prev row[j] with
+          | some n ->
+            row[j] := integer n
+            ascending (i + 1) k (integer n) rows
+          | none   -> false
+      )
+      | _                      -> false
+  )
+  | _ _ _ _ -> true
+
+let next_id : ref value -> ref value -> option i64 :=
+  | null null           -> some 1
+  | null (integer n)    -> some n
+  | (integer prev) null -> checked.add prev 1
+  | (integer prev) (integer n) when prev < n -> some n
+  | _ _ -> none
+
+let check_tail :
+  u32 -> ref (vec (vec value)) -> ref table -> mut batch -> mut counters ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | i rows t staged counts when i < vec.len rows ->
+    validate 0 absent t rows[i] t.rows
+    let id := rowid t.key rows[i]
+    staged.counts.last := id
+    counts.last := id
+    report rows[i] staged
+    check_tail (i + 1) rows t staged counts
+  | _ _ _ _ _ -> ()
 
 let single : mut (vec (vec value)) -> vec value / state, fail problem :=
   | rows -> match vec.pop rows with
@@ -437,7 +493,7 @@ let {package} change :
         assignments t args q edits
     let tests  := conditions t args q
     let staged := mut (prepare_batch args q counts t)
-    let target := match ¬delete ∧ keeps_key 0 t.key edits with
+    let target := match keeps_key 0 t.key edits with
       | true  -> point 0 tests t
       | false -> none
     match target with
@@ -471,12 +527,15 @@ let keeps_key : u32 -> u32 -> ref (vec assignment) -> bool / diverge :=
   | _ _ _ -> true
 
 // Only the candidate row and RETURNING need storage. All fallible work
-// finishes before we move any index entry or replace the live row.
+// finishes before we move any index entry or replace or delete the row.
 let patch :
   u32 -> ref (vec term) -> ref (vec assignment) -> mut batch -> mut table ->
     () / alloc, fail oom, fail problem, state, diverge :=
   | i tests edits staged t when i < vec.len t.rows -> (
     match accepts 0 tests t.rows[i] with
+      | true when (vec.len edits = 0) ∧ i < vec.len t.rows ->
+        report t.rows[i] staged
+        erase i t
       | true when i < vec.len t.rows -> (
         let row := mut (copy_row t.rows[i]);
         apply 0 edits staged.counts t.rows[i] row;

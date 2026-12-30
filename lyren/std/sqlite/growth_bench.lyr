@@ -1,0 +1,111 @@
+// Prepared operations on a populated table. Each trial starts from the
+// same savepoint. Consume every result and check index order outside the timer.
+let env.core.(
+  effect.(attempt, diverge, fail, log, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(i64, u32, u64),
+  text.(string),
+)
+let env.std.(
+  hash,
+  host.(now),
+  sqlite,
+  sqlite.(integer, statement, value, words),
+  sqlite.engine.(answer, database, execute, open, prepare, prepared, problem, run),
+  sqlite.sqlike.(automatic_id, many, seed),
+  vec,
+)
+
+let main :=
+  | () -> with attempt problem
+    let db := mut (open ())
+    let s  := sqlite.of "CREATE TABLE t(id INTEGER PRIMARY KEY,n INTEGER,"
+    let _  := execute (sqlite.then "grp INTEGER,title TEXT)" s) db
+    load 0 db
+    run_set "table" db
+    let _ := execute (sqlite.of "CREATE INDEX ix_n ON t(n)") db
+    run_set "index" db
+
+let load : u32 -> mut database -> () / alloc, fail oom, fail problem, state, diverge :=
+  | i db when i < 5000 ->
+    let _ := execute (seed i 100 (sqlite.of "INSERT INTO t VALUES")) db
+    load (i + 100) db
+  | _ _ -> ()
+
+let run_set :
+  string -> mut database ->
+    () / clock, log, alloc, fail oom, fail problem, state, diverge :=
+  | label db ->
+    let _ := execute (sqlite.of "SAVEPOINT base") db
+    measure "${label} append" 50 (many automatic_id 7 1)   db
+    measure "${label} batch"  5  (many automatic_id 7 100) db
+    measure "${label} miss" 20 (sqlite.of "DELETE FROM t WHERE id=7000") db
+    deletes 0 label db
+    measure "${label} bounds" 50 (sqlite.of "SELECT count(*),min(id),max(id) FROM t") db
+    let _ := execute (sqlite.of "RELEASE base") db
+    ()
+
+// The key changes on each call. Include making the new binding in the time.
+let deletes :
+  u32 -> ref string -> mut database ->
+    () / clock, log, alloc, fail oom, fail problem, state, diverge :=
+  | i label db when i < 10 ->
+    let q     := mut (prepare "DELETE FROM t WHERE id=? RETURNING n")
+    let _     := execute (sqlite.of "ROLLBACK TO base") db
+    let start := now ()
+    let h     := remove 50 0 q db
+    let ns    := now () - start
+    let a     := execute (sqlite.of "SELECT id,n FROM t ORDER BY n") db
+    log "${label} delete 50 ${h} ${digest a} ${ns}"
+    deletes (i + 1) label db
+  | _ _ _ -> ()
+
+let remove :
+  u32 -> u64 -> mut prepared -> mut database ->
+    u64 / alloc, fail oom, fail problem, state, diverge :=
+  | 0 h _ _  -> h
+  | n h q db ->
+    let s := sqlite.of "${i64 (2500 + n)}"
+    let a := run s.values q db
+    remove (n - 1) (h * 31 + digest a) q db
+
+let measure :
+  string -> u32 -> statement -> mut database ->
+    () / clock, log, alloc, fail oom, fail problem, state, diverge :=
+  | label count s db ->
+    let q := mut (prepare (string.view s.text))
+    rounds 0 label count s q db
+
+let rounds :
+  u32 -> string -> u32 -> ref statement -> mut prepared -> mut database ->
+    () / clock, log, alloc, fail oom, fail problem, state, diverge :=
+  | i label count s q db when i < 10 ->
+    let _     := execute (sqlite.of "ROLLBACK TO base") db
+    let start := now ()
+    let h     := batch count 0 s q db
+    let ns    := now () - start
+    let a     := execute (sqlite.of "SELECT id,n FROM t ORDER BY n") db
+    log "${label} ${count} ${h} ${digest a} ${ns}"
+    rounds (i + 1) label count s q db
+  | _ _ _ _ _ _ -> ()
+
+let batch :
+  u32 -> u64 -> ref statement -> mut prepared -> mut database ->
+    u64 / alloc, fail oom, fail problem, state, diverge :=
+  | 0 h _ _ _  -> h
+  | n h s q db ->
+    let a := run s.values q db
+    batch (n - 1) (h * 31 + digest a) s q db
+
+let digest : answer -> u64 / diverge :=
+  | a ->
+    let h := vec.look (
+      | acc row -> vec.look add (acc * 31 + 1) row
+    ) (u64 a.width) a.rows
+    h * 31 + u64 a.changes
+
+let add : u64 -> ref value -> u64 :=
+  | h (integer n) when 0 ≤ n -> h * 31 + u64 n
+  | h (words t)              -> hash.text (string.view t) (h * 31 + 2)
+  | h _ -> h * 31 + 0xffffffff

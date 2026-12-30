@@ -3,10 +3,12 @@
 let env.core.(
   array.(vec),
   bool.(bool, false, true),
-  effect.(diverge, fail, state),
+  effect.(attempt, diverge, fail, state),
+  result.(err, ok),
   failure.(oom),
   mem.(alloc, mut, ref),
   num.(u32),
+  option.(none, some),
   text.(str, string),
 )
 let env.std.(
@@ -215,6 +217,86 @@ let move_entry :
         | _ when b < a     -> vec.turn b a (a + 1) ix.ids
         | _ when a + 1 < b -> vec.turn a (a + 1) b ix.ids
         | _                -> ()
+
+// Append only the validated suffix. All fallible work extends vectors at
+// their ends, so a refusal needs only truncation. Move entries after that.
+let {package} extend :
+  mut (vec (vec value)) -> mut table -> () / alloc, fail oom, state, diverge :=
+  | pending t ->
+    let n    := vec.len t.rows
+    let done := with attempt oom
+      vec.extend pending t.rows
+      grow_indexes 0 n (vec.len t.rows) t.indexes
+    match done with
+      | err why ->
+        vec.truncate n t.rows
+        undo 0 n t.indexes
+        fail why
+      | ok _    -> arrange 0 n t.rows t.indexes
+
+let grow_indexes :
+  u32 -> u32 -> u32 -> mut (vec index) -> () / alloc, fail oom, state, diverge :=
+  | j n end xs when j < vec.len xs ->
+    enumerate n end xs[j].ids
+    grow_indexes (j + 1) n end xs
+  | _ _ _ _ -> ()
+
+let undo : u32 -> u32 -> mut (vec index) -> () / state, diverge :=
+  | j n xs when j < vec.len xs ->
+    vec.truncate n xs[j].ids
+    undo (j + 1) n xs
+  | _ _ _ -> ()
+
+// Repeated rotations can move the same prefix for every inserted row.
+// Bound that work for large batches by switching to the stable sort.
+let arrange :
+  u32 -> u32 -> ref (vec (vec value)) -> mut (vec index) -> () / state, diverge :=
+  | j n rows xs when j < vec.len xs ->
+    match vec.len rows - n with
+      | count when count ≤ 128 -> merge_tail n rows xs[j]
+      | _                      -> sort xs[j].key false rows xs[j].ids
+    arrange (j + 1) n rows xs
+  | _ _ _ _ -> ()
+
+// The index prefix is sorted. Each new position breaks ties after every
+// equal key in that prefix. Only the intervening entries have to move.
+let merge_tail : u32 -> ref (vec (vec value)) -> mut index -> () / state, diverge :=
+  | i rows ix when i < vec.len rows ->
+    let pos := lower 0 i (cell ix.key rows[i]) i ix rows
+    vec.turn pos i (i + 1) ix.ids
+    merge_tail (i + 1) rows ix
+  | _ _ _ -> ()
+
+// The rowid stays stable. The dense table positions behind the deleted
+// slot decrease by one. Keep each index in order without sorting it again.
+let {package} erase : u32 -> mut table -> () / state, diverge :=
+  | i t ->
+    remove_entries 0 i t.rows t.indexes
+    let _ := vec.remove i t.rows
+    ()
+
+let remove_entries :
+  u32 -> u32 -> ref (vec (vec value)) -> mut (vec index) -> () / state, diverge :=
+  | j i rows xs when j < vec.len xs ∧ i < vec.len rows ->
+    let n   := vec.len rows
+    let ix  := mut xs[j]
+    let pos := lower 0 n (cell ix.key rows[i]) i ix rows
+    let _   := vec.remove pos ix.ids
+    match i + 1 < n with
+      | true  -> renumber 0 i ix.ids
+      | false -> ()
+    remove_entries (j + 1) i rows xs
+  | _ _ _ _ -> ()
+
+let renumber : u32 -> u32 -> mut (vec u32) -> () / state, diverge :=
+  | j i ids when j < vec.len ids ->
+    match ids[j] with
+      | k when i < k ->
+        ids[j] := k - 1
+        ()
+      | _            -> ()
+    renumber (j + 1) i ids
+  | _ _ _ -> ()
 
 let scan :
   u32 -> u32 -> u32 -> ref (vec u32) -> ref (vec term) -> ref table -> mut (vec u32) ->
